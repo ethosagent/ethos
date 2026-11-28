@@ -69,6 +69,15 @@ function codexEffort(effort: CompletionOptions['effort']): 'low' | 'medium' | 'h
   return effort === 'off' ? 'low' : effort;
 }
 
+/**
+ * Models whose image input was verified live against the Codex backend on
+ * 2026-11-28: a 200x80 solid red and a solid blue PNG sent as Responses
+ * `input_image` parts to gpt-5.6-luna were answered "Red" and "Blue". Other
+ * Codex models are unverified, so they stay at no image vision. Documents were
+ * not probed. Pinned by `__tests__/vision.test.ts`.
+ */
+const IMAGE_VERIFIED_MODELS: ReadonlySet<string> = new Set(['gpt-5.6-luna']);
+
 // ---------------------------------------------------------------------------
 // CodexProvider
 // ---------------------------------------------------------------------------
@@ -79,7 +88,9 @@ export class CodexProvider implements LLMProvider {
   readonly maxContextTokens: number;
   readonly supportsCaching = false;
   readonly supportsThinking = false;
-  readonly supportsVision = { images: false, documents: false };
+  get supportsVision(): { images: boolean; documents: boolean } {
+    return { images: IMAGE_VERIFIED_MODELS.has(this.model), documents: false };
+  }
   readonly supportsCacheBreakpoints = false;
   readonly supportsTokenCounting: 'real' | 'estimated' = 'estimated';
 
@@ -87,6 +98,7 @@ export class CodexProvider implements LLMProvider {
     return {
       streaming: true,
       toolCalling: true,
+      visionImages: IMAGE_VERIFIED_MODELS.has(this.model),
       thinking: false,
       promptCaching: false,
       systemPromptStyle: 'system-role',

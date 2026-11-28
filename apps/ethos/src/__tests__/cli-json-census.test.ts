@@ -73,6 +73,8 @@ const JSON_EXEMPT: Record<string, string> = {
   'supervisor-lifecycle': 'internal library of the supervisor, no CLI output',
   'team-runtime': 'internal library, no CLI output',
   'verbose-timing': 'internal library, no CLI output',
+  'eval-desktop-rig':
+    'internal helper of `ethos eval desktop`, split out of eval-desktop.ts; --json is handled in eval-desktop.ts',
   'zero-stream': 'internal helper of zero (streams)',
   learn: 'prints chat-usage help only',
   'pairing-commands':

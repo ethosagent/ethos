@@ -99,7 +99,10 @@ describe('toResponsesInput — tool outputs before an image', () => {
     expect(toResponsesInput(messages)).toEqual([
       { type: 'function_call_output', call_id: 'a', output: 'ra' },
       { type: 'function_call_output', call_id: 'b', output: 'rb' },
-      { role: 'user', content: '[image: data:image/png;base64,AAAA]' },
+      {
+        role: 'user',
+        content: [{ type: 'input_image', image_url: 'data:image/png;base64,AAAA' }],
+      },
     ]);
   });
 });
