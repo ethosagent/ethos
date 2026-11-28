@@ -24,9 +24,9 @@ import {
   buildIdleWatcher,
   buildKanban,
   buildPauseClockCorrection,
-  resolvePauseLifecycleHttp,
   buildRestartLoopGuard,
   IDLE_WATCHER_LINE,
+  resolvePauseLifecycleHttp,
 } from './builders/gateway';
 import { buildLearningReplayConfig } from './builders/learning';
 import {
