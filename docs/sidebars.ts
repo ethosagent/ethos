@@ -270,6 +270,7 @@ const sidebars: SidebarsConfig = {
               '/bot-settings',
               '/email-and-web',
               '/runtime-and-retention',
+              '/desktop',
               '/operations',
               '/learning',
               '/voice',

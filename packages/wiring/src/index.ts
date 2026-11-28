@@ -6,18 +6,13 @@ import {
   DefaultLLMProviderRegistry,
   type DefaultToolRegistry,
   markServerCompaction,
-  pressureGateTokens,
   type SummarizerFn,
   tagProviderEntry,
 } from '@ethosagent/core';
 import type { CronScheduler } from '@ethosagent/cron';
 import type { GoalRunner } from '@ethosagent/goal-runner';
 import type { TrustPolicy } from '@ethosagent/kanban-store';
-import {
-  AuthRotatingProvider,
-  anthropicContextTokens,
-  DEFAULT_MAX_OUTPUT_TOKENS,
-} from '@ethosagent/llm-anthropic';
+import { AuthRotatingProvider } from '@ethosagent/llm-anthropic';
 import type { PluginLoader } from '@ethosagent/plugin-loader';
 import { SQLiteSessionStore } from '@ethosagent/session-sqlite';
 import type { TeamRole } from '@ethosagent/tools-kanban';
@@ -42,6 +37,12 @@ import type {
 export * from './initiative-exports';
 export type { WiringContext } from './types';
 
+import {
+  anthropicContextWindowFor,
+  anthropicOutputCapFor,
+  anthropicPoolWindow,
+  serverCompactionFor,
+} from './anthropic-caps';
 import { buildAgentLoop, type JobAffinityOptions } from './build-agent-loop';
 import { buildWiringContext } from './build-context';
 import { buildInfrastructure } from './build-infrastructure';
@@ -63,7 +64,6 @@ import {
   lookupProfile,
   mergeModelProfile,
   PROVIDER_WINDOW_DEFAULTS,
-  resolveCompactionGate,
 } from './model-catalog';
 import { nativeToolsetsConfig } from './native-toolsets';
 import type { EthosObservability } from './observability/ethos-observability';
@@ -83,11 +83,6 @@ import { createUsageMeter, type UsageMeter } from './usage-meter';
 // Messaging gateway — send function type re-exported for callers
 // ---------------------------------------------------------------------------
 
-// The desktop container host, its container-name rule, the frame-pruning recorder and the step
-// table, for `ethos desktop ls | stop | prune | replay` (plan 08 Task 5.3): the CLI reaches the same
-// host, recorder and table the manager uses without importing the extensions (ARCHITECTURE.md Law 5,
-// archcheck l5-apps-through-wiring).
-export { SqliteDesktopSteps } from '@ethosagent/session-sqlite';
 // Re-exported so the in-process web-API hosts (`ethos serve`/`boot`, the
 // desktop app) can hand the screencast takeover socket its session registry
 // WITHOUT taking a direct `@ethosagent/tools-browser` dependency — which would
@@ -111,11 +106,6 @@ export {
   setCredential,
   updateCredentialPolicy,
 } from '@ethosagent/tools-browser';
-export {
-  containerNameFor,
-  createDesktopRecorder,
-  DockerDesktopHost,
-} from '@ethosagent/tools-desktop';
 export type { MessagingSendFn } from '@ethosagent/tools-messaging';
 
 // ---------------------------------------------------------------------------
@@ -1229,114 +1219,6 @@ export async function createLLM(
 }
 
 /**
- * Item 7 (D32) — the server-compaction setting for one provider entry, or
- * `undefined` when it compacts locally. Honoured only for `anthropic`: any
- * other provider with the flag gets a warning and local compaction. The
- * trigger defaults to the local gate's own threshold for the model
- * (`pressureGateTokens` over the provider's reported window, with the resolved
- * `compaction.pressure` and `compaction.maxContextTokens`), so the switch
- * changes WHO compacts, not WHEN. `windowTokens` is the window the provider
- * reports (the resolved `contextWindow`-config-or-catalog window); absent →
- * `anthropicContextTokens`, the 200K fallback.
- */
-function serverCompactionFor(
-  cfg: {
-    provider: string;
-    model: string;
-    serverCompaction?: boolean;
-    serverCompactionTriggerTokens?: number;
-  },
-  config: WiringConfig,
-  log: Logger,
-  windowTokens: number | undefined,
-): ServerCompactionSetting | undefined {
-  if (cfg.serverCompaction !== true) return undefined;
-  if (cfg.provider !== 'anthropic') {
-    log.warn(
-      `providers: serverCompaction is honoured only on an anthropic entry; the "${cfg.provider}" ` +
-        'entry compacts locally.',
-    );
-    return undefined;
-  }
-  const profile = mergeModelProfile(
-    lookupProfile(cfg.provider, cfg.model),
-    config.models?.[`${cfg.provider}/${cfg.model}`],
-  );
-  const triggerTokens =
-    cfg.serverCompactionTriggerTokens ??
-    pressureGateTokens(
-      windowTokens ?? anthropicContextTokens(cfg.model),
-      resolveCompactionGate(profile, config.compaction)?.pressure,
-      config.compaction?.maxContextTokens,
-      profile?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-    );
-  return { triggerTokens, triggerCapFor: anthropicTriggerCapFor(config) };
-}
-
-/** What `serverCompactionFor` hands the provider: the trigger for the entry's
- *  own model, and the bound a `modelOverride` to another model clamps it to. */
-interface ServerCompactionSetting {
-  triggerTokens: number;
-  triggerCapFor: (model: string) => number;
-}
-
-/**
- * V5-6 — the most a server-compaction trigger may be for a `modelOverride`:
- * the local gate's threshold for THAT model (`pressureGateTokens` over its
- * catalog window, its resolved pressure, the global ceiling and its output
- * cap — the reserve `evaluateGate` takes). `AnthropicProvider.triggerFor`
- * sends `min(trigger, cap)`, so an explicit trigger that already fits the
- * override is kept and only a larger one is lowered. Pinned by
- * __tests__/anthropic-context-window-catalog.test.ts.
- */
-function anthropicTriggerCapFor(config: WiringConfig): (model: string) => number {
-  return (model) => {
-    const profile = mergeModelProfile(
-      lookupProfile('anthropic', model),
-      config.models?.[`anthropic/${model}`],
-    );
-    return pressureGateTokens(
-      anthropicContextWindowFor(model) ?? anthropicContextTokens(model),
-      resolveCompactionGate(profile, config.compaction)?.pressure,
-      config.compaction?.maxContextTokens,
-      profile?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-    );
-  };
-}
-
-/**
- * The output cap `AnthropicProvider` sends for a `CompletionOptions.modelOverride`
- * naming another Claude model: the same catalog-then-config merge the entry's
- * own `maxOutputTokens` gets, keyed on the overriding model. Without it an
- * override inherited the configured model's cap (Opus 128000 → Haiku 4.5,
- * whose cap is 64000). Pinned by __tests__/anthropic-output-cap-catalog.test.ts.
- */
-function anthropicOutputCapFor(config: WiringConfig): (model: string) => number | undefined {
-  return (model) =>
-    mergeModelProfile(lookupProfile('anthropic', model), config.models?.[`anthropic/${model}`])
-      ?.maxOutputTokens;
-}
-
-/**
- * The context window `AnthropicProvider` scales the server-compaction trigger
- * by for a `CompletionOptions.modelOverride` naming another Claude model: the
- * model catalog's window for it. Pinned by
- * __tests__/anthropic-context-window-catalog.test.ts.
- */
-function anthropicContextWindowFor(model: string): number | undefined {
-  return lookupContextWindow('anthropic', model);
-}
-
-/**
- * The window the rotation pool reports: the same `contextWindow` config >
- * catalog precedence `resolveOne` applies through `resolveContextWindow`
- * (hosted Anthropic is never probed). Absent → the provider's 200K fallback.
- */
-function anthropicPoolWindow(config: WiringConfig): number | undefined {
-  return config.contextWindow ?? lookupContextWindow('anthropic', config.model);
-}
-
-/**
  * Registry-aware LLM creation — used internally by `createAgentLoop` after
  * plugins have loaded. Falls through to the registry for each provider name,
  * so plugin-contributed providers participate in chained failover.
@@ -1879,11 +1761,7 @@ export interface CreateAgentLoopResult extends InitiativeResult {
    * `world.enabled`.
    */
   worlds?: Pick<import('./worlds').WorldRuntime, 'service' | 'schema' | 'configService'>;
-  /**
-   * The desktop manager's view registry (plan 08 D18), borrowed by the web-api's live-view lane
-   * and `desktop.*` RPCs: the ONE manager `composeAllTools` created, closed by `dispose()`. Absent
-   * unless `desktop.enabled` with an image.
-   */
+  /** The desktop manager's view registry (plan 08 D18), borrowed by web-api; `dispose()` closes it. */
   desktopViews?: import('@ethosagent/tools-desktop').DesktopViewRegistry;
   /** Durable background-job store — present only when the background subsystem is
    *  enabled for this loop. Shared with the gateway/Tasks surface. */
@@ -2371,22 +2249,8 @@ export {
   type TestDecisionProviderOptions,
   testDecisionProvider,
 } from './decision-test';
-// Desktop eval rig (plan 08 Task 8.2): `ethos eval desktop` composes through here (apps may not import
-// extensions); the suite helpers are re-exported for the same reason.
-export {
-  buildReport,
-  createDesktopEvalRig,
-  type DesktopEvalRig,
-  type DesktopEvalRigDeps,
-  type DesktopEvalRunner,
-  type DesktopReport,
-  type DesktopTask,
-  type DesktopTaskResult,
-  formatReport,
-  loadDesktopTasks,
-  metricsJsonl,
-  runDesktopSuite,
-} from './eval-desktop';
+// Desktop re-exports (plan 08 Tasks 5.3, 8.2) live in ./desktop-exports.
+export * from './desktop-exports';
 export type { ModelSource, ModelTarget, ResolveModelInput } from './model-resolver';
 // Re-export the resolver so callers don't need a separate import.
 export { resolveModelTarget } from './model-resolver';

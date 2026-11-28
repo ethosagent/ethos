@@ -279,6 +279,25 @@ export function buildPauseLifecycleHttp(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
+/**
+ * `buildPauseLifecycleHttp` plus the env overrides: ETHOS_ORCHESTRATOR_URL /
+ * ETHOS_ORCHESTRATOR_TOKEN win over the yaml value, same precedence as
+ * ETHOS_PUBLIC_URL over webBaseUrl.
+ */
+export function resolvePauseLifecycleHttp(
+  kv: Record<string, string>,
+): NonNullable<EthosConfig['pauseLifecycle']>['http'] | undefined {
+  const built = buildPauseLifecycleHttp(kv);
+  const url = process.env.ETHOS_ORCHESTRATOR_URL ?? built?.url;
+  const token = process.env.ETHOS_ORCHESTRATOR_TOKEN ?? built?.token;
+  if (!built && url === undefined && token === undefined) return undefined;
+  return {
+    ...built,
+    ...(url !== undefined ? { url } : {}),
+    ...(token !== undefined ? { token } : {}),
+  };
+}
+
 const MAX_DECLINE_MESSAGE_CHARS = 500;
 
 export function buildChannelFilter(

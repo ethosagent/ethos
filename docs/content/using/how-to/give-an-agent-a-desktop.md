@@ -49,7 +49,7 @@ desktop.enabled: true
 desktop.image: 127.0.0.1:41873/ethos-desktop@sha256:<64-hex-digits>
 ```
 
-Or open Settings, Execution, desktop in the web app and set the same keys there. The other keys (resolution, limits, step budget, recording retention) and their defaults are in the [config.yaml reference](../reference/config-yaml/runtime-and-retention.md#desktop). A malformed value or an unpinned image is a config error that keeps the whole group off.
+Or open Settings, Execution, desktop in the web app and set the same keys there. The other keys (resolution, limits, step budget, recording retention) and their defaults are in the [config.yaml reference](../reference/config-yaml/desktop.md#desktop). A malformed value or an unpinned image is a config error that keeps the whole group off.
 
 ## 3. Opt a personality in
 
@@ -114,7 +114,7 @@ To measure a model on desktop tasks, run `ethos eval desktop`.
 | Injection in on-screen text | The screen text is read with OCR (optical character recognition), wrapped as untrusted and scanned. A hit puts the run in guarded mode, where every action that changes something asks for approval. |
 | Bounded runs | 80 actions and 30 minutes per run by default. Old screenshots drop out of the model's context. |
 
-Each guarantee and the test that pins it: [tools-desktop README](https://github.com/ethosagent/ethos/blob/main/extensions/tools-desktop/README.md).
+Each guarantee and the test that pins it: [tools-desktop GUARANTEES](https://github.com/ethosagent/ethos/blob/main/extensions/tools-desktop/GUARANTEES.md).
 
 ## Limits
 
@@ -149,6 +149,6 @@ Each guarantee and the test that pins it: [tools-desktop README](https://github.
 
 ## See also
 
-- [config.yaml: desktop keys](../reference/config-yaml/runtime-and-retention.md#desktop)
+- [config.yaml: desktop keys](../reference/config-yaml/desktop.md#desktop)
 - [Set up approval gates](set-up-approval-gates.md)
 - [Use the web dashboard](use-web-dashboard.md)

@@ -25,9 +25,10 @@ import type {
 } from '@ethosagent/types';
 import { createApprovalPostureGuard } from './agent-loop/approval-posture';
 import { budgetGuardEvents, checkTurnBudgets, updateDenialStreak } from './agent-loop/budgets';
-import { compactSession, type ManualCompactionResult } from './agent-loop/manual-compact';
+import { compactForLoop } from './agent-loop/loop-compact';
+import type { ManualCompactionResult } from './agent-loop/manual-compact';
 import { applySamplingDefaults, type ModelSamplingDefaults } from './agent-loop/sampling';
-import { historyLimitFor, withSmallWindow } from './agent-loop/small-window';
+import { withSmallWindow } from './agent-loop/small-window';
 import { assembleContext, type MemoryPrefetchGate } from './agent-loop/stages/context-assembly';
 import { recoverFromOverflow } from './agent-loop/stages/overflow-recovery';
 import {
@@ -53,9 +54,9 @@ import type { LoopDeps } from './agent-loop/turn-context';
 import { TurnDecisions, withDecisionEvents } from './agent-loop/turn-decisions';
 import { buildTurnEndCtx, maybeConsolidateAtTurnEnd } from './agent-loop/turn-end';
 import { emptyModelResolution } from './agent-loop/turn-model';
-import { meteredFor, withSessionKeyScope } from './agent-loop/usage-charges';
+import { meteredFor } from './agent-loop/usage-charges';
 import {
-  ageRunImages,
+  ageRunImagesInPlace,
   DEFAULT_RUN_IMAGE_WINDOW,
   type RunImageWindow,
 } from './agent-loop/vision-aging';
@@ -608,25 +609,12 @@ export class AgentLoop {
     };
   }
 
-  /** Manual `/compact` — force a compaction outside a turn (delegates to
-   *  `compactSession`; the wired summarizer, if any, comes from `llmHandle`). */
+  /** Manual `/compact` outside a turn (agent-loop/loop-compact.ts). */
   async compact(
     sessionKey: string,
     opts: { instructions?: string; personalityId?: string } = {},
   ): Promise<ManualCompactionResult> {
-    const summarizer = this.llmHandle?.summarize;
-    const deps: Parameters<typeof compactSession>[0] = {
-      session: this.session,
-      personalities: this.personalities,
-      historyLimit: this.historyLimit,
-      historyLimitFor: historyLimitFor(this.deps), // the personality's own (small-window.ts)
-      minTailUserMessages: this.compaction?.minTailUserMessages,
-      ...(summarizer ? { summarizer } : {}),
-      ...(this.observability ? { observability: this.observability } : {}),
-    };
-    const run = () => compactSession(deps, sessionKey, opts);
-    if (!this.usage) return run(); // §5.2 — else a metered summarizer bills this session, uncharged
-    return withSessionKeyScope(this.session, sessionKey, this.platform, run);
+    return compactForLoop(this.deps, sessionKey, opts);
   }
 
   /** Dependency bag passed to extracted stage functions. */
@@ -936,9 +924,7 @@ export class AgentLoop {
       // so breaking keeps the history valid.
       if (yield* budgetGuardEvents(checkBudgets(), budgetCounters)) break;
 
-      // D9 — in place: stages and cache breakpoints hold this array.
-      const aged = ageRunImages(llmMessages, opts.runImageWindow ?? this.runImageWindow);
-      if (aged !== llmMessages) llmMessages.splice(0, llmMessages.length, ...aged);
+      ageRunImagesInPlace(llmMessages, opts.runImageWindow ?? this.runImageWindow); // D9
 
       // Stage: Stream one LLM call
       const stepResult = yield* streamStep(streamDeps, stepCtx(), tierEscalationRef);

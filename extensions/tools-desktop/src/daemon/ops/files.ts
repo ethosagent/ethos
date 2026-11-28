@@ -38,7 +38,7 @@ export async function filePutOp(ctx: Ctx, args: Args): Promise<Record<string, un
 
 /**
  * Resolves `name` inside Outbox. Enforced here, and pinned by
- * src/daemon/__tests__/desktopd.test.ts: `..` segments are refused, absolute
+ * src/daemon/__tests__/desktopd-files.test.ts: `..` segments are refused, absolute
  * paths must already sit under Outbox, and every component is lstat'ed so a
  * symlink anywhere on the path is refused. Hard links and a swap between the
  * lstat and the read (a race with an app running as the same user) are not

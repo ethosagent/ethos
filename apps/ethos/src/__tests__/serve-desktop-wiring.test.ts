@@ -24,8 +24,8 @@ describe('in-process hosts wire the desktop live-view lane', () => {
 
   it('serve.ts attaches and closes the desktop lane beside the others', () => {
     const src = readServeSources();
-    expect(src).toContain('created.desktopSocket.attach(server);');
-    expect(src).toContain('created.desktopSocket.close(),');
+    expect(src).toContain('lanes.desktopSocket.attach(server);');
+    expect(src).toContain('lanes.desktopSocket.close(),');
   });
 
   it('boot.ts attaches and closes it through the shared buildServeWebApi', () => {

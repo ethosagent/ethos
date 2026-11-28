@@ -23,13 +23,12 @@ import {
 } from '../components/chat/PersonalityBar';
 import type { RunSurface } from '../components/chat/RunCard';
 import { StatusLine } from '../components/chat/StatusLine';
-import { DesktopMode } from '../components/desktop/DesktopMode';
+import { DesktopChatStage } from '../components/desktop/DesktopChatStage';
 import { DesktopToggle } from '../components/desktop/DesktopToggle';
-import { DESKTOP_PARAM } from '../components/desktop/desktop-view';
-import { useDesktopStatus } from '../components/desktop/useDesktopSession';
+import { useChatDesktop } from '../components/desktop/useChatDesktop';
 import { useConfig } from '../features/config/api/queries';
-import { useGoalCreate } from '../features/goals/api/mutations';
 import { useGoalDetection } from '../features/goals/useGoalDetection';
+import { useGoalIntakeActions } from '../features/goals/useGoalIntakeActions';
 import { usePersonalityGet } from '../features/personalities/api/queries';
 import { sessionKeys } from '../features/sessions/api/keys';
 import { useSessionRenameFromChat } from '../features/sessions/api/mutations';
@@ -68,7 +67,6 @@ import { useNewSessionModal } from '../hooks/useNewSessionModal';
 import { type AttachmentPreview, placeholderPreview, readPreviewData } from '../lib/attachments';
 import { isTurnBusy } from '../lib/chat-reducer';
 import { retryTurnText } from '../lib/chat-retry';
-import { transcriptHasDesktopFrame } from '../lib/desktop-frame';
 import { INCOGNITO_PARAM, INCOGNITO_PLACEHOLDER } from '../lib/incognito';
 import { clearLastSessionId, setLastSessionId } from '../lib/lastSession';
 import { buildNewSessionPath } from '../lib/newSessionPicker';
@@ -144,7 +142,6 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
   const { notification } = AntApp.useApp();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const createGoal = useGoalCreate();
   const { openNewSessionModal } = useNewSessionModal();
 
   // Pre-fetch the session key from the URL param so we can thread it into
@@ -437,6 +434,7 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
 
   const { intakeOpen, setIntakeOpen, detectedMessage, restatedGoal, openIntake } =
     useGoalDetection();
+  const goalIntake = useGoalIntakeActions(personalityId, () => setIntakeOpen(false));
 
   const handleAttach = useCallback((files: File[]) => {
     const placeholders = files.map((file) => ({ file, preview: placeholderPreview(file) }));
@@ -530,42 +528,6 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
       if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
     }
     setPendingAttachments([]);
-  };
-
-  const handleGoalQuickStart = async (goalText: string) => {
-    setIntakeOpen(false);
-    const { goal } = await createGoal.mutateAsync({ personalityId, goalText });
-    navigate(`/goals/${goal.id}`);
-  };
-
-  const handleGoalConfiguredRun = async (config: {
-    goalText: string;
-    checks: Array<{ description: string; command?: string }>;
-    rubric: Array<{ description: string; weight: number }>;
-    boundaries: string;
-    costLimit: number;
-    trials: number;
-    maxToolCallsPerTurn: number;
-    maxIdenticalToolCalls: number;
-    maxRecoveryAttempts: number;
-    allowDangerousToolCalls: boolean;
-  }) => {
-    setIntakeOpen(false);
-    const goalText = config.boundaries.trim()
-      ? `${config.goalText}\n\nBoundaries: ${config.boundaries.trim()}`
-      : config.goalText;
-    const { goal } = await createGoal.mutateAsync({
-      personalityId,
-      goalText,
-      acceptanceCriteria: { checks: config.checks, rubric: config.rubric },
-      maxAttempts: config.trials,
-      maxCostUsd: config.costLimit,
-      maxToolCallsPerTurn: config.maxToolCallsPerTurn,
-      maxIdenticalToolCalls: config.maxIdenticalToolCalls,
-      maxRecoveryAttempts: config.maxRecoveryAttempts,
-      allowDangerousToolCalls: config.allowDangerousToolCalls,
-    });
-    navigate(`/goals/${goal.id}`);
   };
 
   const handleGoalRunDirect = () => {
@@ -828,29 +790,16 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
     [state.messages, voiceTier, voiceTranscript],
   );
 
-  // Plan 08 Task 6.5 — the desktop view. The toggle exists only when this
-  // session has a desktop: `desktop.status` answered (a 404 is "none"), or a
-  // `desktop_frame` tool result already arrived in this transcript. The open
-  // state is `?desktop=1`, so the drawer's "Open desktop" and this toggle are
-  // the same switch.
-  const desktopStatus = useDesktopStatus(currentSessionId ?? undefined, false);
-  const sawDesktopFrame = useMemo(
-    () =>
-      transcriptHasDesktopFrame([...messages, ...(state.currentTurn ? [state.currentTurn] : [])]),
+  // Plan 08 Task 6.5 — the desktop view (`useChatDesktop`).
+  const turns = useMemo(
+    () => [...messages, ...(state.currentTurn ? [state.currentTurn] : [])],
     [messages, state.currentTurn],
   );
-  const hasDesktop =
-    desktopStatus.isSuccess || sawDesktopFrame || pendingDesktopTakeover !== undefined;
-  const desktopOpen = hasDesktop && currentSessionId && searchParams.get(DESKTOP_PARAM) === '1';
-  const setDesktopOpen = useCallback(
-    (open: boolean) => {
-      const next = new URLSearchParams(searchParams);
-      if (open) next.set(DESKTOP_PARAM, '1');
-      else next.delete(DESKTOP_PARAM);
-      setSearchParams(next);
-    },
-    [searchParams, setSearchParams],
-  );
+  const { hasDesktop, desktopOpen, setDesktopOpen } = useChatDesktop({
+    sessionId: currentSessionId,
+    turns,
+    takeoverPending: pendingDesktopTakeover !== undefined,
+  });
 
   // A real toggle: the composer glyph both starts the call and ends it. The
   // strip's hang-up button and Esc stay the primary way out — this is the
@@ -1042,23 +991,14 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
     );
   }
 
-  // Plan 08 Task 6.5 — the desktop stage replaces the chat column (the same
-  // stage-swap as the takeover above). An approval for a desktop action keeps
-  // its own modal on top of it.
   if (desktopOpen && currentSessionId) {
     return (
-      <ConfigProvider theme={personalityTheme(personalityId)}>
-        <div className="chat-tab chat-tab-call">
-          <DesktopMode
-            key={currentSessionId}
-            sessionId={currentSessionId}
-            onBackToChat={() => setDesktopOpen(false)}
-          />
-          {pendingApproval ? (
-            <ApprovalModal key={pendingApproval.approvalId} request={pendingApproval} />
-          ) : null}
-        </div>
-      </ConfigProvider>
+      <DesktopChatStage
+        sessionId={currentSessionId}
+        personalityId={personalityId}
+        pendingApproval={pendingApproval}
+        onBackToChat={() => setDesktopOpen(false)}
+      />
     );
   }
 
@@ -1178,8 +1118,8 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
         onClose={() => setIntakeOpen(false)}
         userMessage={detectedMessage}
         restatedGoal={restatedGoal}
-        onQuickStart={(g) => void handleGoalQuickStart(g)}
-        onConfiguredRun={(c) => void handleGoalConfiguredRun(c)}
+        onQuickStart={(g) => void goalIntake.quickStart(g)}
+        onConfiguredRun={(c) => void goalIntake.configuredRun(c)}
       />
       {pendingApproval ? (
         <ApprovalModal key={pendingApproval.approvalId} request={pendingApproval} />

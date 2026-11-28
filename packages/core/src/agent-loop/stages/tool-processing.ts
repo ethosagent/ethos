@@ -23,7 +23,6 @@ import type {
 import type { ContextStore } from '../../context-store';
 import { redactArgs } from '../../dry-run';
 import type { AgentLoopObservability } from '../../observability/agent-loop-observability';
-import { SimpleCompletionImpl } from '../../simple-completion';
 import { extractFilePath } from '../extract-file-path';
 import { capIngestedResult } from '../ingestion-cap';
 import { checkMcpEnabled, checkMcpRejectArgs } from '../mcp-policy';
@@ -35,7 +34,6 @@ import { recordSkillInvoked } from '../skill-telemetry';
 import { drainSteerEntries, persistSteer, type SteerVision, steerContentBlocks } from '../steer';
 import { recordEscalation, type TierEscalationRef } from '../tier-escalation';
 import { toolCostFields } from '../tool-cost';
-import { toolsetNarrowingOf } from '../toolset-narrowing';
 import type { WatcherTap } from '../turn-context';
 import { approverSinkOf, type TurnDecisions } from '../turn-decisions';
 import type { TurnUsageCharges } from '../usage-charges';
@@ -51,6 +49,7 @@ import { redactToolResultSecrets } from './result-redaction';
 import { persistReturnDirect } from './return-direct';
 import type { ScriptToolBridge } from './script-tool-bridge';
 import type { CompletedToolCall, UsageSink } from './stream-step';
+import { buildToolCtxBase } from './tool-context-base';
 import {
   emitToolRejection,
   rejectAbortedCall,
@@ -202,60 +201,7 @@ export async function* processTools(
     deps.sessionReadMtimes.set(ctx.sessionKey, sessionMtimes);
   }
 
-  const toolCtxBase = {
-    sessionId: ctx.sessionId,
-    sessionKey: ctx.sessionKey,
-    platform: deps.platform,
-    workingDir: ctx.workingDir,
-    agentId: ctx.opts.agentId,
-    rootSessionKey: ctx.opts.rootSessionKey ?? ctx.sessionKey,
-    // No `?? sessionKey` fallback (unlike rootSessionKey) — jobId must stay
-    // undefined for a foreground turn (D22).
-    ...(ctx.opts.jobId !== undefined ? { jobId: ctx.opts.jobId } : {}),
-    ...(ctx.opts.reviewOfJobId !== undefined ? { reviewOfJobId: ctx.opts.reviewOfJobId } : {}),
-    ...(ctx.opts.roomAudience !== undefined ? { roomAudience: ctx.opts.roomAudience } : {}),
-    ...(ctx.opts.initiator !== undefined ? { initiator: ctx.opts.initiator } : {}),
-    ...toolsetNarrowingOf(ctx.allowedTools, ctx.filterOpts.excludeTools),
-    origin: ctx.opts.origin,
-    ...(ctx.opts.a2aDelegation ? { a2aDelegation: ctx.opts.a2aDelegation } : {}),
-    personalityId: ctx.personality.id,
-    memoryScopeId: ctx.memScopeId,
-    ...(ctx.userScopeId ? { userScopeId: ctx.userScopeId } : {}),
-    ...(deps.teamId !== undefined && { teamId: deps.teamId }),
-    ...(ctx.opts.dryRun ? { dryRun: true as const } : {}),
-    currentTurn: ctx.turnCount,
-    messageCount: ctx.baseMessageCount + ctx.turnCount,
-    abortSignal: ctx.abortSignal,
-    emit: (event: {
-      type: 'progress';
-      toolName: string;
-      message: string;
-      percent?: number;
-      audience?: 'internal' | 'user' | 'dashboard';
-    }) => {
-      pushLiveEvent({
-        type: 'tool_progress',
-        toolName: event.toolName,
-        message: event.message,
-        ...(event.percent !== undefined && { percent: event.percent }),
-        audience: event.audience ?? 'internal',
-      });
-    },
-    resultBudgetChars: deps.resultBudgetChars,
-    readMtimes: sessionMtimes,
-    ...(scopedStorage ? { storage: scopedStorage } : {}),
-    ...(ctx.personality.safety?.network ? { networkPolicy: ctx.personality.safety.network } : {}),
-    ...ctx.contextStore.asContextMethods(),
-    llm: new SimpleCompletionImpl(
-      deps.llm,
-      ctx.effectiveModel,
-      ({ input, output }) => {
-        ctx.usageSink.llmInputTokens += input;
-        ctx.usageSink.llmOutputTokens += output;
-      },
-      ctx.providerEntry,
-    ),
-  };
+  const toolCtxBase = buildToolCtxBase(deps, ctx, pushLiveEvent, sessionMtimes, scopedStorage);
 
   // tools-as-code-api Lane B — attach the per-turn bridge to this batch's
   // ToolContext. `bind` reads the context lazily so the bridge sees the final

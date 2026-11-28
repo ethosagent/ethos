@@ -24,7 +24,7 @@ import {
   buildIdleWatcher,
   buildKanban,
   buildPauseClockCorrection,
-  buildPauseLifecycleHttp,
+  resolvePauseLifecycleHttp,
   buildRestartLoopGuard,
   IDLE_WATCHER_LINE,
 } from './builders/gateway';
@@ -1343,22 +1343,7 @@ export function parseConfigYaml(src: string): EthosConfig {
   const world = buildWorld(worldKv, worldWarnings);
   const nodes = buildNodes(nodesKv);
   const pauseClockCorrection = buildPauseClockCorrection(pauseClockCorrectionKv);
-  // ETHOS_ORCHESTRATOR_URL / ETHOS_ORCHESTRATOR_TOKEN win over the yaml value,
-  // same precedence as ETHOS_PUBLIC_URL over webBaseUrl below.
-  const pauseLifecycleHttpBuilt = buildPauseLifecycleHttp(pauseLifecycleHttpKv);
-  const pauseLifecycleHttpUrl = process.env.ETHOS_ORCHESTRATOR_URL ?? pauseLifecycleHttpBuilt?.url;
-  const pauseLifecycleHttpToken =
-    process.env.ETHOS_ORCHESTRATOR_TOKEN ?? pauseLifecycleHttpBuilt?.token;
-  const pauseLifecycleHttp =
-    pauseLifecycleHttpBuilt ||
-    pauseLifecycleHttpUrl !== undefined ||
-    pauseLifecycleHttpToken !== undefined
-      ? {
-          ...pauseLifecycleHttpBuilt,
-          ...(pauseLifecycleHttpUrl !== undefined ? { url: pauseLifecycleHttpUrl } : {}),
-          ...(pauseLifecycleHttpToken !== undefined ? { token: pauseLifecycleHttpToken } : {}),
-        }
-      : undefined;
+  const pauseLifecycleHttp = resolvePauseLifecycleHttp(pauseLifecycleHttpKv);
   // ETHOS_CRON_FIRE_URL wins over the yaml value, same precedence as
   // ETHOS_ORCHESTRATOR_URL over the pauseLifecycle url above. Deliberately NOT
   // derived from ETHOS_PUBLIC_URL (N2): a public URL answers "what is this

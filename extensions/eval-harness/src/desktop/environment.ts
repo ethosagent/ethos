@@ -10,7 +10,7 @@ import { type ApprovalObservation, runVerifier } from './verify';
 // key `eval:desktop:<runId>:<id>` through `loop.run`, drained to exhaustion
 // (extensions/gateway/src/__tests__/turn-tail.test.ts). Setup steps become `eval_setup` ops, the
 // verifiers run through `eval_check`, and the container is stopped whether the task passed, failed or
-// crashed. Pinned by src/desktop/__tests__/environment.test.ts and the docker IT in src/desktop/__tests__/it/.
+// crashed. Pinned by src/desktop/__tests__/environment*.test.ts and the docker IT in src/desktop/__tests__/it/.
 //
 // The desktop tools key their container by `ToolContext.sessionId`, which is the session store's id (a random
 // UUID in production), not the session key. The id is unknown until the loop creates the session, so setup

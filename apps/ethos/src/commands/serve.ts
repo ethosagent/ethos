@@ -148,6 +148,7 @@ import {
   resolveWebHost,
   resolveWebPort,
 } from './serve-helpers';
+import { attachWebLanes, closeWebLanes } from './serve-lanes';
 import {
   closeListener,
   formatNonLoopbackNotice,
@@ -1481,22 +1482,8 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     WEB_PORT_FALLBACK_ATTEMPTS,
     webHost,
   );
-  // Talk-mode's persistent binary lane (`GET /voice/ws`). Same server, same
-  // auth cookie; unattached it simply 404s and the browser uses the batch RPCs.
   shareLinks.host.bind.port = port;
-  created.voiceSocket.attach(server);
-  // The wake-satellite lane (`GET /satellite/ws`). Shares the upgrade router
-  // with the voice lane above, so attach order does not matter and neither
-  // path can swallow the other's upgrade.
-  created.satelliteSocket.attach(server);
-  // The browser-takeover screencast lane (`GET /browser/takeover/ws`). Third
-  // path on the same upgrade router; unattached it never upgrades at all, so
-  // the takeover panel would sit on a socket that only ever errors.
-  created.takeoverSocket.attach(server);
-  // The desktop live-view lane (`GET /desktop/vnc/ws`, plan 08 Task 6.2): the same upgrade router.
-  // Unattached, the desktop view's socket never upgrades and the view shows "unavailable".
-  created.desktopSocket.attach(server);
-  created.nodeSocket?.attach(server);
+  attachWebLanes(created, server);
   console.log('');
   const displayHost = webHost === '0.0.0.0' ? 'localhost' : webHost;
   console.log(`ethos web UI listening on http://${displayHost}:${port}`);
@@ -1519,13 +1506,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // may have walked forward on EADDRINUSE.
   const exposureNotice = formatNonLoopbackNotice(webHost, port, config.webBaseUrl);
   if (exposureNotice) console.warn(exposureNotice);
-  webShutdown = () =>
-    Promise.all([
-      created.voiceSocket.close(),
-      created.satelliteSocket.close(),
-      created.takeoverSocket.close(),
-      created.desktopSocket.close(),
-    ]).then(() => closeListener(server));
+  webShutdown = () => closeWebLanes(created).then(() => closeListener(server));
   // F06 — run by `cleanup` once the listener is down. It also takes down the
   // team loops the web API built.
   webDispose = () => created.dispose();

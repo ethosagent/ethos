@@ -46,6 +46,7 @@ const JSON_EXEMPT: Record<string, string> = {
   'serve-helpers': 'internal helper of serve, no CLI output',
   'serve-listen': 'internal helper of serve (long-running)',
   'serve-loop': 'internal helper of serve, no CLI output',
+  'serve-lanes': 'internal helper of serve (long-running)',
   'serve-util': 'internal helper of serve, no CLI output',
   'serve-web-api': 'internal helper of serve, no CLI output',
   _shared: 'constants shared by serve, gateway and boot, no CLI output',

@@ -1,13 +1,9 @@
+import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { SessionStreamBuffer } from '@ethosagent/agent-bridge';
 import { AgentMesh, defaultRegistryPath } from '@ethosagent/agent-mesh';
 import { parseConfigYaml, resolveSecretRef, type VoiceBargeInTuning } from '@ethosagent/config';
-import {
-  type AgentLoop,
-  clarifyUnresolvedMessage,
-  privateChatSetFrom,
-  satelliteLaneKey,
-} from '@ethosagent/core';
+import { type AgentLoop, privateChatSetFrom, satelliteLaneKey } from '@ethosagent/core';
 import type { CronScheduler } from '@ethosagent/cron';
 import {
   DashboardRefreshScheduler,
@@ -21,15 +17,14 @@ import { type SkillsInjector, SkillsLibrary } from '@ethosagent/skills';
 import { FileSecretsResolver, FsStorage } from '@ethosagent/storage-fs';
 import { McpJsonStore, type McpManager } from '@ethosagent/tools-mcp';
 import { buildDashboardTools } from '@ethosagent/tools-ui';
-import {
-  type BackgroundJob,
-  EthosError,
-  type JobRunnerRegistry,
-  type JobStore,
-  type RunUpdateDigest,
-  type SecretsResolver,
-  type SessionStore,
-  type Storage,
+import type {
+  BackgroundJob,
+  JobRunnerRegistry,
+  JobStore,
+  RunUpdateDigest,
+  SecretsResolver,
+  SessionStore,
+  Storage,
 } from '@ethosagent/types';
 import type { ActivityEvent, SseEvent } from '@ethosagent/web-contracts';
 import {
@@ -49,13 +44,11 @@ import {
 } from '@ethosagent/wiring';
 import type { NodeHub } from '@ethosagent/wiring/nodes';
 import type { Hono } from 'hono';
-import {
-  createTakeoverSocket,
-  type TakeoverSessionRegistry,
-  type TakeoverSocket,
-} from './browser/takeover-socket';
+import { createTakeoverLane } from './browser/takeover-lane';
+import type { TakeoverSessionRegistry, TakeoverSocket } from './browser/takeover-socket';
+import { createDesktopLane } from './desktop/attach';
 import type { DesktopViewRegistry } from './desktop/registry';
-import { createDesktopVncSocket, type DesktopVncSocket } from './desktop/vnc-socket';
+import type { DesktopVncSocket } from './desktop/vnc-socket';
 import { formatRunHandBack } from './features/chat/handback';
 import { resolveJobSessionId } from './features/chat/job-session';
 import { ChatRepository } from './features/chat/repository';
@@ -106,7 +99,6 @@ import { CronService } from './services/cron.service';
 import { createLiveDeliveryTargetWorld } from './services/cron-delivery-targets';
 import { DecisionsService } from './services/decisions.service';
 import { DeliveriesService } from './services/deliveries.service';
-import { DesktopService } from './services/desktop.service';
 import { DigestService } from './services/digest.service';
 import { createDiscoveredChatStore } from './services/discovered-chats';
 import { DocumentsService } from './services/documents.service';
@@ -949,6 +941,11 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // THE cookie check (session id OR raw token, D4). Shared by every HTTP auth
   // middleware and the three WebSocket lanes — no other site compares cookies.
   const verifyAuthCookie = createCookieVerifier({ tokens, sessions: webSessions });
+  // The upgrade-request credential check every WebSocket lane shares.
+  const authenticateCookie = async (req: IncomingMessage): Promise<boolean> => {
+    const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
+    return cookie ? verifyAuthCookie(cookie) : false;
+  };
   const sessionsRepo = new SessionsRepository(opts.sessionStore, opts.contextLog);
   const chatRepo = new ChatRepository(opts.sessionStore);
   const completionsRepo = new CompletionsRepository(opts.sessionStore);
@@ -1569,10 +1566,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
           },
         }
       : {}),
-    authenticate: async (req) => {
-      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
-      return cookie ? verifyAuthCookie(cookie) : false;
-    },
+    authenticate: authenticateCookie,
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
   // The wake-satellite lane (`GET /satellite/ws`). Same process, same cookie,
@@ -1633,10 +1627,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
           }
         : {}),
     }),
-    authenticate: async (req) => {
-      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
-      return cookie ? verifyAuthCookie(cookie) : false;
-    },
+    authenticate: authenticateCookie,
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
   const wakeRoutesService = new WakeRoutesService({
@@ -2013,82 +2004,21 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       : undefined;
   if (nodeLane) disposers.push('node lane', () => nodeLane.close());
 
-  // The screencast takeover lane (B3). Same cookie, same Origin policy and the
-  // same upgrade router as the voice lane. Mounted unconditionally: a lane the
-  // registry cannot resolve refuses with a sentence naming the reason, and a
-  // path that simply 404s tells a viewer nothing about WHY it cannot drive the
-  // browser. Hand-back is `ClarifyBridge.respond` — the same call the chat
-  // card's button makes through `clarify.respond`, so the two ways out of a
-  // takeover converge on one resolution path rather than two teardowns.
-  const takeoverSocket = createTakeoverSocket({
+  // The screencast takeover lane (B3): same cookie, Origin policy and upgrade router as the voice lane.
+  const takeoverSocket = createTakeoverLane({
     ...(opts.browserTakeoverSessions ? { sessions: opts.browserTakeoverSessions } : {}),
-    // Not conditional on the bridge, because the lane's `handback` is not
-    // optional: `closed: handed_back` is only ever sent after this reports
-    // `resolved: true`, and a process that cannot resolve says so with
-    // `handback_failed` rather than reporting a hand-back nothing performed. A
-    // deployment with no `ClarifyBridge` has no clarify to park on either, so
-    // that branch is unreachable in practice — it exists so the impossible
-    // case is loud.
-    //
-    // The evidence is `ClarifyBridge.respond`'s own return value
-    // (`ClarifyRespondOutcome`), not an inference drawn around the call. This
-    // used to route through a `respondAndConfirm` helper that registered an
-    // `onResolved` listener and tested object identity against the response it
-    // had just passed in — which read a FIRST-WRITER-WINS discard as success,
-    // because the bridge notifies listeners with the caller's own object even
-    // when it throws that answer away. `resolved` now comes from the branch
-    // that made the decision.
-    handback: async (requestId: string) => {
-      // Read per call: during onboarding the bridge arrives with `bindAgentLoop`.
-      const clarifyBridge = agentLoop.clarifyBridge;
-      if (!clarifyBridge) {
-        return {
-          resolved: false as const,
-          reason: 'this Ethos process has no clarify bridge to resolve the takeover',
-        };
-      }
-      clarifyBridge.recordPresence('web');
-      const outcome = await clarifyBridge.respond({
-        requestId,
-        answer: 'handed back',
-        source: 'user',
-      });
-      return outcome.resolved
-        ? { resolved: true as const }
-        : { resolved: false as const, reason: clarifyUnresolvedMessage(outcome.reason) };
-    },
-    authenticate: async (req) => {
-      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
-      return cookie ? verifyAuthCookie(cookie) : false;
-    },
+    // Read per call: during onboarding the bridge arrives with `bindAgentLoop`.
+    clarifyBridge: () => agentLoop.clarifyBridge,
+    authenticate: authenticateCookie,
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
 
-  // The desktop live-view lane (plan 08 Task 6.2) and the `desktop.*` RPCs over it. Same cookie,
-  // Origin policy and upgrade router as the lanes above. "May this caller see this desktop" is "can
-  // they see this chat session", asked of the same `SessionsService.get` the chat RPCs use.
-  const desktopSessionVisible = async (sessionId: string): Promise<boolean> => {
-    try {
-      await sessionsService.get(sessionId, { withMessages: false });
-      return true;
-    } catch (err) {
-      if (err instanceof EthosError && err.code === 'SESSION_NOT_FOUND') return false;
-      throw err;
-    }
-  };
-  const desktopSocket = createDesktopVncSocket({
+  // The desktop live-view lane (plan 08 Task 6.2) and the `desktop.*` RPCs over it.
+  const { desktopSocket, desktopService } = createDesktopLane({
     ...(opts.desktopSessions ? { registry: opts.desktopSessions } : {}),
-    authenticate: async (req) => {
-      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
-      return cookie ? verifyAuthCookie(cookie) : false;
-    },
-    sessionVisible: desktopSessionVisible,
+    sessionsService,
+    authenticate: authenticateCookie,
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
-  });
-  const desktopService = new DesktopService({
-    ...(opts.desktopSessions ? { registry: opts.desktopSessions } : {}),
-    viewers: desktopSocket.viewers,
-    sessionVisible: desktopSessionVisible,
   });
 
   // Bridge delegated runs → SSE (pi-delegation G9/D11/D20 = I15, §4.9/D27 = I18).

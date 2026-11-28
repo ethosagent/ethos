@@ -108,5 +108,5 @@ Host to desktopd, ordinary ops (replied to with `{}`; an unknown `stream` is ign
 The allow/deny decision is the host's (`src/egress.ts`, `validateUrl` against the personality's `NetworkPolicy`).
 desktopd handles requests strictly in order, so a slow op such as `ocr` delays tunnel traffic for its duration.
 
-Enforced by `src/daemon/__tests__/desktopd.test.ts`, `src/daemon/__tests__/proxy.test.ts`,
+Enforced by `src/daemon/__tests__/desktopd.test.ts` and its `desktopd-*.test.ts` siblings, `src/daemon/__tests__/proxy.test.ts`,
 `src/__tests__/ndjson-channel.test.ts` and `src/__tests__/egress.test.ts`.

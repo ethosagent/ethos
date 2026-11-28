@@ -166,6 +166,12 @@ export function ageRunImages(messages: Message[], window: RunImageWindow): Messa
   return out;
 }
 
+/** D9 — {@link ageRunImages} applied in place: stages and cache breakpoints hold this array. */
+export function ageRunImagesInPlace(messages: Message[], window: RunImageWindow): void {
+  const aged = ageRunImages(messages, window);
+  if (aged !== messages) messages.splice(0, messages.length, ...aged);
+}
+
 /**
  * UBP-019 / V-CP-3 — replace the image/document blocks of the stored rows the
  * provider deterministically rejected (ids recorded by `recordVisionRejection`,

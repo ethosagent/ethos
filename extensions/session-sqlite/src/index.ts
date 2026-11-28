@@ -62,8 +62,7 @@ export interface UsageAggregateRow {
   calls: number;
 }
 
-/** Session-key prefixes of turns run by background schedulers: the `source`
- *  dimension reports them as `turn:<prefix>`. The ONE place to add a new one. */
+/** Background-turn session-key prefixes, reported as `source` `turn:<prefix>`; add new ones HERE. */
 const BACKGROUND_TURN_PREFIXES = ['dream', 'cron', 'goal', 'watcher', 'eval', 'replay'] as const;
 
 /** A window's totals over {@link UsageAggregateRow}s, plus the cache hit rate. */
