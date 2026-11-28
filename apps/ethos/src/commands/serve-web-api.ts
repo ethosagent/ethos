@@ -77,6 +77,12 @@ export interface BuildServeWebApiOptions {
   memoryBundle: import('@ethosagent/wiring').MemoryBundle;
   /** The loop's ONE world runtime (`CreateAgentLoopResult.worlds`), behind `worlds.*`. Absent unless `world.enabled`. */
   worlds?: import('@ethosagent/wiring').CreateAgentLoopResult['worlds'];
+  /**
+   * The loop's desktop view registry (`CreateAgentLoopResult.desktopViews`), behind the live-view
+   * lane and `desktop.*` (plan 08 D18). In-process only: `ethos gateway` hosts no web API, so a
+   * desktop it owns stays refused with `session_unavailable`. Absent unless `desktop.enabled`.
+   */
+  desktopViews?: import('@ethosagent/wiring').CreateAgentLoopResult['desktopViews'];
   /** The loop's self-amendment service (`CreateAgentLoopResult.amendments`).
    *  The web holds only its reads (`AmendmentReader`, D30). */
   amendments: import('@ethosagent/web-api').AmendmentReader;

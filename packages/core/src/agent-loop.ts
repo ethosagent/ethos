@@ -53,6 +53,11 @@ import { TurnDecisions, withDecisionEvents } from './agent-loop/turn-decisions';
 import { buildTurnEndCtx, maybeConsolidateAtTurnEnd } from './agent-loop/turn-end';
 import { emptyModelResolution } from './agent-loop/turn-model';
 import { meteredFor, withSessionKeyScope } from './agent-loop/usage-charges';
+import {
+  ageRunImages,
+  DEFAULT_RUN_IMAGE_WINDOW,
+  type RunImageWindow,
+} from './agent-loop/vision-aging';
 import { createWatcherTap } from './agent-loop/watcher-tap';
 import type { ClarifyBridge } from './clarify/clarify-bridge';
 import { DefaultContextEngineRegistry } from './context-engines/registry';
@@ -268,10 +273,13 @@ export interface AgentLoopConfig {
     streamingTimeoutMs?: number;
     /** Lane 3(b)/D20 — small-window mode (wiring-resolved); enables the turn personality's declared `small_window_toolset` narrowing. */
     smallWindow?: boolean;
+    runImageWindow?: RunImageWindow; // desktop.context.* default; RunOptions.runImageWindow wins
   };
 }
 
 export interface RunOptions extends MemoryPrefetchGate {
+  /** Plan 08 D9 — tool-result image aging window (`ageRunImages`); default 3/6. */
+  runImageWindow?: RunImageWindow;
   sessionKey?: string;
   personalityId?: string;
   abortSignal?: AbortSignal;
@@ -411,6 +419,7 @@ export class AgentLoop {
   private readonly toolLoopWarn: NonNullable<AgentLoopConfig['options']>;
   private readonly streamingTimeoutMs: number;
   private readonly smallWindow: boolean;
+  private readonly runImageWindow: RunImageWindow;
   private readonly toolLoading?: AgentLoopConfig['toolLoading'];
   private readonly smallWindowResolver?: AgentLoopConfig['smallWindowResolver'];
   private readonly personalityToolExclude?: AgentLoopConfig['personalityToolExclude'];
@@ -487,6 +496,7 @@ export class AgentLoop {
     this.toolLoopWarn = config.options ?? {};
     this.streamingTimeoutMs = config.options?.streamingTimeoutMs ?? DEFAULT_STREAMING_TIMEOUT_MS;
     this.smallWindow = config.options?.smallWindow ?? false;
+    this.runImageWindow = config.options?.runImageWindow ?? DEFAULT_RUN_IMAGE_WINDOW;
     this.toolLoading = config.toolLoading;
     this.smallWindowResolver = config.smallWindowResolver;
     this.personalityToolExclude = config.personalityToolExclude;
@@ -921,6 +931,10 @@ export class AgentLoop {
       // plus the soft-warn tier below them. Prior tool_results are in llmMessages,
       // so breaking keeps the history valid.
       if (yield* budgetGuardEvents(checkBudgets(), budgetCounters)) break;
+
+      // D9 — in place: stages and cache breakpoints hold this array.
+      const aged = ageRunImages(llmMessages, opts.runImageWindow ?? this.runImageWindow);
+      if (aged !== llmMessages) llmMessages.splice(0, llmMessages.length, ...aged);
 
       // Stage: Stream one LLM call
       const stepResult = yield* streamStep(streamDeps, stepCtx(), tierEscalationRef);

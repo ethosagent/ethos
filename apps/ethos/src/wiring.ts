@@ -570,6 +570,7 @@ async function wiringConfigFor(
     ...(config.web?.search_backend ? { webSearchBackend: config.web.search_backend } : {}),
     ...(config.web?.searxng?.url ? { searxngUrl: config.web.searxng.url } : {}),
     ...(config.browser ? { browser: config.browser } : {}),
+    ...(config.desktop ? { desktop: config.desktop } : {}),
     ...(config.postmortems !== undefined ? { postmortems: config.postmortems } : {}),
     ...(config.trustPolicy !== undefined ? { trustPolicy: config.trustPolicy } : {}),
     ...(config.background ? { background: config.background } : {}),
@@ -920,6 +921,8 @@ export interface ActiveLoop {
   usageMeter: import('@ethosagent/wiring').CreateAgentLoopResult['usageMeter'];
   /** The loop's ONE world runtime services (`CreateAgentLoopResult.worlds`): absent unless `world.enabled`, and on a team loop. */
   worlds?: import('@ethosagent/wiring').CreateAgentLoopResult['worlds'];
+  /** The loop's desktop view registry (`CreateAgentLoopResult.desktopViews`): absent unless `desktop.enabled`, and on a team loop. */
+  desktopViews?: import('@ethosagent/wiring').CreateAgentLoopResult['desktopViews'];
 }
 
 export async function resolveActiveLoop(
@@ -982,6 +985,7 @@ export async function resolveActiveLoop(
     executionPostureFor: result.executionPostureFor,
     usageMeter: result.usageMeter,
     ...(result.worlds ? { worlds: result.worlds } : {}),
+    ...(result.desktopViews ? { desktopViews: result.desktopViews } : {}),
     ...(result.approverDecision ? { approverDecision: result.approverDecision } : {}),
   };
 }

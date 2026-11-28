@@ -208,3 +208,49 @@ export interface WorldConfig {
   /** Defaults 500 / 30. */
   proposals?: { cap?: number; ttlDays?: number };
 }
+
+/**
+ * `desktop.*` block (plan 08 Task 3.1): the computer-use desktop container. Absent means off.
+ * Every field is optional and defaults per {@link ResolvedDesktopConfig}; read via `resolveDesktop`.
+ * Flat keys, e.g. `desktop.resolution.width: 1280`. Validation: builders/desktop.ts `buildDesktop`.
+ */
+export interface DesktopConfig {
+  /** Default false. Off registers no `desktop_*` tool. */
+  enabled?: boolean;
+  /** Default 'off'. Native provider toolsets stay off until the M7 A/B. */
+  native?: 'auto' | 'off';
+  /** `<image>@sha256:<64 hex>`. Required when `enabled`. */
+  image?: string;
+  variant?: 'base' | 'office';
+  /** Default 1280x800; width 640-1920, height 480-1080. */
+  resolution?: { width?: number; height?: number };
+  /** Default 'none'. */
+  network?: 'none' | 'proxy';
+  limits?: { memoryMb?: number; cpus?: number; shmMb?: number; pids?: number };
+  idleTimeoutMin?: number;
+  maxStepsPerRun?: number;
+  maxRunMinutes?: number;
+  settle?: { pollMs?: number; maxMs?: number };
+  /** `keepScreenshots` must stay below `ceiling`. */
+  context?: { keepScreenshots?: number; ceiling?: number };
+  takeover?: { waitMs?: number };
+  recording?: { frames?: boolean; video?: boolean; retainDays?: number };
+}
+
+/** {@link DesktopConfig} with every default applied. `image` stays optional: it has none. */
+export interface ResolvedDesktopConfig {
+  enabled: boolean;
+  native: 'auto' | 'off';
+  image: string | undefined;
+  variant: 'base' | 'office';
+  resolution: { width: number; height: number };
+  network: 'none' | 'proxy';
+  limits: { memoryMb: number; cpus: number; shmMb: number; pids: number };
+  idleTimeoutMin: number;
+  maxStepsPerRun: number;
+  maxRunMinutes: number;
+  settle: { pollMs: number; maxMs: number };
+  context: { keepScreenshots: number; ceiling: number };
+  takeover: { waitMs: number };
+  recording: { frames: boolean; video: boolean; retainDays: number };
+}

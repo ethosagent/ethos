@@ -31,7 +31,7 @@
 // The sentence leads with the operationally important half: where tools are
 // STILL running.
 
-import { Button, Form, Input, InputNumber, Select } from 'antd';
+import { Button, Form, Input, InputNumber, Select, Switch } from 'antd';
 import { FeedbackRow } from '../../../components/ui/FeedbackRow';
 import { useSshProbe } from '../../../features/settings/api/execution';
 import type { RowStatus } from '../../../lib/trail';
@@ -258,6 +258,241 @@ export function ExecutionPane() {
                 { value: 'yes', label: 'yes' },
               ]}
             />
+          </Form.Item>
+        </SettingRow>
+      </AdvancedBlock>
+
+      <SectionHeading id="desktop">desktop</SectionHeading>
+      <div className="settings-execution-help">
+        A Docker desktop the agent can see and click, with a live view and take-over in chat. Off by
+        default. This is the computer-use desktop, not the Ethos desktop app.
+      </div>
+
+      <SettingRow
+        label="Desktop enabled"
+        formName="desktop.enabled"
+        help="Register the desktop_* tools (desktop.enabled, default off). Needs a digest-pinned image below and Docker on this machine."
+      >
+        <Form.Item
+          name={['desktop', 'enabled']}
+          valuePropName="checked"
+          style={{ marginBottom: 0 }}
+        >
+          <Switch />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Desktop image"
+        formName="desktop.image"
+        help="Digest-pinned image, <image>@sha256:<64 hex digits> (desktop.image). Required when the desktop is enabled; get the digest with docker buildx imagetools inspect."
+      >
+        <Form.Item name={['desktop', 'image']} style={{ marginBottom: 0 }}>
+          <Input placeholder="ghcr.io/ethosagent/desktop@sha256:…" />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Desktop variant"
+        formName="desktop.variant"
+        help="base is a minimal X session; office adds a browser and office apps (desktop.variant, default base)."
+      >
+        <Form.Item name={['desktop', 'variant']} style={{ marginBottom: 0 }}>
+          <Select
+            options={[
+              { value: 'base', label: 'base' },
+              { value: 'office', label: 'office' },
+            ]}
+          />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Screen width"
+        formName="desktop.resolution.width"
+        help="Pixels, 640 to 1920 (desktop.resolution.width, default 1280)."
+      >
+        <Form.Item name={['desktop', 'resolution', 'width']} style={{ marginBottom: 0 }}>
+          <InputNumber min={640} max={1920} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Screen height"
+        formName="desktop.resolution.height"
+        help="Pixels, 480 to 1080 (desktop.resolution.height, default 800)."
+      >
+        <Form.Item name={['desktop', 'resolution', 'height']} style={{ marginBottom: 0 }}>
+          <InputNumber min={480} max={1080} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Desktop network"
+        formName="desktop.network"
+        help="none gives the desktop no network; proxy routes it through the egress proxy (desktop.network, default none)."
+      >
+        <Form.Item name={['desktop', 'network']} style={{ marginBottom: 0 }}>
+          <Select
+            options={[
+              { value: 'none', label: 'none' },
+              { value: 'proxy', label: 'proxy' },
+            ]}
+          />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Idle timeout (minutes)"
+        formName="desktop.idleTimeoutMin"
+        help="Stop the container after this long idle (desktop.idleTimeoutMin, default 20)."
+      >
+        <Form.Item name={['desktop', 'idleTimeoutMin']} style={{ marginBottom: 0 }}>
+          <InputNumber min={1} max={1440} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Steps per run"
+        formName="desktop.maxStepsPerRun"
+        help="Step budget for one agent run (desktop.maxStepsPerRun, default 80)."
+      >
+        <Form.Item name={['desktop', 'maxStepsPerRun']} style={{ marginBottom: 0 }}>
+          <InputNumber min={1} max={1000} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Minutes per run"
+        formName="desktop.maxRunMinutes"
+        help="Time budget for one agent run (desktop.maxRunMinutes, default 30)."
+      >
+        <Form.Item name={['desktop', 'maxRunMinutes']} style={{ marginBottom: 0 }}>
+          <InputNumber min={1} max={1440} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Take-over wait (ms)"
+        formName="desktop.takeover.waitMs"
+        help="How long an agent call waits while a person holds the desktop (desktop.takeover.waitMs, default 600000)."
+      >
+        <Form.Item name={['desktop', 'takeover', 'waitMs']} style={{ marginBottom: 0 }}>
+          <InputNumber min={1000} max={86400000} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Record frames"
+        formName="desktop.recording.frames"
+        help="Write a PNG frame per step, used by Replay (desktop.recording.frames, default on)."
+      >
+        <Form.Item
+          name={['desktop', 'recording', 'frames']}
+          valuePropName="checked"
+          style={{ marginBottom: 0 }}
+        >
+          <Switch />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="Keep frames for (days)"
+        formName="desktop.recording.retainDays"
+        help="How long recorded frames are kept (desktop.recording.retainDays, default 14)."
+      >
+        <Form.Item name={['desktop', 'recording', 'retainDays']} style={{ marginBottom: 0 }}>
+          <InputNumber min={1} max={3650} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </SettingRow>
+
+      <AdvancedBlock>
+        <SettingRow
+          label="Native computer-use tools"
+          formName="desktop.native"
+          help="auto uses a provider's own computer-use tool when the model has one; off always uses the desktop_* tools (desktop.native, default off)."
+        >
+          <Form.Item name={['desktop', 'native']} style={{ marginBottom: 0 }}>
+            <Select
+              options={[
+                { value: 'auto', label: 'auto' },
+                { value: 'off', label: 'off' },
+              ]}
+            />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label="Memory limit (MB)"
+          formName="desktop.limits.memoryMb"
+          help="Container memory cap (desktop.limits.memoryMb, default 2048)."
+        >
+          <Form.Item name={['desktop', 'limits', 'memoryMb']} style={{ marginBottom: 0 }}>
+            <InputNumber min={256} max={262144} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label="CPU limit"
+          formName="desktop.limits.cpus"
+          help="Container CPU cap, may be fractional (desktop.limits.cpus, default 2)."
+        >
+          <Form.Item name={['desktop', 'limits', 'cpus']} style={{ marginBottom: 0 }}>
+            <InputNumber min={0.25} max={128} style={{ width: '100%' }} />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label="Shared memory (MB)"
+          formName="desktop.limits.shmMb"
+          help="Container /dev/shm size (desktop.limits.shmMb, default 512)."
+        >
+          <Form.Item name={['desktop', 'limits', 'shmMb']} style={{ marginBottom: 0 }}>
+            <InputNumber min={64} max={65536} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label="Process limit"
+          formName="desktop.limits.pids"
+          help="Container pid cap (desktop.limits.pids, default 512)."
+        >
+          <Form.Item name={['desktop', 'limits', 'pids']} style={{ marginBottom: 0 }}>
+            <InputNumber min={32} max={65536} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label="Settle poll (ms)"
+          formName="desktop.settle.pollMs"
+          help="How often to compare frames while waiting for the screen to settle (desktop.settle.pollMs, default 100). Must not exceed the deadline."
+        >
+          <Form.Item name={['desktop', 'settle', 'pollMs']} style={{ marginBottom: 0 }}>
+            <InputNumber min={20} max={1000} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label="Settle deadline (ms)"
+          formName="desktop.settle.maxMs"
+          help="Longest wait for the screen to settle after an action (desktop.settle.maxMs, default 2000)."
+        >
+          <Form.Item name={['desktop', 'settle', 'maxMs']} style={{ marginBottom: 0 }}>
+            <InputNumber min={100} max={10000} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label="Screenshots kept"
+          formName="desktop.context.keepScreenshots"
+          help="Screenshots kept in the model's context after aging (desktop.context.keepScreenshots, default 3). Must be below the ceiling."
+        >
+          <Form.Item name={['desktop', 'context', 'keepScreenshots']} style={{ marginBottom: 0 }}>
+            <InputNumber min={1} max={50} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label="Screenshot ceiling"
+          formName="desktop.context.ceiling"
+          help="Screenshots in context before the oldest are dropped (desktop.context.ceiling, default 6)."
+        >
+          <Form.Item name={['desktop', 'context', 'ceiling']} style={{ marginBottom: 0 }}>
+            <InputNumber min={2} max={100} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label="Record video"
+          formName="desktop.recording.video"
+          help="Reserved: the key is accepted, but no video is written until the ffmpeg path ships (desktop.recording.video, default off)."
+        >
+          <Form.Item
+            name={['desktop', 'recording', 'video']}
+            valuePropName="checked"
+            style={{ marginBottom: 0 }}
+          >
+            <Switch />
           </Form.Item>
         </SettingRow>
       </AdvancedBlock>

@@ -104,6 +104,7 @@ export const KNOWN_KEY_PREFIXES: readonly string[] = [
   'compaction.',
   'cron.',
   'decisions.',
+  'desktop.',
   'discord.',
   'display.',
   'evolver.',

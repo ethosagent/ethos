@@ -74,3 +74,21 @@ describe('toAnthropicMessages — image + document blocks', () => {
     }
   });
 });
+
+describe('toAnthropicMessages — tool_result stays first', () => {
+  it('keeps [tool_result a, tool_result b, image] in block order (plan 08 Task 2.4)', () => {
+    const messages: Message[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'a', content: 'ra' },
+          { type: 'tool_result', tool_use_id: 'b', content: 'rb' },
+          { type: 'image', mediaType: 'image/png', data: 'AAAA' },
+        ],
+      },
+    ];
+    const content = toAnthropicMessages(messages)[0]?.content;
+    if (!Array.isArray(content)) throw new Error('expected block content');
+    expect(content.map((b) => b.type)).toEqual(['tool_result', 'tool_result', 'image']);
+  });
+});

@@ -83,7 +83,7 @@ register_anchors:
     - { path: packages/safety/network/src/safe-fetch.ts, line: 100, contains: "redirect: 'manual'" }
     - { path: packages/safety/network/src/safe-fetch.ts, line: 154, contains: "async function pinnedFetch" }
     - { path: packages/safety/network/src/scheme.ts, line: 21, contains: "parsed.protocol !== 'https:'" }
-    - { path: packages/safety/network/src/safe-fetch.ts, line: 378, contains: "function stripAuthHeaders" }
+    - { path: packages/safety/network/src/safe-fetch.ts, line: 363, contains: "function stripAuthHeaders" }
     - { path: packages/safety/network/src/safe-fetch.ts, line: 11, contains: "DNS rebinding — connection pinning on the default path" }
     - { path: packages/core/src/scoped/scoped-fetch.ts, line: 57, contains: "!this.isHostAllowed(parsed.hostname)" }
     - { path: packages/core/src/url-validator.ts, line: 135, contains: "export function validateUrl" }
@@ -93,8 +93,8 @@ register_anchors:
     - { path: packages/safety/injection/src/classifier.ts, line: 60, contains: "export function createLLMClassifier" }
     - { path: packages/safety/injection/src/downgrade.ts, line: 34, contains: "export function resolveDowngradedTools" }
     - { path: packages/core/src/agent-loop/stages/context-assembly.ts, line: 441, contains: "deps.safety.injection.prelude" }
-    - { path: packages/core/src/agent-loop.ts, line: 756, contains: "= resolveRunDowngrade(" }
-    - { path: packages/core/src/agent-loop/stages/tool-processing.ts, line: 800, contains: "handleUntrustedResult(" }
+    - { path: packages/core/src/agent-loop.ts, line: 766, contains: "= resolveRunDowngrade(" }
+    - { path: packages/core/src/agent-loop/stages/tool-processing.ts, line: 803, contains: "handleUntrustedResult(" }
     - { path: packages/core/src/agent-loop/result-defense.ts, line: 31, contains: "export async function handleUntrustedResult" }
     - { path: packages/wiring/src/decision-injection-classifier.ts, line: 89, contains: "export function createDecisionInjectionClassifier" }
     - { path: packages/wiring/src/decision-site.ts, line: 214, contains: "export function meetsThreshold" }
@@ -121,8 +121,8 @@ register_anchors:
     - { path: packages/surface-kit/src/approval-args.ts, line: 42, contains: "export function formatApprovalArgs" }
 
   G-APP:
-    - { path: packages/wiring/src/danger-predicate.ts, line: 451, contains: "mode === 'smart' && opts.smartApprove" }
-    - { path: packages/wiring/src/danger-predicate.ts, line: 405, contains: "SMART_MODE_CONSEQUENTIAL_TOOLS" }
+    - { path: packages/wiring/src/danger-predicate.ts, line: 473, contains: "mode === 'smart' && opts.smartApprove" }
+    - { path: packages/wiring/src/danger-predicate.ts, line: 415, contains: "SMART_MODE_CONSEQUENTIAL_TOOLS" }
     - { path: packages/wiring/src/smart-approver.ts, line: 311, contains: "reviewer gave no usable verdict" }
     - { path: packages/wiring/src/smart-approver.ts, line: 319, contains: "reviewer error (fail-closed)" }
     - { path: packages/wiring/src/smart-approver.ts, line: 150, contains: "export function approverVerdictFrom" }
@@ -199,7 +199,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 159 packages: 11 at Tier 0, 32 at Tier 1, 116 at Tier 2.
+# apps/ carries a tier. 160 packages: 11 at Tier 0, 32 at Tier 1, 117 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -927,6 +927,11 @@ tiers:
     package: "@ethosagent/tools-browser"
     tier: 2
     assigned: 2026-08-12
+
+  extensions/tools-desktop:
+    package: "@ethosagent/tools-desktop"
+    tier: 2
+    assigned: 2026-11-28
 
   # Phase 4 integration (plan/phases/call-capture-extension.md): wires the
   # Phase 1-3 platform-callcapture capture pipeline into memory via

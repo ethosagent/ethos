@@ -171,6 +171,7 @@ const sidebars: SidebarsConfig = {
             ]),
             'using/how-to/loop-over-tools-in-code',
             'using/how-to/run-tools-over-ssh',
+            'using/how-to/give-an-agent-a-desktop',
           ],
         },
         {

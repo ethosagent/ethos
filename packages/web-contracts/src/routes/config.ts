@@ -542,6 +542,34 @@ const ConfigGetOutput = z.object({
     /** `kanban.maxInProgressPerProfile` — running tasks per assignee. */
     maxInProgressPerProfile: z.number().nullable(),
   }),
+  /**
+   * `desktop.*` — the computer-use desktop (plan/phases/08-desktop-computer-use.md
+   * §Config surfaces). Reported RESOLVED: every field carries its documented
+   * default except `image`, which has none and is null until set. Defaults come
+   * from `DESKTOP_DEFAULTS` in `@ethosagent/config`.
+   */
+  desktop: z.object({
+    enabled: z.boolean(),
+    native: z.enum(['auto', 'off']),
+    /** Digest-pinned `<image>@sha256:<64 hex>`; null = unset (required when enabled). */
+    image: z.string().nullable(),
+    variant: z.enum(['base', 'office']),
+    resolution: z.object({ width: z.number(), height: z.number() }),
+    network: z.enum(['none', 'proxy']),
+    limits: z.object({
+      memoryMb: z.number(),
+      cpus: z.number(),
+      shmMb: z.number(),
+      pids: z.number(),
+    }),
+    idleTimeoutMin: z.number(),
+    maxStepsPerRun: z.number(),
+    maxRunMinutes: z.number(),
+    settle: z.object({ pollMs: z.number(), maxMs: z.number() }),
+    context: z.object({ keepScreenshots: z.number(), ceiling: z.number() }),
+    takeover: z.object({ waitMs: z.number() }),
+    recording: z.object({ frames: z.boolean(), video: z.boolean(), retainDays: z.number() }),
+  }),
   /** `cron.maxParallelJobs` — concurrent cron firings; null = uncapped. */
   cronMaxParallelJobs: z.number().nullable(),
   /** `toolLoop.*` — soft-warn tiers below the hard per-turn caps. Null = no

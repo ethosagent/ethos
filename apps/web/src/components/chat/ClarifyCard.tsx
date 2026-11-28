@@ -50,18 +50,24 @@ export interface ClarifyCardProps {
    * WHAT was decided (pi-delegation §4.5) has to be told here or not at all.
    */
   onAnswered?: (answer: string) => void;
+  /** `desktop_takeover` — opens the desktop view, where the person presses Take over. */
+  onOpenDesktop?: () => void;
 }
 
 export function ClarifyCard({
   request,
   variant = 'card',
   onAnswered,
+  onOpenDesktop,
   resolution = null,
 }: ClarifyCardProps) {
   // D3 — absent `kind` is a question: every event emitted before the field
   // existed, and every ordinary clarify since.
   if ((request.kind ?? 'question') === 'browser_takeover') {
     return <TakeoverPanel request={request} resolution={resolution} />;
+  }
+  if (request.kind === 'desktop_takeover') {
+    return <DesktopTakeoverPanel request={request} onOpenDesktop={onOpenDesktop} />;
   }
   return <QuestionCard request={request} variant={variant} onAnswered={onAnswered} />;
 }
@@ -321,4 +327,73 @@ function resolvedLine(
     case 'cancel':
       return `takeover cancelled · ${where}`;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Plan 08 Task 6.4 — the `desktop_takeover` panel.
+//
+// The agent has stopped and asks the person to do one step on its desktop. The
+// panel offers the way in ("Open desktop", where Take over lives) and a way
+// out ("Decline"); the lock changes only when the person presses Take over in
+// the desktop view, never from here. It unmounts on resolve: the desktop view
+// and the replay already explain the pause, unlike a browser takeover.
+// ---------------------------------------------------------------------------
+
+export function DesktopTakeoverPanel({
+  request,
+  onOpenDesktop,
+}: {
+  request: ClarifyRequestEvent;
+  onOpenDesktop: (() => void) | undefined;
+}) {
+  const [declining, setDeclining] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const decline = async () => {
+    setDeclining(true);
+    setSubmitError(null);
+    try {
+      await rpc.clarify.respond({ requestId: request.requestId, answer: '', source: 'cancel' });
+    } catch (err) {
+      setDeclining(false);
+      setSubmitError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <section
+      className="clarify-card clarify-card-takeover"
+      aria-label="Desktop takeover"
+      aria-live="polite"
+    >
+      <p className="clarify-takeover-headline">Agent paused — it needs you at the desktop</p>
+      <p className="clarify-takeover-url talk-mono">{request.question}</p>
+      <p className="clarify-takeover-sub">Nothing happens until you take over and hand back</p>
+      <p className="clarify-takeover-countdown talk-mono">
+        {formatCountdown(request.defaultDeadlineAt, now) ?? '—'}
+      </p>
+      <Button
+        type="primary"
+        className="clarify-takeover-handback"
+        disabled={onOpenDesktop === undefined}
+        onClick={() => onOpenDesktop?.()}
+      >
+        Open desktop
+      </Button>
+      <Button disabled={declining} loading={declining} onClick={() => void decline()}>
+        Decline
+      </Button>
+      {submitError ? (
+        <div className="clarify-card-error" role="alert">
+          {submitError}
+        </div>
+      ) : null}
+    </section>
+  );
 }

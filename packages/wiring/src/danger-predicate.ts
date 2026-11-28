@@ -250,6 +250,16 @@ export interface CreateDangerPredicateOptions {
    * caller from accidentally auto-approving dangerous tools.
    */
   allowAutoApproveDangerousTools?: boolean;
+  /**
+   * Per-call risk classifiers (the desktop risk classifier,
+   * `extensions/tools-desktop/src/risk.ts`, is the first). Consulted only for a
+   * call that is neither hardline nor flagged by name; the first non-null reason
+   * wins and then goes through the same `approvalMode` logic as a flagged tool.
+   * A classifier that throws yields the reason `risk classifier failed: …`, so an
+   * error never reads as "safe". Enforced in {@link createDangerPredicate}; pinned
+   * by `__tests__/danger-predicate.test.ts` ("riskClassifiers seam").
+   */
+  riskClassifiers?: ReadonlyArray<DangerPredicate>;
 }
 
 /**
@@ -427,8 +437,9 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
     // flag set: `smart` adds the built-in consequential-tool list on top of
     // `alwaysAsk`, `manual` / `off` see `alwaysAsk` alone; a host-local posture
     // adds the shell tools in every mode (`onHostShell`).
-    // Future: per-tool risk classifiers (sql_execute, kubectl, etc.)
-    // would also produce non-hardline reasons that route through here.
+    // Per-tool risk classifiers (`opts.riskClassifiers`, below) also produce
+    // non-hardline reasons that route through here; a future sql_execute or
+    // kubectl classifier plugs in the same way.
     const mode = safety?.approvalMode ?? 'manual';
     const flagged = mode === 'smart' ? smartAlwaysAsk : alwaysAsk;
     // An approval-required command (command substitution) is flagged in every
@@ -439,6 +450,17 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
       dangerReason = `${payload.toolName} requires explicit approval (${commandReason})`;
     } else if (flagged.has(payload.toolName) || onHostShell(payload, personality)) {
       dangerReason = `${payload.toolName} requires explicit approval`;
+    } else {
+      // Enforcer of per-call risk: `riskClassifiers` (see its docs). Sequential
+      // on purpose — the first non-null reason wins and later ones never run.
+      for (const classify of opts.riskClassifiers ?? []) {
+        try {
+          dangerReason = await classify(payload);
+        } catch (err) {
+          dangerReason = `risk classifier failed: ${err instanceof Error ? err.message : String(err)}`;
+        }
+        if (dangerReason) break;
+      }
     }
     if (!dangerReason) return null;
 

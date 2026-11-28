@@ -273,7 +273,13 @@ describe('Orchestrator guardrails', () => {
     // ../providers/metered-provider.ts.
     // Bumped 1128 -> 1130 (incognito-sessions D5): the `RunOptions.incognito`
     // field and its one-line doc. The logic lives in stages/turn-setup.ts.
-    expect(lineCount).toBeLessThanOrEqual(1130);
+    // Bumped 1130 -> 1139 (desktop-computer-use D9): the `runImageWindow` field
+    // and its doc, the `ageRunImages` call with its in-place splice, and the
+    // import. The aging itself lives in agent-loop/vision-aging.ts.
+    // Bumped 1139 -> 1142 (desktop-computer-use Task 3.4): the `options.runImageWindow`
+    // config default, its private field and constructor assignment. Wiring passes
+    // `desktop.context.*` through it; the aging itself is agent-loop/vision-aging.ts.
+    expect(lineCount).toBeLessThanOrEqual(1142);
   });
 
   it('no stage file exceeds 700 lines', () => {
@@ -414,7 +420,11 @@ describe('Orchestrator guardrails', () => {
       // and on the return-direct exit (two lines and a blank). One ctx field
       // (`TurnSetup.charges`), one type import. The logic lives in
       // agent-loop/usage-charges.ts.
-      if (lineCount > 882) {
+      // Bumped 882 -> 894 (desktop-computer-use D7): tool-processing.ts
+      // collects each result's `images` and appends them after the batch's
+      // tool_result blocks. The gate, size cap and block building live in
+      // agent-loop/result-images.ts.
+      if (lineCount > 894) {
         violations.push(`${file}: ${lineCount} lines`);
       }
     }

@@ -29,6 +29,7 @@ import { capIngestedResult } from '../ingestion-cap';
 import { checkMcpEnabled, checkMcpRejectArgs } from '../mcp-policy';
 import { recordMemoryWriteIfApplicable } from '../memory-telemetry';
 import { handleUntrustedResult } from '../result-defense';
+import { hookResult, resultImageContent } from '../result-images';
 import { buildScopedStorage } from '../scoped-storage';
 import { recordSkillInvoked } from '../skill-telemetry';
 import { drainSteerEntries, persistSteer, type SteerVision, steerContentBlocks } from '../steer';
@@ -606,6 +607,8 @@ export async function* processTools(
 
   // Persist results + emit tool_end + build tool_result content blocks (original order)
   const toolResultContent: MessageContent[] = [...searchResults];
+  // D7 — the batch's `ToolResult.images`, appended after every tool_result.
+  const resultImageBlocks: MessageContent[] = [];
   // Ch.3d — set when any tool we ran this iteration was outputIsUntrusted.
   // Decremented at the *top* of the next iteration, so a downgraded tool in
   // the same iteration also catches against the counter we set below.
@@ -717,7 +720,7 @@ export async function* processTools(
           args: p.args,
           personalityId: ctx.personality.id,
           workingDir: ctx.workingDir,
-          result,
+          result: hookResult(result),
           durationMs,
         },
         ctx.allowedPlugins,
@@ -854,7 +857,16 @@ export async function* processTools(
       content: finalContent,
       is_error: !result.ok,
     });
+
+    if (result.ok && result.images) {
+      resultImageBlocks.push(
+        ...resultImageContent(result.images, ctx.steerVision?.images === true),
+      );
+    }
   }
+
+  // D7/D8 — in-run message only; the persisted rows above hold no bytes.
+  toolResultContent.push(...resultImageBlocks);
 
   yield* ctx.charges.drain(); // §5.2 — utility spend of the batch, its hooks and its classifier
 

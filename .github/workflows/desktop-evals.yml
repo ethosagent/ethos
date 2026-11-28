@@ -1,0 +1,44 @@
+name: desktop-evals
+
+# Nightly desktop computer-use evals (plan 08 Task 8.5). Needs Docker, builds the eval image and runs the
+# 24-task suite through `ethos eval desktop`. Not part of `pnpm check` and not run on pull requests.
+# Needs a model key: set the ANTHROPIC_API_KEY repository secret and, if the default personality has no
+# desktop toolset, add one via the ETHOS_EVAL_PERSONALITY repository variable.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-evals
+  cancel-in-progress: false
+
+jobs:
+  desktop-evals:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Build the eval image
+        id: image
+        run: |
+          pnpm exec tsx apps/ethos/src/index.ts desktop build-image --variant eval | tee image.log
+          echo "ref=$(sed -n 's/^desktop.image: //p' image.log)" >> "$GITHUB_OUTPUT"
+      - name: Run the suite
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          pnpm exec tsx apps/ethos/src/index.ts eval desktop --concurrency 2 --json \
+            --image "${{ steps.image.outputs.ref }}" \
+            ${{ vars.ETHOS_EVAL_PERSONALITY && format('--personality {0}', vars.ETHOS_EVAL_PERSONALITY) || '' }} \
+            | tee desktop-evals.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: desktop-evals
+          path: desktop-evals.json

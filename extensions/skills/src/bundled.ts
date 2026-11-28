@@ -39,6 +39,7 @@ export const BUNDLED_SKILL_IDS = [
   'personal/birth-ritual',
   'personal/initiative-setup',
   'knowledge/world-graph',
+  'computer-use/desktop-operator',
 ] as const;
 
 export type BundledSkillId = (typeof BUNDLED_SKILL_IDS)[number];

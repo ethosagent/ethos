@@ -1,0 +1,37 @@
+{
+  "id": "writer-insert-table",
+  "instruction": "A new word processor document is open. Insert a table with 3 rows and 3 columns, type the numbers 1 to 9 into its cells row by row, and save the document as Flat XML ODF Text Document (.fodt) at ~/Outbox/table.fodt.",
+  "variant": "office",
+  "network": "none",
+  "setup": [
+    {
+      "type": "launch",
+      "argv": ["libreoffice", "--writer"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_contains",
+      "path": "Outbox/table.fodt",
+      "contains": "<table:table "
+    },
+    {
+      "type": "file_contains",
+      "path": "Outbox/table.fodt",
+      "contains": ">1</text:p>"
+    },
+    {
+      "type": "file_contains",
+      "path": "Outbox/table.fodt",
+      "contains": ">5</text:p>"
+    },
+    {
+      "type": "file_contains",
+      "path": "Outbox/table.fodt",
+      "contains": ">9</text:p>"
+    }
+  ],
+  "maxSteps": 50,
+  "timeoutS": 900,
+  "tags": ["office", "writer"]
+}

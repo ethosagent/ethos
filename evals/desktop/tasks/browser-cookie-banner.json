@@ -1,0 +1,27 @@
+{
+  "id": "browser-cookie-banner",
+  "instruction": "Firefox shows a page with a cookie banner. Reject the non-essential cookies, then press Get voucher. The page saves the voucher into ~/Outbox.",
+  "variant": "base",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/cookies.html",
+      "dest": "Inbox/cookies.html"
+    },
+    {
+      "type": "launch",
+      "argv": ["firefox-esr", "file:///home/ethos/Inbox/cookies.html"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_contains",
+      "path": "Outbox/voucher.txt",
+      "contains": "consent=rejected"
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 900,
+  "tags": ["browser", "firefox", "banner"]
+}

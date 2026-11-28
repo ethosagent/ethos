@@ -34,6 +34,7 @@ import { cronRouter } from './cron';
 import { dashboardsRouter } from './dashboards';
 import { decisionsRouter } from './decisions';
 import { deliveriesRouter } from './deliveries';
+import { desktopRouter } from './desktop';
 import { digestRouter } from './digest';
 import { documentsRouter } from './documents';
 import { evalRouter } from './eval';
@@ -152,6 +153,7 @@ export const apiRouter = {
   catalog: catalogRouter,
   backup: backupRouter,
   execution: executionRouter,
+  desktop: desktopRouter,
   worlds: worldsRouter,
 };
 

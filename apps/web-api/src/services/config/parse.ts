@@ -75,6 +75,19 @@ export function passPositiveNum(p: Record<string, string>, key: string): number 
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/** {@link passBoundedInt}'s float sibling with a closed range, for `desktop.limits.cpus`. */
+export function passBoundedFloat(
+  p: Record<string, string>,
+  key: string,
+  min: number,
+  max: number,
+): number | null {
+  const raw = p[key];
+  if (raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= min && n <= max ? n : null;
+}
+
 /**
  * SHIM — `auxiliary.{asr,tts}.timeout` is seconds, but the Settings page
  * shipped it labelled and bounded in milliseconds, so a stored value may be ms.

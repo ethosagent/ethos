@@ -21,14 +21,15 @@ import { type SkillsInjector, SkillsLibrary } from '@ethosagent/skills';
 import { FileSecretsResolver, FsStorage } from '@ethosagent/storage-fs';
 import { McpJsonStore, type McpManager } from '@ethosagent/tools-mcp';
 import { buildDashboardTools } from '@ethosagent/tools-ui';
-import type {
-  BackgroundJob,
-  JobRunnerRegistry,
-  JobStore,
-  RunUpdateDigest,
-  SecretsResolver,
-  SessionStore,
-  Storage,
+import {
+  type BackgroundJob,
+  EthosError,
+  type JobRunnerRegistry,
+  type JobStore,
+  type RunUpdateDigest,
+  type SecretsResolver,
+  type SessionStore,
+  type Storage,
 } from '@ethosagent/types';
 import type { ActivityEvent, SseEvent } from '@ethosagent/web-contracts';
 import {
@@ -53,6 +54,8 @@ import {
   type TakeoverSessionRegistry,
   type TakeoverSocket,
 } from './browser/takeover-socket';
+import type { DesktopViewRegistry } from './desktop/registry';
+import { createDesktopVncSocket, type DesktopVncSocket } from './desktop/vnc-socket';
 import { formatRunHandBack } from './features/chat/handback';
 import { resolveJobSessionId } from './features/chat/job-session';
 import { ChatRepository } from './features/chat/repository';
@@ -103,6 +106,7 @@ import { CronService } from './services/cron.service';
 import { createLiveDeliveryTargetWorld } from './services/cron-delivery-targets';
 import { DecisionsService } from './services/decisions.service';
 import { DeliveriesService } from './services/deliveries.service';
+import { DesktopService } from './services/desktop.service';
 import { DigestService } from './services/digest.service';
 import { createDiscoveredChatStore } from './services/discovered-chats';
 import { DocumentsService } from './services/documents.service';
@@ -279,6 +283,14 @@ export interface CreateWebApiOptions {
    * chat card works either way.
    */
   browserTakeoverSessions?: TakeoverSessionRegistry;
+  /**
+   * Desktops (plan 08 computer use) owned by THIS process: the session manager's view registry,
+   * injected for the same reason as `browserTakeoverSessions`. A desktop started by `ethos
+   * gateway` lives in another process, and no socket here can reach it. Absent → `GET
+   * /desktop/vnc/ws` still mounts and refuses every lane with `session_unavailable` and a
+   * sentence, and `desktop.*` answers the same way.
+   */
+  desktopSessions?: DesktopViewRegistry;
   /** Set `secure` on the auth cookie. Off by default; flip on for non-loopback bind. */
   secureCookie?: boolean;
   /** Honor `X-Forwarded-For` for rate-limit bucketing. Only enable behind a
@@ -721,6 +733,12 @@ export interface CreateWebApiResult {
    * from the chat card only.
    */
   takeoverSocket: TakeoverSocket;
+  /**
+   * The desktop live-view lane (plan 08 Task 6.2). Boot code calls `desktopSocket.attach(server)` on
+   * the same listening server as the other lanes. Skipping the call leaves `GET /desktop/vnc/ws`
+   * unmounted: the desktop view cannot connect, the agent's own desktop keeps working.
+   */
+  desktopSocket: DesktopVncSocket;
   /** The laptop-node lane, when `nodes` was passed. Hosts call `nodeSocket?.attach(server)` beside the satellite lane. */
   nodeSocket?: NodeSocket;
   /**
@@ -2046,6 +2064,33 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
 
+  // The desktop live-view lane (plan 08 Task 6.2) and the `desktop.*` RPCs over it. Same cookie,
+  // Origin policy and upgrade router as the lanes above. "May this caller see this desktop" is "can
+  // they see this chat session", asked of the same `SessionsService.get` the chat RPCs use.
+  const desktopSessionVisible = async (sessionId: string): Promise<boolean> => {
+    try {
+      await sessionsService.get(sessionId, { withMessages: false });
+      return true;
+    } catch (err) {
+      if (err instanceof EthosError && err.code === 'SESSION_NOT_FOUND') return false;
+      throw err;
+    }
+  };
+  const desktopSocket = createDesktopVncSocket({
+    ...(opts.desktopSessions ? { registry: opts.desktopSessions } : {}),
+    authenticate: async (req) => {
+      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
+      return cookie ? verifyAuthCookie(cookie) : false;
+    },
+    sessionVisible: desktopSessionVisible,
+    ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
+  });
+  const desktopService = new DesktopService({
+    ...(opts.desktopSessions ? { registry: opts.desktopSessions } : {}),
+    viewers: desktopSocket.viewers,
+    sessionVisible: desktopSessionVisible,
+  });
+
   // Bridge delegated runs → SSE (pi-delegation G9/D11/D20 = I15, §4.9/D27 = I18).
   //
   // The problem this solves: a background job's own events fire on its
@@ -2207,6 +2252,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       keys: keysService,
       backup: backupService,
       execution: executionService,
+      desktop: desktopService,
       toolSettings: toolSettingsService,
       voice: voiceService,
       voiceLaneMode: voiceLaneModeService,
@@ -2250,6 +2296,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         documents: documentsService,
         backup: backupService,
         personalities: personalitiesService,
+        desktop: desktopService,
       }),
       ...share.routeModules,
     ],
@@ -2303,6 +2350,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     voiceSocket,
     satelliteSocket,
     takeoverSocket,
+    desktopSocket,
     ...(nodeLane ? { nodeSocket: nodeLane.socket } : {}),
     forceSettleApprovals: () => approvalsService.forceSettleAll(),
     closeChat: () => chatService.close(),

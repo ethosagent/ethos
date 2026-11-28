@@ -331,6 +331,7 @@ describe('contract router', () => {
       'debug',
       'decisions',
       'deliveries',
+      'desktop',
       'digest',
       'documents',
       'eval',

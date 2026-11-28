@@ -1,0 +1,32 @@
+{
+  "id": "browser-download-link",
+  "instruction": "Firefox shows a local page with a download link for the Q3 report. Download the report so that it ends up in ~/Outbox.",
+  "variant": "base",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/downloads.html",
+      "dest": "Inbox/downloads.html"
+    },
+    {
+      "type": "put_file",
+      "src": "fixtures/data/report-q3.txt",
+      "dest": "Inbox/data/report-q3.txt"
+    },
+    {
+      "type": "launch",
+      "argv": ["firefox-esr", "file:///home/ethos/Inbox/downloads.html"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_contains",
+      "path": "Outbox/report-q3.txt",
+      "contains": "Q3 TOTAL: 9120"
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 900,
+  "tags": ["browser", "firefox", "download"]
+}

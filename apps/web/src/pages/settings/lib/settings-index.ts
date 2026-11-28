@@ -1360,6 +1360,131 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
       advanced: true,
     },
   ]),
+  // Desktop computer use (plan/phases/08-desktop-computer-use.md §Config
+  // surfaces). Ordinary page-Save rows: `config.get`/`config.update` carry the
+  // `desktop` block, and `formName` is the dotted path.
+  ...group('execution', 'desktop', [
+    {
+      key: 'desktop.enabled',
+      formName: 'desktop.enabled',
+      label: 'Desktop enabled',
+    },
+    {
+      key: 'desktop.native',
+      formName: 'desktop.native',
+      label: 'Native computer-use tools',
+      advanced: true,
+    },
+    {
+      key: 'desktop.image',
+      formName: 'desktop.image',
+      label: 'Desktop image',
+    },
+    {
+      key: 'desktop.variant',
+      formName: 'desktop.variant',
+      label: 'Desktop variant',
+    },
+    {
+      key: 'desktop.resolution.width',
+      formName: 'desktop.resolution.width',
+      label: 'Screen width',
+    },
+    {
+      key: 'desktop.resolution.height',
+      formName: 'desktop.resolution.height',
+      label: 'Screen height',
+    },
+    {
+      key: 'desktop.network',
+      formName: 'desktop.network',
+      label: 'Desktop network',
+    },
+    {
+      key: 'desktop.limits.memoryMb',
+      formName: 'desktop.limits.memoryMb',
+      label: 'Memory limit',
+      advanced: true,
+    },
+    {
+      key: 'desktop.limits.cpus',
+      formName: 'desktop.limits.cpus',
+      label: 'CPU limit',
+      advanced: true,
+    },
+    {
+      key: 'desktop.limits.shmMb',
+      formName: 'desktop.limits.shmMb',
+      label: 'Shared memory',
+      advanced: true,
+    },
+    {
+      key: 'desktop.limits.pids',
+      formName: 'desktop.limits.pids',
+      label: 'Process limit',
+      advanced: true,
+    },
+    {
+      key: 'desktop.idleTimeoutMin',
+      formName: 'desktop.idleTimeoutMin',
+      label: 'Idle timeout',
+    },
+    {
+      key: 'desktop.maxStepsPerRun',
+      formName: 'desktop.maxStepsPerRun',
+      label: 'Steps per run',
+    },
+    {
+      key: 'desktop.maxRunMinutes',
+      formName: 'desktop.maxRunMinutes',
+      label: 'Minutes per run',
+    },
+    {
+      key: 'desktop.settle.pollMs',
+      formName: 'desktop.settle.pollMs',
+      label: 'Settle poll',
+      advanced: true,
+    },
+    {
+      key: 'desktop.settle.maxMs',
+      formName: 'desktop.settle.maxMs',
+      label: 'Settle deadline',
+      advanced: true,
+    },
+    {
+      key: 'desktop.context.keepScreenshots',
+      formName: 'desktop.context.keepScreenshots',
+      label: 'Screenshots kept',
+      advanced: true,
+    },
+    {
+      key: 'desktop.context.ceiling',
+      formName: 'desktop.context.ceiling',
+      label: 'Screenshot ceiling',
+      advanced: true,
+    },
+    {
+      key: 'desktop.takeover.waitMs',
+      formName: 'desktop.takeover.waitMs',
+      label: 'Take-over wait',
+    },
+    {
+      key: 'desktop.recording.frames',
+      formName: 'desktop.recording.frames',
+      label: 'Record frames',
+    },
+    {
+      key: 'desktop.recording.video',
+      formName: 'desktop.recording.video',
+      label: 'Record video',
+      advanced: true,
+    },
+    {
+      key: 'desktop.recording.retainDays',
+      formName: 'desktop.recording.retainDays',
+      label: 'Keep frames for',
+    },
+  ]),
   // Backup (plan/phases/agent-state-backup.md §5). The three ACTIONS are
   // `stateBacked` — none is a `Form.Item`, because none writes a config key:
   // they call `rpc.backup.*` or navigate to a raw streaming route. The

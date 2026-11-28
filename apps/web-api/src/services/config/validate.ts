@@ -1,4 +1,9 @@
-import { isVoiceChannelPlatform, VOICE_CHANNEL_PLATFORMS } from '@ethosagent/config';
+import {
+  DESKTOP_DEFAULTS,
+  dockerImageRefError,
+  isVoiceChannelPlatform,
+  VOICE_CHANNEL_PLATFORMS,
+} from '@ethosagent/config';
 import { EthosError, RETENTION_NO_PERSONALITY_SCOPE } from '@ethosagent/types';
 import {
   LOG_LEVELS,
@@ -57,6 +62,13 @@ function checkInt(
 function checkBool(field: string, v: boolean | null | undefined): void {
   if (v === undefined || v === null) return;
   if (typeof v !== 'boolean') invalidValue(field, 'must be true or false');
+}
+
+function checkRange(field: string, v: number | null | undefined, min: number, max: number): void {
+  if (v === undefined || v === null) return;
+  if (!Number.isFinite(v) || v < min || v > max) {
+    invalidValue(field, `must be a number between ${min} and ${max}`);
+  }
 }
 
 function checkNonNegative(field: string, v: number | null | undefined): void {
@@ -270,6 +282,49 @@ export function validateSettingsPatch(patch: ConfigUpdateInput): void {
     // host, a user or a path — `@ethosagent/config` is the authority on what
     // those may contain, and re-deciding it here is how two validators drift.
     checkInt('executionSsh.port', patch.executionSsh.port, 1, 65535);
+  }
+  if (patch.desktop) {
+    // MIRROR of `buildDesktop` in @ethosagent/config (bounds and the image pin
+    // grammar, the latter through `dockerImageRefError`). That parser treats a
+    // malformed value as a parse ERROR, which the gateway refuses to boot on,
+    // so these refuse rather than clamp. Cross-key rules need stored values and
+    // run in `validateDesktopEffective`.
+    const d = patch.desktop;
+    checkInt('desktop.resolution.width', d.resolution?.width, 640, 1920);
+    checkInt('desktop.resolution.height', d.resolution?.height, 480, 1080);
+    checkInt('desktop.limits.memoryMb', d.limits?.memoryMb, 256, 262_144);
+    checkRange('desktop.limits.cpus', d.limits?.cpus, 0.25, 128);
+    checkInt('desktop.limits.shmMb', d.limits?.shmMb, 64, 65_536);
+    checkInt('desktop.limits.pids', d.limits?.pids, 32, 65_536);
+    checkInt('desktop.idleTimeoutMin', d.idleTimeoutMin, 1, 1440);
+    checkInt('desktop.maxStepsPerRun', d.maxStepsPerRun, 1, 1000);
+    checkInt('desktop.maxRunMinutes', d.maxRunMinutes, 1, 1440);
+    checkInt('desktop.settle.pollMs', d.settle?.pollMs, 20, 1000);
+    checkInt('desktop.settle.maxMs', d.settle?.maxMs, 100, 10_000);
+    checkInt('desktop.context.keepScreenshots', d.context?.keepScreenshots, 1, 50);
+    checkInt('desktop.context.ceiling', d.context?.ceiling, 2, 100);
+    checkInt('desktop.takeover.waitMs', d.takeover?.waitMs, 1000, 86_400_000);
+    checkInt('desktop.recording.retainDays', d.recording?.retainDays, 1, 3650);
+    checkBool('desktop.enabled', d.enabled);
+    checkBool('desktop.recording.frames', d.recording?.frames);
+    checkBool('desktop.recording.video', d.recording?.video);
+    if (d.native !== undefined && d.native !== null && !['auto', 'off'].includes(d.native)) {
+      invalidValue('desktop.native', "must be 'auto' or 'off'");
+    }
+    if (d.variant !== undefined && d.variant !== null && !['base', 'office'].includes(d.variant)) {
+      invalidValue('desktop.variant', "must be 'base' or 'office'");
+    }
+    if (d.network !== undefined && d.network !== null && !['none', 'proxy'].includes(d.network)) {
+      invalidValue('desktop.network', "must be 'none' or 'proxy'");
+    }
+    if (d.image !== undefined && d.image !== null && d.image !== '') {
+      if (dockerImageRefError(d.image) !== null) {
+        invalidValue(
+          'desktop.image',
+          'must be digest-pinned as <image>@sha256:<64 hex digits> (docker buildx imagetools inspect <image>)',
+        );
+      }
+    }
   }
   if (patch.kanban) {
     checkInt('kanban.maxInProgress', patch.kanban.maxInProgress, 1);
@@ -503,5 +558,49 @@ export function validateSettingsPatch(patch: ConfigUpdateInput): void {
         );
       }
     }
+  }
+}
+
+/**
+ * The `desktop.*` cross-key rules of `buildDesktop` (`@ethosagent/config`),
+ * checked on the EFFECTIVE values: what is stored, overlaid with this patch's
+ * writes and deletes, defaults applied. A single-field edit can break a rule
+ * against a stored sibling, and a file that breaks one fails the gateway's
+ * strict boot, so the write is refused instead.
+ */
+export function validateDesktopEffective(
+  stored: Record<string, string>,
+  writes: Record<string, string>,
+  deletes: readonly string[],
+): void {
+  const deleted = new Set(deletes);
+  const at = (key: string): string | undefined =>
+    key in writes ? writes[key] : deleted.has(key) ? undefined : stored[key];
+  const num = (key: string, fallback: number): number => {
+    const raw = at(key);
+    const n = raw === undefined || raw === '' ? Number.NaN : Number(raw);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const keep = num('desktop.context.keepScreenshots', DESKTOP_DEFAULTS.context.keepScreenshots);
+  const ceiling = num('desktop.context.ceiling', DESKTOP_DEFAULTS.context.ceiling);
+  if (keep >= ceiling) {
+    invalidValue(
+      'desktop.context.keepScreenshots',
+      `must be below desktop.context.ceiling (got ${keep} and ${ceiling})`,
+    );
+  }
+  const poll = num('desktop.settle.pollMs', DESKTOP_DEFAULTS.settle.pollMs);
+  const max = num('desktop.settle.maxMs', DESKTOP_DEFAULTS.settle.maxMs);
+  if (poll > max) {
+    invalidValue(
+      'desktop.settle.pollMs',
+      `must not exceed desktop.settle.maxMs (got ${poll} and ${max})`,
+    );
+  }
+  if (at('desktop.enabled') === 'true' && !at('desktop.image')) {
+    invalidValue(
+      'desktop.image',
+      'is required when desktop.enabled is true; set a digest-pinned <image>@sha256:<64 hex digits>',
+    );
   }
 }

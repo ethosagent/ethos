@@ -23,6 +23,10 @@ import {
 } from '../components/chat/PersonalityBar';
 import type { RunSurface } from '../components/chat/RunCard';
 import { StatusLine } from '../components/chat/StatusLine';
+import { DesktopMode } from '../components/desktop/DesktopMode';
+import { DesktopToggle } from '../components/desktop/DesktopToggle';
+import { DESKTOP_PARAM } from '../components/desktop/desktop-view';
+import { useDesktopStatus } from '../components/desktop/useDesktopSession';
 import { useConfig } from '../features/config/api/queries';
 import { useGoalCreate } from '../features/goals/api/mutations';
 import { useGoalDetection } from '../features/goals/useGoalDetection';
@@ -64,6 +68,7 @@ import { useNewSessionModal } from '../hooks/useNewSessionModal';
 import { type AttachmentPreview, placeholderPreview, readPreviewData } from '../lib/attachments';
 import { isTurnBusy } from '../lib/chat-reducer';
 import { retryTurnText } from '../lib/chat-retry';
+import { transcriptHasDesktopFrame } from '../lib/desktop-frame';
 import { INCOGNITO_PARAM, INCOGNITO_PLACEHOLDER } from '../lib/incognito';
 import { clearLastSessionId, setLastSessionId } from '../lib/lastSession';
 import { buildNewSessionPath } from '../lib/newSessionPicker';
@@ -575,12 +580,13 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
   // the queue model means we don't have to special-case "second approval
   // arrived while the first modal was open."
   const pendingApproval = state.pendingApprovals[0];
-  // D3 — a `browser_takeover` is not a question and must not be drawn as one:
-  // it has its own panel below, the composer is locked while it is open, and
-  // it must never be routed to the voice ask path.
-  const pendingClarify = state.pendingClarifies.find(
-    (c) => (c.kind ?? 'question') !== 'browser_takeover',
-  );
+  // D3 — a takeover is not a question and must not be drawn as one: a
+  // `browser_takeover` has its own panel below, the composer is locked while it
+  // is open, and neither kind may be routed to the voice ask path. Only a
+  // `question` is a pendingClarify; a `desktop_takeover` (plan 08 Task 6.4)
+  // gets its own panel with an "Open desktop" action.
+  const pendingClarify = state.pendingClarifies.find((c) => (c.kind ?? 'question') === 'question');
+  const pendingDesktopTakeover = state.pendingClarifies.find((c) => c.kind === 'desktop_takeover');
   const pendingTakeover = state.pendingClarifies.find(
     (c) => (c.kind ?? 'question') === 'browser_takeover',
   );
@@ -822,6 +828,30 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
     [state.messages, voiceTier, voiceTranscript],
   );
 
+  // Plan 08 Task 6.5 — the desktop view. The toggle exists only when this
+  // session has a desktop: `desktop.status` answered (a 404 is "none"), or a
+  // `desktop_frame` tool result already arrived in this transcript. The open
+  // state is `?desktop=1`, so the drawer's "Open desktop" and this toggle are
+  // the same switch.
+  const desktopStatus = useDesktopStatus(currentSessionId ?? undefined, false);
+  const sawDesktopFrame = useMemo(
+    () =>
+      transcriptHasDesktopFrame([...messages, ...(state.currentTurn ? [state.currentTurn] : [])]),
+    [messages, state.currentTurn],
+  );
+  const hasDesktop =
+    desktopStatus.isSuccess || sawDesktopFrame || pendingDesktopTakeover !== undefined;
+  const desktopOpen = hasDesktop && currentSessionId && searchParams.get(DESKTOP_PARAM) === '1';
+  const setDesktopOpen = useCallback(
+    (open: boolean) => {
+      const next = new URLSearchParams(searchParams);
+      if (open) next.set(DESKTOP_PARAM, '1');
+      else next.delete(DESKTOP_PARAM);
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams],
+  );
+
   // A real toggle: the composer glyph both starts the call and ends it. The
   // strip's hang-up button and Esc stay the primary way out — this is the
   // second affordance for the control that claims `aria-pressed`.
@@ -1012,6 +1042,26 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
     );
   }
 
+  // Plan 08 Task 6.5 — the desktop stage replaces the chat column (the same
+  // stage-swap as the takeover above). An approval for a desktop action keeps
+  // its own modal on top of it.
+  if (desktopOpen && currentSessionId) {
+    return (
+      <ConfigProvider theme={personalityTheme(personalityId)}>
+        <div className="chat-tab chat-tab-call">
+          <DesktopMode
+            key={currentSessionId}
+            sessionId={currentSessionId}
+            onBackToChat={() => setDesktopOpen(false)}
+          />
+          {pendingApproval ? (
+            <ApprovalModal key={pendingApproval.approvalId} request={pendingApproval} />
+          ) : null}
+        </div>
+      </ConfigProvider>
+    );
+  }
+
   if (stageVisible) {
     return (
       <ConfigProvider theme={personalityTheme(personalityId)}>
@@ -1077,6 +1127,7 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
             {/* Whether replies are SPOKEN in this conversation, and whether
                   the phone is up, are two different questions — so they are two
                   controls, side by side, not one overloaded affordance. */}
+            {hasDesktop ? <DesktopToggle onOpen={() => setDesktopOpen(true)} /> : null}
             <VoiceModeToggle sessionId={currentSessionId} />
             <TalkModeToggle
               canTalk={canTalk}
@@ -1135,6 +1186,13 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
       ) : null}
       {pendingClarify ? (
         <ClarifyCard key={pendingClarify.requestId} request={pendingClarify} />
+      ) : null}
+      {pendingDesktopTakeover ? (
+        <ClarifyCard
+          key={pendingDesktopTakeover.requestId}
+          request={pendingDesktopTakeover}
+          onOpenDesktop={() => setDesktopOpen(true)}
+        />
       ) : null}
       {takeoverRequest ? (
         <ClarifyCard

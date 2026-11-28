@@ -1,0 +1,40 @@
+{
+  "id": "calc-sort-column",
+  "instruction": "~/Inbox/scores.xlsx is open in the spreadsheet. Sort the data rows by the Score column, highest first, keeping each name with its score, and save it as ~/Outbox/scores.xlsx in Excel format.",
+  "variant": "office",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/scores.xlsx",
+      "dest": "Inbox/scores.xlsx"
+    },
+    {
+      "type": "launch",
+      "argv": ["libreoffice", "--calc", "/home/ethos/Inbox/scores.xlsx"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "xlsx_cell",
+      "path": "Outbox/scores.xlsx",
+      "cell": "A2",
+      "equals": "Ben"
+    },
+    {
+      "type": "xlsx_cell",
+      "path": "Outbox/scores.xlsx",
+      "cell": "B2",
+      "equals": 93
+    },
+    {
+      "type": "xlsx_cell",
+      "path": "Outbox/scores.xlsx",
+      "cell": "A6",
+      "equals": "Cyd"
+    }
+  ],
+  "maxSteps": 50,
+  "timeoutS": 900,
+  "tags": ["office", "calc"]
+}

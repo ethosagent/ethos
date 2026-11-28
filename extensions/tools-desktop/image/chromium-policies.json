@@ -1,0 +1,9 @@
+{
+  "ProxyMode": "fixed_servers",
+  "ProxyServer": "127.0.0.1:3128",
+  "MetricsReportingEnabled": false,
+  "DefaultBrowserSettingEnabled": false,
+  "PromptForDownloadLocation": false,
+  "DownloadDirectory": "/home/ethos/Outbox",
+  "PasswordManagerEnabled": false
+}

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
 import {
   type AdoptedModel,
+  DESKTOP_DEFAULTS,
   type EffectiveConfig,
   fillFromTopLevel,
   parseConfigYaml,
@@ -52,6 +53,7 @@ import {
   parseWebhooks,
   parseWebSearchBackend,
   passBool,
+  passBoundedFloat,
   passBoundedInt,
   passNum,
   passNumOrNull,
@@ -80,7 +82,7 @@ import type {
   ConfigUpdateInput,
   ConfigUpdateResult,
 } from './config/update-input';
-import { invalidValue, validateSettingsPatch } from './config/validate';
+import { invalidValue, validateDesktopEffective, validateSettingsPatch } from './config/validate';
 import {
   readLegacyBrowserBargeInTuning,
   readVoiceTuning,
@@ -447,6 +449,66 @@ export class ConfigService {
         strictHostKeys: pickEnumOrNull(p['execution.ssh.strictHostKeys'], SSH_STRICT_HOST_KEYS),
         remoteWorkdir: passStr(p, 'execution.ssh.remoteWorkdir'),
       },
+      // Resolved, like the loader: bounds are `buildDesktop`'s, so an on-disk
+      // value outside them reads as unset and the default is what is reported.
+      desktop: {
+        enabled: passBool(p, 'desktop.enabled', DESKTOP_DEFAULTS.enabled),
+        native: pickEnum(p['desktop.native'], ['auto', 'off'], DESKTOP_DEFAULTS.native),
+        image: passStr(p, 'desktop.image'),
+        variant: pickEnum(p['desktop.variant'], ['base', 'office'], DESKTOP_DEFAULTS.variant),
+        resolution: {
+          width:
+            passBoundedInt(p, 'desktop.resolution.width', 640, 1920) ??
+            DESKTOP_DEFAULTS.resolution.width,
+          height:
+            passBoundedInt(p, 'desktop.resolution.height', 480, 1080) ??
+            DESKTOP_DEFAULTS.resolution.height,
+        },
+        network: pickEnum(p['desktop.network'], ['none', 'proxy'], DESKTOP_DEFAULTS.network),
+        limits: {
+          memoryMb:
+            passBoundedInt(p, 'desktop.limits.memoryMb', 256, 262_144) ??
+            DESKTOP_DEFAULTS.limits.memoryMb,
+          cpus:
+            passBoundedFloat(p, 'desktop.limits.cpus', 0.25, 128) ?? DESKTOP_DEFAULTS.limits.cpus,
+          shmMb:
+            passBoundedInt(p, 'desktop.limits.shmMb', 64, 65_536) ?? DESKTOP_DEFAULTS.limits.shmMb,
+          pids:
+            passBoundedInt(p, 'desktop.limits.pids', 32, 65_536) ?? DESKTOP_DEFAULTS.limits.pids,
+        },
+        idleTimeoutMin:
+          passBoundedInt(p, 'desktop.idleTimeoutMin', 1, 1440) ?? DESKTOP_DEFAULTS.idleTimeoutMin,
+        maxStepsPerRun:
+          passBoundedInt(p, 'desktop.maxStepsPerRun', 1, 1000) ?? DESKTOP_DEFAULTS.maxStepsPerRun,
+        maxRunMinutes:
+          passBoundedInt(p, 'desktop.maxRunMinutes', 1, 1440) ?? DESKTOP_DEFAULTS.maxRunMinutes,
+        settle: {
+          pollMs:
+            passBoundedInt(p, 'desktop.settle.pollMs', 20, 1000) ?? DESKTOP_DEFAULTS.settle.pollMs,
+          maxMs:
+            passBoundedInt(p, 'desktop.settle.maxMs', 100, 10_000) ?? DESKTOP_DEFAULTS.settle.maxMs,
+        },
+        context: {
+          keepScreenshots:
+            passBoundedInt(p, 'desktop.context.keepScreenshots', 1, 50) ??
+            DESKTOP_DEFAULTS.context.keepScreenshots,
+          ceiling:
+            passBoundedInt(p, 'desktop.context.ceiling', 2, 100) ??
+            DESKTOP_DEFAULTS.context.ceiling,
+        },
+        takeover: {
+          waitMs:
+            passBoundedInt(p, 'desktop.takeover.waitMs', 1000, 86_400_000) ??
+            DESKTOP_DEFAULTS.takeover.waitMs,
+        },
+        recording: {
+          frames: passBool(p, 'desktop.recording.frames', DESKTOP_DEFAULTS.recording.frames),
+          video: passBool(p, 'desktop.recording.video', DESKTOP_DEFAULTS.recording.video),
+          retainDays:
+            passBoundedInt(p, 'desktop.recording.retainDays', 1, 3650) ??
+            DESKTOP_DEFAULTS.recording.retainDays,
+        },
+      },
       kanban: {
         maxInProgress: passBoundedInt(p, 'kanban.maxInProgress', 1),
         maxInProgressPerProfile: passBoundedInt(p, 'kanban.maxInProgressPerProfile', 1),
@@ -800,6 +862,31 @@ export class ConfigService {
       set('execution.ssh.knownHostsFile', patch.executionSsh.knownHostsFile);
       set('execution.ssh.strictHostKeys', patch.executionSsh.strictHostKeys);
       set('execution.ssh.remoteWorkdir', patch.executionSsh.remoteWorkdir);
+    }
+    if (patch.desktop) {
+      const d = patch.desktop;
+      set('desktop.enabled', d.enabled);
+      set('desktop.native', d.native);
+      set('desktop.image', d.image);
+      set('desktop.variant', d.variant);
+      set('desktop.resolution.width', d.resolution?.width);
+      set('desktop.resolution.height', d.resolution?.height);
+      set('desktop.network', d.network);
+      set('desktop.limits.memoryMb', d.limits?.memoryMb);
+      set('desktop.limits.cpus', d.limits?.cpus);
+      set('desktop.limits.shmMb', d.limits?.shmMb);
+      set('desktop.limits.pids', d.limits?.pids);
+      set('desktop.idleTimeoutMin', d.idleTimeoutMin);
+      set('desktop.maxStepsPerRun', d.maxStepsPerRun);
+      set('desktop.maxRunMinutes', d.maxRunMinutes);
+      set('desktop.settle.pollMs', d.settle?.pollMs);
+      set('desktop.settle.maxMs', d.settle?.maxMs);
+      set('desktop.context.keepScreenshots', d.context?.keepScreenshots);
+      set('desktop.context.ceiling', d.context?.ceiling);
+      set('desktop.takeover.waitMs', d.takeover?.waitMs);
+      set('desktop.recording.frames', d.recording?.frames);
+      set('desktop.recording.video', d.recording?.video);
+      set('desktop.recording.retainDays', d.recording?.retainDays);
     }
     if (patch.kanban) {
       set('kanban.maxInProgress', patch.kanban.maxInProgress);
@@ -1278,6 +1365,9 @@ export class ConfigService {
     // A key both deleted (prefix replacement) and re-set in the same patch
     // must survive — the delete pass runs first, so drop it from the list.
     const finalDeletes = [...new Set(deleteKeys)].filter((k) => !(k in passthroughPatch));
+    if (patch.desktop) {
+      validateDesktopEffective(before?.passthrough ?? {}, passthroughPatch, finalDeletes);
+    }
     // `webhooks.<id>.secret` and the roster `apiKey`s are all externalized, and
     // the config key is the only thing pointing at the vault entry. Dropping the
     // key alone leaves the material behind forever, so parse the ref that was

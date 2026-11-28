@@ -65,6 +65,7 @@ import {
   PROVIDER_WINDOW_DEFAULTS,
   resolveCompactionGate,
 } from './model-catalog';
+import { nativeToolsetsConfig } from './native-toolsets';
 import type { EthosObservability } from './observability/ethos-observability';
 import { isProviderAllowed } from './provider-allowed';
 import { registerBuiltinProviders } from './register-builtin-providers';
@@ -82,6 +83,11 @@ import { createUsageMeter, type UsageMeter } from './usage-meter';
 // Messaging gateway — send function type re-exported for callers
 // ---------------------------------------------------------------------------
 
+// The desktop container host, its container-name rule, the frame-pruning recorder and the step
+// table, for `ethos desktop ls | stop | prune | replay` (plan 08 Task 5.3): the CLI reaches the same
+// host, recorder and table the manager uses without importing the extensions (ARCHITECTURE.md Law 5,
+// archcheck l5-apps-through-wiring).
+export { SqliteDesktopSteps } from '@ethosagent/session-sqlite';
 // Re-exported so the in-process web-API hosts (`ethos serve`/`boot`, the
 // desktop app) can hand the screencast takeover socket its session registry
 // WITHOUT taking a direct `@ethosagent/tools-browser` dependency — which would
@@ -105,6 +111,11 @@ export {
   setCredential,
   updateCredentialPolicy,
 } from '@ethosagent/tools-browser';
+export {
+  containerNameFor,
+  createDesktopRecorder,
+  DockerDesktopHost,
+} from '@ethosagent/tools-desktop';
 export type { MessagingSendFn } from '@ethosagent/tools-messaging';
 
 // ---------------------------------------------------------------------------
@@ -245,6 +256,8 @@ export interface WiringConfig {
    * takeover text names the web chat without a link, as before.
    */
   webBaseUrl?: string;
+  /** `EthosConfig.desktop`, verbatim (plan 08). Absent or `enabled: false` registers no `desktop_*` tool. */
+  desktop?: import('@ethosagent/config').EthosConfig['desktop'];
   /**
    * Playwright timeout budgets for the browser toolset (mapped from
    * `EthosConfig.browser`). Forwarded to `createBrowserTools`; absent = the
@@ -1450,6 +1463,8 @@ async function createLLMFromRegistry(
         ...(profile?.maxOutputTokens !== undefined
           ? { maxOutputTokens: profile.maxOutputTokens }
           : {}),
+        // Plan 08 Task 7.1 — only when `desktop.native: auto`, only for Anthropic.
+        ...nativeToolsetsConfig(cfg.provider, config.desktop),
         ...(cfg.provider === 'anthropic'
           ? {
               maxOutputTokensFor: anthropicOutputCapFor(config),
@@ -1864,6 +1879,12 @@ export interface CreateAgentLoopResult extends InitiativeResult {
    * `world.enabled`.
    */
   worlds?: Pick<import('./worlds').WorldRuntime, 'service' | 'schema' | 'configService'>;
+  /**
+   * The desktop manager's view registry (plan 08 D18), borrowed by the web-api's live-view lane
+   * and `desktop.*` RPCs: the ONE manager `composeAllTools` created, closed by `dispose()`. Absent
+   * unless `desktop.enabled` with an image.
+   */
+  desktopViews?: import('@ethosagent/tools-desktop').DesktopViewRegistry;
   /** Durable background-job store — present only when the background subsystem is
    *  enabled for this loop. Shared with the gateway/Tasks surface. */
   jobStore?: import('@ethosagent/types').JobStore;
@@ -2350,6 +2371,22 @@ export {
   type TestDecisionProviderOptions,
   testDecisionProvider,
 } from './decision-test';
+// Desktop eval rig (plan 08 Task 8.2): `ethos eval desktop` composes through here (apps may not import
+// extensions); the suite helpers are re-exported for the same reason.
+export {
+  buildReport,
+  createDesktopEvalRig,
+  type DesktopEvalRig,
+  type DesktopEvalRigDeps,
+  type DesktopEvalRunner,
+  type DesktopReport,
+  type DesktopTask,
+  type DesktopTaskResult,
+  formatReport,
+  loadDesktopTasks,
+  metricsJsonl,
+  runDesktopSuite,
+} from './eval-desktop';
 export type { ModelSource, ModelTarget, ResolveModelInput } from './model-resolver';
 // Re-export the resolver so callers don't need a separate import.
 export { resolveModelTarget } from './model-resolver';

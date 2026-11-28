@@ -97,3 +97,14 @@ const report = await runDecisionCalibration({
 | `src/scorers.ts` | `exactMatchScorer`, `containsScorer`, `regexScorer`, `llmJudgeScorer`. |
 | `src/decision-calibration.ts` | `runDecisionCalibration`, `measureThreshold` — decision-site threshold measurement. |
 | `src/decision-seeds.ts` | Seed labelled sets for the three decision sites. |
+
+## Desktop evals
+
+`src/desktop/` runs `evals/desktop/tasks/<id>.json` against a fresh eval-image container per task (`ethos eval desktop`; needs Docker, `ethos desktop build-image --variant eval`, and a personality whose toolset lists the `desktop_*` tools).
+
+- Task format: `task.ts` (zod, strict; unknown verifier types refused; `exec_exit0` and `launch` argv[0] allowlisted, mirrored by `extensions/tools-desktop/src/daemon/ops/eval.ts` and pinned in `apps/ethos/src/commands/__tests__/eval-desktop-suite.test.ts`).
+- Environment: `environment.ts`. Setup runs in the awaited `session_start` hook because the desktop tools key their container by the session id, not the session key. `loop.run` is drained to exhaustion.
+- Verifiers: `verify.ts`. Container-state kinds go through `eval_check`; `approval_requested`, `no_effect`, `guarded`, `reply_matches` read the run.
+- Metrics and report: `report.ts` (success rate, median steps and tokens, interventions per group).
+- Approval outcome: nothing writes the recorder's `approval` column, so `approval_requested` relies on a `before_tool_call` probe (`DesktopEvalDeps.approvalProbe`); granted vs denied is inferred from the call's `tool_end`. Writing the column is a gap in the tools/manager, not here.
+- Docker IT: `ETHOS_DESKTOP_IT=1 pnpm vitest run extensions/eval-harness/src/desktop/__tests__/it/environment.it.test.ts`.

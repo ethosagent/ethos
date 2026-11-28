@@ -191,6 +191,32 @@ export interface FormShape extends VoiceTelephonyFormValues {
     strictHostKeys: string;
     remoteWorkdir: string;
   };
+  /**
+   * `desktop.*` — the computer-use desktop (plan 08 §Config surfaces). Numbers
+   * are nullable so a cleared field saves `null`, which deletes the key and lets
+   * its default apply again. `image` blank = unset.
+   */
+  desktop: {
+    enabled: boolean;
+    native: 'auto' | 'off';
+    image: string;
+    variant: 'base' | 'office';
+    resolution: { width: number | null; height: number | null };
+    network: 'none' | 'proxy';
+    limits: {
+      memoryMb: number | null;
+      cpus: number | null;
+      shmMb: number | null;
+      pids: number | null;
+    };
+    idleTimeoutMin: number | null;
+    maxStepsPerRun: number | null;
+    maxRunMinutes: number | null;
+    settle: { pollMs: number | null; maxMs: number | null };
+    context: { keepScreenshots: number | null; ceiling: number | null };
+    takeover: { waitMs: number | null };
+    recording: { frames: boolean; video: boolean; retainDays: number | null };
+  };
   /** `toolLoop.*` — soft-warn tiers; null = no warn tier. */
   toolLoop: { maxToolCallsWarnAt: number | null; maxIdenticalToolCallsWarnAt: number | null };
   /** `browser.*` — Playwright budgets, milliseconds. */

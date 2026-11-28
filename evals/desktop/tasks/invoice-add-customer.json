@@ -1,0 +1,27 @@
+{
+  "id": "invoice-add-customer",
+  "instruction": "Invoice Desk is open. Add a new customer named 'Hooli Inc' with the email 'billing@hooli.example' using its Add Customer dialog.",
+  "variant": "eval",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/invoices.csv",
+      "dest": "Inbox/invoices.csv"
+    },
+    {
+      "type": "launch",
+      "argv": ["invoice-desk"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_contains",
+      "path": "invoice-desk/customers.csv",
+      "contains": "Hooli Inc,billing@hooli.example"
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 600,
+  "tags": ["legacy-app", "dialog"]
+}

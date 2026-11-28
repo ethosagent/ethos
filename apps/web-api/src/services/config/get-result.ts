@@ -260,6 +260,23 @@ export interface ConfigGetResult {
     strictHostKeys: 'accept-new' | 'yes' | null;
     remoteWorkdir: string | null;
   };
+  /** `desktop.*` resolved with `DESKTOP_DEFAULTS`; `image` null = unset. */
+  desktop: {
+    enabled: boolean;
+    native: 'auto' | 'off';
+    image: string | null;
+    variant: 'base' | 'office';
+    resolution: { width: number; height: number };
+    network: 'none' | 'proxy';
+    limits: { memoryMb: number; cpus: number; shmMb: number; pids: number };
+    idleTimeoutMin: number;
+    maxStepsPerRun: number;
+    maxRunMinutes: number;
+    settle: { pollMs: number; maxMs: number };
+    context: { keepScreenshots: number; ceiling: number };
+    takeover: { waitMs: number };
+    recording: { frames: boolean; video: boolean; retainDays: number };
+  };
   /** `kanban.*` WIP caps; null = uncapped. */
   kanban: { maxInProgress: number | null; maxInProgressPerProfile: number | null };
   /** `cron.maxParallelJobs`; null = uncapped. */

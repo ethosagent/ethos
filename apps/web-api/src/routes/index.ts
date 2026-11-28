@@ -146,6 +146,8 @@ export interface ServiceContainer {
   /** Local `~/.ethos` archives: status, create, identity-only restore. */
   backup: import('../services/backup.service').BackupService;
   execution: import('../services/execution.service').ExecutionService;
+  /** Live view and take-over of the computer-use desktop (plan 08 Task 6.3). */
+  desktop: import('../services/desktop.service').DesktopService;
   voice?: import('../services/voice.service').VoiceService;
   /** Durable per-conversation voice mode, shared with the gateway's lanes. */
   voiceLaneMode: import('../services/voice-lane-mode.service').VoiceLaneModeService;

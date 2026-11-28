@@ -19,6 +19,7 @@ import {
   createApprovalDangerPredicate,
   createLazyProvider,
   REWRITTEN_ARGS_NOTE,
+  registerRiskClassifiers,
 } from '../approval-seams';
 import { createSmartApprover } from '../smart-approver';
 import { PASSTHROUGH_METER } from './helpers/usage-test-kit';
@@ -486,5 +487,34 @@ describe('smart mode through a real agent turn', () => {
     );
     expect(executed).toBe(0);
     expect(calls()).toBe(1);
+  });
+});
+
+describe('createApprovalDangerPredicate — registered riskClassifiers (plan 08 Task 3.4)', () => {
+  function over(hooks: DefaultHookRegistry) {
+    return createApprovalDangerPredicate({
+      usageMeter: PASSTHROUGH_METER,
+      executionPostureFor: () => undefined,
+      hooks: [hooks],
+      personalities: registryWith(),
+      getProvider: async () => {
+        throw new Error('provider must not be constructed');
+      },
+      model: 'm',
+    });
+  }
+
+  it('picks up classifiers registered on the hook registry it is built over', async () => {
+    const hooks = new DefaultHookRegistry();
+    registerRiskClassifiers(hooks, [async () => 'target reads Send']);
+    expect(await over(hooks)(payload('desktop_click', { effect: 'edit' }))).toBe(
+      'target reads Send',
+    );
+  });
+
+  it('a registry nobody registered on flags no desktop tool', async () => {
+    expect(
+      await over(new DefaultHookRegistry())(payload('desktop_click', { effect: 'send' })),
+    ).toBeNull();
   });
 });

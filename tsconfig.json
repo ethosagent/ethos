@@ -136,6 +136,7 @@
       "@ethosagent/tools-search-console": ["./extensions/tools-search-console/src"],
       "@ethosagent/tools-social-search": ["./extensions/tools-social-search/src"],
       "@ethosagent/tools-browser": ["./extensions/tools-browser/src"],
+      "@ethosagent/tools-desktop": ["./extensions/tools-desktop/src"],
       "@ethosagent/tools-code": ["./extensions/tools-code/src"],
       "@ethosagent/tools-code/reducers/read-file": [
         "./extensions/tools-code/src/reducers/read-file"

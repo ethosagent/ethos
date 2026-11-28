@@ -30,6 +30,7 @@ export {
   SqliteApiKeyStore,
 } from './api-key-store';
 export { SQLiteContextLog } from './context-log';
+export { type DesktopStepRow, SqliteDesktopSteps } from './desktop-steps';
 export {
   classifyIntegrity,
   deepCheckMessagesFts,

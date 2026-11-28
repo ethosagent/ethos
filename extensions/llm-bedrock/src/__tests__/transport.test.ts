@@ -284,3 +284,35 @@ describe('streamBedrockConverse — transient retry (UBP-030)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('streamBedrockConverse — request block order', () => {
+  it('keeps toolResult blocks before an image block (plan 08 Task 2.4)', async () => {
+    const fetchFn = stubFetch(eventStreamResponse(MINIMAL_FRAMES));
+    await drain(
+      streamBedrockConverse(
+        CONFIG,
+        [
+          {
+            role: 'user',
+            content: [
+              { type: 'tool_result', tool_use_id: 'a', content: 'ra' },
+              { type: 'tool_result', tool_use_id: 'b', content: 'rb' },
+              { type: 'image', mediaType: 'image/png', data: 'AAAA' },
+            ],
+          },
+        ],
+        [],
+        {},
+      ),
+    );
+    const init = fetchFn.mock.calls[0]?.[1] as RequestInit | undefined;
+    const sent = JSON.parse(String(init?.body)) as {
+      messages: Array<{ content: Array<Record<string, unknown>> }>;
+    };
+    expect(sent.messages[0]?.content.map((b) => Object.keys(b)[0])).toEqual([
+      'toolResult',
+      'toolResult',
+      'image',
+    ]);
+  });
+});

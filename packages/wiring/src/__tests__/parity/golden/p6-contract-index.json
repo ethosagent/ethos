@@ -126,6 +126,13 @@
     "deliveries.requeueInbound",
     "deliveries.summary"
   ],
+  "desktop": [
+    "desktop.handback",
+    "desktop.status",
+    "desktop.steps",
+    "desktop.stop",
+    "desktop.takeover"
+  ],
   "digest": [
     "digest.generate",
     "digest.latest"

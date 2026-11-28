@@ -25,6 +25,7 @@ import {
   noteAnswer,
   seedClarify,
 } from './clarify-queue';
+import { parseDesktopFrame } from './desktop-frame';
 import { applyRunEvent, emptyRunsState, type RunsState, seedRun } from './pi-run-reducer';
 import { promptTokensOf } from './prompt-tokens';
 import {
@@ -137,7 +138,27 @@ export interface RunBlock {
   runner: string;
 }
 
-export type AssistantBlock = TextBlock | ImageBlock | HtmlBlock | PdfBlock | CardBlock | RunBlock;
+/**
+ * A frame of the agent's desktop (`tool_end.structured._uiType === 'desktop_frame'`).
+ * Only the reference is kept; the bytes come from `/desktop/frames/…`
+ * (`desktopFrameUrl`), which the recorder serves through Storage.
+ */
+export interface DesktopFrameBlock {
+  kind: 'desktop_frame';
+  toolCallId: string;
+  sessionId: string;
+  runSeq: number;
+  step: number;
+}
+
+export type AssistantBlock =
+  | TextBlock
+  | ImageBlock
+  | HtmlBlock
+  | PdfBlock
+  | CardBlock
+  | RunBlock
+  | DesktopFrameBlock;
 
 export interface AssistantTurn {
   id: string;
@@ -557,6 +578,16 @@ export function applyEvent(state: ChatState, event: SseEvent, now: number): Chat
         ? { ...state, trail, lastStreamEventAt: now, currentOp: null, phase: 'thinking' }
         : { ...state, trail, lastStreamEventAt: now };
       const uiType = event.structured?._uiType;
+
+      if (uiType === 'desktop_frame') {
+        const frame = parseDesktopFrame(event.structured);
+        if (!frame) return base;
+        return appendSiblingBlock(base, {
+          kind: 'desktop_frame',
+          toolCallId: event.toolCallId,
+          ...frame,
+        });
+      }
 
       if (uiType === 'image') {
         const content = event.structured?.content as string | undefined;
@@ -1426,7 +1457,7 @@ function dedupeApproval(current: ApprovalRequest[], next: ApprovalRequest): Appr
  */
 function appendSiblingBlock(
   state: ChatState,
-  sibling: ImageBlock | HtmlBlock | PdfBlock | CardBlock,
+  sibling: ImageBlock | HtmlBlock | PdfBlock | CardBlock | DesktopFrameBlock,
 ): ChatState {
   if (state.currentTurn) {
     return {
@@ -1463,6 +1494,8 @@ function turnsMatch(a: AssistantTurn, b: AssistantTurn): boolean {
     if (x.kind === 'html' && y.kind === 'html' && x.toolCallId !== y.toolCallId) return false;
     if (x.kind === 'pdf' && y.kind === 'pdf' && x.toolCallId !== y.toolCallId) return false;
     if (x.kind === 'card' && y.kind === 'card' && x.toolCallId !== y.toolCallId) return false;
+    if (x.kind === 'desktop_frame' && y.kind === 'desktop_frame' && x.toolCallId !== y.toolCallId)
+      return false;
   }
   return true;
 }

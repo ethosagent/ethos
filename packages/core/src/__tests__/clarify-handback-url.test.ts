@@ -100,6 +100,32 @@ describe('ClarifyBridge fills handbackUrl on a browser_takeover row', () => {
     expect(clarifyPromptText(row)).toBe(`${DEGRADED}: https://ethos.example.com/chat`);
   });
 
+  it('fills it on a desktop_takeover row too', async () => {
+    const store = new FileClarifyStore(new InMemoryStorage(), '/ethos/clarify');
+    const bridge = new ClarifyBridge(store, {
+      webBaseUrl: 'https://ethos.example.com',
+      reconcilePollMs: 0,
+    });
+    const shown = presentedOnce(bridge, 'telegram');
+    const pending = bridge.request({
+      question: 'Take over the desktop — sign in',
+      timeoutMs: 900_000,
+      answerableBy: 'anyone',
+      sessionId: 'telegram:12345',
+      surfaceType: 'telegram',
+      kind: 'desktop_takeover',
+      meta: { sessionId: 's1' },
+    });
+    const presented = await shown;
+    const persisted = await store.get(presented.requestId);
+    await bridge.respond({ requestId: presented.requestId, answer: '', source: 'cancel' });
+    await pending;
+    expect(persisted?.meta).toEqual({
+      sessionId: 's1',
+      handbackUrl: 'https://ethos.example.com/chat',
+    });
+  });
+
   it('leaves a caller-supplied handbackUrl alone', async () => {
     const row = await takeover('https://ethos.example.com', {
       url: 'https://accounts.example.com/signin',

@@ -12,6 +12,7 @@ export * from './schema/approvals';
 export * from './schema/catalog';
 export * from './schema/communications';
 export * from './schema/cron';
+export * from './schema/desktop';
 export * from './schema/goals-jobs';
 export * from './schema/initiatives';
 export * from './schema/kanban-teams';

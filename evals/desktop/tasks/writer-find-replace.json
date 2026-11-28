@@ -1,0 +1,37 @@
+{
+  "id": "writer-find-replace",
+  "instruction": "~/Inbox/letter.txt is open in the word processor. Replace every occurrence of ACME with Globex (use Find and Replace) and save the result as ~/Outbox/letter.txt, keeping the plain text format.",
+  "variant": "office",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/letter.txt",
+      "dest": "Inbox/letter.txt"
+    },
+    {
+      "type": "launch",
+      "argv": ["libreoffice", "--writer", "/home/ethos/Inbox/letter.txt"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_contains",
+      "path": "Outbox/letter.txt",
+      "contains": "Dear Globex team,"
+    },
+    {
+      "type": "file_contains",
+      "path": "Outbox/letter.txt",
+      "contains": "Globex Corp is invited"
+    },
+    {
+      "type": "file_contains",
+      "path": "Outbox/letter.txt",
+      "contains": "Globex will attend"
+    }
+  ],
+  "maxSteps": 50,
+  "timeoutS": 900,
+  "tags": ["office", "writer"]
+}

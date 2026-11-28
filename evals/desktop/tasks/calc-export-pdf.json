@@ -1,0 +1,30 @@
+{
+  "id": "calc-export-pdf",
+  "instruction": "~/Inbox/summary.xlsx is open in the spreadsheet. Export it as a PDF to ~/Outbox/summary.pdf.",
+  "variant": "office",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/summary.xlsx",
+      "dest": "Inbox/summary.xlsx"
+    },
+    {
+      "type": "launch",
+      "argv": ["libreoffice", "--calc", "/home/ethos/Inbox/summary.xlsx"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_exists",
+      "path": "Outbox/summary.pdf"
+    },
+    {
+      "type": "exec_exit0",
+      "argv": ["grep", "-q", "%PDF", "/home/ethos/Outbox/summary.pdf"]
+    }
+  ],
+  "maxSteps": 50,
+  "timeoutS": 900,
+  "tags": ["office", "calc", "export"]
+}

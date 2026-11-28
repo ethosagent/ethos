@@ -107,6 +107,11 @@ export const COMMAND_TABLE: readonly CommandTableEntry[] = [
     group: 'Agents',
     description: 'Create, inspect, export and govern shared world models (the org graph)',
   },
+  {
+    name: 'desktop',
+    group: 'Agents',
+    description: 'Build and manage the desktop computer-use container image',
+  },
   { name: 'eval', group: 'Agents', description: 'Run evaluation suites against the agent' },
   { name: 'claw', group: 'Agents', description: 'Clawrium playbook integration' },
   { name: 'acp', group: 'Agents', description: 'Serve the agent over the Agent Client Protocol' },

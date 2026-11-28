@@ -13,6 +13,7 @@ import {
 import { buildBrowser, buildMcpConfig, buildToolLoop } from './builders/browser';
 import { buildChannels, createChannelsCollector } from './builders/channels';
 import { buildBackgroundConfig, buildCronConfig } from './builders/cron-background';
+import { buildDesktop, DESKTOP_LINE } from './builders/desktop';
 import { buildWeeklyDigest } from './builders/digest';
 import { buildExecutionConfig } from './builders/execution';
 import {
@@ -221,6 +222,8 @@ export function parseConfigYaml(src: string): EthosConfig {
   const idleWatcherKv: Record<string, string> = keyUse.track('idleWatcher.', {});
   const shareLinksKv: Record<string, string> = keyUse.track('shareLinks.', {});
   const worldKv: Record<string, string> = keyUse.track('world.', {});
+  // desktop.<field>: <value> — computer-use desktop container (plan 08 Task 3.1).
+  const desktopKv: Record<string, string> = keyUse.track('desktop.', {});
   const nodesKv: Record<string, string> = keyUse.track('nodes.', {}); // laptop tool nodes (D18)
   // Resume-side clock correction — pauseClockCorrection.<field>: <value>.
   const pauseClockCorrectionKv: Record<string, string> = keyUse.track('pauseClockCorrection.', {});
@@ -1054,6 +1057,8 @@ export function parseConfigYaml(src: string): EthosConfig {
     if (takeKvLine(line, SHARE_LINKS_LINE, shareLinksKv)) continue;
     // world.<field>: <value>  (world model; default OFF).
     if (takeKvLine(line, WORLD_LINE, worldKv)) continue;
+    // desktop.*: claimed here whole; buildDesktop refuses an unknown field as a parse error.
+    if (takeKvLine(line, DESKTOP_LINE, desktopKv)) continue;
     if (takeKvLine(line, /^nodes\.(enabled):\s*(.+)$/, nodesKv)) continue; // nodes.enabled (default OFF)
     // pauseClockCorrection.<field>: <value>  (resume clock correction; default OFF).
     const pcc = line.match(/^pauseClockCorrection\.(enabled|thresholdMs):\s*(.+)$/);
@@ -1576,7 +1581,9 @@ export function parseConfigYaml(src: string): EthosConfig {
   // Warnings, never errors: a `decisions.*` line must not stop boot (plan R6).
   const decisionsWarnings: string[] = [];
   const decisions = buildDecisionsConfig(decisionsKv, decisionsWarnings);
+  const desktopResult = buildDesktop(desktopKv);
   const parseErrors = [
+    ...desktopResult.errors,
     ...toolLoadingResult.errors,
     ...groundingResult.errors,
     ...browserResult.errors,
@@ -1858,6 +1865,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     idleWatcher,
     shareLinks,
     world,
+    desktop: desktopResult.desktop,
     nodes,
     pauseClockCorrection,
     pauseLifecycle: pauseLifecycleHttp ? { http: pauseLifecycleHttp } : undefined,

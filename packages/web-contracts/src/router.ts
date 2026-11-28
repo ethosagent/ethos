@@ -4,6 +4,7 @@ import { approvals, chat, clarify, onboarding, tools } from './routes/chat-tools
 import { config } from './routes/config';
 import { cron, debug, evolver, skills } from './routes/cron-skills';
 import { a2a, amendments, channels, deliveries, learning, outbox, usage } from './routes/delivery';
+import { desktop } from './routes/desktop';
 import { documents, recipes } from './routes/docs-recipes';
 import { constitution, initiatives } from './routes/initiatives';
 import { apiKeys, credentials, keys, namedSecrets, toolSettings } from './routes/keys';
@@ -154,6 +155,7 @@ export const contract = {
   models,
   modelRegistry,
   decisions,
+  desktop,
   dashboards,
   admin,
   context,

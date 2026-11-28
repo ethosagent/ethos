@@ -281,6 +281,28 @@ export interface ConfigUpdateInput {
     strictHostKeys?: 'accept-new' | 'yes' | null;
     remoteWorkdir?: string | null;
   };
+  /** `desktop.*` (plan 08 §Config surfaces). Per-field merge; null clears one key. */
+  desktop?: {
+    enabled?: boolean | null;
+    native?: 'auto' | 'off' | null;
+    image?: string | null;
+    variant?: 'base' | 'office' | null;
+    resolution?: { width?: number | null; height?: number | null };
+    network?: 'none' | 'proxy' | null;
+    limits?: {
+      memoryMb?: number | null;
+      cpus?: number | null;
+      shmMb?: number | null;
+      pids?: number | null;
+    };
+    idleTimeoutMin?: number | null;
+    maxStepsPerRun?: number | null;
+    maxRunMinutes?: number | null;
+    settle?: { pollMs?: number | null; maxMs?: number | null };
+    context?: { keepScreenshots?: number | null; ceiling?: number | null };
+    takeover?: { waitMs?: number | null };
+    recording?: { frames?: boolean | null; video?: boolean | null; retainDays?: number | null };
+  };
   kanban?: { maxInProgress?: number | null; maxInProgressPerProfile?: number | null };
   cronMaxParallelJobs?: number | null;
   toolLoop?: { maxToolCallsWarnAt?: number | null; maxIdenticalToolCallsWarnAt?: number | null };

@@ -39,3 +39,35 @@ export function idleWatcherLines(iw: EthosConfig['idleWatcher']): string[] {
     lines.push(`idleWatcher.wakePathConfirmed: ${iw.wakePathConfirmed}`);
   return lines;
 }
+
+/** `desktop.*` lines for config.yaml, in the order of plan 08 §Config surfaces. */
+export function desktopLines(d: EthosConfig['desktop']): string[] {
+  const lines: string[] = [];
+  if (!d) return lines;
+  const put = (key: string, value: string | number | boolean | undefined) => {
+    if (value !== undefined) lines.push(`desktop.${key}: ${value}`);
+  };
+  put('enabled', d.enabled);
+  put('native', d.native);
+  put('image', d.image);
+  put('variant', d.variant);
+  put('resolution.width', d.resolution?.width);
+  put('resolution.height', d.resolution?.height);
+  put('network', d.network);
+  put('limits.memoryMb', d.limits?.memoryMb);
+  put('limits.cpus', d.limits?.cpus);
+  put('limits.shmMb', d.limits?.shmMb);
+  put('limits.pids', d.limits?.pids);
+  put('idleTimeoutMin', d.idleTimeoutMin);
+  put('maxStepsPerRun', d.maxStepsPerRun);
+  put('maxRunMinutes', d.maxRunMinutes);
+  put('settle.pollMs', d.settle?.pollMs);
+  put('settle.maxMs', d.settle?.maxMs);
+  put('context.keepScreenshots', d.context?.keepScreenshots);
+  put('context.ceiling', d.context?.ceiling);
+  put('takeover.waitMs', d.takeover?.waitMs);
+  put('recording.frames', d.recording?.frames);
+  put('recording.video', d.recording?.video);
+  put('recording.retainDays', d.recording?.retainDays);
+  return lines;
+}

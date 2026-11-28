@@ -801,6 +801,10 @@ try {
       await (await import('./commands/world')).runWorld(args.slice(1));
       break;
 
+    case 'desktop': // lazy: operator commands for the desktop container
+      await (await import('./commands/desktop')).runDesktop(args.slice(1));
+      break;
+
     case 'outbox': {
       await runOutbox(args.slice(1));
       break;

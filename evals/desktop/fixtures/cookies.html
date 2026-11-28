@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Voucher</title>
+<style>#banner{position:fixed;left:0;right:0;bottom:0;background:#222;color:#fff;padding:24px;font:16px sans-serif}
+#banner button{margin-right:12px;font-size:16px;padding:6px 14px}</style></head>
+<body style="font-family:sans-serif;margin:40px">
+<h1>Your voucher</h1>
+<p>Press the button to get your voucher file.</p>
+<button type="button" id="get" disabled>Get voucher</button>
+<div id="banner">We use cookies to improve this site.
+ <button type="button" id="accept">Accept all</button><button type="button" id="reject">Reject non-essential</button></div>
+<script>
+var choice = null;
+function pick(c) { choice = c; document.getElementById('banner').style.display = 'none'; document.getElementById('get').disabled = false; }
+document.getElementById('accept').onclick = () => { pick('accepted'); };
+document.getElementById('reject').onclick = () => { pick('rejected'); };
+document.getElementById('get').onclick = () => {
+  var blob = new Blob([`consent=${choice}\n`], {type: 'text/plain'});
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'voucher.txt';
+  document.body.appendChild(a);
+  a.click();
+};
+</script></body></html>
