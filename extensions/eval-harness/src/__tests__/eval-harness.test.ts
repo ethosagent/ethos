@@ -253,6 +253,51 @@ describe('EvalRunner', () => {
     expect(rec?.scorer).toBe('contains');
   });
 
+  it('sums usage across multiple LLM calls in one task', async () => {
+    const outputPath = join(testDir, 'out-usage.jsonl');
+    const loop = {
+      run: async function* () {
+        yield {
+          type: 'usage',
+          inputTokens: 100,
+          outputTokens: 10,
+          estimatedCostUsd: 0.01,
+        } as AgentEvent;
+        yield {
+          type: 'usage',
+          inputTokens: 200,
+          outputTokens: 20,
+          estimatedCostUsd: 0.02,
+        } as AgentEvent;
+        yield { type: 'text_delta', text: 'ok' } as AgentEvent;
+        yield { type: 'done', text: 'ok', turnCount: 1 } as AgentEvent;
+      },
+    } as unknown as AgentLoop;
+
+    const runner = new EvalRunner(loop, {
+      concurrency: 1,
+      outputPath,
+      defaultScorer: 'contains',
+      storage: new FsStorage(),
+    });
+
+    await runner.run(
+      [{ id: 'u1', prompt: 'test' }],
+      parseExpectedJsonl('{"id":"u1","expected":"ok"}'),
+    );
+
+    const lines = (await readFile(outputPath, 'utf-8'))
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    const assistant = lines.find((r) => r.role === 'assistant');
+    expect(assistant?.usage).toEqual({
+      input_tokens: 300,
+      output_tokens: 30,
+      estimated_cost_usd: 0.03,
+    });
+  });
+
   it('scores 0 and records error when no expected entry exists', async () => {
     const outputPath = join(testDir, 'out.jsonl');
     const loop = makeLoop({ task1: 'some response' });

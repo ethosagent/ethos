@@ -1,5 +1,6 @@
 export { readCheckpoint, writeCheckpoint } from './checkpoint';
 export { BatchRunner, parseTasksJsonl } from './runner';
+export { addUsage } from './usage';
 export type {
   AtroposRecord,
   AtroposUsage,
