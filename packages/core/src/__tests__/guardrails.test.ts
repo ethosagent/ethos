@@ -279,7 +279,12 @@ describe('Orchestrator guardrails', () => {
     // Bumped 1139 -> 1142 (desktop-computer-use Task 3.4): the `options.runImageWindow`
     // config default, its private field and constructor assignment. Wiring passes
     // `desktop.context.*` through it; the aging itself is agent-loop/vision-aging.ts.
-    expect(lineCount).toBeLessThanOrEqual(1142);
+    // Bumped 1130 -> 1133 (think-deeper-tier-switch P3): the per-session
+    // escalation Map, its reset beside `sessionCosts`, the ref's type import and
+    // the deps pass-through. The logic lives in agent-loop/tier-escalation.ts.
+    // Bumped 1142 -> 1147 (merge of main and desktop-computer-use): both sides'
+    // additions above, measured at 1147.
+    expect(lineCount).toBeLessThanOrEqual(1147);
   });
 
   it('no stage file exceeds 700 lines', () => {
@@ -424,7 +429,13 @@ describe('Orchestrator guardrails', () => {
       // collects each result's `images` and appends them after the batch's
       // tool_result blocks. The gate, size cap and block building live in
       // agent-loop/result-images.ts.
-      if (lineCount > 894) {
+      // Bumped 882 -> 903 (think-deeper-tier-switch P2/P3): the over-cap guard
+      // call, the escalation setter call and the `sessionEscalations` dep, with
+      // their imports. The logic lives in agent-loop/tier-escalation.ts and
+      // stages/tool-rejection.ts.
+      // Bumped 903 -> 915 (merge of main and desktop-computer-use): both sides'
+      // additions above, measured at 915.
+      if (lineCount > 915) {
         violations.push(`${file}: ${lineCount} lines`);
       }
     }

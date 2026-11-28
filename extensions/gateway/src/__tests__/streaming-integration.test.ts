@@ -92,6 +92,52 @@ function gatewayWith(loop: ReturnType<typeof loopYielding>, extra = {}) {
   });
 }
 
+// plan telegram-live-cards D15 — Telegram allows a group about 20 messages a minute, so a
+// group draft never edits faster than 3 s apart, whatever `streamingEditIntervalMs` says.
+describe('gateway group draft-edit clamp (D15)', () => {
+  // A macro-task gap between events lets each fire-and-forget flush settle, so the throttle (not
+  // coalescing) decides how many edits land.
+  const spacedLoop = (events: AgentEvent[]) => ({
+    run: vi.fn(async function* () {
+      for (const e of events) {
+        await new Promise((r) => setTimeout(r, 5));
+        yield e;
+      }
+    }),
+    hooks: { registerVoid: vi.fn().mockReturnValue(() => {}) },
+  });
+  const deltas: AgentEvent[] = [
+    { type: 'text_delta', text: 'a' },
+    { type: 'text_delta', text: 'b' },
+    { type: 'text_delta', text: 'c' },
+    { type: 'done', text: 'abc', turnCount: 1 },
+  ];
+
+  it('throttles intermediate edits in a group even when the interval is configured to 0', async () => {
+    const gw = gatewayWith(spacedLoop(deltas) as unknown as ReturnType<typeof loopYielding>, {
+      streamingEdits: { dm: true, group: true },
+    });
+    const adapter = editAdapter();
+
+    await gw.handleMessage(msg({ isDm: false, isGroupMention: true }), adapter);
+
+    // First chunk sends; 'ab' and 'abc' are inside the 3 s window, so only finalize() edits.
+    expect(adapter.send).toHaveBeenCalledTimes(1);
+    expect(adapter.edits.map((e) => e.text)).toEqual(['abc']);
+  });
+
+  it('leaves the DM interval alone', async () => {
+    const gw = gatewayWith(spacedLoop(deltas) as unknown as ReturnType<typeof loopYielding>, {
+      streamingEdits: { dm: true, group: true },
+    });
+    const adapter = editAdapter();
+
+    await gw.handleMessage(msg({ isDm: true }), adapter);
+
+    expect(adapter.edits.map((e) => e.text)).toEqual(['ab', 'abc']);
+  });
+});
+
 describe('gateway streaming draft edits (W3.1)', () => {
   it('delivers first chunk via send and the final via editMessage — no duplicate send', async () => {
     const loop = loopYielding([
@@ -299,6 +345,42 @@ describe('gateway decision events (audience boundary, §15.4)', () => {
     expect(adapter.send).toHaveBeenCalledTimes(1);
     expect(adapter.sends[0]?.text).toBe('the answer');
     expect(bodies(adapter)).not.toMatch(/MARKER|VERDICT/);
+  });
+});
+
+// think-deeper-tier-switch (Open decision 2) — a model's escalation reason can
+// reveal what the user asked, so no channel shows a `tier_escalation`, in the
+// draft or in the final, DM or group.
+describe('gateway tier_escalation events (audience boundary)', () => {
+  const escalation: AgentEvent = {
+    type: 'tier_escalation',
+    from: 'default',
+    to: 'deep',
+    model: 'ESCALATION-MODEL-MARKER',
+    reason: 'ESCALATION-REASON-MARKER',
+  };
+  const turn = (): AgentEvent[] => [
+    { type: 'text_delta', text: 'the answer' },
+    escalation,
+    { type: 'done', text: 'the answer', turnCount: 1 },
+  ];
+  const bodies = (adapter: ReturnType<typeof editAdapter>) =>
+    [...adapter.sends.map((m) => m.text), ...adapter.edits.map((e) => e.text)].join('\n');
+
+  it('streaming (DM) path never carries the escalation', async () => {
+    const adapter = editAdapter();
+    await gatewayWith(loopYielding(turn())).handleMessage(msg(), adapter);
+
+    expect(bodies(adapter)).not.toMatch(/MARKER/);
+    expect(adapter.edits.at(-1)?.text ?? adapter.sends.at(-1)?.text).toBe('the answer');
+  });
+
+  it('non-streaming (group) path sends text only', async () => {
+    const adapter = editAdapter();
+    await gatewayWith(loopYielding(turn())).handleMessage(msg({ isDm: false }), adapter);
+
+    expect(adapter.sends[0]?.text).toBe('the answer');
+    expect(bodies(adapter)).not.toMatch(/MARKER/);
   });
 });
 
