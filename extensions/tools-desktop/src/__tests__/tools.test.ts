@@ -146,6 +146,16 @@ describe('desktop tool shapes', () => {
       expect(opsOf(host, 'settle')[0]).toMatchObject({ maxMs: 10_000 });
     });
 
+    it.each([
+      [2, { maxMs: 2_000, timeoutMs: 10_000 }],
+      [30, { maxMs: 10_000, timeoutMs: 18_000 }],
+    ])('wait with until and seconds=%s settles with the capped maxMs', async (seconds, want) => {
+      const { call, host } = rig();
+      const r = await call('desktop_wait', { until: 'stable', seconds, effect: 'none' });
+      expect(r.ok).toBe(true);
+      expect(opsOf(host, 'settle')[0]).toMatchObject(want);
+    });
+
     it('zoom crops the screen region and takes no effect', async () => {
       const { call, host } = rig();
       const r = await call('desktop_zoom', { region: [10, 20, 110, 70] });
@@ -182,6 +192,14 @@ describe('desktop tool shapes', () => {
         runSeq: 1,
         step: 1,
       });
+    });
+
+    it('frames off keeps the image but sends no frame ref (the web would 404 on it)', async () => {
+      const { call } = rig({ frames: false });
+      const r = await call('desktop_click', { x: 1, y: 1, effect: 'none' });
+      if (!r.ok) throw new Error(r.error);
+      expect(r.images).toHaveLength(1);
+      expect(r.structured).toBeUndefined();
     });
 
     it('screenshot false returns no image and no frame ref', async () => {

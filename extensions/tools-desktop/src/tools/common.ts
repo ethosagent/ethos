@@ -19,6 +19,14 @@ export const EFFECTS = [
 ] as const;
 export type Effect = (typeof EFFECTS)[number];
 
+/** Longest a settle wait may run, in ms. */
+export const SETTLE_MAX_MS = 10_000;
+
+/** The `settle` op with its transport deadline: the wait itself plus 8 s of channel slack. */
+export function settleRequest(pollMs: number, maxMs: number) {
+  return { op: 'settle' as const, pollMs, maxMs, timeoutMs: maxMs + 8_000 };
+}
+
 export interface DesktopToolDeps {
   manager: DesktopSessionManager;
   recorder?: DesktopRecorder;
@@ -234,6 +242,8 @@ export interface FrameOutcome {
   headline: string;
   frame?: CapturedFrame;
   step: { runSeq: number; step: number };
+  /** True when the recorder saved this step's PNG; the web frame route 404s otherwise. */
+  frameRecorded: boolean;
   guardedHits: string[];
   humanNote?: string;
   screen: { w: number; h: number };
@@ -260,6 +270,14 @@ export function buildResult(o: FrameOutcome, sessionId: string): ToolResult {
   const text = screenTextBlock(o.frame.ocrText);
   if (text) parts.push(text);
   parts.push(`[screenshot: desktop step ${o.step.step}]`);
+  const structured = o.frameRecorded
+    ? {
+        _uiType: 'desktop_frame',
+        sessionId,
+        runSeq: o.step.runSeq,
+        step: o.step.step,
+      }
+    : undefined;
   return {
     ok: true,
     value: parts.join('\n'),
@@ -270,12 +288,7 @@ export function buildResult(o: FrameOutcome, sessionId: string): ToolResult {
         filename: `desktop-${o.step.runSeq}-${o.step.step}.png`,
       },
     ],
-    structured: {
-      _uiType: 'desktop_frame',
-      sessionId,
-      runSeq: o.step.runSeq,
-      step: o.step.step,
-    },
+    ...(structured ? { structured } : {}),
   };
 }
 
@@ -382,10 +395,7 @@ export async function runAction(
       const step = skipped ? manager.nextSystemStep(sessionId) : manager.nextStep(sessionId);
       if (!skipped) await prepared.act();
       if (spec.settle !== false && !skipped) {
-        await ops.request(
-          { op: 'settle', ...deps.settle, timeoutMs: deps.settle.maxMs + 8000 },
-          ctx.abortSignal,
-        );
+        await ops.request(settleRequest(deps.settle.pollMs, deps.settle.maxMs), ctx.abortSignal);
       }
       const frame =
         spec.screenshot || skipped
@@ -423,9 +433,10 @@ export async function runAction(
       }`
     : undefined;
 
+  let row: Awaited<ReturnType<DesktopRecorder['appendStep']>> | undefined;
   if (deps.recorder) {
     try {
-      await deps.recorder.appendStep({
+      row = await deps.recorder.appendStep({
         sessionId,
         runSeq: out.step.runSeq,
         step: out.step.step,
@@ -456,6 +467,7 @@ export async function runAction(
       headline: spec.headline ?? `${spec.tool} ok`,
       ...(out.frame ? { frame: out.frame } : {}),
       step: out.step,
+      frameRecorded: row?.framePath != null,
       guardedHits: rules,
       ...(humanNote ? { humanNote } : {}),
       screen: { w: out.geometry.screenW, h: out.geometry.screenH },

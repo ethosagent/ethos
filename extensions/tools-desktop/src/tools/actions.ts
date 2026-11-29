@@ -11,6 +11,8 @@ import {
   numArg,
   objArg,
   pointArgs,
+  SETTLE_MAX_MS,
+  settleRequest,
   strArg,
 } from './common';
 
@@ -215,21 +217,20 @@ export function createActionTools(deps: DesktopToolDeps): Tool[] {
         until: { type: 'string', enum: ['stable'] },
       },
       prepare(a, ops, signal) {
-        const hasSeconds = a.seconds !== undefined;
         const until = a.until === undefined ? undefined : enumArg(a, 'until', ['stable'] as const);
-        if (hasSeconds === (until !== undefined))
-          inputInvalid('give either seconds or until: "stable"');
-        const seconds = hasSeconds ? numArg(a, 'seconds', 0.5, 30) : undefined;
+        const seconds = a.seconds === undefined ? undefined : numArg(a, 'seconds', 0.5, 30);
+        if (seconds === undefined && until === undefined)
+          inputInvalid('give seconds, or until: "stable" (optionally with seconds as the cap)');
+        // Both given: settle, with `seconds` as the cap (the model often sends the pair).
+        const maxMs = Math.min((seconds ?? SETTLE_MAX_MS / 1000) * 1000, SETTLE_MAX_MS);
         return {
-          recordArgs: seconds !== undefined ? { seconds } : { until },
+          recordArgs: {
+            ...(seconds !== undefined ? { seconds } : {}),
+            ...(until !== undefined ? { until } : {}),
+          },
           act: async () => {
-            if (seconds !== undefined) await sleep(seconds * 1000, signal);
-            else {
-              await ops.request(
-                { op: 'settle', pollMs: deps.settle.pollMs, maxMs: 10_000, timeoutMs: 18_000 },
-                signal,
-              );
-            }
+            if (until === undefined && seconds !== undefined) await sleep(seconds * 1000, signal);
+            else await ops.request(settleRequest(deps.settle.pollMs, maxMs), signal);
           },
         };
       },

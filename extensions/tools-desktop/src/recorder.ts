@@ -110,8 +110,27 @@ export function createDesktopRecorder(opts: DesktopRecorderOptions): DesktopReco
   const now = opts.now ?? Date.now;
   return {
     async appendStep(input) {
-      const wantFrame = opts.frames && input.frame !== undefined;
       const rel = framePathFor(input.sessionId, input.runSeq, input.step);
+      let framePath: string | null = null;
+      if (opts.frames && input.frame !== undefined) {
+        const abs = join(opts.rootDir, rel);
+        try {
+          // Never overwrite: a frame already at this path belongs to an earlier step with the same
+          // key (a refused duplicate row). Pinned by recorder.test.ts.
+          if (!(await opts.storage.exists(abs))) {
+            await opts.storage.mkdir(dirname(abs));
+            await opts.storage.write(abs, input.frame);
+            framePath = rel;
+          }
+        } catch (err) {
+          // The row is still recorded, with a null frame path, so nothing points at a missing PNG.
+          opts.logger?.warn('desktop frame write failed', {
+            sessionId: input.sessionId,
+            step: input.step,
+            err,
+          });
+        }
+      }
       const row: DesktopStepRow = {
         sessionId: input.sessionId,
         runSeq: input.runSeq,
@@ -122,28 +141,12 @@ export function createDesktopRecorder(opts: DesktopRecorderOptions): DesktopReco
         argsJson: redactArgs(input.tool, input.args),
         effect: input.effect,
         approval: input.approval ?? 'none',
-        framePath: wantFrame ? rel : null,
+        framePath,
         ocrSha: input.ocrSha ?? null,
         guarded: input.guarded,
         note: input.note ?? null,
       };
-      // Row first: a refused duplicate (primary key) throws before any frame is written, so a
-      // collision can never overwrite an earlier step's PNG. Pinned by recorder.test.ts.
       await opts.store.appendStep(row);
-      if (wantFrame && input.frame) {
-        const abs = join(opts.rootDir, rel);
-        try {
-          await opts.storage.mkdir(dirname(abs));
-          await opts.storage.write(abs, input.frame);
-        } catch (err) {
-          // The row stays; `readFrame` answers null for a frame that never landed.
-          opts.logger?.warn('desktop frame write failed', {
-            sessionId: input.sessionId,
-            step: input.step,
-            err,
-          });
-        }
-      }
       return row;
     },
     listSteps: (sessionId, runSeq) => opts.store.listSteps(sessionId, runSeq),

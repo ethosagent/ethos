@@ -46,6 +46,16 @@ describe('DesktopRecorder', () => {
     expect([...(kept ?? [])]).toEqual([1, 1, 1]);
   });
 
+  it('a failed frame write records the row with a null frame path', async () => {
+    const { store, storage, recorder } = make();
+    storage.write = async () => {
+      throw new Error('disk full');
+    };
+    const row = await recorder.appendStep({ ...base, args: {}, frame: PNG });
+    expect(row.framePath).toBeNull();
+    expect(store.rows[0]?.framePath).toBeNull();
+  });
+
   it('with frames false keeps the row and stores a null frame path', async () => {
     const { store, storage, recorder } = make(false);
     await recorder.appendStep({ ...base, args: {}, frame: PNG });

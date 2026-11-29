@@ -23,7 +23,7 @@ export const DESKTOP_DESCRIPTIONS = {
   desktop_scroll: `Scroll the wheel at an image position. \`amount\` is wheel clicks (1 to 15). ${EFFECT_HELP} ${COMMON}`,
   desktop_type: `Type text into the focused control. Give x and y to click that spot first. A trailing newline presses Enter. ${EFFECT_HELP} ${COMMON}`,
   desktop_key: `Press a key or combination such as Return, ctrl+s, alt+F4 or ctrl+a ctrl+c. ${EFFECT_HELP} ${COMMON}`,
-  desktop_wait: `Wait for the screen to change: either a number of seconds (0.5 to 30) or until the screen is stable. ${EFFECT_HELP} ${COMMON}`,
+  desktop_wait: `Wait for the screen to change: either a number of seconds (0.5 to 30) or until the screen is stable. Combine them (until: "stable" with seconds) to wait for stability for at most that many seconds (capped at 10). ${EFFECT_HELP} ${COMMON}`,
   desktop_zoom:
     'Crop a region of the screen and return it enlarged, with its OCR text. Use it before clicking small targets or reading small text. ' +
     'Read-only. Coordinates are image pixels: region is [x0, y0, x1, y1].',
