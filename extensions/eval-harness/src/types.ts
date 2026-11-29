@@ -6,6 +6,19 @@ export interface EvalExpected {
   match?: 'exact' | 'contains' | 'regex' | 'llm';
 }
 
+export interface EvalLoopRunOptions {
+  dryRun?: boolean;
+  dryRunMaxToolCalls?: number;
+  temperature?: number;
+}
+
+export interface EvalTaskResult {
+  taskId: string;
+  score: number;
+  toolNames: string[];
+  costUsd: number | null;
+}
+
 export interface EvalRunOptions {
   concurrency: number;
   outputPath: string;
@@ -29,6 +42,10 @@ export interface EvalRunOptions {
    * written to the case's record and never changes its score.
    */
   onCaseEnd?: (sessionKey: string) => Promise<void> | void;
+  /** Forwarded verbatim into each `loop.run` call (dry-run replays, pinned temperature). */
+  runOptions?: EvalLoopRunOptions;
+  /** Called once per task after scoring (05 harness-evolution search loop). */
+  onTaskResult?: (result: EvalTaskResult) => void;
 }
 
 export interface EvalStats {
