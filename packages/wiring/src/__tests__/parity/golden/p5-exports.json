@@ -157,6 +157,7 @@
       "BatchStats": "type",
       "BatchTask": "type",
       "CheckpointState": "type",
+      "addUsage": "value",
       "parseTasksJsonl": "value",
       "readCheckpoint": "value",
       "writeCheckpoint": "value"
