@@ -137,7 +137,12 @@ describe('config.update executionSandbox.providers (Task 1.2)', () => {
     { e2b: { domain: 'not a host' } },
     { e2b: { domain: '*.e2b.app' } },
     { e2b: { region: 'eu' } },
-    { modal: { tokenId: 'x' } },
+    { modal: { region: 'x' } },
+    { nope: { tokenId: 'x' } },
+    { daytona: { target: 'ap' } },
+    { 'fly-machines': { volumeSizeGb: '0' } },
+    { agentcore: { acceptUnfilteredEgress: 'yes' } },
+    { modal: { snapshotTtlHours: 'NaN' } },
   ])('refuses %j', (providers) => {
     expect(updateInput.safeParse({ executionSandbox: { providers } }).success).toBe(false);
   });
@@ -195,14 +200,32 @@ describe('execution.sandboxProviders', () => {
       METRICS,
       { ...METRICS, restores: 0, restoreP50Ms: null, restoreP95Ms: null },
     ]) {
-      const value = [{ name: 'fake', available: true, capabilities: CAPS, source: 'dev', metrics }];
+      const value = [
+        {
+          name: 'fake',
+          available: true,
+          capabilities: CAPS,
+          source: 'dev',
+          offered: true,
+          liveVerified: true,
+          metrics,
+        },
+      ];
       expect(providersOut.parse(value)).toEqual(value);
     }
   });
 
   it('round-trips a catalog entry with its capabilities', () => {
     const value = [
-      { name: 'fake', available: true, capabilities: CAPS, source: 'dev', metrics: METRICS },
+      {
+        name: 'fake',
+        available: true,
+        capabilities: CAPS,
+        source: 'dev',
+        offered: true,
+        liveVerified: true,
+        metrics: METRICS,
+      },
     ];
     expect(providersOut.parse(value)).toEqual(value);
   });
@@ -215,6 +238,8 @@ describe('execution.sandboxProviders', () => {
           available: false,
           capabilities: { ...CAPS, regions },
           source: 'builtin',
+          offered: true,
+          liveVerified: false,
           metrics: METRICS,
         },
       ];

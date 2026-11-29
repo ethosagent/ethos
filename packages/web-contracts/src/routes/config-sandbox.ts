@@ -5,7 +5,7 @@
 // `config.update` schema and the Settings pane. Pinned equal to the originals by
 // apps/web-api/src/__tests__/services/sandbox-contract-parity.test.ts.
 
-import { SANDBOX_WORKLOAD_KINDS } from '@ethosagent/types';
+import { SANDBOX_WORKLOAD_KINDS, type SandboxCapabilities } from '@ethosagent/types';
 
 /** Integer bounds of every numeric `execution.sandbox.*` key. */
 export const SandboxBounds = {
@@ -32,18 +32,43 @@ export const SandboxSeedDepth = { min: 1, max: 1000 } as const;
 /** `execution.sandbox.workloads` kinds, in the default order (all four); the types constant. */
 export const SandboxWorkloadKinds = SANDBOX_WORKLOAD_KINDS;
 
+/** What kind of value one provider field holds (mirror of `SandboxProviderFieldKind`). */
+export type SandboxProviderFieldKind =
+  | 'secret'
+  | 'host'
+  | 'template'
+  | 'text'
+  | 'enum'
+  | 'integer'
+  | 'number'
+  | 'boolean';
+
 /** One `execution.sandbox.providers.<name>.<field>` key (`SandboxProviderField` minus its validator). */
 export interface SandboxProviderFieldSpec {
-  kind: 'secret' | 'host' | 'template';
+  kind: SandboxProviderFieldKind;
   /** Write-only: `config.get` returns only a redacted preview (`providerPreviews`). */
   secret?: true;
+  /** The values an `enum` field takes. */
+  options?: readonly string[];
+  /** Inclusive bounds of an `integer` or `number` field. */
+  min?: number;
+  max?: number;
+  /** The adapter's value when unset, as config.yaml text (display only). */
+  default?: string;
+  /** Disabled (not hidden) when the selected provider's declared capability equals this value. */
+  disabledWhen?: {
+    capability: keyof SandboxCapabilities;
+    equals: string | number | boolean | null;
+  };
 }
+
+const ACCEPT_UNFILTERED_EGRESS: SandboxProviderFieldSpec = { kind: 'boolean', default: 'false' };
 
 /**
  * Every per-provider key, by provider then field: the mirror of `SANDBOX_PROVIDER_FIELDS`. The
  * `config.get`/`config.update` provider blocks, the Settings form, patch, index rows, applies
  * badges and the provider pane are all driven from it, so a new provider is one entry here plus
- * its labels (apps/web `lib/sandbox-provider-labels.ts`).
+ * its labels (apps/web `lib/sandbox-providers.ts`).
  */
 export const SandboxProviderFields: Readonly<
   Record<string, Readonly<Record<string, SandboxProviderFieldSpec>>>
@@ -53,7 +78,98 @@ export const SandboxProviderFields: Readonly<
     domain: { kind: 'host' },
     template: { kind: 'template' },
   },
+  modal: {
+    tokenId: { kind: 'secret', secret: true },
+    tokenSecret: { kind: 'secret', secret: true },
+    app: { kind: 'text', default: 'ethos-sandbox' },
+    environment: { kind: 'text' },
+    template: { kind: 'template' },
+    snapshotTtlHours: {
+      kind: 'number',
+      min: 1,
+      max: 8760,
+      default: '720',
+      disabledWhen: { capability: 'snapshot', equals: false },
+    },
+    gpu: { kind: 'text', disabledWhen: { capability: 'gpu', equals: false } },
+  },
+  daytona: {
+    apiKey: { kind: 'secret', secret: true },
+    target: { kind: 'enum', options: ['us', 'eu'] },
+    hibernate: { kind: 'enum', options: ['filesystem', 'memory'], default: 'filesystem' },
+  },
+  vercel: {
+    token: { kind: 'secret', secret: true },
+    teamId: { kind: 'text' },
+    projectId: { kind: 'text' },
+    plan: { kind: 'enum', options: ['hobby', 'pro'], default: 'hobby' },
+    image: { kind: 'template' },
+  },
+  agentcore: {
+    accessKeyId: { kind: 'secret', secret: true },
+    secretAccessKey: { kind: 'secret', secret: true },
+    sessionToken: { kind: 'secret', secret: true },
+    region: { kind: 'text' },
+    codeInterpreterId: { kind: 'text', default: 'aws.codeinterpreter.v1' },
+    networkMode: { kind: 'enum', options: ['SANDBOX', 'PUBLIC', 'VPC'], default: 'SANDBOX' },
+    workspaceMount: { kind: 'text' },
+    acceptUnfilteredEgress: ACCEPT_UNFILTERED_EGRESS,
+  },
+  'fly-machines': {
+    apiToken: { kind: 'secret', secret: true },
+    app: { kind: 'text' },
+    region: { kind: 'text' },
+    volumeSizeGb: { kind: 'integer', min: 1, max: 500, default: '5' },
+    image: { kind: 'template', default: 'docker.io/library/ubuntu:24.04' },
+    acceptUnfilteredEgress: ACCEPT_UNFILTERED_EGRESS,
+  },
 };
+
+/**
+ * Mirror of the kind check in `sandboxProviderFieldError` (@ethosagent/config): enum options,
+ * integer/number bounds, boolean `true|false`, a `host` as a bare hostname (the e2b `domain`
+ * field's `sandboxDomainError`). Every message equals the config side's word for word (pinned by
+ * apps/web-api/src/__tests__/services/sandbox-contract-parity.test.ts). Any other field's own
+ * grammar (`validate`) runs only server-side, in apps/web-api's `validateExecutionSandbox`.
+ */
+export function sandboxProviderFieldValueError(
+  spec: SandboxProviderFieldSpec,
+  value: string,
+): string | null {
+  if (spec.kind === 'enum') {
+    const options = spec.options ?? [];
+    return options.includes(value) ? null : `must be one of ${quotedList(options)}`;
+  }
+  if (spec.kind === 'integer' || spec.kind === 'number') {
+    const n = Number(value);
+    const ok =
+      value.trim() !== '' && (spec.kind === 'integer' ? Number.isInteger(n) : Number.isFinite(n));
+    if (
+      !ok ||
+      n < (spec.min ?? Number.NEGATIVE_INFINITY) ||
+      n > (spec.max ?? Number.POSITIVE_INFINITY)
+    ) {
+      return `must be ${spec.kind === 'integer' ? 'an integer' : 'a number'} from ${spec.min} to ${spec.max}`;
+    }
+    return null;
+  }
+  if (spec.kind === 'boolean')
+    return value === 'true' || value === 'false' ? null : 'must be true or false';
+  if (spec.kind === 'host') {
+    if (value.startsWith('*.')) return "must be a hostname like 'e2b.app', not a '*.' pattern";
+    return value.length <= 253 && SandboxDomainRegex.test(value)
+      ? null
+      : "must be a hostname like 'e2b.app'";
+  }
+  return null;
+}
+
+/** `'a', 'b' or 'c'`: the mirror of @ethosagent/config's `quotedList`, so the messages agree. */
+function quotedList(values: readonly string[]): string {
+  const quoted = values.map((v) => `'${v}'`);
+  const last = quoted[quoted.length - 1] ?? '';
+  return quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} or ${last}` : last;
+}
 
 /** Mirror of `sandboxDomainError`: a bare hostname, no `*.` pattern. */
 export const SandboxDomainRegex =

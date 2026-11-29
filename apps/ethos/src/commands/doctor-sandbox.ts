@@ -75,6 +75,9 @@ export function sandboxDoctorLines(r: SandboxDoctorReport): string[] {
     out.push(
       `  ${ok}  sandbox:     ${p.name} ${p.available ? 'available' : 'unavailable'} · credentials ${p.credentials} · region ${p.region}`,
     );
+    for (const note of p.notes ?? []) {
+      out.push(`  ${c.yellow}⚠${c.reset}  ${p.name} ${note}`);
+    }
     out.push(...metricLines(p));
   }
   const states = Object.entries(r.rowsByState)
@@ -134,10 +137,12 @@ async function realDeps(): Promise<SandboxDoctorDeps> {
   const devProviders = devSandboxProvidersFromEnv(process.env);
   const secrets = await getSecretsResolver();
   const logger = new ConsoleLogger({ component: 'doctor-sandbox' });
+  // One catalog for the whole doctor run, so its 5 s reuse (`SANDBOX_CATALOG_TTL_MS`) applies;
+  // `isAvailable()` bounded at 2 s (`availableWithin`, packages/wiring/src/compose-sandbox.ts).
+  const catalog = sandboxCatalog({ devProviders, storage, dataDir, secrets, logger });
   return {
     devProviders,
-    // `isAvailable()` bounded at 2 s (`availableWithin`, packages/wiring/src/compose-sandbox.ts).
-    catalog: () => sandboxCatalog({ devProviders, storage, dataDir, secrets, logger })(),
+    catalog,
     ledgerExists: async () => (await storage.exists(join(dataDir, 'sandboxes.db'))) === true,
     async openRuntime(config) {
       const registry = new DefaultSandboxProviderRegistry();

@@ -4,10 +4,12 @@
 //
 // `source` says how a rate was obtained: `vendor` (read on the vendor's
 // pricing page on `asOf`), `secondary` (a secondary source; flagged until a
-// vendor page confirms it), `local` (nothing bills: $0 is the true answer).
-// A provider with no row — Vercel, AgentCore, Fly Machines and every plugin
-// provider until plan 08 Task 3.6 — prices at $0 with `basis: 'unknown'`,
-// reported once per provider per process.
+// vendor page confirms it), `local` (nothing bills: $0 is the true answer),
+// `unknown` (a first-party provider whose rate has not been read on a vendor
+// page: Vercel, AgentCore, Fly Machines, plan 08 Wave 2). An `unknown` row,
+// like a provider with no row at all (every plugin provider until plan 08
+// Task 3.6), prices at $0 with `basis: 'unknown'`, reported once per provider
+// per process.
 
 import type { CostEstimate } from './index';
 
@@ -16,7 +18,7 @@ export interface ComputeRate {
   vcpuSecondUsd: number;
   gibSecondUsd: number;
   asOf: string;
-  source: 'vendor' | 'secondary' | 'local';
+  source: 'vendor' | 'secondary' | 'local' | 'unknown';
   url?: string;
 }
 
@@ -49,6 +51,22 @@ export const COMPUTE_PRICING: readonly ComputeRate[] = [
     url: 'https://modal.com/pricing',
   },
   { provider: 'fake', vcpuSecondUsd: 0, gibSecondUsd: 0, asOf: '2026-11-29', source: 'local' },
+  // Not read on a vendor page (plan 08 §Research): $0, `basis: 'unknown'`, reported once.
+  { provider: 'vercel', vcpuSecondUsd: 0, gibSecondUsd: 0, asOf: '2026-11-29', source: 'unknown' },
+  {
+    provider: 'agentcore',
+    vcpuSecondUsd: 0,
+    gibSecondUsd: 0,
+    asOf: '2026-11-29',
+    source: 'unknown',
+  },
+  {
+    provider: 'fly-machines',
+    vcpuSecondUsd: 0,
+    gibSecondUsd: 0,
+    asOf: '2026-11-29',
+    source: 'unknown',
+  },
 ];
 
 export interface ComputeUsage {
@@ -63,7 +81,7 @@ export function findComputeRate(provider: string): ComputeRate | undefined {
 
 export function estimateComputeCost(provider: string, usage: ComputeUsage): CostEstimate {
   const rate = findComputeRate(provider);
-  if (!rate) {
+  if (!rate || rate.source === 'unknown') {
     reportUnknownCompute(provider);
     return { costUsd: 0, basis: 'unknown' };
   }

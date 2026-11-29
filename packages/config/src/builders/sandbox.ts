@@ -1,4 +1,8 @@
-import { SANDBOX_WORKLOAD_KINDS, type SandboxWorkloadKind } from '@ethosagent/types';
+import {
+  SANDBOX_WORKLOAD_KINDS,
+  type SandboxCapabilities,
+  type SandboxWorkloadKind,
+} from '@ethosagent/types';
 import type { EthosConfig } from '../config-types';
 import { parseConfigScalar } from '../scalar';
 import { secretRefForConfigKey, secretRefFromValue } from '../secrets';
@@ -122,20 +126,71 @@ const TEMPLATE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,199}$/;
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const MAX_EGRESS_HOSTS = 100;
 
-/** One `execution.sandbox.providers.<name>.<field>` key: its kind, whether it is vaulted, its grammar. */
+/** What kind of value one `execution.sandbox.providers.<name>.<field>` key holds. */
+export type SandboxProviderFieldKind =
+  | 'secret'
+  | 'host'
+  | 'template'
+  | 'text'
+  | 'enum'
+  | 'integer'
+  | 'number'
+  | 'boolean';
+
+/**
+ * One `execution.sandbox.providers.<name>.<field>` key: its kind, whether it is vaulted, its
+ * grammar. Every value is config.yaml text; `sandboxProviderFieldError` checks it by `kind`
+ * (enum `options`, integer/number `min`..`max`, boolean `true|false`) and then `validate`.
+ */
 export interface SandboxProviderField {
-  /** `secret` a credential, `host` a bare hostname, `template` an image or template name. */
-  kind: 'secret' | 'host' | 'template';
+  /**
+   * `secret` a credential, `host` a bare hostname, `template` an image or template name,
+   * `text` a free string (`validate` narrows it), `enum` one of `options`, `integer`/`number`
+   * within `min`..`max`, `boolean` `true` or `false`.
+   */
+  kind: SandboxProviderFieldKind;
   /** Vaulted at `execution/<provider>/<snake_field>`; write-only in Settings; never in the factory `config`. */
   secret?: true;
-  /** Why a value is refused, or `null`; absent = any string (a secret's value is the operator's). */
+  /** The values an `enum` field takes. */
+  options?: readonly string[];
+  /** Inclusive bounds of an `integer` or `number` field. */
+  min?: number;
+  max?: number;
+  /** What the adapter uses when the key is unset, as config.yaml text (display only; never written). */
+  default?: string;
+  /**
+   * The control is disabled (not hidden) when the provider's declared capability equals this
+   * value, e.g. `{ capability: 'gpu', equals: false }`. Read by the Settings pane from
+   * `execution.sandboxProviders`.
+   */
+  disabledWhen?: {
+    capability: keyof SandboxCapabilities;
+    equals: string | number | boolean | null;
+  };
+  /** Why a value is refused, or `null`; runs after the kind check. Absent = the kind check only. */
   validate?: (value: string) => string | null;
 }
 
+/** A provider-side name (an app, environment, team, project or interpreter id). */
+const PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const providerIdError = (v: string): string | null =>
+  PROVIDER_ID.test(v)
+    ? null
+    : 'must be letters, digits, ".", "_" or "-", not starting with a symbol';
+/** A Fly app name: lowercase letters, digits and dashes. */
+const FLY_APP = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/** A Modal GPU spec, `T4` or `A100:2` (the adapter's own check, extensions/execution-modal). */
+const MODAL_GPU = /^[A-Za-z0-9-]+(:[1-9]\d*)?$/;
+/** `<efs|s3files>|<fileSystemArn>|<accessPointArn>|/workspace` (`parseWorkspaceMount`, execution-agentcore). */
+const AGENTCORE_MOUNT = /^(?:efs|s3files)\|arn:[^|\s]+\|arn:[^|\s]+\|\/workspace$/;
+
+/** Shared by the two providers whose egress control cannot enforce every plan (plan 08 Wave 2). */
+const ACCEPT_UNFILTERED_EGRESS: SandboxProviderField = { kind: 'boolean', default: 'false' };
+
 /**
- * The per-provider keys `execution.sandbox.providers.<name>.<field>` (plan 08 Task 1.2): the ONE
- * table the parser, the vault externaliser, apps/web-api's read/write/validate paths and (through
- * the web-contracts mirror `SandboxProviderFields`, pinned by
+ * The per-provider keys `execution.sandbox.providers.<name>.<field>` (plan 08 Tasks 1.2, 2.1-2.5):
+ * the ONE table the parser, the vault externaliser, apps/web-api's read/write/validate paths and
+ * (through the web-contracts mirror `SandboxProviderFields`, pinned by
  * apps/web-api/src/__tests__/services/sandbox-contract-parity.test.ts) the Settings pane are driven
  * from. A `secret` field's ref is `secretRefForConfigKey` (secrets.ts). A field not listed is not
  * claimed, so it surfaces as an unread-key notice.
@@ -148,7 +203,103 @@ export const SANDBOX_PROVIDER_FIELDS: Readonly<
     domain: { kind: 'host', validate: (v) => sandboxDomainError(v) },
     template: { kind: 'template', validate: (v) => sandboxTemplateError(v) },
   },
+  modal: {
+    tokenId: { kind: 'secret', secret: true },
+    tokenSecret: { kind: 'secret', secret: true },
+    app: { kind: 'text', default: 'ethos-sandbox', validate: providerIdError },
+    environment: { kind: 'text', validate: providerIdError },
+    template: { kind: 'template', validate: (v) => sandboxTemplateError(v) },
+    snapshotTtlHours: {
+      kind: 'number',
+      min: 1,
+      max: 8760,
+      default: '720',
+      disabledWhen: { capability: 'snapshot', equals: false },
+    },
+    gpu: {
+      kind: 'text',
+      disabledWhen: { capability: 'gpu', equals: false },
+      validate: (v) => (MODAL_GPU.test(v) ? null : "must be a GPU spec such as 'T4' or 'A100:2'"),
+    },
+  },
+  daytona: {
+    apiKey: { kind: 'secret', secret: true },
+    target: { kind: 'enum', options: ['us', 'eu'] },
+    hibernate: { kind: 'enum', options: ['filesystem', 'memory'], default: 'filesystem' },
+  },
+  vercel: {
+    token: { kind: 'secret', secret: true },
+    teamId: { kind: 'text', validate: providerIdError },
+    projectId: { kind: 'text', validate: providerIdError },
+    plan: { kind: 'enum', options: ['hobby', 'pro'], default: 'hobby' },
+    image: { kind: 'template', validate: (v) => sandboxTemplateError(v) },
+  },
+  agentcore: {
+    accessKeyId: { kind: 'secret', secret: true },
+    secretAccessKey: { kind: 'secret', secret: true },
+    sessionToken: { kind: 'secret', secret: true },
+    region: { kind: 'text', validate: (v) => sandboxRegionError(v) },
+    codeInterpreterId: {
+      kind: 'text',
+      default: 'aws.codeinterpreter.v1',
+      validate: providerIdError,
+    },
+    networkMode: { kind: 'enum', options: ['SANDBOX', 'PUBLIC', 'VPC'], default: 'SANDBOX' },
+    workspaceMount: {
+      kind: 'text',
+      validate: (v) =>
+        AGENTCORE_MOUNT.test(v)
+          ? null
+          : "must be '<efs|s3files>|<fileSystemArn>|<accessPointArn>|/workspace'",
+    },
+    acceptUnfilteredEgress: ACCEPT_UNFILTERED_EGRESS,
+  },
+  'fly-machines': {
+    apiToken: { kind: 'secret', secret: true },
+    app: {
+      kind: 'text',
+      validate: (v) =>
+        FLY_APP.test(v) ? null : 'must be a Fly app name: lowercase letters, digits, dashes',
+    },
+    region: { kind: 'text', validate: (v) => sandboxRegionError(v) },
+    volumeSizeGb: { kind: 'integer', min: 1, max: 500, default: '5' },
+    image: {
+      kind: 'template',
+      default: 'docker.io/library/ubuntu:24.04',
+      validate: (v) => sandboxTemplateError(v),
+    },
+    acceptUnfilteredEgress: ACCEPT_UNFILTERED_EGRESS,
+  },
 };
+
+/**
+ * Why `value` is refused for a provider field, or `null`: the kind check (enum `options`,
+ * integer/number bounds, boolean `true|false`), then the field's own `validate`. A secret's value
+ * is the operator's (its reference shape is `sandboxSecretRefError`'s). The ONE definition for
+ * `buildSandbox` and apps/web-api's `validateExecutionSandbox`; web-contracts mirrors the kind
+ * check as `sandboxProviderFieldValueError`. Pinned by `__tests__/config-sandbox-providers.test.ts`.
+ */
+export function sandboxProviderFieldError(
+  spec: SandboxProviderField,
+  value: string,
+): string | null {
+  if (spec.kind === 'enum') {
+    const options = spec.options ?? [];
+    if (!options.includes(value)) return `must be one of ${quotedList(options)}`;
+  } else if (spec.kind === 'integer' || spec.kind === 'number') {
+    const n = Number(value);
+    const ok =
+      value.trim() !== '' && (spec.kind === 'integer' ? Number.isInteger(n) : Number.isFinite(n));
+    const lo = spec.min ?? Number.NEGATIVE_INFINITY;
+    const hi = spec.max ?? Number.POSITIVE_INFINITY;
+    if (!ok || n < lo || n > hi) {
+      return `must be ${spec.kind === 'integer' ? 'an integer' : 'a number'} from ${spec.min} to ${spec.max}`;
+    }
+  } else if (spec.kind === 'boolean' && value !== 'true' && value !== 'false') {
+    return 'must be true or false';
+  }
+  return spec.validate?.(value) ?? null;
+}
 
 /**
  * Why a write-only sandbox secret value for `key` (an `env.<NAME>`, a provider credential, the
@@ -338,7 +489,7 @@ export function buildSandbox(kv: Record<string, string>): {
     if (key.startsWith('sandbox.providers.')) {
       const [name = '', field = ''] = key.slice('sandbox.providers.'.length).split('.');
       const spec = SANDBOX_PROVIDER_FIELDS[name]?.[field];
-      const value = spec ? text(key, spec.validate ?? (() => null)) : undefined;
+      const value = spec ? text(key, (v) => sandboxProviderFieldError(spec, v)) : undefined;
       if (value !== undefined) providers[name] = { ...providers[name], [field]: value };
     } else if (key.startsWith('sandbox.for.')) {
       const provider = text(key, sandboxProviderNameError);

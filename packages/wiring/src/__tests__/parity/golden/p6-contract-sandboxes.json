@@ -839,6 +839,12 @@
               "name": {
                 "type": "string"
               },
+              "notes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "region": {
                 "type": "string"
               },

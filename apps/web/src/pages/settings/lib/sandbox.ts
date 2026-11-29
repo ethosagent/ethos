@@ -249,3 +249,33 @@ export function sandboxMetricsRows(list: readonly SandboxProviderView[]): Sandbo
     seedSnapshots: m.seedSnapshots,
   }));
 }
+
+/**
+ * One provider as a select option, for the deployment default and the per-personality override
+ * alike. A provider that is not offered (Fly Machines until its live exec check) is listed but
+ * disabled, so its existence and its keys stay visible; `config.update` refuses it anyway
+ * (`sandboxProviderOfferError`, packages/wiring). A provider never run against its real vendor
+ * says so.
+ */
+export function sandboxProviderOption(p: SandboxProviderView): {
+  value: string;
+  label: string;
+  disabled: boolean;
+} {
+  if (!p.offered) {
+    return {
+      value: p.name,
+      label: `${p.name} — needs a live exec check before use; see docs`,
+      disabled: true,
+    };
+  }
+  const notes = [
+    ...(p.configError ? ['settings refused'] : p.available ? [] : ['not available']),
+    ...(p.liveVerified ? [] : ['not live-verified']),
+  ];
+  return {
+    value: p.name,
+    label: notes.length > 0 ? `${p.name} — ${notes.join(', ')}` : p.name,
+    disabled: false,
+  };
+}

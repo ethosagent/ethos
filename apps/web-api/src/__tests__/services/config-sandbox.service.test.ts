@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { loadConfigStrict } from '@ethosagent/config';
+import { loadConfigStrict, SANDBOX_PROVIDER_FIELDS } from '@ethosagent/config';
 import { InMemorySecretsResolver, InMemoryStorage } from '@ethosagent/storage-fs';
 import type { SandboxCapabilities } from '@ethosagent/types';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -71,8 +71,27 @@ describe('ConfigService — execution.sandbox.*', () => {
       cpu: 2,
       memoryMb: 4096,
       envPreviews: {},
-      providers: { e2b: { domain: null, template: null } },
-      providerPreviews: { e2b: { apiKey: null } },
+      // One block per provider in the table: plain fields null, secret fields as null previews.
+      providers: Object.fromEntries(
+        Object.entries(SANDBOX_PROVIDER_FIELDS).map(([name, fields]) => [
+          name,
+          Object.fromEntries(
+            Object.entries(fields)
+              .filter(([, f]) => !f.secret)
+              .map(([f]) => [f, null]),
+          ),
+        ]),
+      ),
+      providerPreviews: Object.fromEntries(
+        Object.entries(SANDBOX_PROVIDER_FIELDS).map(([name, fields]) => [
+          name,
+          Object.fromEntries(
+            Object.entries(fields)
+              .filter(([, f]) => f.secret)
+              .map(([f]) => [f, null]),
+          ),
+        ]),
+      ),
       workloads: ['goals', 'evals', 'jobs', 'chat'],
       activity: { bufferLines: 500 },
       seed: { url: null, ref: 'main', depth: 1, tokenSecretPreview: null, reuseSnapshot: true },
@@ -317,6 +336,8 @@ const entry = (name: string, source: SandboxCatalogEntry['source']): SandboxCata
   available: true,
   capabilities: { ...CAPS, provider: name },
   source,
+  offered: true,
+  liveVerified: source === 'dev',
   metrics: metrics(name),
 });
 

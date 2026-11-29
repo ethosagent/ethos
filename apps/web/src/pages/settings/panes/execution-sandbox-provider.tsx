@@ -1,21 +1,38 @@
-// Settings > Execution > Sandbox > one provider's keys (plan 08-sandbox-providers Task 1.2).
+// Settings > Execution > Sandbox > one provider's keys (plan 08-sandbox-providers Tasks 1.2, 2.x).
 //
 // `execution.sandbox.providers.<name>.*` as ordinary page-Save rows, one per field of the
 // web-contracts table `SandboxProviderFields`; labels and help from `SANDBOX_PROVIDER_LABELS`.
-// A `secret` field is write-only: a password input that never holds the stored value (its
-// redacted preview is the placeholder), blank keeps it, "Remove key" sends null, which deletes
-// the line and its vault entry (`execution/<provider>/<snake_field>`). For E2B, setting `domain`
-// makes it declare `regions: 'operator'`, which enables the Region control above once saved
-// (the provider list reads the saved config).
+// The control follows the field's KIND, never the provider: `secret` a write-only password input
+// (its redacted preview is the placeholder, blank keeps it, "Remove key" sends null, which deletes
+// the line and its vault entry `execution/<provider>/<snake_field>`); `enum` a select of its
+// options; `boolean` a switch (off saves as no line, so the adapter's default applies); every
+// other kind a text input checked against the kind (`sandboxProviderFieldValueError`). A field
+// whose `disabledWhen` capability matches this provider's declared capabilities
+// (`execution.sandboxProviders`) is disabled, not hidden. A provider never run against its real
+// vendor shows a "not live-verified" badge; one that is not offered says so; one whose declared
+// egress is `none` warns that nothing is enforced.
 
-import { type SandboxProviderFieldSpec, SandboxProviderFields } from '@ethosagent/web-contracts';
-import { Button, Form, Input } from 'antd';
+import {
+  type SandboxProviderFieldSpec,
+  SandboxProviderFields,
+  sandboxProviderFieldValueError,
+} from '@ethosagent/web-contracts';
+import { Alert, Button, Form, Input, Select, Switch, Tag } from 'antd';
 import { SettingRow } from '../components/setting-row';
 import type { FormShape } from '../lib/form-shape';
 import type { SandboxProviderView } from '../lib/sandbox';
-import { SANDBOX_PROVIDER_LABELS, sandboxProviderFieldRefs } from '../lib/sandbox-providers';
+import {
+  fieldDisabled,
+  SANDBOX_PROVIDER_LABELS,
+  type SandboxProviderFieldRef,
+  sandboxProviderFieldRefs,
+} from '../lib/sandbox-providers';
 
 const NO_BOTTOM = { marginBottom: 0 } as const;
+
+function refOf(provider: string, field: string): SandboxProviderFieldRef | undefined {
+  return sandboxProviderFieldRefs().find((f) => f.provider === provider && f.field === field);
+}
 
 function SecretField({ provider, field }: { provider: string; field: string }) {
   const form = Form.useFormInstance<FormShape>();
@@ -25,7 +42,7 @@ function SecretField({ provider, field }: { provider: string; field: string }) {
   ];
   const set = (v: string | null) =>
     form.setFieldValue(['executionSandbox', 'providers', provider, field], v);
-  const ref = sandboxProviderFieldRefs().find((f) => f.provider === provider && f.field === field);
+  const ref = refOf(provider, field);
   if (!ref) return null;
   const removed = value === null;
   return (
@@ -55,15 +72,88 @@ function SecretField({ provider, field }: { provider: string; field: string }) {
   );
 }
 
-function PlainField({ provider, field }: { provider: string; field: string }) {
-  const ref = sandboxProviderFieldRefs().find((f) => f.provider === provider && f.field === field);
+/** The control for a non-secret field, by kind. Values are config.yaml text; blank = unset. */
+function control(spec: SandboxProviderFieldSpec, placeholder: string, disabled: boolean) {
+  if (spec.kind === 'enum') {
+    return (
+      <Select
+        allowClear
+        disabled={disabled}
+        placeholder={spec.default ? `${spec.default} (default)` : placeholder}
+        options={(spec.options ?? []).map((o) => ({ value: o, label: o }))}
+      />
+    );
+  }
+  return <Input disabled={disabled} placeholder={placeholder} />;
+}
+
+function PlainField({
+  provider,
+  field,
+  view,
+}: {
+  provider: string;
+  field: string;
+  view: SandboxProviderView | undefined;
+}) {
+  const ref = refOf(provider, field);
   if (!ref) return null;
+  const disabled = fieldDisabled(ref.spec, view?.capabilities);
+  const path = ['executionSandbox', 'providers', provider, field];
+  const warning = ref.label.warning;
   return (
-    <SettingRow label={ref.label.label} formName={ref.formName} help={ref.label.help}>
-      <Form.Item name={['executionSandbox', 'providers', provider, field]} style={NO_BOTTOM}>
-        <Input placeholder={ref.label.placeholder} />
-      </Form.Item>
-    </SettingRow>
+    <>
+      <SettingRow
+        label={ref.label.label}
+        formName={ref.formName}
+        help={
+          disabled
+            ? `Disabled: this provider's declared capabilities leave it without effect. ${ref.label.help}`
+            : ref.label.help
+        }
+      >
+        {ref.spec.kind === 'boolean' ? (
+          <Form.Item
+            name={['executionSandbox', 'providers', provider, field]}
+            style={NO_BOTTOM}
+            valuePropName="checked"
+            getValueProps={(v: unknown) => ({ checked: v === 'true' })}
+            // Off saves as no line (blank), so the documented default (false) applies.
+            normalize={(checked: boolean) => (checked ? 'true' : '')}
+          >
+            <Switch disabled={disabled} />
+          </Form.Item>
+        ) : (
+          <Form.Item
+            name={['executionSandbox', 'providers', provider, field]}
+            style={NO_BOTTOM}
+            rules={[
+              {
+                validator: async (_r, v: unknown) => {
+                  if (typeof v !== 'string' || v === '') return;
+                  const why = sandboxProviderFieldValueError(ref.spec, v);
+                  if (why) throw new Error(why);
+                },
+              },
+            ]}
+          >
+            {control(ref.spec, ref.label.placeholder, disabled)}
+          </Form.Item>
+        )}
+      </SettingRow>
+      {warning ? (
+        // Re-rendered on every change; reads the store directly, so it is right on first render.
+        <Form.Item noStyle shouldUpdate>
+          {({ getFieldValue }) => {
+            const value: unknown = getFieldValue(path);
+            const on = ref.spec.kind === 'boolean' ? value === 'true' : Boolean(value);
+            return on ? (
+              <Alert type="warning" showIcon message={warning} style={{ marginBottom: 12 }} />
+            ) : null;
+          }}
+        </Form.Item>
+      ) : null}
+    </>
   );
 }
 
@@ -81,13 +171,33 @@ export function ProviderSection({
     <>
       <div className="settings-execution-help">
         {labels ? `${labels.title}: ${labels.intro}` : provider}
-        {available && !available.available && labels ? ` ${labels.unavailable}` : ''}
+        {available && !available.available && labels ? ` ${labels.unavailable}` : ''}{' '}
+        {available && !available.liveVerified ? <Tag>not live-verified</Tag> : null}
+        {available && !available.offered ? <Tag color="warning">not offered yet</Tag> : null}
       </div>
+      {available?.configError ? (
+        <Alert
+          type="error"
+          showIcon
+          message={`${labels?.title ?? provider} refused its saved settings`}
+          description={available.configError}
+          style={{ marginBottom: 12 }}
+        />
+      ) : null}
+      {available?.capabilities.egress === 'none' ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={`${labels?.title ?? provider} cannot enforce egress with these settings`}
+          description="Not even the cloud metadata deny floor. It refuses every workspace unless you turn on Accept unfiltered egress, and then every plan is reported honoured: false."
+          style={{ marginBottom: 12 }}
+        />
+      ) : null}
       {Object.entries(fields).map(([field, spec]) =>
         spec.secret ? (
           <SecretField key={field} provider={provider} field={field} />
         ) : (
-          <PlainField key={field} provider={provider} field={field} />
+          <PlainField key={field} provider={provider} field={field} view={available} />
         ),
       )}
     </>

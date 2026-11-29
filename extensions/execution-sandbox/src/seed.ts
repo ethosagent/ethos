@@ -124,6 +124,11 @@ export function seedUrlError(url: string): string | null {
 export function seedUrlHash(url: string): string {
   return shortHash(url, 32);
 }
+/** One single-quoted shell word: nothing inside expands; a `'` is written as `'\''`. */
+/** One single-quoted shell word: nothing inside expands; a `'` is written as `'\\''`. */
+export function shellQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
 
 /** One double-quoted shell word; `"`, `\`, `$` and backtick are escaped. */
 export function shellWord(s: string): string {

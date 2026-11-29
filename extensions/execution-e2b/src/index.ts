@@ -39,6 +39,8 @@ export { e2bCapabilities } from './map';
 export const E2B_API_KEY_REF = 'execution/e2b/api_key';
 /** The SDK's default endpoint (`ConnectionOpts.domain`, d.ts:3984). */
 export const E2B_DEFAULT_DOMAIN = 'e2b.app';
+/** No `test:live` run against real E2B is recorded (plan 08 Task 1.1 acceptance is open): Settings shows a "not live-verified" badge until it is. */
+export const E2B_LIVE_VERIFIED = false;
 
 type FactoryCtx = Parameters<SandboxProviderFactory>[0];
 

@@ -334,6 +334,20 @@ const SandboxProviderEntrySchema = z.object({
   /** `builtin` ships with Ethos, `dev` is registered only by a dev flag, `plugin` is `<pluginId>/<name>`. */
   source: z.enum(['builtin', 'dev', 'plugin']),
   /**
+   * May be the active provider. False (Fly Machines until its live exec check): Settings lists it
+   * disabled, its keys stay editable, and `config.update` refuses it as `execution.sandbox.provider`
+   * or a `for.<id>` value.
+   */
+  offered: z.boolean(),
+  /** Has run against the real vendor at least once; false shows a "not live-verified" badge. */
+  liveVerified: z.boolean(),
+  /**
+   * Why the provider refused its saved `execution.sandbox.providers.<name>.*` keys (a bad
+   * hand-edited value). The entry is then unavailable, listed with its defaults' capabilities,
+   * and Settings shows the error beside the keys so it can be fixed.
+   */
+  configError: z.string().optional(),
+  /**
    * Ledger metrics for this provider (plan 08 Task 1.6), the same numbers `ethos sandbox ls
    * --json` and `ethos doctor` print: live workspaces, restore count and p50/p95 (ms, null with
    * no restore), refused pauses, silent downgrades (a memory hibernate performed as filesystem,

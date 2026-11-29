@@ -203,7 +203,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 164 packages: 11 at Tier 0, 34 at Tier 1, 119 at Tier 2.
+# apps/ carries a tier. 169 packages: 11 at Tier 0, 39 at Tier 1, 119 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -435,6 +435,63 @@ tiers:
   # tier, pending the maintainer's confirmation (plan 08 Task 1.1).
   extensions/execution-e2b:
     package: "@ethosagent/execution-e2b"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Modal token
+  # pair (`execution/modal/token_id`, `token_secret`) and maps the egress plan
+  # onto Modal's allowlists (`networkFor`, src/map.ts; `open` is the IPv4
+  # space minus the metadata floor). Its `list` re-filters by tag so the
+  # orphan reaper never sees another deployment's box. The box's isolation is
+  # the provider's. Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-modal:
+    package: "@ethosagent/execution-modal"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Daytona API key
+  # (`execution/daytona/api_key`) and maps the egress plan onto Daytona's CIDR
+  # allow list (`networkFor`, src/map.ts; the metadata floor is subtracted,
+  # `subtractV4` in execution-sandbox). Its `list` re-filters by tag so the
+  # orphan reaper never sees another deployment's box. The box's isolation is
+  # the provider's. Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-daytona:
+    package: "@ethosagent/execution-daytona"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Vercel token
+  # (`execution/vercel/token`) and maps the egress plan onto Vercel's network
+  # policy (`networkPolicyFor`, src/map.ts; the metadata floor is always in
+  # `subnets.deny`). Its `list` re-filters by tag so the orphan reaper never
+  # sees another deployment's box. The box's isolation is the provider's.
+  # Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-vercel:
+    package: "@ethosagent/execution-vercel"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the AWS keys
+  # (`execution/agentcore/*`, passed as explicit credentials so the host chain
+  # never applies, src/client.ts) and refuses every plan a PUBLIC or VPC
+  # interpreter cannot enforce unless `acceptUnfilteredEgress` is set
+  # (`checkEgress`, src/map.ts). Its `list` re-filters by tag so the orphan
+  # reaper never sees another deployment's box. The box's isolation is the
+  # provider's. Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-agentcore:
+    package: "@ethosagent/execution-agentcore"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Fly API token
+  # (`execution/fly-machines/api_token`) over an injected fetch and refuses
+  # every plan, block included, unless `acceptUnfilteredEgress` is set,
+  # because Fly filters no egress (`assertEgress`, src/map.ts). Its `list`
+  # re-filters by tag so the orphan reaper never sees another deployment's
+  # box. The box's isolation is the provider's. Proposed tier, pending the
+  # maintainer's confirmation.
+  extensions/execution-fly-machines:
+    package: "@ethosagent/execution-fly-machines"
     tier: 1
     assigned: 2026-11-29
 

@@ -262,6 +262,12 @@
             ],
             "type": "object"
           },
+          "configError": {
+            "type": "string"
+          },
+          "liveVerified": {
+            "type": "boolean"
+          },
           "metrics": {
             "additionalProperties": false,
             "properties": {
@@ -315,6 +321,9 @@
           "name": {
             "type": "string"
           },
+          "offered": {
+            "type": "boolean"
+          },
           "source": {
             "enum": [
               "builtin",
@@ -329,6 +338,8 @@
           "available",
           "capabilities",
           "source",
+          "offered",
+          "liveVerified",
           "metrics"
         ],
         "type": "object"

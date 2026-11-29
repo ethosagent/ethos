@@ -2,7 +2,7 @@ import type { SandboxListEntry } from '@ethosagent/web-contracts';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { SandboxTable } from '../SandboxTable';
+import { providerNotes, SandboxTable } from '../SandboxTable';
 
 const row = (over: Partial<SandboxListEntry> = {}): SandboxListEntry => ({
   key: 'goal:g1',
@@ -37,6 +37,22 @@ describe('SandboxTable', () => {
   it('shows the hibernate capability badge from hibernateBadges', () => {
     expect(render({ hibernateBadges: { e2b: 'filesystem' } })).toContain('hibernate: filesystem');
     expect(render()).not.toContain('hibernate:');
+  });
+
+  it('shows each provider note after the badge', () => {
+    const html = render({ providerNotes: { e2b: ['egress: not enforced', 'not live-verified'] } });
+    expect(html).toContain('egress: not enforced');
+    expect(html).toContain('not live-verified');
+  });
+
+  it('providerNotes flags unenforced egress and unverified adapters only', () => {
+    expect(providerNotes({ capabilities: { egress: 'none' }, liveVerified: false })).toEqual([
+      'egress: not enforced',
+      'not live-verified',
+    ]);
+    expect(providerNotes({ capabilities: { egress: 'cidr+domain' }, liveVerified: true })).toEqual(
+      [],
+    );
   });
 
   it('shows the empty state', () => {

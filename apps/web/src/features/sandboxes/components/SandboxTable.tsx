@@ -10,6 +10,8 @@ export interface SandboxTableProps {
   workspaces: readonly SandboxListEntry[];
   /** Per-provider hibernate capability, shown as a small badge in the Provider cell. */
   hibernateBadges?: Record<string, HibernateCapability>;
+  /** Per-provider warnings (`providerNotes`), shown after the hibernate badge. */
+  providerNotes?: Record<string, readonly string[]>;
   onOpen: (key: string) => void;
 }
 
@@ -35,10 +37,30 @@ export function stateDisplay(state: string): { text: string; color: string } {
   }
 }
 
+/**
+ * What a provider's catalog entry says the operator should know at a glance: egress that is not
+ * enforced (declared `egress: 'none'`, so every plan is `honoured: false`) and an adapter never
+ * run against its real vendor.
+ */
+export function providerNotes(p: {
+  capabilities: { egress: string };
+  liveVerified: boolean;
+}): string[] {
+  return [
+    ...(p.capabilities.egress === 'none' ? ['egress: not enforced'] : []),
+    ...(p.liveVerified ? [] : ['not live-verified']),
+  ];
+}
+
 /** The number exactly as `ethos sandbox ls` prints it (the service already rounded it). */
 const num = (n: number | null): string => (n === null ? '-' : String(n));
 
-export function SandboxTable({ workspaces, hibernateBadges, onOpen }: SandboxTableProps) {
+export function SandboxTable({
+  workspaces,
+  hibernateBadges,
+  providerNotes: notes,
+  onOpen,
+}: SandboxTableProps) {
   if (workspaces.length === 0) {
     return (
       <div style={{ fontSize: 12, color: 'var(--text-tertiary)', padding: '12px 0' }}>
@@ -76,6 +98,11 @@ export function SandboxTable({ workspaces, hibernateBadges, onOpen }: SandboxTab
                 hibernate: {badge}
               </span>
             ) : null}
+            {(notes?.[provider] ?? []).map((n) => (
+              <span key={n} style={{ marginLeft: 6, fontSize: 10, color: 'var(--warning)' }}>
+                {n}
+              </span>
+            ))}
           </>
         );
       },

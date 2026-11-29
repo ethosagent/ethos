@@ -15,14 +15,26 @@ export {
   scrubbedReader,
 } from './activity-feed';
 export { type SandboxBackendOptions, SandboxExecutionBackend } from './backend';
+export { DEPLOYMENT_DEFAULT_TEMPLATE, explicitTemplate } from './box-spec';
+export {
+  ALL_V4,
+  openAsV4Allowlist,
+  parseV4,
+  subtractV4,
+  type V4Allowlist,
+  type V4Range,
+  v4RangeToCidrs,
+} from './cidr';
 export { type ActiveInterval, activeSeconds, SandboxIntervalOverlapError } from './cost';
 export {
+  acceptsUnfilteredEgress,
   egressPlan,
   hostMatchesCeiling,
   isCidr,
   METADATA_DENY,
   type NetworkPolicy,
   overlapsMetadataFloor,
+  UNFILTERED_EGRESS_WARNING,
 } from './egress';
 export {
   SandboxBudgetError,
@@ -80,8 +92,22 @@ export {
 } from './orphan-reaper';
 export {
   callbackStreamToChunks,
+  callWith,
+  cappedSink,
+  createdAtOrNow,
+  type EnsureWorkspaceRootOptions,
+  EXEC_OUTPUT_CAP,
+  EXEC_TRUNCATION_MARKER,
   type ExecSink,
+  ensureWorkspaceRoot,
+  isGone,
+  type MappedError,
+  matchesTags,
   memoizeUntilReject,
+  narrowFor,
+  type ProviderErrorTables,
+  providerErrorMapper,
+  type SafeParser,
 } from './provider-helpers';
 export { DefaultSandboxProviderRegistry } from './provider-registry';
 export {
@@ -124,6 +150,7 @@ export {
   type SeedPrep,
   seedUrlError,
   seedUrlHash,
+  shellQuote,
   shellWord,
 } from './seed';
 export { chooseSnapshotMode } from './snapshot-mode';

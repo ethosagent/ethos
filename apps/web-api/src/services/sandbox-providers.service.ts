@@ -48,6 +48,9 @@ export async function listSandboxProviders(
       available: e.available,
       capabilities: toWire(e.capabilities),
       source: e.source,
+      offered: e.offered,
+      liveVerified: e.liveVerified,
+      ...(e.configError !== undefined ? { configError: e.configError } : {}),
       // The same numbers `ethos sandbox ls --json` and `ethos doctor` print (plan 08 Task 1.6).
       metrics: {
         workspaces: e.metrics.workspaces,

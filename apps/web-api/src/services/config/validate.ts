@@ -11,6 +11,7 @@ import {
   SANDBOX_WORKLOADS,
   sandboxEnvNameError,
   sandboxHostError,
+  sandboxProviderFieldError,
   sandboxProviderNameError,
   sandboxRegionError,
   sandboxSecretRefError,
@@ -20,6 +21,7 @@ import {
   VOICE_CHANNEL_PLATFORMS,
 } from '@ethosagent/config';
 import { EthosError, RETENTION_NO_PERSONALITY_SCOPE } from '@ethosagent/types';
+import { sandboxProviderOfferError } from '@ethosagent/wiring';
 import {
   LOG_LEVELS,
   RECORD_KEY_RE,
@@ -207,8 +209,13 @@ export function validateExecutionSandbox(s: NonNullable<ConfigUpdateInput['execu
   ) {
     invalidValue('execution.remote', "must be 'ssh' or 'sandbox'");
   }
+  // A provider that is not offered yet (Fly Machines until its live exec check,
+  // `sandboxProviderOfferError` in packages/wiring/src/sandbox-builtins.ts) cannot be the active one.
   const provider = (field: string, value: string | null | undefined) => {
-    const why = value === undefined || value === null ? null : sandboxProviderNameError(value);
+    const why =
+      value === undefined || value === null
+        ? null
+        : (sandboxProviderNameError(value) ?? sandboxProviderOfferError(value));
     if (why) invalidValue(field, why);
   };
   provider('execution.sandbox.provider', s.provider);
@@ -236,7 +243,7 @@ export function validateExecutionSandbox(s: NonNullable<ConfigUpdateInput['execu
       if (typeof value !== 'string' || value === '') continue;
       const why = spec.secret
         ? sandboxSecretRefError(value, key)
-        : (spec.validate?.(value) ?? null);
+        : sandboxProviderFieldError(spec, value);
       if (why) invalidValue(key, why);
     }
   }

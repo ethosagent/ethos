@@ -215,6 +215,8 @@ const SandboxesHealthOutput = z.object({
       region: z.string(),
       metrics: SandboxMetricsSchema.optional(),
       snapshotsNeverExpire: z.boolean().optional(),
+      /** Operator warnings (`providerHealthNotes`, packages/wiring): unenforced egress, not offered, not live-verified. */
+      notes: z.array(z.string()).optional(),
     }),
   ),
   rowsByState: z.record(z.string(), z.number()),

@@ -20,7 +20,7 @@ import { useSandboxProviders } from '../../../features/settings/api/execution';
 import { SectionHeading } from '../components/section-heading';
 import { SettingRow } from '../components/setting-row';
 import type { FormShape } from '../lib/form-shape';
-import { sandboxControlState } from '../lib/sandbox';
+import { sandboxControlState, sandboxProviderOption } from '../lib/sandbox';
 import { ProviderSection } from './execution-sandbox-provider';
 import { SandboxMetrics, SeedSection, WorkloadsRow } from './execution-sandbox-seed';
 
@@ -158,10 +158,7 @@ export function SandboxSection() {
             allowClear
             placeholder="None chosen"
             loading={providers.isLoading}
-            options={(providers.data ?? []).map((p) => ({
-              value: p.name,
-              label: p.available ? p.name : `${p.name} — not available`,
-            }))}
+            options={(providers.data ?? []).map(sandboxProviderOption)}
           />
         </Form.Item>
       </SettingRow>

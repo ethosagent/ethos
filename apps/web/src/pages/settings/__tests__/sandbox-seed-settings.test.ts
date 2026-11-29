@@ -138,6 +138,8 @@ const provider = (over: Partial<SandboxProviderView['capabilities']>): SandboxPr
   name: 'x',
   available: true,
   source: 'builtin',
+  offered: true,
+  liveVerified: true,
   metrics: METRICS,
   capabilities: {
     provider: 'x',

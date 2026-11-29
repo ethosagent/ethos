@@ -48,10 +48,12 @@ export {
   SandboxDomainRegex,
   SandboxEnvNameRegex,
   SandboxMaxCostUsd,
+  type SandboxProviderFieldKind,
   type SandboxProviderFieldSpec,
   SandboxProviderFields,
   SandboxSeedDepth,
   SandboxWorkloadKinds,
+  sandboxProviderFieldValueError,
 } from './routes/config-sandbox';
 export { type KeyBlobDetails, KeyBlobDetailsSchema } from './routes/keys';
 export {

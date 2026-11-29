@@ -181,7 +181,7 @@ const INDEXED_SECRET_REFS: ReadonlyArray<{
   },
   {
     // O5: a sandbox provider's credential lives at `execution/<provider>/<snake_case field>`.
-    re: /^execution\.sandbox\.providers\.([a-z0-9-]+(?:\/[a-z0-9-]+)?)\.(apiKey|tokenId|tokenSecret|accessKeyId|secretAccessKey|apiToken)$/,
+    re: /^execution\.sandbox\.providers\.([a-z0-9-]+(?:\/[a-z0-9-]+)?)\.(apiKey|token|tokenId|tokenSecret|accessKeyId|secretAccessKey|sessionToken|apiToken)$/,
     ref: (m) => `execution/${m[1]}/${(m[2] ?? '').replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`,
   },
   {
@@ -344,8 +344,12 @@ const SECRET_FIELD_NAMES = new Set([
  *  leaf-keyed because the leaf is the operator's header name. */
 const OTLP_HEADER_FIELD_RE = /^telemetry\.export\.otlp\.headers\./;
 // Every sandbox env VALUE is a credential too (the leaf is the variable NAME, so the path marks
-// it), and so is the git seed token.
-const SANDBOX_ENV_FIELD_RE = /^executionSandbox\.(?:env\.|seed\.git\.tokenSecret$)/;
+// it), and so is the git seed token and every provider credential field (the `secret` fields of
+// `SANDBOX_PROVIDER_FIELDS`, builders/sandbox.ts; the two lists are pinned equal by
+// `__tests__/config-sandbox-providers.test.ts`), whose leaf (`tokenId`, `accessKeyId`, ...) is
+// not in SECRET_FIELD_NAMES.
+const SANDBOX_ENV_FIELD_RE =
+  /^executionSandbox\.(?:env\.|seed\.git\.tokenSecret$|providers\.[^.]+\.(?:apiKey|token|tokenId|tokenSecret|accessKeyId|secretAccessKey|sessionToken|apiToken)$)/;
 
 /**
  * Walk every string value in `config` (including nested objects and arrays)

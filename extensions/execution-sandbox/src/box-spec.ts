@@ -39,3 +39,17 @@ export function handleOfRow(row: SandboxRow): SandboxHandle {
     ...(row.snapshotRef ? { snapshotRef: row.snapshotRef } : {}),
   };
 }
+
+/** The deployment's template placeholder when `execution.sandbox.template` is unset (compose-sandbox.ts). */
+export const DEPLOYMENT_DEFAULT_TEMPLATE = 'default';
+
+/**
+ * The template an adapter should use: the operator's provider-level `override` first, then the
+ * spec's template unless it is the placeholder (`undefined`: the provider's own default image).
+ */
+export function explicitTemplate(
+  spec: Pick<SandboxSpec, 'template'>,
+  override?: string,
+): string | undefined {
+  return override ?? (spec.template === DEPLOYMENT_DEFAULT_TEMPLATE ? undefined : spec.template);
+}

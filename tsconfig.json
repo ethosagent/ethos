@@ -133,8 +133,14 @@
       "@ethosagent/execution-coding-agents": ["./extensions/execution-coding-agents/src"],
       "@ethosagent/execution-ssh": ["./extensions/execution-ssh/src"],
       "@ethosagent/execution-e2b": ["./extensions/execution-e2b/src"],
+      "@ethosagent/execution-modal": ["./extensions/execution-modal/src"],
+      "@ethosagent/execution-daytona": ["./extensions/execution-daytona/src"],
+      "@ethosagent/execution-vercel": ["./extensions/execution-vercel/src"],
+      "@ethosagent/execution-agentcore": ["./extensions/execution-agentcore/src"],
+      "@ethosagent/execution-fly-machines": ["./extensions/execution-fly-machines/src"],
       "@ethosagent/execution-sandbox": ["./extensions/execution-sandbox/src"],
       "@ethosagent/execution-sandbox/testing": ["./extensions/execution-sandbox/src/testing"],
+      "@ethosagent/execution-sandbox/scan": ["./extensions/execution-sandbox/src/__tests__/scan"],
       "@ethosagent/execution-sandbox/conformance": [
         "./extensions/execution-sandbox/src/conformance"
       ],

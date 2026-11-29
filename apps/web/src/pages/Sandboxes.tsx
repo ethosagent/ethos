@@ -15,7 +15,7 @@ import { ActivityPanel } from '../features/sandboxes/components/ActivityPanel';
 import { DestroyDialog } from '../features/sandboxes/components/DestroyDialog';
 import { FileBrowser } from '../features/sandboxes/components/FileBrowser';
 import { SandboxHealth } from '../features/sandboxes/components/SandboxHealth';
-import { SandboxTable } from '../features/sandboxes/components/SandboxTable';
+import { providerNotes, SandboxTable } from '../features/sandboxes/components/SandboxTable';
 import { useSandboxProviders } from '../features/settings/api/execution';
 
 const MONO = { fontFamily: "'Geist Mono', monospace", fontVariantNumeric: 'tabular-nums' } as const;
@@ -41,6 +41,8 @@ export function Sandboxes() {
   const hibernateBadges = Object.fromEntries(
     (catalog.data ?? []).map((p) => [p.name, p.capabilities.hibernate]),
   );
+  // Unenforced egress and never-live-verified adapters, from the same catalog.
+  const notes = Object.fromEntries((catalog.data ?? []).map((p) => [p.name, providerNotes(p)]));
   return (
     <div style={{ padding: '24px 32px', maxWidth: 1100 }}>
       <h1 style={{ fontSize: 16, fontWeight: 500, margin: '0 0 12px' }}>Sandboxes</h1>
@@ -69,6 +71,7 @@ export function Sandboxes() {
         <SandboxTable
           workspaces={list.data?.workspaces ?? []}
           hibernateBadges={hibernateBadges}
+          providerNotes={notes}
           onOpen={(key) => navigate(`/sandboxes/${encodeURIComponent(key)}`)}
         />
       )}

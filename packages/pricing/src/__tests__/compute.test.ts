@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   COMPUTE_PRICING,
   estimateComputeCost,
+  findComputeRate,
   resetUnknownComputeReports,
   setUnknownComputeReporter,
 } from '../index';
@@ -38,13 +39,25 @@ describe('estimateComputeCost (plan 07 D14, plan 08 Task 0.8)', () => {
   it('every row carries asOf and a source', () => {
     for (const row of COMPUTE_PRICING) {
       expect(row.asOf).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-      expect(['vendor', 'secondary', 'local']).toContain(row.source);
+      expect(['vendor', 'secondary', 'local', 'unknown']).toContain(row.source);
     }
   });
 
   it('fake → $0, basis local', () => {
     expect(estimateComputeCost('fake', shape)).toEqual({ costUsd: 0, basis: 'local' });
   });
+
+  it.each(['vercel', 'agentcore', 'fly-machines'])(
+    '%s has a row whose rate is unknown → $0, basis unknown, reported once',
+    (provider) => {
+      expect(findComputeRate(provider)?.source).toBe('unknown');
+      const seen = vi.fn();
+      setUnknownComputeReporter(seen);
+      expect(estimateComputeCost(provider, shape)).toEqual({ costUsd: 0, basis: 'unknown' });
+      estimateComputeCost(provider, shape);
+      expect(seen).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('an unknown provider → $0, basis unknown, reported once', () => {
     const seen = vi.fn();

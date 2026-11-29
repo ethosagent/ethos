@@ -3,7 +3,7 @@ import { useConfig } from '../../features/config/api/queries';
 import { useSandboxProviders } from '../../features/settings/api/execution';
 import { useConfigUpdate } from '../../features/settings/api/mutations';
 import type { ConfigUpdatePatch } from '../../pages/settings/lib/config-types';
-import type { SandboxProviderView } from '../../pages/settings/lib/sandbox';
+import { type SandboxProviderView, sandboxProviderOption } from '../../pages/settings/lib/sandbox';
 
 // The per-personality sandbox provider (`execution.sandbox.for.<id>`, plan 08-sandbox-providers
 // Task 0.10). It saves itself through `config.update` on change: the personality editor's own
@@ -42,10 +42,7 @@ export function SandboxProviderSelectView({
         style={{ width: 280 }}
         options={[
           { value: USE_DEFAULT, label: defaultLabel },
-          ...providers.map((p) => ({
-            value: p.name,
-            label: p.available ? p.name : `${p.name} — not available`,
-          })),
+          ...providers.map(sandboxProviderOption),
         ]}
       />
     </div>

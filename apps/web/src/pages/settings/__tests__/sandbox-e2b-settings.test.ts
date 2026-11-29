@@ -82,9 +82,7 @@ describe('the E2B key is write-only', () => {
 
   it('an untouched form keeps the stored key (blank) and never sends the preview', () => {
     const patch = buildSandboxPatch(sandboxFormFromConfig(read()));
-    expect(patch.providers).toEqual({
-      e2b: { apiKey: '', domain: 'e2b.eu.example', template: null },
-    });
+    expect(patch.providers?.e2b).toEqual({ apiKey: '', domain: 'e2b.eu.example', template: null });
     expect(JSON.stringify(patch)).not.toContain('e2b…1234');
   });
 
@@ -109,6 +107,8 @@ describe('the region control follows E2B’s declared capability', () => {
     name: 'e2b',
     available: true,
     source: 'builtin',
+    offered: true,
+    liveVerified: true,
     metrics: {
       workspaces: 0,
       restores: 0,

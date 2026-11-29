@@ -13,8 +13,8 @@ An agent working on a long goal needs a machine that outlives a restart, a
 laptop sleep or a resume. A cloud sandbox gives it one: a remote workspace
 that hibernates when the work parks and comes back with its files. No vendor
 wins on every axis. E2B keeps memory across a pause, Daytona pins a region,
-Modal has GPUs and domain egress, Vercel and AWS AgentCore restore into a new
-session, and Fly Machines suspend in place. Operators need to choose, and a
+Modal has GPUs and domain egress, Vercel resumes a named sandbox, AWS AgentCore
+restores into a new session, and Fly Machines suspend in place. Operators need to choose, and a
 third party needs a way to add the vendor Ethos does not ship.
 
 Today a third party can only ship a whole execution backend through

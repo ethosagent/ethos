@@ -164,3 +164,18 @@ export function egressPlan(
   }
   return allowPlan(narrowed, flag, deny);
 }
+
+/**
+ * Whether the operator opted a provider whose egress cannot be enforced into running anyway
+ * (`execution.sandbox.providers.<name>.acceptUnfilteredEgress: true`; agentcore on a PUBLIC or VPC
+ * interpreter, fly-machines always).
+ */
+export function acceptsUnfilteredEgress(
+  config: Readonly<Record<string, string>> | undefined,
+): boolean {
+  return config?.acceptUnfilteredEgress === 'true';
+}
+
+/** What an adapter logs each time it runs a box under that opt-in (prefixed with its name). */
+export const UNFILTERED_EGRESS_WARNING =
+  'running with UNFILTERED egress (acceptUnfilteredEgress); no network policy or metadata floor is enforced';

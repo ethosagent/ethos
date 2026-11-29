@@ -137,7 +137,8 @@ describe('the Settings catalog lists e2b', () => {
     expect((await catalog(null)).entry).toMatchObject({ source: 'builtin', available: false });
     const { entry, secrets } = await catalog('e2b_key_value_123456');
     expect(entry).toMatchObject({ source: 'builtin', available: true });
-    expect(secrets.gets).toEqual([KEY_REF]);
+    // E2B's probe reads only its own key (the other built-ins read theirs).
+    expect(secrets.gets.filter((r) => r.startsWith('execution/e2b/'))).toEqual([KEY_REF]);
   });
 
   it('with the saved domain applied, so the region control follows config.yaml', async () => {

@@ -11,12 +11,12 @@ import {
 import {
   SandboxBounds as B,
   SandboxActivityBufferLines,
-  SandboxDomainRegex,
   SandboxEnvNameRegex,
   SandboxMaxCostUsd,
   SandboxProviderFields,
   SandboxSeedDepth,
   SandboxWorkloadKinds,
+  sandboxProviderFieldValueError,
 } from './config-sandbox';
 import {
   VoiceBargeInTuningUpdateSchema,
@@ -42,7 +42,7 @@ const SandboxHost = z
   );
 const SandboxEnvName = z.string().regex(SandboxEnvNameRegex);
 // Unknown providers or fields are refused (the strictness a per-provider z.object had), and a
-// `host` field must be a bare hostname (mirror of `sandboxDomainError`).
+// value must fit its field's kind (`sandboxProviderFieldValueError`, ./config-sandbox).
 function checkProviderFields(
   providers: Record<string, Record<string, string | null>>,
   ctx: z.RefinementCtx,
@@ -52,13 +52,9 @@ function checkProviderFields(
       const spec = SandboxProviderFields[name]?.[field];
       const path = [name, field];
       if (!spec) ctx.addIssue({ code: 'custom', path, message: 'is not a provider setting' });
-      else if (
-        spec.kind === 'host' &&
-        value !== null &&
-        value !== '' &&
-        (value.length > 253 || !SandboxDomainRegex.test(value))
-      ) {
-        ctx.addIssue({ code: 'custom', path, message: 'must be a bare hostname' });
+      else if (value !== null && value !== '' && !spec.secret) {
+        const why = sandboxProviderFieldValueError(spec, value);
+        if (why) ctx.addIssue({ code: 'custom', path, message: why });
       }
     }
   }

@@ -311,6 +311,7 @@
       "SANDBOX_WORKLOADS": "value",
       "SandboxConfig": "type",
       "SandboxProviderField": "type",
+      "SandboxProviderFieldKind": "type",
       "SearchConsoleToolSetting": "type",
       "SecretRefContext": "type",
       "SlackAppConfig": "type",
@@ -411,6 +412,7 @@
       "sandboxEnvNameError": "value",
       "sandboxHostError": "value",
       "sandboxProviderFactoryConfig": "value",
+      "sandboxProviderFieldError": "value",
       "sandboxProviderNameError": "value",
       "sandboxRegionError": "value",
       "sandboxSecretRefError": "value",
@@ -997,6 +999,25 @@
       "toolCalledScorer": "value"
     }
   },
+  "@ethosagent/execution-agentcore": {
+    "entry": "extensions/execution-agentcore/src/index.ts",
+    "exports": {
+      "AGENTCORE_ACCESS_KEY_ID_REF": "value",
+      "AGENTCORE_DEFAULT_INTERPRETER": "value",
+      "AGENTCORE_DEFAULT_NETWORK_MODE": "value",
+      "AGENTCORE_LIVE_VERIFIED": "value",
+      "AGENTCORE_SECRET_ACCESS_KEY_REF": "value",
+      "AGENTCORE_SESSION_TOKEN_REF": "value",
+      "AgentCoreClientFactory": "type",
+      "AgentCoreClientLike": "type",
+      "AgentCoreConnection": "type",
+      "AgentCoreCredentials": "type",
+      "PROVIDER_NAME": "value",
+      "agentcoreCapabilities": "value",
+      "createAgentCoreClient": "value",
+      "createAgentCoreSandboxProvider": "value"
+    }
+  },
   "@ethosagent/execution-coding-agents": {
     "entry": "extensions/execution-coding-agents/src/index.ts",
     "exports": {
@@ -1049,6 +1070,24 @@
       "runAcpHost": "value"
     }
   },
+  "@ethosagent/execution-daytona": {
+    "entry": "extensions/execution-daytona/src/index.ts",
+    "exports": {
+      "DAYTONA_API_KEY_REF": "value",
+      "DAYTONA_DEFAULT_HIBERNATE": "value",
+      "DAYTONA_LIVE_VERIFIED": "value",
+      "DAYTONA_REFRESH_EVERY_MS": "value",
+      "DAYTONA_REGIONS": "value",
+      "DaytonaClientFactory": "type",
+      "DaytonaClientLike": "type",
+      "DaytonaConnection": "type",
+      "DaytonaCreateOpts": "type",
+      "PROVIDER_NAME": "value",
+      "createDaytonaClient": "value",
+      "createDaytonaSandboxProvider": "value",
+      "daytonaCapabilities": "value"
+    }
+  },
   "@ethosagent/execution-docker": {
     "entry": "extensions/execution-docker/src/index.ts",
     "exports": {
@@ -1092,9 +1131,33 @@
       "E2BConnection": "type",
       "E2B_API_KEY_REF": "value",
       "E2B_DEFAULT_DOMAIN": "value",
+      "E2B_LIVE_VERIFIED": "value",
       "createE2BClient": "value",
       "createE2BSandboxProvider": "value",
       "e2bCapabilities": "value"
+    }
+  },
+  "@ethosagent/execution-fly-machines": {
+    "entry": "extensions/execution-fly-machines/src/index.ts",
+    "exports": {
+      "FLY_API_BASE": "value",
+      "FLY_API_TOKEN_REF": "value",
+      "FLY_DEFAULT_IMAGE": "value",
+      "FLY_DEFAULT_VOLUME_GB": "value",
+      "FLY_MACHINES_LIVE_VERIFIED": "value",
+      "FLY_MACHINES_MANIFEST": "value",
+      "FetchLike": "type",
+      "FetchResponseLike": "type",
+      "FlyApiError": "value",
+      "FlyClientFactory": "type",
+      "FlyClientLike": "type",
+      "FlyConnection": "type",
+      "FlyMachinesDeps": "type",
+      "PROVIDER_NAME": "value",
+      "createFlyClient": "value",
+      "createFlyMachinesSandboxProvider": "value",
+      "flyCapabilities": "value",
+      "flyMachinesProviderFactory": "value"
     }
   },
   "@ethosagent/execution-local": {
@@ -1103,6 +1166,24 @@
       "ExecAbortedError": "value",
       "ExecTimeoutError": "value",
       "LocalExecutionBackend": "value"
+    }
+  },
+  "@ethosagent/execution-modal": {
+    "entry": "extensions/execution-modal/src/index.ts",
+    "exports": {
+      "MODAL_DEFAULT_APP": "value",
+      "MODAL_DEFAULT_SNAPSHOT_TTL_MS": "value",
+      "MODAL_LIVE_VERIFIED": "value",
+      "MODAL_TOKEN_ID_REF": "value",
+      "MODAL_TOKEN_SECRET_REF": "value",
+      "ModalClientFactory": "type",
+      "ModalClientLike": "type",
+      "ModalConnection": "type",
+      "ModalCreateOpts": "type",
+      "PROVIDER_NAME": "value",
+      "createModalClient": "value",
+      "createModalSandboxProvider": "value",
+      "modalCapabilities": "value"
     }
   },
   "@ethosagent/execution-node": {
@@ -1228,6 +1309,7 @@
       "ACTIVITY_LINE_MAX": "value",
       "ACTIVITY_MAX_KEYS": "value",
       "ALL_SANDBOX_STATES": "value",
+      "ALL_V4": "value",
       "ASLEEP_ACTIVITY_LINES": "value",
       "ActiveInterval": "type",
       "ActivityFeed": "value",
@@ -1235,7 +1317,11 @@
       "ActivityReader": "type",
       "CREDENTIAL_HELPER": "value",
       "DEFAULT_SEED_COMMANDS": "value",
+      "DEPLOYMENT_DEFAULT_TEMPLATE": "value",
       "DefaultSandboxProviderRegistry": "value",
+      "EXEC_OUTPUT_CAP": "value",
+      "EXEC_TRUNCATION_MARKER": "value",
+      "EnsureWorkspaceRootOptions": "type",
       "ExecSink": "type",
       "FILESYSTEM_RESTORE_NOTE": "value",
       "GoalEndStatus": "type",
@@ -1247,10 +1333,12 @@
       "InspectResolve": "type",
       "METADATA_DENY": "value",
       "MIN_SCRUBBABLE_SECRET_LENGTH": "value",
+      "MappedError": "type",
       "NetworkPolicy": "type",
       "NewSandboxRow": "type",
       "OrphanSweepPlan": "type",
       "PreparedSecrets": "value",
+      "ProviderErrorTables": "type",
       "RECREATED_LOST_NOTE": "value",
       "RECREATED_NO_HIBERNATE_NOTE": "value",
       "ResolveRemoteRef": "type",
@@ -1258,6 +1346,7 @@
       "RetentionInput": "type",
       "SANDBOX_ACTIVITY_KINDS": "value",
       "SANDBOX_WORKSPACE_ROOT": "value",
+      "SafeParser": "type",
       "SandboxActivityEntry": "type",
       "SandboxActivityEvent": "type",
       "SandboxBackendOptions": "type",
@@ -1296,24 +1385,39 @@
       "SeedPrep": "type",
       "SeedSnapshotRow": "type",
       "ShortSecretError": "value",
+      "UNFILTERED_EGRESS_WARNING": "value",
+      "V4Allowlist": "type",
+      "V4Range": "type",
+      "acceptsUnfilteredEgress": "value",
       "activeSeconds": "value",
+      "callWith": "value",
       "callbackStreamToChunks": "value",
+      "cappedSink": "value",
       "chooseSnapshotMode": "value",
       "createInjectedScrubber": "value",
       "createSandboxInspector": "value",
       "createSeedEngine": "value",
+      "createdAtOrNow": "value",
       "egressPlan": "value",
+      "ensureWorkspaceRoot": "value",
+      "explicitTemplate": "value",
       "formatActivity": "value",
       "formatProviderMetrics": "value",
       "hostMatchesCeiling": "value",
       "isCidr": "value",
+      "isGone": "value",
+      "matchesTags": "value",
       "memoizeUntilReject": "value",
+      "narrowFor": "value",
       "newRow": "value",
+      "openAsV4Allowlist": "value",
       "overlapsMetadataFloor": "value",
       "parsePktLines": "value",
+      "parseV4": "value",
       "percentile": "value",
       "prepareSecrets": "value",
       "preparedScrub": "value",
+      "providerErrorMapper": "value",
       "providerMetrics": "value",
       "refFromAdvertisement": "value",
       "resolveBoundValues": "value",
@@ -1324,8 +1428,11 @@
       "scrubbedReader": "value",
       "seedUrlError": "value",
       "seedUrlHash": "value",
+      "shellQuote": "value",
       "shellWord": "value",
       "shortHash": "value",
+      "subtractV4": "value",
+      "v4RangeToCidrs": "value",
       "workspaceHash": "value"
     }
   },
@@ -1349,6 +1456,26 @@
       "sshKnownHostsError": "value",
       "sshKnownHostsUnwritableError": "value",
       "withByteCeiling": "value"
+    }
+  },
+  "@ethosagent/execution-vercel": {
+    "entry": "extensions/execution-vercel/src/index.ts",
+    "exports": {
+      "PROVIDER_NAME": "value",
+      "VERCEL_DEFAULT_PLAN": "value",
+      "VERCEL_LIVE_VERIFIED": "value",
+      "VERCEL_MAX_LISTED": "value",
+      "VERCEL_PLAN_MAX_MS": "value",
+      "VERCEL_REGIONS": "value",
+      "VERCEL_TOKEN_REF": "value",
+      "VercelClientFactory": "type",
+      "VercelClientLike": "type",
+      "VercelConnection": "type",
+      "VercelCreateOpts": "type",
+      "VercelRunOpts": "type",
+      "createVercelClient": "value",
+      "createVercelSandboxProvider": "value",
+      "vercelCapabilities": "value"
     }
   },
   "@ethosagent/export-langfuse": {
@@ -6039,6 +6166,7 @@
       "SandboxListEntry": "type",
       "SandboxMaxCostUsd": "value",
       "SandboxProviderEntry": "type",
+      "SandboxProviderFieldKind": "type",
       "SandboxProviderFieldSpec": "type",
       "SandboxProviderFields": "value",
       "SandboxSeedDepth": "value",
@@ -6228,6 +6356,7 @@
       "generatePersonalityMark": "value",
       "pcm16FromBytes": "value",
       "pcm16ToBytes": "value",
+      "sandboxProviderFieldValueError": "value",
       "splitFrame": "value",
       "teamRingArcs": "value",
       "teamRingGeometry": "value",
@@ -6262,6 +6391,7 @@
       "AmendmentServiceDeps": "type",
       "ApproverChoice": "type",
       "ApproverDigestInput": "type",
+      "BUILTIN_SANDBOX_PROVIDERS": "value",
       "BackupEntry": "type",
       "BackupManifest": "type",
       "BackupResult": "type",
@@ -6270,6 +6400,7 @@
       "BuildA2aPeeringServiceContext": "type",
       "BuildExecutionPostureInput": "type",
       "BuildVoiceStackDeps": "type",
+      "BuiltinSandboxProvider": "type",
       "CONFIG_INVALID_EXIT_CODE": "value",
       "CandidateStatus": "type",
       "CaseSessionSource": "type",
@@ -6775,6 +6906,7 @@
       "providerCredentialStatus": "value",
       "providerEntries": "value",
       "providerEntryProbes": "value",
+      "providerHealthNotes": "value",
       "publishShare": "value",
       "readFunnelState": "value",
       "readInitiativeConstitution": "value",
@@ -6824,6 +6956,7 @@
       "sandboxHealth": "value",
       "sandboxListDoc": "value",
       "sandboxProviderNames": "value",
+      "sandboxProviderOfferError": "value",
       "sandboxRouteBackend": "value",
       "sanitize": "value",
       "scanPluginCode": "value",

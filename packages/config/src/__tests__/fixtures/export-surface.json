@@ -96,6 +96,7 @@
   "sandboxEnvNameError",
   "sandboxHostError",
   "sandboxProviderFactoryConfig",
+  "sandboxProviderFieldError",
   "sandboxProviderNameError",
   "sandboxRegionError",
   "sandboxSecretRefError",

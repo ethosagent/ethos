@@ -91,6 +91,8 @@ function deps(opts: {
         available: opts.available ?? true,
         capabilities: fake.capabilities,
         source: 'dev',
+        offered: true,
+        liveVerified: true,
         metrics: {
           provider: 'fake',
           workspaces: 0,

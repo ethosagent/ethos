@@ -15,6 +15,7 @@ import type { PersonalityConfig, SandboxProvider, SecretsResolver } from '@ethos
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { availableWithin, composeSandbox, sandboxCatalog } from '../compose-sandbox';
 import { createExecutionRouting } from '../compose-tools';
+import { BUILTIN_SANDBOX_PROVIDERS } from '../sandbox-builtins';
 
 const SECRETS: SecretsResolver = {
   get: async (ref) => (ref === 'execution/sandbox/env/TOKEN' ? 'tok-value-123456' : null),
@@ -208,8 +209,13 @@ describe('sandbox catalog', () => {
     };
     const names = async (dev: string[]) =>
       (await sandboxCatalog({ ...opts, devProviders: dev })()).map((e) => [e.name, e.source]);
-    // e2b is the one builtin (Wave 1); the fake appears only under the flag.
-    expect(await names([])).toEqual([['e2b', 'builtin']]);
+    // Every built-in (Waves 1-2, `BUILTIN_SANDBOX_PROVIDERS`) is listed, the not-yet-offered Fly
+    // Machines included; the fake appears only under the flag.
+    expect(await names([])).toEqual(
+      Object.keys(BUILTIN_SANDBOX_PROVIDERS)
+        .sort()
+        .map((n) => [n, 'builtin']),
+    );
     const listed = await sandboxCatalog({ ...opts, devProviders: ['fake'] })();
     const fake = listed.find((e) => e.name === 'fake');
     expect([fake?.source, fake?.available]).toEqual(['dev', true]);
@@ -243,7 +249,7 @@ describe('sandbox catalog metrics', () => {
         },
       }),
     })();
-    expect(asked).toEqual([['e2b']]);
+    expect(asked).toEqual([Object.keys(BUILTIN_SANDBOX_PROVIDERS).sort()]);
     expect(list.find((e) => e.name === 'e2b')?.metrics.workspaces).toBe(7);
   });
 });
@@ -251,11 +257,12 @@ describe('sandbox catalog metrics', () => {
 describe('sandbox catalog cache', () => {
   it('probes in parallel, dedupes an in-flight call and caches for 5 s', async () => {
     let builds = 0;
-    const registry = new DefaultSandboxProviderRegistry();
-    registry.register('fake', () => {
-      builds++;
-      return createFakeSandboxProvider({ mode: 'filesystem' });
-    });
+    const providers = {
+      fake: () => {
+        builds++;
+        return createFakeSandboxProvider({ mode: 'filesystem' });
+      },
+    };
     let now = 0;
     const list = sandboxCatalog({
       devProviders: [],
@@ -263,7 +270,7 @@ describe('sandbox catalog cache', () => {
       dataDir: '/s',
       secrets: SECRETS,
       logger: noopLogger,
-      registry,
+      providers,
       clock: () => now,
     });
     const [a, b] = await Promise.all([list(), list()]);

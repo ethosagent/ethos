@@ -1,3 +1,4 @@
+import { SandboxProviderFields } from '@ethosagent/web-contracts';
 import type { ConfigGetData } from '../lib/config-types';
 
 /** Every field `ConfigGetOutput` (`packages/web-contracts/src/routes/config.ts`)
@@ -203,8 +204,27 @@ export function configGetFixture(): ConfigGetData {
       cpu: 2,
       memoryMb: 4096,
       envPreviews: {},
-      providers: { e2b: { domain: null, template: null } },
-      providerPreviews: { e2b: { apiKey: null } },
+      // One block per provider in the table, as `config.get` returns it (all unset).
+      providers: Object.fromEntries(
+        Object.entries(SandboxProviderFields).map(([name, fields]) => [
+          name,
+          Object.fromEntries(
+            Object.entries(fields)
+              .filter(([, f]) => !f.secret)
+              .map(([f]) => [f, null]),
+          ),
+        ]),
+      ),
+      providerPreviews: Object.fromEntries(
+        Object.entries(SandboxProviderFields).map(([name, fields]) => [
+          name,
+          Object.fromEntries(
+            Object.entries(fields)
+              .filter(([, f]) => f.secret)
+              .map(([f]) => [f, null]),
+          ),
+        ]),
+      ),
       workloads: ['goals', 'evals', 'jobs', 'chat'],
       activity: { bufferLines: 500 },
       seed: { url: null, ref: 'main', depth: 1, tokenSecretPreview: null, reuseSnapshot: true },

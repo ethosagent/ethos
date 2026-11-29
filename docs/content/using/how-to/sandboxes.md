@@ -8,7 +8,7 @@ time: 10 min
 updated: 2026-11-29
 ---
 
-A goal that runs for an hour should not run on your laptop. With a cloud sandbox, every command a goal runs lands in one box at a sandbox provider, the box sleeps when the goal waits, and it wakes with its files when the goal resumes, even after Ethos restarts. Wave 0 ships no real provider yet: you rehearse the whole flow with the built-in `fake` provider, which keeps its boxes in memory and never touches your machine.
+A goal that runs for an hour should not run on your laptop. With a cloud sandbox, every command a goal runs lands in one box at a sandbox provider, the box sleeps when the goal waits, and it wakes with its files when the goal resumes, even after Ethos restarts. You rehearse the whole flow with the built-in `fake` provider, which keeps its boxes in memory and never touches your machine. To use a real one (e2b, modal, daytona, vercel, agentcore), see [Choose a sandbox provider](sandbox-providers.md).
 
 ## Task
 

@@ -44,6 +44,11 @@ export function SandboxHealth({ health }: { health: SandboxHealthData }) {
             <span style={{ ...MONO, color: 'var(--text-primary)' }}>{p.name}</span>{' '}
             <span style={{ color: a.color }}>{a.text}</span> · credentials: {p.credentials} ·
             region: <span style={MONO}>{p.region}</span>
+            {(p.notes ?? []).map((n) => (
+              <div key={n} style={{ fontSize: 11, color: 'var(--warning)' }}>
+                ⚠ {n}
+              </div>
+            ))}
             {p.metrics ? (
               <div style={{ ...MONO, fontSize: 11, color: 'var(--text-tertiary)' }}>
                 {metricsLine(p.metrics)}

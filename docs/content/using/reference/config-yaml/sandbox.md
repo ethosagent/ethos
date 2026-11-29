@@ -52,12 +52,13 @@ Notes:
 - The policy keys (`idleMinutes`, `backstopExtraMinutes`, `retainHours`, `snapshotTtlHours`, `maxCostUsd`) are live: a save applies within one 60 s idle-reaper tick, and `retainHours` at the next goal end. `createSandboxPolicySource` in [packages/wiring/src/sandbox-policy.ts](https://github.com/ethosagent/ethos/blob/main/packages/wiring/src/sandbox-policy.ts) re-reads config.yaml when its mtime moves; pinned by `sandbox-policy.test.ts`. Every other key applies after a gateway restart.
 - Wave 0 routes goal workspaces only. See [Run goals in a cloud sandbox](../../how-to/sandboxes.md).
 - A plain value for an `env` key is refused at startup. Settings, Execution, sandbox writes the secret to the vault and keeps only the reference in config.yaml.
-- Provider credentials follow the same rule and live at `execution/<provider>/<field>` in the vault.
+- Provider credentials follow the same rule and live at `execution/<provider>/<field>` in the vault. The per-provider keys `execution.sandbox.providers.<name>.*` are in [config.yaml: sandbox provider keys](sandbox-providers.md).
 - The same keys appear in Settings, Execution, sandbox. The per-personality provider is on the personality's Execution tab.
 - Source: `buildSandbox` and `SANDBOX_DEFAULTS` in [packages/config/src/builders/sandbox.ts](https://github.com/ethosagent/ethos/blob/main/packages/config/src/builders/sandbox.ts).
 
 ## See also {#see-also}
 
 - [config.yaml reference](../config-yaml.md): the index of every section and its page.
+- [config.yaml: sandbox provider keys](sandbox-providers.md): the per-provider keys and egress outcomes.
 - [Run goals in a cloud sandbox](../../how-to/sandboxes.md): the how-to.
 - [Sandbox composition reference](../../../building/reference/sandbox-config.md): where each key is read.

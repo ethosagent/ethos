@@ -1,0 +1,20 @@
+{
+  "_note": "Hand-written from docs.fly.io/machines/api and its OpenAPI spec; not captured from live traffic (live capture is Task 2.5 Step 4).",
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/ethos-sandboxes/machines/148e2e2c1c2358/exec",
+    "body": {
+      "command": ["sh", "-c", "cat /proc/sys/kernel/random/boot_id", "sh"],
+      "timeout": 20
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "stdout": "boot-A\n",
+      "stderr": "",
+      "exit_code": 0,
+      "exit_signal": 0
+    }
+  }
+}

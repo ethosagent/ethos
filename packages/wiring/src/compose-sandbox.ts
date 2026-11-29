@@ -40,12 +40,12 @@ import {
   sandboxProviderFactoryConfig,
   secretRefFromValue,
 } from '@ethosagent/config';
-import { createE2BSandboxProvider } from '@ethosagent/execution-e2b';
 import {
   ActivityFeed,
   type ActivityReader,
   ALL_SANDBOX_STATES,
   createSeedEngine,
+  DEPLOYMENT_DEFAULT_TEMPLATE,
   DefaultSandboxProviderRegistry,
   egressPlan,
   type NetworkPolicy,
@@ -76,6 +76,7 @@ import type {
 } from '@ethosagent/types';
 import { workloadKindOf } from '@ethosagent/types';
 import type { SandboxPostureInput } from './resolve-execution-posture';
+import { BUILTIN_SANDBOX_PROVIDERS, builtinFacts, isOffered } from './sandbox-builtins';
 import {
   createSandboxPolicySource,
   SANDBOX_POLICY_TICK_MS,
@@ -98,25 +99,35 @@ export const DEV_FAKE_SEED_URL = 'https://fake-git.invalid/ethos/demo.git';
 /** Its one commit. A 40-hex ref resolves to itself, so the drill needs no ref lookup. */
 export const DEV_FAKE_SEED_COMMIT = 'e7405000000000000000000000000000000000de';
 
-/**
- * The built-in providers, by name: each is usable only once its credential is in the vault (its
- * `isAvailable()` is that presence check, e.g. `createE2BSandboxProvider`). A Wave 2 provider is
- * one entry here. The dev `fake` is not in this table: it is registered only under the dev flag.
- */
-const BUILTIN: Readonly<Record<string, SandboxProviderFactory>> = {
-  e2b: (ctx) => createE2BSandboxProvider(ctx),
-};
+interface BuiltinRegistration {
+  devProviders: readonly string[];
+  storage: Storage;
+  dataDir: string;
+}
 
 /**
- * Register the built-in providers (`BUILTIN`), and the dev `fake` only when flagged. A name
- * already registered is left alone.
+ * Register the built-in providers (`BUILTIN_SANDBOX_PROVIDERS`, sandbox-builtins.ts; each usable
+ * only once its credential is in the vault: its `isAvailable()` is that presence check), and the
+ * dev `fake` only when flagged. A built-in that is not `offered` (Fly Machines until its live
+ * spike) is never registered here: a runtime never builds it. Only the Settings catalog lists it,
+ * into its own private registry (`sandboxCatalog`). A name already registered is left alone.
+ * Pinned by `__tests__/sandbox-builtins.test.ts` ("the offered gate").
  */
 export function registerBuiltinSandboxProviders(
   registry: SandboxProviderRegistry,
-  opts: { devProviders: readonly string[]; storage: Storage; dataDir: string },
+  opts: BuiltinRegistration,
 ): void {
-  for (const [name, factory] of Object.entries(BUILTIN)) {
-    if (!registry.get(name)) registry.register(name, factory);
+  registerBuiltins(registry, opts, false);
+}
+
+function registerBuiltins(
+  registry: SandboxProviderRegistry,
+  opts: BuiltinRegistration,
+  includeUnoffered: boolean,
+): void {
+  for (const [name, b] of Object.entries(BUILTIN_SANDBOX_PROVIDERS)) {
+    if (!isOffered(b) && !includeUnoffered) continue;
+    if (!registry.get(name)) registry.register(name, b.factory);
   }
   if (opts.devProviders.includes('fake') && !registry.get('fake')) {
     registry.register('fake', () =>
@@ -142,8 +153,18 @@ export interface SandboxCatalogItem {
   available: boolean;
   capabilities: SandboxCapabilities;
   source: 'builtin' | 'dev' | 'plugin';
+  /** May be the active provider (`BuiltinSandboxProvider.offered`); false = listed, refused as active. */
+  offered: boolean;
+  /** Has run against the real vendor (`BuiltinSandboxProvider.liveVerified`); the dev fake needs no vendor. */
+  liveVerified: boolean;
   /** Restore percentiles, refusals, downgrades and seed snapshots (Task 1.6, `providerMetrics`). */
   metrics: SandboxProviderMetrics;
+  /**
+   * Why the factory refused the saved `execution.sandbox.providers.<name>.*` (a bad hand-edited
+   * value). The entry is then `available: false` with the capabilities of the provider's defaults,
+   * so Settings still lists it and the operator can fix the key.
+   */
+  configError?: string;
 }
 
 /**
@@ -211,7 +232,12 @@ export function sandboxCatalog(opts: {
   dataDir: string;
   secrets: SecretsResolver;
   logger: Logger;
-  registry?: SandboxProviderRegistry;
+  /**
+   * Extra factories (a plugin's, a test's) listed beside the built-ins. They are copied into the
+   * catalog's own registry: the catalog never takes, or writes to, a runtime registry, so a
+   * provider it lists but does not offer (Fly Machines) can never reach a runtime through it.
+   */
+  providers?: Readonly<Record<string, SandboxProviderFactory>>;
   timeoutMs?: number;
   clock?: () => number;
   /** The process's live runtime, when it has one: its ledger answers the metrics. */
@@ -237,34 +263,53 @@ export function sandboxCatalog(opts: {
   ) => {
     const factory = registry.get(name);
     if (!factory) return undefined;
+    const build = (config: Readonly<Record<string, string>>) =>
+      factory({ config, secrets: opts.secrets, logger: opts.logger });
     let provider: SandboxProvider;
+    let configError: string | undefined;
     try {
-      provider = await factory({
-        config: sandboxProviderFactoryConfig(saved, name),
-        secrets: opts.secrets,
-        logger: opts.logger,
-      });
+      provider = await build(sandboxProviderFactoryConfig(saved, name));
     } catch (err) {
-      opts.logger.warn('sandbox catalog: provider factory failed', { name, error: String(err) });
-      return undefined;
+      // A bad saved value: list the provider with its defaults' capabilities, unavailable, and
+      // say why, so Settings can show and fix the key. A factory that refuses even its defaults
+      // is not listed.
+      configError = err instanceof Error ? err.message : String(err);
+      opts.logger.warn('sandbox catalog: provider factory failed', { name, error: configError });
+      try {
+        provider = await build({});
+      } catch {
+        return undefined;
+      }
     }
+    const source = (DEV_SANDBOX_PROVIDERS as readonly string[]).includes(name)
+      ? 'dev'
+      : name.includes('/')
+        ? 'plugin'
+        : 'builtin';
+    const facts = builtinFacts(name);
     const item: Omit<SandboxCatalogItem, 'metrics'> = {
       name,
-      available: await availableWithin(() => provider.isAvailable(), opts.timeoutMs ?? 2000),
+      available:
+        configError === undefined &&
+        (await availableWithin(() => provider.isAvailable(), opts.timeoutMs ?? 2000)),
       capabilities: provider.capabilities,
-      source: (DEV_SANDBOX_PROVIDERS as readonly string[]).includes(name)
-        ? 'dev'
-        : name.includes('/')
-          ? 'plugin'
-          : 'builtin',
+      source,
+      offered: facts.offered,
+      liveVerified: source === 'dev' ? true : facts.liveVerified,
+      ...(configError !== undefined ? { configError } : {}),
     };
     return item;
   };
   return () => {
     const now = clock();
     if (cached && now - cached.at < SANDBOX_CATALOG_TTL_MS) return cached.list;
-    const registry = opts.registry ?? new DefaultSandboxProviderRegistry();
-    registerBuiltinSandboxProviders(registry, opts);
+    // A private registry per refresh: Settings lists every built-in, offered or not, so a
+    // not-yet-offered provider's keys stay visible, without it ever entering a runtime registry.
+    const registry = new DefaultSandboxProviderRegistry();
+    for (const [name, factory] of Object.entries(opts.providers ?? {})) {
+      registry.register(name, factory);
+    }
+    registerBuiltins(registry, opts, true);
     // The saved config and the ledger metrics are independent reads: run them together. Metrics
     // are read for every registered name; the probes then drop the ones that did not build.
     const names = registry.list();
@@ -525,7 +570,7 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
         provider,
         ledger: await openLedger(),
         spec: {
-          template: cfg.template ?? 'default',
+          template: cfg.template ?? DEPLOYMENT_DEFAULT_TEMPLATE,
           cpu: cfg.cpu,
           memoryMb: cfg.memoryMb,
           ...(cfg.region !== undefined ? { region: cfg.region } : {}),

@@ -27,6 +27,7 @@
 import type { ResolvedSandboxConfig } from '@ethosagent/config';
 import {
   type ActivityReader,
+  acceptsUnfilteredEgress,
   createSandboxInspector,
   SANDBOX_WORKSPACE_ROOT,
   type SandboxActivityEvent,
@@ -258,6 +259,41 @@ export interface SandboxProviderHealth {
   metrics?: SandboxProviderMetrics;
   /** The provider keeps snapshots until deleted (`capabilities.snapshotTtlMs === null`). */
   snapshotsNeverExpire?: boolean;
+  /** Warnings an operator must see (`providerHealthNotes`): unenforced egress, not offered, not live-verified. */
+  notes?: string[];
+}
+
+/**
+ * The provider facts doctor and `sandboxes.health` warn about, in one wording: egress the provider
+ * declares it cannot enforce (`capabilities.egress: 'none'`, so `egressPlan` reports every plan
+ * `honoured: false`; such a first-party adapter refuses every workspace unless
+ * `execution.sandbox.providers.<name>.acceptUnfilteredEgress` is true), a built-in that is not
+ * offered yet (refused as the active provider), an adapter never run against its vendor, and a
+ * saved provider key its factory refused (`SandboxCatalogItem.configError`).
+ */
+export function providerHealthNotes(
+  entry: Pick<
+    SandboxCatalogItem,
+    'name' | 'capabilities' | 'offered' | 'liveVerified' | 'configError'
+  >,
+  providerConfig: Readonly<Record<string, string>> | undefined,
+): string[] {
+  const notes: string[] = [];
+  if (entry.configError !== undefined) notes.push(`config refused: ${entry.configError}`);
+  if (entry.capabilities.egress === 'none') {
+    notes.push(
+      acceptsUnfilteredEgress(providerConfig)
+        ? 'egress NOT enforced (acceptUnfilteredEgress is on): no network policy and no cloud metadata deny floor'
+        : 'egress cannot be enforced: every workspace is refused until acceptUnfilteredEgress is set',
+    );
+  }
+  if (!entry.offered) {
+    notes.push(
+      'not offered yet: needs a live exec check before use; refused as the active provider',
+    );
+  }
+  if (!entry.liveVerified) notes.push('not live-verified against the real provider');
+  return notes;
 }
 
 /** The doctor sandbox section (`ethos doctor`) and `sandboxes.health`. */
@@ -321,6 +357,7 @@ export async function sandboxHealth(input: {
       available: entry.available,
       ...(m ? { metrics: m } : {}),
       snapshotsNeverExpire: entry.capabilities.snapshotTtlMs === null,
+      notes: providerHealthNotes(entry, cfg.providers[name]),
       credentials: 'none required',
       region:
         cfg.region === undefined

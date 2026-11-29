@@ -36,6 +36,7 @@ export {
   inspectWorkspace,
   listWorkspaces,
   locateWorkspace,
+  providerHealthNotes,
   reapPlans,
   type SandboxAdminInspectArgs,
   type SandboxAdminInspectOutcome,
@@ -51,6 +52,11 @@ export {
   sandboxProviderNames,
   showWorkspace,
 } from './sandbox-admin';
+export {
+  BUILTIN_SANDBOX_PROVIDERS,
+  type BuiltinSandboxProvider,
+  sandboxProviderOfferError,
+} from './sandbox-builtins';
 export {
   createSandboxPolicySource,
   policyOf,

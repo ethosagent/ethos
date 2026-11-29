@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SandboxProviderFields } from '@ethosagent/web-contracts';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -92,9 +93,11 @@ describe('every Wave 0 sandbox key has a Settings row', () => {
     expect(SETTINGS_INDEX.some((e) => e.key?.startsWith('execution.sandbox.for.'))).toBe(false);
   });
 
-  it('has no sandbox index row beyond the Wave 0, E2B (1.2), seed (1.3) and workloads (1.4) keys', () => {
+  it('has no sandbox index row beyond the Wave 0, provider (1.2, 2.x), seed (1.3) and workloads (1.4) keys', () => {
     const keys = SETTINGS_INDEX.filter((e) => e.section === 'sandbox').map((e) => e.key);
-    const e2b = ['apiKey', 'domain', 'template'].map((f) => `execution.sandbox.providers.e2b.${f}`);
+    const e2b = Object.entries(SandboxProviderFields).flatMap(([p, fields]) =>
+      Object.keys(fields).map((f) => `execution.sandbox.providers.${p}.${f}`),
+    );
     const wave1 = [
       'execution.sandbox.workloads',
       ...['url', 'ref', 'depth', 'tokenSecret'].map((f) => `execution.sandbox.seed.git.${f}`),
@@ -158,6 +161,8 @@ const view = (c: Partial<typeof CAPS>): SandboxProviderView => ({
   name: 'x',
   available: true,
   source: 'builtin',
+  offered: true,
+  liveVerified: true,
   metrics: {
     workspaces: 0,
     restores: 0,
@@ -246,7 +251,15 @@ describe('the sandbox block on the save path', () => {
       cpu: null,
       memoryMb: null,
       env: { GITHUB_TOKEN: '' },
-      providers: { e2b: { apiKey: '', domain: null, template: null } },
+      // Every provider block: secrets blank (keep), plain fields null (unset).
+      providers: Object.fromEntries(
+        Object.entries(SandboxProviderFields).map(([name, fields]) => [
+          name,
+          Object.fromEntries(
+            Object.entries(fields).map(([f, spec]) => [f, spec.secret ? '' : null]),
+          ),
+        ]),
+      ),
       workloads: null,
       activity: { bufferLines: null },
       seed: { url: null, ref: null, depth: null, tokenSecret: '', reuseSnapshot: null },
