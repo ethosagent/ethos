@@ -8,11 +8,6 @@ import { lockLine } from './desktop-view';
 // advances — not a second VNC viewer, so it takes no viewer slot (max 4 per
 // session) and no input path.
 
-/** The frame URL of the newest recorded frame, or null when none is recorded. */
-export function thumbnailSrc(status: DesktopStatusWire): string | null {
-  return status.frame;
-}
-
 export function DesktopThumbnail({
   status,
   onOpen,
@@ -20,7 +15,7 @@ export function DesktopThumbnail({
   status: DesktopStatusWire;
   onOpen: () => void;
 }) {
-  const src = thumbnailSrc(status);
+  const src = status.frame;
   // A pruned frame 404s: remember which URL failed so a newer frame is tried again.
   const [failed, setFailed] = useState<string | null>(null);
   const lock = lockLine(status.lock, false);

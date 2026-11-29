@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { DesktopReplayView, stepRowText } from '../DesktopReplay';
 import { DesktopStage, type DesktopStageProps } from '../DesktopStage';
 import { DesktopStatusBar } from '../DesktopStatusBar';
-import { DesktopThumbnail, thumbnailSrc } from '../DesktopThumbnail';
+import { DesktopThumbnail } from '../DesktopThumbnail';
 
 const status = (over: Partial<DesktopStatusWire> = {}): DesktopStatusWire => ({
   state: 'running',
@@ -167,7 +167,6 @@ describe('motion and layout', () => {
 describe('the drawer thumbnail', () => {
   it('shows the latest recorded frame with an "Open desktop" button', () => {
     // run.step is a counter (14) and says nothing about which step has a frame.
-    expect(thumbnailSrc(status())).toBe('/desktop/frames/s_1/3/12.png');
     const html = renderToStaticMarkup(
       createElement(DesktopThumbnail, { status: status(), onOpen: () => {} }),
     );
@@ -177,7 +176,6 @@ describe('the drawer thumbnail', () => {
 
   it('shows no image when no frame is recorded, even mid-run', () => {
     const noFrame = status({ frame: null });
-    expect(thumbnailSrc(noFrame)).toBeNull();
     const html = renderToStaticMarkup(
       createElement(DesktopThumbnail, { status: noFrame, onOpen: () => {} }),
     );

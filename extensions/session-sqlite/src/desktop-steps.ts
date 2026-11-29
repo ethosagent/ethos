@@ -64,6 +64,8 @@ const DESKTOP_STEPS_SCHEMA = `
   ) STRICT;
 
   CREATE INDEX IF NOT EXISTS idx_desktop_steps_ts ON desktop_steps(ts);
+  CREATE INDEX IF NOT EXISTS idx_desktop_steps_framed
+    ON desktop_steps(session_id, run_seq, step) WHERE frame_path IS NOT NULL;
 `;
 
 interface StepDbRow {
