@@ -17,6 +17,7 @@ const status = (over: Partial<DesktopStatusWire> = {}): DesktopStatusWire => ({
   network: 'none',
   guarded: false,
   viewers: 1,
+  frame: '/desktop/frames/s_1/3/12.png',
   ...over,
 });
 
@@ -164,25 +165,24 @@ describe('motion and layout', () => {
 });
 
 describe('the drawer thumbnail', () => {
-  it('shows the current step frame with an "Open desktop" button', () => {
-    expect(thumbnailSrc('s_1', status())).toBe('/desktop/frames/s_1/3/14.png');
+  it('shows the latest recorded frame with an "Open desktop" button', () => {
+    // run.step is a counter (14) and says nothing about which step has a frame.
+    expect(thumbnailSrc(status())).toBe('/desktop/frames/s_1/3/12.png');
     const html = renderToStaticMarkup(
-      createElement(DesktopThumbnail, { sessionId: 's_1', status: status(), onOpen: () => {} }),
+      createElement(DesktopThumbnail, { status: status(), onOpen: () => {} }),
     );
-    expect(html).toContain('src="/desktop/frames/s_1/3/14.png"');
+    expect(html).toContain('src="/desktop/frames/s_1/3/12.png"');
     expect(html).toContain('Open desktop');
   });
 
-  it('says so when there is no run yet', () => {
-    expect(thumbnailSrc('s_1', status({ run: null }))).toBeNull();
+  it('shows no image when no frame is recorded, even mid-run', () => {
+    const noFrame = status({ frame: null });
+    expect(thumbnailSrc(noFrame)).toBeNull();
     const html = renderToStaticMarkup(
-      createElement(DesktopThumbnail, {
-        sessionId: 's_1',
-        status: status({ run: null }),
-        onOpen: () => {},
-      }),
+      createElement(DesktopThumbnail, { status: noFrame, onOpen: () => {} }),
     );
-    expect(html).toContain('No frame yet');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('No recorded frame. Open the desktop for the live view.');
   });
 });
 

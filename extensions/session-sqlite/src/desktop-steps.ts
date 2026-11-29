@@ -156,6 +156,18 @@ export class SqliteDesktopSteps {
     return (rows as unknown as StepDbRow[]).map(fromDb);
   }
 
+  /** Newest row of a session that has a frame (run_seq, step, rowid descending); null when none. */
+  async latestFramedStep(sessionId: string): Promise<DesktopStepRow | null> {
+    const row = this.db
+      .prepare(
+        `SELECT *, rowid AS _row FROM desktop_steps
+         WHERE session_id = ? AND frame_path IS NOT NULL
+         ORDER BY run_seq DESC, step DESC, _row DESC LIMIT 1`,
+      )
+      .get(sessionId);
+    return row ? fromDb(row as unknown as StepDbRow) : null;
+  }
+
   /** One row per recorded session, most recently active first (`ethos desktop ls`). */
   async listSessions(): Promise<DesktopSessionSummary[]> {
     const rows = this.db

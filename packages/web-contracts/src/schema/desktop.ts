@@ -87,6 +87,12 @@ export const DesktopStatusOutputSchema = z.strictObject({
   /** True when untrusted screen content armed the guarded posture (D14). */
   guarded: z.boolean(),
   viewers: z.number().int().nonnegative(),
+  /**
+   * `/desktop/frames/<sessionId>/<runSeq>/<step>.png` of the newest recorded step that has a frame,
+   * or null when none does (`desktop.recording.frames: false`, or nothing recorded yet). It is not
+   * `run.step`: that is the step counter, and the current step may be a system row with no frame.
+   */
+  frame: z.string().nullable(),
 });
 export type DesktopStatusWire = z.infer<typeof DesktopStatusOutputSchema>;
 

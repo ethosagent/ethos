@@ -94,6 +94,8 @@ export class DesktopService {
       snapshot.lock.holder === 'human'
         ? { holder: 'human', since: new Date(snapshot.lock.since).toISOString() }
         : snapshot.lock;
+    // Same recorded rows `steps()` lists; `run.step` is a counter, so it cannot name a frame.
+    const framed = await this.opts.registry?.latestFramedStep(sessionId);
     return {
       state: 'running',
       lock,
@@ -102,6 +104,7 @@ export class DesktopService {
       network: snapshot.network,
       guarded: snapshot.guarded,
       viewers: this.opts.viewers.count(sessionId),
+      frame: framed ? desktopFramePath(sessionId, framed.runSeq, framed.step) : null,
     };
   }
 

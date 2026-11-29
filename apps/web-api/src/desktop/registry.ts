@@ -49,6 +49,7 @@ export interface DesktopViewRegistry {
     listener: (sessionId: string, from: DesktopLockState, to: DesktopLockState) => void,
   ): () => void;
   listSteps(sessionId: string, runSeq?: number): Promise<DesktopStepRecord[]>;
+  latestFramedStep(sessionId: string): Promise<DesktopStepRecord | null>;
   readFrame(sessionId: string, runSeq: number, step: number): Promise<Uint8Array | null>;
 }
 

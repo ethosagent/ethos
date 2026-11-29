@@ -65,6 +65,16 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "frame": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "guarded": {
           "type": "boolean"
         },
@@ -197,7 +207,8 @@
         "run",
         "network",
         "guarded",
-        "viewers"
+        "viewers",
+        "frame"
       ],
       "type": "object"
     },

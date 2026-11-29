@@ -1,35 +1,40 @@
 import type { DesktopStatusWire } from '@ethosagent/web-contracts';
-import { desktopFrameUrl } from '../../lib/desktop-frame';
+import { useState } from 'react';
 import { lockLine } from './desktop-view';
 
 // The drawer's one 320px thumbnail (plan 08 Task 6.5), shown while the stage is
-// closed. It is the recorded frame of the run's current step, refreshed as the
-// status poll advances the step — not a second VNC viewer, so it takes no
-// viewer slot (max 4 per session) and no input path.
+// closed. It is the newest recorded frame of the session (`status.frame`,
+// computed server-side from the recorded rows), refreshed as the status poll
+// advances — not a second VNC viewer, so it takes no viewer slot (max 4 per
+// session) and no input path.
 
-/** The frame URL of the status's current step, or null between runs. */
-export function thumbnailSrc(sessionId: string, status: DesktopStatusWire): string | null {
-  if (!status.run) return null;
-  return desktopFrameUrl({ sessionId, runSeq: status.run.runSeq, step: status.run.step });
+/** The frame URL of the newest recorded frame, or null when none is recorded. */
+export function thumbnailSrc(status: DesktopStatusWire): string | null {
+  return status.frame;
 }
 
 export function DesktopThumbnail({
-  sessionId,
   status,
   onOpen,
 }: {
-  sessionId: string;
   status: DesktopStatusWire;
   onOpen: () => void;
 }) {
-  const src = thumbnailSrc(sessionId, status);
+  const src = thumbnailSrc(status);
+  // A pruned frame 404s: remember which URL failed so a newer frame is tried again.
+  const [failed, setFailed] = useState<string | null>(null);
   const lock = lockLine(status.lock, false);
   return (
     <div className="desktop-thumb">
-      {src ? (
-        <img className="desktop-thumb-img" src={src} alt="Latest frame of the agent's desktop" />
+      {src && failed !== src ? (
+        <img
+          className="desktop-thumb-img"
+          src={src}
+          alt="Latest frame of the agent's desktop"
+          onError={() => setFailed(src)}
+        />
       ) : (
-        <p className="right-drawer-empty">No frame yet. The desktop is {status.state}.</p>
+        <p className="right-drawer-empty">No recorded frame. Open the desktop for the live view.</p>
       )}
       <div className="desktop-thumb-row">
         <span className="desktop-thumb-state">

@@ -123,8 +123,13 @@ describe('desktop contract', () => {
       network: 'none',
       guarded: false,
       viewers: 1,
+      frame: '/desktop/frames/s_1/3/12.png',
     };
     roundTrips(DesktopStatusOutputSchema, example);
+    roundTrips(DesktopStatusOutputSchema, { ...example, frame: null });
+    // `frame` is required: a server that forgets it must not pass the wire.
+    const { frame: _frame, ...withoutFrame } = example;
+    expect(DesktopStatusOutputSchema.safeParse(withoutFrame).success).toBe(false);
     roundTrips(DesktopStatusOutputSchema, { ...example, run: null, lock: { holder: 'idle' } });
     // The viewerId is the server-issued capability token (hello frame); status
     // is readable by every viewer, so the human variant must not carry it.

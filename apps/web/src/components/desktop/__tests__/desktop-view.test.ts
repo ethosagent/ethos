@@ -27,6 +27,7 @@ const status = (over: Partial<DesktopStatusWire> = {}): DesktopStatusWire => ({
   network: 'none',
   guarded: false,
   viewers: 1,
+  frame: null,
   ...over,
 });
 

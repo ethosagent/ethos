@@ -83,6 +83,9 @@ class FakeRegistry implements DesktopViewRegistry {
   async listSteps(_id: string, runSeq?: number): Promise<DesktopStepRecord[]> {
     return this.steps.filter((s) => runSeq === undefined || s.runSeq === runSeq);
   }
+  async latestFramedStep(_id: string): Promise<DesktopStepRecord | null> {
+    return [...this.steps].reverse().find((s) => s.framePath !== null) ?? null;
+  }
   async readFrame(id: string, runSeq: number, step: number): Promise<Uint8Array | null> {
     return this.frames.get(`${id}/${runSeq}/${step}`) ?? null;
   }
@@ -253,12 +256,23 @@ describe('desktop RPC and frames route', () => {
           network: 'none',
           guarded: false,
           viewers: 0,
+          frame: null,
         },
       });
       registry.lock = { holder: 'human', viewerId: 'secret-token', since: Date.UTC(2026, 10, 27) };
       const human = await call<{ lock: Record<string, unknown> }>('status', { sessionId });
       expect(human.body.lock).toEqual({ holder: 'human', since: '2026-11-27T00:00:00.000Z' });
       expect(JSON.stringify(human.body)).not.toContain('secret-token');
+    });
+
+    it('frame is the latest recorded frame, not run.step, skipping frameless system rows', async () => {
+      const base = { runSeq: 3, ts: 0, tool: 't', effect: 'none', approval: 'none' } as const;
+      registry.steps = [
+        { ...base, step: 1, actor: 'agent', framePath: 'f/1.png' },
+        { ...base, step: 2, actor: 'system', framePath: null },
+      ];
+      const r = await call<{ frame: string | null }>('status', { sessionId });
+      expect(r.body.frame).toBe(`/desktop/frames/${sessionId}/3/1.png`);
     });
 
     it('counts live viewers', async () => {

@@ -184,8 +184,23 @@ describe('manager.viewRegistry()', () => {
     expect(await storage.exists(`/data/${framePathFor('s1', 1, 1)}`)).toBe(true);
   });
 
+  it('latestFramedStep returns the newest recorded row with a frame', async () => {
+    const { recorder, registry } = make();
+    const base = {
+      sessionId: 's1',
+      tool: 'desktop_click',
+      args: {},
+      effect: 'none',
+      guarded: false,
+    };
+    await recorder.appendStep({ ...base, runSeq: 1, step: 1, frame: PNG });
+    await recorder.appendStep({ ...base, runSeq: 1, step: 2, actor: 'system' });
+    expect((await registry.latestFramedStep('s1'))?.step).toBe(1);
+  });
+
   it('without a recorder, history is empty and frames are null', async () => {
     const { registry } = make({ recorder: undefined });
+    expect(await registry.latestFramedStep('s1')).toBeNull();
     expect(await registry.listSteps('s1')).toEqual([]);
     expect(await registry.readFrame('s1', 1, 1)).toBeNull();
   });

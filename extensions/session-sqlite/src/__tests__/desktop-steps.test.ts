@@ -85,6 +85,21 @@ describe('SqliteDesktopSteps', () => {
     expect(await store.listRuns('s_1')).toEqual([1, 3]);
   });
 
+  it('latestFramedStep is the newest row with a frame, skipping later frameless rows', async () => {
+    expect(await store.latestFramedStep('s_1')).toBeNull();
+    await store.appendStep(step({ runSeq: 1, step: 1 }));
+    await store.appendStep(step({ runSeq: 2, step: 1, framePath: null }));
+    await store.appendStep(step({ runSeq: 1, step: 2 }));
+    await store.appendStep(step({ runSeq: 2, step: 2, actor: 'system', framePath: null }));
+    await store.appendStep(step({ sessionId: 's_2', runSeq: 9, step: 9 }));
+    const got = await store.latestFramedStep('s_1');
+    expect([got?.runSeq, got?.step]).toEqual([1, 2]);
+    await store.appendStep(
+      step({ runSeq: 2, step: 3, framePath: 'desktop/recordings/abc/2/3.png' }),
+    );
+    expect((await store.latestFramedStep('s_1'))?.step).toBe(3);
+  });
+
   it('maxRunSeq is the highest recorded run of that session, 0 when none', async () => {
     expect(await store.maxRunSeq('s_1')).toBe(0);
     await store.appendStep(step({ runSeq: 3 }));
