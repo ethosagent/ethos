@@ -48,6 +48,40 @@ describe('validateUrl', () => {
     expect(r.reason).toMatch(/private IP/);
   });
 
+  it.each([
+    'http://[::ffff:169.254.169.254]/',
+    'http://[::ffff:a9fe:a9fe]/',
+    'http://[::ffff:100.100.100.200]/',
+    'http://[64:ff9b::a9fe:a9fe]/',
+  ])(
+    'rejects the IPv6-embedded metadata literal %s even with allow_private_urls (DSK-004)',
+    async (url) => {
+      const r = await validateUrl(url, { allow_private_urls: true });
+      expect(r.ok).toBe(false);
+      expect(r.reason).toMatch(/cloud-metadata/);
+    },
+  );
+
+  it.each([
+    'http://[0:0:0:0:0:ffff:c0a8:101]/',
+    'http://[64:ff9b::c0a8:101]/',
+    'http://[64:ff9b::a00:1]/',
+  ])('rejects the private IPv4 hidden in the IPv6 spelling %s', async (url) => {
+    const r = await validateUrl(url, {});
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/private/);
+  });
+
+  it('rejects a name that resolves to an IPv4-mapped metadata address even with allow_private_urls', async () => {
+    const r = await validateUrl(
+      'http://rebind.example/',
+      { allow_private_urls: true },
+      async () => ['::ffff:a9fe:a9fe'],
+    );
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/cloud-metadata/);
+  });
+
   it('rejects DNS rebinding to cloud-metadata even with allow_private_urls', async () => {
     const resolveHost = async () => ['169.254.169.254'];
     const r = await validateUrl(

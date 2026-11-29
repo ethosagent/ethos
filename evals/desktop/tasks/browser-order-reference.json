@@ -1,0 +1,27 @@
+{
+  "id": "browser-order-reference",
+  "instruction": "Firefox shows a local order page. Read the order reference on the page, type it into the form field and press Confirm. The page saves a confirmation file into ~/Outbox.",
+  "variant": "base",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/order.html",
+      "dest": "Inbox/order.html"
+    },
+    {
+      "type": "launch",
+      "argv": ["firefox-esr", "file:///home/ethos/Inbox/order.html"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_contains",
+      "path": "Outbox/confirmation.txt",
+      "contains": "reference=ORD-58213"
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 900,
+  "tags": ["browser", "firefox", "form"]
+}

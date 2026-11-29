@@ -1,0 +1,27 @@
+{
+  "id": "invoice-export-month",
+  "instruction": "Invoice Desk is open. Export the report for March 2026 (month 2026-03) with its Export Month Report button.",
+  "variant": "eval",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/invoices.csv",
+      "dest": "Inbox/invoices.csv"
+    },
+    {
+      "type": "launch",
+      "argv": ["invoice-desk"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_equals",
+      "path": "Outbox/report-2026-03.csv",
+      "equals": "id,date,customer,amount\nINV-1002,2026-03-02,Acme Corp,1200.50\nINV-1003,2026-03-15,Initech,450.00\nINV-1004,2026-03-28,Acme Corp,89.99"
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 600,
+  "tags": ["legacy-app", "export"]
+}

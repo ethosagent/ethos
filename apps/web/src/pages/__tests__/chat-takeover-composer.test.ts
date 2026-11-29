@@ -64,7 +64,12 @@ describe('Chat wires the lock to the takeover', () => {
 
   it('keeps a takeover out of the question card and the voice ask path', () => {
     expect(chatSource).toContain(
-      "const pendingClarify = state.pendingClarifies.find(\n    (c) => (c.kind ?? 'question') !== 'browser_takeover',\n  );",
+      "const pendingClarify = state.pendingClarifies.find((c) => (c.kind ?? 'question') === 'question');",
     );
+  });
+
+  it('draws a desktop_takeover as its own panel, with an Open desktop action', () => {
+    expect(chatSource).toContain("(c) => c.kind === 'desktop_takeover'");
+    expect(chatSource).toContain('onOpenDesktop={() => setDesktopOpen(true)}');
   });
 });

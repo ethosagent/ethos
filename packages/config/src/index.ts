@@ -31,6 +31,7 @@ export {
   backgroundDefaults,
   type CronTopLevelConfig,
 } from './builders/cron-background';
+export { DESKTOP_DEFAULTS, resolveDesktop } from './builders/desktop';
 export { dockerImageRefError } from './builders/execution';
 export {
   LEARNING_REPLAY_DEFAULTS,
@@ -190,8 +191,10 @@ export {
   type AwsSecretsConfig,
   CURRENT_ETHOS_CONFIG_SCHEMA_VERSION,
   DEFAULT_PERSONALITY_ID,
+  type DesktopConfig,
   type ModelCatalogConfig,
   type QuickCommandConfig,
+  type ResolvedDesktopConfig,
   type TelemetryConfig,
   type TelemetryExportConfig,
   type TelemetryLangfuseExportConfig,

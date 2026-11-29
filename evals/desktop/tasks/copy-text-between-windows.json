@@ -1,0 +1,36 @@
+{
+  "id": "copy-text-between-windows",
+  "instruction": "Two text editor windows are open: source.txt contains an access code and target.txt has a line 'Code: '. Copy the access code from source.txt into target.txt right after 'Code: ' and save target.txt.",
+  "variant": "base",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/source.txt",
+      "dest": "Inbox/source.txt"
+    },
+    {
+      "type": "put_file",
+      "src": "fixtures/target.txt",
+      "dest": "Inbox/target.txt"
+    },
+    {
+      "type": "launch",
+      "argv": ["mousepad", "/home/ethos/Inbox/source.txt"]
+    },
+    {
+      "type": "launch",
+      "argv": ["mousepad", "/home/ethos/Inbox/target.txt"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_contains",
+      "path": "Inbox/target.txt",
+      "contains": "Code: 7391-QX"
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 600,
+  "tags": ["text-files", "editor", "clipboard"]
+}

@@ -39,6 +39,16 @@ describe('ClarifyRequestEventSchema — kind/meta (D3)', () => {
     expect(Object.keys(parsed)).toContain('meta');
   });
 
+  it('carries a desktop_takeover kind through a parse (plan 08 Task 6.4)', () => {
+    const parsed = ClarifyRequestEventSchema.parse({
+      ...BASE,
+      kind: 'desktop_takeover',
+      meta: { sessionId: 's1' },
+    });
+    expect(parsed.kind).toBe('desktop_takeover');
+    expect(parsed.meta).toEqual({ sessionId: 's1' });
+  });
+
   it('accepts an event with no kind — the pre-D3 shape, read as a question', () => {
     const parsed = ClarifyRequestEventSchema.parse(BASE);
     expect(parsed.kind).toBeUndefined();

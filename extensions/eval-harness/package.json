@@ -17,6 +17,7 @@
     "@ethosagent/core": "workspace:*",
     "@ethosagent/safety-redact": "workspace:*",
     "@ethosagent/storage-fs": "workspace:*",
-    "@ethosagent/types": "workspace:*"
+    "@ethosagent/types": "workspace:*",
+    "zod": "^4.3.6"
   }
 }

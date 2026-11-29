@@ -172,6 +172,7 @@ const sidebars: SidebarsConfig = {
             ]),
             'using/how-to/loop-over-tools-in-code',
             'using/how-to/run-tools-over-ssh',
+            'using/how-to/give-an-agent-a-desktop',
           ],
         },
         {
@@ -269,6 +270,7 @@ const sidebars: SidebarsConfig = {
               '/bot-settings',
               '/email-and-web',
               '/runtime-and-retention',
+              '/desktop',
               '/operations',
               '/learning',
               '/voice',

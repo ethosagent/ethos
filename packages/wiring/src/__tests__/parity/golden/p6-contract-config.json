@@ -486,6 +486,175 @@
             }
           ]
         },
+        "desktop": {
+          "additionalProperties": false,
+          "properties": {
+            "context": {
+              "additionalProperties": false,
+              "properties": {
+                "ceiling": {
+                  "type": "number"
+                },
+                "keepScreenshots": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "keepScreenshots",
+                "ceiling"
+              ],
+              "type": "object"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "idleTimeoutMin": {
+              "type": "number"
+            },
+            "image": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "cpus": {
+                  "type": "number"
+                },
+                "memoryMb": {
+                  "type": "number"
+                },
+                "pids": {
+                  "type": "number"
+                },
+                "shmMb": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "memoryMb",
+                "cpus",
+                "shmMb",
+                "pids"
+              ],
+              "type": "object"
+            },
+            "maxRunMinutes": {
+              "type": "number"
+            },
+            "maxStepsPerRun": {
+              "type": "number"
+            },
+            "native": {
+              "enum": [
+                "auto",
+                "off"
+              ],
+              "type": "string"
+            },
+            "network": {
+              "enum": [
+                "none",
+                "proxy"
+              ],
+              "type": "string"
+            },
+            "recording": {
+              "additionalProperties": false,
+              "properties": {
+                "frames": {
+                  "type": "boolean"
+                },
+                "retainDays": {
+                  "type": "number"
+                },
+                "video": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "frames",
+                "video",
+                "retainDays"
+              ],
+              "type": "object"
+            },
+            "resolution": {
+              "additionalProperties": false,
+              "properties": {
+                "height": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "width",
+                "height"
+              ],
+              "type": "object"
+            },
+            "settle": {
+              "additionalProperties": false,
+              "properties": {
+                "maxMs": {
+                  "type": "number"
+                },
+                "pollMs": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "pollMs",
+                "maxMs"
+              ],
+              "type": "object"
+            },
+            "takeover": {
+              "additionalProperties": false,
+              "properties": {
+                "waitMs": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "waitMs"
+              ],
+              "type": "object"
+            },
+            "variant": {
+              "enum": [
+                "base",
+                "office"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "native",
+            "image",
+            "variant",
+            "resolution",
+            "network",
+            "limits",
+            "idleTimeoutMin",
+            "maxStepsPerRun",
+            "maxRunMinutes",
+            "settle",
+            "context",
+            "takeover",
+            "recording"
+          ],
+          "type": "object"
+        },
         "discordMissedMessageBackfill": {
           "additionalProperties": false,
           "properties": {
@@ -2599,6 +2768,7 @@
         "executionDocker",
         "executionSsh",
         "kanban",
+        "desktop",
         "cronMaxParallelJobs",
         "toolLoop",
         "browser",
@@ -3209,6 +3379,303 @@
               "type": "null"
             }
           ]
+        },
+        "desktop": {
+          "properties": {
+            "context": {
+              "properties": {
+                "ceiling": {
+                  "anyOf": [
+                    {
+                      "maximum": 100,
+                      "minimum": 2,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "keepScreenshots": {
+                  "anyOf": [
+                    {
+                      "maximum": 50,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "idleTimeoutMin": {
+              "anyOf": [
+                {
+                  "maximum": 1440,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "image": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "limits": {
+              "properties": {
+                "cpus": {
+                  "anyOf": [
+                    {
+                      "maximum": 128,
+                      "minimum": 0.25,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "memoryMb": {
+                  "anyOf": [
+                    {
+                      "maximum": 262144,
+                      "minimum": 256,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "pids": {
+                  "anyOf": [
+                    {
+                      "maximum": 65536,
+                      "minimum": 32,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "shmMb": {
+                  "anyOf": [
+                    {
+                      "maximum": 65536,
+                      "minimum": 64,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "maxRunMinutes": {
+              "anyOf": [
+                {
+                  "maximum": 1440,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxStepsPerRun": {
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "native": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "auto",
+                    "off"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "network": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "none",
+                    "proxy"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "recording": {
+              "properties": {
+                "frames": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "retainDays": {
+                  "anyOf": [
+                    {
+                      "maximum": 3650,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "video": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "resolution": {
+              "properties": {
+                "height": {
+                  "anyOf": [
+                    {
+                      "maximum": 1080,
+                      "minimum": 480,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "width": {
+                  "anyOf": [
+                    {
+                      "maximum": 1920,
+                      "minimum": 640,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "settle": {
+              "properties": {
+                "maxMs": {
+                  "anyOf": [
+                    {
+                      "maximum": 10000,
+                      "minimum": 100,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "pollMs": {
+                  "anyOf": [
+                    {
+                      "maximum": 1000,
+                      "minimum": 20,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "takeover": {
+              "properties": {
+                "waitMs": {
+                  "anyOf": [
+                    {
+                      "maximum": 86400000,
+                      "minimum": 1000,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "variant": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "base",
+                    "office"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
         },
         "discordMissedMessageBackfill": {
           "properties": {

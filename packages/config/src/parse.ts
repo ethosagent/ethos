@@ -13,6 +13,7 @@ import {
 import { buildBrowser, buildMcpConfig, buildToolLoop } from './builders/browser';
 import { buildChannels, createChannelsCollector } from './builders/channels';
 import { buildBackgroundConfig, buildCronConfig } from './builders/cron-background';
+import { buildDesktop, DESKTOP_LINE } from './builders/desktop';
 import { buildWeeklyDigest } from './builders/digest';
 import { buildExecutionConfig } from './builders/execution';
 import {
@@ -23,9 +24,9 @@ import {
   buildIdleWatcher,
   buildKanban,
   buildPauseClockCorrection,
-  buildPauseLifecycleHttp,
   buildRestartLoopGuard,
   IDLE_WATCHER_LINE,
+  resolvePauseLifecycleHttp,
 } from './builders/gateway';
 import { buildLearningReplayConfig } from './builders/learning';
 import {
@@ -221,6 +222,8 @@ export function parseConfigYaml(src: string): EthosConfig {
   const idleWatcherKv: Record<string, string> = keyUse.track('idleWatcher.', {});
   const shareLinksKv: Record<string, string> = keyUse.track('shareLinks.', {});
   const worldKv: Record<string, string> = keyUse.track('world.', {});
+  // desktop.<field>: <value> — computer-use desktop container (plan 08 Task 3.1).
+  const desktopKv: Record<string, string> = keyUse.track('desktop.', {});
   const nodesKv: Record<string, string> = keyUse.track('nodes.', {}); // laptop tool nodes (D18)
   // Resume-side clock correction — pauseClockCorrection.<field>: <value>.
   const pauseClockCorrectionKv: Record<string, string> = keyUse.track('pauseClockCorrection.', {});
@@ -1054,6 +1057,8 @@ export function parseConfigYaml(src: string): EthosConfig {
     if (takeKvLine(line, SHARE_LINKS_LINE, shareLinksKv)) continue;
     // world.<field>: <value>  (world model; default OFF).
     if (takeKvLine(line, WORLD_LINE, worldKv)) continue;
+    // desktop.*: claimed here whole; buildDesktop refuses an unknown field as a parse error.
+    if (takeKvLine(line, DESKTOP_LINE, desktopKv)) continue;
     if (takeKvLine(line, /^nodes\.(enabled):\s*(.+)$/, nodesKv)) continue; // nodes.enabled (default OFF)
     // pauseClockCorrection.<field>: <value>  (resume clock correction; default OFF).
     const pcc = line.match(/^pauseClockCorrection\.(enabled|thresholdMs):\s*(.+)$/);
@@ -1338,22 +1343,7 @@ export function parseConfigYaml(src: string): EthosConfig {
   const world = buildWorld(worldKv, worldWarnings);
   const nodes = buildNodes(nodesKv);
   const pauseClockCorrection = buildPauseClockCorrection(pauseClockCorrectionKv);
-  // ETHOS_ORCHESTRATOR_URL / ETHOS_ORCHESTRATOR_TOKEN win over the yaml value,
-  // same precedence as ETHOS_PUBLIC_URL over webBaseUrl below.
-  const pauseLifecycleHttpBuilt = buildPauseLifecycleHttp(pauseLifecycleHttpKv);
-  const pauseLifecycleHttpUrl = process.env.ETHOS_ORCHESTRATOR_URL ?? pauseLifecycleHttpBuilt?.url;
-  const pauseLifecycleHttpToken =
-    process.env.ETHOS_ORCHESTRATOR_TOKEN ?? pauseLifecycleHttpBuilt?.token;
-  const pauseLifecycleHttp =
-    pauseLifecycleHttpBuilt ||
-    pauseLifecycleHttpUrl !== undefined ||
-    pauseLifecycleHttpToken !== undefined
-      ? {
-          ...pauseLifecycleHttpBuilt,
-          ...(pauseLifecycleHttpUrl !== undefined ? { url: pauseLifecycleHttpUrl } : {}),
-          ...(pauseLifecycleHttpToken !== undefined ? { token: pauseLifecycleHttpToken } : {}),
-        }
-      : undefined;
+  const pauseLifecycleHttp = resolvePauseLifecycleHttp(pauseLifecycleHttpKv);
   // ETHOS_CRON_FIRE_URL wins over the yaml value, same precedence as
   // ETHOS_ORCHESTRATOR_URL over the pauseLifecycle url above. Deliberately NOT
   // derived from ETHOS_PUBLIC_URL (N2): a public URL answers "what is this
@@ -1576,7 +1566,9 @@ export function parseConfigYaml(src: string): EthosConfig {
   // Warnings, never errors: a `decisions.*` line must not stop boot (plan R6).
   const decisionsWarnings: string[] = [];
   const decisions = buildDecisionsConfig(decisionsKv, decisionsWarnings);
+  const desktopResult = buildDesktop(desktopKv);
   const parseErrors = [
+    ...desktopResult.errors,
     ...toolLoadingResult.errors,
     ...groundingResult.errors,
     ...browserResult.errors,
@@ -1858,6 +1850,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     idleWatcher,
     shareLinks,
     world,
+    desktop: desktopResult.desktop,
     nodes,
     pauseClockCorrection,
     pauseLifecycle: pauseLifecycleHttp ? { http: pauseLifecycleHttp } : undefined,

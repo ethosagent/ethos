@@ -18,6 +18,7 @@ import type { CronService } from '../services/cron.service';
 import type { DashboardsService } from '../services/dashboards.service';
 import type { DecisionsService } from '../services/decisions.service';
 import type { DeliveriesService } from '../services/deliveries.service';
+import type { DesktopService } from '../services/desktop.service';
 import type { DigestService } from '../services/digest.service';
 import type { DocumentsService } from '../services/documents.service';
 import type { EvolverService } from '../services/evolver.service';
@@ -119,6 +120,9 @@ export interface RpcContext {
   toolSettings: ToolSettingsService;
   /** Local `~/.ethos` archives: status, create, identity-only restore. */
   backup: BackupService;
+  /** Live view and take-over of the computer-use desktop (plan 08 Task 6.3). Not optional: with no
+   *  registry it answers `session_unavailable`, which is a state, not an absence. */
+  desktop: DesktopService;
   /** The remote execution target: uncached reachability, and whether the ssh
    *  backend resolves at all. Not optional — it answers `not_configured` on a
    *  deployment with no remote target, which is a state, not an absence. */

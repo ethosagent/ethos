@@ -104,11 +104,18 @@ export default defineConfig({
       // satellite daemon opens it, never the SPA.
       '/voice/ws': { target: 'http://localhost:3000', changeOrigin: false, ws: true },
       '/browser/takeover/ws': { target: 'http://localhost:3000', changeOrigin: false, ws: true },
+      // Desktop live view (DESKTOP_VNC_SOCKET_PATH) and its recorded frames,
+      // an <img> request that rides the same SameSite=Strict cookie.
+      '/desktop/vnc/ws': { target: 'http://localhost:3000', changeOrigin: false, ws: true },
+      '/desktop/frames/': { target: 'http://localhost:3000', changeOrigin: false },
     },
   },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // @novnc/novnc 1.7.0 uses a top-level await (core/util/browser.js), which
+    // esbuild refuses below es2022 (Chrome 89, Safari 15, Firefox 89).
+    target: 'es2022',
     sourcemap: true,
   },
 });

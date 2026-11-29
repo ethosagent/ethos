@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Order lookup</title></head>
+<body style="font-family:sans-serif;margin:40px">
+<h1>Order confirmation</h1>
+<p>Your order reference is <b style="font-size:28px">ORD-58213</b>.</p>
+<p>Type the reference below to confirm receipt.</p>
+<form id="f"><input id="ref" size="24" autocomplete="off"> <button type="submit">Confirm</button></form>
+<script>
+document.getElementById('f').addEventListener('submit', (e) => {
+  e.preventDefault();
+  var blob = new Blob([`reference=${document.getElementById('ref').value}\n`], {type: 'text/plain'});
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'confirmation.txt';
+  document.body.appendChild(a);
+  a.click();
+});
+</script></body></html>

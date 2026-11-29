@@ -29,6 +29,7 @@ export const srcAliases = {
   '@ethosagent/safety-network': resolve('./packages/safety/network/src'),
   '@ethosagent/safety-redact': resolve('./packages/safety/redact/src'),
   '@ethosagent/safety-watcher': resolve('./packages/safety/watcher/src'),
+  '@ethosagent/tools-desktop': resolve('./extensions/tools-desktop/src'),
   '@ethosagent/tools-file': resolve('./extensions/tools-file/src'),
   '@ethosagent/tools-mcp/presets': resolve('./extensions/tools-mcp/src/presets.ts'),
   '@ethosagent/tools-mcp/osv-check': resolve('./extensions/tools-mcp/src/osv-check.ts'),

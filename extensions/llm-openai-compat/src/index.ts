@@ -235,17 +235,20 @@ export function toOpenAIMessages(
       // Collect tool_result blocks as tool messages
       const toolResults: Array<{ tool_call_id: string; content: string }> = [];
       const textParts: string[] = [];
-      // Vision / document parts (OpenAI Chat Completions multipart content).
-      const mediaParts: OpenAI.Chat.ChatCompletionContentPart[] = [];
+      // Every user part in original block order (OpenAI Chat Completions multipart content).
+      const parts: OpenAI.Chat.ChatCompletionContentPart[] = [];
+      let hasMedia = false;
 
       for (const block of msg.content) {
         if (block.type === 'tool_result') {
           toolResults.push({ tool_call_id: block.tool_use_id, content: block.content });
         } else if (block.type === 'text') {
           textParts.push(block.text);
+          parts.push({ type: 'text', text: block.text });
         } else if (block.type === 'image') {
+          hasMedia = true;
           // OpenAI Chat Completions vision: data: URI inside image_url.
-          mediaParts.push({
+          parts.push({
             type: 'image_url',
             image_url: { url: `data:${block.mediaType};base64,${block.data}` },
           });
@@ -254,7 +257,8 @@ export function toOpenAIMessages(
           // file_data + filename. Documented for the OpenAI API itself; some
           // OpenAI-compat backends (Ollama, older Gemini surfaces) reject it
           // — the capability table in vision_analyze (P2) gates by provider.
-          mediaParts.push({
+          hasMedia = true;
+          parts.push({
             type: 'file',
             file: {
               file_data: `data:${block.mediaType};base64,${block.data}`,
@@ -264,20 +268,21 @@ export function toOpenAIMessages(
         }
       }
 
+      // Tool results as separate tool messages. They go FIRST: Chat Completions
+      // requires the `tool` messages to follow the assistant `tool_calls`
+      // message directly, so a media/text user message from the same block
+      // list (a screenshot, a steer) must come after them (plan 08 Task 2.4;
+      // pinned by __tests__/tool-result-order.test.ts).
+      for (const tr of toolResults) {
+        result.push({ role: 'tool', tool_call_id: tr.tool_call_id, content: tr.content });
+      }
+
       // User content: if any media is present we MUST emit a multipart array
       // because OpenAI rejects an image_url block inside a plain string.
-      if (mediaParts.length > 0) {
-        const parts: OpenAI.Chat.ChatCompletionContentPart[] = [];
-        for (const t of textParts) parts.push({ type: 'text', text: t });
-        for (const m of mediaParts) parts.push(m);
+      if (hasMedia) {
         result.push({ role: 'user', content: parts });
       } else if (textParts.length > 0) {
         result.push({ role: 'user', content: textParts.join('\n') });
-      }
-
-      // Tool results as separate tool messages
-      for (const tr of toolResults) {
-        result.push({ role: 'tool', tool_call_id: tr.tool_call_id, content: tr.content });
       }
     } else {
       // assistant — may have text + tool_use blocks

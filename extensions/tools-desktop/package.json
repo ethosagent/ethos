@@ -1,0 +1,27 @@
+{
+  "name": "@ethosagent/tools-desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts",
+      "production": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup --entry.index=src/index.ts --entry.desktopd=src/daemon/desktopd.ts --format esm --dts",
+    "build:daemon": "tsup --entry.desktopd=src/daemon/desktopd.ts --format esm --platform node --target node24 --no-splitting --no-dts --no-clean"
+  },
+  "dependencies": {
+    "@ethosagent/core": "workspace:*",
+    "@ethosagent/safety-injection": "workspace:*",
+    "@ethosagent/safety-network": "workspace:*",
+    "@ethosagent/safety-redact": "workspace:*",
+    "@ethosagent/types": "workspace:*"
+  },
+  "devDependencies": {
+    "@ethosagent/storage-fs": "workspace:*"
+  }
+}

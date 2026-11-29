@@ -26,8 +26,8 @@ describe('in-process hosts wire the browser-takeover lane', () => {
 
   it('serve.ts attaches and closes the takeover lane alongside the other two', async () => {
     const src = readServeSources();
-    expect(src).toContain('created.takeoverSocket.attach(server);');
-    expect(src).toContain('created.takeoverSocket.close(),');
+    expect(src).toContain('lanes.takeoverSocket.attach(server);');
+    expect(src).toContain('lanes.takeoverSocket.close(),');
   });
 
   it('boot.ts attaches and closes it too, through the shared buildServeWebApi', async () => {

@@ -775,10 +775,9 @@ try {
       await runBatch(args.slice(1), await loadRequiredConfig());
       break;
 
-    case 'bench': {
+    case 'bench':
       await runBench(args.slice(1));
       break;
-    }
 
     case 'eval':
       await runEval(args.slice(1), await loadRequiredConfig());
@@ -788,10 +787,9 @@ try {
       await runEvolve(args.slice(1), await loadRequiredConfig());
       break;
 
-    case 'learn': {
+    case 'learn':
       await runLearn(args.slice(1));
       break;
-    }
 
     case 'learning':
       await runLearning(args.slice(1), await loadRequiredConfig());
@@ -801,10 +799,13 @@ try {
       await (await import('./commands/world')).runWorld(args.slice(1));
       break;
 
-    case 'outbox': {
+    case 'desktop': // lazy: operator commands for the desktop container
+      await (await import('./commands/desktop')).runDesktop(args.slice(1));
+      break;
+
+    case 'outbox':
       await runOutbox(args.slice(1));
       break;
-    }
 
     case 'channels': // lazy: pulls in the gateway (daemon-free-smoke.test.ts)
       await (await import('./commands/channels')).runChannels(
@@ -814,10 +815,9 @@ try {
       );
       break;
 
-    case 'plugin': {
+    case 'plugin':
       await runPlugin(args.slice(1));
       break;
-    }
 
     case 'skills': {
       await runSkills(args.slice(1));

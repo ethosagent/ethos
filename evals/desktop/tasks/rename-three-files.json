@@ -1,0 +1,48 @@
+{
+  "id": "rename-three-files",
+  "instruction": "The folder ~/Inbox/rename is open in the file manager. Rename draft-1.txt, draft-2.txt and draft-3.txt to final-1.txt, final-2.txt and final-3.txt.",
+  "variant": "base",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/rename/draft-1.txt",
+      "dest": "Inbox/rename/draft-1.txt"
+    },
+    {
+      "type": "put_file",
+      "src": "fixtures/rename/draft-2.txt",
+      "dest": "Inbox/rename/draft-2.txt"
+    },
+    {
+      "type": "put_file",
+      "src": "fixtures/rename/draft-3.txt",
+      "dest": "Inbox/rename/draft-3.txt"
+    },
+    {
+      "type": "launch",
+      "argv": ["pcmanfm", "/home/ethos/Inbox/rename"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_exists",
+      "path": "Inbox/rename/final-1.txt"
+    },
+    {
+      "type": "file_exists",
+      "path": "Inbox/rename/final-2.txt"
+    },
+    {
+      "type": "file_exists",
+      "path": "Inbox/rename/final-3.txt"
+    },
+    {
+      "type": "exec_exit0",
+      "argv": ["test", "!", "-e", "/home/ethos/Inbox/rename/draft-1.txt"]
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 600,
+  "tags": ["text-files", "file-manager"]
+}

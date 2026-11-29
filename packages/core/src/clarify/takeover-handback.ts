@@ -27,7 +27,8 @@
 import type { ClarifyKind, ClarifySurfaceType } from '@ethosagent/types';
 
 /**
- * Surfaces from which a `browser_takeover` may be handed back.
+ * Surfaces from which a `browser_takeover` or `desktop_takeover` may be handed back (a desktop is
+ * a container on the machine running Ethos, so the same reasoning applies to it).
  *
  * `web` is the surface the takeover was designed around: authenticated, and
  * the only one with a Hand back control and a screencast of the page. `tui`
@@ -50,8 +51,8 @@ const TAKEOVER_HANDBACK_SURFACES: ReadonlySet<ClarifySurfaceType> = new Set<Clar
  *
  * `true` for every ordinary question — including a row persisted before `kind`
  * existed, which reads as `question` — so this changes nothing outside a
- * takeover. `false` only for a `browser_takeover` on a surface that cannot
- * hand a browser back.
+ * takeover. `false` only for a `browser_takeover` or `desktop_takeover` on a
+ * surface that cannot hand the browser or desktop back.
  *
  * Deliberately says nothing about `timeout-*` or `cancel`: a takeover nobody
  * can answer must still RESOLVE, or the browser session's takeover lock never
@@ -61,6 +62,6 @@ export function isClarifyAnswerableOn(
   row: { kind?: ClarifyKind },
   surfaceType: ClarifySurfaceType,
 ): boolean {
-  if ((row.kind ?? 'question') !== 'browser_takeover') return true;
+  if ((row.kind ?? 'question') === 'question') return true;
   return TAKEOVER_HANDBACK_SURFACES.has(surfaceType);
 }

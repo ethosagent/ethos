@@ -1341,6 +1341,7 @@ export async function buildAgentLoop(
     options: {
       platform: profile,
       workingDir,
+      ...(toolsResult.runImageWindow ? { runImageWindow: toolsResult.runImageWindow } : {}),
       // Lane 1(c) — only passed when scaling engaged; at the ceiling the loop
       // default (80k) applies and the config is byte-identical to today.
       ...(resultBudgetChars < RESULT_BUDGET_CEILING_CHARS ? { resultBudgetChars } : {}),
@@ -2017,6 +2018,7 @@ export async function buildAgentLoop(
     goals: { store: goalStore, executor: goalRunner },
     memoryBundle,
     ...(toolsResult.worlds ? { worlds: toolsResult.worlds } : {}),
+    ...(toolsResult.desktopViews ? { desktopViews: toolsResult.desktopViews } : {}),
     ...(jobStore ? { jobStore } : {}),
     ...(backgroundExecutor ? { backgroundExecutor } : {}),
     ...(jobControl ? { jobControl } : {}),

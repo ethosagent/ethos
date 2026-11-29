@@ -148,6 +148,7 @@ import {
   resolveWebHost,
   resolveWebPort,
 } from './serve-helpers';
+import { attachWebLanes, closeWebLanes } from './serve-lanes';
 import {
   closeListener,
   formatNonLoopbackNotice,
@@ -528,6 +529,8 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // The loop's world runtime services (plan world-model 7.2). Set on the main-loop branch only: a
   // coordinator-mode team loop does not expose them, so `worlds.*` answers NOT_CONFIGURED there.
   let worlds: import('@ethosagent/wiring').CreateAgentLoopResult['worlds'];
+  // The loop's desktop view registry (plan 08 D18), on the same main-loop branch as `worlds`.
+  let desktopViews: import('@ethosagent/wiring').CreateAgentLoopResult['desktopViews'];
   // The loop's self-amendment service, read-only on the web (D30). Definite
   // assignment, like `memoryBundle`: every branch builds a loop that has one.
   let amendments: import('@ethosagent/wiring').CreateAgentLoopResult['amendments'];
@@ -918,6 +921,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     initiativeEnablement = result.initiativeRuntime.enablement;
     memoryBundle = result.memoryBundle;
     worlds = result.worlds;
+    desktopViews = result.desktopViews;
     amendments = result.amendments;
     jobStore = result.jobStore;
     backgroundExecutor = result.backgroundExecutor;
@@ -1433,6 +1437,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     memoryBundle,
     ...(initiativeEnablement ? { initiativeEnablement } : {}),
     ...(worlds ? { worlds } : {}),
+    ...(desktopViews ? { desktopViews } : {}),
     amendments,
     jobStore,
     jobRunners,
@@ -1477,19 +1482,8 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     WEB_PORT_FALLBACK_ATTEMPTS,
     webHost,
   );
-  // Talk-mode's persistent binary lane (`GET /voice/ws`). Same server, same
-  // auth cookie; unattached it simply 404s and the browser uses the batch RPCs.
   shareLinks.host.bind.port = port;
-  created.voiceSocket.attach(server);
-  // The wake-satellite lane (`GET /satellite/ws`). Shares the upgrade router
-  // with the voice lane above, so attach order does not matter and neither
-  // path can swallow the other's upgrade.
-  created.satelliteSocket.attach(server);
-  // The browser-takeover screencast lane (`GET /browser/takeover/ws`). Third
-  // path on the same upgrade router; unattached it never upgrades at all, so
-  // the takeover panel would sit on a socket that only ever errors.
-  created.takeoverSocket.attach(server);
-  created.nodeSocket?.attach(server);
+  attachWebLanes(created, server);
   console.log('');
   const displayHost = webHost === '0.0.0.0' ? 'localhost' : webHost;
   console.log(`ethos web UI listening on http://${displayHost}:${port}`);
@@ -1512,12 +1506,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // may have walked forward on EADDRINUSE.
   const exposureNotice = formatNonLoopbackNotice(webHost, port, config.webBaseUrl);
   if (exposureNotice) console.warn(exposureNotice);
-  webShutdown = () =>
-    Promise.all([
-      created.voiceSocket.close(),
-      created.satelliteSocket.close(),
-      created.takeoverSocket.close(),
-    ]).then(() => closeListener(server));
+  webShutdown = () => closeWebLanes(created).then(() => closeListener(server));
   // F06 — run by `cleanup` once the listener is down. It also takes down the
   // team loops the web API built.
   webDispose = () => created.dispose();
@@ -2102,6 +2091,7 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     memoryBundle,
     initiativeEnablement,
     worlds,
+    desktopViews,
     amendments,
     jobStore,
     jobRunners,
@@ -2154,6 +2144,10 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     ...(initiativeEnablement ? { initiativeEnablement } : {}),
     // The loop's ONE world runtime, borrowed (never a second); absent unless `world.enabled`.
     ...(worlds ? { worlds } : {}),
+    // The loop's desktop manager, borrowed (plan 08 D18): the live view and `desktop.*` ask the one
+    // lock owner, in THIS process. Absent unless `desktop.enabled`; every lane then refuses with a
+    // sentence. `ethos gateway` hosts no web API, so a desktop it owns stays `session_unavailable`.
+    ...(desktopViews ? { desktopSessions: desktopViews } : {}),
     // Self-amendments, read-only (D30): `amendments.list | get` only.
     amendments,
     identityMap,

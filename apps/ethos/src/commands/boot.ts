@@ -758,6 +758,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     initiativeEnablement: shared.initiativeRuntime.enablement,
     memoryBundle: shared.memoryBundle,
     ...(shared.worlds ? { worlds: shared.worlds } : {}),
+    ...(shared.desktopViews ? { desktopViews: shared.desktopViews } : {}),
     amendments: shared.amendments,
     jobStore: shared.jobStore,
     jobRunners: shared.jobRunners,
@@ -1665,6 +1666,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     created.satelliteSocket.attach(target);
     // Takeover + node lanes: same router, re-attached on a rebind like the two above.
     created.takeoverSocket.attach(target);
+    created.desktopSocket.attach(target);
     created.nodeSocket?.attach(target);
   };
   /** The address ASKED for. Not the same as the one landed on — the ladder may
@@ -1920,6 +1922,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
           created.voiceSocket.close(),
           created.satelliteSocket.close(),
           created.takeoverSocket.close(),
+          created.desktopSocket.close(),
         ]),
       );
       // The ACP listener. `serve.ts` never closes its own, but this profile

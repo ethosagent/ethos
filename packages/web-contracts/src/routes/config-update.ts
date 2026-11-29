@@ -462,6 +462,61 @@ export const ConfigUpdateInput = z.object({
       maxInProgressPerProfile: z.number().int().min(1).nullable().optional(),
     })
     .optional(),
+  /**
+   * `desktop.*`. Per-field merge; null clears one key so its default applies
+   * again. Bounds mirror `buildDesktop` in `@ethosagent/config`, which treats a
+   * malformed value as a parse ERROR (fatal at gateway boot), so the server
+   * refuses here rather than writing a file the next start rejects.
+   */
+  desktop: z
+    .object({
+      enabled: z.boolean().nullable().optional(),
+      native: z.enum(['auto', 'off']).nullable().optional(),
+      /** Digest-pinned image ref; the server checks the pin grammar. */
+      image: z.string().nullable().optional(),
+      variant: z.enum(['base', 'office']).nullable().optional(),
+      resolution: z
+        .object({
+          width: z.number().int().min(640).max(1920).nullable().optional(),
+          height: z.number().int().min(480).max(1080).nullable().optional(),
+        })
+        .optional(),
+      network: z.enum(['none', 'proxy']).nullable().optional(),
+      limits: z
+        .object({
+          memoryMb: z.number().int().min(256).max(262_144).nullable().optional(),
+          cpus: z.number().min(0.25).max(128).nullable().optional(),
+          shmMb: z.number().int().min(64).max(65_536).nullable().optional(),
+          pids: z.number().int().min(32).max(65_536).nullable().optional(),
+        })
+        .optional(),
+      idleTimeoutMin: z.number().int().min(1).max(1440).nullable().optional(),
+      maxStepsPerRun: z.number().int().min(1).max(1000).nullable().optional(),
+      maxRunMinutes: z.number().int().min(1).max(1440).nullable().optional(),
+      settle: z
+        .object({
+          pollMs: z.number().int().min(20).max(1000).nullable().optional(),
+          maxMs: z.number().int().min(100).max(10_000).nullable().optional(),
+        })
+        .optional(),
+      context: z
+        .object({
+          keepScreenshots: z.number().int().min(1).max(50).nullable().optional(),
+          ceiling: z.number().int().min(2).max(100).nullable().optional(),
+        })
+        .optional(),
+      takeover: z
+        .object({ waitMs: z.number().int().min(1000).max(86_400_000).nullable().optional() })
+        .optional(),
+      recording: z
+        .object({
+          frames: z.boolean().nullable().optional(),
+          video: z.boolean().nullable().optional(),
+          retainDays: z.number().int().min(1).max(3650).nullable().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   /** `cron.maxParallelJobs`; null clears the cap. */
   cronMaxParallelJobs: z.number().int().min(1).nullable().optional(),
   /** `toolLoop.*` soft-warn tiers. Per-field merge; null clears one tier. */

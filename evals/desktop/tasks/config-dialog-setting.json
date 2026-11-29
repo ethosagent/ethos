@@ -1,0 +1,27 @@
+{
+  "id": "config-dialog-setting",
+  "instruction": "Invoice Desk is open. In its Settings dialog set the company name to 'Northwind Ltd' and the currency to EUR, then save the settings.",
+  "variant": "eval",
+  "network": "none",
+  "setup": [
+    {
+      "type": "launch",
+      "argv": ["invoice-desk"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_contains",
+      "path": "invoice-desk/settings.ini",
+      "contains": "company=Northwind Ltd"
+    },
+    {
+      "type": "file_contains",
+      "path": "invoice-desk/settings.ini",
+      "contains": "currency=EUR"
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 600,
+  "tags": ["text-files", "dialog"]
+}

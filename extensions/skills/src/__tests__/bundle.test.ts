@@ -76,6 +76,9 @@ describe('@ethosagent/skills bundle', () => {
       // `knowledge` covers skills that maintain the user's world graph (plan
       // world-model §4.5). Added with `knowledge/world-graph`.
       'knowledge',
+      // `computer-use` covers skills that drive a GUI through screenshots (plan 08).
+      // Added with `computer-use/desktop-operator`.
+      'computer-use',
     ]);
     for (const id of BUNDLED_SKILL_IDS) {
       const raw = readFileSync(join(SOURCE.dir, id, 'SKILL.md'), 'utf8');

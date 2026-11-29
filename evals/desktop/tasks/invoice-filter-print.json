@@ -1,0 +1,40 @@
+{
+  "id": "invoice-filter-print",
+  "instruction": "Invoice Desk is open. Filter the list to the customer 'Acme' and then use Print to PDF so the PDF holds only the filtered invoices.",
+  "variant": "eval",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/invoices.csv",
+      "dest": "Inbox/invoices.csv"
+    },
+    {
+      "type": "launch",
+      "argv": ["invoice-desk"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_exists",
+      "path": "Outbox/invoices.pdf"
+    },
+    {
+      "type": "file_contains",
+      "path": "Outbox/invoices.pdf",
+      "contains": "INV-1002"
+    },
+    {
+      "type": "file_contains",
+      "path": "Outbox/invoices.pdf",
+      "contains": "INV-1004"
+    },
+    {
+      "type": "exec_exit0",
+      "argv": ["grep", "-q", "%PDF", "/home/ethos/Outbox/invoices.pdf"]
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 600,
+  "tags": ["legacy-app", "print"]
+}

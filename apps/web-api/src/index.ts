@@ -1,13 +1,9 @@
+import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { SessionStreamBuffer } from '@ethosagent/agent-bridge';
 import { AgentMesh, defaultRegistryPath } from '@ethosagent/agent-mesh';
 import { parseConfigYaml, resolveSecretRef, type VoiceBargeInTuning } from '@ethosagent/config';
-import {
-  type AgentLoop,
-  clarifyUnresolvedMessage,
-  privateChatSetFrom,
-  satelliteLaneKey,
-} from '@ethosagent/core';
+import { type AgentLoop, privateChatSetFrom, satelliteLaneKey } from '@ethosagent/core';
 import type { CronScheduler } from '@ethosagent/cron';
 import {
   DashboardRefreshScheduler,
@@ -48,11 +44,11 @@ import {
 } from '@ethosagent/wiring';
 import type { NodeHub } from '@ethosagent/wiring/nodes';
 import type { Hono } from 'hono';
-import {
-  createTakeoverSocket,
-  type TakeoverSessionRegistry,
-  type TakeoverSocket,
-} from './browser/takeover-socket';
+import { createTakeoverLane } from './browser/takeover-lane';
+import type { TakeoverSessionRegistry, TakeoverSocket } from './browser/takeover-socket';
+import { createDesktopLane } from './desktop/attach';
+import type { DesktopViewRegistry } from './desktop/registry';
+import type { DesktopVncSocket } from './desktop/vnc-socket';
 import { formatRunHandBack } from './features/chat/handback';
 import { resolveJobSessionId } from './features/chat/job-session';
 import { ChatRepository } from './features/chat/repository';
@@ -279,6 +275,14 @@ export interface CreateWebApiOptions {
    * chat card works either way.
    */
   browserTakeoverSessions?: TakeoverSessionRegistry;
+  /**
+   * Desktops (plan 08 computer use) owned by THIS process: the session manager's view registry,
+   * injected for the same reason as `browserTakeoverSessions`. A desktop started by `ethos
+   * gateway` lives in another process, and no socket here can reach it. Absent → `GET
+   * /desktop/vnc/ws` still mounts and refuses every lane with `session_unavailable` and a
+   * sentence, and `desktop.*` answers the same way.
+   */
+  desktopSessions?: DesktopViewRegistry;
   /** Set `secure` on the auth cookie. Off by default; flip on for non-loopback bind. */
   secureCookie?: boolean;
   /** Honor `X-Forwarded-For` for rate-limit bucketing. Only enable behind a
@@ -721,6 +725,12 @@ export interface CreateWebApiResult {
    * from the chat card only.
    */
   takeoverSocket: TakeoverSocket;
+  /**
+   * The desktop live-view lane (plan 08 Task 6.2). Boot code calls `desktopSocket.attach(server)` on
+   * the same listening server as the other lanes. Skipping the call leaves `GET /desktop/vnc/ws`
+   * unmounted: the desktop view cannot connect, the agent's own desktop keeps working.
+   */
+  desktopSocket: DesktopVncSocket;
   /** The laptop-node lane, when `nodes` was passed. Hosts call `nodeSocket?.attach(server)` beside the satellite lane. */
   nodeSocket?: NodeSocket;
   /**
@@ -931,6 +941,11 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // THE cookie check (session id OR raw token, D4). Shared by every HTTP auth
   // middleware and the three WebSocket lanes — no other site compares cookies.
   const verifyAuthCookie = createCookieVerifier({ tokens, sessions: webSessions });
+  // The upgrade-request credential check every WebSocket lane shares.
+  const authenticateCookie = async (req: IncomingMessage): Promise<boolean> => {
+    const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
+    return cookie ? verifyAuthCookie(cookie) : false;
+  };
   const sessionsRepo = new SessionsRepository(opts.sessionStore, opts.contextLog);
   const chatRepo = new ChatRepository(opts.sessionStore);
   const completionsRepo = new CompletionsRepository(opts.sessionStore);
@@ -1551,10 +1566,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
           },
         }
       : {}),
-    authenticate: async (req) => {
-      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
-      return cookie ? verifyAuthCookie(cookie) : false;
-    },
+    authenticate: authenticateCookie,
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
   // The wake-satellite lane (`GET /satellite/ws`). Same process, same cookie,
@@ -1615,10 +1627,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
           }
         : {}),
     }),
-    authenticate: async (req) => {
-      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
-      return cookie ? verifyAuthCookie(cookie) : false;
-    },
+    authenticate: authenticateCookie,
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
   const wakeRoutesService = new WakeRoutesService({
@@ -1995,54 +2004,20 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       : undefined;
   if (nodeLane) disposers.push('node lane', () => nodeLane.close());
 
-  // The screencast takeover lane (B3). Same cookie, same Origin policy and the
-  // same upgrade router as the voice lane. Mounted unconditionally: a lane the
-  // registry cannot resolve refuses with a sentence naming the reason, and a
-  // path that simply 404s tells a viewer nothing about WHY it cannot drive the
-  // browser. Hand-back is `ClarifyBridge.respond` — the same call the chat
-  // card's button makes through `clarify.respond`, so the two ways out of a
-  // takeover converge on one resolution path rather than two teardowns.
-  const takeoverSocket = createTakeoverSocket({
+  // The screencast takeover lane (B3): same cookie, Origin policy and upgrade router as the voice lane.
+  const takeoverSocket = createTakeoverLane({
     ...(opts.browserTakeoverSessions ? { sessions: opts.browserTakeoverSessions } : {}),
-    // Not conditional on the bridge, because the lane's `handback` is not
-    // optional: `closed: handed_back` is only ever sent after this reports
-    // `resolved: true`, and a process that cannot resolve says so with
-    // `handback_failed` rather than reporting a hand-back nothing performed. A
-    // deployment with no `ClarifyBridge` has no clarify to park on either, so
-    // that branch is unreachable in practice — it exists so the impossible
-    // case is loud.
-    //
-    // The evidence is `ClarifyBridge.respond`'s own return value
-    // (`ClarifyRespondOutcome`), not an inference drawn around the call. This
-    // used to route through a `respondAndConfirm` helper that registered an
-    // `onResolved` listener and tested object identity against the response it
-    // had just passed in — which read a FIRST-WRITER-WINS discard as success,
-    // because the bridge notifies listeners with the caller's own object even
-    // when it throws that answer away. `resolved` now comes from the branch
-    // that made the decision.
-    handback: async (requestId: string) => {
-      // Read per call: during onboarding the bridge arrives with `bindAgentLoop`.
-      const clarifyBridge = agentLoop.clarifyBridge;
-      if (!clarifyBridge) {
-        return {
-          resolved: false as const,
-          reason: 'this Ethos process has no clarify bridge to resolve the takeover',
-        };
-      }
-      clarifyBridge.recordPresence('web');
-      const outcome = await clarifyBridge.respond({
-        requestId,
-        answer: 'handed back',
-        source: 'user',
-      });
-      return outcome.resolved
-        ? { resolved: true as const }
-        : { resolved: false as const, reason: clarifyUnresolvedMessage(outcome.reason) };
-    },
-    authenticate: async (req) => {
-      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
-      return cookie ? verifyAuthCookie(cookie) : false;
-    },
+    // Read per call: during onboarding the bridge arrives with `bindAgentLoop`.
+    clarifyBridge: () => agentLoop.clarifyBridge,
+    authenticate: authenticateCookie,
+    ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
+  });
+
+  // The desktop live-view lane (plan 08 Task 6.2) and the `desktop.*` RPCs over it.
+  const { desktopSocket, desktopService } = createDesktopLane({
+    ...(opts.desktopSessions ? { registry: opts.desktopSessions } : {}),
+    sessionsService,
+    authenticate: authenticateCookie,
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
 
@@ -2207,6 +2182,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       keys: keysService,
       backup: backupService,
       execution: executionService,
+      desktop: desktopService,
       toolSettings: toolSettingsService,
       voice: voiceService,
       voiceLaneMode: voiceLaneModeService,
@@ -2250,6 +2226,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         documents: documentsService,
         backup: backupService,
         personalities: personalitiesService,
+        desktop: desktopService,
       }),
       ...share.routeModules,
     ],
@@ -2303,6 +2280,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     voiceSocket,
     satelliteSocket,
     takeoverSocket,
+    desktopSocket,
     ...(nodeLane ? { nodeSocket: nodeLane.socket } : {}),
     forceSettleApprovals: () => approvalsService.forceSettleAll(),
     closeChat: () => chatService.close(),

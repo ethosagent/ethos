@@ -50,7 +50,7 @@ describe('serve.ts — runtime disposal', () => {
   it('closes its listener with closeListener in both branches — never a bare server.close()', async () => {
     const src = readServeSources();
     expect(src).toContain('const webShutdown = () => closeListener(server);');
-    expect(src).toContain(']).then(() => closeListener(server));');
+    expect(src).toContain('closeWebLanes(created).then(() => closeListener(server));');
     expect(src).not.toMatch(/server\.close\(\(\) => resolve\(\)\)/);
   });
 

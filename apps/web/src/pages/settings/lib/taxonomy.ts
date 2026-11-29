@@ -236,7 +236,13 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
     advanced: true,
     label: 'Execution',
     group: 'Machine',
-    sections: [section('status', 'status'), section('remote-target', 'remote target')],
+    sections: [
+      section('status', 'status'),
+      section('remote-target', 'remote target'),
+      // The computer-use desktop container (plan 08 §Config surfaces). Not the
+      // Desktop category below, which is the Ethos desktop shell.
+      section('desktop', 'desktop'),
+    ],
   },
   {
     // Local archives of `~/.ethos`, and the identity-only restore

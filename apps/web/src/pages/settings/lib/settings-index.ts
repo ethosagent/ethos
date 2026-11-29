@@ -2,9 +2,8 @@
 // the `N advanced` figure, the per-control key line and the callouts
 // (plan/phases/settings-navigation.md D8).
 //
-// Pure data, so the whole rail is testable without a DOM. Its one failure mode is DRIFT — a control
-// that moves, appears or disappears without the table following — and
-// `__tests__/settings-index-coverage.test.ts` (T6) checks both directions against the pane sources.
+// Pure data, so the rail is testable without a DOM. Its one failure mode is DRIFT (a control moving
+// or vanishing without the table following); `__tests__/settings-index-coverage.test.ts` checks it.
 //
 // Two conventions worth knowing before you edit a row:
 //
@@ -18,12 +17,12 @@
 //   keychain, a secret store, or a navigation button). `keyUnresolved` says which. The row renders
 //   no key line; it is not a TODO.
 //
-// Five source `Form.Item`s each render N controls with N distinct keys (the aux slots, the
-// background numbers, the browser tuning sliders, the channel switches, the barge-in surfaces).
-// They are expanded one entry per key so each is individually searchable — and so
-// `voice.bargeIn.satellite.silenceMs` can carry `status: 'unread'` while its `call` sibling does not.
+// Five source `Form.Item`s each render N controls with N distinct keys (aux slots, background numbers,
+// browser tuning sliders, channel switches, barge-in surfaces). They are expanded one entry per key
+// so each is searchable, and `voice.bargeIn.satellite.silenceMs` can carry `status: 'unread'` alone.
 
 import { KEY_CATEGORIES } from './keys-categories';
+import { DESKTOP_SETTINGS_ENTRIES } from './settings-index-desktop';
 import { INITIATIVES_SETTINGS_ENTRIES } from './settings-index-initiatives';
 
 /** Which Save writes this control: the page's Save bar, or the control itself. */
@@ -1360,6 +1359,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
       advanced: true,
     },
   ]),
+  ...DESKTOP_SETTINGS_ENTRIES,
   // Backup (plan/phases/agent-state-backup.md §5). The three ACTIONS are
   // `stateBacked` — none is a `Form.Item`, because none writes a config key:
   // they call `rpc.backup.*` or navigate to a raw streaming route. The

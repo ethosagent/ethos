@@ -15,6 +15,7 @@ export {
   type ThresholdResult,
 } from './decision-calibration';
 export { APPROVER_SEED_CASES, INJECTION_SEED_CASES, ROUTER_SEED_CASES } from './decision-seeds';
+export * from './desktop/index';
 export {
   collectDryRunPlan,
   type ToolCallExpectation,

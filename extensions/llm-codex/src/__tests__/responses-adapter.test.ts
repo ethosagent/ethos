@@ -83,3 +83,26 @@ describe('toResponsesTools', () => {
     ]);
   });
 });
+
+describe('toResponsesInput — tool outputs before an image', () => {
+  it('emits function_call_output items before the image item (plan 08 Task 2.4)', () => {
+    const messages: Message[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'a', content: 'ra' },
+          { type: 'tool_result', tool_use_id: 'b', content: 'rb' },
+          { type: 'image', mediaType: 'image/png', data: 'AAAA' },
+        ],
+      },
+    ];
+    expect(toResponsesInput(messages)).toEqual([
+      { type: 'function_call_output', call_id: 'a', output: 'ra' },
+      { type: 'function_call_output', call_id: 'b', output: 'rb' },
+      {
+        role: 'user',
+        content: [{ type: 'input_image', image_url: 'data:image/png;base64,AAAA' }],
+      },
+    ]);
+  });
+});

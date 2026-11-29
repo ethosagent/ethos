@@ -38,3 +38,30 @@ describe('ToolContext audience fields', () => {
     expect([exact, optional, mirrored]).toEqual([true, true, true]);
   });
 });
+
+// plan 08 D7 — `ToolResult.images` is an optional field on the ok variant
+// (Tool contract, two-maintainer sign-off). Pins the exact element type so the
+// field cannot be removed, made required, or widened to other media types
+// without this test failing typecheck.
+type OkResult = Extract<import('../tool').ToolResult, { ok: true }>;
+
+describe('ToolResult ok-variant images', () => {
+  it('images is optional and a readonly array of png/jpeg base64 blocks', () => {
+    const exact: Equal<
+      OkResult['images'],
+      | ReadonlyArray<{ mediaType: 'image/png' | 'image/jpeg'; data: string; filename?: string }>
+      | undefined
+    > = true;
+    const optional: Equal<
+      Pick<OkResult, 'images'>,
+      {
+        images?: ReadonlyArray<{
+          mediaType: 'image/png' | 'image/jpeg';
+          data: string;
+          filename?: string;
+        }>;
+      }
+    > = true;
+    expect([exact, optional]).toEqual([true, true]);
+  });
+});

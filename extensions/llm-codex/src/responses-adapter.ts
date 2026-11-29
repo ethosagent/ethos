@@ -37,12 +37,16 @@ function contentBlockToItems(block: MessageContent, role: 'user' | 'assistant'):
       ];
 
     case 'image':
-      // Responses API does not have a native image block — send as a data URI
-      // inside a user text message so the model still receives it.
+      // Responses `input_image` content part with a data URI. Verified live
+      // against the Codex backend on 2026-11-28 (gpt-5.6-luna read a red and a
+      // blue square correctly); the provider's `supportsVision` gates which
+      // models are sent one.
       return [
         {
           role: 'user',
-          content: `[image: data:${block.mediaType};base64,${block.data}]`,
+          content: [
+            { type: 'input_image', image_url: `data:${block.mediaType};base64,${block.data}` },
+          ],
         },
       ];
 

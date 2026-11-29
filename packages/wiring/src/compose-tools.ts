@@ -114,7 +114,9 @@ import type {
 } from '@ethosagent/types';
 import { WorldCaptureRouter } from '@ethosagent/world-service';
 import { createAmendmentIntake } from './amendments';
+import { registerRiskClassifiers } from './approval-seams';
 import type { InfrastructureResult } from './build-infrastructure';
+import { composeDesktop } from './compose-desktop';
 import { composeInitiativeChat } from './compose-initiatives';
 import { hasHostApprovalGate, TERMINAL_CHECKED_TOOLS } from './danger-predicate';
 import type { DisposerStack } from './disposer-stack';
@@ -149,6 +151,7 @@ import {
 } from './resolve-execution-posture';
 import { applySkillPassthrough, deriveSkillPassthrough } from './skill-passthrough';
 import type { WiringContext } from './types';
+import { scanUiTemplates } from './ui-templates';
 import type { UsageMeter } from './usage-meter';
 import { resolveSipTrunkClient } from './voice-stack';
 import { worldBuildBindings } from './world-build-bindings';
@@ -439,56 +442,6 @@ export function createPersonalityDirResolver(
 }
 
 /**
- * Scan a personality's `ui/` folder once, at composition time, for the Canvas
- * template catalog the UI-guidance injector advertises. Per-turn listing is
- * forbidden here: the injector's content must stay byte-identical across turns
- * or it breaks the static prompt prefix.
- *
- * Descriptions are best-effort — the first HTML comment, else the `<title>`.
- * Any failure (missing folder, unreadable file) yields no catalog rather than
- * failing composition.
- */
-async function scanUiTemplates(
-  storage: Storage,
-  personalityDir: string,
-): Promise<Array<{ name: string; description?: string }>> {
-  const dir = join(personalityDir, 'ui');
-  try {
-    const entries = await storage.listEntries(dir);
-    const files = entries
-      .filter((e) => !e.isDir && e.name.endsWith('.html'))
-      .map((e) => e.name)
-      .sort(); // deterministic order — the prompt prefix depends on it
-    const catalog: Array<{ name: string; description?: string }> = [];
-    for (const file of files) {
-      const name = file.slice(0, -'.html'.length);
-      let description: string | undefined;
-      try {
-        const html = await storage.read(join(dir, file));
-        description = html ? templateDescription(html) : undefined;
-      } catch {
-        description = undefined;
-      }
-      catalog.push(description ? { name, description } : { name });
-    }
-    return catalog;
-  } catch {
-    return [];
-  }
-}
-
-/** First HTML comment, else `<title>`; single line, trimmed, capped. */
-function templateDescription(html: string): string | undefined {
-  const comment = /<!--([\s\S]*?)-->/.exec(html)?.[1];
-  const title = /<title>([\s\S]*?)<\/title>/i.exec(html)?.[1];
-  for (const candidate of [comment, title]) {
-    const line = candidate?.trim().split('\n')[0]?.trim();
-    if (line) return line.slice(0, 160);
-  }
-  return undefined;
-}
-
-/**
  * ContextInjector that tells the agent about its personality asset folder —
  * the directory render tools reach through the `files://` URI scheme. The
  * advertised path is the one `createAssetDirResolver` yields, so the prompt
@@ -708,6 +661,10 @@ export interface ComposeToolsResult {
   worldCapture?: RouteFactFn;
   /** The ONE world runtime's owner-surface services (plan world-model 7.2); present only when `world.enabled`. */
   worlds?: Pick<WorldRuntime, 'service' | 'schema' | 'configService'>;
+  /** `desktop.context.*` when the desktop is enabled; becomes `AgentLoopConfig.options.runImageWindow`. */
+  runImageWindow?: { keep: number; ceiling: number };
+  /** The desktop manager's view registry for web-api (plan 08 D18); present only when `desktop.enabled`. */
+  desktopViews?: import('@ethosagent/tools-desktop').DesktopViewRegistry;
   /** `ExecutionRouting.resolvePosture` — surfaced as `CreateAgentLoopResult.executionPostureFor`. */
   executionPostureFor: ExecutionRouting['resolvePosture'];
   /** `ExecutionRouting.exec` — the route a goal's command acceptance checks run on (S1). */
@@ -1744,6 +1701,28 @@ export async function composeAllTools(
       tools.register(tool);
   }
 
+  // Desktop computer use (plan 08 Task 3.4): nothing is built or registered unless
+  // `desktop.enabled`. A personality still sees the tools only when its toolset.yaml lists them.
+  const desktop = composeDesktop({
+    desktop: config.desktop,
+    dataDir,
+    storage: wiringCtx.storage,
+    hooks,
+    personalities,
+    activePersonalityId: activePerson.id,
+    disposers,
+    log,
+    dockerAvailable: !opts.disableDocker && infra.sandbox.isAvailable(),
+    // What makes `desktop_request_takeover` registrable, as it does for the browser takeover.
+    clarifyBridge,
+  });
+  if (desktop) {
+    for (const tool of desktop.tools) tools.register(tool);
+    // Every approval surface builds its predicate over this loop's hook registry
+    // (`createApprovalDangerPredicate`), which reads the classifier from here.
+    registerRiskClassifiers(hooks, [desktop.riskClassifier]);
+  }
+
   // Messaging tools — gatewaySendRef is a mutable object so the closure always
   // calls the latest injected function.
   const gatewaySendRef: GatewaySendRef = {
@@ -2325,5 +2304,8 @@ export async function composeAllTools(
     ...(worlds ? { worlds } : {}),
     executionPostureFor: routing.resolvePosture,
     executionRouteFor: routing.exec,
+    ...(desktop
+      ? { runImageWindow: desktop.runImageWindow, desktopViews: desktop.viewRegistry }
+      : {}),
   };
 }

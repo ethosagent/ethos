@@ -12,6 +12,7 @@ import type {
 } from '../../lib/chat-reducer';
 import type { TrailEntry } from '../../lib/trail';
 import { rpc } from '../../rpc';
+import { DesktopFrameBlock } from './DesktopFrameBlock';
 import { HtmlBlock } from './HtmlBlock';
 import { ImageBlock } from './ImageBlock';
 import { PdfBlock } from './PdfBlock';
@@ -265,6 +266,9 @@ function BlockRenderer({
   if (block.kind === 'pdf') {
     return <PdfBlock block={block} />;
   }
+  if (block.kind === 'desktop_frame') {
+    return <DesktopFrameBlock block={block} />;
+  }
   if (block.kind === 'card') {
     return <CardView card={block.card} onSuggestPrompt={onSuggestPrompt} />;
   }
@@ -283,6 +287,7 @@ function blockKey(block: AssistantBlock, idx: number): string {
   if (block.kind === 'image') return `image-${block.toolCallId}`;
   if (block.kind === 'html') return `html-${block.toolCallId}`;
   if (block.kind === 'pdf') return `pdf-${block.toolCallId}`;
+  if (block.kind === 'desktop_frame') return `desktop-frame-${block.toolCallId}`;
   // One tool call can emit several cards, so the id alone is not unique.
   if (block.kind === 'card') return `card-${block.toolCallId}-${idx}`;
   return `run-${block.jobId}`;

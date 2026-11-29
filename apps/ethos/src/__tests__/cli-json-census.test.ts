@@ -46,6 +46,7 @@ const JSON_EXEMPT: Record<string, string> = {
   'serve-helpers': 'internal helper of serve, no CLI output',
   'serve-listen': 'internal helper of serve (long-running)',
   'serve-loop': 'internal helper of serve, no CLI output',
+  'serve-lanes': 'internal helper of serve (long-running)',
   'serve-util': 'internal helper of serve, no CLI output',
   'serve-web-api': 'internal helper of serve, no CLI output',
   _shared: 'constants shared by serve, gateway and boot, no CLI output',
@@ -73,6 +74,8 @@ const JSON_EXEMPT: Record<string, string> = {
   'supervisor-lifecycle': 'internal library of the supervisor, no CLI output',
   'team-runtime': 'internal library, no CLI output',
   'verbose-timing': 'internal library, no CLI output',
+  'eval-desktop-rig':
+    'internal helper of `ethos eval desktop`, split out of eval-desktop.ts; --json is handled in eval-desktop.ts',
   'zero-stream': 'internal helper of zero (streams)',
   learn: 'prints chat-usage help only',
   'pairing-commands':

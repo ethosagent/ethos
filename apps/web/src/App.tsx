@@ -13,6 +13,7 @@ import {
 import { AltitudeRail } from './components/AltitudeRail';
 import { AuthGate } from './components/AuthGate';
 import { CommandPalette } from './components/CommandPalette';
+import { DesktopDrawerSection } from './components/desktop/DesktopDrawerSection';
 import { ExploringNowStrip } from './components/initiatives/ExploringNowStrip';
 import { MobileTabBar } from './components/MobileTabBar';
 import { NewAgentDialog } from './components/NewAgentDialog';
@@ -468,6 +469,7 @@ function AppShell() {
           debugPanelEnabled={config?.debugPanelEnabled ?? false}
           runs={runStream.runs}
           clarifyQueue={runStream.clarifyQueue}
+          desktopSection={(id) => <DesktopDrawerSection sessionId={id} />}
         />
       )}
       <CommandPalette

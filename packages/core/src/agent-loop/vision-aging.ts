@@ -1,4 +1,5 @@
 import type { Message, MessageContent, StoredMessage } from '@ethosagent/types';
+import { isResultImageBlock } from './result-images';
 
 /**
  * C3 — block aging.
@@ -118,6 +119,57 @@ export function ageVisionBlocks(
   }
 
   return agedAny ? out : messages;
+}
+
+/** Hysteresis window for tool-result images within one run (plan 08 D9). */
+export interface RunImageWindow {
+  /** Newest tool-result images kept once aging fires. */
+  keep: number;
+  /** Aging fires only when more than this many tool-result images are live. */
+  ceiling: number;
+}
+
+/** Used when `RunOptions.runImageWindow` is absent. */
+export const DEFAULT_RUN_IMAGE_WINDOW: RunImageWindow = { keep: 3, ceiling: 6 };
+
+/**
+ * D9 — in-run aging of tool-result images. Once more than `ceiling` such
+ * images are live, every one beyond the newest `keep` becomes
+ * `[image aged out: <filename>]`, so the prompt cache breaks about once every
+ * `ceiling - keep` steps instead of on every step. Only blocks built by
+ * `resultImageContent` (`isResultImageBlock`) are touched; attachment and steer
+ * images, even in the same message, keep the turn-level rule ({@link ageVisionBlocks}). Pure: returns the
+ * input array itself when nothing changes. Pinned by
+ * __tests__/run-image-aging.test.ts.
+ */
+export function ageRunImages(messages: Message[], window: RunImageWindow): Message[] {
+  let live = 0;
+  for (const msg of messages) {
+    if (!Array.isArray(msg.content)) continue;
+    for (const b of msg.content) if (isResultImageBlock(b)) live++;
+  }
+  if (live <= window.ceiling) return messages;
+
+  let toAge = live - window.keep;
+  const out = messages.map((msg) => {
+    if (toAge <= 0 || !Array.isArray(msg.content)) return msg;
+    if (!msg.content.some(isResultImageBlock)) return msg;
+    const content: MessageContent[] = msg.content.map((b) => {
+      if (toAge > 0 && isResultImageBlock(b)) {
+        toAge--;
+        return { type: 'text', text: placeholder(b, 'aged') };
+      }
+      return b;
+    });
+    return { ...msg, content };
+  });
+  return out;
+}
+
+/** D9 — {@link ageRunImages} applied in place: stages and cache breakpoints hold this array. */
+export function ageRunImagesInPlace(messages: Message[], window: RunImageWindow): void {
+  const aged = ageRunImages(messages, window);
+  if (aged !== messages) messages.splice(0, messages.length, ...aged);
 }
 
 /**

@@ -7,6 +7,17 @@ import type { Message, MessageContent } from '@ethosagent/types';
 
 const CHARS_PER_TOKEN = 4;
 
+/**
+ * Fixed per-image token estimate. Image blocks reach the main loop as
+ * tool-result screenshots (desktop computer use) and steer images, so they
+ * flow through the compaction gate and currentTurnFitError. Cost is by pixel
+ * area, not base64 length: Anthropic bills ceil(w/28)*ceil(h/28) visual tokens,
+ * ~1,334 for a 1280x800 screenshot, rounded up to 1,600. Counting data.length
+ * would over-count by orders of magnitude. Pinned by
+ * packages/core/src/__tests__/token-estimator.test.ts.
+ */
+export const IMAGE_TOKEN_ESTIMATE = 1600;
+
 export function estimateTokens(text: string): number {
   if (!text) return 0;
   return Math.ceil(text.length / CHARS_PER_TOKEN);
@@ -20,15 +31,10 @@ function messageContentChars(content: string | MessageContent[]): number {
     else if (block.type === 'tool_use')
       total += JSON.stringify(block.input).length + block.name.length;
     else if (block.type === 'tool_result') total += block.content.length;
-    // Note: 'image' / 'document' MessageContent variants are intentionally
-    // unhandled here. They are ephemeral — produced and consumed inside a
-    // single one-shot tool call (e.g. vision_analyze's internal
-    // provider.complete()), and never persisted onto the main-loop session
-    // history. If a future feature ever places image/document blocks onto a
-    // Message that flows through compaction, this estimator must be extended
-    // (image: ~1.6k tokens per Anthropic; document: per-page) — silently
-    // counting their base64 length as zero would be wrong, and counting it
-    // as data.length would over-count by ~4x. Be deliberate at that point.
+    else if (block.type === 'image') total += IMAGE_TOKEN_ESTIMATE * CHARS_PER_TOKEN;
+    // 'document' blocks are still uncounted (0): nothing places one on a
+    // Message that flows through compaction today. If that changes, add a
+    // per-page estimate here; data.length would over-count by ~4x.
   }
   return total;
 }

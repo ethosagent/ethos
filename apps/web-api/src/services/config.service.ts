@@ -19,7 +19,6 @@ import {
   type RetentionSubkey,
   SECRETS_REF_RE,
   SETTINGS_PATCH_KEYS,
-  SSH_STRICT_HOST_KEYS,
   TELEPHONY_PATCH_KEYS,
   TRUNK_PATCH_KEYS,
   VOICE_BARGE_IN_SURFACES,
@@ -30,6 +29,8 @@ import {
   type VoiceBargeInSurface,
   WEBHOOK_MODELLED_FIELDS,
 } from './config/constants';
+import { readDesktop, setDesktop } from './config/desktop';
+import { readExecutionSsh, setExecutionSsh } from './config/execution';
 import type { ConfigGetResult } from './config/get-result';
 import {
   auxTimeoutSeconds,
@@ -80,7 +81,7 @@ import type {
   ConfigUpdateInput,
   ConfigUpdateResult,
 } from './config/update-input';
-import { invalidValue, validateSettingsPatch } from './config/validate';
+import { invalidValue, validateDesktopEffective, validateSettingsPatch } from './config/validate';
 import {
   readLegacyBrowserBargeInTuning,
   readVoiceTuning,
@@ -435,18 +436,8 @@ export class ConfigService {
         cpu: passPositiveNum(p, 'execution.docker.cpu') ?? 2,
         diskMb: passBoundedInt(p, 'execution.docker.diskMb', 1),
       },
-      executionSsh: {
-        // RAW. No defaults anywhere in this block: a defaulted `user` or `port`
-        // would render a target string the operator never wrote, and the pane
-        // shows that string as the thing it just probed.
-        host: passStr(p, 'execution.ssh.host'),
-        user: passStr(p, 'execution.ssh.user'),
-        port: passBoundedInt(p, 'execution.ssh.port', 1, 65535),
-        identityFile: passStr(p, 'execution.ssh.identityFile'),
-        knownHostsFile: passStr(p, 'execution.ssh.knownHostsFile'),
-        strictHostKeys: pickEnumOrNull(p['execution.ssh.strictHostKeys'], SSH_STRICT_HOST_KEYS),
-        remoteWorkdir: passStr(p, 'execution.ssh.remoteWorkdir'),
-      },
+      executionSsh: readExecutionSsh(p),
+      desktop: readDesktop(p),
       kanban: {
         maxInProgress: passBoundedInt(p, 'kanban.maxInProgress', 1),
         maxInProgressPerProfile: passBoundedInt(p, 'kanban.maxInProgressPerProfile', 1),
@@ -792,15 +783,8 @@ export class ConfigService {
       set('execution.docker.cpu', patch.executionDocker.cpu);
       set('execution.docker.diskMb', patch.executionDocker.diskMb);
     }
-    if (patch.executionSsh) {
-      set('execution.ssh.host', patch.executionSsh.host);
-      set('execution.ssh.user', patch.executionSsh.user);
-      set('execution.ssh.port', patch.executionSsh.port);
-      set('execution.ssh.identityFile', patch.executionSsh.identityFile);
-      set('execution.ssh.knownHostsFile', patch.executionSsh.knownHostsFile);
-      set('execution.ssh.strictHostKeys', patch.executionSsh.strictHostKeys);
-      set('execution.ssh.remoteWorkdir', patch.executionSsh.remoteWorkdir);
-    }
+    if (patch.executionSsh) setExecutionSsh(set, patch.executionSsh);
+    if (patch.desktop) setDesktop(set, patch.desktop);
     if (patch.kanban) {
       set('kanban.maxInProgress', patch.kanban.maxInProgress);
       set('kanban.maxInProgressPerProfile', patch.kanban.maxInProgressPerProfile);
@@ -1278,6 +1262,9 @@ export class ConfigService {
     // A key both deleted (prefix replacement) and re-set in the same patch
     // must survive — the delete pass runs first, so drop it from the list.
     const finalDeletes = [...new Set(deleteKeys)].filter((k) => !(k in passthroughPatch));
+    if (patch.desktop) {
+      validateDesktopEffective(before?.passthrough ?? {}, passthroughPatch, finalDeletes);
+    }
     // `webhooks.<id>.secret` and the roster `apiKey`s are all externalized, and
     // the config key is the only thing pointing at the vault entry. Dropping the
     // key alone leaves the material behind forever, so parse the ref that was

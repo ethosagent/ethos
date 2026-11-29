@@ -1,4 +1,5 @@
 import { isLightSurface } from '@ethosagent/design-tokens/antd';
+import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   type DrawerNotification,
@@ -38,6 +39,8 @@ export interface RightDrawerProps {
   runs?: RunsState;
   /** Questions those runs are parked on, quoted on the row (§4.3). */
   clarifyQueue?: ClarifyQueueState;
+  /** Plan 08: the Desktop section, drawn above Tool stream. A slot, so the drawer needs no router or query provider of its own. */
+  desktopSection?: (sessionId: string | null) => ReactNode;
 }
 
 export function RightDrawer({
@@ -46,6 +49,7 @@ export function RightDrawer({
   debugPanelEnabled,
   runs,
   clarifyQueue,
+  desktopSection,
 }: RightDrawerProps) {
   const { sessionId, turns, trail, notifications, usage } = useDrawerStream();
 
@@ -67,6 +71,8 @@ export function RightDrawer({
 
       <div className="right-drawer-scroll">
         {runs ? <RunsPane runs={runs} clarifyQueue={clarifyQueue} /> : null}
+
+        {desktopSection ? desktopSection(sessionId) : null}
 
         <Section title="Tool stream">
           {!sessionId ? (

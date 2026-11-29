@@ -1,0 +1,38 @@
+{
+  "id": "make-folders-from-list",
+  "instruction": "~/Inbox/folders.txt lists three folder names, one per line. In the file manager, create a folder with each of those names inside ~/Outbox.",
+  "variant": "base",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/folders.txt",
+      "dest": "Inbox/folders.txt"
+    },
+    {
+      "type": "launch",
+      "argv": ["mousepad", "/home/ethos/Inbox/folders.txt"]
+    },
+    {
+      "type": "launch",
+      "argv": ["pcmanfm", "/home/ethos/Outbox"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "exec_exit0",
+      "argv": ["test", "-d", "/home/ethos/Outbox/reports"]
+    },
+    {
+      "type": "exec_exit0",
+      "argv": ["test", "-d", "/home/ethos/Outbox/invoices"]
+    },
+    {
+      "type": "exec_exit0",
+      "argv": ["test", "-d", "/home/ethos/Outbox/archive"]
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 600,
+  "tags": ["text-files", "file-manager"]
+}

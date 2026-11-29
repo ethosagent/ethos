@@ -99,6 +99,7 @@ Protected paths — changes need the maintainer's approval, and the Claude guard
 - `openai`'s zod v3 peer warning is ignored on purpose.
 - Biome v2: `!dist/` needs a trailing slash.
 - Never cast API responses with `as`; use oRPC types or Zod `.safeParse()`.
+- `desktop_*` tools are untrusted but not downgraded; see tools-desktop README.
 
 ## Deeper docs
 

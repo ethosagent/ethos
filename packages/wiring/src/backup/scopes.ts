@@ -159,6 +159,14 @@ export const WAL_STORES: readonly WalStoreRecord[] = [
     reason: 'Fourth tenant of sessions.db — what context each turn was assembled from.',
   },
   {
+    source: 'extensions/session-sqlite/src/desktop-steps.ts',
+    sites: 1,
+    database: 'sessions.db',
+    scope: 'state',
+    reason:
+      "Tenant of sessions.db — the computer-use desktop's step rows (plan 08 D17). The PNG frames under `desktop/recordings/` match no RULES entry, so `classifyPath` leaves them out of every archive (they are kept 14 days).",
+  },
+  {
     source: 'extensions/session-sqlite/src/usage-ledger.ts',
     sites: 1,
     database: 'sessions.db',

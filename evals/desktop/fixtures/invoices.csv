@@ -1,0 +1,6 @@
+id,date,customer,amount
+INV-1001,2026-02-11,Globex,310.00
+INV-1002,2026-03-02,Acme Corp,1200.50
+INV-1003,2026-03-15,Initech,450.00
+INV-1004,2026-03-28,Acme Corp,89.99
+INV-1005,2026-04-05,Globex,72.00

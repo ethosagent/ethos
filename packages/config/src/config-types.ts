@@ -1474,12 +1474,11 @@ export interface EthosConfig {
    *   idleWatcher.wakePathConfirmed: false
    */
   idleWatcher?: IdleWatcherConfig;
+  /** Computer-use desktop container (plan 08 Task 3.1); read via `resolveDesktop`. */
+  desktop?: import('./section-types').DesktopConfig;
   world?: import('./section-types').WorldConfig; // plan world-model 4.6; read via resolveWorld
   shareLinks?: import('./section-types').ShareLinksConfig; // plan share-links D11; read via resolveShareLinks
-  /**
-   * Laptop tool nodes (plan laptop-tool-node D18). Off unless enabled.
-   * Config format: nodes.enabled: true
-   */
+  /** Laptop tool nodes (plan laptop-tool-node D18); off unless `nodes.enabled: true`. */
   nodes?: NodesConfig;
   /**
    * Pause-clock correction (plan/phases/clock-tolerance-pass.md §7) — the
