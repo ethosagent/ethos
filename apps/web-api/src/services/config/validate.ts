@@ -2,6 +2,16 @@ import {
   DESKTOP_DEFAULTS,
   dockerImageRefError,
   isVoiceChannelPlatform,
+  SANDBOX_BOUNDS,
+  SANDBOX_MAX_COST_USD,
+  SANDBOX_REMOTES,
+  sandboxEnvNameError,
+  sandboxHostError,
+  sandboxProviderNameError,
+  sandboxRegionError,
+  sandboxTemplateError,
+  secretRefForConfigKey,
+  secretRefFromValue,
   VOICE_CHANNEL_PLATFORMS,
 } from '@ethosagent/config';
 import { EthosError, RETENTION_NO_PERSONALITY_SCOPE } from '@ethosagent/types';
@@ -170,7 +180,71 @@ function checkRetentionMap(
   }
 }
 
+/** A value that mentions any reference, whole or embedded (`isSecretRef` answers only "entirely"). */
+const SECRETS_REF_PREFIX = '${secrets:';
+
+/**
+ * MIRROR of `buildSandbox` in @ethosagent/config, which CLAMPS an out-of-range number and drops
+ * a malformed one. A save must not write a value the next start would change, so these refuse.
+ * An env value is a credential to vault, never a reference to another vault entry: a
+ * `${secrets:...}` value is accepted only as the variable's own reference.
+ */
+export function validateExecutionSandbox(s: NonNullable<ConfigUpdateInput['executionSandbox']>) {
+  for (const field of Object.keys(SANDBOX_BOUNDS) as Array<keyof typeof SANDBOX_BOUNDS>) {
+    const { min, max } = SANDBOX_BOUNDS[field];
+    checkInt(`execution.sandbox.${field}`, s[field], min, max);
+  }
+  checkPositive('execution.sandbox.maxCostUsd', s.maxCostUsd);
+  checkRange('execution.sandbox.maxCostUsd', s.maxCostUsd, 0, SANDBOX_MAX_COST_USD);
+  // Not dead: `ConfigService.update` is callable without the RPC's zod (pinned by
+  // config-sandbox.service.test.ts, "refuses an invalid remote").
+  if (
+    s.remote !== undefined &&
+    s.remote !== null &&
+    !(SANDBOX_REMOTES as readonly string[]).includes(s.remote)
+  ) {
+    invalidValue('execution.remote', "must be 'ssh' or 'sandbox'");
+  }
+  const provider = (field: string, value: string | null | undefined) => {
+    const why = value === undefined || value === null ? null : sandboxProviderNameError(value);
+    if (why) invalidValue(field, why);
+  };
+  provider('execution.sandbox.provider', s.provider);
+  for (const [id, value] of Object.entries(s.for ?? {})) {
+    checkRecordKey('execution.sandbox.for', id);
+    provider(`execution.sandbox.for.${id}`, value);
+  }
+  for (const host of s.egressAllow ?? []) {
+    const why = sandboxHostError(host);
+    if (why) invalidValue('execution.sandbox.egress.allow', `entry '${host}' ${why}`);
+  }
+  for (const [field, error] of [
+    ['region', sandboxRegionError],
+    ['template', sandboxTemplateError],
+  ] as const) {
+    const value = s[field];
+    const why = value === undefined || value === null ? null : error(value);
+    if (why) invalidValue(`execution.sandbox.${field}`, why);
+  }
+  for (const [name, value] of Object.entries(s.env ?? {})) {
+    // Grammar and the reserved names (PATH, LD_*, NODE_OPTIONS, ...): one definition,
+    // `sandboxEnvNameError` in @ethosagent/config.
+    const nameWhy = sandboxEnvNameError(name);
+    if (nameWhy) invalidValue(`execution.sandbox.env.${name}`, nameWhy);
+    if (value?.includes(SECRETS_REF_PREFIX)) {
+      const own = secretRefForConfigKey(`execution.sandbox.env.${name}`);
+      if (secretRefFromValue(value) !== own) {
+        invalidValue(
+          `execution.sandbox.env.${name}`,
+          'must be the value itself; a reference to another secret is refused',
+        );
+      }
+    }
+  }
+}
+
 export function validateSettingsPatch(patch: ConfigUpdateInput): void {
+  if (patch.executionSandbox) validateExecutionSandbox(patch.executionSandbox);
   checkInt('displayToolPreviewLength', patch.displayToolPreviewLength, 0);
   checkInt('displayResumeRecapTurns', patch.displayResumeRecapTurns, 0, 10);
   if (patch.compaction) {

@@ -5,6 +5,7 @@ import {
   resolveNetworkMode,
   scratchTmpfsFor,
 } from '@ethosagent/execution-docker';
+import { egressPlan } from '@ethosagent/execution-sandbox';
 import { noopLogger } from '@ethosagent/logger';
 import type {
   Constitution,
@@ -13,6 +14,7 @@ import type {
   Logger,
   MountSpec,
   PersonalityConfig,
+  SandboxCapabilities,
 } from '@ethosagent/types';
 
 // Phase 2a, lane E1 — the FULL execution-posture resolver. Computes the
@@ -33,7 +35,7 @@ const DEFAULT_MEMORY_MB = 256;
 /**
  * Why an unbuildable Docker backend did not fall back to the host (S6 / D3).
  * Names the key an operator sets to allow it; surfaced as the exec tools'
- * refusal by `resolveExecRefusal` (packages/wiring/src/compose-tools.ts).
+ * refusal by `resolveExecRefusal` (packages/wiring/src/exec-refusal.ts).
  */
 export const LOCAL_FALLBACK_REFUSAL =
   "execution refused: Docker is disabled in this process, and running this personality's execution tools un-sandboxed on the host needs the operator opt-in `execution.allowLocalFallback: true` in ~/.ethos/config.yaml";
@@ -176,8 +178,88 @@ export function constitutionForbidsLocal(constitution?: Constitution): boolean {
   return exec?.requireSandbox === true || exec?.forbidLocal === true;
 }
 
+/**
+ * What the sandbox arm reads (plan 08 Task 0.11): `execution.remote`,
+ * `execution.sandbox.provider` / `.for.<id>` / `.region` / `.egress.allow`, and
+ * the provider registry. Never dials: availability is `sandboxAvailable`.
+ */
+export interface SandboxPostureInput {
+  remote: 'ssh' | 'sandbox';
+  provider?: string;
+  for: Readonly<Record<string, string>>;
+  region?: string;
+  egressAllow?: readonly string[];
+  known(name: string): boolean;
+  capabilitiesOf(name: string): SandboxCapabilities | undefined;
+  /** Credentials for the provider are present (a vault check, never a network call). */
+  sandboxAvailable(name: string): boolean;
+}
+
+/**
+ * The provider a personality's posture routes to, or `undefined` for no sandbox:
+ * `for.<id>` first, then `execution: remote` with `execution.remote: sandbox`
+ * (the default provider, possibly none → refused `unconfigured`).
+ */
+function sandboxProviderFor(
+  personality: PersonalityConfig,
+  requirement: 'remote' | 'none' | undefined,
+  s: SandboxPostureInput | undefined,
+): { provider: string | undefined } | undefined {
+  if (!s || requirement === 'none') return undefined;
+  const pinned = s.for[personality.id];
+  if (pinned !== undefined && (requirement === 'remote' || hasExecTool(personality))) {
+    return { provider: pinned };
+  }
+  if (requirement === 'remote' && s.remote === 'sandbox') return { provider: s.provider };
+  return undefined;
+}
+
+/** Why a sandbox posture cannot reach a box, or `undefined` when it can. */
+function sandboxRefusal(
+  provider: string | undefined,
+  s: SandboxPostureInput,
+): ExecutionPosture['sandboxRefused'] {
+  const refused = (
+    reason: NonNullable<ExecutionPosture['sandboxRefused']>['reason'],
+    why: string,
+  ) => ({
+    reason,
+    message: `execution refused: ${why}. Execution tools are unavailable; the work never runs on this machine instead.`,
+  });
+  if (provider === undefined) {
+    return refused(
+      'unconfigured',
+      'this personality requires a cloud sandbox (execution.remote: sandbox) and no execution.sandbox.provider is set',
+    );
+  }
+  if (!s.known(provider)) {
+    return refused(
+      'provider-unknown',
+      `sandbox provider '${provider}' is not registered on this deployment`,
+    );
+  }
+  if (!s.sandboxAvailable(provider)) {
+    return refused(
+      'credentials-missing',
+      `sandbox provider '${provider}' has no credentials in the vault`,
+    );
+  }
+  const regions = s.capabilitiesOf(provider)?.regions;
+  const pinnable =
+    regions === 'operator' || (Array.isArray(regions) && regions.includes(s.region ?? ''));
+  if (s.region !== undefined && !pinnable) {
+    return refused(
+      'region-unsupported',
+      `sandbox provider '${provider}' cannot pin execution.sandbox.region '${s.region}'`,
+    );
+  }
+  return undefined;
+}
+
 export interface ResolveExecutionPostureInput {
   personality: PersonalityConfig;
+  /** The sandbox arm's inputs (plan 08). Absent → no personality routes to a sandbox. */
+  sandbox?: SandboxPostureInput;
   /** Operator constitution — gates the A1 `local` consent option (A4). */
   constitution?: Constitution;
   /** Containerized detection signals (env/config/filesystem probes). */
@@ -280,8 +362,11 @@ export function resolveExecutionPosture(input: ResolveExecutionPostureInput): Ex
   const networkMode = resolveNetworkMode(personality);
 
   // Posture selection — requirement first, then what this machine offers.
+  const sandboxRoute = sandboxProviderFor(personality, requirement, input.sandbox);
   let backend: ExecutionPosture['backend'];
-  if (requirement === 'none') {
+  if (sandboxRoute) {
+    backend = 'sandbox';
+  } else if (requirement === 'none') {
     backend = 'none';
   } else if (requirement === 'remote') {
     backend = 'ssh';
@@ -358,6 +443,26 @@ export function resolveExecutionPosture(input: ResolveExecutionPostureInput): Ex
       ? { sshTarget: input.sshTarget }
       : {}),
   };
+
+  if (sandboxRoute && input.sandbox) {
+    // A sandbox posture runs in the provider's box or is refused (G-EXEC): it
+    // never takes `hostFallback`, a mount set or an ssh target. Pinned by
+    // __tests__/sandbox-posture.test.ts.
+    const provider = sandboxRoute.provider;
+    if (provider !== undefined) posture.sandboxProvider = provider;
+    if (input.sandbox.region !== undefined) posture.sandboxRegion = input.sandbox.region;
+    const refusedSandbox = sandboxRefusal(provider, input.sandbox);
+    if (refusedSandbox) posture.sandboxRefused = refusedSandbox;
+    const caps = provider !== undefined ? input.sandbox.capabilitiesOf(provider) : undefined;
+    if (caps) {
+      const e = egressPlan(personality.safety?.network, caps, input.sandbox.egressAllow);
+      posture.egress = {
+        mode: e.mode,
+        honoured: e.honoured,
+        ...(e.reason ? { reason: e.reason } : {}),
+      };
+    }
+  }
 
   if (fallbackToLocal) {
     // Honest local fallback — un-sandboxed, runs on host. Surfaced on the

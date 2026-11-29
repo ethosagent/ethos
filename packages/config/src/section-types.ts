@@ -254,3 +254,55 @@ export interface ResolvedDesktopConfig {
   takeover: { waitMs: number };
   recording: { frames: boolean; video: boolean; retainDays: number };
 }
+
+/**
+ * `execution.sandbox.*` and `execution.remote` (plan 08-sandbox-providers Task 0.10): the cloud
+ * sandbox provider selection and its policy. Absent means defaults. Every field is optional;
+ * read via `resolveSandbox`. Parsed and bounded by builders/sandbox.ts `buildSandbox`.
+ */
+export interface SandboxConfig {
+  /** `execution.remote`: where a remote posture runs. Default 'ssh'. */
+  remote?: 'ssh' | 'sandbox';
+  /** `execution.sandbox.provider`: the deployment default provider, e.g. `e2b` or `acme/cloud`. */
+  provider?: string;
+  /** `execution.sandbox.for.<personalityId>`: per-personality provider override. */
+  for?: Record<string, string>;
+  /** Policy (live): idle minutes before hibernate. Default 5, 2-120. */
+  idleMinutes?: number;
+  /** Policy (live): minutes past `idleMinutes` for the provider-side backstop. Default 5, 1-60. */
+  backstopExtraMinutes?: number;
+  /** Policy (live): hours a finished workspace is kept. Default 24, 0-8760. */
+  retainHours?: number;
+  /** Policy (live): hours a snapshot lives. Default `retainHours` x 7, 1-8760. */
+  snapshotTtlHours?: number;
+  /** Policy (live): per-workspace compute cost cap in USD. Unset means no cap. */
+  maxCostUsd?: number;
+  /** Operator egress ceiling; every personality's allowlist is narrowed to it. */
+  egress?: { allow?: string[] };
+  region?: string;
+  template?: string;
+  /** Default 2, 1-8. */
+  cpu?: number;
+  /** Default 4096, 512-65536. */
+  memoryMb?: number;
+  /** Env injected per exec. Every value is a `${secrets:execution/sandbox/env/<NAME>}` reference. */
+  env?: Record<string, string>;
+}
+
+/** {@link SandboxConfig} with every default applied. */
+export interface ResolvedSandboxConfig {
+  remote: 'ssh' | 'sandbox';
+  provider: string | undefined;
+  for: Record<string, string>;
+  idleMinutes: number;
+  backstopExtraMinutes: number;
+  retainHours: number;
+  snapshotTtlHours: number;
+  maxCostUsd: number | undefined;
+  egressAllow: string[] | undefined;
+  region: string | undefined;
+  template: string | undefined;
+  cpu: number;
+  memoryMb: number;
+  env: Record<string, string>;
+}

@@ -1,0 +1,57 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  COMPUTE_PRICING,
+  estimateComputeCost,
+  resetUnknownComputeReports,
+  setUnknownComputeReporter,
+} from '../index';
+
+const shape = { vcpu: 2, memGiB: 4, seconds: 3600 };
+
+afterEach(() => {
+  setUnknownComputeReporter(undefined);
+  resetUnknownComputeReports();
+});
+
+describe('estimateComputeCost (plan 07 D14, plan 08 Task 0.8)', () => {
+  it('E2B 2 vCPU / 4 GiB / 3600 s = $0.1656', () => {
+    const est = estimateComputeCost('e2b', shape);
+    expect(est.basis).toBe('priced');
+    expect(est.costUsd).toBeCloseTo(0.1656, 10);
+  });
+
+  it('Daytona, same shape: (2 × 0.0504 + 4 × 0.0162) per hour', () => {
+    const est = estimateComputeCost('daytona', shape);
+    expect(est.basis).toBe('priced');
+    expect(est.costUsd).toBeCloseTo(2 * 0.0504 + 4 * 0.0162, 10);
+  });
+
+  it('Modal is priced from a secondary source and says so', () => {
+    const row = COMPUTE_PRICING.find((r) => r.provider === 'modal');
+    expect(row?.source).toBe('secondary');
+    expect(estimateComputeCost('modal', shape).costUsd).toBeCloseTo(
+      (0.1419 / 2) * 2 + 0.024 * 4,
+      10,
+    );
+  });
+
+  it('every row carries asOf and a source', () => {
+    for (const row of COMPUTE_PRICING) {
+      expect(row.asOf).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(['vendor', 'secondary', 'local']).toContain(row.source);
+    }
+  });
+
+  it('fake → $0, basis local', () => {
+    expect(estimateComputeCost('fake', shape)).toEqual({ costUsd: 0, basis: 'local' });
+  });
+
+  it('an unknown provider → $0, basis unknown, reported once', () => {
+    const seen = vi.fn();
+    setUnknownComputeReporter(seen);
+    expect(estimateComputeCost('acme/cloud', shape)).toEqual({ costUsd: 0, basis: 'unknown' });
+    estimateComputeCost('acme/cloud', shape);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveBeenCalledWith('acme/cloud');
+  });
+});

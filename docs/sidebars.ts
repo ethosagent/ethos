@@ -173,6 +173,7 @@ const sidebars: SidebarsConfig = {
             'using/how-to/loop-over-tools-in-code',
             'using/how-to/run-tools-over-ssh',
             'using/how-to/give-an-agent-a-desktop',
+            'using/how-to/sandboxes',
           ],
         },
         {
@@ -434,6 +435,7 @@ const sidebars: SidebarsConfig = {
             'building/reference/hook-registry',
             'building/reference/tool-registry',
             'building/reference/storage-interface',
+            'building/reference/sandbox-config',
             splitDoc('building/reference/plugin-sdk', 'Plugin SDK reference', [
               '/helpers-and-testing',
             ]),
@@ -479,6 +481,7 @@ const sidebars: SidebarsConfig = {
             'building/explanation/personality-governance',
             'building/explanation/decision-provider-governance',
             'building/explanation/world-graph-governance',
+            'building/explanation/sandbox-provider-governance',
             'building/explanation/tool-shape',
             'building/explanation/injection-at-construction',
             splitDoc(

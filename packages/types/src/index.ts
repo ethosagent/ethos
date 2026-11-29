@@ -55,6 +55,7 @@ export * from './prompt-annotations';
 export * from './retention';
 export * from './safety';
 export * from './sandbox';
+export * from './sandbox-provider';
 export {
   isValidSecretName,
   redactSecretValue,

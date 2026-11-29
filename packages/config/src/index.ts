@@ -52,6 +52,21 @@ export type {
   TelegramBotConfig,
   WhatsAppConfig,
 } from './builders/platforms';
+export {
+  buildSandbox,
+  isSandboxConfigKey,
+  resolveSandbox,
+  SANDBOX_BOUNDS,
+  SANDBOX_DEFAULTS,
+  SANDBOX_ENV_NAME,
+  SANDBOX_MAX_COST_USD,
+  SANDBOX_REMOTES,
+  sandboxEnvNameError,
+  sandboxHostError,
+  sandboxProviderNameError,
+  sandboxRegionError,
+  sandboxTemplateError,
+} from './builders/sandbox';
 export { type ResolvedShareLinks, resolveShareLinks } from './builders/share-links';
 export {
   PLUGIN_ISOLATION_DEFAULTS,
@@ -176,6 +191,7 @@ export {
   externalizeProviderChain,
   externalizeSecret,
   isProviderChainSecretRef,
+  isSecretRef,
   resolveSecretRef,
   type SecretRefContext,
   secretRefForConfigKey,
@@ -195,6 +211,8 @@ export {
   type ModelCatalogConfig,
   type QuickCommandConfig,
   type ResolvedDesktopConfig,
+  type ResolvedSandboxConfig,
+  type SandboxConfig,
   type TelemetryConfig,
   type TelemetryExportConfig,
   type TelemetryLangfuseExportConfig,
@@ -562,6 +580,13 @@ async function externalizeConfigSecrets(
         token: await externalizeSecret(http.token, ref('pauseLifecycle.http.token'), secrets),
       },
     };
+  }
+  if (r.executionSandbox?.env) {
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries(r.executionSandbox.env)) {
+      env[name] = await externalizeSecret(value, ref(`execution.sandbox.env.${name}`), secrets);
+    }
+    r.executionSandbox = { ...r.executionSandbox, env };
   }
   if (r.browser?.proxy?.password) {
     const proxy = r.browser.proxy;

@@ -22,6 +22,7 @@ import {
 } from '@ethosagent/core';
 import { DockerExecutionBackend } from '@ethosagent/execution-docker';
 import { LocalExecutionBackend } from '@ethosagent/execution-local';
+import { DefaultSandboxProviderRegistry } from '@ethosagent/execution-sandbox';
 import { SshExecutionBackend } from '@ethosagent/execution-ssh';
 import {
   PROVIDER_CONTRACT_MAJOR as ANTHROPIC_CONTRACT,
@@ -74,6 +75,8 @@ import type {
   PersonalityConfig,
   PersonalityRegistry,
   RealtimeVoiceProviderRegistry,
+  SandboxProviderRegistry,
+  SecretsResolver,
   StorageRegistry,
   SttProviderRegistry,
   TtsProviderRegistry,
@@ -82,6 +85,11 @@ import type {
 import { SQLiteWorldGraphProvider, worldGraphDbPath } from '@ethosagent/world-sqlite';
 import { activateFirstPartyPlugins } from './activate-first-party';
 import { validateCallCaptureBinding } from './call-capture-binding';
+import {
+  composeSandbox,
+  registerBuiltinSandboxProviders,
+  type SandboxRuntime,
+} from './compose-sandbox';
 import type { DisposerStack } from './disposer-stack';
 import type { CreateAgentLoopOptions, WiringConfig } from './index';
 import {
@@ -94,9 +102,20 @@ import { registerRemainingBuiltinProviders } from './register-builtin-providers'
 import type { WiringContext } from './types';
 import { createBuiltinVoiceRegistries } from './voice-registries';
 
+const NO_SECRETS: SecretsResolver = {
+  get: async () => null,
+  set: async () => {},
+  delete: async () => {},
+  list: async () => [],
+};
+
 export interface InfrastructureResult {
   llmProviders: LLMProviderRegistry;
   executionBackends: ExecutionBackendRegistry;
+  /** Cloud sandbox providers (plan 08): built-ins, the dev `fake`, then plugins. */
+  sandboxProviders: SandboxProviderRegistry;
+  /** Ledger, managers, backends and reapers over `sandboxProviders` (`composeSandbox`). */
+  sandboxRuntime: SandboxRuntime;
   memoryProviders: MemoryProviderRegistry;
   worldProviders: WorldGraphProviderRegistry;
   storageBackends: StorageRegistry;
@@ -327,6 +346,31 @@ export async function buildInfrastructure(
   executionBackends.register('local', (ctx) => new LocalExecutionBackend(ctx));
   executionBackends.register('docker', (ctx) => new DockerExecutionBackend(ctx));
   executionBackends.register('ssh', (ctx) => new SshExecutionBackend(ctx));
+  // Cloud sandbox providers (plan 08). The `fake` only under the dev flag (S5).
+  const sandboxProviders = new DefaultSandboxProviderRegistry();
+  const devProviders = opts.devSandboxProviders ?? [];
+  const { storage } = wiringCtx;
+  registerBuiltinSandboxProviders(sandboxProviders, { devProviders, storage, dataDir });
+  const sandboxRuntime = composeSandbox({
+    sandbox: config.executionSandbox,
+    registry: sandboxProviders,
+    dataDir,
+    storage,
+    secrets: config.secretsResolver ?? NO_SECRETS,
+    logger: log,
+    // Managers (and so reapers) are built lazily, on a sandbox posture's first exec.
+    startReapers: true,
+    // The `workspace_lost` signal (plan 07 D11), as a `sandbox.lifecycle` event.
+    onLost: (key, reason) =>
+      opts.observability?.recordSandboxLifecycle({
+        workspaceKey: key,
+        kind: 'lost',
+        ok: false,
+        reason,
+      }),
+  });
+  // Pushed before the routing's own disposer, so it runs AFTER the backends hibernate.
+  disposers.push('sandbox runtime', () => sandboxRuntime.dispose());
   // Instances are NOT released here (F06 / G6): the execution routing
   // (`createExecutionRouting`, compose-tools.ts) is their single owner, because
   // a docker `SessionManager` wrapper disposes the registry instance it wraps
@@ -595,6 +639,8 @@ export async function buildInfrastructure(
   return {
     llmProviders,
     executionBackends,
+    sandboxProviders,
+    sandboxRuntime,
     memoryProviders,
     worldProviders,
     storageBackends,

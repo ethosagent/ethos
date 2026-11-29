@@ -342,6 +342,9 @@
     "RunnerCapabilitiesSchema",
     "SATELLITE_SOCKET_PATH",
     "SATELLITE_SOCKET_VERSION",
+    "SandboxBounds",
+    "SandboxEnvNameRegex",
+    "SandboxMaxCostUsd",
     "SessionCardSchema",
     "SessionDecisionSchema",
     "SessionSchema",
@@ -511,7 +514,7 @@
     "personalities": {
       "list": "213193b706e5d34b80dcad5c2eb7801401b0644ab6a63607337ff7b569d85225",
       "get": "a7454674bc76be9dabbce6c306de110713ded07cfc273f7f7b6e0d89baee989c",
-      "characterSheet": "683dd70d76cee8e036a628851ebb0c243b22b311a1f6c0ead7dfcfeca4f9a9dc",
+      "characterSheet": "3015e91459252ba02b7399bba1809be3149e73e237b1e1a370c3283b1a47e7eb",
       "create": "b2ab174f14e41dd759b966213275f20a504661900c411ba0c2812ced5c50846b",
       "update": "58c5140f1126ee051883fd41c3cce51dfbc9d87cbc2fd63c8fce23f5d82d64ef",
       "delete": "90bb444af3d086c55c2d9dcab7281502f571d4f8f45df333cc2ad19679990835",
@@ -569,8 +572,8 @@
       "namePersonality": "4810a2a6d80821dfa4de6ad1e24a498af01fa78e9e2c45c3e86008e45c400988"
     },
     "config": {
-      "get": "75a4252cf47ae599fe58151946ffd0d47b5596177c126a777ec93715bbe99485",
-      "update": "4d983b1a9dcf01fde79a4d4cda4e1f4053dca5a89eb2f81cd9ec91880a0b4001"
+      "get": "53d3df0dafdf0f707360b44faef4cba87822a1b6ed0218809b9235839bdd58fd",
+      "update": "113ecea0d332526f08f249bd53da88af6e173225ba13bd8e82cb1da2762b09f1"
     },
     "debug": {
       "chat": "e5425dec33917445ead78aca61fe1f98f67517b00e9987ccc15b3528f60fbfed"
@@ -869,8 +872,8 @@
       "rollback": "d089beeb7656e987a99887bcb85319de65c974942b56d3b4f8e7ff6d0488de2a"
     },
     "amendments": {
-      "list": "39406ebbd42285050847c360d8caf47bc948600da1d5ab358125faf2981f5afe",
-      "get": "754be5e50649745322627cf02b112626eab226d8033fd8d8896621b75e305b5b"
+      "list": "cbad20dcd3920ac7d7c3cff3c7aae4f6a34c8edb9a165977f8e47c711d734f5b",
+      "get": "3d406eb18da17d8daa773ce300042e5d4fd21a08f0fd223fdd028d135bde7113"
     },
     "channels": {
       "observed": "5c7036a09330db379b19514668a70ab58fdd70e12879a4470319bb36313e2c76"
@@ -941,7 +944,8 @@
       "restoreIdentity": "e1a620ecaf2f180826c922d03baebb75abce08db8dcf7b0d82d3d88774d7ac8c"
     },
     "execution": {
-      "probeSsh": "4475feef363bf126195c135a89036c247211af2023984658d91ca91b6f6664d3"
+      "probeSsh": "4475feef363bf126195c135a89036c247211af2023984658d91ca91b6f6664d3",
+      "sandboxProviders": "3e3d460740700c9785b5484cf753e0fc116902ad6c726cf2c4809f75115273e6"
     },
     "shares": {
       "preview": "a2c25875155efbb9e86024afccd1afb3b61465457a5a1d4df2c5b4e5a5bf7cb4",
@@ -994,8 +998,8 @@
     "AlertCardPayloadSchema": "a78d4324ebbad936a660fd71a3c385103e0e13b1ccb87550b3d6e53d2f689fa3",
     "AmendmentFlagSchema": "887eb74c7e90d45cb720feb7432883c95e4818314ce50fce4421d6d234ae86a7",
     "AmendmentPermissionChangeViewSchema": "2bf1a3dddcdf939cda053260c4782ba3cf8e2bf80e5e010dce49de49236bb3d6",
-    "AmendmentRecordViewSchema": "b32b454fe92b9dc03f6266d0ef261610ea64007c3654880595425913bae5647f",
-    "AmendmentReviewViewSchema": "69664896852196586c59a2731745572a9f6c0ac9c07689b9a11df99f0c546a96",
+    "AmendmentRecordViewSchema": "9d5f369633d0b2ac257bd33a11c788d2bee18f5d6e1fe8360af5172a0ca07b70",
+    "AmendmentReviewViewSchema": "8230490dcba4e47c360adaf81aca1b817e221ef128b9aed3376f870843e5e0ac",
     "AmendmentStatusSchema": "5d40fcb02372afcfaf61d764ee4b5249b030e5ba1d90f7663e882d8f300e6c78",
     "ApiKeyMetadataSchema": "c5c16a77e070348e15cf2a1282ce7808491bafb31fdfdc92f89608815697fbb0",
     "ApiKeyScopeSchema": "57dc90d2561be8c66a54d3b2945f359e4705b2d8dc1f71428af1f3fad05b8a0c",

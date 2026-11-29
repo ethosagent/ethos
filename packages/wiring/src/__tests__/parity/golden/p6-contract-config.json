@@ -734,6 +734,131 @@
           ],
           "type": "object"
         },
+        "executionSandbox": {
+          "additionalProperties": false,
+          "properties": {
+            "backstopExtraMinutes": {
+              "type": "number"
+            },
+            "cpu": {
+              "type": "number"
+            },
+            "egressAllow": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "envPreviews": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "for": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "idleMinutes": {
+              "type": "number"
+            },
+            "maxCostUsd": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "memoryMb": {
+              "type": "number"
+            },
+            "provider": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "region": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remote": {
+              "enum": [
+                "ssh",
+                "sandbox"
+              ],
+              "type": "string"
+            },
+            "retainHours": {
+              "type": "number"
+            },
+            "snapshotTtlHours": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "template": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "remote",
+            "provider",
+            "for",
+            "idleMinutes",
+            "backstopExtraMinutes",
+            "retainHours",
+            "snapshotTtlHours",
+            "maxCostUsd",
+            "egressAllow",
+            "region",
+            "template",
+            "cpu",
+            "memoryMb",
+            "envPreviews"
+          ],
+          "type": "object"
+        },
         "executionSsh": {
           "additionalProperties": false,
           "properties": {
@@ -2769,6 +2894,7 @@
         "executionSsh",
         "kanban",
         "desktop",
+        "executionSandbox",
         "cronMaxParallelJobs",
         "toolLoop",
         "browser",
@@ -3810,6 +3936,191 @@
                   "maximum": 9007199254740991,
                   "minimum": 1,
                   "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "executionSandbox": {
+          "properties": {
+            "backstopExtraMinutes": {
+              "anyOf": [
+                {
+                  "maximum": 60,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cpu": {
+              "anyOf": [
+                {
+                  "maximum": 8,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "egressAllow": {
+              "anyOf": [
+                {
+                  "items": {
+                    "maxLength": 253,
+                    "pattern": "^(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$",
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "env": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "propertyNames": {
+                "pattern": "^[A-Z_][A-Z0-9_]*$",
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "for": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-z0-9][a-z0-9-]*(?:\\/[a-z0-9][a-z0-9-]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9][\\w-]*$",
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "idleMinutes": {
+              "anyOf": [
+                {
+                  "maximum": 120,
+                  "minimum": 2,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxCostUsd": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "memoryMb": {
+              "anyOf": [
+                {
+                  "maximum": 65536,
+                  "minimum": 512,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "provider": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z0-9][a-z0-9-]*(?:\\/[a-z0-9][a-z0-9-]*)?$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "region": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remote": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "ssh",
+                    "sandbox"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "retainHours": {
+              "anyOf": [
+                {
+                  "maximum": 8760,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "snapshotTtlHours": {
+              "anyOf": [
+                {
+                  "maximum": 8760,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "template": {
+              "anyOf": [
+                {
+                  "type": "string"
                 },
                 {
                   "type": "null"

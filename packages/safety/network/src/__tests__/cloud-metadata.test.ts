@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isCloudMetadataHost } from '../cloud-metadata';
+import { CLOUD_METADATA_CIDRS, isCloudMetadataHost } from '../cloud-metadata';
 
 describe('isCloudMetadataHost', () => {
   it.each([
@@ -49,5 +49,17 @@ describe('isCloudMetadataHost', () => {
     '::a9fe:a9fe',
   ])('flags the IPv6-embedded metadata address %s (DSK-004)', (host) => {
     expect(isCloudMetadataHost(host)).toBe(true);
+  });
+});
+
+describe('CLOUD_METADATA_CIDRS', () => {
+  it('is link-local plus every metadata IP literal, and no hostname', () => {
+    expect(CLOUD_METADATA_CIDRS).toEqual([
+      '169.254.0.0/16',
+      '169.254.169.254/32',
+      'fd00:ec2::254/128',
+      '100.100.100.200/32',
+      '169.254.0.23/32',
+    ]);
   });
 });

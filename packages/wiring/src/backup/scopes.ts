@@ -246,6 +246,16 @@ export const WAL_STORES: readonly WalStoreRecord[] = [
     reason: 'Same pairing.db as gateway.ts — one file, two composition roots.',
   },
   {
+    source: 'extensions/sandbox-ledger/src/index.ts',
+    sites: 1,
+    database: 'sandboxes.db',
+    scope: null,
+    reason:
+      'Live leases on cloud sandbox boxes owned by THIS deployment (plan 08). Restoring the rows ' +
+      'elsewhere makes a second owner of the same remote boxes under the same deployment tag, and ' +
+      'its orphan reaper would destroy or hibernate workspaces the original is still using.',
+  },
+  {
     source: 'extensions/delivery-ledger/src/index.ts',
     sites: 1,
     database: 'delivery-ledger.db',

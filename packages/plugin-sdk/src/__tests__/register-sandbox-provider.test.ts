@@ -1,0 +1,90 @@
+// `EthosPluginApi.registerSandboxProvider` (plan 08 Task 0.3): same namespacing
+// rule as `registerExecutionBackend` — a bare name is qualified to
+// `<pluginId>/<name>`, a slashed name must start with the plugin's own id.
+
+import {
+  DefaultHookRegistry,
+  DefaultLLMProviderRegistry,
+  DefaultMemoryProviderRegistry,
+  DefaultPersonalityRegistry,
+  DefaultToolRegistry,
+} from '@ethosagent/core';
+import type {
+  ContextInjector,
+  SandboxProvider,
+  SandboxProviderFactory,
+  SandboxProviderRegistry,
+} from '@ethosagent/types';
+import { describe, expect, it } from 'vitest';
+import { PluginApiImpl, type PluginRegistries } from '../index';
+
+class MapSandboxProviderRegistry implements SandboxProviderRegistry {
+  private readonly factories = new Map<string, SandboxProviderFactory>();
+  register(name: string, factory: SandboxProviderFactory): void {
+    this.factories.set(name, factory);
+  }
+  unregister(name: string): void {
+    this.factories.delete(name);
+  }
+  get(name: string): SandboxProviderFactory | undefined {
+    return this.factories.get(name);
+  }
+  list(): string[] {
+    return [...this.factories.keys()];
+  }
+}
+
+function registries(sandboxProviders?: SandboxProviderRegistry): PluginRegistries {
+  return {
+    tools: new DefaultToolRegistry(),
+    hooks: new DefaultHookRegistry(),
+    injectors: [],
+    injectorPluginIds: new Map<ContextInjector, string>(),
+    personalities: new DefaultPersonalityRegistry(),
+    llmProviders: new DefaultLLMProviderRegistry(),
+    memoryProviders: new DefaultMemoryProviderRegistry(),
+    ...(sandboxProviders ? { sandboxProviders } : {}),
+  };
+}
+
+const factory: SandboxProviderFactory = () => ({}) as SandboxProvider;
+
+describe('registerSandboxProvider', () => {
+  it('qualifies a bare name with the plugin id', () => {
+    const reg = new MapSandboxProviderRegistry();
+    new PluginApiImpl('acme', registries(reg)).registerSandboxProvider('cloud', factory);
+    expect(reg.list()).toEqual(['acme/cloud']);
+    expect(reg.get('acme/cloud')).toBe(factory);
+  });
+
+  it('accepts a slashed name that starts with the plugin id', () => {
+    const reg = new MapSandboxProviderRegistry();
+    new PluginApiImpl('acme', registries(reg)).registerSandboxProvider('acme/cloud', factory);
+    expect(reg.list()).toEqual(['acme/cloud']);
+  });
+
+  it("refuses a slashed name under another plugin's id", () => {
+    const reg = new MapSandboxProviderRegistry();
+    const api = new PluginApiImpl('acme', registries(reg));
+    expect(() => api.registerSandboxProvider('other/cloud', factory)).toThrow(
+      'Plugin "acme" cannot register sandbox provider "other/cloud": namespaced names must start with the plugin id ("acme/").',
+    );
+    expect(reg.list()).toEqual([]);
+  });
+
+  it('throws when the host wiring exposes no registry', () => {
+    const api = new PluginApiImpl('acme', registries());
+    expect(() => api.registerSandboxProvider('cloud', factory)).toThrow(
+      'Plugin "acme" called registerSandboxProvider but the host wiring did not expose a SandboxProviderRegistry.',
+    );
+  });
+
+  it('unload unregisters what the plugin registered, and only that', () => {
+    const reg = new MapSandboxProviderRegistry();
+    reg.register('e2b', factory);
+    const api = new PluginApiImpl('acme', registries(reg));
+    api.registerSandboxProvider('cloud', factory);
+    api.cleanup();
+    expect(reg.list()).toEqual(['e2b']);
+  });
+});

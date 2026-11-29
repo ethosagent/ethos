@@ -281,6 +281,26 @@ export interface ConfigUpdateInput {
     strictHostKeys?: 'accept-new' | 'yes' | null;
     remoteWorkdir?: string | null;
   };
+  /**
+   * `execution.remote` + `execution.sandbox.*`. Per-field merge; null clears one key.
+   * `egressAllow` replaces the whole list; `env` is write-only (blank keeps, null removes).
+   */
+  executionSandbox?: {
+    remote?: 'ssh' | 'sandbox' | null;
+    provider?: string | null;
+    for?: Record<string, string | null>;
+    idleMinutes?: number | null;
+    backstopExtraMinutes?: number | null;
+    retainHours?: number | null;
+    snapshotTtlHours?: number | null;
+    maxCostUsd?: number | null;
+    egressAllow?: string[] | null;
+    region?: string | null;
+    template?: string | null;
+    cpu?: number | null;
+    memoryMb?: number | null;
+    env?: Record<string, string | null>;
+  };
   /** `desktop.*` (plan 08 §Config surfaces). Per-field merge; null clears one key. */
   desktop?: {
     enabled?: boolean | null;

@@ -1,0 +1,78 @@
+import { ConsoleLogger } from '@ethosagent/logger';
+import type { SandboxCapabilities, SecretsResolver, Storage } from '@ethosagent/types';
+import type { SandboxProviderEntry } from '@ethosagent/web-contracts';
+import {
+  devSandboxProvidersFromEnv,
+  type SandboxCatalogItem,
+  sandboxCatalog,
+} from '@ethosagent/wiring';
+
+// The provider list behind Settings > Execution > Sandbox and the personality Execution tab
+// (plan 08-sandbox-providers Task 0.10, S15): which providers exist, whether each is usable
+// right now, and the capabilities the UI disables controls from.
+//
+// The list itself comes from a `SandboxCatalogSource`, injected through
+// `ExecutionServiceOptions.sandboxCatalog`. That option is the seam where composition supplies
+// the registry-backed catalog; without one the list is empty and the pane says so.
+
+/** One provider as the catalog reports it: wiring's `SandboxCatalogItem`, one definition. */
+export type SandboxCatalogEntry = SandboxCatalogItem;
+
+/** Produces the current catalog. Called per request; wiring's source reuses an answer for 5 s. */
+export type SandboxCatalogSource = () => Promise<readonly SandboxCatalogEntry[]>;
+
+/** The catalog of a process that has no sandbox providers wired. */
+export const emptySandboxCatalog: SandboxCatalogSource = async () => [];
+
+/** `SandboxCapabilities` onto the wire shape; the typed assignment fails to compile if a field is missing. */
+function toWire(c: SandboxCapabilities): SandboxProviderEntry['capabilities'] {
+  return { ...c, regions: typeof c.regions === 'string' ? c.regions : [...c.regions] };
+}
+
+/**
+ * The catalog sorted by name. A `dev` provider (the `fake`) is listed only when the process
+ * was told so through `devProviders` (`ETHOS_SANDBOX_FAKE=1` at boot, read in apps/ethos): a
+ * catalog that includes one without that flag cannot reach the browser through this function.
+ * Pinned by `__tests__/services/config-sandbox.service.test.ts` ("lists fake only when the dev flag").
+ */
+export async function listSandboxProviders(
+  catalog: SandboxCatalogSource,
+  devProviders: readonly string[],
+): Promise<SandboxProviderEntry[]> {
+  const entries = await catalog();
+  return entries
+    .filter((e) => e.source !== 'dev' || devProviders.includes(e.name))
+    .map((e) => ({
+      name: e.name,
+      available: e.available,
+      capabilities: toWire(e.capabilities),
+      source: e.source,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The `ExecutionServiceOptions` sandbox fields for this process (plan 08 Task 0.11): the
+ * wiring's registry-backed `sandboxCatalog()` (each `isAvailable()` bounded at 2 s by
+ * `availableWithin`, so a Settings load cannot hang) and the dev list, `['fake']` only under
+ * `ETHOS_SANDBOX_FAKE=1` (`devSandboxProvidersFromEnv`). Pinned by
+ * `__tests__/services/sandbox-catalog-wiring.test.ts`.
+ */
+export function sandboxCatalogOptions(opts: {
+  env: Record<string, string | undefined>;
+  storage: Storage;
+  dataDir: string;
+  secrets: SecretsResolver;
+}): { sandboxCatalog: SandboxCatalogSource; devSandboxProviders: readonly string[] } {
+  const devSandboxProviders = devSandboxProvidersFromEnv(opts.env);
+  return {
+    sandboxCatalog: sandboxCatalog({
+      devProviders: devSandboxProviders,
+      storage: opts.storage,
+      dataDir: opts.dataDir,
+      secrets: opts.secrets,
+      logger: new ConsoleLogger({ component: 'sandbox-catalog' }),
+    }),
+    devSandboxProviders,
+  };
+}

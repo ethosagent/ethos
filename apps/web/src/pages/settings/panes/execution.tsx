@@ -39,6 +39,7 @@ import type { rpc } from '../../../rpc';
 import { AdvancedBlock } from '../components/advanced';
 import { SectionHeading } from '../components/section-heading';
 import { SettingRow } from '../components/setting-row';
+import { SandboxSection } from './execution-sandbox';
 
 type ProbeResult = Awaited<ReturnType<typeof rpc.execution.probeSsh>>;
 type ProbeState = ProbeResult['result'];
@@ -261,6 +262,8 @@ export function ExecutionPane() {
           </Form.Item>
         </SettingRow>
       </AdvancedBlock>
+
+      <SandboxSection />
 
       <SectionHeading id="desktop">desktop</SectionHeading>
       <div className="settings-execution-help">

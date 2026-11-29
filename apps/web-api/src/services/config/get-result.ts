@@ -260,6 +260,27 @@ export interface ConfigGetResult {
     strictHostKeys: 'accept-new' | 'yes' | null;
     remoteWorkdir: string | null;
   };
+  /**
+   * `execution.remote` + `execution.sandbox.*` (plan 08-sandbox-providers Task 0.10). Defaulted
+   * keys are resolved; `snapshotTtlHours`, `provider`, `maxCostUsd`, `region`, `template` are
+   * null when unset. `envPreviews` is a redacted preview per variable name, never a value.
+   */
+  executionSandbox: {
+    remote: 'ssh' | 'sandbox';
+    provider: string | null;
+    for: Record<string, string>;
+    idleMinutes: number;
+    backstopExtraMinutes: number;
+    retainHours: number;
+    snapshotTtlHours: number | null;
+    maxCostUsd: number | null;
+    egressAllow: string[];
+    region: string | null;
+    template: string | null;
+    cpu: number;
+    memoryMb: number;
+    envPreviews: Record<string, string | null>;
+  };
   /** `desktop.*` resolved with `DESKTOP_DEFAULTS`; `image` null = unset. */
   desktop: {
     enabled: boolean;

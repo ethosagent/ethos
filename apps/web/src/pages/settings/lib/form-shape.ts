@@ -6,6 +6,7 @@
 // mint a second instance for these fields.
 
 import { type ConfigGetData, type ConfigUpdatePatch, strOrNull } from './config-types';
+import type { SandboxFormValues } from './sandbox';
 import type { VoiceTelephonyFormValues } from './voice-telephony';
 
 export interface AuxModelFormShape {
@@ -191,6 +192,8 @@ export interface FormShape extends VoiceTelephonyFormValues {
     strictHostKeys: string;
     remoteWorkdir: string;
   };
+  /** `execution.remote` + `execution.sandbox.*` (plan 08-sandbox-providers Task 0.10). */
+  executionSandbox: SandboxFormValues;
   /**
    * `desktop.*` — the computer-use desktop (plan 08 §Config surfaces). Numbers
    * are nullable so a cleared field saves `null`, which deletes the key and lets

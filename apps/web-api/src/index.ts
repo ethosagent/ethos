@@ -103,7 +103,7 @@ import { DigestService } from './services/digest.service';
 import { createDiscoveredChatStore } from './services/discovered-chats';
 import { DocumentsService } from './services/documents.service';
 import { EvolverService } from './services/evolver.service';
-import { ExecutionService } from './services/execution.service';
+import { ExecutionService, sandboxCatalogOptions } from './services/execution.service';
 import { type GoalsBackend, GoalsService } from './services/goals.service';
 import { KanbanService } from './services/kanban.service';
 import { KeysService } from './services/keys.service';
@@ -1314,10 +1314,10 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   const executionService = new ExecutionService({
     config: configRepo,
     personalities: opts.personalities,
-    // Read per call by `ExecutionService`, so the getter IS the binding.
     get executionBackends() {
       return bound.executionBackends ?? opts.executionBackends;
     },
+    ...sandboxCatalogOptions({ env: process.env, storage, dataDir: opts.dataDir, secrets }),
   });
   const toolSettingsService = new ToolSettingsService({
     config: configRepo,

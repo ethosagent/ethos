@@ -64,6 +64,7 @@ const INVENTORY: Record<keyof EthosPluginApi, Class> = {
   registerMemoryProvider: 'unsupported',
   registerStorage: 'unsupported',
   registerExecutionBackend: 'unsupported',
+  registerSandboxProvider: 'unsupported',
   registerPlatformAdapter: 'unsupported',
   registerSttProvider: 'unsupported',
   registerTtsProvider: 'unsupported',
@@ -380,8 +381,10 @@ describe('registration inventory: every EthosPluginApi member is classified and 
 });
 
 describe('unsupported rows fail the plugin load naming the SDK method (D9)', () => {
-  it('lists the nine members of plan §4.2 plus registerOAuth', () => {
-    expect(unsupported).toHaveLength(10);
+  it('lists the nine members of plan §4.2, registerOAuth and registerSandboxProvider', () => {
+    // registerSandboxProvider: a provider receives per-exec secret values and
+    // returns a live stream, so it cannot cross the host boundary (plan 08 S14).
+    expect(unsupported).toHaveLength(11);
   });
 
   it.each([...unsupported, 'registerDataSource' as const])(

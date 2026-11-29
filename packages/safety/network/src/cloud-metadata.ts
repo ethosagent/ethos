@@ -5,6 +5,8 @@
 // legitimate for an agent to reach — same logic as the always-deny FS paths
 // in Ch.5. Hostnames are matched case-insensitively after IDN normalization.
 
+import { isIP } from 'node:net';
+
 const CLOUD_METADATA_HOSTS: ReadonlySet<string> = new Set([
   // Link-local IPv4 metadata endpoint shared across AWS / Azure / GCP /
   // OpenStack — covered by the private-IP block too, but listing it here
@@ -37,6 +39,18 @@ const CLOUD_METADATA_HOSTS: ReadonlySet<string> = new Set([
 function isLinkLocalV4(ip: string): boolean {
   return /^169\.254\.\d{1,3}\.\d{1,3}$/.test(ip);
 }
+
+/**
+ * The floor as CIDRs, for an enforcer that takes ranges (a sandbox provider's egress deny,
+ * `METADATA_DENY` in extensions/execution-sandbox/src/egress.ts): link-local `169.254.0.0/16`
+ * and every IP literal in the set above. Its hostnames cannot be written as a range.
+ */
+export const CLOUD_METADATA_CIDRS: readonly string[] = [
+  '169.254.0.0/16',
+  ...[...CLOUD_METADATA_HOSTS]
+    .filter((h) => isIP(h) !== 0)
+    .map((h) => `${h}/${isIP(h) === 4 ? 32 : 128}`),
+];
 
 /**
  * Expands an IPv6 literal to its 8 hextets, or null when it is not one. A dotted-quad tail

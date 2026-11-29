@@ -1474,8 +1474,8 @@ export interface EthosConfig {
    *   idleWatcher.wakePathConfirmed: false
    */
   idleWatcher?: IdleWatcherConfig;
-  /** Computer-use desktop container (plan 08 Task 3.1); read via `resolveDesktop`. */
-  desktop?: import('./section-types').DesktopConfig;
+  desktop?: import('./section-types').DesktopConfig; // computer-use container (plan 08 3.1); read via resolveDesktop
+  executionSandbox?: import('./section-types').SandboxConfig; // execution.sandbox.* + execution.remote; read via resolveSandbox
   world?: import('./section-types').WorldConfig; // plan world-model 4.6; read via resolveWorld
   shareLinks?: import('./section-types').ShareLinksConfig; // plan share-links D11; read via resolveShareLinks
   /** Laptop tool nodes (plan laptop-tool-node D18); off unless `nodes.enabled: true`. */

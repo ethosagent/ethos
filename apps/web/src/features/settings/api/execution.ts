@@ -8,6 +8,7 @@ import { rpc } from '../../../rpc';
 export const executionKeys = {
   all: () => ['execution'] as const,
   probeSsh: () => [...executionKeys.all(), 'probe-ssh'] as const,
+  sandboxProviders: () => [...executionKeys.all(), 'sandbox-providers'] as const,
 };
 
 /**
@@ -31,5 +32,18 @@ export function useSshProbe() {
     // opens and when the operator asks, never on a window focus.
     refetchOnWindowFocus: false,
     retry: false,
+  });
+}
+
+/**
+ * The sandbox providers Settings can offer, with their declared capabilities
+ * (`execution.sandboxProviders`). Availability can change while the page is open (a key was just
+ * saved), so it refetches on mount rather than caching for the session.
+ */
+export function useSandboxProviders() {
+  return useQuery({
+    queryKey: executionKeys.sandboxProviders(),
+    queryFn: () => rpc.execution.sandboxProviders(),
+    refetchOnMount: 'always',
   });
 }

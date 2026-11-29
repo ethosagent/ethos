@@ -105,6 +105,25 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   displayVerbosity: 'gateway-restart',
   'executionDocker.cpu': 'gateway-restart',
   'executionDocker.diskMb': 'gateway-restart',
+  // live — policy keys (S15): read through `createSandboxPolicySource`
+  // (packages/wiring/src/sandbox-policy.ts), which re-reads config.yaml by mtime at the start of
+  // each 60 s idle tick (compose-sandbox.ts) and at every goal end (sandbox-goal-port.ts); pinned
+  // by sandbox-policy.test.ts. snapshotTtlHours is read the same way but has no consumer until git
+  // seeding lands (plan 08 Wave 1). Routing keys below apply at gateway restart: the execution
+  // posture is computed when the agent loop is built.
+  'executionSandbox.backstopExtraMinutes': 'live',
+  'executionSandbox.cpu': 'gateway-restart',
+  'executionSandbox.egressAllow': 'gateway-restart',
+  'executionSandbox.env.<NAME>': 'gateway-restart',
+  'executionSandbox.idleMinutes': 'live',
+  'executionSandbox.maxCostUsd': 'live',
+  'executionSandbox.memoryMb': 'gateway-restart',
+  'executionSandbox.provider': 'gateway-restart',
+  'executionSandbox.region': 'gateway-restart',
+  'executionSandbox.remote': 'gateway-restart',
+  'executionSandbox.retainHours': 'live',
+  'executionSandbox.snapshotTtlHours': 'live',
+  'executionSandbox.template': 'gateway-restart',
   'executionSsh.host': 'gateway-restart',
   'executionSsh.identityFile': 'gateway-restart',
   'executionSsh.knownHostsFile': 'gateway-restart',

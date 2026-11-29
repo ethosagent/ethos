@@ -202,7 +202,7 @@ describe('ethos boot — idle watcher', () => {
     // SHARES this process's one `PauseLifecycle` rather than constructing a
     // second: `readPauseOffset()` is consume-on-read, so a second instance
     // would silently eat the offset boot reconciliation needs.
-    expect(src.match(/createPauseLifecycle\(cfg\)/g) ?? []).toHaveLength(1);
+    expect(src.match(/createSandboxAwarePauseLifecycle\(cfg\)/g) ?? []).toHaveLength(1);
     expect(src).not.toMatch(/new NoopPauseLifecycle\(\)/);
     expect(src).toMatch(/^\s+pauseLifecycle,$/m);
     expect(src).toMatch(/hostSignalAvailable: pauseLifecycle\.hostSignalAvailable \?\? false,/);

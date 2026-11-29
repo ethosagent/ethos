@@ -69,6 +69,7 @@
     "@ethosagent/tools-voice": "workspace:*"
   },
   "devDependencies": {
+    "@ethosagent/execution-sandbox": "workspace:*",
     "@ethosagent/world-service": "workspace:*",
     "@ethosagent/world-sqlite": "workspace:*"
   }

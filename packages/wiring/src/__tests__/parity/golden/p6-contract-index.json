@@ -158,7 +158,8 @@
     "evolver.pendingReject"
   ],
   "execution": [
-    "execution.probeSsh"
+    "execution.probeSsh",
+    "execution.sandboxProviders"
   ],
   "files": [
     "files.list"

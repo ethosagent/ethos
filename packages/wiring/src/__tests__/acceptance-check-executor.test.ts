@@ -116,6 +116,22 @@ describe('createAcceptanceCheckExecutor', () => {
     expect(hostBackend).not.toHaveBeenCalled();
   });
 
+  it("runs a goal's check in the goal's workspace (workspaceKey goal:<id>, plan 08 Task 0.12)", async () => {
+    const docker = fakeBackend('docker');
+    const { exec } = executor({
+      person: withTerminal,
+      backend: 'docker',
+      route: { backend: docker, hostExecForbidden: false, personality: withTerminal },
+    });
+    await exec('pnpm test', { personalityId: 'eng', goalId: 'g1' });
+    expect(docker.exec).toHaveBeenCalledWith(
+      'pnpm test',
+      expect.objectContaining({ workspaceKey: 'goal:g1' }),
+    );
+    await exec('pnpm test', { personalityId: 'eng' });
+    expect(docker.exec.mock.calls[1]?.[1]).not.toHaveProperty('workspaceKey');
+  });
+
   it('a route that forbids host execution refuses in its own words', async () => {
     const { exec } = executor({
       person: withTerminal,

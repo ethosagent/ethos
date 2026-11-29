@@ -1,0 +1,57 @@
+---
+title: "config.yaml: cloud sandbox keys"
+description: "config.yaml execution.remote and execution.sandbox.* keys for cloud sandbox providers."
+kind: reference
+audience: user
+updated: 2026-11-29
+---
+
+## Synopsis {#synopsis}
+
+Keys that choose a cloud sandbox provider and its policy. Part of the [config.yaml reference](../config-yaml.md). The ssh and docker execution keys are in [config.yaml: execution, display, retention and notifications](runtime-and-retention.md).
+
+## execution.sandbox.\* {#execution-sandbox}
+
+Type: dotted group · Default: `execution.remote: ssh`, so no personality runs in a cloud sandbox
+
+A value outside its range is clamped to the nearest bound and a malformed value is ignored. Both give a config warning, never a boot failure. An unknown `execution.sandbox.*` key is reported as having no effect.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `execution.remote` | `ssh` \| `sandbox` | `ssh` | Where a personality that declares a remote posture runs. |
+| `execution.sandbox.provider` | string | unset | The deployment default provider, such as `e2b`, or `<pluginId>/<name>` for a plugin provider. |
+| `execution.sandbox.for.<personalityId>` | string | unset | Provider for one personality. It overrides the default. |
+| `execution.sandbox.idleMinutes` | integer | `5` | Minutes idle before a box is hibernated, 2 to 120. Read live. |
+| `execution.sandbox.backstopExtraMinutes` | integer | `5` | Minutes added to the idle time for the provider-side backstop, 1 to 60. Read live. |
+| `execution.sandbox.retainHours` | integer | `24` | Hours a finished workspace is kept, 0 to 8760. 0 destroys it at once. Read live. |
+| `execution.sandbox.snapshotTtlHours` | integer | `retainHours` x 7 | Hours a seed snapshot lives, 1 to 8760. Read live, but nothing uses it until git seeding ships. |
+| `execution.sandbox.maxCostUsd` | number > 0 | unset | Compute cost cap per workspace. Past it the box is hibernated and refuses commands. Read live. |
+| `execution.sandbox.egress.allow` | comma list | unset | Operator ceiling on network egress: hostnames or `*.suffix`. A personality's allowlist is narrowed to it, never widened. |
+| `execution.sandbox.region` | string | unset | Region to pin boxes to. A provider that cannot pin a region refuses to start while this is set. |
+| `execution.sandbox.template` | string | unset | Image or template boxes start from. |
+| `execution.sandbox.cpu` | integer | `2` | Cores per box, 1 to 8. |
+| `execution.sandbox.memoryMb` | integer | `4096` | Memory per box in MB, 512 to 65536. |
+| `execution.sandbox.env.<NAME>` | secret reference | unset | A variable injected into each command, never into the box when it is created. `<NAME>` is `UPPER_SNAKE_CASE`. The value is always `${secrets:execution/sandbox/env/<NAME>}`. |
+
+```yaml
+execution.remote: sandbox
+execution.sandbox.provider: e2b
+execution.sandbox.idleMinutes: 10
+execution.sandbox.egress.allow: github.com,*.npmjs.org
+execution.sandbox.env.GITHUB_TOKEN: ${secrets:execution/sandbox/env/GITHUB_TOKEN}
+```
+
+Notes:
+
+- The policy keys (`idleMinutes`, `backstopExtraMinutes`, `retainHours`, `snapshotTtlHours`, `maxCostUsd`) are live: a save applies within one 60 s idle-reaper tick, and `retainHours` at the next goal end. `createSandboxPolicySource` in [packages/wiring/src/sandbox-policy.ts](https://github.com/ethosagent/ethos/blob/main/packages/wiring/src/sandbox-policy.ts) re-reads config.yaml when its mtime moves; pinned by `sandbox-policy.test.ts`. Every other key applies after a gateway restart.
+- Wave 0 routes goal workspaces only. See [Run goals in a cloud sandbox](../../how-to/sandboxes.md).
+- A plain value for an `env` key is refused at startup. Settings, Execution, sandbox writes the secret to the vault and keeps only the reference in config.yaml.
+- Provider credentials follow the same rule and live at `execution/<provider>/<field>` in the vault.
+- The same keys appear in Settings, Execution, sandbox. The per-personality provider is on the personality's Execution tab.
+- Source: `buildSandbox` and `SANDBOX_DEFAULTS` in [packages/config/src/builders/sandbox.ts](https://github.com/ethosagent/ethos/blob/main/packages/config/src/builders/sandbox.ts).
+
+## See also {#see-also}
+
+- [config.yaml reference](../config-yaml.md): the index of every section and its page.
+- [Run goals in a cloud sandbox](../../how-to/sandboxes.md): the how-to.
+- [Sandbox composition reference](../../../building/reference/sandbox-config.md): where each key is read.

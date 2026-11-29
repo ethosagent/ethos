@@ -329,6 +329,9 @@ importers:
       '@ethosagent/execution-local':
         specifier: workspace:*
         version: link:../../extensions/execution-local
+      '@ethosagent/execution-sandbox':
+        specifier: workspace:*
+        version: link:../../extensions/execution-sandbox
       '@ethosagent/export-langfuse':
         specifier: workspace:*
         version: link:../../extensions/export-langfuse
@@ -811,6 +814,9 @@ importers:
         specifier: ^4.3.6
         version: 4.4.3
     devDependencies:
+      '@ethosagent/execution-sandbox':
+        specifier: workspace:*
+        version: link:../../extensions/execution-sandbox
       '@ethosagent/world-service':
         specifier: workspace:*
         version: link:../../extensions/world-service
@@ -1259,6 +1265,31 @@ importers:
       '@ethosagent/worker-router':
         specifier: workspace:*
         version: link:../../packages/worker-router
+
+  extensions/execution-sandbox:
+    dependencies:
+      '@ethosagent/idle-watcher':
+        specifier: workspace:*
+        version: link:../idle-watcher
+      '@ethosagent/pricing':
+        specifier: workspace:*
+        version: link:../../packages/pricing
+      '@ethosagent/safety-network':
+        specifier: workspace:*
+        version: link:../../packages/safety/network
+      '@ethosagent/safety-redact':
+        specifier: workspace:*
+        version: link:../../packages/safety/redact
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+    devDependencies:
+      '@ethosagent/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@ethosagent/storage-fs':
+        specifier: workspace:*
+        version: link:../../packages/storage-fs
 
   extensions/execution-ssh:
     dependencies:
@@ -2034,6 +2065,18 @@ importers:
 
   extensions/sandbox-docker:
     dependencies:
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+
+  extensions/sandbox-ledger:
+    dependencies:
+      '@ethosagent/execution-sandbox':
+        specifier: workspace:*
+        version: link:../execution-sandbox
+      '@ethosagent/sqlite':
+        specifier: workspace:*
+        version: link:../../packages/sqlite
       '@ethosagent/types':
         specifier: workspace:*
         version: link:../../packages/types
@@ -3068,6 +3111,9 @@ importers:
       '@ethosagent/execution-pi':
         specifier: workspace:*
         version: link:../../extensions/execution-pi
+      '@ethosagent/execution-sandbox':
+        specifier: workspace:*
+        version: link:../../extensions/execution-sandbox
       '@ethosagent/execution-ssh':
         specifier: workspace:*
         version: link:../../extensions/execution-ssh
@@ -3224,6 +3270,9 @@ importers:
       '@ethosagent/sandbox-docker':
         specifier: workspace:*
         version: link:../../extensions/sandbox-docker
+      '@ethosagent/sandbox-ledger':
+        specifier: workspace:*
+        version: link:../../extensions/sandbox-ledger
       '@ethosagent/session-sqlite':
         specifier: workspace:*
         version: link:../../extensions/session-sqlite

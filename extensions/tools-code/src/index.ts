@@ -1,5 +1,6 @@
 import { stripAnsiEscapes } from '@ethosagent/core';
 import {
+  deriveWorkspaceKey,
   type ExecChunk,
   type ExecOpts,
   type ExecutionBackend,
@@ -321,6 +322,7 @@ function createRunCodeTool(
 
       const execOpts: ExecOpts = {
         stdin: code,
+        workspaceKey: deriveWorkspaceKey(ctx),
         timeoutMs: timeout,
         env: {},
         // `cmd` is already a ready command line — every run_code runner
@@ -493,7 +495,10 @@ function makeCommandTool(
         ctx.personalityId,
       );
       // Derived from the backend, not passed beside it — see `createRunCodeTool`.
-      const remoteBackend = backend?.name === 'ssh';
+      // `isRemote(key)` answers for the backend this exec runs on (ssh, a cloud sandbox, or a
+      // workload router's target), so a routed session exec on docker keeps its host cwd.
+      const workspaceKey = deriveWorkspaceKey(ctx);
+      const remoteBackend = backend?.isRemote?.(workspaceKey) === true;
 
       // D8 — the host's `ctx.workingDir` is NEVER sent to a remote backend: it
       // names a directory on THIS machine, and on the remote it is either absent
@@ -523,6 +528,7 @@ function makeCommandTool(
               env: {},
               personality,
               sessionId: ctx.sessionId,
+              workspaceKey,
               signal: ctx.abortSignal,
             }),
           );

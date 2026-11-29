@@ -42,6 +42,9 @@ export function postureBadge(posture: ExecutionPostureWire): PostureBadge {
   if (posture.dockerImageMissing) {
     return { icon: '▲', label: 'Docker image not configured', variant: 'error' };
   }
+  if (posture.sandboxRefused) {
+    return { icon: '▲', label: 'Cloud sandbox refused', variant: 'error' };
+  }
   if (posture.containerized) {
     return { icon: '▣', label: 'Sandboxed · container', variant: 'success' };
   }
@@ -52,8 +55,20 @@ export function postureBadge(posture: ExecutionPostureWire): PostureBadge {
       return { icon: '△', label: 'Remote · runs on ssh host', variant: 'warning' };
     case 'local':
       return { icon: '△', label: 'Un-sandboxed · runs on host', variant: 'warning' };
+    case 'sandbox':
+      return {
+        icon: '▣',
+        label: ['Cloud sandbox', posture.sandboxProvider, posture.sandboxRegion]
+          .filter((part) => part !== undefined && part !== '')
+          .join(' · '),
+        variant: 'success',
+      };
     case 'none':
       return { icon: '○', label: 'No execution', variant: 'neutral' };
+    default:
+      // A backend this build does not know yet (a newer server): say so rather
+      // than render nothing.
+      return { icon: '○', label: 'Unknown execution backend', variant: 'neutral' };
   }
 }
 
@@ -67,6 +82,7 @@ export function postureWhy(posture: ExecutionPostureWire): string {
   // disagreeing, and this one would otherwise keep saying tools "run on a
   // remote ssh host" for a posture that refuses to run them at all.
   if (posture.sshRefused) return posture.sshRefused.message;
+  if (posture.sandboxRefused) return posture.sandboxRefused.message;
   if (posture.dockerImageMissing) return posture.dockerImageMissing.message;
   if (posture.dockerAbsent) {
     return 'This personality is configured to run its tools in Docker, but the Docker daemon is not reachable. Tools will not run until this is resolved.';
@@ -97,6 +113,10 @@ export function postureWhy(posture: ExecutionPostureWire): string {
       return posture.requirement === 'none'
         ? 'This personality declares execution: none — it does not execute, whatever tools its toolset names.'
         : 'This personality has no execution tools, so there is no execution backend.';
+    case 'sandbox':
+      return `Execution tools run in a cloud sandbox from ${posture.sandboxProvider ?? 'the configured provider'}. Its isolation is the provider’s, not this host’s.`;
+    default:
+      return 'This server reported an execution backend this page does not know.';
   }
 }
 

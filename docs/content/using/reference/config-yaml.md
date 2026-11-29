@@ -74,6 +74,7 @@ This is what `ethos setup` writes for a default Anthropic install. The key value
 | <a id="web-server"></a>[web.host, web.port, web.corsOrigins](config-yaml/email-and-web.md#web-server) | [config.yaml: email and web server keys](config-yaml/email-and-web.md) |
 | <a id="execution-docker"></a>[execution.docker.\*](config-yaml/runtime-and-retention.md#execution-docker) | [config.yaml: execution, display, retention and notifications](config-yaml/runtime-and-retention.md) |
 | <a id="desktop"></a>[desktop.\*](config-yaml/desktop.md#desktop) | [config.yaml: desktop keys](config-yaml/desktop.md) |
+| <a id="execution-sandbox"></a>[execution.sandbox.\*](config-yaml/sandbox.md#execution-sandbox) | [config.yaml: cloud sandbox keys](config-yaml/sandbox.md) |
 | <a id="verbose"></a>[verbose](config-yaml/runtime-and-retention.md#verbose) | [config.yaml: execution, display, retention and notifications](config-yaml/runtime-and-retention.md) |
 | <a id="skin"></a>[skin](config-yaml/runtime-and-retention.md#skin) | [config.yaml: execution, display, retention and notifications](config-yaml/runtime-and-retention.md) |
 | <a id="retention"></a>[retention.*](config-yaml/runtime-and-retention.md#retention) | [config.yaml: execution, display, retention and notifications](config-yaml/runtime-and-retention.md) |

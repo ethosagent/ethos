@@ -1,5 +1,6 @@
 import type { EthosConfig } from '../config-types';
-import { isOneOf, parseBoundedInt, quotedList } from './utils';
+import { takeSandboxLine } from './sandbox';
+import { isOneOf, parseBoundedInt, quotedList, takeKvLine } from './utils';
 
 /** The two `StrictHostKeyChecking` values `execution.ssh.strictHostKeys` accepts. */
 const SSH_STRICT_HOST_KEYS = ['accept-new', 'yes'] as const;
@@ -239,5 +240,33 @@ export function dockerImageRefError(value: string): string | null {
     `execution.docker.image: must be digest-pinned as <image>@sha256:<64 hex digits> (got '${value}'); ` +
     'ignored, so docker-sandboxed exec tools will refuse to run until it is fixed. ' +
     'Get the digest with `docker buildx imagetools inspect <image>`.'
+  );
+}
+
+/**
+ * Claim one `execution.*` config line into the kv map it belongs to: `docker`, `ssh`, or
+ * `flags` (`allowLocalFallback`, `containerized`, and the `remote` / `sandbox.*` keys that
+ * `buildSandbox` reads). The `ssh` field list is an alternation, so an unrecognised
+ * `execution.ssh.*` key falls through to the generic `key: value` catch-all in the parser and
+ * is then never read: dropped with a notice, not rejected, like every other stray key
+ * (`ConfigKeyUse.unclaimed`). Same for an unrecognised `execution.sandbox.*` key.
+ */
+export function takeExecutionLine(
+  line: string,
+  kv: {
+    docker: Record<string, string>;
+    ssh: Record<string, string>;
+    flags: Record<string, string>;
+  },
+): boolean {
+  return (
+    takeKvLine(line, /^execution\.docker\.(cpu|diskMb|image):\s*(.+)$/, kv.docker) ||
+    takeKvLine(line, /^execution\.(allowLocalFallback|containerized):\s*(.+)$/, kv.flags) ||
+    takeKvLine(
+      line,
+      /^execution\.ssh\.(host|user|port|identityFile|knownHostsFile|strictHostKeys|remoteWorkdir):\s*(.+)$/,
+      kv.ssh,
+    ) ||
+    takeSandboxLine(line, kv.flags)
   );
 }

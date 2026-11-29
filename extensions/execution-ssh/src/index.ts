@@ -1288,15 +1288,15 @@ export async function* withByteCeiling(
 }
 
 /**
- * SSH execution backend.
- *
- * NOTE: the ssh backend provides remote-host trust ONLY; it does NOT enforce
+ * SSH execution backend. NOTE: the ssh backend provides remote-host trust ONLY; it does NOT enforce
  * fs_reach mount-confinement and is EXCLUDED from the Phase-2a
  * Success-Criterion-1 containment guarantee (review A3). Commands run on a
  * remote host's real filesystem; there is no per-personality mount allowlist.
  */
 export class SshExecutionBackend implements ExecutionBackend {
   readonly name = 'ssh';
+  /** Every exec runs on the remote host, so tools never send it the host cwd (D8). */
+  readonly isRemote = (): boolean => true;
   private readonly config: ExecutionBackendConfig;
   private readonly logger: Logger;
   /**

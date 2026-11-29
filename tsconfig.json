@@ -131,6 +131,12 @@
       "@ethosagent/execution-pi": ["./extensions/execution-pi/src"],
       "@ethosagent/execution-coding-agents": ["./extensions/execution-coding-agents/src"],
       "@ethosagent/execution-ssh": ["./extensions/execution-ssh/src"],
+      "@ethosagent/execution-sandbox": ["./extensions/execution-sandbox/src"],
+      "@ethosagent/execution-sandbox/testing": ["./extensions/execution-sandbox/src/testing"],
+      "@ethosagent/execution-sandbox/conformance": [
+        "./extensions/execution-sandbox/src/conformance"
+      ],
+      "@ethosagent/sandbox-ledger": ["./extensions/sandbox-ledger/src"],
       "@ethosagent/execution-node": ["./extensions/execution-node/src"],
       "@ethosagent/tools-answer-engines": ["./extensions/tools-answer-engines/src"],
       "@ethosagent/tools-search-console": ["./extensions/tools-search-console/src"],

@@ -1,0 +1,184 @@
+import type { SandboxCapabilities } from '@ethosagent/types';
+import { describe, expect, it } from 'vitest';
+import { egressPlan, isCidr, METADATA_DENY } from '../egress';
+
+type Flag = SandboxCapabilities['egress'];
+const caps = (egress: Flag) => ({ egress });
+
+describe('egressPlan — plan 07 D15 truth table', () => {
+  // Row 1: no `safety.network` block → block (docker parity: `none`).
+  it.each<Flag>(['onoff', 'cidr', 'domain', 'cidr+domain'])(
+    'row 1: no network block → block on %s',
+    (flag) => {
+      const plan = egressPlan(undefined, caps(flag));
+      expect(plan.mode).toBe('block');
+      expect(plan.honoured).toBe(true);
+    },
+  );
+
+  it('row 2: allow: [] → block', () => {
+    expect(egressPlan({ allow: [] }, caps('cidr+domain'))).toMatchObject({
+      mode: 'block',
+      honoured: true,
+    });
+  });
+
+  it("row 3: allow: ['*'] → open", () => {
+    expect(egressPlan({ allow: ['*'] }, caps('onoff'))).toMatchObject({
+      mode: 'open',
+      honoured: true,
+    });
+  });
+
+  it.each<Flag>(['domain', 'cidr+domain'])('row 4: host allowlist on %s → allowHosts', (flag) => {
+    const plan = egressPlan({ allow: ['github.com', '*.npmjs.org'] }, caps(flag));
+    expect(plan).toMatchObject({ mode: 'allowHosts', honoured: true });
+    expect(plan.hosts).toEqual(['github.com', '*.npmjs.org']);
+  });
+
+  it('row 5: host allowlist on a CIDR-only provider → block, not honoured', () => {
+    const plan = egressPlan({ allow: ['github.com'] }, caps('cidr'));
+    expect(plan.mode).toBe('block');
+    expect(plan.honoured).toBe(false);
+    expect(plan.reason).toMatch(/hostname/);
+  });
+
+  it('row 6: host allowlist on an on/off provider → block, not honoured', () => {
+    expect(egressPlan({ allow: ['github.com'] }, caps('onoff'))).toMatchObject({
+      mode: 'block',
+      honoured: false,
+    });
+  });
+
+  it('row 7: block without allow → open', () => {
+    expect(egressPlan({}, caps('onoff'))).toMatchObject({ mode: 'open', honoured: true });
+  });
+
+  it('row 8: open base + hostname deny on a domain provider → open with the deny', () => {
+    const plan = egressPlan({ deny: ['evil.example'] }, caps('domain'));
+    expect(plan).toMatchObject({ mode: 'open', honoured: true });
+    expect(plan.deny).toContain('evil.example');
+  });
+
+  it.each<Flag>(['cidr', 'onoff'])(
+    'row 9: open base + hostname deny on %s → block, not honoured',
+    (flag) => {
+      expect(egressPlan({ deny: ['evil.example'] }, caps(flag))).toMatchObject({
+        mode: 'block',
+        honoured: false,
+      });
+    },
+  );
+
+  it('row 10: open base + CIDR deny on a CIDR provider → open with the deny', () => {
+    const plan = egressPlan({ deny: ['10.0.0.0/8'] }, caps('cidr'));
+    expect(plan).toMatchObject({ mode: 'open', honoured: true });
+    expect(plan.deny).toContain('10.0.0.0/8');
+  });
+
+  it('row 11: a CIDR allowlist on a CIDR provider → allowCidrs', () => {
+    const plan = egressPlan({ allow: ['140.82.112.0/20'] }, caps('cidr'));
+    expect(plan).toMatchObject({ mode: 'allowCidrs', honoured: true });
+    expect(plan.cidrs).toEqual(['140.82.112.0/20']);
+  });
+
+  it('row 12: a provider with no egress control cannot honour even a block', () => {
+    const plan = egressPlan(undefined, caps('none'));
+    expect(plan.mode).toBe('block');
+    expect(plan.honoured).toBe(false);
+    expect(egressPlan({ allow: ['*'] }, caps('none')).honoured).toBe(false);
+  });
+
+  it('ignores allow_private_urls: the provider network is not the host LAN', () => {
+    expect(egressPlan({ allow_private_urls: true }, caps('onoff'))).toEqual(
+      egressPlan({}, caps('onoff')),
+    );
+  });
+});
+
+describe('egressPlan — metadata floor', () => {
+  it.each([
+    [undefined],
+    [{ allow: ['*'] }],
+    [{ allow: ['github.com'] }],
+    [{ deny: ['10.0.0.0/8'] }],
+  ])('always denies the cloud metadata IPs (%j)', (policy) => {
+    const plan = egressPlan(policy, caps('cidr+domain'));
+    for (const ip of METADATA_DENY) expect(plan.deny).toContain(ip);
+    for (const c of [
+      '169.254.0.0/16',
+      '100.100.100.200/32',
+      'fd00:ec2::254/128',
+      '169.254.0.23/32',
+    ])
+      expect(METADATA_DENY).toContain(c);
+  });
+});
+
+describe('isCidr', () => {
+  it.each(['10.0.0.0/8', '1.2.3.4', 'fd00:ec2::254/128', '::1'])('accepts %s', (c) =>
+    expect(isCidr(c)).toBe(true),
+  );
+  it.each(['999.1.1.1/32', ':::', '10.0.0.0/33', '::1/129', 'github.com', '1.2.3.4/'])(
+    'rejects %s',
+    (c) => expect(isCidr(c)).toBe(false),
+  );
+});
+
+describe('egressPlan — operator ceiling (plan 08 S9)', () => {
+  it('narrows a host allowlist to the ceiling', () => {
+    const plan = egressPlan({ allow: ['github.com', 'evil.example'] }, caps('domain'), [
+      'github.com',
+    ]);
+    expect(plan).toMatchObject({ mode: 'allowHosts', hosts: ['github.com'] });
+  });
+
+  it('admits api.github.com under a *.github.com ceiling', () => {
+    const plan = egressPlan({ allow: ['api.github.com'] }, caps('domain'), ['*.github.com']);
+    expect(plan.hosts).toEqual(['api.github.com']);
+  });
+
+  it('a wildcard allow entry needs a wildcard ceiling: *.github.com is not admitted by github.com', () => {
+    expect(egressPlan({ allow: ['*.github.com'] }, caps('domain'), ['github.com']).mode).toBe(
+      'block',
+    );
+    expect(
+      egressPlan({ allow: ['*.api.github.com'] }, caps('domain'), ['*.github.com']).hosts,
+    ).toEqual(['*.api.github.com']);
+  });
+
+  it('turns an open plan into allowHosts(ceiling), never wider', () => {
+    const plan = egressPlan({ allow: ['*'] }, caps('domain'), ['*.github.com', 'pypi.org']);
+    expect(plan).toMatchObject({ mode: 'allowHosts', hosts: ['*.github.com', 'pypi.org'] });
+  });
+
+  it('blocks when the ceiling empties the allowlist', () => {
+    const plan = egressPlan({ allow: ['evil.example'] }, caps('domain'), ['github.com']);
+    expect(plan.mode).toBe('block');
+    expect(plan.reason).toMatch(/ceiling/);
+  });
+
+  it('a silent personality stays block whatever the ceiling says', () => {
+    expect(egressPlan(undefined, caps('domain'), ['*']).mode).toBe('block');
+  });
+
+  it('an open plan under a ceiling on a CIDR-only provider fails safe', () => {
+    expect(egressPlan({}, caps('cidr'), ['github.com'])).toMatchObject({
+      mode: 'block',
+      honoured: false,
+    });
+  });
+});
+
+describe('egressPlan — docker parity (resolveNetworkMode expectations, no import)', () => {
+  // execution-docker resolveNetworkMode: no block → none; allow present → none; block, no allow → bridge.
+  it('no network block → block (docker: none)', () => {
+    expect(egressPlan(undefined, caps('onoff')).mode).toBe('block');
+  });
+  it('allow present → never open on an on/off provider (docker: none)', () => {
+    expect(egressPlan({ allow: ['github.com'] }, caps('onoff')).mode).toBe('block');
+  });
+  it('block without allow → open (docker: bridge)', () => {
+    expect(egressPlan({ deny: [] }, caps('onoff')).mode).toBe('open');
+  });
+});

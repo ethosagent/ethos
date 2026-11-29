@@ -39,7 +39,9 @@ export type {
   BackupStoreRow,
   ExecutionProbeResult,
   ExecutionProbeState,
+  SandboxProviderEntry,
 } from './routes/backup-execution';
+export { SandboxBounds, SandboxEnvNameRegex, SandboxMaxCostUsd } from './routes/config-sandbox';
 export { type KeyBlobDetails, KeyBlobDetailsSchema } from './routes/keys';
 export {
   type DecisionProviderType,

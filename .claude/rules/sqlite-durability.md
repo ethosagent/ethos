@@ -16,6 +16,7 @@ paths:
   - "extensions/world-sqlite/**"
   - "extensions/world-service/src/service-store.ts"
   - "extensions/observability-sqlite/**"
+  - "extensions/sandbox-ledger/**"
   - "packages/a2a/src/sqlite-task-store.ts"
   - "packages/sqlite/**"
 ---
@@ -49,6 +50,7 @@ What the trade is, per [sqlite.org](https://www.sqlite.org/pragma.html#pragma_sy
 | `extensions/world-service/src/service-store.ts` | `service.db` holds the pending proposals and schema versions of a shared world. A pending proposal is a decision owed to the user, and a lost accept silently drops it (the outbox reasoning). Pinned by the `durability posture is FULL` half of `schema_versions is STRICT; durability posture is FULL` in `__tests__/schema-service.test.ts`. | No — a commit per proposal, decision or schema change, beside LLM calls that take seconds. |
 | `extensions/inbound-dedup/` | It IS the durable half of dedup. A power cut is the one restart that can roll back the last sightings, and a platform retry afterwards is a second billed LLM turn replying to an answered message. | No — `seen()` runs only on an in-memory Set miss. |
 | `extensions/inbound-spool/` | A `received` row is a message the user sent and was never answered; losing it is the failure the store exists to prevent. | No — a turn is three commits (`accept`, `markProcessing`, `markDone`) around an LLM turn that takes seconds, four when it starts a tool (`markToolStarted`); a message consumed without a turn is two (`accept`, `markDone`), and so is a steer folded into a running turn (`accept`, `markAbsorbed` — its terminal rides in its turn's `markDone` transaction). |
+| `extensions/sandbox-ledger/` | A row is a workspace Ethos owns; a rolled-back tail loses a goal's files and leaves a box billing until the orphan reaper finds it. Pinned by the `durability posture is FULL` case in `__tests__/durability.test.ts`. | No — a few commits per lifecycle step (create, hibernate, restore), beside execs that take seconds. |
 | `extensions/call-log/` | `ringing`/`live` rows are LIVE STATE, not history — nothing deletes them however old they look. | No — a few commits per phone call. |
 | `packages/a2a/src/sqlite-task-store.ts` | The idempotency key surviving a restart is the point of the store; losing it re-runs a task that already ran. | No — writes at task boundaries. |
 | `extensions/memory-vector/` | `memory.db` is the source of truth for memory content, not an index over it — `exportTo` writes markdown, but nothing rebuilds the table from it. | No — every write is gated behind an embedding pass. |

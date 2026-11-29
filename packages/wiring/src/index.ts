@@ -204,6 +204,8 @@ export interface WiringConfig {
     docker?: { cpu?: number; diskMb?: number; image?: string };
     ssh?: NonNullable<ExecutionBackendConfig['ssh']>;
   };
+  /** `execution.sandbox.*` + `execution.remote` (plan 08); env values stay `${secrets:}` refs. */
+  executionSandbox?: import('@ethosagent/config').SandboxConfig;
   /**
    * Board work-in-progress caps (mapped from `EthosConfig.kanban`). Forwarded
    * to `KanbanStore`, which refuses a claim past the cap. Absent = uncapped.
@@ -630,6 +632,8 @@ export interface CreateAgentLoopOptions extends JobAffinityOptions {
   dataDir: string;
   /** Working directory tools see. Defaults to `process.cwd()`. */
   workingDir?: string;
+  /** Dev-only sandbox providers the host was booted to register (`devSandboxProvidersFromEnv`). */
+  devSandboxProviders?: readonly string[];
   /**
    * Override for where personality built-ins load from — forwarded to
    * `WiringContext.builtinPersonalitiesDir` (see `types.ts` for the full
@@ -1681,6 +1685,8 @@ export interface CreateAgentLoopResult extends InitiativeResult {
    * built for the occasion. Without it the probe answers `backend_unresolved`.
    */
   executionBackends: ExecutionBackendRegistry;
+  /** Cloud sandboxes (plan 08): managers, ledger rows, the busy flag. Disposed with the loop. */
+  sandbox: import('./compose-sandbox').SandboxRuntime;
   /** The SkillsInjector from tool composition — the single eligibility decision
    *  ("which skills does personality P see"). Pass to createWebApi so read-only
    *  surfaces derive from THIS instance rather than building a second injector
@@ -1967,6 +1973,7 @@ async function assembleAgentLoop(
     memoryProviders: infra.memoryProviders,
     storageBackends: infra.storageBackends,
     executionBackends: infra.executionBackends,
+    sandboxProviders: infra.sandboxProviders,
     sttProviders: infra.sttProviders,
     ttsProviders: infra.ttsProviders,
     activePerson: infra.activePerson,
@@ -2409,11 +2416,7 @@ export * from './security-kernel';
 // one implementation.
 
 export * from './backup';
-
-// ---------------------------------------------------------------------------
-// Scheduled backup + system cron job reconciliation (plan agent-state-backup, T4)
-// ---------------------------------------------------------------------------
-
+// Scheduled backup + system cron job reconciliation (plan agent-state-backup, T4).
 export * from './backup-schedule';
 // The approval outbox's app-layer seam. `apps/ethos` builds one of these and
 // passes it as `CreateAgentLoopOptions.outbox`; `createOutboxGate` combines it
@@ -2424,14 +2427,10 @@ export { createOutboundPolicyGate, createOutboxGate, type OutboxWiring } from '.
 // Gateway singleton lock (reach-and-containment §2.7): `ethos gateway start|status`.
 export * from './gateway-lock';
 // `/mcp login` seam for the gateway (plan mcp-device-code-login §8.2).
-export {
-  type CreateMcpLoginPortOptions,
-  createMcpLoginPort,
-  type McpLoginPortHandle,
-  type McpLoginSettlement,
-  type McpLoginStart,
-} from './mcp-login';
+export * from './mcp-login';
 export * from './room-policy'; // per-room prompts and policy; also the `@ethosagent/wiring/room-policy` subpath
+// Cloud sandboxes (plan 08): composition, policy, catalog, workload routing.
+export * from './sandbox-exports';
 export * from './share'; // share-links store + redacted snapshot builder (plan share-links)
 export * from './system-jobs';
 export * as worldOwner from './world-owner'; // owner-surface codecs and access (plan world-model 7.2)

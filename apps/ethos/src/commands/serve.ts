@@ -109,7 +109,7 @@ import { resolveSkillsCatalogDir } from '../lib/resolve-skills-catalog-dir';
 import { callCaptureWake, runWatcherWakeTurn } from '../lib/watcher-wake';
 import { emitReady } from '../logger';
 import { applyPauseCorrections, hasHeartbeatBump } from '../pause-corrections';
-import { createPauseLifecycle } from '../pause-lifecycle';
+import { createSandboxAwarePauseLifecycle } from '../pause-lifecycle';
 import { closeProcessPluginHostPool, openProcessPluginHostPool } from '../plugin-host-pool';
 import { installProcessGuards } from '../process-guards';
 import { notifyReady, startWatchdog } from '../sd-notify';
@@ -1523,7 +1523,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // ONE per process (see `pause-lifecycle.ts`): a `NoopPauseLifecycle` unless
   // the operator enabled `pauseClockCorrection`, in which case it is a started
   // clock-drift detector. Declared here so `cleanup` can stop its timer.
-  const pauseLifecycle = createPauseLifecycle(config);
+  const pauseLifecycle = createSandboxAwarePauseLifecycle(config);
 
   // Resume-boundary clock corrections (plan/phases/clock-tolerance-pass.md §3/§4).
   //

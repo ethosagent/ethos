@@ -71,3 +71,56 @@ export function desktopLines(d: EthosConfig['desktop']): string[] {
   put('recording.retainDays', d.recording?.retainDays);
   return lines;
 }
+
+/** `execution.docker.*`, `execution.ssh.*` and the two flags, moved verbatim out of serialize.ts (size ratchet). */
+export function executionLines(execution: EthosConfig['execution']): string[] {
+  const lines: string[] = [];
+  if (execution?.allowLocalFallback === true) lines.push('execution.allowLocalFallback: true');
+  if (execution?.containerized === true) lines.push('execution.containerized: true');
+  if (execution?.docker) {
+    const d = execution.docker;
+    if (d.cpu !== undefined) lines.push(`execution.docker.cpu: ${d.cpu}`);
+    if (d.diskMb !== undefined) lines.push(`execution.docker.diskMb: ${d.diskMb}`);
+    if (d.image) lines.push(`execution.docker.image: ${d.image}`);
+  }
+  if (execution?.ssh) {
+    const ssh = execution.ssh;
+    lines.push(`execution.ssh.host: ${ssh.host}`);
+    if (ssh.user) lines.push(`execution.ssh.user: ${ssh.user}`);
+    if (ssh.port !== undefined) lines.push(`execution.ssh.port: ${ssh.port}`);
+    if (ssh.identityFile) lines.push(`execution.ssh.identityFile: ${ssh.identityFile}`);
+    if (ssh.knownHostsFile) lines.push(`execution.ssh.knownHostsFile: ${ssh.knownHostsFile}`);
+    if (ssh.strictHostKeys) lines.push(`execution.ssh.strictHostKeys: ${ssh.strictHostKeys}`);
+    if (ssh.remoteWorkdir) lines.push(`execution.ssh.remoteWorkdir: ${ssh.remoteWorkdir}`);
+  }
+  return lines;
+}
+
+/**
+ * `execution.remote` and `execution.sandbox.*` lines for config.yaml. Env values reaching here
+ * are `${secrets:...}` references: `writeConfig` externalized them before serialization.
+ */
+export function sandboxLines(c: EthosConfig['executionSandbox']): string[] {
+  const lines: string[] = [];
+  if (!c) return lines;
+  const put = (key: string, value: string | number | undefined) => {
+    if (value !== undefined) lines.push(`execution.${key}: ${value}`);
+  };
+  put('remote', c.remote);
+  put('sandbox.provider', c.provider);
+  for (const [id, provider] of Object.entries(c.for ?? {})) put(`sandbox.for.${id}`, provider);
+  put('sandbox.idleMinutes', c.idleMinutes);
+  put('sandbox.backstopExtraMinutes', c.backstopExtraMinutes);
+  put('sandbox.retainHours', c.retainHours);
+  put('sandbox.snapshotTtlHours', c.snapshotTtlHours);
+  put('sandbox.maxCostUsd', c.maxCostUsd);
+  if (c.egress?.allow && c.egress.allow.length > 0) {
+    put('sandbox.egress.allow', c.egress.allow.join(','));
+  }
+  put('sandbox.region', c.region);
+  put('sandbox.template', c.template);
+  put('sandbox.cpu', c.cpu);
+  put('sandbox.memoryMb', c.memoryMb);
+  for (const [name, value] of Object.entries(c.env ?? {})) put(`sandbox.env.${name}`, value);
+  return lines;
+}

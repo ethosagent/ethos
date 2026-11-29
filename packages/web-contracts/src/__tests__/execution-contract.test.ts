@@ -157,3 +157,24 @@ describe('ExecutionPosture survives the wire whole', () => {
     });
   });
 });
+
+describe('a sandbox posture survives the wire whole (plan 08 Task 0.2)', () => {
+  it('accepts backend sandbox with provider, region, refusal and egress', () => {
+    const sandbox: ExecutionPosture = {
+      backend: 'sandbox',
+      networkMode: 'none',
+      memoryMb: 2048,
+      containerized: false,
+      mounts: [],
+      scratchPaths: [],
+      sandboxProvider: 'fake',
+      sandboxRegion: 'eu',
+      sandboxRefused: { reason: 'region-unsupported', message: 'sandbox refused: no region pin' },
+      egress: { mode: 'block', honoured: false, reason: 'provider cannot allow hostnames' },
+    };
+    expect(sheetOut.parse({ markdown: '', posture: sandbox })).toEqual({
+      markdown: '',
+      posture: sandbox,
+    });
+  });
+});

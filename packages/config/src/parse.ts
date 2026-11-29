@@ -15,7 +15,7 @@ import { buildChannels, createChannelsCollector } from './builders/channels';
 import { buildBackgroundConfig, buildCronConfig } from './builders/cron-background';
 import { buildDesktop, DESKTOP_LINE } from './builders/desktop';
 import { buildWeeklyDigest } from './builders/digest';
-import { buildExecutionConfig } from './builders/execution';
+import { buildExecutionConfig, takeExecutionLine } from './builders/execution';
 import {
   buildChannelFilter,
   buildDiscordBackfill,
@@ -44,6 +44,7 @@ import {
   buildWhatsApps,
 } from './builders/platforms';
 import { buildPersonalitiesConfig, buildRetentionConfig } from './builders/retention';
+import { buildSandbox } from './builders/sandbox';
 import { buildShareLinks, SHARE_LINKS_LINE } from './builders/share-links';
 import {
   buildBackupConfig,
@@ -1078,34 +1079,15 @@ export function parseConfigYaml(src: string): EthosConfig {
       memoryCharLimitsKv[mcl[1]] = parseConfigScalar(mcl[2]);
       continue;
     }
-    // execution.docker.<cpu|diskMb|image>: <value>  (container caps + sandbox image).
-    const exd = line.match(/^execution\.docker\.(cpu|diskMb|image):\s*(.+)$/);
-    if (exd) {
-      executionDockerKv[exd[1]] = parseConfigScalar(exd[2]);
-      continue;
-    }
-    // execution.allowLocalFallback: <bool>  (S6 / D3 host-fallback opt-in).
-    const exl = line.match(/^execution\.allowLocalFallback:\s*(.+)$/);
-    if (exl) {
-      executionFlagsKv.allowLocalFallback = parseConfigScalar(exl[1]);
-      continue;
-    }
-    // execution.containerized: <bool>  (this deployment is itself the boundary).
-    const exc = line.match(/^execution\.containerized:\s*(.+)$/);
-    if (exc) {
-      executionFlagsKv.containerized = parseConfigScalar(exc[1]);
-      continue;
-    }
-    // execution.ssh.<field>: <value>  (the single remote execution target).
-    // The field list is an alternation, so an unrecognised `execution.ssh.*`
-    // key falls through to the generic `key: value` catch-all below and is
-    // then never read — dropped with a notice, not rejected, like every other
-    // stray key (`ConfigKeyUse.unclaimed`).
-    const exs = line.match(
-      /^execution\.ssh\.(host|user|port|identityFile|knownHostsFile|strictHostKeys|remoteWorkdir):\s*(.+)$/,
-    );
-    if (exs) {
-      executionSshKv[exs[1]] = parseConfigScalar(exs[2]);
+    // execution.docker.*, execution.ssh.* (the single remote target), execution.allowLocalFallback,
+    // execution.containerized, execution.remote and execution.sandbox.* (builders/execution.ts).
+    if (
+      takeExecutionLine(line, {
+        docker: executionDockerKv,
+        ssh: executionSshKv,
+        flags: executionFlagsKv,
+      })
+    ) {
       continue;
     }
     // browser.<field>: <value>  (Playwright budgets + launch posture). The
@@ -1321,6 +1303,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     executionFlagsKv.containerized,
   );
   const execution = executionResult.execution;
+  const sandboxResult = buildSandbox(executionFlagsKv);
   const restartLoopGuard = buildRestartLoopGuard(restartLoopGuardKv);
   const discordBackfill = buildDiscordBackfill(discordBackfillKv);
   const discordModeResult = buildDiscordDefaultMode(discordKv);
@@ -1672,6 +1655,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     compaction,
     memoryCharLimits,
     execution,
+    executionSandbox: sandboxResult.sandbox,
     callCapture,
     activeContext,
     providers: providers.length > 0 ? providers : undefined,
@@ -1868,6 +1852,7 @@ export function parseConfigYaml(src: string): EthosConfig {
   parseWarningsByConfig.set(config, [
     ...cronDeprecations,
     ...executionResult.warnings,
+    ...sandboxResult.warnings,
     ...auxTimeoutWarnings,
     ...retentionWarnings,
     ...shareLinksWarnings,

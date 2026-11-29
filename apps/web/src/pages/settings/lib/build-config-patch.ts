@@ -28,6 +28,7 @@ import {
 } from './config-types';
 import { auxPatchFromForm, type FormShape } from './form-shape';
 import type { ChannelToolsetRow, QuickCommandRow, RetentionRow } from './rows';
+import { buildSandboxPatch } from './sandbox';
 import { type VoiceBotRow, voiceBotsPatchFromRows } from './voice-bots';
 import {
   audioFormatOrNull,
@@ -513,6 +514,7 @@ export function buildConfigPatch(
           : null,
       remoteWorkdir: strOrNull(values.executionSsh.remoteWorkdir),
     },
+    executionSandbox: buildSandboxPatch(values.executionSandbox),
     desktop: buildDesktopPatch(values.desktop),
     toolLoop: {
       maxToolCallsWarnAt: values.toolLoop.maxToolCallsWarnAt ?? null,

@@ -68,6 +68,7 @@ function createFirstPartyApi(pluginId: string, llmProviders: LLMProviderRegistry
     registerMemoryProvider: notSupported('registerMemoryProvider'),
     registerStorage: notSupported('registerStorage'),
     registerExecutionBackend: notSupported('registerExecutionBackend'),
+    registerSandboxProvider: notSupported('registerSandboxProvider'),
     registerPlatformAdapter: notSupported('registerPlatformAdapter'),
     hasSecret: () => false,
     getSecret: async () => null,

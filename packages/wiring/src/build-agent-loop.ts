@@ -109,6 +109,7 @@ import { NODE_TOOL_NAMES } from './nodes';
 import { buildPersonalityToolExclude } from './personality-tool-exclude';
 import { projectContextFor, resolveTurnWorkdir } from './project-context-floor';
 import { registerAcpJobRunners } from './register-acp-job-runners';
+import { createSandboxGoalPort } from './sandbox-goal-port';
 import { createSmallWindowResolver } from './small-window-resolver';
 import {
   createToolLoadingResolver,
@@ -1678,6 +1679,9 @@ export async function buildAgentLoop(
   const goalRunner = new GoalRunner({
     store: goalStore,
     hooks,
+    // Plan 08 Task 0.12: the goal's cloud workspace follows the goal (sandbox-goal-port.ts).
+    workspace: createSandboxGoalPort(infra.sandboxRuntime),
+    logger: log,
     // Command-less acceptance checks are judged by the deployment's LLM,
     // fail-closed and time-bounded (createLLMCheckJudge). Not a Jev site yet:
     // goal-judge is deferred in plan/phases/decision-provider-jev.md §16.
@@ -1744,6 +1748,8 @@ export async function buildAgentLoop(
   // interrupts only goals whose runner stopped heartbeating, so building this
   // loop beside another live runner on the same goals.db leaves its goals alone.
   goalRunner.recoverOrphans();
+  // Then the sandbox orphan sweep, non-blocking (each configured provider's reapers start).
+  void infra.sandboxRuntime.startConfigured().catch((e: unknown) => log.warn(String(e)));
   // Registered after the goal store (compose-tools), so it runs BEFORE goals.db
   // closes: in-flight goal runs are aborted and awaited, ending `interrupted`.
   disposers.push('goal runner', () => goalRunner.shutdown());
@@ -2001,6 +2007,7 @@ export async function buildAgentLoop(
     // built — which is the point: a Settings probe against a second registry
     // would answer about an object nothing runs on.
     executionBackends: infra.executionBackends,
+    sandbox: infra.sandboxRuntime,
     skillsInjector,
     setMessagingSend: (fn) => {
       ref.fn = fn;

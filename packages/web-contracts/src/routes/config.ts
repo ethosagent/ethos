@@ -570,6 +570,36 @@ const ConfigGetOutput = z.object({
     takeover: z.object({ waitMs: z.number() }),
     recording: z.object({ frames: z.boolean(), video: z.boolean(), retainDays: z.number() }),
   }),
+  /**
+   * `execution.remote` and `execution.sandbox.*` — the cloud sandbox provider and its policy
+   * (plan 08-sandbox-providers Task 0.10). Keys with a documented default (`remote`, the minute
+   * and hour policy keys, `cpu`, `memoryMb`) are reported RESOLVED from `SANDBOX_DEFAULTS`; the
+   * rest are RAW, null = unset. Credentials never appear here: `envPreviews` holds a redacted
+   * preview per variable name, null when the stored reference does not resolve.
+   */
+  executionSandbox: z.object({
+    /** `execution.remote`: where a remote posture runs. */
+    remote: z.enum(['ssh', 'sandbox']),
+    /** `execution.sandbox.provider`: the deployment default; null = none chosen. */
+    provider: z.string().nullable(),
+    /** `execution.sandbox.for.<personalityId>`: per-personality provider overrides. */
+    for: z.record(z.string(), z.string()),
+    idleMinutes: z.number(),
+    backstopExtraMinutes: z.number(),
+    retainHours: z.number(),
+    /** null = derived (`retainHours` x 7, 1-8760). */
+    snapshotTtlHours: z.number().nullable(),
+    /** null = no per-workspace cost cap. */
+    maxCostUsd: z.number().nullable(),
+    /** `execution.sandbox.egress.allow`; empty = no operator ceiling. */
+    egressAllow: z.array(z.string()),
+    region: z.string().nullable(),
+    template: z.string().nullable(),
+    cpu: z.number(),
+    memoryMb: z.number(),
+    /** `execution.sandbox.env.<NAME>` -> redacted preview; write-only on update. */
+    envPreviews: z.record(z.string(), z.string().nullable()),
+  }),
   /** `cron.maxParallelJobs` — concurrent cron firings; null = uncapped. */
   cronMaxParallelJobs: z.number().nullable(),
   /** `toolLoop.*` — soft-warn tiers below the hard per-turn caps. Null = no

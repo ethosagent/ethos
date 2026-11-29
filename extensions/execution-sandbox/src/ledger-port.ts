@@ -1,0 +1,169 @@
+// The ledger port (plan 07 D5 and Task 2.3, plan 08 Task 0.5): one row per
+// workspace key, fenced by its holder (a goal run lease, or
+// `process:<pid>:<boot>`). Declared here by its one consumer, the lifecycle
+// manager, which is the only writer (plan 08 S4). Two implementations run
+// the shared `ledgerPortSuite`: `createMemoryLedger` (./memory-ledger) and
+// `SQLiteSandboxLedger` (@ethosagent/sandbox-ledger). Synchronous, because
+// the SQLite shim is.
+
+import type { HibernateMode } from '@ethosagent/types';
+
+export type SandboxState =
+  | 'creating'
+  | 'running'
+  | 'hibernating'
+  | 'hibernated'
+  | 'restoring'
+  | 'destroying'
+  | 'destroyed'
+  | 'lost'
+  | 'error';
+
+export interface SandboxRow {
+  workspaceKey: string;
+  provider: string;
+  providerSandboxId: string | null;
+  state: SandboxState;
+  snapshotRef: string | null;
+  snapshotMode: HibernateMode | null;
+  snapshotExpiresAt: number | null;
+  holder: string | null;
+  holderHeartbeatAt: number | null;
+  region: string | null;
+  template: string;
+  cpu: number;
+  memoryMb: number;
+  createdAt: number;
+  lastExecAt: number | null;
+  /** 1 once any exec in this box carried a bound secret (plan 07 D8). */
+  secretEpoch: number;
+  retainUntil: number | null;
+  pinned: boolean;
+}
+
+export type NewSandboxRow = Pick<
+  SandboxRow,
+  'workspaceKey' | 'provider' | 'template' | 'cpu' | 'memoryMb' | 'createdAt'
+> &
+  Partial<Pick<SandboxRow, 'holder' | 'holderHeartbeatAt' | 'region'>>;
+
+/** Fields a transition or patch may set. `workspaceKey`, `provider`, `createdAt` never change. */
+export type SandboxRowPatch = Partial<
+  Omit<SandboxRow, 'workspaceKey' | 'provider' | 'createdAt' | 'state'>
+>;
+
+export interface SandboxInterval {
+  id: number;
+  workspaceKey: string;
+  startedAt: number;
+  endedAt: number | null;
+  cause: string;
+  vcpu: number;
+  memoryMb: number;
+}
+
+export interface SandboxEvent {
+  workspaceKey: string;
+  kind: string;
+  durationMs: number | null;
+  ok: boolean;
+  detail: string | null;
+  createdAt: number;
+}
+
+export interface SeedSnapshotRow {
+  provider: string;
+  urlHash: string;
+  commitSha: string;
+  snapshotRef: string;
+  createdAt: number;
+  expiresAt: number | null;
+}
+
+export interface SandboxLedgerPort {
+  /** A random id created once and persisted; tags every box this deployment creates. */
+  deploymentId(): string;
+  getByKey(key: string): SandboxRow | null;
+  /** The live (not destroyed) row whose box has this provider id. */
+  findByProviderId(provider: string, providerSandboxId: string): SandboxRow | null;
+  /** Insert a `creating` row. False when the key already has a row. */
+  insertCreating(row: NewSandboxRow): boolean;
+  /**
+   * Take the holder slot: succeeds when it is free, already ours, or its
+   * heartbeat is older than `staleMs`. One conditional write.
+   */
+  claim(key: string, holder: string, staleMs: number, now: number): boolean;
+  /** Refresh our heartbeat; false when we no longer hold the row. */
+  heartbeat(key: string, holder: string, now: number): boolean;
+  /** `heartbeat` for every `[key, holder]` in one write batch; returns the keys no longer held. */
+  heartbeatMany(held: ReadonlyArray<readonly [string, string]>, now: number): string[];
+  /**
+   * CAS on state (and holder, when given): moves `from` → `to` and applies
+   * `patch` in the same write. `holder === undefined` skips the holder check.
+   */
+  transition(
+    key: string,
+    holder: string | undefined,
+    from: readonly SandboxState[],
+    to: SandboxState,
+    patch?: SandboxRowPatch,
+  ): boolean;
+  /** Unconditional field update (last exec time, secret epoch, pin). */
+  patch(key: string, patch: SandboxRowPatch): void;
+  /** Throws when the key already has an open interval: intervals never overlap. */
+  openInterval(key: string, startedAt: number, cause: string, vcpu: number, memoryMb: number): void;
+  /** Close the open interval, if any. */
+  closeInterval(key: string, endedAt: number): void;
+  intervals(key: string): SandboxInterval[];
+  /** The open interval's `startedAt`, or null when none is open. */
+  openIntervalStart(key: string): number | null;
+  /** Rows in any of `states` (of `provider`, when given), ordered by `created_at`, then insertion order. */
+  listByState(states: readonly SandboxState[], provider?: string): SandboxRow[];
+  recordEvent(event: SandboxEvent): void;
+  events(key: string): SandboxEvent[];
+  /** The unexpired seed snapshot for (provider, url hash, commit), if any. */
+  seedSnapshot(
+    provider: string,
+    urlHash: string,
+    commitSha: string,
+    now: number,
+  ): SeedSnapshotRow | null;
+  recordSeedSnapshot(row: SeedSnapshotRow): void;
+  expiredSeedSnapshots(now: number, provider?: string): SeedSnapshotRow[];
+  deleteSeedSnapshot(provider: string, urlHash: string, commitSha: string): void;
+  setRetainUntil(key: string, at: number | null): void;
+  /** Not-destroyed rows (of `provider`, when given) whose `retain_until` is at or before `now`, oldest first. */
+  dueForDestroy(now: number, provider?: string): SandboxRow[];
+}
+
+/** Thrown by `openInterval` when an interval is already open for the key. */
+export class SandboxIntervalOpenError extends Error {
+  readonly code = 'SANDBOX_INTERVAL_OPEN';
+  constructor(readonly workspaceKey: string) {
+    super(`workspace ${workspaceKey} already has an open interval; intervals never overlap`);
+    this.name = 'SandboxIntervalOpenError';
+  }
+}
+
+export function newRow(row: NewSandboxRow): SandboxRow {
+  return {
+    workspaceKey: row.workspaceKey,
+    provider: row.provider,
+    providerSandboxId: null,
+    state: 'creating',
+    snapshotRef: null,
+    snapshotMode: null,
+    snapshotExpiresAt: null,
+    holder: row.holder ?? null,
+    holderHeartbeatAt: row.holderHeartbeatAt ?? null,
+    region: row.region ?? null,
+    template: row.template,
+    cpu: row.cpu,
+    memoryMb: row.memoryMb,
+    createdAt: row.createdAt,
+    lastExecAt: null,
+    secretEpoch: 0,
+    retainUntil: null,
+    pinned: false,
+  };
+}

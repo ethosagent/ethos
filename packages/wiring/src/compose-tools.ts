@@ -120,6 +120,7 @@ import { composeDesktop } from './compose-desktop';
 import { composeInitiativeChat } from './compose-initiatives';
 import { hasHostApprovalGate, TERMINAL_CHECKED_TOOLS } from './danger-predicate';
 import type { DisposerStack } from './disposer-stack';
+import { resolveExecRefusal } from './exec-refusal';
 import { ensureFsReachDirs } from './fs-reach-dirs';
 import { goalRoomAudience } from './goal-audience';
 import {
@@ -146,9 +147,9 @@ import {
   constitutionForbidsLocal,
   formatSshTarget,
   hasExecTool,
-  LOCAL_FALLBACK_REFUSAL,
   resolveExecutionPosture,
 } from './resolve-execution-posture';
+import { sandboxRouteBackend } from './sandbox-workload-router';
 import { applySkillPassthrough, deriveSkillPassthrough } from './skill-passthrough';
 import type { WiringContext } from './types';
 import { scanUiTemplates } from './ui-templates';
@@ -156,6 +157,8 @@ import type { UsageMeter } from './usage-meter';
 import { resolveSipTrunkClient } from './voice-stack';
 import { worldBuildBindings } from './world-build-bindings';
 import { createWorldRuntime, type WorldRuntime } from './worlds';
+
+export { resolveExecRefusal } from './exec-refusal';
 
 // ---------------------------------------------------------------------------
 // WEB_PROMPT — kept here since platformPrompts is also assembled here
@@ -736,62 +739,7 @@ export async function resolveSshExecutionBackend(input: {
   }
 }
 
-/**
- * The refusal a `none` posture speaks with. Its own sentence, in the dialect the
- * other postures already use (`process tools are not routed over ssh in v1`, the
- * resolver's `sshRefused.message`) — never the tools' built-in Docker sentence,
- * which would blame a missing sandbox for a personality that declared it does
- * not run commands at all.
- */
-const POSTURE_NONE_REFUSAL =
-  'execution posture "none": this personality has no execution backend and does not run commands';
-
-/**
- * What a personality's posture says about running commands on THIS host, and —
- * when the posture has its own words for a refusal — what to say. Exported so
- * the decision is testable on its own: `composeAllTools` needs a whole
- * `InfrastructureResult` to call, and this is the gate that decides whether a
- * shell opens.
- *
- * Three postures refuse:
- *   - `none` — the personality declares that it does not run commands at all.
- *     `execution: none` is loadable from a personality's `config.yaml` and
- *     documented as "execution refused", so falling through to the host
- *     `ScopedProcess` would make the field grant precisely what it denies. Every
- *     other reader of the posture already treats `none` as refusal
- *     (`createCheckRunExec` returns no route; the character sheet's G-EXEC row
- *     reads `n/a`) — this gate was the one that disagreed. It refuses
- *     unconditionally: no backend is ever resolved at this posture, so there is
- *     no wiring for a `backendWired` argument to excuse.
- *   - `docker` with no backend (disableDocker / daemon down) AND a constitution
- *     that forbids the `local` host fallback — the resolver leaves the posture
- *     `docker` with a `dockerAbsent` hard-fail.
- *   - `ssh` with no backend — the personality required `execution: remote` and
- *     this deployment could not honour it, either because nothing is configured
- *     or because the constitution forbids the un-sandboxed remote-host trust
- *     ssh provides. A `remote` requirement never resolves to the host, whatever
- *     the constitution permits, so an `ssh` posture arriving here unwired means
- *     refusal, never silent host.
- *
- * `message: undefined` means the posture has no wording of its own and the
- * tools’ built-in Docker sentence is the right one. The ssh refusals carry the
- * resolver’s own explanation (`sshRefused.message`), because the Docker sentence
- * names Docker, which under an ssh posture is simply false.
- */
-export function resolveExecRefusal(
-  posture: ExecutionPosture,
-  backendWired: boolean,
-): { forbidden: boolean; message?: string } {
-  if (posture.backend === 'none') return { forbidden: true, message: POSTURE_NONE_REFUSAL };
-  const forbidden = (posture.backend === 'docker' || posture.backend === 'ssh') && !backendWired;
-  // D3 — a refused docker→local downgrade names the key that would allow it.
-  const message =
-    posture.sshRefused?.message ??
-    (posture.dockerAbsent?.consentForbiddenReason === LOCAL_FALLBACK_REFUSAL
-      ? LOCAL_FALLBACK_REFUSAL
-      : undefined);
-  return message !== undefined ? { forbidden, message } : { forbidden };
-}
+// `resolveExecRefusal` lives in ./exec-refusal (re-exported above).
 
 /**
  * Per-turn execution routing — the resolution every execution-bearing tool
@@ -844,6 +792,8 @@ export interface ExecutionRoutingInput {
   docker?: { cpu?: number; diskMb?: number; image?: string };
   /** `execution.ssh.*` — the one remote target this deployment knows. */
   ssh?: NonNullable<ExecutionBackendConfig['ssh']>;
+  /** Cloud sandboxes (plan 08, `composeSandbox`); absent → no personality routes to one. */
+  sandbox?: import('./compose-sandbox').SandboxRuntime;
   /**
    * Containerized-detection signals. Defaults to probing `process.env` plus the
    * real `/.dockerenv` and `/proc/1/cgroup`, which is what every deployment
@@ -926,6 +876,8 @@ const UNKNOWN_PERSONALITY_REFUSAL =
  * refusal, whatever the constitution says.
  */
 const processSshUnsupported = 'process tools are not routed over ssh in v1';
+/** D17 (plan 07) — same reason, for a cloud sandbox. */
+const processSandboxUnsupported = 'process tools are not routed to a cloud sandbox in v1';
 
 export async function createExecutionRouting(
   input: ExecutionRoutingInput,
@@ -941,9 +893,11 @@ export async function createExecutionRouting(
   //   - posture `local`/`none`           → host ScopedProcess (honest);
   //   - posture `docker` + NO backend    → host execution FORBIDDEN: exec tools
   //     become `not_available` rather than silently running on the host.
-  const postureFor = (person: PersonalityConfig): ExecutionPosture =>
+  await input.sandbox?.primeConfigured();
+  const postureFor = (person: PersonalityConfig, ignoreSandbox = false): ExecutionPosture =>
     resolveExecutionPosture({
       personality: person,
+      ...(input.sandbox && !ignoreSandbox ? { sandbox: input.sandbox.postureInput() } : {}),
       ...(constitution ? { constitution } : {}),
       containerized: {
         ...(input.containerized ?? { env: process.env }),
@@ -993,7 +947,14 @@ export async function createExecutionRouting(
     });
   }
 
-  async function buildBackendFor(p: ExecutionPosture): Promise<ExecutionBackend | undefined> {
+  async function buildBackendFor(
+    p: ExecutionPosture,
+    person: PersonalityConfig,
+  ): Promise<ExecutionBackend | undefined> {
+    if (p.backend === 'sandbox') {
+      const normal = () => buildBackendFor(postureFor(person, true), person);
+      return sandboxRouteBackend(input.sandbox, p, normal, backendCache);
+    }
     if (p.backend === 'docker') {
       if (input.disableDocker || p.dockerAbsent) return undefined;
       const cached = backendCache.get('docker');
@@ -1045,7 +1006,7 @@ export async function createExecutionRouting(
   // at boot keeps an unreachable target or an unbuildable daemon a loud startup
   // failure rather than a mid-turn surprise.
   const posture = postureFor(activePerson);
-  const backend = await buildBackendFor(posture);
+  const backend = await buildBackendFor(posture, activePerson);
 
   async function resolveTurn(
     personalityId: string | undefined,
@@ -1059,7 +1020,7 @@ export async function createExecutionRouting(
     }
     const turnPosture = postureFor(person);
     try {
-      const turnBackend = await buildBackendFor(turnPosture);
+      const turnBackend = await buildBackendFor(turnPosture, person);
       return {
         person,
         posture: turnPosture,
@@ -1095,6 +1056,13 @@ export async function createExecutionRouting(
           personality: turn.person,
           hostExecForbidden: true,
           hostExecForbiddenMessage: processSshUnsupported,
+        };
+      }
+      if (kind === 'process' && turn.posture.backend === 'sandbox') {
+        return {
+          personality: turn.person,
+          hostExecForbidden: true,
+          hostExecForbiddenMessage: processSandboxUnsupported,
         };
       }
       const turnRefusal = resolveExecRefusal(turn.posture, turn.backend !== undefined);
@@ -1338,6 +1306,7 @@ export async function composeAllTools(
     activePerson,
     ...(infra.constitution ? { constitution: infra.constitution } : {}),
     registry: infra.executionBackends,
+    sandbox: infra.sandboxRuntime,
     secrets: config.secretsResolver ?? NOOP_SECRETS,
     logger: log,
     substitutionVars: { ethosHome: dataDir, cwd: wiringCtx.workingDir },

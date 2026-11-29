@@ -297,7 +297,50 @@ const ExecutionProbeSshOutput = z.object({
 export type ExecutionProbeResult = z.infer<typeof ExecutionProbeSshOutput>;
 export type ExecutionProbeState = z.infer<typeof ExecutionProbeStateSchema>;
 
+// ---------------------------------------------------------------------------
+// Sandbox providers (plan 08-sandbox-providers Task 0.10)
+//
+// What Settings › Execution › Sandbox offers in its provider select, and what its controls
+// are disabled from. `capabilities` is `SandboxCapabilities` (packages/types) on the wire;
+// `apps/web-api/src/services/sandbox-providers.service.ts` assigns the type to this schema at
+// compile time, so a capability field added to the type fails the build until it is listed here.
+// ---------------------------------------------------------------------------
+
+const SandboxCapabilitiesSchema = z.object({
+  provider: z.string(),
+  hibernate: z.enum(['none', 'filesystem', 'memory']),
+  resumeIdentity: z.enum(['same', 'new']),
+  snapshotTtlMs: z.number().nullable(),
+  snapshot: z.boolean(),
+  egress: z.enum(['none', 'onoff', 'cidr', 'domain', 'cidr+domain']),
+  egressLive: z.boolean(),
+  stdin: z.boolean(),
+  ports: z.enum(['none', 'tunnel', 'public-url']),
+  fork: z.boolean(),
+  gpu: z.boolean(),
+  /** A list of region ids, or `unpinnable` (a pin is refused) or `operator` (self-hosted). */
+  regions: z.union([z.array(z.string()), z.enum(['unpinnable', 'operator'])]),
+  selfHosted: z.boolean(),
+  maxSessionMs: z.number().nullable(),
+  idleBackstop: z.enum(['pause', 'stop', 'terminate', 'none']),
+  credentialProxy: z.boolean(),
+});
+
+const SandboxProviderEntrySchema = z.object({
+  name: z.string(),
+  /** `isAvailable()` at listing time: credentials present and the vendor reachable enough to try. */
+  available: z.boolean(),
+  capabilities: SandboxCapabilitiesSchema,
+  /** `builtin` ships with Ethos, `dev` is registered only by a dev flag, `plugin` is `<pluginId>/<name>`. */
+  source: z.enum(['builtin', 'dev', 'plugin']),
+});
+
+const SandboxProvidersOutput = z.array(SandboxProviderEntrySchema);
+
+export type SandboxProviderEntry = z.infer<typeof SandboxProviderEntrySchema>;
+
 /** @experimental */
 export const execution = {
   probeSsh: oc.output(ExecutionProbeSshOutput),
+  sandboxProviders: oc.output(SandboxProvidersOutput),
 };

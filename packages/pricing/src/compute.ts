@@ -1,0 +1,101 @@
+// Compute rates for cloud sandbox providers (plan 07 D14, plan 08 Task 0.8):
+// one table and one estimator, so active sandbox seconds become USD in one
+// place. Rates are per vCPU-second and per GiB-second of memory.
+//
+// `source` says how a rate was obtained: `vendor` (read on the vendor's
+// pricing page on `asOf`), `secondary` (a secondary source; flagged until a
+// vendor page confirms it), `local` (nothing bills: $0 is the true answer).
+// A provider with no row — Vercel, AgentCore, Fly Machines and every plugin
+// provider until plan 08 Task 3.6 — prices at $0 with `basis: 'unknown'`,
+// reported once per provider per process.
+
+import type { CostEstimate } from './index';
+
+export interface ComputeRate {
+  provider: string;
+  vcpuSecondUsd: number;
+  gibSecondUsd: number;
+  asOf: string;
+  source: 'vendor' | 'secondary' | 'local';
+  url?: string;
+}
+
+const HOUR = 3600;
+
+export const COMPUTE_PRICING: readonly ComputeRate[] = [
+  {
+    provider: 'e2b',
+    vcpuSecondUsd: 0.000014,
+    gibSecondUsd: 0.0000045,
+    asOf: '2026-11-27',
+    source: 'vendor',
+    url: 'https://e2b.dev/pricing',
+  },
+  {
+    provider: 'daytona',
+    vcpuSecondUsd: 0.0504 / HOUR,
+    gibSecondUsd: 0.0162 / HOUR,
+    asOf: '2026-11-27',
+    source: 'vendor',
+    url: 'https://www.daytona.io/pricing',
+  },
+  {
+    // ≈ $0.1419 per physical core-hour; one core is two vCPUs.
+    provider: 'modal',
+    vcpuSecondUsd: 0.1419 / 2 / HOUR,
+    gibSecondUsd: 0.024 / HOUR,
+    asOf: '2026-11-27',
+    source: 'secondary',
+    url: 'https://modal.com/pricing',
+  },
+  { provider: 'fake', vcpuSecondUsd: 0, gibSecondUsd: 0, asOf: '2026-11-29', source: 'local' },
+];
+
+export interface ComputeUsage {
+  vcpu: number;
+  memGiB: number;
+  seconds: number;
+}
+
+export function findComputeRate(provider: string): ComputeRate | undefined {
+  return COMPUTE_PRICING.find((r) => r.provider === provider);
+}
+
+export function estimateComputeCost(provider: string, usage: ComputeUsage): CostEstimate {
+  const rate = findComputeRate(provider);
+  if (!rate) {
+    reportUnknownCompute(provider);
+    return { costUsd: 0, basis: 'unknown' };
+  }
+  if (rate.source === 'local') return { costUsd: 0, basis: 'local' };
+  const costUsd =
+    (usage.vcpu * rate.vcpuSecondUsd + usage.memGiB * rate.gibSecondUsd) * usage.seconds;
+  return { costUsd, basis: 'priced' };
+}
+
+// One report per unpriced provider per process, through a sink the
+// composition root registers (the same shape as `setUnknownModelReporter`).
+export type UnknownComputeReporter = (provider: string) => void;
+
+let computeReporter: UnknownComputeReporter | undefined;
+const reportedProviders = new Set<string>();
+
+export function setUnknownComputeReporter(fn: UnknownComputeReporter | undefined): void {
+  computeReporter = fn;
+}
+
+/** Test seam — forget which providers have been reported in this process. */
+export function resetUnknownComputeReports(): void {
+  reportedProviders.clear();
+}
+
+function reportUnknownCompute(provider: string): void {
+  const sink = computeReporter;
+  if (!sink || reportedProviders.has(provider)) return;
+  reportedProviders.add(provider);
+  try {
+    sink(provider);
+  } catch {
+    // Fail-open: a throwing sink must never break pricing a workspace.
+  }
+}

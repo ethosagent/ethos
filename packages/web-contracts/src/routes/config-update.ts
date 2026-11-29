@@ -8,6 +8,7 @@ import {
   RetentionSubkeySchema,
   WebhookUpdateSchema,
 } from './_shared';
+import { SandboxBounds as B, SandboxEnvNameRegex, SandboxMaxCostUsd } from './config-sandbox';
 import {
   VoiceBargeInTuningUpdateSchema,
   VoiceBotUpdateSchema,
@@ -19,6 +20,20 @@ import {
   VoiceTrunkCodecSchema,
   VoiceTrunkProviderSchema,
 } from './config-voice';
+
+// Mirrors of `sandboxProviderNameError` and `sandboxHostError` in `@ethosagent/config`
+// (web-contracts cannot import it; apps/web-api calls the originals as well). The bounds and
+// the env-name grammar come from ./config-sandbox.
+const SandboxProviderName = z.string().regex(/^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)?$/);
+const SandboxHost = z
+  .string()
+  .max(253)
+  .regex(
+    /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/,
+  );
+const SandboxEnvName = z.string().regex(SandboxEnvNameRegex);
+const bounded = (b: { min: number; max: number }) => z.number().int().min(b.min).max(b.max);
+const PersonalityIdKey = z.string().regex(/^[A-Za-z0-9][\w-]*$/);
 
 // For the Settings-page additions below, every scalar accepts `null` meaning
 // "delete the config.yaml key and fall back to the built-in default" —
@@ -515,6 +530,34 @@ export const ConfigUpdateInput = z.object({
           retainDays: z.number().int().min(1).max(3650).nullable().optional(),
         })
         .optional(),
+    })
+    .optional(),
+  /**
+   * `execution.remote` and `execution.sandbox.*`. Per-field merge; null clears one key so its
+   * default applies again. Bounds mirror `buildSandbox` / `SANDBOX_BOUNDS` in
+   * `@ethosagent/config`, which clamps rather than refuses, so the server refuses here instead
+   * of silently writing a value the next start would change. `env` is write-only: a value is
+   * vaulted at `execution/sandbox/env/<NAME>`, an empty string keeps the stored one, null
+   * removes the variable and its vault entry.
+   */
+  executionSandbox: z
+    .object({
+      remote: z.enum(['ssh', 'sandbox']).nullable().optional(),
+      provider: SandboxProviderName.nullable().optional(),
+      /** Per-personality provider; null removes that personality's override. */
+      for: z.record(PersonalityIdKey, SandboxProviderName.nullable()).optional(),
+      idleMinutes: bounded(B.idleMinutes).nullable().optional(),
+      backstopExtraMinutes: bounded(B.backstopExtraMinutes).nullable().optional(),
+      retainHours: bounded(B.retainHours).nullable().optional(),
+      snapshotTtlHours: bounded(B.snapshotTtlHours).nullable().optional(),
+      maxCostUsd: z.number().positive().max(SandboxMaxCostUsd).nullable().optional(),
+      /** The whole operator allowlist; null or empty removes the ceiling. */
+      egressAllow: z.array(SandboxHost).max(100).nullable().optional(),
+      region: z.string().nullable().optional(),
+      template: z.string().nullable().optional(),
+      cpu: bounded(B.cpu).nullable().optional(),
+      memoryMb: bounded(B.memoryMb).nullable().optional(),
+      env: z.record(SandboxEnvName, z.string().nullable()).optional(),
     })
     .optional(),
   /** `cron.maxParallelJobs`; null clears the cap. */
