@@ -13,11 +13,7 @@ const neverAborted = new AbortController().signal;
 function sha256CounterRng(seed: string): () => number {
   let counter = 0;
   return () => {
-    const hash = createHash('sha256')
-      .update(seed)
-      .update('\0')
-      .update(String(counter++))
-      .digest();
+    const hash = createHash('sha256').update(seed).update('\0').update(String(counter++)).digest();
     return hash.readUInt32BE(0) / 0x1_0000_0000;
   };
 }
@@ -67,10 +63,10 @@ export async function runPool<T>(
           } catch {
             // A throwing fn must not stop the pool.
           }
-        } finally {
-          sem.release();
           settled++;
           opts.onSettled?.(settled, total);
+        } finally {
+          sem.release();
         }
       })(),
     );

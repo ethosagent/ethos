@@ -63,6 +63,56 @@ describe('runPool', () => {
     expect(finished).toEqual([1]);
   });
 
+  it('onSettled done matches fn calls when aborted mid-run', async () => {
+    const ac = new AbortController();
+    const items = [1, 2, 3, 4, 5];
+    let fnCalls = 0;
+    let lastSettledDone = 0;
+    let unblockFirst: (() => void) | undefined;
+
+    const poolPromise = runPool(
+      items,
+      async (item) => {
+        fnCalls++;
+        if (item === 1) {
+          ac.abort();
+          await new Promise<void>((resolve) => {
+            unblockFirst = resolve;
+          });
+        }
+      },
+      {
+        concurrency: 1,
+        signal: ac.signal,
+        onSettled: (done, total) => {
+          lastSettledDone = done;
+          expect(done).toBe(fnCalls);
+          expect(done).toBeLessThan(total);
+        },
+      },
+    );
+
+    await new Promise<void>((resolve) => {
+      const tick = () => {
+        if (unblockFirst) {
+          unblockFirst();
+          resolve();
+        } else {
+          setImmediate(tick);
+        }
+      };
+      tick();
+    });
+
+    const result = await poolPromise;
+
+    expect(result.stopped).toBe(true);
+    expect(result.started).toBe(1);
+    expect(result.started).toBeLessThan(items.length);
+    expect(lastSettledDone).toBe(fnCalls);
+    expect(fnCalls).toBe(1);
+  });
+
   it('seeded order is deterministic across calls and differs between seeds', async () => {
     const items = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
