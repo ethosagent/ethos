@@ -54,7 +54,7 @@ The desktop is a Linux session in a container with no network by default. You se
 
 No tool launches an app. Right-click the empty desktop: the menu offers a terminal emulator and a web browser. In the terminal, type the program name followed by `&` and press Return, for example `mousepad &`.
 
-To browse, open the terminal from the root menu and run `ethos-browser https://example.com &`, then press Return. Chromium and Firefox are installed; use `ethos-browser`, not a bare `chromium`.
+To open a web page, run `ethos-browser <url>` (Chromium, already routed through the proxy): pick "Web browser (Chromium)" in the right-click menu or run `ethos-browser https://example.com &` in a terminal. Do not launch other browsers unless asked.
 
 When a page needs the user's credentials, a login, a CAPTCHA, or 2FA, never type credentials. Call `desktop_request_takeover` with a clear reason, wait, then take a fresh screenshot and continue.
 

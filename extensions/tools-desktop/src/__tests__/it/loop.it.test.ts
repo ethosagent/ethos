@@ -43,9 +43,9 @@ const TEXT = 'hello from the ethos loop';
 
 const SCRIPT: Step[] = [
   { name: 'desktop_screenshot', args: {} },
-  // Openbox root menu: first entry "Terminal emulator" sits 11 px below the click point.
+  // Openbox root menu: entries are 22 px tall: "Web browser (Chromium)" is 11 px below the click point, "Terminal" 33 px.
   { name: 'desktop_click', args: { x: 600, y: 400, button: 'right', effect: 'none' } },
-  { name: 'desktop_click', args: { x: 650, y: 411, effect: 'none' } },
+  { name: 'desktop_click', args: { x: 650, y: 433, effect: 'none' } },
   { name: 'desktop_wait', args: { seconds: 2, effect: 'none' } },
   { name: 'desktop_type', args: { text: 'mousepad &\n', effect: 'none' } },
   { name: 'desktop_wait', args: { seconds: 5, effect: 'none' } },

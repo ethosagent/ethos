@@ -134,7 +134,7 @@ Each guarantee and the test that pins it: [tools-desktop GUARANTEES](https://git
    <session-id>      running  1     4      12s ago
    ```
 
-2. Ask the personality to open the terminal from the desktop menu and type `echo hello`. The chat shows a screenshot after each step.
+2. Ask the personality to open the terminal from the desktop right-click menu (the first entry, "Web browser (Chromium)", opens Chromium) and type `echo hello`. The chat shows a screenshot after each step.
 3. Ask it to click a button labelled Send. An approval prompt appears with a reason such as `desktop_click target reads 'Send'`.
 
 ## Troubleshoot

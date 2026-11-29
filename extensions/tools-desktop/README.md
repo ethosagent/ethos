@@ -26,8 +26,8 @@ injection. Setup and the user-facing guide: `docs/content/using/how-to/give-an-a
 Every screen tool returns the status line, the OCR text (at most 6000 characters, marked
 `[screen text via OCR; may be incomplete]`) and `[screenshot: desktop step N]`, with the PNG in
 `ToolResult.images` and `structured._uiType: 'desktop_frame'`. Pinned by `src/__tests__/tools.test.ts`.
-No tool starts an application: an agent right-clicks the empty desktop, opens the terminal from the
-Openbox menu and types the program name (see the `computer-use/desktop-operator` skill in
+No tool starts an application: an agent right-clicks the empty desktop and picks "Web browser (Chromium)" or
+"Terminal" from the Openbox menu (`image/openbox-menu.xml`) (see the `computer-use/desktop-operator` skill in
 `skills/computer-use/desktop-operator/SKILL.md`).
 
 ## Build the image

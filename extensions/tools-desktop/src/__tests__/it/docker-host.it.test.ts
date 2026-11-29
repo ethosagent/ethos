@@ -130,6 +130,15 @@ describe.skipIf(!dockerAvailable || !enabled)(
       expect(field(r, 'size')).toBe(5);
     });
 
+    it('ships an Openbox root menu that lists ethos-browser first', () => {
+      const xml = execFileSync('docker', ['exec', name, 'cat', '/etc/xdg/openbox/menu.xml'], {
+        encoding: 'utf8',
+      });
+      const commands = [...xml.matchAll(/<command>([^<]+)<\/command>/g)].map((m) => m[1]);
+      expect(commands[0]).toBe('/usr/local/bin/ethos-browser');
+      expect(commands[1]).toBe('xterm');
+    });
+
     it('runs with no network, no mounts and no published ports', () => {
       const inspect = JSON.parse(execFileSync('docker', ['inspect', name], { encoding: 'utf8' }));
       const c = inspect[0];

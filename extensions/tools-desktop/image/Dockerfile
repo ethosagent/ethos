@@ -40,6 +40,8 @@ COPY image/firefox-policies.json /usr/lib/firefox-esr/distribution/policies.json
 COPY image/chromium-policies.json /etc/chromium/policies/managed/ethos.json
 COPY image/ethos-browser.sh /usr/local/bin/ethos-browser
 RUN chmod 0755 /usr/local/bin/ethos-browser
+# Openbox reads /etc/xdg/openbox/menu.xml when the user has no ~/.config/openbox/menu.xml: Chromium first.
+COPY image/openbox-menu.xml /etc/xdg/openbox/menu.xml
 COPY dist/desktopd.js /opt/ethos/desktopd.js
 COPY image/desktop-init.sh /usr/local/bin/desktop-init
 RUN chmod 0755 /usr/local/bin/desktop-init
