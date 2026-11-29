@@ -1,8 +1,9 @@
 import type { AtroposRecord, AtroposUsage, BatchTask } from '@ethosagent/batch-runner';
-import { addUsage, ATROPOS_SCHEMA_VERSION } from '@ethosagent/batch-runner';
-import type { AgentLoop } from '@ethosagent/core';
+import { ATROPOS_SCHEMA_VERSION, addUsage } from '@ethosagent/batch-runner';
+import type { AgentEvent, AgentLoop } from '@ethosagent/core';
 import type { Storage } from '@ethosagent/types';
 import { answerSuffix } from '@ethosagent/types';
+import { collectDryRunPlan } from './dry-run-plan';
 import {
   containsScorer,
   exactMatchScorer,
@@ -142,6 +143,7 @@ export class EvalRunner {
     let usage: AtroposUsage | null = null;
     let escalations = 0;
     let errorMsg: string | undefined;
+    const events: AgentEvent[] = [];
 
     try {
       // audience: private-by-design (synthetic eval tasks)
@@ -149,7 +151,9 @@ export class EvalRunner {
         sessionKey,
         personalityId: task.personalityId,
         ...(this.options.tierOverride ? { tierOverride: this.options.tierOverride } : {}),
+        ...(this.options.runOptions ?? {}),
       })) {
+        events.push(event);
         switch (event.type) {
           case 'text_delta':
             text += event.text;
@@ -201,6 +205,14 @@ export class EvalRunner {
       skill_files_used: skillFilesUsed,
       escalations,
       ...(errorMsg ? { error: errorMsg } : {}),
+    });
+
+    const toolNames = collectDryRunPlan(events).map((call) => call.toolName);
+    this.options.onTaskResult?.({
+      taskId: task.id,
+      score,
+      toolNames,
+      costUsd: usage?.estimated_cost_usd ?? null,
     });
 
     return { score };

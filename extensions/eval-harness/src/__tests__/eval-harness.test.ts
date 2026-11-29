@@ -313,4 +313,108 @@ describe('EvalRunner', () => {
     expect(stats.passed).toBe(0);
     expect(stats.failed).toBe(1);
   });
+
+  it('spreads EvalRunOptions.runOptions into loop.run', async () => {
+    const outputPath = join(testDir, 'out-runopts.jsonl');
+    let captured: Record<string, unknown> = {};
+    const loop = {
+      run: async function* (_prompt: string, opts: Record<string, unknown>) {
+        captured = { ...opts };
+        yield { type: 'done', text: '42', turnCount: 1 } as AgentEvent;
+      },
+    } as unknown as AgentLoop;
+    const runner = new EvalRunner(loop, {
+      concurrency: 1,
+      outputPath,
+      defaultScorer: 'contains',
+      storage: new FsStorage(),
+      runOptions: { dryRun: true, dryRunMaxToolCalls: 5, temperature: 0 },
+    });
+
+    await runner.run(
+      [{ id: 't1', prompt: 'x' }],
+      parseExpectedJsonl('{"id":"t1","expected":"42"}'),
+    );
+
+    expect(captured).toMatchObject({
+      sessionKey: 'eval:t1',
+      dryRun: true,
+      dryRunMaxToolCalls: 5,
+      temperature: 0,
+    });
+  });
+
+  it('passes the same loop.run options when runOptions is omitted', async () => {
+    const outputPath = join(testDir, 'out-baseline.jsonl');
+    let captured: Record<string, unknown> = {};
+    const loop = {
+      run: async function* (_prompt: string, opts: Record<string, unknown>) {
+        captured = { ...opts };
+        yield { type: 'done', text: 'ok', turnCount: 1 } as AgentEvent;
+      },
+    } as unknown as AgentLoop;
+    const runner = new EvalRunner(loop, {
+      concurrency: 1,
+      outputPath,
+      defaultScorer: 'contains',
+      storage: new FsStorage(),
+    });
+
+    await runner.run(
+      [{ id: 't1', prompt: 'x', personalityId: 'eng' }],
+      parseExpectedJsonl('{"id":"t1","expected":"ok"}'),
+    );
+
+    expect(captured).toEqual({
+      sessionKey: 'eval:eng:t1',
+      personalityId: 'eng',
+    });
+  });
+
+  it('invokes onTaskResult with score, tool names, and cost', async () => {
+    const outputPath = join(testDir, 'out-cb.jsonl');
+    const loop = {
+      run: async function* () {
+        yield {
+          type: 'dry_run_summary',
+          plan: [{ toolName: 'read_file', args: { path: 'x' } }],
+          capped: 0,
+        } as AgentEvent;
+        yield {
+          type: 'usage',
+          inputTokens: 10,
+          outputTokens: 5,
+          estimatedCostUsd: 0.001,
+        } as AgentEvent;
+        yield { type: 'done', text: 'yes', turnCount: 1 } as AgentEvent;
+      },
+    } as unknown as AgentLoop;
+    const results: Array<{
+      taskId: string;
+      score: number;
+      toolNames: string[];
+      costUsd: number | null;
+    }> = [];
+    const runner = new EvalRunner(loop, {
+      concurrency: 1,
+      outputPath,
+      defaultScorer: 'contains',
+      storage: new FsStorage(),
+      onTaskResult: (result) => results.push(result),
+    });
+
+    await runner.run(
+      [{ id: 'cb1', prompt: 'test' }],
+      parseExpectedJsonl('{"id":"cb1","expected":"yes"}'),
+    );
+
+    expect(results).toEqual([
+      {
+        taskId: 'cb1',
+        score: 1,
+        toolNames: ['read_file'],
+        costUsd: 0.001,
+      },
+    ]);
+  });
 });
