@@ -157,9 +157,11 @@
       "BatchStats": "type",
       "BatchTask": "type",
       "CheckpointState": "type",
+      "PoolOptions": "type",
       "addUsage": "value",
       "parseTasksJsonl": "value",
       "readCheckpoint": "value",
+      "runPool": "value",
       "writeCheckpoint": "value"
     }
   },

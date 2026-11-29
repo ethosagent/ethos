@@ -3,7 +3,7 @@ import type { Storage } from '@ethosagent/types';
 import { answerSuffix } from '@ethosagent/types';
 import { AtroposWriter } from './atropos-writer';
 import { readCheckpoint, writeCheckpoint } from './checkpoint';
-import { Semaphore } from './semaphore';
+import { runPool } from './pool';
 import type {
   AtroposToolCall,
   AtroposToolResult,
@@ -39,36 +39,24 @@ export class BatchRunner {
       checkpoint.completedTaskIds.length === 0 && checkpoint.failedTaskIds.length === 0,
     );
 
-    let stopping = false;
+    const abort = new AbortController();
     const onSigterm = () => {
-      stopping = true;
+      abort.abort();
     };
     process.on('SIGTERM', onSigterm);
 
-    const sem = new Semaphore(this.options.concurrency);
-    const promises: Promise<void>[] = [];
+    await runPool(
+      pending,
+      async (task) => {
+        await this.runTask(task, writer, completed, failed);
+      },
+      {
+        concurrency: this.options.concurrency,
+        signal: abort.signal,
+        onSettled: () => onProgress?.(completed.size + failed.size, tasks.length),
+      },
+    );
 
-    for (const task of pending) {
-      if (stopping) break;
-
-      const p = (async () => {
-        await sem.acquire();
-        if (stopping) {
-          sem.release();
-          return;
-        }
-        try {
-          await this.runTask(task, writer, completed, failed);
-        } finally {
-          sem.release();
-          onProgress?.(completed.size + failed.size, tasks.length);
-        }
-      })();
-
-      promises.push(p);
-    }
-
-    await Promise.allSettled(promises);
     process.off('SIGTERM', onSigterm);
 
     return {
