@@ -42,6 +42,8 @@ import {
 } from '@ethosagent/config';
 import { createE2BSandboxProvider } from '@ethosagent/execution-e2b';
 import {
+  ActivityFeed,
+  type ActivityReader,
   ALL_SANDBOX_STATES,
   createSeedEngine,
   DefaultSandboxProviderRegistry,
@@ -49,6 +51,7 @@ import {
   type NetworkPolicy,
   providerMetrics,
   retentionFor,
+  type SandboxActivityEntry,
   SandboxExecutionBackend,
   SandboxIdleReaper,
   type SandboxLedgerPort,
@@ -342,6 +345,8 @@ export interface ComposeSandboxInput {
   clock?: () => number;
   /** Fired once per workspace that becomes `lost`. */
   onLost?: (key: string, reason: string) => void;
+  /** Fired once per lifecycle event the runtime's activity feed records (plan 08 Task 1.5.1). */
+  onEvent?: (key: string, entry: SandboxActivityEntry) => void;
 }
 
 export interface SandboxRuntime {
@@ -384,6 +389,15 @@ export interface SandboxRuntime {
   /** True while any manager has a lifecycle step in flight (the busy source). */
   transitioning(): boolean;
   orphanReaperFor(name: string): Promise<SandboxOrphanReaper>;
+  /**
+   * The runtime's one activity feed (plan 08 Task 1.5.1), shared by every manager; a key's row
+   * belongs to one provider, so its events come from that provider's manager only. A subscription
+   * made before any manager exists covers them all. Pinned by `__tests__/sandbox-admin.test.ts`
+   * ("a subscription made before any manager").
+   */
+  readonly activity: ActivityReader;
+  /** `execution.sandbox.env` as `NAME → SecretRef`: what an exec binds, so a reader can scrub it. */
+  readonly boundEnv: Readonly<Record<string, string>>;
   /** Stop every heartbeat and reaper, then close the ledger. Backends are the routing's to dispose. */
   dispose(): Promise<void>;
 }
@@ -411,6 +425,13 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
   let ledger: Promise<SandboxLedgerPort & { close?: () => void }> | undefined;
   let tick: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
+  // The runtime's one activity feed, handed to every manager: one seq for all providers, and a
+  // subscription made before any manager exists still receives the first manager's events.
+  const activity = new ActivityFeed({
+    bufferLines: () => policy.get().activityBufferLines,
+    ...(input.clock ? { clock: input.clock } : {}),
+    ...(input.onEvent ? { onLifecycle: input.onEvent } : {}),
+  });
 
   // Refused up front: a literal value would otherwise be looked up as a ref name.
   const envRefs: Record<string, string> = {};
@@ -524,6 +545,7 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
         ...(seed ? { seed } : {}),
         ...(input.clock ? { clock: input.clock } : {}),
         ...(input.onLost ? { onLost: input.onLost } : {}),
+        activity,
       });
       const orphan = new SandboxOrphanReaper({
         manager,
@@ -646,6 +668,8 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
       return build;
     },
     managers: () => [...managers.values()],
+    activity,
+    boundEnv: envRefs,
     builtManager: (name) => managers.get(name),
     async rows() {
       return (await openLedger()).listByState(ALL_SANDBOX_STATES);

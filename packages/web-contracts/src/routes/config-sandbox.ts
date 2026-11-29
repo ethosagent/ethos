@@ -23,6 +23,9 @@ export const SandboxMaxCostUsd = 1_000_000;
 /** An `execution.sandbox.env.<NAME>` variable name. */
 export const SandboxEnvNameRegex = /^[A-Z_][A-Z0-9_]*$/;
 
+/** `execution.sandbox.activity.bufferLines` bounds (mirror of `SANDBOX_ACTIVITY_BUFFER_LINES`). */
+export const SandboxActivityBufferLines = { min: 50, max: 5000 } as const;
+
 /** `execution.sandbox.seed.git.depth` bounds. */
 export const SandboxSeedDepth = { min: 1, max: 1000 } as const;
 

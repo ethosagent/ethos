@@ -59,6 +59,7 @@ import { personalitiesMcpExportRouter } from './personalities-mcp-export';
 import { platformsRouter } from './platforms';
 import { pluginsRouter } from './plugins';
 import { recipesRouter } from './recipes';
+import { sandboxesRouter } from './sandboxes';
 import { sharesRouter } from './shares';
 import { skillsRouter } from './skills';
 import { slashCommandsRouter } from './slash-commands';
@@ -153,6 +154,7 @@ export const apiRouter = {
   catalog: catalogRouter,
   backup: backupRouter,
   execution: executionRouter,
+  sandboxes: sandboxesRouter,
   desktop: desktopRouter,
   worlds: worldsRouter,
 };

@@ -65,6 +65,7 @@ export async function readExecutionSandbox(
     providers,
     providerPreviews,
     workloads: r.workloads,
+    activity: { bufferLines: r.activityBufferLines },
     seed: {
       url: r.seed?.url ?? null,
       ref: r.seed?.ref ?? 'main',
@@ -108,6 +109,7 @@ export function setExecutionSandbox(
   set('execution.sandbox.template', s.template);
   set('execution.sandbox.cpu', s.cpu);
   set('execution.sandbox.memoryMb', s.memoryMb);
+  set('execution.sandbox.activity.bufferLines', s.activity?.bufferLines);
   for (const [name, value] of Object.entries(s.env ?? {})) {
     const key = `execution.sandbox.env.${name}`;
     if (value === null) deleteKeys.push(key);

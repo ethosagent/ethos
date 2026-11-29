@@ -10,7 +10,7 @@
 // `lost` (`workspace_lost`) and is never recreated empty; other keys are
 // recreated and the next tool result says so.
 
-import { type ComputeUsage, estimateComputeCost } from '@ethosagent/pricing';
+import type { ComputeUsage } from '@ethosagent/pricing';
 import {
   type EgressPlan,
   type ExecChunk,
@@ -23,12 +23,33 @@ import {
   type SandboxSpec,
   workloadKindOf,
 } from '@ethosagent/types';
-import { activeSeconds as sumActive } from './cost';
-import { SandboxBudgetError, SandboxHolderError, SandboxWorkspaceLostError } from './errors';
+import {
+  ActivityFeed,
+  type ActivityReader,
+  type ActivityRecorder,
+  type SandboxActivityEntry,
+} from './activity-feed';
+import { boxSpec, handleOfRow } from './box-spec';
+import { intervalsCostUsd, activeSeconds as sumActive } from './cost';
+import {
+  errText,
+  isProviderError,
+  SandboxBudgetError,
+  SandboxHolderError,
+  SandboxWorkspaceLostError,
+} from './errors';
 import { collectExec } from './exec-stream';
-import { workspaceHash } from './hash';
+import { hibernateKeys } from './hibernate-all';
 import { KeyLanes } from './key-lanes';
-import type { SandboxLedgerPort, SandboxRow, SandboxState, SeedSnapshotRow } from './ledger-port';
+import {
+  ALL_SANDBOX_STATES,
+  type SandboxLedgerPort,
+  type SandboxRow,
+  type SandboxState,
+  type SeedSnapshotRow,
+} from './ledger-port';
+import { claimCreatingRow } from './lifecycle-rows';
+import { readBox, type SandboxReadBox } from './read-lease';
 import {
   FILESYSTEM_RESTORE_NOTE,
   RECREATED_LOST_NOTE,
@@ -69,6 +90,8 @@ export interface SandboxManagerOptions {
   price?: (provider: string, usage: ComputeUsage) => number;
   hibernateConcurrency?: number;
   seed?: SeedEngine;
+  /** The runtime's one activity feed (compose-sandbox.ts builds it); default a private one. */
+  activity?: ActivityFeed;
 }
 
 export interface SandboxExecContext {
@@ -80,20 +103,7 @@ export interface SandboxExecContext {
   egress?: EgressPlan;
 }
 
-const LIVE: SandboxState[] = [
-  'creating',
-  'running',
-  'hibernating',
-  'hibernated',
-  'restoring',
-  'destroying',
-  'lost',
-  'error',
-];
-
-const isProviderError = (e: unknown, ...codes: string[]): e is SandboxProviderError =>
-  e instanceof SandboxProviderError && codes.includes(e.code);
-const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const LIVE: readonly SandboxState[] = ALL_SANDBOX_STATES.filter((st) => st !== 'destroyed');
 
 export class SandboxLifecycleManager {
   readonly capabilities: SandboxCapabilities;
@@ -106,6 +116,7 @@ export class SandboxLifecycleManager {
   private readonly notes = new Map<string, string>();
   private readonly held = new Map<string, string>();
   private readonly egress = new Map<string, EgressPlan>();
+  private readonly feed: ActivityFeed;
   private steps = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -115,6 +126,7 @@ export class SandboxLifecycleManager {
     this.capabilities = opts.provider.capabilities;
     this.clock = opts.clock ?? Date.now;
     this.staleMs = opts.holderStaleMs ?? 90_000;
+    this.feed = opts.activity ?? new ActivityFeed({ clock: this.clock });
   }
 
   get providerName(): string {
@@ -149,6 +161,51 @@ export class SandboxLifecycleManager {
 
   inFlightCount(key: string): number {
     return this.lanes.count(key);
+  }
+
+  /** The feed (activity-feed.ts); shared by every manager of one runtime. */
+  get activity(): ActivityReader {
+    return this.feed;
+  }
+
+  /** For the backend's exec events only (single-owner.test.ts "activity recorder"). */
+  get activityRecorder(): ActivityRecorder {
+    return this.feed;
+  }
+
+  /**
+   * A read against the key's box (inspect.ts). One lane step restores a `hibernated` row only
+   * with `wake`, then enters the lease: the read is in flight like an exec, so a hibernate or
+   * destroy waits for it; it never creates, writes `lastExecAt` or waits for another exec. A
+   * `goal:` key this lease woke is hibernated again after (a failure is logged, never thrown).
+   */
+  async withReadLease<T>(
+    key: string,
+    fn: (lease: SandboxReadBox) => Promise<T>,
+    opts: { wake?: boolean } = {},
+  ): Promise<T> {
+    let woke = false;
+    const row = await this.step(key, async () => {
+      if (opts.wake && this.row(key)?.state === 'hibernated') {
+        await this.ensure(key, this.opts.processHolder);
+        woke = true;
+      }
+      this.lanes.enter(key);
+      return this.row(key);
+    });
+    try {
+      return await fn(readBox(this.provider, row));
+    } finally {
+      this.lanes.leave(key);
+      if (woke && workloadKindOf(key) === 'goals') {
+        await this.hibernate(key, 'inspect').catch((err: unknown) => {
+          this.opts.logger?.warn('sandbox: re-hibernate after inspect failed', {
+            key,
+            error: String(err),
+          });
+        });
+      }
+    }
   }
 
   /** Heartbeat every held key every 30 s (unref'd). */
@@ -267,26 +324,12 @@ export class SandboxLifecycleManager {
     const keys = this.rows(['running'])
       .filter((r) => r.holder === this.opts.processHolder || this.held.has(r.workspaceKey))
       .map((r) => r.workspaceKey);
-    const done = new Set<string>();
-    const queue = [...keys];
-    const limit = Math.max(1, this.opts.hibernateConcurrency ?? 4);
-    const worker = async () => {
-      for (let key = queue.shift(); key !== undefined; key = queue.shift()) {
-        if (await this.hibernate(key, reason)) done.add(key);
-      }
-    };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const budget = new Promise<void>((r) => {
-      timer = setTimeout(r, budgetMs);
-      timer.unref?.();
+    return hibernateKeys(keys, (key) => this.hibernate(key, reason), {
+      concurrency: this.opts.hibernateConcurrency ?? 4,
+      budgetMs,
+      onPending: (key) =>
+        this.opts.logger?.warn('sandbox: hibernate did not finish within budget', { key, reason }),
     });
-    await Promise.race([Promise.all(Array.from({ length: limit }, worker)), budget]);
-    if (timer) clearTimeout(timer);
-    const pending = keys.filter((k) => !done.has(k));
-    for (const key of pending) {
-      this.opts.logger?.warn('sandbox: hibernate did not finish within budget', { key, reason });
-    }
-    return { hibernated: keys.filter((k) => done.has(k)), pending };
   }
 
   /** Destroy the key's box (idempotent). Only retention, the orphan reaper and the CLI call this. */
@@ -321,6 +364,7 @@ export class SandboxLifecycleManager {
       detail: reason,
       createdAt: now,
     });
+    this.feed.lifecycle(key, { kind: 'lost', reason });
     this.opts.onLost?.(key, reason);
   }
 
@@ -395,17 +439,12 @@ export class SandboxLifecycleManager {
 
   /** Compute spend on this workspace so far, every interval priced at its own shape. */
   workspaceCostUsd(key: string): number {
-    const now = this.clock();
-    const intervals = this.ledger.intervals(key);
-    sumActive(intervals, now); // refuses overlapping intervals, once
-    const price =
-      this.opts.price ?? ((p: string, u: ComputeUsage) => estimateComputeCost(p, u).costUsd);
-    let sum = 0;
-    for (const iv of intervals) {
-      const seconds = Math.max(0, (iv.endedAt ?? now) - iv.startedAt) / 1000;
-      sum += price(this.providerName, { vcpu: iv.vcpu, memGiB: iv.memoryMb / 1024, seconds });
-    }
-    return sum;
+    return intervalsCostUsd(
+      this.ledger.intervals(key),
+      this.clock(),
+      this.providerName,
+      this.opts.price,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -444,7 +483,15 @@ export class SandboxLifecycleManager {
     return this.opts.allowRecreateAfterLost?.(key) ?? (kind !== 'goals' && kind !== 'evals');
   }
 
-  private event(key: string, kind: string, ok: boolean, detail: string | null, t0?: number): void {
+  /** One ledger event; `entry`, when given, is what the activity feed records for it. */
+  private event(
+    key: string,
+    kind: string,
+    ok: boolean,
+    detail: string | null,
+    t0?: number,
+    entry?: SandboxActivityEntry,
+  ): void {
     const now = this.clock();
     this.ledger.recordEvent({
       workspaceKey: key,
@@ -454,32 +501,17 @@ export class SandboxLifecycleManager {
       detail,
       createdAt: now,
     });
+    if (entry) this.feed.lifecycle(key, entry);
   }
 
   private specFor(key: string, fromSnapshot?: string): SandboxSpec {
-    const s = this.opts.spec;
-    return {
-      workspaceKey: key,
-      template: s.template,
-      cpu: s.cpu,
-      memoryMb: s.memoryMb,
-      ...(s.region !== undefined ? { region: s.region } : {}),
-      egress: this.egress.get(key) ?? s.egress,
-      tags: {
-        'ethos.deployment': this.ledger.deploymentId(),
-        'ethos.workspace': workspaceHash(key),
-      },
+    return boxSpec(key, {
+      ...this.opts.spec,
+      deploymentId: this.ledger.deploymentId(),
+      egress: this.egress.get(key) ?? this.opts.spec.egress,
       backstopIdleMs: this.policy.backstopIdleMs,
       ...(fromSnapshot !== undefined ? { fromSnapshot } : {}),
-    };
-  }
-
-  private handleOf(row: SandboxRow): SandboxHandle {
-    return {
-      providerId: row.providerSandboxId ?? '',
-      ...(row.region ? { region: row.region } : {}),
-      ...(row.snapshotRef ? { snapshotRef: row.snapshotRef } : {}),
-    };
+    });
   }
 
   private async ensure(key: string, holder: string): Promise<SandboxHandle> {
@@ -488,20 +520,20 @@ export class SandboxLifecycleManager {
     if (!row) return this.create(key, holder, false);
     // Already ours, verified and running: the claim would only refresh the heartbeat, which the timer does.
     const ours = row.holder === holder && this.held.get(key) === holder;
-    if (ours && row.state === 'running' && this.verified.has(key)) return this.handleOf(row);
+    if (ours && row.state === 'running' && this.verified.has(key)) return handleOfRow(row);
     if (!this.ledger.claim(key, holder, this.staleMs, now))
       throw new SandboxHolderError(key, holder);
     this.held.set(key, holder);
 
     switch (row.state) {
       case 'running': {
-        if (this.verified.has(key)) return this.handleOf(row);
+        if (this.verified.has(key)) return handleOfRow(row);
         const remote = row.providerSandboxId
-          ? await this.provider.status(this.handleOf(row))
+          ? await this.provider.status(handleOfRow(row))
           : 'gone';
         if (remote === 'running') {
           this.verified.add(key);
-          return this.handleOf(row);
+          return handleOfRow(row);
         }
         if (remote === 'hibernated') {
           this.ledger.transition(key, holder, ['running'], 'hibernated');
@@ -517,11 +549,11 @@ export class SandboxLifecycleManager {
       case 'hibernating': {
         // A step a crashed process left half-done: ask the provider where the box is.
         const remote = row.providerSandboxId
-          ? await this.provider.status(this.handleOf(row))
+          ? await this.provider.status(handleOfRow(row))
           : 'gone';
         if (remote === 'gone') return this.lostThenMaybeRecreate(key, holder, 'gone');
         this.ledger.transition(key, holder, [row.state], remote);
-        return remote === 'running' ? this.handleOf(row) : this.restore(key, holder);
+        return remote === 'running' ? handleOfRow(row) : this.restore(key, holder);
       }
       case 'lost':
         if (!this.mayRecreate(key)) throw new SandboxWorkspaceLostError(key, 'lost');
@@ -554,44 +586,9 @@ export class SandboxLifecycleManager {
   }
 
   private async create(key: string, holder: string, reset: boolean): Promise<SandboxHandle> {
-    const now = this.clock();
     const s = this.opts.spec;
-    if (reset) {
-      const ok = this.ledger.transition(
-        key,
-        undefined,
-        ['lost', 'destroyed', 'error'],
-        'creating',
-        {
-          providerSandboxId: null,
-          snapshotRef: null,
-          snapshotMode: null,
-          snapshotExpiresAt: null,
-          secretEpoch: 0,
-          retainUntil: null,
-          holder,
-          holderHeartbeatAt: now,
-          template: s.template,
-          cpu: s.cpu,
-          memoryMb: s.memoryMb,
-          region: s.region ?? null,
-        },
-      );
-      if (!ok) throw new SandboxHolderError(key, holder);
-    } else {
-      const inserted = this.ledger.insertCreating({
-        workspaceKey: key,
-        provider: this.providerName,
-        template: s.template,
-        cpu: s.cpu,
-        memoryMb: s.memoryMb,
-        createdAt: now,
-        holder,
-        holderHeartbeatAt: now,
-        ...(s.region !== undefined ? { region: s.region } : {}),
-      });
-      if (!inserted) throw new SandboxHolderError(key, holder);
-    }
+    const claim = { key, provider: this.providerName, holder, now: this.clock(), reset };
+    if (!claimCreatingRow(this.ledger, claim, s)) throw new SandboxHolderError(key, holder);
     this.held.set(key, holder);
 
     let prep: SeedPrep | undefined;
@@ -623,7 +620,7 @@ export class SandboxLifecycleManager {
       region: handle.region ?? s.region ?? null,
     });
     this.ledger.openInterval(key, this.clock(), 'create', s.cpu, s.memoryMb);
-    this.event(key, 'create', true, null, t0);
+    this.event(key, 'create', true, null, t0, { kind: 'created' });
     this.verified.add(key);
 
     if (this.opts.seed && prep) await this.runSeed(key, handle, prep);
@@ -666,7 +663,8 @@ export class SandboxLifecycleManager {
           ? { capture: (ttl: number | null) => snapshot(handle, ttl) }
           : {}),
         record: (row) => this.ledger.recordSeedSnapshot(row),
-        event: (kind, ok, detail) => this.event(key, kind, ok, detail),
+        event: (kind, ok, detail) =>
+          this.event(key, kind, ok, detail, undefined, { kind: 'seed', step: kind, ok }),
         now: this.clock,
       });
     } catch (err) {
@@ -692,7 +690,7 @@ export class SandboxLifecycleManager {
     const t0 = this.clock();
     let res: Awaited<ReturnType<SandboxProvider['restore']>>;
     try {
-      res = await this.provider.restore(this.handleOf(row), this.specFor(key));
+      res = await this.provider.restore(handleOfRow(row), this.specFor(key));
     } catch (err) {
       if (isProviderError(err, 'not_found', 'snapshot_expired')) {
         this.event(key, 'restore', false, err.code, t0);
@@ -710,7 +708,8 @@ export class SandboxLifecycleManager {
       ...(fromFilesystem ? { secretEpoch: 0 } : {}),
     });
     this.ledger.openInterval(key, this.clock(), 'restore', row.cpu, row.memoryMb);
-    this.event(key, 'restore', true, fromFilesystem ? 'filesystem' : 'memory', t0);
+    const mode = fromFilesystem ? 'filesystem' : 'memory';
+    this.event(key, 'restore', true, mode, t0, { kind: 'restored', mode });
     if (row.snapshotMode === 'memory' && !res.processesPreserved) {
       this.event(key, 'downgrade', false, 'restore:processes-lost');
     }
@@ -735,7 +734,7 @@ export class SandboxLifecycleManager {
     if (!this.ledger.transition(key, cas, ['running'], 'hibernating')) return false;
     const t0 = this.clock();
     try {
-      const res = await this.provider.hibernate(this.handleOf(row), mode);
+      const res = await this.provider.hibernate(handleOfRow(row), mode);
       // Never record more than was asked for: a filesystem request is filesystem.
       const performed = mode === 'filesystem' ? 'filesystem' : res.performed;
       const ttl = this.capabilities.snapshotTtlMs;
@@ -748,7 +747,11 @@ export class SandboxLifecycleManager {
         snapshotExpiresAt: ttl === null ? null : this.clock() + ttl,
       });
       this.ledger.closeInterval(key, this.clock());
-      this.event(key, 'hibernate', true, `${reason}:${performed}`, t0);
+      this.event(key, 'hibernate', true, `${reason}:${performed}`, t0, {
+        kind: 'hibernated',
+        performed,
+        reason,
+      });
       // A silent downgrade (Task 1.6 metric): the provider kept less than was asked for.
       if (performed !== mode)
         this.event(key, 'downgrade', false, `hibernate:${mode}->${performed}`);
@@ -780,7 +783,7 @@ export class SandboxLifecycleManager {
     if (!this.ledger.transition(key, holder, LIVE, 'destroying')) return false;
     const t0 = this.clock();
     try {
-      if (row.providerSandboxId) await this.provider.destroy(this.handleOf(row));
+      if (row.providerSandboxId) await this.provider.destroy(handleOfRow(row));
     } catch (err) {
       this.ledger.transition(key, undefined, ['destroying'], 'error');
       this.event(key, 'destroy', false, errText(err), t0);
@@ -788,7 +791,7 @@ export class SandboxLifecycleManager {
     }
     this.ledger.transition(key, undefined, ['destroying'], 'destroyed', { retainUntil: null });
     this.ledger.closeInterval(key, this.clock());
-    this.event(key, 'destroy', true, reason, t0);
+    this.event(key, 'destroy', true, reason, t0, { kind: 'destroyed', reason });
     this.verified.delete(key);
     this.held.delete(key);
     this.notes.delete(key);

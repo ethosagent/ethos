@@ -114,6 +114,7 @@ export function sandboxLines(c: EthosConfig['executionSandbox']): string[] {
   put('sandbox.retainHours', c.retainHours);
   put('sandbox.snapshotTtlHours', c.snapshotTtlHours);
   put('sandbox.maxCostUsd', c.maxCostUsd);
+  put('sandbox.activity.bufferLines', c.activity?.bufferLines);
   if (c.egress?.allow && c.egress.allow.length > 0) {
     put('sandbox.egress.allow', c.egress.allow.join(','));
   }

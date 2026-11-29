@@ -1,6 +1,8 @@
 import {
   type ActivityEvent,
   ActivityEventSchema,
+  type SandboxActivityEvent,
+  SandboxActivityEventSchema,
   type SseEvent,
   SseEventSchema,
 } from '@ethosagent/web-contracts';
@@ -105,6 +107,7 @@ interface SharedConnection<T> {
 // a single React app instance.
 const sessionConnections = new Map<string, SharedConnection<SseEvent>>();
 const activityConnections = new Map<string, SharedConnection<ActivityEvent>>();
+const sandboxConnections = new Map<string, SharedConnection<SandboxActivityEvent>>();
 
 /**
  * Open the SSE stream for a session. Returns immediately with a handle the
@@ -155,6 +158,27 @@ export function subscribeToActivity(
       return url;
     },
     (json) => ActivityEventSchema.parse(json),
+    opts,
+  );
+}
+
+/**
+ * Open one sandbox workspace's live activity feed (`/sse/sandboxes/:key/activity`, plan 08
+ * Task 1.5.4). Frames are parsed with `SandboxActivityEventSchema`; a malformed frame goes to
+ * `onError` and the stream stays open (`subscribeShared`). A cold connect replays the server's
+ * recent tail; `sinceSeq` resumes after a known seq. Subscribers of one key share a socket.
+ */
+export function subscribeToSandboxActivity(
+  key: string,
+  opts: StreamSubscriberOptions<SandboxActivityEvent>,
+): SseSubscription {
+  const base = opts.apiBase ?? import.meta.env.VITE_API_URL ?? '';
+  return subscribeShared(
+    sandboxConnections,
+    `${base}|sandbox|${key}`,
+    () =>
+      new URL(`${base}/sse/sandboxes/${encodeURIComponent(key)}/activity`, window.location.origin),
+    (json) => SandboxActivityEventSchema.parse(json),
     opts,
   );
 }

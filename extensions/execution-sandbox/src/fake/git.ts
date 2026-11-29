@@ -8,6 +8,7 @@
 
 import { posix } from 'node:path';
 import { FakeFs } from './fs';
+import { configNames, type GitReadCtx, runGitRead } from './git-read';
 
 export interface FakeGitRemote {
   /** Branch → commit. */
@@ -29,6 +30,8 @@ interface GitCtx {
   env: Record<string, string>;
   cwd: string;
   git: GitWorld;
+  /** Run a command in the box (a config-triggered program; ./git-read.ts). */
+  run?: (cmd: string) => void;
 }
 
 interface Result {
@@ -156,20 +159,49 @@ function clone(args: string[], ctx: GitCtx, helpers: string[]): Result {
   return { stdout: '', stderr: `Cloning into '${dirArg ?? dir}'...\n`, code: 0 };
 }
 
+/** HEAD's commit and files, when the repo was cloned from a fake remote. */
+function headOf(ctx: GitCtx, repo: string): GitReadCtx['head'] {
+  const sha = (ctx.fs.readText(posix.join(repo, '.git/HEAD')) ?? '').trim();
+  const url = originUrl(ctx.fs, repo);
+  const remote = url ? ctx.git.remotes.get(splitUserinfo(url).bare) : undefined;
+  return remote && SHA_RE.test(sha) ? { sha, files: filesAt(remote, sha) } : null;
+}
+
 export function runGit(argv: string[], ctx: GitCtx): Result {
   let repo = ctx.cwd;
   const helpers: string[] = [];
+  const overrides: Array<[string, string]> = [];
+  let noPager = false;
   let i = 0;
   for (; i < argv.length; i++) {
     const a = argv[i] ?? '';
     if (a === '-C') repo = FakeFs.resolve(argv[++i] ?? '.', ctx.cwd);
+    else if (a === '--no-pager') noPager = true;
     else if (a === '-c') {
       const kv = argv[++i] ?? '';
       if (kv.startsWith('credential.helper=')) helpers.push(kv.slice('credential.helper='.length));
+      const eq = kv.indexOf('=');
+      overrides.push(
+        eq < 0 ? [kv.toLowerCase(), 'true'] : [kv.slice(0, eq).toLowerCase(), kv.slice(eq + 1)],
+      );
     } else break;
   }
+  if (ctx.env.GIT_WORK_TREE) repo = FakeFs.resolve(ctx.env.GIT_WORK_TREE, ctx.cwd);
   const [sub, ...args] = argv.slice(i);
   const local = { ...ctx, cwd: repo };
+  const read: GitReadCtx = {
+    fs: ctx.fs,
+    env: ctx.env,
+    repo,
+    overrides,
+    head: headOf(ctx, repo),
+    run: (cmd) => ctx.run?.(cmd),
+  };
+  const r = runGitRead(sub ?? '', args, read, noPager);
+  if (r) return r;
+  if (sub === 'config' && args[0] === '--name-only' && args[1] === '--get-regexp') {
+    return configNames(args[2] ?? '', read);
+  }
   switch (sub) {
     case 'clone':
       return clone(args, local, helpers);

@@ -25,6 +25,7 @@ updated: 2026-11-29
 | `maxCostUsd` | `SandboxManagerOptions.policy`, before every exec | live, next exec |
 | `retainHours` | `createSandboxGoalPort` at goal end, after a policy refresh | live, next goal end |
 | `snapshotTtlHours` | The seed engine's `snapshotTtlMs` getter: a seed snapshot row expires at the sooner of this and the provider's own expiry (`createSeedEngine`, extensions/execution-sandbox/src/seed.ts) | live, next capture |
+| `execution.sandbox.activity.bufferLines` | `SandboxPolicy.activityBufferLines` (`policyOf`, `sandbox-policy.ts`); default 500, 50-5000, clamped with a warning (`buildSandbox`) | live, next activity append |
 | `execution.sandbox.workloads` | `SandboxRuntime.workloads` → `sandboxRouteBackend` | loop build |
 | `execution.sandbox.seed.git.url`, `.ref`, `.depth`, `.reuseSnapshot` | one `createSeedEngine` per runtime, passed to every manager | loop build |
 | `execution.sandbox.seed.git.tokenSecret` | stays a `${secrets:execution/sandbox/git_token}` reference; resolved per create, reaching the box only in the clone exec's env | loop build |

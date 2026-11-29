@@ -8,6 +8,7 @@
 // The per-personality provider is edited on the personality's Execution tab.
 
 import {
+  SandboxActivityBufferLines,
   SandboxBounds,
   SandboxEnvNameRegex,
   SandboxMaxCostUsd,
@@ -260,6 +261,21 @@ export function SandboxSection() {
       >
         <Form.Item name={['executionSandbox', 'maxCostUsd']} style={NO_BOTTOM}>
           <InputNumber min={0.01} max={SandboxMaxCostUsd} style={{ width: '100%' }} />
+        </Form.Item>
+      </SettingRow>
+
+      <SettingRow
+        label="Activity buffer (lines per workspace)"
+        formName="executionSandbox.activity.bufferLines"
+        help="Output lines the live activity feed keeps per workspace; shrinking trims on the next command (execution.sandbox.activity.bufferLines, 50 to 5000, default 500). Applies live."
+      >
+        <Form.Item name={['executionSandbox', 'activity', 'bufferLines']} style={NO_BOTTOM}>
+          <InputNumber
+            min={SandboxActivityBufferLines.min}
+            max={SandboxActivityBufferLines.max}
+            precision={0}
+            style={{ width: '100%' }}
+          />
         </Form.Item>
       </SettingRow>
 

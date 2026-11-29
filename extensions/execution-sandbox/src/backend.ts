@@ -25,7 +25,7 @@ import type {
 } from '@ethosagent/types';
 import { SandboxSecretMissingError, SandboxWorkspaceRequiredError } from './errors';
 import type { SandboxLifecycleManager } from './manager';
-import { createInjectedScrubber, prepareSecrets } from './secret-scrub';
+import { createInjectedScrubber, prepareSecrets, scrubInjected } from './secret-scrub';
 
 export interface SandboxBackendOptions {
   manager: SandboxLifecycleManager;
@@ -39,6 +39,8 @@ export interface SandboxBackendOptions {
   egressFor?: (personality: PersonalityConfig | undefined) => EgressPlan;
   /** Budget for `dispose()`'s hibernate-all. Default 60 s. */
   disposeBudgetMs?: number;
+  /** Times the activity feed's `exec-end.durationMs`; default `Date.now`. */
+  clock?: () => number;
 }
 
 export class SandboxExecutionBackend implements ExecutionBackend {
@@ -65,37 +67,59 @@ export class SandboxExecutionBackend implements ExecutionBackend {
       const secretBearing = Object.keys(bound).length > 0;
       const holder = self.opts.holderFor?.(key);
       const egress = self.opts.egressFor?.(opts.personality);
-      const { note, chunks } = await self.opts.manager.exec(
-        key,
-        cmd,
-        {
-          env: { ...(opts.env ?? {}), ...bound },
-          ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
-          ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
-          ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-          ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-        },
-        {
-          secretBearing,
-          ...(holder !== undefined ? { holder } : {}),
-          ...(egress !== undefined ? { egress } : {}),
-        },
-      );
-      if (note) yield { stream: 'stdout', data: `${note}\n` } as const;
       const prepared = prepareSecrets(bound);
-      const out = createInjectedScrubber(prepared);
-      const err = createInjectedScrubber(prepared);
-      for await (const c of chunks) {
-        if (c.stream === 'exit') {
-          const restOut = out.flush();
-          const restErr = err.flush();
-          if (restOut) yield { stream: 'stdout', data: restOut } as const;
-          if (restErr) yield { stream: 'stderr', data: restErr } as const;
-          yield c;
-          continue;
+      // The activity feed (activity-feed.ts) sees only scrubbed text: the command and every
+      // chunk below pass through the bound-secret scrub first; the feed adds `redactString`.
+      const feed = self.opts.manager.activityRecorder;
+      const now = self.opts.clock ?? Date.now;
+      const t0 = now();
+      // Output and end carry the exec-start's seq (the wire contract's `exec`); with one feed per
+      // runtime that seq is global, so two execs never share it.
+      const exec = feed.record(key, {
+        kind: 'exec-start',
+        command: scrubInjected(cmd, bound),
+        workspaceKey: key,
+      }).seq;
+      let code = -1;
+      try {
+        const { note, chunks } = await self.opts.manager.exec(
+          key,
+          cmd,
+          {
+            env: { ...(opts.env ?? {}), ...bound },
+            ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+            ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+            ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+            ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+          },
+          {
+            secretBearing,
+            ...(holder !== undefined ? { holder } : {}),
+            ...(egress !== undefined ? { egress } : {}),
+          },
+        );
+        if (note) yield { stream: 'stdout', data: `${note}\n` } as const;
+        const out = createInjectedScrubber(prepared);
+        const err = createInjectedScrubber(prepared);
+        const emit = (stream: 'stdout' | 'stderr', data: string) => {
+          if (data) feed.record(key, { kind: 'exec-chunk', exec, stream, data });
+          return data;
+        };
+        for await (const c of chunks) {
+          if (c.stream === 'exit') {
+            const restOut = emit('stdout', out.flush());
+            const restErr = emit('stderr', err.flush());
+            if (restOut) yield { stream: 'stdout', data: restOut } as const;
+            if (restErr) yield { stream: 'stderr', data: restErr } as const;
+            code = c.code;
+            yield c;
+            continue;
+          }
+          const data = emit(c.stream, (c.stream === 'stdout' ? out : err).push(c.data));
+          if (data) yield { stream: c.stream, data };
         }
-        const data = (c.stream === 'stdout' ? out : err).push(c.data);
-        if (data) yield { stream: c.stream, data };
+      } finally {
+        feed.record(key, { kind: 'exec-end', exec, code, durationMs: now() - t0 });
       }
     })();
   }

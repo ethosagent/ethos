@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 // Decisions — Settings › Models › decision models
 // (plan/phases/decision-provider-jev.md §7, §12).
 //
@@ -91,6 +92,32 @@ export interface DecisionsServiceOptions {
    * `usedBy`. Absent → `usedBy` is empty.
    */
   listPersonalities?: () => Promise<PersonalityConfig[]>;
+}
+
+/**
+ * The service web-api builds (index.ts): each provider's `usedBy` reloads the personality
+ * registry from `<dataDir>/personalities` first, so a personality edited in another process is
+ * counted without a restart.
+ */
+export function decisionsServiceFor(o: {
+  readConfig: DecisionsServiceOptions['readConfig'];
+  config: ConfigRepository;
+  secrets: SecretsResolver;
+  personalities: {
+    loadFromDirectory(dir: string): Promise<unknown>;
+    describeAll(): Array<{ config: PersonalityConfig }>;
+  };
+  dataDir: string;
+}): DecisionsService {
+  return new DecisionsService({
+    readConfig: o.readConfig,
+    config: o.config,
+    secrets: o.secrets,
+    listPersonalities: async () => {
+      await o.personalities.loadFromDirectory(join(o.dataDir, 'personalities'));
+      return o.personalities.describeAll().map((d) => d.config);
+    },
+  });
 }
 
 /** One resolved `## Decisions` site on the wire. */

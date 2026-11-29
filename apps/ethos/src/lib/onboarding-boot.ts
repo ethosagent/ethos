@@ -15,6 +15,8 @@ export interface BootedLoop {
    *  and the per-turn personality reload. */
   mcpManager?: McpManager;
   executionBackends?: ExecutionBackendRegistry;
+  /** The booted loop's live sandbox runtime, handed to web-api's `bindAgentLoop` (borrowed). */
+  sandbox?: import('@ethosagent/wiring').SandboxRuntime;
   skillsInjector?: SkillsInjector;
   refreshPersonalities?: () => Promise<void>;
   /** The self-amendment service (read-only on the web, D30) — backs `amendments.*`. */
@@ -35,6 +37,7 @@ export interface AdoptionSeams {
         dangerPredicate: DangerPredicate;
         mcpManager?: McpManager;
         executionBackends?: ExecutionBackendRegistry;
+        sandbox?: import('@ethosagent/wiring').SandboxRuntime;
         skillsInjector?: SkillsInjector;
         refreshPersonalities?: () => Promise<void>;
         amendments?: AmendmentReader;
@@ -80,6 +83,7 @@ export async function adoptBootedLoop(booted: BootedLoop, seams: AdoptionSeams):
       dangerPredicate: seams.dangerPredicate(booted.loop),
       ...(booted.mcpManager ? { mcpManager: booted.mcpManager } : {}),
       ...(booted.executionBackends ? { executionBackends: booted.executionBackends } : {}),
+      ...(booted.sandbox ? { sandbox: booted.sandbox } : {}),
       ...(booted.skillsInjector ? { skillsInjector: booted.skillsInjector } : {}),
       ...(booted.refreshPersonalities ? { refreshPersonalities: booted.refreshPersonalities } : {}),
       ...(booted.amendments ? { amendments: booted.amendments } : {}),

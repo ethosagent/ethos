@@ -1,11 +1,14 @@
 // Cloud sandbox surface of `@ethosagent/wiring` (plan 08), re-exported by the
 // barrel (index.ts) so the barrel stays within its size ceiling.
 
+export type { SandboxActivityEvent } from '@ethosagent/execution-sandbox';
 // The registry class, so app-entry commands reach it through wiring (l5-apps-through-wiring).
 // The one metrics wording `ethos sandbox ls` and `ethos doctor` print.
 export {
   DefaultSandboxProviderRegistry,
   formatProviderMetrics,
+  SANDBOX_ACTIVITY_KINDS,
+  SANDBOX_WORKSPACE_ROOT,
 } from '@ethosagent/execution-sandbox';
 export {
   availableWithin,
@@ -24,6 +27,30 @@ export {
   sandboxCatalog,
 } from './compose-sandbox';
 export type { SandboxPostureInput } from './resolve-execution-posture';
+// The operator service shared by `ethos sandbox`, `ethos doctor` and the web `sandboxes.*` RPC.
+export {
+  activityTail,
+  destroyWorkspace,
+  edgeActivity,
+  hibernateWorkspace,
+  inspectWorkspace,
+  listWorkspaces,
+  locateWorkspace,
+  reapPlans,
+  type SandboxAdminInspectArgs,
+  type SandboxAdminInspectOutcome,
+  type SandboxAdminRefusal,
+  type SandboxDoctorReport,
+  type SandboxListEntry,
+  type SandboxProviderHealth,
+  type SandboxReapPlan,
+  type SandboxRefused,
+  type SandboxWorkspaceDetail,
+  sandboxHealth,
+  sandboxListDoc,
+  sandboxProviderNames,
+  showWorkspace,
+} from './sandbox-admin';
 export {
   createSandboxPolicySource,
   policyOf,

@@ -12,7 +12,11 @@
 // SDK explicitly. `isAvailable()` is that vault presence check and never dials
 // E2B. This package reads no host env (`__tests__/no-process-env.test.ts`).
 
-import { callbackStreamToChunks, memoizeUntilReject } from '@ethosagent/execution-sandbox';
+import {
+  callbackStreamToChunks,
+  memoizeUntilReject,
+  SANDBOX_WORKSPACE_ROOT,
+} from '@ethosagent/execution-sandbox';
 import type { HibernateMode, SandboxProvider, SandboxProviderFactory } from '@ethosagent/types';
 import { SandboxProviderError } from '@ethosagent/types';
 import { createE2BClient } from './client';
@@ -93,6 +97,31 @@ export function createE2BSandboxProvider(
         ...(domain !== undefined ? { domain } : {}),
       });
       const { sandboxId } = await call((c) => c.create(opts));
+      // Every exec defaults its cwd to the workspace root (below), which a fresh box lacks: make
+      // it once, before the seed or any exec. Both pause modes keep the filesystem (e2b d.ts
+      // `SandboxPauseMode`: `full` and `filesystem` each save it), so a restore never needs this.
+      // A box that cannot get one is killed: the manager never learns its id. Pinned by
+      // `__tests__/provider-recorder.test.ts` ("creates the workspace root").
+      try {
+        await call(async (c) => {
+          const r = await c.run(sandboxId, `mkdir -p ${SANDBOX_WORKSPACE_ROOT}`, {
+            envs: {},
+            onStdout: () => undefined,
+            onStderr: () => undefined,
+          });
+          if (r.exitCode !== 0) {
+            throw new Error(`mkdir -p ${SANDBOX_WORKSPACE_ROOT} exited ${r.exitCode}`);
+          }
+        });
+      } catch (err) {
+        await call((c) => c.kill(sandboxId)).catch((killErr: unknown) => {
+          ctx.logger.warn('e2b: kill after a failed workspace mkdir failed', {
+            sandboxId,
+            error: String(killErr),
+          });
+        });
+        throw err;
+      }
       return {
         providerId: sandboxId,
         ...(spec.region !== undefined ? { region: spec.region } : {}),
@@ -102,9 +131,11 @@ export function createE2BSandboxProvider(
     exec(h, cmd, o) {
       return callbackStreamToChunks(async (sink) => {
         const c = await clientNow();
+        // No cwd given: the workspace root (`SANDBOX_WORKSPACE_ROOT`), so a goal's relative paths
+        // land where the seed clones and `sandbox_inspect` reads, not in E2B's home directory.
         return c.run(h.providerId, cmd, {
           envs: { ...o.env },
-          ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
+          cwd: o.cwd ?? SANDBOX_WORKSPACE_ROOT,
           ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
           ...(o.stdin !== undefined ? { stdin: o.stdin } : {}),
           ...(o.signal ? { signal: o.signal } : {}),

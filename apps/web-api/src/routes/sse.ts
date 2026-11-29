@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import 'hono/request-id';
 import { streamSSE } from 'hono/streaming';
 import type { ChatService } from '../features/chat/service';
+import { readLastEventId } from './sse-cursor';
 
 // SSE stream for `/sse/sessions/:id`. Delegates to `ChatService.subscribe`,
 // which:
@@ -28,8 +29,7 @@ export function sseRoutes(opts: SseRoutesOptions) {
 
   app.get('/sessions/:id', async (c) => {
     const sessionId = c.req.param('id');
-    const lastIdHeader = c.req.header('Last-Event-ID');
-    const sinceSeq = parseLastEventId(lastIdHeader);
+    const sinceSeq = readLastEventId(c) ?? 0;
     const requestId: string | undefined = c.get('requestId');
 
     return streamSSE(c, async (stream) => {
@@ -100,7 +100,7 @@ export function sseRoutes(opts: SseRoutesOptions) {
     // `Last-Event-ID` covers the browser's own reconnect. A remount that
     // already knows its cursor cannot set a header on an `EventSource`, so the
     // query param is the explicit-resume escape hatch the web client uses.
-    const sinceSeq = parseLastEventId(c.req.header('Last-Event-ID') ?? c.req.query('lastEventId'));
+    const sinceSeq = readLastEventId(c, { query: true }) ?? 0;
 
     return streamSSE(c, async (stream) => {
       let unsubscribe: (() => void) | null = null;
@@ -132,10 +132,4 @@ export function sseRoutes(opts: SseRoutesOptions) {
   });
 
   return app;
-}
-
-function parseLastEventId(raw: string | undefined): number {
-  if (!raw) return 0;
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 0 ? n : 0;
 }

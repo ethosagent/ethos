@@ -27,6 +27,7 @@ describe('sandbox policy source', () => {
       retainHours: 24,
       snapshotTtlHours: 168,
       maxCostUsd: undefined,
+      activityBufferLines: 500,
     });
   });
 
@@ -45,6 +46,7 @@ describe('sandbox policy source', () => {
       'execution.sandbox.retainHours: 0',
       'execution.sandbox.snapshotTtlHours: 12',
       'execution.sandbox.maxCostUsd: 1.5',
+      'execution.sandbox.activity.bufferLines: 50',
     );
     expect(await src.refresh()).toBe(true);
     expect(src.get()).toEqual({
@@ -53,6 +55,7 @@ describe('sandbox policy source', () => {
       retainHours: 0,
       snapshotTtlHours: 12,
       maxCostUsd: 1.5,
+      activityBufferLines: 50,
     });
     // Unchanged file → no re-parse, no change.
     expect(await src.refresh()).toBe(false);
@@ -105,5 +108,10 @@ describe('sandbox policy source', () => {
 
   it('policyOf derives the snapshot TTL from retainHours', () => {
     expect(policyOf({ retainHours: 2 }).snapshotTtlHours).toBe(14);
+  });
+
+  it('policyOf carries activityBufferLines (default 500, clamped to 50-5000)', () => {
+    expect(policyOf(undefined).activityBufferLines).toBe(500);
+    expect(policyOf({ activity: { bufferLines: 800 } }).activityBufferLines).toBe(800);
   });
 });

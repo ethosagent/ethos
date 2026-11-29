@@ -10,6 +10,7 @@ import {
 } from './_shared';
 import {
   SandboxBounds as B,
+  SandboxActivityBufferLines,
   SandboxDomainRegex,
   SandboxEnvNameRegex,
   SandboxMaxCostUsd,
@@ -599,6 +600,11 @@ export const ConfigUpdateInput = z.object({
         .optional(),
       /** `execution.sandbox.workloads`; at least one kind; null restores the default (all four). */
       workloads: z.array(z.enum(SandboxWorkloadKinds)).min(1).nullable().optional(),
+      /** `execution.sandbox.activity.bufferLines` (plan 08 Task 1.5.1); null restores 500. */
+      activity: z
+        .object({ bufferLines: bounded(SandboxActivityBufferLines).nullable().optional() })
+        .strict()
+        .optional(),
       /**
        * `execution.sandbox.seed.*` (plan 08 Task 1.3), per-field merge. `tokenSecret` is
        * write-only like `env` (vaulted at `execution/sandbox/git_token`): blank keeps, null

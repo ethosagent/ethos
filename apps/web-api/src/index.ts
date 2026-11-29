@@ -97,13 +97,13 @@ import { ConfigService, readLegacyBrowserBargeInTuning } from './services/config
 import { CredentialsService } from './services/credentials.service';
 import { CronService } from './services/cron.service';
 import { createLiveDeliveryTargetWorld } from './services/cron-delivery-targets';
-import { DecisionsService } from './services/decisions.service';
+import { decisionsServiceFor } from './services/decisions.service';
 import { DeliveriesService } from './services/deliveries.service';
 import { DigestService } from './services/digest.service';
 import { createDiscoveredChatStore } from './services/discovered-chats';
 import { DocumentsService } from './services/documents.service';
 import { EvolverService } from './services/evolver.service';
-import { ExecutionService, sandboxCatalogOptions } from './services/execution.service';
+import { ExecutionService } from './services/execution.service';
 import { type GoalsBackend, GoalsService } from './services/goals.service';
 import { KanbanService } from './services/kanban.service';
 import { KeysService } from './services/keys.service';
@@ -121,6 +121,7 @@ import { PersonalitiesService } from './services/personalities.service';
 import { PluginsService } from './services/plugins.service';
 import { createLiveChannelSetupWorld } from './services/recipe-channel-setup';
 import { RecipesService } from './services/recipes.service';
+import { type SandboxRuntime, sandboxSurfaces } from './services/sandboxes.service';
 import { SkillsService } from './services/skills.service';
 import { SystemEventBus } from './services/system-event-bus';
 import { TasksService } from './services/tasks.service';
@@ -479,6 +480,8 @@ export interface CreateWebApiOptions {
    * which is the honest answer for a process that cannot reach one.
    */
   executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
+  /** The loop's live `SandboxRuntime`, borrowed, never disposed here (services/sandbox-runtime.ts). */
+  sandbox?: SandboxRuntime;
   /** Plugin loader for resolving plugin data-source paths (dashboard SQL queries). */
   pluginLoader?: import('@ethosagent/plugin-loader').PluginLoader;
   /** Path to the bundled system skills catalog directory. When set,
@@ -808,6 +811,8 @@ export interface CreateWebApiResult {
       mcpManager?: import('@ethosagent/tools-mcp').McpManager;
       /** The loop's execution-backend registry — what Settings › Execution probes. */
       executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
+      /** The loop's live sandbox runtime, borrowed (`CreateWebApiOptions.sandbox`). */
+      sandbox?: SandboxRuntime;
       /** The loop's skills injector — backs `personalities.renderers`. */
       skillsInjector?: SkillsInjector;
       /** The loop's personality-registry reload, run before each turn. */
@@ -880,6 +885,9 @@ export function createWebApi(opts: CreateWebApiOptions): CreateWebApiResult {
   }
 }
 
+/** What `bindAgentLoop` installs beside the loop; the late-bound slots below are these fields. */
+type LoopExtras = NonNullable<Parameters<CreateWebApiResult['bindAgentLoop']>[1]>;
+
 function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): CreateWebApiResult {
   // Onboarding (no `agentLoop`): the real loop arrives through `bindAgentLoop`
   // (bottom); until then every service holds a stand-in that delegates to it.
@@ -893,13 +901,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
    * it per call. What canNOT be installed this way is listed on
    * `bindAgentLoop` — those need a restart, and the onboarding UI says so.
    */
-  const bound: {
-    mcpManager?: import('@ethosagent/tools-mcp').McpManager;
-    executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
-    skillsInjector?: SkillsInjector;
-    refreshPersonalities?: () => Promise<void>;
-    amendments?: AmendmentReader;
-  } = {};
+  const bound: Omit<LoopExtras, 'notificationRouter' | 'dangerPredicate'> = {};
   /** The loop's personality-registry refresh: the bound one, else the host's. */
   const refreshLoopPersonalities = lateFn(
     () => bound.refreshPersonalities ?? opts.refreshPersonalities,
@@ -1041,10 +1043,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // `gateway.private_chats` as it stands on disk, read per call: a cron job's
   // audience stamp at create, and which sessions an Expression draft may quote.
   const readPrivateChats = async () => {
-    const src = await storage.read(join(opts.dataDir, 'config.yaml'));
-    return src === null
-      ? undefined
-      : privateChatSetFrom(parseConfigYaml(src).gateway?.privateChats);
+    const config = await readConfigYaml();
+    return config === null ? undefined : privateChatSetFrom(config.gateway?.privateChats);
   };
   const personalitiesService = new PersonalitiesService({
     learning: learningService,
@@ -1300,16 +1300,13 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // Where Settings sets `providers/typesafe/apiKey`; it reads config.yaml with
   // the same `parseConfigYaml` reader the registry uses above, and writes
   // `decisions.provider` through `configRepo.transform`.
-  const decisionsService = new DecisionsService({
-    readConfig: readConfigYaml,
-    config: configRepo,
-    secrets,
-    // Each provider's `usedBy`: reloaded from disk first, so a personality
-    // edited in another process is counted without a restart.
-    listPersonalities: async () => {
-      await opts.personalities.loadFromDirectory(join(opts.dataDir, 'personalities'));
-      return opts.personalities.describeAll().map((d) => d.config);
-    },
+  const decisionsService = decisionsServiceFor({
+    ...{ readConfig: readConfigYaml, config: configRepo, secrets },
+    ...{ personalities: opts.personalities, dataDir: opts.dataDir },
+  });
+  const sandboxes = sandboxSurfaces({
+    ...{ runtime: () => bound.sandbox ?? opts.sandbox, storage, secrets },
+    ...{ env: process.env, dataDir: opts.dataDir, readConfig: readConfigYaml },
   });
   const executionService = new ExecutionService({
     config: configRepo,
@@ -1317,7 +1314,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     get executionBackends() {
       return bound.executionBackends ?? opts.executionBackends;
     },
-    ...sandboxCatalogOptions({ env: process.env, storage, dataDir: opts.dataDir, secrets }),
+    ...sandboxes.catalogOptions,
   });
   const toolSettingsService = new ToolSettingsService({
     config: configRepo,
@@ -2182,6 +2179,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       keys: keysService,
       backup: backupService,
       execution: executionService,
+      sandboxes: sandboxes.service,
       desktop: desktopService,
       toolSettings: toolSettingsService,
       voice: voiceService,
@@ -2301,12 +2299,14 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         if (extras.dangerPredicate) dangerPredicate = extras.dangerPredicate;
         if (extras.mcpManager) bound.mcpManager = extras.mcpManager;
         if (extras.executionBackends) bound.executionBackends = extras.executionBackends;
+        if (extras.sandbox) bound.sandbox = extras.sandbox;
         if (extras.skillsInjector) bound.skillsInjector = extras.skillsInjector;
         if (extras.refreshPersonalities) bound.refreshPersonalities = extras.refreshPersonalities;
         if (extras.amendments) bound.amendments = extras.amendments;
         releases.push('bound loop surfaces', () => {
           bound.mcpManager = undefined;
           bound.executionBackends = undefined;
+          bound.sandbox = undefined;
           bound.skillsInjector = undefined;
           bound.refreshPersonalities = undefined;
           bound.amendments = undefined;

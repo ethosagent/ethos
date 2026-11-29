@@ -88,6 +88,7 @@ export const INITIATIVE_NEVER_TOOLS: ReadonlySet<string> = new FrozenSet<string>
   'team_memory_write',
   'goal_create',
   'goal_complete',
+  'sandbox_inspect', // reads another workspace (wake can restore a box); never in an initiative run
   'todo_add',
   'todo_clear',
   'todo_list', // session todo store is mutable chat state, not a source; settled NEVER

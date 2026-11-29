@@ -69,6 +69,7 @@ import { compose as composePersonalityDesign } from '@ethosagent/tools-personali
 import { createProcessGuardHook, isAlive } from '@ethosagent/tools-process';
 import { compose as composeProcess } from '@ethosagent/tools-process/compose';
 import { createRedditSearchTool, createRedditThreadTool } from '@ethosagent/tools-reddit';
+import { createSandboxInspectTool } from '@ethosagent/tools-sandbox';
 import { createGscQueriesTool, createGscSitesTool } from '@ethosagent/tools-search-console';
 import { compose as composeSkillsTools } from '@ethosagent/tools-skills/compose';
 import {
@@ -149,6 +150,7 @@ import {
   hasExecTool,
   resolveExecutionPosture,
 } from './resolve-execution-posture';
+import { createSandboxInspectPort } from './sandbox-inspect';
 import { sandboxNoteInjector } from './sandbox-prompt-note';
 import { sandboxRouteBackend } from './sandbox-workload-router';
 import { applySkillPassthrough, deriveSkillPassthrough } from './skill-passthrough';
@@ -1596,6 +1598,19 @@ export async function composeAllTools(
     ))
       tools.register(tool);
   }
+  // `sandbox_inspect` (plan 08 Task 1.5.2): visible only to a personality whose toolset lists it
+  // (`buildPersonalityToolExclude`); who may read which workspace is sandbox-inspect.ts.
+  const inspectPrivateChats = privateChatSetFrom(config.privateChats);
+  tools.register(
+    createSandboxInspectTool(
+      createSandboxInspectPort({
+        runtime: infra.sandboxRuntime,
+        goals: goalStore,
+        originAudience: (origin) => goalRoomAudience(origin, inspectPrivateChats),
+        secrets: config.secretsResolver ?? NOOP_SECRETS,
+      }),
+    ),
+  );
 
   // Initiative engine, chat side (see `composeInitiativeChat`).
   const { initiativeLedger, initiativeEnablement, initiativeIndexInjector } =

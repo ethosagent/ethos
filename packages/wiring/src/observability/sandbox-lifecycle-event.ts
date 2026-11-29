@@ -5,7 +5,7 @@
 // input type has no field that could carry an env value or command text.
 // Pinned by `__tests__/sandbox-lifecycle-event.test.ts` (scanned with `detectSecrets`).
 
-import { workspaceHash } from '@ethosagent/execution-sandbox';
+import { type SandboxActivityEntry, workspaceHash } from '@ethosagent/execution-sandbox';
 import { workloadKindOf } from '@ethosagent/types';
 
 export interface SandboxLifecycleInput {
@@ -29,4 +29,32 @@ export function sandboxLifecyclePayload(e: SandboxLifecycleInput): Record<string
     ...(e.reason !== undefined ? { reason: e.reason.slice(0, 64) } : {}),
     ...(e.durationMs !== undefined ? { durationMs: e.durationMs } : {}),
   };
+}
+
+/**
+ * One activity-feed lifecycle entry (plan 08 Task 1.5.1) as the payload input: the kind, a short
+ * code for why, never a command or output (exec entries are not lifecycle and never arrive here:
+ * the feed fires `onLifecycle` only for ledger events, activity-feed.ts).
+ */
+export function sandboxLifecycleInput(
+  key: string,
+  entry: SandboxActivityEntry,
+): SandboxLifecycleInput {
+  const base = { workspaceKey: key, kind: entry.kind };
+  switch (entry.kind) {
+    case 'created':
+      return { ...base, ok: true };
+    case 'restored':
+      return { ...base, ok: true, reason: entry.mode };
+    case 'hibernated':
+      return { ...base, ok: true, reason: `${entry.reason}:${entry.performed}` };
+    case 'destroyed':
+      return { ...base, ok: true, reason: entry.reason };
+    case 'lost':
+      return { ...base, ok: false, reason: entry.reason };
+    case 'seed':
+      return { ...base, ok: entry.ok, reason: entry.step };
+    default:
+      return { ...base, ok: true };
+  }
 }

@@ -304,6 +304,8 @@ export interface ConfigUpdateInput {
     providers?: Record<string, Record<string, string | null | undefined> | undefined>;
     /** `execution.sandbox.workloads`; null restores the default (all four). */
     workloads?: SandboxWorkloadKind[] | null;
+    /** `execution.sandbox.activity.bufferLines`; null restores the default. */
+    activity?: { bufferLines?: number | null };
     /** `execution.sandbox.seed.*`; `tokenSecret` write-only (blank keeps, null clears). */
     seed?: {
       url?: string | null;

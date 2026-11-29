@@ -4,7 +4,7 @@
 // 127, as a shell would.
 //
 // Supported: echo, printf, cat, ls, rm, mkdir -p, pwd, env, printenv,
-// grep -rlF, sleep, ps, kill, true, false, exit N, `NAME=value cmd`,
+// grep -rlF, sleep, ps, kill, tail -n N, realpath, true, false, exit N, `NAME=value cmd`,
 // `>`/`>>`, `&&`, `||`, `;`, newlines, `\`-newline continuation, a
 // trailing `&` (the command is recorded as a running process, not run), and a
 // simulated `git` (./git). Quoting: single quotes are literal; double quotes
@@ -285,7 +285,28 @@ function builtin(words: string[], ctx: ShellContext, env: Record<string, string>
       return ok();
     }
     case 'git':
-      return runGit(args, { ...ctx, env });
+      return runGit(args, {
+        ...ctx,
+        env,
+        // A program the repo's config names runs as a command in this box.
+        run: (cmd) => void runShell(cmd, { ...ctx, env: { ...ctx.env } }),
+      });
+    case 'tail': {
+      const n = args[0] === '-n' ? Number(args[1]) : 10;
+      const file = args[args.indexOf('--') + 1] ?? args[args.length - 1] ?? '';
+      const text = ctx.fs.readText(at(file));
+      if (text === null) return fail(`tail: ${file}: No such file or directory\n`);
+      const lines = text.replace(/\n$/, '').split('\n');
+      return ok(`${lines.slice(Math.max(0, lines.length - n)).join('\n')}\n`);
+    }
+    case 'realpath': {
+      const p = args[args.length - 1] ?? '';
+      const abs = at(p);
+      if (!ctx.fs.isFile(abs) && !ctx.fs.isDir(abs)) {
+        return fail(`realpath: ${p}: No such file or directory\n`);
+      }
+      return ok(`${abs}\n`);
+    }
     default:
       return fail(`${cmd}: command not found\n`, 127);
   }

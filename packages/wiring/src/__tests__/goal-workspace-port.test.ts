@@ -47,6 +47,7 @@ function boot(
       retainHours: 24,
       snapshotTtlHours: 168,
       maxCostUsd: undefined,
+      activityBufferLines: 500,
       ...policy,
     },
     get() {

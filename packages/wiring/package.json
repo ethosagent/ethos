@@ -144,6 +144,7 @@
     "@ethosagent/tools-desktop": "workspace:*",
     "@ethosagent/tools-file": "workspace:*",
     "@ethosagent/tools-goals": "workspace:*",
+    "@ethosagent/tools-sandbox": "workspace:*",
     "@ethosagent/tools-image": "workspace:*",
     "@ethosagent/tools-initiatives": "workspace:*",
     "@ethosagent/tools-interactive": "workspace:*",

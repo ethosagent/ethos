@@ -12,9 +12,25 @@
 // goal workspace without `--force`. Every failure is an `EthosError`. Pinned
 // by `__tests__/sandbox-command.test.ts`.
 
-import { EthosError, workloadKindOf } from '@ethosagent/types';
-import { formatProviderMetrics, type SandboxRuntime } from '@ethosagent/wiring';
+import { EthosError } from '@ethosagent/types';
+import {
+  destroyWorkspace,
+  formatProviderMetrics,
+  hibernateWorkspace,
+  reapPlans,
+  type SandboxListEntry,
+  type SandboxRefused,
+  type SandboxRuntime,
+  sandboxListDoc,
+  showWorkspace,
+} from '@ethosagent/wiring';
 import { splitJson } from '../json-output';
+
+// The logic lives in @ethosagent/wiring's sandbox-admin.ts, shared with the web
+// `sandboxes.*` RPC (plan 08 Task 1.5.4, S17); this file parses and prints.
+
+/** The subcommands; the web UI-parity test reads this list (apps/web/src/pages/__tests__/sandbox-ui-parity.test.ts). */
+export const SANDBOX_SUBCOMMANDS = ['ls', 'show', 'hibernate', 'destroy', 'reap'] as const;
 
 const USAGE =
   'Usage: ethos sandbox ls | show <key> | hibernate <key> | destroy <key> --yes [--force] | reap [--dry-run]  (add --json for JSON)';
@@ -25,39 +41,9 @@ export interface SandboxCommandDeps {
   now?: () => number;
 }
 
-export interface SandboxListEntry {
-  key: string;
-  provider: string;
-  state: string;
-  region: string | null;
-  providerSandboxId: string | null;
-  activeMinutes: number | null;
-  wallMinutes: number;
-  costUsd: number | null;
-}
+export type { SandboxListEntry };
 
 const usage = (cause: string) => new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE });
-
-const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
-
-async function list(rt: SandboxRuntime, now: number): Promise<SandboxListEntry[]> {
-  const out: SandboxListEntry[] = [];
-  for (const row of await rt.rows()) {
-    if (row.state === 'destroyed') continue;
-    const m = rt.known(row.provider) ? await rt.managerFor(row.provider) : undefined;
-    out.push({
-      key: row.workspaceKey,
-      provider: row.provider,
-      state: row.state,
-      region: row.region,
-      providerSandboxId: row.providerSandboxId,
-      activeMinutes: m ? round(m.activeSeconds(row.workspaceKey) / 60) : null,
-      wallMinutes: round((now - row.createdAt) / 60_000),
-      costUsd: m ? round(m.workspaceCostUsd(row.workspaceKey), 4) : null,
-    });
-  }
-  return out;
-}
 
 function table(entries: SandboxListEntry[]): string[] {
   if (entries.length === 0) return ['No sandbox workspaces.'];
@@ -80,26 +66,49 @@ function table(entries: SandboxListEntry[]): string[] {
   return [fmt(head), ...rows.map(fmt)];
 }
 
-async function managerForKey(rt: SandboxRuntime, key: string) {
-  const row = (await rt.rows()).find((r) => r.workspaceKey === key);
-  if (!row) {
-    throw new EthosError({
-      code: 'NOT_FOUND',
-      cause: `no sandbox workspace ${key}`,
-      action: 'Run `ethos sandbox ls` to see the workspace keys.',
-    });
+/** A shared-service refusal as the CLI's `EthosError` (`surface-throws-ethos-error`). */
+function refusalError(r: SandboxRefused, key: string): EthosError {
+  switch (r.reason) {
+    case 'not-found':
+      return new EthosError({
+        code: 'NOT_FOUND',
+        cause: r.cause,
+        action: 'Run `ethos sandbox ls` to see the workspace keys.',
+      });
+    case 'provider-not-registered':
+      return new EthosError({
+        code: 'NOT_CONFIGURED',
+        cause: r.cause,
+        action:
+          r.provider === 'fake'
+            ? 'Set ETHOS_SANDBOX_FAKE=1 to register the dev fake provider.'
+            : 'Install or enable that provider, then retry.',
+      });
+    case 'not-hibernated':
+      return new EthosError({
+        code: 'INVALID_INPUT',
+        cause: r.cause,
+        action: 'Only a running workspace on a provider that can hibernate can be hibernated.',
+      });
+    case 'confirm-required':
+      return new EthosError({
+        code: 'INVALID_INPUT',
+        cause: r.cause,
+        action: `Re-run with --yes: ethos sandbox destroy ${key} --yes`,
+      });
+    case 'goal-running':
+      return new EthosError({
+        code: 'INVALID_INPUT',
+        cause: r.cause,
+        action: 'Cancel the goal first, or add --force to destroy it anyway.',
+      });
+    case 'destroy-failed':
+      return new EthosError({
+        code: 'TOOL_EXECUTION_FAILED',
+        cause: r.cause,
+        action: 'Run `ethos sandbox show <key>` and retry; the orphan reaper retries on its own.',
+      });
   }
-  if (!rt.known(row.provider)) {
-    throw new EthosError({
-      code: 'NOT_CONFIGURED',
-      cause: `workspace ${key} belongs to provider ${row.provider}, which is not registered in this process`,
-      action:
-        row.provider === 'fake'
-          ? 'Set ETHOS_SANDBOX_FAKE=1 to register the dev fake provider.'
-          : 'Install or enable that provider, then retry.',
-    });
-  }
-  return { row, manager: await rt.managerFor(row.provider) };
 }
 
 export async function runSandbox(
@@ -114,33 +123,20 @@ export async function runSandbox(
     if (json) d.log(JSON.stringify(doc));
     else for (const l of lines) d.log(l);
   };
-  if (!sub || !['ls', 'show', 'hibernate', 'destroy', 'reap'].includes(sub)) {
+  if (!sub || !(SANDBOX_SUBCOMMANDS as readonly string[]).includes(sub)) {
     throw usage(sub ? `unknown subcommand ${sub}` : 'a subcommand is required');
   }
   const { rt, providers } = await d.openRuntime();
   try {
     if (sub === 'ls') {
-      const entries = await list(rt, now);
-      const metrics = await rt.metrics();
-      const summary = metrics.map((m) => `${m.provider}: ${formatProviderMetrics(m)}`);
-      emit({ workspaces: entries, providers: metrics }, [...table(entries), ...summary]);
+      const doc = await sandboxListDoc(rt, now);
+      const summary = doc.providers.map((m) => `${m.provider}: ${formatProviderMetrics(m)}`);
+      emit(doc, [...table(doc.workspaces), ...summary]);
       return;
     }
     if (sub === 'reap') {
       const dryRun = rest.includes('--dry-run');
-      const plans = [];
-      for (const name of providers) {
-        if (!rt.known(name)) continue;
-        const plan = await (await rt.orphanReaperFor(name)).sweep({ dryRun });
-        plans.push({
-          provider: name,
-          destroyOrphans: plan.destroyOrphans.map((h) => h.providerId),
-          markLost: plan.markLost,
-          hibernateStale: plan.hibernateStale,
-          destroyRetained: plan.destroyRetained,
-          deleteSeedSnapshots: plan.deleteSeedSnapshots.length,
-        });
-      }
+      const plans = await reapPlans(rt, providers, { dryRun });
       const verb = dryRun ? 'would' : 'did';
       const lines =
         plans.length === 0
@@ -154,10 +150,10 @@ export async function runSandbox(
     }
     const key = rest.find((a) => !a.startsWith('--'));
     if (!key) throw usage(`sandbox ${sub} needs a workspace key`);
-    const { row, manager } = await managerForKey(rt, key);
     if (sub === 'show') {
-      const entry = (await list(rt, now)).find((e) => e.key === key);
-      const doc = { ...row, ...(entry ?? {}) };
+      const shown = await showWorkspace(rt, key, now);
+      if (!shown.ok) throw refusalError(shown, key);
+      const doc = shown.workspace;
       emit(
         doc,
         Object.entries(doc).map(([k, v]) => `${k.padEnd(20)} ${v === null ? '-' : String(v)}`),
@@ -165,38 +161,18 @@ export async function runSandbox(
       return;
     }
     if (sub === 'hibernate') {
-      if (!(await manager.hibernate(key, 'cli'))) {
-        throw new EthosError({
-          code: 'INVALID_INPUT',
-          cause: `workspace ${key} was not hibernated (state ${row.state}; provider hibernate: ${manager.capabilities.hibernate})`,
-          action: 'Only a running workspace on a provider that can hibernate can be hibernated.',
-        });
-      }
+      const done = await hibernateWorkspace(rt, key, 'cli');
+      if (!done.ok) throw refusalError(done, key);
       emit({ ok: true, key, state: 'hibernated' }, [`Hibernated ${key}.`]);
       return;
     }
-    // destroy
-    if (!rest.includes('--yes')) {
-      throw new EthosError({
-        code: 'INVALID_INPUT',
-        cause: `destroying ${key} deletes its files for good`,
-        action: `Re-run with --yes: ethos sandbox destroy ${key} --yes`,
-      });
-    }
-    if (row.state === 'running' && workloadKindOf(key) === 'goals' && !rest.includes('--force')) {
-      throw new EthosError({
-        code: 'INVALID_INPUT',
-        cause: `workspace ${key} belongs to a goal and is running`,
-        action: 'Cancel the goal first, or add --force to destroy it anyway.',
-      });
-    }
-    if (!(await manager.destroy(key, 'cli'))) {
-      throw new EthosError({
-        code: 'TOOL_EXECUTION_FAILED',
-        cause: `the provider did not destroy ${key}`,
-        action: 'Run `ethos sandbox show <key>` and retry; the orphan reaper retries on its own.',
-      });
-    }
+    // destroy: a missing key is refused before --yes is checked, as it always was.
+    const done = await destroyWorkspace(rt, key, {
+      confirm: rest.includes('--yes'),
+      force: rest.includes('--force'),
+      by: 'cli',
+    });
+    if (!done.ok) throw refusalError(done, key);
     emit({ ok: true, key, state: 'destroyed' }, [`Destroyed ${key}.`]);
   } finally {
     await rt.dispose();
@@ -210,6 +186,7 @@ async function realDeps(): Promise<SandboxCommandDeps> {
     DefaultSandboxProviderRegistry,
     devSandboxProvidersFromEnv,
     registerBuiltinSandboxProviders,
+    sandboxProviderNames,
   } = await import('@ethosagent/wiring');
   const { getSecretsResolver, getStorage } = await import('../wiring');
   const { ConsoleLogger } = await import('@ethosagent/logger');
@@ -232,14 +209,7 @@ async function realDeps(): Promise<SandboxCommandDeps> {
         startReapers: false,
       });
       const cfg = resolveSandbox(config?.executionSandbox);
-      const rowProviders = (await rt.rows()).map((r) => r.provider);
-      const providers = [
-        ...new Set([
-          ...(cfg.provider ? [cfg.provider] : []),
-          ...Object.values(cfg.for),
-          ...rowProviders,
-        ]),
-      ];
+      const providers = sandboxProviderNames(cfg, await rt.rows());
       return { rt, providers };
     },
   };

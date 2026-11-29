@@ -20,6 +20,7 @@ export const SANDBOX_FORM_DEFAULTS = {
   idleMinutes: 5,
   backstopExtraMinutes: 5,
   retainHours: 24,
+  activityBufferLines: 500,
   cpu: 2,
   memoryMb: 4096,
 } as const;
@@ -60,6 +61,8 @@ export interface SandboxFormValues {
   providerPreviews: Record<string, Record<string, string | null>>;
   /** `execution.sandbox.workloads` (Task 1.4); all four = the default, saved as no line. */
   workloads: SandboxWorkloadKind[];
+  /** `execution.sandbox.activity.*` (Task 1.5.1); the default 500 saves as no line. */
+  activity: { bufferLines: number | null };
   /** `execution.sandbox.seed.*` (Task 1.3). */
   seed: SeedFormValues;
 }
@@ -97,6 +100,7 @@ export function sandboxFormFromConfig(d: ConfigGetData['executionSandbox']): San
     envPreviews: { ...d.envPreviews },
     ...providersFormFromConfig(d),
     workloads: [...d.workloads],
+    activity: { bufferLines: d.activity.bufferLines },
     seed: {
       url: d.seed.url ?? '',
       ref: d.seed.ref,
@@ -134,6 +138,9 @@ export function buildSandboxPatch(
     env: { ...s.env },
     providers: providersPatch(s.providers),
     workloads: isAllWorkloads(s.workloads) ? null : [...s.workloads],
+    activity: {
+      bufferLines: orNull(s.activity.bufferLines, SANDBOX_FORM_DEFAULTS.activityBufferLines),
+    },
     seed: {
       url: strOrNull(s.seed.url),
       ref: s.seed.ref === '' || s.seed.ref === SEED_FORM_DEFAULTS.ref ? null : s.seed.ref,

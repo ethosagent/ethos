@@ -771,6 +771,8 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     // Settings › Execution probe — the SYSTEM loop's own registry, so the
     // instance it probes is the one that executes (`resolve()` memoises).
     executionBackends: shared.executionBackends,
+    // The SYSTEM loop's live sandbox runtime: web-api borrows it, never composes a second.
+    sandbox: shared.sandbox,
     skillsCatalogDir,
     sttProviders: shared.sttProviders,
     ttsProviders: shared.ttsProviders,

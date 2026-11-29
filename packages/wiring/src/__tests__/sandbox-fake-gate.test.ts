@@ -55,7 +55,14 @@ describe('sandbox fake gate (S5)', () => {
     const root = join(import.meta.dirname, '..', '..', '..', '..');
     const read = (f: string) => readFileSync(join(root, f), 'utf8');
     expect(read('apps/ethos/src/wiring.ts')).toContain('devSandboxProvidersFromEnv(process.env)');
-    expect(read('apps/web-api/src/index.ts')).toContain('sandboxCatalogOptions({ env: process.env');
+    // web-api: index.ts hands `process.env` to `sandboxSurfaces`, which passes it on to
+    // `sandboxCatalogOptions` (apps/web-api/src/services/sandboxes.service.ts).
+    expect(read('apps/web-api/src/index.ts')).toMatch(
+      /sandboxSurfaces\([\s\S]{0,200}env: process\.env/,
+    );
+    expect(read('apps/web-api/src/services/sandboxes.service.ts')).toMatch(
+      /sandboxCatalogOptions\(\s*\{ env: opts\.env/,
+    );
     expect(read('apps/web-api/src/services/sandbox-providers.service.ts')).toContain(
       'devSandboxProvidersFromEnv(opts.env)',
     );

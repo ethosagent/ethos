@@ -13,6 +13,8 @@ Cloud sandbox execution over any `SandboxProvider` (packages/types/src/sandbox-p
 | `.` | `SandboxIdleReaper`, `SandboxOrphanReaper` | classes | Idle hibernation (60 s) and tag-based orphan/retention sweeps (15 min). |
 | `.` | `egressPlan`, `chooseSnapshotMode`, `scrubInjected`, `createInjectedScrubber`, `retentionFor`, `activeSeconds` | functions | Pure policies. |
 | `.` | `createSeedEngine`, `resolveRemoteRef` | functions | Git seeding (plan 08 S7). |
+| `.` | `ActivityFeed`, `ActivityReader`, `SandboxActivityEvent`, `scrubbedActivity` | class, types, function | The activity feed (Task 1.5.1): one per runtime, built by `composeSandbox` and shared by every manager (`SandboxManagerOptions.activity`); `scrubbedActivity` is the edge reader. |
+| `.` | `createSandboxInspector`, `formatActivity`, `SANDBOX_WORKSPACE_ROOT` | function, constant | The read side of `sandbox_inspect` (Task 1.5.2) and the one workspace root. |
 | `.` | `SandboxLedgerPort` and row types, `DefaultSandboxProviderRegistry` | types, class | The ledger port its SQLite store implements; the provider registry. |
 | `./testing` | `createFakeSandboxProvider`, `createMemoryLedger`, `ledgerPortSuite`, `collectExec` | functions | Test doubles; the fake never touches the host. |
 | `./conformance` | `runSandboxProviderConformance`, `sandboxProviderConformanceCases` | functions | The contract kit for provider authors (devDependency only). |
@@ -31,8 +33,10 @@ Archcheck layer `extensions`; imports `@ethosagent/types`, `pricing`, `idle-watc
 - Orphan reaping touches only this deployment's boxes: `SandboxOrphanReaper.sweep`, kit case `orphan-reap-own-only`.
 - The fake never touches the host: the scan in `src/__tests__/fake-provider.test.ts`.
 - No `process.env`: `src/__tests__/no-process-env.test.ts`.
+- Activity feed: bounded per key (`bufferLines`, 4 KiB lines, 64 keys) and fed only scrubbed text by the backend, then `redactString` (`ActivityFeed`, `src/activity-feed.ts`); only manager.ts, backend.ts and activity-feed.ts reach the recorder. `activity-feed.test.ts`, `backend-activity.test.ts`, `manager-activity.test.ts`, `single-owner.test.ts`.
+- Inspect reads through `withReadLease` only (exec and readFile; a hibernate or destroy waits for it; no wake unless asked): `src/inspect.ts`, `src/read-lease.ts`, `inspector.test.ts`.
 
-Limitations: lifecycle steps on one workspace key are serialised (`KeyLanes.serial`, `src/key-lanes.ts`), but commands on the same key run concurrently, so a goal's delegated children can overwrite each other's files. A command can write a secret it received into a file, and a filesystem snapshot keeps that file; Ethos does not scan the workspace. A box's isolation is the provider's, not Ethos's. `ssh` seed URLs never reuse a seed snapshot. The port has no snapshot-delete method, so expired seed snapshots are forgotten in the ledger and left to the provider's `snapshotTtlMs`.
+Limitations: the activity feed is in memory and per process (a restart empties it, `ethos sandbox` in another process sees none) and its pattern redaction of unbound secrets is best-effort. Lifecycle steps on one workspace key are serialised (`KeyLanes.serial`, `src/key-lanes.ts`), but commands on the same key run concurrently, so a goal's delegated children can overwrite each other's files. A command can write a secret it received into a file, and a filesystem snapshot keeps that file; Ethos does not scan the workspace. A box's isolation is the provider's, not Ethos's. `ssh` seed URLs never reuse a seed snapshot. The port has no snapshot-delete method, so expired seed snapshots are forgotten in the ledger and left to the provider's `snapshotTtlMs`.
 
 ## Testing
 

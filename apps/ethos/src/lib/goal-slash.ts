@@ -1,4 +1,5 @@
-import type { GoalStore } from '@ethosagent/types';
+import type { AskResult } from '@ethosagent/goal-runner';
+import { GOAL_LIVE_STATUSES, type GoalStatus, type GoalStore } from '@ethosagent/types';
 
 /**
  * A loop's goal store and the executor `createAgentLoop` built with it
@@ -14,6 +15,10 @@ export interface LoopGoals {
     canExecute(): boolean;
     startGoal(goalId: string): Promise<void>;
     steer(goalId: string, message: string): boolean;
+    /** `GoalRunner.ask`: one `steer` carrying a question (extensions/goal-runner/src/ask.ts). */
+    ask?(goalId: string, text: string): AskResult;
+    /** `GoalRunner.answer`: the goal's reply to question `qid`, or null. */
+    answer?(goalId: string, qid: string): string | null;
     cancel(goalId: string): boolean;
     resume(goalId: string): Promise<boolean>;
   };
@@ -24,6 +29,60 @@ export interface GoalSlashDeps {
   personalityId: string;
   out: (s: string) => void;
   c: { reset: string; dim: string; green: string; red: string; yellow: string };
+  /** Test seam for `/goal ask`'s bounded wait; production uses the constants below. */
+  askWait?: { waitMs?: number; pollMs?: number; sleep?: (ms: number) => Promise<void> };
+}
+
+/** How long `/goal ask` waits for the answer. A constant, not a config key
+ *  (pinned by lib/__tests__/goal-slash-ask.test.ts). */
+export const GOAL_ASK_WAIT_MS = 120_000;
+export const GOAL_ASK_POLL_MS = 1000;
+const ASK_USAGE = 'Usage: /goal ask <id> "<question>"';
+const LIVE_STATUSES: ReadonlySet<string> = new Set<GoalStatus>(GOAL_LIVE_STATUSES);
+
+/** `/goal ask <id> "<question>"` (quotes optional): one `executor.ask`, then poll for the reply. */
+async function runGoalAsk(arg: string, deps: GoalSlashDeps): Promise<void> {
+  const { goals, out, c } = deps;
+  const m = /^ask\s+(\S+)\s+([\s\S]+)$/i.exec(arg);
+  const goalId = m?.[1];
+  const text = m?.[2]
+    ?.trim()
+    .replace(/^(["'])([\s\S]*)\1$/, '$2')
+    .trim();
+  if (!goalId || !text) {
+    out(`${c.yellow}${ASK_USAGE}${c.reset}\n`);
+    return;
+  }
+  const { ask, answer: readAnswer } = goals.executor;
+  if (!ask || !readAnswer) {
+    out(`${c.red}Asking a goal is not available in this session.${c.reset}\n`);
+    return;
+  }
+  const res = ask.call(goals.executor, goalId, text);
+  if (!res.ok) {
+    out(
+      res.reason === 'question-pending'
+        ? `${c.yellow}Question ${res.qid} is still unanswered; wait for its answer before asking again.${c.reset}\n`
+        : `${c.yellow}Cannot ask goal ${goalId}: it is not running.${c.reset}\n`,
+    );
+    return;
+  }
+  out(`${c.dim}Question ${res.qid} sent; waiting for the answer...${c.reset}\n`);
+  const waitMs = deps.askWait?.waitMs ?? GOAL_ASK_WAIT_MS;
+  const pollMs = deps.askWait?.pollMs ?? GOAL_ASK_POLL_MS;
+  const sleep =
+    deps.askWait?.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let waited = 0; waited <= waitMs; waited += pollMs) {
+    const answer = readAnswer.call(goals.executor, goalId, res.qid);
+    if (answer !== null) {
+      out(`${c.green}Answer:${c.reset} ${answer}\n`);
+      return;
+    }
+    const status = goals.store.get(goalId)?.status;
+    if (!status || !LIVE_STATUSES.has(status)) break;
+    await sleep(pollMs);
+  }
+  out(`${c.yellow}No answer yet; \`/goal status\` to check later${c.reset}\n`);
 }
 
 /** Refusal printed instead of creating (or resuming) a goal nothing would run. */
@@ -31,7 +90,7 @@ export const GOAL_EXECUTION_UNAVAILABLE =
   'Goal execution is not available in this session — nothing would run the goal.';
 
 /**
- * `/goal <text>` and `/goal cancel|resume|steer <id> [message]`. Create and
+ * `/goal <text>` and `/goal cancel|resume|steer|ask <id> [message]`. Create and
  * resume check `canExecute()` first and refuse without touching the store, so
  * a goal is never left `running` with nothing executing it — the same rule as
  * apps/web-api `GoalsService.requireExecution`. Pinned by
@@ -41,12 +100,17 @@ export async function runGoalSlash(arg: string, deps: GoalSlashDeps): Promise<vo
   const { goals, out, c } = deps;
   if (!arg) {
     out(
-      `${c.dim}Usage: /goal <description> | /goal cancel|resume|steer <id> [message]${c.reset}\n`,
+      `${c.dim}Usage: /goal <description> | /goal cancel|resume|steer|ask <id> [message]${c.reset}\n`,
     );
     return;
   }
   const subParts = arg.split(/\s+/);
   const sub = subParts[0]?.toLowerCase();
+
+  if (sub === 'ask') {
+    await runGoalAsk(arg, deps);
+    return;
+  }
 
   if (sub === 'cancel' || sub === 'resume' || sub === 'steer') {
     const goalId = subParts[1];

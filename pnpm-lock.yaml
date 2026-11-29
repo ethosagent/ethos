@@ -2576,6 +2576,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/types
 
+  extensions/tools-sandbox:
+    dependencies:
+      '@ethosagent/execution-sandbox':
+        specifier: workspace:*
+        version: link:../execution-sandbox
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+
   extensions/tools-search-console:
     dependencies:
       '@ethosagent/core':
@@ -3385,6 +3394,9 @@ importers:
       '@ethosagent/tools-reddit':
         specifier: workspace:*
         version: link:../../extensions/tools-reddit
+      '@ethosagent/tools-sandbox':
+        specifier: workspace:*
+        version: link:../../extensions/tools-sandbox
       '@ethosagent/tools-search-console':
         specifier: workspace:*
         version: link:../../extensions/tools-search-console

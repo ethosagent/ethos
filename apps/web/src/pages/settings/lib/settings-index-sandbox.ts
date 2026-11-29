@@ -50,6 +50,11 @@ export const SANDBOX_SETTINGS_ENTRIES: readonly SettingEntry[] = [
     'executionSandbox.maxCostUsd',
     'Cost cap per workspace (USD)',
   ),
+  row(
+    'execution.sandbox.activity.bufferLines',
+    'executionSandbox.activity.bufferLines',
+    'Activity buffer (lines per workspace)',
+  ),
   row('execution.sandbox.egress.allow', 'executionSandbox.egressAllow', 'Allowed egress hosts'),
   row('execution.sandbox.region', 'executionSandbox.region', 'Region'),
   row('execution.sandbox.template', 'executionSandbox.template', 'Template'),

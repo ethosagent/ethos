@@ -18,6 +18,9 @@ export const SANDBOX_BOUNDS = {
   memoryMb: { min: 512, max: 65_536 },
 } as const;
 
+/** `execution.sandbox.activity.bufferLines` bounds (plan 08 Task 1.5.1), shared with apps/web-api. */
+export const SANDBOX_ACTIVITY_BUFFER_LINES = { min: 50, max: 5000 } as const;
+
 /** `execution.sandbox.seed.git.depth` bounds (plan 08 Task 1.3), shared with apps/web-api. */
 export const SANDBOX_SEED_DEPTH = { min: 1, max: 1000 } as const;
 
@@ -59,6 +62,7 @@ export const SANDBOX_DEFAULTS = {
   idleMinutes: 5,
   backstopExtraMinutes: 5,
   retainHours: 24,
+  activityBufferLines: 500,
   cpu: 2,
   memoryMb: 4096,
 } as const;
@@ -173,7 +177,7 @@ const PROVIDER_KEYS = Object.entries(SANDBOX_PROVIDER_FIELDS)
 export const SANDBOX_LINE = new RegExp(
   `^execution\\.(remote|sandbox\\.(?:provider|idleMinutes|backstopExtraMinutes|retainHours|` +
     `snapshotTtlHours|maxCostUsd|egress\\.allow|region|template|cpu|memoryMb|workloads|` +
-    `seed\\.git\\.(?:url|ref|depth|tokenSecret)|seed\\.reuseSnapshot|` +
+    `seed\\.git\\.(?:url|ref|depth|tokenSecret)|seed\\.reuseSnapshot|activity\\.bufferLines|` +
     `for\\.[A-Za-z0-9][\\w-]*|env\\.[A-Z_][A-Z0-9_]*|providers\\.(?:${PROVIDER_KEYS}))):\\s*(.+)$`,
 );
 
@@ -243,6 +247,7 @@ export function resolveSandbox(c: SandboxConfig | undefined): ResolvedSandboxCon
     retainHours,
     snapshotTtlHours: c?.snapshotTtlHours ?? Math.min(max, Math.max(min, retainHours * 7)),
     maxCostUsd: c?.maxCostUsd,
+    activityBufferLines: c?.activity?.bufferLines ?? SANDBOX_DEFAULTS.activityBufferLines,
     egressAllow: c?.egress?.allow,
     region: c?.region,
     template: c?.template,
@@ -285,10 +290,12 @@ export function buildSandbox(kv: Record<string, string>): {
     warnings.push(`execution.${key}: invalid value '${raw}' (${why}); ignored.`);
 
   const int = (
-    field: keyof typeof SANDBOX_BOUNDS | 'seed.git.depth',
+    field: keyof typeof SANDBOX_BOUNDS | 'seed.git.depth' | 'activity.bufferLines',
     bounds: { min: number; max: number } = field === 'seed.git.depth'
       ? SANDBOX_SEED_DEPTH
-      : SANDBOX_BOUNDS[field],
+      : field === 'activity.bufferLines'
+        ? SANDBOX_ACTIVITY_BUFFER_LINES
+        : SANDBOX_BOUNDS[field],
   ): number | undefined => {
     const key = `sandbox.${field}`;
     const raw = kv[key];
@@ -350,6 +357,8 @@ export function buildSandbox(kv: Record<string, string>): {
   put('backstopExtraMinutes', int('backstopExtraMinutes'));
   put('retainHours', int('retainHours'));
   put('snapshotTtlHours', int('snapshotTtlHours'));
+  const bufferLines = int('activity.bufferLines');
+  if (bufferLines !== undefined) out.activity = { bufferLines };
   const rawCost = kv['sandbox.maxCostUsd'];
   if (rawCost !== undefined) {
     const n = Number(rawCost);

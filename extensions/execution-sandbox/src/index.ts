@@ -1,6 +1,19 @@
 // @ethosagent/execution-sandbox — cloud sandbox execution over any
 // `SandboxProvider` (packages/types/src/sandbox-provider.ts; plan 08).
 
+export {
+  ACTIVITY_BUFFER_DEFAULT,
+  ACTIVITY_LINE_MAX,
+  ACTIVITY_MAX_KEYS,
+  ActivityFeed,
+  type ActivityFeedOptions,
+  type ActivityReader,
+  SANDBOX_ACTIVITY_KINDS,
+  type SandboxActivityEntry,
+  type SandboxActivityEvent,
+  scrubbedActivity,
+  scrubbedReader,
+} from './activity-feed';
 export { type SandboxBackendOptions, SandboxExecutionBackend } from './backend';
 export { type ActiveInterval, activeSeconds, SandboxIntervalOverlapError } from './cost';
 export {
@@ -24,6 +37,17 @@ export {
   SandboxIdleReaper,
   type SandboxIdleReaperOptions,
 } from './idle-reaper';
+export {
+  ASLEEP_ACTIVITY_LINES,
+  createSandboxInspector,
+  formatActivity,
+  type InspectAction,
+  type InspectGuard,
+  type InspectOutcome,
+  type InspectResolve,
+  type SandboxInspector,
+  type SandboxInspectorOptions,
+} from './inspect';
 export {
   ALL_SANDBOX_STATES,
   type NewSandboxRow,
@@ -76,7 +100,9 @@ export {
   type InjectedScrubber,
   MIN_SCRUBBABLE_SECRET_LENGTH,
   PreparedSecrets,
+  preparedScrub,
   prepareSecrets,
+  resolveBoundValues,
   ShortSecretError,
   scrubInjected,
 } from './secret-scrub';
@@ -101,3 +127,4 @@ export {
   shellWord,
 } from './seed';
 export { chooseSnapshotMode } from './snapshot-mode';
+export { SANDBOX_WORKSPACE_ROOT } from './workspace-root';

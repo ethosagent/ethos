@@ -27,6 +27,7 @@ import type { SandboxCapabilities } from '@ethosagent/types';
 import { shortHash } from './hash';
 import type { SeedSnapshotRow } from './ledger-port';
 import { scrubInjected } from './secret-scrub';
+import { SANDBOX_WORKSPACE_ROOT } from './workspace-root';
 
 export interface SeedCommandInput {
   url: string;
@@ -109,7 +110,6 @@ export class SandboxSeedError extends Error {
 }
 
 const SHA_RE = /^[0-9a-f]{40}$/;
-export const SEED_WORKSPACE_ROOT = '/workspace';
 
 /** Why a seed URL is refused at config parse; null when it is acceptable. */
 export function seedUrlError(url: string): string | null {
@@ -223,7 +223,7 @@ export function createSeedEngine(opts: SeedOptions): SeedEngine {
     url: opts.url,
     ref: opts.ref,
     depth: opts.depth ?? 1,
-    dir: opts.dir ?? `${SEED_WORKSPACE_ROOT}/repo`,
+    dir: opts.dir ?? `${SANDBOX_WORKSPACE_ROOT}/repo`,
     reuseSnapshot: opts.reuseSnapshot ?? true,
   };
   const commands: SeedCommands = { ...DEFAULT_SEED_COMMANDS, ...opts.commands };
@@ -299,7 +299,7 @@ async function credentialProblem(
   dir: string,
 ): Promise<string | null> {
   if (prep.token) {
-    const grep = await ctx.exec(`grep -rlF -e "$ETHOS_PROBE" ${SEED_WORKSPACE_ROOT}`, {
+    const grep = await ctx.exec(`grep -rlF -e "$ETHOS_PROBE" ${SANDBOX_WORKSPACE_ROOT}`, {
       ETHOS_PROBE: prep.token,
     });
     if (grep.code !== 1) return 'the clone token is present in the workspace filesystem';

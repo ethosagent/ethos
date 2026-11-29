@@ -71,6 +71,31 @@ goal:<goal-id>         fake      hibernated  ...
 
 Restart Ethos and run `ethos sandbox show goal:<goal-id>`: the provider id is unchanged. `ethos sandbox reap --dry-run` lists nothing orphaned. `ethos doctor` shows a sandbox section that says the dev provider is active.
 
+## Watch and inspect a running sandbox
+
+Each workspace keeps a short live feed of what happened in it: created, restored, hibernated, destroyed and lost, each command, and its output with bound secrets shown as `‹secret:NAME›`. `execution.sandbox.activity.bufferLines` (default 500, 50 to 5000, Settings → Execution → Sandbox) is how many lines a workspace keeps; a change applies within a minute. The feed lives in the process that runs the commands (`ethos serve` or `ethos boot`) and a restart empties it.
+
+To let an agent look inside another workspace, add `sandbox_inspect` to its `toolset.yaml`. In a chat on the same personality as the goal:
+
+```text
+sandbox_inspect { "workspace": "goal:<goal-id>", "op": "activity" }
+sandbox_inspect { "workspace": "goal:<goal-id>", "op": "cat", "path": "/workspace/repo/README.md" }
+```
+
+`op` is one of `activity`, `ls`, `cat`, `tail` and `git` (`status`, `diff` or `log`). A hibernated workspace answers from its record unless you pass `"wake": true`. To ask a running goal a question, see [Ask a running goal](ask-a-running-goal.md).
+
+## Watch from the web UI
+
+Open **Sandboxes** in the sidebar (Library, under Mesh) or `/sandboxes`. The page shows the same rows and numbers as `ethos sandbox ls`, the doctor sandbox section, and a **Dry-run reap** button that lists what `ethos sandbox reap --dry-run` would do. Click a key to open it:
+
+- The detail shows every field `ethos sandbox show <key>` prints.
+- **Activity** streams the workspace's feed live. Each command is shown with its output under it; stderr lines are marked. **Pause** holds new lines and counts them; **Follow** shows them.
+- **Files** lists the workspace with `ls` and opens a file with `cat`, plus `git status` and `git diff --stat`. A hibernated workspace answers from its record; **Wake workspace** restores it for the read. Nothing in the page writes to the box.
+- **Hibernate** and **Destroy** do what the CLI does. Destroy asks you to type the key, and a running goal's workspace also needs **Force**.
+- A `goal:` workspace has an **Ask goal** box. The goal's own page has a **Sandbox** tab with the same feed and box.
+
+The page shows every workspace on this deployment, `job:` and `eval:` included, as `ethos sandbox ls` does. The file view refuses `job:` and `eval:` workspaces, as `sandbox_inspect` does. The page needs the web sign-in: an API key cannot call `sandboxes.*` or open the activity stream. The feed exists only in the serving process, so after a restart it starts empty.
+
 ## What the sandbox guarantees
 
 | Guarantee | Enforced by |
@@ -83,6 +108,12 @@ Restart Ethos and run `ethos sandbox show goal:<goal-id>`: the provider id is un
 | Stopping Ethos hibernates boxes and destroys none. | `SandboxExecutionBackend.dispose`; pinned by `sandbox-dispose.test.ts`. |
 | A goal's box that vanished is reported lost, never recreated empty. | `SandboxLifecycleManager` (`extensions/execution-sandbox/src/manager.ts`); pinned by `manager-lost.test.ts`. |
 | The `fake` exists only under `ETHOS_SANDBOX_FAKE=1`. | `devSandboxProvidersFromEnv` (`packages/wiring/src/compose-sandbox.ts`); pinned by `sandbox-fake-gate.test.ts`. |
+| The activity feed and `sandbox_inspect` never show a bound secret, only `‹secret:NAME›`. | `createInjectedScrubber` in `SandboxExecutionBackend.exec` and `createSandboxInspector` (`extensions/execution-sandbox/src/backend.ts`, `inspect.ts`); pinned by `backend-activity.test.ts`, `inspector.test.ts` and `sandbox-inspect-e2e.test.ts`. |
+| `sandbox_inspect` cannot change a workspace and reads only goals its personality may see and its own session. | `planInspect` (`extensions/tools-sandbox/src/argv.ts`), `createSandboxInspectPort` (`packages/wiring/src/sandbox-inspect.ts`); pinned by `argv.test.ts` and `sandbox-inspect.test.ts`. |
+| The web Sandboxes page shows the same numbers and refuses the same actions as `ethos sandbox`. | Both call `packages/wiring/src/sandbox-admin.ts` (`sandboxListDoc`, `showWorkspace`, `hibernateWorkspace`, `destroyWorkspace`, `reapPlans`, `sandboxHealth`); pinned by `sandbox-admin-parity.test.ts`, `sandboxes.service.test.ts` and `sandbox-admin.test.ts`. |
+| The web activity stream never shows a bound secret, only `‹secret:NAME›`. | The backend scrub above, then `scrubbedActivity` (`extensions/execution-sandbox/src/activity-feed.ts`, via `edgeActivity` in `packages/wiring/src/sandbox-admin.ts`) on every frame in `SandboxesService.activityStream`; pinned by `sandbox-sse.test.ts`. |
+| An API key cannot call `sandboxes.*` or open `/sse/sandboxes/…`. | The `sandboxes` namespace has no `SCOPE_MAP` entry (`apps/web-api/src/middleware/dual-auth.ts`); pinned by `sandboxes-rpc.test.ts` ("a Bearer key is refused"). |
+| Web destroy needs the typed confirmation, and a running goal's workspace also needs Force. | `confirm: z.literal(true)` (`packages/web-contracts/src/routes/sandboxes.ts`) and `destroyWorkspace`; pinned by `sandboxes-rpc.test.ts` and `sandbox-admin.test.ts`. |
 | `idleMinutes`, `backstopExtraMinutes`, `retainHours` and `maxCostUsd` apply without a restart. | `createSandboxPolicySource` (`packages/wiring/src/sandbox-policy.ts`); pinned by `sandbox-policy.test.ts`. |
 
 ## Limits
@@ -94,6 +125,10 @@ Restart Ethos and run `ethos sandbox show goal:<goal-id>`: the provider id is un
 - A command can write a secret it received into a file. A filesystem hibernate then keeps that file in the snapshot.
 - A cloud sandbox's isolation is the provider's, not Ethos's. Ethos picks the box and its egress plan; it does not audit how the provider isolates boxes.
 - `snapshotTtlHours` has no effect until git seeding ships.
+- `sandbox_inspect` does not wait for the goal's own running command, so it can read a file mid-write. A hibernate or destroy does wait for the read.
+- Hiding unbound secrets (a token a command typed itself) in the feed is pattern-based and can miss one.
+- The web page has no button for a real reap; the serving process's orphan reaper runs the same sweep every 15 minutes, and `ethos sandbox reap` runs it now.
+- On E2B, a command with no working directory runs in `/workspace`, which the adapter creates with `mkdir -p` right after each create (`createE2BSandboxProvider`, `extensions/execution-e2b/src/index.ts`; a box where that fails is killed). Whether every E2B template lets that `mkdir` succeed has not been checked against a live box.
 
 ## Troubleshoot
 

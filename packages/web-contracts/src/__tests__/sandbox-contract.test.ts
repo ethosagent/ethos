@@ -65,6 +65,7 @@ describe('config.get executionSandbox', () => {
       providers: { e2b: { domain: 'e2b.eu.example', template: null } },
       providerPreviews: { e2b: { apiKey: 'e2b…abcd' } },
       workloads: ['goals', 'chat'],
+      activity: { bufferLines: 500 },
       seed: {
         url: 'https://github.com/acme/app.git',
         ref: 'main',
@@ -126,6 +127,12 @@ describe('config.update executionSandbox.providers (Task 1.2)', () => {
     }
   });
 
+  it.each([49, 5001, 1.5])('refuses activity.bufferLines %s', (bufferLines) => {
+    expect(updateInput.safeParse({ executionSandbox: { activity: { bufferLines } } }).success).toBe(
+      false,
+    );
+  });
+
   it.each([
     { e2b: { domain: 'not a host' } },
     { e2b: { domain: '*.e2b.app' } },
@@ -152,6 +159,9 @@ describe('config.update executionSandbox workloads and seed (Tasks 1.3, 1.4)', (
       },
       { seed: { url: null, ref: null, depth: null, tokenSecret: null, reuseSnapshot: null } },
       { seed: { tokenSecret: '' } },
+      { activity: { bufferLines: 50 } },
+      { activity: { bufferLines: 5000 } },
+      { activity: { bufferLines: null } },
     ]) {
       expect(updateBlock.parse(value)).toEqual(value);
     }

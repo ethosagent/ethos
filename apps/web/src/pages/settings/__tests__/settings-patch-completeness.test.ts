@@ -106,6 +106,7 @@ function store(): FormShape {
       providers: { e2b: { apiKey: '', domain: '', template: '' } },
       providerPreviews: { e2b: { apiKey: null } },
       workloads: ['goals', 'evals', 'jobs', 'chat'],
+      activity: { bufferLines: 500 },
       seed: {
         url: '',
         ref: 'main',

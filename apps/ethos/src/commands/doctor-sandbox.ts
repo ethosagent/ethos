@@ -17,39 +17,21 @@
 
 import { join } from 'node:path';
 import type { EthosConfig } from '@ethosagent/config';
-import { type PersonalityConfig, workloadKindOf } from '@ethosagent/types';
+import type { PersonalityConfig } from '@ethosagent/types';
 import {
   formatProviderMetrics,
   type SandboxCatalogItem,
-  type SandboxProviderMetrics,
+  type SandboxDoctorReport,
+  type SandboxProviderHealth,
   type SandboxRuntime,
+  sandboxHealth,
 } from '@ethosagent/wiring';
 import { checkDockerSandbox, dockerSandboxLines } from './doctor-decisions';
 import { c } from './doctor-shared';
 
-export interface SandboxProviderHealth {
-  name: string;
-  registered: boolean;
-  /** `null` when not registered (nothing to ask). */
-  available: boolean | null;
-  credentials: string;
-  region: string;
-  /** From the ledger; absent when there is none yet. */
-  metrics?: SandboxProviderMetrics;
-  /** The provider keeps snapshots until deleted (`capabilities.snapshotTtlMs === null`). */
-  snapshotsNeverExpire?: boolean;
-}
-
-export interface SandboxDoctorReport {
-  /** False → the section prints nothing. */
-  shown: boolean;
-  devProviderActive: boolean;
-  providers: SandboxProviderHealth[];
-  rowsByState: Record<string, number>;
-  /** Boxes the orphan reaper would destroy; `null` when there is no ledger yet. */
-  orphans: number | null;
-  lostGoals: number;
-}
+// The report itself is `sandboxHealth` (packages/wiring/src/sandbox-admin.ts), shared with
+// the web `sandboxes.health` RPC (plan 08 Task 1.5.4, S17); this file opens and formats.
+export type { SandboxDoctorReport, SandboxProviderHealth };
 
 export interface SandboxDoctorDeps {
   devProviders: readonly string[];
@@ -67,63 +49,15 @@ export async function checkSandbox(
   const d = deps ?? (await realDeps());
   const { resolveSandbox } = await import('@ethosagent/config');
   const cfg = resolveSandbox(config?.executionSandbox);
-  const names = [...new Set([...(cfg.provider ? [cfg.provider] : []), ...Object.values(cfg.for)])];
+  const configured = cfg.provider !== undefined || Object.keys(cfg.for).length > 0;
   const hasLedger = await d.ledgerExists();
-  const empty: SandboxDoctorReport = {
-    shown: false,
-    devProviderActive: d.devProviders.length > 0,
-    providers: [],
-    rowsByState: {},
-    orphans: null,
-    lostGoals: 0,
-  };
-  if (names.length === 0 && !hasLedger) return empty;
-  const catalog = new Map((await d.catalog()).map((e) => [e.name, e]));
+  if (!configured && !hasLedger) {
+    return sandboxHealth({ cfg, devProviders: d.devProviders, catalog: [], rt: undefined });
+  }
+  const catalog = await d.catalog();
   const rt = hasLedger ? await d.openRuntime(config) : undefined;
   try {
-    const rows = rt ? await rt.rows() : [];
-    const metrics = new Map((rt ? await rt.metrics() : []).map((m) => [m.provider, m]));
-    const rowsByState: Record<string, number> = {};
-    for (const r of rows) rowsByState[r.state] = (rowsByState[r.state] ?? 0) + 1;
-    const providers: SandboxProviderHealth[] = [];
-    let orphans: number | null = hasLedger ? 0 : null;
-    for (const name of new Set([...names, ...rows.map((r) => r.provider)])) {
-      const entry = catalog.get(name);
-      if (!entry) {
-        providers.push({
-          name,
-          registered: false,
-          available: null,
-          credentials: '-',
-          region: '-',
-        });
-        continue;
-      }
-      const regions = entry.capabilities.regions;
-      const pinnable =
-        regions === 'operator' || (Array.isArray(regions) && regions.includes(cfg.region ?? ''));
-      const m = metrics.get(name);
-      providers.push({
-        name,
-        registered: true,
-        available: entry.available,
-        ...(m ? { metrics: m } : {}),
-        snapshotsNeverExpire: entry.capabilities.snapshotTtlMs === null,
-        credentials: 'none required',
-        region:
-          cfg.region === undefined
-            ? 'not pinned'
-            : `${cfg.region}: ${pinnable ? 'supported' : 'NOT supported (exec refused)'}`,
-      });
-      if (rt && orphans !== null) {
-        const plan = await (await rt.orphanReaperFor(name)).sweep({ dryRun: true });
-        orphans += plan.destroyOrphans.length;
-      }
-    }
-    const lostGoals = rows.filter(
-      (r) => r.state === 'lost' && workloadKindOf(r.workspaceKey) === 'goals',
-    ).length;
-    return { ...empty, shown: true, providers, rowsByState, orphans, lostGoals };
+    return await sandboxHealth({ cfg, devProviders: d.devProviders, catalog, rt });
   } finally {
     await rt?.dispose();
   }

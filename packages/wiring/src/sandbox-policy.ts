@@ -1,5 +1,6 @@
 // The live sandbox policy keys (plan 08 S15): `idleMinutes`,
-// `backstopExtraMinutes`, `retainHours`, `snapshotTtlHours`, `maxCostUsd`.
+// `backstopExtraMinutes`, `retainHours`, `snapshotTtlHours`, `maxCostUsd` and
+// (Wave 1.5) `activity.bufferLines` as `activityBufferLines`.
 // The reapers, the manager and the goal port read them through `get()`;
 // `refresh()` re-reads `config.yaml` only when `Storage.mtime` moved (the
 // same mtime gate `ethos boot`'s config poll uses, `shouldReloadConfig` in
@@ -23,7 +24,12 @@ export const SANDBOX_POLICY_TICK_MS = 60_000;
 
 export type SandboxPolicy = Pick<
   ResolvedSandboxConfig,
-  'idleMinutes' | 'backstopExtraMinutes' | 'retainHours' | 'snapshotTtlHours' | 'maxCostUsd'
+  | 'idleMinutes'
+  | 'backstopExtraMinutes'
+  | 'retainHours'
+  | 'snapshotTtlHours'
+  | 'maxCostUsd'
+  | 'activityBufferLines'
 >;
 
 export interface SandboxPolicySource {
@@ -41,6 +47,7 @@ export function policyOf(c: SandboxConfig | undefined): SandboxPolicy {
     retainHours: r.retainHours,
     snapshotTtlHours: r.snapshotTtlHours,
     maxCostUsd: r.maxCostUsd,
+    activityBufferLines: r.activityBufferLines,
   };
 }
 

@@ -609,6 +609,8 @@ const ConfigGetOutput = z.object({
     providerPreviews: z.record(z.string(), z.record(z.string(), z.string().nullable())),
     /** `execution.sandbox.workloads`, resolved (default all four kinds). */
     workloads: z.array(z.enum(SandboxWorkloadKinds)),
+    /** `execution.sandbox.activity.*` (plan 08 Task 1.5.1), resolved. */
+    activity: z.object({ bufferLines: z.number() }),
     /**
      * `execution.sandbox.seed.*` (plan 08 Task 1.3). `url` null = no seeding; `ref`, `depth`,
      * `reuseSnapshot` resolved. The clone token only as `tokenSecretPreview`, null when unset.

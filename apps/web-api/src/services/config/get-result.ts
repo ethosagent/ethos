@@ -287,6 +287,8 @@ export interface ConfigGetResult {
     providerPreviews: Record<string, Record<string, string | null>>;
     /** `execution.sandbox.workloads`, resolved (default all four kinds). */
     workloads: SandboxWorkloadKind[];
+    /** `execution.sandbox.activity.*`, resolved (default 500 lines). */
+    activity: { bufferLines: number };
     /** `execution.sandbox.seed.*`; `url` null = no seeding; the token only as a preview. */
     seed: {
       url: string | null;

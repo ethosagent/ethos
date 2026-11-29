@@ -1,6 +1,7 @@
 // The E2B provider over a recording mock client (plan 08 Task 1.1; plan 07
 // Tasks 4.2, 4.6). No network: the client is injected.
 
+import { SANDBOX_WORKSPACE_ROOT } from '@ethosagent/execution-sandbox';
 import { collectExec } from '@ethosagent/execution-sandbox/testing';
 import { findComputeRate } from '@ethosagent/pricing';
 import { SandboxProviderError } from '@ethosagent/types';
@@ -30,8 +31,37 @@ describe('E2B create', () => {
       lifecycle: { onTimeout: 'pause', autoResume: false },
       allowInternetAccess: false,
     });
-    expect(JSON.stringify(mock.calls.map((c) => c.args))).not.toContain('envs');
+    expect(JSON.stringify(create?.args)).not.toContain('envs');
+    // The only other call is the workspace-root mkdir, which binds nothing.
+    expect(
+      mock.calls
+        .filter((c) => c.method !== 'create')
+        .map((c) => (c.args[2] as { envs?: unknown }).envs),
+    ).toEqual([{}]);
     expect(h.providerId).toMatch(/^fake-/);
+  });
+
+  it('creates the workspace root once, right after create, and never again on restore', async () => {
+    const { provider, mock } = e2bOver();
+    const h = await provider.create(specOf());
+    const runs = callsOf(mock.calls, 'run');
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.args[1]).toBe(`mkdir -p ${SANDBOX_WORKSPACE_ROOT}`);
+    // Before any other call on the box: it follows the create directly.
+    const at = mock.calls.findIndex((c) => c.method === 'create');
+    expect(mock.calls[at + 1]?.method).toBe('run');
+    await provider.hibernate(h, 'filesystem');
+    await provider.restore(h, specOf());
+    expect(callsOf(mock.calls, 'run')).toHaveLength(1);
+  });
+
+  it('a box whose workspace root cannot be made is killed and the create refused', async () => {
+    const { provider, mock } = e2bOver();
+    const run = mock.client.run.bind(mock.client);
+    mock.client.run = async (id, cmd, o) =>
+      cmd.startsWith('mkdir -p') ? { exitCode: 1 } : run(id, cmd, o);
+    expect(await errOf(provider.create(specOf()))).toBeInstanceOf(Error);
+    expect(callsOf(mock.calls, 'kill')).toHaveLength(1);
   });
 
   it('maps the egress plan onto the network options', async () => {
@@ -171,11 +201,21 @@ describe('E2B exec', () => {
       }),
     );
     expect(r).toEqual({ stdout: 'v=1\n', stderr: '', code: 3 });
-    expect(callsOf(mock.calls, 'run')[0]?.args[2]).toMatchObject({
+    expect(callsOf(mock.calls, 'run')[1]?.args[2]).toMatchObject({
       envs: { X: '1' },
       cwd: '/workspace',
       timeoutMs: 5000,
     });
+  });
+
+  it('with no cwd the command runs in the workspace root (SANDBOX_WORKSPACE_ROOT)', async () => {
+    const { provider, mock } = e2bOver();
+    const h = await provider.create(specOf());
+    await collectExec(provider.exec(h, 'pwd', { env: {} }));
+    expect(SANDBOX_WORKSPACE_ROOT).toBe('/workspace');
+    expect(callsOf(mock.calls, 'run')[1]?.args[2]).toMatchObject({ cwd: SANDBOX_WORKSPACE_ROOT });
+    await collectExec(provider.exec(h, 'pwd', { env: {}, cwd: '/tmp' }));
+    expect(callsOf(mock.calls, 'run')[2]?.args[2]).toMatchObject({ cwd: '/tmp' });
   });
 
   it('a command on a box that stopped is not_found, thrown not exited', async () => {

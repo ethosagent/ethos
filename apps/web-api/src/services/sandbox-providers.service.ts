@@ -6,6 +6,7 @@ import {
   type SandboxCatalogItem,
   sandboxCatalog,
 } from '@ethosagent/wiring';
+import type { SandboxRuntimeSource } from './sandbox-runtime';
 
 // The provider list behind Settings > Execution > Sandbox and the personality Execution tab
 // (plan 08-sandbox-providers Task 0.10, S15): which providers exist, whether each is usable
@@ -65,15 +66,21 @@ export async function listSandboxProviders(
  * The `ExecutionServiceOptions` sandbox fields for this process (plan 08 Task 0.11): the
  * wiring's registry-backed `sandboxCatalog()` (each `isAvailable()` bounded at 2 s by
  * `availableWithin`, so a Settings load cannot hang) and the dev list, `['fake']` only under
- * `ETHOS_SANDBOX_FAKE=1` (`devSandboxProvidersFromEnv`). Pinned by
- * `__tests__/services/sandbox-catalog-wiring.test.ts`.
+ * `ETHOS_SANDBOX_FAKE=1` (`devSandboxProvidersFromEnv`). With `runtime` (the serving process's
+ * borrowed `SandboxRuntime`), metrics come from its live ledger and no second handle is opened.
+ * Pinned by `__tests__/services/sandbox-catalog-wiring.test.ts` and
+ * `__tests__/services/sandbox-runtime-borrow.test.ts`.
  */
-export function sandboxCatalogOptions(opts: {
-  env: Record<string, string | undefined>;
-  storage: Storage;
-  dataDir: string;
-  secrets: SecretsResolver;
-}): { sandboxCatalog: SandboxCatalogSource; devSandboxProviders: readonly string[] } {
+export function sandboxCatalogOptions(
+  opts: {
+    env: Record<string, string | undefined>;
+    storage: Storage;
+    dataDir: string;
+    secrets: SecretsResolver;
+  },
+  /** The borrowed live runtime (sandbox-runtime.ts): its ledger answers the metrics. */
+  runtime?: SandboxRuntimeSource,
+): { sandboxCatalog: SandboxCatalogSource; devSandboxProviders: readonly string[] } {
   const devSandboxProviders = devSandboxProvidersFromEnv(opts.env);
   return {
     sandboxCatalog: sandboxCatalog({
@@ -82,6 +89,7 @@ export function sandboxCatalogOptions(opts: {
       dataDir: opts.dataDir,
       secrets: opts.secrets,
       logger: new ConsoleLogger({ component: 'sandbox-catalog' }),
+      ...(runtime ? { runtime } : {}),
     }),
     devSandboxProviders,
   };

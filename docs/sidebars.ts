@@ -141,6 +141,7 @@ const sidebars: SidebarsConfig = {
             'using/how-to/use-team-memory',
             'using/how-to/group-chat-memory',
             'using/how-to/incognito-sessions',
+            'using/how-to/ask-a-running-goal',
             'using/how-to/share-a-session',
             'using/how-to/watch-and-compact-context',
             'using/how-to/get-to-know-new-users',

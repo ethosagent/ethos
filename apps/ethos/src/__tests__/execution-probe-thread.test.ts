@@ -55,7 +55,8 @@ describe('the composition roots thread the LOOP registry, not a fresh one', () =
   // against its source — see boot-profile-extraction.test.ts.
   it('serve assigns the loop result and forwards it to createWebApi', async () => {
     const src = readServeSources();
-    expect(src).toContain('executionBackends = result.executionBackends;');
+    // Assigned with the loop's sandbox runtime (plan 08 Wave 1.5): one destructuring per loop path.
+    expect(src).toContain('({ executionBackends, sandbox } = result);');
     // Spread, not `executionBackends: undefined`: absent means the service is
     // built without a registry and answers `backend_unresolved` with the
     // reason — never a fabricated `unreachable`, and never a throw.

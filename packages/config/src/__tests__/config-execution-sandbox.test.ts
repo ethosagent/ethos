@@ -56,6 +56,7 @@ describe('execution.sandbox config', () => {
       retainHours: 24,
       snapshotTtlHours: 168,
       maxCostUsd: undefined,
+      activityBufferLines: 500,
       egressAllow: undefined,
       region: undefined,
       template: undefined,

@@ -737,6 +737,18 @@
         "executionSandbox": {
           "additionalProperties": false,
           "properties": {
+            "activity": {
+              "additionalProperties": false,
+              "properties": {
+                "bufferLines": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "bufferLines"
+              ],
+              "type": "object"
+            },
             "backstopExtraMinutes": {
               "type": "number"
             },
@@ -957,6 +969,7 @@
             "providers",
             "providerPreviews",
             "workloads",
+            "activity",
             "seed"
           ],
           "type": "object"
@@ -4049,6 +4062,24 @@
         },
         "executionSandbox": {
           "properties": {
+            "activity": {
+              "additionalProperties": false,
+              "properties": {
+                "bufferLines": {
+                  "anyOf": [
+                    {
+                      "maximum": 5000,
+                      "minimum": 50,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
             "backstopExtraMinutes": {
               "anyOf": [
                 {

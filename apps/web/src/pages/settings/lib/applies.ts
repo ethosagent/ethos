@@ -113,6 +113,7 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   // by sandbox-policy.test.ts. snapshotTtlHours is read the same way; it caps seed snapshots
   // (plan 08 S11). Routing keys below apply at gateway restart: the execution posture is
   // computed when the agent loop is built.
+  'executionSandbox.activity.bufferLines': 'live',
   'executionSandbox.backstopExtraMinutes': 'live',
   'executionSandbox.cpu': 'gateway-restart',
   'executionSandbox.egressAllow': 'gateway-restart',

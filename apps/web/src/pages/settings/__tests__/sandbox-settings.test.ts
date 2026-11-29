@@ -99,6 +99,7 @@ describe('every Wave 0 sandbox key has a Settings row', () => {
       'execution.sandbox.workloads',
       ...['url', 'ref', 'depth', 'tokenSecret'].map((f) => `execution.sandbox.seed.git.${f}`),
       'execution.sandbox.seed.reuseSnapshot',
+      'execution.sandbox.activity.bufferLines',
     ];
     expect(keys.sort()).toEqual([...WAVE0_KEYS, ...e2b, ...wave1].sort());
   });
@@ -116,6 +117,7 @@ describe('when a sandbox save takes effect (S15)', () => {
     'executionSandbox.retainHours',
     'executionSandbox.snapshotTtlHours',
     'executionSandbox.maxCostUsd',
+    'executionSandbox.activity.bufferLines',
   ])('%s is a live policy key', (name) => {
     expect(SETTING_APPLIES[name]).toBe('live');
   });
@@ -246,6 +248,7 @@ describe('the sandbox block on the save path', () => {
       env: { GITHUB_TOKEN: '' },
       providers: { e2b: { apiKey: '', domain: null, template: null } },
       workloads: null,
+      activity: { bufferLines: null },
       seed: { url: null, ref: null, depth: null, tokenSecret: '', reuseSnapshot: null },
     });
   });

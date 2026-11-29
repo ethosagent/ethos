@@ -73,3 +73,14 @@ export function useGoalSteer(id: string) {
     onError: (err) => surfaceError(notification, 'Steer failed', err),
   });
 }
+
+/** Ask a running goal a question; the result carries the qid, or why it was refused. */
+export function useGoalAsk(id: string) {
+  const queryClient = useQueryClient();
+  const { notification } = AntApp.useApp();
+  return useMutation({
+    mutationFn: (question: string) => rpc.goals.ask({ id, question }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: goalsKeys.detail(id) }),
+    onError: (err) => surfaceError(notification, 'Ask failed', err),
+  });
+}

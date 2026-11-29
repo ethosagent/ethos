@@ -350,6 +350,7 @@ describe('contract router', () => {
       'platforms',
       'plugins',
       'recipes',
+      'sandboxes',
       'sessions',
       'shares',
       'skills',

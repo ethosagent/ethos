@@ -2,6 +2,7 @@
 // only workspace dependency), so it mirrors the sandbox bounds and the env-name grammar. This
 // pins the mirror to the originals, so the RPC, the web pane and the config parser agree.
 import {
+  SANDBOX_ACTIVITY_BUFFER_LINES,
   SANDBOX_BOUNDS,
   SANDBOX_ENV_NAME,
   SANDBOX_MAX_COST_USD,
@@ -11,6 +12,9 @@ import {
   sandboxDomainError,
 } from '@ethosagent/config';
 import {
+  SandboxActivityBufferLines,
+  SandboxActivityEventSchema,
+  SandboxActivityKinds,
   SandboxBounds,
   SandboxDomainRegex,
   SandboxEnvNameRegex,
@@ -19,6 +23,7 @@ import {
   SandboxSeedDepth,
   SandboxWorkloadKinds,
 } from '@ethosagent/web-contracts';
+import { SANDBOX_ACTIVITY_KINDS, type SandboxActivityEvent } from '@ethosagent/wiring';
 import { describe, expect, it } from 'vitest';
 import { readExecutionSandbox } from '../../services/config/sandbox';
 
@@ -28,7 +33,30 @@ describe('web-contracts sandbox mirrors', () => {
     expect(SandboxEnvNameRegex.source).toBe(SANDBOX_ENV_NAME.source);
     expect(SandboxMaxCostUsd).toBe(SANDBOX_MAX_COST_USD);
     expect(SandboxSeedDepth).toEqual(SANDBOX_SEED_DEPTH);
+    expect(SandboxActivityBufferLines).toEqual(SANDBOX_ACTIVITY_BUFFER_LINES);
     expect([...SandboxWorkloadKinds]).toEqual([...SANDBOX_WORKLOADS]);
+  });
+});
+
+describe('the activity frame mirror (plan 08 Task 1.5.4)', () => {
+  it('SandboxActivityKinds equals SANDBOX_ACTIVITY_KINDS and the schema covers each kind', () => {
+    expect([...SandboxActivityKinds]).toEqual([...SANDBOX_ACTIVITY_KINDS]);
+    const stamp = { seq: 1, ts: 1, key: 'goal:g' };
+    // One event of every kind, typed as the feed's own type: a kind or field the feed adds
+    // fails to compile here or to parse below.
+    const all: SandboxActivityEvent[] = [
+      { kind: 'created', ...stamp },
+      { kind: 'restored', mode: 'memory', ...stamp },
+      { kind: 'hibernated', performed: 'filesystem', reason: 'idle', ...stamp },
+      { kind: 'destroyed', reason: 'cli', ...stamp },
+      { kind: 'lost', reason: 'not_found', ...stamp },
+      { kind: 'seed', step: 'seed_clone', ok: true, ...stamp },
+      { kind: 'exec-start', command: 'ls', workspaceKey: 'goal:g', ...stamp },
+      { kind: 'exec-chunk', exec: 1, stream: 'stderr', data: 'x', ...stamp },
+      { kind: 'exec-end', exec: 1, code: 0, durationMs: 3, ...stamp },
+    ];
+    expect(all.map((e) => e.kind)).toEqual([...SANDBOX_ACTIVITY_KINDS]);
+    for (const e of all) expect(SandboxActivityEventSchema.parse(e)).toEqual(e);
   });
 });
 

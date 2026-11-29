@@ -98,6 +98,7 @@ import {
   composeGatedVectorMemory,
   privateMemoryExtraRoots,
 } from './memory-backend';
+import { sandboxLifecycleInput } from './observability/sandbox-lifecycle-event';
 import { registerRemainingBuiltinProviders } from './register-builtin-providers';
 import type { WiringContext } from './types';
 import { createBuiltinVoiceRegistries } from './voice-registries';
@@ -360,14 +361,10 @@ export async function buildInfrastructure(
     logger: log,
     // Managers (and so reapers) are built lazily, on a sandbox posture's first exec.
     startReapers: true,
-    // The `workspace_lost` signal (plan 07 D11), as a `sandbox.lifecycle` event.
-    onLost: (key, reason) =>
-      opts.observability?.recordSandboxLifecycle({
-        workspaceKey: key,
-        kind: 'lost',
-        ok: false,
-        reason,
-      }),
+    // Every lifecycle kind (created, restored, hibernated, destroyed, lost, seed), metadata only,
+    // as a `sandbox.lifecycle` event (plan 08 Task 1.5.1; sandbox-lifecycle-event.ts).
+    onEvent: (key, entry) =>
+      opts.observability?.recordSandboxLifecycle(sandboxLifecycleInput(key, entry)),
   });
   // Pushed before the routing's own disposer, so it runs AFTER the backends hibernate.
   disposers.push('sandbox runtime', () => sandboxRuntime.dispose());

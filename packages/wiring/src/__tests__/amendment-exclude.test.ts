@@ -27,6 +27,7 @@ import {
   createProposeSelfAmendmentTool,
   PROPOSE_SELF_AMENDMENT_TOOL,
 } from '@ethosagent/tools-personality-design';
+import { SANDBOX_INSPECT_TOOL as INSPECT } from '@ethosagent/tools-sandbox';
 import type {
   AgentSafety,
   CompletionChunk,
@@ -45,15 +46,20 @@ describe('buildPersonalityToolExclude', () => {
   const exclude = buildPersonalityToolExclude(undefined);
 
   it('hides the tool from a personality that does not list it, declared or not', () => {
-    expect(exclude({ id: 'open', name: 'Open' })).toEqual([PROPOSE_SELF_AMENDMENT_TOOL]);
+    // `sandbox_inspect` is opt-in the same way (plan 08 Task 1.5.2).
+    expect(exclude({ id: 'open', name: 'Open' })).toEqual([PROPOSE_SELF_AMENDMENT_TOOL, INSPECT]);
     expect(exclude({ id: 'lean', name: 'Lean', toolset: ['read_file'] })).toEqual([
       PROPOSE_SELF_AMENDMENT_TOOL,
+      INSPECT,
     ]);
   });
 
   it('shows it to a personality that lists it', () => {
     expect(
       exclude({ id: 'in', name: 'In', toolset: ['read_file', PROPOSE_SELF_AMENDMENT_TOOL] }),
+    ).toEqual([INSPECT]);
+    expect(
+      exclude({ id: 'x', name: 'X', toolset: [PROPOSE_SELF_AMENDMENT_TOOL, INSPECT] }),
     ).toEqual([]);
   });
 
@@ -62,6 +68,7 @@ describe('buildPersonalityToolExclude', () => {
     expect(withDecisions({ id: 'plain', name: 'Plain' })).toEqual([
       'decide',
       PROPOSE_SELF_AMENDMENT_TOOL,
+      INSPECT,
     ]);
   });
 });
@@ -251,7 +258,7 @@ describe('composeAllTools registers propose_self_amendment', () => {
     ) => string[];
     const opted = runtime.personalities.get(OPTED);
     if (!opted) throw new Error('amender not loaded');
-    expect(exclude(opted)).toEqual([]);
-    expect(exclude({ id: 'open', name: 'Open' })).toEqual([PROPOSE_SELF_AMENDMENT_TOOL]);
+    expect(exclude(opted)).toEqual([INSPECT]);
+    expect(exclude({ id: 'open', name: 'Open' })).toEqual([PROPOSE_SELF_AMENDMENT_TOOL, INSPECT]);
   });
 });

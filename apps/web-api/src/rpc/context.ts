@@ -42,6 +42,7 @@ import type { PlatformsService } from '../services/platforms.service';
 import type { PluginLoader, PluginsService } from '../services/plugins.service';
 import type { RecipesService } from '../services/recipes.service';
 import type { RoomPolicyService } from '../services/room-policy.service';
+import type { SandboxesService } from '../services/sandboxes.service';
 import type { SkillsService } from '../services/skills.service';
 import type { TasksService } from '../services/tasks.service';
 import type { ToolSettingsService } from '../services/tool-settings.service';
@@ -127,6 +128,9 @@ export interface RpcContext {
    *  backend resolves at all. Not optional — it answers `not_configured` on a
    *  deployment with no remote target, which is a state, not an absence. */
   execution: ExecutionService;
+  /** The operator's sandbox view (plan 08 Task 1.5.4). Not optional: with no borrowed runtime
+   *  `list`/`health` answer `live: false` and the rest `NOT_CONFIGURED`. */
+  sandboxes: SandboxesService;
   toolRegistry?: ToolRegistry;
   dashboards?: DashboardsService;
   pluginLoader?: PluginLoader;

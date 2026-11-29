@@ -454,6 +454,7 @@ async function bootRuntime(port: number, rt: DesktopRuntime): Promise<number> {
     refreshPersonalities,
     skillsInjector,
     executionBackends,
+    sandbox,
     onMemoryCaptured,
     runCallCapture,
     goals,
@@ -561,6 +562,8 @@ async function bootRuntime(port: number, rt: DesktopRuntime): Promise<number> {
     // the object remote commands run on. Same seam `ethos serve`/`ethos boot`
     // pass; the desktop is the third in-process web-API host.
     executionBackends,
+    // The loop's live sandbox runtime, borrowed by web-api (never a second composeSandbox).
+    sandbox,
     chatDefaults: { model, provider },
     // Threaded with the turn's personality (learned from the loop's
     // `session_start`) so `approvalMode` is enforced, plus a

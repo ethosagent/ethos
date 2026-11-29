@@ -277,6 +277,8 @@ export interface SandboxConfig {
   snapshotTtlHours?: number;
   /** Policy (live): per-workspace compute cost cap in USD. Unset means no cap. */
   maxCostUsd?: number;
+  /** Policy (live): activity feed lines kept per workspace. Default 500, 50-5000. */
+  activity?: { bufferLines?: number };
   /** Operator egress ceiling; every personality's allowlist is narrowed to it. */
   egress?: { allow?: string[] };
   region?: string;
@@ -321,6 +323,7 @@ export interface ResolvedSandboxConfig {
   retainHours: number;
   snapshotTtlHours: number;
   maxCostUsd: number | undefined;
+  activityBufferLines: number;
   egressAllow: string[] | undefined;
   region: string | undefined;
   template: string | undefined;

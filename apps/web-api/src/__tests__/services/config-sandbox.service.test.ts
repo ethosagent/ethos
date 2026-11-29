@@ -74,6 +74,7 @@ describe('ConfigService — execution.sandbox.*', () => {
       providers: { e2b: { domain: null, template: null } },
       providerPreviews: { e2b: { apiKey: null } },
       workloads: ['goals', 'evals', 'jobs', 'chat'],
+      activity: { bufferLines: 500 },
       seed: { url: null, ref: 'main', depth: 1, tokenSecretPreview: null, reuseSnapshot: true },
     });
   });

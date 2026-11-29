@@ -203,7 +203,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 163 packages: 11 at Tier 0, 34 at Tier 1, 118 at Tier 2.
+# apps/ carries a tier. 164 packages: 11 at Tier 0, 34 at Tier 1, 119 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -1013,6 +1013,16 @@ tiers:
     package: "@ethosagent/tools-goals"
     tier: 2
     assigned: 2026-08-12
+
+  # Tier 2: `sandbox_inspect` reads another workspace through the lifecycle
+  # manager's read lease and cannot change one (no op writes; argv is a fixed
+  # template, src/argv.ts). Its permission checks live in wiring
+  # (packages/wiring/src/sandbox-inspect.ts). Proposed tier, pending the
+  # maintainer's confirmation (plan 08 Task 1.5.2).
+  extensions/tools-sandbox:
+    package: "@ethosagent/tools-sandbox"
+    tier: 2
+    assigned: 2026-11-29
 
   extensions/tools-initiatives:
     package: "@ethosagent/tools-initiatives"

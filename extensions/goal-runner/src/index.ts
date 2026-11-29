@@ -15,11 +15,13 @@ import type {
   SteerSink,
   Verdict,
 } from '@ethosagent/types';
-import { answerSuffix } from '@ethosagent/types';
+import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
+import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
 import { type CheckJudge, type CommandResult, isConverged, judge } from './judge';
 import { buildRetryContext, classifyFailure, isPlateau, type RetryStrategy } from './retry-context';
 import { GoalWorkspaceHooks, type GoalWorkspacePort } from './workspace-port';
 
+export * from './ask';
 export {
   type CheckJudge,
   type CheckJudgeInput,
@@ -1196,7 +1198,7 @@ export class GoalRunner {
    */
   steer(goalId: string, message: string): boolean {
     const status = this.store.get(goalId)?.status;
-    if (status !== 'running' && status !== 'judging' && status !== 'retrying') return false;
+    if (!status || !GOAL_LIVE_STATUSES.includes(status)) return false;
 
     const formatted = `[USER STEER] ${message}`;
     const sink = this.activeSteerSinks.get(goalId);
@@ -1215,6 +1217,15 @@ export class GoalRunner {
     });
     return true;
   }
+
+  /** Ask a goal through `steer` (./ask); `answer` reads its reply, `askState` the latest question. */
+  ask(goalId: string, text: string): AskResult {
+    return askGoal((id, m) => this.steer(id, m), this.store, goalId, text);
+  }
+  answer(goalId: string, qid: string): string | null {
+    return findAnswer(this.store.getEvents(goalId), qid);
+  }
+  readonly askState = (goalId: string): AskState | null => goalAskState(this.store, goalId);
 
   /**
    * Cancel a goal that is planning, running, judging or retrying — whichever

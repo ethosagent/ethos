@@ -58,6 +58,7 @@ export {
   isSandboxConfigKey,
   isSandboxProviderSecret,
   resolveSandbox,
+  SANDBOX_ACTIVITY_BUFFER_LINES,
   SANDBOX_BOUNDS,
   SANDBOX_DEFAULTS,
   SANDBOX_ENV_NAME,

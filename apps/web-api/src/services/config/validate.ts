@@ -2,6 +2,7 @@ import {
   DESKTOP_DEFAULTS,
   dockerImageRefError,
   isVoiceChannelPlatform,
+  SANDBOX_ACTIVITY_BUFFER_LINES,
   SANDBOX_BOUNDS,
   SANDBOX_MAX_COST_USD,
   SANDBOX_PROVIDER_FIELDS,
@@ -239,6 +240,12 @@ export function validateExecutionSandbox(s: NonNullable<ConfigUpdateInput['execu
       if (why) invalidValue(key, why);
     }
   }
+  checkInt(
+    'execution.sandbox.activity.bufferLines',
+    s.activity?.bufferLines,
+    SANDBOX_ACTIVITY_BUFFER_LINES.min,
+    SANDBOX_ACTIVITY_BUFFER_LINES.max,
+  );
   validateSandboxSeed(s);
   for (const [name, value] of Object.entries(s.env ?? {})) {
     // Grammar and the reserved names (PATH, LD_*, NODE_OPTIONS, ...): one definition,

@@ -9,6 +9,7 @@
 // never do.
 
 import { redactString } from '@ethosagent/safety-redact';
+import type { SecretsResolver } from '@ethosagent/types';
 
 /** Below this a literal replace would mangle ordinary output; refused up front. */
 export const MIN_SCRUBBABLE_SECRET_LENGTH = 8;
@@ -38,7 +39,29 @@ function sortedEntries(secrets: Record<string, string>): Array<readonly [string,
 
 /** Scrub one complete string. */
 export function scrubInjected(text: string, secrets: Record<string, string>): string {
-  return redactString(replaceBound(text, sortedEntries(secrets)));
+  return preparedScrub(secrets)(text);
+}
+
+/** `scrubInjected` with the values sorted once, for a caller that scrubs many strings. */
+export function preparedScrub(secrets: Record<string, string>): (text: string) => string {
+  const entries = sortedEntries(secrets);
+  return (text) => redactString(replaceBound(text, entries));
+}
+
+/**
+ * `NAME → SecretRef` resolved to `NAME → value` (what an exec binds), for an edge scrub. A ref
+ * that is missing or fails to resolve is left out: there is nothing of it to scrub.
+ */
+export async function resolveBoundValues(
+  boundEnv: Readonly<Record<string, string>>,
+  secrets: SecretsResolver,
+): Promise<Record<string, string>> {
+  const entries = await Promise.all(
+    Object.entries(boundEnv).map(
+      async ([name, ref]) => [name, await secrets.get(ref).catch(() => null)] as const,
+    ),
+  );
+  return Object.fromEntries(entries.filter((e): e is readonly [string, string] => !!e[1]));
 }
 
 export interface InjectedScrubber {

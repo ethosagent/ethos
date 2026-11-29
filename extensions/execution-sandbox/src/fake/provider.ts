@@ -17,6 +17,7 @@ import {
   type SandboxSpec,
   type Storage,
 } from '@ethosagent/types';
+import { SANDBOX_WORKSPACE_ROOT } from '../workspace-root';
 import { FakeFs, type FakeFsJson } from './fs';
 import type { FakeGitRemote, GitWorld } from './git';
 import { type FakeProcess, runShell } from './interpreter';
@@ -86,7 +87,7 @@ export interface FakeSandboxProvider extends SandboxProvider {
   };
 }
 
-const WORKSPACE = '/workspace';
+const WORKSPACE = SANDBOX_WORKSPACE_ROOT;
 
 const gone = (id: string) => new SandboxProviderError('not_found', false, `fake box ${id} is gone`);
 

@@ -22,6 +22,7 @@ import {
 } from './routes/ops';
 import { personalities } from './routes/personalities';
 import { mcp, platforms, plugins } from './routes/platforms-plugins-mcp';
+import { sandboxes } from './routes/sandboxes';
 import { activity, sessions } from './routes/sessions-activity';
 import { shares } from './routes/shares';
 import { voice } from './routes/voice';
@@ -42,6 +43,7 @@ export type {
   SandboxProviderEntry,
 } from './routes/backup-execution';
 export {
+  SandboxActivityBufferLines,
   SandboxBounds,
   SandboxDomainRegex,
   SandboxEnvNameRegex,
@@ -110,6 +112,15 @@ export {
   type ModelRegistryWriteResult,
 } from './routes/models';
 export type { DockerAbsentWire, ExecutionPostureWire } from './routes/personalities';
+export {
+  type SandboxActivityEvent,
+  SandboxActivityEventSchema,
+  SandboxActivityKinds,
+  type SandboxesOutputs,
+  type SandboxInspectResult,
+  type SandboxListEntry,
+  type SandboxWorkspaceDetail,
+} from './routes/sandboxes';
 export type { ActivityHistoryItemWire, ContextAnatomyWire } from './routes/sessions-activity';
 export {
   type CallDetail,
@@ -191,6 +202,7 @@ export const contract = {
   catalog,
   backup,
   execution,
+  sandboxes,
   shares,
   initiatives,
   constitution,

@@ -252,11 +252,11 @@ describe('createAgentLoop — which injection classifier is built', () => {
       // decision-tool D5 — no decision layer, no `decide` tool and no hook.
       expect(result.toolRegistry.get('decide')).toBeUndefined();
       // The exclusion seam is always defined (plan personality-memory-boundary
-      // G2) but hides no `decide`: only the opt-in `propose_self_amendment`.
+      // G2) but hides no `decide` (the opt-in tools it hides: amendment-exclude.test.ts).
       const exclude = Reflect.get(result.loop, 'personalityToolExclude') as (
         p: PersonalityConfig,
       ) => string[];
-      expect(exclude(result.personalities.getDefault())).toEqual(['propose_self_amendment']);
+      expect(exclude(result.personalities.getDefault())).not.toContain('decide');
     } finally {
       await result.dispose();
     }

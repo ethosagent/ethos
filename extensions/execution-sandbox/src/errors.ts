@@ -1,6 +1,13 @@
 // Errors the sandbox backend and lifecycle manager raise to their callers.
 // Each carries a stable `code` callers branch on.
 
+import { SandboxProviderError } from '@ethosagent/types';
+
+/** A port error with one of `codes` (manager.ts branches on `not_found`, `snapshot_expired`). */
+export const isProviderError = (e: unknown, ...codes: string[]): e is SandboxProviderError =>
+  e instanceof SandboxProviderError && codes.includes(e.code);
+export const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 export class SandboxWorkspaceRequiredError extends Error {
   readonly code = 'SANDBOX_WORKSPACE_REQUIRED';
   constructor() {

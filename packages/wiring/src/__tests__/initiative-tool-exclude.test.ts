@@ -50,7 +50,11 @@ async function setup(opts: {
   return { storage, constitution, enablement, exclude };
 }
 
-const person = (id: string) => ({ id, name: id, toolset: ['propose_self_amendment'] });
+const person = (id: string) => ({
+  id,
+  name: id,
+  toolset: ['propose_self_amendment', 'sandbox_inspect'],
+});
 
 describe('initiative chat tool exclusion', () => {
   it('feature off hides the chat tools', async () => {
