@@ -9,6 +9,7 @@ export {
   isCidr,
   METADATA_DENY,
   type NetworkPolicy,
+  overlapsMetadataFloor,
 } from './egress';
 export {
   SandboxBudgetError,
@@ -24,12 +25,14 @@ export {
   type SandboxIdleReaperOptions,
 } from './idle-reaper';
 export {
+  ALL_SANDBOX_STATES,
   type NewSandboxRow,
   newRow,
   type SandboxEvent,
   type SandboxInterval,
   SandboxIntervalOpenError,
   type SandboxLedgerPort,
+  type SandboxProviderStats,
   type SandboxRow,
   type SandboxRowPatch,
   type SandboxState,
@@ -41,10 +44,21 @@ export {
   type SandboxManagerOptions,
 } from './manager';
 export {
+  formatProviderMetrics,
+  percentile,
+  providerMetrics,
+  type SandboxProviderMetrics,
+} from './metrics';
+export {
   type OrphanSweepPlan,
   SandboxOrphanReaper,
   type SandboxOrphanReaperOptions,
 } from './orphan-reaper';
+export {
+  callbackStreamToChunks,
+  type ExecSink,
+  memoizeUntilReject,
+} from './provider-helpers';
 export { DefaultSandboxProviderRegistry } from './provider-registry';
 export {
   FILESYSTEM_RESTORE_NOTE,

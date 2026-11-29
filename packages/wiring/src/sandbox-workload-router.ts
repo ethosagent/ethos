@@ -5,8 +5,9 @@
 // arm). When that normal posture has no built backend (refused, `none`, or
 // the host process), the exec is refused with `normalRefusal`: work the
 // operator routed to a sandbox never lands on this machine by default.
-// Wave 0 composes it with `workloads: ['goals']`. Pinned by
-// `__tests__/sandbox-workload-router.test.ts`.
+// The listed kinds are `execution.sandbox.workloads` (default all four,
+// `SANDBOX_WORKLOADS` in @ethosagent/config), read from `SandboxRuntime.workloads`.
+// Pinned by `__tests__/sandbox-workload-router.test.ts`.
 
 import {
   type ExecChunk,
@@ -22,8 +23,20 @@ import {
 
 import type { SandboxRuntime } from './compose-sandbox';
 
-/** Wave 0: only goal workspaces run in a sandbox (Wave 1 adds `execution.sandbox.workloads`). */
-export const WAVE0_SANDBOX_WORKLOADS: readonly SandboxWorkloadKind[] = ['goals'];
+/** Where a routed backend sends a non-listed workload kind: its normal backend, or a refusal. */
+export type WorkloadFallback = 'normal' | 'refused';
+const FALLBACK = new WeakMap<ExecutionBackend, WorkloadFallback>();
+
+/**
+ * The router's own decision for work outside `execution.sandbox.workloads`, read back from a
+ * backend `createWorkloadRoutedBackend` built; `undefined` for any other backend. The sandbox
+ * prompt note words its scope sentence from this (sandbox-prompt-note.ts).
+ */
+export function workloadFallbackOf(backend: unknown): WorkloadFallback | undefined {
+  return typeof backend === 'object' && backend !== null
+    ? FALLBACK.get(backend as ExecutionBackend)
+    : undefined;
+}
 
 export function createWorkloadRoutedBackend(opts: {
   sandbox: ExecutionBackend;
@@ -61,12 +74,13 @@ export function createWorkloadRoutedBackend(opts: {
   };
   const attest = opts.sandbox.attest?.bind(opts.sandbox);
   if (attest) routed.attest = (): SandboxAttestation => attest();
+  FALLBACK.set(routed, opts.normal ? 'normal' : 'refused');
   return routed;
 }
 
 /** Why a non-listed workload kind refuses when the personality's normal posture has no backend. */
 export const SANDBOX_NORMAL_REFUSAL =
-  "execution refused: this personality's cloud sandbox runs goal workspaces only (plan 08 Wave 0), and its normal execution posture has no sandboxed backend here, so this command would run on this machine";
+  "execution refused: this kind of work is not in execution.sandbox.workloads, and this personality's normal execution posture has no sandboxed backend here, so this command would run on this machine";
 
 /**
  * The backend a `sandbox` posture's turn runs through, or `undefined` when the
@@ -95,6 +109,6 @@ export async function sandboxRouteBackend(
     sandbox,
     normal,
     normalRefusal,
-    workloads: WAVE0_SANDBOX_WORKLOADS,
+    workloads: runtime.workloads,
   });
 }

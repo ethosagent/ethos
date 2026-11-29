@@ -18,6 +18,7 @@ import {
   type SandboxInterval,
   SandboxIntervalOpenError,
   type SandboxLedgerPort,
+  type SandboxProviderStats,
   type SandboxRow,
   type SandboxRowPatch,
   type SandboxState,
@@ -340,6 +341,41 @@ export class SQLiteSandboxLedger implements SandboxLedgerPort {
     }));
   }
 
+  providerStats(provider: string): SandboxProviderStats {
+    const w = this.q(
+      "SELECT COUNT(*) AS n FROM sandboxes WHERE provider = ? AND state != 'destroyed'",
+    ).get(provider) as { n: number };
+    // One pass over the provider's events, grouped by what metrics count.
+    const groups = this.q(
+      `SELECT e.kind AS kind, e.ok AS ok, (e.detail IS NOT NULL AND e.detail = 'not_found') AS gone,
+              COUNT(*) AS n
+         FROM sandbox_events e JOIN sandboxes s ON s.workspace_key = e.workspace_key
+        WHERE s.provider = ? AND e.kind IN ('hibernate', 'downgrade')
+        GROUP BY e.kind, e.ok, gone`,
+    ).all(provider) as Array<{ kind: string; ok: number; gone: number; n: number }>;
+    const restores = this.q(
+      `SELECT e.duration_ms AS d
+         FROM sandbox_events e JOIN sandboxes s ON s.workspace_key = e.workspace_key
+        WHERE s.provider = ? AND e.kind = 'restore' AND e.ok = 1 AND e.duration_ms IS NOT NULL`,
+    ).all(provider) as Array<{ d: number }>;
+    const seeds = this.q('SELECT COUNT(*) AS n FROM seed_snapshots WHERE provider = ?').get(
+      provider,
+    ) as { n: number };
+    let pauseRefusals = 0;
+    let downgrades = 0;
+    for (const g of groups) {
+      if (g.kind === 'hibernate' && g.ok === 0 && g.gone === 0) pauseRefusals += Number(g.n);
+      else if (g.kind === 'downgrade') downgrades += Number(g.n);
+    }
+    return {
+      workspaces: Number(w.n),
+      restoreDurationsMs: restores.map((r) => Number(r.d)),
+      pauseRefusals,
+      downgrades,
+      seedSnapshots: Number(seeds.n),
+    };
+  }
+
   seedSnapshot(
     provider: string,
     urlHash: string,
@@ -365,6 +401,15 @@ export class SQLiteSandboxLedger implements SandboxLedgerPort {
     const rows = this.q(
       `SELECT *, rowid AS _row FROM seed_snapshots WHERE expires_at IS NOT NULL AND expires_at <= ?${p.sql} ORDER BY created_at, _row`,
     ).all(now, ...p.params) as Array<Record<string, unknown>>;
+    return rows.map(toSeed);
+  }
+
+  listSeedSnapshots(provider?: string): SeedSnapshotRow[] {
+    const p = byProvider(provider);
+    const where = p.sql ? `WHERE 1 = 1${p.sql}` : '';
+    const rows = this.q(
+      `SELECT *, rowid AS _row FROM seed_snapshots ${where} ORDER BY created_at, _row`,
+    ).all(...p.params) as Array<Record<string, unknown>>;
     return rows.map(toSeed);
   }
 

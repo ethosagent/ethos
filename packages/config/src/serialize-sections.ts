@@ -97,8 +97,8 @@ export function executionLines(execution: EthosConfig['execution']): string[] {
 }
 
 /**
- * `execution.remote` and `execution.sandbox.*` lines for config.yaml. Env values reaching here
- * are `${secrets:...}` references: `writeConfig` externalized them before serialization.
+ * `execution.remote` and `execution.sandbox.*` lines for config.yaml. Env values and provider
+ * credentials reaching here are `${secrets:...}` references: `writeConfig` externalized them.
  */
 export function sandboxLines(c: EthosConfig['executionSandbox']): string[] {
   const lines: string[] = [];
@@ -122,5 +122,17 @@ export function sandboxLines(c: EthosConfig['executionSandbox']): string[] {
   put('sandbox.cpu', c.cpu);
   put('sandbox.memoryMb', c.memoryMb);
   for (const [name, value] of Object.entries(c.env ?? {})) put(`sandbox.env.${name}`, value);
+  for (const [name, fields] of Object.entries(c.providers ?? {})) {
+    for (const [field, value] of Object.entries(fields))
+      put(`sandbox.providers.${name}.${field}`, value);
+  }
+  if (c.workloads && c.workloads.length > 0) put('sandbox.workloads', c.workloads.join(','));
+  const git = c.seed?.git;
+  put('sandbox.seed.git.url', git?.url);
+  put('sandbox.seed.git.ref', git?.ref);
+  put('sandbox.seed.git.depth', git?.depth);
+  put('sandbox.seed.git.tokenSecret', git?.tokenSecret);
+  if (c.seed?.reuseSnapshot !== undefined)
+    put('sandbox.seed.reuseSnapshot', `${c.seed.reuseSnapshot}`);
   return lines;
 }

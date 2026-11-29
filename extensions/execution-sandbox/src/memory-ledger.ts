@@ -116,6 +116,29 @@ export function createMemoryLedger(opts: { deploymentId?: string } = {}): Sandbo
       events.push({ ...event });
     },
     events: (key) => events.filter((e) => e.workspaceKey === key).map((e) => ({ ...e })),
+    providerStats(provider) {
+      const mine = new Set(
+        [...rows.values()].filter((r) => r.provider === provider).map((r) => r.workspaceKey),
+      );
+      const stats = {
+        workspaces: [...rows.values()].filter(
+          (r) => r.provider === provider && r.state !== 'destroyed',
+        ).length,
+        restoreDurationsMs: [] as number[],
+        pauseRefusals: 0,
+        downgrades: 0,
+        seedSnapshots: [...seeds.values()].filter((x) => x.provider === provider).length,
+      };
+      for (const e of events) {
+        if (!mine.has(e.workspaceKey)) continue;
+        if (e.kind === 'restore' && e.ok && e.durationMs !== null) {
+          stats.restoreDurationsMs.push(e.durationMs);
+        } else if (e.kind === 'hibernate' && !e.ok && e.detail !== 'not_found') {
+          stats.pauseRefusals++;
+        } else if (e.kind === 'downgrade') stats.downgrades++;
+      }
+      return stats;
+    },
     seedSnapshot(provider, urlHash, commitSha, now) {
       const s = seeds.get(seedKey(provider, urlHash, commitSha));
       if (!s || (s.expiresAt !== null && s.expiresAt <= now)) return null;
@@ -127,6 +150,11 @@ export function createMemoryLedger(opts: { deploymentId?: string } = {}): Sandbo
     expiredSeedSnapshots: (now, provider) =>
       [...seeds.values()]
         .filter((s) => s.expiresAt !== null && s.expiresAt <= now && of(provider)(s))
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map((s) => ({ ...s })),
+    listSeedSnapshots: (provider) =>
+      [...seeds.values()]
+        .filter(of(provider))
         .sort((a, b) => a.createdAt - b.createdAt)
         .map((s) => ({ ...s })),
     deleteSeedSnapshot(provider, urlHash, commitSha) {

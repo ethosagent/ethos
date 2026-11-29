@@ -104,6 +104,54 @@ export function embeddedIpv4(host: string): string | null {
   return `${g6 >> 8}.${g6 & 0xff}.${g7 >> 8}.${g7 & 0xff}`;
 }
 
+/** Eight hextets as one 128-bit integer. */
+function bitsOf(hextets: readonly number[]): bigint {
+  return hextets.reduce((n, g) => (n << 16n) | BigInt(g), 0n);
+}
+
+/** A CIDR or bare IP as a 128-bit range (IPv4 in the IPv4-mapped block), or null when unparsable. */
+function rangeOf(entry: string): { bits: bigint; prefix: number } | null {
+  const [addr = '', p, extra] = entry.split('/');
+  const family = isIP(addr);
+  if (family === 0 || extra !== undefined) return null;
+  const width = family === 4 ? 32 : 128;
+  const prefix = p === undefined ? width : Number(p);
+  if (!/^\d{1,3}$/.test(p ?? '0') || prefix > width) return null;
+  const hextets = expandIpv6(family === 4 ? `::ffff:${addr}` : addr.toLowerCase());
+  if (!hextets) return null;
+  return { bits: bitsOf(hextets), prefix: (family === 4 ? 96 : 0) + prefix };
+}
+
+/**
+ * The floor (`CLOUD_METADATA_CIDRS`) in 128-bit space. Each IPv4 range appears three times, as
+ * the IPv6 forms `embeddedIpv4` reads back: IPv4-mapped (`::ffff:0:0/96`), IPv4-compatible
+ * (`::/96`) and NAT64 (`64:ff9b::/96`).
+ */
+const FLOOR_RANGES = CLOUD_METADATA_CIDRS.flatMap((c) => {
+  const r = rangeOf(c);
+  if (!r) return [];
+  if (isIP(c.split('/')[0] ?? '') !== 4) return [r];
+  const low = r.bits & 0xffffffffn;
+  return [r, { bits: low, prefix: r.prefix }, { bits: (0x64ff9bn << 96n) | low, prefix: r.prefix }];
+});
+
+/**
+ * Whether a CIDR (or bare IP) shares any address with the cloud-metadata floor, in either
+ * nesting direction (`0.0.0.0/0` contains it; `169.254.7.0/24` is inside it), across the IPv4
+ * and IPv6 spellings of each floor address. An entry that does not parse answers `true`: an
+ * enforcer asking this must not open what it cannot read. Used by the sandbox egress plan
+ * (`floorBreach`, extensions/execution-sandbox/src/egress.ts). Pinned by
+ * src/__tests__/cloud-metadata.test.ts ("cidrOverlapsMetadata").
+ */
+export function cidrOverlapsMetadata(cidr: string): boolean {
+  const a = rangeOf(cidr);
+  if (!a) return true;
+  return FLOOR_RANGES.some((b) => {
+    const shift = BigInt(128 - Math.min(a.prefix, b.prefix));
+    return a.bits >> shift === b.bits >> shift;
+  });
+}
+
 export function isCloudMetadataHost(hostname: string): boolean {
   const normalized = hostname
     .toLowerCase()

@@ -1,0 +1,27 @@
+{
+  "name": "@ethosagent/execution-e2b",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "E2B sandbox provider: a thin SandboxProvider adapter over the e2b SDK (plan 08 Task 1.1).",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts",
+      "production": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts",
+    "test:live": "vitest run --config vitest.live.config.ts"
+  },
+  "dependencies": {
+    "@ethosagent/execution-sandbox": "workspace:*",
+    "@ethosagent/types": "workspace:*",
+    "e2b": "2.64.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@ethosagent/pricing": "workspace:*"
+  }
+}

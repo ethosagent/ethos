@@ -3,6 +3,7 @@ import { deriveBotKey as deriveBotKeyFromSeed } from '@ethosagent/core';
 import type { SecretsResolver, Storage } from '@ethosagent/types';
 import { rejectUnsafeIdent } from './bots';
 import type { BotBinding, SlackAppConfig, TelegramBotConfig } from './builders/platforms';
+import { isSandboxProviderSecret } from './builders/sandbox';
 import type { WebhookHookConfig } from './builders/webhooks';
 import type { EthosConfig } from './config-types';
 import { unexpressibleLines, weaveComments } from './io';
@@ -55,16 +56,27 @@ export type {
 export {
   buildSandbox,
   isSandboxConfigKey,
+  isSandboxProviderSecret,
   resolveSandbox,
   SANDBOX_BOUNDS,
   SANDBOX_DEFAULTS,
   SANDBOX_ENV_NAME,
   SANDBOX_MAX_COST_USD,
+  SANDBOX_PROVIDER_FIELDS,
   SANDBOX_REMOTES,
+  SANDBOX_SEED_DEPTH,
+  SANDBOX_SEED_TOKEN_REF,
+  SANDBOX_WORKLOADS,
+  type SandboxProviderField,
+  sandboxDomainError,
   sandboxEnvNameError,
   sandboxHostError,
+  sandboxProviderFactoryConfig,
   sandboxProviderNameError,
   sandboxRegionError,
+  sandboxSecretRefError,
+  sandboxSeedRefError,
+  sandboxSeedUrlError,
   sandboxTemplateError,
 } from './builders/sandbox';
 export { type ResolvedShareLinks, resolveShareLinks } from './builders/share-links';
@@ -212,6 +224,7 @@ export {
   type QuickCommandConfig,
   type ResolvedDesktopConfig,
   type ResolvedSandboxConfig,
+  type ResolvedSandboxSeed,
   type SandboxConfig,
   type TelemetryConfig,
   type TelemetryExportConfig,
@@ -587,6 +600,29 @@ async function externalizeConfigSecrets(
       env[name] = await externalizeSecret(value, ref(`execution.sandbox.env.${name}`), secrets);
     }
     r.executionSandbox = { ...r.executionSandbox, env };
+  }
+  const seedToken = r.executionSandbox?.seed?.git?.tokenSecret;
+  if (r.executionSandbox?.seed?.git && seedToken !== undefined) {
+    const key = 'execution.sandbox.seed.git.tokenSecret';
+    const git = {
+      ...r.executionSandbox.seed.git,
+      tokenSecret: await externalizeSecret(seedToken, ref(key), secrets),
+    };
+    r.executionSandbox = { ...r.executionSandbox, seed: { ...r.executionSandbox.seed, git } };
+  }
+  if (r.executionSandbox?.providers) {
+    const providers: Record<string, Record<string, string>> = {};
+    for (const [name, fields] of Object.entries(r.executionSandbox.providers)) {
+      const out: Record<string, string> = {};
+      for (const [field, value] of Object.entries(fields)) {
+        const key = `execution.sandbox.providers.${name}.${field}`;
+        out[field] = isSandboxProviderSecret(name, field)
+          ? await externalizeSecret(value, ref(key), secrets)
+          : value;
+      }
+      providers[name] = out;
+    }
+    r.executionSandbox = { ...r.executionSandbox, providers };
   }
   if (r.browser?.proxy?.password) {
     const proxy = r.browser.proxy;

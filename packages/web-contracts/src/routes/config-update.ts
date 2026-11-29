@@ -8,7 +8,15 @@ import {
   RetentionSubkeySchema,
   WebhookUpdateSchema,
 } from './_shared';
-import { SandboxBounds as B, SandboxEnvNameRegex, SandboxMaxCostUsd } from './config-sandbox';
+import {
+  SandboxBounds as B,
+  SandboxDomainRegex,
+  SandboxEnvNameRegex,
+  SandboxMaxCostUsd,
+  SandboxProviderFields,
+  SandboxSeedDepth,
+  SandboxWorkloadKinds,
+} from './config-sandbox';
 import {
   VoiceBargeInTuningUpdateSchema,
   VoiceBotUpdateSchema,
@@ -32,6 +40,28 @@ const SandboxHost = z
     /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/,
   );
 const SandboxEnvName = z.string().regex(SandboxEnvNameRegex);
+// Unknown providers or fields are refused (the strictness a per-provider z.object had), and a
+// `host` field must be a bare hostname (mirror of `sandboxDomainError`).
+function checkProviderFields(
+  providers: Record<string, Record<string, string | null>>,
+  ctx: z.RefinementCtx,
+): void {
+  for (const [name, fields] of Object.entries(providers)) {
+    for (const [field, value] of Object.entries(fields)) {
+      const spec = SandboxProviderFields[name]?.[field];
+      const path = [name, field];
+      if (!spec) ctx.addIssue({ code: 'custom', path, message: 'is not a provider setting' });
+      else if (
+        spec.kind === 'host' &&
+        value !== null &&
+        value !== '' &&
+        (value.length > 253 || !SandboxDomainRegex.test(value))
+      ) {
+        ctx.addIssue({ code: 'custom', path, message: 'must be a bare hostname' });
+      }
+    }
+  }
+}
 const bounded = (b: { min: number; max: number }) => z.number().int().min(b.min).max(b.max);
 const PersonalityIdKey = z.string().regex(/^[A-Za-z0-9][\w-]*$/);
 
@@ -558,6 +588,33 @@ export const ConfigUpdateInput = z.object({
       cpu: bounded(B.cpu).nullable().optional(),
       memoryMb: bounded(B.memoryMb).nullable().optional(),
       env: z.record(SandboxEnvName, z.string().nullable()).optional(),
+      /**
+       * `execution.sandbox.providers.<name>.<field>`, per-field merge; only the providers and
+       * fields `SandboxProviderFields` lists. A `secret` field is write-only like `env` (blank
+       * keeps, null clears it and its vault entry); a `host` field is a bare hostname.
+       */
+      providers: z
+        .record(z.string(), z.record(z.string(), z.string().nullable()))
+        .superRefine(checkProviderFields)
+        .optional(),
+      /** `execution.sandbox.workloads`; at least one kind; null restores the default (all four). */
+      workloads: z.array(z.enum(SandboxWorkloadKinds)).min(1).nullable().optional(),
+      /**
+       * `execution.sandbox.seed.*` (plan 08 Task 1.3), per-field merge. `tokenSecret` is
+       * write-only like `env` (vaulted at `execution/sandbox/git_token`): blank keeps, null
+       * clears it and its vault entry. URL and ref grammar are checked server-side
+       * (`sandboxSeedUrlError`, `sandboxSeedRefError` in @ethosagent/config).
+       */
+      seed: z
+        .object({
+          url: z.string().max(2048).nullable().optional(),
+          ref: z.string().max(200).nullable().optional(),
+          depth: bounded(SandboxSeedDepth).nullable().optional(),
+          tokenSecret: z.string().nullable().optional(),
+          reuseSnapshot: z.boolean().nullable().optional(),
+        })
+        .strict()
+        .optional(),
     })
     .optional(),
   /** `cron.maxParallelJobs`; null clears the cap. */

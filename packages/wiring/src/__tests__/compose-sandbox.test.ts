@@ -150,8 +150,8 @@ describe('createExecutionRouting with sandboxes', () => {
     );
   });
 
-  it('a goal key reaches the box; a chat key with no sandboxed normal backend is refused', async () => {
-    const { rt } = runtime({ for: { engineer: 'fake' } });
+  it('workloads [goals]: a goal key reaches the box; a chat key with no sandboxed normal backend is refused', async () => {
+    const { rt } = runtime({ for: { engineer: 'fake' }, workloads: ['goals'] });
     const r = await routing(rt, [ENGINEER]);
     const backend = (await r.exec('engineer')).backend;
     if (!backend) throw new Error('no backend');
@@ -160,6 +160,15 @@ describe('createExecutionRouting with sandboxes', () => {
     await expect(
       collectExec(backend.exec('echo hi', { workspaceKey: 'session:cli:1' })),
     ).rejects.toThrow(/would run on this machine/);
+  });
+
+  it('by default (all four workloads) a chat key reaches the box too', async () => {
+    const { rt } = runtime({ for: { engineer: 'fake' } });
+    const backend = (await (await routing(rt, [ENGINEER])).exec('engineer')).backend;
+    if (!backend) throw new Error('no backend');
+    const ok = await collectExec(backend.exec('echo hi', { workspaceKey: 'session:cli:1' }));
+    expect(ok.stdout).toBe('hi\n');
+    expect((await rt.row('session:cli:1'))?.provider).toBe('fake');
   });
 
   it('a non-default personality whose provider fails to build refuses that turn without crashing', async () => {
@@ -197,10 +206,45 @@ describe('sandbox catalog', () => {
       secrets: SECRETS,
       logger: noopLogger,
     };
-    expect(await sandboxCatalog({ ...opts, devProviders: [] })()).toEqual([]);
+    const names = async (dev: string[]) =>
+      (await sandboxCatalog({ ...opts, devProviders: dev })()).map((e) => [e.name, e.source]);
+    // e2b is the one builtin (Wave 1); the fake appears only under the flag.
+    expect(await names([])).toEqual([['e2b', 'builtin']]);
     const listed = await sandboxCatalog({ ...opts, devProviders: ['fake'] })();
-    expect(listed.map((e) => [e.name, e.source, e.available])).toEqual([['fake', 'dev', true]]);
-    expect(listed[0]?.capabilities.hibernate).toBe('filesystem');
+    const fake = listed.find((e) => e.name === 'fake');
+    expect([fake?.source, fake?.available]).toEqual(['dev', true]);
+    expect(fake?.capabilities.hibernate).toBe('filesystem');
+  });
+});
+
+describe('sandbox catalog metrics', () => {
+  it('reads metrics from the live runtime when one exists, opening no second ledger', async () => {
+    const storage = new InMemoryStorage();
+    const asked: Array<readonly string[] | undefined> = [];
+    const zero = {
+      workspaces: 7,
+      restores: 0,
+      restoreP50Ms: null,
+      restoreP95Ms: null,
+      pauseRefusals: 0,
+      downgrades: 0,
+      seedSnapshots: 0,
+    };
+    const list = await sandboxCatalog({
+      devProviders: [],
+      storage: { ...storage, exists: async () => true } as never,
+      dataDir: '/s',
+      secrets: SECRETS,
+      logger: noopLogger,
+      runtime: () => ({
+        metrics: async (names) => {
+          asked.push(names);
+          return (names ?? []).map((provider) => ({ provider, ...zero }));
+        },
+      }),
+    })();
+    expect(asked).toEqual([['e2b']]);
+    expect(list.find((e) => e.name === 'e2b')?.metrics.workspaces).toBe(7);
   });
 });
 

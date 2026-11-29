@@ -203,6 +203,10 @@ export function configGetFixture(): ConfigGetData {
       cpu: 2,
       memoryMb: 4096,
       envPreviews: {},
+      providers: { e2b: { domain: null, template: null } },
+      providerPreviews: { e2b: { apiKey: null } },
+      workloads: ['goals', 'evals', 'jobs', 'chat'],
+      seed: { url: null, ref: 'main', depth: 1, tokenSecretPreview: null, reuseSnapshot: true },
     },
     desktop: {
       enabled: false,

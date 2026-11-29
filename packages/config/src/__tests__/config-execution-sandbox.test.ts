@@ -62,6 +62,9 @@ describe('execution.sandbox config', () => {
       cpu: 2,
       memoryMb: 4096,
       env: {},
+      providers: {},
+      workloads: ['goals', 'evals', 'jobs', 'chat'],
+      seed: undefined,
     });
     expect(SANDBOX_DEFAULTS.idleMinutes).toBe(5);
   });

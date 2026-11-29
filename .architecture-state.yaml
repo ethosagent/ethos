@@ -203,7 +203,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 162 packages: 11 at Tier 0, 33 at Tier 1, 118 at Tier 2.
+# apps/ carries a tier. 163 packages: 11 at Tier 0, 34 at Tier 1, 118 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -423,6 +423,18 @@ tiers:
   # the maintainer's confirmation (plan 08 §Protected paths, Task 0.4).
   extensions/execution-sandbox:
     package: "@ethosagent/execution-sandbox"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like the other execution backends: it carries a vault credential
+  # (the E2B API key, read from `execution/e2b/api_key` and passed to the SDK
+  # explicitly, src/client.ts) and maps the egress plan onto E2B's network
+  # options (`networkFor`, src/map.ts; an allowlist is allowOut + deny-all).
+  # Its `list` re-filters by tag so the orphan reaper never sees another
+  # deployment's box (src/index.ts). The box's isolation is E2B's. Proposed
+  # tier, pending the maintainer's confirmation (plan 08 Task 1.1).
+  extensions/execution-e2b:
+    package: "@ethosagent/execution-e2b"
     tier: 1
     assigned: 2026-11-29
 

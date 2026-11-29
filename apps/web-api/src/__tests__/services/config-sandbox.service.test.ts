@@ -71,6 +71,10 @@ describe('ConfigService — execution.sandbox.*', () => {
       cpu: 2,
       memoryMb: 4096,
       envPreviews: {},
+      providers: { e2b: { domain: null, template: null } },
+      providerPreviews: { e2b: { apiKey: null } },
+      workloads: ['goals', 'evals', 'jobs', 'chat'],
+      seed: { url: null, ref: 'main', depth: 1, tokenSecretPreview: null, reuseSnapshot: true },
     });
   });
 
@@ -297,11 +301,22 @@ const CAPS: SandboxCapabilities = {
   idleBackstop: 'none',
   credentialProxy: false,
 };
+const metrics = (provider: string) => ({
+  provider,
+  workspaces: 2,
+  restores: 3,
+  restoreP50Ms: 150,
+  restoreP95Ms: 800,
+  pauseRefusals: 1,
+  downgrades: 1,
+  seedSnapshots: 4,
+});
 const entry = (name: string, source: SandboxCatalogEntry['source']): SandboxCatalogEntry => ({
   name,
   available: true,
   capabilities: { ...CAPS, provider: name },
   source,
+  metrics: metrics(name),
 });
 
 function executionService(opts: {
@@ -328,6 +343,13 @@ describe('execution.sandboxProviders', () => {
     const list = await svc.sandboxProviders();
     expect(list.map((e) => e.name)).toEqual(['e2b', 'modal']);
     expect(list[0]?.capabilities.regions).toBe('unpinnable');
+  });
+
+  it('carries the ledger metrics per provider (plan 08 Task 1.6), without the provider echo', async () => {
+    const svc = executionService({ catalog: async () => [entry('e2b', 'builtin')] });
+    const [e2b] = await svc.sandboxProviders();
+    const { provider: _, ...wire } = metrics('e2b');
+    expect(e2b?.metrics).toEqual(wire);
   });
 
   it('lists fake only when the dev flag names it', async () => {

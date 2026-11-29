@@ -24,7 +24,10 @@ updated: 2026-11-29
 | `backstopExtraMinutes` | `SandboxManagerOptions.policy` (`backstopIdleMs` = idle + extra) | live, next create or touch |
 | `maxCostUsd` | `SandboxManagerOptions.policy`, before every exec | live, next exec |
 | `retainHours` | `createSandboxGoalPort` at goal end, after a policy refresh | live, next goal end |
-| `snapshotTtlHours` | `SandboxPolicySource.get()`; no consumer until git seeding | live, no effect yet |
+| `snapshotTtlHours` | The seed engine's `snapshotTtlMs` getter: a seed snapshot row expires at the sooner of this and the provider's own expiry (`createSeedEngine`, extensions/execution-sandbox/src/seed.ts) | live, next capture |
+| `execution.sandbox.workloads` | `SandboxRuntime.workloads` → `sandboxRouteBackend` | loop build |
+| `execution.sandbox.seed.git.url`, `.ref`, `.depth`, `.reuseSnapshot` | one `createSeedEngine` per runtime, passed to every manager | loop build |
+| `execution.sandbox.seed.git.tokenSecret` | stays a `${secrets:execution/sandbox/git_token}` reference; resolved per create, reaching the box only in the clone exec's env | loop build |
 
 The live keys go through `createSandboxPolicySource` in [packages/wiring/src/sandbox-policy.ts](https://github.com/ethosagent/ethos/blob/main/packages/wiring/src/sandbox-policy.ts), which re-reads `<dataDir>/config.yaml` only when `Storage.mtime` moved. Pinned by `packages/wiring/src/__tests__/sandbox-policy.test.ts`.
 
@@ -55,6 +58,9 @@ A refused posture builds no backend, so `resolveExecRefusal` ([packages/wiring/s
 | `startConfigured()` | Builds their managers at boot, which starts the reapers and a first orphan sweep. |
 | `backendFor(name)` / `managerFor(name)` | The cached backend or manager for one provider. |
 | `rows()` | Every `sandboxes.db` row, all providers, read only. |
+| `workloads` / `seedDir` | `execution.sandbox.workloads`; where the seed checks the repo out. |
+| `metrics()` | Per-provider restore p50/p95, pause refusals, downgrades and seed snapshots (`providerMetrics`). |
+| `release(key)` | Destroys a key's box through its manager; the eval case-end hook (`evalCaseEndRelease`). |
 | `setHolder(key, lease)` | Records the goal run lease the backend passes as holder. |
 | `transitioning()` | True while any manager has a lifecycle step in flight. |
 | `orphanReaperFor(name)` | The provider's `SandboxOrphanReaper`, for `reap --dry-run`. |
@@ -72,7 +78,9 @@ A refused posture builds no backend, so `resolveExecRefusal` ([packages/wiring/s
 
 ## Workload routing {#workloads}
 
-`sandboxRouteBackend` in [packages/wiring/src/sandbox-workload-router.ts](https://github.com/ethosagent/ethos/blob/main/packages/wiring/src/sandbox-workload-router.ts) wraps the sandbox backend. `WAVE0_SANDBOX_WORKLOADS` is `['goals']`: a `goal:` key runs in the sandbox, any other key runs on the personality's normal backend, and is refused with `SANDBOX_NORMAL_REFUSAL` when that backend would be the host or is refused. Pinned by `sandbox-workload-router.test.ts`.
+`sandboxRouteBackend` in [packages/wiring/src/sandbox-workload-router.ts](https://github.com/ethosagent/ethos/blob/main/packages/wiring/src/sandbox-workload-router.ts) wraps the sandbox backend. `SandboxRuntime.workloads` (`execution.sandbox.workloads`, default all four) decides: a key whose kind (`workloadKindOf`) is listed runs in the sandbox, any other key runs on the personality's normal backend, and is refused with `SANDBOX_NORMAL_REFUSAL` when that backend would be the host or is refused. Pinned by `sandbox-workload-router.test.ts`. `session:`, `job:` and `eval:` workspaces are destroyed `retainHours` after their last exec (`retainAfterExec`, enforced by the orphan reaper); `ethos eval` also destroys an `eval:<runId>:…` workspace eagerly at case end (`evalCaseEndRelease`, which logs a refused release instead of failing the case). The model is told which tools run where by the sandbox prompt note (`sandboxNoteInjector`, packages/wiring/src/sandbox-prompt-note.ts): file tools stay on this machine.
+
+**Limitation.** A provider whose snapshots never expire (E2B, `snapshotTtlMs: null`) keeps every seed snapshot on its side: Ethos stops reusing a snapshot after `snapshotTtlHours`, and the orphan reaper forgets its row, but the provider port has no snapshot-delete method, so the image stays on the provider account until deleted there. `ethos doctor` shows the seed-snapshot count per provider and this warning.
 
 ## Examples {#examples}
 

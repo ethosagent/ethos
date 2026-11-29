@@ -52,6 +52,14 @@ describe('terminal workspaceKey', () => {
     expect(backend.seen.map((o) => o.workspaceKey)).toEqual(['goal:g1', 'session:cli:test']);
   });
 
+  it('a background job turn (ToolContext.jobId) lands in job:<id>; an eval turn in its eval: key (Task 1.5)', async () => {
+    const backend = recordingBackend();
+    const [tool] = createTerminalTools({ backend });
+    await tool.execute({ command: 'true' }, { ...ctx, sessionKey: 'job-session:x', jobId: 'j42' });
+    await tool.execute({ command: 'true' }, { ...ctx, sessionKey: 'eval:r1:engineer:t1' });
+    expect(backend.seen.map((o) => o.workspaceKey)).toEqual(['job:j42', 'eval:r1:engineer:t1']);
+  });
+
   it('never sends the host working directory to a cloud sandbox (an explicit cwd still passes)', async () => {
     const backend = recordingBackend();
     const [tool] = createTerminalTools({ backend });

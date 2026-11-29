@@ -279,8 +279,10 @@ function createRunCodeTool(
       // An independently-settable boolean can disagree with the backend
       // actually resolved, and both consequences are silent: the framed RPC
       // path would be attempted against a backend that has none, and the host
-      // `ctx.workingDir` would go to the remote as a remote path (D8).
-      const remoteBackend = backend?.name === 'ssh';
+      // `ctx.workingDir` would go to the remote as a remote path (D8). `isRemote(key)` answers
+      // for the backend this exec runs on (ssh, a cloud sandbox, or a workload router's target).
+      const workspaceKey = deriveWorkspaceKey(ctx);
+      const remoteBackend = backend?.isRemote?.(workspaceKey) === true;
 
       // No host fallback: if the backend is absent or unavailable, run_code is
       // simply not available (it never executes on the host). The check runs on
@@ -322,7 +324,7 @@ function createRunCodeTool(
 
       const execOpts: ExecOpts = {
         stdin: code,
-        workspaceKey: deriveWorkspaceKey(ctx),
+        workspaceKey,
         timeoutMs: timeout,
         env: {},
         // `cmd` is already a ready command line — every run_code runner
@@ -443,8 +445,9 @@ function makeCommandTool(
   routed: boolean,
   staticBackend: ExecutionBackend | undefined,
 ): Tool {
-  // Derived from the backend, not passed beside it — see `createRunCodeTool`.
-  const staticRemote = staticBackend?.name === 'ssh';
+  // Which host binary a static route spawns (the capability ledger), not remote-ness: a cloud
+  // sandbox is remote but spawns no `ssh`. Remote-ness is `isRemote(key)` per exec, below.
+  const staticSsh = staticBackend?.name === 'ssh';
   return {
     name: opts.name,
     description: opts.description,
@@ -466,7 +469,7 @@ function makeCommandTool(
       process: {
         allowedBinaries: routed
           ? ['bash', 'docker', 'ssh']
-          : staticRemote
+          : staticSsh
             ? ['ssh']
             : staticBackend
               ? ['docker']

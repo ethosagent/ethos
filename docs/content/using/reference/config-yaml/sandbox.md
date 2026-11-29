@@ -24,13 +24,19 @@ A value outside its range is clamped to the nearest bound and a malformed value 
 | `execution.sandbox.idleMinutes` | integer | `5` | Minutes idle before a box is hibernated, 2 to 120. Read live. |
 | `execution.sandbox.backstopExtraMinutes` | integer | `5` | Minutes added to the idle time for the provider-side backstop, 1 to 60. Read live. |
 | `execution.sandbox.retainHours` | integer | `24` | Hours a finished workspace is kept, 0 to 8760. 0 destroys it at once. Read live. |
-| `execution.sandbox.snapshotTtlHours` | integer | `retainHours` x 7 | Hours a seed snapshot lives, 1 to 8760. Read live, but nothing uses it until git seeding ships. |
+| `execution.sandbox.snapshotTtlHours` | integer | `retainHours` x 7 | Hours a seed snapshot is reused, 1 to 8760. Read live, at the next capture. E2B snapshots never expire on E2B's side: after this, Ethos stops reusing one but cannot delete it. |
 | `execution.sandbox.maxCostUsd` | number > 0 | unset | Compute cost cap per workspace. Past it the box is hibernated and refuses commands. Read live. |
 | `execution.sandbox.egress.allow` | comma list | unset | Operator ceiling on network egress: hostnames or `*.suffix`. A personality's allowlist is narrowed to it, never widened. |
 | `execution.sandbox.region` | string | unset | Region to pin boxes to. A provider that cannot pin a region refuses to start while this is set. |
 | `execution.sandbox.template` | string | unset | Image or template boxes start from. |
 | `execution.sandbox.cpu` | integer | `2` | Cores per box, 1 to 8. |
 | `execution.sandbox.memoryMb` | integer | `4096` | Memory per box in MB, 512 to 65536. |
+| `execution.sandbox.workloads` | comma list | `goals,evals,jobs,chat` | Which work runs in the sandbox. Other work runs on the personality's normal backend. |
+| `execution.sandbox.seed.git.url` | string | unset | Repository cloned into each new workspace: `https://` (no credentials in the URL), `ssh://` or `user@host:path`. |
+| `execution.sandbox.seed.git.ref` | string | `main` | Branch, tag or 40-hex commit. |
+| `execution.sandbox.seed.git.depth` | integer | `1` | Clone depth, 1 to 1000. |
+| `execution.sandbox.seed.git.tokenSecret` | secret reference | unset | `${secrets:execution/sandbox/git_token}`. Reaches the box only in the clone command's env. |
+| `execution.sandbox.seed.reuseSnapshot` | boolean | `true` | Start a workspace at a known commit from its seed snapshot instead of cloning. Ignored by a provider without snapshots. |
 | `execution.sandbox.env.<NAME>` | secret reference | unset | A variable injected into each command, never into the box when it is created. `<NAME>` is `UPPER_SNAKE_CASE`. The value is always `${secrets:execution/sandbox/env/<NAME>}`. |
 
 ```yaml

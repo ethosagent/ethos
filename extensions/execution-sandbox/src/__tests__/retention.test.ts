@@ -48,6 +48,12 @@ describe('retentionFor (plan 08 S10)', () => {
       destroyAt: at,
     });
   });
+  it('eval with no case end (lab, evolve) → destroy retainHours after the last exec', () => {
+    expect(retentionFor({ kind: 'evals', status: 'last-exec', retainHours: 24, at })).toEqual({
+      action: 'keep',
+      destroyAt: at + 24 * H,
+    });
+  });
   it('eval → destroy at case end', () => {
     expect(retentionFor({ kind: 'evals', status: 'case-end', retainHours: 24, at })).toEqual({
       action: 'destroy',

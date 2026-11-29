@@ -103,6 +103,17 @@ function store(): FormShape {
       memoryMb: 4096,
       env: {},
       envPreviews: {},
+      providers: { e2b: { apiKey: '', domain: '', template: '' } },
+      providerPreviews: { e2b: { apiKey: null } },
+      workloads: ['goals', 'evals', 'jobs', 'chat'],
+      seed: {
+        url: '',
+        ref: 'main',
+        depth: 1,
+        tokenSecret: '',
+        tokenSecretPreview: null,
+        reuseSnapshot: true,
+      },
     },
     desktop: {
       enabled: false,

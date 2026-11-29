@@ -47,6 +47,16 @@ export async function listSandboxProviders(
       available: e.available,
       capabilities: toWire(e.capabilities),
       source: e.source,
+      // The same numbers `ethos sandbox ls --json` and `ethos doctor` print (plan 08 Task 1.6).
+      metrics: {
+        workspaces: e.metrics.workspaces,
+        restores: e.metrics.restores,
+        restoreP50Ms: e.metrics.restoreP50Ms,
+        restoreP95Ms: e.metrics.restoreP95Ms,
+        pauseRefusals: e.metrics.pauseRefusals,
+        downgrades: e.metrics.downgrades,
+        seedSnapshots: e.metrics.seedSnapshots,
+      },
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }

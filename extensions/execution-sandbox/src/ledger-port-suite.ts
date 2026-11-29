@@ -229,6 +229,24 @@ export function ledgerPortSuite(name: string, make: () => SandboxLedgerPort): vo
       expect(l.seedSnapshot('fake', 'h', 'c2', 0)?.snapshotRef).toBe('s3');
     });
 
+    it('listSeedSnapshots lists every row of a provider, expired or not (doctor counts them)', () => {
+      const l = make();
+      const seed = (provider: string, commitSha: string, expiresAt: number | null) =>
+        l.recordSeedSnapshot({
+          provider,
+          urlHash: 'h',
+          commitSha,
+          snapshotRef: `s-${commitSha}`,
+          createdAt: 0,
+          expiresAt,
+        });
+      seed('fake', 'c1', 10);
+      seed('fake', 'c2', null);
+      seed('other', 'c3', null);
+      expect(l.listSeedSnapshots('fake').map((r) => r.commitSha)).toEqual(['c1', 'c2']);
+      expect(l.listSeedSnapshots()).toHaveLength(3);
+    });
+
     it('dueForDestroy returns live rows past retain_until, oldest first', () => {
       const l = make();
       l.insertCreating(base('a', 1));
@@ -267,6 +285,58 @@ export function ledgerPortSuite(name: string, make: () => SandboxLedgerPort): vo
       expect(l.dueForDestroy(10).map((r) => r.workspaceKey)).toEqual(['a', 'b']);
       expect(l.expiredSeedSnapshots(10, 'other').map((r) => r.snapshotRef)).toEqual(['s-other']);
       expect(l.expiredSeedSnapshots(10)).toHaveLength(2);
+    });
+
+    it('providerStats aggregates one provider’s rows, events and seed snapshots', () => {
+      const l = make();
+      l.insertCreating(base('a', 1));
+      l.insertCreating(base('b', 2));
+      l.insertCreating({ ...base('c', 3), provider: 'other' });
+      l.transition('b', undefined, ['creating'], 'destroyed');
+      const ev = (
+        key: string,
+        kind: string,
+        ok: boolean,
+        durationMs: number | null,
+        detail: string | null = null,
+      ) => l.recordEvent({ workspaceKey: key, kind, ok, durationMs, detail, createdAt: 1 });
+      ev('a', 'restore', true, 300);
+      ev('a', 'restore', true, 100);
+      ev('b', 'restore', true, 200);
+      ev('a', 'restore', false, 50);
+      ev('a', 'restore', true, null);
+      ev('a', 'hibernate', false, null, 'busy');
+      ev('a', 'hibernate', false, null, 'not_found');
+      ev('b', 'hibernate', true, 10);
+      ev('a', 'downgrade', true, null);
+      ev('c', 'restore', true, 999);
+      ev('c', 'downgrade', true, null);
+      l.recordSeedSnapshot({
+        provider: 'fake',
+        urlHash: 'h',
+        commitSha: 'c',
+        snapshotRef: 's',
+        createdAt: 0,
+        expiresAt: 1,
+      });
+      const stats = l.providerStats('fake');
+      expect({
+        ...stats,
+        restoreDurationsMs: [...stats.restoreDurationsMs].sort((x, y) => x - y),
+      }).toEqual({
+        workspaces: 1,
+        restoreDurationsMs: [100, 200, 300],
+        pauseRefusals: 1,
+        downgrades: 1,
+        seedSnapshots: 1,
+      });
+      expect(l.providerStats('none')).toEqual({
+        workspaces: 0,
+        restoreDurationsMs: [],
+        pauseRefusals: 0,
+        downgrades: 0,
+        seedSnapshots: 0,
+      });
     });
   });
 }

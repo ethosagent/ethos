@@ -8,16 +8,20 @@
 
 import type { HibernateMode } from '@ethosagent/types';
 
-export type SandboxState =
-  | 'creating'
-  | 'running'
-  | 'hibernating'
-  | 'hibernated'
-  | 'restoring'
-  | 'destroying'
-  | 'destroyed'
-  | 'lost'
-  | 'error';
+/** Every ledger row state; `listByState(ALL_SANDBOX_STATES)` reads every row. */
+export const ALL_SANDBOX_STATES = [
+  'creating',
+  'running',
+  'hibernating',
+  'hibernated',
+  'restoring',
+  'destroying',
+  'destroyed',
+  'lost',
+  'error',
+] as const;
+
+export type SandboxState = (typeof ALL_SANDBOX_STATES)[number];
 
 export interface SandboxRow {
   workspaceKey: string;
@@ -80,6 +84,20 @@ export interface SeedSnapshotRow {
   expiresAt: number | null;
 }
 
+/**
+ * One provider's ledger aggregates (plan 08 Task 1.6, `providerMetrics`): rows not destroyed,
+ * successful restore durations, pause refusals (failed `hibernate` other than `not_found`),
+ * `downgrade` events and seed snapshot rows. Events count when their key's row is the provider's.
+ */
+export interface SandboxProviderStats {
+  workspaces: number;
+  /** Successful `restore` events with a duration, any order (the percentile sample). */
+  restoreDurationsMs: number[];
+  pauseRefusals: number;
+  downgrades: number;
+  seedSnapshots: number;
+}
+
 export interface SandboxLedgerPort {
   /** A random id created once and persisted; tags every box this deployment creates. */
   deploymentId(): string;
@@ -121,6 +139,8 @@ export interface SandboxLedgerPort {
   listByState(states: readonly SandboxState[], provider?: string): SandboxRow[];
   recordEvent(event: SandboxEvent): void;
   events(key: string): SandboxEvent[];
+  /** `SandboxProviderStats` in a fixed number of reads, never one per row (SQLite: `GROUP BY`). */
+  providerStats(provider: string): SandboxProviderStats;
   /** The unexpired seed snapshot for (provider, url hash, commit), if any. */
   seedSnapshot(
     provider: string,
@@ -130,6 +150,8 @@ export interface SandboxLedgerPort {
   ): SeedSnapshotRow | null;
   recordSeedSnapshot(row: SeedSnapshotRow): void;
   expiredSeedSnapshots(now: number, provider?: string): SeedSnapshotRow[];
+  /** Every seed snapshot row (of `provider`, when given), oldest first. */
+  listSeedSnapshots(provider?: string): SeedSnapshotRow[];
   deleteSeedSnapshot(provider: string, urlHash: string, commitSha: string): void;
   setRetainUntil(key: string, at: number | null): void;
   /** Not-destroyed rows (of `provider`, when given) whose `retain_until` is at or before `now`, oldest first. */

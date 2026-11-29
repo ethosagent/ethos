@@ -13,7 +13,7 @@
 // by `__tests__/sandbox-command.test.ts`.
 
 import { EthosError, workloadKindOf } from '@ethosagent/types';
-import type { SandboxRuntime } from '@ethosagent/wiring';
+import { formatProviderMetrics, type SandboxRuntime } from '@ethosagent/wiring';
 import { splitJson } from '../json-output';
 
 const USAGE =
@@ -121,7 +121,9 @@ export async function runSandbox(
   try {
     if (sub === 'ls') {
       const entries = await list(rt, now);
-      emit({ workspaces: entries }, table(entries));
+      const metrics = await rt.metrics();
+      const summary = metrics.map((m) => `${m.provider}: ${formatProviderMetrics(m)}`);
+      emit({ workspaces: entries, providers: metrics }, [...table(entries), ...summary]);
       return;
     }
     if (sub === 'reap') {

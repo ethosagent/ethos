@@ -24,7 +24,7 @@ import {
   type SandboxSpec,
 } from '@ethosagent/types';
 import { describe, it } from 'vitest';
-import { egressPlan } from './egress';
+import { egressPlan, isCidr, overlapsMetadataFloor } from './egress';
 import { SandboxWorkspaceLostError } from './errors';
 import { SandboxLifecycleManager, type SandboxManagerOptions } from './manager';
 import { createMemoryLedger } from './memory-ledger';
@@ -402,6 +402,28 @@ export function sandboxProviderConformanceCases(
           );
         if (egressPlan(undefined, c).mode !== 'block')
           throw new SandboxConformanceError('egress-fail-safe', 'no policy did not block');
+      },
+    },
+    {
+      // On E2B an allow entry beats a deny entry, so no plan may allow a CIDR overlapping the
+      // metadata floor (`overlapsMetadataFloor`, src/egress.ts), from the personality or the ceiling.
+      name: 'egress-floor-never-allowed',
+      when: () => true,
+      run: async () => {
+        const c = (await makeProvider()).capabilities;
+        for (const cidr of ['169.254.0.0/16', '0.0.0.0/0', '::/0', '100.64.0.0/10']) {
+          for (const plan of [
+            egressPlan({ allow: [cidr] }, c),
+            egressPlan({ allow: ['*'] }, c, ['github.com', cidr]),
+          ]) {
+            const allowed = [...(plan.cidrs ?? []), ...(plan.hosts ?? [])];
+            if (plan.mode !== 'block' || allowed.some((a) => isCidr(a) && overlapsMetadataFloor(a)))
+              throw new SandboxConformanceError(
+                'egress-floor-never-allowed',
+                `an allow of ${cidr} mapped to ${plan.mode} [${allowed.join(', ')}]`,
+              );
+          }
+        }
       },
     },
     {

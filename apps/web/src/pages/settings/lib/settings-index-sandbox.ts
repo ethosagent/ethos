@@ -4,6 +4,7 @@
 // is its dotted path. The per-personality provider (`execution.sandbox.for.<id>`) has no row: it
 // is edited on the personality editor's Execution tab (`SandboxProviderSelect`), not in Settings.
 
+import { sandboxProviderFieldRefs } from './sandbox-providers';
 import type { SettingEntry } from './settings-index';
 
 function row(key: string, formName: string, label: string, advanced = false): SettingEntry {
@@ -55,4 +56,24 @@ export const SANDBOX_SETTINGS_ENTRIES: readonly SettingEntry[] = [
   row('execution.sandbox.cpu', 'executionSandbox.cpu', 'CPUs', true),
   row('execution.sandbox.memoryMb', 'executionSandbox.memoryMb', 'Memory (MB)', true),
   row('execution.sandbox.env.<NAME>', 'executionSandbox.env.<NAME>', 'Environment variables'),
+  // Per-provider keys (plan 08 Task 1.2), one row per field of `SandboxProviderFields`.
+  ...sandboxProviderFieldRefs().map((f) =>
+    row(f.key, f.formName, f.label.label, f.label.advanced === true),
+  ),
+  // Workloads and git seeding (plan 08 Tasks 1.3, 1.4).
+  row('execution.sandbox.workloads', 'executionSandbox.workloads', 'Work that runs in a sandbox'),
+  row('execution.sandbox.seed.git.url', 'executionSandbox.seed.url', 'Seed repository URL'),
+  row('execution.sandbox.seed.git.ref', 'executionSandbox.seed.ref', 'Seed branch or commit', true),
+  row('execution.sandbox.seed.git.depth', 'executionSandbox.seed.depth', 'Seed clone depth', true),
+  row(
+    'execution.sandbox.seed.git.tokenSecret',
+    'executionSandbox.seed.tokenSecret',
+    'Seed clone token',
+  ),
+  row(
+    'execution.sandbox.seed.reuseSnapshot',
+    'executionSandbox.seed.reuseSnapshot',
+    'Reuse seed snapshots',
+    true,
+  ),
 ];

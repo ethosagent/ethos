@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveExecRefusal } from '../exec-refusal';
 import {
   type ContainerizedDetectionInput,
+  memoEgressPlan,
   resolveExecutionPosture,
   type SandboxPostureInput,
 } from '../resolve-execution-posture';
@@ -158,6 +159,22 @@ describe('sandbox posture — never the host', () => {
     expect(open.egress).toMatchObject({ mode: 'allowHosts', honoured: true });
     const silent = resolve(p(), sandbox({ for: { engineer: 'fake' } }));
     expect(silent.egress?.mode).toBe('block');
+  });
+});
+
+describe('memoEgressPlan — one plan per (policy, capabilities, ceiling)', () => {
+  it('reuses the plan for the same three inputs and recomputes when any differs', () => {
+    const net = { allow: ['github.com'] };
+    const allow = ['github.com'];
+    const a = memoEgressPlan(net, CAPS, allow);
+    expect(memoEgressPlan(net, CAPS, allow)).toBe(a);
+    expect(memoEgressPlan(undefined, CAPS, undefined)).toBe(
+      memoEgressPlan(undefined, CAPS, undefined),
+    );
+    expect(memoEgressPlan({ allow: ['github.com'] }, CAPS, allow)).not.toBe(a);
+    expect(memoEgressPlan(net, { ...CAPS }, allow)).not.toBe(a);
+    expect(memoEgressPlan(net, CAPS, ['npmjs.org'])).not.toBe(a);
+    expect(memoEgressPlan(net, CAPS, ['npmjs.org']).mode).toBe('block');
   });
 });
 

@@ -120,7 +120,7 @@ describe('remote-ness follows the backend the exec is routed to', () => {
 describe('sandboxRouteBackend — a normal backend that fails to build', () => {
   it('refuses a non-goal exec naming the build error, not the generic sentence', async () => {
     const sandbox = recorder('sandbox', true);
-    const runtime = { backendFor: async () => sandbox.backend } as never;
+    const runtime = { backendFor: async () => sandbox.backend, workloads: ['goals'] } as never;
     const posture = { backend: 'sandbox', sandboxProvider: 'fake', mounts: [] } as never;
     const routed = await sandboxRouteBackend(
       runtime,
@@ -136,4 +136,36 @@ describe('sandboxRouteBackend — a normal backend that fails to build', () => {
     await drain(routed.exec('echo', { workspaceKey: 'goal:g1' }));
     expect(sandbox.keys).toEqual(['goal:g1']);
   });
+});
+
+describe('sandboxRouteBackend — execution.sandbox.workloads (Task 1.4)', () => {
+  it.each([
+    [['chat'], ['session:cli:1'], ['goal:g1', 'eval:r1:t1', 'job:j1']],
+    [['goals', 'evals', 'jobs', 'chat'], ['goal:g1', 'eval:r1:t1', 'job:j1', 'session:cli:1'], []],
+    [
+      ['evals', 'jobs'],
+      ['eval:r1:t1', 'job:j1'],
+      ['goal:g1', 'session:cli:1'],
+    ],
+  ])(
+    'workloads %j: the runtime list routes, not a constant',
+    async (workloads, inBox, normalKeys) => {
+      const sandbox = recorder('sandbox', true);
+      const normal = recorder('docker');
+      const runtime = { backendFor: async () => sandbox.backend, workloads } as never;
+      const posture = { backend: 'sandbox', sandboxProvider: 'fake', mounts: [] } as never;
+      const routed = await sandboxRouteBackend(
+        runtime,
+        posture,
+        async () => normal.backend,
+        new Map(),
+      );
+      if (!routed) throw new Error('no routed backend');
+      for (const key of ['goal:g1', 'eval:r1:t1', 'job:j1', 'session:cli:1']) {
+        await drain(routed.exec('echo', { workspaceKey: key }));
+      }
+      expect(sandbox.keys).toEqual(inBox);
+      expect(normal.keys).toEqual(normalKeys);
+    },
+  );
 });

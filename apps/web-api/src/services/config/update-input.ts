@@ -1,5 +1,5 @@
 import type { AdoptedModel, CatalogModelLookup } from '@ethosagent/config';
-import type { SecretsResolver } from '@ethosagent/types';
+import type { SandboxWorkloadKind, SecretsResolver } from '@ethosagent/types';
 import type { ConfigRepository } from '../../repositories/config.repository';
 import type {
   LogLevelValue,
@@ -300,6 +300,18 @@ export interface ConfigUpdateInput {
     cpu?: number | null;
     memoryMb?: number | null;
     env?: Record<string, string | null>;
+    /** `execution.sandbox.providers.<name>.<field>`; secret fields write-only (blank keeps, null clears). */
+    providers?: Record<string, Record<string, string | null | undefined> | undefined>;
+    /** `execution.sandbox.workloads`; null restores the default (all four). */
+    workloads?: SandboxWorkloadKind[] | null;
+    /** `execution.sandbox.seed.*`; `tokenSecret` write-only (blank keeps, null clears). */
+    seed?: {
+      url?: string | null;
+      ref?: string | null;
+      depth?: number | null;
+      tokenSecret?: string | null;
+      reuseSnapshot?: boolean | null;
+    };
   };
   /** `desktop.*` (plan 08 §Config surfaces). Per-field merge; null clears one key. */
   desktop?: {

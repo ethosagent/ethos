@@ -12,6 +12,8 @@
 // re-reads; no config.yaml key currently qualifies — the per-turn hot-reload
 // seams cover personality FILES, not this file.
 
+import { sandboxProviderFieldRefs } from './sandbox-providers';
+
 export type SettingApplies = 'live' | 'next-turn' | 'gateway-restart';
 
 /** Glyph + word per applies value (§6.5) — never colour alone. The one owner:
@@ -108,9 +110,9 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   // live — policy keys (S15): read through `createSandboxPolicySource`
   // (packages/wiring/src/sandbox-policy.ts), which re-reads config.yaml by mtime at the start of
   // each 60 s idle tick (compose-sandbox.ts) and at every goal end (sandbox-goal-port.ts); pinned
-  // by sandbox-policy.test.ts. snapshotTtlHours is read the same way but has no consumer until git
-  // seeding lands (plan 08 Wave 1). Routing keys below apply at gateway restart: the execution
-  // posture is computed when the agent loop is built.
+  // by sandbox-policy.test.ts. snapshotTtlHours is read the same way; it caps seed snapshots
+  // (plan 08 S11). Routing keys below apply at gateway restart: the execution posture is
+  // computed when the agent loop is built.
   'executionSandbox.backstopExtraMinutes': 'live',
   'executionSandbox.cpu': 'gateway-restart',
   'executionSandbox.egressAllow': 'gateway-restart',
@@ -119,11 +121,23 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   'executionSandbox.maxCostUsd': 'live',
   'executionSandbox.memoryMb': 'gateway-restart',
   'executionSandbox.provider': 'gateway-restart',
+  // Every `executionSandbox.providers.<name>.<field>`: a provider is built once per process with
+  // its key and endpoint (compose-sandbox.ts).
+  ...Object.fromEntries(
+    sandboxProviderFieldRefs().map((f) => [f.formName, 'gateway-restart' as const]),
+  ),
   'executionSandbox.region': 'gateway-restart',
   'executionSandbox.remote': 'gateway-restart',
   'executionSandbox.retainHours': 'live',
+  // The seed engine and the workload router are built with the manager (compose-sandbox.ts).
+  'executionSandbox.seed.depth': 'gateway-restart',
+  'executionSandbox.seed.ref': 'gateway-restart',
+  'executionSandbox.seed.reuseSnapshot': 'gateway-restart',
+  'executionSandbox.seed.tokenSecret': 'gateway-restart',
+  'executionSandbox.seed.url': 'gateway-restart',
   'executionSandbox.snapshotTtlHours': 'live',
   'executionSandbox.template': 'gateway-restart',
+  'executionSandbox.workloads': 'gateway-restart',
   'executionSsh.host': 'gateway-restart',
   'executionSsh.identityFile': 'gateway-restart',
   'executionSsh.knownHostsFile': 'gateway-restart',

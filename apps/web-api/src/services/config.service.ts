@@ -878,9 +878,11 @@ export class ConfigService {
       patch.browser?.proxyServer !== undefined ||
       patch.browser?.proxyUsername !== undefined ||
       patch.browser?.proxyPassword !== undefined;
-    // A removed sandbox env variable needs the stored `${secrets:...}` reference to clean up.
+    // A removed sandbox env variable or provider key needs its stored reference to clean up.
+    const sb = patch.executionSandbox;
+    const touchesSandboxSecret = !!(sb?.env || sb?.providers || sb?.seed);
     const currentPassthrough =
-      replacesRecords || touchesTelephony || touchesBrowserProxy || patch.executionSandbox?.env
+      replacesRecords || touchesTelephony || touchesBrowserProxy || touchesSandboxSecret
         ? ((await this.opts.config.read())?.passthrough ?? {})
         : {};
     const deletePrefix = (prefix: string): void => {

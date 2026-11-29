@@ -26,7 +26,13 @@ function plain(lines: string[]): string {
   return lines.join('\n').replace(/\x1b\[[0-9;]*m/g, '');
 }
 
-function deps(opts: { ledger?: boolean; dev?: string[]; lostGoal?: boolean; available?: boolean }) {
+function deps(opts: {
+  ledger?: boolean;
+  dev?: string[];
+  lostGoal?: boolean;
+  available?: boolean;
+  history?: boolean;
+}) {
   const fake = createFakeSandboxProvider({ mode: 'filesystem', regions: ['us-east-1'] });
   const ledger = createMemoryLedger();
   const make = () => {
@@ -55,6 +61,28 @@ function deps(opts: { ledger?: boolean; dev?: string[]; lostGoal?: boolean; avai
         await collectExec(b.exec('echo', { workspaceKey: 'goal:g1' }));
         (await rt.managerFor('fake')).markLost('goal:g1', 'gone');
       }
+      if (opts.history) {
+        // One restore (hibernate, then exec again), one downgrade, one seed snapshot.
+        const b = await rt.backendFor('fake');
+        await collectExec(b.exec('echo', { workspaceKey: 'goal:g2' }));
+        await (await rt.managerFor('fake')).hibernate('goal:g2', 'idle');
+        await collectExec(b.exec('echo', { workspaceKey: 'goal:g2' }));
+        const ev = { workspaceKey: 'goal:g2', durationMs: null, createdAt: 0 };
+        ledger.recordEvent({
+          ...ev,
+          kind: 'downgrade',
+          ok: false,
+          detail: 'hibernate:memory->filesystem',
+        });
+        ledger.recordSeedSnapshot({
+          provider: 'fake',
+          urlHash: 'h',
+          commitSha: 'c',
+          snapshotRef: 's',
+          createdAt: 0,
+          expiresAt: null,
+        });
+      }
       return rt;
     },
     catalog: async (): Promise<SandboxCatalogItem[]> => [
@@ -63,6 +91,16 @@ function deps(opts: { ledger?: boolean; dev?: string[]; lostGoal?: boolean; avai
         available: opts.available ?? true,
         capabilities: fake.capabilities,
         source: 'dev',
+        metrics: {
+          provider: 'fake',
+          workspaces: 0,
+          restores: 0,
+          restoreP50Ms: null,
+          restoreP95Ms: null,
+          pauseRefusals: 0,
+          downgrades: 0,
+          seedSnapshots: 0,
+        },
       },
     ],
   };
@@ -110,5 +148,21 @@ describe('doctor sandbox section', () => {
     const text = plain(sandboxDoctorLines(r));
     expect(text).toContain('fake unavailable');
     expect(text).toContain('e2b is not registered');
+  });
+
+  it('reports restore p50/p95, pause refusals, downgrades and seed snapshots per provider (Task 1.6)', async () => {
+    const { d } = deps({ ledger: true, history: true });
+    const r = await checkSandbox({ executionSandbox: { provider: 'fake' } } as never, d);
+    expect(r.providers[0]?.metrics).toMatchObject({
+      restores: 1,
+      restoreP50Ms: expect.any(Number),
+      downgrades: 1,
+      seedSnapshots: 1,
+    });
+    const text = plain(sandboxDoctorLines(r));
+    expect(text).toMatch(/restore p50 \d+ ms · p95 \d+ ms \(1\)/);
+    expect(text).toContain('pause refusals 0 · downgrades 1 · seed snapshots 1');
+    // A provider whose snapshots never expire: the stated limitation.
+    expect(text).toContain('fake seed snapshots never expire on the provider');
   });
 });

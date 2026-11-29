@@ -75,6 +75,26 @@ describe('ethos sandbox', () => {
     });
   });
 
+  it('ls --json carries per-provider metrics (Task 1.6)', async () => {
+    const { deps, lines } = await world();
+    await run(['hibernate', 'session:s1'], deps);
+    lines.length = 0;
+    await run(['ls', '--json'], deps);
+    const doc = JSON.parse(lines[0] ?? '{}');
+    expect(doc.providers).toEqual([
+      {
+        provider: 'fake',
+        workspaces: 2,
+        restores: 0,
+        restoreP50Ms: null,
+        restoreP95Ms: null,
+        pauseRefusals: 0,
+        downgrades: 0,
+        seedSnapshots: 0,
+      },
+    ]);
+  });
+
   it('show prints one row; an unknown key is an EthosError', async () => {
     const { deps, lines } = await world();
     await run(['show', 'goal:g1', '--json'], deps);

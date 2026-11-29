@@ -343,8 +343,12 @@
     "SATELLITE_SOCKET_PATH",
     "SATELLITE_SOCKET_VERSION",
     "SandboxBounds",
+    "SandboxDomainRegex",
     "SandboxEnvNameRegex",
     "SandboxMaxCostUsd",
+    "SandboxProviderFields",
+    "SandboxSeedDepth",
+    "SandboxWorkloadKinds",
     "SessionCardSchema",
     "SessionDecisionSchema",
     "SessionSchema",
@@ -572,8 +576,8 @@
       "namePersonality": "4810a2a6d80821dfa4de6ad1e24a498af01fa78e9e2c45c3e86008e45c400988"
     },
     "config": {
-      "get": "53d3df0dafdf0f707360b44faef4cba87822a1b6ed0218809b9235839bdd58fd",
-      "update": "113ecea0d332526f08f249bd53da88af6e173225ba13bd8e82cb1da2762b09f1"
+      "get": "6e7bece409439dbc36b85e6360663175cbf3ede2a1de37ec5b1a6a9921765c86",
+      "update": "ba367e7ff34e83f2ef61b517a7cf98db7b863cd288a33800ddb39bce5e90c60d"
     },
     "debug": {
       "chat": "e5425dec33917445ead78aca61fe1f98f67517b00e9987ccc15b3528f60fbfed"
@@ -945,7 +949,7 @@
     },
     "execution": {
       "probeSsh": "4475feef363bf126195c135a89036c247211af2023984658d91ca91b6f6664d3",
-      "sandboxProviders": "3e3d460740700c9785b5484cf753e0fc116902ad6c726cf2c4809f75115273e6"
+      "sandboxProviders": "52f2a83ffe67f3db885c2235709ccae0d843254094b1ba871ed2fc691ed19741"
     },
     "shares": {
       "preview": "a2c25875155efbb9e86024afccd1afb3b61465457a5a1d4df2c5b4e5a5bf7cb4",

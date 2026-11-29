@@ -333,6 +333,21 @@ const SandboxProviderEntrySchema = z.object({
   capabilities: SandboxCapabilitiesSchema,
   /** `builtin` ships with Ethos, `dev` is registered only by a dev flag, `plugin` is `<pluginId>/<name>`. */
   source: z.enum(['builtin', 'dev', 'plugin']),
+  /**
+   * Ledger metrics for this provider (plan 08 Task 1.6), the same numbers `ethos sandbox ls
+   * --json` and `ethos doctor` print: live workspaces, restore count and p50/p95 (ms, null with
+   * no restore), refused pauses, silent downgrades (a memory hibernate performed as filesystem,
+   * or a restore that lost processes) and seed snapshots the ledger still reuses.
+   */
+  metrics: z.object({
+    workspaces: z.number(),
+    restores: z.number(),
+    restoreP50Ms: z.number().nullable(),
+    restoreP95Ms: z.number().nullable(),
+    pauseRefusals: z.number(),
+    downgrades: z.number(),
+    seedSnapshots: z.number(),
+  }),
 });
 
 const SandboxProvidersOutput = z.array(SandboxProviderEntrySchema);

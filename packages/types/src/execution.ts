@@ -115,7 +115,10 @@ export function deriveWorkspaceKey(
 }
 
 /** The workload a workspace key belongs to (plan 08 S8, `execution.sandbox.workloads`). */
-export type SandboxWorkloadKind = 'goals' | 'evals' | 'jobs' | 'chat';
+/** Every sandbox workload kind, in `execution.sandbox.workloads`' default order (plan 08 S8). */
+export const SANDBOX_WORKLOAD_KINDS = ['goals', 'evals', 'jobs', 'chat'] as const;
+
+export type SandboxWorkloadKind = (typeof SANDBOX_WORKLOAD_KINDS)[number];
 
 /**
  * Map a workspace key's prefix to its workload kind; `null` for any other
@@ -128,6 +131,23 @@ export function workloadKindOf(key: string): SandboxWorkloadKind | null {
   if (key.startsWith('job:')) return 'jobs';
   if (key.startsWith('session:')) return 'chat';
   return null;
+}
+
+/**
+ * The eval runner's session (and sandbox workspace) key:
+ * `eval:[<runId>:][<personalityId>:]<taskId>`. The personality is part of the key because a
+ * session's personality is bound at creation; the run id comes first so each run of a case is
+ * its own workspace (plan 08 Task 1.5). Pure; pinned by
+ * `packages/types/src/__tests__/workload-kind.test.ts`.
+ */
+export function evalWorkspaceKey(parts: {
+  runId?: string;
+  personalityId?: string;
+  taskId: string;
+}): string {
+  const run = parts.runId ? `${parts.runId}:` : '';
+  const personality = parts.personalityId ? `${parts.personalityId}:` : '';
+  return `eval:${run}${personality}${parts.taskId}`;
 }
 
 export interface ExecSession {

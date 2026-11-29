@@ -92,9 +92,15 @@ describe('every Wave 0 sandbox key has a Settings row', () => {
     expect(SETTINGS_INDEX.some((e) => e.key?.startsWith('execution.sandbox.for.'))).toBe(false);
   });
 
-  it('has no sandbox index row beyond the Wave 0 keys', () => {
+  it('has no sandbox index row beyond the Wave 0, E2B (1.2), seed (1.3) and workloads (1.4) keys', () => {
     const keys = SETTINGS_INDEX.filter((e) => e.section === 'sandbox').map((e) => e.key);
-    expect(keys.sort()).toEqual([...WAVE0_KEYS].sort());
+    const e2b = ['apiKey', 'domain', 'template'].map((f) => `execution.sandbox.providers.e2b.${f}`);
+    const wave1 = [
+      'execution.sandbox.workloads',
+      ...['url', 'ref', 'depth', 'tokenSecret'].map((f) => `execution.sandbox.seed.git.${f}`),
+      'execution.sandbox.seed.reuseSnapshot',
+    ];
+    expect(keys.sort()).toEqual([...WAVE0_KEYS, ...e2b, ...wave1].sort());
   });
 
   it('adds the section to Execution', () => {
@@ -150,6 +156,15 @@ const view = (c: Partial<typeof CAPS>): SandboxProviderView => ({
   name: 'x',
   available: true,
   source: 'builtin',
+  metrics: {
+    workspaces: 0,
+    restores: 0,
+    restoreP50Ms: null,
+    restoreP95Ms: null,
+    pauseRefusals: 0,
+    downgrades: 0,
+    seedSnapshots: 0,
+  },
   capabilities: { ...CAPS, ...c },
 });
 
@@ -159,6 +174,7 @@ describe('controls the selected provider cannot honour are disabled', () => {
       regionDisabled: false,
       backstopDisabled: false,
       egressUnhonoured: false,
+      seedReuseDisabled: false,
     });
   });
 
@@ -228,6 +244,9 @@ describe('the sandbox block on the save path', () => {
       cpu: null,
       memoryMb: null,
       env: { GITHUB_TOKEN: '' },
+      providers: { e2b: { apiKey: '', domain: null, template: null } },
+      workloads: null,
+      seed: { url: null, ref: null, depth: null, tokenSecret: '', reuseSnapshot: null },
     });
   });
 

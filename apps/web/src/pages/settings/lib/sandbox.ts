@@ -1,6 +1,7 @@
 // Settings -> Execution -> Sandbox: form shape, patch and provider-capability logic
 // (plan 08-sandbox-providers Task 0.10). Pure, so every rule is testable without a DOM.
 
+import { SandboxProviderFields, SandboxWorkloadKinds } from '@ethosagent/web-contracts';
 import type { rpc } from '../../../rpc';
 import { type ConfigGetData, type ConfigUpdatePatch, strOrNull } from './config-types';
 
@@ -23,6 +24,11 @@ export const SANDBOX_FORM_DEFAULTS = {
   memoryMb: 4096,
 } as const;
 
+/** Seed defaults (`resolveSandbox` in packages/config: ref `main`, depth 1). Saved as null. */
+const SEED_FORM_DEFAULTS = { ref: 'main', depth: 1 } as const;
+
+export type SandboxWorkloadKind = (typeof SandboxWorkloadKinds)[number];
+
 export interface SandboxFormValues {
   remote: 'ssh' | 'sandbox';
   /** Blank = no deployment default provider. */
@@ -44,6 +50,30 @@ export interface SandboxFormValues {
   env: Record<string, string | null>;
   /** NAME -> redacted preview of the stored value. Display only; never sent. */
   envPreviews: Record<string, string | null>;
+  /**
+   * `execution.sandbox.providers.<name>.<field>` (plan 08 Task 1.2), one block per provider in
+   * `SandboxProviderFields`. A secret field is write-only: '' keeps the stored value, text
+   * replaces it, null removes it and its vault entry. Other fields: blank = unset.
+   */
+  providers: Record<string, Record<string, string | null>>;
+  /** Redacted previews of the stored secret fields. Display only; never sent. */
+  providerPreviews: Record<string, Record<string, string | null>>;
+  /** `execution.sandbox.workloads` (Task 1.4); all four = the default, saved as no line. */
+  workloads: SandboxWorkloadKind[];
+  /** `execution.sandbox.seed.*` (Task 1.3). */
+  seed: SeedFormValues;
+}
+
+export interface SeedFormValues {
+  /** Blank = no seeding. */
+  url: string;
+  ref: string;
+  depth: number | null;
+  /** Write-only: '' keeps the stored token, text replaces it, null removes it and its vault entry. */
+  tokenSecret: string | null;
+  /** Redacted preview of the stored token. Display only; never sent. */
+  tokenSecretPreview: string | null;
+  reuseSnapshot: boolean;
 }
 
 export function sandboxFormFromConfig(d: ConfigGetData['executionSandbox']): SandboxFormValues {
@@ -65,6 +95,16 @@ export function sandboxFormFromConfig(d: ConfigGetData['executionSandbox']): San
     memoryMb: d.memoryMb,
     env,
     envPreviews: { ...d.envPreviews },
+    ...providersFormFromConfig(d),
+    workloads: [...d.workloads],
+    seed: {
+      url: d.seed.url ?? '',
+      ref: d.seed.ref,
+      depth: d.seed.depth,
+      tokenSecret: '',
+      tokenSecretPreview: d.seed.tokenSecretPreview,
+      reuseSnapshot: d.seed.reuseSnapshot,
+    },
   };
 }
 
@@ -92,7 +132,57 @@ export function buildSandboxPatch(
     cpu: orNull(s.cpu, SANDBOX_FORM_DEFAULTS.cpu),
     memoryMb: orNull(s.memoryMb, SANDBOX_FORM_DEFAULTS.memoryMb),
     env: { ...s.env },
+    providers: providersPatch(s.providers),
+    workloads: isAllWorkloads(s.workloads) ? null : [...s.workloads],
+    seed: {
+      url: strOrNull(s.seed.url),
+      ref: s.seed.ref === '' || s.seed.ref === SEED_FORM_DEFAULTS.ref ? null : s.seed.ref,
+      depth: orNull(s.seed.depth, SEED_FORM_DEFAULTS.depth),
+      tokenSecret: s.seed.tokenSecret,
+      reuseSnapshot: s.seed.reuseSnapshot ? null : false,
+    },
   };
+}
+
+function providersFormFromConfig(
+  d: ConfigGetData['executionSandbox'],
+): Pick<SandboxFormValues, 'providers' | 'providerPreviews'> {
+  const providers: SandboxFormValues['providers'] = {};
+  const providerPreviews: SandboxFormValues['providerPreviews'] = {};
+  for (const [name, fields] of Object.entries(SandboxProviderFields)) {
+    const values: Record<string, string | null> = {};
+    const previews: Record<string, string | null> = {};
+    for (const [field, spec] of Object.entries(fields)) {
+      if (spec.secret) {
+        values[field] = '';
+        previews[field] = d.providerPreviews[name]?.[field] ?? null;
+      } else values[field] = d.providers[name]?.[field] ?? '';
+    }
+    providers[name] = values;
+    providerPreviews[name] = previews;
+  }
+  return { providers, providerPreviews };
+}
+
+/** Secret fields as typed ('' keeps, null clears); other fields blank -> null (unset). */
+function providersPatch(
+  p: SandboxFormValues['providers'],
+): Record<string, Record<string, string | null>> {
+  const out: Record<string, Record<string, string | null>> = {};
+  for (const [name, fields] of Object.entries(SandboxProviderFields)) {
+    const values: Record<string, string | null> = {};
+    for (const [field, spec] of Object.entries(fields)) {
+      const v = p[name]?.[field];
+      values[field] = spec.secret ? (v === undefined ? '' : v) : strOrNull(v ?? '');
+    }
+    out[name] = values;
+  }
+  return out;
+}
+
+/** Every kind selected (any order) is the default: saved as no `workloads` line. */
+function isAllWorkloads(w: readonly string[]): boolean {
+  return SandboxWorkloadKinds.every((k) => w.includes(k));
 }
 
 export interface SandboxControlState {
@@ -102,15 +192,53 @@ export interface SandboxControlState {
   backstopDisabled: boolean;
   /** The provider cannot allow named hosts: an allowlist falls back to block-all (honoured: false). */
   egressUnhonoured: boolean;
+  /** The provider cannot snapshot (or cannot hibernate), so a seed is always cloned, never reused. */
+  seedReuseDisabled: boolean;
 }
 
 /** Which controls the selected provider's declared capabilities leave without effect. */
 export function sandboxControlState(p: SandboxProviderView | undefined): SandboxControlState {
-  if (!p) return { regionDisabled: false, backstopDisabled: false, egressUnhonoured: false };
+  if (!p) {
+    return {
+      regionDisabled: false,
+      backstopDisabled: false,
+      egressUnhonoured: false,
+      seedReuseDisabled: false,
+    };
+  }
   const c = p.capabilities;
   return {
     regionDisabled: c.regions === 'unpinnable',
     backstopDisabled: c.idleBackstop === 'none',
     egressUnhonoured: c.egress !== 'domain' && c.egress !== 'cidr+domain',
+    // Mirrors the seed engine's `canReuse` (extensions/execution-sandbox/src/seed.ts).
+    seedReuseDisabled: !c.snapshot || c.hibernate === 'none',
   };
+}
+
+/** One provider's ledger metrics as the pane shows them (plan 08 Task 1.6). */
+export interface SandboxMetricsRow {
+  name: string;
+  workspaces: number;
+  /** `p50 / p95 (count)`, or a dash when the provider never restored. */
+  restore: string;
+  pauseRefusals: number;
+  downgrades: number;
+  seedSnapshots: number;
+}
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+export function sandboxMetricsRows(list: readonly SandboxProviderView[]): SandboxMetricsRow[] {
+  return list.map(({ name, metrics: m }) => ({
+    name,
+    workspaces: m.workspaces,
+    restore:
+      m.restoreP50Ms === null || m.restoreP95Ms === null
+        ? '—'
+        : `${seconds(m.restoreP50Ms)} / ${seconds(m.restoreP95Ms)} (${m.restores})`,
+    pauseRefusals: m.pauseRefusals,
+    downgrades: m.downgrades,
+    seedSnapshots: m.seedSnapshots,
+  }));
 }

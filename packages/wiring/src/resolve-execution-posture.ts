@@ -455,7 +455,7 @@ export function resolveExecutionPosture(input: ResolveExecutionPostureInput): Ex
     if (refusedSandbox) posture.sandboxRefused = refusedSandbox;
     const caps = provider !== undefined ? input.sandbox.capabilitiesOf(provider) : undefined;
     if (caps) {
-      const e = egressPlan(personality.safety?.network, caps, input.sandbox.egressAllow);
+      const e = memoEgressPlan(personality.safety?.network, caps, input.sandbox.egressAllow);
       posture.egress = {
         mode: e.mode,
         honoured: e.honoured,
@@ -671,4 +671,30 @@ export async function buildExecutionPosture(
     else posture.dockerImageMissing = { message: DOCKER_IMAGE_MISSING_MESSAGE };
   }
   return posture;
+}
+
+const NO_KEY = {};
+type Plan = ReturnType<typeof egressPlan>;
+const egressMemo = new WeakMap<object, WeakMap<object, WeakMap<object, Plan>>>();
+
+/**
+ * `egressPlan` memoised per (network policy, capabilities, ceiling) object identity: the three
+ * come from loaded config and a built provider, so they are stable for a process, and a posture
+ * resolved per turn does not recompute the plan. Pinned by `__tests__/sandbox-posture.test.ts`
+ * ("memoEgressPlan").
+ */
+export function memoEgressPlan(
+  policy: NonNullable<PersonalityConfig['safety']>['network'],
+  caps: Pick<SandboxCapabilities, 'egress'>,
+  ceiling: readonly string[] | undefined,
+): Plan {
+  const byCaps = egressMemo.get(policy ?? NO_KEY) ?? new WeakMap();
+  egressMemo.set(policy ?? NO_KEY, byCaps);
+  const byCeiling = byCaps.get(caps) ?? new WeakMap();
+  byCaps.set(caps, byCeiling);
+  const have = byCeiling.get(ceiling ?? NO_KEY);
+  if (have) return have;
+  const plan = egressPlan(policy, caps, ceiling);
+  byCeiling.set(ceiling ?? NO_KEY, plan);
+  return plan;
 }

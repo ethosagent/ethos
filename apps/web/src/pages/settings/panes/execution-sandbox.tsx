@@ -7,7 +7,12 @@
 // never holds the stored value; the stored one shows only as a redacted preview placeholder.
 // The per-personality provider is edited on the personality's Execution tab.
 
-import { SandboxBounds, SandboxEnvNameRegex, SandboxMaxCostUsd } from '@ethosagent/web-contracts';
+import {
+  SandboxBounds,
+  SandboxEnvNameRegex,
+  SandboxMaxCostUsd,
+  SandboxProviderFields,
+} from '@ethosagent/web-contracts';
 import { Alert, Button, Form, Input, InputNumber, Select, Typography } from 'antd';
 import { useState } from 'react';
 import { useSandboxProviders } from '../../../features/settings/api/execution';
@@ -15,6 +20,8 @@ import { SectionHeading } from '../components/section-heading';
 import { SettingRow } from '../components/setting-row';
 import type { FormShape } from '../lib/form-shape';
 import { sandboxControlState } from '../lib/sandbox';
+import { ProviderSection } from './execution-sandbox-provider';
+import { SandboxMetrics, SeedSection, WorkloadsRow } from './execution-sandbox-seed';
 
 const B = SandboxBounds;
 const NO_BOTTOM = { marginBottom: 0 } as const;
@@ -183,6 +190,8 @@ export function SandboxSection() {
         </div>
       ) : null}
 
+      <WorkloadsRow />
+
       <SettingRow
         label="Idle minutes before hibernate"
         formName="executionSandbox.idleMinutes"
@@ -324,6 +333,15 @@ export function SandboxSection() {
         Values are write-only: only a redacted preview is shown.
       </div>
       <EnvRows />
+      <SeedSection reuseDisabled={state.seedReuseDisabled} />
+      {Object.keys(SandboxProviderFields).map((provider) => (
+        <ProviderSection
+          key={provider}
+          provider={provider}
+          available={providers.data?.find((p) => p.name === provider)}
+        />
+      ))}
+      <SandboxMetrics providers={providers.data ?? []} />
     </>
   );
 }

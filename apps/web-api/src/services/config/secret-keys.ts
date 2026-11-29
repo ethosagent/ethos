@@ -1,3 +1,5 @@
+import { isSandboxProviderSecret } from '@ethosagent/config';
+
 // Config keys whose value is a vault reference the service must clean up when the key is
 // dropped. `ConfigRepository.deletePassthroughKeys` is deliberately vault-blind, so the caller
 // that knows a key carried a credential parses the ref that was STORED and removes it after the
@@ -16,6 +18,19 @@ export function isDroppableSecretKey(key: string): boolean {
     // Same shape: cleared by dropping the whole block (`browser.proxyServer: null`).
     key === 'browser.proxy.password' ||
     // A sandbox env variable removed from Settings (`executionSandbox.env.<NAME>: null`).
-    /^execution\.sandbox\.env\.[A-Z_][A-Z0-9_]*$/.test(key)
+    /^execution\.sandbox\.env\.[A-Z_][A-Z0-9_]*$/.test(key) ||
+    // A sandbox provider credential cleared from Settings (a `secret` field of
+    // `SANDBOX_PROVIDER_FIELDS`, e.g. `providers.e2b.apiKey: null`).
+    isProviderSecretKey(key) ||
+    // The git seed clone token cleared from Settings (`seed.tokenSecret: null`).
+    key === 'execution.sandbox.seed.git.tokenSecret'
   );
+}
+
+const PROVIDER_PREFIX = 'execution.sandbox.providers.';
+function isProviderSecretKey(key: string): boolean {
+  if (!key.startsWith(PROVIDER_PREFIX)) return false;
+  const rest = key.slice(PROVIDER_PREFIX.length);
+  const dot = rest.lastIndexOf('.');
+  return dot > 0 && isSandboxProviderSecret(rest.slice(0, dot), rest.slice(dot + 1));
 }

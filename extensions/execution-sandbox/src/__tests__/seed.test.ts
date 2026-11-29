@@ -251,3 +251,32 @@ describe('seed engine through the manager (S7 steps 2–3)', () => {
     expect(ledger.getByKey('goal:g1')?.state).toBe('error');
   });
 });
+
+describe('seed snapshot lifetime (S11: kept per snapshotTtlHours)', () => {
+  const ctxFor = (expiresAt: number | null, recorded: Array<{ expiresAt: number | null }>) => ({
+    prep: { commit: C1, urlHash: 'h', token: undefined },
+    provider: 'p',
+    capabilities: createFakeSandboxProvider({ mode: 'filesystem', snapshot: true }).capabilities,
+    exec: async (cmd: string) => ({
+      code: 0,
+      stdout: cmd.includes('get-url') ? 'https://git.example/r.git' : '',
+      stderr: '',
+    }),
+    capture: async () => ({ snapshotRef: 'snap-1', expiresAt }),
+    record: (row: { expiresAt: number | null }) => recorded.push(row),
+    event: () => undefined,
+    now: () => 1_000,
+  });
+
+  it.each([
+    [null, 1_000 + 3_600_000], // a provider whose snapshots never expire (E2B): the ledger forgets it at the TTL
+    [500_000, 500_000], // a provider expiry sooner than the TTL wins
+    [9e12, 1_000 + 3_600_000],
+  ])('provider expiry %s → ledger row expires at %s', async (providerExpiry, want) => {
+    const recorded: Array<{ expiresAt: number | null }> = [];
+    const engine = createSeedEngine({ url: URL, ref: C1, snapshotTtlMs: 3_600_000 });
+    const ctx = ctxFor(providerExpiry, recorded);
+    await engine.apply(ctx);
+    expect(recorded[0]?.expiresAt).toBe(want);
+  });
+});

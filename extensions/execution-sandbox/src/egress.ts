@@ -4,9 +4,25 @@
 // (`resolveNetworkMode`, extensions/execution-docker/src/index.ts): anything
 // the provider cannot honour becomes `block` with `honoured: false`. Pure.
 // Pinned by `__tests__/egress.test.ts`.
+//
+// The metadata floor is never re-opened by an allow entry: on a provider whose
+// allow rules take precedence over its deny rules (E2B's `allowOut` over
+// `denyOut` is one), an allowed CIDR that overlaps the floor
+// (169.254.0.0/16, 0.0.0.0/0, ::/0, 100.64.0.0/10 ∋ 100.100.100.200) or a
+// metadata hostname would reach cloud metadata. Such a plan is refused
+// (block-all, `honoured: false`, the entry named), not trimmed: dropping
+// 0.0.0.0/0 would silently turn "everything" into "almost nothing", and the
+// refusal is the fail-safe shape this file already uses. Enforced by
+// `floorBreach` in `allowPlan`; pinned by `__tests__/egress.test.ts` and the
+// kit case `egress-floor-never-allowed` (src/conformance.ts).
 
 import { isIP } from 'node:net';
-import { CLOUD_METADATA_CIDRS, hostnameMatches } from '@ethosagent/safety-network';
+import {
+  CLOUD_METADATA_CIDRS,
+  cidrOverlapsMetadata,
+  hostnameMatches,
+  isCloudMetadataHost,
+} from '@ethosagent/safety-network';
 import type { EgressPlan, PersonalityConfig, SandboxCapabilities } from '@ethosagent/types';
 
 /** Cloud metadata endpoints (safety-network's floor as CIDRs), denied on every plan whatever the personality says. */
@@ -21,6 +37,17 @@ export function isCidr(entry: string): boolean {
   if (family === 0 || extra !== undefined) return false;
   if (prefix === undefined) return true;
   return /^\d{1,3}$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128);
+}
+
+/**
+ * True when a CIDR (or bare IP) shares any address with the metadata floor, in any IPv4 or
+ * IPv6 spelling: safety-network's `cidrOverlapsMetadata`, the one definition beside the floor.
+ */
+export { cidrOverlapsMetadata as overlapsMetadataFloor } from '@ethosagent/safety-network';
+
+/** The first allow entry that would re-open the metadata floor, if any. */
+function floorBreach(allow: readonly string[]): string | undefined {
+  return allow.find((a) => (isCidr(a) ? cidrOverlapsMetadata(a) : isCloudMetadataHost(a)));
 }
 
 function takesHosts(flag: SandboxCapabilities['egress']): boolean {
@@ -58,6 +85,13 @@ function allowPlan(
   flag: SandboxCapabilities['egress'],
   deny: readonly string[],
 ): EgressPlan {
+  const breach = floorBreach(allow);
+  if (breach !== undefined) {
+    return refuse(
+      `allow entry '${breach}' overlaps the cloud metadata floor, which an allow would re-open; blocking all egress`,
+      deny,
+    );
+  }
   const cidrs = allow.filter(isCidr);
   const hosts = allow.filter((a) => !isCidr(a));
   if (hosts.length > 0 && !takesHosts(flag)) {

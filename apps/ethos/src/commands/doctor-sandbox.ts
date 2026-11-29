@@ -8,13 +8,22 @@
 // none), region support; then rows by state, a dry-run orphan count (one
 // read-only `list` per provider, no lifecycle call), the count of `lost`
 // goal workspaces (a warning when not 0) and whether the dev provider is
-// active. Doctor never creates `sandboxes.db`. Pinned by
+// active; with a ledger, the Task 1.6 metrics per provider (`providerMetrics`:
+// restore p50/p95, pause refusals, silent downgrades, seed snapshots) and,
+// when a provider's snapshots never expire (`snapshotTtlMs: null`, E2B), the
+// stated limitation that its seed snapshots stay on the provider until deleted
+// there. Doctor never creates `sandboxes.db`. Pinned by
 // `__tests__/doctor-sandbox.test.ts`.
 
 import { join } from 'node:path';
 import type { EthosConfig } from '@ethosagent/config';
 import { type PersonalityConfig, workloadKindOf } from '@ethosagent/types';
-import type { SandboxCatalogItem, SandboxRuntime } from '@ethosagent/wiring';
+import {
+  formatProviderMetrics,
+  type SandboxCatalogItem,
+  type SandboxProviderMetrics,
+  type SandboxRuntime,
+} from '@ethosagent/wiring';
 import { checkDockerSandbox, dockerSandboxLines } from './doctor-decisions';
 import { c } from './doctor-shared';
 
@@ -25,6 +34,10 @@ export interface SandboxProviderHealth {
   available: boolean | null;
   credentials: string;
   region: string;
+  /** From the ledger; absent when there is none yet. */
+  metrics?: SandboxProviderMetrics;
+  /** The provider keeps snapshots until deleted (`capabilities.snapshotTtlMs === null`). */
+  snapshotsNeverExpire?: boolean;
 }
 
 export interface SandboxDoctorReport {
@@ -69,6 +82,7 @@ export async function checkSandbox(
   const rt = hasLedger ? await d.openRuntime(config) : undefined;
   try {
     const rows = rt ? await rt.rows() : [];
+    const metrics = new Map((rt ? await rt.metrics() : []).map((m) => [m.provider, m]));
     const rowsByState: Record<string, number> = {};
     for (const r of rows) rowsByState[r.state] = (rowsByState[r.state] ?? 0) + 1;
     const providers: SandboxProviderHealth[] = [];
@@ -88,10 +102,13 @@ export async function checkSandbox(
       const regions = entry.capabilities.regions;
       const pinnable =
         regions === 'operator' || (Array.isArray(regions) && regions.includes(cfg.region ?? ''));
+      const m = metrics.get(name);
       providers.push({
         name,
         registered: true,
         available: entry.available,
+        ...(m ? { metrics: m } : {}),
+        snapshotsNeverExpire: entry.capabilities.snapshotTtlMs === null,
         credentials: 'none required',
         region:
           cfg.region === undefined
@@ -124,6 +141,7 @@ export function sandboxDoctorLines(r: SandboxDoctorReport): string[] {
     out.push(
       `  ${ok}  sandbox:     ${p.name} ${p.available ? 'available' : 'unavailable'} · credentials ${p.credentials} · region ${p.region}`,
     );
+    out.push(...metricLines(p));
   }
   const states = Object.entries(r.rowsByState)
     .map(([s, n]) => `${s} ${n}`)
@@ -138,6 +156,18 @@ export function sandboxDoctorLines(r: SandboxDoctorReport): string[] {
   if (r.devProviderActive) {
     out.push(
       `  ${c.yellow}⚠${c.reset}  dev provider active (ETHOS_SANDBOX_FAKE=1): fake is not a sandbox`,
+    );
+  }
+  return out;
+}
+
+function metricLines(p: SandboxProviderHealth): string[] {
+  const m = p.metrics;
+  if (!m) return [];
+  const out = [`     ${formatProviderMetrics(m)}`];
+  if (p.snapshotsNeverExpire && m.seedSnapshots > 0) {
+    out.push(
+      `  ${c.yellow}⚠${c.reset}  ${p.name} seed snapshots never expire on the provider: Ethos stops reusing one after execution.sandbox.snapshotTtlHours but cannot delete it (the provider port has no delete); remove old ones in the provider's console`,
     );
   }
   return out;

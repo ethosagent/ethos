@@ -149,6 +149,7 @@ import {
   hasExecTool,
   resolveExecutionPosture,
 } from './resolve-execution-posture';
+import { sandboxNoteInjector } from './sandbox-prompt-note';
 import { sandboxRouteBackend } from './sandbox-workload-router';
 import { applySkillPassthrough, deriveSkillPassthrough } from './skill-passthrough';
 import type { WiringContext } from './types';
@@ -2188,6 +2189,9 @@ export async function composeAllTools(
       }),
     );
   }
+
+  // The cloud sandbox twin (plan 08 Wave 1): exec tools in the sandbox, file tools on host.
+  if (infra.sandboxRuntime) injectors.push(sandboxNoteInjector(routing, infra.sandboxRuntime));
 
   // -------------------------------------------------------------------------
   // Personality files injector

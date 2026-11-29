@@ -1,5 +1,7 @@
+import { SANDBOX_WORKLOAD_KINDS, type SandboxWorkloadKind } from '@ethosagent/types';
 import type { EthosConfig } from '../config-types';
 import { parseConfigScalar } from '../scalar';
+import { secretRefForConfigKey, secretRefFromValue } from '../secrets';
 import type { ResolvedSandboxConfig, SandboxConfig } from '../section-types';
 import { isOneOf, quotedList, splitList } from './utils';
 
@@ -15,6 +17,38 @@ export const SANDBOX_BOUNDS = {
   cpu: { min: 1, max: 8 },
   memoryMb: { min: 512, max: 65_536 },
 } as const;
+
+/** `execution.sandbox.seed.git.depth` bounds (plan 08 Task 1.3), shared with apps/web-api. */
+export const SANDBOX_SEED_DEPTH = { min: 1, max: 1000 } as const;
+
+/** `execution.sandbox.workloads` values and default (plan 08 S8: all four). */
+export const SANDBOX_WORKLOADS: readonly SandboxWorkloadKind[] = SANDBOX_WORKLOAD_KINDS;
+
+/** Where `execution.sandbox.seed.git.tokenSecret` is vaulted (plan 08 Task 1.3). */
+export const SANDBOX_SEED_TOKEN_REF = 'execution/sandbox/git_token';
+
+/**
+ * Why `execution.sandbox.seed.git.url` is refused, or `null`. The ONE definition for the
+ * parser and apps/web-api's write path: `https://` without userinfo, `ssh://`, or scp form
+ * (`user@host:path`); never a leading `-` (git would read it as an option), never `file://`,
+ * `ext::` or a local path. Pinned by `__tests__/config-sandbox-seed.test.ts`.
+ */
+export function sandboxSeedUrlError(url: string): string | null {
+  if (/^https:\/\/[^/]*@/i.test(url)) {
+    return 'must not carry credentials; bind tokenSecret instead';
+  }
+  if (/^(?:https|ssh):\/\/[A-Za-z0-9][^\s]*$/i.test(url)) return null;
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[^\s-][^\s]*$/.test(url)) return null;
+  return 'must be an https:// or ssh:// URL, or scp form (user@host:path)';
+}
+
+/** Why `execution.sandbox.seed.git.ref` is refused, or `null`: a branch, tag or 40-hex commit. */
+export function sandboxSeedRefError(ref: string): string | null {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(ref) || ref.includes('..')) {
+    return 'must be a branch, tag or commit: letters, digits, ".", "_", "/", "-", not starting with "-"';
+  }
+  return null;
+}
 
 /** `execution.sandbox.maxCostUsd` ceiling; the value must also be above 0. */
 export const SANDBOX_MAX_COST_USD = 1_000_000;
@@ -84,11 +118,63 @@ const TEMPLATE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,199}$/;
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const MAX_EGRESS_HOSTS = 100;
 
+/** One `execution.sandbox.providers.<name>.<field>` key: its kind, whether it is vaulted, its grammar. */
+export interface SandboxProviderField {
+  /** `secret` a credential, `host` a bare hostname, `template` an image or template name. */
+  kind: 'secret' | 'host' | 'template';
+  /** Vaulted at `execution/<provider>/<snake_field>`; write-only in Settings; never in the factory `config`. */
+  secret?: true;
+  /** Why a value is refused, or `null`; absent = any string (a secret's value is the operator's). */
+  validate?: (value: string) => string | null;
+}
+
+/**
+ * The per-provider keys `execution.sandbox.providers.<name>.<field>` (plan 08 Task 1.2): the ONE
+ * table the parser, the vault externaliser, apps/web-api's read/write/validate paths and (through
+ * the web-contracts mirror `SandboxProviderFields`, pinned by
+ * apps/web-api/src/__tests__/services/sandbox-contract-parity.test.ts) the Settings pane are driven
+ * from. A `secret` field's ref is `secretRefForConfigKey` (secrets.ts). A field not listed is not
+ * claimed, so it surfaces as an unread-key notice.
+ */
+export const SANDBOX_PROVIDER_FIELDS: Readonly<
+  Record<string, Readonly<Record<string, SandboxProviderField>>>
+> = {
+  e2b: {
+    apiKey: { kind: 'secret', secret: true },
+    domain: { kind: 'host', validate: (v) => sandboxDomainError(v) },
+    template: { kind: 'template', validate: (v) => sandboxTemplateError(v) },
+  },
+};
+
+/**
+ * Why a write-only sandbox secret value for `key` (an `env.<NAME>`, a provider credential, the
+ * seed token) is refused, or `null`. A plain value is the secret itself; a `${secrets:…}`
+ * reference is accepted only when it is the key's own vault ref (a round-tripped line), so a
+ * Settings write cannot point a sandbox at another secret. Used by apps/web-api's
+ * `validateExecutionSandbox`; pinned by `__tests__/config-sandbox-providers.test.ts`.
+ */
+export function sandboxSecretRefError(value: string, key: string): string | null {
+  if (!value.includes('${secrets:')) return null;
+  return secretRefFromValue(value) === secretRefForConfigKey(key)
+    ? null
+    : 'must be the value itself; a reference to another secret is refused';
+}
+
+/** Whether `execution.sandbox.providers.<name>.<field>` is a vaulted credential. */
+export function isSandboxProviderSecret(name: string, field: string): boolean {
+  return SANDBOX_PROVIDER_FIELDS[name]?.[field]?.secret === true;
+}
+
+const PROVIDER_KEYS = Object.entries(SANDBOX_PROVIDER_FIELDS)
+  .map(([name, fields]) => `${name}\\.(?:${Object.keys(fields).join('|')})`)
+  .join('|');
+
 /** `execution.remote` or `execution.sandbox.<field>`; group 1 is the key after `execution.`. */
 export const SANDBOX_LINE = new RegExp(
   `^execution\\.(remote|sandbox\\.(?:provider|idleMinutes|backstopExtraMinutes|retainHours|` +
-    `snapshotTtlHours|maxCostUsd|egress\\.allow|region|template|cpu|memoryMb|` +
-    `for\\.[A-Za-z0-9][\\w-]*|env\\.[A-Z_][A-Z0-9_]*)):\\s*(.+)$`,
+    `snapshotTtlHours|maxCostUsd|egress\\.allow|region|template|cpu|memoryMb|workloads|` +
+    `seed\\.git\\.(?:url|ref|depth|tokenSecret)|seed\\.reuseSnapshot|` +
+    `for\\.[A-Za-z0-9][\\w-]*|env\\.[A-Z_][A-Z0-9_]*|providers\\.(?:${PROVIDER_KEYS}))):\\s*(.+)$`,
 );
 
 /** Whether a flat config key (`execution.sandbox.cpu`, `execution.remote`, ...) is one `buildSandbox` reads. */
@@ -122,6 +208,28 @@ export function sandboxHostError(host: string): string | null {
   return null;
 }
 
+/** Why `execution.sandbox.providers.<name>.domain` is refused, or `null` for a bare hostname. */
+export function sandboxDomainError(value: string): string | null {
+  if (value.startsWith('*.')) return "must be a hostname like 'e2b.app', not a '*.' pattern";
+  return sandboxHostError(value) === null ? null : "must be a hostname like 'e2b.app'";
+}
+
+/**
+ * What a provider factory receives as `ctx.config` (`SandboxProviderFactory`, packages/types):
+ * the provider's block minus every `secret` field. The provider reads its credential from the
+ * vault itself. Pinned by `__tests__/config-sandbox-providers.test.ts`.
+ */
+export function sandboxProviderFactoryConfig(
+  r: ResolvedSandboxConfig,
+  name: string,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [field, value] of Object.entries(r.providers[name] ?? {})) {
+    if (!isSandboxProviderSecret(name, field)) out[field] = value;
+  }
+  return out;
+}
+
 /** Defaults applied. The snapshot TTL follows `retainHours` x 7 unless set. */
 export function resolveSandbox(c: SandboxConfig | undefined): ResolvedSandboxConfig {
   const retainHours = c?.retainHours ?? SANDBOX_DEFAULTS.retainHours;
@@ -141,6 +249,18 @@ export function resolveSandbox(c: SandboxConfig | undefined): ResolvedSandboxCon
     cpu: c?.cpu ?? SANDBOX_DEFAULTS.cpu,
     memoryMb: c?.memoryMb ?? SANDBOX_DEFAULTS.memoryMb,
     env: c?.env ?? {},
+    providers: c?.providers ?? {},
+    workloads: c?.workloads ?? [...SANDBOX_WORKLOADS],
+    seed:
+      c?.seed?.git?.url === undefined
+        ? undefined
+        : {
+            url: c.seed.git.url,
+            ref: c.seed.git.ref ?? 'main',
+            depth: c.seed.git.depth ?? 1,
+            tokenSecret: c.seed.git.tokenSecret,
+            reuseSnapshot: c.seed.reuseSnapshot ?? true,
+          },
   };
 }
 
@@ -164,11 +284,16 @@ export function buildSandbox(kv: Record<string, string>): {
   const warn = (key: string, raw: string, why: string) =>
     warnings.push(`execution.${key}: invalid value '${raw}' (${why}); ignored.`);
 
-  const int = (field: keyof typeof SANDBOX_BOUNDS): number | undefined => {
+  const int = (
+    field: keyof typeof SANDBOX_BOUNDS | 'seed.git.depth',
+    bounds: { min: number; max: number } = field === 'seed.git.depth'
+      ? SANDBOX_SEED_DEPTH
+      : SANDBOX_BOUNDS[field],
+  ): number | undefined => {
     const key = `sandbox.${field}`;
     const raw = kv[key];
     if (raw === undefined) return undefined;
-    const { min, max } = SANDBOX_BOUNDS[field];
+    const { min, max } = bounds;
     const n = Number(raw);
     if (!Number.isInteger(n)) {
       warn(key, raw, `expected an integer between ${min} and ${max}`);
@@ -200,9 +325,15 @@ export function buildSandbox(kv: Record<string, string>): {
   put('provider', text('sandbox.provider', sandboxProviderNameError));
   const forMap: Record<string, string> = {};
   const env: Record<string, string> = {};
+  const providers: Record<string, Record<string, string>> = {};
   for (const key of Object.keys(kv)) {
     const raw = kv[key] ?? '';
-    if (key.startsWith('sandbox.for.')) {
+    if (key.startsWith('sandbox.providers.')) {
+      const [name = '', field = ''] = key.slice('sandbox.providers.'.length).split('.');
+      const spec = SANDBOX_PROVIDER_FIELDS[name]?.[field];
+      const value = spec ? text(key, spec.validate ?? (() => null)) : undefined;
+      if (value !== undefined) providers[name] = { ...providers[name], [field]: value };
+    } else if (key.startsWith('sandbox.for.')) {
       const provider = text(key, sandboxProviderNameError);
       if (provider !== undefined) forMap[key.slice('sandbox.for.'.length)] = provider;
     } else if (key.startsWith('sandbox.env.')) {
@@ -214,6 +345,7 @@ export function buildSandbox(kv: Record<string, string>): {
   }
   if (Object.keys(forMap).length > 0) out.for = forMap;
   if (Object.keys(env).length > 0) out.env = env;
+  if (Object.keys(providers).length > 0) out.providers = providers;
   put('idleMinutes', int('idleMinutes'));
   put('backstopExtraMinutes', int('backstopExtraMinutes'));
   put('retainHours', int('retainHours'));
@@ -240,6 +372,35 @@ export function buildSandbox(kv: Record<string, string>): {
   put('template', text('sandbox.template', sandboxTemplateError));
   put('cpu', int('cpu'));
   put('memoryMb', int('memoryMb'));
+  const rawWorkloads = kv['sandbox.workloads'];
+  if (rawWorkloads !== undefined) {
+    const kinds: SandboxWorkloadKind[] = [];
+    for (const kind of splitList(rawWorkloads)) {
+      if (isOneOf(SANDBOX_WORKLOADS, kind)) kinds.push(kind);
+      else warn('sandbox.workloads', kind, `expected ${quotedList(SANDBOX_WORKLOADS)}`);
+    }
+    if (kinds.length > 0) out.workloads = [...new Set(kinds)];
+  }
+  const git: NonNullable<NonNullable<SandboxConfig['seed']>['git']> = {};
+  const url = text('sandbox.seed.git.url', sandboxSeedUrlError);
+  if (url !== undefined) git.url = url;
+  const ref = text('sandbox.seed.git.ref', sandboxSeedRefError);
+  if (ref !== undefined) git.ref = ref;
+  const depth = int('seed.git.depth');
+  if (depth !== undefined) git.depth = depth;
+  const token = kv['sandbox.seed.git.tokenSecret'];
+  if (token !== undefined) git.tokenSecret = token;
+  const rawReuse = kv['sandbox.seed.reuseSnapshot'];
+  const reuse = rawReuse === 'true' ? true : rawReuse === 'false' ? false : undefined;
+  if (rawReuse !== undefined && reuse === undefined) {
+    warn('sandbox.seed.reuseSnapshot', rawReuse, 'expected true or false');
+  }
+  if (Object.keys(git).length > 0 || reuse !== undefined) {
+    out.seed = {
+      ...(Object.keys(git).length > 0 ? { git } : {}),
+      ...(reuse !== undefined ? { reuseSnapshot: reuse } : {}),
+    };
+  }
   return { sandbox: Object.keys(out).length > 0 ? out : undefined, warnings };
 }
 

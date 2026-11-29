@@ -62,6 +62,16 @@ describe('config.get executionSandbox', () => {
       cpu: 2,
       memoryMb: 4096,
       envPreviews: { GITHUB_TOKEN: 'ghp_…abcd', EMPTY: null },
+      providers: { e2b: { domain: 'e2b.eu.example', template: null } },
+      providerPreviews: { e2b: { apiKey: 'e2b…abcd' } },
+      workloads: ['goals', 'chat'],
+      seed: {
+        url: 'https://github.com/acme/app.git',
+        ref: 'main',
+        depth: 1,
+        tokenSecretPreview: 'ghp_…abcd',
+        reuseSnapshot: true,
+      },
     };
     expect(getBlock.parse(value)).toEqual(value);
   });
@@ -104,9 +114,86 @@ describe('config.update executionSandbox', () => {
   });
 });
 
+describe('config.update executionSandbox.providers (Task 1.2)', () => {
+  it('accepts the E2B key write-only (blank keeps, null clears), domain and template', () => {
+    for (const e2b of [
+      { apiKey: 'e2b_new', domain: 'e2b.eu.example', template: 'agent:v2' },
+      { apiKey: '', domain: null, template: null },
+      { apiKey: null },
+    ]) {
+      const value = { providers: { e2b } };
+      expect(updateBlock.parse(value)).toEqual(value);
+    }
+  });
+
+  it.each([
+    { e2b: { domain: 'not a host' } },
+    { e2b: { domain: '*.e2b.app' } },
+    { e2b: { region: 'eu' } },
+    { modal: { tokenId: 'x' } },
+  ])('refuses %j', (providers) => {
+    expect(updateInput.safeParse({ executionSandbox: { providers } }).success).toBe(false);
+  });
+});
+
+describe('config.update executionSandbox workloads and seed (Tasks 1.3, 1.4)', () => {
+  it('accepts workloads, the seed block, a write-only token (blank keeps, null clears)', () => {
+    for (const value of [
+      { workloads: ['goals', 'evals', 'jobs', 'chat'] },
+      { workloads: null },
+      {
+        seed: {
+          url: 'git@github.com:a/b.git',
+          ref: 'release/1.2',
+          depth: 1000,
+          tokenSecret: 'ghp_new',
+          reuseSnapshot: false,
+        },
+      },
+      { seed: { url: null, ref: null, depth: null, tokenSecret: null, reuseSnapshot: null } },
+      { seed: { tokenSecret: '' } },
+    ]) {
+      expect(updateBlock.parse(value)).toEqual(value);
+    }
+  });
+
+  it.each([
+    { workloads: [] },
+    { workloads: ['tasks'] },
+    { seed: { depth: 0 } },
+    { seed: { depth: 1001 } },
+    { seed: { depth: 1.5 } },
+    { seed: { branch: 'main' } },
+  ])('refuses %j', (block) => {
+    expect(updateInput.safeParse({ executionSandbox: block }).success).toBe(false);
+  });
+});
+
+const METRICS = {
+  workspaces: 2,
+  restores: 4,
+  restoreP50Ms: 120,
+  restoreP95Ms: 900,
+  pauseRefusals: 1,
+  downgrades: 1,
+  seedSnapshots: 3,
+};
+
 describe('execution.sandboxProviders', () => {
+  it('round-trips restore metrics (Task 1.6), null percentiles with no restore', () => {
+    for (const metrics of [
+      METRICS,
+      { ...METRICS, restores: 0, restoreP50Ms: null, restoreP95Ms: null },
+    ]) {
+      const value = [{ name: 'fake', available: true, capabilities: CAPS, source: 'dev', metrics }];
+      expect(providersOut.parse(value)).toEqual(value);
+    }
+  });
+
   it('round-trips a catalog entry with its capabilities', () => {
-    const value = [{ name: 'fake', available: true, capabilities: CAPS, source: 'dev' }];
+    const value = [
+      { name: 'fake', available: true, capabilities: CAPS, source: 'dev', metrics: METRICS },
+    ];
     expect(providersOut.parse(value)).toEqual(value);
   });
 
@@ -118,6 +205,7 @@ describe('execution.sandboxProviders', () => {
           available: false,
           capabilities: { ...CAPS, regions },
           source: 'builtin',
+          metrics: METRICS,
         },
       ];
       expect(providersOut.parse(value)).toEqual(value);

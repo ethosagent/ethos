@@ -182,3 +182,49 @@ describe('egressPlan — docker parity (resolveNetworkMode expectations, no impo
     expect(egressPlan({ deny: [] }, caps('onoff')).mode).toBe('open');
   });
 });
+
+// On a provider whose allow rules take precedence over its deny rules, an allow entry that
+// overlaps the metadata floor would reopen cloud metadata. `egressPlan` refuses such a plan (block-all,
+// `honoured: false`) whichever side the entry came from. The provider-independent kit case
+// `egress-floor-never-allowed` (src/conformance.ts) re-runs this on every provider's flag.
+describe('egressPlan — an allow entry overlapping the metadata floor (plan 08 Wave 1 fix)', () => {
+  const overlapping = [
+    '169.254.0.0/16',
+    '169.254.169.254',
+    '0.0.0.0/0',
+    '::/0',
+    '100.64.0.0/10', // contains Alibaba's 100.100.100.200
+    '::ffff:169.254.169.254',
+    '64:ff9b::169.254.169.254',
+    'fd00:ec2::/32',
+  ];
+
+  it.each(overlapping)('refuses a personality allow of %s', (cidr) => {
+    const plan = egressPlan({ allow: ['github.com', cidr] }, caps('cidr+domain'));
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+    expect(plan.reason).toMatch(/metadata/);
+    expect(plan.cidrs).toBeUndefined();
+    for (const ip of METADATA_DENY) expect(plan.deny).toContain(ip);
+  });
+
+  it.each(overlapping)('refuses an operator ceiling entry of %s on an open personality', (cidr) => {
+    const plan = egressPlan({ allow: ['*'] }, caps('cidr+domain'), ['github.com', cidr]);
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+  });
+
+  it('refuses a metadata hostname in the allowlist (it resolves into the floor)', () => {
+    const plan = egressPlan({ allow: ['metadata.google.internal'] }, caps('domain'));
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+  });
+
+  it.each(['10.0.0.0/8', '100.0.0.0/10', '169.255.0.0/16', '2001:db8::/32', '140.82.112.0/20'])(
+    'keeps a CIDR that does not touch the floor (%s)',
+    (cidr) => {
+      const plan = egressPlan({ allow: [cidr] }, caps('cidr'));
+      expect(plan).toMatchObject({ mode: 'allowCidrs', honoured: true, cidrs: [cidr] });
+    },
+  );
+
+  // The overlap function's own cases (both nesting directions, every IPv6 spelling) live with
+  // it: packages/safety/network/src/__tests__/cloud-metadata.test.ts ("cidrOverlapsMetadata").
+});

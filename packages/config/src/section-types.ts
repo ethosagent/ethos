@@ -287,6 +287,28 @@ export interface SandboxConfig {
   memoryMb?: number;
   /** Env injected per exec. Every value is a `${secrets:execution/sandbox/env/<NAME>}` reference. */
   env?: Record<string, string>;
+  /**
+   * `execution.sandbox.providers.<name>.<field>` (`SANDBOX_PROVIDER_FIELDS`). A credential
+   * field holds a `${secrets:execution/<name>/<snake_field>}` reference.
+   */
+  providers?: Record<string, Record<string, string>>;
+  /** `execution.sandbox.workloads` (routing): kinds that run in the sandbox. Default all four. */
+  workloads?: import('@ethosagent/types').SandboxWorkloadKind[];
+  /** `execution.sandbox.seed.*` (routing): seed a new workspace from git (plan 08 S7). */
+  seed?: {
+    /** `tokenSecret` holds `${secrets:execution/sandbox/git_token}`. Depth 1-1000. */
+    git?: { url?: string; ref?: string; depth?: number; tokenSecret?: string };
+    reuseSnapshot?: boolean;
+  };
+}
+
+/** The seed block with defaults applied; present only when `seed.git.url` is set. */
+export interface ResolvedSandboxSeed {
+  url: string;
+  ref: string;
+  depth: number;
+  tokenSecret: string | undefined;
+  reuseSnapshot: boolean;
 }
 
 /** {@link SandboxConfig} with every default applied. */
@@ -305,4 +327,7 @@ export interface ResolvedSandboxConfig {
   cpu: number;
   memoryMb: number;
   env: Record<string, string>;
+  providers: Record<string, Record<string, string>>;
+  workloads: import('@ethosagent/types').SandboxWorkloadKind[];
+  seed: ResolvedSandboxSeed | undefined;
 }

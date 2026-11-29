@@ -1,4 +1,5 @@
 import type { EffectiveConfig } from '@ethosagent/config';
+import type { SandboxWorkloadKind } from '@ethosagent/types';
 import type {
   LogLevelValue,
   RetentionSubkey,
@@ -280,6 +281,20 @@ export interface ConfigGetResult {
     cpu: number;
     memoryMb: number;
     envPreviews: Record<string, string | null>;
+    /** `execution.sandbox.providers.<name>.<field>`, non-secret fields raw (null = unset). */
+    providers: Record<string, Record<string, string | null>>;
+    /** The secret provider fields as redacted previews (null = unset); never the value. */
+    providerPreviews: Record<string, Record<string, string | null>>;
+    /** `execution.sandbox.workloads`, resolved (default all four kinds). */
+    workloads: SandboxWorkloadKind[];
+    /** `execution.sandbox.seed.*`; `url` null = no seeding; the token only as a preview. */
+    seed: {
+      url: string | null;
+      ref: string;
+      depth: number;
+      tokenSecretPreview: string | null;
+      reuseSnapshot: boolean;
+    };
   };
   /** `desktop.*` resolved with `DESKTOP_DEFAULTS`; `image` null = unset. */
   desktop: {

@@ -131,6 +131,7 @@
       "@ethosagent/execution-pi": ["./extensions/execution-pi/src"],
       "@ethosagent/execution-coding-agents": ["./extensions/execution-coding-agents/src"],
       "@ethosagent/execution-ssh": ["./extensions/execution-ssh/src"],
+      "@ethosagent/execution-e2b": ["./extensions/execution-e2b/src"],
       "@ethosagent/execution-sandbox": ["./extensions/execution-sandbox/src"],
       "@ethosagent/execution-sandbox/testing": ["./extensions/execution-sandbox/src/testing"],
       "@ethosagent/execution-sandbox/conformance": [

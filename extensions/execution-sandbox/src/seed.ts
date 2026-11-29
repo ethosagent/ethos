@@ -58,8 +58,13 @@ export interface SeedOptions {
   /** Host-side ref resolution; defaults to git smart HTTP over `fetch`. */
   resolveRemoteRef?: ResolveRemoteRef;
   fetch?: typeof fetch;
-  /** Seed snapshot lifetime (`execution.sandbox.snapshotTtlHours`); null = until deleted. */
-  snapshotTtlMs?: number | null;
+  /**
+   * Seed snapshot lifetime (`execution.sandbox.snapshotTtlHours`, live: a getter is read per
+   * capture); null = until deleted. The ledger row expires at the sooner of this and the
+   * provider's own expiry, so a provider whose snapshots never expire (`capabilities.snapshotTtlMs: null`) still stops being
+   * reused after the TTL. The remote image stays: the port has no snapshot-delete method.
+   */
+  snapshotTtlMs?: number | null | (() => number | null);
   commands?: Partial<SeedCommands>;
 }
 
@@ -268,14 +273,18 @@ export function createSeedEngine(opts: SeedOptions): SeedEngine {
         ctx.event('seed_capture_refused', false, problem);
         return { cloned: true, reused: false, captured: false };
       }
-      const snap = await ctx.capture(opts.snapshotTtlMs ?? null);
+      const ttl =
+        typeof opts.snapshotTtlMs === 'function' ? opts.snapshotTtlMs() : opts.snapshotTtlMs;
+      const snap = await ctx.capture(ttl ?? null);
+      const now = ctx.now();
+      const capped = ttl === null || ttl === undefined ? null : now + ttl;
       ctx.record({
         provider: ctx.provider,
         urlHash: prep.urlHash,
         commitSha: prep.commit,
         snapshotRef: snap.snapshotRef,
-        createdAt: ctx.now(),
-        expiresAt: snap.expiresAt,
+        createdAt: now,
+        expiresAt: minNullable(snap.expiresAt, capped),
       });
       ctx.event('seed_capture', true, null);
       return { cloned: true, reused: false, captured: true };
@@ -302,4 +311,11 @@ async function credentialProblem(
     return 'the origin remote URL carries userinfo';
   }
   return null;
+}
+
+/** The sooner of two expiries; null stands for "never", so it loses to any time. */
+function minNullable(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.min(a, b);
 }

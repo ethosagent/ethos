@@ -8,6 +8,7 @@ import {
   RetentionSubkeySchema,
   WebhookGetSchema,
 } from './_shared';
+import { SandboxWorkloadKinds } from './config-sandbox';
 import { ConfigUpdateInput, ConfigUpdateOutput } from './config-update';
 import {
   VoiceBargeInTuningGetSchema,
@@ -599,6 +600,26 @@ const ConfigGetOutput = z.object({
     memoryMb: z.number(),
     /** `execution.sandbox.env.<NAME>` -> redacted preview; write-only on update. */
     envPreviews: z.record(z.string(), z.string().nullable()),
+    /**
+     * `execution.sandbox.providers.<name>.<field>` (plan 08 Task 1.2), one block per provider in
+     * `SandboxProviderFields`: every non-secret field raw, null = unset. Secret fields are absent.
+     */
+    providers: z.record(z.string(), z.record(z.string(), z.string().nullable())),
+    /** The secret provider fields (`secret: true`) as redacted previews, null when unset. */
+    providerPreviews: z.record(z.string(), z.record(z.string(), z.string().nullable())),
+    /** `execution.sandbox.workloads`, resolved (default all four kinds). */
+    workloads: z.array(z.enum(SandboxWorkloadKinds)),
+    /**
+     * `execution.sandbox.seed.*` (plan 08 Task 1.3). `url` null = no seeding; `ref`, `depth`,
+     * `reuseSnapshot` resolved. The clone token only as `tokenSecretPreview`, null when unset.
+     */
+    seed: z.object({
+      url: z.string().nullable(),
+      ref: z.string(),
+      depth: z.number(),
+      tokenSecretPreview: z.string().nullable(),
+      reuseSnapshot: z.boolean(),
+    }),
   }),
   /** `cron.maxParallelJobs` — concurrent cron firings; null = uncapped. */
   cronMaxParallelJobs: z.number().nullable(),

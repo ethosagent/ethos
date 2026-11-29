@@ -67,6 +67,7 @@
     "@ethosagent/eval-harness": "workspace:*",
     "@ethosagent/execution-coding-agents": "workspace:*",
     "@ethosagent/execution-docker": "workspace:*",
+    "@ethosagent/execution-e2b": "workspace:*",
     "@ethosagent/execution-pi": "workspace:*",
     "@ethosagent/execution-local": "workspace:*",
     "@ethosagent/execution-node": "workspace:*",

@@ -27,13 +27,16 @@ const base = {
 
 describe('execution.sandboxProviders over the wiring catalog', () => {
   it('lists the dev fake only when the flag names it', async () => {
-    expect(
-      await service(sandboxCatalog({ ...base, devProviders: [] }), []).sandboxProviders(),
-    ).toEqual([]);
+    // e2b is always listed (Wave 1), unavailable while the vault has no key.
+    const off = await service(sandboxCatalog({ ...base, devProviders: [] }), []).sandboxProviders();
+    expect(off.map((e) => [e.name, e.source, e.available])).toEqual([['e2b', 'builtin', false]]);
     const on = await service(sandboxCatalog({ ...base, devProviders: ['fake'] }), [
       'fake',
     ]).sandboxProviders();
-    expect(on.map((e) => [e.name, e.source, e.available])).toEqual([['fake', 'dev', true]]);
+    expect(on.map((e) => [e.name, e.source, e.available])).toEqual([
+      ['e2b', 'builtin', false],
+      ['fake', 'dev', true],
+    ]);
   });
 
   it('a provider whose isAvailable hangs is listed unavailable within the bound', async () => {
@@ -50,6 +53,7 @@ describe('execution.sandboxProviders over the wiring catalog', () => {
     expect(Date.now() - t0).toBeLessThan(1000);
     expect(list.map((e) => [e.name, e.source, e.available])).toEqual([
       ['acme/slow', 'plugin', false],
+      ['e2b', 'builtin', false],
     ]);
   });
 });

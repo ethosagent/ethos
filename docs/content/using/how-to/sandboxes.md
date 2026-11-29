@@ -87,7 +87,9 @@ Restart Ethos and run `ethos sandbox show goal:<goal-id>`: the provider id is un
 
 ## Limits
 
-- Wave 0 routes goal workspaces only. A chat, job or eval command on a sandbox personality runs on its normal sandboxed backend (docker or ssh). If that normal posture would run on this machine or is refused, the command is refused (`SANDBOX_NORMAL_REFUSAL`, `packages/wiring/src/sandbox-workload-router.ts`).
+- `execution.sandbox.workloads` (default `goals, evals, jobs, chat`) picks which work runs in the sandbox. Unlisted work runs on the personality's normal sandboxed backend (docker or ssh); if that would run on this machine or is refused, the command is refused (`SANDBOX_NORMAL_REFUSAL`, `packages/wiring/src/sandbox-workload-router.ts`).
+- File tools (`read_file`, `write_file` and the rest) stay on this machine; only `terminal`, `run_code`, `run_tests` and `lint` run in the sandbox. The model is told so in its prompt (`sandboxNoteInjector`, `packages/wiring/src/sandbox-prompt-note.ts`).
+- E2B seed snapshots never expire on E2B's side. Ethos stops reusing one after `snapshotTtlHours` but cannot delete it; remove old ones in the E2B dashboard. `ethos doctor` shows the count.
 - Children a goal delegates share its workspace. Create, hibernate, restore and destroy on one workspace are serialised (`KeyLanes.serial`, `extensions/execution-sandbox/src/key-lanes.ts`), but the children's commands run at the same time in the same box and can overwrite each other's files.
 - A command can write a secret it received into a file. A filesystem hibernate then keeps that file in the snapshot.
 - A cloud sandbox's isolation is the provider's, not Ethos's. Ethos picks the box and its egress plan; it does not audit how the provider isolates boxes.

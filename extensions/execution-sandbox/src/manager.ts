@@ -57,8 +57,10 @@ export interface SandboxManagerOptions {
   holderStaleMs?: number;
   /** Fired once when a workspace becomes `lost` (the `workspace_lost` metric). */
   onLost?: (key: string, reason: string) => void;
-  /** Recreate an empty box for a lost key? Default: every key except `goal:`. */
+  /** Recreate an empty box for a lost key? Default: `session:` and `job:` only (Task 1.4). */
   allowRecreateAfterLost?: (key: string) => boolean;
+  /** `retain_until` after an exec ends at `at` (S10: `session:`/`job:`); null leaves it. */
+  retainAfterExec?: (key: string, at: number) => number | null;
   /** `execution.sandbox.maxCostUsd` (plan 08 S12). */
   maxCostUsd?: number;
   /** Live policy keys (S15), read on every use; each field overrides its static twin. */
@@ -232,7 +234,10 @@ export class SandboxLifecycleManager {
         }
         throw err;
       } finally {
-        self.ledger.patch(key, { lastExecAt: self.clock() });
+        const at = self.clock();
+        self.ledger.patch(key, { lastExecAt: at });
+        const until = self.opts.retainAfterExec?.(key, at);
+        if (until !== null && until !== undefined) self.ledger.setRetainUntil(key, until);
         self.lanes.leave(key);
       }
     }
@@ -435,7 +440,8 @@ export class SandboxLifecycleManager {
   }
 
   private mayRecreate(key: string): boolean {
-    return this.opts.allowRecreateAfterLost?.(key) ?? workloadKindOf(key) !== 'goals';
+    const kind = workloadKindOf(key);
+    return this.opts.allowRecreateAfterLost?.(key) ?? (kind !== 'goals' && kind !== 'evals');
   }
 
   private event(key: string, kind: string, ok: boolean, detail: string | null, t0?: number): void {
@@ -705,6 +711,9 @@ export class SandboxLifecycleManager {
     });
     this.ledger.openInterval(key, this.clock(), 'restore', row.cpu, row.memoryMb);
     this.event(key, 'restore', true, fromFilesystem ? 'filesystem' : 'memory', t0);
+    if (row.snapshotMode === 'memory' && !res.processesPreserved) {
+      this.event(key, 'downgrade', false, 'restore:processes-lost');
+    }
     this.verified.add(key);
     if (fromFilesystem) this.notes.set(key, FILESYSTEM_RESTORE_NOTE);
     return res.handle;
@@ -740,6 +749,9 @@ export class SandboxLifecycleManager {
       });
       this.ledger.closeInterval(key, this.clock());
       this.event(key, 'hibernate', true, `${reason}:${performed}`, t0);
+      // A silent downgrade (Task 1.6 metric): the provider kept less than was asked for.
+      if (performed !== mode)
+        this.event(key, 'downgrade', false, `hibernate:${mode}->${performed}`);
       this.verified.delete(key);
       this.held.delete(key);
       return true;

@@ -800,6 +800,50 @@
                 }
               ]
             },
+            "providerPreviews": {
+              "additionalProperties": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "propertyNames": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "providers": {
+              "additionalProperties": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "propertyNames": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
             "region": {
               "anyOf": [
                 {
@@ -820,6 +864,48 @@
             "retainHours": {
               "type": "number"
             },
+            "seed": {
+              "additionalProperties": false,
+              "properties": {
+                "depth": {
+                  "type": "number"
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "reuseSnapshot": {
+                  "type": "boolean"
+                },
+                "tokenSecretPreview": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "url": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "url",
+                "ref",
+                "depth",
+                "tokenSecretPreview",
+                "reuseSnapshot"
+              ],
+              "type": "object"
+            },
             "snapshotTtlHours": {
               "anyOf": [
                 {
@@ -839,6 +925,18 @@
                   "type": "null"
                 }
               ]
+            },
+            "workloads": {
+              "items": {
+                "enum": [
+                  "goals",
+                  "evals",
+                  "jobs",
+                  "chat"
+                ],
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -855,7 +953,11 @@
             "template",
             "cpu",
             "memoryMb",
-            "envPreviews"
+            "envPreviews",
+            "providers",
+            "providerPreviews",
+            "workloads",
+            "seed"
           ],
           "type": "object"
         },
@@ -4069,6 +4171,28 @@
                 }
               ]
             },
+            "providers": {
+              "additionalProperties": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "propertyNames": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
             "region": {
               "anyOf": [
                 {
@@ -4105,6 +4229,66 @@
                 }
               ]
             },
+            "seed": {
+              "additionalProperties": false,
+              "properties": {
+                "depth": {
+                  "anyOf": [
+                    {
+                      "maximum": 1000,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ref": {
+                  "anyOf": [
+                    {
+                      "maxLength": 200,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reuseSnapshot": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tokenSecret": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "url": {
+                  "anyOf": [
+                    {
+                      "maxLength": 2048,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
             "snapshotTtlHours": {
               "anyOf": [
                 {
@@ -4121,6 +4305,26 @@
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "workloads": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "goals",
+                      "evals",
+                      "jobs",
+                      "chat"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
                 },
                 {
                   "type": "null"
