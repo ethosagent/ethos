@@ -40,6 +40,8 @@ const view = (over: Partial<SandboxProviderView> = {}, caps: Partial<typeof CAPS
     name: 'x',
     available: false,
     source: 'builtin',
+    trusted: true,
+    probed: false,
     offered: true,
     liveVerified: false,
     metrics: {
@@ -53,6 +55,7 @@ const view = (over: Partial<SandboxProviderView> = {}, caps: Partial<typeof CAPS
     },
     ...over,
     capabilities: { ...CAPS, ...caps },
+    declared: { ...CAPS, ...caps },
   }) satisfies SandboxProviderView;
 
 const render = (provider: string, available: SandboxProviderView | undefined, form = {}) =>

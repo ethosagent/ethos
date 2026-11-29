@@ -1,7 +1,13 @@
 // Settings -> Execution -> Sandbox: form shape, patch and provider-capability logic
 // (plan 08-sandbox-providers Task 0.10). Pure, so every rule is testable without a DOM.
 
-import { SandboxProviderFields, SandboxWorkloadKinds } from '@ethosagent/web-contracts';
+import {
+  pluginFieldSpec,
+  type SandboxProviderFieldSpec,
+  SandboxProviderFields,
+  type SandboxSettingField,
+  SandboxWorkloadKinds,
+} from '@ethosagent/web-contracts';
 import type { rpc } from '../../../rpc';
 import { type ConfigGetData, type ConfigUpdatePatch, strOrNull } from './config-types';
 
@@ -61,6 +67,15 @@ export interface SandboxFormValues {
   providerPreviews: Record<string, Record<string, string | null>>;
   /** `execution.sandbox.workloads` (Task 1.4); all four = the default, saved as no line. */
   workloads: SandboxWorkloadKind[];
+  /** `execution.sandbox.trustedPlugins` (plan 08 S14); empty = no plugin provider resolves. */
+  trustedPlugins: string[];
+  /** `execution.sandbox.probe` (plan 08 S13); off = the default, saved as no line. */
+  probe: boolean;
+  /**
+   * Each loaded plugin provider's declared fields (`providerSettings`, Task 3.4): which plugin
+   * blocks `providers` holds and how they save. Display only; never sent.
+   */
+  providerSettings: Record<string, SandboxSettingField[]>;
   /** `execution.sandbox.activity.*` (Task 1.5.1); the default 500 saves as no line. */
   activity: { bufferLines: number | null };
   /** `execution.sandbox.seed.*` (Task 1.3). */
@@ -100,6 +115,9 @@ export function sandboxFormFromConfig(d: ConfigGetData['executionSandbox']): San
     envPreviews: { ...d.envPreviews },
     ...providersFormFromConfig(d),
     workloads: [...d.workloads],
+    trustedPlugins: [...d.trustedPlugins],
+    probe: d.probe,
+    providerSettings: { ...d.providerSettings },
     activity: { bufferLines: d.activity.bufferLines },
     seed: {
       url: d.seed.url ?? '',
@@ -136,8 +154,10 @@ export function buildSandboxPatch(
     cpu: orNull(s.cpu, SANDBOX_FORM_DEFAULTS.cpu),
     memoryMb: orNull(s.memoryMb, SANDBOX_FORM_DEFAULTS.memoryMb),
     env: { ...s.env },
-    providers: providersPatch(s.providers),
+    providers: providersPatch(s.providers, s.providerSettings),
     workloads: isAllWorkloads(s.workloads) ? null : [...s.workloads],
+    trustedPlugins: s.trustedPlugins.length > 0 ? [...s.trustedPlugins] : null,
+    probe: s.probe ? true : null,
     activity: {
       bufferLines: orNull(s.activity.bufferLines, SANDBOX_FORM_DEFAULTS.activityBufferLines),
     },
@@ -156,7 +176,7 @@ function providersFormFromConfig(
 ): Pick<SandboxFormValues, 'providers' | 'providerPreviews'> {
   const providers: SandboxFormValues['providers'] = {};
   const providerPreviews: SandboxFormValues['providerPreviews'] = {};
-  for (const [name, fields] of Object.entries(SandboxProviderFields)) {
+  for (const [name, fields] of Object.entries(sandboxFieldTable(d.providerSettings))) {
     const values: Record<string, string | null> = {};
     const previews: Record<string, string | null> = {};
     for (const [field, spec] of Object.entries(fields)) {
@@ -174,9 +194,10 @@ function providersFormFromConfig(
 /** Secret fields as typed ('' keeps, null clears); other fields blank -> null (unset). */
 function providersPatch(
   p: SandboxFormValues['providers'],
+  providerSettings: SandboxFormValues['providerSettings'],
 ): Record<string, Record<string, string | null>> {
   const out: Record<string, Record<string, string | null>> = {};
-  for (const [name, fields] of Object.entries(SandboxProviderFields)) {
+  for (const [name, fields] of Object.entries(sandboxFieldTable(providerSettings))) {
     const values: Record<string, string | null> = {};
     for (const [field, spec] of Object.entries(fields)) {
       const v = p[name]?.[field];
@@ -185,6 +206,23 @@ function providersPatch(
     out[name] = values;
   }
   return out;
+}
+
+/**
+ * The built-in field table plus each loaded plugin provider's declared fields, mapped to the same
+ * specs (`pluginFieldSpec`: string→text, select→enum, ...). The ONE table the form, the patch and
+ * the renderer read, so a plugin's fields take no second UI path (plan 08 Task 3.4).
+ */
+export function sandboxFieldTable(
+  providerSettings: Readonly<Record<string, readonly SandboxSettingField[]>> = {},
+): Record<string, Record<string, SandboxProviderFieldSpec>> {
+  const table: Record<string, Record<string, SandboxProviderFieldSpec>> = {
+    ...SandboxProviderFields,
+  };
+  for (const [name, settings] of Object.entries(providerSettings)) {
+    table[name] = Object.fromEntries(settings.map((f) => [f.key, pluginFieldSpec(f)]));
+  }
+  return table;
 }
 
 /** Every kind selected (any order) is the default: saved as no `workloads` line. */
@@ -271,6 +309,8 @@ export function sandboxProviderOption(p: SandboxProviderView): {
   }
   const notes = [
     ...(p.configError ? ['settings refused'] : p.available ? [] : ['not available']),
+    ...(p.trusted === false ? ['plugin not trusted'] : []),
+    ...(p.probe?.status === 'failed' ? ['probe failed'] : []),
     ...(p.liveVerified ? [] : ['not live-verified']),
   ];
   return {

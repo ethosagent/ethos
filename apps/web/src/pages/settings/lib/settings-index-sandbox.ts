@@ -61,6 +61,20 @@ export const SANDBOX_SETTINGS_ENTRIES: readonly SettingEntry[] = [
   row('execution.sandbox.cpu', 'executionSandbox.cpu', 'CPUs', true),
   row('execution.sandbox.memoryMb', 'executionSandbox.memoryMb', 'Memory (MB)', true),
   row('execution.sandbox.env.<NAME>', 'executionSandbox.env.<NAME>', 'Environment variables'),
+  // Plugin trust and the startup probe (plan 08 Wave 3, S13/S14).
+  row('execution.sandbox.trustedPlugins', 'executionSandbox.trustedPlugins', 'Trusted plugins'),
+  row(
+    'execution.sandbox.probe',
+    'executionSandbox.probe',
+    'Probe first-party providers at startup',
+    true,
+  ),
+  // One generic row for every loaded plugin provider's declared fields, as env uses <NAME>.
+  row(
+    'execution.sandbox.providers.<pluginId>/<name>.<key>',
+    'executionSandbox.providers.<pluginId>/<name>.<key>',
+    'Plugin provider settings',
+  ),
   // Per-provider keys (plan 08 Task 1.2), one row per field of `SandboxProviderFields`.
   ...sandboxProviderFieldRefs().map((f) =>
     row(f.key, f.formName, f.label.label, f.label.advanced === true),

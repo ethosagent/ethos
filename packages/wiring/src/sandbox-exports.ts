@@ -58,12 +58,22 @@ export {
   sandboxProviderOfferError,
 } from './sandbox-builtins';
 export {
+  composeSandboxWithPlugins,
+  type SandboxPluginRegistry,
+  sandboxRegistryWithPlugins,
+} from './sandbox-plugin-registry';
+export {
   createSandboxPolicySource,
   policyOf,
   SANDBOX_POLICY_TICK_MS,
   type SandboxPolicy,
   type SandboxPolicySource,
 } from './sandbox-policy';
+export {
+  type GuardedSandboxProviderRegistry,
+  guardedSandboxProviderRegistry,
+  sandboxProviderTrusted,
+} from './sandbox-trust-gate';
 export {
   createWorkloadRoutedBackend,
   SANDBOX_NORMAL_REFUSAL,

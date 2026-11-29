@@ -1,0 +1,30 @@
+{
+  "name": "ethos-plugin-sandbox-example",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Example: a sandbox provider plugin (sandbox-example/local) over a local fake sandbox server, with declared Settings fields and a compute rate",
+  "type": "module",
+  "main": "./src/index.ts",
+  "ethos": {
+    "type": "plugin",
+    "pluginContractMajor": 4,
+    "pluginApi": "1.0.0"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ethosagent/plugin-sdk": "workspace:*",
+    "@ethosagent/types": "workspace:*"
+  },
+  "devDependencies": {
+    "@ethosagent/config": "workspace:*",
+    "@ethosagent/core": "workspace:*",
+    "@ethosagent/execution-sandbox": "workspace:*",
+    "@ethosagent/logger": "workspace:*",
+    "@ethosagent/plugin-loader": "workspace:*",
+    "@ethosagent/storage-fs": "workspace:*",
+    "@ethosagent/wiring": "workspace:*",
+    "vitest": "^5.1.1"
+  }
+}

@@ -4,7 +4,7 @@ description: "RFC for the Structural amendment adding SandboxProvider: a frozen 
 kind: explanation
 audience: developer
 slug: sandbox-provider-governance
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 ## Context
@@ -129,10 +129,38 @@ A provider's isolation is the provider's, not Ethos's. The contract decides
 what Ethos asks of a box and what it refuses to send; it cannot make a
 vendor's containment stronger than it is.
 
-Plugin providers are not yet gated by a trusted-plugin allowlist. That gate,
-`guardedSandboxProviderRegistry`, lands in plan 08 Wave 3 (S14). Until then
-no wiring hands a plugin a registry, so `registerSandboxProvider` throws
-"the host wiring did not expose a SandboxProviderRegistry".
+Plugin providers are gated by a trusted-plugin allowlist. Wiring hands
+plugins the registry (`packages/wiring/src/load-plugins.ts`), and
+`guardedSandboxProviderRegistry` (`packages/wiring/src/sandbox-trust-gate.ts`)
+refuses an untrusted plugin's provider with `sandboxRefused.reason:
+'untrusted-plugin'` until the operator lists it in
+`execution.sandbox.trustedPlugins`. The gate is pinned by
+`packages/wiring/src/__tests__/sandbox-trust-gate.test.ts`. The how-to is
+[Add a sandbox provider](../how-to/add-a-sandbox-provider.md).
+
+**Changed in Wave 3.** `egressPlan` (`extensions/execution-sandbox/src/egress.ts`)
+now reports an `open` plan on a provider whose egress is `onoff` or `domain` as
+`honoured: false` and blocks all egress, because such a provider cannot deny the
+cloud metadata floor CIDRs. Pinned by `egress.test.ts` ("row 3b").
+
+### Amendment: plugin-declared settings and pricing (Substantive, PENDING MAINTAINER APPROVAL)
+
+**What.** Four companion types in `packages/types`:
+`SandboxProviderSettingField`, `SandboxProviderPricing`,
+`SandboxProviderOptions` and `SandboxProviderRegistration`.
+`SandboxProviderRegistry.register` gains an optional third argument
+`registration?` and an optional `describe?(name)`.
+`EthosPluginApi.registerSandboxProvider(name, factory, opts?)` takes the new
+options. All of it is additive, so `PLUGIN_CONTRACT_MAJOR` stays 4. No
+`SandboxProvider` method and no `SandboxCapabilities` field changes.
+
+**Why.** Plan 08 §08 step 3 (plugin settings) and Task 3.6 (plugin pricing):
+Settings needs the fields a plugin reads, and the cost cap needs its rate.
+
+**Gate.** `packages/types/src/__tests__/sandbox-provider-method-count.test.ts`
+now also pins the setting field's seven fields and five kinds against
+ARCHITECTURE.md `frozen_schemas.sandbox_provider.setting_field_fields` and
+`setting_field_kinds`.
 
 **Migration: none required.** No existing module becomes non-compliant:
 nothing implements or consumes `SandboxProvider` today.

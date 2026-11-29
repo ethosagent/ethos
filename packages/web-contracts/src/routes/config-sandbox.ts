@@ -6,6 +6,7 @@
 // apps/web-api/src/__tests__/services/sandbox-contract-parity.test.ts.
 
 import { SANDBOX_WORKLOAD_KINDS, type SandboxCapabilities } from '@ethosagent/types';
+import type { SandboxSettingField } from './sandbox-provider-schemas';
 
 /** Integer bounds of every numeric `execution.sandbox.*` key. */
 export const SandboxBounds = {
@@ -174,3 +175,28 @@ function quotedList(values: readonly string[]): string {
 /** Mirror of `sandboxDomainError`: a bare hostname, no `*.` pattern. */
 export const SandboxDomainRegex =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+/**
+ * A plugin provider's declared field (`SandboxProviderSettingField`, plan 08 Task 3.4) as the
+ * spec the ONE generic Settings renderer draws: `string`→`text`, `number`→`number`,
+ * `boolean`→`boolean`, `select`→`enum`, `secret`→`secret` (write-only). Values are validated
+ * server-side against the declaration (`pluginSettingValueError`, @ethosagent/config).
+ */
+export function pluginFieldSpec(field: SandboxSettingField): SandboxProviderFieldSpec {
+  switch (field.kind) {
+    case 'secret':
+      return { kind: 'secret', secret: true };
+    case 'select':
+      return { kind: 'enum', options: field.options ?? [] };
+    case 'number':
+      return {
+        kind: 'number',
+        ...(field.min !== undefined ? { min: field.min } : {}),
+        ...(field.max !== undefined ? { max: field.max } : {}),
+      };
+    case 'boolean':
+      return { kind: 'boolean' };
+    case 'string':
+      return { kind: 'text' };
+  }
+}

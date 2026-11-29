@@ -66,3 +66,4 @@ A provider is a thin adapter: it maps the ten methods onto one vendor SDK and de
 | RFC [sandbox-provider-governance](../content/building/explanation/sandbox-provider-governance.md) (Structural amendment) | Maintainer (Mitesh) | APPROVED 2026-11-29 |
 | §VII roster row and §IX `frozen_schemas.sandbox_provider` | Maintainer | Review pending (plan 08 Task 0.2) |
 | `registerSandboxProvider` is additive (major stays 4) | Plugin platform maintainers | Sign-off pending (plan 08 Task 0.3) |
+| Wave 3 Substantive amendment: plugin-declared settings and pricing (RFC section "Amendment: plugin-declared settings and pricing") | Maintainer | PENDING MAINTAINER APPROVAL |

@@ -27,8 +27,9 @@ import {
   flyMachinesProviderFactory,
 } from '@ethosagent/execution-fly-machines';
 import { createModalSandboxProvider, MODAL_LIVE_VERIFIED } from '@ethosagent/execution-modal';
+import { createFakeSandboxProvider } from '@ethosagent/execution-sandbox/testing';
 import { createVercelSandboxProvider, VERCEL_LIVE_VERIFIED } from '@ethosagent/execution-vercel';
-import type { SandboxProviderFactory } from '@ethosagent/types';
+import type { SandboxProviderFactory, SandboxProviderRegistry, Storage } from '@ethosagent/types';
 
 export interface BuiltinSandboxProvider {
   factory: SandboxProviderFactory;
@@ -69,4 +70,65 @@ export function builtinFacts(name: string): { offered: boolean; liveVerified: bo
   return b
     ? { offered: isOffered(b), liveVerified: b.liveVerified }
     : { offered: true, liveVerified: false };
+}
+
+/** Providers registered only under a dev flag (plan 08 S5). */
+export const DEV_SANDBOX_PROVIDERS = ['fake'] as const;
+
+/** `['fake']` when `ETHOS_SANDBOX_FAKE=1`, else `[]`. Hosts pass their env; wiring reads none. */
+export function devSandboxProvidersFromEnv(env: Record<string, string | undefined>): string[] {
+  return env.ETHOS_SANDBOX_FAKE === '1' ? ['fake'] : [];
+}
+
+/** The dev fake's demo seed remote (no network: the fake's simulated git serves it). */
+export const DEV_FAKE_SEED_URL = 'https://fake-git.invalid/ethos/demo.git';
+/** Its one commit. A 40-hex ref resolves to itself, so the drill needs no ref lookup. */
+export const DEV_FAKE_SEED_COMMIT = 'e7405000000000000000000000000000000000de';
+
+export interface BuiltinRegistration {
+  devProviders: readonly string[];
+  storage: Storage;
+  dataDir: string;
+}
+
+/**
+ * Register the built-in providers (`BUILTIN_SANDBOX_PROVIDERS`, sandbox-builtins.ts; each usable
+ * only once its credential is in the vault: its `isAvailable()` is that presence check), and the
+ * dev `fake` only when flagged. A built-in that is not `offered` (Fly Machines until its live
+ * spike) is never registered here: a runtime never builds it. Only the Settings catalog lists it,
+ * into its own private registry (`sandboxCatalog`). A name already registered is left alone.
+ * Pinned by `__tests__/sandbox-builtins.test.ts` ("the offered gate").
+ */
+export function registerBuiltinSandboxProviders(
+  registry: SandboxProviderRegistry,
+  opts: BuiltinRegistration,
+): void {
+  registerSandboxBuiltins(registry, opts, false);
+}
+
+export function registerSandboxBuiltins(
+  registry: SandboxProviderRegistry,
+  opts: BuiltinRegistration,
+  includeUnoffered: boolean,
+): void {
+  for (const [name, b] of Object.entries(BUILTIN_SANDBOX_PROVIDERS)) {
+    if (!isOffered(b) && !includeUnoffered) continue;
+    if (!registry.get(name)) registry.register(name, b.factory);
+  }
+  if (opts.devProviders.includes('fake') && !registry.get('fake')) {
+    registry.register('fake', () =>
+      createFakeSandboxProvider({
+        mode: 'filesystem',
+        egress: 'domain',
+        snapshot: true,
+        persist: { storage: opts.storage, dataDir: opts.dataDir },
+        gitRemotes: {
+          [DEV_FAKE_SEED_URL]: {
+            branches: { main: DEV_FAKE_SEED_COMMIT },
+            files: { 'README.md': '# ethos seed demo\n' },
+          },
+        },
+      }),
+    );
+  }
 }

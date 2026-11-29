@@ -1106,9 +1106,9 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   const configService = new ConfigService({
     config: configRepo,
     secrets,
-    // Only used to refuse a `voice.bots[]` entry bound to a personality that
-    // does not exist — a phone number that rings through to nothing.
+    // Refuses a `voice.bots[]` entry bound to a personality that does not exist.
     personalities: personalitiesService,
+    sandboxProviders: () => (bound.sandbox ?? opts.sandbox)?.registry,
     onUpdated: () => satelliteRegistry.refreshRoutes(),
   });
   const onboardingService = new OnboardingService({

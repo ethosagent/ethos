@@ -1004,21 +1004,21 @@ export async function createExecutionRouting(
     return built;
   }
 
-  // The deployment default is resolved HERE, eagerly: it is what
-  // `run_code.isAvailable()` and the `check: run` probe read, and resolving it
-  // at boot keeps an unreachable target or an unbuildable daemon a loud startup
-  // failure rather than a mid-turn surprise.
+  // The deployment default is resolved HERE, eagerly: it is what `run_code.isAvailable()` and the
+  // `check: run` probe read, and resolving it at boot keeps an unreachable target or an
+  // unbuildable daemon a loud startup failure rather than a mid-turn surprise.
   const posture = postureFor(activePerson);
   const backend = await buildBackendFor(posture, activePerson);
+  // A sandbox posture is re-resolved per turn: plugin providers register after this boot pass.
+  const activePosture = () => (posture.backend === 'sandbox' ? postureFor(activePerson) : posture);
 
   async function resolveTurn(
     personalityId: string | undefined,
   ): Promise<TurnExecution | undefined> {
-    // No turn personality at all (a directly driven tool) → the deployment
-    // default, which is exactly what this process was composed for.
+    // No turn personality (a directly driven tool) → the deployment default this process built.
     const person = personalityId === undefined ? activePerson : personalities.get(personalityId);
     if (!person) return undefined;
-    if (person.id === activePerson.id) {
+    if (person.id === activePerson.id && posture.backend !== 'sandbox') {
       return { person, posture, ...(backend !== undefined ? { backend } : {}) };
     }
     const turnPosture = postureFor(person);
@@ -1087,10 +1087,10 @@ export async function createExecutionRouting(
     resolveTurn,
     resolveDockerBackend,
     resolvePosture: (personalityId) => {
-      if (personalityId === undefined) return posture;
+      if (personalityId === undefined) return activePosture();
       const person = personalities.get(personalityId);
       if (!person) return undefined;
-      return person.id === activePerson.id ? posture : postureFor(person);
+      return person.id === activePerson.id ? activePosture() : postureFor(person);
     },
     dispose: () => {
       // Memoised: a host that calls it twice disposes nothing twice.

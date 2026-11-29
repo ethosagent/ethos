@@ -26,6 +26,7 @@ export {
   v4RangeToCidrs,
 } from './cidr';
 export { type ActiveInterval, activeSeconds, SandboxIntervalOverlapError } from './cost';
+export { type ProviderViewOptions, providerView } from './effective-provider';
 export {
   acceptsUnfilteredEgress,
   egressPlan,
@@ -64,6 +65,8 @@ export {
   ALL_SANDBOX_STATES,
   type NewSandboxRow,
   newRow,
+  type ProviderProbeFinding,
+  type ProviderProbeResult,
   type SandboxEvent,
   type SandboxInterval,
   SandboxIntervalOpenError,
@@ -90,6 +93,15 @@ export {
   SandboxOrphanReaper,
   type SandboxOrphanReaperOptions,
 } from './orphan-reaper';
+export {
+  declaredKey,
+  effectiveCapabilities,
+  PROBE_TAG,
+  type ProbeOptions,
+  probeOnce,
+  probeProvider,
+  storedProbeFor,
+} from './probe';
 export {
   callbackStreamToChunks,
   callWith,

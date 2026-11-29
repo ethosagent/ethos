@@ -440,7 +440,7 @@ export class ConfigService {
       },
       executionDocker: readExecutionDocker(p),
       executionSsh: readExecutionSsh(p),
-      executionSandbox: await readExecutionSandbox(p, (v) => this.keyPreview(v)),
+      executionSandbox: await readExecutionSandbox(p, (v) => this.keyPreview(v), this.opts),
       desktop: readDesktop(p),
       kanban: {
         maxInProgress: passBoundedInt(p, 'kanban.maxInProgress', 1),
@@ -787,7 +787,7 @@ export class ConfigService {
     if (patch.executionSsh) setExecutionSsh(set, patch.executionSsh);
     if (patch.desktop) setDesktop(set, patch.desktop);
     if (patch.executionSandbox) {
-      setExecutionSandbox(set, setList, deleteKeys, patch.executionSandbox);
+      await setExecutionSandbox(set, setList, deleteKeys, patch.executionSandbox, this.opts);
     }
     if (patch.kanban) {
       set('kanban.maxInProgress', patch.kanban.maxInProgress);

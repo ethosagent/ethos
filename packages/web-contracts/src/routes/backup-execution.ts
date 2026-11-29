@@ -1,5 +1,11 @@
 import { oc } from '@orpc/contract';
 import { z } from 'zod';
+import {
+  SandboxCapabilitiesSchema,
+  SandboxPricingSchema,
+  SandboxProbeSchema,
+  SandboxSettingFieldSchema,
+} from './sandbox-provider-schemas';
 
 // ---------------------------------------------------------------------------
 // Backup — local archives of `~/.ethos`, and the identity-only restore
@@ -306,26 +312,6 @@ export type ExecutionProbeState = z.infer<typeof ExecutionProbeStateSchema>;
 // compile time, so a capability field added to the type fails the build until it is listed here.
 // ---------------------------------------------------------------------------
 
-const SandboxCapabilitiesSchema = z.object({
-  provider: z.string(),
-  hibernate: z.enum(['none', 'filesystem', 'memory']),
-  resumeIdentity: z.enum(['same', 'new']),
-  snapshotTtlMs: z.number().nullable(),
-  snapshot: z.boolean(),
-  egress: z.enum(['none', 'onoff', 'cidr', 'domain', 'cidr+domain']),
-  egressLive: z.boolean(),
-  stdin: z.boolean(),
-  ports: z.enum(['none', 'tunnel', 'public-url']),
-  fork: z.boolean(),
-  gpu: z.boolean(),
-  /** A list of region ids, or `unpinnable` (a pin is refused) or `operator` (self-hosted). */
-  regions: z.union([z.array(z.string()), z.enum(['unpinnable', 'operator'])]),
-  selfHosted: z.boolean(),
-  maxSessionMs: z.number().nullable(),
-  idleBackstop: z.enum(['pause', 'stop', 'terminate', 'none']),
-  credentialProxy: z.boolean(),
-});
-
 const SandboxProviderEntrySchema = z.object({
   name: z.string(),
   /** `isAvailable()` at listing time: credentials present and the vendor reachable enough to try. */
@@ -347,6 +333,24 @@ const SandboxProviderEntrySchema = z.object({
    * and Settings shows the error beside the keys so it can be fixed.
    */
   configError: z.string().optional(),
+  /** Plan 08 Wave 3. What the adapter declares; `capabilities` is this after the stored probe. */
+  declared: SandboxCapabilitiesSchema,
+  /** Passes the plugin trust gate (`execution.sandbox.trustedPlugins`); true for every built-in. */
+  trusted: z.boolean(),
+  /** Whether the startup probe applies (every plugin; first-party under `probe: true`). */
+  probed: z.boolean(),
+  /** The stored probe for this provider's version; absent when none applies or ran yet. */
+  probe: SandboxProbeSchema.optional(),
+  /** The plugin's package version. */
+  version: z.string().optional(),
+  /** A plugin provider's declared Settings fields (`providerSettings`, Task 3.4). */
+  settings: z.array(SandboxSettingFieldSchema).optional(),
+  /** A plugin provider's declared compute rate (Task 3.6), shown as "plugin-declared". */
+  pricing: SandboxPricingSchema.optional(),
+  /** Saved plugin keys the plugin did not declare (an "unclaimed" notice each). */
+  unclaimedKeys: z.array(z.string()).optional(),
+  /** Saved plugin values its declared fields refused. */
+  settingErrors: z.array(z.string()).optional(),
   /**
    * Ledger metrics for this provider (plan 08 Task 1.6), the same numbers `ethos sandbox ls
    * --json` and `ethos doctor` print: live workspaces, restore count and p50/p95 (ms, null with

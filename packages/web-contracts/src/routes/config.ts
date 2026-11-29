@@ -20,6 +20,7 @@ import {
   VoiceTrunkCodecSchema,
   VoiceTrunkProviderSchema,
 } from './config-voice';
+import { SandboxSettingFieldSchema } from './sandbox-provider-schemas';
 
 // ---------------------------------------------------------------------------
 // Config
@@ -603,12 +604,23 @@ const ConfigGetOutput = z.object({
     /**
      * `execution.sandbox.providers.<name>.<field>` (plan 08 Task 1.2), one block per provider in
      * `SandboxProviderFields`: every non-secret field raw, null = unset. Secret fields are absent.
+     * A plugin provider's (`<pluginId>/<name>`) block holds its declared non-secret fields
+     * (`providerSettings`, Task 3.4); its secret fields are in `providerPreviews`.
      */
     providers: z.record(z.string(), z.record(z.string(), z.string().nullable())),
     /** The secret provider fields (`secret: true`) as redacted previews, null when unset. */
     providerPreviews: z.record(z.string(), z.record(z.string(), z.string().nullable())),
     /** `execution.sandbox.workloads`, resolved (default all four kinds). */
     workloads: z.array(z.enum(SandboxWorkloadKinds)),
+    /**
+     * `providerSettings` (plan 08 Task 3.4): each loaded plugin provider's declared fields, which
+     * drive its block in `providers` / `providerPreviews` and its Settings rows.
+     */
+    providerSettings: z.record(z.string(), z.array(SandboxSettingFieldSchema)),
+    /** `execution.sandbox.trustedPlugins` (plan 08 S14); empty = no plugin provider resolves. */
+    trustedPlugins: z.array(z.string()),
+    /** `execution.sandbox.probe` (plan 08 S13): also probe first-party providers at startup. */
+    probe: z.boolean(),
     /** `execution.sandbox.activity.*` (plan 08 Task 1.5.1), resolved. */
     activity: z.object({ bufferLines: z.number() }),
     /**

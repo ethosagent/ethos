@@ -84,6 +84,30 @@ export interface SeedSnapshotRow {
   expiresAt: number | null;
 }
 
+/** One over-claimed capability the startup probe downgraded (plan 08 S13, `effectiveCapabilities`). */
+export interface ProviderProbeFinding {
+  capability: 'hibernate' | 'egress' | 'stdin';
+  declared: string | boolean;
+  effective: string | boolean;
+  reason: string;
+}
+
+/**
+ * One startup probe of a provider at one package version (plan 08 S13, `probeProvider`),
+ * stored in `provider_probes` so the probe re-runs only when the version changes. `failed`:
+ * the probe could not run a box at all (`failure` names the step); the provider is not offered.
+ */
+export interface ProviderProbeResult {
+  provider: string;
+  version: string;
+  ranAt: number;
+  status: 'passed' | 'downgraded' | 'failed';
+  findings: ProviderProbeFinding[];
+  failure?: { step: string; error: string };
+  /** The declared capabilities probed (`declaredKey`); a different claim set re-probes. */
+  declaredKey?: string;
+}
+
 /**
  * One provider's ledger aggregates (plan 08 Task 1.6, `providerMetrics`): rows not destroyed,
  * successful restore durations, pause refusals (failed `hibernate` other than `not_found`),
@@ -156,6 +180,10 @@ export interface SandboxLedgerPort {
   setRetainUntil(key: string, at: number | null): void;
   /** Not-destroyed rows (of `provider`, when given) whose `retain_until` is at or before `now`, oldest first. */
   dueForDestroy(now: number, provider?: string): SandboxRow[];
+  /** The stored probe of (provider, version), if any (plan 08 S13). */
+  providerProbe(provider: string, version: string): ProviderProbeResult | null;
+  /** Store a probe, replacing any earlier one for the same (provider, version). */
+  recordProviderProbe(result: ProviderProbeResult): void;
 }
 
 /** Thrown by `openInterval` when an interval is already open for the key. */

@@ -13,6 +13,7 @@ import type {
   ContextInjector,
   SandboxProvider,
   SandboxProviderFactory,
+  SandboxProviderRegistration,
   SandboxProviderRegistry,
 } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
@@ -20,8 +21,10 @@ import { PluginApiImpl, type PluginRegistries } from '../index';
 
 class MapSandboxProviderRegistry implements SandboxProviderRegistry {
   private readonly factories = new Map<string, SandboxProviderFactory>();
-  register(name: string, factory: SandboxProviderFactory): void {
+  readonly registrations = new Map<string, SandboxProviderRegistration | undefined>();
+  register(name: string, factory: SandboxProviderFactory, r?: SandboxProviderRegistration): void {
     this.factories.set(name, factory);
+    this.registrations.set(name, r);
   }
   unregister(name: string): void {
     this.factories.delete(name);
@@ -86,5 +89,16 @@ describe('registerSandboxProvider', () => {
     api.registerSandboxProvider('cloud', factory);
     api.cleanup();
     expect(reg.list()).toEqual(['e2b']);
+  });
+
+  it('passes declared settings, pricing and the plugin version to the registry (Tasks 3.4, 3.6)', () => {
+    const reg = new MapSandboxProviderRegistry();
+    const settings = [{ key: 'endpoint', label: 'Endpoint', kind: 'string' as const }];
+    const pricing = { vcpuSecondUsd: 0, gibSecondUsd: 0, source: 'test', asOf: '2026-11-29' };
+    const api = new PluginApiImpl('acme', registries(reg), undefined, '1.4.0');
+    api.registerSandboxProvider('cloud', factory, { settings, pricing });
+    expect(reg.registrations.get('acme/cloud')).toEqual({ settings, pricing, version: '1.4.0' });
+    new PluginApiImpl('beta', registries(reg)).registerSandboxProvider('cloud', factory);
+    expect(reg.registrations.get('beta/cloud')).toEqual({});
   });
 });

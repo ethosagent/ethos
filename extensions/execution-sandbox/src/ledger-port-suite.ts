@@ -338,5 +338,33 @@ export function ledgerPortSuite(name: string, make: () => SandboxLedgerPort): vo
         seedSnapshots: 0,
       });
     });
+
+    it('stores one provider probe per (provider, version) and replaces it on re-record', () => {
+      const l = make();
+      const probe = {
+        provider: 'acme/cloud',
+        version: '1.0.0',
+        ranAt: 10,
+        status: 'downgraded' as const,
+        findings: [
+          { capability: 'stdin' as const, declared: true, effective: false, reason: 'no echo' },
+        ],
+      };
+      expect(l.providerProbe('acme/cloud', '1.0.0')).toBeNull();
+      l.recordProviderProbe(probe);
+      expect(l.providerProbe('acme/cloud', '1.0.0')).toEqual(probe);
+      expect(l.providerProbe('acme/cloud', '1.0.1')).toBeNull();
+      l.recordProviderProbe({ ...probe, ranAt: 20, status: 'passed', findings: [] });
+      expect(l.providerProbe('acme/cloud', '1.0.0')).toMatchObject({ ranAt: 20, status: 'passed' });
+      const failed = {
+        ...probe,
+        version: '2.0.0',
+        status: 'failed' as const,
+        findings: [],
+        failure: { step: 'create', error: 'boom' },
+      };
+      l.recordProviderProbe(failed);
+      expect(l.providerProbe('acme/cloud', '2.0.0')).toEqual(failed);
+    });
   });
 }

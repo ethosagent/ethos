@@ -90,9 +90,12 @@ function deps(opts: {
         name: 'fake',
         available: opts.available ?? true,
         capabilities: fake.capabilities,
+        declared: fake.capabilities,
         source: 'dev',
         offered: true,
         liveVerified: true,
+        trusted: true,
+        probed: false,
         metrics: {
           provider: 'fake',
           workspaces: 0,

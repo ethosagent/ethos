@@ -82,6 +82,16 @@ export {
   sandboxSeedUrlError,
   sandboxTemplateError,
 } from './builders/sandbox';
+export {
+  isPluginSettingKey,
+  type PluginSandboxProviderConfig,
+  pluginSandboxProviderConfig,
+  pluginSandboxSecretRef,
+  pluginSettingValueError,
+  SANDBOX_PLUGIN_STRING_MAX,
+  sandboxPluginIdError,
+  sandboxPluginOf,
+} from './builders/sandbox-plugin';
 export { type ResolvedShareLinks, resolveShareLinks } from './builders/share-links';
 export {
   PLUGIN_ISOLATION_DEFAULTS,

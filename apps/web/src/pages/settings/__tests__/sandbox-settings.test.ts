@@ -103,6 +103,9 @@ describe('every Wave 0 sandbox key has a Settings row', () => {
       ...['url', 'ref', 'depth', 'tokenSecret'].map((f) => `execution.sandbox.seed.git.${f}`),
       'execution.sandbox.seed.reuseSnapshot',
       'execution.sandbox.activity.bufferLines',
+      'execution.sandbox.trustedPlugins',
+      'execution.sandbox.probe',
+      'execution.sandbox.providers.<pluginId>/<name>.<key>',
     ];
     expect(keys.sort()).toEqual([...WAVE0_KEYS, ...e2b, ...wave1].sort());
   });
@@ -157,7 +160,9 @@ const CAPS: SandboxProviderView['capabilities'] = {
   idleBackstop: 'pause',
   credentialProxy: false,
 };
-const view = (c: Partial<typeof CAPS>): SandboxProviderView => ({
+const viewBase = (
+  c: Partial<typeof CAPS>,
+): Omit<SandboxProviderView, 'declared' | 'trusted' | 'probed'> => ({
   name: 'x',
   available: true,
   source: 'builtin',
@@ -174,6 +179,10 @@ const view = (c: Partial<typeof CAPS>): SandboxProviderView => ({
   },
   capabilities: { ...CAPS, ...c },
 });
+const view = (c: Partial<typeof CAPS>): SandboxProviderView => {
+  const v = viewBase(c);
+  return { ...v, trusted: true, probed: false, declared: v.capabilities };
+};
 
 describe('controls the selected provider cannot honour are disabled', () => {
   it('enables everything with no provider chosen', () => {
@@ -238,6 +247,8 @@ describe('the sandbox block on the save path', () => {
   it('an untouched form saves every default as null and keeps every env value', () => {
     const form = sandboxFormFromConfig({ ...read(), envPreviews: { GITHUB_TOKEN: 'ghp…1234' } });
     expect(buildSandboxPatch(form)).toEqual({
+      trustedPlugins: null,
+      probe: null,
       remote: null,
       provider: null,
       idleMinutes: null,

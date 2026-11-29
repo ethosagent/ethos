@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import {
   type NewSandboxRow,
   newRow,
+  type ProviderProbeResult,
   type SandboxEvent,
   type SandboxInterval,
   SandboxIntervalOpenError,
@@ -22,6 +23,8 @@ export function createMemoryLedger(opts: { deploymentId?: string } = {}): Sandbo
   const intervals: SandboxInterval[] = [];
   const events: SandboxEvent[] = [];
   const seeds = new Map<string, SeedSnapshotRow>();
+  const probes = new Map<string, ProviderProbeResult>();
+  const clone = (r: ProviderProbeResult): ProviderProbeResult => structuredClone(r);
   let nextInterval = 1;
   const seedKey = (p: string, u: string, c: string) => `${p}\u0000${u}\u0000${c}`;
   const copy = (r: SandboxRow | undefined): SandboxRow | null => (r ? { ...r } : null);
@@ -174,5 +177,12 @@ export function createMemoryLedger(opts: { deploymentId?: string } = {}): Sandbo
             of(provider)(r),
         ),
       ),
+    providerProbe(provider, version) {
+      const r = probes.get(seedKey(provider, version, ''));
+      return r ? clone(r) : null;
+    },
+    recordProviderProbe(result) {
+      probes.set(seedKey(result.provider, result.version, ''), clone(result));
+    },
   };
 }

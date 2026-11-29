@@ -5,7 +5,12 @@
 // one table entry in each layer plus its labels here; `__tests__/providers-parity.test.ts`
 // fails when a field has no label, index row, applies badge or rendered control.
 
-import { type SandboxProviderFieldSpec, SandboxProviderFields } from '@ethosagent/web-contracts';
+import {
+  pluginFieldSpec,
+  type SandboxProviderFieldSpec,
+  SandboxProviderFields,
+  type SandboxSettingField,
+} from '@ethosagent/web-contracts';
 import type { SandboxProviderView } from './sandbox';
 
 export interface SandboxProviderFieldLabel {
@@ -265,8 +270,40 @@ export interface SandboxProviderFieldRef {
   label: SandboxProviderFieldLabel;
 }
 
-/** Every provider field, in table order, with its keys and labels. */
-export function sandboxProviderFieldRefs(): SandboxProviderFieldRef[] {
+/**
+ * A plugin provider's declared fields (plan 08 Task 3.4, `providerSettings`) as the same refs the
+ * built-ins have, so one renderer, one index and one patch builder serve both. The label and help
+ * are the plugin's own; the help also names the key and that it is plugin-declared.
+ */
+export function pluginProviderFieldRefs(
+  provider: string,
+  settings: readonly SandboxSettingField[],
+): SandboxProviderFieldRef[] {
+  return settings.map((f) => {
+    const key = `execution.sandbox.providers.${provider}.${f.key}`;
+    const secret = f.kind === 'secret' ? ' Write-only: leave blank to keep the stored value.' : '';
+    return {
+      provider,
+      field: f.key,
+      spec: pluginFieldSpec(f),
+      key,
+      formName: `executionSandbox.providers.${provider}.${f.key}`,
+      label: {
+        label: f.label,
+        help: `${f.help ? `${f.help} ` : ''}(${key}, declared by the plugin.)${secret} Applies at gateway restart.`,
+        placeholder: f.kind === 'number' && f.min !== undefined ? `${f.min}–${f.max ?? ''}` : '',
+      },
+    };
+  });
+}
+
+/**
+ * Every provider field, in table order, with its keys and labels; then each loaded plugin
+ * provider's declared fields (`providerSettings`, from `config.get`).
+ */
+export function sandboxProviderFieldRefs(
+  providerSettings: Readonly<Record<string, readonly SandboxSettingField[]>> = {},
+): SandboxProviderFieldRef[] {
   const out: SandboxProviderFieldRef[] = [];
   for (const [provider, fields] of Object.entries(SandboxProviderFields)) {
     for (const [field, spec] of Object.entries(fields)) {
@@ -283,6 +320,9 @@ export function sandboxProviderFieldRefs(): SandboxProviderFieldRef[] {
         },
       });
     }
+  }
+  for (const [provider, settings] of Object.entries(providerSettings)) {
+    out.push(...pluginProviderFieldRefs(provider, settings));
   }
   return out;
 }

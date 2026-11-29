@@ -977,6 +977,40 @@ importers:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@26.6.2)(jsdom@30.0.1(@noble/hashes@2.2.0))(vite@6.4.3(@types/node@26.6.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.0))
 
+  examples/plugins/sandbox-provider:
+    dependencies:
+      '@ethosagent/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-sdk
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../../packages/types
+    devDependencies:
+      '@ethosagent/config':
+        specifier: workspace:*
+        version: link:../../../packages/config
+      '@ethosagent/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@ethosagent/execution-sandbox':
+        specifier: workspace:*
+        version: link:../../../extensions/execution-sandbox
+      '@ethosagent/logger':
+        specifier: workspace:*
+        version: link:../../../packages/logger
+      '@ethosagent/plugin-loader':
+        specifier: workspace:*
+        version: link:../../../extensions/plugin-loader
+      '@ethosagent/storage-fs':
+        specifier: workspace:*
+        version: link:../../../packages/storage-fs
+      '@ethosagent/wiring':
+        specifier: workspace:*
+        version: link:../../../packages/wiring
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@26.6.2)(jsdom@30.0.1(@noble/hashes@2.2.0))(vite@6.4.3(@types/node@26.6.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.0))
+
   examples/plugins/timestamp:
     dependencies:
       '@ethosagent/plugin-sdk':

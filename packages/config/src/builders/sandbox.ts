@@ -1,4 +1,6 @@
+import type { SandboxProviderSettingField } from '@ethosagent/types';
 import {
+  SANDBOX_SETTING_KEY,
   SANDBOX_WORKLOAD_KINDS,
   type SandboxCapabilities,
   type SandboxWorkloadKind,
@@ -7,6 +9,12 @@ import type { EthosConfig } from '../config-types';
 import { parseConfigScalar } from '../scalar';
 import { secretRefForConfigKey, secretRefFromValue } from '../secrets';
 import type { ResolvedSandboxConfig, SandboxConfig } from '../section-types';
+import {
+  isPluginSettingKey,
+  pluginSandboxProviderConfig,
+  sandboxPluginIdError,
+  sandboxPluginOf,
+} from './sandbox-plugin';
 import { isOneOf, quotedList, splitList } from './utils';
 
 /** The `execution.remote` values. `ssh` is the default and the pre-sandbox behaviour. */
@@ -71,8 +79,10 @@ export const SANDBOX_DEFAULTS = {
   memoryMb: 4096,
 } as const;
 
+/** One segment of a provider name (a built-in name, a plugin id, a plugin's provider name). */
+const NAME_SEGMENT = '[a-z0-9][a-z0-9-]*';
 /** A provider name: `e2b`, or `<pluginId>/<name>` for a plugin provider. */
-const PROVIDER_NAME = /^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)?$/;
+const PROVIDER_NAME = new RegExp(`^${NAME_SEGMENT}(?:\\/${NAME_SEGMENT})?$`);
 /** An env var name the sandbox exec env accepts. */
 export const SANDBOX_ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
@@ -308,9 +318,14 @@ export function sandboxProviderFieldError(
  * Settings write cannot point a sandbox at another secret. Used by apps/web-api's
  * `validateExecutionSandbox`; pinned by `__tests__/config-sandbox-providers.test.ts`.
  */
-export function sandboxSecretRefError(value: string, key: string): string | null {
+export function sandboxSecretRefError(
+  value: string,
+  key: string,
+  /** The key's own vault ref; default `secretRefForConfigKey(key)` (a plugin passes its own). */
+  ownRef: string | null = secretRefForConfigKey(key),
+): string | null {
   if (!value.includes('${secrets:')) return null;
-  return secretRefFromValue(value) === secretRefForConfigKey(key)
+  return secretRefFromValue(value) === ownRef
     ? null
     : 'must be the value itself; a reference to another secret is refused';
 }
@@ -324,12 +339,16 @@ const PROVIDER_KEYS = Object.entries(SANDBOX_PROVIDER_FIELDS)
   .map(([name, fields]) => `${name}\\.(?:${Object.keys(fields).join('|')})`)
   .join('|');
 
+/** A plugin provider's key, `<pluginId>/<name>.<key>`; its fields are applied later (sandbox-plugin.ts). */
+const PLUGIN_PROVIDER_KEY = `${NAME_SEGMENT}\\/${NAME_SEGMENT}\\.${SANDBOX_SETTING_KEY.source.slice(1, -1)}`;
+
 /** `execution.remote` or `execution.sandbox.<field>`; group 1 is the key after `execution.`. */
 export const SANDBOX_LINE = new RegExp(
   `^execution\\.(remote|sandbox\\.(?:provider|idleMinutes|backstopExtraMinutes|retainHours|` +
     `snapshotTtlHours|maxCostUsd|egress\\.allow|region|template|cpu|memoryMb|workloads|` +
     `seed\\.git\\.(?:url|ref|depth|tokenSecret)|seed\\.reuseSnapshot|activity\\.bufferLines|` +
-    `for\\.[A-Za-z0-9][\\w-]*|env\\.[A-Z_][A-Z0-9_]*|providers\\.(?:${PROVIDER_KEYS}))):\\s*(.+)$`,
+    `trustedPlugins|probe|for\\.[A-Za-z0-9][\\w-]*|env\\.[A-Z_][A-Z0-9_]*|` +
+    `providers\\.(?:${PROVIDER_KEYS}|${PLUGIN_PROVIDER_KEY}))):\\s*(.+)$`,
 );
 
 /** Whether a flat config key (`execution.sandbox.cpu`, `execution.remote`, ...) is one `buildSandbox` reads. */
@@ -372,12 +391,18 @@ export function sandboxDomainError(value: string): string | null {
 /**
  * What a provider factory receives as `ctx.config` (`SandboxProviderFactory`, packages/types):
  * the provider's block minus every `secret` field. The provider reads its credential from the
- * vault itself. Pinned by `__tests__/config-sandbox-providers.test.ts`.
+ * vault itself. A plugin provider (`<pluginId>/<name>`) gets only the valid values of the fields
+ * it declared (`settings`; none declared, nothing passed): `pluginSandboxProviderConfig`. Pinned
+ * by `__tests__/config-sandbox-providers.test.ts` and `__tests__/config-sandbox-plugin.test.ts`.
  */
 export function sandboxProviderFactoryConfig(
   r: ResolvedSandboxConfig,
   name: string,
+  settings?: readonly SandboxProviderSettingField[],
 ): Record<string, string> {
+  if (sandboxPluginOf(name) !== undefined) {
+    return pluginSandboxProviderConfig(name, settings, r.providers[name]).config;
+  }
   const out: Record<string, string> = {};
   for (const [field, value] of Object.entries(r.providers[name] ?? {})) {
     if (!isSandboxProviderSecret(name, field)) out[field] = value;
@@ -407,6 +432,9 @@ export function resolveSandbox(c: SandboxConfig | undefined): ResolvedSandboxCon
     env: c?.env ?? {},
     providers: c?.providers ?? {},
     workloads: c?.workloads ?? [...SANDBOX_WORKLOADS],
+    // Fail closed: an absent or unparsable list trusts no plugin (plan 08 S14).
+    trustedPlugins: c?.trustedPlugins ?? [],
+    probe: c?.probe ?? false,
     seed:
       c?.seed?.git?.url === undefined
         ? undefined
@@ -489,7 +517,13 @@ export function buildSandbox(kv: Record<string, string>): {
     if (key.startsWith('sandbox.providers.')) {
       const [name = '', field = ''] = key.slice('sandbox.providers.'.length).split('.');
       const spec = SANDBOX_PROVIDER_FIELDS[name]?.[field];
-      const value = spec ? text(key, (v) => sandboxProviderFieldError(spec, v)) : undefined;
+      // A plugin's value is kept raw; its declared fields check it once the plugin is loaded.
+      const plugin = sandboxPluginOf(name) !== undefined && isPluginSettingKey(field);
+      const value = spec
+        ? text(key, (v) => sandboxProviderFieldError(spec, v))
+        : plugin
+          ? raw
+          : undefined;
       if (value !== undefined) providers[name] = { ...providers[name], [field]: value };
     } else if (key.startsWith('sandbox.for.')) {
       const provider = text(key, sandboxProviderNameError);
@@ -528,6 +562,19 @@ export function buildSandbox(kv: Record<string, string>): {
       warn('sandbox.egress.allow', `${hosts.length} hosts`, `at most ${MAX_EGRESS_HOSTS}`);
     } else if (hosts.length > 0) out.egress = { allow: hosts };
   }
+  const rawTrusted = kv['sandbox.trustedPlugins'];
+  if (rawTrusted !== undefined) {
+    const ids: string[] = [];
+    for (const id of splitList(rawTrusted)) {
+      const why = sandboxPluginIdError(id);
+      if (why === null) ids.push(id);
+      else warn('sandbox.trustedPlugins', id, why);
+    }
+    out.trustedPlugins = [...new Set(ids)];
+  }
+  const rawProbe = kv['sandbox.probe'];
+  if (rawProbe === 'true' || rawProbe === 'false') out.probe = rawProbe === 'true';
+  else if (rawProbe !== undefined) warn('sandbox.probe', rawProbe, 'expected true or false');
   put('region', text('sandbox.region', sandboxRegionError));
   put('template', text('sandbox.template', sandboxTemplateError));
   put('cpu', int('cpu'));

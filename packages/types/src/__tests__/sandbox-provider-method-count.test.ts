@@ -31,6 +31,10 @@ const FROZEN_METHODS = [
   'writeFile',
 ];
 const OPTIONAL_METHODS = ['exposePort', 'fork', 'touch', 'snapshot'];
+// Companion type added by the Wave 3 Substantive amendment (plan 08 Task 3.4, pending maintainer
+// approval): the declarative Settings field a plugin provider registers. Additive only.
+const SETTING_FIELD_FIELDS = ['key', 'label', 'kind', 'options', 'min', 'max', 'help'];
+const SETTING_FIELD_KINDS = ['string', 'number', 'boolean', 'select', 'secret'];
 const CAPABILITY_FIELDS = [
   'provider',
   'hibernate',
@@ -151,6 +155,8 @@ function readArchitectureManifest(md: string) {
     methods: list('frozen_methods'),
     optional: list('optional_methods'),
     capabilities: list('frozen_capability_fields'),
+    settingFields: list('setting_field_fields'),
+    settingKinds: list('setting_field_kinds'),
   };
 }
 
@@ -183,6 +189,29 @@ describe('SandboxProvider method-count gate', () => {
     expect(manifest.count).toBe(FROZEN_METHODS.length);
     expect(manifest.optional).toEqual(OPTIONAL_METHODS);
     expect(manifest.capabilities).toEqual(CAPABILITY_FIELDS);
+    expect(manifest.settingFields).toEqual(SETTING_FIELD_FIELDS);
+    expect(manifest.settingKinds).toEqual(SETTING_FIELD_KINDS);
+  });
+
+  it('SandboxProviderSettingField has the seven declared fields; only key, label, kind required', () => {
+    const fields = topLevelMembers(interfaceBody(src, 'SandboxProviderSettingField'));
+    expect(fields.map((m) => m.name)).toEqual(SETTING_FIELD_FIELDS);
+    expect(fields.filter((m) => !m.optional).map((m) => m.name)).toEqual(['key', 'label', 'kind']);
+    const body = interfaceBody(src, 'SandboxProviderSettingField');
+    const kinds = [...(/kind:([^;]*);/.exec(body)?.[1] ?? '').matchAll(/'([a-z]+)'/g)].map(
+      (m) => m[1],
+    );
+    expect(kinds).toEqual(SETTING_FIELD_KINDS);
+  });
+
+  it('the registry takes registration options as an optional third argument (additive)', () => {
+    const reg = interfaceBody(src, 'SandboxProviderRegistry');
+    expect(reg).toMatch(/registration\?: SandboxProviderRegistration/);
+    expect(
+      topLevelMembers(reg)
+        .filter((m) => !m.optional)
+        .map((m) => m.name),
+    ).toEqual(['register', 'unregister', 'get', 'list']);
   });
 });
 

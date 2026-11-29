@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import {
   type NewSandboxRow,
   newRow,
+  type ProviderProbeResult,
   type SandboxEvent,
   type SandboxInterval,
   SandboxIntervalOpenError,
@@ -26,7 +27,7 @@ import {
 } from '@ethosagent/execution-sandbox';
 import Database, { migrate } from '@ethosagent/sqlite';
 import type { HibernateMode } from '@ethosagent/types';
-import { SANDBOX_LEDGER_SCHEMA, SANDBOX_LEDGER_VERSION } from './schema';
+import { SANDBOX_LEDGER_MIGRATIONS, SANDBOX_LEDGER_SCHEMA, SANDBOX_LEDGER_VERSION } from './schema';
 
 export { SANDBOX_LEDGER_SCHEMA, SANDBOX_LEDGER_VERSION } from './schema';
 
@@ -149,6 +150,7 @@ export class SQLiteSandboxLedger implements SandboxLedgerPort {
       name: 'sandbox-ledger',
       targetVersion: SANDBOX_LEDGER_VERSION,
       baseline: SANDBOX_LEDGER_SCHEMA,
+      migrations: SANDBOX_LEDGER_MIGRATIONS,
     });
   }
 
@@ -433,5 +435,20 @@ export class SQLiteSandboxLedger implements SandboxLedgerPort {
           ORDER BY created_at, _row`,
     ).all(now, ...p.params) as DbRow[];
     return rows.map(toRow);
+  }
+
+  providerProbe(provider: string, version: string): ProviderProbeResult | null {
+    const r = this.q('SELECT result FROM provider_probes WHERE provider = ? AND version = ?').get(
+      provider,
+      version,
+    ) as { result: string } | undefined;
+    return r ? (JSON.parse(r.result) as ProviderProbeResult) : null;
+  }
+
+  recordProviderProbe(result: ProviderProbeResult): void {
+    this.q(
+      `INSERT OR REPLACE INTO provider_probes (provider, version, status, ran_at, result)
+         VALUES (?, ?, ?, ?, ?)`,
+    ).run(result.provider, result.version, result.status, result.ranAt, JSON.stringify(result));
   }
 }

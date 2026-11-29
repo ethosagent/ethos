@@ -17,6 +17,8 @@ const SCAN = [
 const ALLOWED = new Set([
   'extensions/execution-sandbox/src/manager.ts',
   'extensions/execution-sandbox/src/conformance.ts',
+  // A pass-through view (capabilities and probe tags only); the manager is still its only caller.
+  'extensions/execution-sandbox/src/effective-provider.ts',
 ]);
 const LIFECYCLE = /\b\w*provider\??\.(create|hibernate|restore|destroy|snapshot)\s*\??\.?\(/i;
 

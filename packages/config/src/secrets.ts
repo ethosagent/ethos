@@ -181,7 +181,9 @@ const INDEXED_SECRET_REFS: ReadonlyArray<{
   },
   {
     // O5: a sandbox provider's credential lives at `execution/<provider>/<snake_case field>`.
-    re: /^execution\.sandbox\.providers\.([a-z0-9-]+(?:\/[a-z0-9-]+)?)\.(apiKey|token|tokenId|tokenSecret|accessKeyId|secretAccessKey|sessionToken|apiToken)$/,
+    // A plugin provider's (`<pluginId>/<name>`) secret fields are its own declaration, so they
+    // are not named here: `secretRefForConfigKey` returns null for them (above).
+    re: /^execution\.sandbox\.providers\.([a-z0-9-]+)\.(apiKey|token|tokenId|tokenSecret|accessKeyId|secretAccessKey|sessionToken|apiToken)$/,
     ref: (m) => `execution/${m[1]}/${(m[2] ?? '').replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`,
   },
   {
@@ -212,6 +214,10 @@ export function secretRefForConfigKey(key: string, ctx: SecretRefContext = {}): 
   // `toolSettings.<id>.web_search.secret` is a secret NAME, not a value
   // (WebSearchToolSetting) — externalizing it would break the binding.
   if (key.startsWith('toolSettings.')) return null;
+  // A plugin sandbox provider's keys (plan 08 Task 3.4): only its declared fields know which one
+  // is a secret, so the writer that has the declaration vaults it and writes the reference
+  // (apps/web-api `setExecutionSandbox`); nothing here may vault a plain plugin field.
+  if (/^execution\.sandbox\.providers\.[a-z0-9-]+\/[a-z0-9-]+\./.test(key)) return null;
   if (key === 'apiKey') return `providers/${ctx.provider ?? 'default'}/apiKey`;
   const chain = key.match(/^providers\.(\d+)\.apiKey$/);
   if (chain?.[1] !== undefined) {

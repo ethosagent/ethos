@@ -68,3 +68,26 @@ describe('estimateComputeCost (plan 07 D14, plan 08 Task 0.8)', () => {
     expect(seen).toHaveBeenCalledWith('acme/cloud');
   });
 });
+
+describe('a plugin-declared rate (plan 08 Task 3.6)', () => {
+  const declared = { vcpuSecondUsd: 0.00001, gibSecondUsd: 0.000002 };
+
+  it('prices a provider the table does not list', () => {
+    const est = estimateComputeCost('sandbox-example/local', shape, declared);
+    expect(est.basis).toBe('priced');
+    expect(est.costUsd).toBeCloseTo((2 * 0.00001 + 4 * 0.000002) * 3600, 10);
+  });
+
+  it('never overrides a first-party row', () => {
+    expect(
+      estimateComputeCost('e2b', shape, { vcpuSecondUsd: 1, gibSecondUsd: 1 }).costUsd,
+    ).toBeCloseTo(0.1656, 10);
+  });
+
+  it('without one, a plugin provider stays unknown at $0', () => {
+    expect(estimateComputeCost('sandbox-example/local', shape)).toEqual({
+      costUsd: 0,
+      basis: 'unknown',
+    });
+  });
+});

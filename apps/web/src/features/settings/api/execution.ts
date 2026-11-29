@@ -4,6 +4,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { rpc } from '../../../rpc';
+import { pluginKeys } from '../../plugins/api/keys';
 
 export const executionKeys = {
   all: () => ['execution'] as const,
@@ -45,5 +46,14 @@ export function useSandboxProviders() {
     queryKey: executionKeys.sandboxProviders(),
     queryFn: () => rpc.execution.sandboxProviders(),
     refetchOnMount: 'always',
+  });
+}
+
+/** Installed plugin ids, for the trusted-plugins picker (same query as the Plugins page). */
+export function useInstalledPluginIds() {
+  return useQuery({
+    queryKey: pluginKeys.list(),
+    queryFn: () => rpc.plugins.list(),
+    select: (d) => d.plugins.map((p) => p.id),
   });
 }

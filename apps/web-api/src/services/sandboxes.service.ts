@@ -19,7 +19,7 @@ import {
   sandboxProviderNames,
   showWorkspace,
 } from '@ethosagent/wiring';
-import { sandboxCatalogOptions } from './sandbox-providers.service';
+import { sandboxCatalogOptions, toWire } from './sandbox-providers.service';
 import type { SandboxRuntimeSource } from './sandbox-runtime';
 
 // The web `sandboxes.*` RPC and `/sse/sandboxes/:key/activity` (plan 08 Task 1.5.4, S17).
@@ -162,7 +162,13 @@ export class SandboxesService {
       catalog,
       rt,
     });
-    return { live: borrowed !== undefined, ...report };
+    // Readonly region lists onto the wire shape (`toWire`), the same as `execution.sandboxProviders`.
+    const providers = report.providers.map(({ declared, effective, ...p }) => ({
+      ...p,
+      ...(declared ? { declared: toWire(declared) } : {}),
+      ...(effective ? { effective: toWire(effective) } : {}),
+    }));
+    return { live: borrowed !== undefined, ...report, providers };
   }
 
   /** The activity stream for one key (the SSE route), with the bound values resolved once. */

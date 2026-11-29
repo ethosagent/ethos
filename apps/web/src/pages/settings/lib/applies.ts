@@ -127,6 +127,8 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   ...Object.fromEntries(
     sandboxProviderFieldRefs().map((f) => [f.formName, 'gateway-restart' as const]),
   ),
+  'executionSandbox.probe': 'gateway-restart',
+  'executionSandbox.providers.<pluginId>/<name>.<key>': 'gateway-restart',
   'executionSandbox.region': 'gateway-restart',
   'executionSandbox.remote': 'gateway-restart',
   'executionSandbox.retainHours': 'live',
@@ -137,6 +139,7 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   'executionSandbox.seed.tokenSecret': 'gateway-restart',
   'executionSandbox.seed.url': 'gateway-restart',
   'executionSandbox.snapshotTtlHours': 'live',
+  'executionSandbox.trustedPlugins': 'gateway-restart',
   'executionSandbox.template': 'gateway-restart',
   'executionSandbox.workloads': 'gateway-restart',
   'executionSsh.host': 'gateway-restart',

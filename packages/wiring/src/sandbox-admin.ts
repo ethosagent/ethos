@@ -24,11 +24,12 @@
 //     activity-feed.ts, `redactString`), so this is a second pass for a value
 //     bound after the line was recorded.
 
-import type { ResolvedSandboxConfig } from '@ethosagent/config';
+import { type ResolvedSandboxConfig, sandboxPluginOf } from '@ethosagent/config';
 import {
   type ActivityReader,
   acceptsUnfilteredEgress,
   createSandboxInspector,
+  type ProviderProbeResult,
   SANDBOX_WORKSPACE_ROOT,
   type SandboxActivityEvent,
   type SandboxLifecycleManager,
@@ -37,7 +38,12 @@ import {
   scrubbedActivity,
 } from '@ethosagent/execution-sandbox';
 import { planInspect, type SandboxInspectOutcome } from '@ethosagent/tools-sandbox';
-import type { SandboxWorkloadKind, SecretsResolver } from '@ethosagent/types';
+import type {
+  SandboxCapabilities,
+  SandboxProviderPricing,
+  SandboxWorkloadKind,
+  SecretsResolver,
+} from '@ethosagent/types';
 import { workloadKindOf } from '@ethosagent/types';
 import type { SandboxCatalogItem, SandboxRuntime } from './compose-sandbox';
 
@@ -261,6 +267,16 @@ export interface SandboxProviderHealth {
   snapshotsNeverExpire?: boolean;
   /** Warnings an operator must see (`providerHealthNotes`): unenforced egress, not offered, not live-verified. */
   notes?: string[];
+  /** Plan 08 Wave 3: where the provider comes from and whether the plugin trust gate passes it. */
+  source?: SandboxCatalogItem['source'];
+  trusted?: boolean;
+  /** The adapter's declared capabilities and those left after the stored probe. */
+  declared?: SandboxCapabilities;
+  effective?: SandboxCapabilities;
+  /** The stored startup probe; `pending` when it applies and has not run; absent when it does not apply. */
+  probe?: ProviderProbeResult | 'pending';
+  /** A plugin provider's compute rate: its own declaration, or `unknown` ($0, reported). */
+  pricing?: { basis: 'plugin-declared'; rate: SandboxProviderPricing } | { basis: 'unknown' };
 }
 
 /**
@@ -275,10 +291,23 @@ export function providerHealthNotes(
   entry: Pick<
     SandboxCatalogItem,
     'name' | 'capabilities' | 'offered' | 'liveVerified' | 'configError'
-  >,
+  > &
+    Partial<
+      Pick<SandboxCatalogItem, 'trusted' | 'probe' | 'probed' | 'unclaimedKeys' | 'settingErrors'>
+    >,
   providerConfig: Readonly<Record<string, string>> | undefined,
 ): string[] {
   const notes: string[] = [];
+  if (entry.trusted === false) {
+    notes.push(
+      `plugin not trusted: add '${sandboxPluginOf(entry.name)}' to execution.sandbox.trustedPlugins (exec refused)`,
+    );
+  }
+  notes.push(...probeNotes(entry));
+  for (const key of entry.unclaimedKeys ?? []) {
+    notes.push(`unclaimed key ${key}: not a setting this provider declares; ignored`);
+  }
+  for (const e of entry.settingErrors ?? []) notes.push(`setting refused: ${e}`);
   if (entry.configError !== undefined) notes.push(`config refused: ${entry.configError}`);
   if (entry.capabilities.egress === 'none') {
     notes.push(
@@ -294,6 +323,22 @@ export function providerHealthNotes(
   }
   if (!entry.liveVerified) notes.push('not live-verified against the real provider');
   return notes;
+}
+
+/** What the startup probe says about a provider, as operator notes (plan 08 S13). */
+function probeNotes(entry: Partial<Pick<SandboxCatalogItem, 'trusted' | 'probe' | 'probed'>>) {
+  const p = entry.probe;
+  if (!entry.probed || entry.trusted === false) return [];
+  if (!p) return ['startup capability probe has not run yet (it runs at the next start)'];
+  if (p.status === 'failed') {
+    return [
+      `startup probe FAILED at ${p.failure?.step}: ${p.failure?.error}; not offered (exec refused)`,
+    ];
+  }
+  return p.findings.map(
+    (f) =>
+      `probe downgraded ${f.capability}: declared ${String(f.declared)}, effective ${String(f.effective)} (${f.reason})`,
+  );
 }
 
 /** The doctor sandbox section (`ethos doctor`) and `sandboxes.health`. */
@@ -351,25 +396,38 @@ export async function sandboxHealth(input: {
     const pinnable =
       regions === 'operator' || (Array.isArray(regions) && regions.includes(cfg.region ?? ''));
     const m = metrics.get(name);
-    providers.push({
+    const health: SandboxProviderHealth = {
       name,
       registered: true,
       available: entry.available,
       ...(m ? { metrics: m } : {}),
       snapshotsNeverExpire: entry.capabilities.snapshotTtlMs === null,
       notes: providerHealthNotes(entry, cfg.providers[name]),
+      source: entry.source,
+      trusted: entry.trusted,
+      declared: entry.declared,
+      effective: entry.capabilities,
+      ...(entry.probed ? { probe: entry.probe ?? 'pending' } : {}),
+      ...(entry.source === 'plugin'
+        ? {
+            pricing: entry.pricing
+              ? { basis: 'plugin-declared' as const, rate: entry.pricing }
+              : { basis: 'unknown' as const },
+          }
+        : {}),
       credentials: 'none required',
       region:
         cfg.region === undefined
           ? 'not pinned'
           : `${cfg.region}: ${pinnable ? 'supported' : 'NOT supported (exec refused)'}`,
-    });
+    };
+    providers.push(health);
     if (rt?.known(name)) {
       sweeps.push(
-        rt
-          .orphanReaperFor(name)
-          .then((r) => r.sweep({ dryRun: true }))
-          .then((plan) => plan.destroyOrphans.length),
+        isolated(health, 'orphan check', 0, async () => {
+          const plan = await (await rt.orphanReaperFor(name)).sweep({ dryRun: true });
+          return plan.destroyOrphans.length;
+        }),
       );
     }
   }
@@ -379,6 +437,25 @@ export async function sandboxHealth(input: {
     (r) => r.state === 'lost' && workloadKindOf(r.workspaceKey) === 'goals',
   ).length;
   return { ...empty, shown: true, providers, rowsByState, orphans, lostGoals };
+}
+
+/**
+ * One provider call in the health report, isolated: a provider that throws (a plugin's server
+ * down) adds a `<what> failed` note to its own row and answers `fallback`, so it cannot take the
+ * report down.
+ */
+async function isolated<T>(
+  health: SandboxProviderHealth,
+  what: string,
+  fallback: T,
+  call: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await call();
+  } catch (err) {
+    health.notes?.push(`${what} failed: ${String(err)}`);
+    return fallback;
+  }
 }
 
 /** The runtime's feed as every edge consumer reads it: scrubbed with the bound values (once). */

@@ -1,4 +1,9 @@
-import type { SandboxProviderFactory, SandboxProviderRegistry } from '@ethosagent/types';
+import type {
+  SandboxProviderFactory,
+  SandboxProviderOptions,
+  SandboxProviderRegistration,
+  SandboxProviderRegistry,
+} from '@ethosagent/types';
 
 /**
  * The plugin namespacing rule: a bare `name` becomes `<pluginId>/<name>`; a
@@ -18,24 +23,31 @@ export function qualifyPluginName(pluginId: string, label: string, name: string)
 }
 
 /**
- * `EthosPluginApi.registerSandboxProvider` (plan 08 Task 0.3). Registers the
- * factory under its qualified name and returns that name so the caller can
- * unregister it on unload. Throws when the host wiring exposed no registry: a
+ * `EthosPluginApi.registerSandboxProvider` (plan 08 Tasks 0.3, 3.4). Registers the
+ * factory under its qualified name, with its declared settings, pricing and the
+ * plugin's package version (the registry refuses a bad declaration:
+ * `DefaultSandboxProviderRegistry.register`), and returns that name so the caller can
+ * unregister it on unload. Registration never checks trust: the gate runs when a
+ * provider is resolved (`guardedSandboxProviderRegistry`, packages/wiring). Throws when the host wiring exposed no registry: a
  * first-party activation and an isolated plugin host refuse the method before
  * it gets here (`activate-first-party.ts`, `plugin-host/src/child/registries.ts`).
  */
 export function registerSandboxProvider(
-  pluginId: string,
+  at: { pluginId: string; version?: string | undefined },
   registry: SandboxProviderRegistry | undefined,
-  name: string,
-  factory: SandboxProviderFactory,
+  [name, factory, opts]: [string, SandboxProviderFactory, SandboxProviderOptions?],
 ): string {
+  const { pluginId } = at;
   if (!registry) {
     throw new Error(
       `Plugin "${pluginId}" called registerSandboxProvider but the host wiring did not expose a SandboxProviderRegistry.`,
     );
   }
   const qualifiedName = qualifyPluginName(pluginId, 'sandbox provider', name);
-  registry.register(qualifiedName, factory);
+  const registration: SandboxProviderRegistration = {
+    ...opts,
+    ...(at.version !== undefined ? { version: at.version } : {}),
+  };
+  registry.register(qualifiedName, factory, registration);
   return qualifiedName;
 }

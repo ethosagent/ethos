@@ -782,6 +782,260 @@
               "credentials": {
                 "type": "string"
               },
+              "declared": {
+                "additionalProperties": false,
+                "properties": {
+                  "credentialProxy": {
+                    "type": "boolean"
+                  },
+                  "egress": {
+                    "enum": [
+                      "none",
+                      "onoff",
+                      "cidr",
+                      "domain",
+                      "cidr+domain"
+                    ],
+                    "type": "string"
+                  },
+                  "egressLive": {
+                    "type": "boolean"
+                  },
+                  "fork": {
+                    "type": "boolean"
+                  },
+                  "gpu": {
+                    "type": "boolean"
+                  },
+                  "hibernate": {
+                    "enum": [
+                      "none",
+                      "filesystem",
+                      "memory"
+                    ],
+                    "type": "string"
+                  },
+                  "idleBackstop": {
+                    "enum": [
+                      "pause",
+                      "stop",
+                      "terminate",
+                      "none"
+                    ],
+                    "type": "string"
+                  },
+                  "maxSessionMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "ports": {
+                    "enum": [
+                      "none",
+                      "tunnel",
+                      "public-url"
+                    ],
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "regions": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "enum": [
+                          "unpinnable",
+                          "operator"
+                        ],
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "resumeIdentity": {
+                    "enum": [
+                      "same",
+                      "new"
+                    ],
+                    "type": "string"
+                  },
+                  "selfHosted": {
+                    "type": "boolean"
+                  },
+                  "snapshot": {
+                    "type": "boolean"
+                  },
+                  "snapshotTtlMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stdin": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "hibernate",
+                  "resumeIdentity",
+                  "snapshotTtlMs",
+                  "snapshot",
+                  "egress",
+                  "egressLive",
+                  "stdin",
+                  "ports",
+                  "fork",
+                  "gpu",
+                  "regions",
+                  "selfHosted",
+                  "maxSessionMs",
+                  "idleBackstop",
+                  "credentialProxy"
+                ],
+                "type": "object"
+              },
+              "effective": {
+                "additionalProperties": false,
+                "properties": {
+                  "credentialProxy": {
+                    "type": "boolean"
+                  },
+                  "egress": {
+                    "enum": [
+                      "none",
+                      "onoff",
+                      "cidr",
+                      "domain",
+                      "cidr+domain"
+                    ],
+                    "type": "string"
+                  },
+                  "egressLive": {
+                    "type": "boolean"
+                  },
+                  "fork": {
+                    "type": "boolean"
+                  },
+                  "gpu": {
+                    "type": "boolean"
+                  },
+                  "hibernate": {
+                    "enum": [
+                      "none",
+                      "filesystem",
+                      "memory"
+                    ],
+                    "type": "string"
+                  },
+                  "idleBackstop": {
+                    "enum": [
+                      "pause",
+                      "stop",
+                      "terminate",
+                      "none"
+                    ],
+                    "type": "string"
+                  },
+                  "maxSessionMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "ports": {
+                    "enum": [
+                      "none",
+                      "tunnel",
+                      "public-url"
+                    ],
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "regions": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "enum": [
+                          "unpinnable",
+                          "operator"
+                        ],
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "resumeIdentity": {
+                    "enum": [
+                      "same",
+                      "new"
+                    ],
+                    "type": "string"
+                  },
+                  "selfHosted": {
+                    "type": "boolean"
+                  },
+                  "snapshot": {
+                    "type": "boolean"
+                  },
+                  "snapshotTtlMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stdin": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "hibernate",
+                  "resumeIdentity",
+                  "snapshotTtlMs",
+                  "snapshot",
+                  "egress",
+                  "egressLive",
+                  "stdin",
+                  "ports",
+                  "fork",
+                  "gpu",
+                  "regions",
+                  "selfHosted",
+                  "maxSessionMs",
+                  "idleBackstop",
+                  "credentialProxy"
+                ],
+                "type": "object"
+              },
               "metrics": {
                 "additionalProperties": false,
                 "properties": {
@@ -845,6 +1099,161 @@
                 },
                 "type": "array"
               },
+              "pricing": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "basis": {
+                        "const": "plugin-declared",
+                        "type": "string"
+                      },
+                      "rate": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "asOf": {
+                            "type": "string"
+                          },
+                          "gibSecondUsd": {
+                            "type": "number"
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "vcpuSecondUsd": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "vcpuSecondUsd",
+                          "gibSecondUsd",
+                          "source",
+                          "asOf"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "basis",
+                      "rate"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "basis": {
+                        "const": "unknown",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "basis"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "probe": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "failure": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "error": {
+                            "type": "string"
+                          },
+                          "step": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "step",
+                          "error"
+                        ],
+                        "type": "object"
+                      },
+                      "findings": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "capability": {
+                              "enum": [
+                                "hibernate",
+                                "egress",
+                                "stdin"
+                              ],
+                              "type": "string"
+                            },
+                            "declared": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "effective": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "capability",
+                            "declared",
+                            "effective",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "provider": {
+                        "type": "string"
+                      },
+                      "ranAt": {
+                        "type": "number"
+                      },
+                      "status": {
+                        "enum": [
+                          "passed",
+                          "downgraded",
+                          "failed"
+                        ],
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "version",
+                      "ranAt",
+                      "status",
+                      "findings"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "const": "pending",
+                    "type": "string"
+                  }
+                ]
+              },
               "region": {
                 "type": "string"
               },
@@ -852,6 +1261,17 @@
                 "type": "boolean"
               },
               "snapshotsNeverExpire": {
+                "type": "boolean"
+              },
+              "source": {
+                "enum": [
+                  "builtin",
+                  "dev",
+                  "plugin"
+                ],
+                "type": "string"
+              },
+              "trusted": {
                 "type": "boolean"
               }
             },

@@ -134,7 +134,9 @@ const METRICS = {
   seedSnapshots: 5,
 };
 
-const provider = (over: Partial<SandboxProviderView['capabilities']>): SandboxProviderView => ({
+const providerBase = (
+  over: Partial<SandboxProviderView['capabilities']>,
+): Omit<SandboxProviderView, 'declared' | 'trusted' | 'probed'> => ({
   name: 'x',
   available: true,
   source: 'builtin',
@@ -161,6 +163,10 @@ const provider = (over: Partial<SandboxProviderView['capabilities']>): SandboxPr
     ...over,
   },
 });
+const provider = (over: Partial<SandboxProviderView['capabilities']>): SandboxProviderView => {
+  const v = providerBase(over);
+  return { ...v, trusted: true, probed: false, declared: v.capabilities };
+};
 
 describe('the reuse toggle follows the snapshot capability', () => {
   it('is enabled for a provider that can snapshot and hibernate', () => {

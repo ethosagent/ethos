@@ -43,6 +43,7 @@ export type {
   SandboxProviderEntry,
 } from './routes/backup-execution';
 export {
+  pluginFieldSpec,
   SandboxActivityBufferLines,
   SandboxBounds,
   SandboxDomainRegex,
@@ -114,6 +115,12 @@ export {
   type ModelRegistryWriteResult,
 } from './routes/models';
 export type { DockerAbsentWire, ExecutionPostureWire } from './routes/personalities';
+export {
+  SandboxPricingSchema,
+  SandboxProbeSchema,
+  type SandboxSettingField,
+  SandboxSettingFieldSchema,
+} from './routes/sandbox-provider-schemas';
 export {
   type SandboxActivityEvent,
   SandboxActivityEventSchema,

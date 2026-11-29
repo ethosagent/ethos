@@ -65,6 +65,11 @@ describe('config.get executionSandbox', () => {
       providers: { e2b: { domain: 'e2b.eu.example', template: null } },
       providerPreviews: { e2b: { apiKey: 'e2b…abcd' } },
       workloads: ['goals', 'chat'],
+      trustedPlugins: ['acme'],
+      probe: false,
+      providerSettings: {
+        'acme/cloud': [{ key: 'tier', label: 'Tier', kind: 'select', options: ['a', 'b'] }],
+      },
       activity: { bufferLines: 500 },
       seed: {
         url: 'https://github.com/acme/app.git',
@@ -205,6 +210,9 @@ describe('execution.sandboxProviders', () => {
           name: 'fake',
           available: true,
           capabilities: CAPS,
+          declared: CAPS,
+          trusted: true,
+          probed: false,
           source: 'dev',
           offered: true,
           liveVerified: true,
@@ -221,6 +229,9 @@ describe('execution.sandboxProviders', () => {
         name: 'fake',
         available: true,
         capabilities: CAPS,
+        declared: CAPS,
+        trusted: true,
+        probed: false,
         source: 'dev',
         offered: true,
         liveVerified: true,
@@ -237,6 +248,9 @@ describe('execution.sandboxProviders', () => {
           name: 'x',
           available: false,
           capabilities: { ...CAPS, regions },
+          declared: { ...CAPS, regions },
+          trusted: true,
+          probed: false,
           source: 'builtin',
           offered: true,
           liveVerified: false,
@@ -245,5 +259,36 @@ describe('execution.sandboxProviders', () => {
       ];
       expect(providersOut.parse(value)).toEqual(value);
     }
+  });
+
+  it('round-trips a plugin entry: probe, declared beside effective, settings and pricing (Wave 3)', () => {
+    const value = [
+      {
+        name: 'acme/cloud',
+        available: true,
+        capabilities: { ...CAPS, hibernate: 'filesystem' },
+        declared: { ...CAPS, hibernate: 'memory' },
+        source: 'plugin',
+        offered: true,
+        liveVerified: false,
+        trusted: true,
+        probed: true,
+        version: '1.0.0',
+        probe: {
+          provider: 'acme/cloud',
+          version: '1.0.0',
+          ranAt: 1,
+          status: 'downgraded',
+          findings: [
+            { capability: 'hibernate', declared: 'memory', effective: 'filesystem', reason: 'r' },
+          ],
+        },
+        settings: [{ key: 'token', label: 'Token', kind: 'secret' }],
+        pricing: { vcpuSecondUsd: 0.1, gibSecondUsd: 0.01, source: 's', asOf: '2026-11-29' },
+        unclaimedKeys: ['execution.sandbox.providers.acme/cloud.x'],
+        metrics: METRICS,
+      },
+    ];
+    expect(providersOut.parse(value)).toEqual(value);
   });
 });

@@ -1,5 +1,10 @@
 import { oc } from '@orpc/contract';
 import { z } from 'zod';
+import {
+  SandboxCapabilitiesSchema,
+  SandboxPricingSchema,
+  SandboxProbeSchema,
+} from './sandbox-provider-schemas';
 
 // ---------------------------------------------------------------------------
 // Sandboxes (plan 08-sandbox-providers Task 1.5.4, S17): the web twin of
@@ -217,6 +222,20 @@ const SandboxesHealthOutput = z.object({
       snapshotsNeverExpire: z.boolean().optional(),
       /** Operator warnings (`providerHealthNotes`, packages/wiring): unenforced egress, not offered, not live-verified. */
       notes: z.array(z.string()).optional(),
+      /** Plan 08 Wave 3, the same rows `ethos doctor` prints: source, trust, declared vs effective. */
+      source: z.enum(['builtin', 'dev', 'plugin']).optional(),
+      trusted: z.boolean().optional(),
+      declared: SandboxCapabilitiesSchema.optional(),
+      effective: SandboxCapabilitiesSchema.optional(),
+      /** The stored startup probe; `pending` when it applies and has not run yet. */
+      probe: z.union([SandboxProbeSchema, z.literal('pending')]).optional(),
+      /** A plugin provider's rate: its own declaration, or `unknown` ($0). */
+      pricing: z
+        .discriminatedUnion('basis', [
+          z.object({ basis: z.literal('plugin-declared'), rate: SandboxPricingSchema }),
+          z.object({ basis: z.literal('unknown') }),
+        ])
+        .optional(),
     }),
   ),
   rowsByState: z.record(z.string(), z.number()),

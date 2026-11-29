@@ -14,13 +14,14 @@
 
 import {
   type SandboxProviderFieldSpec,
-  SandboxProviderFields,
+  type SandboxSettingField,
   sandboxProviderFieldValueError,
 } from '@ethosagent/web-contracts';
 import { Alert, Button, Form, Input, Select, Switch, Tag } from 'antd';
+import { formatRateUsd as usd } from '../../../lib/usage-format';
 import { SettingRow } from '../components/setting-row';
 import type { FormShape } from '../lib/form-shape';
-import type { SandboxProviderView } from '../lib/sandbox';
+import { type SandboxProviderView, sandboxFieldTable } from '../lib/sandbox';
 import {
   fieldDisabled,
   SANDBOX_PROVIDER_LABELS,
@@ -30,11 +31,27 @@ import {
 
 const NO_BOTTOM = { marginBottom: 0 } as const;
 
-function refOf(provider: string, field: string): SandboxProviderFieldRef | undefined {
-  return sandboxProviderFieldRefs().find((f) => f.provider === provider && f.field === field);
+type ProviderSettings = Readonly<Record<string, readonly SandboxSettingField[]>>;
+
+function refOf(
+  provider: string,
+  field: string,
+  providerSettings: ProviderSettings,
+): SandboxProviderFieldRef | undefined {
+  return sandboxProviderFieldRefs(providerSettings).find(
+    (f) => f.provider === provider && f.field === field,
+  );
 }
 
-function SecretField({ provider, field }: { provider: string; field: string }) {
+function SecretField({
+  provider,
+  field,
+  providerSettings,
+}: {
+  provider: string;
+  field: string;
+  providerSettings: ProviderSettings;
+}) {
   const form = Form.useFormInstance<FormShape>();
   const value = Form.useWatch(['executionSandbox', 'providers'], form)?.[provider]?.[field];
   const preview = Form.useWatch(['executionSandbox', 'providerPreviews'], form)?.[provider]?.[
@@ -42,7 +59,7 @@ function SecretField({ provider, field }: { provider: string; field: string }) {
   ];
   const set = (v: string | null) =>
     form.setFieldValue(['executionSandbox', 'providers', provider, field], v);
-  const ref = refOf(provider, field);
+  const ref = refOf(provider, field, providerSettings);
   if (!ref) return null;
   const removed = value === null;
   return (
@@ -91,12 +108,14 @@ function PlainField({
   provider,
   field,
   view,
+  providerSettings,
 }: {
   provider: string;
   field: string;
   view: SandboxProviderView | undefined;
+  providerSettings: ProviderSettings;
 }) {
-  const ref = refOf(provider, field);
+  const ref = refOf(provider, field, providerSettings);
   if (!ref) return null;
   const disabled = fieldDisabled(ref.spec, view?.capabilities);
   const path = ['executionSandbox', 'providers', provider, field];
@@ -157,24 +176,75 @@ function PlainField({
   );
 }
 
-export function ProviderSection({
+/** The plugin-declared intro: tag, trust, unclaimed keys, setting errors and the compute rate. */
+function PluginIntro({
   provider,
   available,
 }: {
   provider: string;
   available: SandboxProviderView | undefined;
 }) {
-  const fields: Readonly<Record<string, SandboxProviderFieldSpec>> =
-    SandboxProviderFields[provider] ?? {};
-  const labels = SANDBOX_PROVIDER_LABELS[provider];
+  const pluginId = provider.split('/')[0] ?? provider;
+  const pricing = available?.pricing;
   return (
     <>
       <div className="settings-execution-help">
-        {labels ? `${labels.title}: ${labels.intro}` : provider}
-        {available && !available.available && labels ? ` ${labels.unavailable}` : ''}{' '}
-        {available && !available.liveVerified ? <Tag>not live-verified</Tag> : null}
-        {available && !available.offered ? <Tag color="warning">not offered yet</Tag> : null}
+        <code>{provider}</code> <Tag>plugin-declared</Tag>{' '}
+        {available?.trusted === false ? <Tag color="warning">not trusted</Tag> : null}
+        {pricing
+          ? `Compute rate (plugin-declared): ${usd(pricing.vcpuSecondUsd)} per vCPU-second, ${usd(pricing.gibSecondUsd)} per GiB-second — ${pricing.source}, ${pricing.asOf}`
+          : 'Compute rate: unknown (no rate declared; spend counts as $0)'}
       </div>
+      {available?.trusted === false ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={`${provider} is not trusted`}
+          description={`Plugin ${pluginId} is not in Trusted plugins (execution.sandbox.trustedPlugins), so this provider is refused. Add ${pluginId} to the list above.`}
+          style={{ marginBottom: 12 }}
+        />
+      ) : null}
+      {(available?.unclaimedKeys ?? []).map((k) => (
+        <Alert
+          key={`unclaimed:${k}`}
+          type="warning"
+          showIcon
+          message={`unclaimed: ${k} is not a setting this provider declares; it is ignored`}
+          style={{ marginBottom: 12 }}
+        />
+      ))}
+      {(available?.settingErrors ?? []).map((e) => (
+        <Alert key={`error:${e}`} type="error" showIcon message={e} style={{ marginBottom: 12 }} />
+      ))}
+    </>
+  );
+}
+
+export function ProviderSection({
+  provider,
+  available,
+  providerSettings = {},
+}: {
+  provider: string;
+  available: SandboxProviderView | undefined;
+  providerSettings?: ProviderSettings;
+}) {
+  const fields: Readonly<Record<string, SandboxProviderFieldSpec>> =
+    sandboxFieldTable(providerSettings)[provider] ?? {};
+  const labels = SANDBOX_PROVIDER_LABELS[provider];
+  const plugin = providerSettings[provider] !== undefined;
+  return (
+    <>
+      {plugin ? (
+        <PluginIntro provider={provider} available={available} />
+      ) : (
+        <div className="settings-execution-help">
+          {labels ? `${labels.title}: ${labels.intro}` : provider}
+          {available && !available.available && labels ? ` ${labels.unavailable}` : ''}{' '}
+          {available && !available.liveVerified ? <Tag>not live-verified</Tag> : null}
+          {available && !available.offered ? <Tag color="warning">not offered yet</Tag> : null}
+        </div>
+      )}
       {available?.configError ? (
         <Alert
           type="error"
@@ -195,9 +265,20 @@ export function ProviderSection({
       ) : null}
       {Object.entries(fields).map(([field, spec]) =>
         spec.secret ? (
-          <SecretField key={field} provider={provider} field={field} />
+          <SecretField
+            key={field}
+            provider={provider}
+            field={field}
+            providerSettings={providerSettings}
+          />
         ) : (
-          <PlainField key={field} provider={provider} field={field} view={available} />
+          <PlainField
+            key={field}
+            provider={provider}
+            field={field}
+            view={available}
+            providerSettings={providerSettings}
+          />
         ),
       )}
     </>

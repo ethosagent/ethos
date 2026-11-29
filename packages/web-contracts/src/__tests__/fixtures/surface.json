@@ -349,8 +349,11 @@
     "SandboxDomainRegex",
     "SandboxEnvNameRegex",
     "SandboxMaxCostUsd",
+    "SandboxPricingSchema",
+    "SandboxProbeSchema",
     "SandboxProviderFields",
     "SandboxSeedDepth",
+    "SandboxSettingFieldSchema",
     "SandboxWorkloadKinds",
     "SessionCardSchema",
     "SessionDecisionSchema",
@@ -494,6 +497,7 @@
     "generatePersonalityMark",
     "pcm16FromBytes",
     "pcm16ToBytes",
+    "pluginFieldSpec",
     "sandboxProviderFieldValueError",
     "splitFrame",
     "teamRingArcs",
@@ -522,7 +526,7 @@
     "personalities": {
       "list": "213193b706e5d34b80dcad5c2eb7801401b0644ab6a63607337ff7b569d85225",
       "get": "a7454674bc76be9dabbce6c306de110713ded07cfc273f7f7b6e0d89baee989c",
-      "characterSheet": "3015e91459252ba02b7399bba1809be3149e73e237b1e1a370c3283b1a47e7eb",
+      "characterSheet": "a16baed576a2b26c2c652994f9e76eef0064693614669f27f39e2f28ff7df8e6",
       "create": "b2ab174f14e41dd759b966213275f20a504661900c411ba0c2812ced5c50846b",
       "update": "58c5140f1126ee051883fd41c3cce51dfbc9d87cbc2fd63c8fce23f5d82d64ef",
       "delete": "90bb444af3d086c55c2d9dcab7281502f571d4f8f45df333cc2ad19679990835",
@@ -580,8 +584,8 @@
       "namePersonality": "4810a2a6d80821dfa4de6ad1e24a498af01fa78e9e2c45c3e86008e45c400988"
     },
     "config": {
-      "get": "7c14840b3f370ebe6ba771065661a60945bc0c0bba98936642cf21e8b6eecc39",
-      "update": "02e48d36cdd67757ff6f77e16e11c200ec69393f356101d7800af108636178c1"
+      "get": "b230106cc53b06190c0ef62c3b84ce629190781b0daf36cbf02387da072fbd6b",
+      "update": "2b0908579e12fbc27c57e601018a68da210f67220f2d5329cce26611aadbf579"
     },
     "debug": {
       "chat": "e5425dec33917445ead78aca61fe1f98f67517b00e9987ccc15b3528f60fbfed"
@@ -954,7 +958,7 @@
     },
     "execution": {
       "probeSsh": "4475feef363bf126195c135a89036c247211af2023984658d91ca91b6f6664d3",
-      "sandboxProviders": "2082e698b2124dc82b7bb1a21ab19a083cb8ce7df5680b3572a0574bd1d60bb5"
+      "sandboxProviders": "53bc529c1163d6c8f68e8428e27474d195fe28ad8b755e4c5ddf3f1556ca83e7"
     },
     "sandboxes": {
       "list": "b08427226de80427f8f3af120fe37c3bd13307745b1a1f289b7515fe1de3b30e",
@@ -964,7 +968,7 @@
       "hibernate": "0f1d650c03c08b02f82f3b6e1ff74d530d79012bfa550bb5ac901dd7e40707bd",
       "destroy": "abbd9ab17a2330cddb6ca7f3c0ccaaf3039d4beb33a5cc7b1155184d873d1fba",
       "reapDryRun": "895990b3d028c06f02999b31704716222b3002d5bb1ec60fa0ca8cb8eee67877",
-      "health": "9f411852c6306744f12aeac1c79a72e4a29e40c7e24dd5689094a0afbbe7c36c"
+      "health": "46b9de916e205c85228f4b033cf2224c495c3da3814700b647d01e427d30d671"
     },
     "shares": {
       "preview": "a2c25875155efbb9e86024afccd1afb3b61465457a5a1d4df2c5b4e5a5bf7cb4",
@@ -1331,6 +1335,9 @@
     "RunUpdateEventSchema": "72dff64a3f5c144aa6d814b16ed7f5618d34e6b49fa76d06381e7ed3fe50453d",
     "RunnerCapabilitiesSchema": "3a8d039ac9d59bba1a574b5af5eb5c10bd55c896b858d715166383d1105f31c3",
     "SandboxActivityEventSchema": "3ee8f897ee4da605231fac0554a877bde7ce697c359c056f06e77320e804de2b",
+    "SandboxPricingSchema": "8bf114b9feedce6728232df18bc88bc0268a4404b53b65431f0a56d743e95da6",
+    "SandboxProbeSchema": "38ba46ce790d504e3dbeebbfcf9eb0d625de2c83e8137b673d040d3a881de8b0",
+    "SandboxSettingFieldSchema": "7787d508859040d4e2cedcd14b2063c0bf78d57dcd93503e9853e855e193e3dd",
     "SessionCardSchema": "05eaa2063c0f47088cdac298024cd8972313ab821b83e6912d60c34f44fd1e1c",
     "SessionDecisionSchema": "ba7f5cd7f0c35087ab510cea4724f33e492631cf4424d3a1ecea4d5ed4ab3d0d",
     "SessionSchema": "2f0b0ec0b5988ba577f08a140c81303c9a3b09f4d251645a37d1353c5580cf3f",

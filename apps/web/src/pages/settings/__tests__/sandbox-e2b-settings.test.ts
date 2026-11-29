@@ -103,7 +103,9 @@ describe('the E2B key is write-only', () => {
 
 describe('the region control follows E2B’s declared capability', () => {
   // E2B's declared values (`e2bCapabilities`, extensions/execution-e2b/src/map.ts).
-  const e2b = (regions: 'unpinnable' | 'operator'): SandboxProviderView => ({
+  const e2bBase = (
+    regions: 'unpinnable' | 'operator',
+  ): Omit<SandboxProviderView, 'declared' | 'trusted' | 'probed'> => ({
     name: 'e2b',
     available: true,
     source: 'builtin',
@@ -137,6 +139,10 @@ describe('the region control follows E2B’s declared capability', () => {
       credentialProxy: false,
     },
   });
+  const e2b = (regions: 'unpinnable' | 'operator'): SandboxProviderView => {
+    const v = e2bBase(regions);
+    return { ...v, trusted: true, probed: false, declared: v.capabilities };
+  };
 
   it('is disabled without a domain and enabled once a domain is saved', () => {
     expect(sandboxControlState(e2b('unpinnable')).regionDisabled).toBe(true);

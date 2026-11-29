@@ -1,5 +1,6 @@
 import type { SandboxesOutputs } from '@ethosagent/web-contracts';
 import type { CSSProperties } from 'react';
+import { formatRateUsd as usd } from '../../../lib/usage-format';
 
 export type SandboxHealthData = SandboxesOutputs['health'];
 type ProviderHealth = SandboxHealthData['providers'][number];
@@ -19,6 +20,33 @@ function availability(p: ProviderHealth): { text: string; color: string } {
 function metricsLine(m: NonNullable<ProviderHealth['metrics']>): string {
   const ms = (n: number | null) => (n === null ? '-' : `${Math.round(n)}`);
   return `restores ${m.restores} (p50 ${ms(m.restoreP50Ms)} / p95 ${ms(m.restoreP95Ms)} ms), pauseRefusals ${m.pauseRefusals}, downgrades ${m.downgrades}, seedSnapshots ${m.seedSnapshots}`;
+}
+
+/** Wave 3 lines, in the words `ethos doctor` prints (`wave3Lines`): trust, probe, findings, rate. */
+export function wave3Lines(p: ProviderHealth): string[] {
+  const out: string[] = [];
+  if (p.source === 'plugin') out.push(p.trusted ? 'plugin · trusted' : 'plugin · NOT trusted');
+  const probe = p.probe;
+  if (probe === 'pending') out.push('probe: pending (runs at the next start)');
+  else if (probe) {
+    out.push(`probe: ${probe.status} (v${probe.version}, ${new Date(probe.ranAt).toISOString()})`);
+    for (const f of probe.findings) {
+      out.push(
+        `${f.capability}: effective ${String(f.effective)} (declared ${String(f.declared)}) — ${f.reason}`,
+      );
+    }
+    if (probe.failure) out.push(`probe failed at ${probe.failure.step}: ${probe.failure.error}`);
+  }
+  const pricing = p.pricing;
+  if (pricing?.basis === 'plugin-declared') {
+    const r = pricing.rate;
+    out.push(
+      `pricing: plugin-declared ${usd(r.vcpuSecondUsd)}/vCPU-s, ${usd(r.gibSecondUsd)}/GiB-s (${r.source}, ${r.asOf})`,
+    );
+  } else if (pricing?.basis === 'unknown') {
+    out.push('pricing: unknown (no rate declared; spend counts as $0)');
+  }
+  return out;
 }
 
 /** One compact strip: providers, workspace counts, orphans, lost goals, dev-provider warning. */
@@ -47,6 +75,11 @@ export function SandboxHealth({ health }: { health: SandboxHealthData }) {
             {(p.notes ?? []).map((n) => (
               <div key={n} style={{ fontSize: 11, color: 'var(--warning)' }}>
                 ⚠ {n}
+              </div>
+            ))}
+            {wave3Lines(p).map((l) => (
+              <div key={l} style={{ ...MONO, fontSize: 11, color: 'var(--text-tertiary)' }}>
+                {l}
               </div>
             ))}
             {p.metrics ? (

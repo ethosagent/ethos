@@ -1,6 +1,11 @@
 import { ConsoleLogger } from '@ethosagent/logger';
-import type { SandboxCapabilities, SecretsResolver, Storage } from '@ethosagent/types';
-import type { SandboxProviderEntry } from '@ethosagent/web-contracts';
+import type {
+  SandboxCapabilities,
+  SandboxProviderSettingField,
+  SecretsResolver,
+  Storage,
+} from '@ethosagent/types';
+import type { SandboxProviderEntry, SandboxSettingField } from '@ethosagent/web-contracts';
 import {
   devSandboxProvidersFromEnv,
   type SandboxCatalogItem,
@@ -26,8 +31,13 @@ export type SandboxCatalogSource = () => Promise<readonly SandboxCatalogEntry[]>
 export const emptySandboxCatalog: SandboxCatalogSource = async () => [];
 
 /** `SandboxCapabilities` onto the wire shape; the typed assignment fails to compile if a field is missing. */
-function toWire(c: SandboxCapabilities): SandboxProviderEntry['capabilities'] {
+export function toWire(c: SandboxCapabilities): SandboxProviderEntry['capabilities'] {
   return { ...c, regions: typeof c.regions === 'string' ? c.regions : [...c.regions] };
+}
+
+/** A declared plugin setting onto the wire shape (its readonly `options` copied). */
+export function settingToWire({ options, ...f }: SandboxProviderSettingField): SandboxSettingField {
+  return { ...f, ...(options ? { options: [...options] } : {}) };
 }
 
 /**
@@ -51,6 +61,17 @@ export async function listSandboxProviders(
       offered: e.offered,
       liveVerified: e.liveVerified,
       ...(e.configError !== undefined ? { configError: e.configError } : {}),
+      // Plan 08 Wave 3: trust, the stored probe (effective beside declared), declared settings
+      // and pricing. The same values `ethos doctor` and `sandboxes.health` show.
+      declared: toWire(e.declared),
+      trusted: e.trusted,
+      probed: e.probed,
+      ...(e.probe ? { probe: e.probe } : {}),
+      ...(e.version !== undefined ? { version: e.version } : {}),
+      ...(e.settings ? { settings: e.settings.map(settingToWire) } : {}),
+      ...(e.pricing ? { pricing: e.pricing } : {}),
+      ...(e.unclaimedKeys ? { unclaimedKeys: e.unclaimedKeys } : {}),
+      ...(e.settingErrors ? { settingErrors: e.settingErrors } : {}),
       // The same numbers `ethos sandbox ls --json` and `ethos doctor` print (plan 08 Task 1.6).
       metrics: {
         workspaces: e.metrics.workspaces,
@@ -92,6 +113,9 @@ export function sandboxCatalogOptions(
       dataDir: opts.dataDir,
       secrets: opts.secrets,
       logger: new ConsoleLogger({ component: 'sandbox-catalog' }),
+      // Plugin providers come from the serving loop's registry (plan 08 Wave 3); with no loop
+      // bound, only the built-ins are listed.
+      plugins: () => runtime?.()?.registry,
       ...(runtime ? { runtime } : {}),
     }),
     devSandboxProviders,

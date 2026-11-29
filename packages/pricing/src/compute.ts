@@ -79,8 +79,20 @@ export function findComputeRate(provider: string): ComputeRate | undefined {
   return COMPUTE_PRICING.find((r) => r.provider === provider);
 }
 
-export function estimateComputeCost(provider: string, usage: ComputeUsage): CostEstimate {
-  const rate = findComputeRate(provider);
+/**
+ * USD for `usage` on `provider`. `declared` is a plugin provider's own rate
+ * (`registerSandboxProvider(name, factory, { pricing })`, plan 08 Task 3.6): it prices a provider
+ * the table has no row for, as `priced`; the table wins for a first-party name. Without either,
+ * `basis: 'unknown'` at $0.
+ */
+export function estimateComputeCost(
+  provider: string,
+  usage: ComputeUsage,
+  declared?: Pick<ComputeRate, 'vcpuSecondUsd' | 'gibSecondUsd'>,
+): CostEstimate {
+  const rate =
+    findComputeRate(provider) ??
+    (declared ? { ...declared, provider, asOf: '', source: 'vendor' as const } : undefined);
   if (!rate || rate.source === 'unknown') {
     reportUnknownCompute(provider);
     return { costUsd: 0, basis: 'unknown' };

@@ -694,6 +694,19 @@ frozen_schemas:
     frozen_capability_fields: [provider, hibernate, resumeIdentity, snapshotTtlMs, snapshot, egress, egressLive, stdin, ports, fork, gpu, regions, selfHosted, maxSessionMs, idleBackstop, credentialProxy]
     optional_method_addition: substantive
     required_method_addition: substantive_plus_plugin_contract_major
+    # §VI Substantive amendment (plan 08 Task 3.4, PENDING MAINTAINER APPROVAL): plugin
+    # providers declare Settings fields and an optional compute rate. Adds the companion
+    # types SandboxProviderSettingField, SandboxProviderPricing, SandboxProviderOptions and
+    # SandboxProviderRegistration, an optional third argument to
+    # SandboxProviderRegistry.register and an optional describe(); registerSandboxProvider
+    # takes the same options (additive, PLUGIN_CONTRACT_MAJOR stays 4). No SandboxProvider
+    # method or SandboxCapabilities field changes. Values live at
+    # execution.sandbox.providers.<pluginId>/<name>.<key>; a secret field is
+    # ${secrets:execution/<pluginId>/<name>/<key>}. Shape checked by
+    # sandboxProviderOptionsError (packages/types/src/sandbox-provider-options.ts); gate as
+    # above. RFC: docs/content/building/explanation/sandbox-provider-governance.md.
+    setting_field_fields: [key, label, kind, options, min, max, help]
+    setting_field_kinds: [string, number, boolean, select, secret]
 
   agent_card:
     owner_class: any_two_maintainers

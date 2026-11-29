@@ -364,7 +364,7 @@ export class ConfigRepository {
         config.passthrough[empty[1]] = parseConfigScalar(empty[2] ?? '');
         continue;
       }
-      const kv = line.match(/^([\w.-]+):\s*(.+)$/);
+      const kv = line.match(/^([\w./-]+):\s*(.+)$/);
       if (!kv) {
         captureRawLine(config, line);
         continue;

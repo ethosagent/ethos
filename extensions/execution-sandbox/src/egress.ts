@@ -140,6 +140,15 @@ export function egressPlan(
   const open = allow === undefined || allow.includes('*');
   if (open) {
     if (ceiling && !ceiling.includes('*')) return allowPlan(ceiling, flag, deny);
+    // An open box is protected from cloud metadata only by a CIDR deny of the floor. A provider
+    // that cannot deny CIDRs (`onoff`, `domain`) would leave it open while reporting the plan
+    // honoured, so the plan fails closed instead (plan 08 Wave 3, the egressPlan honesty fix).
+    if (!takesCidrs(flag)) {
+      return refuse(
+        `provider egress '${flag}' cannot deny the cloud metadata floor on an open plan; blocking all egress`,
+        deny,
+      );
+    }
     const hostDeny = deny.filter((d) => !isCidr(d));
     const cidrDeny = deny.filter(isCidr);
     if (hostDeny.length > 0 && !takesHosts(flag)) {

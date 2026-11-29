@@ -180,6 +180,54 @@ export class SandboxProviderError extends Error {
   }
 }
 
+/**
+ * One Settings field a plugin provider declares (plan 08 Task 3.4; §VI Substantive amendment,
+ * pending maintainer approval). Its value lives at
+ * `execution.sandbox.providers.<pluginId>/<name>.<key>` and reaches the factory as
+ * `ctx.config[key]`; a `secret` field never does: config.yaml holds
+ * `${secrets:execution/<pluginId>/<name>/<key>}` and the provider reads the value through
+ * `ctx.secrets`. Shape checked at registration by `sandboxProviderOptionsError`
+ * (./sandbox-provider-options.ts); values checked server-side by
+ * `pluginSandboxProviderConfig` (@ethosagent/config).
+ */
+export interface SandboxProviderSettingField {
+  /** `[A-Za-z][A-Za-z0-9_]{0,63}`; unique within the provider. */
+  key: string;
+  label: string;
+  kind: 'string' | 'number' | 'boolean' | 'select' | 'secret';
+  /** The values a `select` field takes (required for `select`, refused otherwise). */
+  options?: readonly string[];
+  /** Inclusive bounds of a `number` field. */
+  min?: number;
+  max?: number;
+  help?: string;
+}
+
+/**
+ * A plugin's own compute rate (plan 08 Task 3.6), shown as "plugin-declared". Without one the
+ * provider is priced `basis: 'unknown'`. Bounds: `sandboxProviderOptionsError`.
+ */
+export interface SandboxProviderPricing {
+  vcpuSecondUsd: number;
+  gibSecondUsd: number;
+  /** Where the rate comes from (a URL or a short note). */
+  source: string;
+  /** `YYYY-MM-DD`. */
+  asOf: string;
+}
+
+/** `registerSandboxProvider(name, factory, opts?)`'s third argument. */
+export interface SandboxProviderOptions {
+  settings?: readonly SandboxProviderSettingField[];
+  pricing?: SandboxProviderPricing;
+}
+
+/** What a registry keeps beside a factory: the plugin's options and its package version. */
+export interface SandboxProviderRegistration extends SandboxProviderOptions {
+  /** The registering plugin's package version (the probe re-runs when it changes). */
+  version?: string;
+}
+
 export type SandboxProviderFactory = (ctx: {
   /** `execution.sandbox.providers.<name>.*`, minus credential keys. */
   config: Readonly<Record<string, string>>;
@@ -188,8 +236,14 @@ export type SandboxProviderFactory = (ctx: {
 }) => SandboxProvider | Promise<SandboxProvider>;
 
 export interface SandboxProviderRegistry {
-  register(name: string, factory: SandboxProviderFactory): void;
+  register(
+    name: string,
+    factory: SandboxProviderFactory,
+    registration?: SandboxProviderRegistration,
+  ): void;
   unregister(name: string): void;
   get(name: string): SandboxProviderFactory | undefined;
   list(): string[];
+  /** The registration options a provider was registered with (settings, pricing, version). */
+  describe?(name: string): SandboxProviderRegistration | undefined;
 }

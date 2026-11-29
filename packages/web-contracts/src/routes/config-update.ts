@@ -1,3 +1,4 @@
+import { SANDBOX_SETTING_KEY } from '@ethosagent/types';
 import { z } from 'zod';
 import {
   AuxModelUpdateSchema,
@@ -48,6 +49,19 @@ function checkProviderFields(
   ctx: z.RefinementCtx,
 ): void {
   for (const [name, fields] of Object.entries(providers)) {
+    // A plugin provider's fields are its own declaration: the key grammar is checked here, the
+    // value against the declared field server-side (apps/web-api `validateExecutionSandbox`).
+    if (name.includes('/')) {
+      if (!SandboxProviderName.safeParse(name).success) {
+        ctx.addIssue({ code: 'custom', path: [name], message: 'is not a provider name' });
+      }
+      for (const field of Object.keys(fields)) {
+        if (!SANDBOX_SETTING_KEY.test(field)) {
+          ctx.addIssue({ code: 'custom', path: [name, field], message: 'is not a setting key' });
+        }
+      }
+      continue;
+    }
     for (const [field, value] of Object.entries(fields)) {
       const spec = SandboxProviderFields[name]?.[field];
       const path = [name, field];
@@ -596,6 +610,14 @@ export const ConfigUpdateInput = z.object({
         .optional(),
       /** `execution.sandbox.workloads`; at least one kind; null restores the default (all four). */
       workloads: z.array(z.enum(SandboxWorkloadKinds)).min(1).nullable().optional(),
+      /** `execution.sandbox.trustedPlugins` (S14), the whole list; null or empty trusts none. */
+      trustedPlugins: z
+        .array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/))
+        .max(50)
+        .nullable()
+        .optional(),
+      /** `execution.sandbox.probe` (S13); null restores the default (false). */
+      probe: z.boolean().nullable().optional(),
       /** `execution.sandbox.activity.bufferLines` (plan 08 Task 1.5.1); null restores 500. */
       activity: z
         .object({ bufferLines: bounded(SandboxActivityBufferLines).nullable().optional() })

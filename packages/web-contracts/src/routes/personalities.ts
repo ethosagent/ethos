@@ -129,6 +129,8 @@ const ExecutionPostureSchema = z.object({
         'provider-unknown',
         'credentials-missing',
         'region-unsupported',
+        'untrusted-plugin',
+        'probe-failed',
       ]),
       message: z.string(),
     })

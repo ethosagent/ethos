@@ -28,4 +28,20 @@ describe('DefaultSandboxProviderRegistry', () => {
     expect(() => r.register('', factory)).toThrow(/name/);
     expect(() => r.register('a/b/c', factory)).toThrow(/name/);
   });
+
+  it('keeps registration options and refuses a bad declaration (plan 08 Tasks 3.4, 3.6)', () => {
+    const r = new DefaultSandboxProviderRegistry();
+    const settings = [{ key: 'endpoint', label: 'Endpoint', kind: 'string' as const }];
+    r.register('acme/cloud', factory, { settings, version: '1.2.3' });
+    expect(r.describe('acme/cloud')).toEqual({ settings, version: '1.2.3' });
+    expect(r.describe('fake')).toBeUndefined();
+    expect(() =>
+      r.register('acme/bad', factory, {
+        pricing: { vcpuSecondUsd: -1, gibSecondUsd: 0, source: 'x', asOf: '2026-11-29' },
+      }),
+    ).toThrow(/acme\/bad.*vcpuSecondUsd/);
+    expect(r.get('acme/bad')).toBeUndefined();
+    r.unregister('acme/cloud');
+    expect(r.describe('acme/cloud')).toBeUndefined();
+  });
 });

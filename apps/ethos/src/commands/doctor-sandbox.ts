@@ -78,6 +78,7 @@ export function sandboxDoctorLines(r: SandboxDoctorReport): string[] {
     for (const note of p.notes ?? []) {
       out.push(`  ${c.yellow}⚠${c.reset}  ${p.name} ${note}`);
     }
+    out.push(...wave3Lines(p));
     out.push(...metricLines(p));
   }
   const states = Object.entries(r.rowsByState)
@@ -97,6 +98,34 @@ export function sandboxDoctorLines(r: SandboxDoctorReport): string[] {
   }
   return out;
 }
+
+/** Plan 08 Wave 3: trust, the stored probe with effective vs declared, and plugin pricing. */
+function wave3Lines(p: SandboxProviderHealth): string[] {
+  const out: string[] = [];
+  if (p.source === 'plugin') out.push(`     trust:       ${p.trusted ? 'trusted' : 'NOT trusted'}`);
+  const probe = p.probe;
+  if (probe === 'pending') out.push('     probe:       pending (runs at the next start)');
+  else if (probe) {
+    const at = `v${probe.version}, ${new Date(probe.ranAt).toISOString()}`;
+    out.push(`     probe:       ${probe.status} (${at})`);
+    for (const f of probe.findings) {
+      out.push(
+        `     effective:   ${f.capability} ${String(f.effective)} (declared ${String(f.declared)})`,
+      );
+    }
+  }
+  const pricing = p.pricing;
+  if (pricing?.basis === 'plugin-declared') {
+    const r = pricing.rate;
+    const rate = `${usd(r.vcpuSecondUsd)}/vCPU-s, ${usd(r.gibSecondUsd)}/GiB-s`;
+    out.push(`     pricing:     plugin-declared ${rate} (${r.source}, ${r.asOf})`);
+  } else if (pricing?.basis === 'unknown') {
+    out.push('     pricing:     unknown (no rate declared; spend counts as $0)');
+  }
+  return out;
+}
+
+const usd = (n: number) => `$${n}`;
 
 function metricLines(p: SandboxProviderHealth): string[] {
   const m = p.metrics;
@@ -125,11 +154,10 @@ async function realDeps(): Promise<SandboxDoctorDeps> {
   const { ethosDir } = await import('@ethosagent/config');
   const { ConsoleLogger } = await import('@ethosagent/logger');
   const {
-    DefaultSandboxProviderRegistry,
-    composeSandbox,
+    composeSandboxWithPlugins,
     devSandboxProvidersFromEnv,
-    registerBuiltinSandboxProviders,
     sandboxCatalog,
+    sandboxRegistryWithPlugins,
   } = await import('@ethosagent/wiring');
   const { getSecretsResolver, getStorage } = await import('../wiring');
   const storage = getStorage();
@@ -137,24 +165,40 @@ async function realDeps(): Promise<SandboxDoctorDeps> {
   const devProviders = devSandboxProvidersFromEnv(process.env);
   const secrets = await getSecretsResolver();
   const logger = new ConsoleLogger({ component: 'doctor-sandbox' });
+  // Built-ins plus every installed plugin's providers, loaded once and only when the section
+  // shows (plan 08 Wave 3): doctor reads their trust, probe and pricing; it never runs a probe.
+  let plugins: ReturnType<typeof sandboxRegistryWithPlugins> | undefined;
+  const loaded = () => {
+    plugins ??= sandboxRegistryWithPlugins({ storage, dataDir, devProviders, secrets, logger });
+    return plugins;
+  };
+  let registry: Awaited<typeof plugins> | undefined;
   // One catalog for the whole doctor run, so its 5 s reuse (`SANDBOX_CATALOG_TTL_MS`) applies;
-  // `isAvailable()` bounded at 2 s (`availableWithin`, packages/wiring/src/compose-sandbox.ts).
-  const catalog = sandboxCatalog({ devProviders, storage, dataDir, secrets, logger });
+  // `isAvailable()` bounded at 2 s (`availableWithin`, packages/wiring/src/sandbox-catalog.ts).
+  const catalog = sandboxCatalog({
+    devProviders,
+    storage,
+    dataDir,
+    secrets,
+    logger,
+    plugins: () => registry?.registry,
+  });
   return {
     devProviders,
-    catalog,
+    catalog: async () => {
+      registry = await loaded();
+      return catalog();
+    },
     ledgerExists: async () => (await storage.exists(join(dataDir, 'sandboxes.db'))) === true,
     async openRuntime(config) {
-      const registry = new DefaultSandboxProviderRegistry();
-      registerBuiltinSandboxProviders(registry, { devProviders, storage, dataDir });
-      return composeSandbox({
+      return composeSandboxWithPlugins(await loaded(), {
         sandbox: config?.executionSandbox,
-        registry,
         dataDir,
         storage,
         secrets,
         logger,
         startReapers: false,
+        probe: 'read',
       });
     },
   };

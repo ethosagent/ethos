@@ -11,6 +11,8 @@ import {
   SANDBOX_WORKLOADS,
   sandboxEnvNameError,
   sandboxHostError,
+  sandboxPluginIdError,
+  sandboxPluginOf,
   sandboxProviderFieldError,
   sandboxProviderNameError,
   sandboxRegionError,
@@ -235,7 +237,14 @@ export function validateExecutionSandbox(s: NonNullable<ConfigUpdateInput['execu
     const why = value === undefined || value === null ? null : error(value);
     if (why) invalidValue(`execution.sandbox.${field}`, why);
   }
+  for (const id of s.trustedPlugins ?? []) {
+    const why = sandboxPluginIdError(id);
+    if (why) invalidValue('execution.sandbox.trustedPlugins', `entry '${id}' ${why}`);
+  }
   for (const [name, fields] of Object.entries(s.providers ?? {})) {
+    // A plugin provider's fields are checked against its declaration when written
+    // (`setPluginProvider`, ./sandbox.ts), where the serving loop's registry is at hand.
+    if (sandboxPluginOf(name) !== undefined) continue;
     for (const [field, value] of Object.entries(fields ?? {})) {
       const key = `execution.sandbox.providers.${name}.${field}`;
       const spec = SANDBOX_PROVIDER_FIELDS[name]?.[field];

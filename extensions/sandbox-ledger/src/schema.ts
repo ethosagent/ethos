@@ -1,7 +1,29 @@
-// sandboxes.db schema, version 1 (plan 08 Task 0.6). Every table is STRICT;
-// pinned by `__tests__/migrations.test.ts`.
+// sandboxes.db schema (plan 08 Task 0.6; v2 adds `provider_probes`, Task 3.2). Every table is
+// STRICT; pinned by `__tests__/migrations.test.ts`. The baseline is the latest shape (every
+// statement `IF NOT EXISTS`); `SANDBOX_LEDGER_MIGRATIONS[v]` brings a v(v-1) file up to v.
 
-export const SANDBOX_LEDGER_VERSION = 1;
+export const SANDBOX_LEDGER_VERSION = 2;
+
+/** One startup capability probe per (provider, package version): `ProviderProbeResult` as JSON. */
+const PROVIDER_PROBES = `
+CREATE TABLE IF NOT EXISTS provider_probes (
+  provider  TEXT NOT NULL,
+  version   TEXT NOT NULL,
+  status    TEXT NOT NULL,
+  ran_at    INTEGER NOT NULL,
+  result    TEXT NOT NULL,
+  PRIMARY KEY (provider, version)
+) STRICT;
+`;
+
+export const SANDBOX_LEDGER_MIGRATIONS: Record<
+  number,
+  (db: { exec(sql: string): unknown }) => void
+> = {
+  2: (db) => {
+    db.exec(PROVIDER_PROBES);
+  },
+};
 
 export const SANDBOX_LEDGER_SCHEMA = `
 CREATE TABLE IF NOT EXISTS sandboxes (
@@ -66,4 +88,4 @@ CREATE TABLE IF NOT EXISTS meta (
   key    TEXT PRIMARY KEY,
   value  TEXT NOT NULL
 ) STRICT;
-`;
+${PROVIDER_PROBES}`;

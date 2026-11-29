@@ -23,6 +23,7 @@ import type { FormShape } from '../lib/form-shape';
 import { sandboxControlState, sandboxProviderOption } from '../lib/sandbox';
 import { ProviderSection } from './execution-sandbox-provider';
 import { SandboxMetrics, SeedSection, WorkloadsRow } from './execution-sandbox-seed';
+import { SandboxTrustRows } from './execution-sandbox-trust';
 
 const B = SandboxBounds;
 const NO_BOTTOM = { marginBottom: 0 } as const;
@@ -123,6 +124,7 @@ export function SandboxSection() {
   const state = sandboxControlState(chosen);
   const unavailable = chosen !== undefined && !chosen.available;
   const overrideList = Object.entries(overrides);
+  const providerSettings = Form.useWatch(['executionSandbox', 'providerSettings'], form) ?? {};
 
   return (
     <>
@@ -187,6 +189,8 @@ export function SandboxSection() {
           each personality's Execution tab.
         </div>
       ) : null}
+
+      <SandboxTrustRows />
 
       <WorkloadsRow />
 
@@ -347,11 +351,12 @@ export function SandboxSection() {
       </div>
       <EnvRows />
       <SeedSection reuseDisabled={state.seedReuseDisabled} />
-      {Object.keys(SandboxProviderFields).map((provider) => (
+      {[...Object.keys(SandboxProviderFields), ...Object.keys(providerSettings)].map((provider) => (
         <ProviderSection
           key={provider}
           provider={provider}
           available={providers.data?.find((p) => p.name === provider)}
+          providerSettings={providerSettings}
         />
       ))}
       <SandboxMetrics providers={providers.data ?? []} />

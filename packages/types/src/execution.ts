@@ -303,7 +303,15 @@ export interface ExecutionPosture {
    *   - `region-unsupported` — a region is set and the provider cannot pin one.
    */
   sandboxRefused?: {
-    reason: 'unconfigured' | 'provider-unknown' | 'credentials-missing' | 'region-unsupported';
+    reason:
+      | 'unconfigured'
+      | 'provider-unknown'
+      | 'credentials-missing'
+      | 'region-unsupported'
+      /** A `<pluginId>/<name>` provider whose plugin is not in `trustedPlugins` (plan 08 S14). */
+      | 'untrusted-plugin'
+      /** The startup capability probe could not run a box at all (plan 08 S13). */
+      | 'probe-failed';
     /** Human-readable refusal, rendered verbatim by the character sheet. */
     message: string;
   };

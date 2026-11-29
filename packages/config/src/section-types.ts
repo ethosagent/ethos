@@ -291,11 +291,17 @@ export interface SandboxConfig {
   env?: Record<string, string>;
   /**
    * `execution.sandbox.providers.<name>.<field>` (`SANDBOX_PROVIDER_FIELDS`). A credential
-   * field holds a `${secrets:execution/<name>/<snake_field>}` reference.
+   * field holds a `${secrets:execution/<name>/<snake_field>}` reference. A plugin provider's
+   * (`<pluginId>/<name>`) values are kept raw here; its declared fields check them later
+   * (`pluginSandboxProviderConfig`); a secret one is `${secrets:execution/<pluginId>/<name>/<key>}`.
    */
   providers?: Record<string, Record<string, string>>;
   /** `execution.sandbox.workloads` (routing): kinds that run in the sandbox. Default all four. */
   workloads?: import('@ethosagent/types').SandboxWorkloadKind[];
+  /** `execution.sandbox.trustedPlugins` (routing): plugin ids whose providers may resolve (S14). */
+  trustedPlugins?: string[];
+  /** `execution.sandbox.probe` (routing): also probe first-party providers at startup (S13). */
+  probe?: boolean;
   /** `execution.sandbox.seed.*` (routing): seed a new workspace from git (plan 08 S7). */
   seed?: {
     /** `tokenSecret` holds `${secrets:execution/sandbox/git_token}`. Depth 1-1000. */
@@ -332,5 +338,8 @@ export interface ResolvedSandboxConfig {
   env: Record<string, string>;
   providers: Record<string, Record<string, string>>;
   workloads: import('@ethosagent/types').SandboxWorkloadKind[];
+  /** Empty when unset: no plugin provider resolves (fail closed). */
+  trustedPlugins: string[];
+  probe: boolean;
   seed: ResolvedSandboxSeed | undefined;
 }

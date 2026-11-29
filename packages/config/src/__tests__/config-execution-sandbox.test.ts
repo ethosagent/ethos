@@ -65,6 +65,8 @@ describe('execution.sandbox config', () => {
       env: {},
       providers: {},
       workloads: ['goals', 'evals', 'jobs', 'chat'],
+      trustedPlugins: [],
+      probe: false,
       seed: undefined,
     });
     expect(SANDBOX_DEFAULTS.idleMinutes).toBe(5);
@@ -364,9 +366,9 @@ describe('execution.sandbox config', () => {
     expect(secretRefForConfigKey('execution.sandbox.providers.fly-machines.apiToken')).toBe(
       'execution/fly-machines/api_token',
     );
-    expect(secretRefForConfigKey('execution.sandbox.providers.acme/cloud.apiKey')).toBe(
-      'execution/acme/cloud/api_key',
-    );
+    // A plugin provider's secret is its declared field's (plan 08 Task 3.4): the ref minter names
+    // none, and apps/web-api vaults it at `execution/<pluginId>/<name>/<key>`.
+    expect(secretRefForConfigKey('execution.sandbox.providers.acme/cloud.apiKey')).toBeNull();
     expect(secretRefForConfigKey('execution.sandbox.providers.e2b.domain')).toBeNull();
   });
 });

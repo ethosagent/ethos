@@ -1999,11 +1999,11 @@ async function assembleAgentLoop(
     ...(opts.cliSubcommandRegistry ? { cliSubcommandRegistry: opts.cliSubcommandRegistry } : {}),
     disposers,
   });
+  // Plugin sandbox providers exist only now: build, trust-check and probe the configured ones.
+  await infra.sandboxRuntime.primeConfigured();
 
-  // -------------------------------------------------------------------------
   // Resolve LLM AFTER plugin loading so plugin-contributed providers are
   // available for config-level selection.
-  // -------------------------------------------------------------------------
 
   const llm = await createLLMFromRegistry(
     infra.llmProviders,

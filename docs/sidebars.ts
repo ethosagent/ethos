@@ -384,6 +384,7 @@ const sidebars: SidebarsConfig = {
             'building/how-to/register-plugin-commands',
             'building/how-to/register-plugin-data-source',
             'building/how-to/write-an-llm-provider-plugin',
+            'building/how-to/add-a-sandbox-provider',
             splitDoc(
               'building/how-to/write-a-memory-backend-plugin',
               'Write a memory backend plugin',

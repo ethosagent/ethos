@@ -287,6 +287,12 @@ export interface ConfigGetResult {
     providerPreviews: Record<string, Record<string, string | null>>;
     /** `execution.sandbox.workloads`, resolved (default all four kinds). */
     workloads: SandboxWorkloadKind[];
+    /** Each loaded plugin provider's declared Settings fields (plan 08 Task 3.4). */
+    providerSettings: Record<string, import('@ethosagent/web-contracts').SandboxSettingField[]>;
+    /** `execution.sandbox.trustedPlugins` (plan 08 S14); empty trusts no plugin. */
+    trustedPlugins: string[];
+    /** `execution.sandbox.probe` (plan 08 S13), resolved (default false). */
+    probe: boolean;
     /** `execution.sandbox.activity.*`, resolved (default 500 lines). */
     activity: { bufferLines: number };
     /** `execution.sandbox.seed.*`; `url` null = no seeding; the token only as a preview. */

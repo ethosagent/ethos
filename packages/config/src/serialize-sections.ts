@@ -128,6 +128,10 @@ export function sandboxLines(c: EthosConfig['executionSandbox']): string[] {
       put(`sandbox.providers.${name}.${field}`, value);
   }
   if (c.workloads && c.workloads.length > 0) put('sandbox.workloads', c.workloads.join(','));
+  if (c.trustedPlugins && c.trustedPlugins.length > 0) {
+    put('sandbox.trustedPlugins', c.trustedPlugins.join(','));
+  }
+  if (c.probe !== undefined) put('sandbox.probe', `${c.probe}`);
   const git = c.seed?.git;
   put('sandbox.seed.git.url', git?.url);
   put('sandbox.seed.git.ref', git?.ref);

@@ -224,7 +224,9 @@
                         "unconfigured",
                         "provider-unknown",
                         "credentials-missing",
-                        "region-unsupported"
+                        "region-unsupported",
+                        "untrusted-plugin",
+                        "probe-failed"
                       ],
                       "type": "string"
                     }

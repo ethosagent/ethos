@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { sandboxPluginOf } from '@ethosagent/config';
 import {
   DOCKER_IMAGE_MISSING_MESSAGE,
   DockerExecutionBackend,
@@ -16,6 +17,7 @@ import type {
   PersonalityConfig,
   SandboxCapabilities,
 } from '@ethosagent/types';
+import { untrustedReason } from './sandbox-trust-gate';
 
 // Phase 2a, lane E1 — the FULL execution-posture resolver. Computes the
 // legible `{ backend, networkMode, memoryMb, ... }` posture from the
@@ -193,6 +195,14 @@ export interface SandboxPostureInput {
   capabilitiesOf(name: string): SandboxCapabilities | undefined;
   /** Credentials for the provider are present (a vault check, never a network call). */
   sandboxAvailable(name: string): boolean;
+  /**
+   * The provider may resolve: built-ins always, `<pluginId>/<name>` only when the plugin is in
+   * `execution.sandbox.trustedPlugins` (plan 08 S14, `sandboxProviderTrusted`). Absent → no
+   * plugin provider is trusted (fail closed).
+   */
+  trusted?(name: string): boolean;
+  /** Why the startup probe could not run a box on this provider, when it could not (S13). */
+  probeFailure?(name: string): string | undefined;
 }
 
 /**
@@ -236,6 +246,17 @@ function sandboxRefusal(
     return refused(
       'provider-unknown',
       `sandbox provider '${provider}' is not registered on this deployment`,
+    );
+  }
+  // `s.trusted` answered against the live list; `untrustedReason(_, [])` only words the refusal.
+  const trusted = s.trusted?.(provider) ?? sandboxPluginOf(provider) === undefined;
+  const untrusted = trusted ? undefined : untrustedReason(provider, []);
+  if (untrusted !== undefined) return refused('untrusted-plugin', untrusted);
+  const probeFailure = s.probeFailure?.(provider);
+  if (probeFailure !== undefined) {
+    return refused(
+      'probe-failed',
+      `sandbox provider '${provider}' failed its startup capability probe (${probeFailure}), so it is not offered`,
     );
   }
   if (!s.sandboxAvailable(provider)) {

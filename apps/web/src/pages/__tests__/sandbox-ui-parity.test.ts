@@ -112,6 +112,7 @@ const CONFIG_SURFACES: Record<string, string> = {
   envPreviews: 'executionSandbox.env.<NAME>',
   providers: 'executionSandbox.providers.<name>.<field>',
   providerPreviews: 'executionSandbox.providers.<name>.<field>',
+  providerSettings: 'executionSandbox.providers.<pluginId>/<name>.<key>',
   'seed.tokenSecretPreview': 'executionSandbox.seed.tokenSecret',
 };
 

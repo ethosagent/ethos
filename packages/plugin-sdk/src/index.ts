@@ -25,6 +25,7 @@ import type {
   PluginRendererSpec,
   PostTurnEvaluator,
   SandboxProviderFactory,
+  SandboxProviderOptions,
   SandboxProviderRegistry,
   SecretsResolver,
   SlashCommandContext,
@@ -65,12 +66,9 @@ export function intersectToolGrants(
 // ---------------------------------------------------------------------------
 
 /**
- * @deprecated Nothing in the SDK needs `existsSync` any more. `hasSecret` used
- * to stat a credential file through it; credentials now live in the
- * `SecretsResolver` vault and `hasSecret` answers from a primed in-memory set
- * (see `PluginApiImpl.primeSecrets`). Kept because this package is published —
- * removing an exported interface is a break for anyone who imported it. Pass a
- * plain `Storage` instead; `PluginLoaderOptions.credentialStorage` accepts one.
+ * @deprecated Nothing in the SDK needs `existsSync` (credentials live in the vault and
+ * `hasSecret` answers from a primed set, `PluginApiImpl.primeSecrets`). Kept because this
+ * package is published; pass a plain `Storage` (`PluginLoaderOptions.credentialStorage`).
  */
 export interface CredentialStorage extends Storage {
   existsSync(path: string): boolean;
@@ -228,9 +226,13 @@ export interface EthosPluginApi {
    *  their `execution:` posture. HIGHEST-privilege class — runs model-directed
    *  code. Subject to trusted-plugin allowlist in the wiring layer. */
   registerExecutionBackend(name: string, factory: ExecutionBackendFactory): void;
-  /** Register a cloud sandbox provider, qualified to `<pluginId>/<name>` like an
-   *  execution backend. Selected via `execution.sandbox.provider` (plan 08). */
-  registerSandboxProvider(name: string, factory: SandboxProviderFactory): void;
+  /** Register a cloud sandbox provider as `<pluginId>/<name>`; `opts` declares its Settings
+   *  fields and compute rate (plan 08 Tasks 3.4, 3.6). Resolves only once trusted (S14). */
+  registerSandboxProvider(
+    name: string,
+    factory: SandboxProviderFactory,
+    opts?: SandboxProviderOptions,
+  ): void;
 
   /** Register a platform adapter factory. Teams opt in via `channels:` block
    *  in their manifest. */
@@ -361,22 +363,18 @@ export interface PluginRegistries {
    *  that don't expose a registry leave this undefined; calls to
    *  `registerContextEngine` then no-op with a clear error. */
   contextEngines?: ContextEngineRegistry;
-  /** LLM provider registry. Plugins contribute custom providers via
-   *  `registerLLMProvider`. Required in v2 hosts. */
+  /** LLM provider registry (`registerLLMProvider`). Required in v2 hosts. */
   llmProviders: LLMProviderRegistry;
-  /** Memory provider registry. Plugins contribute custom backends via
-   *  `registerMemoryProvider`. Required in v2 hosts. */
+  /** Memory provider registry (`registerMemoryProvider`). Required in v2 hosts. */
   memoryProviders: MemoryProviderRegistry;
   storageBackends?: StorageRegistry;
   executionBackends?: ExecutionBackendRegistry;
   sandboxProviders?: SandboxProviderRegistry;
   /** Platform adapter registry. Maps adapter names to factories. */
   platformAdapters?: Map<string, PlatformAdapterFactory>;
-  /** Voice STT provider registry. Plugins contribute providers via
-   *  `registerSttProvider`. */
+  /** Voice STT provider registry (`registerSttProvider`). */
   sttProviders?: SttProviderRegistry;
-  /** Voice TTS provider registry. Plugins contribute providers via
-   *  `registerTtsProvider`. */
+  /** Voice TTS provider registry (`registerTtsProvider`). */
   ttsProviders?: TtsProviderRegistry;
   /** v2 — Tool invocation filters. Plugins register filters that can
    *  approve/deny/modify tool calls before execution. */
@@ -503,6 +501,8 @@ export class PluginApiImpl implements EthosPluginApi {
     pluginId: string,
     registries: PluginRegistries,
     credentialOpts?: PluginCredentialOptions,
+    /** The plugin's package version, recorded with each sandbox provider it registers. */
+    private readonly pluginVersion?: string,
   ) {
     this.pluginId = pluginId;
     this.registries = registries;
@@ -618,9 +618,9 @@ export class PluginApiImpl implements EthosPluginApi {
     this.registeredExecutionBackends.push(qualifiedName);
   }
 
-  registerSandboxProvider(name: string, factory: SandboxProviderFactory): void {
-    const sandboxProviders = this.registries.sandboxProviders;
-    const qualified = registerSandboxProvider(this.pluginId, sandboxProviders, name, factory);
+  registerSandboxProvider(name: string, f: SandboxProviderFactory, o?: SandboxProviderOptions) {
+    const at = { pluginId: this.pluginId, version: this.pluginVersion };
+    const qualified = registerSandboxProvider(at, this.registries.sandboxProviders, [name, f, o]);
     this.registeredSandboxProviders.push(qualified);
   }
 

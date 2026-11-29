@@ -23,12 +23,24 @@ describe('egressPlan — plan 07 D15 truth table', () => {
     });
   });
 
-  it("row 3: allow: ['*'] → open", () => {
-    expect(egressPlan({ allow: ['*'] }, caps('onoff'))).toMatchObject({
+  it.each<Flag>(['cidr', 'cidr+domain'])("row 3: allow: ['*'] → open on %s", (flag) => {
+    expect(egressPlan({ allow: ['*'] }, caps(flag))).toMatchObject({
       mode: 'open',
       honoured: true,
     });
   });
+
+  // The egressPlan honesty fix (plan 08 Wave 3): an open box keeps the metadata floor only
+  // through a CIDR deny, which an `onoff` or `domain` provider cannot express.
+  it.each<Flag>(['onoff', 'domain'])(
+    "row 3b: allow: ['*'] on %s → block, not honoured (cannot deny the metadata floor)",
+    (flag) => {
+      const plan = egressPlan({ allow: ['*'] }, caps(flag));
+      expect(plan).toMatchObject({ mode: 'block', honoured: false });
+      expect(plan.reason).toMatch(/cannot deny the cloud metadata floor/);
+      expect(plan.deny).toEqual(expect.arrayContaining([...METADATA_DENY]));
+    },
+  );
 
   it.each<Flag>(['domain', 'cidr+domain'])('row 4: host allowlist on %s → allowHosts', (flag) => {
     const plan = egressPlan({ allow: ['github.com', '*.npmjs.org'] }, caps(flag));
@@ -50,14 +62,20 @@ describe('egressPlan — plan 07 D15 truth table', () => {
     });
   });
 
-  it('row 7: block without allow → open', () => {
-    expect(egressPlan({}, caps('onoff'))).toMatchObject({ mode: 'open', honoured: true });
+  it('row 7: block without allow → open on a CIDR-capable provider', () => {
+    expect(egressPlan({}, caps('cidr'))).toMatchObject({ mode: 'open', honoured: true });
+    expect(egressPlan({}, caps('onoff'))).toMatchObject({ mode: 'block', honoured: false });
   });
 
-  it('row 8: open base + hostname deny on a domain provider → open with the deny', () => {
-    const plan = egressPlan({ deny: ['evil.example'] }, caps('domain'));
+  it('row 8: open base + hostname deny on a cidr+domain provider → open with the deny', () => {
+    const plan = egressPlan({ deny: ['evil.example'] }, caps('cidr+domain'));
     expect(plan).toMatchObject({ mode: 'open', honoured: true });
     expect(plan.deny).toContain('evil.example');
+    // A `domain`-only provider can deny the host but not the CIDR floor: fails closed.
+    expect(egressPlan({ deny: ['evil.example'] }, caps('domain'))).toMatchObject({
+      mode: 'block',
+      honoured: false,
+    });
   });
 
   it.each<Flag>(['cidr', 'onoff'])(
@@ -178,8 +196,10 @@ describe('egressPlan — docker parity (resolveNetworkMode expectations, no impo
   it('allow present → never open on an on/off provider (docker: none)', () => {
     expect(egressPlan({ allow: ['github.com'] }, caps('onoff')).mode).toBe('block');
   });
-  it('block without allow → open (docker: bridge)', () => {
-    expect(egressPlan({ deny: [] }, caps('onoff')).mode).toBe('open');
+  it('block without allow → open (docker: bridge) where the floor can be denied', () => {
+    expect(egressPlan({ deny: [] }, caps('cidr')).mode).toBe('open');
+    // Docker always denies the floor itself; an `onoff` provider cannot, so it fails closed.
+    expect(egressPlan({ deny: [] }, caps('onoff')).mode).toBe('block');
   });
 });
 

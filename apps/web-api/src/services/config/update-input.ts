@@ -304,6 +304,10 @@ export interface ConfigUpdateInput {
     providers?: Record<string, Record<string, string | null | undefined> | undefined>;
     /** `execution.sandbox.workloads`; null restores the default (all four). */
     workloads?: SandboxWorkloadKind[] | null;
+    /** `execution.sandbox.trustedPlugins`, the whole list; null or empty trusts no plugin. */
+    trustedPlugins?: string[] | null;
+    /** `execution.sandbox.probe`; null restores the default (false). */
+    probe?: boolean | null;
     /** `execution.sandbox.activity.bufferLines`; null restores the default. */
     activity?: { bufferLines?: number | null };
     /** `execution.sandbox.seed.*`; `tokenSecret` write-only (blank keeps, null clears). */
@@ -381,6 +385,12 @@ export interface ConfigUpdateResult {
 
 export interface ConfigServiceOptions {
   config: ConfigRepository;
+  /**
+   * The serving loop's sandbox provider registry (plan 08 Task 3.4), read per write: a plugin
+   * provider's declared fields (`describe(name).settings`) validate and vault its Settings
+   * values. Absent → every plugin provider field is refused.
+   */
+  sandboxProviders?: () => import('@ethosagent/types').SandboxProviderRegistry | undefined;
   /** Resolves `${secrets:ref}` indirection in stored API keys (admin
    *  provider health checks). Optional — when omitted, secret-ref keys
    *  resolve to '' so checks fail honestly instead of probing with the

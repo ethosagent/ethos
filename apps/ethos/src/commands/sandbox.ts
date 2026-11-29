@@ -182,11 +182,10 @@ export async function runSandbox(
 async function realDeps(): Promise<SandboxCommandDeps> {
   const { ethosDir, readRawConfig, resolveSandbox } = await import('@ethosagent/config');
   const {
-    composeSandbox,
-    DefaultSandboxProviderRegistry,
+    composeSandboxWithPlugins,
     devSandboxProvidersFromEnv,
-    registerBuiltinSandboxProviders,
     sandboxProviderNames,
+    sandboxRegistryWithPlugins,
   } = await import('@ethosagent/wiring');
   const { getSecretsResolver, getStorage } = await import('../wiring');
   const { ConsoleLogger } = await import('@ethosagent/logger');
@@ -196,16 +195,23 @@ async function realDeps(): Promise<SandboxCommandDeps> {
       const storage = getStorage();
       const dataDir = ethosDir();
       const config = await readRawConfig(storage);
-      const registry = new DefaultSandboxProviderRegistry();
       const devProviders = devSandboxProvidersFromEnv(process.env);
-      registerBuiltinSandboxProviders(registry, { devProviders, storage, dataDir });
-      const rt = composeSandbox({
+      const secrets = await getSecretsResolver();
+      const logger = new ConsoleLogger({ component: 'sandbox' });
+      // Plugin providers too, so a plugin's workspaces can be listed and destroyed (plan 08 Wave 3).
+      const plugins = await sandboxRegistryWithPlugins({
+        storage,
+        dataDir,
+        devProviders,
+        secrets,
+        logger,
+      });
+      const rt = composeSandboxWithPlugins(plugins, {
         sandbox: config?.executionSandbox,
-        registry,
         dataDir,
         storage,
-        secrets: await getSecretsResolver(),
-        logger: new ConsoleLogger({ component: 'sandbox' }),
+        secrets,
+        logger,
         startReapers: false,
       });
       const cfg = resolveSandbox(config?.executionSandbox);

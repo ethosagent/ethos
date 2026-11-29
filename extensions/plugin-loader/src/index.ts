@@ -1393,11 +1393,10 @@ export class PluginLoader {
 
   /** Build the api object handed to one plugin. */
   private makeApi(id: string): PluginApiImpl {
-    return new PluginApiImpl(id, this.registries, {
-      secrets: this.secrets,
-      storage: this.credentialStorage,
-      basePath: join(this.dataDir, 'plugins', id),
-    });
+    const opts = { secrets: this.secrets, storage: this.credentialStorage };
+    const basePath = join(this.dataDir, 'plugins', id);
+    const version = this.manifests.get(id)?.version;
+    return new PluginApiImpl(id, this.registries, { ...opts, basePath }, version);
   }
 
   /**

@@ -32,21 +32,13 @@
 
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import {
-  parseConfigYaml,
-  type ResolvedSandboxConfig,
-  resolveSandbox,
-  type SandboxConfig,
-  sandboxProviderFactoryConfig,
-  secretRefFromValue,
-} from '@ethosagent/config';
+import { resolveSandbox, type SandboxConfig, secretRefFromValue } from '@ethosagent/config';
 import {
   ActivityFeed,
   type ActivityReader,
   ALL_SANDBOX_STATES,
   createSeedEngine,
   DEPLOYMENT_DEFAULT_TEMPLATE,
-  DefaultSandboxProviderRegistry,
   egressPlan,
   type NetworkPolicy,
   providerMetrics,
@@ -61,14 +53,13 @@ import {
   type SandboxRow,
   type SeedEngine,
 } from '@ethosagent/execution-sandbox';
-import { createFakeSandboxProvider } from '@ethosagent/execution-sandbox/testing';
+import { estimateComputeCost } from '@ethosagent/pricing';
 import { SQLiteSandboxLedger } from '@ethosagent/sandbox-ledger';
 import type {
   EgressPlan,
   Logger,
   SandboxCapabilities,
   SandboxProvider,
-  SandboxProviderFactory,
   SandboxProviderRegistry,
   SandboxWorkloadKind,
   SecretsResolver,
@@ -76,274 +67,31 @@ import type {
 } from '@ethosagent/types';
 import { workloadKindOf } from '@ethosagent/types';
 import type { SandboxPostureInput } from './resolve-execution-posture';
-import { BUILTIN_SANDBOX_PROVIDERS, builtinFacts, isOffered } from './sandbox-builtins';
+import { availableWithin } from './sandbox-catalog';
 import {
   createSandboxPolicySource,
   SANDBOX_POLICY_TICK_MS,
   type SandboxPolicySource,
 } from './sandbox-policy';
+import { type BuiltSandboxProvider, buildSandboxProvider } from './sandbox-provider-build';
 import { hostRefResolver } from './sandbox-seed-resolver';
+import { guardedSandboxProviderRegistry } from './sandbox-trust-gate';
 
+export {
+  DEV_FAKE_SEED_COMMIT,
+  DEV_FAKE_SEED_URL,
+  DEV_SANDBOX_PROVIDERS,
+  devSandboxProvidersFromEnv,
+  registerBuiltinSandboxProviders,
+} from './sandbox-builtins';
+export {
+  availableWithin,
+  readSandboxMetrics,
+  SANDBOX_CATALOG_TTL_MS,
+  type SandboxCatalogItem,
+  sandboxCatalog,
+} from './sandbox-catalog';
 export type { SandboxProviderMetrics };
-
-/** Providers registered only under a dev flag (plan 08 S5). */
-export const DEV_SANDBOX_PROVIDERS = ['fake'] as const;
-
-/** `['fake']` when `ETHOS_SANDBOX_FAKE=1`, else `[]`. Hosts pass their env; wiring reads none. */
-export function devSandboxProvidersFromEnv(env: Record<string, string | undefined>): string[] {
-  return env.ETHOS_SANDBOX_FAKE === '1' ? ['fake'] : [];
-}
-
-/** The dev fake's demo seed remote (no network: the fake's simulated git serves it). */
-export const DEV_FAKE_SEED_URL = 'https://fake-git.invalid/ethos/demo.git';
-/** Its one commit. A 40-hex ref resolves to itself, so the drill needs no ref lookup. */
-export const DEV_FAKE_SEED_COMMIT = 'e7405000000000000000000000000000000000de';
-
-interface BuiltinRegistration {
-  devProviders: readonly string[];
-  storage: Storage;
-  dataDir: string;
-}
-
-/**
- * Register the built-in providers (`BUILTIN_SANDBOX_PROVIDERS`, sandbox-builtins.ts; each usable
- * only once its credential is in the vault: its `isAvailable()` is that presence check), and the
- * dev `fake` only when flagged. A built-in that is not `offered` (Fly Machines until its live
- * spike) is never registered here: a runtime never builds it. Only the Settings catalog lists it,
- * into its own private registry (`sandboxCatalog`). A name already registered is left alone.
- * Pinned by `__tests__/sandbox-builtins.test.ts` ("the offered gate").
- */
-export function registerBuiltinSandboxProviders(
-  registry: SandboxProviderRegistry,
-  opts: BuiltinRegistration,
-): void {
-  registerBuiltins(registry, opts, false);
-}
-
-function registerBuiltins(
-  registry: SandboxProviderRegistry,
-  opts: BuiltinRegistration,
-  includeUnoffered: boolean,
-): void {
-  for (const [name, b] of Object.entries(BUILTIN_SANDBOX_PROVIDERS)) {
-    if (!isOffered(b) && !includeUnoffered) continue;
-    if (!registry.get(name)) registry.register(name, b.factory);
-  }
-  if (opts.devProviders.includes('fake') && !registry.get('fake')) {
-    registry.register('fake', () =>
-      createFakeSandboxProvider({
-        mode: 'filesystem',
-        egress: 'domain',
-        snapshot: true,
-        persist: { storage: opts.storage, dataDir: opts.dataDir },
-        gitRemotes: {
-          [DEV_FAKE_SEED_URL]: {
-            branches: { main: DEV_FAKE_SEED_COMMIT },
-            files: { 'README.md': '# ethos seed demo\n' },
-          },
-        },
-      }),
-    );
-  }
-}
-
-/** One provider as the Settings catalog reports it (`SandboxCatalogEntry`, apps/web-api). */
-export interface SandboxCatalogItem {
-  name: string;
-  available: boolean;
-  capabilities: SandboxCapabilities;
-  source: 'builtin' | 'dev' | 'plugin';
-  /** May be the active provider (`BuiltinSandboxProvider.offered`); false = listed, refused as active. */
-  offered: boolean;
-  /** Has run against the real vendor (`BuiltinSandboxProvider.liveVerified`); the dev fake needs no vendor. */
-  liveVerified: boolean;
-  /** Restore percentiles, refusals, downgrades and seed snapshots (Task 1.6, `providerMetrics`). */
-  metrics: SandboxProviderMetrics;
-  /**
-   * Why the factory refused the saved `execution.sandbox.providers.<name>.*` (a bad hand-edited
-   * value). The entry is then `available: false` with the capabilities of the provider's defaults,
-   * so Settings still lists it and the operator can fix the key.
-   */
-  configError?: string;
-}
-
-/**
- * Per-provider metrics from `<dataDir>/sandboxes.db`, opened read-only in effect: a missing
- * file reports zeros and is never created. The one reader behind `ethos sandbox ls --json`,
- * `ethos doctor` and the `execution.sandboxProviders` RPC. Each provider costs a fixed number of
- * aggregate reads (`SandboxLedgerPort.providerStats`), never one per row. With `runtime`, its live
- * ledger answers and no second handle is opened.
- */
-export async function readSandboxMetrics(opts: {
-  storage: Storage;
-  dataDir: string;
-  providers: readonly string[];
-  runtime?: Pick<SandboxRuntime, 'metrics'>;
-}): Promise<SandboxProviderMetrics[]> {
-  if (opts.runtime) return opts.runtime.metrics(opts.providers);
-  const path = join(opts.dataDir, 'sandboxes.db');
-  if (!(await opts.storage.exists(path))) {
-    return opts.providers.map((p) => providerMetrics(EMPTY_LEDGER, p));
-  }
-  const ledger = new SQLiteSandboxLedger(path);
-  try {
-    return opts.providers.map((p) => providerMetrics(ledger, p));
-  } finally {
-    ledger.close();
-  }
-}
-
-const EMPTY_LEDGER: Pick<SandboxLedgerPort, 'providerStats'> = {
-  providerStats: () => ({
-    workspaces: 0,
-    restoreDurationsMs: [],
-    pauseRefusals: 0,
-    downgrades: 0,
-    seedSnapshots: 0,
-  }),
-};
-
-/** `isAvailable()` bounded so a hung provider reads as unavailable, never as a hung page. */
-export async function availableWithin(probe: () => Promise<boolean>, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<boolean>((r) => {
-    timer = setTimeout(() => r(false), ms);
-  });
-  try {
-    return await Promise.race([probe().catch(() => false), timeout]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-/** How long one catalog answer is reused: a Settings page load probes once, not per request. */
-export const SANDBOX_CATALOG_TTL_MS = 5_000;
-
-/**
- * The catalog behind `execution.sandboxProviders` (Settings). Each provider is
- * built from its factory and asked `isAvailable()` within `timeoutMs` (2 s),
- * all in parallel; the answer is reused for `SANDBOX_CATALOG_TTL_MS` and a call
- * made while one is in flight shares it. Pinned by
- * `__tests__/compose-sandbox.test.ts` ("catalog").
- */
-export function sandboxCatalog(opts: {
-  devProviders: readonly string[];
-  storage: Storage;
-  dataDir: string;
-  secrets: SecretsResolver;
-  logger: Logger;
-  /**
-   * Extra factories (a plugin's, a test's) listed beside the built-ins. They are copied into the
-   * catalog's own registry: the catalog never takes, or writes to, a runtime registry, so a
-   * provider it lists but does not offer (Fly Machines) can never reach a runtime through it.
-   */
-  providers?: Readonly<Record<string, SandboxProviderFactory>>;
-  timeoutMs?: number;
-  clock?: () => number;
-  /** The process's live runtime, when it has one: its ledger answers the metrics. */
-  runtime?: () => Pick<SandboxRuntime, 'metrics'> | undefined;
-}): () => Promise<SandboxCatalogItem[]> {
-  const clock = opts.clock ?? Date.now;
-  let cached: { at: number; list: Promise<SandboxCatalogItem[]> } | undefined;
-  // The saved `execution.sandbox.*` block, so declared capabilities follow config.yaml
-  // (an E2B `domain` makes the region the operator's). Unreadable -> defaults.
-  const savedSandbox = async (): Promise<ResolvedSandboxConfig> => {
-    try {
-      const src = await opts.storage.read(join(opts.dataDir, 'config.yaml'));
-      return resolveSandbox(src === null ? undefined : parseConfigYaml(src).executionSandbox);
-    } catch (err) {
-      opts.logger.warn('sandbox catalog: config.yaml did not parse', { error: String(err) });
-      return resolveSandbox(undefined);
-    }
-  };
-  const probe = async (
-    name: string,
-    registry: SandboxProviderRegistry,
-    saved: ResolvedSandboxConfig,
-  ) => {
-    const factory = registry.get(name);
-    if (!factory) return undefined;
-    const build = (config: Readonly<Record<string, string>>) =>
-      factory({ config, secrets: opts.secrets, logger: opts.logger });
-    let provider: SandboxProvider;
-    let configError: string | undefined;
-    try {
-      provider = await build(sandboxProviderFactoryConfig(saved, name));
-    } catch (err) {
-      // A bad saved value: list the provider with its defaults' capabilities, unavailable, and
-      // say why, so Settings can show and fix the key. A factory that refuses even its defaults
-      // is not listed.
-      configError = err instanceof Error ? err.message : String(err);
-      opts.logger.warn('sandbox catalog: provider factory failed', { name, error: configError });
-      try {
-        provider = await build({});
-      } catch {
-        return undefined;
-      }
-    }
-    const source = (DEV_SANDBOX_PROVIDERS as readonly string[]).includes(name)
-      ? 'dev'
-      : name.includes('/')
-        ? 'plugin'
-        : 'builtin';
-    const facts = builtinFacts(name);
-    const item: Omit<SandboxCatalogItem, 'metrics'> = {
-      name,
-      available:
-        configError === undefined &&
-        (await availableWithin(() => provider.isAvailable(), opts.timeoutMs ?? 2000)),
-      capabilities: provider.capabilities,
-      source,
-      offered: facts.offered,
-      liveVerified: source === 'dev' ? true : facts.liveVerified,
-      ...(configError !== undefined ? { configError } : {}),
-    };
-    return item;
-  };
-  return () => {
-    const now = clock();
-    if (cached && now - cached.at < SANDBOX_CATALOG_TTL_MS) return cached.list;
-    // A private registry per refresh: Settings lists every built-in, offered or not, so a
-    // not-yet-offered provider's keys stay visible, without it ever entering a runtime registry.
-    const registry = new DefaultSandboxProviderRegistry();
-    for (const [name, factory] of Object.entries(opts.providers ?? {})) {
-      registry.register(name, factory);
-    }
-    registerBuiltins(registry, opts, true);
-    // The saved config and the ledger metrics are independent reads: run them together. Metrics
-    // are read for every registered name; the probes then drop the ones that did not build.
-    const names = registry.list();
-    const live = opts.runtime?.();
-    const metricsRead = readSandboxMetrics({
-      storage: opts.storage,
-      dataDir: opts.dataDir,
-      providers: names,
-      ...(live ? { runtime: live } : {}),
-    }).catch((err: unknown) => {
-      opts.logger.warn('sandbox catalog: sandboxes.db did not read', { error: String(err) });
-      return [] as SandboxProviderMetrics[];
-    });
-    const list = Promise.all([
-      savedSandbox().then((saved) =>
-        Promise.all(names.map((name) => probe(name, registry, saved))),
-      ),
-      metricsRead,
-    ]).then(([all, metrics]) =>
-      all
-        .filter((i): i is Omit<SandboxCatalogItem, 'metrics'> => i !== undefined)
-        .map((i) => ({
-          ...i,
-          metrics:
-            metrics.find((m) => m.provider === i.name) ?? providerMetrics(EMPTY_LEDGER, i.name),
-        })),
-    );
-    cached = { at: now, list };
-    list.catch(() => {
-      if (cached?.list === list) cached = undefined;
-    });
-    return list;
-  };
-}
 
 /**
  * `EvalRunOptions.onCaseEnd` bound to a runtime (plan 08 Task 1.5): the eager fast path that
@@ -392,6 +140,8 @@ export interface ComposeSandboxInput {
   onLost?: (key: string, reason: string) => void;
   /** Fired once per lifecycle event the runtime's activity feed records (plan 08 Task 1.5.1). */
   onEvent?: (key: string, entry: SandboxActivityEntry) => void;
+  /** `run` the startup probe when no stored result answers (default with reapers), or only `read` one. */
+  probe?: 'run' | 'read';
 }
 
 export interface SandboxRuntime {
@@ -429,6 +179,13 @@ export interface SandboxRuntime {
   rows(): Promise<SandboxRow[]>;
   /** The key's ledger row, any provider (a primary-key read). */
   row(key: string): Promise<SandboxRow | null>;
+  /**
+   * Every registered provider, plugin ones included, trusted or not: what the Settings catalog
+   * lists. The runtime itself resolves only through the trust gate (`guardedSandboxProviderRegistry`).
+   */
+  readonly registry: SandboxProviderRegistry;
+  /** The built provider's stored probe and why it is not offered, once built (plan 08 S13). */
+  probeOf(name: string): Pick<BuiltSandboxProvider, 'probe' | 'probeFailure'> | undefined;
   /** The goal run lease that holds a key, when a goal holds it. */
   setHolder(key: string, lease: string | undefined): void;
   /** True while any manager has a lifecycle step in flight (the busy source). */
@@ -459,7 +216,11 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
     });
   const processHolder = `process:${process.pid}:${randomUUID()}`;
   const holders = new Map<string, string>();
+  // Every build, prime, probe and manager resolves through the trust gate (S14).
+  const registry = guardedSandboxProviderRegistry(input.registry, () => cfg.trustedPlugins);
   const providers = new Map<string, SandboxProvider>();
+  const built = new Map<string, BuiltSandboxProvider>();
+  const providerBuilds = new Map<string, Promise<SandboxProvider>>();
   // `isAvailable()` per built provider (a vault presence check for e2b), read by the posture.
   const available = new Map<string, boolean>();
   const managers = new Map<string, SandboxLifecycleManager>();
@@ -532,18 +293,26 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
     return ledger;
   };
 
-  async function providerFor(name: string): Promise<SandboxProvider> {
-    const have = providers.get(name);
+  // Trust gate, declared settings, factory, then the startup probe (sandbox-provider-build.ts).
+  function providerFor(name: string): Promise<SandboxProvider> {
+    const have = providerBuilds.get(name);
     if (have) return have;
-    const factory = input.registry.get(name);
-    if (!factory) throw new Error(`sandbox provider '${name}' is not registered`);
-    const built = await factory({
-      config: sandboxProviderFactoryConfig(cfg, name),
+    const build = buildSandboxProvider(name, {
+      registry,
+      cfg,
       secrets: input.secrets,
       logger: input.logger,
+      ledger: openLedger,
+      probe: input.probe ?? (input.startReapers ? 'run' : 'read'),
+      available: (p) => availableWithin(() => p.isAvailable(), 2000),
+    }).then((b) => {
+      built.set(name, b);
+      providers.set(name, b.provider);
+      return b.provider;
     });
-    providers.set(name, built);
-    return built;
+    providerBuilds.set(name, build);
+    build.catch(() => providerBuilds.delete(name));
+    return build;
   }
 
   function startTick(): void {
@@ -565,7 +334,10 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
     const build = (async () => {
       if (disposed) throw new Error('sandbox runtime is disposed');
       const provider = await providerFor(name);
+      const failure = built.get(name)?.probeFailure;
+      if (failure) throw new Error(`sandbox provider '${name}' is not offered: probe ${failure}`);
       const caps = provider.capabilities;
+      const rate = built.get(name)?.registration?.pricing;
       const manager = new SandboxLifecycleManager({
         provider,
         ledger: await openLedger(),
@@ -587,6 +359,8 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
         processHolder,
         logger: input.logger,
         retainAfterExec,
+        // A plugin's declared rate (Task 3.6); first-party rows still come from COMPUTE_PRICING.
+        ...(rate ? { price: (p, u) => estimateComputeCost(p, u, rate).costUsd } : {}),
         ...(seed ? { seed } : {}),
         ...(input.clock ? { clock: input.clock } : {}),
         ...(input.onLost ? { onLost: input.onLost } : {}),
@@ -652,28 +426,33 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
       for: cfg.for,
       ...(cfg.region !== undefined ? { region: cfg.region } : {}),
       ...(cfg.egressAllow !== undefined ? { egressAllow: cfg.egressAllow } : {}),
-      known: (name) => input.registry.get(name) !== undefined,
+      known: (name) => registry.registered(name),
+      trusted: (name) => registry.trusted(name),
+      probeFailure: (name) => built.get(name)?.probeFailure,
       capabilitiesOf: (name) => providers.get(name)?.capabilities,
       // False only when the built provider said so (e2b: no key in the vault). A provider whose
       // factory failed stays undecided here and refuses at backend build, naming the failure.
-      sandboxAvailable: (name) =>
-        input.registry.get(name) !== undefined && available.get(name) !== false,
+      sandboxAvailable: (name) => registry.get(name) !== undefined && available.get(name) !== false,
     }),
     primeConfigured: () => runtime.prime(configured()),
     async startConfigured() {
       if (!input.startReapers) return;
-      const names = [...new Set(configured())].filter((n) => input.registry.get(n));
+      const names = [...new Set(configured())].filter((n) => registry.get(n));
       await Promise.all(names.map((name) => managerFor(name)));
     },
-    known: (name) => input.registry.get(name) !== undefined,
+    known: (name) => registry.get(name) !== undefined,
+    registry: input.registry,
+    probeOf: (name) => built.get(name),
     async prime(names) {
-      const known = [...new Set(names)].filter((n) => input.registry.get(n));
+      const known = [...new Set(names)].filter((n) => registry.get(n) && !available.has(n));
       await Promise.all(
         known.map(async (name) => {
           try {
             const p = await providerFor(name);
-            // What the posture's `sandboxAvailable` reads; only priming asks (e2b: a vault check).
-            available.set(name, await availableWithin(() => p.isAvailable(), 2000));
+            // What the posture's `sandboxAvailable` reads; only priming asks (e2b: a vault check),
+            // unless the build already asked before its probe run (`BuiltSandboxProvider.available`).
+            const asked = built.get(name)?.available;
+            available.set(name, asked ?? (await availableWithin(() => p.isAvailable(), 2000)));
           } catch (err) {
             input.logger.warn('sandbox provider could not be built', { name, error: String(err) });
           }
