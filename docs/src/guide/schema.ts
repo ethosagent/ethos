@@ -5,6 +5,7 @@ import {
   EDGE_KINDS,
   isAllowedHref,
   isReservedId,
+  markdownLiteIssues,
   NODE_ID_PATTERN,
   NODE_KINDS,
   SNIPPET_LANGS,
@@ -28,14 +29,7 @@ function markdownLite(max: number) {
     .string()
     .max(max)
     .superRefine((text, ctx) => {
-      if (/^#/m.test(text)) ctx.addIssue({ code: 'custom', message: 'headings are not allowed' });
-      if (text.includes('<')) ctx.addIssue({ code: 'custom', message: 'HTML is not allowed' });
-      if (text.includes('![')) ctx.addIssue({ code: 'custom', message: 'images are not allowed' });
-      for (const m of text.matchAll(/\]\(([^)]*)\)/g)) {
-        if (!isAllowedHref(m[1] ?? '')) {
-          ctx.addIssue({ code: 'custom', message: `link href not allowed: ${m[1]}` });
-        }
-      }
+      for (const message of markdownLiteIssues(text)) ctx.addIssue({ code: 'custom', message });
     });
 }
 

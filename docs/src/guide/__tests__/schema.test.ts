@@ -12,6 +12,7 @@ import {
   NodeSchema,
   RESERVED_IDS,
   TourSchema,
+  TourStepSchema,
 } from '../schema';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -128,6 +129,24 @@ describe('GraphSchema', () => {
     expect(NodeSchema.safeParse(node({ body: '- a\n- **b** `c` [d](/docs/x#y)' })).success).toBe(
       true,
     );
+  });
+
+  it('B5: accepts < inside a code span and rejects raw HTML outside one', () => {
+    for (const body of ['Returns `Promise<void>` always.', 'a `<b>` tag in code']) {
+      expect(NodeSchema.safeParse(node({ body })).success, body).toBe(true);
+    }
+    for (const body of ['Use <b>bold</b> here', 'both `Promise<void>` and <i>x</i>']) {
+      const r = NodeSchema.safeParse(node({ body }));
+      expect(r.success, body).toBe(false);
+      expect(issuePaths(r), body).toContain('body');
+    }
+    const step = TourStepSchema.safeParse({
+      node: 'agent-loop',
+      chapter: 'c0',
+      title: 'T',
+      text: 'It returns `Promise<void>`.',
+    });
+    expect(step.success).toBe(true);
   });
 
   it('rejects a MarkdownLite link whose href breaks the Link rule', () => {

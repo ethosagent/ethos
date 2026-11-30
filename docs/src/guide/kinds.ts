@@ -57,7 +57,11 @@ export type KindShape = 'sphere' | 'octahedron' | 'box' | 'cylinder' | 'cone' | 
  */
 export const KIND_STYLE: Record<NodeKind, { label: string; shape: KindShape; token: string }> = {
   concept: { label: 'Concept', shape: 'sphere', token: '--ethos-text-primary' },
-  doc: { label: 'Doc', shape: 'sphere', token: '--ethos-link' },
+  // Not --ethos-link: that is var(--ethos-accent-researcher-text), which is #4a9eff in dark
+  // mode, the researcher accent. Only personality nodes may wear an accent. Doc nodes are
+  // tertiary text: a quieter tone than concept (primary) on the same sphere, and distinct
+  // from layer/extension-family (also tertiary) by shape.
+  doc: { label: 'Doc', shape: 'sphere', token: '--ethos-text-tertiary' },
   personality: { label: 'Personality', shape: 'octahedron', token: '--ethos-text-primary' },
   tool: { label: 'Tool', shape: 'octahedron', token: '--ethos-text-secondary' },
   layer: { label: 'Layer', shape: 'plane', token: '--ethos-text-tertiary' },
@@ -87,4 +91,32 @@ export const GITHUB_PREFIX = 'https://github.com/ethosagent/ethos/';
 export function isAllowedHref(href: string): boolean {
   if (href.startsWith(GITHUB_PREFIX)) return href.length > GITHUB_PREFIX.length;
   return /^\/docs\/[A-Za-z0-9._~/#-]*$/.test(href) && !href.includes('//');
+}
+
+const CODE_SPAN = /`[^`\n]+`/g;
+
+/** The text with every code span removed: what is left is subject to the HTML ban. */
+export function outsideCode(text: string): string {
+  return text.replace(CODE_SPAN, '');
+}
+
+/** True when `text` has a `<` outside a code span. `Promise<void>` in backticks is fine. */
+export function containsRawHtml(text: string): boolean {
+  return outsideCode(text).includes('<');
+}
+
+/**
+ * Why a MarkdownLite body would be rejected: the one rule the generator's schema and the
+ * renderer share. `<` is allowed inside code spans (React escapes it, so it is never markup).
+ */
+export function markdownLiteIssues(text: string): string[] {
+  const issues: string[] = [];
+  const plain = outsideCode(text);
+  if (/^#/m.test(plain)) issues.push('headings are not allowed');
+  if (containsRawHtml(text)) issues.push('HTML is not allowed');
+  if (plain.includes('![')) issues.push('images are not allowed');
+  for (const m of plain.matchAll(/\]\(([^)]*)\)/g)) {
+    if (!isAllowedHref(m[1] ?? '')) issues.push(`link href not allowed: ${m[1]}`);
+  }
+  return issues;
 }
