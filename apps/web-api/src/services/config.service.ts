@@ -33,8 +33,10 @@ import { readDesktop, setDesktop } from './config/desktop';
 import {
   readExecutionDocker,
   readExecutionSsh,
+  readExecutionTrust,
   setExecutionDocker,
   setExecutionSsh,
+  setExecutionTrust,
 } from './config/execution';
 import type { ConfigGetResult } from './config/get-result';
 import {
@@ -426,12 +428,10 @@ export class ConfigService {
       pluginsAutoInstall:
         p['plugins.auto_install'] === undefined ? null : p['plugins.auto_install'] === 'true',
       webBaseUrl: passStr(p, 'webBaseUrl'),
-      // Defaults below mirror the `build*` helpers in packages/config — web-api
-      // parses the same file through its own reader and shares no code with them.
+      // Defaults mirror packages/config's `build*` helpers (web-api reads the file itself).
       retentionVacuumAfterPrune: passBool(p, 'retention.vacuumAfterPrune', false),
-      // Bounds below are the ones `validateSettingsPatch` enforces on the write
-      // path. An on-disk value outside them is one `@ethosagent/config` drops on
-      // load, so reporting it here would show a number the runtime is not using.
+      // Bounds are `validateSettingsPatch`'s: a value outside them is one
+      // `@ethosagent/config` drops on load, so the runtime is not using it.
       retentionMinVacuumIntervalDays: passBoundedInt(p, 'retention.minVacuumIntervalDays', 0),
       logsLevel: pickEnum(p['logs.level'], LOG_LEVELS, 'debug'),
       memoryCharLimits: {
@@ -440,6 +440,7 @@ export class ConfigService {
       },
       executionDocker: readExecutionDocker(p),
       executionSsh: readExecutionSsh(p),
+      executionTrust: readExecutionTrust(p),
       executionSandbox: await readExecutionSandbox(p, (v) => this.keyPreview(v), this.opts),
       desktop: readDesktop(p),
       kanban: {
@@ -785,6 +786,7 @@ export class ConfigService {
     }
     if (patch.executionDocker) setExecutionDocker(set, patch.executionDocker);
     if (patch.executionSsh) setExecutionSsh(set, patch.executionSsh);
+    if (patch.executionTrust) setExecutionTrust(setList, patch.executionTrust);
     if (patch.desktop) setDesktop(set, patch.desktop);
     if (patch.executionSandbox) {
       await setExecutionSandbox(set, setList, deleteKeys, patch.executionSandbox, this.opts);

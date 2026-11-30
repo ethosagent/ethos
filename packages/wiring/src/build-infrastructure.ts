@@ -91,6 +91,7 @@ import {
   type SandboxRuntime,
 } from './compose-sandbox';
 import type { DisposerStack } from './disposer-stack';
+import { guardedExecutionRegistry } from './execution-trust-gate';
 import type { CreateAgentLoopOptions, WiringConfig } from './index';
 import {
   buildVaultBackend,
@@ -341,9 +342,14 @@ export async function buildInfrastructure(
   );
   registerRemainingBuiltinProviders(llmProviders);
 
-  // Execution backend registry — built-ins registered here.
-  // backends resolved on demand in Lane B/c
-  const executionBackends = new DefaultExecutionBackendRegistry();
+  // Execution backend registry — built-ins registered here; plugins register through the same
+  // view. Every resolve goes through the trust gate: a `<pluginId>/<name>` backend resolves only
+  // when `execution.trustedExecutionPlugins` lists its plugin (`guardedExecutionRegistry`).
+  const executionBackends = guardedExecutionRegistry(
+    new DefaultExecutionBackendRegistry(),
+    () => config.execution?.trustedExecutionPlugins,
+    log,
+  );
   executionBackends.register('local', (ctx) => new LocalExecutionBackend(ctx));
   executionBackends.register('docker', (ctx) => new DockerExecutionBackend(ctx));
   executionBackends.register('ssh', (ctx) => new SshExecutionBackend(ctx));

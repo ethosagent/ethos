@@ -188,18 +188,18 @@ export interface WiringConfig {
    * Execution-backend resource caps (mapped from `EthosConfig.execution`).
    * Forwarded to `ExecutionBackendConfig` when the docker backend is resolved.
    *
-   * `ssh` is the deployment's single remote execution target, and `host`'s
-   * presence is the switch: no `host`, no remote posture. It is the CONTRACT's
-   * own shape, not a copy: the compose path forwards this object straight to
-   * `ExecutionBackendConfig.ssh` when it resolves the ssh backend, so a field
-   * this type dropped would be a field the operator set and the backend never
-   * saw — a configured `remoteWorkdir` or `identityFile` silently ignored.
+   * `ssh` is the deployment's single remote execution target, and `host`'s presence is the
+   * switch: no `host`, no remote posture. It is the CONTRACT's own shape, not a copy: the
+   * compose path forwards this object straight to `ExecutionBackendConfig.ssh` when it resolves
+   * the ssh backend, so a field this type dropped would be one the backend never saw.
    */
   execution?: {
     /** `execution.allowLocalFallback` — see `ResolveExecutionPostureInput` (S6 / D3). */
     allowLocalFallback?: boolean;
     /** `execution.containerized` — `detectContainerized`'s explicit config signal. */
     containerized?: boolean;
+    /** `execution.trustedExecutionPlugins` — `guardedExecutionRegistry` (execution-trust-gate.ts). */
+    trustedExecutionPlugins?: string[];
     /** `image` — the digest-pinned sandbox image (`execution.docker.image`). */
     docker?: { cpu?: number; diskMb?: number; image?: string };
     ssh?: NonNullable<ExecutionBackendConfig['ssh']>;

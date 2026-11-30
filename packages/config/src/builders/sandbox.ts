@@ -1,5 +1,6 @@
 import type { SandboxProviderSettingField } from '@ethosagent/types';
 import {
+  PLUGIN_PROVIDER_NAME_RE,
   SANDBOX_SETTING_KEY,
   SANDBOX_WORKLOAD_KINDS,
   type SandboxCapabilities,
@@ -11,8 +12,8 @@ import { secretRefForConfigKey, secretRefFromValue } from '../secrets';
 import type { ResolvedSandboxConfig, SandboxConfig } from '../section-types';
 import {
   isPluginSettingKey,
+  parseTrustedPluginIds,
   pluginSandboxProviderConfig,
-  sandboxPluginIdError,
   sandboxPluginOf,
 } from './sandbox-plugin';
 import { isOneOf, quotedList, splitList } from './utils';
@@ -81,8 +82,6 @@ export const SANDBOX_DEFAULTS = {
 
 /** One segment of a provider name (a built-in name, a plugin id, a plugin's provider name). */
 const NAME_SEGMENT = '[a-z0-9][a-z0-9-]*';
-/** A provider name: `e2b`, or `<pluginId>/<name>` for a plugin provider. */
-const PROVIDER_NAME = new RegExp(`^${NAME_SEGMENT}(?:\\/${NAME_SEGMENT})?$`);
 /** An env var name the sandbox exec env accepts. */
 export const SANDBOX_ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
@@ -358,7 +357,9 @@ export function isSandboxConfigKey(key: string): boolean {
 
 /** The one definition of a provider name, for the config parser and the web write path. */
 export function sandboxProviderNameError(value: string): string | null {
-  return PROVIDER_NAME.test(value) ? null : "must be a provider name like 'e2b' or 'acme/cloud'";
+  return PLUGIN_PROVIDER_NAME_RE.test(value)
+    ? null
+    : "must be a provider name like 'e2b' or 'acme/cloud'";
 }
 
 /** Why `execution.sandbox.region` is refused, or `null`; shared with the web write path. */
@@ -564,13 +565,11 @@ export function buildSandbox(kv: Record<string, string>): {
   }
   const rawTrusted = kv['sandbox.trustedPlugins'];
   if (rawTrusted !== undefined) {
-    const ids: string[] = [];
-    for (const id of splitList(rawTrusted)) {
-      const why = sandboxPluginIdError(id);
-      if (why === null) ids.push(id);
-      else warn('sandbox.trustedPlugins', id, why);
-    }
-    out.trustedPlugins = [...new Set(ids)];
+    out.trustedPlugins = parseTrustedPluginIds(
+      'execution.sandbox.trustedPlugins',
+      rawTrusted,
+      warnings,
+    );
   }
   const rawProbe = kv['sandbox.probe'];
   if (rawProbe === 'true' || rawProbe === 'false') out.probe = rawProbe === 'true';

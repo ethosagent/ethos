@@ -61,6 +61,14 @@ export const PluginInfoSchema = z.object({
    * project plugin) or the grant file is unreadable.
    */
   trustTier: z.enum(['builtin', 'trusted-repo', 'community', 'untrusted']).nullable().optional(),
+  /**
+   * The canonical plugin id (`canonicalPluginId`, packages/types) of the id the loader activates
+   * the plugin under: the `<pluginId>` of its sandbox providers and execution backends, and what
+   * `execution.sandbox.trustedPlugins` / `execution.trustedExecutionPlugins` list. It can differ
+   * from `id` (an unscoped npm name, an install directory's name). Set by `PluginsService.list`
+   * (`pluginCanonicalId`, apps/web-api); `''` when the raw id has no canonical form.
+   */
+  canonicalId: z.string().optional(),
 });
 export type PluginInfo = z.infer<typeof PluginInfoSchema>;
 

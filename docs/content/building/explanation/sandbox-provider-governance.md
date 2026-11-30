@@ -135,7 +135,13 @@ plugins the registry (`packages/wiring/src/load-plugins.ts`), and
 refuses an untrusted plugin's provider with `sandboxRefused.reason:
 'untrusted-plugin'` until the operator lists it in
 `execution.sandbox.trustedPlugins`. The gate is pinned by
-`packages/wiring/src/__tests__/sandbox-trust-gate.test.ts`. The how-to is
+`packages/wiring/src/__tests__/sandbox-trust-gate.test.ts`. The id in that list
+is the plugin's canonical id (`canonicalPluginId`, `packages/types/src/plugin-id.ts`),
+the same one the provider name carries. Plugin execution backends have the same
+kind of gate: `guardedExecutionRegistry` (`packages/wiring/src/execution-trust-gate.ts`)
+wraps the registry `buildInfrastructure` exposes and refuses a backend until
+`execution.trustedExecutionPlugins` lists its plugin, pinned by
+`packages/wiring/src/__tests__/execution-trust-gate.test.ts`. The how-to is
 [Add a sandbox provider](../how-to/add-a-sandbox-provider.md).
 
 **Changed in Wave 3.** `egressPlan` (`extensions/execution-sandbox/src/egress.ts`)

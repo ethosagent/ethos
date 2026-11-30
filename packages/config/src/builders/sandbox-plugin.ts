@@ -8,17 +8,27 @@
 // `__tests__/config-sandbox-plugin.test.ts`.
 
 import type { SandboxProviderSettingField } from '@ethosagent/types';
-import { SANDBOX_SETTING_KEY } from '@ethosagent/types';
+import { pluginIdError, SANDBOX_SETTING_KEY } from '@ethosagent/types';
 import { secretRefFromValue } from '../secrets';
+import { splitList } from './utils';
 
-/** A plugin id in `execution.sandbox.trustedPlugins` (the `<pluginId>` of `<pluginId>/<name>`). */
-const PLUGIN_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Longest value a `string` setting may hold. */
 export const SANDBOX_PLUGIN_STRING_MAX = 1000;
 
-/** Why an `execution.sandbox.trustedPlugins` entry is refused, or `null`. */
-export function sandboxPluginIdError(id: string): string | null {
-  return PLUGIN_ID.test(id) ? null : "must be a plugin id like 'acme' (lowercase, digits, '-')";
+/**
+ * A trust-list line (`execution.sandbox.trustedPlugins`, `execution.trustedExecutionPlugins`):
+ * the canonical plugin ids, deduplicated. Each other entry is a warning naming its canonical form
+ * (`pluginIdError`, packages/types); the parser refuses with that hint rather than rewrite the
+ * line, and web-contracts refuses with the same words.
+ */
+export function parseTrustedPluginIds(key: string, raw: string, warnings: string[]): string[] {
+  const ids: string[] = [];
+  for (const id of splitList(raw)) {
+    const why = pluginIdError(id);
+    if (why === null) ids.push(id);
+    else warnings.push(`${key}: invalid value '${id}' (${why}); ignored.`);
+  }
+  return [...new Set(ids)];
 }
 
 /** `acme` for `acme/cloud`; `undefined` for a built-in name. */

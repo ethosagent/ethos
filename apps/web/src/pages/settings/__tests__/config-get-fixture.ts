@@ -180,6 +180,7 @@ export function configGetFixture(): ConfigGetData {
     logsLevel: 'debug',
     memoryCharLimits: { memory: 524_288, user: 524_288 },
     executionDocker: { cpu: 2, diskMb: null },
+    executionTrust: { trustedExecutionPlugins: [] },
     executionSsh: {
       host: null,
       user: null,

@@ -38,6 +38,8 @@ A value outside its range is clamped to the nearest bound and a malformed value 
 | `execution.sandbox.seed.git.tokenSecret` | secret reference | unset | `${secrets:execution/sandbox/git_token}`. Reaches the box only in the clone command's env. |
 | `execution.sandbox.seed.reuseSnapshot` | boolean | `true` | Start a workspace at a known commit from its seed snapshot instead of cloning. Ignored by a provider without snapshots. |
 | `execution.sandbox.env.<NAME>` | secret reference | unset | A variable injected into each command, never into the box when it is created. `<NAME>` is `UPPER_SNAKE_CASE`. The value is always `${secrets:execution/sandbox/env/<NAME>}`. |
+| `execution.sandbox.trustedPlugins` | comma list | unset | Canonical plugin ids whose `<pluginId>/<name>` providers may run. Unset or empty trusts no plugin. Built-in providers are always allowed. |
+| `execution.trustedExecutionPlugins` | comma list | unset | Canonical plugin ids whose `<pluginId>/<name>` execution backends may resolve. Unset or empty trusts no plugin. The built-in `local`, `docker` and `ssh` are always allowed. |
 
 ```yaml
 execution.remote: sandbox
@@ -54,6 +56,7 @@ Notes:
 - A plain value for an `env` key is refused at startup. Settings, Execution, sandbox writes the secret to the vault and keeps only the reference in config.yaml.
 - Provider credentials follow the same rule and live at `execution/<provider>/<field>` in the vault. The per-provider keys `execution.sandbox.providers.<name>.*` are in [config.yaml: sandbox provider keys](sandbox-providers.md).
 - The same keys appear in Settings, Execution, sandbox. The per-personality provider is on the personality's Execution tab.
+- Both trust lists take canonical plugin ids only: lowercase letters, digits and `-`, as `canonicalPluginId` (`packages/types/src/plugin-id.ts`) produces from the plugin's raw id. An entry such as `Acme.IO_co` is ignored with a warning that names its canonical form, `acme-io-co`; Settings refuses it with the same words. The gates are `guardedSandboxProviderRegistry` (`packages/wiring/src/sandbox-trust-gate.ts`) and `guardedExecutionRegistry` (`packages/wiring/src/execution-trust-gate.ts`), pinned by `sandbox-trust-gate.test.ts` and `execution-trust-gate.test.ts`. `ethos doctor` lists each plugin execution backend as trusted or refused.
 - Source: `buildSandbox` and `SANDBOX_DEFAULTS` in [packages/config/src/builders/sandbox.ts](https://github.com/ethosagent/ethos/blob/main/packages/config/src/builders/sandbox.ts).
 
 ## See also {#see-also}

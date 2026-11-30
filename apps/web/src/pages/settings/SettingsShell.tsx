@@ -248,6 +248,7 @@ export function SettingsShell() {
           strictHostKeys: configQuery.data.executionSsh.strictHostKeys ?? '',
           remoteWorkdir: configQuery.data.executionSsh.remoteWorkdir ?? '',
         },
+        executionTrust: { ...configQuery.data.executionTrust },
         executionSandbox: sandboxFormFromConfig(configQuery.data.executionSandbox),
         desktop: {
           ...configQuery.data.desktop,

@@ -276,7 +276,14 @@ export function isGrantRevoked(grants: PluginGrants, id: string): boolean {
 export function derivePluginId(pkgJson: unknown, fallbackName?: string): string {
   const raw = (pkgJson ?? {}) as { name?: unknown; ethos?: { id?: unknown } };
   const declared = raw.ethos?.id;
-  if (typeof declared === 'string' && declared) return declared;
   const name = typeof raw.name === 'string' && raw.name ? raw.name : (fallbackName ?? '');
-  return name.replace(/^@[^/]+\//, '');
+  return packagePluginId(name, typeof declared === 'string' && declared ? declared : undefined);
+}
+
+/**
+ * The id a node_modules package activates under: `ethos.id`, else `name` without its `@scope/`.
+ * The one rule: `PluginLoader`, `derivePluginId` and the disk scan (`scan-installed.ts`) use it.
+ */
+export function packagePluginId(name: string, declaredId?: string): string {
+  return declaredId ?? name.replace(/^@[^/]+\//, '');
 }

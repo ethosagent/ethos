@@ -3,31 +3,33 @@
 // wiring resolves the operator's `execution.sandbox.provider` against it.
 
 import {
+  PLUGIN_PROVIDER_NAME_RE,
   type SandboxProviderFactory,
   type SandboxProviderRegistration,
   type SandboxProviderRegistry,
   sandboxProviderOptionsError,
 } from '@ethosagent/types';
 
-/** `fake`, `e2b`, or `<pluginId>/<name>`. */
-const NAME_RE = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)?$/i;
-
 export class DefaultSandboxProviderRegistry implements SandboxProviderRegistry {
   private readonly factories = new Map<string, SandboxProviderFactory>();
   private readonly registrations = new Map<string, SandboxProviderRegistration>();
 
   /**
-   * Refuses a bad name, a duplicate, and declared settings or pricing that fail
-   * `sandboxProviderOptionsError` (packages/types): every registration path ends here, so no
-   * Settings row or price is ever built from an unchecked declaration.
+   * Refuses a name other than a bare `e2b` or `<canonical plugin id>/<name>`
+   * (`PLUGIN_PROVIDER_NAME_RE`, packages/types, the rule config's provider names use), a
+   * duplicate, and declared settings or pricing that fail `sandboxProviderOptionsError`
+   * (packages/types): every registration path ends here, so no Settings row or price is ever
+   * built from an unchecked declaration.
    */
   register(
     name: string,
     factory: SandboxProviderFactory,
     registration?: SandboxProviderRegistration,
   ): void {
-    if (!NAME_RE.test(name)) {
-      throw new Error(`sandbox provider name '${name}' must be <name> or <pluginId>/<name>`);
+    if (!PLUGIN_PROVIDER_NAME_RE.test(name)) {
+      throw new Error(
+        `sandbox provider name '${name}' must be <name> or <pluginId>/<name> (lowercase, digits, '-')`,
+      );
     }
     if (this.factories.has(name)) {
       throw new Error(`sandbox provider '${name}' is already registered`);

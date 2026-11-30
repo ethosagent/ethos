@@ -1,5 +1,6 @@
 import type { EthosConfig } from '../config-types';
 import { takeSandboxLine } from './sandbox';
+import { parseTrustedPluginIds } from './sandbox-plugin';
 import { isOneOf, parseBoundedInt, quotedList, takeKvLine } from './utils';
 
 /** The two `StrictHostKeyChecking` values `execution.ssh.strictHostKeys` accepts. */
@@ -131,6 +132,7 @@ export function buildExecutionConfig(
   sshKv: Record<string, string>,
   rawAllowLocalFallback?: string,
   rawContainerized?: string,
+  rawTrustedExecutionPlugins?: string,
 ): { execution: EthosConfig['execution'] | undefined; errors: string[]; warnings: string[] } {
   const docker: NonNullable<NonNullable<EthosConfig['execution']>['docker']> = {};
   const cpu = Number(dockerKv.cpu);
@@ -212,6 +214,12 @@ export function buildExecutionConfig(
   // Only the literal `true` opts in: anything else keeps the refusal.
   if (rawAllowLocalFallback === 'true') execution.allowLocalFallback = true;
   if (rawContainerized === 'true') execution.containerized = true;
+  if (rawTrustedExecutionPlugins !== undefined) {
+    // Canonical plugin ids only; a refused entry is a warning naming its canonical form (FIX B).
+    const key = 'execution.trustedExecutionPlugins';
+    const ids = parseTrustedPluginIds(key, rawTrustedExecutionPlugins, warnings);
+    if (ids.length > 0) execution.trustedExecutionPlugins = ids;
+  }
   if (Object.keys(docker).length > 0) execution.docker = docker;
   if (ssh) execution.ssh = ssh;
   return {
@@ -245,10 +253,10 @@ export function dockerImageRefError(value: string): string | null {
 
 /**
  * Claim one `execution.*` config line into the kv map it belongs to: `docker`, `ssh`, or
- * `flags` (`allowLocalFallback`, `containerized`, and the `remote` / `sandbox.*` keys that
- * `buildSandbox` reads). The `ssh` field list is an alternation, so an unrecognised
- * `execution.ssh.*` key falls through to the generic `key: value` catch-all in the parser and
- * is then never read: dropped with a notice, not rejected, like every other stray key
+ * `flags` (`allowLocalFallback`, `containerized`, `trustedExecutionPlugins`, and the `remote` /
+ * `sandbox.*` keys that `buildSandbox` reads). The `ssh` field list is an alternation, so an
+ * unrecognised `execution.ssh.*` key falls through to the generic `key: value` catch-all in the
+ * parser and is then never read: dropped with a notice, not rejected, like every other stray key
  * (`ConfigKeyUse.unclaimed`). Same for an unrecognised `execution.sandbox.*` key.
  */
 export function takeExecutionLine(
@@ -261,7 +269,11 @@ export function takeExecutionLine(
 ): boolean {
   return (
     takeKvLine(line, /^execution\.docker\.(cpu|diskMb|image):\s*(.+)$/, kv.docker) ||
-    takeKvLine(line, /^execution\.(allowLocalFallback|containerized):\s*(.+)$/, kv.flags) ||
+    takeKvLine(
+      line,
+      /^execution\.(allowLocalFallback|containerized|trustedExecutionPlugins):\s*(.+)$/,
+      kv.flags,
+    ) ||
     takeKvLine(
       line,
       /^execution\.ssh\.(host|user|port|identityFile|knownHostsFile|strictHostKeys|remoteWorkdir):\s*(.+)$/,

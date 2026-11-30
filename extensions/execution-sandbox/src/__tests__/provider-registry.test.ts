@@ -29,6 +29,15 @@ describe('DefaultSandboxProviderRegistry', () => {
     expect(() => r.register('a/b/c', factory)).toThrow(/name/);
   });
 
+  it('accepts only names config can select: canonical plugin id, lowercase name (FIX A)', () => {
+    const r = new DefaultSandboxProviderRegistry();
+    for (const bad of ['acme.io/cloud', 'Acme/cloud', 'acme_co/cloud', 'acme/Cloud', 'e2b.v2']) {
+      expect(() => r.register(bad, factory)).toThrow(/must be <name> or <pluginId>\/<name>/);
+    }
+    r.register('acme-io-co/cloud', factory);
+    expect(r.list()).toEqual(['acme-io-co/cloud']);
+  });
+
   it('keeps registration options and refuses a bad declaration (plan 08 Tasks 3.4, 3.6)', () => {
     const r = new DefaultSandboxProviderRegistry();
     const settings = [{ key: 'endpoint', label: 'Endpoint', kind: 'string' as const }];

@@ -87,6 +87,7 @@ function store(): FormShape {
       strictHostKeys: '',
       remoteWorkdir: '',
     },
+    executionTrust: { trustedExecutionPlugins: [] },
     executionSandbox: {
       remote: 'ssh',
       provider: '',

@@ -72,11 +72,15 @@ export function desktopLines(d: EthosConfig['desktop']): string[] {
   return lines;
 }
 
-/** `execution.docker.*`, `execution.ssh.*` and the two flags, moved verbatim out of serialize.ts (size ratchet). */
+/** `execution.docker.*`, `execution.ssh.*`, the two flags and the backend trust list, moved verbatim out of serialize.ts (size ratchet). */
 export function executionLines(execution: EthosConfig['execution']): string[] {
   const lines: string[] = [];
   if (execution?.allowLocalFallback === true) lines.push('execution.allowLocalFallback: true');
   if (execution?.containerized === true) lines.push('execution.containerized: true');
+  const trustedBackends = execution?.trustedExecutionPlugins ?? [];
+  if (trustedBackends.length > 0) {
+    lines.push(`execution.trustedExecutionPlugins: ${trustedBackends.join(',')}`);
+  }
   if (execution?.docker) {
     const d = execution.docker;
     if (d.cpu !== undefined) lines.push(`execution.docker.cpu: ${d.cpu}`);

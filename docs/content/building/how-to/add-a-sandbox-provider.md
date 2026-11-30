@@ -49,7 +49,7 @@ export function activate(api: EthosPluginApi): void {
 }
 ```
 
-The provider is named `<pluginId>/<name>`. The plugin id is the install directory name, so `~/.ethos/plugins/sandbox-example/` yields `sandbox-example/local`. `DefaultSandboxProviderRegistry.register` refuses a bad declaration through `sandboxProviderOptionsError` (`packages/types/src/sandbox-provider-options.ts`).
+The provider is named `<pluginId>/<name>`, where `<pluginId>` is the canonical form of the plugin's raw id. The raw id is the install directory name (or `ethos.id`, or the npm name without its `@scope/`). The canonical form is lowercase letters, digits and `-`: every other run of characters becomes one `-`, a leading `-` is dropped, and it is cut at 64 (`canonicalPluginId`, `packages/types/src/plugin-id.ts`; applied by `qualifyCanonicalPluginName`, `packages/plugin-sdk/src/register-sandbox-provider.ts`). So `~/.ethos/plugins/sandbox-example/` yields `sandbox-example/local`, and `~/.ethos/plugins/Acme.IO_co/` yields `acme-io-co/local`. The same canonical id is what `execution.sandbox.trustedPlugins` names and what the Settings picker offers. The `<name>` part must already be lowercase letters, digits and `-`, or registration is refused. `DefaultSandboxProviderRegistry.register` refuses a bad declaration through `sandboxProviderOptionsError` (`packages/types/src/sandbox-provider-options.ts`).
 
 ### 3. Implement the adapter
 
@@ -141,7 +141,7 @@ The example's `claimMemory` setting over-claims on purpose. `unit.test.ts` ("an 
 
 ### 7. Get the operator to trust it
 
-Until the operator adds the plugin id to `execution.sandbox.trustedPlugins` (Settings, Execution, Sandbox, Trusted plugins), Ethos refuses the provider with `sandboxRefused.reason: 'untrusted-plugin'`.
+Until the operator adds the canonical plugin id to `execution.sandbox.trustedPlugins` (Settings, Execution, Sandbox, Trusted plugins), Ethos refuses the provider with `sandboxRefused.reason: 'untrusted-plugin'`.
 
 `guardedSandboxProviderRegistry` (`packages/wiring/src/sandbox-trust-gate.ts`) enforces this, pinned by `packages/wiring/src/__tests__/sandbox-trust-gate.test.ts`. Registration always succeeds, and an untrusted provider is never built, probed or run. A plugin loaded with `plugins.isolation: host` cannot register a provider.
 
@@ -171,7 +171,8 @@ Expected: the `unit` and `conformance` files pass. To see it in a running instal
 
 | Symptom | Cause and fix |
 |---|---|
-| `sandboxRefused.reason: 'untrusted-plugin'` | Add the plugin id to `execution.sandbox.trustedPlugins`. |
+| `sandboxRefused.reason: 'untrusted-plugin'` | Add the canonical plugin id (the part before `/` in the provider name) to `execution.sandbox.trustedPlugins`. A raw id such as `Acme.IO_co` is refused with a warning that names its canonical form. |
+| Registration fails with `has no canonical form` | The raw plugin id has no letter or digit. Rename the install directory or set `ethos.id`. |
 | `sandboxRefused.reason: 'probe-failed'` | The probe could not create or run a box. Check the endpoint and token. |
 | A capability reads lower than you declared | The probe downgraded it. Fix the claim or the adapter; a new package version or a changed claim re-probes at the next start. |
 | A setting never reaches the factory | It is not in `settings`. Declare it. |

@@ -85,11 +85,11 @@ export {
 export {
   isPluginSettingKey,
   type PluginSandboxProviderConfig,
+  parseTrustedPluginIds,
   pluginSandboxProviderConfig,
   pluginSandboxSecretRef,
   pluginSettingValueError,
   SANDBOX_PLUGIN_STRING_MAX,
-  sandboxPluginIdError,
   sandboxPluginOf,
 } from './builders/sandbox-plugin';
 export { type ResolvedShareLinks, resolveShareLinks } from './builders/share-links';

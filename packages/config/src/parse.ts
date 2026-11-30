@@ -1301,6 +1301,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     executionSshKv,
     executionFlagsKv.allowLocalFallback,
     executionFlagsKv.containerized,
+    executionFlagsKv.trustedExecutionPlugins,
   );
   const execution = executionResult.execution;
   const sandboxResult = buildSandbox(executionFlagsKv);

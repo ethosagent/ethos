@@ -149,6 +149,8 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   'executionSsh.remoteWorkdir': 'gateway-restart',
   'executionSsh.strictHostKeys': 'gateway-restart',
   'executionSsh.user': 'gateway-restart',
+  // The execution-backend registry's trust list is read when the loop is built (FIX B).
+  'executionTrust.trustedExecutionPlugins': 'gateway-restart',
   gatewayMaxInboundMediaBytes: 'gateway-restart',
   'kanban.maxInProgress': 'gateway-restart',
   'kanban.maxInProgressPerProfile': 'gateway-restart',

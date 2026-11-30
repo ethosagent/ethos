@@ -13,7 +13,8 @@
 // when a provider's snapshots never expire (`snapshotTtlMs: null`, E2B), the
 // stated limitation that its seed snapshots stay on the provider until deleted
 // there. Doctor never creates `sandboxes.db`. Pinned by
-// `__tests__/doctor-sandbox.test.ts`.
+// `__tests__/doctor-sandbox.test.ts`. After it, one row per plugin execution backend with its
+// trust (`executionTrustLines`, plan 08 FIX B); the installed plugins are loaded once for both.
 
 import { join } from 'node:path';
 import type { EthosConfig } from '@ethosagent/config';
@@ -25,6 +26,7 @@ import {
   type SandboxProviderHealth,
   type SandboxRuntime,
   sandboxHealth,
+  untrustedExecutionBackendReason,
 } from '@ethosagent/wiring';
 import { checkDockerSandbox, dockerSandboxLines } from './doctor-decisions';
 import { c } from './doctor-shared';
@@ -40,6 +42,32 @@ export interface SandboxDoctorDeps {
   openRuntime(config: EthosConfig | null): Promise<SandboxRuntime>;
   /** The registered providers with `isAvailable()` (bounded) and capabilities; opens no ledger. */
   catalog(): Promise<SandboxCatalogItem[]>;
+  /**
+   * The installed plugins' execution backends (`<pluginId>/<name>`); never resolved. Loads the
+   * plugins only when the sandbox section already did, a trust list is set, or a plugin is
+   * installed; otherwise `[]`.
+   */
+  pluginExecutionBackends?(config: EthosConfig | null): Promise<string[]>;
+}
+
+/**
+ * Plan 08 FIX B: one row per plugin execution backend, trusted or refused with the gate's own
+ * reason (`untrustedExecutionBackendReason`, the wording `guardedExecutionRegistry` throws).
+ * Silent when no plugin registered one. Pinned by `__tests__/doctor-execution-trust.test.ts`.
+ */
+export function executionTrustLines(
+  config: EthosConfig | null,
+  backends: readonly string[],
+): string[] {
+  const trusted = config?.execution?.trustedExecutionPlugins;
+  return backends
+    .filter((name) => name.includes('/'))
+    .map((name) => {
+      const why = untrustedExecutionBackendReason(name, trusted);
+      return why === undefined
+        ? `  ${c.green}✓${c.reset}  exec backend: ${name} trusted (execution.trustedExecutionPlugins)`
+        : `  ${c.red}✗${c.reset}  exec backend: ${why} (resolve refused)`;
+    });
 }
 
 export async function checkSandbox(
@@ -144,9 +172,11 @@ export async function executionDoctorLines(
   config: EthosConfig | null,
   personalities: readonly PersonalityConfig[],
 ): Promise<string[]> {
+  const deps = await realDeps();
   return [
     ...dockerSandboxLines(await checkDockerSandbox(config, personalities)),
-    ...sandboxDoctorLines(await checkSandbox(config)),
+    ...sandboxDoctorLines(await checkSandbox(config, deps)),
+    ...executionTrustLines(config, (await deps.pluginExecutionBackends?.(config)) ?? []),
   ];
 }
 
@@ -188,6 +218,16 @@ async function realDeps(): Promise<SandboxDoctorDeps> {
     catalog: async () => {
       registry = await loaded();
       return catalog();
+    },
+    async pluginExecutionBackends(config) {
+      // A plugin directory or node_modules under `<dataDir>/plugins` is "a plugin installed".
+      const installed = async () =>
+        (await storage.listEntries(join(dataDir, 'plugins'))).some((e) => e.isDir);
+      const worthLoading =
+        plugins !== undefined ||
+        config?.execution?.trustedExecutionPlugins !== undefined ||
+        (await installed());
+      return worthLoading ? (await loaded()).executionBackends() : [];
     },
     ledgerExists: async () => (await storage.exists(join(dataDir, 'sandboxes.db'))) === true,
     async openRuntime(config) {

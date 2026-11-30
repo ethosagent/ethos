@@ -48,6 +48,7 @@ export * from './personality';
 export * from './personality-definition';
 export * from './platform';
 export * from './plugin';
+export * from './plugin-id';
 export * from './plugin-llm';
 export * from './plugin-panel';
 export * from './plugin-ui';

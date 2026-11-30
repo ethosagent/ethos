@@ -192,6 +192,8 @@ export interface FormShape extends VoiceTelephonyFormValues {
     strictHostKeys: string;
     remoteWorkdir: string;
   };
+  /** `execution.trustedExecutionPlugins`: canonical plugin ids (plan 08 FIX B). */
+  executionTrust: { trustedExecutionPlugins: string[] };
   /** `execution.remote` + `execution.sandbox.*` (plan 08-sandbox-providers Task 0.10). */
   executionSandbox: SandboxFormValues;
   /**

@@ -11,7 +11,6 @@ import {
   SANDBOX_WORKLOADS,
   sandboxEnvNameError,
   sandboxHostError,
-  sandboxPluginIdError,
   sandboxPluginOf,
   sandboxProviderFieldError,
   sandboxProviderNameError,
@@ -35,6 +34,7 @@ import {
   VOICE_TRUNK_CODECS,
   VOICE_TRUNK_PROVIDERS,
 } from './constants';
+import { checkTrustList } from './trust-list';
 import type { ConfigUpdateInput } from './update-input';
 
 // -- update-patch validation -------------------------------------------------
@@ -237,10 +237,7 @@ export function validateExecutionSandbox(s: NonNullable<ConfigUpdateInput['execu
     const why = value === undefined || value === null ? null : error(value);
     if (why) invalidValue(`execution.sandbox.${field}`, why);
   }
-  for (const id of s.trustedPlugins ?? []) {
-    const why = sandboxPluginIdError(id);
-    if (why) invalidValue('execution.sandbox.trustedPlugins', `entry '${id}' ${why}`);
-  }
+  checkTrustList('execution.sandbox.trustedPlugins', s.trustedPlugins, invalidValue);
   for (const [name, fields] of Object.entries(s.providers ?? {})) {
     // A plugin provider's fields are checked against its declaration when written
     // (`setPluginProvider`, ./sandbox.ts), where the serving loop's registry is at hand.
@@ -301,6 +298,8 @@ function validateSandboxSeed(s: NonNullable<ConfigUpdateInput['executionSandbox'
 
 export function validateSettingsPatch(patch: ConfigUpdateInput): void {
   if (patch.executionSandbox) validateExecutionSandbox(patch.executionSandbox);
+  const trusted = patch.executionTrust?.trustedExecutionPlugins;
+  checkTrustList('execution.trustedExecutionPlugins', trusted, invalidValue);
   checkInt('displayToolPreviewLength', patch.displayToolPreviewLength, 0);
   checkInt('displayResumeRecapTurns', patch.displayResumeRecapTurns, 0, 10);
   if (patch.compaction) {

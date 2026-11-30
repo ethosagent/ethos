@@ -514,6 +514,8 @@ export function buildConfigPatch(
           : null,
       remoteWorkdir: strOrNull(values.executionSsh.remoteWorkdir),
     },
+    // The whole list; empty clears the key (no plugin execution backend trusted).
+    executionTrust: { trustedExecutionPlugins: values.executionTrust.trustedExecutionPlugins },
     executionSandbox: buildSandboxPatch(values.executionSandbox),
     desktop: buildDesktopPatch(values.desktop),
     toolLoop: {

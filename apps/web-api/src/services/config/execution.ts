@@ -1,6 +1,7 @@
 import { SSH_STRICT_HOST_KEYS } from './constants';
 import type { ConfigGetResult } from './get-result';
 import { passBoundedInt, passPositiveNum, passStr, pickEnumOrNull } from './parse';
+import { readTrustList, setTrustList } from './trust-list';
 import type { ConfigUpdateInput } from './update-input';
 
 // `execution.ssh.*` read and write sides of ConfigService, pulled out of `config.service.ts`.
@@ -47,4 +48,16 @@ export function setExecutionDocker(
 ): void {
   set('execution.docker.cpu', docker.cpu);
   set('execution.docker.diskMb', docker.diskMb);
+}
+
+/** `execution.trustedExecutionPlugins` (./trust-list.ts, the rule both trust lists share). */
+export function readExecutionTrust(p: Record<string, string>): ConfigGetResult['executionTrust'] {
+  return { trustedExecutionPlugins: readTrustList(p, 'execution.trustedExecutionPlugins') };
+}
+
+export function setExecutionTrust(
+  setList: (key: string, v: string[] | null | undefined, sep?: string) => void,
+  trust: NonNullable<ConfigUpdateInput['executionTrust']>,
+): void {
+  setTrustList(setList, 'execution.trustedExecutionPlugins', trust.trustedExecutionPlugins);
 }

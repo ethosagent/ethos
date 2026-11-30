@@ -45,7 +45,11 @@ import { isValidSecretName } from '@ethosagent/types';
 import { pluginCredentialPrefix, pluginCredentialRef } from './credentials';
 import type { DiagnosticStore } from './diagnostic-store';
 import { PluginMonitorRunner } from './monitor-runner';
-import { qualifyPluginName, registerSandboxProvider } from './register-sandbox-provider';
+import {
+  qualifyCanonicalPluginName,
+  qualifyPluginName,
+  registerSandboxProvider,
+} from './register-sandbox-provider';
 
 /**
  * Intersect a command's allowedTools with the personality toolset.
@@ -613,7 +617,7 @@ export class PluginApiImpl implements EthosPluginApi {
         `Plugin "${this.pluginId}" called registerExecutionBackend but the host wiring did not expose an ExecutionBackendRegistry.`,
       );
     }
-    const qualifiedName = qualifyPluginName(this.pluginId, 'execution backend', name);
+    const qualifiedName = qualifyCanonicalPluginName(this.pluginId, 'execution backend', name);
     this.registries.executionBackends.register(qualifiedName, factory);
     this.registeredExecutionBackends.push(qualifiedName);
   }

@@ -1,4 +1,4 @@
-import { SANDBOX_SETTING_KEY } from '@ethosagent/types';
+import { PLUGIN_PROVIDER_NAME_RE, pluginIdError, SANDBOX_SETTING_KEY } from '@ethosagent/types';
 import { z } from 'zod';
 import {
   AuxModelUpdateSchema,
@@ -31,10 +31,16 @@ import {
   VoiceTrunkProviderSchema,
 } from './config-voice';
 
-// Mirrors of `sandboxProviderNameError` and `sandboxHostError` in `@ethosagent/config`
-// (web-contracts cannot import it; apps/web-api calls the originals as well). The bounds and
-// the env-name grammar come from ./config-sandbox.
-const SandboxProviderName = z.string().regex(/^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)?$/);
+// Mirrors of `sandboxHostError` in `@ethosagent/config` (web-contracts cannot import it; apps/web-api
+// calls the original as well). Provider names and plugin ids use the packages/types rule config
+// uses (`PLUGIN_PROVIDER_NAME_RE`, `pluginIdError`), so the two refuse alike with the same words.
+// The bounds and the env-name grammar come from ./config-sandbox.
+const SandboxProviderName = z.string().regex(PLUGIN_PROVIDER_NAME_RE);
+/** A canonical plugin id for a trust list; the message names the canonical form of a raw one. */
+const TrustedPluginId = z.string().superRefine((id, ctx) => {
+  const why = pluginIdError(id);
+  if (why) ctx.addIssue({ code: 'custom', message: why });
+});
 const SandboxHost = z
   .string()
   .max(253)
@@ -511,6 +517,15 @@ export const ConfigUpdateInput = z.object({
       remoteWorkdir: z.string().nullable().optional(),
     })
     .optional(),
+  /**
+   * `execution.trustedExecutionPlugins`: the plugins whose `<pluginId>/<name>` execution backends
+   * may resolve (`guardedExecutionRegistry`, packages/wiring). The whole list; null or empty
+   * trusts none. Built-in backends are always allowed.
+   */
+  executionTrust: z
+    .object({ trustedExecutionPlugins: z.array(TrustedPluginId).max(50).nullable().optional() })
+    .strict()
+    .optional(),
   /** `kanban.*` WIP caps. Per-field merge; null clears one key (uncapped). */
   kanban: z
     .object({
@@ -611,11 +626,7 @@ export const ConfigUpdateInput = z.object({
       /** `execution.sandbox.workloads`; at least one kind; null restores the default (all four). */
       workloads: z.array(z.enum(SandboxWorkloadKinds)).min(1).nullable().optional(),
       /** `execution.sandbox.trustedPlugins` (S14), the whole list; null or empty trusts none. */
-      trustedPlugins: z
-        .array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/))
-        .max(50)
-        .nullable()
-        .optional(),
+      trustedPlugins: z.array(TrustedPluginId).max(50).nullable().optional(),
       /** `execution.sandbox.probe` (S13); null restores the default (false). */
       probe: z.boolean().nullable().optional(),
       /** `execution.sandbox.activity.bufferLines` (plan 08 Task 1.5.1); null restores 500. */

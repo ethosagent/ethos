@@ -129,8 +129,10 @@ export async function readSharedVoiceAndCallCaptureConfig(
  *   - `execution.allowLocalFallback` — run exec personalities on the host
  *     although this process cannot build Docker (S6 / D3);
  *   - `execution.containerized` — this deployment is itself the isolation
- *     boundary (`detectContainerized`'s explicit config signal).
- * Only these two are forwarded — the desktop's other settings stay sourced
+ *     boundary (`detectContainerized`'s explicit config signal);
+ *   - `execution.trustedExecutionPlugins` — the plugin execution-backend trust
+ *     list (`guardedExecutionRegistry`, packages/wiring).
+ * Only these three are forwarded — the desktop's other settings stay sourced
  * from the Electron store. `{}` when neither is set or the file is absent.
  */
 export async function readSharedExecutionFlags(
@@ -142,6 +144,9 @@ export async function readSharedExecutionFlags(
   const flags = {
     ...(execution?.allowLocalFallback === true ? { allowLocalFallback: true } : {}),
     ...(execution?.containerized === true ? { containerized: true } : {}),
+    ...(execution?.trustedExecutionPlugins
+      ? { trustedExecutionPlugins: execution.trustedExecutionPlugins }
+      : {}),
   };
   return Object.keys(flags).length > 0 ? { execution: flags } : {};
 }

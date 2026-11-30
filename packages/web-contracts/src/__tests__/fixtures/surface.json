@@ -584,8 +584,8 @@
       "namePersonality": "4810a2a6d80821dfa4de6ad1e24a498af01fa78e9e2c45c3e86008e45c400988"
     },
     "config": {
-      "get": "b230106cc53b06190c0ef62c3b84ce629190781b0daf36cbf02387da072fbd6b",
-      "update": "2b0908579e12fbc27c57e601018a68da210f67220f2d5329cce26611aadbf579"
+      "get": "14b3d988379b288a38d26452fb3f8b368334a54229b8b5c4b76a62b610cf5eed",
+      "update": "c591566741a082c11c19a1e68fb6e439b09a341e7b3503aad244f4e79591a454"
     },
     "debug": {
       "chat": "e5425dec33917445ead78aca61fe1f98f67517b00e9987ccc15b3528f60fbfed"
@@ -641,7 +641,7 @@
       "pendingReject": "8a04550642847f95161bee8c033895d975a9e6cff0e432ea44275c87cbe22a91"
     },
     "plugins": {
-      "list": "cf3852435a3a4057836822c9c13349bd9304a1e39784ac5fa65ebe8e7b87c5d1",
+      "list": "2591e559a23b738d8b2e022985df6a02b3c6a5c1f476b0d12fe1baa7a950a6d8",
       "install": "bd1af3502c125db86e86a783a0f3f1fc9f16d3c5995a71dca39a8972b6030d0c",
       "uninstall": "63424607d699dec5af819a6e12a62b618fdbda4220b1880767e726395ca429b8",
       "setCredential": "4bd8d5988ceeb886b5fce82f88328293ceed8c0f916b281b21d16ed93b582020",
@@ -1301,7 +1301,7 @@
     "PersonalitySkillSchema": "1ac40e34b752dfe7a5920b48a4178de8f04f7e93bcf66e730ea81f019edd6084",
     "PlatformIdSchema": "c12ffc25e29b3c852168dc16457532857f1924f39ff7764e80c0b97296b49884",
     "PlatformStatusSchema": "88d4920c8175745ff6be4cbc9639ce1d21cb376a64daa9bc2144375c951ab8ae",
-    "PluginInfoSchema": "6c52a25bcaa7cb7b48bcdd13316ee4d1a8340572fc214b4aa719287dc7ea984b",
+    "PluginInfoSchema": "58b07499c744b653e3652c7ed628667a9cfaa6280a2d6a618f2b0c2e1d195ff3",
     "PluginScanFindingSchema": "c858d0f0af28756ff29556c2b78e165f199c3215075ce5b7b8f3c8533bfac2a4",
     "PluginSourceSchema": "33bd08ef618c227afcba5a903b3d61f91c1c97577b9ca7bdb3ef411a480e0061",
     "PreviewRoomPolicyInputSchema": "0775cc65212fac74568aefd59e2b68c3f6c2f393d91053b83088ce9566453a56",

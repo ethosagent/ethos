@@ -1,8 +1,9 @@
-import type {
-  SandboxProviderFactory,
-  SandboxProviderOptions,
-  SandboxProviderRegistration,
-  SandboxProviderRegistry,
+import {
+  canonicalPluginId,
+  type SandboxProviderFactory,
+  type SandboxProviderOptions,
+  type SandboxProviderRegistration,
+  type SandboxProviderRegistry,
 } from '@ethosagent/types';
 
 /**
@@ -20,6 +21,34 @@ export function qualifyPluginName(pluginId: string, label: string, name: string)
     );
   }
   return name.includes('/') ? name : `${pluginId}/${name}`;
+}
+
+/**
+ * `qualifyPluginName` for the kinds a trust list names (sandbox providers, execution backends):
+ * the prefix is the CANONICAL plugin id (`canonicalPluginId`, packages/types), so `Acme.IO_co`'s
+ * `cloud` registers as `acme-io-co/cloud`, the form `execution.sandbox.trustedPlugins` and
+ * `execution.trustedExecutionPlugins` accept. A slashed name may start with the raw or the
+ * canonical id. Throws when the id has no canonical form. Pinned by
+ * `src/__tests__/register-sandbox-provider.test.ts`.
+ */
+export function qualifyCanonicalPluginName(pluginId: string, label: string, name: string): string {
+  const canonical = canonicalPluginId(pluginId);
+  if (canonical === '') {
+    throw new Error(
+      `Plugin "${pluginId}" cannot register ${label} "${name}": its id has no canonical form ` +
+        `(lowercase letters, digits, '-'); rename the plugin's directory or set ethos.id.`,
+    );
+  }
+  const slash = name.indexOf('/');
+  if (slash < 0) return `${canonical}/${name}`;
+  const prefix = name.slice(0, slash);
+  if (prefix !== pluginId && prefix !== canonical) {
+    throw new Error(
+      `Plugin "${pluginId}" cannot register ${label} "${name}": ` +
+        `namespaced names must start with the plugin id ("${canonical}/").`,
+    );
+  }
+  return `${canonical}/${name.slice(slash + 1)}`;
 }
 
 /**
@@ -43,7 +72,7 @@ export function registerSandboxProvider(
       `Plugin "${pluginId}" called registerSandboxProvider but the host wiring did not expose a SandboxProviderRegistry.`,
     );
   }
-  const qualifiedName = qualifyPluginName(pluginId, 'sandbox provider', name);
+  const qualifiedName = qualifyCanonicalPluginName(pluginId, 'sandbox provider', name);
   const registration: SandboxProviderRegistration = {
     ...opts,
     ...(at.version !== undefined ? { version: at.version } : {}),

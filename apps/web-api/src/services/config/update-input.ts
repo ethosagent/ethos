@@ -281,6 +281,8 @@ export interface ConfigUpdateInput {
     strictHostKeys?: 'accept-new' | 'yes' | null;
     remoteWorkdir?: string | null;
   };
+  /** `execution.trustedExecutionPlugins`, the whole list; null or empty trusts no plugin. */
+  executionTrust?: { trustedExecutionPlugins?: string[] | null };
   /**
    * `execution.remote` + `execution.sandbox.*`. Per-field merge; null clears one key.
    * `egressAllow` replaces the whole list; `env` is write-only (blank keeps, null removes).

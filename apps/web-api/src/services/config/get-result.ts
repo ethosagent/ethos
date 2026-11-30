@@ -261,6 +261,8 @@ export interface ConfigGetResult {
     strictHostKeys: 'accept-new' | 'yes' | null;
     remoteWorkdir: string | null;
   };
+  /** `execution.trustedExecutionPlugins`; empty trusts no plugin execution backend. */
+  executionTrust: { trustedExecutionPlugins: string[] };
   /**
    * `execution.remote` + `execution.sandbox.*` (plan 08-sandbox-providers Task 0.10). Defaulted
    * keys are resolved; `snapshotTtlHours`, `provider`, `maxCostUsd`, `region`, `template` are

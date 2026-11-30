@@ -18,4 +18,4 @@ Starter template for an Ethos execution backend plugin.
 
 ## Security
 
-Execution backends are the highest-privilege plugin class. Your backend will be subject to the trusted-plugin allowlist — deployments must explicitly trust your plugin before it can run code.
+Execution backends are the highest-privilege plugin class. Your backend registers as `<pluginId>/<name>`, where `<pluginId>` is your plugin's canonical id (lowercase letters, digits and `-`; `canonicalPluginId` in `@ethosagent/types`). It cannot resolve until the operator lists that id in `execution.trustedExecutionPlugins` (Settings, Execution, Sandbox); the gate is `guardedExecutionRegistry` in `packages/wiring/src/execution-trust-gate.ts`.

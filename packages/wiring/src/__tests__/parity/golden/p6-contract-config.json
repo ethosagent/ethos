@@ -1126,6 +1126,21 @@
           ],
           "type": "object"
         },
+        "executionTrust": {
+          "additionalProperties": false,
+          "properties": {
+            "trustedExecutionPlugins": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "trustedExecutionPlugins"
+          ],
+          "type": "object"
+        },
         "gatewayMaxInboundMediaBytes": {
           "anyOf": [
             {
@@ -3070,6 +3085,7 @@
         "memoryCharLimits",
         "executionDocker",
         "executionSsh",
+        "executionTrust",
         "kanban",
         "desktop",
         "executionSandbox",
@@ -4204,7 +4220,7 @@
               "additionalProperties": {
                 "anyOf": [
                   {
-                    "pattern": "^[a-z0-9][a-z0-9-]*(?:\\/[a-z0-9][a-z0-9-]*)?$",
+                    "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}\\/)?[a-z0-9][a-z0-9-]*$",
                     "type": "string"
                   },
                   {
@@ -4267,7 +4283,7 @@
             "provider": {
               "anyOf": [
                 {
-                  "pattern": "^[a-z0-9][a-z0-9-]*(?:\\/[a-z0-9][a-z0-9-]*)?$",
+                  "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}\\/)?[a-z0-9][a-z0-9-]*$",
                   "type": "string"
                 },
                 {
@@ -4419,7 +4435,6 @@
               "anyOf": [
                 {
                   "items": {
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
                     "type": "string"
                   },
                   "maxItems": 50,
@@ -4525,6 +4540,26 @@
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "executionTrust": {
+          "additionalProperties": false,
+          "properties": {
+            "trustedExecutionPlugins": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
                 },
                 {
                   "type": "null"

@@ -3,10 +3,12 @@
 // real `PluginLoader` into throwaway registries for everything else (plan 08 Wave 3; the same
 // shape as the CLI's boot-time subcommand registry, apps/ethos/src/index.ts). A loop host uses
 // its own registry instead (`SandboxRuntime.registry`). Loading never trusts: the gate runs when
-// the runtime resolves a provider (`guardedSandboxProviderRegistry`). Pinned by the example
+// the runtime resolves a provider (`guardedSandboxProviderRegistry`). Plugin execution backends
+// land in a throwaway registry too, listed for doctor and never resolved. Pinned by the example
 // plugin's `__tests__/unit.test.ts` (examples/plugins/sandbox-provider).
 
 import {
+  DefaultExecutionBackendRegistry,
   DefaultHookRegistry,
   DefaultLLMProviderRegistry,
   DefaultMemoryProviderRegistry,
@@ -22,6 +24,8 @@ import { registerBuiltinSandboxProviders } from './sandbox-builtins';
 
 export interface SandboxPluginRegistry {
   registry: SandboxProviderRegistry;
+  /** The execution backends the plugins registered (`<pluginId>/<name>`), for doctor's trust rows. */
+  executionBackends: () => string[];
   /** Unload the plugins (their own cleanup runs); the registry keeps nothing after it. */
   dispose(): Promise<void>;
 }
@@ -37,6 +41,7 @@ export async function sandboxRegistryWithPlugins(opts: {
 }): Promise<SandboxPluginRegistry> {
   const registry = new DefaultSandboxProviderRegistry();
   registerBuiltinSandboxProviders(registry, opts);
+  const executionBackends = new DefaultExecutionBackendRegistry();
   const registries: PluginRegistries = {
     tools: new DefaultToolRegistry(),
     hooks: new DefaultHookRegistry(),
@@ -46,6 +51,7 @@ export async function sandboxRegistryWithPlugins(opts: {
     llmProviders: new DefaultLLMProviderRegistry(),
     memoryProviders: new DefaultMemoryProviderRegistry(),
     sandboxProviders: registry,
+    executionBackends,
   };
   const loader = new PluginLoader(registries, {
     storage: opts.storage,
@@ -61,7 +67,11 @@ export async function sandboxRegistryWithPlugins(opts: {
       error: String(err),
     });
   }
-  return { registry, dispose: () => loader.unloadAll() };
+  return {
+    registry,
+    executionBackends: () => executionBackends.list(),
+    dispose: () => loader.unloadAll(),
+  };
 }
 
 /**

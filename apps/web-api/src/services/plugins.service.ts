@@ -37,6 +37,7 @@ import {
   type ToolRegistry,
 } from '@ethosagent/types';
 import type { CredentialKeyInfo, McpServerInfo, PluginInfo } from '@ethosagent/web-contracts';
+import { pluginCanonicalId } from './plugin-canonical-id';
 
 // Re-exported so rpc/ can reference the type without importing the extension
 // directly (layering rule: rpc/ must not import @ethosagent/plugin-loader).
@@ -918,10 +919,8 @@ async function refuseInstalled(
 }
 
 /**
- * `disk` is the manifest as it sits in the filesystem; `live` is the same
- * plugin as this process actually loaded it, when the loader knows about it.
- * A plugin with no `live` entry was never activated here — status stays null
- * rather than claiming a failure we did not observe.
+ * `disk` is the manifest on disk; `live` is the plugin as this process loaded it, when the
+ * loader knows it. No `live` entry: never activated here, so status stays null.
  */
 function toWirePlugin(disk: InstalledPluginManifest, live?: InstalledPluginManifest): PluginInfo {
   const findings = live?.scanFindings ?? [];
@@ -932,6 +931,7 @@ function toWirePlugin(disk: InstalledPluginManifest, live?: InstalledPluginManif
     description: disk.description,
     source: disk.source,
     path: disk.path,
+    canonicalId: pluginCanonicalId(disk, live),
     pluginContractMajor: disk.pluginContractMajor,
     hasHomePanel: disk.hasHomePanel ?? false,
     status: live?.status ?? null,

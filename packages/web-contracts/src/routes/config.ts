@@ -537,6 +537,11 @@ const ConfigGetOutput = z.object({
     /** `execution.ssh.remoteWorkdir`; null = the remote login directory (D8). */
     remoteWorkdir: z.string().nullable(),
   }),
+  /**
+   * `execution.trustedExecutionPlugins`: canonical plugin ids whose `<pluginId>/<name>` execution
+   * backends may resolve. Empty = no plugin backend resolves (fail closed); built-ins always do.
+   */
+  executionTrust: z.object({ trustedExecutionPlugins: z.array(z.string()) }),
   /** `kanban.*` — board WIP caps. Null = uncapped. */
   kanban: z.object({
     /** `kanban.maxInProgress` — running tasks across the whole board. */

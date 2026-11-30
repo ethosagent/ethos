@@ -62,7 +62,23 @@ export const SANDBOX_SETTINGS_ENTRIES: readonly SettingEntry[] = [
   row('execution.sandbox.memoryMb', 'executionSandbox.memoryMb', 'Memory (MB)', true),
   row('execution.sandbox.env.<NAME>', 'executionSandbox.env.<NAME>', 'Environment variables'),
   // Plugin trust and the startup probe (plan 08 Wave 3, S13/S14).
-  row('execution.sandbox.trustedPlugins', 'executionSandbox.trustedPlugins', 'Trusted plugins'),
+  // Both trust lists render from one `TrustRow` (execution-sandbox-trust.tsx, group plugin-trust).
+  {
+    ...row(
+      'execution.sandbox.trustedPlugins',
+      'executionSandbox.trustedPlugins',
+      'Trusted plugins',
+    ),
+    dynamicGroup: 'plugin-trust',
+  },
+  {
+    ...row(
+      'execution.trustedExecutionPlugins',
+      'executionTrust.trustedExecutionPlugins',
+      'Trusted execution-backend plugins',
+    ),
+    dynamicGroup: 'plugin-trust',
+  },
   row(
     'execution.sandbox.probe',
     'executionSandbox.probe',

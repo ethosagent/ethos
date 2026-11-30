@@ -104,6 +104,8 @@ describe('every Wave 0 sandbox key has a Settings row', () => {
       'execution.sandbox.seed.reuseSnapshot',
       'execution.sandbox.activity.bufferLines',
       'execution.sandbox.trustedPlugins',
+      // FIX B: the execution-backend trust list sits beside it, in the same trust rows.
+      'execution.trustedExecutionPlugins',
       'execution.sandbox.probe',
       'execution.sandbox.providers.<pluginId>/<name>.<key>',
     ];

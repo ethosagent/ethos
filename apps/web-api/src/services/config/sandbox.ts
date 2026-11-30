@@ -11,6 +11,7 @@ import {
 } from '@ethosagent/config';
 import { settingToWire } from '../sandbox-providers.service';
 import type { ConfigGetResult } from './get-result';
+import { readTrustList, setTrustList } from './trust-list';
 import type { ConfigServiceOptions, ConfigUpdateInput } from './update-input';
 import { invalidValue } from './validate';
 
@@ -92,7 +93,7 @@ export async function readExecutionSandbox(
     providerPreviews,
     workloads: r.workloads,
     providerSettings,
-    trustedPlugins: r.trustedPlugins,
+    trustedPlugins: readTrustList(p, 'execution.sandbox.trustedPlugins'),
     probe: r.probe,
     activity: { bufferLines: r.activityBufferLines },
     seed: {
@@ -124,7 +125,7 @@ export async function setExecutionSandbox(
   s: NonNullable<ConfigUpdateInput['executionSandbox']>,
   deps: Pick<ConfigServiceOptions, 'secrets' | 'sandboxProviders'> = {},
 ): Promise<void> {
-  setList('execution.sandbox.trustedPlugins', s.trustedPlugins);
+  setTrustList(setList, 'execution.sandbox.trustedPlugins', s.trustedPlugins);
   set('execution.sandbox.probe', s.probe);
   set('execution.remote', s.remote);
   set('execution.sandbox.provider', s.provider);
