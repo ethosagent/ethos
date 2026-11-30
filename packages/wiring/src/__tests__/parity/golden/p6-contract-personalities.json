@@ -226,7 +226,8 @@
                         "credentials-missing",
                         "region-unsupported",
                         "untrusted-plugin",
-                        "probe-failed"
+                        "probe-failed",
+                        "credential-proxy-unsupported"
                       ],
                       "type": "string"
                     }

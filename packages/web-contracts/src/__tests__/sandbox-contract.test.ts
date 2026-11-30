@@ -62,6 +62,15 @@ describe('config.get executionSandbox', () => {
       cpu: 2,
       memoryMb: 4096,
       envPreviews: { GITHUB_TOKEN: 'ghp_…abcd', EMPTY: null },
+      proxy: {
+        GITHUB_TOKEN: {
+          enabled: true,
+          hosts: ['api.github.com'],
+          header: 'Authorization',
+          prefix: 'Bearer ',
+          error: null,
+        },
+      },
       providers: { e2b: { domain: 'e2b.eu.example', template: null } },
       providerPreviews: { e2b: { apiKey: 'e2b…abcd' } },
       workloads: ['goals', 'chat'],

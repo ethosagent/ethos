@@ -690,7 +690,7 @@ frozen_schemas:
     drift_gate: method_count_test
     frozen_method_count: 10
     frozen_methods: [isAvailable, create, exec, hibernate, restore, destroy, status, list, readFile, writeFile]
-    optional_methods: [exposePort, fork, touch, snapshot]
+    optional_methods: [exposePort, fork, touch, snapshot, bindCredentialProxy]
     frozen_capability_fields: [provider, hibernate, resumeIdentity, snapshotTtlMs, snapshot, egress, egressLive, stdin, ports, fork, gpu, regions, selfHosted, maxSessionMs, idleBackstop, credentialProxy]
     optional_method_addition: substantive
     required_method_addition: substantive_plus_plugin_contract_major
@@ -707,6 +707,10 @@ frozen_schemas:
     # above. RFC: docs/content/building/explanation/sandbox-provider-governance.md.
     setting_field_fields: [key, label, kind, options, min, max, help]
     setting_field_kinds: [string, number, boolean, select, secret]
+    # §VI Substantive amendment (plan 08 Task 4.1, PENDING MAINTAINER APPROVAL): optional
+    # bindCredentialProxy(h, egress, rules) and companion CredentialProxyRule; posture reason
+    # credential-proxy-unsupported. PLUGIN_CONTRACT_MAJOR stays 4. RFC: sandbox-credential-proxy-governance.md.
+    credential_proxy_rule_fields: [name, hosts, header, value]
 
   agent_card:
     owner_class: any_two_maintainers

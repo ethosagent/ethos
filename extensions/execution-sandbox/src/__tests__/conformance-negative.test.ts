@@ -105,3 +105,40 @@ describe('negative control: create-carries-no-secrets', () => {
     );
   });
 });
+
+describe('negative control: proxy-secret-never-inside', () => {
+  it('passes for the honest proxying fake', async () => {
+    await expect(
+      caseOf(
+        fakeFactory({ mode: 'filesystem', credentialProxy: true }),
+        'proxy-secret-never-inside',
+      ).run(),
+    ).resolves.toBeUndefined();
+  });
+
+  it('fails step 3 for a bind that also writes the value into the box env', async () => {
+    const leaky = fakeFactory({
+      mode: 'filesystem',
+      credentialProxy: true,
+      faults: { proxyLeaksEnv: true },
+    });
+    const err = await caseOf(leaky, 'proxy-secret-never-inside')
+      .run()
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandboxConformanceError);
+    expect(String((err as Error).message)).toContain('(3) the value is in the box env');
+  });
+
+  it('fails step 6 for a proxy that ignores the rule hosts', async () => {
+    const sloppy = fakeFactory({
+      mode: 'filesystem',
+      credentialProxy: true,
+      faults: { proxyIgnoresHosts: true },
+    });
+    const err = await caseOf(sloppy, 'proxy-secret-never-inside')
+      .run()
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandboxConformanceError);
+    expect(String((err as Error).message)).toContain('(6) other.example.test received');
+  });
+});

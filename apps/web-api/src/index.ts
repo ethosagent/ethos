@@ -1108,7 +1108,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     secrets,
     // Refuses a `voice.bots[]` entry bound to a personality that does not exist.
     personalities: personalitiesService,
-    sandboxProviders: () => (bound.sandbox ?? opts.sandbox)?.registry,
+    sandboxRuntime: () => bound.sandbox ?? opts.sandbox,
     onUpdated: () => satelliteRegistry.refreshRoutes(),
   });
   const onboardingService = new OnboardingService({

@@ -42,7 +42,8 @@ Keys are `execution.sandbox.providers.daytona.<key>` (`SANDBOX_PROVIDER_FIELDS`,
 | `idleBackstop` | `stop`, or `pause` with `memory` | `autoStopInterval` or `autoPauseInterval`. |
 | `maxSessionMs` | `null` | `ttlMinutes` is never set. |
 | `regions` | `us`, `eu` | `DAYTONA_REGIONS` (src/map.ts). |
-| `ports`, `credentialProxy`, `selfHosted` | `none`, `false`, `false` | Not implemented. |
+| `ports`, `selfHosted` | `none`, `false` | Not implemented. |
+| `credentialProxy` | `false` | Daytona's model differs: an org-scoped Secret with `hosts`, referenced at create, a placeholder in the box env. It needs a `SandboxSpec` field and Ethos-managed org secrets. A proxied binding is refused (`credential-proxy-unsupported`). |
 
 Declared by `daytonaCapabilities` (src/map.ts); pinned by `__tests__/map.test.ts`.
 

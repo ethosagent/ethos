@@ -283,6 +283,11 @@ export interface ConfigGetResult {
     cpu: number;
     memoryMb: number;
     envPreviews: Record<string, string | null>;
+    /** `execution.sandbox.proxy.<NAME>.*` (plan 08 Wave 4), resolved; names and hosts only. */
+    proxy: Record<
+      string,
+      { enabled: boolean; hosts: string[]; header: string; prefix: string; error: string | null }
+    >;
     /** `execution.sandbox.providers.<name>.<field>`, non-secret fields raw (null = unset). */
     providers: Record<string, Record<string, string | null>>;
     /** The secret provider fields as redacted previews (null = unset); never the value. */

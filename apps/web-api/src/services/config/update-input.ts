@@ -302,6 +302,16 @@ export interface ConfigUpdateInput {
     cpu?: number | null;
     memoryMb?: number | null;
     env?: Record<string, string | null>;
+    /** `execution.sandbox.proxy.<NAME>.*` (plan 08 Wave 4); null removes the entry. */
+    proxy?: Record<
+      string,
+      {
+        enabled?: boolean | null;
+        hosts?: string[] | null;
+        header?: string | null;
+        prefix?: string | null;
+      } | null
+    >;
     /** `execution.sandbox.providers.<name>.<field>`; secret fields write-only (blank keeps, null clears). */
     providers?: Record<string, Record<string, string | null | undefined> | undefined>;
     /** `execution.sandbox.workloads`; null restores the default (all four). */
@@ -393,6 +403,12 @@ export interface ConfigServiceOptions {
    * values. Absent → every plugin provider field is refused.
    */
   sandboxProviders?: () => import('@ethosagent/types').SandboxProviderRegistry | undefined;
+  /**
+   * The serving process's live sandbox runtime (plan 08 Wave 4), read per write: its registry
+   * stands in for `sandboxProviders`, and `credentialProxyOf` decides whether a proxy binding may
+   * be enabled on the selected provider.
+   */
+  sandboxRuntime?: () => import('@ethosagent/wiring').SandboxRuntime | undefined;
   /** Resolves `${secrets:ref}` indirection in stored API keys (admin
    *  provider health checks). Optional — when omitted, secret-ref keys
    *  resolve to '' so checks fail honestly instead of probing with the

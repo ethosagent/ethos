@@ -2,7 +2,7 @@
 // @ethosagent/execution-e2b so Wave 2's callback-style SDKs reuse them). Pure; pinned by
 // `__tests__/provider-helpers.test.ts`.
 
-import type { ExecChunk, Logger } from '@ethosagent/types';
+import type { CredentialProxyRule, ExecChunk, Logger } from '@ethosagent/types';
 import { SandboxProviderError } from '@ethosagent/types';
 import { SANDBOX_WORKSPACE_ROOT } from './workspace-root';
 
@@ -258,4 +258,36 @@ export function cappedSink(sink: ExecSink, cap: number = EXEC_OUTPUT_CAP): ExecS
     sink[stream](head + EXEC_TRUNCATION_MARKER);
   };
   return { stdout: (d) => push('stdout', d), stderr: (d) => push('stderr', d) };
+}
+
+/**
+ * Each credential-proxy rule host's headers, several rules on one host merged into one object
+ * (plan 08 Wave 4): the shape every native adapter turns into its vendor's per-host rule.
+ */
+export function rulesByHost(
+  rules: readonly CredentialProxyRule[],
+): Record<string, Record<string, string>> {
+  const byHost: Record<string, Record<string, string>> = {};
+  for (const r of rules) {
+    for (const host of r.hosts) byHost[host] = { ...byHost[host], [r.header]: r.value };
+  }
+  return byHost;
+}
+
+/**
+ * A failed `bindCredentialProxy` as the port's error: the mapped code (`unknown` becomes
+ * `unsupported`) and retryability, and a message naming the hosts and the code only, never the
+ * SDK's own message (it could echo the payload, which carries the header values).
+ */
+export function proxyBindError(
+  provider: string,
+  mapped: SandboxProviderError,
+  rules: readonly CredentialProxyRule[],
+): SandboxProviderError {
+  const hosts = [...new Set(rules.flatMap((r) => r.hosts))].join(', ') || 'no host';
+  return new SandboxProviderError(
+    mapped.code === 'unknown' ? 'unsupported' : mapped.code,
+    mapped.retryable,
+    `${provider} could not bind the credential proxy for ${hosts} (${mapped.code})`,
+  );
 }

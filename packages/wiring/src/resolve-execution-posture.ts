@@ -203,6 +203,8 @@ export interface SandboxPostureInput {
   trusted?(name: string): boolean;
   /** Why the startup probe could not run a box on this provider, when it could not (S13). */
   probeFailure?(name: string): string | undefined;
+  /** Why a proxied binding cannot run on this provider (plan 08 Wave 4), when it cannot. */
+  credentialProxyRefusal?(name: string): string | undefined;
 }
 
 /**
@@ -259,6 +261,8 @@ function sandboxRefusal(
       `sandbox provider '${provider}' failed its startup capability probe (${probeFailure}), so it is not offered`,
     );
   }
+  const unproxied = s.credentialProxyRefusal?.(provider);
+  if (unproxied !== undefined) return refused('credential-proxy-unsupported', unproxied);
   if (!s.sandboxAvailable(provider)) {
     return refused(
       'credentials-missing',

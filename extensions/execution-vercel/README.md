@@ -37,14 +37,19 @@ Keys are `execution.sandbox.providers.vercel.<key>` (`SANDBOX_PROVIDER_FIELDS`, 
 | `resumeIdentity` | `same` | `Sandbox.get({ name, resume })` starts a new session of the same named sandbox. |
 | `snapshot`, `snapshotTtlMs` | `true`, 30 days | `snapshot` is a create source; the ttl is set explicitly (`VERCEL_SNAPSHOT_TTL_MS`). |
 | `egress` | `cidr+domain` | `networkPolicy` with domain allow and subnet allow/deny. |
-| `egressLive` | `true` | `update({ networkPolicy })`; used on restore only. |
+| `egressLive` | `true` | `update({ networkPolicy })`; used on restore and by the credential proxy. |
 | `idleBackstop` | `stop` | A wall-clock `timeout`; `touch` tops it up with `extendTimeout`. |
 | `maxSessionMs` | 2 700 000 (hobby) or 86 400 000 (pro) | From the plan text, not the SDK. |
 | `stdin` | `true` | `stdin` plus `writeStdin`. |
 | `regions` | the 19 `VERCEL_REGIONS` | |
-| `gpu`, `fork`, `credentialProxy`, `selfHosted`, `ports` | `false`, `false`, `false`, `false`, `none` | Not implemented. |
+| `credentialProxy` | `true` | `bindCredentialProxy` sends `update({ networkPolicy })` in the record form: each rule host gets `[{ transform: [{ headers }] }]`, other allowed domains `[]` (`proxyNetworkPolicyFor`, src/map.ts). |
+| `gpu`, `fork`, `selfHosted`, `ports` | `false`, `false`, `false`, `none` | Not implemented. |
 
 Declared by `vercelCapabilities` (src/map.ts); pinned by `__tests__/map.test.ts`.
+
+## Credential proxy
+
+A proxied `execution.sandbox.env.<NAME>` is a header Vercel's network proxy adds outside the box, for the listed hosts only (TLS terminated for those domains with a per-sandbox CA). The provider sees the value; a bind error names hosts only and nothing logs the policy (pinned by `__tests__/credential-proxy.test.ts`). A `deny-all` plan cannot carry a rule and is refused. Unverified until a `test:live` run (`VERCEL_LIVE_VERIFIED`): whether a `stop` snapshot keeps the policy, and whether `headerNames` readback is redacted.
 
 ## Seam
 

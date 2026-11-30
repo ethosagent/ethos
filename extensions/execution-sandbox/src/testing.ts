@@ -4,6 +4,7 @@
 
 export { type CollectedExec, collectExec } from './exec-stream';
 export type { FakeGitRemote } from './fake/git';
+export type { FakeUpstreamRequest } from './fake/net';
 export {
   createFakeSandboxProvider,
   type FakeCall,

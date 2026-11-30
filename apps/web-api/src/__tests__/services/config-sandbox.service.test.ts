@@ -71,6 +71,7 @@ describe('ConfigService — execution.sandbox.*', () => {
       cpu: 2,
       memoryMb: 4096,
       envPreviews: {},
+      proxy: {},
       // One block per provider in the table: plain fields null, secret fields as null previews.
       providers: Object.fromEntries(
         Object.entries(SANDBOX_PROVIDER_FIELDS).map(([name, fields]) => [

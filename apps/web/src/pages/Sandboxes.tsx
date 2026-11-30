@@ -127,6 +127,7 @@ export function SandboxDetail() {
         ['holder', dash(ws.holder)],
         ['holder heartbeat', iso(ws.holderHeartbeatAt)],
         ['secret epoch', String(ws.secretEpoch)],
+        ['credential proxy', dash(ws.credentialProxy)],
         [
           'last activity',
           ws.lastActivityKind ? `${ws.lastActivityKind} ${iso(ws.lastActivityAt)}` : '-',

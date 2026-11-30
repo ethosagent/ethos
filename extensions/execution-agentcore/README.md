@@ -43,7 +43,8 @@ Keys are `execution.sandbox.providers.agentcore.<key>` (`SANDBOX_PROVIDER_FIELDS
 | `idleBackstop` | `terminate` | `sessionTimeoutSeconds` is absolute from start; there is no `touch`. |
 | `maxSessionMs` | 28 800 000 | `MAX_SESSION_SECONDS` (src/map.ts). |
 | `regions` | the configured region, else `unpinnable` | |
-| `stdin`, `gpu`, `fork`, `credentialProxy`, `selfHosted`, `ports` | `false`, `false`, `false`, `false`, `false`, `none` | Not in the Invoke tool list. |
+| `stdin`, `gpu`, `fork`, `selfHosted`, `ports` | `false`, `false`, `false`, `false`, `none` | Not in the Invoke tool list. |
+| `credentialProxy` | `false` | The interpreter network is `networkMode` + `vpcConfig` only; there is no outbound header injection. A proxied binding is refused (`credential-proxy-unsupported`). |
 
 Declared by `agentcoreCapabilities` (src/map.ts).
 

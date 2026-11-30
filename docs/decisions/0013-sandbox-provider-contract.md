@@ -49,6 +49,10 @@ Moved into contracts: `SandboxProvider`, `SandboxCapabilities`, `SandboxSpec`, `
 
 A provider is a thin adapter: it maps the ten methods onto one vendor SDK and declares its capabilities honestly. Policy stays in `@ethosagent/execution-sandbox`. Conformance is the contract kit `runSandboxProviderConformance`, which lands in plan 08 Task 0.9; it does not exist yet.
 
+### 5. Wave 4: an optional credential-proxy method (Substantive, PENDING MAINTAINER APPROVAL)
+
+`SandboxProvider` gains an optional fifth method, `bindCredentialProxy?(h, egress, rules)`, and a companion type `CredentialProxyRule { name, hosts, header, value }`. Injection is provider-native only: the provider's egress proxy adds the header outside the box, and Ethos runs no proxy. A proxied binding on a provider that cannot proxy fails closed with `sandboxRefused.reason: 'credential-proxy-unsupported'`; it is never put in the env instead. The method is optional, so `PLUGIN_CONTRACT_MAJOR` stays 4. RFC: [sandbox-credential-proxy-governance](../content/building/explanation/sandbox-credential-proxy-governance.md).
+
 ## Consequences
 
 **Positive.** A vendor is one adapter. Hibernation policy, the ledger, reapers, egress, secret scrub and pricing stay in one audited package.
@@ -67,3 +71,4 @@ A provider is a thin adapter: it maps the ten methods onto one vendor SDK and de
 | §VII roster row and §IX `frozen_schemas.sandbox_provider` | Maintainer | Review pending (plan 08 Task 0.2) |
 | `registerSandboxProvider` is additive (major stays 4) | Plugin platform maintainers | Sign-off pending (plan 08 Task 0.3) |
 | Wave 3 Substantive amendment: plugin-declared settings and pricing (RFC section "Amendment: plugin-declared settings and pricing") | Maintainer | PENDING MAINTAINER APPROVAL |
+| Wave 4 Substantive amendment: `bindCredentialProxy?`, `CredentialProxyRule`, reason `credential-proxy-unsupported` (RFC [sandbox-credential-proxy-governance](../content/building/explanation/sandbox-credential-proxy-governance.md)) | Maintainer | PENDING MAINTAINER APPROVAL |

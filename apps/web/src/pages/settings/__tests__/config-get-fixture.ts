@@ -205,6 +205,7 @@ export function configGetFixture(): ConfigGetData {
       cpu: 2,
       memoryMb: 4096,
       envPreviews: {},
+      proxy: {},
       // One block per provider in the table, as `config.get` returns it (all unset).
       providers: Object.fromEntries(
         Object.entries(SandboxProviderFields).map(([name, fields]) => [

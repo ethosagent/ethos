@@ -24,6 +24,7 @@ import {
   type SandboxSpec,
 } from '@ethosagent/types';
 import { describe, it } from 'vitest';
+import { type ConformanceProxyOptions, proxySecretNeverInside } from './conformance-proxy';
 import { egressPlan, isCidr, overlapsMetadataFloor } from './egress';
 import { SandboxWorkspaceLostError } from './errors';
 import { SandboxLifecycleManager, type SandboxManagerOptions } from './manager';
@@ -53,7 +54,11 @@ export interface ConformanceOptions {
   spec?: Partial<SandboxManagerOptions['spec']>;
   /** Hosts for the live egress cases. */
   egressProbe?: { blockedUrl: string; allowedHost: string; allowedUrl: string };
+  /** Hosts with an echo endpoint for `proxy-secret-never-inside`; required when `live`. */
+  proxy?: ConformanceProxyOptions;
 }
+
+export type { ConformanceProxyOptions };
 
 export interface ConformanceCase {
   name: string;
@@ -648,7 +653,29 @@ export function sandboxProviderConformanceCases(
       ]
     : [];
 
-  return [...cases, ...seedCases];
+  const proxyCase: ConformanceCase = {
+    name: 'proxy-secret-never-inside',
+    when: (c) => c.credentialProxy && (opts.proxy !== undefined || !opts.live),
+    run: () =>
+      proxySecretNeverInside(
+        makeProvider,
+        opts.proxy ?? {
+          allowedHost: 'api.example.test',
+          otherHost: 'other.example.test',
+          echoPath: '/headers',
+        },
+        {
+          template: spec.template,
+          cpu: spec.cpu,
+          memoryMb: spec.memoryMb,
+          backstopIdleMs: spec.backstopIdleMs,
+        },
+        (msg) => {
+          throw new SandboxConformanceError('proxy-secret-never-inside', msg);
+        },
+      ),
+  };
+  return [...cases, ...seedCases, proxyCase];
 }
 
 /**

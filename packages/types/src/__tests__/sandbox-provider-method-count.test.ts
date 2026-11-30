@@ -4,7 +4,7 @@
 // Reads the source of `sandbox-provider.ts`, extracts the top-level members of
 // the `SandboxProvider` and `SandboxCapabilities` interfaces with a brace-depth
 // scan (the technique of `decision-provider-method-count.test.ts`), and asserts
-// the ten required methods, the four optional methods and the sixteen
+// the ten required methods, the five optional methods and the sixteen
 // capability fields. The same lists are mirrored in ARCHITECTURE.md's
 // machine-readable `frozen_schemas.sandbox_provider` block, and this gate
 // cross-checks it — so a PR that adds a method or a capability flag without
@@ -30,7 +30,10 @@ const FROZEN_METHODS = [
   'readFile',
   'writeFile',
 ];
-const OPTIONAL_METHODS = ['exposePort', 'fork', 'touch', 'snapshot'];
+const OPTIONAL_METHODS = ['exposePort', 'fork', 'touch', 'snapshot', 'bindCredentialProxy'];
+// Companion type added by the Wave 4 Substantive amendment (plan 08 Task 4.1, pending maintainer
+// approval): one header the provider's egress proxy injects outside the box. Additive only.
+const PROXY_RULE_FIELDS = ['name', 'hosts', 'header', 'value'];
 // Companion type added by the Wave 3 Substantive amendment (plan 08 Task 3.4, pending maintainer
 // approval): the declarative Settings field a plugin provider registers. Additive only.
 const SETTING_FIELD_FIELDS = ['key', 'label', 'kind', 'options', 'min', 'max', 'help'];
@@ -157,6 +160,7 @@ function readArchitectureManifest(md: string) {
     capabilities: list('frozen_capability_fields'),
     settingFields: list('setting_field_fields'),
     settingKinds: list('setting_field_kinds'),
+    proxyRuleFields: list('credential_proxy_rule_fields'),
   };
 }
 
@@ -169,7 +173,7 @@ describe('SandboxProvider method-count gate', () => {
     expect(methods.filter((m) => !m.optional).map((m) => m.name)).toEqual(FROZEN_METHODS);
   });
 
-  it('exposes exactly the four optional methods', () => {
+  it('exposes exactly the five optional methods', () => {
     expect(methods.filter((m) => m.optional).map((m) => m.name)).toEqual(OPTIONAL_METHODS);
   });
 
@@ -191,6 +195,13 @@ describe('SandboxProvider method-count gate', () => {
     expect(manifest.capabilities).toEqual(CAPABILITY_FIELDS);
     expect(manifest.settingFields).toEqual(SETTING_FIELD_FIELDS);
     expect(manifest.settingKinds).toEqual(SETTING_FIELD_KINDS);
+    expect(manifest.proxyRuleFields).toEqual(PROXY_RULE_FIELDS);
+  });
+
+  it('CredentialProxyRule has exactly the four required fields (plan 08 Task 4.1)', () => {
+    const fields = topLevelMembers(interfaceBody(src, 'CredentialProxyRule'));
+    expect(fields.map((m) => m.name)).toEqual(PROXY_RULE_FIELDS);
+    expect(fields.every((m) => m.kind === 'field' && !m.optional)).toBe(true);
   });
 
   it('SandboxProviderSettingField has the seven declared fields; only key, label, kind required', () => {

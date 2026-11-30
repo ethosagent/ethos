@@ -29,10 +29,15 @@ export function providerView(inner: SandboxProvider, o: ProviderViewOptions): Sa
     readFile: (h, path) => inner.readFile(h, path),
     writeFile: (h, path, data) => inner.writeFile(h, path, data),
   };
-  const { exposePort, fork, touch, snapshot } = inner;
+  const { exposePort, fork, touch, snapshot, bindCredentialProxy } = inner;
   if (exposePort) view.exposePort = (h, port) => exposePort.call(inner, h, port);
   if (fork) view.fork = (h, spec) => fork.call(inner, h, tagged(spec));
   if (touch) view.touch = (h, ms) => touch.call(inner, h, ms);
   if (snapshot) view.snapshot = (h, ttl) => snapshot.call(inner, h, ttl);
+  // Wave 4: the credential-proxy port is a pass-through too, or a probed provider would lose it.
+  if (bindCredentialProxy) {
+    view.bindCredentialProxy = (h, egress, rules) =>
+      bindCredentialProxy.call(inner, h, egress, rules);
+  }
   return view;
 }

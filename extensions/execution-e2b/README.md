@@ -36,8 +36,13 @@ This package is a thin `SandboxProvider` (packages/types/src/sandbox-provider.ts
 | `stdin` | `true` | Background command, `sendStdin`, `closeStdin`, `wait`. |
 | `idleBackstop` | `pause` | `lifecycle: { onTimeout: 'pause', autoResume: false }`, `timeoutMs` = backstop. |
 | `regions` | `unpinnable`, or `operator` with a `domain` | `SandboxOpts` has no region field. |
-| `fork`, `ports`, `egressLive` | `false`, `none`, `false` | The SDK has `fork`, `getHost`, `updateNetwork`; this adapter does not implement them. |
+| `fork`, `ports`, `egressLive` | `false`, `none`, `false` | The SDK has `fork` and `getHost`; this adapter does not implement them. `updateNetwork` is used only by the credential proxy. |
+| `credentialProxy` | `true` | `bindCredentialProxy` sends `updateNetwork` with per-host `rules` header transforms (`networkUpdateFor`, src/map.ts); see below. |
 | `maxSessionMs` | 86 400 000 | E2B Pro's longest run between pauses (Hobby: 1 h). |
+
+## Credential proxy
+
+A proxied `execution.sandbox.env.<NAME>` reaches the box's HTTPS requests to its hosts as a header that E2B's egress proxy adds outside the box (TLS intercepted with an E2B CA). HTTPS only: plain HTTP gets no header. The provider sees the value, and `getInfo` returns rule values, so the adapter never logs or returns network info and a bind error names hosts only (pinned by `__tests__/credential-proxy.test.ts`). Unverified until a `test:live` run (`E2B_LIVE_VERIFIED`, set `ETHOS_LIVE_PROXY_ALLOWED_HOST`/`_OTHER_HOST` for the kit case): whether the default template trusts the CA, and whether rules survive pause.
 
 ## Seam
 

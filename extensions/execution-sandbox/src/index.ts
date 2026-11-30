@@ -26,6 +26,14 @@ export {
   v4RangeToCidrs,
 } from './cidr';
 export { type ActiveInterval, activeSeconds, SandboxIntervalOverlapError } from './cost';
+export {
+  type CredentialProxyOptions,
+  credentialProxyRefusalText,
+  credentialProxyRuleError,
+  credentialProxySupported,
+  proxyHostsAllowed,
+  withCredentialProxy,
+} from './credential-proxy';
 export { type ProviderViewOptions, providerView } from './effective-provider';
 export {
   acceptsUnfilteredEgress,
@@ -119,6 +127,8 @@ export {
   narrowFor,
   type ProviderErrorTables,
   providerErrorMapper,
+  proxyBindError,
+  rulesByHost,
   type SafeParser,
 } from './provider-helpers';
 export { DefaultSandboxProviderRegistry } from './provider-registry';

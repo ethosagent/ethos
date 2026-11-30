@@ -104,6 +104,7 @@ function store(): FormShape {
       memoryMb: 4096,
       env: {},
       envPreviews: {},
+      proxy: {},
       providers: { e2b: { apiKey: '', domain: '', template: '' } },
       providerPreviews: { e2b: { apiKey: null } },
       workloads: ['goals', 'evals', 'jobs', 'chat'],

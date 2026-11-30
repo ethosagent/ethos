@@ -289,6 +289,8 @@ export interface SandboxConfig {
   memoryMb?: number;
   /** Env injected per exec. Every value is a `${secrets:execution/sandbox/env/<NAME>}` reference. */
   env?: Record<string, string>;
+  /** `execution.sandbox.proxy.<NAME>.*` (routing, plan 08 Wave 4): inject `env.<NAME>` outside the box. */
+  proxy?: Record<string, SandboxProxyConfig>;
   /**
    * `execution.sandbox.providers.<name>.<field>` (`SANDBOX_PROVIDER_FIELDS`). A credential
    * field holds a `${secrets:execution/<name>/<snake_field>}` reference. A plugin provider's
@@ -308,6 +310,29 @@ export interface SandboxConfig {
     git?: { url?: string; ref?: string; depth?: number; tokenSecret?: string };
     reuseSnapshot?: boolean;
   };
+}
+
+/** One `execution.sandbox.proxy.<NAME>` entry as parsed (builders/sandbox-proxy.ts). */
+export interface SandboxProxyConfig {
+  enabled?: boolean;
+  /** Exact lowercase hostnames. */
+  hosts?: string[];
+  header?: string;
+  prefix?: string;
+  /** Set when a field was refused: the binding is refused, never put back in env. Not written. */
+  invalid?: string;
+}
+
+/** A proxy entry with defaults applied (`resolveSandboxProxy`). */
+export interface ResolvedSandboxProxy {
+  enabled: boolean;
+  hosts: string[];
+  /** Default `Authorization`. */
+  header: string;
+  /** Default `Bearer ` for `Authorization`, else empty. */
+  prefix: string;
+  /** Why the binding is refused (a bad value, or enabled with no host). */
+  error?: string;
 }
 
 /** The seed block with defaults applied; present only when `seed.git.url` is set. */
@@ -336,6 +361,7 @@ export interface ResolvedSandboxConfig {
   cpu: number;
   memoryMb: number;
   env: Record<string, string>;
+  proxy: Record<string, ResolvedSandboxProxy>;
   providers: Record<string, Record<string, string>>;
   workloads: import('@ethosagent/types').SandboxWorkloadKind[];
   /** Empty when unset: no plugin provider resolves (fail closed). */

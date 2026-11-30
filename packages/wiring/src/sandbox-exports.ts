@@ -3,8 +3,10 @@
 
 export type { SandboxActivityEvent } from '@ethosagent/execution-sandbox';
 // The registry class, so app-entry commands reach it through wiring (l5-apps-through-wiring).
-// The one metrics wording `ethos sandbox ls` and `ethos doctor` print.
+// The one metrics wording `ethos sandbox ls` and `ethos doctor` print, and the one
+// credential-proxy refusal wording (Wave 4) config.update shares with the posture.
 export {
+  credentialProxyRefusalText,
   DefaultSandboxProviderRegistry,
   formatProviderMetrics,
   SANDBOX_ACTIVITY_KINDS,

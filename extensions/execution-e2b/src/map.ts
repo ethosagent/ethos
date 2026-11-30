@@ -3,14 +3,16 @@
 // dist/index.d.ts; line numbers are in the README and the plan's research
 // table.
 
+import { rulesByHost } from '@ethosagent/execution-sandbox';
 import {
+  type CredentialProxyRule,
   type EgressPlan,
   type HibernateMode,
   type SandboxCapabilities,
   SandboxProviderError,
   type SandboxSpec,
 } from '@ethosagent/types';
-import type { SnapshotMode } from 'e2b';
+import type { SandboxNetworkRules, SandboxNetworkUpdate, SnapshotMode } from 'e2b';
 import type { E2BCreateOpts } from './client-like';
 import { ErrorShapeSchema } from './schemas';
 
@@ -25,8 +27,11 @@ const E2B_MAX_RUN_MS = 86_400_000;
 
 /**
  * What E2B and this adapter can do. `snapshot` is `createSnapshot` (d.ts:11927) used as a
- * create source; `fork` (d.ts:11744), `updateNetwork` (d.ts:11849) and `getHost` (d.ts:11814)
- * exist in the SDK but are not implemented here, so `fork`, `egressLive` and `ports` say no.
+ * create source; `fork` (d.ts:11744) and `getHost` (d.ts:11814) exist in the SDK but are not
+ * implemented here, so `fork` and `ports` say no. `updateNetwork` (d.ts:10673) is used only to
+ * bind the credential proxy (`networkUpdateFor`), not to change egress live (`egressLive: false`).
+ * `credentialProxy`: E2B's egress proxy injects headers per host (`SandboxNetworkRules`,
+ * d.ts:9728), HTTPS only; unverified until a `test:live` run (`E2B_LIVE_VERIFIED`).
  * No per-sandbox region exists in `SandboxOpts`: a pin is honoured only on an endpoint the
  * operator vouches for (`providers.e2b.domain`, plan 08 D12).
  */
@@ -47,7 +52,7 @@ export function e2bCapabilities(opts: { domain: boolean }): SandboxCapabilities 
     selfHosted: opts.domain,
     maxSessionMs: E2B_MAX_RUN_MS,
     idleBackstop: 'pause',
-    credentialProxy: false,
+    credentialProxy: true,
   };
 }
 
@@ -66,6 +71,51 @@ export function networkFor(
     plan.mode === 'allowHosts' ? plan.hosts : plan.mode === 'allowCidrs' ? plan.cidrs : [];
   if (!allow || allow.length === 0) return { allowInternetAccess: false };
   return { network: { allowOut: [...allow], denyOut: [E2B_ALL_TRAFFIC] } };
+}
+
+/**
+ * The egress plan plus credential-proxy rules as one `updateNetwork` payload
+ * (`SandboxNetworkUpdate`, d.ts:10023). The update REPLACES the whole config (d.ts:11843), so
+ * the plan's allow/deny is rebuilt here exactly as `networkFor` builds it at create. A rule host
+ * must also appear in `allowOut` (d.ts:9724-9727): on an `open` plan the rule hosts are listed
+ * there (open already allows them, so nothing widens); on an allowlist they are already allowed
+ * (`proxyHostsAllowed`, execution-sandbox credential-proxy.ts) and are listed exactly. A `block`
+ * plan has no allowOut a rule could ride on: refused. `[]` rules clear every header rule.
+ */
+export function networkUpdateFor(
+  plan: EgressPlan,
+  rules: readonly CredentialProxyRule[],
+): SandboxNetworkUpdate {
+  const byHost = rulesByHost(rules);
+  const ruleHosts = Object.keys(byHost);
+  const ruleSet: SandboxNetworkRules = Object.fromEntries(
+    Object.entries(byHost).map(([host, headers]) => [host, [{ transform: { headers } }]]),
+  );
+  const withRules = ruleHosts.length > 0 ? { rules: ruleSet } : {};
+  if (plan.mode === 'open') {
+    return {
+      ...(ruleHosts.length > 0 ? { allowOut: ruleHosts } : {}),
+      ...(plan.deny && plan.deny.length > 0 ? { denyOut: [...plan.deny] } : {}),
+      ...withRules,
+    };
+  }
+  const allow =
+    plan.mode === 'allowHosts' ? plan.hosts : plan.mode === 'allowCidrs' ? plan.cidrs : [];
+  if (!allow || allow.length === 0) {
+    if (ruleHosts.length > 0) {
+      throw new SandboxProviderError(
+        'unsupported',
+        false,
+        `E2B cannot proxy credentials for ${ruleHosts.join(', ')} on a box whose egress is blocked`,
+      );
+    }
+    return { denyOut: [E2B_ALL_TRAFFIC] };
+  }
+  return {
+    allowOut: [...new Set([...allow, ...ruleHosts])],
+    denyOut: [E2B_ALL_TRAFFIC],
+    ...withRules,
+  };
 }
 
 /** `memory` is the SDK's `full` snapshot (`SnapshotMode`, d.ts:10105). */

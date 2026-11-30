@@ -48,6 +48,15 @@ execution.sandbox.env.GITHUB_TOKEN: ${secrets:execution/sandbox/env/GITHUB_TOKEN
 
 The value reaches each command and nothing else; the box never sees it at creation. Names that would change what the box runs, such as `PATH`, `LD_PRELOAD`, `NODE_OPTIONS` or anything starting `ETHOS_`, are refused.
 
+To keep the secret out of the box entirely, on a provider that can proxy credentials (E2B, Vercel), let the provider add it as a header for named hosts instead:
+
+```yaml
+execution.sandbox.proxy.GITHUB_TOKEN.enabled: true
+execution.sandbox.proxy.GITHUB_TOKEN.hosts: api.github.com
+```
+
+`printenv GITHUB_TOKEN` in the box then prints nothing. The hosts must already be allowed by the personality's egress. Keys: [config.yaml: sandbox credential proxy keys](../reference/config-yaml/sandbox-proxy.md).
+
 ## 3. Restart and run a goal
 
 Routing keys apply when the agent loop is built, so restart the process:
@@ -107,6 +116,7 @@ The page shows every workspace on this deployment, `job:` and `eval:` included, 
 | A missing secret refuses that command and names the reference. | `SandboxSecretMissingError` (`extensions/execution-sandbox/src/errors.ts`); pinned by `compose-sandbox.test.ts`. |
 | Stopping Ethos hibernates boxes and destroys none. | `SandboxExecutionBackend.dispose`; pinned by `sandbox-dispose.test.ts`. |
 | A goal's box that vanished is reported lost, never recreated empty. | `SandboxLifecycleManager` (`extensions/execution-sandbox/src/manager.ts`); pinned by `manager-lost.test.ts`. |
+| A proxied secret never enters the box's env or files, reaches only its listed hosts, and is refused (never put in env) on a provider that cannot proxy. | `withCredentialProxy` and `proxyHostsAllowed` (`extensions/execution-sandbox/src/credential-proxy.ts`), `SandboxBackendOptions.proxied` (`backend.ts`), reason `credential-proxy-unsupported` in `sandboxRefusal`; pinned by `credential-proxy.test.ts`, the kit case `proxy-secret-never-inside` and `sandbox-credential-proxy.test.ts`. |
 | The `fake` exists only under `ETHOS_SANDBOX_FAKE=1`. | `devSandboxProvidersFromEnv` (`packages/wiring/src/compose-sandbox.ts`); pinned by `sandbox-fake-gate.test.ts`. |
 | The activity feed and `sandbox_inspect` never show a bound secret, only `‹secret:NAME›`. | `createInjectedScrubber` in `SandboxExecutionBackend.exec` and `createSandboxInspector` (`extensions/execution-sandbox/src/backend.ts`, `inspect.ts`); pinned by `backend-activity.test.ts`, `inspector.test.ts` and `sandbox-inspect-e2e.test.ts`. |
 | `sandbox_inspect` cannot change a workspace and reads only goals its personality may see and its own session. | `planInspect` (`extensions/tools-sandbox/src/argv.ts`), `createSandboxInspectPort` (`packages/wiring/src/sandbox-inspect.ts`); pinned by `argv.test.ts` and `sandbox-inspect.test.ts`. |
@@ -122,7 +132,10 @@ The page shows every workspace on this deployment, `job:` and `eval:` included, 
 - File tools (`read_file`, `write_file` and the rest) stay on this machine; only `terminal`, `run_code`, `run_tests` and `lint` run in the sandbox. The model is told so in its prompt (`sandboxNoteInjector`, `packages/wiring/src/sandbox-prompt-note.ts`).
 - E2B seed snapshots never expire on E2B's side. Ethos stops reusing one after `snapshotTtlHours` but cannot delete it; remove old ones in the E2B dashboard. `ethos doctor` shows the count.
 - Children a goal delegates share its workspace. Create, hibernate, restore and destroy on one workspace are serialised (`KeyLanes.serial`, `extensions/execution-sandbox/src/key-lanes.ts`), but the children's commands run at the same time in the same box and can overwrite each other's files.
-- A command can write a secret it received into a file. A filesystem hibernate then keeps that file in the snapshot.
+- A command can write a secret it received into a file. A filesystem hibernate then keeps that file in the snapshot, until Wave 4's proxy on E2B and Vercel.
+- Credential proxy: the provider sees the value (E2B returns it in its network info, which the adapter never logs or returns). Hosts are exact names only. A rotated value waits for the next restore: run `ethos sandbox hibernate <key>`, and the next command rebinds. E2B injects over HTTPS only. A tool that refuses to run without its env var (`gh` without `GH_TOKEN`) needs a placeholder, which Ethos does not set.
+- Credential proxy, unverified until a live run: whether the default templates trust the provider's CA, whether a binding survives an Ethos restart while the box runs, whether a Vercel stop snapshot keeps the policy, and whether Vercel redacts header values on readback.
+- A bind that fails after a restore leaves the provider's box running until its own idle backstop; the ledger keeps it hibernated and no command runs. The dev fake keeps its rules in memory only, so after an Ethos restart a running fake box sends no header until its next restore.
 - A cloud sandbox's isolation is the provider's, not Ethos's. Ethos picks the box and its egress plan; it does not audit how the provider isolates boxes.
 - `snapshotTtlHours` has no effect until git seeding ships.
 - `sandbox_inspect` does not wait for the goal's own running command, so it can read a file mid-write. A hibernate or destroy does wait for the read.
@@ -138,5 +151,6 @@ The page shows every workspace on this deployment, `job:` and `eval:` included, 
 | `no execution.sandbox.provider is set` | The personality declares `execution: remote` with `execution.remote: sandbox`. Set `execution.sandbox.provider`. |
 | `cannot pin execution.sandbox.region` | The provider cannot pin regions. Remove `execution.sandbox.region`. |
 | `execution.sandbox.env.<NAME> must be a ${secrets:…} reference` | Store the value with `ethos secrets set` and use the reference. |
+| `credential-proxy-unsupported` | The provider cannot proxy credentials. Turn `execution.sandbox.proxy.<NAME>.enabled` off, or pick E2B or Vercel. |
 | `process tools are not routed to a cloud sandbox in v1` | Expected. Run the work in the foreground with `terminal`. |
 | A chat command is refused with "runs goal workspaces only" | Expected in Wave 0. Run it as a goal, or give the personality a docker posture. |

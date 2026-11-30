@@ -61,6 +61,25 @@ export const SANDBOX_SETTINGS_ENTRIES: readonly SettingEntry[] = [
   row('execution.sandbox.cpu', 'executionSandbox.cpu', 'CPUs', true),
   row('execution.sandbox.memoryMb', 'executionSandbox.memoryMb', 'Memory (MB)', true),
   row('execution.sandbox.env.<NAME>', 'executionSandbox.env.<NAME>', 'Environment variables'),
+  // Credential proxy (plan 08 Wave 4), one row group per env binding, as env uses <NAME>.
+  row(
+    'execution.sandbox.proxy.<NAME>.enabled',
+    'executionSandbox.proxy.<NAME>.enabled',
+    'Proxy a secret outside the box',
+  ),
+  row('execution.sandbox.proxy.<NAME>.hosts', 'executionSandbox.proxy.<NAME>.hosts', 'Proxy hosts'),
+  row(
+    'execution.sandbox.proxy.<NAME>.header',
+    'executionSandbox.proxy.<NAME>.header',
+    'Proxy header',
+    true,
+  ),
+  row(
+    'execution.sandbox.proxy.<NAME>.prefix',
+    'executionSandbox.proxy.<NAME>.prefix',
+    'Proxy header prefix',
+    true,
+  ),
   // Plugin trust and the startup probe (plan 08 Wave 3, S13/S14).
   // Both trust lists render from one `TrustRow` (execution-sandbox-trust.tsx, group plugin-trust).
   {

@@ -19,6 +19,7 @@ import {
   ensureWorkspaceRoot,
   matchesTags,
   memoizeUntilReject,
+  proxyBindError,
   SANDBOX_WORKSPACE_ROOT,
 } from '@ethosagent/execution-sandbox';
 import type { SandboxProvider, SandboxProviderFactory } from '@ethosagent/types';
@@ -31,6 +32,7 @@ import {
   isGone,
   isVercelPlan,
   networkPolicyFor,
+  proxyNetworkPolicyFor,
   toProviderError,
   VERCEL_DEFAULT_PLAN,
   VERCEL_PLAN_MAX_MS,
@@ -262,6 +264,20 @@ export function createVercelSandboxProvider(
       }
       await call((c) => c.extendTimeout(h.providerId, backstopIdleMs - remaining));
       deadlines.set(h.providerId, at + backstopIdleMs);
+    },
+
+    // Credential proxy (plan 08 Wave 4): Vercel's network proxy adds each rule's header outside
+    // the box. A failure names the hosts and the mapped code only, never the SDK message (which
+    // could echo the policy), and nothing here logs or returns the policy: `getInfo` is narrowed
+    // to `SandboxInfoSchema` (./schemas.ts). Pinned by `__tests__/credential-proxy.test.ts`.
+    async bindCredentialProxy(h, egress, rules) {
+      const policy = proxyNetworkPolicyFor(egress, rules);
+      const c = await clientNow();
+      try {
+        await c.setNetworkPolicy(h.providerId, policy);
+      } catch (err) {
+        throw proxyBindError('Vercel', toProviderError(err), rules);
+      }
     },
 
     async snapshot(h, ttlMs) {

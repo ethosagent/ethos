@@ -311,7 +311,9 @@ export interface ExecutionPosture {
       /** A `<pluginId>/<name>` provider whose plugin is not in `trustedPlugins` (plan 08 S14). */
       | 'untrusted-plugin'
       /** The startup capability probe could not run a box at all (plan 08 S13). */
-      | 'probe-failed';
+      | 'probe-failed'
+      /** A proxied `execution.sandbox.env` binding on a provider that cannot proxy (plan 08 Task 4.1). */
+      | 'credential-proxy-unsupported';
     /** Human-readable refusal, rendered verbatim by the character sheet. */
     message: string;
   };

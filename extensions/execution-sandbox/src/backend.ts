@@ -7,6 +7,9 @@
 //     are resolved per exec and reach only that exec; its output is scrubbed
 //     (`createInjectedScrubber`, src/secret-scrub.ts). A missing ref refuses,
 //     naming the ref.
+//   - A proxied binding (`proxied`, plan 08 Wave 4) is resolved too, but only to scrub output: it
+//     never enters exec env (the provider injects it outside the box, credential-proxy.ts) and
+//     does not flip `secret_epoch`. Pinned by `__tests__/backend.test.ts` ("proxied").
 //   - The manager restores lazily inside `exec`; a restore/recreate note is
 //     prefixed to that one tool result.
 //   - `dispose()` hibernates every held box and destroys none, so a routine
@@ -31,6 +34,8 @@ export interface SandboxBackendOptions {
   manager: SandboxLifecycleManager;
   /** `NAME → SecretRef`, operator config only. */
   env?: Record<string, string>;
+  /** Names in `env` the provider injects outside the box (Wave 4): never in exec env. */
+  proxied?: ReadonlySet<string>;
   secrets?: SecretsResolver;
   name?: string;
   /** The goal run lease for a workspace key, when a goal holds it. */
@@ -41,6 +46,15 @@ export interface SandboxBackendOptions {
   disposeBudgetMs?: number;
   /** Times the activity feed's `exec-end.durationMs`; default `Date.now`. */
   clock?: () => number;
+}
+
+/** A caller's env minus the proxied names, so a proxied name can never reach a box. */
+function withoutProxied(
+  env: Record<string, string>,
+  proxied: ReadonlySet<string> | undefined,
+): Record<string, string> {
+  if (!proxied || proxied.size === 0) return env;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !proxied.has(name)));
 }
 
 export class SandboxExecutionBackend implements ExecutionBackend {
@@ -63,8 +77,12 @@ export class SandboxExecutionBackend implements ExecutionBackend {
     return (async function* () {
       const key = opts.workspaceKey;
       if (!key) throw new SandboxWorkspaceRequiredError();
+      // Every bound value is scrubbed (an upstream may echo a proxied header back);
+      // only the env-bound ones reach the exec (plan 08 Task 4.2).
       const bound = await self.resolveBindings();
-      const secretBearing = Object.keys(bound).length > 0;
+      const proxied = self.opts.proxied;
+      const execBound = withoutProxied(bound, proxied);
+      const secretBearing = Object.keys(execBound).length > 0;
       const holder = self.opts.holderFor?.(key);
       const egress = self.opts.egressFor?.(opts.personality);
       const prepared = prepareSecrets(bound);
@@ -86,7 +104,7 @@ export class SandboxExecutionBackend implements ExecutionBackend {
           key,
           cmd,
           {
-            env: { ...(opts.env ?? {}), ...bound },
+            env: { ...withoutProxied(opts.env ?? {}, proxied), ...execBound },
             ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
             ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
             ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),

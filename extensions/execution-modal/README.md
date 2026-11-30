@@ -43,7 +43,8 @@ This package is a thin `SandboxProvider` (packages/types/src/sandbox-provider.ts
 | `regions` | `operator` | `regions?: string[]` is free-form; the .d.ts lists no names. |
 | `maxSessionMs` | 86 400 000 | `timeoutMs` ceiling (docs-sourced). |
 | `stdin` | `true` | `ContainerProcess.stdin` is a writable stream. |
-| `fork`, `ports`, `credentialProxy`, `selfHosted` | `false`, `none`, `false`, `false` | Not implemented. |
+| `fork`, `ports`, `selfHosted` | `false`, `none`, `false` | Not implemented. |
+| `credentialProxy` | `false` | `experimentalOutboundPolicy.withHeaderReplacement` exists but is experimental, and a live replace works only on a box created with a policy (every create would need one). A proxied binding is refused (`credential-proxy-unsupported`). |
 
 ## Seam
 

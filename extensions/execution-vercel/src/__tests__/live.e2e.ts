@@ -15,6 +15,18 @@ const projectId = process.env.VERCEL_PROJECT_ID ?? '';
 const enabled =
   process.env.ETHOS_LIVE_SANDBOX === 'vercel' && token !== '' && teamId !== '' && projectId !== '';
 const plan = process.env.ETHOS_LIVE_VERCEL_PLAN === 'pro' ? 'pro' : 'hobby';
+// `proxy-secret-never-inside` (plan 08 Wave 4) needs two hosts that echo request headers at
+// `echoPath` (e.g. an httpbin-style `/headers`); without them the case skips.
+const proxyAllowed = process.env.ETHOS_LIVE_PROXY_ALLOWED_HOST;
+const proxyOther = process.env.ETHOS_LIVE_PROXY_OTHER_HOST;
+const proxy =
+  proxyAllowed && proxyOther
+    ? {
+        allowedHost: proxyAllowed,
+        otherHost: proxyOther,
+        echoPath: process.env.ETHOS_LIVE_PROXY_ECHO_PATH ?? '/headers',
+      }
+    : undefined;
 
 const makeProvider = () =>
   createVercelSandboxProvider({
@@ -33,6 +45,7 @@ if (enabled) {
         allowedHost: 'github.com',
         allowedUrl: 'https://github.com',
       },
+      ...(proxy ? { proxy } : {}),
     },
     'vercel live',
   );

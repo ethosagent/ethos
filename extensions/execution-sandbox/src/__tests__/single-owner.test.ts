@@ -19,6 +19,11 @@ const ALLOWED = new Set([
   'extensions/execution-sandbox/src/conformance.ts',
   // A pass-through view (capabilities and probe tags only); the manager is still its only caller.
   'extensions/execution-sandbox/src/effective-provider.ts',
+  // The credential-proxy decorator (plan 08 Wave 4): a pass-through that binds after create and
+  // restore and destroys a box whose bind failed; the manager is still its only caller.
+  'extensions/execution-sandbox/src/credential-proxy.ts',
+  // The kit's proxy case drives a provider directly, like conformance.ts.
+  'extensions/execution-sandbox/src/conformance-proxy.ts',
 ]);
 const LIFECYCLE = /\b\w*provider\??\.(create|hibernate|restore|destroy|snapshot)\s*\??\.?\(/i;
 

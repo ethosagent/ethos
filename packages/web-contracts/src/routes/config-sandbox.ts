@@ -124,6 +124,10 @@ export const SandboxProviderFields: Readonly<
     image: { kind: 'template', default: 'docker.io/library/ubuntu:24.04' },
     acceptUnfilteredEgress: ACCEPT_UNFILTERED_EGRESS,
   },
+  /** The dev fake (`ETHOS_SANDBOX_FAKE=1` only). */
+  fake: {
+    credentialProxy: { kind: 'boolean', default: 'false' },
+  },
 };
 
 /**
@@ -199,4 +203,61 @@ export function pluginFieldSpec(field: SandboxSettingField): SandboxProviderFiel
     case 'string':
       return { kind: 'text' };
   }
+}
+
+/**
+ * `execution.sandbox.proxy.<NAME>.*` (plan 08 Wave 4): mirrors of `SANDBOX_PROXY_*` and
+ * `sandboxProxy{Host,Header,Prefix}Error` in @ethosagent/config (builders/sandbox-proxy.ts), word
+ * for word (pinned by apps/web-api/src/__tests__/services/sandbox-contract-parity.test.ts). The
+ * Settings pane checks a field as it is typed; config.update re-checks with the originals.
+ */
+export const SandboxProxyMaxHosts = 20;
+export const SandboxProxyMaxPrefix = 64;
+export const SandboxProxyDefaultHeader = 'Authorization';
+export const SandboxProxyRefusedHeaders: readonly string[] = [
+  'host',
+  'content-length',
+  'cookie',
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+];
+const PROXY_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/;
+const PROXY_HOST =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+export function sandboxProxyHostError(host: string): string | null {
+  if (host.includes('*'))
+    return "must be an exact hostname like 'api.github.com'; wildcards are refused";
+  return host.length <= 253 && PROXY_HOST.test(host)
+    ? null
+    : "must be an exact hostname like 'api.github.com'";
+}
+
+export function sandboxProxyHeaderError(header: string): string | null {
+  if (!PROXY_TOKEN.test(header)) return 'must be an HTTP header name (letters, digits, -)';
+  if (SandboxProxyRefusedHeaders.includes(header.toLowerCase())) {
+    return 'is a framing, hop-by-hop, host or cookie header and cannot be proxied';
+  }
+  return null;
+}
+
+export function sandboxProxyPrefixError(prefix: string): string | null {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are the subject.
+  if (/[\u0000-\u001f\u007f]/.test(prefix))
+    return 'must not contain a line break or control character';
+  return prefix.length <= SandboxProxyMaxPrefix
+    ? null
+    : `must be at most ${SandboxProxyMaxPrefix} characters`;
+}
+
+/** Mirror of `defaultSandboxProxyPrefix`: `Bearer ` for `Authorization`, else none. */
+export function defaultSandboxProxyPrefix(header: string): string {
+  return header.toLowerCase() === 'authorization' ? 'Bearer ' : '';
 }

@@ -359,7 +359,10 @@ export class ConfigRepository {
       // disarm the gate / restore the default org list. Kept on passthrough
       // as '' and written back as `key: `, which both parsers read as empty.
       // Pinned by `__tests__/repositories/config-empty-values.test.ts`.
-      const empty = line.match(/^(voice\.trustedPlugins|security\.trusted_github_orgs):\s*(.*)$/);
+      // A credential-proxy prefix (plan 08 Wave 4) is the third: empty = no prefix, absent = default.
+      const empty = line.match(
+        /^(voice\.trustedPlugins|security\.trusted_github_orgs|execution\.sandbox\.proxy\.[A-Z_][A-Z0-9_]*\.prefix):\s*(.*)$/,
+      );
       if (empty?.[1]) {
         config.passthrough[empty[1]] = parseConfigScalar(empty[2] ?? '');
         continue;
@@ -889,6 +892,8 @@ function botKeys(
  *  refusal, not quoting: `assertWritableConfigLines` in `write` rejects any
  *  line carrying a control character. */
 function yamlScalar(value: string): string {
+  // `""` is the explicit empty, as `renderConfigLine` (@ethosagent/config) writes it.
+  if (value === '""') return value;
   if (/[:\n\r#[\]{}&*!|>'"%@`]/.test(value) || value.trim() !== value) {
     return quoteConfigScalar(value);
   }

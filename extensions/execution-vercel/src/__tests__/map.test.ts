@@ -35,7 +35,7 @@ describe('vercelCapabilities', () => {
       selfHosted: false,
       maxSessionMs: 2_700_000,
       idleBackstop: 'stop',
-      credentialProxy: false,
+      credentialProxy: true,
     });
   });
 

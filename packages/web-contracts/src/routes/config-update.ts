@@ -15,6 +15,8 @@ import {
   SandboxEnvNameRegex,
   SandboxMaxCostUsd,
   SandboxProviderFields,
+  SandboxProxyMaxHosts,
+  SandboxProxyMaxPrefix,
   SandboxSeedDepth,
   SandboxWorkloadKinds,
   sandboxProviderFieldValueError,
@@ -614,6 +616,26 @@ export const ConfigUpdateInput = z.object({
       cpu: bounded(B.cpu).nullable().optional(),
       memoryMb: bounded(B.memoryMb).nullable().optional(),
       env: z.record(SandboxEnvName, z.string().nullable()).optional(),
+      /**
+       * `execution.sandbox.proxy.<NAME>.*` (plan 08 Wave 4), per-field merge; null for a whole
+       * entry removes it, null for one field restores its default. Grammar is checked
+       * server-side (`sandboxProxy{Host,Header,Prefix}Error`, @ethosagent/config), and enabling is
+       * refused when the selected provider cannot proxy credentials.
+       */
+      proxy: z
+        .record(
+          SandboxEnvName,
+          z
+            .object({
+              enabled: z.boolean().nullable().optional(),
+              hosts: z.array(z.string().max(253)).max(SandboxProxyMaxHosts).nullable().optional(),
+              header: z.string().max(64).nullable().optional(),
+              prefix: z.string().max(SandboxProxyMaxPrefix).nullable().optional(),
+            })
+            .strict()
+            .nullable(),
+        )
+        .optional(),
       /**
        * `execution.sandbox.providers.<name>.<field>`, per-field merge; only the providers and
        * fields `SandboxProviderFields` lists. A `secret` field is write-only like `env` (blank

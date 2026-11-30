@@ -141,6 +141,8 @@ const SandboxWorkspaceDetailSchema = SandboxListEntrySchema.extend({
   workloadKind: z.enum(['goals', 'chat', 'jobs', 'evals']).nullable(),
   lastActivityAt: z.number().nullable(),
   lastActivityKind: z.string().nullable(),
+  /** The credential proxy (plan 08 Wave 4): binding names and hosts only, never a value. */
+  credentialProxy: z.string().nullable(),
 });
 export type SandboxWorkspaceDetail = z.infer<typeof SandboxWorkspaceDetailSchema>;
 

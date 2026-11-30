@@ -16,6 +16,7 @@ import {
   pluginSandboxProviderConfig,
   sandboxPluginOf,
 } from './sandbox-plugin';
+import { buildSandboxProxy, resolveSandboxProxy } from './sandbox-proxy';
 import { isOneOf, quotedList, splitList } from './utils';
 
 /** The `execution.remote` values. `ssh` is the default and the pre-sandbox behaviour. */
@@ -279,6 +280,11 @@ export const SANDBOX_PROVIDER_FIELDS: Readonly<
     },
     acceptUnfilteredEgress: ACCEPT_UNFILTERED_EGRESS,
   },
+  // The dev fake (ETHOS_SANDBOX_FAKE=1 only; plan 08 Wave 4): whether it declares a credential
+  // proxy, so a local drill can show both the proxied and the refused path.
+  fake: {
+    credentialProxy: { kind: 'boolean', default: 'false' },
+  },
 };
 
 /**
@@ -347,6 +353,7 @@ export const SANDBOX_LINE = new RegExp(
     `snapshotTtlHours|maxCostUsd|egress\\.allow|region|template|cpu|memoryMb|workloads|` +
     `seed\\.git\\.(?:url|ref|depth|tokenSecret)|seed\\.reuseSnapshot|activity\\.bufferLines|` +
     `trustedPlugins|probe|for\\.[A-Za-z0-9][\\w-]*|env\\.[A-Z_][A-Z0-9_]*|` +
+    `proxy\\.[A-Z_][A-Z0-9_]*\\.(?:enabled|hosts|header|prefix)|` +
     `providers\\.(?:${PROVIDER_KEYS}|${PLUGIN_PROVIDER_KEY}))):\\s*(.+)$`,
 );
 
@@ -431,6 +438,7 @@ export function resolveSandbox(c: SandboxConfig | undefined): ResolvedSandboxCon
     cpu: c?.cpu ?? SANDBOX_DEFAULTS.cpu,
     memoryMb: c?.memoryMb ?? SANDBOX_DEFAULTS.memoryMb,
     env: c?.env ?? {},
+    proxy: resolveSandboxProxy(c?.proxy),
     providers: c?.providers ?? {},
     workloads: c?.workloads ?? [...SANDBOX_WORKLOADS],
     // Fail closed: an absent or unparsable list trusts no plugin (plan 08 S14).
@@ -538,6 +546,8 @@ export function buildSandbox(kv: Record<string, string>): {
   }
   if (Object.keys(forMap).length > 0) out.for = forMap;
   if (Object.keys(env).length > 0) out.env = env;
+  const proxy = buildSandboxProxy(kv, new Set(Object.keys(env)), warnings);
+  if (proxy) out.proxy = proxy;
   if (Object.keys(providers).length > 0) out.providers = providers;
   put('idleMinutes', int('idleMinutes'));
   put('backstopExtraMinutes', int('backstopExtraMinutes'));
@@ -616,6 +626,12 @@ export function buildSandbox(kv: Record<string, string>): {
  * reported as unread by `ConfigKeyUse.unclaimed`, like every other stray dotted key.
  */
 export function takeSandboxLine(line: string, kv: Record<string, string>): boolean {
+  // A bare `…proxy.<NAME>.prefix:` is an empty prefix (the web writer's spelling of '').
+  const empty = line.match(/^execution\.(sandbox\.proxy\.[A-Z_][A-Z0-9_]*\.prefix):\s*$/);
+  if (empty?.[1]) {
+    kv[empty[1]] = '';
+    return true;
+  }
   const m = line.match(SANDBOX_LINE);
   if (!m?.[1] || m[2] === undefined) return false;
   kv[m[1]] = parseConfigScalar(m[2]);

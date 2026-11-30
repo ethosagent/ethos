@@ -7,6 +7,8 @@
 
 import { posix } from 'node:path';
 import {
+  type CredentialProxyRule,
+  type EgressPlan,
   type ExecChunk,
   type HibernateMode,
   type ProviderExecOpts,
@@ -21,6 +23,7 @@ import { SANDBOX_WORKSPACE_ROOT } from '../workspace-root';
 import { FakeFs, type FakeFsJson } from './fs';
 import type { FakeGitRemote, GitWorld } from './git';
 import { type FakeProcess, runShell } from './interpreter';
+import type { FakeUpstreamRequest } from './net';
 
 export interface FakeSandboxOptions {
   /** The best hibernate mode this fake can perform. */
@@ -40,7 +43,18 @@ export interface FakeSandboxOptions {
     snapshotExpired?: boolean;
     /** Delay each `snapshot()` by this many ms. */
     slowSnapshotMs?: number;
+    /** Negative control: `bindCredentialProxy` also puts each value into the box's env. */
+    proxyLeaksEnv?: boolean;
+    /** Negative control: the proxy adds every rule's header to every allowed host. */
+    proxyIgnoresHosts?: boolean;
   };
+  /**
+   * Declare `credentialProxy` and implement `bindCredentialProxy` (plan 08 Task 4.3). The rules
+   * live on the provider's box record only: never in the box's env, files or persisted state.
+   */
+  credentialProxy?: boolean;
+  /** Sees every request the fake `curl` makes (installs `curl`; implied by `credentialProxy`). */
+  upstream?: (req: FakeUpstreamRequest) => void;
   clock?: () => number;
   /** Persist remote state through Storage at `<dataDir>/sandbox-fake/state.json`. */
   persist?: { storage: Storage; dataDir: string };
@@ -61,6 +75,8 @@ interface Box {
   fs: FakeFs;
   procs: FakeProcess[];
   snapshotMode: HibernateMode | null;
+  /** The box's egress plan, from its create or restore spec (the fake `curl` enforces it). */
+  egress?: EgressPlan;
 }
 
 interface Snapshot {
@@ -111,6 +127,10 @@ export function createFakeSandboxProvider(opts: FakeSandboxOptions): FakeSandbox
   let next = 1;
   let busyLeft = opts.faults?.hibernateBusy ?? 0;
   const calls: FakeCall[] = [];
+  // Provider-side, in memory only (never in `save()`): bound rules and the negative control's env.
+  const proxyRules = new Map<string, readonly CredentialProxyRule[]>();
+  const leakedEnv = new Map<string, Record<string, string>>();
+  const hasNet = opts.credentialProxy === true || opts.upstream !== undefined;
   const statePath = opts.persist
     ? posix.join(opts.persist.dataDir, 'sandbox-fake', 'state.json')
     : null;
@@ -176,7 +196,7 @@ export function createFakeSandboxProvider(opts: FakeSandboxOptions): FakeSandbox
     selfHosted: true,
     maxSessionMs: null,
     idleBackstop: 'none',
-    credentialProxy: false,
+    credentialProxy: opts.credentialProxy ?? false,
   };
 
   const provider: FakeSandboxProvider = {
@@ -227,6 +247,7 @@ export function createFakeSandboxProvider(opts: FakeSandboxOptions): FakeSandbox
         fs,
         procs: [],
         snapshotMode: null,
+        egress: spec.egress,
       });
       await save();
       return { providerId: id, ...(spec.region ? { region: spec.region } : {}) };
@@ -243,12 +264,22 @@ export function createFakeSandboxProvider(opts: FakeSandboxOptions): FakeSandbox
         const b = running(h);
         const r = runShell(cmd, {
           fs: b.fs,
-          env: { ...o.env },
+          env: { ...leakedEnv.get(b.id), ...o.env },
           cwd: o.cwd ? FakeFs.resolve(o.cwd, WORKSPACE) : WORKSPACE,
           ...(o.stdin !== undefined ? { stdin: o.stdin } : {}),
           procs: b.procs,
           nextPid: () => Math.max(100, nextPidOf(b)),
           git: world,
+          ...(hasNet
+            ? {
+                net: {
+                  egress: b.egress ?? { mode: 'block', honoured: true },
+                  rules: proxyRules.get(b.id) ?? [],
+                  ...(opts.faults?.proxyIgnoresHosts ? { ignoreHosts: true } : {}),
+                  ...(opts.upstream ? { upstream: opts.upstream } : {}),
+                },
+              }
+            : {}),
         });
         await save();
         if (r.stdout) yield { stream: 'stdout', data: r.stdout } as const;
@@ -275,6 +306,8 @@ export function createFakeSandboxProvider(opts: FakeSandboxOptions): FakeSandbox
       const performed: HibernateMode =
         mode === 'memory' && capabilities.hibernate === 'memory' ? 'memory' : 'filesystem';
       if (performed === 'filesystem') b.procs.length = 0;
+      // A hibernated box keeps no proxy binding: the restore path must bind again.
+      proxyRules.delete(b.id);
       b.state = 'hibernated';
       b.snapshotMode = performed;
       await save();
@@ -293,6 +326,7 @@ export function createFakeSandboxProvider(opts: FakeSandboxOptions): FakeSandbox
         );
       }
       b.state = 'running';
+      b.egress = _spec.egress;
       const processesPreserved = b.snapshotMode === 'memory';
       let handle: SandboxHandle = { ...h };
       if (capabilities.resumeIdentity === 'new') {
@@ -309,6 +343,8 @@ export function createFakeSandboxProvider(opts: FakeSandboxOptions): FakeSandbox
       await ready();
       record('destroy', h);
       boxes.delete(h.providerId);
+      proxyRules.delete(h.providerId);
+      leakedEnv.delete(h.providerId);
       await save();
     },
 
@@ -362,6 +398,24 @@ export function createFakeSandboxProvider(opts: FakeSandboxOptions): FakeSandbox
       snapshots.set(ref, { fs: b.fs.clone(), expiresAt });
       await save();
       return { snapshotRef: ref, expiresAt };
+    };
+  }
+
+  if (opts.credentialProxy) {
+    provider.bindCredentialProxy = async (h, egress, rules) => {
+      await ready();
+      // Recorded without values: the call log is test-visible.
+      const shown = rules.map((r) => ({ ...r, value: `[${r.value.length} chars]` }));
+      record('bindCredentialProxy', h, egress, shown);
+      const b = running(h);
+      b.egress = egress;
+      proxyRules.set(
+        b.id,
+        rules.map((r) => ({ ...r, hosts: [...r.hosts] })),
+      );
+      if (opts.faults?.proxyLeaksEnv) {
+        leakedEnv.set(b.id, Object.fromEntries(rules.map((r) => [r.name, r.value])));
+      }
     };
   }
 

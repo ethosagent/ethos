@@ -133,18 +133,18 @@ register_anchors:
     - { path: packages/core/src/agent-loop/approval-posture.ts, line: 38, contains: "export function createApprovalPostureGuard" }
 
   G-EXEC:
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 370, contains: "export function resolveExecutionPosture" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 430, contains: "const dockerUnbuildable" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 491, contains: "posture.hostFallback = { reason: 'docker-disabled' }" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 571, contains: "dockerAvailable === false && !posture.dockerAbsent" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 374, contains: "export function resolveExecutionPosture" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 434, contains: "const dockerUnbuildable" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 495, contains: "posture.hostFallback = { reason: 'docker-disabled' }" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 575, contains: "dockerAvailable === false && !posture.dockerAbsent" }
     # The `execution: remote` requirement this deployment cannot meet. Refused
     # without consulting the constitution — a permitting one is permission to
     # run on THIS host, which is the one place the personality ruled out.
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 548, contains: "if (sshUnconfigured) {" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 552, contains: "if (sshUnconfigured) {" }
     # Plan 08: a sandbox posture runs in the provider's box or is refused. The
     # arm sets no hostFallback, mounts or ssh target; `sandboxRefusal` names why.
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 468, contains: "if (sandboxRoute && input.sandbox) {" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 228, contains: "function sandboxRefusal(" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 472, contains: "if (sandboxRoute && input.sandbox) {" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 230, contains: "function sandboxRefusal(" }
 
   G-WATCH:
     - { path: packages/safety/watcher/src/rules.ts, line: 20, contains: "export function rateLimitRule" }

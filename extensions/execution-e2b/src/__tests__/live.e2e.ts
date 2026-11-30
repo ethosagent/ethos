@@ -10,6 +10,18 @@ import { memorySecrets, silentLogger, specOf } from './helpers';
 const key = process.env.E2B_API_KEY ?? '';
 const enabled = process.env.ETHOS_LIVE_SANDBOX === 'e2b' && key !== '';
 const domain = process.env.ETHOS_LIVE_E2B_DOMAIN;
+// `proxy-secret-never-inside` (plan 08 Wave 4) needs two hosts that echo request headers at
+// `echoPath` (e.g. an httpbin-style `/headers`); without them the case skips.
+const proxyAllowed = process.env.ETHOS_LIVE_PROXY_ALLOWED_HOST;
+const proxyOther = process.env.ETHOS_LIVE_PROXY_OTHER_HOST;
+const proxy =
+  proxyAllowed && proxyOther
+    ? {
+        allowedHost: proxyAllowed,
+        otherHost: proxyOther,
+        echoPath: process.env.ETHOS_LIVE_PROXY_ECHO_PATH ?? '/headers',
+      }
+    : undefined;
 
 const makeProvider = () =>
   createE2BSandboxProvider({
@@ -29,6 +41,7 @@ if (enabled) {
         allowedHost: 'github.com',
         allowedUrl: 'https://github.com',
       },
+      ...(proxy ? { proxy } : {}),
     },
     'e2b live',
   );

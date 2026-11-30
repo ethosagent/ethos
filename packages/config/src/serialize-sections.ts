@@ -1,3 +1,4 @@
+import { sandboxProxyLines } from './builders/sandbox-proxy';
 import type { EthosConfig } from './config-types';
 
 /** `world.*` lines for config.yaml. */
@@ -127,6 +128,7 @@ export function sandboxLines(c: EthosConfig['executionSandbox']): string[] {
   put('sandbox.cpu', c.cpu);
   put('sandbox.memoryMb', c.memoryMb);
   for (const [name, value] of Object.entries(c.env ?? {})) put(`sandbox.env.${name}`, value);
+  lines.push(...sandboxProxyLines(c.proxy));
   for (const [name, fields] of Object.entries(c.providers ?? {})) {
     for (const [field, value] of Object.entries(fields))
       put(`sandbox.providers.${name}.${field}`, value);

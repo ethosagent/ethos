@@ -257,6 +257,20 @@ export const SANDBOX_PROVIDER_LABELS: Readonly<Record<string, SandboxProviderLab
       },
     },
   },
+  fake: {
+    title: 'Dev fake',
+    intro:
+      'the in-memory dev provider (ETHOS_SANDBOX_FAKE=1 only). It never runs anything on this machine.',
+    unavailable: 'The dev fake is always available when the process was started with it.',
+    fields: {
+      credentialProxy: {
+        label: 'Declare a credential proxy',
+        help: 'Off by default. On, the fake declares credentialProxy and injects proxied headers outside its box, so a local drill shows the proxied path; off shows the refusal (execution.sandbox.providers.fake.credentialProxy). Applies at gateway restart.',
+        placeholder: 'off',
+        advanced: true,
+      },
+    },
+  },
 };
 
 export interface SandboxProviderFieldRef {

@@ -66,6 +66,11 @@ export type SandboxWorkspaceDetail = SandboxRow &
     /** The newest feed event in this process (`null` in a process that ran no exec, e.g. the CLI). */
     lastActivityAt: number | null;
     lastActivityKind: string | null;
+    /**
+     * The credential proxy (plan 08 Wave 4), names and hosts only, never a value:
+     * `NAME → hosts (outside the box)`, or `refused: provider cannot proxy (…)`; null = none.
+     */
+    credentialProxy: string | null;
   };
 
 export type SandboxAdminRefusal =
@@ -171,8 +176,25 @@ export async function showWorkspace(
       workloadKind: workloadKindOf(key),
       lastActivityAt: last?.ts ?? null,
       lastActivityKind: last?.kind ?? null,
+      credentialProxy: credentialProxyLine(rt, found.row.provider),
     },
   };
+}
+
+/** `NAME → host, host`: the one wording of a proxied binding (show, doctor, health). */
+const proxySummary = (p: { name: string; hosts: readonly string[] }) =>
+  `${p.name} → ${p.hosts.join(', ')}`;
+
+/** One line naming each proxied binding and its hosts (never a value), and whether it binds. */
+export function credentialProxyLine(
+  rt: Pick<SandboxRuntime, 'proxied' | 'credentialProxyOf'>,
+  provider: string,
+): string | null {
+  if (rt.proxied.length === 0) return null;
+  const what = rt.proxied.map(proxySummary).join('; ');
+  return rt.credentialProxyOf(provider) === true
+    ? `${what} (outside the box)`
+    : `refused: provider cannot proxy (${what})`;
 }
 
 /** Park a running workspace. `by` is the ledger reason (`cli` or `web`). */
@@ -325,6 +347,30 @@ export function providerHealthNotes(
   return notes;
 }
 
+/**
+ * The credential proxy as operator notes (plan 08 Wave 4), names and hosts only, never a value:
+ * each enabled binding, whether this provider injects it outside the box (its effective
+ * `credentialProxy`, the catalog's `credentialProxySupported`), and each refused entry.
+ */
+export function proxyHealthNotes(
+  cfg: Pick<ResolvedSandboxConfig, 'proxy'>,
+  canProxy: boolean,
+): string[] {
+  const notes: string[] = [];
+  for (const [name, p] of Object.entries(cfg.proxy)) {
+    if (p.error !== undefined) {
+      notes.push(`credential proxy ${name} refused until fixed: ${p.error} (exec refused)`);
+    } else if (p.enabled) {
+      notes.push(
+        canProxy
+          ? `credential proxy: ${proxySummary({ name, hosts: p.hosts })} (outside the box)`
+          : `credential proxy: ${name} refused: provider cannot proxy (exec refused, never put in env)`,
+      );
+    }
+  }
+  return notes;
+}
+
 /** What the startup probe says about a provider, as operator notes (plan 08 S13). */
 function probeNotes(entry: Partial<Pick<SandboxCatalogItem, 'trusted' | 'probe' | 'probed'>>) {
   const p = entry.probe;
@@ -402,7 +448,10 @@ export async function sandboxHealth(input: {
       available: entry.available,
       ...(m ? { metrics: m } : {}),
       snapshotsNeverExpire: entry.capabilities.snapshotTtlMs === null,
-      notes: providerHealthNotes(entry, cfg.providers[name]),
+      notes: [
+        ...providerHealthNotes(entry, cfg.providers[name]),
+        ...proxyHealthNotes(cfg, entry.capabilities.credentialProxy),
+      ],
       source: entry.source,
       trusted: entry.trusted,
       declared: entry.declared,

@@ -20,6 +20,7 @@ updated: 2026-11-29
 | `execution.sandbox.egress.allow` | `egressPlan` ceiling, per exec through `SandboxBackendOptions.egressFor` | loop build |
 | `execution.sandbox.template`, `cpu`, `memoryMb` | the manager's create spec | loop build |
 | `execution.sandbox.env.<NAME>` | `secretRefFromValue` at backend build; resolved per exec by `SandboxExecutionBackend.resolveBindings` | loop build |
+| `execution.sandbox.proxy.<NAME>.*` | `resolveSandboxProxy` at runtime build; rules resolved per bind by `withCredentialProxy`; names excluded from exec env by `SandboxBackendOptions.proxied` | loop build |
 | `idleMinutes` | `SandboxIdleReaper` policy getter | live, next 60 s tick |
 | `backstopExtraMinutes` | `SandboxManagerOptions.policy` (`backstopIdleMs` = idle + extra) | live, next create or touch |
 | `maxCostUsd` | `SandboxManagerOptions.policy`, before every exec | live, next exec |
@@ -47,6 +48,7 @@ The live keys go through `createSandboxPolicySource` in [packages/wiring/src/san
 | `provider-unknown` | The registry has no provider by that name (the `fake` without `ETHOS_SANDBOX_FAKE=1`). |
 | `credentials-missing` | `SandboxPostureInput.sandboxAvailable` is false. Wave 0 providers need none. |
 | `region-unsupported` | A region is set and the provider's `capabilities.regions` cannot pin it. |
+| `credential-proxy-unsupported` | A `proxy.<NAME>` binding is enabled and the provider cannot proxy (`credentialProxySupported` false). The secret is never put in the env instead. |
 
 A refused posture builds no backend, so `resolveExecRefusal` ([packages/wiring/src/exec-refusal.ts](https://github.com/ethosagent/ethos/blob/main/packages/wiring/src/exec-refusal.ts)) makes exec tools refuse with `sandboxRefused.message`. A sandbox posture never carries `hostFallback`, mounts or an ssh target. Pinned by `packages/wiring/src/__tests__/sandbox-posture.test.ts`.
 
@@ -76,6 +78,19 @@ A refused posture builds no backend, so `resolveExecRefusal` ([packages/wiring/s
 | Closing `sandboxes.db` | `SandboxRuntime.dispose`, registered before the routing so it runs after it |
 | The ledger directory | `Storage.mkdir(dataDir)` in `composeSandbox`; `SQLiteSandboxLedger` opens no directory |
 | Heartbeat (30 s), idle reaper (60 s), orphan reaper (15 min) | Started together per manager; stopped together in `dispose`; pinned by `compose-sandbox.test.ts` |
+
+## Credential proxy {#credential-proxy}
+
+With any `execution.sandbox.proxy.<NAME>` enabled, `composeSandbox` wraps each manager's provider in `withCredentialProxy` ([extensions/execution-sandbox/src/credential-proxy.ts](https://github.com/ethosagent/ethos/blob/main/extensions/execution-sandbox/src/credential-proxy.ts)). After every create, restore and fork it calls the provider's `bindCredentialProxy(handle, spec.egress, rules)`, with each rule's value resolved from the vault at that moment (`prefix + secret`). A missing vault entry throws `SandboxSecretMissingError`.
+
+| Rule | Enforcer |
+|---|---|
+| A host the box's egress plan does not allow is refused before the provider is called | `proxyHostsAllowed` |
+| A failed bind after create destroys the box and throws; after restore it throws, so no command runs unbound | `withCredentialProxy` |
+| A provider that cannot proxy is refused by the posture, the backend build and the decorator | `credentialProxySupported`, `sandboxRefusal`, `SandboxRuntime.backendFor` |
+| Errors and `ethos sandbox show` name bindings and hosts only | `scrubInjected` on bind errors; `credentialProxyLine` (packages/wiring/src/sandbox-admin.ts) |
+
+`SandboxRuntime.proxied` lists the enabled bindings (names and hosts); `credentialProxyOf(name)` says whether a built provider can proxy. Pinned by `credential-proxy.test.ts` and `packages/wiring/src/__tests__/sandbox-credential-proxy.test.ts`.
 
 ## Workload routing {#workloads}
 

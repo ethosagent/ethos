@@ -171,3 +171,60 @@ describe('runExecutionConformance over SandboxExecutionBackend', () => {
     expect(result.passed).toBe(true);
   });
 });
+
+describe('SandboxExecutionBackend proxied bindings (plan 08 Task 4.2)', () => {
+  const NPM = 'npm_bound_secret_value';
+  const secrets = resolver({
+    'execution/sandbox/github_token': TOKEN,
+    'execution/sandbox/npm_token': NPM,
+  });
+  const env = {
+    GITHUB_TOKEN: 'execution/sandbox/github_token',
+    NPM_TOKEN: 'execution/sandbox/npm_token',
+  };
+
+  it('a proxied name is absent from exec env, even when the caller passes it', async () => {
+    const s = setup({ mode: 'memory' });
+    const backend = new SandboxExecutionBackend({
+      manager: s.manager,
+      env,
+      proxied: new Set(['GITHUB_TOKEN']),
+      secrets,
+    });
+    const out = await run(backend, 'printenv GITHUB_TOKEN', { env: { GITHUB_TOKEN: 'x' } });
+    expect(out.stdout).toBe('');
+    const exec = s.fake.calls.find((c) => c.method === 'exec');
+    expect((exec?.args[2] as { env: Record<string, string> } | undefined)?.env).toEqual({
+      NPM_TOKEN: NPM,
+    });
+  });
+
+  it('a proxied value stays in the scrub set (an upstream may echo it)', async () => {
+    const s = setup({ mode: 'memory' });
+    const backend = new SandboxExecutionBackend({
+      manager: s.manager,
+      env: { GITHUB_TOKEN: env.GITHUB_TOKEN },
+      proxied: new Set(['GITHUB_TOKEN']),
+      secrets,
+    });
+    const out = await run(backend, `echo ${TOKEN}`);
+    expect(out.stdout).toBe('‹secret:GITHUB_TOKEN›\n');
+    const feed = JSON.stringify(s.manager.activity.tail('goal:g1', 500));
+    expect(feed).not.toContain(TOKEN);
+  });
+
+  it('only proxied bindings: the exec is not secret-bearing (secret_epoch stays 0)', async () => {
+    const s = setup({ mode: 'memory' });
+    const backend = new SandboxExecutionBackend({
+      manager: s.manager,
+      env: { GITHUB_TOKEN: env.GITHUB_TOKEN },
+      proxied: new Set(['GITHUB_TOKEN']),
+      secrets,
+    });
+    await run(backend, 'echo hi');
+    expect(s.ledger.getByKey('goal:g1')?.secretEpoch).toBe(0);
+    const plain = backendFor('memory', { GITHUB_TOKEN: env.GITHUB_TOKEN });
+    await run(plain.backend, 'echo hi');
+    expect(plain.ledger.getByKey('goal:g1')?.secretEpoch).toBe(1);
+  });
+});

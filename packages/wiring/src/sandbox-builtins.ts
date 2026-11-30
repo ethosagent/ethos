@@ -15,6 +15,8 @@
 // to the host's global `fetch` (the adapter never reaches for one). Pinned by
 // `__tests__/sandbox-builtins.test.ts`.
 
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import {
   AGENTCORE_LIVE_VERIFIED,
   createAgentCoreSandboxProvider,
@@ -27,7 +29,10 @@ import {
   flyMachinesProviderFactory,
 } from '@ethosagent/execution-fly-machines';
 import { createModalSandboxProvider, MODAL_LIVE_VERIFIED } from '@ethosagent/execution-modal';
-import { createFakeSandboxProvider } from '@ethosagent/execution-sandbox/testing';
+import {
+  createFakeSandboxProvider,
+  type FakeUpstreamRequest,
+} from '@ethosagent/execution-sandbox/testing';
 import { createVercelSandboxProvider, VERCEL_LIVE_VERIFIED } from '@ethosagent/execution-vercel';
 import type { SandboxProviderFactory, SandboxProviderRegistry, Storage } from '@ethosagent/types';
 
@@ -85,6 +90,24 @@ export const DEV_FAKE_SEED_URL = 'https://fake-git.invalid/ethos/demo.git';
 /** Its one commit. A 40-hex ref resolves to itself, so the drill needs no ref lookup. */
 export const DEV_FAKE_SEED_COMMIT = 'e7405000000000000000000000000000000000de';
 
+/**
+ * The dev fake's upstream log, `<dataDir>/sandbox-fake/upstream.log`: one line per request the
+ * fake `curl` made, with each header's name and a sha256 fingerprint of its value. It is what a
+ * drill reads to see which host received a proxied header; no value is ever written.
+ */
+function fakeUpstreamLog(opts: BuiltinRegistration): (req: FakeUpstreamRequest) => void {
+  const path = join(opts.dataDir, 'sandbox-fake', 'upstream.log');
+  return (req) => {
+    const headers = Object.entries(req.headers)
+      .map(([k, v]) => `${k}=sha256:${createHash('sha256').update(v).digest('hex').slice(0, 16)}`)
+      .join(' ');
+    void (async () => {
+      await opts.storage.mkdir(join(opts.dataDir, 'sandbox-fake'));
+      await opts.storage.append(path, `${req.host}${req.path} ${headers}\n`);
+    })().catch(() => undefined);
+  };
+}
+
 export interface BuiltinRegistration {
   devProviders: readonly string[];
   storage: Storage;
@@ -116,9 +139,14 @@ export function registerSandboxBuiltins(
     if (!registry.get(name)) registry.register(name, b.factory);
   }
   if (opts.devProviders.includes('fake') && !registry.get('fake')) {
-    registry.register('fake', () =>
+    registry.register('fake', ({ config }) =>
       createFakeSandboxProvider({
         mode: 'filesystem',
+        // `execution.sandbox.providers.fake.credentialProxy` (plan 08 Wave 4 drill). The fake's
+        // upstream log records header names and a value fingerprint, never a value.
+        ...(config.credentialProxy === 'true'
+          ? { credentialProxy: true, upstream: fakeUpstreamLog(opts) }
+          : {}),
         egress: 'domain',
         snapshot: true,
         persist: { storage: opts.storage, dataDir: opts.dataDir },

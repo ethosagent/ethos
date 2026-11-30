@@ -11,14 +11,16 @@ import {
   METADATA_DENY,
   overlapsMetadataFloor,
   providerErrorMapper,
+  rulesByHost,
 } from '@ethosagent/execution-sandbox';
 import {
+  type CredentialProxyRule,
   type EgressPlan,
   type SandboxCapabilities,
   SandboxProviderError,
   type SandboxSpec,
 } from '@ethosagent/types';
-import type { NetworkPolicy } from '@vercel/sandbox';
+import type { NetworkPolicy, NetworkPolicyRule } from '@vercel/sandbox';
 import type { VercelCreateOpts } from './client-like';
 import { ApiErrorCodeSchema, ErrorShapeSchema, type VercelStatus } from './schemas';
 
@@ -76,7 +78,9 @@ export function isVercelPlan(v: string): v is VercelPlan {
  * conformance.ts `resume-identity`). `snapshot` is `Sandbox.snapshot` (:1100) used as a create
  * source (:218-225). Egress is `networkPolicy` (network-policy.d.ts:171), changeable on a
  * running session by `update` (:1113). `fork` (:697) and `domain(port)` (:916) exist but are
- * not implemented here.
+ * not implemented here. `credentialProxy`: a record-form `allow` domain carries
+ * `transform: [{ headers }]` (network-policy.d.ts:10-13, :70-113), injected by Vercel's proxy
+ * outside the box; unverified until a `test:live` run (`VERCEL_LIVE_VERIFIED`).
  */
 export function vercelCapabilities(opts: { plan: VercelPlan }): SandboxCapabilities {
   return {
@@ -95,7 +99,7 @@ export function vercelCapabilities(opts: { plan: VercelPlan }): SandboxCapabilit
     selfHosted: false,
     maxSessionMs: VERCEL_PLAN_MAX_MS[opts.plan],
     idleBackstop: 'stop',
-    credentialProxy: false,
+    credentialProxy: true,
   };
 }
 
@@ -147,6 +151,35 @@ export function networkPolicyFor(plan: EgressPlan): NetworkPolicy {
     ...(hosts.length > 0 ? { allow: [...hosts] } : {}),
     subnets: { ...(cidrs.length > 0 ? { allow: cidrs } : {}), deny: subnetDeny },
   };
+}
+
+/**
+ * The plan's policy (`networkPolicyFor`, deny and subnets kept) in the record form of `allow`
+ * (network-policy.d.ts:171-180) with each rule host's headers as a `transform` rule (:70-113);
+ * every other allowed domain gets `[]` (allowed, no rule). `update({ networkPolicy })` replaces
+ * the policy (dist/sandbox.d.ts:1113-1134), so `[]` rules clear them. A `deny-all` plan has no
+ * domain a rule could ride on: refused. Rule hosts are already inside the plan
+ * (`proxyHostsAllowed`, execution-sandbox credential-proxy.ts), so listing one never widens.
+ */
+export function proxyNetworkPolicyFor(
+  plan: EgressPlan,
+  rules: readonly CredentialProxyRule[],
+): NetworkPolicy {
+  const base = networkPolicyFor(plan);
+  const byHost = rulesByHost(rules);
+  const ruleHosts = Object.keys(byHost);
+  if (typeof base === 'string') {
+    if (ruleHosts.length === 0) return base;
+    throw unsupported(
+      `Vercel cannot proxy credentials for ${ruleHosts.join(', ')} on a box whose egress is ${base}`,
+    );
+  }
+  const allow: Record<string, NetworkPolicyRule[]> = {};
+  const listed = base.allow ?? [];
+  for (const domain of Array.isArray(listed) ? listed : Object.keys(listed)) allow[domain] = [];
+  for (const [host, headers] of Object.entries(byHost))
+    allow[host] = [{ transform: [{ headers }] }];
+  return { ...base, ...(Object.keys(allow).length > 0 ? { allow } : {}) };
 }
 
 /**

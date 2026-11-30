@@ -7,7 +7,7 @@ import {
   type FakeGitRemote,
   type FakeSandboxProvider,
 } from '@ethosagent/execution-sandbox/testing';
-import type { SandboxHandle, SandboxSpec } from '@ethosagent/types';
+import type { CredentialProxyRule, SandboxHandle, SandboxSpec } from '@ethosagent/types';
 import type { E2BClientLike, E2BConnection } from '../client-like';
 
 export interface MockCall {
@@ -56,6 +56,8 @@ export function createMockE2B(opts: { gitRemotes?: Record<string, FakeGitRemote>
     mode: 'memory',
     snapshot: true,
     egress: 'cidr+domain',
+    // E2B's egress proxy, simulated: `updateNetwork` rules become the fake's provider-side rules.
+    credentialProxy: true,
     ...(opts.gitRemotes ? { gitRemotes: opts.gitRemotes } : {}),
   });
   const calls: MockCall[] = [];
@@ -180,6 +182,22 @@ export function createMockE2B(opts: { gitRemotes?: Record<string, FakeGitRemote>
       if (!snap) throw new Error('mock fake has no snapshot');
       const r = await snap(h(id), null);
       return { snapshotId: r.snapshotRef, names: [] };
+    },
+    async updateNetwork(id, network) {
+      log('updateNetwork', id, network);
+      if ((await state(id)) !== 'running') throw notFound(id);
+      const rules: CredentialProxyRule[] = [];
+      const entries =
+        network.rules instanceof Map ? [...network.rules] : Object.entries(network.rules ?? {});
+      for (const [host, list] of entries) {
+        for (const rule of list) {
+          const t = typeof rule.transform === 'function' ? undefined : rule.transform;
+          for (const [header, value] of Object.entries(t?.headers ?? {})) {
+            rules.push({ name: 'E2B_RULE', hosts: [host], header, value });
+          }
+        }
+      }
+      await fake.bindCredentialProxy?.(h(id), { mode: 'open', honoured: true }, rules);
     },
   };
 

@@ -38,6 +38,7 @@ A value outside its range is clamped to the nearest bound and a malformed value 
 | `execution.sandbox.seed.git.tokenSecret` | secret reference | unset | `${secrets:execution/sandbox/git_token}`. Reaches the box only in the clone command's env. |
 | `execution.sandbox.seed.reuseSnapshot` | boolean | `true` | Start a workspace at a known commit from its seed snapshot instead of cloning. Ignored by a provider without snapshots. |
 | `execution.sandbox.env.<NAME>` | secret reference | unset | A variable injected into each command, never into the box when it is created. `<NAME>` is `UPPER_SNAKE_CASE`. The value is always `${secrets:execution/sandbox/env/<NAME>}`. |
+| `execution.sandbox.proxy.<NAME>.*` | dotted group | unset | Inject the `env.<NAME>` secret as a header outside the box, for listed hosts only. See [config.yaml: sandbox credential proxy keys](sandbox-proxy.md). |
 | `execution.sandbox.trustedPlugins` | comma list | unset | Canonical plugin ids whose `<pluginId>/<name>` providers may run. Unset or empty trusts no plugin. Built-in providers are always allowed. |
 | `execution.trustedExecutionPlugins` | comma list | unset | Canonical plugin ids whose `<pluginId>/<name>` execution backends may resolve. Unset or empty trusts no plugin. The built-in `local`, `docker` and `ssh` are always allowed. |
 

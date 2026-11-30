@@ -11,7 +11,7 @@
 // Frozen schema: ARCHITECTURE.md §VII roster row "Sandbox provider contract" and
 // §IX `frozen_schemas.sandbox_provider`. The drift gate is
 // `packages/types/src/__tests__/sandbox-provider-method-count.test.ts`: it pins
-// the ten required methods, the four optional ones and the sixteen capability
+// the ten required methods, the five optional ones and the sixteen capability
 // fields against both this file and the manifest. A new method or capability
 // flag must be optional, or it breaks every plugin provider.
 
@@ -58,7 +58,11 @@ export interface SandboxCapabilities {
   maxSessionMs: number | null;
   /** What the provider does to an idle box on its own (the backstop behind Ethos's idle reaper). */
   idleBackstop: 'pause' | 'stop' | 'terminate' | 'none';
-  /** Declared now and inert until the Wave 4 credential proxy (plan 08 S16). */
+  /**
+   * The provider's own egress proxy injects a header outside the box (plan 08 S16, Wave 4).
+   * Requires `bindCredentialProxy`: the effective flag is both (`credentialProxySupported`,
+   * @ethosagent/execution-sandbox credential-proxy.ts).
+   */
   credentialProxy: boolean;
 }
 
@@ -114,6 +118,22 @@ export interface ProviderExecOpts {
   signal?: AbortSignal;
 }
 
+/**
+ * One header the provider's egress proxy adds to the box's outbound HTTPS requests for `hosts`
+ * (plan 08 Task 4.0; §VI Substantive amendment, PENDING MAINTAINER APPROVAL). Rules never ride on
+ * `SandboxSpec`; they reach a provider only through `bindCredentialProxy`.
+ */
+export interface CredentialProxyRule {
+  /** The `execution.sandbox.env` binding name: for errors and the UI, never the value. */
+  name: string;
+  /** Exact lowercase hostnames (no wildcards); each must already be allowed by the egress plan. */
+  hosts: readonly string[];
+  /** Header name, e.g. `authorization`. */
+  header: string;
+  /** The full header value (`prefix + secret`). Never logged, never placed in the box. */
+  value: string;
+}
+
 export interface SandboxProvider {
   readonly capabilities: SandboxCapabilities;
   isAvailable(): Promise<boolean>;
@@ -155,6 +175,16 @@ export interface SandboxProvider {
     h: SandboxHandle,
     ttlMs: number | null,
   ): Promise<{ snapshotRef: string; expiresAt: number | null }>;
+  /**
+   * Present when `capabilities.credentialProxy` is true (plan 08 Task 4.1). Replaces the box's
+   * whole rule set (`[]` clears it); never widens `egress`; idempotent; throws
+   * `SandboxProviderError('unsupported')` when it cannot. Never logs or returns a rule's value.
+   */
+  bindCredentialProxy?(
+    h: SandboxHandle,
+    egress: EgressPlan,
+    rules: readonly CredentialProxyRule[],
+  ): Promise<void>;
 }
 
 export type SandboxProviderErrorCode =

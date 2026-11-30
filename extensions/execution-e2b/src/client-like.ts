@@ -8,7 +8,13 @@
 // `unknown`: the provider narrows them with Zod (./schemas.ts), never with a
 // cast.
 
-import type { SandboxOnResume, SandboxOpts, SandboxState, SnapshotMode } from 'e2b';
+import type {
+  SandboxNetworkUpdate,
+  SandboxOnResume,
+  SandboxOpts,
+  SandboxState,
+  SnapshotMode,
+} from 'e2b';
 
 /** What `create` sends: never `envs` (plan 07 D8; pinned by provider-recorder.test.ts). */
 export type E2BCreateOpts = Pick<
@@ -59,6 +65,12 @@ export interface E2BClientLike {
   /** Every page of `Sandbox.list` for this query. */
   list(query: { metadata: Record<string, string>; state: SandboxState[] }): Promise<unknown[]>;
   createSnapshot(sandboxId: string, opts: { mode: SnapshotMode }): Promise<unknown>;
+  /**
+   * `Sandbox.updateNetwork` (d.ts:10673): replaces the box's whole egress config, header rules
+   * included (`SandboxNetworkUpdate`, d.ts:10023). Returns nothing: the network config (whose
+   * `rules` hold header values) is never read back.
+   */
+  updateNetwork(sandboxId: string, network: SandboxNetworkUpdate): Promise<void>;
 }
 
 export type E2BClientFactory = (conn: E2BConnection) => E2BClientLike;

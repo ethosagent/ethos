@@ -27,6 +27,13 @@
 //     (`retainAfterExec`), so a workspace nothing releases still ends at the
 //     orphan reaper; `goal:` retention is the goal port's. An `eval:` key may
 //     also be destroyed eagerly at case end (`evalCaseEndRelease`).
+//   - Credential proxy (plan 08 Wave 4): with any `execution.sandbox.proxy.<NAME>` enabled, every
+//     manager's provider is wrapped in `withCredentialProxy` (execution-sandbox credential-proxy.ts),
+//     whose rules resolve `env.<NAME>` per bind; a missing ref throws `SandboxSecretMissingError`.
+//     The backend leaves those names out of exec env (`proxied`). A provider that cannot proxy
+//     (`credentialProxySupported` false) is refused three times over: the posture
+//     (`credential-proxy-unsupported`), the backend build, and the decorator's create/restore.
+//     There is no env fallback. Pinned by `__tests__/sandbox-credential-proxy.test.ts`.
 // Only the manager calls provider lifecycle methods (plan 08 S4,
 // extensions/execution-sandbox/src/__tests__/single-owner.test.ts).
 
@@ -38,6 +45,8 @@ import {
   type ActivityReader,
   ALL_SANDBOX_STATES,
   createSeedEngine,
+  credentialProxyRefusalText,
+  credentialProxySupported,
   DEPLOYMENT_DEFAULT_TEMPLATE,
   egressPlan,
   type NetworkPolicy,
@@ -51,11 +60,14 @@ import {
   SandboxOrphanReaper,
   type SandboxProviderMetrics,
   type SandboxRow,
+  SandboxSecretMissingError,
   type SeedEngine,
+  withCredentialProxy,
 } from '@ethosagent/execution-sandbox';
 import { estimateComputeCost } from '@ethosagent/pricing';
 import { SQLiteSandboxLedger } from '@ethosagent/sandbox-ledger';
 import type {
+  CredentialProxyRule,
   EgressPlan,
   Logger,
   SandboxCapabilities,
@@ -200,6 +212,10 @@ export interface SandboxRuntime {
   readonly activity: ActivityReader;
   /** `execution.sandbox.env` as `NAME → SecretRef`: what an exec binds, so a reader can scrub it. */
   readonly boundEnv: Readonly<Record<string, string>>;
+  /** The enabled `execution.sandbox.proxy.<NAME>` bindings: names and hosts only, never values. */
+  readonly proxied: ReadonlyArray<{ name: string; hosts: readonly string[] }>;
+  /** Whether a built provider can proxy (`credentialProxySupported`); undefined until built. */
+  credentialProxyOf(name: string): boolean | undefined;
   /** Stop every heartbeat and reaper, then close the ledger. Backends are the routing's to dispose. */
   dispose(): Promise<void>;
 }
@@ -248,6 +264,31 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
       envErrors.push(`execution.sandbox.env.${name} must be a \${secrets:…} reference`);
     else envRefs[name] = ref;
   }
+
+  // Credential proxy entries (Wave 4). A refused entry refuses the backend: never back to env.
+  const proxied: Array<{ name: string; hosts: string[]; header: string; prefix: string }> = [];
+  for (const [name, p] of Object.entries(cfg.proxy)) {
+    if (p.error !== undefined) envErrors.push(p.error);
+    else if (p.enabled) proxied.push({ name, hosts: p.hosts, header: p.header, prefix: p.prefix });
+  }
+  const proxiedNames = new Set(proxied.map((p) => p.name));
+  const proxyRules = async (): Promise<CredentialProxyRule[]> =>
+    Promise.all(
+      proxied.map(async (p) => {
+        const ref = envRefs[p.name];
+        const value = ref === undefined ? null : await input.secrets.get(ref);
+        if (value === null || value === undefined) {
+          throw new SandboxSecretMissingError(p.name, ref ?? `execution.sandbox.env.${p.name}`);
+        }
+        return { name: p.name, hosts: p.hosts, header: p.header, value: `${p.prefix}${value}` };
+      }),
+    );
+  const proxyRefusal = (name: string): string | undefined => {
+    const p = providers.get(name);
+    if (proxied.length === 0 || !p || credentialProxySupported(p)) return undefined;
+    const names = proxied.map((x) => `execution.sandbox.proxy.${x.name}`).join(', ');
+    return `${names} is enabled and ${credentialProxyRefusalText(name)}; the secret is never put in the box env instead`;
+  };
 
   // The seed engine, shared by every manager. A token that is not a reference refuses the backend.
   let seed: SeedEngine | undefined;
@@ -333,7 +374,10 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
     if (pending) return pending;
     const build = (async () => {
       if (disposed) throw new Error('sandbox runtime is disposed');
-      const provider = await providerFor(name);
+      const raw = await providerFor(name);
+      // Wrapped whenever a binding is proxied; on a provider that cannot proxy, the decorator
+      // refuses every create and restore before the provider is called.
+      const provider = proxied.length > 0 ? withCredentialProxy(raw, { rules: proxyRules }) : raw;
       const failure = built.get(name)?.probeFailure;
       if (failure) throw new Error(`sandbox provider '${name}' is not offered: probe ${failure}`);
       const caps = provider.capabilities;
@@ -429,6 +473,7 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
       known: (name) => registry.registered(name),
       trusted: (name) => registry.trusted(name),
       probeFailure: (name) => built.get(name)?.probeFailure,
+      credentialProxyRefusal: proxyRefusal,
       capabilitiesOf: (name) => providers.get(name)?.capabilities,
       // False only when the built provider said so (e2b: no key in the vault). A provider whose
       // factory failed stays undecided here and refuses at backend build, naming the failure.
@@ -467,6 +512,8 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
       const build = (async () => {
         if (envErrors.length > 0) throw new Error(envErrors.join('; '));
         const manager = await managerFor(name);
+        const unproxied = proxyRefusal(name);
+        if (unproxied) throw new Error(`credential-proxy-unsupported: ${unproxied}`);
         const caps = manager.capabilities;
         // One plan per network policy object (a personality's is loaded once), not one per exec.
         const plans = new WeakMap<NetworkPolicy, EgressPlan>();
@@ -482,6 +529,7 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
         return new SandboxExecutionBackend({
           manager,
           env: envRefs,
+          ...(proxiedNames.size > 0 ? { proxied: proxiedNames } : {}),
           secrets: input.secrets,
           holderFor: (key) => holders.get(key),
           egressFor: (p) => planFor(p?.safety?.network),
@@ -494,6 +542,11 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
     managers: () => [...managers.values()],
     activity,
     boundEnv: envRefs,
+    proxied: proxied.map(({ name, hosts }) => ({ name, hosts })),
+    credentialProxyOf: (name) => {
+      const p = providers.get(name);
+      return p ? credentialProxySupported(p) : undefined;
+    },
     builtManager: (name) => managers.get(name),
     async rows() {
       return (await openLedger()).listByState(ALL_SANDBOX_STATES);

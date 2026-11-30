@@ -43,6 +43,7 @@ export type {
   SandboxProviderEntry,
 } from './routes/backup-execution';
 export {
+  defaultSandboxProxyPrefix,
   pluginFieldSpec,
   SandboxActivityBufferLines,
   SandboxBounds,
@@ -52,9 +53,16 @@ export {
   type SandboxProviderFieldKind,
   type SandboxProviderFieldSpec,
   SandboxProviderFields,
+  SandboxProxyDefaultHeader,
+  SandboxProxyMaxHosts,
+  SandboxProxyMaxPrefix,
+  SandboxProxyRefusedHeaders,
   SandboxSeedDepth,
   SandboxWorkloadKinds,
   sandboxProviderFieldValueError,
+  sandboxProxyHeaderError,
+  sandboxProxyHostError,
+  sandboxProxyPrefixError,
 } from './routes/config-sandbox';
 export { type KeyBlobDetails, KeyBlobDetailsSchema } from './routes/keys';
 export {

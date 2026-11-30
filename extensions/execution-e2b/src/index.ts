@@ -15,6 +15,7 @@
 import {
   callbackStreamToChunks,
   memoizeUntilReject,
+  proxyBindError,
   SANDBOX_WORKSPACE_ROOT,
 } from '@ethosagent/execution-sandbox';
 import type { HibernateMode, SandboxProvider, SandboxProviderFactory } from '@ethosagent/types';
@@ -26,6 +27,7 @@ import {
   e2bCapabilities,
   isGone,
   isGuestUnresponsive,
+  networkUpdateFor,
   pauseModeFor,
   toProviderError,
 } from './map';
@@ -216,6 +218,21 @@ export function createE2BSandboxProvider(
 
     async touch(h, backstopIdleMs) {
       await call((c) => c.setTimeout(h.providerId, backstopIdleMs));
+    },
+
+    // Credential proxy (plan 08 Wave 4): E2B's egress proxy adds each rule's header outside the
+    // box. A failure names the hosts and the SDK error's class only, never its message (which
+    // could echo the payload), and nothing here logs or returns network info: `getInfo` readback
+    // carries header values (`SandboxNetworkInfo.rules`, d.ts:10001) and `status` keeps only the
+    // state (`SandboxInfoSchema`, ./schemas.ts). Pinned by `__tests__/credential-proxy.test.ts`.
+    async bindCredentialProxy(h, egress, rules) {
+      const network = networkUpdateFor(egress, rules);
+      const c = await clientNow();
+      try {
+        await c.updateNetwork(h.providerId, network);
+      } catch (err) {
+        throw proxyBindError('E2B', toProviderError(err), rules);
+      }
     },
 
     async snapshot(h, _ttlMs) {

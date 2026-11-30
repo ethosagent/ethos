@@ -12,6 +12,7 @@
 
 import { FakeFs } from './fs';
 import { type GitWorld, runGit } from './git';
+import { type FakeNet, runCurl } from './net';
 
 export interface FakeProcess {
   pid: number;
@@ -26,6 +27,8 @@ export interface ShellContext {
   procs: FakeProcess[];
   nextPid: () => number;
   git: GitWorld;
+  /** The box's network; without it `curl` is not installed (exit 127). */
+  net?: FakeNet;
 }
 
 export interface ShellResult {
@@ -308,6 +311,7 @@ function builtin(words: string[], ctx: ShellContext, env: Record<string, string>
       return ok(`${abs}\n`);
     }
     default:
+      if (cmd === 'curl' && ctx.net) return runCurl(args, ctx.net);
       return fail(`${cmd}: command not found\n`, 127);
   }
 }

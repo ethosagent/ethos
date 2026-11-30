@@ -92,6 +92,18 @@ export {
   SANDBOX_PLUGIN_STRING_MAX,
   sandboxPluginOf,
 } from './builders/sandbox-plugin';
+export {
+  defaultSandboxProxyPrefix,
+  resolveSandboxProxy,
+  SANDBOX_PROXY_DEFAULT_HEADER,
+  SANDBOX_PROXY_FIELDS,
+  SANDBOX_PROXY_MAX_HOSTS,
+  SANDBOX_PROXY_MAX_PREFIX,
+  SANDBOX_PROXY_REFUSED_HEADERS,
+  sandboxProxyHeaderError,
+  sandboxProxyHostError,
+  sandboxProxyPrefixError,
+} from './builders/sandbox-proxy';
 export { type ResolvedShareLinks, resolveShareLinks } from './builders/share-links';
 export {
   PLUGIN_ISOLATION_DEFAULTS,
@@ -100,6 +112,7 @@ export {
   TOOL_LOADING_MODES,
   type ToolLoadingMode,
 } from './builders/tools';
+export { splitList } from './builders/utils';
 export {
   WEBHOOK_HMAC_ALGORITHMS,
   type WebhookDeliveryTargetConfig,
@@ -237,8 +250,10 @@ export {
   type QuickCommandConfig,
   type ResolvedDesktopConfig,
   type ResolvedSandboxConfig,
+  type ResolvedSandboxProxy,
   type ResolvedSandboxSeed,
   type SandboxConfig,
+  type SandboxProxyConfig,
   type TelemetryConfig,
   type TelemetryExportConfig,
   type TelemetryLangfuseExportConfig,

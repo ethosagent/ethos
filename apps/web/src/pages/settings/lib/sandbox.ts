@@ -2,9 +2,11 @@
 // (plan 08-sandbox-providers Task 0.10). Pure, so every rule is testable without a DOM.
 
 import {
+  defaultSandboxProxyPrefix,
   pluginFieldSpec,
   type SandboxProviderFieldSpec,
   SandboxProviderFields,
+  SandboxProxyDefaultHeader,
   type SandboxSettingField,
   SandboxWorkloadKinds,
 } from '@ethosagent/web-contracts';
@@ -58,6 +60,11 @@ export interface SandboxFormValues {
   /** NAME -> redacted preview of the stored value. Display only; never sent. */
   envPreviews: Record<string, string | null>;
   /**
+   * `execution.sandbox.proxy.<NAME>.*` (plan 08 Wave 4), one entry per proxy entry saved or added
+   * on this page. `error` is display only (why a hand-edited entry is refused); never sent.
+   */
+  proxy: Record<string, SandboxProxyFormValues>;
+  /**
    * `execution.sandbox.providers.<name>.<field>` (plan 08 Task 1.2), one block per provider in
    * `SandboxProviderFields`. A secret field is write-only: '' keeps the stored value, text
    * replaces it, null removes it and its vault entry. Other fields: blank = unset.
@@ -80,6 +87,14 @@ export interface SandboxFormValues {
   activity: { bufferLines: number | null };
   /** `execution.sandbox.seed.*` (Task 1.3). */
   seed: SeedFormValues;
+}
+
+export interface SandboxProxyFormValues {
+  enabled: boolean;
+  hosts: string[];
+  header: string;
+  prefix: string;
+  error: string | null;
 }
 
 export interface SeedFormValues {
@@ -113,6 +128,24 @@ export function sandboxFormFromConfig(d: ConfigGetData['executionSandbox']): San
     memoryMb: d.memoryMb,
     env,
     envPreviews: { ...d.envPreviews },
+    // Every binding gets an entry, saved or default, so its row group starts filled in.
+    proxy: Object.fromEntries(
+      [...new Set([...Object.keys(d.envPreviews), ...Object.keys(d.proxy)])].map((name) => {
+        const e = d.proxy[name];
+        return [
+          name,
+          e
+            ? { ...e, hosts: [...e.hosts] }
+            : {
+                enabled: false,
+                hosts: [],
+                header: SandboxProxyDefaultHeader,
+                prefix: defaultSandboxProxyPrefix(SandboxProxyDefaultHeader),
+                error: null,
+              },
+        ];
+      }),
+    ),
     ...providersFormFromConfig(d),
     workloads: [...d.workloads],
     trustedPlugins: [...d.trustedPlugins],
@@ -154,6 +187,7 @@ export function buildSandboxPatch(
     cpu: orNull(s.cpu, SANDBOX_FORM_DEFAULTS.cpu),
     memoryMb: orNull(s.memoryMb, SANDBOX_FORM_DEFAULTS.memoryMb),
     env: { ...s.env },
+    proxy: proxyPatch(s.proxy, s.env),
     providers: providersPatch(s.providers, s.providerSettings),
     workloads: isAllWorkloads(s.workloads) ? null : [...s.workloads],
     trustedPlugins: s.trustedPlugins.length > 0 ? [...s.trustedPlugins] : null,
@@ -169,6 +203,41 @@ export function buildSandboxPatch(
       reuseSnapshot: s.seed.reuseSnapshot ? null : false,
     },
   };
+}
+
+/**
+ * Per binding: a default saves as null (no line): enabled off, header `Authorization`, the
+ * header's default prefix. An empty prefix on an `Authorization` header is sent as '' (no prefix).
+ */
+function proxyPatch(
+  p: SandboxFormValues['proxy'],
+  env: SandboxFormValues['env'],
+): NonNullable<NonNullable<ConfigUpdatePatch['executionSandbox']>['proxy']> {
+  const out: NonNullable<NonNullable<ConfigUpdatePatch['executionSandbox']>['proxy']> = {};
+  // A removed binding takes its proxy entry with it (there is nothing left to proxy).
+  for (const [name, value] of Object.entries(env)) if (value === null) out[name] = null;
+  for (const [name, e] of Object.entries(p)) {
+    if (out[name] === null) continue;
+    // A row group the operator touched on a new binding holds only the fields they set.
+    const header = (e?.header ?? '').trim() || SandboxProxyDefaultHeader;
+    const prefix = e?.prefix ?? defaultSandboxProxyPrefix(header);
+    out[name] = {
+      enabled: e?.enabled ? true : null,
+      hosts: e?.hosts && e.hosts.length > 0 ? [...e.hosts] : null,
+      header: header === SandboxProxyDefaultHeader ? null : header,
+      prefix: prefix === defaultSandboxProxyPrefix(header) ? null : prefix,
+    };
+  }
+  return out;
+}
+
+/** Why the proxy switch is disabled for the selected provider, or null when it can proxy. */
+export function proxyDisabledReason(p: SandboxProviderView | undefined): string | null {
+  if (!p) return 'Select a sandbox provider first: the switch follows its capabilities.';
+  if (!p.capabilities.credentialProxy) {
+    return `Provider ${p.name} cannot proxy credentials, so a proxied secret would be refused rather than put in the box env.`;
+  }
+  return null;
 }
 
 function providersFormFromConfig(

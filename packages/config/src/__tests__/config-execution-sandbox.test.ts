@@ -63,6 +63,7 @@ describe('execution.sandbox config', () => {
       cpu: 2,
       memoryMb: 4096,
       env: {},
+      proxy: {},
       providers: {},
       workloads: ['goals', 'evals', 'jobs', 'chat'],
       trustedPlugins: [],

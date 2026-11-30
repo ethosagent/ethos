@@ -8,7 +8,7 @@ import {
   type FakeGitRemote,
   type FakeSandboxProvider,
 } from '@ethosagent/execution-sandbox/testing';
-import type { SandboxHandle, SandboxSpec } from '@ethosagent/types';
+import type { CredentialProxyRule, SandboxHandle, SandboxSpec } from '@ethosagent/types';
 import type { NetworkPolicy } from '@vercel/sandbox';
 import type { VercelClientLike, VercelConnection } from '../client-like';
 
@@ -62,6 +62,24 @@ const SPEC: SandboxSpec = {
   backstopIdleMs: 300_000,
 };
 
+const OPEN = { mode: 'open' as const, honoured: true };
+
+/** The header transforms of a record-form policy, as the fake's provider-side rules. */
+function rulesOf(policy: NetworkPolicy): CredentialProxyRule[] {
+  if (typeof policy === 'string' || !policy.allow || Array.isArray(policy.allow)) return [];
+  const out: CredentialProxyRule[] = [];
+  for (const [host, list] of Object.entries(policy.allow)) {
+    for (const rule of list) {
+      for (const t of rule.transform ?? []) {
+        for (const [header, value] of Object.entries(t.headers ?? {})) {
+          out.push({ name: 'VERCEL_RULE', hosts: [host], header, value });
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export function createMockVercel(
   opts: { gitRemotes?: Record<string, FakeGitRemote> } = {},
 ): MockVercel {
@@ -70,6 +88,8 @@ export function createMockVercel(
     snapshot: true,
     egress: 'cidr+domain',
     resumeIdentity: 'same',
+    // Vercel's network proxy, simulated: record-form transforms become the fake's rules.
+    credentialProxy: true,
     ...(opts.gitRemotes ? { gitRemotes: opts.gitRemotes } : {}),
   });
   const calls: MockCall[] = [];
@@ -192,8 +212,11 @@ export function createMockVercel(
     },
     async setNetworkPolicy(name, policy) {
       log('setNetworkPolicy', name, policy);
-      if ((await state(name)) === 'gone') throw notFound(name);
+      const s = await state(name);
+      if (s === 'gone') throw notFound(name);
       policies.set(name, policy);
+      // A running session applies it now; a stopped one keeps it for the next session.
+      if (s === 'running') await fake.bindCredentialProxy?.(h(name), OPEN, rulesOf(policy));
     },
     async snapshot(name, o) {
       log('snapshot', name, o);

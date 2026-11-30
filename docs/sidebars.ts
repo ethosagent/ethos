@@ -484,6 +484,7 @@ const sidebars: SidebarsConfig = {
             'building/explanation/decision-provider-governance',
             'building/explanation/world-graph-governance',
             'building/explanation/sandbox-provider-governance',
+            'building/explanation/sandbox-credential-proxy-governance',
             'building/explanation/tool-shape',
             'building/explanation/injection-at-construction',
             splitDoc(

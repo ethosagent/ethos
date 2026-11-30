@@ -352,6 +352,10 @@
     "SandboxPricingSchema",
     "SandboxProbeSchema",
     "SandboxProviderFields",
+    "SandboxProxyDefaultHeader",
+    "SandboxProxyMaxHosts",
+    "SandboxProxyMaxPrefix",
+    "SandboxProxyRefusedHeaders",
     "SandboxSeedDepth",
     "SandboxSettingFieldSchema",
     "SandboxWorkloadKinds",
@@ -487,6 +491,7 @@
     "decodeSatelliteServerFrame",
     "decodeVoiceClientFrame",
     "decodeVoiceServerFrame",
+    "defaultSandboxProxyPrefix",
     "desktopVncCloseReason",
     "encodeBrowserTakeoverFrame",
     "encodeFrame",
@@ -499,6 +504,9 @@
     "pcm16ToBytes",
     "pluginFieldSpec",
     "sandboxProviderFieldValueError",
+    "sandboxProxyHeaderError",
+    "sandboxProxyHostError",
+    "sandboxProxyPrefixError",
     "splitFrame",
     "teamRingArcs",
     "teamRingGeometry",
@@ -526,7 +534,7 @@
     "personalities": {
       "list": "213193b706e5d34b80dcad5c2eb7801401b0644ab6a63607337ff7b569d85225",
       "get": "a7454674bc76be9dabbce6c306de110713ded07cfc273f7f7b6e0d89baee989c",
-      "characterSheet": "a16baed576a2b26c2c652994f9e76eef0064693614669f27f39e2f28ff7df8e6",
+      "characterSheet": "2a93a81a68c1259734bf903d32c27afb5a29445cb5f38a30c8626b01ec83a21a",
       "create": "b2ab174f14e41dd759b966213275f20a504661900c411ba0c2812ced5c50846b",
       "update": "58c5140f1126ee051883fd41c3cce51dfbc9d87cbc2fd63c8fce23f5d82d64ef",
       "delete": "90bb444af3d086c55c2d9dcab7281502f571d4f8f45df333cc2ad19679990835",
@@ -584,8 +592,8 @@
       "namePersonality": "4810a2a6d80821dfa4de6ad1e24a498af01fa78e9e2c45c3e86008e45c400988"
     },
     "config": {
-      "get": "14b3d988379b288a38d26452fb3f8b368334a54229b8b5c4b76a62b610cf5eed",
-      "update": "c591566741a082c11c19a1e68fb6e439b09a341e7b3503aad244f4e79591a454"
+      "get": "d1d118835d33811c55fb4c2bb52e8bbda408ffdde4194a2024a13e67c34b51a7",
+      "update": "2ad1de3e97caf02116af2502fdf106435df055ddbf71e8f6c5665ffd06c311a9"
     },
     "debug": {
       "chat": "e5425dec33917445ead78aca61fe1f98f67517b00e9987ccc15b3528f60fbfed"
@@ -962,7 +970,7 @@
     },
     "sandboxes": {
       "list": "b08427226de80427f8f3af120fe37c3bd13307745b1a1f289b7515fe1de3b30e",
-      "get": "6370df26f229be4ccb6e9c170523d9d308ba80a76b74cf794fa1a4a10762909c",
+      "get": "66c0d32a839284fdd1213c31e73b4ce81baef9a094e43c4a5f89e8b74c2e8ca4",
       "activityTail": "0397c8637d4c77a65e3a7dfd2d7ab7bdc6f0656af92b1670818df05256c434b7",
       "inspect": "ab712d40fc46d2682146d4437074ce38b2fd2eacec12d23879fa90353de8c485",
       "hibernate": "0f1d650c03c08b02f82f3b6e1ff74d530d79012bfa550bb5ac901dd7e40707bd",

@@ -19,3 +19,12 @@ runSandboxProviderConformance(
   { live: false, seed: seedFixture() },
   'fake resumeIdentity=new stdin=false egress=cidr',
 );
+
+// Wave 4: `proxy-secret-never-inside` over the fake's provider-side proxy, in all three modes.
+for (const mode of ['memory', 'filesystem', 'none'] as const) {
+  runSandboxProviderConformance(
+    fakeFactory({ mode, credentialProxy: true }),
+    { live: false },
+    `fake mode=${mode} credentialProxy`,
+  );
+}

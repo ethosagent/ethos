@@ -118,6 +118,11 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   'executionSandbox.cpu': 'gateway-restart',
   'executionSandbox.egressAllow': 'gateway-restart',
   'executionSandbox.env.<NAME>': 'gateway-restart',
+  // The credential-proxy decorator and the backend's proxied set are built with the manager.
+  'executionSandbox.proxy.<NAME>.enabled': 'gateway-restart',
+  'executionSandbox.proxy.<NAME>.header': 'gateway-restart',
+  'executionSandbox.proxy.<NAME>.hosts': 'gateway-restart',
+  'executionSandbox.proxy.<NAME>.prefix': 'gateway-restart',
   'executionSandbox.idleMinutes': 'live',
   'executionSandbox.maxCostUsd': 'live',
   'executionSandbox.memoryMb': 'gateway-restart',

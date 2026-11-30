@@ -22,6 +22,7 @@ import { SettingRow } from '../components/setting-row';
 import type { FormShape } from '../lib/form-shape';
 import { sandboxControlState, sandboxProviderOption } from '../lib/sandbox';
 import { ProviderSection } from './execution-sandbox-provider';
+import { SandboxProxyRows } from './execution-sandbox-proxy';
 import { SandboxMetrics, SeedSection, WorkloadsRow } from './execution-sandbox-seed';
 import { SandboxTrustRows } from './execution-sandbox-trust';
 
@@ -350,6 +351,7 @@ export function SandboxSection() {
         Values are write-only: only a redacted preview is shown.
       </div>
       <EnvRows />
+      <SandboxProxyRows selected={chosen} />
       <SeedSection reuseDisabled={state.seedReuseDisabled} />
       {[...Object.keys(SandboxProviderFields), ...Object.keys(providerSettings)].map((provider) => (
         <ProviderSection

@@ -201,7 +201,10 @@ export interface SandboxCatalogOptions {
 }
 
 /** What `describe` knows; the ledger read adds the stored probe, effective capabilities and metrics. */
-type Described = Omit<SandboxCatalogItem, 'metrics' | 'capabilities' | 'probe'>;
+type Described = Omit<SandboxCatalogItem, 'metrics' | 'capabilities' | 'probe'> & {
+  /** The adapter implements `bindCredentialProxy` (Wave 4): the effective flag needs both. */
+  bindable: boolean;
+};
 
 /** Copy `from`'s plugin (`<pluginId>/<name>`) providers into `into`, with their registrations. */
 function copyPluginProviders(
@@ -276,6 +279,7 @@ export function sandboxCatalog(opts: SandboxCatalogOptions): () => Promise<Sandb
         configError === undefined &&
         (await availableWithin(() => provider.isAvailable(), opts.timeoutMs ?? 2000)),
       declared: provider.capabilities,
+      bindable: typeof provider.bindCredentialProxy === 'function',
       source,
       offered: facts.offered,
       liveVerified: source === 'dev' ? true : facts.liveVerified,
@@ -312,11 +316,13 @@ export function sandboxCatalog(opts: SandboxCatalogOptions): () => Promise<Sandb
             return { metrics: [], probes: new Map<string, ProviderProbeResult>() };
           },
         );
-        return items.map((i) => {
+        return items.map(({ bindable, ...i }) => {
           const probe = probes.get(i.name);
+          const effective = effectiveCapabilities(i.declared, probe);
           return {
             ...i,
-            capabilities: effectiveCapabilities(i.declared, probe),
+            // Effective = the claim and the port method (`credentialProxySupported`, Wave 4).
+            capabilities: { ...effective, credentialProxy: effective.credentialProxy && bindable },
             ...(probe ? { probe } : {}),
             metrics:
               metrics.find((m) => m.provider === i.name) ?? providerMetrics(EMPTY_LEDGER, i.name),

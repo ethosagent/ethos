@@ -500,6 +500,16 @@
                 "createdAt": {
                   "type": "number"
                 },
+                "credentialProxy": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "holder": {
                   "anyOf": [
                     {
@@ -694,7 +704,8 @@
                 "pinned",
                 "workloadKind",
                 "lastActivityAt",
-                "lastActivityKind"
+                "lastActivityKind",
+                "credentialProxy"
               ],
               "type": "object"
             }

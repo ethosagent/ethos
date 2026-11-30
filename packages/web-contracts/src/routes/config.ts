@@ -607,6 +607,21 @@ const ConfigGetOutput = z.object({
     /** `execution.sandbox.env.<NAME>` -> redacted preview; write-only on update. */
     envPreviews: z.record(z.string(), z.string().nullable()),
     /**
+     * `execution.sandbox.proxy.<NAME>.*` (plan 08 Wave 4), resolved (header `Authorization`,
+     * prefix `Bearer ` for it, else empty). Names and hosts only: the value stays in the vault.
+     * `error` = why the binding is refused until fixed (a bad hand-edited value), else null.
+     */
+    proxy: z.record(
+      z.string(),
+      z.object({
+        enabled: z.boolean(),
+        hosts: z.array(z.string()),
+        header: z.string(),
+        prefix: z.string(),
+        error: z.string().nullable(),
+      }),
+    ),
+    /**
      * `execution.sandbox.providers.<name>.<field>` (plan 08 Task 1.2), one block per provider in
      * `SandboxProviderFields`: every non-secret field raw, null = unset. Secret fields are absent.
      * A plugin provider's (`<pluginId>/<name>`) block holds its declared non-secret fields

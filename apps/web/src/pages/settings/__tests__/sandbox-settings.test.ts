@@ -108,6 +108,8 @@ describe('every Wave 0 sandbox key has a Settings row', () => {
       'execution.trustedExecutionPlugins',
       'execution.sandbox.probe',
       'execution.sandbox.providers.<pluginId>/<name>.<key>',
+      // Wave 4: the credential proxy, one row group per env binding.
+      ...['enabled', 'hosts', 'header', 'prefix'].map((f) => `execution.sandbox.proxy.<NAME>.${f}`),
     ];
     expect(keys.sort()).toEqual([...WAVE0_KEYS, ...e2b, ...wave1].sort());
   });
@@ -264,6 +266,8 @@ describe('the sandbox block on the save path', () => {
       cpu: null,
       memoryMb: null,
       env: { GITHUB_TOKEN: '' },
+      // Every binding has a proxy entry; an untouched one saves every default as null.
+      proxy: { GITHUB_TOKEN: { enabled: null, hosts: null, header: null, prefix: null } },
       // Every provider block: secrets blank (keep), plain fields null (unset).
       providers: Object.fromEntries(
         Object.entries(SandboxProviderFields).map(([name, fields]) => [

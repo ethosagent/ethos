@@ -101,6 +101,7 @@ const SHOW_FIELDS: Record<string, string> = {
   workloadKind: "'kind',",
   lastActivityAt: "'last activity',",
   lastActivityKind: "'last activity',",
+  credentialProxy: "'credential proxy',",
 };
 
 /**
@@ -110,6 +111,7 @@ const SHOW_FIELDS: Record<string, string> = {
 const CONFIG_SURFACES: Record<string, string> = {
   for: 'personality editor › Execution tab (SandboxProviderSelect)',
   envPreviews: 'executionSandbox.env.<NAME>',
+  proxy: 'executionSandbox.proxy.<NAME>.enabled',
   providers: 'executionSandbox.providers.<name>.<field>',
   providerPreviews: 'executionSandbox.providers.<name>.<field>',
   providerSettings: 'executionSandbox.providers.<pluginId>/<name>.<key>',

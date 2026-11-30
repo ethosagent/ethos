@@ -131,6 +131,7 @@ const ExecutionPostureSchema = z.object({
         'region-unsupported',
         'untrusted-plugin',
         'probe-failed',
+        'credential-proxy-unsupported',
       ]),
       message: z.string(),
     })

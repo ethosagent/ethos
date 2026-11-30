@@ -46,7 +46,8 @@ Keys are `execution.sandbox.providers.fly-machines.<key>` (`SANDBOX_PROVIDER_FIE
 | `idleBackstop` | `none` | Autostop acts on proxy traffic only; there is no `touch`. |
 | `gpu` | `false` | Fly rejects `gpu_kind`. |
 | `regions` | `operator` | Pinned by the `region` key. |
-| `egressLive`, `fork`, `credentialProxy`, `selfHosted`, `ports`, `maxSessionMs` | `false`, `false`, `false`, `false`, `none`, `null` | Not implemented. |
+| `egressLive`, `fork`, `selfHosted`, `ports`, `maxSessionMs` | `false`, `false`, `false`, `none`, `null` | Not implemented. |
+| `credentialProxy` | `false` | The Machines API has no outbound filtering or injection; `superfly/tokenizer` is a proxy the operator deploys. A proxied binding is refused (`credential-proxy-unsupported`). |
 
 Declared by `flyCapabilities` (src/map.ts); pinned by `__tests__/map.test.ts`.
 

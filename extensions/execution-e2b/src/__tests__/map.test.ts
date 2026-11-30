@@ -167,7 +167,7 @@ describe('e2bCapabilities', () => {
       selfHosted: false,
       maxSessionMs: 86_400_000,
       idleBackstop: 'pause',
-      credentialProxy: false,
+      credentialProxy: true,
     });
   });
 
