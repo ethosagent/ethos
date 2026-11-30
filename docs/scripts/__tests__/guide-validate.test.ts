@@ -36,7 +36,7 @@ describe('baseline', () => {
   it('a valid graph passes every check', () => {
     const { g, s } = fresh();
     expect(() => validate(g, s)).not.toThrow();
-    expect(CHECKS.map((c) => c.id)).toEqual(Array.from({ length: 14 }, (_, i) => `V${i + 1}`));
+    expect(CHECKS.map((c) => c.id)).toEqual(Array.from({ length: 15 }, (_, i) => `V${i + 1}`));
     const m = tourWords(g, 0) / 200;
     expect(m).toBeGreaterThanOrEqual(12);
     expect(m).toBeLessThanOrEqual(18);
@@ -267,6 +267,14 @@ describe('V13 edge why', () => {
       const e = g.edges[0];
       if (e) e.why = '  ';
     });
+  });
+});
+describe('V15 workspace summaries', () => {
+  it('rejects a package, app or extension with the fallback summary', () => {
+    const e = failure('V15', (g) => {
+      concept(g, 'pkg-core').summary = 'Workspace package in `packages/core`.';
+    });
+    expect(e.message).toMatch(/pkg-core.*package\.json/);
   });
 });
 describe('V14 chapters', () => {

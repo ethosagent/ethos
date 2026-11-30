@@ -2,7 +2,11 @@
 // build, layout and validate are pure, so no disk is touched here.
 import type { GuideSources, LayerInfo, PackageInfo } from '../guide/build';
 
-function pkg(dir: string, deps: string[] = [], description?: string): PackageInfo {
+function pkg(
+  dir: string,
+  deps: string[] = [],
+  description = `Fixture package ${dir}.`,
+): PackageInfo {
   const name = `@ethosagent/${dir.split('/').slice(1).join('-')}`;
   return { dir, name, version: '1.0.0', ...(description ? { description } : {}), deps };
 }

@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -71,15 +70,11 @@ describe('determinism', () => {
     expect(md).toContain('#### Depends on');
     expect(md).toContain('#### Used by');
   });
-  it.skipIf(!existsSync(join(REPO, 'docs/guide/tour.yaml')))(
-    'd: the real repo builds inside the caps',
-    async () => {
-      const { generateGuide } = await import('../generate-guide');
-      const out = generateGuide(REPO);
-      expect(out.graph.nodes.length).toBeLessThanOrEqual(160);
-      expect(out.graph.edges.length).toBeLessThanOrEqual(400);
-      expect(generateGuide(REPO).graphTs).toBe(out.graphTs);
-    },
-    60_000,
-  );
+  it('d: the real repo builds inside the caps', async () => {
+    const { generateGuide } = await import('../generate-guide');
+    const out = generateGuide(REPO);
+    expect(out.graph.nodes.length).toBeLessThanOrEqual(160);
+    expect(out.graph.edges.length).toBeLessThanOrEqual(400);
+    expect(generateGuide(REPO).graphTs).toBe(out.graphTs);
+  }, 60_000);
 });

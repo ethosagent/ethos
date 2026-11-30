@@ -15,9 +15,9 @@
  * `pnpm --filter docs build` does the right thing without a second command).
  */
 
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // `import.meta.dirname` is undefined when tsx loads the script as CJS, so
 // derive the script dir defensively. Works in both CJS (`__dirname`) and
@@ -30,7 +30,7 @@ const CONTENT_DIR = join(ROOT, 'content');
 const STATIC_DIR = join(ROOT, 'static');
 const SITE_URL = 'https://ethosagent.ai';
 
-const LLMS_TXT_BUDGET_BYTES = 64 * 1024;
+export const LLMS_TXT_BUDGET_BYTES = 64 * 1024;
 const LLMS_FULL_BUDGET_BYTES = 5 * 1024 * 1024;
 
 interface PageFrontMatter {
@@ -127,7 +127,7 @@ function routeFor(relPath: string, frontMatter: PageFrontMatter): string {
   return `/docs/${segments.join('/')}`;
 }
 
-function collectPages(): Page[] {
+export function collectPages(): Page[] {
   const files = walk(CONTENT_DIR);
   const pages: Page[] = [];
   for (const filePath of files) {
@@ -152,7 +152,7 @@ function collectPages(): Page[] {
 // llms.txt — link index (≤64 KiB)
 // ---------------------------------------------------------------------------
 
-function renderLinkIndex(allPages: Page[]): string {
+export function renderLinkIndex(allPages: Page[]): string {
   // Index pages link their subpages; llms.txt stays a map, llms-full.txt carries the bodies.
   const stems = new Set(allPages.map((p) => p.relPath.replace(/\.(md|mdx)$/, '')));
   const pages = allPages.filter((p) => {
@@ -194,10 +194,14 @@ function renderLinkIndex(allPages: Page[]): string {
   lines.push(`Full content: ${SITE_URL}/llms-full.txt`);
   lines.push('');
 
-  const order = ['_root', 'getting-started', 'using', 'building', 'platforms', 'security'];
+  const order = ['_root', 'getting-started', 'map', 'using', 'building', 'platforms', 'security'];
   const seen = new Set<string>();
 
   for (const key of order) {
+    if (key === 'map') {
+      lines.push(...renderMapSection(SITE_URL));
+      continue;
+    }
     const bucket = sections[key];
     if (!bucket) continue;
     seen.add(key);
@@ -226,6 +230,33 @@ function renderLinkIndex(allPages: Page[]): string {
   return lines.join('\n');
 }
 
+/**
+ * The `## Map` section of llms.txt: the interactive guide and its plain-text
+ * twin. Returns lines (with a trailing blank) so `renderLinkIndex` can splice it.
+ */
+export function renderMapSection(siteUrl: string): string[] {
+  return [
+    '## Map',
+    '',
+    `- [The Ethos map](${siteUrl}/guide) — every concept, package, personality and docs page on one graph, with a guided tour.`,
+    `- [The Ethos map as markdown](${siteUrl}/guide.md) — the same graph as plain text: each node with its summary and its neighbours.`,
+    '',
+  ];
+}
+
+/** Read the generated guide corpus; the build fails if `generate-guide` has not run. */
+export function readGuideMarkdown(path: string): string {
+  if (!existsSync(path)) {
+    throw new Error('static/guide.md missing: run generate-guide first');
+  }
+  return readFileSync(path, 'utf8');
+}
+
+/** Append the guide corpus (static/guide.md) to llms-full.txt as one more `---` section. */
+export function appendGuideCorpus(full: string, guideMd: string): string {
+  return `${full.trimEnd()}\n\n---\n\nSource: ${SITE_URL}/guide\n\n${guideMd.trim()}\n`;
+}
+
 function titleCase(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1).replaceAll('-', ' ');
 }
@@ -234,7 +265,7 @@ function titleCase(s: string): string {
 // llms-full.txt — full content (≤5MB)
 // ---------------------------------------------------------------------------
 
-function renderFullContent(pages: Page[]): string {
+export function renderFullContent(pages: Page[]): string {
   const parts: string[] = [];
   parts.push('# Ethos — full documentation corpus');
   parts.push('');
@@ -277,7 +308,10 @@ function main(): void {
   const pages = collectPages();
   const llmsTxt = renderLinkIndex(pages);
   const indexed = llmsTxt.split('\n').filter((l) => l.startsWith('- [')).length;
-  const llmsFull = renderFullContent(pages);
+  const llmsFull = appendGuideCorpus(
+    renderFullContent(pages),
+    readGuideMarkdown(join(STATIC_DIR, 'guide.md')),
+  );
 
   // Hard-fail when the index breaches its budget — agents that prefetch
   // llms.txt expect a small, fast file. The full content has more slack but
@@ -305,4 +339,7 @@ function main(): void {
   );
 }
 
-main();
+// Run only as a script; the guard keeps `import` from tests side-effect free.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
+}

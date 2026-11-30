@@ -1,4 +1,4 @@
-// V1–V14. Each check throws GuideValidationError naming the check, the node or step, and the fix.
+// V1–V15. Each check throws GuideValidationError naming the check, the node or step, and the fix.
 // Nothing here trims or repairs: a breach fails the build and the author trims the allowlist.
 import {
   GITHUB_PREFIX,
@@ -48,6 +48,9 @@ const KIND_CAPS: { label: string; kinds: NodeKind[]; cap: number; trim: string }
 ];
 const DEP_EDGE_CAP = 250;
 const DOCS_REQUIRED: NodeKind[] = ['concept', 'personality', 'layer', 'tool', 'doc'];
+
+/** build.ts falls back to this when a package.json has no description. */
+const PLACEHOLDER_SUMMARY = 'Workspace package in';
 
 const squash = (t: string) => t.replace(/\s+/g, ' ').trim();
 const stripFragment = (href: string) => href.split('#')[0] ?? href;
@@ -380,25 +383,23 @@ export const CHECKS: Check[] = [
       }
     },
   },
+  {
+    id: 'V15',
+    run(g) {
+      for (const n of g.nodes) {
+        if (!(n.kind === 'package' || n.kind === 'app' || n.kind === 'extension')) continue;
+        if (n.summary.startsWith(PLACEHOLDER_SUMMARY)) {
+          throw new GuideValidationError(
+            'V15',
+            `${n.kind} node "${n.id}" has the placeholder summary "${n.summary}"; add a description to its package.json`,
+          );
+        }
+      }
+    },
+  },
 ];
 
-/**
- * Runs V1..V14 in order and throws on the first failure. `skip` and `onFailure` exist for the
- * pre-content skeleton only (no tour authored yet): `onFailure` receives each failure instead of
- * the build stopping, so the log still names every problem.
- */
-export function validate(
-  graph: Graph,
-  sources: GuideSources,
-  opts: { skip?: string[]; onFailure?: (e: GuideValidationError) => void } = {},
-): void {
-  for (const c of CHECKS) {
-    if (opts.skip?.includes(c.id)) continue;
-    try {
-      c.run(graph, sources);
-    } catch (e) {
-      if (opts.onFailure && e instanceof GuideValidationError) opts.onFailure(e);
-      else throw e;
-    }
-  }
+/** Runs V1..V15 in order and throws on the first failure. */
+export function validate(graph: Graph, sources: GuideSources): void {
+  for (const c of CHECKS) c.run(graph, sources);
 }

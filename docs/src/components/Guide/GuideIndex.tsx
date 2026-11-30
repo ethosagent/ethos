@@ -1,9 +1,10 @@
 import { type ComponentType, Fragment, type ReactNode } from 'react';
-import { KIND_STYLE } from '../../guide/kinds';
+import { KIND_ORDER, KIND_STYLE } from '../../guide/kinds';
 import { renderMarkdownLite } from '../../guide/markdown-lite';
 import { groupNeighbours, type NeighbourGroup } from '../../guide/neighbours';
 import { DOCS_EMPTY_TEXT } from '../../guide/panel-model';
-import type { Graph, GraphNode, Link } from '../../guide/schema';
+import type { Graph, GraphNode } from '../../guide/schema';
+import AnyLink from './AnyLink';
 import styles from './index.module.css';
 
 // Server-rendered text index of the whole map (D6, SH-5, PF-11). It renders the
@@ -24,30 +25,9 @@ export interface GuideIndexProps {
   Markdown?: MarkdownComponentType;
 }
 
-const KIND_ORDER = [
-  'concept',
-  'personality',
-  'layer',
-  'package',
-  'app',
-  'extension-family',
-  'extension',
-  'tool',
-  'doc',
-] as const satisfies readonly GraphNode['kind'][];
-
 /** The default body renderer: MarkdownLite, so `**bold**` and `code` render as in the panel. */
 function MarkdownLiteBody({ text, LinkComponent }: MarkdownProps) {
   return <>{renderMarkdownLite(text, LinkComponent)}</>;
-}
-
-function AnyLink({ link, LinkComponent }: { link: Link; LinkComponent: LinkComponentType }) {
-  if (link.href.startsWith('/')) return <LinkComponent to={link.href}>{link.label}</LinkComponent>;
-  return (
-    <a href={link.href} rel="noopener">
-      {link.label}
-    </a>
-  );
 }
 
 function Neighbours({
@@ -135,14 +115,14 @@ function NodeArticle({
         <ul className={styles.rows}>
           {node.links.map((l) => (
             <li key={l.href}>
-              <AnyLink link={l} LinkComponent={LinkComponent} />
+              <AnyLink link={l} Link={LinkComponent} />
             </li>
           ))}
         </ul>
       ) : null}
       {node.source ? (
         <p className={styles.links}>
-          <AnyLink link={node.source} LinkComponent={LinkComponent} />
+          <AnyLink link={node.source} Link={LinkComponent} />
         </p>
       ) : null}
       <Neighbours groups={groups} LinkComponent={LinkComponent} />

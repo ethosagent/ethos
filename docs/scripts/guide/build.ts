@@ -79,6 +79,8 @@ export interface GuideConfig {
   layerDocs?: Link;
   /** The docs link every personality node carries (V12 needs one). */
   personalityDocs?: Link;
+  /** Docs link for a workspace node, keyed by repo-relative dir (`packages/wiring`). V6 checks the hrefs. */
+  workspaceDocs?: Record<string, Link>;
 }
 export interface GuideSources {
   packages: PackageInfo[];
@@ -179,6 +181,12 @@ type Draft = Omit<GraphNode, 'x' | 'y' | 'z' | 'weight'>;
 
 function node(d: Draft): GraphNode {
   return { ...d, x: 0, y: 0, z: 0, weight: 0 };
+}
+
+/** The body adds nothing when the whole text already fits in the summary, so it is left empty. */
+function bodyFor(text: string, summaryMax: number, bodyMax: number): string {
+  const t = text.trim().replace(/\s+/g, ' ');
+  return t.length <= summaryMax ? '' : clip(text, bodyMax);
 }
 
 function plural(n: number, one: string, many: string): string {
@@ -338,7 +346,7 @@ export function build(src: GuideSources): Graph {
         title: l.layer.charAt(0).toUpperCase() + l.layer.slice(1).replaceAll('-', ' '),
         subtitle: l.layer,
         summary: clip(l.statement, 160),
-        body: clip(l.statement, 1200),
+        body: bodyFor(l.statement, 160, 1200),
         docs: cfg.layerDocs ?? null,
         links: [],
         source: {
@@ -365,8 +373,8 @@ export function build(src: GuideSources): Graph {
         title: p.dir.split('/').slice(1).join('-'),
         subtitle: p.name,
         summary: clip(description, 160),
-        body: clip(description, 1200),
-        docs: null,
+        body: bodyFor(description, 160, 1200),
+        docs: cfg.workspaceDocs?.[p.dir] ?? null,
         links: [],
         source: { label: 'View source on GitHub', href: tree(p.dir) },
         meta: [
@@ -542,7 +550,7 @@ export function build(src: GuideSources): Graph {
       node({
         id,
         kind: 'doc',
-        title: page.title,
+        title: clip(page.title, 60),
         subtitle: route,
         summary: clip(page.description || page.title, 160),
         body: '',

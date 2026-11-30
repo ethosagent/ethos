@@ -9,7 +9,7 @@
  */
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Graph } from '../src/guide/schema';
 import { build } from './guide/build';
 import { collectSources } from './guide/collect';
@@ -26,52 +26,27 @@ export interface GuideOutput {
   graph: Graph;
   graphTs: string;
   guideMd: string;
-  /** Failures the skeleton run reported instead of throwing (always empty once docs/guide/ exists). */
-  warnings: string[];
-  /** True when docs/guide/ does not exist yet, so the tour checks were skipped. */
-  skeleton: boolean;
 }
 
+/** Collect, build, lay out and validate. Every V-check runs; the first failure throws. */
 export function generateGuide(repoRoot: string): GuideOutput {
-  const guideDir = join(repoRoot, 'docs/guide');
-  const hasGuideDir = existsSync(guideDir);
-  if (hasGuideDir && !existsSync(join(guideDir, 'tour.yaml'))) {
-    throw new Error('docs/guide/ exists but docs/guide/tour.yaml is missing; author the tour');
+  const tourRel = 'docs/guide/tour.yaml';
+  if (!existsSync(join(repoRoot, tourRel))) {
+    throw new Error(`${tourRel} is missing; the map needs its authored tour (docs/guide/)`);
   }
   const sources = collectSources(repoRoot);
-  // Skeleton mode is only for a repo that has no docs/guide/ at all (before the content task T3):
-  // placeholder chapters keep GraphSchema happy, V5 and V14 (which judge the tour) are skipped, and any
-  // other failure is printed as a warning instead of stopping the build. Once docs/guide/ exists, every
-  // check runs and the first failure throws.
-  const skeleton = !hasGuideDir;
-  if (skeleton) {
-    sources.tour = {
-      chapters: ['One', 'Two', 'Three'].map((t, i) => ({ id: `placeholder-${i + 1}`, title: t })),
-      steps: [],
-    };
-  }
   const graph = layout(build(sources));
-  const warnings: string[] = [];
-  validate(
-    graph,
-    sources,
-    skeleton ? { skip: ['V5', 'V14'], onFailure: (e) => warnings.push(e.message) } : {},
-  );
-  return { graph, graphTs: emitGraphTs(graph), guideMd: emitGuideMd(graph), skeleton, warnings };
+  validate(graph, sources);
+  return { graph, graphTs: emitGraphTs(graph), guideMd: emitGuideMd(graph) };
 }
 
 function main(): void {
-  const out = generateGuide(DEFAULT_ROOT);
-  writeAtomic(join(DEFAULT_ROOT, 'docs/src/guide/generated/graph.ts'), out.graphTs);
-  writeAtomic(join(DEFAULT_ROOT, 'docs/static/guide.md'), out.guideMd);
-  for (const w of out.warnings) console.warn(`[guide] skeleton warning: ${w}`);
-  const { graph } = out;
-  const tour = out.skeleton
-    ? 'no tour yet (docs/guide/ is absent)'
-    : `${graph.tour.chapters.length} chapters, ${graph.tour.steps.length} tour steps`;
+  const { graph, graphTs, guideMd } = generateGuide(DEFAULT_ROOT);
+  writeAtomic(join(DEFAULT_ROOT, 'docs/src/guide/generated/graph.ts'), graphTs);
+  writeAtomic(join(DEFAULT_ROOT, 'docs/static/guide.md'), guideMd);
   console.log(
-    `[guide] ${graph.nodes.length} nodes, ${graph.edges.length} edges, ${tour} → src/guide/generated/graph.ts, static/guide.md`,
+    `[guide] ${graph.nodes.length} nodes, ${graph.edges.length} edges, ${graph.tour.chapters.length} chapters, ${graph.tour.steps.length} tour steps → src/guide/generated/graph.ts, static/guide.md`,
   );
 }
 
-if (process.argv[1]?.endsWith('generate-guide.ts')) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

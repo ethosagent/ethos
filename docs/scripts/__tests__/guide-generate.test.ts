@@ -26,11 +26,9 @@ const base = {
     'module.exports = { layers: [{ layer: "core", match: "packages/core/src/**", mayImport: [], statement: "Core." }] };',
 };
 
-describe('B7 skeleton guard', () => {
-  it('runs in skeleton mode when docs/guide/ is absent', () => {
-    const out = generateGuide(repo(base));
-    expect(out.skeleton).toBe(true);
-    expect(out.graph.tour.chapters).toHaveLength(3);
+describe('no skeleton mode', () => {
+  it('fails when docs/guide/ is absent', () => {
+    expect(() => generateGuide(repo(base))).toThrow(/docs\/guide\/tour\.yaml/);
   });
   it('fails when docs/guide/ exists but tour.yaml does not', () => {
     const root = repo({ ...base, 'docs/guide/guide.config.yaml': 'docs: []\n' });

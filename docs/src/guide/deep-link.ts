@@ -8,6 +8,10 @@ export type HashTarget =
   | { kind: 'tour'; step: number }
   | { kind: 'unknown'; id: string };
 
+function isIndexAnchor(id: string): boolean {
+  return id === 'index' || id === 'index-heading' || id.startsWith('kind-');
+}
+
 export function parseHash(hash: string, graph: Pick<Graph, 'nodes' | 'tour'>): HashTarget {
   const raw = hash.startsWith('#') ? hash.slice(1) : hash;
   if (raw === '') return { kind: 'none' };
@@ -24,6 +28,8 @@ export function parseHash(hash: string, graph: Pick<Graph, 'nodes' | 'tour'>): H
     const m = /^tour-(\d+)$/.exec(id);
     if (m?.[1]) return { kind: 'tour', step: Math.min(Math.max(Number(m[1]) - 1, 0), last) };
   }
+  // GuideIndex's own anchors (#index, #index-heading, #kind-*) are page links, not nodes.
+  if (isIndexAnchor(id)) return { kind: 'none' };
   return graph.nodes.some((n) => n.id === id) ? { kind: 'node', id } : { kind: 'unknown', id };
 }
 

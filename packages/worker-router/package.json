@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/worker-router",
+  "description": "Routes the question a worker asks: a cached answer, an auto-resolving capability, or a human, in that order. Runner-agnostic, with a clarify escalator.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

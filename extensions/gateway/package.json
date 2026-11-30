@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/gateway",
+  "description": "Connects chat platforms to AgentLoop: owns inbound dedup, lane serialisation, delivery, the ledger and spool, and shared-room audience rules.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

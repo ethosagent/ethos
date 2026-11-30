@@ -24,6 +24,14 @@ describe('parseHash (SH-1, TR-7, CP-23)', () => {
     expect(parseHash('#tour-abc', GRAPH)).toEqual({ kind: 'unknown', id: 'tour-abc' });
   });
 
+  it('treats GuideIndex page anchors as none, not as an unknown node', () => {
+    for (const h of ['#index', '#index-heading', '#kind-tool', '#kind-extension-family']) {
+      expect(parseHash(h, GRAPH), h).toEqual({ kind: 'none' });
+    }
+    // The tour anchors still start the tour.
+    expect(parseHash('#tour', GRAPH)).toEqual({ kind: 'tour', step: 0 });
+  });
+
   it('treats an empty hash as none', () => {
     expect(parseHash('', GRAPH)).toEqual({ kind: 'none' });
     expect(parseHash('#', GRAPH)).toEqual({ kind: 'none' });

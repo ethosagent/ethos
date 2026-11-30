@@ -77,12 +77,38 @@ export const ACCENT_TOKEN: Record<Accent, string> = {
   reviewer: '--ethos-accent-reviewer',
 };
 
-/** Page anchors on /guide (V7). `tour-<n>` is matched by prefix. */
-export const RESERVED_IDS = ['tour', 'index', 'map', 'nodes', '__docusaurus'] as const;
+/** Page anchors on /guide (V7). */
+export const RESERVED_IDS = [
+  'tour',
+  'index',
+  'index-heading',
+  'map',
+  'nodes',
+  '__docusaurus',
+] as const;
+
+/** `tour-<n>` and GuideIndex's `kind-<kind>` headings are anchors matched by prefix. */
+export const RESERVED_PREFIXES = ['tour-', 'kind-'] as const;
 
 export function isReservedId(id: string): boolean {
-  return (RESERVED_IDS as readonly string[]).includes(id) || id.startsWith('tour-');
+  return (
+    (RESERVED_IDS as readonly string[]).includes(id) ||
+    RESERVED_PREFIXES.some((p) => id.startsWith(p))
+  );
 }
+
+/** Group order for NodeNav, the list, the legend and GuideIndex. */
+export const KIND_ORDER: readonly NodeKind[] = [
+  'concept',
+  'personality',
+  'layer',
+  'package',
+  'app',
+  'extension-family',
+  'extension',
+  'tool',
+  'doc',
+];
 
 export const NODE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,47}$/;
 export const GITHUB_PREFIX = 'https://github.com/ethosagent/ethos/';

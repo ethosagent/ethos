@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/web-api",
+  "description": "The HTTP backend for the web dashboard and desktop app: typed RPC routes, session event streams, and repositories over the on-disk Ethos state.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

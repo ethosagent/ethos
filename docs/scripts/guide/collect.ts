@@ -188,6 +188,7 @@ const ConfigSchema = z.strictObject({
   docs: z.array(z.string()).default([]),
   layerDocs: LinkSchema.optional(),
   personalityDocs: LinkSchema.optional(),
+  workspaceDocs: z.record(z.string(), LinkSchema).optional(),
 });
 
 const AuthoredFrontMatterSchema = z.strictObject({

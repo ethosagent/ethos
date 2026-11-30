@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/personalities",
+  "description": "The personality registry and loader: parses config.yaml, toolset.yaml and SOUL.md, ships the built-in personalities and handles A2A identity.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

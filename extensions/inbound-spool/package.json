@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/inbound-spool",
+  "description": "A durable SQLite write-ahead spool of inbound turns the gateway owes, so a crash after receipt replays the message instead of dropping it.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

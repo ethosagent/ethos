@@ -1,0 +1,131 @@
+# The Ethos map (/guide): allowlists and authored tool text.
+# generate-guide.ts reads this file. Every list is checked by docs/scripts/guide/validate.ts:
+# V9 (each entry exists), V8 (caps: 20 extensions, 12 tools, 40 docs; max 30 links per node).
+# Nothing is trimmed silently: a breach fails `pnpm --filter docs generate:guide`.
+
+personalities: [researcher, engineer, reviewer]
+
+# Extensions that get a node of their own; the rest fold into their family or `more-extensions`.
+# pkg-wiring depends on almost every extension, so each one listed here that wiring imports
+# adds a link to pkg-wiring (cap 30). gateway, execution-sandbox and personalities are worth it;
+# delivery-ledger and inbound-spool are not wiring imports.
+extensions:
+  - delivery-ledger
+  - execution-sandbox
+  - gateway
+  - inbound-spool
+  - personalities
+
+layerDocs: { label: "Why injection at construction", href: /docs/building/explanation/injection-at-construction }
+personalityDocs: { label: "The built-in personalities", href: /docs/using/explanation/built-in-personalities }
+
+# "Read the docs" for workspace nodes (by repo dir), only where a real page covers the package.
+# A page that is also in `docs:` below adds an explains edge to the node; keep every node at 30 links or fewer.
+workspaceDocs:
+  apps/acp-server: { label: "ethos acp and ethos serve", href: /docs/using/reference/cli/gateway-and-serve }
+  apps/mcp-server: { label: "Use Ethos as an MCP server", href: /docs/using/how-to/use-as-mcp-server }
+  apps/web: { label: "Use the web dashboard", href: /docs/using/how-to/use-web-dashboard }
+  apps/web-api: { label: "Why oRPC", href: /docs/building/explanation/why-orpc }
+  extensions/delivery-ledger: { label: "Recover messages after a crash", href: /docs/using/how-to/recover-messages-after-a-crash }
+  extensions/gateway: { label: "ethos gateway and serve", href: /docs/using/reference/cli/gateway-and-serve }
+  extensions/inbound-spool: { label: "Recover messages after a crash", href: /docs/using/how-to/recover-messages-after-a-crash }
+  extensions/personalities: { label: "The built-in personalities", href: /docs/using/explanation/built-in-personalities }
+  packages/a2a: { label: "Agent card governance", href: /docs/building/explanation/agent-card-governance }
+  packages/config: { label: "config.yaml reference", href: /docs/using/reference/config-yaml }
+  packages/core: { label: "Architecture in 90 seconds", href: /docs/getting-started/architecture-90-seconds }
+  packages/storage-fs: { label: "The Storage interface", href: /docs/building/reference/storage-interface }
+  packages/wiring: { label: "Why injection at construction", href: /docs/building/explanation/injection-at-construction }
+
+tools:
+  - name: read_file
+    title: Read a file
+    summary: "Reads a file inside the personality's file reach, with line ranges for large files."
+    body: "Defined in `extensions/tools-file`. Reach comes from the personality's `fs_reach.read`; when it is unset, reads default to the personality's own directory, `~/.ethos/skills/` and the working directory. All three built-in personalities list it."
+    docs: { label: "Filesystem controls", href: /docs/security/controls/filesystem }
+    source: { label: "View source on GitHub", href: "https://github.com/ethosagent/ethos/tree/main/extensions/tools-file" }
+  - name: write_file
+    title: Write a file
+    summary: "Writes a whole file inside the personality's write reach. The engineer lists it; the reviewer and researcher do not."
+    body: "Defined in `extensions/tools-file`. Reach comes from `fs_reach.write`. Because the `reviewer` toolset leaves it out, the registry never offers it to that personality and refuses the call if the model asks anyway (`tool-registry.test.ts`)."
+    docs: { label: "Filesystem controls", href: /docs/security/controls/filesystem }
+    source: { label: "View source on GitHub", href: "https://github.com/ethosagent/ethos/tree/main/extensions/tools-file" }
+  - name: search_files
+    title: Search files
+    summary: "Searches for a text pattern across files and returns paths, line numbers and matching lines."
+    body: "Defined in `extensions/tools-file`, beside `read_file` and `write_file`, and bound by the same `fs_reach` rules. All three built-in personalities list it."
+    docs: { label: "Filesystem controls", href: /docs/security/controls/filesystem }
+    source: { label: "View source on GitHub", href: "https://github.com/ethosagent/ethos/tree/main/extensions/tools-file" }
+  - name: terminal
+    title: Terminal
+    summary: "Runs a shell command. Only the engineer lists it among the built-ins; there is no tool called bash."
+    body: "Defined in `extensions/tools-terminal`. A dangerous command is held for approval first. On a host-local, non-containerized posture, terminal needs approval in every mode, except that `off` with the unattended capability auto-approves and `smart` lets a reviewer decide (`LOCAL_POSTURE_CONSEQUENTIAL_TOOLS` in `packages/wiring/src/danger-predicate.ts`). Routing the personality to a sandbox moves its commands off the host."
+    docs: { label: "Tool-level controls", href: /docs/security/controls/tools }
+    source: { label: "View source on GitHub", href: "https://github.com/ethosagent/ethos/tree/main/extensions/tools-terminal" }
+  - name: web_extract
+    title: Extract a web page
+    summary: "Fetches a public web page and returns its text, through the network guard's pinned transport."
+    body: "Defined in `extensions/tools-web`. It reaches the network through `ctx.scopedFetch`, and `web-extract-pinning.test.ts` checks that it connects through the pinned transport. The researcher and the engineer list it."
+    docs: { label: "Network controls", href: /docs/security/controls/network }
+    source: { label: "View source on GitHub", href: "https://github.com/ethosagent/ethos/tree/main/extensions/tools-web" }
+  - name: memory_read
+    title: Read memory
+    summary: "Reads the personality's MEMORY.md, the user's USER.md, or both."
+    body: "Defined in `extensions/tools-memory`. It reads through the provider's `read()`: MEMORY.md in the personality scope, USER.md in the `user:<userId>` scope. In a shared room the memory tools are removed from the turn."
+    docs: { label: "Why MEMORY.md and USER.md", href: /docs/using/explanation/memory-model }
+    source: { label: "View source on GitHub", href: "https://github.com/ethosagent/ethos/tree/main/extensions/tools-memory" }
+  - name: memory_write
+    title: Write memory
+    summary: "Adds to, replaces or removes lines in MEMORY.md or USER.md."
+    body: "Defined in `extensions/tools-memory`. `action` is `add`, `replace` or `remove`, and `store` picks `memory` or `user`. The researcher and the engineer list it; the reviewer does not."
+    docs: { label: "Why MEMORY.md and USER.md", href: /docs/using/explanation/memory-model }
+    source: { label: "View source on GitHub", href: "https://github.com/ethosagent/ethos/tree/main/extensions/tools-memory" }
+  - name: session_search
+    title: Search past sessions
+    summary: "Full-text search over stored session history, returning timestamped snippets."
+    body: "Defined in `extensions/tools-memory`. It searches the `messages_fts` FTS5 index in `sessions.db`. The default limit is 10 results, the maximum 50."
+    docs: { label: "Sessions and history", href: /docs/using/explanation/sessions-and-history }
+    source: { label: "View source on GitHub", href: "https://github.com/ethosagent/ethos/tree/main/extensions/tools-memory" }
+  - name: kanban_complete
+    title: Complete a kanban task
+    summary: "Moves a team task to done. It is the only agent path to done, so the completion check cannot be skipped."
+    body: "Defined in `extensions/tools-kanban`. It fires the claiming hook `before_ticket_complete` first; a handler can reject the completion and send the task to `needs_revision`. `kanban_update_status` refuses `done` (`tools.test.ts` in the same package). Outside a team it works on the global board; the role gate applies only in a team."
+    docs: { label: "Kanban tools", href: /docs/building/reference/kanban-tools }
+    source: { label: "View source on GitHub", href: "https://github.com/ethosagent/ethos/tree/main/extensions/tools-kanban" }
+  - name: think_deeper
+    title: Think deeper
+    summary: "Asks for the personality's deep model on the next LLM call only, for a step that needs more reasoning."
+    body: "Defined in `extensions/tools-tier`. A successful call asks for the `deep` tier, which `resolveTurnModel` resolves on the next LLM call; it emits `tier_escalation` when the deep tier resolves to a different model. The researcher and the engineer list it."
+    docs: { label: "Filesystem reach and model routing", href: /docs/building/explanation/personality-as-architecture/filesystem-and-model }
+    source: { label: "View source on GitHub", href: "https://github.com/ethosagent/ethos/tree/main/extensions/tools-tier" }
+
+docs:
+  - /docs/building/explanation/hook-execution-models
+  - /docs/building/explanation/injection-at-construction
+  - /docs/building/explanation/personality-as-architecture
+  - /docs/building/explanation/tool-result-budget
+  - /docs/building/how-to/add-a-sandbox-provider
+  - /docs/building/how-to/create-a-plugin
+  - /docs/building/quickstart
+  - /docs/building/reference/agent-event
+  - /docs/building/reference/kanban-tools
+  - /docs/building/reference/llm-provider-interface
+  - /docs/building/reference/tool-interface
+  - /docs/building/tutorials/write-your-first-tool
+  - /docs/getting-started/architecture-90-seconds
+  - /docs/getting-started/architecture-90-seconds/surfaces-and-events
+  - /docs/getting-started/glossary
+  - /docs/getting-started/what-is-ethos
+  - /docs/security/controls/filesystem
+  - /docs/security/security-boundary
+  - /docs/security/controls/tools
+  - /docs/using/explanation/built-in-personalities
+  - /docs/using/explanation/memory-model
+  - /docs/using/explanation/sessions-and-history
+  - /docs/using/how-to/recover-messages-after-a-crash
+  - /docs/using/how-to/sandboxes
+  - /docs/using/how-to/schedule-tasks-with-cron
+  - /docs/using/how-to/use-as-mcp-server
+  - /docs/using/quickstart
+  - /docs/using/reference/personality-yaml
+  - /docs/using/tutorials/first-deploy-telegram
+  - /docs/using/tutorials/first-personality

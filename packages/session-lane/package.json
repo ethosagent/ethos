@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/session-lane",
+  "description": "SessionLane: serialises concurrent messages for one chat into a queue, with an abort signal for the running task.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

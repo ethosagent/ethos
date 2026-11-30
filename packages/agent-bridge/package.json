@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/agent-bridge",
+  "description": "Drives one AgentLoop turn for a surface: approval routing, a turn timeout, a steer sink and a replayable per-session event buffer.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

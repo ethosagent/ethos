@@ -83,14 +83,27 @@ describe('GraphSchema', () => {
   });
 
   it('rejects reserved ids, including tour-<n>', () => {
-    for (const id of ['tour', 'tour-3', 'tour-intro', 'index', 'map', 'nodes', '__docusaurus']) {
+    for (const id of [
+      'tour',
+      'tour-3',
+      'tour-intro',
+      'index',
+      'index-heading',
+      'kind-tool',
+      'kind-',
+      'map',
+      'nodes',
+      '__docusaurus',
+    ]) {
       const r = NodeSchema.safeParse(node({ id }));
       expect(r.success, id).toBe(false);
       expect(issuePaths(r), id).toContain('id');
     }
     expect(RESERVED_IDS).toEqual(expect.arrayContaining(['tour', 'index', 'map', 'nodes']));
-    // `tourism` is not a page anchor, so it stays legal.
+    expect(RESERVED_IDS).toContain('index-heading');
+    // `tourism` and `kindred` are not page anchors, so they stay legal.
     expect(NodeSchema.safeParse(node({ id: 'tourism' })).success).toBe(true);
+    expect(NodeSchema.safeParse(node({ id: 'kindred' })).success).toBe(true);
   });
 
   it('rejects docKind on a non-doc and requires it on a doc', () => {

@@ -1,0 +1,210 @@
+# The Ethos map tour: 5 chapters, 24 stops, about 15 minutes at 200 words a minute.
+# validate.ts checks it: V5 (nodes exist, 20 to 30 steps, 12 to 18 minutes) and V14 (chapters).
+# Each step's text shows above its node's body, so it says why the stop matters, not what
+# the body already says. Every step must make sense on its own (a reader can land on #tour-n).
+
+chapters:
+  - { id: what-ethos-is, title: "What Ethos is" }
+  - { id: the-loop, title: "The loop" }
+  - { id: the-rules, title: "The rules" }
+  - { id: running-for-real, title: "Running for real" }
+  - { id: make-it-yours, title: "Make it yours" }
+
+steps:
+  # --- What Ethos is -----------------------------------------------------------
+  - node: ethos
+    chapter: what-ethos-is
+    title: "Ethos is an agent framework built around roles"
+    text: |-
+      Most agent frameworks give you one agent and a prompt to dress it up. Ethos starts from the other end: you define a role, and the role decides what the agent can do.
+
+      This map draws the whole system as one graph. The packages, extensions and docs pages around the concepts come straight from the repo.
+    highlight: [personality-is-architecture, agent-loop]
+  - node: personality-is-architecture
+    chapter: what-ethos-is
+    title: "A personality is structure, not a prompt"
+    text: |-
+      A system prompt asks the model to behave. A personality changes what the runtime allows: the tools offered, the memory read, the model called and the files in reach all move together when you switch.
+
+      That is why the reviewer does not edit code. The limit lives in the registry, not in a sentence the model might ignore.
+    highlight: [soul-md, toolset-yaml, config-yaml]
+  - node: soul-md
+    chapter: what-ethos-is
+    title: "SOUL.md says who the agent is"
+    text: |-
+      The first of a personality's three files is first-person prose. It sets the voice and the habits: cite sources, flag uncertainty, skip the preamble.
+
+      It is the part of the prompt that never changes between turns, which lets providers cache it. Keep it short: every word is sent on every turn.
+  - node: toolset-yaml
+    chapter: what-ethos-is
+    title: "toolset.yaml says what the agent may do"
+    text: |-
+      The second file is a list of tool names, and it is enforced. An unlisted tool never reaches the model, and a call to it anyway returns an error instead of running (`tool-registry.test.ts`).
+
+      Compare the reviewer and the engineer: the reviewer has no `write_file` and no `terminal`, so it can read a change but not make one.
+    highlight: [personality-reviewer, personality-engineer, tool-write-file]
+  - node: config-yaml
+    chapter: what-ethos-is
+    title: "config.yaml says how the agent runs"
+    text: |-
+      The third file holds the settings that make a role concrete: its name, its model, the files it may touch, the MCP servers and plugins it may use, and its spending cap.
+
+      The model is a role decision. The researcher runs on a deep model by default; the engineer keeps a cheaper one and steps up when needed.
+  - node: personality-researcher
+    chapter: what-ethos-is
+    title: "Three personalities ship by default"
+    text: |-
+      The researcher reads, searches and cites. The engineer reads, writes, runs commands and tests. The reviewer reads and critiques, and cannot change anything.
+
+      Their lines to the tool nodes come from each `toolset.yaml` in the repo, not from a drawing. Two system personalities, for designing personalities and teams, are left off.
+    highlight: [personality-engineer, personality-reviewer]
+
+  # --- The loop --------------------------------------------------------------------
+  - node: agent-loop
+    chapter: the-loop
+    title: "One loop runs every turn"
+    text: |-
+      Under every personality and every surface is one class, `AgentLoop`. You hand it a message; it hands back a stream of events until the turn is over.
+
+      Nothing inside it reaches for a global. The model, stores and registries are passed in when it is built, so the same loop runs in a terminal, a browser and a chat bot.
+    highlight: [pkg-core, llm-providers, tools, memory]
+  - node: hooks-and-events
+    chapter: the-loop
+    title: "Hooks act on a turn; events report it"
+    text: |-
+      Hooks let other code step into a turn at fixed points: change the prompt, veto a tool call, claim an inbound message before any model sees it.
+
+      Events go the other way, out to whoever is watching: streamed text, tools starting and ending, token usage, the answer. A surface mostly turns these events into something you can see.
+  - node: llm-providers
+    chapter: the-loop
+    title: "The model is a plug-in, not a dependency"
+    text: |-
+      The loop talks to a model through one small interface. Each vendor gets a thin adapter that turns its stream into the same typed chunks, so the rest of Ethos never learns which vendor answered.
+
+      Changing provider is a line in `~/.ethos/config.yaml`; changing a role's model is a line in its own `config.yaml`.
+    highlight: [family-llm, config-yaml]
+  - node: tools
+    chapter: the-loop
+    title: "Tools are how the agent acts"
+    text: |-
+      When the model asks for tools, the registry checks each call against the personality's list, runs the allowed ones side by side and returns their results within a shared size budget.
+
+      The budget matters: one huge file read could otherwise flood the context, so each call gets a fair share and anything longer is cut and marked.
+    highlight: [family-tools, toolset-yaml]
+  - node: memory
+    chapter: the-loop
+    title: "Memory is files you can read"
+    text: |-
+      Memory is plain markdown by default: you can open, edit, grep and commit it. The loop reads it into the prompt before a turn and writes back after.
+
+      Memory belongs to the role. Switch from researcher to engineer and the agent reads a different set of notes, with no setting to get wrong.
+    highlight: [tool-memory-read, tool-memory-write]
+  - node: sessions
+    chapter: the-loop
+    title: "Sessions keep the thread of work"
+    text: |-
+      A session is the conversation history behind a chat. In the terminal it follows the directory you run from, so each project keeps its own thread across restarts.
+
+      Switching personality does not start a new session; only the role changes. Starting over is an explicit `/new`, which keeps the old thread on disk.
+    highlight: [tool-session-search]
+
+  # --- The rules --------------------------------------------------------------------
+  - node: dependency-law
+    chapter: the-rules
+    title: "Dependencies only point down"
+    text: |-
+      Ethos is about a hundred and seventy packages, and one rule keeps them in order: contracts at the bottom, then core, then extensions, then apps. Nothing imports upward.
+
+      A tool checks the rule, not a reviewer. The layer nodes here are generated from the same layer table the checker reads.
+    highlight: [pkg-types, layer-contracts, layer-core, layer-extensions]
+  - node: composition-root
+    chapter: the-rules
+    title: "Only wiring picks the parts"
+    text: |-
+      If core never imports a real database or model client, something has to. That is `packages/wiring`, the one package allowed to know every concrete implementation and put them together.
+
+      Its node has lines to almost everything, by design: wiring is the one place where choices are made, so the rest of the code stays swappable.
+    highlight: [pkg-wiring, layer-wiring]
+  - node: safety-kernel
+    chapter: the-rules
+    title: "Safety sits below the features"
+    text: |-
+      ARCHITECTURE.md gives some rules no exception path: the toolset decides tools, inbound text is screened for injection, outbound messages pass one dedup check, and secrets live only in the secrets resolver.
+
+      Those rules live in a few kernel packages that features sit on. An extension inherits the kernel's protection and has no switch to turn it off (`safety-conformance.test.ts`).
+    highlight: [pkg-safety, layer-security-kernel]
+
+  # --- Running for real -----------------------------------------------------------
+  - node: gateway
+    chapter: running-for-real
+    title: "The gateway puts agents in chat apps"
+    text: |-
+      To talk to an agent from Telegram, Slack or Discord, you run the gateway. It holds the bot connections and turns each message into a turn of the same loop the CLI uses.
+
+      Chat platforms resend messages and drop connections. The gateway absorbs that, so an adapter only speaks its platform's API.
+    highlight: [ext-gateway, family-platform]
+  - node: delivery-ledger
+    chapter: running-for-real
+    title: "A crash costs a retry, not a reply"
+    text: |-
+      A bot that restarts at the wrong moment can lose a message or answer it twice. The gateway writes each message and each reply it owes to disk first.
+
+      After a crash it finishes what was unfinished. A turn that had already started acting is not re-run without asking you (`inbound-spool.test.ts`), because a repeated action can do harm.
+    highlight: [ext-delivery-ledger, ext-inbound-spool]
+  - node: cron-and-jobs
+    chapter: running-for-real
+    title: "Agents can work when you are not there"
+    text: |-
+      Ask a personality to brief you every weekday at eight and it creates a cron job pinned to itself. The job fires its prompt through the loop and delivers the result.
+
+      Longer work can leave the chat as a background job, tracked in a database every Ethos process shares, so a restart does not lose it.
+  - node: sandboxes
+    chapter: running-for-real
+    title: "Long jobs can run in a cloud box"
+    text: |-
+      A goal that runs for an hour should not run on your laptop. Route a personality to a sandbox provider and its commands land in a remote workspace.
+
+      The box sleeps while the work waits and wakes with its files, even after a restart. Each provider is a small adapter behind one contract.
+    highlight: [ext-execution-sandbox, family-execution]
+
+  # --- Make it yours -----------------------------------------------------------------
+  - node: surfaces
+    chapter: make-it-yours
+    title: "One agent, many front doors"
+    text: |-
+      The terminal, the web dashboard, the desktop app, the TUI and the chat channels are all clients of the same loop, with the same personalities, memory and session store behind them.
+
+      Because every surface reads the same event stream, a new one does not need a new agent. It needs a renderer for events that already exist.
+    highlight: [app-ethos, app-web, app-desktop, app-tui]
+  - node: mcp-and-acp
+    chapter: make-it-yours
+    title: "Other programs can use Ethos too"
+    text: |-
+      Ethos can sit behind another tool. As an MCP server it shows up in clients such as Claude Desktop or Cursor, as a full console or as one personality with a single ask tool.
+
+      For programs that drive turns directly, `ethos acp` speaks JSON-RPC over stdio, and `ethos serve` adds HTTP and WebSocket. Over stdio and WebSocket it streams the same events every surface sees.
+    highlight: [app-mcp-server, app-acp-server]
+  - node: plugins
+    chapter: make-it-yours
+    title: "Plugins extend Ethos without forking it"
+    text: |-
+      A plugin is a package that adds tools, hooks, providers or slash commands through one entry point, and it can appear on every surface.
+
+      Installing is not granting. Each personality names the plugins it may use, so a new plugin reaches no role until you add it to that role's config.
+    highlight: [pkg-plugin-sdk, pkg-plugin-contract]
+  - node: build-your-own
+    chapter: make-it-yours
+    title: "The first thing to build is a personality"
+    text: |-
+      You do not need to write code to make Ethos yours. Make a directory, write who the agent is, list what it may do, pick a model, switch to it.
+
+      When a role needs something new, a tool or a plugin is the next step, and every interface you implement lives in one contracts package.
+    highlight: [soul-md, toolset-yaml, config-yaml]
+  - node: doc-using-quickstart
+    chapter: make-it-yours
+    title: "Where to go next"
+    text: |-
+      To try it, the quickstart installs Ethos and gets you to a first reply in about five minutes. To build on it, start with the first-personality tutorial.
+
+      Or stay here: every node opens a panel with its docs and source, and every line says why it exists. Press Esc to leave the tour.
+    highlight: [build-your-own, ethos]

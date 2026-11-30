@@ -1,0 +1,77 @@
+/* Scene3D (plan T6b, D5). Tokens only: no hex here, three.js gets its colours from GuideApp. */
+
+.host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ethos-bg-base);
+}
+
+/* The CSS2DRenderer layer; the library sets position, top and pointer-events on it. */
+.labels {
+  left: 0;
+}
+
+/* CSS2DRenderer writes `transform` and `display` on each label: never set them here. */
+.label {
+  padding: 0 4px;
+  font-family: var(--ifm-font-family-base);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ethos-text-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+.label[data-state="focus"] {
+  font-weight: 500;
+  color: var(--ethos-text-primary);
+}
+
+.label[data-state="dim"] {
+  color: var(--ethos-text-tertiary);
+}
+
+.edgeLabel {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--ethos-bg-base);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 11px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--ethos-text-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* The hover tooltip (float-tooltip) ships its own dark-on-black style; restyle it with tokens. */
+.host :global(.float-tooltip-kap) {
+  max-width: 280px;
+  padding: 8px 12px;
+  border: 1px solid var(--ethos-border-subtle);
+  border-radius: 8px;
+  background: var(--ethos-bg-elevated);
+  color: var(--ethos-text-primary);
+  font: 12px / 1.4 var(--ifm-font-family-base);
+}
+
+.tipKind {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ethos-text-tertiary);
+}
+
+.tipTitle {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.tipBody {
+  color: var(--ethos-text-secondary);
+}

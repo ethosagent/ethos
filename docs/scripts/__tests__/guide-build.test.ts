@@ -275,7 +275,11 @@ describe('per-kind panel fields', () => {
   });
   it('layer', () => {
     const n = node('layer-core');
-    expect(n).toMatchObject({ subtitle: 'core', body: 'Core never imports implementations.' });
+    expect(n).toMatchObject({
+      subtitle: 'core',
+      summary: 'Core never imports implementations.',
+      body: '',
+    });
     expect(meta(n)).toEqual({ 'May import': 'contracts, security-kernel' });
     expect(n.source?.href).toBe(
       'https://github.com/ethosagent/ethos/blob/main/architecture.config.ts',
@@ -289,12 +293,12 @@ describe('per-kind panel fields', () => {
       kind: 'package',
       subtitle: '@ethosagent/core',
       summary: 'Agent loop and registries.',
-      body: 'Agent loop and registries.',
+      body: '',
     });
     expect(meta(p)).toEqual({ Version: '1.0.0', Layer: 'core', Dir: 'packages/core' });
     expect(p.source?.href).toBe('https://github.com/ethosagent/ethos/tree/main/packages/core');
     expect(p.docs).toBeNull();
-    expect(node('pkg-types').summary).toBe('Workspace package in `packages/types`.');
+    expect(node('pkg-types').summary).toBe('Fixture package packages/types.');
     expect(node('app-ethos').kind).toBe('app');
   });
   it('extension', () => {
