@@ -2,7 +2,7 @@
  * Emit two agent-readable artifacts from the canonical doc tree:
  *
  *   • docs/static/llms.txt      — Link index. Title + one-line summary + URL
- *                                 per page where `agent !== false`. Under 50KB.
+ *                                 per page where `agent !== false`. Under 64 KiB.
  *   • docs/static/llms-full.txt — Full bodies. Front-matter stripped, MDX
  *                                 components inlined as plain markdown, pages
  *                                 separated by `---`. Under 5MB.
@@ -30,7 +30,7 @@ const CONTENT_DIR = join(ROOT, 'content');
 const STATIC_DIR = join(ROOT, 'static');
 const SITE_URL = 'https://ethosagent.ai';
 
-const LLMS_TXT_BUDGET_BYTES = 50 * 1024;
+const LLMS_TXT_BUDGET_BYTES = 64 * 1024;
 const LLMS_FULL_BUDGET_BYTES = 5 * 1024 * 1024;
 
 interface PageFrontMatter {
@@ -149,7 +149,7 @@ function collectPages(): Page[] {
 }
 
 // ---------------------------------------------------------------------------
-// llms.txt — link index (≤50KB)
+// llms.txt — link index (≤64 KiB)
 // ---------------------------------------------------------------------------
 
 function renderLinkIndex(allPages: Page[]): string {

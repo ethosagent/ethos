@@ -1,6 +1,6 @@
 ---
 title: Initiatives RPC reference
-description: The initiatives.* and constitution.initiatives* oRPC procedures behind the Initiatives page and Settings: request and response bodies, errors and auth.
+description: 'The initiatives.* and constitution.initiatives* oRPC procedures behind the Initiatives page and Settings: request and response bodies, errors and auth.'
 kind: reference
 audience: developer
 slug: initiatives-rpc

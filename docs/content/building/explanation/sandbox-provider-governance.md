@@ -31,7 +31,7 @@ update in the same PR, and a migration note. The plan behind it is
 
 **Status: approved by the maintainer 2026-11-29** (plan 08, decision N1).
 The decision record is
-[ADR 0013](../../../decisions/0013-sandbox-provider-contract.md).
+[ADR 0013](https://github.com/ethosagent/ethos/blob/main/docs/decisions/0013-sandbox-provider-contract.md).
 
 ## Discussion
 
