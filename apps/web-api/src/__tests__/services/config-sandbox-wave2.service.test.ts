@@ -75,7 +75,12 @@ describe('ConfigService — Wave 2 provider keys', () => {
     await service.update({
       executionSandbox: {
         providers: {
-          modal: { app: 'my-app', gpu: 'A100:2', snapshotTtlHours: '48' },
+          modal: {
+            app: 'my-app',
+            gpu: 'A100:2',
+            snapshotTtlHours: '48',
+            snapshotOnExecEnd: 'false',
+          },
           daytona: { target: 'eu', hibernate: 'memory' },
           vercel: { teamId: 'team_x', projectId: 'prj_y', plan: 'pro' },
           agentcore: { region: 'us-west-2', networkMode: 'PUBLIC', acceptUnfilteredEgress: 'true' },
@@ -84,7 +89,12 @@ describe('ConfigService — Wave 2 provider keys', () => {
       },
     });
     const p = (await service.get()).executionSandbox.providers;
-    expect(p.modal).toMatchObject({ app: 'my-app', gpu: 'A100:2', snapshotTtlHours: '48' });
+    expect(p.modal).toMatchObject({
+      app: 'my-app',
+      gpu: 'A100:2',
+      snapshotTtlHours: '48',
+      snapshotOnExecEnd: 'false',
+    });
     expect(p.daytona).toMatchObject({ target: 'eu', hibernate: 'memory' });
     expect(p.vercel).toMatchObject({ teamId: 'team_x', projectId: 'prj_y', plan: 'pro' });
     expect(p.agentcore).toMatchObject({ networkMode: 'PUBLIC', acceptUnfilteredEgress: 'true' });
@@ -100,6 +110,7 @@ describe('ConfigService — Wave 2 provider keys', () => {
     [{ agentcore: { acceptUnfilteredEgress: 'yes' } }, /true or false/],
     [{ agentcore: { workspaceMount: 'efs|x|y|/data' } }, /workspaceMount/],
     [{ modal: { gpu: 'A100:0' } }, /GPU spec/],
+    [{ modal: { snapshotOnExecEnd: 'banana' } }, /true or false/],
   ])('refuses %j before any write', async (providers, why) => {
     const before = await file();
     await expect(service.update({ executionSandbox: { providers } })).rejects.toThrow(why);

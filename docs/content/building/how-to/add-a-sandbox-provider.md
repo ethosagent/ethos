@@ -16,7 +16,7 @@ Ship a [plugin](../../getting-started/glossary.md#plugin) (a package that adds t
 
 Operators see your provider in Settings with your fields and your compute rate. Ethos keeps hibernation policy, the lease-fenced ledger, the reapers, egress mapping, per-exec secrets and pricing (`@ethosagent/execution-sandbox`). You write only the adapter.
 
-The adapter implements `SandboxProvider` from `packages/types/src/sandbox-provider.ts`: 10 required methods (`isAvailable`, `create`, `exec`, `hibernate`, `restore`, `destroy`, `status`, `list`, `readFile`, `writeFile`), 4 optional ones (`exposePort`, `fork`, `touch`, `snapshot`), and a `SandboxCapabilities` object that states what the vendor really does. The background is in [Why is a sandbox provider a new contract type?](../explanation/sandbox-provider-governance.md).
+The adapter implements `SandboxProvider` from `packages/types/src/sandbox-provider.ts`: 10 required methods (`isAvailable`, `create`, `exec`, `hibernate`, `restore`, `destroy`, `status`, `list`, `readFile`, `writeFile`), 6 optional ones (`exposePort`, `fork`, `touch`, `snapshot`, `bindCredentialProxy`, `deleteSnapshot`), and a `SandboxCapabilities` object that states what the vendor really does. The background is in [Why is a sandbox provider a new contract type?](../explanation/sandbox-provider-governance.md).
 
 ## Prereqs
 
@@ -157,7 +157,7 @@ runSandboxProviderConformance(
 );
 ```
 
-`live: false` skips the cases that need a real network. Against a real vendor, set `live: true` and pass an `egressProbe`.
+`live: false` skips the cases that need a real network. Against a real vendor, set `live: true` and pass an `egressProbe`. If your provider has the fake's `curl`, pass `fakeNetwork: true` to run `restore-applies-changed-egress` without `live`. A case's `ConformanceCase.when(caps, provider?)` also sees the provider, so a case skips itself when an optional method is absent. Three cases (`extensions/execution-sandbox/src/conformance-closeout.ts`) check what you declare: `snapshot-delete-idempotent` (a second `deleteSnapshot` resolves; a create from the deleted ref fails with `snapshot_expired` or `not_found`), `egress-deny-honest` (no plan is `honoured` for a deny your `egressDeny` cannot express) and `restore-applies-changed-egress` (a restore with a new allowlist opens the new host and closes the old, or refuses with `unsupported`). Negative controls: `conformance-closeout-negative.test.ts`.
 
 ## Verify
 
@@ -177,16 +177,20 @@ Expected: the `unit` and `conformance` files pass. To see it in a running instal
 | A capability reads lower than you declared | The probe downgraded it. Fix the claim or the adapter; a new package version or a changed claim re-probes at the next start. |
 | A setting never reaches the factory | It is not in `settings`. Declare it. |
 | Cost shows `unknown` | Add `pricing`. |
-| An `open` egress plan is reported `honoured: false` | See the egress note below. |
+| An `open` egress plan is reported `honoured: false` | See Egress rules. |
 
-## Egress note
+## Egress rules
 
-An `open` egress plan on a provider whose `egress` is `onoff` or `domain` is reported `honoured: false` and blocks all egress. Such a provider cannot deny the cloud metadata floor CIDRs, so `egressPlan` (`extensions/execution-sandbox/src/egress.ts`) refuses to open it. `egress.test.ts` ("row 3b") pins this. Declare `cidr` or `cidr+domain` if your vendor can deny CIDRs.
+- **`egressDeny`**: an optional capability saying what you can **deny** (`'none' | 'cidr' | 'domain' | 'cidr+domain'`). Absent, it reads as `egress`. Declare `cidr` if your vendor takes CIDR deny rules but no hostname ones. `egressPlan` (`extensions/execution-sandbox/src/egress.ts`) then runs a hostname deny blocked, `honoured: false`; the probe clamps it to `egress` (`effectiveCapabilities`, `probe.ts`).
+- **Rule E1, refuse and never narrow**: a plan you cannot send exactly must throw `SandboxProviderError('unsupported', false, <entry and provider>)` before a box exists, or on restore before any command. Never run it wider or narrower than asked. The built-in mappers do this (`extensions/execution-e2b/src/map.ts`, `-modal`, `-daytona`; `map.test.ts` in each).
+- **`deleteSnapshot(ref)`** must be idempotent: an unknown or deleted ref resolves. Offer it only with `snapshot: true`. The reapers and `forgetSeedSnapshot` call it; `snapshot-delete-idempotent` checks it.
+- **`egress: 'none'`**: the manager refuses every box unless the operator sets `execution.sandbox.providers.<name>.acceptUnfilteredEgress: true`, at create and at the startup probe (`withEgressGuard`, `extensions/execution-sandbox/src/egress-guard.ts`; `egress-guard.test.ts`).
+- An `open` plan on an `onoff` or `domain` provider is `honoured: false` and blocked, because it cannot deny the metadata floor CIDRs (`egress.test.ts`, "row 3b"). Declare `cidr` or `cidr+domain` if you can.
 
 ## Limitations
 
 - A provider's isolation is the provider's. Ethos decides what it asks of a box and what it refuses to send; it cannot strengthen a vendor's containment.
-- After a hostname-egress downgrade, the probe does not separately prove that block-all works.
+- After a hostname-egress downgrade, the probe does not prove that block-all works.
 - The example's server (`src/local-server.ts`) is not a sandbox. It has no isolation, interprets a handful of commands and runs nothing on the host.
 
 ## See also

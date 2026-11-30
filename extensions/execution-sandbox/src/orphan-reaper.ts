@@ -117,7 +117,7 @@ export class SandboxOrphanReaper {
     for (const key of plan.markLost) manager.markLost(key, 'gone');
     for (const key of plan.hibernateStale) await manager.hibernate(key, 'stale-holder');
     for (const key of plan.destroyRetained) await manager.destroy(key, 'retention');
-    for (const row of plan.deleteSeedSnapshots) manager.forgetSeedSnapshot(row);
+    for (const row of plan.deleteSeedSnapshots) await manager.forgetSeedSnapshot(row);
     return plan;
   }
 }

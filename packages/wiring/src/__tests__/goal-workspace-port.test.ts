@@ -37,6 +37,7 @@ function world() {
 function boot(
   w: { storage: InMemoryStorage; fake: FakeSandboxProvider; ledger: SandboxLedgerPort },
   policy: Partial<SandboxPolicy> = {},
+  clock?: () => number,
 ) {
   const registry = new DefaultSandboxProviderRegistry();
   registry.register('fake', () => w.fake);
@@ -65,6 +66,7 @@ function boot(
     ledger: w.ledger,
     policy: src,
     startReapers: false,
+    ...(clock ? { clock } : {}),
   });
   return { rt, port: createSandboxGoalPort(rt), policy: src };
 }
@@ -152,5 +154,15 @@ describe('sandbox goal port', () => {
     await exec(rt, 'echo hi');
     expect(port.computeCostUsd?.('g1')).toBe(0); // fake: basis local, $0
     expect(port.computeCostUsd?.('nope')).toBe(0);
+  });
+
+  it('reports the workspace active seconds (0 for an unknown goal)', async () => {
+    const w = world();
+    let now = Date.now();
+    const { rt, port } = boot(w, {}, () => now);
+    await exec(rt, 'echo hi');
+    now += 90_000; // the box stays running 90 s on the fake clock
+    expect(port.activeSeconds?.('g1')).toBeGreaterThanOrEqual(90);
+    expect(port.activeSeconds?.('nope')).toBe(0);
   });
 });

@@ -45,6 +45,7 @@ import {
   ActivityFeed,
   type ActivityReader,
   ALL_SANDBOX_STATES,
+  acceptsUnfilteredEgress,
   createSeedEngine,
   credentialProxyRefusalText,
   credentialProxySupported,
@@ -64,6 +65,7 @@ import {
   SandboxSecretMissingError,
   type SeedEngine,
   withCredentialProxy,
+  withEgressGuard,
 } from '@ethosagent/execution-sandbox';
 import { estimateComputeCost } from '@ethosagent/pricing';
 import { SQLiteSandboxLedger } from '@ethosagent/sandbox-ledger';
@@ -376,13 +378,30 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
     const build = (async () => {
       if (disposed) throw new Error('sandbox runtime is disposed');
       const raw = await providerFor(name);
+      // Raw -> probe view (providerFor) -> egress guard -> credential proxy. The guard refuses an
+      // egress `none` provider (probe-downgraded or declared) without the operator's opt-in.
+      const guarded = withEgressGuard(raw, {
+        acceptUnfiltered: acceptsUnfilteredEgress(cfg.providers[name]),
+      });
       // Wrapped whenever a binding is proxied; on a provider that cannot proxy, the decorator
       // refuses every create and restore before the provider is called.
-      const provider = proxied.length > 0 ? withCredentialProxy(raw, { rules: proxyRules }) : raw;
+      const provider =
+        proxied.length > 0 ? withCredentialProxy(guarded, { rules: proxyRules }) : guarded;
       const failure = built.get(name)?.probeFailure;
       if (failure) throw new Error(`sandbox provider '${name}' is not offered: probe ${failure}`);
       const caps = provider.capabilities;
       const rate = built.get(name)?.registration?.pricing;
+      // `execution.sandbox.retainHours` is also the archive hint (SandboxSpec.archiveAfterMs); 0 sends none.
+      const retainMs = policy.get().retainHours * 3_600_000;
+      // Snapshot after each exec only where the provider's idle backstop would otherwise lose the
+      // box (checkpoint.ts); `snapshotOnExecEnd: 'false'` is the operator's opt-out. Default-on only
+      // where the field is declared with a default: first-party `modal`. Any other provider (a
+      // plugin has no such field, `pluginSandboxProviderConfig`) needs the field set explicitly.
+      const execEndSetting = cfg.providers[name]?.snapshotOnExecEnd;
+      const checkpointOnExecEnd =
+        (execEndSetting === undefined ? name === 'modal' : execEndSetting !== 'false') &&
+        caps.snapshot &&
+        caps.idleBackstop === 'terminate';
       const manager = new SandboxLifecycleManager({
         provider,
         ledger: await openLedger(),
@@ -393,7 +412,9 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
           ...(cfg.region !== undefined ? { region: cfg.region } : {}),
           egress: egressPlan(undefined, caps, cfg.egressAllow),
           backstopIdleMs: (cfg.idleMinutes + cfg.backstopExtraMinutes) * 60_000,
+          ...(retainMs > 0 ? { archiveAfterMs: retainMs } : {}),
         },
+        checkpointOnExecEnd,
         policy: () => {
           const p = policy.get();
           return {

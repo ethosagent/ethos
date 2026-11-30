@@ -52,6 +52,33 @@ describe('restore re-applies the egress policy (S2)', () => {
   });
 });
 
+describe('an unrepresentable plan is refused before any box exists (E1)', () => {
+  it('an IPv6 allow entry throws unsupported on create and creates no box', async () => {
+    const { provider, mock } = daytonaOver();
+    const spec = specOf({
+      egress: { mode: 'allowCidrs', cidrs: ['2001:db8::/32'], honoured: true },
+    });
+    await expect(provider.create(spec)).rejects.toMatchObject({
+      name: 'SandboxProviderError',
+      code: 'unsupported',
+    });
+    expect(callsOf(mock, 'create')).toEqual([]);
+  });
+
+  it('on restore it refuses before any command and sends no network update', async () => {
+    const { provider, mock } = daytonaOver();
+    const h = await provider.create(specOf());
+    await provider.hibernate(h, 'filesystem');
+    mock.calls.length = 0;
+    const spec = specOf({
+      egress: { mode: 'allowCidrs', cidrs: ['2001:db8::/32'], honoured: true },
+    });
+    await expect(provider.restore(h, spec)).rejects.toMatchObject({ code: 'unsupported' });
+    expect(callsOf(mock, 'start')).toEqual([]);
+    expect(callsOf(mock, 'updateNetworkSettings')).toEqual([]);
+  });
+});
+
 describe('touch throttles refreshActivity (E1)', () => {
   it('at most once per DAYTONA_REFRESH_EVERY_MS per box', async () => {
     const mock = createMockDaytona();

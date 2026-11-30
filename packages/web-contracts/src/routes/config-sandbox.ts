@@ -92,6 +92,11 @@ export const SandboxProviderFields: Readonly<
       default: '720',
       disabledWhen: { capability: 'snapshot', equals: false },
     },
+    snapshotOnExecEnd: {
+      kind: 'boolean',
+      default: 'true',
+      disabledWhen: { capability: 'snapshot', equals: false },
+    },
     gpu: { kind: 'text', disabledWhen: { capability: 'gpu', equals: false } },
   },
   daytona: {

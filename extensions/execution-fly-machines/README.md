@@ -56,7 +56,7 @@ Declared by `flyCapabilities` (src/map.ts); pinned by `__tests__/map.test.ts`.
 Archcheck layer `extensions`; imports `@ethosagent/types`, `@ethosagent/execution-sandbox` and `zod`. Enforcers:
 
 - The adapter never reaches for a global `fetch`: `createFlyMachinesSandboxProvider` requires `deps.fetch`, and the only binding to the host `fetch` is `packages/wiring/src/sandbox-builtins.ts`. No test pins that the adapter avoids the global `fetch`; the `deps` type makes it required.
-- Egress fails closed. `flyCapabilities` declares `egress: 'none'`, and `assertEgress` (src/map.ts) refuses every plan, `block` and the metadata floor included, unless `acceptUnfilteredEgress` is `true`; then it runs and `create` logs a warning. Pinned by `__tests__/egress-matrix.test.ts` and `__tests__/map.test.ts`.
+- Egress fails closed. `flyCapabilities` declares `egress: 'none'`, and `assertEgress` (src/map.ts) refuses every plan, `block` and the metadata floor included, unless `acceptUnfilteredEgress` is `true`; then it runs and `create` logs a warning. `assertEgress` is the second line behind `withEgressGuard` (`@ethosagent/execution-sandbox`), which refuses first. Pinned by `__tests__/egress-matrix.test.ts` and `__tests__/map.test.ts`.
 - `isAvailable()` needs the token and `app` and never dials Fly: `__tests__/map.test.ts`.
 - A machine that fails to come up has its volume removed, and `destroy` deletes the machine and its volume: `__tests__/provider-faults.test.ts`, `__tests__/recorded-http.test.ts`.
 - A suspend over 2 GB or one that fails becomes a stop, and a cold boot after suspend reports `processesPreserved: false` (the boot id marker `BOOT_ID_KEY`): `__tests__/provider-faults.test.ts`, `__tests__/recorded-http.test.ts`.

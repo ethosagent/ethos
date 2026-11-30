@@ -56,7 +56,11 @@ export interface ModalConnection {
 }
 
 export interface ModalClientLike {
-  create(opts: ModalCreateOpts): Promise<{ sandboxId: string }>;
+  /**
+   * `{ imageGone }` when the `image.imageId` no longer exists: the one image lookup happens
+   * inside `create`, so the adapter needs no `imageExists` pre-check (`restore-lookup.test.ts`).
+   */
+  create(opts: ModalCreateOpts): Promise<{ sandboxId: string } | { imageGone: string }>;
   /** Streams through the callbacks; a non-zero exit is a result, never a throw. */
   run(sandboxId: string, argv: string[], opts: ModalRunOpts): Promise<{ exitCode: number }>;
   readFile(sandboxId: string, path: string): Promise<Uint8Array>;

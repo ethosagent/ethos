@@ -37,6 +37,7 @@ import {
   type SandboxRow,
   scrubbedActivity,
 } from '@ethosagent/execution-sandbox';
+import { findComputeRate } from '@ethosagent/pricing';
 import { planInspect, type SandboxInspectOutcome } from '@ethosagent/tools-sandbox';
 import type {
   SandboxCapabilities,
@@ -307,7 +308,9 @@ export interface SandboxProviderHealth {
  * `honoured: false`; such a first-party adapter refuses every workspace unless
  * `execution.sandbox.providers.<name>.acceptUnfilteredEgress` is true), a built-in that is not
  * offered yet (refused as the active provider), an adapter never run against its vendor, and a
- * saved provider key its factory refused (`SandboxCatalogItem.configError`).
+ * saved provider key its factory refused (`SandboxCatalogItem.configError`), and cost the vendor
+ * bills but Ethos does not count (`ComputeRate.unpricedWhileHibernated`, pinned by
+ * `packages/wiring/src/__tests__/sandbox-builtins.test.ts`).
  */
 export function providerHealthNotes(
   entry: Pick<
@@ -343,6 +346,8 @@ export function providerHealthNotes(
       'not offered yet: needs a live exec check before use; refused as the active provider',
     );
   }
+  const unpriced = findComputeRate(entry.name)?.unpricedWhileHibernated;
+  if (unpriced !== undefined) notes.push(unpriced);
   if (!entry.liveVerified) notes.push('not live-verified against the real provider');
   return notes;
 }

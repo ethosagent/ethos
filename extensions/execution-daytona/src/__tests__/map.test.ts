@@ -43,6 +43,7 @@ describe('daytonaCapabilities', () => {
       snapshotTtlMs: null,
       snapshot: true,
       egress: 'cidr',
+      egressDeny: 'cidr',
       egressLive: false,
       stdin: false,
       ports: 'none',
@@ -162,17 +163,27 @@ describe('networkFor', () => {
     expect(listed.some((r) => r && ip && r.start <= ip.start && ip.start < r.end)).toBe(false);
   });
 
-  it('an allow overlapping the floor, or an IPv6 / hostname entry, fails closed to block-all', () => {
+  it('an allow overlapping the floor, or an IPv6 / hostname entry, is refused as unsupported (E1)', () => {
     for (const plan of [
       { mode: 'allowCidrs' as const, cidrs: ['169.254.0.0/16'], honoured: true },
       { mode: 'allowCidrs' as const, cidrs: ['0.0.0.0/0'], honoured: true },
       { mode: 'allowCidrs' as const, cidrs: ['2001:db8::/32'], honoured: true },
       { mode: 'allowHosts' as const, hosts: ['github.com'], honoured: true },
     ]) {
-      const m = networkFor(plan);
-      expect(m.opts).toEqual({ networkBlockAll: true });
-      expect(m.downgraded).toBeTypeOf('string');
+      expect(() => networkFor(plan)).toThrow(
+        expect.objectContaining({
+          name: 'SandboxProviderError',
+          code: 'unsupported',
+          retryable: false,
+        }),
+      );
     }
+  });
+
+  it('the refusal names the entry and the provider', () => {
+    expect(() =>
+      networkFor({ mode: 'allowCidrs', cidrs: ['2001:db8::/32'], honoured: true }),
+    ).toThrow(/Daytona.*2001:db8::\/32/);
   });
 
   it('an empty allowlist blocks everything', () => {
@@ -265,5 +276,15 @@ describe('toProviderError', () => {
     const own = new SandboxProviderError('busy', true, 'x');
     expect(toProviderError(own)).toBe(own);
     expect(toProviderError('plain string')).toMatchObject({ code: 'unknown' });
+  });
+});
+
+describe('daytonaCapabilities egressDeny', () => {
+  it("declares egressDeny 'cidr': a hostname deny downgrades at plan time, honoured: false", () => {
+    const caps = daytonaCapabilities({ memory: false });
+    expect(caps.egressDeny).toBe('cidr');
+    const plan = egressPlan({ allow: ['*'], deny: ['x.com'] }, caps);
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+    expect(plan.reason).toMatch(/x\.com/);
   });
 });

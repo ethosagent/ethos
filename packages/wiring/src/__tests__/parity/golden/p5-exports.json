@@ -1343,6 +1343,7 @@
       "DefaultSandboxProviderRegistry": "value",
       "EXEC_OUTPUT_CAP": "value",
       "EXEC_TRUNCATION_MARKER": "value",
+      "EgressGuardOptions": "type",
       "EnsureWorkspaceRootOptions": "type",
       "ExecSink": "type",
       "FILESYSTEM_RESTORE_NOTE": "value",
@@ -1429,6 +1430,7 @@
       "credentialProxyRuleError": "value",
       "credentialProxySupported": "value",
       "declaredKey": "value",
+      "denyBeyondFloor": "value",
       "effectiveCapabilities": "value",
       "egressPlan": "value",
       "ensureWorkspaceRoot": "value",
@@ -1473,6 +1475,7 @@
       "subtractV4": "value",
       "v4RangeToCidrs": "value",
       "withCredentialProxy": "value",
+      "withEgressGuard": "value",
       "workspaceHash": "value"
     }
   },

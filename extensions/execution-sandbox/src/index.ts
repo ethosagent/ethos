@@ -37,6 +37,7 @@ export {
 export { type ProviderViewOptions, providerView } from './effective-provider';
 export {
   acceptsUnfilteredEgress,
+  denyBeyondFloor,
   egressPlan,
   hostMatchesCeiling,
   isCidr,
@@ -45,6 +46,7 @@ export {
   overlapsMetadataFloor,
   UNFILTERED_EGRESS_WARNING,
 } from './egress';
+export { type EgressGuardOptions, withEgressGuard } from './egress-guard';
 export {
   SandboxBudgetError,
   SandboxHolderError,

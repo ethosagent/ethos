@@ -13,10 +13,56 @@ export interface ProviderViewOptions {
   tags?: Readonly<Record<string, string>>;
 }
 
+/** The optional `SandboxProvider` members, forwarded by every wrapper through `forwardOptional`. */
+const OPTIONAL = [
+  'exposePort',
+  'fork',
+  'touch',
+  'snapshot',
+  'deleteSnapshot',
+  'bindCredentialProxy',
+] as const;
+type OptionalKey = (typeof OPTIONAL)[number];
+
+// Compile-time gate: a new optional member on `SandboxProvider` that is not in `OPTIONAL` fails
+// typecheck here, so no wrapper can drop it unnoticed.
+type DeclaredOptional = {
+  [K in keyof SandboxProvider]-?: Record<never, never> extends Pick<SandboxProvider, K> ? K : never;
+}[keyof SandboxProvider];
+export const OPTIONAL_COVERS_CONTRACT: [Exclude<DeclaredOptional, OptionalKey>] extends [never]
+  ? true
+  : false = true;
+
+/** How a wrapper changes one optional method; `null` leaves it off the wrapper. */
+export type OptionalWraps = {
+  [K in OptionalKey]?: ((method: NonNullable<SandboxProvider[K]>) => SandboxProvider[K]) | null;
+};
+
+/**
+ * Every optional method `inner` has, bound to it, for a wrapper to spread over its required
+ * members. `wraps[name]` replaces the plain pass-through (it receives the bound method); `null`
+ * drops the method. A method `inner` lacks stays absent. The one place a new optional member is
+ * added (`OPTIONAL`), pinned by `__tests__/forward-optional.test.ts`.
+ */
+export function forwardOptional(
+  inner: SandboxProvider,
+  wraps: OptionalWraps = {},
+): Partial<Pick<SandboxProvider, OptionalKey>> {
+  const out: Record<string, unknown> = {};
+  for (const name of OPTIONAL) {
+    const method: unknown = inner[name];
+    if (typeof method !== 'function' || wraps[name] === null) continue;
+    const bound = method.bind(inner);
+    const wrap = wraps[name] as ((m: unknown) => unknown) | undefined;
+    out[name] = wrap ? wrap(bound) : bound;
+  }
+  return out;
+}
+
 export function providerView(inner: SandboxProvider, o: ProviderViewOptions): SandboxProvider {
   const tagged = (spec: SandboxSpec): SandboxSpec =>
     o.tags ? { ...spec, tags: { ...spec.tags, ...o.tags } } : spec;
-  const view: SandboxProvider = {
+  return {
     capabilities: o.capabilities ?? inner.capabilities,
     isAvailable: () => inner.isAvailable(),
     create: (spec, signal) => inner.create(tagged(spec), signal),
@@ -28,16 +74,7 @@ export function providerView(inner: SandboxProvider, o: ProviderViewOptions): Sa
     list: (tags) => inner.list(tags),
     readFile: (h, path) => inner.readFile(h, path),
     writeFile: (h, path, data) => inner.writeFile(h, path, data),
+    // The credential-proxy port and every other optional method pass through, or a probed provider loses them.
+    ...forwardOptional(inner, { fork: (fork) => (h, spec) => fork(h, tagged(spec)) }),
   };
-  const { exposePort, fork, touch, snapshot, bindCredentialProxy } = inner;
-  if (exposePort) view.exposePort = (h, port) => exposePort.call(inner, h, port);
-  if (fork) view.fork = (h, spec) => fork.call(inner, h, tagged(spec));
-  if (touch) view.touch = (h, ms) => touch.call(inner, h, ms);
-  if (snapshot) view.snapshot = (h, ttl) => snapshot.call(inner, h, ttl);
-  // Wave 4: the credential-proxy port is a pass-through too, or a probed provider would lose it.
-  if (bindCredentialProxy) {
-    view.bindCredentialProxy = (h, egress, rules) =>
-      bindCredentialProxy.call(inner, h, egress, rules);
-  }
-  return view;
 }

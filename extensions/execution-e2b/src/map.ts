@@ -3,7 +3,7 @@
 // dist/index.d.ts; line numbers are in the README and the plan's research
 // table.
 
-import { rulesByHost } from '@ethosagent/execution-sandbox';
+import { denyBeyondFloor, isCidr, rulesByHost } from '@ethosagent/execution-sandbox';
 import {
   type CredentialProxyRule,
   type EgressPlan,
@@ -29,7 +29,8 @@ const E2B_MAX_RUN_MS = 86_400_000;
  * What E2B and this adapter can do. `snapshot` is `createSnapshot` (d.ts:11927) used as a
  * create source; `fork` (d.ts:11744) and `getHost` (d.ts:11814) exist in the SDK but are not
  * implemented here, so `fork` and `ports` say no. `updateNetwork` (d.ts:10673) is used only to
- * bind the credential proxy (`networkUpdateFor`), not to change egress live (`egressLive: false`).
+ * bind the credential proxy and to re-apply egress on restore (`networkUpdateFor`), not to change
+ * egress live (`egressLive: false`).
  * `credentialProxy`: E2B's egress proxy injects headers per host (`SandboxNetworkRules`,
  * d.ts:9728), HTTPS only; unverified until a `test:live` run (`E2B_LIVE_VERIFIED`).
  * No per-sandbox region exists in `SandboxOpts`: a pin is honoured only on an endpoint the
@@ -43,6 +44,7 @@ export function e2bCapabilities(opts: { domain: boolean }): SandboxCapabilities 
     snapshotTtlMs: null,
     snapshot: true,
     egress: 'cidr+domain',
+    egressDeny: 'cidr',
     egressLive: false,
     stdin: true,
     ports: 'none',
@@ -57,6 +59,42 @@ export function e2bCapabilities(opts: { domain: boolean }): SandboxCapabilities 
 }
 
 /**
+ * `denyOut` takes CIDRs only (d.ts:3198: "Domain names are not supported for deny rules"), which
+ * `e2bCapabilities` says as `egressDeny: 'cidr'`; `egressPlan` therefore never lets a hostname
+ * deny through. This is the second wall (rule E1): a hostname that arrives anyway throws
+ * `unsupported` rather than being dropped. Pinned by `__tests__/map.test.ts`.
+ */
+function denyOutFor(deny: readonly string[]): string[] {
+  const host = deny.find((d) => !isCidr(d));
+  if (host !== undefined) {
+    throw new SandboxProviderError(
+      'unsupported',
+      false,
+      `E2B cannot deny the hostname '${host}' (deny rules take CIDRs only)`,
+    );
+  }
+  return [...deny];
+}
+
+/**
+ * The allowlist and its deny entries. E2B lets an allowed entry beat a denied one (d.ts:9928), so
+ * under an allowlist the only deny is `denyOut: [ALL_TRAFFIC]`; a user deny entry beyond the
+ * metadata floor (which `egressPlan` keeps off every allowed entry, `floorBreach`) could overlap
+ * an allowed CIDR or host and silently not apply. It is refused here rather than dropped, as
+ * Modal does (execution-modal/src/map.ts `networkFor`). Pinned by `__tests__/map.test.ts`.
+ */
+function assertNoCarvedDeny(plan: EgressPlan): void {
+  const extra = denyBeyondFloor(plan);
+  if (extra !== undefined) {
+    throw new SandboxProviderError(
+      'unsupported',
+      false,
+      `E2B cannot enforce the deny entry '${extra}' under an allowlist (an allowed entry beats a denied one, so it cannot be carved out)`,
+    );
+  }
+}
+
+/**
  * The egress plan as `SandboxOpts` network fields (d.ts:9853). Allowed entries win over
  * denied ones on E2B, so an allowlist is `allowOut` plus `denyOut: [ALL_TRAFFIC]` (the
  * SDK's own example, d.ts:9928). An allowlist with no entries blocks everything.
@@ -65,11 +103,13 @@ export function networkFor(
   plan: EgressPlan,
 ): Pick<E2BCreateOpts, 'allowInternetAccess' | 'network'> {
   if (plan.mode === 'open') {
-    return plan.deny && plan.deny.length > 0 ? { network: { denyOut: [...plan.deny] } } : {};
+    return plan.deny && plan.deny.length > 0 ? { network: { denyOut: denyOutFor(plan.deny) } } : {};
   }
-  const allow =
-    plan.mode === 'allowHosts' ? plan.hosts : plan.mode === 'allowCidrs' ? plan.cidrs : [];
-  if (!allow || allow.length === 0) return { allowInternetAccess: false };
+  // Both allow modes carry hosts and CIDRs (`egressPlan` keeps mixed entries): E2B `allowOut` takes
+  // either kind, so dropping one would narrow egress silently (rule E1).
+  const allow = [...(plan.hosts ?? []), ...(plan.cidrs ?? [])];
+  if (allow.length === 0) return { allowInternetAccess: false };
+  assertNoCarvedDeny(plan);
   return { network: { allowOut: [...allow], denyOut: [E2B_ALL_TRAFFIC] } };
 }
 
@@ -95,13 +135,14 @@ export function networkUpdateFor(
   if (plan.mode === 'open') {
     return {
       ...(ruleHosts.length > 0 ? { allowOut: ruleHosts } : {}),
-      ...(plan.deny && plan.deny.length > 0 ? { denyOut: [...plan.deny] } : {}),
+      ...(plan.deny && plan.deny.length > 0 ? { denyOut: denyOutFor(plan.deny) } : {}),
       ...withRules,
     };
   }
-  const allow =
-    plan.mode === 'allowHosts' ? plan.hosts : plan.mode === 'allowCidrs' ? plan.cidrs : [];
-  if (!allow || allow.length === 0) {
+  // Both allow modes carry hosts and CIDRs (`egressPlan` keeps mixed entries): E2B `allowOut` takes
+  // either kind, so dropping one would narrow egress silently (rule E1).
+  const allow = [...(plan.hosts ?? []), ...(plan.cidrs ?? [])];
+  if (allow.length === 0) {
     if (ruleHosts.length > 0) {
       throw new SandboxProviderError(
         'unsupported',
@@ -111,6 +152,7 @@ export function networkUpdateFor(
     }
     return { denyOut: [E2B_ALL_TRAFFIC] };
   }
+  assertNoCarvedDeny(plan);
   return {
     allowOut: [...new Set([...allow, ...ruleHosts])],
     denyOut: [E2B_ALL_TRAFFIC],

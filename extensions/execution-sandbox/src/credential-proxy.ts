@@ -29,6 +29,7 @@ import {
   SandboxProviderError,
   type SandboxSpec,
 } from '@ethosagent/types';
+import { forwardOptional } from './effective-provider';
 import { hostMatchesCeiling } from './egress';
 import { scrubInjected } from './secret-scrub';
 
@@ -142,7 +143,7 @@ export function withCredentialProxy(
     }
     return h;
   };
-  const view: SandboxProvider = {
+  return {
     capabilities: inner.capabilities,
     isAvailable: () => inner.isAvailable(),
     create: (spec, signal) => created(spec, () => inner.create(spec, signal)),
@@ -160,11 +161,10 @@ export function withCredentialProxy(
     list: (tags) => inner.list(tags),
     readFile: (h, path) => inner.readFile(h, path),
     writeFile: (h, path, data) => inner.writeFile(h, path, data),
+    // `bindCredentialProxy` is this decorator's own: the manager never sees it.
+    ...forwardOptional(inner, {
+      bindCredentialProxy: null,
+      fork: (fork) => (h, spec) => created(spec, () => fork(h, spec)),
+    }),
   };
-  const { exposePort, fork, touch, snapshot } = inner;
-  if (exposePort) view.exposePort = (h, port) => exposePort.call(inner, h, port);
-  if (fork) view.fork = (h, spec) => created(spec, () => fork.call(inner, h, spec));
-  if (touch) view.touch = (h, ms) => touch.call(inner, h, ms);
-  if (snapshot) view.snapshot = (h, ttl) => snapshot.call(inner, h, ttl);
-  return view;
 }

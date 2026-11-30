@@ -95,6 +95,12 @@ export const SANDBOX_PROVIDER_LABELS: Readonly<Record<string, SandboxProviderLab
         placeholder: '720',
         advanced: true,
       },
+      snapshotOnExecEnd: {
+        label: 'Snapshot after every command',
+        help: "Snapshot the box filesystem after every command ends (execution.sandbox.providers.modal.snapshotOnExecEnd, default on). Why: Modal's idle backstop terminates a box with no warning, so without a recent snapshot its files are lost; with one, the box restores. Cost: one filesystem snapshot per command end, billed by Modal as image storage until the snapshot lifetime passes, plus a short delay after each command. Turn it off to snapshot only on hibernate. Applies at gateway restart.",
+        placeholder: 'true',
+        advanced: true,
+      },
       gpu: {
         label: 'Modal GPU',
         help: 'A GPU for every box, such as T4 or A100:2 (execution.sandbox.providers.modal.gpu). Blank = no GPU. GPU time is billed by Modal and not priced by Ethos.',

@@ -1,6 +1,6 @@
 // Pure mappings: capabilities, the egress plan as a Vercel network policy (fail closed, the
 // metadata floor always denied), create options, and error mapping.
-import { METADATA_DENY } from '@ethosagent/execution-sandbox';
+import { egressPlan, METADATA_DENY } from '@ethosagent/execution-sandbox';
 import { SandboxProviderError } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import {
@@ -26,6 +26,7 @@ describe('vercelCapabilities', () => {
       snapshotTtlMs: 30 * 86_400_000,
       snapshot: true,
       egress: 'cidr+domain',
+      egressDeny: 'cidr',
       egressLive: true,
       stdin: true,
       ports: 'none',
@@ -241,5 +242,14 @@ describe('hibernationOf', () => {
     for (const s of ['stopped', 'stopping', 'snapshotting', 'failed', 'aborted'] as const) {
       expect(hibernationOf(s)).toBe('hibernated');
     }
+  });
+});
+
+describe('vercelCapabilities egressDeny (E1)', () => {
+  it("declares egressDeny 'cidr', so a hostname deny downgrades at plan time", () => {
+    const caps = vercelCapabilities({ plan: 'hobby' });
+    expect(caps.egressDeny).toBe('cidr');
+    const plan = egressPlan({ allow: ['*'], deny: ['x.com'] }, caps);
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
   });
 });

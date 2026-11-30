@@ -90,6 +90,7 @@ export function vercelCapabilities(opts: { plan: VercelPlan }): SandboxCapabilit
     snapshotTtlMs: VERCEL_SNAPSHOT_TTL_MS,
     snapshot: true,
     egress: 'cidr+domain',
+    egressDeny: 'cidr',
     egressLive: true,
     stdin: true,
     ports: 'none',

@@ -27,6 +27,17 @@ describe('estimateComputeCost (plan 07 D14, plan 08 Task 0.8)', () => {
     expect(est.costUsd).toBeCloseTo(2 * 0.0504 + 4 * 0.0162, 10);
   });
 
+  it('Daytona flags storage while stopped or archived as unpriced; E2B and Modal do not (plan T11)', () => {
+    const daytona = findComputeRate('daytona');
+    expect(daytona?.storageGibHourUsd).toBe(0.000108);
+    expect(daytona?.unpricedWhileHibernated).toMatch(
+      /storage while stopped or archived is billed by Daytona and not counted/,
+    );
+    expect(daytona?.unpricedWhileHibernated).toContain('https://www.daytona.io/pricing');
+    expect(findComputeRate('e2b')?.unpricedWhileHibernated).toBeUndefined();
+    expect(findComputeRate('modal')?.unpricedWhileHibernated).toBeUndefined();
+  });
+
   it('Modal is priced from a secondary source and says so', () => {
     const row = COMPUTE_PRICING.find((r) => r.provider === 'modal');
     expect(row?.source).toBe('secondary');

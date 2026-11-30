@@ -690,8 +690,9 @@ frozen_schemas:
     drift_gate: method_count_test
     frozen_method_count: 10
     frozen_methods: [isAvailable, create, exec, hibernate, restore, destroy, status, list, readFile, writeFile]
-    optional_methods: [exposePort, fork, touch, snapshot, bindCredentialProxy]
+    optional_methods: [exposePort, fork, touch, snapshot, bindCredentialProxy, deleteSnapshot]
     frozen_capability_fields: [provider, hibernate, resumeIdentity, snapshotTtlMs, snapshot, egress, egressLive, stdin, ports, fork, gpu, regions, selfHosted, maxSessionMs, idleBackstop, credentialProxy]
+    optional_capability_fields: [egressDeny]
     optional_method_addition: substantive
     required_method_addition: substantive_plus_plugin_contract_major
     # §VI Substantive amendment (plan 08 Task 3.4, PENDING MAINTAINER APPROVAL): plugin
@@ -711,6 +712,12 @@ frozen_schemas:
     # bindCredentialProxy(h, egress, rules) and companion CredentialProxyRule; posture reason
     # credential-proxy-unsupported. PLUGIN_CONTRACT_MAJOR stays 4. RFC: sandbox-credential-proxy-governance.md.
     credential_proxy_rule_fields: [name, hosts, header, value]
+    # §VI Substantive amendment (sandbox closeout T1, PENDING MAINTAINER APPROVAL): optional
+    # deleteSnapshot(snapshotRef), idempotent and offered only with capabilities.snapshot; the first
+    # optional SandboxCapabilities field, egressDeny ('none' | 'cidr' | 'domain' | 'cidr+domain'),
+    # which reads as egress when absent; and the optional SandboxSpec.archiveAfterMs (not
+    # count-gated). frozen_method_count (10) and frozen_capability_fields (16) are unchanged;
+    # PLUGIN_CONTRACT_MAJOR stays 4. RFC: sandbox-closeout-governance.md.
 
   agent_card:
     owner_class: any_two_maintainers

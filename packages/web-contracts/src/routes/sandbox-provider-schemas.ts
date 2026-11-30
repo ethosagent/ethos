@@ -24,6 +24,7 @@ export const SandboxCapabilitiesSchema = z.object({
   maxSessionMs: z.number().nullable(),
   idleBackstop: z.enum(['pause', 'stop', 'terminate', 'none']),
   credentialProxy: z.boolean(),
+  egressDeny: z.enum(['none', 'cidr', 'domain', 'cidr+domain']).optional(),
 });
 
 /** `ProviderProbeResult` (@ethosagent/execution-sandbox). */

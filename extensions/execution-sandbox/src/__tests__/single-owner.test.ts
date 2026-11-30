@@ -2,7 +2,7 @@
 // calls a provider's lifecycle methods. A string scan with an explicit
 // allowlist (the plan's stated fallback to a type-aware scan): any receiver
 // whose name ends in "provider" (any case) calling create/hibernate/restore/
-// destroy/snapshot outside the allowed files fails. The contract kit is
+// destroy/snapshot/deleteSnapshot outside the allowed files fails. The contract kit is
 // allowed because it exercises providers directly by design; the fake is the
 // provider itself.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -22,10 +22,14 @@ const ALLOWED = new Set([
   // The credential-proxy decorator (plan 08 Wave 4): a pass-through that binds after create and
   // restore and destroys a box whose bind failed; the manager is still its only caller.
   'extensions/execution-sandbox/src/credential-proxy.ts',
+  // The egress guard (plan sandbox-closeout T4): a pass-through that refuses egress `none` boxes
+  // without the operator's opt-in; the manager is still its only caller.
+  'extensions/execution-sandbox/src/egress-guard.ts',
   // The kit's proxy case drives a provider directly, like conformance.ts.
   'extensions/execution-sandbox/src/conformance-proxy.ts',
 ]);
-const LIFECYCLE = /\b\w*provider\??\.(create|hibernate|restore|destroy|snapshot)\s*\??\.?\(/i;
+const LIFECYCLE =
+  /\b\w*provider\??\.(create|hibernate|restore|destroy|snapshot|deleteSnapshot)\s*\??\.?\(/i;
 
 function walk(dir: string): string[] {
   const out: string[] = [];
@@ -40,7 +44,7 @@ function walk(dir: string): string[] {
 }
 
 describe('single owner of provider lifecycle calls (plan 08 S4)', () => {
-  it('only manager.ts (and the contract kit) call create/hibernate/restore/destroy/snapshot on a provider', () => {
+  it('only manager.ts (and the contract kit) call create/hibernate/restore/destroy/snapshot/deleteSnapshot on a provider', () => {
     const offenders: string[] = [];
     for (const dir of SCAN) {
       for (const file of walk(dir)) {

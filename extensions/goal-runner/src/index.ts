@@ -276,7 +276,7 @@ export class GoalRunner {
     this.judgeCheck = config.judgeCheck;
     this.sleep = config.sleepFn ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.execAcceptanceCheck = config.execAcceptanceCheck;
-    this.ws = new GoalWorkspaceHooks(config.workspace, config.logger);
+    this.ws = new GoalWorkspaceHooks(config.workspace, config.logger, this.store);
   }
 
   /**

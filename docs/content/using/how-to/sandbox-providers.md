@@ -5,7 +5,7 @@ kind: how-to
 audience: user
 slug: sandbox-providers
 time: 15 min
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 Six cloud providers can run a goal's workspace. None has been run against its real vendor yet, and two of them cannot filter network egress at all. This page tells you which keys to set, what each provider refuses by design, and how to run the live check before you trust one. The flow itself is in [Run goals in a cloud sandbox](sandboxes.md).
@@ -80,12 +80,12 @@ The Sandboxes page shows the same notes in the provider cell: "egress: not enfor
 
 ## Modal {#modal}
 
-- Keys: `tokenId`, `tokenSecret`, `app`, `environment`, `template`, `snapshotTtlHours`, `gpu`.
+- Keys: `tokenId`, `tokenSecret`, `app`, `environment`, `template`, `snapshotTtlHours`, `snapshotOnExecEnd`, `gpu`.
 - Hibernate takes a filesystem snapshot and ends the box. A restore starts a new box from the image, so the provider id changes.
 - GPU is supported. A box lives at most 24 h (from Modal's docs, not the SDK).
 - No deny list exists on Modal. An `open` plan runs as an IPv4 allowlist of about 40 or more CIDRs, with IPv6 blocked.
-- A host allowlist and a CIDR allowlist together are refused: how Modal combines them is not documented.
-- Not done: an automatic snapshot at the end of each command. It needs a post-command hook in the lifecycle manager.
+- A host allowlist and a CIDR allowlist together are refused, and so is a CIDR deny under an allowlist (`unsupported`, `extensions/execution-modal/src/map.ts`, `__tests__/map.test.ts`): Modal cannot carve it out.
+- Modal snapshots the filesystem after every command by default (`snapshotOnExecEnd: true`), because its idle backstop terminates a box with no warning. The cost is one snapshot per command and a short delay; set it to `false` to snapshot only on hibernate (`packages/wiring/src/__tests__/sandbox-checkpoint-wiring.test.ts`).
 - Unverified: whether the allowlist size is capped, whether the CIDR allowlist also blocks IPv6 and DNS, and whether Modal's default box backend (V2) enforces `blockNetwork`, allowlists and the idle timeout.
 - A host `MODAL_SERVER_URL` can still redirect the key: the SDK offers no way to override it.
 
@@ -95,9 +95,10 @@ The Sandboxes page shows the same notes in the provider cell: "egress: not enfor
 - The adapter binds the SDK's `.v0` client, because the v2 client cannot stop or archive a Linux box. If Daytona retires v0, the adapter needs a rewrite.
 - Hibernate is a stop that keeps the disk. With `hibernate: memory` a box pauses only if it reports class `linux-vm`.
 - Output arrives as one chunk after the command ends, and stdin is not supported.
-- Archiving keeps Daytona's own 7-day default: Ethos does not derive it from `retainHours`.
-- Storage cost while a box is stopped is not priced.
-- Unverified: that `us` and `eu` are the real region ids, a cap on the allowlist (an `open` plan is about 47 CIDRs, and a rejection fails closed), `domainAllowList` enforcement, and whether `result` includes stderr. An IPv6 deny entry is not applied to the IPv4 list.
+- A stopped box is archived after `retainHours` (at most 30 days); with no retention Daytona's 7-day default applies (`extensions/execution-daytona/src/__tests__/archive.test.ts`).
+- Storage while a box is stopped is billed by Daytona (about $0.026 per 10 GiB-day) and is shown as unpriced, not counted.
+- A hostname allowlist and an IPv6 entry are refused, not run as block-all (`__tests__/map.test.ts`).
+- Unverified: that `us` and `eu` are the real region ids, a cap on the allowlist (an `open` plan is about 47 CIDRs, and a rejection fails closed), `domainAllowList` enforcement, whether `result` includes stderr, and whether a restore with an allowlist lifts a box created blocked.
 
 ## Vercel {#vercel}
 

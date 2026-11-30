@@ -24,6 +24,7 @@ import {
   type SandboxSpec,
 } from '@ethosagent/types';
 import { describe, it } from 'vitest';
+import { closeoutCases } from './conformance-closeout';
 import { type ConformanceProxyOptions, proxySecretNeverInside } from './conformance-proxy';
 import { egressPlan, isCidr, overlapsMetadataFloor } from './egress';
 import { SandboxWorkspaceLostError } from './errors';
@@ -56,14 +57,19 @@ export interface ConformanceOptions {
   egressProbe?: { blockedUrl: string; allowedHost: string; allowedUrl: string };
   /** Hosts with an echo endpoint for `proxy-secret-never-inside`; required when `live`. */
   proxy?: ConformanceProxyOptions;
+  /** The provider has the fake's `curl`; enables `restore-applies-changed-egress` when not `live`. */
+  fakeNetwork?: boolean;
 }
 
+// The ledger contract suite is a vitest kit like this file, so it ships from this
+// entry, not `./testing`, which wiring bundles into the CLI.
+export { ledgerPortSuite } from './ledger-port-suite';
 export type { ConformanceProxyOptions };
 
 export interface ConformanceCase {
   name: string;
   /** False when the provider's capabilities (or the options) make the case inapplicable. */
-  when(capabilities: SandboxCapabilities): boolean;
+  when(capabilities: SandboxCapabilities, provider?: SandboxProvider): boolean;
   run(): Promise<void>;
 }
 
@@ -675,7 +681,17 @@ export function sandboxProviderConformanceCases(
         },
       ),
   };
-  return [...cases, ...seedCases, proxyCase];
+  const closeout = closeoutCases({
+    make: makeProvider,
+    live: opts.live,
+    fakeNetwork: opts.fakeNetwork === true,
+    ...(opts.egressProbe ? { probe: opts.egressProbe } : {}),
+    spec: (egress) => ({ ...boxSpec(randomUUID()), ...(egress ? { egress } : {}) }),
+    fail: (name, msg) => {
+      throw new SandboxConformanceError(name, msg);
+    },
+  });
+  return [...cases, ...seedCases, proxyCase, ...closeout];
 }
 
 /**
@@ -689,12 +705,12 @@ export function runSandboxProviderConformance(
   title = 'sandbox provider conformance',
 ): void {
   const cases = sandboxProviderConformanceCases(makeProvider, opts);
-  let capabilities: SandboxCapabilities | undefined;
+  let probed: SandboxProvider | undefined;
   describe(title, () => {
     for (const c of cases) {
       it(c.name, async (ctx) => {
-        capabilities ??= (await makeProvider()).capabilities;
-        if (!c.when(capabilities)) {
+        probed ??= await makeProvider();
+        if (!c.when(probed.capabilities, probed)) {
           ctx.skip();
           return;
         }

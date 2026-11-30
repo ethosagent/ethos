@@ -13,6 +13,7 @@
 //      posture refuses with `probe-failed` and the manager build refuses by name. Otherwise the
 //      runtime holds a `providerView` whose capabilities are `effectiveCapabilities`.
 //
+// The probe runs over `withEgressGuard` (pinned by `__tests__/sandbox-egress-guard.test.ts`).
 // Pinned by `__tests__/sandbox-trust-gate.test.ts` and `__tests__/sandbox-probe-wiring.test.ts`.
 
 import {
@@ -22,6 +23,7 @@ import {
   sandboxProviderFactoryConfig,
 } from '@ethosagent/config';
 import {
+  acceptsUnfilteredEgress,
   declaredKey,
   effectiveCapabilities,
   type ProviderProbeResult,
@@ -29,6 +31,7 @@ import {
   providerView,
   type SandboxLedgerPort,
   storedProbeFor,
+  withEgressGuard,
 } from '@ethosagent/execution-sandbox';
 import type {
   Logger,
@@ -109,7 +112,11 @@ export async function buildSandboxProvider(
       d.logger.info('sandbox provider: running the startup capability probe', { name, version });
       probe = await probeOnce({
         ledger,
-        provider: built,
+        // The guard first: an egress `none` provider gets no probe box without its opt-in, so the
+        // probe fails closed and the provider is not offered (egress-guard.ts).
+        provider: withEgressGuard(built, {
+          acceptUnfiltered: acceptsUnfilteredEgress(d.cfg.providers[name]),
+        }),
         stored: probe,
         options: { version, logger: d.logger, available },
       });

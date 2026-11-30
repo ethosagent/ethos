@@ -58,6 +58,7 @@ export function createMockE2B(opts: { gitRemotes?: Record<string, FakeGitRemote>
     egress: 'cidr+domain',
     // E2B's egress proxy, simulated: `updateNetwork` rules become the fake's provider-side rules.
     credentialProxy: true,
+    deleteSnapshot: true,
     ...(opts.gitRemotes ? { gitRemotes: opts.gitRemotes } : {}),
   });
   const calls: MockCall[] = [];
@@ -182,6 +183,13 @@ export function createMockE2B(opts: { gitRemotes?: Record<string, FakeGitRemote>
       if (!snap) throw new Error('mock fake has no snapshot');
       const r = await snap(h(id), null);
       return { snapshotId: r.snapshotRef, names: [] };
+    },
+    async deleteSnapshot(snapshotId) {
+      log('deleteSnapshot', snapshotId);
+      // The SDK answers `false` for an unknown snapshot rather than throwing (d.ts:10724).
+      const known = fake.control.snapshotRefs().includes(snapshotId);
+      await fake.deleteSnapshot?.(snapshotId);
+      return known;
     },
     async updateNetwork(id, network) {
       log('updateNetwork', id, network);

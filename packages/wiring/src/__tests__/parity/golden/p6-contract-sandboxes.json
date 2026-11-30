@@ -809,6 +809,15 @@
                     ],
                     "type": "string"
                   },
+                  "egressDeny": {
+                    "enum": [
+                      "none",
+                      "cidr",
+                      "domain",
+                      "cidr+domain"
+                    ],
+                    "type": "string"
+                  },
                   "egressLive": {
                     "type": "boolean"
                   },
@@ -930,6 +939,15 @@
                     "enum": [
                       "none",
                       "onoff",
+                      "cidr",
+                      "domain",
+                      "cidr+domain"
+                    ],
+                    "type": "string"
+                  },
+                  "egressDeny": {
+                    "enum": [
+                      "none",
                       "cidr",
                       "domain",
                       "cidr+domain"

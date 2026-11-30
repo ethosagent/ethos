@@ -52,6 +52,7 @@ export function agentcoreCapabilities(opts: {
     snapshotTtlMs: null,
     snapshot: false,
     egress: (opts.networkMode ?? AGENTCORE_DEFAULT_NETWORK_MODE) === 'SANDBOX' ? 'onoff' : 'none',
+    egressDeny: 'none',
     egressLive: false,
     stdin: false,
     ports: 'none',

@@ -10,7 +10,9 @@
 //     src/retention.ts) sets `retain_until` from the LIVE `retainHours`
 //     (`sandbox-policy.ts`) and destroys, hibernates or keeps the box;
 //   - computeCostUsd: the workspace's compute spend, added to the goal's
-//     LLM spend against `maxCostUsd` (plan 07 D14).
+//     LLM spend against `maxCostUsd` (plan 07 D14);
+//   - activeSeconds: the workspace's active time, reported with it in the goal's
+//     `usage` event (`GoalWorkspaceHooks.recordUsage`).
 // A goal that never ran a sandboxed command has no row, and every call is a
 // no-op. Every lifecycle call goes through the manager (plan 08 S4). Pinned by
 // `__tests__/goal-workspace-port.test.ts`.
@@ -60,6 +62,11 @@ export function createSandboxGoalPort(
       const key = keyOf(goalId);
       const m = rt.managers().find((x) => x.row(key)?.provider === x.providerName);
       return m ? m.workspaceCostUsd(key) : 0;
+    },
+    activeSeconds(goalId) {
+      const key = keyOf(goalId);
+      const m = rt.managers().find((x) => x.row(key)?.provider === x.providerName);
+      return m ? m.activeSeconds(key) : 0;
     },
   };
 }

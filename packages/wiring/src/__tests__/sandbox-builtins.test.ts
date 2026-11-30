@@ -164,6 +164,20 @@ describe('providerHealthNotes (doctor and sandboxes.health)', () => {
       /egress NOT enforced/,
     );
   });
+  it('says Daytona storage while stopped or archived is billed and not counted (compute health note, plan T11)', () => {
+    const d = {
+      name: 'daytona',
+      capabilities: caps('cidr+domain'),
+      offered: true,
+      liveVerified: true,
+    };
+    expect(providerHealthNotes(d, undefined)).toEqual([
+      expect.stringMatching(
+        /storage while stopped or archived is billed by Daytona and not counted/,
+      ),
+    ]);
+    expect(providerHealthNotes({ ...d, name: 'modal' }, undefined)).toEqual([]);
+  });
   it('is empty for an offered, verified provider that controls egress', () => {
     const e = { name: 'e2b', capabilities: caps('cidr+domain'), offered: true, liveVerified: true };
     expect(providerHealthNotes(e, undefined)).toEqual([]);

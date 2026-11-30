@@ -3,7 +3,7 @@ title: "config.yaml: sandbox provider keys"
 description: "config.yaml execution.sandbox.providers.<name>.* keys for the six sandbox providers, with defaults, capabilities and egress outcomes."
 kind: reference
 audience: user
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 ## Synopsis {#synopsis}
@@ -37,6 +37,7 @@ Every key below is `execution.sandbox.providers.<name>.<field>`. "Unset" means t
 | `environment` | text | unset | The Modal environment. |
 | `template` | template | unset | A registry image. Unset starts `debian:bookworm-slim` with the seed tools. |
 | `snapshotTtlHours` | number, 1 to 8760 | `720` | Hours a filesystem snapshot lives on Modal. |
+| `snapshotOnExecEnd` | boolean | `true` | Snapshot the filesystem after every command ends, so a box that Modal's idle backstop terminates restores from its last command. Costs one snapshot per command (image storage until `snapshotTtlHours`) and a short delay. `false` snapshots only on hibernate. Applies at gateway restart. Off means files written since the last hibernate are lost if Modal terminates the box. Enforced by `checkpointOnExecEnd` in `composeSandbox` (`packages/wiring/src/compose-sandbox.ts`), `ExecEndCheckpoints` (`extensions/execution-sandbox/src/checkpoint.ts`); pinned by `packages/wiring/src/__tests__/sandbox-checkpoint-wiring.test.ts`. A plugin provider checkpoints only when its own field of this name is set. |
 | `gpu` | text | unset | A GPU spec such as `T4` or `A100:2`. |
 
 ### daytona {#daytona}
@@ -45,6 +46,8 @@ Every key below is `execution.sandbox.providers.<name>.<field>`. "Unset" means t
 |---|---|---|---|
 | `target` | enum `us`, `eu` | unset | Region. The values are unverified: no `.d.ts` lists them. |
 | `hibernate` | enum `filesystem`, `memory` | `filesystem` | `memory` pauses the box only when it reports a `linux-vm` class; otherwise it stops and reports a filesystem hibernate. |
+
+There is no archive key. Daytona moves a stopped box to cold storage after `execution.sandbox.retainHours` (`autoArchiveInterval`, rounded up to minutes, at most 30 days); with no retention Daytona's own 7 days apply (`createOptsFor`, `extensions/execution-daytona/src/map.ts`; `__tests__/archive.test.ts`). Storage while stopped or archived is billed by Daytona at about $0.026 per 10 GiB-day and is reported as unpriced, not counted (`ComputeRate.unpricedWhileHibernated`, `packages/pricing/src/compute.ts`).
 
 ### vercel {#vercel}
 
@@ -92,12 +95,15 @@ A provider never runs a plan it cannot enforce, the cloud metadata deny floor in
 
 | Provider | Runs | Refused |
 |---|---|---|
-| modal | silent and block; hosts; CIDRs; `open` as an IPv4 allowlist minus the metadata floor and any IPv4 deny (IPv6 stays blocked) | `open` with a hostname deny; hosts and CIDRs together |
-| daytona | every plan; a hostname allowlist or deny becomes block-all; `open` is IPv4 minus the floor | nothing |
-| vercel | every plan; the floor is always in `subnets.deny` | `open` with a hostname deny |
+| e2b | silent and block; hosts, CIDRs and both together; a hostname deny runs blocked, `honoured: false` | a CIDR deny under an allowlist (`unsupported`) |
+| modal | silent and block; hosts; CIDRs; `open` as an IPv4 allowlist minus the metadata floor and any IPv4 deny (IPv6 stays blocked); a hostname deny runs blocked, `honoured: false` | a CIDR deny under an allowlist; hosts and CIDRs together |
+| daytona | silent and block; CIDRs, with any CIDR deny subtracted; `open` is IPv4 minus the floor; a hostname deny runs blocked, `honoured: false` | a hostname allowlist; an IPv6 entry (never narrowed to block-all) |
+| vercel | every plan; the floor is always in `subnets.deny`; a CIDR deny under an allowlist is `subnets.deny` | nothing (a hostname deny runs blocked, `honoured: false`) |
 | agentcore, SANDBOX | every plan; `open` runs as no network | nothing |
 | agentcore, PUBLIC or VPC | every plan, only with `acceptUnfilteredEgress: true` (a warning is logged) | every plan without it (`checkEgress`, `extensions/execution-agentcore/src/map.ts`) |
 | fly-machines | every plan, only with `acceptUnfilteredEgress: true` (a warning is logged) | every plan, block included, without it (`assertEgress`, `extensions/execution-fly-machines/src/map.ts`) |
+
+A hostname deny agrees with the plan in both directions: under an allowlist it is dropped when redundant, otherwise the plan runs blocked and says why (`egressPlan`, `extensions/execution-sandbox/src/egress.ts`; the `egressDeny` capability is `cidr` on e2b, modal, daytona and vercel). The refusals are `SandboxProviderError('unsupported')` from each adapter's `map.ts`, rule E1. A refusal shows in the tool result and never runs a wider plan. E2B and Daytona re-apply the spec's egress on restore (`extensions/execution-e2b/src/__tests__/restore-egress.test.ts`).
 
 The IPv4 subtraction behind Modal and Daytona `open` is `subtractV4` and `v4RangeToCidrs` in [extensions/execution-sandbox/src/cidr.ts](https://github.com/ethosagent/ethos/blob/main/extensions/execution-sandbox/src/cidr.ts), pinned by `extensions/execution-sandbox/src/__tests__/cidr.test.ts`.
 

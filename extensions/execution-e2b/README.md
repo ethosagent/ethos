@@ -33,6 +33,7 @@ This package is a thin `SandboxProvider` (packages/types/src/sandbox-provider.ts
 | `snapshot` | `true` | `createSnapshot` (filesystem only), then `Sandbox.create(snapshotId)`. |
 | `snapshotTtlMs` | `null` | E2B snapshots persist until deleted. |
 | `egress` | `cidr+domain` | `network.allowOut` takes CIDRs and hostnames; `denyOut: ['0.0.0.0/0']` closes the rest. |
+| `egressDeny` | `cidr` | `denyOut` takes CIDRs only (d.ts:3198: domain names are not supported for deny rules). `egressPlan` therefore turns a hostname deny into block, `honoured: false` (`extensions/execution-sandbox/src/egress.ts`, `__tests__/egress.test.ts` "egressPlan: egressDeny"). |
 | `stdin` | `true` | Background command, `sendStdin`, `closeStdin`, `wait`. |
 | `idleBackstop` | `pause` | `lifecycle: { onTimeout: 'pause', autoResume: false }`, `timeoutMs` = backstop. |
 | `regions` | `unpinnable`, or `operator` with a `domain` | `SandboxOpts` has no region field. |
@@ -58,7 +59,11 @@ Archcheck layer `extensions`; imports `@ethosagent/types`, `zod` and `e2b`. Wiri
 
 - E2B lets an `allowOut` entry beat a `denyOut` entry, so the cloud-metadata deny floor would lose to an allowed CIDR that overlaps it (`169.254.0.0/16`, `0.0.0.0/0`, `::/0`, `100.64.0.0/10`, which holds `100.100.100.200`) or to a metadata hostname. `egressPlan` refuses any such plan before it reaches `networkFor`: the box gets no egress, `honoured: false`, and the reason names the entry (`floorBreach`, extensions/execution-sandbox/src/egress.ts). Pinned by the kit case `egress-floor-never-allowed` and `__tests__/map.test.ts` ("the metadata floor stays closed").
 
-Limitations: a `*.` hostname allow entry is not matched against the metadata hostnames, and the floor is a CIDR deny, so a hostname that resolves into the floor is refused only when it is a known metadata name (`isCloudMetadataHost`, @ethosagent/safety-network). `E2B_SANDBOX_URL` (deprecated) in the host env still overrides the per-box URL. E2B snapshots never expire and the port has no snapshot-delete method, so seed snapshots accumulate on the E2B account until deleted there. `memoryMb` is not sent: E2B sizes memory by template. A command without `timeoutMs` gets the SDK's 60 s default. A restore of a box paused by another process reports `processesPreserved: false`.
+- A deny entry beyond the metadata floor under an allowlist is refused (`unsupported`, naming the entry), because an allowed entry beats a denied one on E2B and the deny would not apply: `assertNoCarvedDeny` (src/map.ts), `__tests__/map.test.ts`.
+- A mixed hostname-plus-CIDR allowlist sends both lists in `allowOut` (`networkFor`, src/map.ts; `__tests__/map.test.ts`).
+- `restore` re-applies the spec's egress with `updateNetwork` right after `connect` (a box resumes with the config it was paused with); a plan the adapter refuses fails before any call, a failing `updateNetwork` rejects the restore, and the credential proxy then rebinds on top: `restore` (src/index.ts), `__tests__/restore-egress.test.ts`.
+
+Limitations: a `*.` hostname allow entry is not matched against the metadata hostnames, and the floor is a CIDR deny, so a hostname that resolves into the floor is refused only when it is a known metadata name (`isCloudMetadataHost`, @ethosagent/safety-network). `E2B_SANDBOX_URL` (deprecated) in the host env still overrides the per-box URL. E2B snapshots never expire on their own; `deleteSnapshot` (`Sandbox.deleteSnapshot`, d.ts:10724) removes one and resolves for an unknown id (`__tests__/delete-snapshot.test.ts`). `memoryMb` is not sent: E2B sizes memory by template. A command without `timeoutMs` gets the SDK's 60 s default. A restore of a box paused by another process reports `processesPreserved: false`.
 
 ## Testing
 

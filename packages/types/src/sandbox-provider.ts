@@ -11,9 +11,10 @@
 // Frozen schema: ARCHITECTURE.md §VII roster row "Sandbox provider contract" and
 // §IX `frozen_schemas.sandbox_provider`. The drift gate is
 // `packages/types/src/__tests__/sandbox-provider-method-count.test.ts`: it pins
-// the ten required methods, the five optional ones and the sixteen capability
-// fields against both this file and the manifest. A new method or capability
-// flag must be optional, or it breaks every plugin provider.
+// the ten required methods, the six optional ones, the sixteen required capability
+// fields and the one optional capability field (`egressDeny`) against both this
+// file and the manifest. A new method or capability flag must be optional, or it
+// breaks every plugin provider.
 
 import type { ExecChunk } from './execution';
 import type { Logger } from './logger';
@@ -64,6 +65,16 @@ export interface SandboxCapabilities {
    * @ethosagent/execution-sandbox credential-proxy.ts).
    */
   credentialProxy: boolean;
+  /**
+   * What the provider can deny, as `egress` says what it can allow (sandbox closeout, §VI
+   * Substantive amendment, PENDING MAINTAINER APPROVAL). Absent reads as `egress`, today's
+   * behaviour. Enforced by `egressPlan` (@ethosagent/execution-sandbox egress.ts, `denyShortfall`),
+   * which downgrades a plan whose deny entries this cannot express to `block` with
+   * `honoured: false` (`egress.test.ts`, "egressPlan: egressDeny"), and by `effectiveCapabilities`
+   * (probe.ts, `clampEgressDeny`), which clamps it to the effective `egress`
+   * (`probe.test.ts`, "egressDeny clamp").
+   */
+  egressDeny?: 'none' | 'cidr' | 'domain' | 'cidr+domain';
 }
 
 /** The egress the manager asks a provider to enforce for one box. */
@@ -98,6 +109,14 @@ export interface SandboxSpec {
   backstopIdleMs: number;
   /** Start from a seed snapshot; set only when `capabilities.snapshot` is true. */
   fromSnapshot?: string;
+  /**
+   * A provider with a colder storage tier may move a stopped box there after this long (sandbox
+   * closeout amendment). Absent: the provider default applies. `boxSpec` (@ethosagent/execution-sandbox
+   * box-spec.ts) copies it from the manager's `spec.archiveAfterMs`, which composeSandbox
+   * (packages/wiring compose-sandbox.ts) derives from `execution.sandbox.retainHours`; pinned by
+   * `box-spec.test.ts` and `sandbox-checkpoint-wiring.test.ts`.
+   */
+  archiveAfterMs?: number;
 }
 
 /** A provider's reference to one box. */
@@ -185,6 +204,13 @@ export interface SandboxProvider {
     egress: EgressPlan,
     rules: readonly CredentialProxyRule[],
   ): Promise<void>;
+  /**
+   * Present when `capabilities.snapshot` is true (sandbox closeout amendment, PENDING MAINTAINER
+   * APPROVAL). Deletes a snapshot made by `snapshot()` or `hibernate()`. Idempotent: an unknown or
+   * already-deleted ref resolves. `SandboxLifecycleManager` is its only caller
+   * (@ethosagent/execution-sandbox manager.ts); `single-owner.test.ts` scans for the call.
+   */
+  deleteSnapshot?(snapshotRef: string): Promise<void>;
 }
 
 export type SandboxProviderErrorCode =

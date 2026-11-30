@@ -1,6 +1,11 @@
 // Pure mappings (plan 08 Task 2.1): capabilities, the egress plan as Modal's network fields,
 // create options, and the error map. No client, no network.
-import { METADATA_DENY, overlapsMetadataFloor, parseV4 } from '@ethosagent/execution-sandbox';
+import {
+  egressPlan,
+  METADATA_DENY,
+  overlapsMetadataFloor,
+  parseV4,
+} from '@ethosagent/execution-sandbox';
 import { type EgressPlan, SandboxProviderError } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import {
@@ -38,6 +43,7 @@ describe('modalCapabilities', () => {
       snapshotTtlMs: 30 * 24 * 3_600_000,
       snapshot: true,
       egress: 'cidr+domain',
+      egressDeny: 'cidr',
       egressLive: false,
       stdin: true,
       ports: 'none',
@@ -216,5 +222,14 @@ describe('toProviderError', () => {
     const own = new SandboxProviderError('quota', true, 'x');
     expect(toProviderError(own)).toBe(own);
     expect(toProviderError('plain').code).toBe('unknown');
+  });
+});
+
+describe('modalCapabilities egressDeny (E1)', () => {
+  it("declares egressDeny 'cidr', so a hostname deny downgrades at plan time", () => {
+    const caps = modalCapabilities({ snapshotTtlMs: 1 });
+    expect(caps.egressDeny).toBe('cidr');
+    const plan = egressPlan({ allow: ['*'], deny: ['x.com'] }, caps);
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
   });
 });

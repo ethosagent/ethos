@@ -1,6 +1,6 @@
 import type { SandboxCapabilities } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { egressPlan, isCidr, METADATA_DENY } from '../egress';
+import { denyBeyondFloor, egressPlan, isCidr, METADATA_DENY } from '../egress';
 
 type Flag = SandboxCapabilities['egress'];
 const caps = (egress: Flag) => ({ egress });
@@ -247,4 +247,99 @@ describe('egressPlan — an allow entry overlapping the metadata floor (plan 08 
 
   // The overlap function's own cases (both nesting directions, every IPv6 spelling) live with
   // it: packages/safety/network/src/__tests__/cloud-metadata.test.ts ("cidrOverlapsMetadata").
+});
+
+describe('egressPlan: egressDeny (sandbox closeout, rule E1)', () => {
+  const denyCidr = { egress: 'cidr+domain', egressDeny: 'cidr' } as const;
+
+  it('a hostname deny on egressDeny cidr → block, not honoured, the reason names the hostname', () => {
+    const plan = egressPlan({ deny: ['evil.example'] }, denyCidr);
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+    expect(plan.reason).toMatch(/evil\.example/);
+  });
+
+  it('the same deny without egressDeny reads as egress → open, honoured', () => {
+    expect(egressPlan({ allow: ['*'], deny: ['evil.example'] }, caps('cidr+domain'))).toMatchObject(
+      { mode: 'open', honoured: true },
+    );
+    expect(egressPlan({ deny: ['evil.example'] }, caps('cidr+domain'))).toMatchObject({
+      mode: 'open',
+      honoured: true,
+    });
+  });
+
+  it('an open plan with a hostname deny on egressDeny cidr is refused', () => {
+    const plan = egressPlan({ allow: ['*'], deny: ['evil.example'] }, denyCidr);
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+    expect(plan.reason).toMatch(/evil\.example/);
+  });
+
+  it('an open plan with only CIDR denies on egressDeny cidr stays open', () => {
+    expect(egressPlan({ allow: ['*'], deny: ['10.0.0.0/8'] }, denyCidr)).toMatchObject({
+      mode: 'open',
+      honoured: true,
+    });
+  });
+
+  it('an allowlist with a CIDR deny on egressDeny none is refused', () => {
+    const plan = egressPlan(
+      { allow: ['example.org'], deny: ['10.0.0.0/8'] },
+      { egress: 'cidr+domain', egressDeny: 'none' },
+    );
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+    expect(plan.reason).toMatch(/10\.0\.0\.0\/8/);
+  });
+
+  it('(b′) an allowlist with a disjoint hostname deny on egressDeny cidr is honoured, the deny is the floor only', () => {
+    const plan = egressPlan({ allow: ['github.com'], deny: ['evil.example'] }, denyCidr);
+    expect(plan).toMatchObject({ mode: 'allowHosts', honoured: true });
+    expect(plan.deny).not.toContain('evil.example');
+    expect(plan.deny).toEqual([...METADATA_DENY]);
+  });
+
+  it('(b′) a hostname deny inside a wildcard allow is refused, naming the entry', () => {
+    const plan = egressPlan({ allow: ['*.github.com'], deny: ['gist.github.com'] }, denyCidr);
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+    expect(plan.reason).toMatch(/gist\.github\.com/);
+  });
+
+  it('(b′) a wildcard hostname deny that covers an allowed host is refused', () => {
+    const plan = egressPlan({ allow: ['api.github.com'], deny: ['*.github.com'] }, denyCidr);
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+  });
+
+  it('(b′) an allowlist with a CIDR entry keeps every hostname deny a refusal', () => {
+    const plan = egressPlan(
+      { allow: ['github.com', '140.82.112.0/20'], deny: ['evil.example'] },
+      denyCidr,
+    );
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+    expect(plan.reason).toMatch(/evil\.example/);
+  });
+
+  it('an allowlist whose deny entries the provider can express is honoured', () => {
+    expect(egressPlan({ allow: ['example.org'], deny: ['10.0.0.0/8'] }, denyCidr)).toMatchObject({
+      mode: 'allowHosts',
+      honoured: true,
+    });
+  });
+
+  it('egressDeny none refuses an open plan (the metadata floor cannot be denied)', () => {
+    expect(
+      egressPlan({ allow: ['*'] }, { egress: 'cidr+domain', egressDeny: 'none' }),
+    ).toMatchObject({ mode: 'block', honoured: false });
+  });
+});
+
+describe('denyBeyondFloor', () => {
+  const plan = (deny?: string[]) => ({ mode: 'allowCidrs' as const, honoured: true, deny });
+
+  it('is undefined for no deny, or for the metadata floor only', () => {
+    expect(denyBeyondFloor(plan())).toBeUndefined();
+    expect(denyBeyondFloor(plan([...METADATA_DENY]))).toBeUndefined();
+  });
+
+  it('names the first entry beyond the floor', () => {
+    expect(denyBeyondFloor(plan([...METADATA_DENY, '10.1.0.0/16', 'x.com']))).toBe('10.1.0.0/16');
+  });
 });

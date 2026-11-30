@@ -7,6 +7,7 @@ import { GoalOutputModal } from '../components/goals/GoalOutputModal';
 import { useGoalCancel, useGoalResume, useGoalSteer } from '../features/goals/api/mutations';
 import { useGoalDetail } from '../features/goals/api/queries';
 import { GoalAskPanel } from '../features/goals/components/GoalAskPanel';
+import { GoalSpend } from '../features/goals/components/GoalSpend';
 import { useSandboxExists } from '../features/sandboxes/api/queries';
 import { ActivityPanel } from '../features/sandboxes/components/ActivityPanel';
 
@@ -639,7 +640,7 @@ export function GoalDetail() {
         <span>·</span>
         <span>{formatTokens(goal.tokenCount)} tokens</span>
         <span>·</span>
-        <span>{goal.costUsd != null ? `$${goal.costUsd.toFixed(2)}` : '$0.00'}</span>
+        <GoalSpend costUsd={goal.costUsd} events={events} />
         <span>·</span>
         <span>{formatDuration(goal.startedAt, goal.completedAt)} elapsed</span>
       </div>

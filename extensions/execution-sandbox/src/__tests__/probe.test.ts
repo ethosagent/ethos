@@ -185,6 +185,47 @@ describe('effectiveCapabilities', () => {
   });
 });
 
+describe('effectiveCapabilities: egressDeny clamp', () => {
+  const downgradeTo = (effective: 'none' | 'onoff' | 'cidr' | 'domain' | 'cidr+domain') => ({
+    status: 'downgraded' as const,
+    findings: [{ capability: 'egress' as const, declared: 'cidr+domain', effective, reason: 'x' }],
+  });
+  const declared = (egressDeny?: SandboxCapabilities['egressDeny']) =>
+    rig({ claims: { egress: 'cidr+domain', ...(egressDeny ? { egressDeny } : {}) } }).provider
+      .capabilities;
+
+  it.each([
+    ['onoff', 'cidr+domain', 'none'],
+    ['none', 'cidr', 'none'],
+    ['cidr', 'cidr+domain', 'cidr'],
+    ['domain', 'cidr+domain', 'domain'],
+    ['cidr', 'domain', 'none'],
+    ['domain', 'cidr', 'none'],
+    ['cidr+domain', 'cidr', 'cidr'],
+    ['cidr+domain', 'domain', 'domain'],
+  ] as const)('egress downgraded to %s clamps declared egressDeny %s to %s', (eff, deny, want) => {
+    const out = effectiveCapabilities(declared(deny), downgradeTo(eff));
+    expect(out.egressDeny).toBe(want);
+  });
+
+  it('never reports egressDeny wider than the effective egress', () => {
+    const out = effectiveCapabilities(declared('cidr+domain'), downgradeTo('cidr'));
+    expect(out.egress).toBe('cidr');
+    expect(out.egressDeny).toBe('cidr');
+  });
+
+  it('leaves an absent egressDeny absent (it reads as the clamped egress)', () => {
+    const out = effectiveCapabilities(declared(), downgradeTo('onoff'));
+    expect(out.egressDeny).toBeUndefined();
+  });
+
+  it('clamps a declared egressDeny wider than a probe-free egress too', () => {
+    const wide = rig({ claims: { egress: 'cidr', egressDeny: 'cidr+domain' } }).provider
+      .capabilities;
+    expect(effectiveCapabilities(wide, { status: 'passed', findings: [] }).egressDeny).toBe('cidr');
+  });
+});
+
 describe('probeOnce', () => {
   it('re-probes only on a new package version (and after a failure)', async () => {
     const ledger = createMemoryLedger();
