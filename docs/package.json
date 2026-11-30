@@ -19,6 +19,7 @@
     "typecheck": "tsc"
   },
   "dependencies": {
+    "3d-force-graph": "1.80.2",
     "@docusaurus/core": "3.10.1",
     "@docusaurus/faster": "3.10.2",
     "@docusaurus/preset-classic": "3.10.1",
@@ -27,7 +28,8 @@
     "prism-react-renderer": "^2.3.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "sharp": "^0.34.0"
+    "sharp": "^0.34.0",
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@docusaurus/module-type-aliases": "3.10.1",
@@ -36,8 +38,12 @@
     "@docusaurus/types": "3.10.1",
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
+    "@types/three": "0.187.0",
+    "d3-force-3d": "3.0.6",
     "tsx": "^4.23.15",
-    "typescript": "~6.0.2"
+    "typescript": "~6.0.2",
+    "yaml": "2.9.0",
+    "zod": "4.4.3"
   },
   "browserslist": {
     "production": [
