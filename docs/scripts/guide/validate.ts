@@ -1,5 +1,8 @@
 // V1–V15. Each check throws GuideValidationError naming the check, the node or step, and the fix.
-// Nothing here trims or repairs: a breach fails the build and the author trims the allowlist.
+// Nothing here trims or repairs. A breach by CURATED input (concepts, allowlisted tools, docs,
+// personalities and extensions, the tour) fails the build. A breach by GENERATED nodes (packages,
+// apps, layers, families) is a warning: the monorepo grows without asking the guide, so those caps
+// must not fail core CI (plan D4). Warnings are returned, printed once by generate-guide.ts.
 import {
   GITHUB_PREFIX,
   type Graph,
@@ -20,16 +23,36 @@ export class GuideValidationError extends Error {
   }
 }
 
+/** Collects a non-fatal finding. Every message names the file and constant to change. */
+export type Warn = (message: string) => void;
+
 export interface Check {
   id: string;
-  run(graph: Graph, sources: GuideSources): void;
+  run(graph: Graph, sources: GuideSources, warn?: Warn): void;
 }
 
+/** Kinds the generator derives from the workspace; their caps warn instead of throwing. */
+const GENERATED_KINDS: readonly NodeKind[] = ['package', 'app', 'layer', 'extension-family'];
+
+/** Edit these in this file (docs/scripts/guide/validate.ts). */
 const CAPS = { nodes: 160, edges: 400, degree: 30 } as const;
 /** Per-source caps from D4. */
-const KIND_CAPS: { label: string; kinds: NodeKind[]; cap: number; trim: string }[] = [
+const KIND_CAPS: {
+  label: string;
+  kinds: NodeKind[];
+  cap: number;
+  trim: string;
+  /** Generated from the workspace: a breach warns (see GENERATED_KINDS). */
+  generated?: true;
+}[] = [
   { label: 'layer', kinds: ['layer'], cap: 12, trim: 'archcheck layers' },
-  { label: 'package and app', kinds: ['package', 'app'], cap: 40, trim: 'workspace packages' },
+  {
+    label: 'package and app',
+    kinds: ['package', 'app'],
+    cap: 40,
+    trim: 'workspace packages',
+    generated: true,
+  },
   {
     label: 'extension and family',
     kinds: ['extension', 'extension-family'],
@@ -196,46 +219,58 @@ export const CHECKS: Check[] = [
   },
   {
     id: 'V8',
-    run(g) {
+    run(g, _s, warn = () => undefined) {
       if (g.nodes.length > CAPS.nodes) {
         throw new GuideValidationError(
           'V8',
-          `nodes: ${g.nodes.length} exceeds the cap of ${CAPS.nodes}; trim an allowlist in docs/guide/guide.config.yaml`,
+          `nodes: ${g.nodes.length} exceeds the cap of ${CAPS.nodes} (CAPS.nodes in docs/scripts/guide/validate.ts); trim an allowlist in docs/guide/guide.config.yaml`,
         );
       }
       if (g.edges.length > CAPS.edges) {
         throw new GuideValidationError(
           'V8',
-          `edges: ${g.edges.length} exceeds the cap of ${CAPS.edges}; trim an allowlist or authored edges`,
+          `edges: ${g.edges.length} exceeds the cap of ${CAPS.edges} (CAPS.edges in docs/scripts/guide/validate.ts); trim an allowlist or authored edges`,
         );
       }
+      const kindOf = new Map(g.nodes.map((n) => [n.id, n.kind]));
       const degree = new Map<string, number>();
       for (const e of g.edges) {
         degree.set(e.source, (degree.get(e.source) ?? 0) + 1);
         degree.set(e.target, (degree.get(e.target) ?? 0) + 1);
       }
       for (const [id, d] of [...degree.entries()].sort()) {
-        if (d > CAPS.degree) {
-          throw new GuideValidationError(
-            'V8',
-            `node "${id}" has ${d} links; the cap is ${CAPS.degree}`,
+        if (d <= CAPS.degree) continue;
+        const kind = kindOf.get(id);
+        if (kind !== undefined && GENERATED_KINDS.includes(kind)) {
+          warn(
+            `${id} ${d} links (cap ${CAPS.degree}; CAPS.degree in docs/scripts/guide/validate.ts; the panel shows 12 rows and "show more")`,
           );
+          continue;
         }
+        throw new GuideValidationError(
+          'V8',
+          `node "${id}" has ${d} links; the cap is ${CAPS.degree} (CAPS.degree in docs/scripts/guide/validate.ts); trim its authored edges in docs/guide/nodes/ or guide.config.yaml`,
+        );
       }
       for (const c of KIND_CAPS) {
         const count = g.nodes.filter((n) => c.kinds.includes(n.kind)).length;
-        if (count > c.cap) {
-          throw new GuideValidationError(
-            'V8',
-            `${c.label} nodes: ${count} exceeds the cap of ${c.cap}; trim ${c.trim}`,
+        if (count <= c.cap) continue;
+        if (c.generated) {
+          warn(
+            `${c.label} nodes ${count} (cap ${c.cap}; KIND_CAPS in docs/scripts/guide/validate.ts)`,
           );
+          continue;
         }
+        throw new GuideValidationError(
+          'V8',
+          `${c.label} nodes: ${count} exceeds the cap of ${c.cap} (KIND_CAPS in docs/scripts/guide/validate.ts); trim ${c.trim}`,
+        );
       }
       const deps = g.edges.filter((e) => e.kind === 'depends-on').length;
       if (deps > DEP_EDGE_CAP) {
         throw new GuideValidationError(
           'V8',
-          `depends-on edges: ${deps} exceeds the cap of ${DEP_EDGE_CAP}`,
+          `depends-on edges: ${deps} exceeds the cap of ${DEP_EDGE_CAP} (DEP_EDGE_CAP in docs/scripts/guide/validate.ts)`,
         );
       }
     },
@@ -386,12 +421,14 @@ export const CHECKS: Check[] = [
   {
     id: 'V15',
     run(g) {
+      // Runs in the docs build only (generate-guide.ts); no root test generates the real repo.
       for (const n of g.nodes) {
         if (!(n.kind === 'package' || n.kind === 'app' || n.kind === 'extension')) continue;
         if (n.summary.startsWith(PLACEHOLDER_SUMMARY)) {
+          const dir = n.meta.find((m) => m.label === 'Dir')?.value;
           throw new GuideValidationError(
             'V15',
-            `${n.kind} node "${n.id}" has the placeholder summary "${n.summary}"; add a description to its package.json`,
+            `${n.kind} node "${n.id}" has the placeholder summary "${n.summary}"; edit ${dir ? `${dir}/package.json` : 'its package.json'} and add a "description" field (one plain sentence, 160 characters or fewer)`,
           );
         }
       }
@@ -399,7 +436,9 @@ export const CHECKS: Check[] = [
   },
 ];
 
-/** Runs V1..V15 in order and throws on the first failure. */
-export function validate(graph: Graph, sources: GuideSources): void {
-  for (const c of CHECKS) c.run(graph, sources);
+/** Runs V1..V15 in order and throws on the first failure. Returns the non-fatal warnings. */
+export function validate(graph: Graph, sources: GuideSources): string[] {
+  const warnings: string[] = [];
+  for (const c of CHECKS) c.run(graph, sources, (m) => warnings.push(m));
+  return warnings;
 }

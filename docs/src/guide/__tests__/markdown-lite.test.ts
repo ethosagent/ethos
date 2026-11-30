@@ -1,7 +1,7 @@
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { markdownLiteIssues } from '../kinds';
+import { isAllowedHref, markdownLiteIssues } from '../kinds';
 import { type MarkdownLink, renderMarkdownLite } from '../markdown-lite';
 
 const Link: MarkdownLink = ({ to, children }) => createElement('a', { href: to }, children);
@@ -76,5 +76,21 @@ describe('markdownLiteIssues', () => {
 
   it('does not flag a heading marker or a bad link that sits inside a code span', () => {
     expect(markdownLiteIssues('see `# not a heading` and `[x](javascript:y)`')).toEqual([]);
+  });
+});
+
+describe('isAllowedHref', () => {
+  it('refuses a `..` segment, which would climb out of /docs', () => {
+    expect(isAllowedHref('/docs/../x')).toBe(false);
+    expect(isAllowedHref('/docs/a/../../x')).toBe(false);
+    expect(isAllowedHref('/docs/a/..')).toBe(false);
+    expect(isAllowedHref('/docs/a/..#frag')).toBe(false);
+    expect(isAllowedHref('/docs/a..b')).toBe(true);
+    expect(isAllowedHref('/docs/getting-started/architecture#x')).toBe(true);
+  });
+
+  it('refuses a `..` segment in a GitHub link too', () => {
+    expect(isAllowedHref('https://github.com/ethosagent/ethos/../../evil/repo')).toBe(false);
+    expect(isAllowedHref('https://github.com/ethosagent/ethos/blob/main/a.md')).toBe(true);
   });
 });

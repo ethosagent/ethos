@@ -115,6 +115,9 @@ export const GITHUB_PREFIX = 'https://github.com/ethosagent/ethos/';
 
 /** A `Link.href`: a docs route (fragment allowed) or a GitHub URL in this repo. */
 export function isAllowedHref(href: string): boolean {
+  // A `..` segment climbs out of /docs (or out of the repo) once a browser normalises the URL.
+  const path = href.split('#')[0] ?? '';
+  if (path.split('/').includes('..')) return false;
   if (href.startsWith(GITHUB_PREFIX)) return href.length > GITHUB_PREFIX.length;
   return /^\/docs\/[A-Za-z0-9._~/#-]*$/.test(href) && !href.includes('//');
 }

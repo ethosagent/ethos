@@ -70,11 +70,18 @@ describe('determinism', () => {
     expect(md).toContain('#### Depends on');
     expect(md).toContain('#### Used by');
   });
-  it('d: the real repo builds inside the caps', async () => {
-    const { generateGuide } = await import('../generate-guide');
-    const out = generateGuide(REPO);
-    expect(out.graph.nodes.length).toBeLessThanOrEqual(160);
-    expect(out.graph.edges.length).toBeLessThanOrEqual(400);
-    expect(generateGuide(REPO).graphTs).toBe(out.graphTs);
-  }, 60_000);
+  // Opt-in only. The real monorepo is NOT part of root `pnpm test`: a package that gains a
+  // dependency must not fail core CI. The docs build is the enforcer: `prebuild` and `typecheck`
+  // run `tsx scripts/generate-guide.ts` on the live repo (V1-V15), and the docs CI job runs both.
+  it.skipIf(!process.env.ETHOS_GUIDE_REAL)(
+    'd: the real repo builds inside the caps',
+    async () => {
+      const { generateGuide } = await import('../generate-guide');
+      const out = generateGuide(REPO);
+      expect(out.graph.nodes.length).toBeLessThanOrEqual(160);
+      expect(out.graph.edges.length).toBeLessThanOrEqual(400);
+      expect(generateGuide(REPO).graphTs).toBe(out.graphTs);
+    },
+    60_000,
+  );
 });

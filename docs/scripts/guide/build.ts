@@ -142,9 +142,35 @@ const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const sorted = <T>(a: T[], key: (t: T) => string) => [...a].sort((x, y) => cmp(key(x), key(y)));
 const tree = (path: string): Link['href'] => `${GITHUB}tree/main/${path}`;
 
+/**
+ * Cut on a word boundary and end with an ellipsis, so a clip never stops mid-word or leaves an
+ * open code span. A single word longer than the limit is the only case that is cut hard.
+ */
 function clip(text: string, max: number): string {
   const t = text.trim().replace(/\s+/g, ' ');
-  return t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`;
+  if (t.length <= max) return t;
+  let cut = t.slice(0, max - 1);
+  if (t[max - 1] !== ' ') {
+    const space = cut.lastIndexOf(' ');
+    if (space > 0) cut = cut.slice(0, space);
+  }
+  // An odd number of backticks means the cut is inside a code span: drop back to before it.
+  if ((cut.match(/`/g) ?? []).length % 2 === 1) {
+    const tick = cut.lastIndexOf('`');
+    if (tick > 0) cut = cut.slice(0, tick);
+  }
+  cut = cut
+    .trimEnd()
+    .replace(/[,;:\-\u2013\u2014(]+$/, '')
+    .trimEnd();
+  return `${cut}\u2026`;
+}
+
+/** Capitalise a sentence that starts with a plain word; leave `@scope/name`, `a-b` and `a/b` alone. */
+function capFirst(text: string): string {
+  const t = text.trim();
+  const first = t.split(/\s/)[0] ?? '';
+  return /^[a-z][A-Za-z]*[,.:;]?$/.test(first) ? t.charAt(0).toUpperCase() + t.slice(1) : t;
 }
 
 function globToRegExp(glob: string): RegExp {
@@ -339,14 +365,15 @@ export function build(src: GuideSources): Graph {
   const usedLayers = new Set([...unitLayers.values()].flatMap((m) => [...m.keys()]));
   for (const l of sorted(keptLayers, (x) => x.layer)) {
     if (!usedLayers.has(l.layer)) continue;
+    const statement = capFirst(l.statement);
     nodes.push(
       node({
         id: ids.layer(l.layer),
         kind: 'layer',
         title: l.layer.charAt(0).toUpperCase() + l.layer.slice(1).replaceAll('-', ' '),
         subtitle: l.layer,
-        summary: clip(l.statement, 160),
-        body: bodyFor(l.statement, 160, 1200),
+        summary: clip(statement, 160),
+        body: bodyFor(statement, 160, 1200),
         docs: cfg.layerDocs ?? null,
         links: [],
         source: {
@@ -378,7 +405,7 @@ export function build(src: GuideSources): Graph {
         links: [],
         source: { label: 'View source on GitHub', href: tree(p.dir) },
         meta: [
-          { label: 'Version', value: p.version },
+          ...(p.version === '0.0.0' ? [] : [{ label: 'Version', value: p.version }]),
           ...(layer ? [{ label: 'Layer', value: layer.layer }] : []),
           { label: 'Dir', value: p.dir },
         ],

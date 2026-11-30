@@ -1,6 +1,6 @@
 {
   "name": "@ethosagent/storage-fs",
-  "description": "Storage implementations: FsStorage on disk, an in-memory twin for tests, ScopedStorage with default-deny paths, and env and scoped secrets resolvers.",
+  "description": "Storage implementations: FsStorage on disk, an in-memory twin for tests, ScopedStorage for path-scoped access, and env and scoped secrets resolvers.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

@@ -191,6 +191,41 @@ describe('V8 caps', () => {
     expect(e.message).toMatch(/tool/);
   });
 });
+describe('V8 generated nodes warn instead of throwing', () => {
+  const addLeaves = (g: Graph, hub: string, n: number) => {
+    for (let i = 0; i < n; i++) {
+      g.nodes.push({ ...concept(g), id: `leaf-${i}`, kind: 'doc' });
+      g.edges.push({ source: hub, target: `leaf-${i}`, kind: 'relates', why: 'x' });
+    }
+  };
+  const v8 = () => {
+    const check = CHECKS.find((c) => c.id === 'V8');
+    if (!check) throw new Error('no V8');
+    return check;
+  };
+  it('a generated node over the degree cap warns, naming the file and constant, and does not throw', () => {
+    const { g, s } = fresh();
+    addLeaves(g, 'pkg-wiring', 31);
+    const warnings: string[] = [];
+    expect(() => v8().run(g, s, (m) => warnings.push(m))).not.toThrow();
+    const w = warnings.find((m) => m.startsWith('pkg-wiring'));
+    expect(w).toMatch(/pkg-wiring \d+ links \(cap 30/);
+    expect(w).toContain('CAPS.degree in docs/scripts/guide/validate.ts');
+  });
+  it('more than 40 package and app nodes warns, and does not throw', () => {
+    const { g, s } = fresh();
+    for (let i = 0; i < 41; i++) g.nodes.push({ ...concept(g), id: `pkg-x${i}`, kind: 'package' });
+    const warnings: string[] = [];
+    expect(() => v8().run(g, s, (m) => warnings.push(m))).not.toThrow();
+    expect(warnings.join('\n')).toMatch(
+      /package and app nodes \d+ \(cap 40; KIND_CAPS in docs\/scripts\/guide\/validate\.ts\)/,
+    );
+  });
+  it('an authored node over the degree cap still throws, and names the constant', () => {
+    const e = failure('V8', (g) => addLeaves(g, 'tools', 31));
+    expect(e.message).toContain('CAPS.degree in docs/scripts/guide/validate.ts');
+  });
+});
 describe('V9 allowlists', () => {
   it('rejects a missing extension', () => {
     const e = failure('V9', (_g, s) => s.config.extensions.push('ghost-ext'));
@@ -274,7 +309,9 @@ describe('V15 workspace summaries', () => {
     const e = failure('V15', (g) => {
       concept(g, 'pkg-core').summary = 'Workspace package in `packages/core`.';
     });
-    expect(e.message).toMatch(/pkg-core.*package\.json/);
+    expect(e.message).toMatch(
+      /pkg-core.*edit packages\/core\/package\.json and add a "description"/,
+    );
   });
 });
 describe('V14 chapters', () => {

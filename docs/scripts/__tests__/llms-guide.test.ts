@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { EXTRA_CARDS } from '../generate-cards';
 import {
   appendGuideCorpus,
-  collectPages,
+  collectLlmsPages,
   LLMS_TXT_BUDGET_BYTES,
   readGuideMarkdown,
   renderLinkIndex,
@@ -30,7 +30,7 @@ describe('renderMapSection', () => {
 });
 
 describe('llms.txt on the real tree', () => {
-  const txt = renderLinkIndex(collectPages());
+  const txt = renderLinkIndex(collectLlmsPages());
 
   it('places ## Map after Getting started and before Using', () => {
     const map = txt.indexOf('\n## Map\n');

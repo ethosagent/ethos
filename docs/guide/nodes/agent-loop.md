@@ -30,4 +30,4 @@ edges:
 
 Every collaborator arrives through `AgentLoopConfig` at construction: the LLM provider, the stores and the registries. Core never imports a concrete implementation (Law 2, archcheck `l2-core-no-concrete`).
 
-A caller drains the iterator: `done` is the answer, not the end of the turn, and breaking early skips the turn-end memory flush (`turn-tail.test.ts`).
+A caller drains the iterator: `done` is the answer, not the end of the turn, and breaking early skips the turn-end memory flush (`extensions/gateway/src/__tests__/turn-tail.test.ts`).

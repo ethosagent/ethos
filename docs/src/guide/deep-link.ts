@@ -1,3 +1,4 @@
+import { NODE_ID_PATTERN } from './kinds';
 import type { Graph } from './schema';
 
 // #id, #tour, #tour-<n> (1-based in the URL, 0-based in state), SH-1, TR-7.
@@ -6,7 +7,9 @@ export type HashTarget =
   | { kind: 'none' }
   | { kind: 'node'; id: string }
   | { kind: 'tour'; step: number }
-  | { kind: 'unknown'; id: string };
+  | { kind: 'unknown'; id: string }
+  /** Not a valid node id: never echoed back, so a crafted hash cannot reach the notice. */
+  | { kind: 'invalid' };
 
 function isIndexAnchor(id: string): boolean {
   return id === 'index' || id === 'index-heading' || id.startsWith('kind-');
@@ -30,6 +33,7 @@ export function parseHash(hash: string, graph: Pick<Graph, 'nodes' | 'tour'>): H
   }
   // GuideIndex's own anchors (#index, #index-heading, #kind-*) are page links, not nodes.
   if (isIndexAnchor(id)) return { kind: 'none' };
+  if (!NODE_ID_PATTERN.test(id)) return { kind: 'invalid' };
   return graph.nodes.some((n) => n.id === id) ? { kind: 'node', id } : { kind: 'unknown', id };
 }
 

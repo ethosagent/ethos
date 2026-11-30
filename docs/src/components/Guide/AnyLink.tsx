@@ -6,9 +6,6 @@ import type { LinkComponentType } from './GuideIndex';
 
 export default function AnyLink({ link, Link }: { link: LinkData; Link: LinkComponentType }) {
   if (link.href.startsWith('/')) return <Link to={link.href}>{link.label}</Link>;
-  return (
-    <a href={link.href} rel="noopener">
-      {link.label}
-    </a>
-  );
+  // Same tab, like every other external link on the docs site (no target, so no rel needed).
+  return <a href={link.href}>{link.label}</a>;
 }

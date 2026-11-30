@@ -2,7 +2,7 @@
 id: sandboxes
 kind: concept
 title: Sandboxes
-summary: "A sandbox moves a personality's commands into a cloud box that sleeps while the work waits and wakes with its files, even after a restart."
+summary: "A sandbox moves a personality's commands into a cloud box that sleeps while the work waits and wakes with its files."
 docs: { label: "Run goals in a cloud sandbox", href: /docs/using/how-to/sandboxes }
 links:
   - { label: "Choose a sandbox provider", href: /docs/using/how-to/sandbox-providers }

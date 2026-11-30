@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   Disposer,
   EDGE_LABEL_HIDDEN,
+  EDGE_LABEL_MAX,
   edgeColor,
   edgeLabelText,
   edgeState,
@@ -15,8 +16,11 @@ import {
   paintKey,
   recolor,
   SHAPES,
+  SLAB_HIT_PENALTY,
+  scaleLineThreshold,
   shapeOf,
   shouldAnimate,
+  sinkBehindNodes,
   zoomedPosition,
 } from '../../components/Guide/scene-objects';
 import { KIND_STYLE, NODE_KINDS } from '../kinds';
@@ -152,6 +156,50 @@ describe('edge labels appear only on the selected node edges (G1 ruling, CP-7)',
   });
 });
 
+describe('edge labels on a crowded node show on hover only (T9)', () => {
+  const dep = GRAPH.edges.find((e) => e.source === 'app-ethos' && e.target === 'pkg-core');
+  const other = GRAPH.edges.find((e) => e !== dep && e.target === 'pkg-core');
+  if (!dep) throw new Error('fixture edge missing');
+
+  it('at 12 links or fewer every edge of the selected node keeps its label', () => {
+    expect(edgeLabelText(dep, 'pkg-core', { links: EDGE_LABEL_MAX, hovered: null })).toBe(
+      'Used by',
+    );
+    expect(edgeLabelText(dep, 'pkg-core', { links: 3, hovered: other ?? null })).toBe('Used by');
+  });
+
+  it('above 12 links only the hovered edge is labelled', () => {
+    const crowd = { links: EDGE_LABEL_MAX + 1, hovered: null };
+    expect(edgeLabelText(dep, 'pkg-core', crowd)).toBe(EDGE_LABEL_HIDDEN);
+    expect(edgeLabelText(dep, 'pkg-core', { ...crowd, hovered: dep })).toBe('Used by');
+    if (other)
+      expect(edgeLabelText(dep, 'pkg-core', { ...crowd, hovered: other })).toBe(EDGE_LABEL_HIDDEN);
+  });
+});
+
+describe('a layer slab never takes a click meant for a node (T9)', () => {
+  type Hit = { distance: number };
+  const hit = (distance: number): Hit => ({ distance });
+  const run = (intersects: Hit[], added: Hit) =>
+    sinkBehindNodes((_r, out) => {
+      out.push(added as never);
+    })({} as never, intersects as never);
+
+  it('sorts a nearer slab hit behind a farther node hit', () => {
+    const intersects = [hit(9)];
+    run(intersects, hit(2));
+    intersects.sort((a, b) => a.distance - b.distance);
+    expect(intersects.map((h) => h.distance)).toEqual([9, 2 + SLAB_HIT_PENALTY]);
+  });
+
+  it('only moves the hits the slab added, and the slab still wins when alone', () => {
+    const intersects = [hit(5)];
+    run(intersects, hit(1));
+    expect(intersects[0]?.distance).toBe(5);
+    expect(intersects[1]?.distance).toBe(1 + SLAB_HIT_PENALTY);
+  });
+});
+
 describe('colour application: GuideApp computes, Scene3D applies (G1 ruling)', () => {
   const fake = () => ({ color: { set: vi.fn() } });
 
@@ -236,5 +284,32 @@ describe('render loop and camera helpers', () => {
     const p = zoomedPosition({ x: 0, y: 0, z: 30 }, { x: 0, y: 0, z: 0 }, 100);
     expect(p.z).toBeGreaterThan(0);
     expect(Math.hypot(p.x, p.y, p.z)).toBeCloseTo(20);
+  });
+});
+
+describe('scaleLineThreshold (edge hover, three 0.187.0 Line.raycast)', () => {
+  const line = { scale: { x: 2, y: 2, z: 11 } }; // mean scale 5
+  const raycasterWith = (threshold: number) =>
+    ({ params: { Line: { threshold } } }) as unknown as Parameters<
+      ReturnType<typeof scaleLineThreshold>
+    >[0];
+
+  it('hands the base raycast the threshold times the mean scale, then restores it', () => {
+    const seen: number[] = [];
+    const rc = raycasterWith(2);
+    scaleLineThreshold(line, (r) => {
+      seen.push(r.params.Line?.threshold ?? -1);
+    })(rc, []);
+    expect(seen).toEqual([10]);
+    expect(rc.params.Line?.threshold).toBe(2);
+  });
+
+  it('restores the threshold even when the base raycast throws', () => {
+    const rc = raycasterWith(2);
+    const boom = scaleLineThreshold(line, () => {
+      throw new Error('raycast failed');
+    });
+    expect(() => boom(rc, [])).toThrow('raycast failed');
+    expect(rc.params.Line?.threshold).toBe(2);
   });
 });

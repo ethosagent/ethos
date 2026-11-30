@@ -1,6 +1,6 @@
 {
   "name": "@ethosagent/oauth-core",
-  "description": "Pure OAuth 2.1 helpers: PKCE, authorization URLs, device flow, dynamic client registration, server discovery, state and token parsing. No network calls.",
+  "description": "OAuth 2.1 helpers: PKCE, authorization URLs, device flow, dynamic client registration, server discovery, state and token parsing.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

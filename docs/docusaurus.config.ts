@@ -4,6 +4,7 @@ import type { PrismTheme } from 'prism-react-renderer';
 import jsonLdPlugin from './plugins/json-ld';
 import rawMarkdownPlugin from './plugins/raw-markdown';
 import threeWebgpuStubPlugin from './plugins/three-webgpu-stub';
+import { SITE_URL } from './site';
 
 // Option C code palette (mockup ethos-docs-c-classic.html): code blocks are a
 // warm dark surface in BOTH color modes, so one theme serves light and dark.
@@ -41,7 +42,7 @@ const config: Config = {
     v4: true,
   },
 
-  url: 'https://ethosagent.ai',
+  url: SITE_URL,
   baseUrl: '/',
 
   organizationName: 'ethosagent',
@@ -160,6 +161,11 @@ const config: Config = {
         {
           to: '/docs/building/quickstart',
           label: 'Build',
+          position: 'left',
+        },
+        {
+          to: '/guide',
+          label: 'Map',
           position: 'left',
         },
         {

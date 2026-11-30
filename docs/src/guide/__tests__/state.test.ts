@@ -7,7 +7,6 @@ import {
   type GuideState,
   guideReducer,
   initialState,
-  noticeText,
 } from '../state';
 import { GRAPH } from './graph-fixture';
 
@@ -147,7 +146,12 @@ describe('hashChanged (SH-1, ST-2)', () => {
     const s = run(start, { type: 'open', id: 'toolset' }, { type: 'hashChanged', hash: '#foo' });
     expect(s.selected).toBeNull();
     expect(s.notice).toEqual({ kind: 'unknown-id', id: 'foo' });
-    expect(noticeText(s.notice)).toBe('No node called `foo`. Showing the whole map.');
+  });
+
+  it('a hash that is not a node id gets the generic notice, with no id in it', () => {
+    const s = run(start, { type: 'hashChanged', hash: '#x%60%20**bold**%60' });
+    expect(s.notice).toEqual({ kind: 'invalid-id' });
+    expect(JSON.stringify(s.notice)).not.toContain('bold');
   });
 
   it('an empty hash closes the panel and ends a tour (browser Back to the bare page)', () => {
@@ -202,7 +206,7 @@ describe('search, filter, depth, hover, mode', () => {
   it('setMode switches and may carry a notice', () => {
     const s = run(start, { type: 'setMode', mode: 'list', notice: { kind: 'no-webgl' } });
     expect(s.mode).toBe('list');
-    expect(noticeText(s.notice)).toBe('This browser cannot draw the 3D map. Showing the list.');
+    expect(s.notice).toEqual({ kind: 'no-webgl' });
     expect(run(s, { type: 'setMode', mode: 'map' }).notice).toBeNull();
   });
 });

@@ -72,6 +72,7 @@ export function tourBarProps(
   view: 'map' | 'list',
   LinkComponent: LinkComponentType,
   dispatch: (action: GuideAction) => void,
+  onDetails: () => void = () => undefined,
 ): TourBarProps | null {
   if (!state.tour) return null;
   return {
@@ -83,5 +84,6 @@ export function tourBarProps(
     onNext: () => dispatch({ type: 'tourNext' }),
     onEnd: () => dispatch({ type: 'tourEnd' }),
     onChapter: (chapter) => dispatch({ type: 'tourGoChapter', chapter }),
+    onDetails,
   };
 }

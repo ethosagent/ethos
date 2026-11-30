@@ -1,6 +1,6 @@
 {
   "name": "@ethosagent/logger",
-  "description": "The Logger implementations: a silent NoopLogger for libraries and a ConsoleLogger for apps. Libraries never print on their own.",
+  "description": "The Logger implementations: a silent NoopLogger for libraries and a ConsoleLogger for apps.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

@@ -124,6 +124,8 @@ export function sampleSources(): GuideSources {
         kind: 'reference',
         section: 'getting-started',
         agent: true,
+        audience: undefined,
+        body: 'Run `ethos chat` to start.\n\n```bash\nethos   chat --now\n```\n',
         raw: 'Run `ethos chat` to start.\n\n```bash\nethos   chat --now\n```\n',
       },
       {
@@ -134,6 +136,8 @@ export function sampleSources(): GuideSources {
         kind: 'explanation',
         section: 'getting-started',
         agent: true,
+        audience: undefined,
+        body: 'Layers.',
         raw: 'Layers.',
       },
       {
@@ -144,6 +148,8 @@ export function sampleSources(): GuideSources {
         kind: 'reference',
         section: 'using',
         agent: true,
+        audience: undefined,
+        body: 'Tools.',
         raw: 'Tools.',
       },
       {
@@ -154,6 +160,8 @@ export function sampleSources(): GuideSources {
         kind: 'how-to',
         section: 'using',
         agent: true,
+        audience: undefined,
+        body: 'Other.',
         raw: 'Other.',
       },
     ],

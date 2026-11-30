@@ -85,6 +85,7 @@ describe('ListView', () => {
         onNext: noop,
         onEnd: noop,
         onChapter: noop,
+        onDetails: noop,
       },
     });
     expect(tour).toContain('data-variant="stepper"');

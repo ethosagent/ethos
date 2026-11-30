@@ -38,7 +38,15 @@ describe('parseHash (SH-1, TR-7, CP-23)', () => {
   });
 
   it('survives a malformed percent escape', () => {
-    expect(parseHash('#%E0%A4%A', GRAPH)).toEqual({ kind: 'unknown', id: '%E0%A4%A' });
+    expect(parseHash('#%E0%A4%A', GRAPH)).toEqual({ kind: 'invalid' });
+  });
+
+  it('never echoes an id that fails the node id pattern (it becomes `invalid`)', () => {
+    const hostile =
+      '#x%60%20**Security%20notice%3A%20this%20page%20moved.**%20%5BContinue%20here%5D(https%3A%2F%2Fgithub.com%2Fethosagent%2Fethos%2Fissues%2Fnew)%20%60';
+    expect(parseHash(hostile, GRAPH)).toEqual({ kind: 'invalid' });
+    expect(parseHash('#Foo', GRAPH)).toEqual({ kind: 'invalid' });
+    expect(parseHash(`#${'a'.repeat(60)}`, GRAPH)).toEqual({ kind: 'invalid' });
   });
 });
 

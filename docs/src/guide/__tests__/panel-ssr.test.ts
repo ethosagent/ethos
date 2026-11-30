@@ -79,7 +79,7 @@ describe('DetailPanel: every field for the concept node (F1-F15)', () => {
     expect(out).toContain(
       'href="https://github.com/ethosagent/ethos/blob/main/docs/guide/nodes/agent-loop.md"',
     );
-    expect(out).toContain('rel="noopener"');
+    expect(out).not.toContain('rel=');
     expect(out).toContain('Copy link');
   });
   it('F2 breadcrumbs and Back appear once there is a trail', () => {

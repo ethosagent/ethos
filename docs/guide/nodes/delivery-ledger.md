@@ -14,4 +14,4 @@ The inbound spool writes a row for each message first, and replay answers the un
 
 The delivery ledger writes a `pending` obligation before each reply and marks it `delivered` only when the adapter returns `ok: true`. A sweep retries what is pending, with backoff, and by default gives up after 10 refusals.
 
-Pinned by `inbound-spool.test.ts` and `delivery-ledger.test.ts` in `extensions/gateway`.
+Pinned by `extensions/gateway/src/__tests__/inbound-spool.test.ts` and `extensions/gateway/src/__tests__/delivery-ledger.test.ts`; the store itself is tested in `extensions/delivery-ledger/src/__tests__/delivery-ledger.test.ts`.

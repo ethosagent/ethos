@@ -13,8 +13,10 @@ edges:
 `HookRegistry` has three execution models:
 
 - **Void** (`fireVoid`): handlers run in parallel and, by default, failures are swallowed.
-- **Modifying** (`fireModifying`): handlers run in order, as for `before_tool_call`.
-- **Claiming** (`fireClaiming`): handlers run in order until one returns `handled: true`.
+- **Modifying** (`fireModifying`): handlers run in order, as for `before_tool_call`. A handler that throws is skipped and the rest still run.
+- **Claiming** (`fireClaiming`): handlers run in order until one returns `handled: true`. A handler that throws is skipped and the next one is tried.
+
+All three fail open: `DefaultHookRegistry` in `packages/core/src/hook-registry.ts` catches a throwing handler and moves on. Only the void case has a test (`hook-registry.test.ts`).
 
 Rule S5: a hook that guards an action must stop it. A blocked `before_tool_call` skips the tool and still records an error `tool_result`.
 

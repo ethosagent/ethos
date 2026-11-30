@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 // Structural guards for the client bundle (plan D1, D3, T4):
 //  1. `three` and `3d-force-graph` appear only in Scene3D.tsx and scene-objects.ts,
 //     and only through `import(` or `import type`.
+//  3. A client file may not import anything that resolves outside docs/src, or
+//     `../../scripts/guide/build` would leak zod. node_modules packages are fine.
 //  2. zod never reaches the browser: nothing under docs/src may import `zod`
 //     except guide/schema.ts, and nothing may import guide/schema except as
 //     `import type` (the generator under docs/scripts is outside docs/src).
@@ -49,6 +51,17 @@ const isThree = (spec: string) =>
 /** A bare 'three' / '3d-force-graph' string anywhere (a require shim, a variable specifier). */
 const THREE_STRING = /['"`](three|3d-force-graph)(\/[^'"`]*)?['"`]/;
 
+/**
+ * Where a specifier points on disk, extension stripped: relative paths and Docusaurus's `@site/`
+ * alias. null for a bare package name (node_modules). `./schema.ts` and `./schema` are the same.
+ */
+function resolveSpec(file: string, spec: string): string | null {
+  const bare = spec.replace(/\.(tsx?|jsx?|mjs|cjs)$/, '');
+  if (bare.startsWith('.')) return resolve(dirname(file), bare);
+  if (bare.startsWith('@site/')) return resolve(SRC, '..', bare.slice('@site/'.length));
+  return null;
+}
+
 /** Violations for one file. `rel` is the path relative to docs/src. */
 export function violations(rel: string, source: string): string[] {
   const out: string[] = [];
@@ -75,15 +88,16 @@ export function violations(rel: string, source: string): string[] {
           `${rel}: imports '${i.spec}' (zod belongs to guide/schema.ts and docs/scripts only)`,
         );
       }
-      if (i.spec.startsWith('.')) {
-        const target = resolve(dirname(file), i.spec);
-        if (target === SCHEMA && !i.typeOnly) {
-          out.push(
-            `${rel}: non-type import of guide/schema (use "import type", or ./kinds for the const tables)`,
-          );
-        }
-      } else if (/(^|\/)guide\/schema$/.test(i.spec) && !i.typeOnly) {
-        out.push(`${rel}: non-type import of '${i.spec}'`);
+      const target = resolveSpec(file, i.spec);
+      if (target === null) continue; // a node_modules package
+      if (target !== SRC && !target.startsWith(`${SRC}${sep}`)) {
+        out.push(
+          `${rel}: imports '${i.spec}', which resolves outside docs/src (a client must not reach docs/scripts or zod through it)`,
+        );
+      } else if (target === SCHEMA && !i.typeOnly) {
+        out.push(
+          `${rel}: non-type import of guide/schema (use "import type", or ./kinds for the const tables)`,
+        );
       }
     }
   }
@@ -203,6 +217,50 @@ describe('the scanner itself (it must fail on what it forbids)', () => {
     );
     expect(
       violations(join('guide', 'generated', 'graph.ts'), "import type { Graph } from '../schema';"),
+    ).toEqual([]);
+  });
+
+  it('fails on an import that resolves outside docs/src (zod leak through the generator)', () => {
+    expect(
+      violations(
+        join(guide, 'GuideApp.tsx'),
+        "import { build } from '../../../scripts/guide/build';",
+      ),
+    ).toHaveLength(1);
+    expect(
+      violations(join('pages', 'guide.tsx'), "import { x } from '@site/scripts/guide/build';"),
+    ).toHaveLength(1);
+    expect(
+      violations(join('guide', 'state.ts'), "import { x } from '../../static/data.json';"),
+    ).toHaveLength(1);
+    expect(violations(join('guide', 'state.ts'), "import { x } from './kinds';")).toEqual([]);
+    expect(violations(join(guide, 'GuideApp.tsx'), "import { y } from 'react';")).toEqual([]);
+    expect(
+      violations(join(guide, 'GuideApp.tsx'), "import { y } from '@docusaurus/Link';"),
+    ).toEqual([]);
+    expect(
+      violations(join(guide, 'GuideApp.tsx'), "import { y } from '@site/src/guide/kinds';"),
+    ).toEqual([]);
+  });
+
+  it('strips .ts/.tsx/.js before comparing to the schema path', () => {
+    expect(violations(join('guide', 'state.ts'), "import { X } from './schema.ts';")).toHaveLength(
+      1,
+    );
+    expect(violations(join('guide', 'state.ts'), "import { X } from './schema.js';")).toHaveLength(
+      1,
+    );
+    expect(
+      violations(join(guide, 'GuideApp.tsx'), "import { X } from '@site/src/guide/schema.ts';"),
+    ).toHaveLength(1);
+    expect(
+      violations(join(guide, 'GuideApp.tsx'), "import { X } from '@site/src/guide/schema';"),
+    ).toHaveLength(1);
+    expect(
+      violations(
+        join(guide, 'GuideApp.tsx'),
+        "import type { X } from '@site/src/guide/schema.ts';",
+      ),
     ).toEqual([]);
   });
 

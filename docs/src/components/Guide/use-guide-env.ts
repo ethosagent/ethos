@@ -138,38 +138,68 @@ export interface GuideKeyDeps {
   showHints(): void;
 }
 
+/** True when the key event came from inside the site's DocSearch modal: its keys are its own. */
+export function inDocSearch(target: unknown): boolean {
+  if (typeof target !== 'object' || target === null || !('closest' in target)) return false;
+  const { closest } = target;
+  return typeof closest === 'function' && closest.call(target, '.DocSearch-Container') !== null;
+}
+
+/** The bubble-phase listener: one table of key actions, always reading the latest deps. */
+export function createKeyListener(latest: { current: GuideKeyDeps }) {
+  return (event: KeyboardEvent) => {
+    // Escape inside the DocSearch modal closes the modal, not the map's query, tour or panel.
+    if (inDocSearch(event.target)) return;
+    const d = latest.current;
+    const action = keyAction(event, { tourRunning: d.tourRunning });
+    if (action === null) return;
+    const run = (fn: () => void) => {
+      event.preventDefault();
+      fn();
+    };
+    const view = d.handle;
+    const table: Record<KeyAction, (() => void) | null> = {
+      esc: () => d.dispatch({ type: 'esc' }),
+      // Handled in `claimSearch` below, in the capture phase.
+      focusSearch: null,
+      startTour: () => run(() => d.dispatch({ type: 'tourStart' })),
+      tourNext: () => run(() => d.dispatch({ type: 'tourNext' })),
+      tourBack: () => run(() => d.dispatch({ type: 'tourBack' })),
+      toggleDepth: () => run(() => d.dispatch({ type: 'setDepth', depth: d.depth === 1 ? 2 : 1 })),
+      showHints: () => run(d.showHints),
+      zoomIn: view ? () => run(() => view.zoomBy(ZOOM_IN)) : null,
+      zoomOut: view ? () => run(() => view.zoomBy(ZOOM_OUT)) : null,
+      fit: view ? () => run(() => view.fit()) : null,
+      reset: view ? () => run(() => view.resetLayout()) : null,
+    };
+    table[action]?.();
+  };
+}
+
 /** One global keydown listener (D5), always calling the latest closure. */
 export function useGuideKeys(deps: GuideKeyDeps): void {
   const latest = useRef(deps);
   latest.current = deps;
   useEffect(() => {
-    const listener = (event: KeyboardEvent) => {
-      const d = latest.current;
-      const action = keyAction(event, { tourRunning: d.tourRunning });
-      if (action === null) return;
-      const run = (fn: () => void) => {
-        event.preventDefault();
-        fn();
-      };
-      const view = d.handle;
-      const table: Record<KeyAction, (() => void) | null> = {
-        esc: () => d.dispatch({ type: 'esc' }),
-        focusSearch: () => run(d.focusSearch),
-        startTour: () => run(() => d.dispatch({ type: 'tourStart' })),
-        tourNext: () => run(() => d.dispatch({ type: 'tourNext' })),
-        tourBack: () => run(() => d.dispatch({ type: 'tourBack' })),
-        toggleDepth: () =>
-          run(() => d.dispatch({ type: 'setDepth', depth: d.depth === 1 ? 2 : 1 })),
-        showHints: () => run(d.showHints),
-        zoomIn: view ? () => run(() => view.zoomBy(ZOOM_IN)) : null,
-        zoomOut: view ? () => run(() => view.zoomBy(ZOOM_OUT)) : null,
-        fit: view ? () => run(() => view.fit()) : null,
-        reset: view ? () => run(() => view.resetLayout()) : null,
-      };
-      table[action]?.();
+    const listener = createKeyListener(latest);
+    // The site's Algolia DocSearch also listens on `window` for `/` and Cmd/Ctrl+K and would open
+    // its modal over the map (T8 smoke). Taking these two keys in the capture phase, and stopping
+    // them there, leaves the map's own search with the key. Elsewhere on the site DocSearch is
+    // untouched: this listener exists only while /guide is mounted.
+    const claimSearch = (event: KeyboardEvent) => {
+      // Inside an open DocSearch modal the keys are DocSearch's.
+      if (inDocSearch(event.target)) return;
+      if (keyAction(event, { tourRunning: latest.current.tourRunning }) !== 'focusSearch') return;
+      event.preventDefault();
+      event.stopPropagation();
+      latest.current.focusSearch();
     };
+    window.addEventListener('keydown', claimSearch, true);
     window.addEventListener('keydown', listener);
-    return () => window.removeEventListener('keydown', listener);
+    return () => {
+      window.removeEventListener('keydown', claimSearch, true);
+      window.removeEventListener('keydown', listener);
+    };
   }, []);
 }
 

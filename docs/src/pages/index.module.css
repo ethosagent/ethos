@@ -225,6 +225,15 @@
   margin-top: 6px;
 }
 
+/* ── map row ─────────────────────────────────────────────────────────── */
+
+.mapRow {
+  display: flex;
+  gap: 12px;
+  margin-top: 26px;
+  flex-wrap: wrap;
+}
+
 /* ── duty / schedule ─────────────────────────────────────────────────── */
 
 .dutyBand {

@@ -12,7 +12,7 @@ edges:
   - { to: composition-root, kind: relates, why: "Wiring is the one layer allowed to import every other" }
   - { to: safety-kernel, kind: relates, why: "The kernel is a layer too: it may import contracts only" }
 ---
-ARCHITECTURE.md §III sets the laws. Contracts in `packages/types` import no internal package. Core imports contracts and may reach the kernel only through types. Extensions implement contracts and never reach wiring or apps. Apps go through wiring.
+ARCHITECTURE.md §III sets the laws. Contracts in `packages/types` import no internal package. Core imports contracts and imports the kernel only as types (`packages/core/src/__tests__/no-kernel-runtime-imports.test.ts`). Extensions implement contracts and never reach wiring or apps. Apps go through wiring.
 
 `architecture.config.ts` holds the layer table, and archcheck checks it on every commit, push and CI run. Older violations sit in `.archcheck/baseline.json`, which may only shrink.
 

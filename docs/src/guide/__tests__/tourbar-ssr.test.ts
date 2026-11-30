@@ -18,6 +18,7 @@ function render(step: number, variant: 'bar' | 'stepper' = 'bar'): string {
       onNext: noop,
       onEnd: noop,
       onChapter: noop,
+      onDetails: noop,
     }),
   );
 }
@@ -63,5 +64,17 @@ describe('TourBar (stepper, MB-1)', () => {
   it('still has Back and Next buttons', () => {
     expect(out).toContain('>Back<');
     expect(out).toContain('>Next<');
+  });
+});
+
+describe('Show details (stepper, T9)', () => {
+  it('is a real button on the stepper card so a phone tour reaches every panel field', () => {
+    expect(render(1, 'stepper')).toMatch(/<button type="button"[^>]*>Show details<\/button>/);
+  });
+  it('is not on the desktop bar, where the panel is already open', () => {
+    expect(render(1, 'bar')).not.toContain('Show details');
+  });
+  it('carries no hex colour', () => {
+    expect(render(1, 'stepper')).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 });

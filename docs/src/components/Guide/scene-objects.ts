@@ -38,6 +38,52 @@ export const SHAPES: readonly KindShape[] = [
   'plane',
 ];
 export const EDGE_LABEL_HIDDEN = null;
+/** Above this many links on the selected node, edge labels show on hover only (the panel lists them). */
+export const EDGE_LABEL_MAX = 12;
+/** Added to a layer slab's hit distance so a node under the pointer always sorts first. */
+export const SLAB_HIT_PENALTY = 1e6;
+
+type Raycast = (raycaster: THREE.Raycaster, intersects: THREE.Intersection[]) => void;
+
+/**
+ * An edge line's raycast with the hover threshold scaled back up. three 0.187.0's
+ * Line.raycast (src/objects/Line.js) divides `params.Line.threshold` by the mean of the line's
+ * scale, and positionLink scales the unit line by its length along z only, so linkHoverPrecision(2)
+ * would shrink to about 0.05 world units and no edge could be hovered (T8 smoke). Multiplying the
+ * mean scale back gives a true 2 units. `base` is `Line.prototype.raycast` bound to the line.
+ * The threshold is restored in `finally`: a throwing raycast must not leave it scaled for the
+ * next object the raycaster tests.
+ */
+export function scaleLineThreshold(
+  line: { scale: { x: number; y: number; z: number } },
+  base: Raycast,
+): Raycast {
+  return (raycaster, hits) => {
+    const params = raycaster.params.Line;
+    const threshold = params.threshold;
+    params.threshold = threshold * ((line.scale.x + line.scale.y + line.scale.z) / 3);
+    try {
+      base(raycaster, hits);
+    } finally {
+      params.threshold = threshold;
+    }
+  };
+}
+
+/**
+ * A layer slab can sit in front of a node and take its click (T9). Hits the slab adds are pushed
+ * far behind every node's, so the slab wins only when no node is under the pointer.
+ */
+export function sinkBehindNodes(base: Raycast): Raycast {
+  return (raycaster, intersects) => {
+    const before = intersects.length;
+    base(raycaster, intersects);
+    for (let i = before; i < intersects.length; i += 1) {
+      const hit = intersects[i];
+      if (hit) hit.distance += SLAB_HIT_PENALTY;
+    }
+  };
+}
 
 type Paint = { kind: NodeKind; accent?: Accent | undefined };
 
@@ -98,8 +144,14 @@ export function labelState(
 }
 
 /** Direction-aware label for an edge of the selected node; null hides it (G1 ruling). */
-export function edgeLabelText(edge: GraphEdge, selected: string | null): string | null {
+export function edgeLabelText(
+  edge: GraphEdge,
+  selected: string | null,
+  /** Links on the selected node and the edge under the pointer; omitted means few links. */
+  crowd: { links: number; hovered: GraphEdge | null } = { links: 0, hovered: null },
+): string | null {
   if (selected === null) return EDGE_LABEL_HIDDEN;
+  if (crowd.links > EDGE_LABEL_MAX && crowd.hovered !== edge) return EDGE_LABEL_HIDDEN;
   if (edge.source === selected) return EDGE_LABELS[edge.kind].outgoing;
   if (edge.target === selected) return EDGE_LABELS[edge.kind].incoming;
   return EDGE_LABEL_HIDDEN;
@@ -242,6 +294,8 @@ export interface SceneObjects {
   positionLink(index: number, start: Vec3, end: Vec3): void;
   applyColors(colors: SceneColors): void;
   applyState(focus: FocusSet, hovered: string | null, selected: string | null): void;
+  /** The edge under the pointer: the only labelled one on a node with more than 12 links. */
+  setHoveredEdge(edge: GraphEdge | null): void;
   readonly geometryCount: number;
   dispose(): void;
 }
@@ -322,6 +376,9 @@ export function createSceneObjects(
     const geometry = geometries.get(shapeOf(node));
     if (!geometry) continue;
     const mesh = new three.Mesh(geometry, nodeMaterial(node, 'normal'));
+    if (shapeOf(node) === 'plane') {
+      mesh.raycast = sinkBehindNodes(three.Mesh.prototype.raycast.bind(mesh));
+    }
     mesh.scale.setScalar(meshScale(node));
     const label = new Label(element(classes.label, node.title));
     label.position.set(0, 1.4, 0);
@@ -334,6 +391,10 @@ export function createSceneObjects(
   const linkEntries = edges.map((edge): LinkEntry => {
     const group = new three.Group();
     const line = new three.Line(lineGeometry, edgeMaterials.normal);
+    // See scaleLineThreshold for why the edge's hover threshold is rescaled.
+    line.raycast = scaleLineThreshold(line, (raycaster, hits) =>
+      three.Line.prototype.raycast.call(line, raycaster, hits),
+    );
     const label = new Label(element(classes.edgeLabel, ''));
     label.visible = false;
     group.add(line, label);
@@ -361,6 +422,24 @@ export function createSceneObjects(
   };
 
   const unit = new three.Vector3(0, 0, 0);
+  let selectedId: string | null = null;
+  let hoveredEdge: GraphEdge | null = null;
+  const paintEdgeLabels = () => {
+    const links =
+      selectedId === null
+        ? 0
+        : linkEntries.reduce(
+            (n, { edge }) => n + (edge.source === selectedId || edge.target === selectedId ? 1 : 0),
+            0,
+          );
+    for (const { edge, label } of linkEntries) {
+      const text = edgeLabelText(edge, selectedId, { links, hovered: hoveredEdge });
+      label.visible = text !== EDGE_LABEL_HIDDEN;
+      if (text !== EDGE_LABEL_HIDDEN && label.element.textContent !== text) {
+        label.element.textContent = text;
+      }
+    }
+  };
   return {
     nodeObject: (id) => nodeEntries.get(id)?.mesh,
     linkObject: (index) => linkEntries[index]?.group,
@@ -385,16 +464,18 @@ export function createSceneObjects(
         label.visible = state !== 'hidden';
         label.element.dataset.state = state;
       }
-      for (const { edge, line, label } of linkEntries) {
+      for (const { edge, line } of linkEntries) {
         line.material = edgeMaterials[edgeState(edge, focus)];
-        const text = edgeLabelText(edge, selected);
-        label.visible = text !== EDGE_LABEL_HIDDEN;
-        if (text !== EDGE_LABEL_HIDDEN && label.element.textContent !== text) {
-          label.element.textContent = text;
-        }
       }
+      selectedId = selected;
+      paintEdgeLabels();
       placeRing(hoverRing, hovered);
       placeRing(selectRing, selected === hovered ? null : selected);
+    },
+    setHoveredEdge(edge) {
+      if (hoveredEdge === edge) return;
+      hoveredEdge = edge;
+      paintEdgeLabels();
     },
     geometryCount: geometries.size + 2,
     dispose() {

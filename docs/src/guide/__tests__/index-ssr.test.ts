@@ -165,7 +165,7 @@ describe('GuideIndex SSR (SH-1, SH-5, TR-7, PF-11)', () => {
     expect(a).toContain(
       'href="https://github.com/ethosagent/ethos/blob/main/docs/guide/nodes/agent-loop.md"',
     );
-    expect(a).toContain('rel="noopener"');
+    expect(a).not.toContain('rel=');
   });
 
   it('S4: renders MarkdownLite, so **bold** is <strong> and the section is retitled', () => {

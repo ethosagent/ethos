@@ -18,6 +18,8 @@ export interface TourBarProps {
   onNext(): void;
   onEnd(): void;
   onChapter(chapterId: string): void;
+  /** Stepper only: open the bottom sheet for the current stop. */
+  onDetails(): void;
 }
 
 export default function TourBar({
@@ -29,6 +31,7 @@ export default function TourBar({
   onNext,
   onEnd,
   onChapter,
+  onDetails,
 }: TourBarProps) {
   const total = graph.tour.steps.length;
   const current = graph.tour.steps[step];
@@ -78,6 +81,11 @@ export default function TourBar({
         >
           Next
         </button>
+        {variant === 'stepper' ? (
+          <button type="button" className={styles.button} onClick={onDetails}>
+            Show details
+          </button>
+        ) : null}
         <details className={styles.chapters}>
           <summary className={styles.button}>Chapters</summary>
           <ul className={styles.chapterList}>

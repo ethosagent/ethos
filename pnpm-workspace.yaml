@@ -38,8 +38,9 @@ overrides:
   # 44.4.5". Force the graph onto a node-abi that knows electron 44's ABI (149).
   "node-abi": "^4.35.0"
   # graph-guide: keep 3d-force-graph's transitive deps >=14 days old (published
-  # on or before 2026-11-17) and off the 2026-11-03 d3 republish. Scoped to the
-  # parent so unrelated d3 consumers in the workspace keep their own ranges.
+  # on or before 2026-11-17) and off the 2026-11-03 d3 republish. Keys like
+  # `d3-scale>d3-array` match EVERY d3-scale in the workspace, not only the one under
+  # 3d-force-graph, so any other d3 consumer is pinned to these versions too.
   # Remove when 3d-force-graph is bumped past 1.80.x and its tree is re-dated.
   "3d-force-graph>three-render-objects": "1.43.0"
   "three-render-objects>float-tooltip": "1.8.0"

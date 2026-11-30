@@ -16,7 +16,7 @@ extensions:
   - inbound-spool
   - personalities
 
-layerDocs: { label: "Why injection at construction", href: /docs/building/explanation/injection-at-construction }
+layerDocs: { label: "Ethos in 90 seconds", href: /docs/getting-started/architecture-90-seconds }
 personalityDocs: { label: "The built-in personalities", href: /docs/using/explanation/built-in-personalities }
 
 # "Read the docs" for workspace nodes (by repo dir), only where a real page covers the package.

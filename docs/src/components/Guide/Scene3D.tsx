@@ -339,7 +339,12 @@ function start(
       const edge = edgeOf(l);
       if (edge) p().onLinkClick(edge);
     })
-    .onLinkHover((l) => p().onLinkHover((l && edgeOf(l)) || null))
+    .onLinkHover((l) => {
+      const edge = (l && edgeOf(l)) || null;
+      objects.setHoveredEdge(edge);
+      wake();
+      p().onLinkHover(edge);
+    })
     .onBackgroundClick(() => p().onBackgroundClick())
     .onEngineStop(() => {
       if (ready) return;

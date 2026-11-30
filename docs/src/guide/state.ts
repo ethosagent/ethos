@@ -15,7 +15,11 @@ export interface EdgeRef {
   kind: EdgeKind;
 }
 
-export type Notice = { kind: 'unknown-id'; id: string } | { kind: 'no-webgl' };
+/** Structured, never a markdown string: `id` is shown as a React text child (GuideApp NoticeBody). */
+export type Notice =
+  | { kind: 'unknown-id'; id: string }
+  | { kind: 'invalid-id' }
+  | { kind: 'no-webgl' };
 
 export interface GuideState {
   readonly selected: string | null;
@@ -58,6 +62,7 @@ export const ANNOUNCE = {
   linkCopied: 'Link copied.',
   copyFailed: 'Press Ctrl+C to copy.',
   showingList: 'Showing the list.',
+  invalidId: 'That is not a node id.',
 } as const;
 
 export function initialState(): GuideState {
@@ -74,13 +79,6 @@ export function initialState(): GuideState {
     mode: 'map',
     notice: null,
   };
-}
-
-export function noticeText(notice: Notice | null): string | null {
-  if (notice === null) return null;
-  return notice.kind === 'unknown-id'
-    ? `No node called \`${notice.id}\`. Showing the whole map.`
-    : 'This browser cannot draw the 3D map. Showing the list.';
 }
 
 function pushTrail(trail: readonly string[], id: string): readonly string[] {
@@ -145,6 +143,8 @@ export function guideReducer(
           return atStep(graph, state, target.step);
         case 'unknown':
           return { ...closed(state), notice: { kind: 'unknown-id', id: target.id } };
+        case 'invalid':
+          return { ...closed(state), notice: { kind: 'invalid-id' } };
       }
       return state;
     }
@@ -205,9 +205,14 @@ function trimStop(text: string): string {
  */
 export function announce(state: GuideState, prev: GuideState, graph: StateGraph): string | null {
   if (state.notice && state.notice !== prev.notice) {
-    return state.notice.kind === 'unknown-id'
-      ? `No node called ${state.notice.id}.`
-      : ANNOUNCE.showingList;
+    switch (state.notice.kind) {
+      case 'unknown-id':
+        return `No node called ${state.notice.id}.`;
+      case 'invalid-id':
+        return ANNOUNCE.invalidId;
+      case 'no-webgl':
+        return ANNOUNCE.showingList;
+    }
   }
   if (state.tour && state.tour.step !== prev.tour?.step) {
     const step = graph.tour.steps[state.tour.step];

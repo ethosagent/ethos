@@ -98,6 +98,21 @@ describe('GuideApp, 3D mode', () => {
     expect(unknown).not.toContain('data-placement');
   });
 
+  it('renders the exact hostile hash as escaped text: no <strong>, no <a> in the notice', () => {
+    const hash =
+      '#x%60%20**Security%20notice%3A%20this%20page%20moved.**%20%5BContinue%20here%5D(https%3A%2F%2Fgithub.com%2Fethosagent%2Fethos%2Fissues%2Fnew)%20%60';
+    const out = render({ location: { hash } });
+    expect(out).toContain('That is not a node id. Showing the whole map.');
+    expect(out).not.toContain('Security notice');
+    expect(out).not.toContain('<strong>');
+    expect(out).not.toContain('issues/new');
+  });
+
+  it('an id that is a valid pattern but unknown is echoed in <code>, escaped', () => {
+    const out = render({ location: { hash: '#a-b' } });
+    expect(out).toContain('No node called <code>a-b</code>.');
+  });
+
   it('a query with no hits says so with a Clear search button (ST-2)', () => {
     const none = render({ initial: { query: 'zzzz' } });
     expect(none).toContain('No matches.');

@@ -5,7 +5,9 @@
  *   • docs/static/guide.md              — the same content as plain text, for agents.
  *
  * Both are gitignored. Run via `pnpm --filter docs generate:guide`; `prebuild` and
- * `typecheck` run it first. The caps in validate.ts (V8) fail the build; nothing is trimmed.
+ * `typecheck` run it first. The docs build is the only enforcer of the real repo (no root test
+ * generates it). In validate.ts (V8) caps on curated input fail the build; caps on generated
+ * nodes print as warnings in the summary line. Nothing is trimmed.
  */
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -26,6 +28,8 @@ export interface GuideOutput {
   graph: Graph;
   graphTs: string;
   guideMd: string;
+  /** Non-fatal findings from validate.ts (generated nodes over a cap). */
+  warnings: string[];
 }
 
 /** Collect, build, lay out and validate. Every V-check runs; the first failure throws. */
@@ -36,16 +40,16 @@ export function generateGuide(repoRoot: string): GuideOutput {
   }
   const sources = collectSources(repoRoot);
   const graph = layout(build(sources));
-  validate(graph, sources);
-  return { graph, graphTs: emitGraphTs(graph), guideMd: emitGuideMd(graph) };
+  const warnings = validate(graph, sources);
+  return { graph, graphTs: emitGraphTs(graph), guideMd: emitGuideMd(graph), warnings };
 }
 
 function main(): void {
-  const { graph, graphTs, guideMd } = generateGuide(DEFAULT_ROOT);
+  const { graph, graphTs, guideMd, warnings } = generateGuide(DEFAULT_ROOT);
   writeAtomic(join(DEFAULT_ROOT, 'docs/src/guide/generated/graph.ts'), graphTs);
   writeAtomic(join(DEFAULT_ROOT, 'docs/static/guide.md'), guideMd);
   console.log(
-    `[guide] ${graph.nodes.length} nodes, ${graph.edges.length} edges, ${graph.tour.chapters.length} chapters, ${graph.tour.steps.length} tour steps → src/guide/generated/graph.ts, static/guide.md`,
+    `[guide] ${graph.nodes.length} nodes, ${graph.edges.length} edges, ${graph.tour.chapters.length} chapters, ${graph.tour.steps.length} tour steps → src/guide/generated/graph.ts, static/guide.md · warnings: ${warnings.length === 0 ? 'none' : warnings.join('; ')}`,
   );
 }
 

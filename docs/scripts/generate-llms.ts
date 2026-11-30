@@ -15,9 +15,11 @@
  * `pnpm --filter docs build` does the right thing without a second command).
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SITE_URL } from '../site';
+import { collectPages, type PageInfo } from './guide/pages';
 
 // `import.meta.dirname` is undefined when tsx loads the script as CJS, so
 // derive the script dir defensively. Works in both CJS (`__dirname`) and
@@ -28,7 +30,6 @@ const SCRIPT_DIR =
 const ROOT = join(SCRIPT_DIR, '..');
 const CONTENT_DIR = join(ROOT, 'content');
 const STATIC_DIR = join(ROOT, 'static');
-const SITE_URL = 'https://ethosagent.ai';
 
 export const LLMS_TXT_BUDGET_BYTES = 64 * 1024;
 const LLMS_FULL_BUDGET_BYTES = 5 * 1024 * 1024;
@@ -38,114 +39,35 @@ interface PageFrontMatter {
   description?: string;
   kind?: string;
   audience?: string;
-  slug?: string;
-  agent?: boolean;
-  time?: string;
-  updated?: string;
 }
 
 interface Page {
-  filePath: string;
   relPath: string;
   routePath: string;
   frontMatter: PageFrontMatter;
   body: string;
 }
 
-// ---------------------------------------------------------------------------
-// Front-matter parser — limited to flat `key: value` pairs. Every Ethos doc
-// follows that contract per DOCS.md, so a YAML lib is overkill.
-// ---------------------------------------------------------------------------
-
-function parseFrontMatter(source: string): { frontMatter: PageFrontMatter; body: string } {
-  const match = source.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-  if (!match) return { frontMatter: {}, body: source };
-  const [, raw, body] = match;
-  const frontMatter: PageFrontMatter = {};
-  for (const line of raw.split('\n')) {
-    const m = line.match(/^([a-zA-Z_]+):\s*(.*)$/);
-    if (!m) continue;
-    const key = m[1];
-    let value: string = m[2].trim();
-    // Drop wrapping quotes for clean string values.
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    if (key === 'agent') {
-      frontMatter.agent = value !== 'false';
-    } else if (key === 'title') {
-      frontMatter.title = value;
-    } else if (key === 'description') {
-      frontMatter.description = value;
-    } else if (key === 'kind') {
-      frontMatter.kind = value;
-    } else if (key === 'audience') {
-      frontMatter.audience = value;
-    } else if (key === 'slug') {
-      frontMatter.slug = value;
-    } else if (key === 'time') {
-      frontMatter.time = value;
-    } else if (key === 'updated') {
-      frontMatter.updated = value;
-    }
-  }
-  return { frontMatter, body: body ?? '' };
-}
-
-// ---------------------------------------------------------------------------
-// Walk the content tree
-// ---------------------------------------------------------------------------
-
-function walk(dir: string): string[] {
-  const out: string[] = [];
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry);
-    const s = statSync(full);
-    if (s.isDirectory()) {
-      out.push(...walk(full));
-    } else if (entry.endsWith('.md') || entry.endsWith('.mdx')) {
-      out.push(full);
-    }
-  }
-  return out;
-}
-
-function routeFor(relPath: string, frontMatter: PageFrontMatter): string {
-  if (frontMatter.slug === '/') return '/docs';
-  // Docusaurus rule: `slug:` replaces only the LAST path segment.
-  // `platforms/slack.md` with `slug: platform-slack` → `/docs/platforms/platform-slack`.
-  const segments = relPath
-    .replace(/\.(md|mdx)$/, '')
-    .replaceAll(sep, '/')
-    .split('/');
-  if (frontMatter.slug && frontMatter.slug !== segments[segments.length - 1]) {
-    segments[segments.length - 1] = frontMatter.slug;
-  }
-  return `/docs/${segments.join('/')}`;
-}
-
-export function collectPages(): Page[] {
-  const files = walk(CONTENT_DIR);
-  const pages: Page[] = [];
-  for (const filePath of files) {
-    const source = readFileSync(filePath, 'utf8');
-    const { frontMatter, body } = parseFrontMatter(source);
-    if (frontMatter.agent === false) continue;
-    const relPath = relative(CONTENT_DIR, filePath);
-    pages.push({
-      filePath,
-      relPath,
-      routePath: routeFor(relPath, frontMatter),
-      frontMatter,
-      body: body.trim(),
-    });
-  }
-  // Stable order — agents that diff the file appreciate alphabetical paths.
-  pages.sort((a, b) => a.relPath.localeCompare(b.relPath));
-  return pages;
+/**
+ * The pages llms.txt lists: every docs page without `agent: false`, in `localeCompare` path order
+ * (agents that diff the file appreciate alphabetical paths). Route rules and front matter come from
+ * guide/pages.ts, the one parser shared with the map generator.
+ */
+export function collectLlmsPages(contentDir: string = CONTENT_DIR): Page[] {
+  return collectPages(contentDir)
+    .filter((p: PageInfo) => p.agent)
+    .map((p) => ({
+      relPath: p.relPath,
+      routePath: p.route,
+      frontMatter: {
+        title: p.title,
+        description: p.description,
+        ...(p.kind === undefined ? {} : { kind: p.kind }),
+        ...(p.audience === undefined ? {} : { audience: p.audience }),
+      },
+      body: p.body.trim(),
+    }))
+    .sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
 
 // ---------------------------------------------------------------------------
@@ -156,12 +78,12 @@ export function renderLinkIndex(allPages: Page[]): string {
   // Index pages link their subpages; llms.txt stays a map, llms-full.txt carries the bodies.
   const stems = new Set(allPages.map((p) => p.relPath.replace(/\.(md|mdx)$/, '')));
   const pages = allPages.filter((p) => {
-    const parts = p.relPath.replace(/\.(md|mdx)$/, '').split(sep);
-    return !parts.slice(0, -1).some((_, i) => stems.has(parts.slice(0, i + 1).join(sep)));
+    const parts = p.relPath.replace(/\.(md|mdx)$/, '').split('/');
+    return !parts.slice(0, -1).some((_, i) => stems.has(parts.slice(0, i + 1).join('/')));
   });
   const sections: Record<string, Page[]> = {};
   for (const p of pages) {
-    const segment = p.relPath.split(sep)[0];
+    const segment = p.relPath.split('/')[0];
     const bucket = segment.endsWith('.md') || segment.endsWith('.mdx') ? '_root' : segment;
     sections[bucket] = sections[bucket] ?? [];
     sections[bucket].push(p);
@@ -305,7 +227,7 @@ function stripMdxComments(body: string): string {
 // ---------------------------------------------------------------------------
 
 function main(): void {
-  const pages = collectPages();
+  const pages = collectLlmsPages();
   const llmsTxt = renderLinkIndex(pages);
   const indexed = llmsTxt.split('\n').filter((l) => l.startsWith('- [')).length;
   const llmsFull = appendGuideCorpus(

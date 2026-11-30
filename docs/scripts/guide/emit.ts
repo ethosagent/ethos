@@ -1,10 +1,9 @@
 // Graph -> the two gitignored artifacts: src/guide/generated/graph.ts and static/guide.md.
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { SITE_URL } from '../../site';
 import { groupNeighbours } from '../../src/guide/neighbours';
 import { type Graph, type GraphNode, KIND_STYLE, type NodeKind } from '../../src/guide/schema';
-
-const SITE_URL = 'https://ethosagent.ai';
 
 /** A typed literal, no `as`: the compiler checks it against the schema's inferred type. */
 export function emitGraphTs(graph: Graph): string {
