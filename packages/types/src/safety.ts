@@ -1,4 +1,5 @@
 import type { DecisionSink } from './decision';
+import type { ToolContext } from './tool';
 
 export interface InjectionVerdict {
   containsInstructions: boolean;
@@ -45,8 +46,30 @@ export interface InjectionDefenseKit {
   };
   c2PatternCheck(content: string): { containsInstructions: boolean };
   resolveDowngradedTools(names?: string[] | 'auto'): Set<string>;
+  /**
+   * Ch.3d — true when THIS call's execution is contained off this machine (a
+   * cloud sandbox), so the post-read step window does not pause it. It lifts
+   * the window only: the run-scoped refusals and the run taint stay
+   * (`isDowngraded` / `resolveRunDowngrade`,
+   * packages/core/src/agent-loop/stages/per-call-enforcement.ts). Optional and
+   * additive (not a frozen schema): absent, not `true`, or throwing → the
+   * window applies. Wired by `buildAgentLoop` (packages/wiring) from
+   * `containedExecWindowExempt` (@ethosagent/safety-injection). Pinned by
+   * packages/core/src/__tests__/downgrade-contained-exec.test.ts.
+   */
+  downgradeWindowExempt?: (call: DowngradeWindowCall) => boolean;
   classifier?: InjectionClassifier;
 }
+
+/**
+ * The call `InjectionDefenseKit.downgradeWindowExempt` judges: the tool, and
+ * the fields `deriveWorkspaceKey` (./execution.ts) reads, so the predicate can
+ * tell which backend this call's exec would reach.
+ */
+export type DowngradeWindowCall = Pick<
+  ToolContext,
+  'personalityId' | 'sessionKey' | 'rootSessionKey' | 'jobId'
+> & { toolName: string };
 
 export interface RedactionKit {
   redactPii(text: string, extraPatterns?: string[]): string;

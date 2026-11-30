@@ -261,6 +261,13 @@ export interface ExecutionPosture {
    */
   dockerImageMissing?: { message: string };
   /**
+   * A cloud sandbox is configured but this exec-bearing personality is not routed to it, and its
+   * resolved posture cannot run (`dockerImageMissing`, `dockerAbsent` or `sshRefused`).
+   * `message` names the `execution.sandbox.for.<id>` key that would route it. Display only: set
+   * by `buildExecutionPosture` from `sandboxNotRoutedHint` (packages/wiring/src/resolve-execution-posture.ts).
+   */
+  sandboxNotRouted?: { message: string };
+  /**
    * The deployment's remote execution target (`execution.ssh`), rendered as
    * `user@host:port`, when the posture is `ssh`. Display only — the resolver
    * never dials it. Absent when no `execution.ssh.host` is configured, or when

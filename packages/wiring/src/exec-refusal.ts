@@ -4,7 +4,7 @@
 // refuses like an unwired ssh one, in `sandboxRefused.message`'s words.
 // Pinned by __tests__/compose-tools-ssh.test.ts and sandbox-posture.test.ts.
 
-import type { ExecutionPosture } from '@ethosagent/types';
+import type { ExecutionPosture, ExecutionRoute } from '@ethosagent/types';
 import { LOCAL_FALLBACK_REFUSAL } from './resolve-execution-posture';
 
 /**
@@ -64,4 +64,33 @@ export function resolveExecRefusal(
       ? LOCAL_FALLBACK_REFUSAL
       : undefined);
   return message !== undefined ? { forbidden, message } : { forbidden };
+}
+
+/** The exec tools' own sentence for a refusal that carries no posture wording (tools-terminal). */
+const HOST_EXEC_FORBIDDEN =
+  'Execution requires a Docker sandbox, but none is available and the constitution forbids running un-sandboxed on the host.';
+
+/**
+ * A route whose exec cannot run, with the posture's `sandboxNotRouted` message
+ * (`resolveExecutionPosture`, resolve-execution-posture.ts) appended to its refusal. Never adds a
+ * backend or changes where a command runs: a refused route stays refused, and a docker route
+ * whose posture carries `dockerImageMissing` (every exec of which `MissingDockerImageError`
+ * refuses, extensions/execution-docker) is refused here in the same words plus the hint, instead
+ * of at the first exec. No `sandboxNotRouted` → `route` unchanged.
+ * Pinned by packages/wiring/src/__tests__/sandbox-routing-hint.test.ts.
+ */
+export function withSandboxRoutingHint(
+  route: ExecutionRoute,
+  posture: ExecutionPosture,
+): ExecutionRoute {
+  const hint = posture.sandboxNotRouted?.message;
+  if (hint === undefined) return route;
+  if (route.backend && posture.dockerImageMissing) {
+    const hostExecForbiddenMessage = `${posture.dockerImageMissing.message} ${hint}`;
+    const person = route.personality ? { personality: route.personality } : {};
+    return { ...person, hostExecForbidden: true, hostExecForbiddenMessage };
+  }
+  if (route.backend || !route.hostExecForbidden) return route;
+  const why = route.hostExecForbiddenMessage ?? HOST_EXEC_FORBIDDEN;
+  return { ...route, hostExecForbiddenMessage: `${why} ${hint}` };
 }

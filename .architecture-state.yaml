@@ -91,10 +91,10 @@ register_anchors:
   G-INJ:
     - { path: packages/safety/injection/src/wrap.ts, line: 35, contains: "export function wrapUntrusted" }
     - { path: packages/safety/injection/src/classifier.ts, line: 60, contains: "export function createLLMClassifier" }
-    - { path: packages/safety/injection/src/downgrade.ts, line: 34, contains: "export function resolveDowngradedTools" }
+    - { path: packages/safety/injection/src/downgrade.ts, line: 36, contains: "export function resolveDowngradedTools" }
     - { path: packages/core/src/agent-loop/stages/context-assembly.ts, line: 444, contains: "deps.safety.injection.prelude" }
     - { path: packages/core/src/agent-loop.ts, line: 758, contains: "= resolveRunDowngrade(" }
-    - { path: packages/core/src/agent-loop/stages/tool-processing.ts, line: 770, contains: "handleUntrustedResult(" }
+    - { path: packages/core/src/agent-loop/stages/tool-processing.ts, line: 772, contains: "handleUntrustedResult(" }
     - { path: packages/core/src/agent-loop/result-defense.ts, line: 31, contains: "export async function handleUntrustedResult" }
     - { path: packages/wiring/src/decision-injection-classifier.ts, line: 89, contains: "export function createDecisionInjectionClassifier" }
     - { path: packages/wiring/src/decision-site.ts, line: 214, contains: "export function meetsThreshold" }
@@ -126,24 +126,24 @@ register_anchors:
     - { path: packages/wiring/src/smart-approver.ts, line: 311, contains: "reviewer gave no usable verdict" }
     - { path: packages/wiring/src/smart-approver.ts, line: 319, contains: "reviewer error (fail-closed)" }
     - { path: packages/wiring/src/smart-approver.ts, line: 150, contains: "export function approverVerdictFrom" }
-    - { path: packages/core/src/agent-loop/stages/per-call-enforcement.ts, line: 86, contains: "export async function enforceBeforeToolCall" }
-    - { path: packages/core/src/agent-loop/stages/per-call-enforcement.ts, line: 90, contains: "const denied = checkDenyRules(" }
+    - { path: packages/core/src/agent-loop/stages/per-call-enforcement.ts, line: 87, contains: "export async function enforceBeforeToolCall" }
+    - { path: packages/core/src/agent-loop/stages/per-call-enforcement.ts, line: 91, contains: "const denied = checkDenyRules(" }
     - { path: packages/core/src/hook-registry.ts, line: 94, contains: "async fireModifying" }
     - { path: packages/wiring/src/approval-seams.ts, line: 151, contains: "export function createApprovalDangerPredicate" }
     - { path: packages/core/src/agent-loop/approval-posture.ts, line: 38, contains: "export function createApprovalPostureGuard" }
 
   G-EXEC:
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 374, contains: "export function resolveExecutionPosture" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 434, contains: "const dockerUnbuildable" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 495, contains: "posture.hostFallback = { reason: 'docker-disabled' }" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 575, contains: "dockerAvailable === false && !posture.dockerAbsent" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 378, contains: "export function resolveExecutionPosture" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 438, contains: "const dockerUnbuildable" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 499, contains: "posture.hostFallback = { reason: 'docker-disabled' }" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 579, contains: "dockerAvailable === false && !posture.dockerAbsent" }
     # The `execution: remote` requirement this deployment cannot meet. Refused
     # without consulting the constitution — a permitting one is permission to
     # run on THIS host, which is the one place the personality ruled out.
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 552, contains: "if (sshUnconfigured) {" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 556, contains: "if (sshUnconfigured) {" }
     # Plan 08: a sandbox posture runs in the provider's box or is refused. The
     # arm sets no hostFallback, mounts or ssh target; `sandboxRefusal` names why.
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 472, contains: "if (sandboxRoute && input.sandbox) {" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 476, contains: "if (sandboxRoute && input.sandbox) {" }
     - { path: packages/wiring/src/resolve-execution-posture.ts, line: 230, contains: "function sandboxRefusal(" }
 
   G-WATCH:
@@ -153,7 +153,7 @@ register_anchors:
     - { path: packages/safety/watcher/src/rules.ts, line: 193, contains: "export function isExfilShapedTool" }
     - { path: packages/safety/watcher/src/rules.ts, line: 202, contains: "export function suspiciousSequenceRule" }
     - { path: packages/safety/watcher/src/rules.ts, line: 246, contains: "export function defaultRules" }
-    - { path: packages/wiring/src/build-agent-loop.ts, line: 635, contains: "defaultRules: watcherDefaultRules" }
+    - { path: packages/wiring/src/build-agent-loop.ts, line: 636, contains: "defaultRules: watcherDefaultRules" }
 
   G-CHAN:
     - { path: packages/safety/channel/src/channel-filter.ts, line: 136, contains: "export function checkMessage" }

@@ -1,8 +1,8 @@
 // Settings -> Execution -> Sandbox rows for `SETTINGS_INDEX` (plan 08-sandbox-providers Task 0.10),
 // kept beside it rather than in it (`settings-index.ts` is at its size baseline). Ordinary
 // page-Save rows: `config.get`/`config.update` carry the `executionSandbox` block and `formName`
-// is its dotted path. The per-personality provider (`execution.sandbox.for.<id>`) has no row: it
-// is edited on the personality editor's Execution tab (`SandboxProviderSelect`), not in Settings.
+// is its dotted path. The per-personality pin (`execution.sandbox.for.<id>`) is one generic row,
+// as env uses <NAME>: the pane renders it per personality, beside the Execution tab's select.
 
 import { sandboxProviderFieldRefs } from './sandbox-providers';
 import type { SettingEntry } from './settings-index';
@@ -23,6 +23,7 @@ function row(key: string, formName: string, label: string, advanced = false): Se
 export const SANDBOX_SETTINGS_ENTRIES: readonly SettingEntry[] = [
   row('execution.remote', 'executionSandbox.remote', 'Remote execution runs on'),
   row('execution.sandbox.provider', 'executionSandbox.provider', 'Sandbox provider'),
+  row('execution.sandbox.for.<id>', 'executionSandbox.for.<id>', 'Personality sandbox pin'),
   row(
     'execution.sandbox.idleMinutes',
     'executionSandbox.idleMinutes',

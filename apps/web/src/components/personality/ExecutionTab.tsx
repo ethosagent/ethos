@@ -254,6 +254,15 @@ export function ExecutionTab({ id }: { id: string }) {
       <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 16 }}>
         {postureWhy(posture)}
       </Typography.Paragraph>
+      {posture.sandboxNotRouted ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Not routed to the configured cloud sandbox"
+          description={posture.sandboxNotRouted.message}
+        />
+      ) : null}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <Typography.Text style={{ fontSize: 13 }}>Posture</Typography.Text>

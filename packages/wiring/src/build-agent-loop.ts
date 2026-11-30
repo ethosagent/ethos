@@ -110,6 +110,7 @@ import { buildPersonalityToolExclude } from './personality-tool-exclude';
 import { projectContextFor, resolveTurnWorkdir } from './project-context-floor';
 import { registerAcpJobRunners } from './register-acp-job-runners';
 import { createSandboxGoalPort } from './sandbox-goal-port';
+import { containedInSandbox } from './sandbox-workload-router';
 import { createSmallWindowResolver } from './small-window-resolver';
 import {
   createToolLoadingResolver,
@@ -766,6 +767,7 @@ export async function buildAgentLoop(
     shortPatternCheck: shortPatternCheckFn,
     c2PatternCheck: c2PatternCheckFn,
     resolveDowngradedTools: resolveDowngradedToolsFn,
+    containedExecWindowExempt,
   } = await import('@ethosagent/safety-injection');
   const {
     redactPii: redactPiiFn,
@@ -784,6 +786,10 @@ export async function buildAgentLoop(
       shortPatternCheck: shortPatternCheckFn,
       c2PatternCheck: c2PatternCheckFn,
       resolveDowngradedTools: resolveDowngradedToolsFn,
+      // A cloud-sandbox exec is not paused by the post-read window (sandbox-downgrade.test.ts).
+      downgradeWindowExempt: containedExecWindowExempt(
+        containedInSandbox(toolsResult.executionPostureFor, infra.sandboxRuntime),
+      ),
       classifier: injectionClassifier,
     },
     redaction: {

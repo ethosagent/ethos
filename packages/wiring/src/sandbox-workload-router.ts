@@ -10,6 +10,8 @@
 // Pinned by `__tests__/sandbox-workload-router.test.ts`.
 
 import {
+  type DowngradeWindowCall,
+  deriveWorkspaceKey,
   type ExecChunk,
   type ExecOpts,
   type ExecSession,
@@ -111,4 +113,26 @@ export async function sandboxRouteBackend(
     normalRefusal,
     workloads: runtime.workloads,
   });
+}
+
+/**
+ * Whether a call's exec runs in the cloud sandbox: the turn personality's posture is `sandbox`
+ * (not refused) and the call's workload kind is one `createWorkloadRoutedBackend` sends to the
+ * box. Any other answer is false, so a workload routed to the personality's normal (docker,
+ * local) backend is never treated as contained. Fed to `containedExecWindowExempt`
+ * (@ethosagent/safety-injection) as the kit's `downgradeWindowExempt` (build-agent-loop.ts).
+ * Pinned by `__tests__/sandbox-downgrade.test.ts`.
+ */
+export function containedInSandbox(
+  postureFor: (personalityId: string | undefined) => ExecutionPosture | undefined,
+  runtime: Pick<SandboxRuntime, 'workloads'>,
+): (call: DowngradeWindowCall) => boolean {
+  // Not memoised: the posture is re-resolved per call on purpose, as `resolvePosture` does
+  // (compose-tools.ts) — plugin providers and the sandbox policy can change it while the loop lives.
+  return (call) => {
+    const kind = workloadKindOf(deriveWorkspaceKey(call));
+    if (kind === null || !runtime.workloads.includes(kind)) return false;
+    const posture = postureFor(call.personalityId);
+    return posture?.backend === 'sandbox' && !posture.sandboxRefused;
+  };
 }

@@ -42,7 +42,11 @@ export interface SandboxFormValues {
   remote: 'ssh' | 'sandbox';
   /** Blank = no deployment default provider. */
   provider: string;
-  /** Read-only here; the personality editor writes it. Never sent by `buildSandboxPatch`. */
+  /**
+   * `execution.sandbox.for.<id>`: the per-personality pin, '' = not pinned. Also written by the
+   * personality's Execution tab (`personalityProviderPatch`), with the same encoding
+   * (`sandboxPinValue`), so the two cannot disagree about what a choice saves.
+   */
   for: Record<string, string>;
   idleMinutes: number | null;
   backstopExtraMinutes: number | null;
@@ -166,13 +170,23 @@ export function sandboxFormFromConfig(d: ConfigGetData['executionSandbox']): San
 const orNull = (v: number | null, def: number): number | null =>
   v === null || v === def ? null : v;
 
-/** The `executionSandbox` block of `config.update`. `for` is deliberately absent. */
+/** The saved value of one `execution.sandbox.for.<id>` choice: '' (not pinned) removes the key. */
+export function sandboxPinValue(value: string): string | null {
+  return value === '' ? null : value;
+}
+
+/** The `executionSandbox` block of `config.update`. */
 export function buildSandboxPatch(
   s: SandboxFormValues,
 ): NonNullable<ConfigUpdatePatch['executionSandbox']> {
+  // Only the pins the form holds: a personality never pinned nor touched here is not sent.
+  const pins = Object.entries(s.for).flatMap(([id, v]) =>
+    v === undefined ? [] : [[id, sandboxPinValue(v)] as const],
+  );
   return {
     remote: s.remote === 'sandbox' ? 'sandbox' : null,
     provider: strOrNull(s.provider),
+    ...(pins.length > 0 ? { for: Object.fromEntries(pins) } : {}),
     idleMinutes: orNull(s.idleMinutes, SANDBOX_FORM_DEFAULTS.idleMinutes),
     backstopExtraMinutes: orNull(
       s.backstopExtraMinutes,
@@ -387,4 +401,12 @@ export function sandboxProviderOption(p: SandboxProviderView): {
     label: notes.length > 0 ? `${p.name} — ${notes.join(', ')}` : p.name,
     disabled: false,
   };
+}
+
+/** Label of the "not pinned" choice; a pin is the only per-personality route (see the pane help). */
+export const SANDBOX_NOT_PINNED_LABEL = 'not pinned';
+
+/** The per-personality pin's options: not pinned, then every provider (`sandboxProviderOption`). */
+export function sandboxPinOptions(providers: readonly SandboxProviderView[]) {
+  return [{ value: '', label: SANDBOX_NOT_PINNED_LABEL }, ...providers.map(sandboxProviderOption)];
 }

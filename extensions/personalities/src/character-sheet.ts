@@ -459,6 +459,7 @@ function executionSection(config: PersonalityConfig, exec: CharacterSheetExecuti
   }
 
   lines.push(...remotePostureLines(posture));
+  if (posture.sandboxNotRouted) lines.push(`- Sandbox:    ${posture.sandboxNotRouted.message}`);
 
   // #7 macOS caveat — docker on macOS is best-effort, not a hard boundary.
   if (posture.backend === 'docker' && platform === 'darwin') {

@@ -10,6 +10,12 @@
 //   - A proxied binding (`proxied`, plan 08 Wave 4) is resolved too, but only to scrub output: it
 //     never enters exec env (the provider injects it outside the box, credential-proxy.ts) and
 //     does not flip `secret_epoch`. Pinned by `__tests__/backend.test.ts` ("proxied").
+//   - A tainted run (`runTainted`, wired to core's `runIsTainted` by compose-sandbox.ts) gets no
+//     plain binding: once the run read untrusted output its later execs still run (the post-read
+//     window does not pause a sandbox exec), so the plain env-bound values are withheld for the
+//     rest of that run and the result says which (`withheldSecretsNote`); proxied ones still apply
+//     and every value stays in the scrub set. A throwing check withholds. Pinned by
+//     `__tests__/backend-taint.test.ts`.
 //   - The manager restores lazily inside `exec`; a restore/recreate note is
 //     prefixed to that one tool result.
 //   - `dispose()` hibernates every held box and destroys none, so a routine
@@ -46,6 +52,28 @@ export interface SandboxBackendOptions {
   disposeBudgetMs?: number;
   /** Times the activity feed's `exec-end.durationMs`; default `Date.now`. */
   clock?: () => number;
+  /**
+   * True when the exec runs inside a tool call of a run that has read untrusted output; then the
+   * plain (non-proxied) bindings are withheld from it. Absent → bound as before (a backend built
+   * outside a loop); throwing → withheld.
+   */
+  runTainted?: () => boolean;
+}
+
+/** The one-line note a tainted exec's result starts with: binding NAMES only, never values. */
+export function withheldSecretsNote(names: readonly string[], proxiedApply: boolean): string {
+  const base = `note: secrets ${names.join(', ')} were withheld from this command because this run read untrusted output`;
+  return proxiedApply ? `${base}; proxied secrets still apply` : base;
+}
+
+/** `runTainted`'s answer, failing closed: a check that throws counts as tainted. */
+function isTainted(check: (() => boolean) | undefined): boolean {
+  if (!check) return false;
+  try {
+    return check();
+  } catch {
+    return true;
+  }
 }
 
 /** A caller's env minus the proxied names, so a proxied name can never reach a box. */
@@ -81,7 +109,11 @@ export class SandboxExecutionBackend implements ExecutionBackend {
       // only the env-bound ones reach the exec (plan 08 Task 4.2).
       const bound = await self.resolveBindings();
       const proxied = self.opts.proxied;
-      const execBound = withoutProxied(bound, proxied);
+      const plain = withoutProxied(bound, proxied);
+      const withheld = isTainted(self.opts.runTainted) ? Object.keys(plain) : [];
+      const execBound = withheld.length > 0 ? {} : plain;
+      // A withheld name is dropped from the caller's env too, so it cannot be passed back in.
+      const callerEnv = withoutProxied(opts.env ?? {}, new Set([...(proxied ?? []), ...withheld]));
       const secretBearing = Object.keys(execBound).length > 0;
       const holder = self.opts.holderFor?.(key);
       const egress = self.opts.egressFor?.(opts.personality);
@@ -104,7 +136,7 @@ export class SandboxExecutionBackend implements ExecutionBackend {
           key,
           cmd,
           {
-            env: { ...withoutProxied(opts.env ?? {}, proxied), ...execBound },
+            env: { ...callerEnv, ...execBound },
             ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
             ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
             ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
@@ -117,6 +149,10 @@ export class SandboxExecutionBackend implements ExecutionBackend {
           },
         );
         if (note) yield { stream: 'stdout', data: `${note}\n` } as const;
+        if (withheld.length > 0) {
+          const text = withheldSecretsNote(withheld, (proxied?.size ?? 0) > 0);
+          yield { stream: 'stdout', data: `${text}\n` } as const;
+        }
         const out = createInjectedScrubber(prepared);
         const err = createInjectedScrubber(prepared);
         const emit = (stream: 'stdout' | 'stderr', data: string) => {

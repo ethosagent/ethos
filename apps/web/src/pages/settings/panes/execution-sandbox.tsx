@@ -5,7 +5,8 @@
 // cannot honour are DISABLED from its declared capabilities (`execution.sandboxProviders`), not
 // hidden, and say why. Credentials are write-only: the env value field is a password input that
 // never holds the stored value; the stored one shows only as a redacted preview placeholder.
-// The per-personality provider is edited on the personality's Execution tab.
+// The per-personality pin (`execution.sandbox.for.<id>`) is a row per personality here
+// (`SandboxPinRows`) and on the personality's Execution tab; both write the same key.
 
 import {
   SandboxActivityBufferLines,
@@ -21,6 +22,7 @@ import { SectionHeading } from '../components/section-heading';
 import { SettingRow } from '../components/setting-row';
 import type { FormShape } from '../lib/form-shape';
 import { sandboxControlState, sandboxProviderOption } from '../lib/sandbox';
+import { SandboxPinRows } from './execution-sandbox-pins';
 import { ProviderSection } from './execution-sandbox-provider';
 import { SandboxProxyRows } from './execution-sandbox-proxy';
 import { SandboxMetrics, SeedSection, WorkloadsRow } from './execution-sandbox-seed';
@@ -120,11 +122,9 @@ export function SandboxSection() {
   const form = Form.useFormInstance<FormShape>();
   const providers = useSandboxProviders();
   const selected = Form.useWatch(['executionSandbox', 'provider'], form);
-  const overrides = Form.useWatch(['executionSandbox', 'for'], form) ?? {};
   const chosen = providers.data?.find((p) => p.name === selected);
   const state = sandboxControlState(chosen);
   const unavailable = chosen !== undefined && !chosen.available;
-  const overrideList = Object.entries(overrides);
   const providerSettings = Form.useWatch(['executionSandbox', 'providerSettings'], form) ?? {};
 
   return (
@@ -132,8 +132,8 @@ export function SandboxSection() {
       <SectionHeading id="sandbox">sandbox</SectionHeading>
       <div className="settings-execution-help">
         Run a personality's tools in a cloud sandbox instead of over ssh. Choose a provider and its
-        policy here; a personality opts in on its own Execution tab. Provider credentials are stored
-        in the secret vault, never in config.yaml.
+        policy here, then pin each personality that should use it below (or on its Execution tab).
+        Provider credentials are stored in the secret vault, never in config.yaml.
       </div>
 
       <SettingRow
@@ -154,7 +154,7 @@ export function SandboxSection() {
       <SettingRow
         label="Sandbox provider"
         formName="executionSandbox.provider"
-        help="The deployment default (execution.sandbox.provider). Blank = none chosen. A personality can override it on its Execution tab."
+        help="The deployment default (execution.sandbox.provider). Blank = none chosen. It routes only personalities that declare execution: remote while Remote execution runs on is cloud sandbox; pin the others below."
       >
         <Form.Item name={['executionSandbox', 'provider']} style={NO_BOTTOM}>
           <Select
@@ -183,13 +183,7 @@ export function SandboxSection() {
           style={{ marginBottom: 12 }}
         />
       ) : null}
-      {overrideList.length > 0 ? (
-        <div className="settings-execution-help">
-          Per-personality providers:{' '}
-          {overrideList.map(([id, provider]) => `${id} → ${provider}`).join(', ')}. Edit them on
-          each personality's Execution tab.
-        </div>
-      ) : null}
+      <SandboxPinRows />
 
       <SandboxTrustRows />
 

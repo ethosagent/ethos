@@ -14,7 +14,11 @@ import {
   sandboxSecretRefError,
   splitList,
 } from '@ethosagent/config';
-import { credentialProxyRefusalText } from '@ethosagent/wiring';
+import {
+  credentialProxyRefusalText,
+  type SandboxRoutingConfig,
+  toRoutingConfig,
+} from '@ethosagent/wiring';
 import { settingToWire } from '../sandbox-providers.service';
 import type { ConfigGetResult } from './get-result';
 import { readTrustList, setTrustList } from './trust-list';
@@ -30,6 +34,20 @@ const PREFIX = 'execution.';
 const registryOf = (deps: Pick<ConfigServiceOptions, 'sandboxProviders' | 'sandboxRuntime'>) =>
   deps.sandboxProviders?.() ?? deps.sandboxRuntime?.()?.registry;
 
+/** `execution.remote` + `execution.sandbox.*` through the gateway's own parser (`buildSandbox`). */
+function parseSandbox(p: Record<string, string>) {
+  const kv: Record<string, string> = {};
+  for (const [key, value] of Object.entries(p)) {
+    if (isSandboxConfigKey(key)) kv[key.slice(PREFIX.length)] = value;
+  }
+  return buildSandbox(kv).sandbox;
+}
+
+/** Who routes where, for the character sheet's `sandboxNotRouted` hint (`buildExecutionPosture`). */
+export function sandboxRoutingOf(p: Record<string, string>): SandboxRoutingConfig | undefined {
+  return toRoutingConfig(parseSandbox(p));
+}
+
 /**
  * What `config.get` reports for the sandbox keys. The values come from the SAME parser the
  * gateway boots with (`buildSandbox` over the keys it claims), so a hand-edited out-of-range
@@ -42,11 +60,7 @@ export async function readExecutionSandbox(
   keyPreview: (value: string | undefined) => Promise<string | null>,
   deps: Pick<ConfigServiceOptions, 'sandboxProviders' | 'sandboxRuntime'> = {},
 ): Promise<ConfigGetResult['executionSandbox']> {
-  const kv: Record<string, string> = {};
-  for (const [key, value] of Object.entries(p)) {
-    if (isSandboxConfigKey(key)) kv[key.slice(PREFIX.length)] = value;
-  }
-  const { sandbox } = buildSandbox(kv);
+  const sandbox = parseSandbox(p);
   const r = resolveSandbox(sandbox);
   const envPreviews: Record<string, string | null> = {};
   for (const [name, value] of Object.entries(r.env)) envPreviews[name] = await keyPreview(value);

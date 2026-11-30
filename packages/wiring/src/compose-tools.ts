@@ -121,7 +121,7 @@ import { composeDesktop } from './compose-desktop';
 import { composeInitiativeChat } from './compose-initiatives';
 import { hasHostApprovalGate, TERMINAL_CHECKED_TOOLS } from './danger-predicate';
 import type { DisposerStack } from './disposer-stack';
-import { resolveExecRefusal } from './exec-refusal';
+import { resolveExecRefusal, withSandboxRoutingHint } from './exec-refusal';
 import { ensureFsReachDirs } from './fs-reach-dirs';
 import { goalRoomAudience } from './goal-audience';
 import {
@@ -916,6 +916,8 @@ export async function createExecutionRouting(
       // remote target.
       sshConfigured: input.ssh?.host !== undefined,
       ...(input.ssh ? { sshTarget: formatSshTarget(input.ssh) } : {}),
+      // The backend refuses every exec without an image; the posture says so (`withSandboxRoutingHint`).
+      ...(input.docker?.image ? {} : { dockerImageMissing: true }),
     });
 
   // The registry already memoises by backend name; this map additionally
@@ -1070,12 +1072,14 @@ export async function createExecutionRouting(
       }
       const turnRefusal = resolveExecRefusal(turn.posture, turn.backend !== undefined);
       const message = turn.buildError ?? turnRefusal.message;
-      return {
+      // A configured sandbox this personality is not routed to is named in the refusal.
+      const route = {
         ...(turn.backend !== undefined ? { backend: turn.backend } : {}),
         personality: turn.person,
         hostExecForbidden: turnRefusal.forbidden,
         ...(message !== undefined ? { hostExecForbiddenMessage: message } : {}),
       };
+      return withSandboxRoutingHint(route, turn.posture);
     };
   }
 

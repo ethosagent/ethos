@@ -270,7 +270,9 @@ export async function* processTools(
     }
 
     // Ch.3d — step window + run-scoped refusals (`isDowngraded`, ./per-call-enforcement.ts).
-    if (isDowngraded(ctx.dgRemaining, ctx.dgEnabled, ctx.dgTools, tc.toolName, tc.args)) {
+    // `toolCtxBase` is the call a contained-exec (cloud sandbox) window exemption judges.
+    const call = { toolName: tc.toolName, args: tc.args, ctx: toolCtxBase };
+    if (isDowngraded(ctx.dgRemaining, ctx.dgEnabled, ctx.dgTools, call)) {
       deps.observability?.recordSafetyBlock({
         traceId: ctx.traceId,
         code: 'tool_downgraded_post_untrusted_read',

@@ -1387,8 +1387,8 @@ async function runPersonalityShow(argv: string[]): Promise<void> {
       : {}),
     sshConfigured: sshCfg?.host !== undefined,
     ...(sshCfg ? { sshTarget: formatSshTarget(sshCfg) } : {}),
-    // Already validated by the config owner — an unpinned value was dropped.
-    dockerImage: cfg?.execution?.docker?.image,
+    dockerImage: cfg?.execution?.docker?.image, // validated: an unpinned value was dropped
+    ...(cfg?.executionSandbox ? { sandbox: cfg.executionSandbox } : {}), // sandboxNotRouted
   });
 
   // Which model this personality's turns ACTUALLY send. Declared and executed

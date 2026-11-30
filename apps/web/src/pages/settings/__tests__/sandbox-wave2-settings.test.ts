@@ -109,8 +109,9 @@ describe('provider select options', () => {
     const { SandboxProviderSelectView } = await import(
       '../../../components/personality/SandboxProviderSelect'
     );
-    const src = SandboxProviderSelectView.toString();
-    expect(src).toContain('sandboxProviderOption');
+    const { sandboxPinOptions } = await import('../lib/sandbox');
+    expect(SandboxProviderSelectView.toString()).toContain('sandboxPinOptions');
+    expect(sandboxPinOptions.toString()).toContain('sandboxProviderOption');
   });
 });
 

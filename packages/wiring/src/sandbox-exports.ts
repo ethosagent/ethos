@@ -29,7 +29,13 @@ export {
   sandboxCatalog,
 } from './compose-sandbox';
 export { untrustedExecutionBackendReason } from './execution-trust-gate';
-export type { SandboxPostureInput } from './resolve-execution-posture';
+export {
+  type SandboxPostureInput,
+  type SandboxRoutingConfig,
+  sandboxNotRoutedHint,
+  sandboxRoutedProvider,
+  toRoutingConfig,
+} from './resolve-execution-posture';
 // The operator service shared by `ethos sandbox`, `ethos doctor` and the web `sandboxes.*` RPC.
 export {
   activityTail,

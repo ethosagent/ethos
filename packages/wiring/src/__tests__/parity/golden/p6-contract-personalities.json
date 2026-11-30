@@ -210,6 +210,18 @@
                   ],
                   "type": "string"
                 },
+                "sandboxNotRouted": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "type": "object"
+                },
                 "sandboxProvider": {
                   "type": "string"
                 },

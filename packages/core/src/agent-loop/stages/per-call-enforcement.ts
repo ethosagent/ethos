@@ -1,5 +1,6 @@
 import type {
   BeforeToolCallResult,
+  DowngradeWindowCall,
   HookRegistry,
   InjectionDefenseKit,
   PersonalityConfig,
@@ -380,17 +381,24 @@ export interface DowngradeState {
   untrustedSeen?: boolean;
   /** Called once, when `untrustedSeen` first turns true — taints the run this one derives from. */
   onTaint?: () => void;
+  /** The kit's `downgradeWindowExempt` (`resolveRunDowngrade`); lifts the step window only. */
+  windowExempt?: (call: DowngradeWindowCall) => boolean;
 }
 
-/** True when the downgrade refuses `toolName` (called with `args`) right now. */
+/**
+ * True when the downgrade refuses `call.toolName` (called with `call.args`)
+ * right now. `call.ctx` (a `ToolContext` satisfies it) is what a
+ * contained-execution exemption judges (`windowLifted`); without it, the
+ * window applies.
+ */
 export function isDowngraded(
   state: DowngradeState,
   enabled: boolean,
   tools: ReadonlySet<string>,
-  toolName: string,
-  args?: unknown,
+  call: { toolName: string; args?: unknown; ctx?: Omit<DowngradeWindowCall, 'toolName'> },
 ): boolean {
   if (!enabled) return false;
+  const { toolName, args } = call;
   if (state.untrustedSeen === true && RUN_SCOPED_PROMPT_WRITERS.has(toolName)) return true;
   const scheduler = RUN_SCOPED_SCHEDULERS.get(toolName);
   if (state.untrustedSeen === true && scheduler) {
@@ -398,8 +406,29 @@ export function isDowngraded(
     if (!record || scheduler(record as Record<string, unknown>)) return true;
   }
   if (!tools.has(toolName)) return false;
-  if (state.value > 0) return true;
+  if (state.value > 0 && !windowLifted(state, toolName, call.ctx)) return true;
   return state.untrustedSeen === true && RUN_SCOPED_DOWNGRADE_TOOLS.has(toolName);
+}
+
+/**
+ * The step window does not pause a call whose execution is contained off this
+ * machine — a cloud sandbox runs untrusted commands by design. Asked only once
+ * every run-scoped refusal above has passed, and the run-scoped memory writers
+ * are refused after it whatever it answers. Fail closed: no predicate, no call
+ * context, an answer other than `true`, or a throw → the window applies.
+ * Pinned by `../../__tests__/downgrade-contained-exec.test.ts`.
+ */
+function windowLifted(
+  state: DowngradeState,
+  toolName: string,
+  ctx: Omit<DowngradeWindowCall, 'toolName'> | undefined,
+): boolean {
+  if (!ctx || !state.windowExempt) return false;
+  try {
+    return state.windowExempt({ ...ctx, toolName }) === true;
+  } catch {
+    return false;
+  }
 }
 
 function taint(state: DowngradeState): void {
@@ -473,7 +502,7 @@ type DowngradeConfig = NonNullable<
  */
 export function resolveRunDowngrade(
   config: DowngradeConfig | undefined,
-  injection: Pick<InjectionDefenseKit, 'resolveDowngradedTools'>,
+  injection: Pick<InjectionDefenseKit, 'resolveDowngradedTools' | 'downgradeWindowExempt'>,
   origin: {
     untrustedOrigin?: boolean;
     onUntrustedRead?: () => void;
@@ -484,6 +513,9 @@ export function resolveRunDowngrade(
   const dgEnabled = config?.enabled !== false;
   const dgTurns = config?.turns ?? 2;
   const dgRemainingRef: DowngradeState = { value: 0 };
+  // Contained execution (a cloud sandbox) is not paused by the window; see `windowLifted`.
+  if (injection.downgradeWindowExempt)
+    dgRemainingRef.windowExempt = injection.downgradeWindowExempt;
   const detached = origin.jobId !== undefined || origin.reviewOfJobId !== undefined;
   const parent = detached ? undefined : activeRunTaint();
   // Armed BEFORE `onTaint` is set: starting tainted is not news to the parent.

@@ -87,10 +87,12 @@ describe('every Wave 0 sandbox key has a Settings row', () => {
     expect(pane, `no control for ${key}`).toContain(`name={[${segments.join(', ')}]}`);
   });
 
-  it('puts the per-personality key on the personality Execution tab, not in Settings', () => {
+  it('puts the per-personality key on the personality Execution tab and a Settings row', () => {
     expect(personalityTab).toContain('<SandboxProviderSelect id={id} />');
     expect(selectSource).toContain('executionSandbox: { for: { [id]:');
-    expect(SETTINGS_INDEX.some((e) => e.key?.startsWith('execution.sandbox.for.'))).toBe(false);
+    expect(SETTINGS_INDEX.filter((e) => e.key?.startsWith('execution.sandbox.for.'))).toEqual([
+      expect.objectContaining({ key: 'execution.sandbox.for.<id>', saves: 'page' }),
+    ]);
   });
 
   it('has no sandbox index row beyond the Wave 0, provider (1.2, 2.x), seed (1.3) and workloads (1.4) keys', () => {
@@ -110,6 +112,8 @@ describe('every Wave 0 sandbox key has a Settings row', () => {
       'execution.sandbox.providers.<pluginId>/<name>.<key>',
       // Wave 4: the credential proxy, one row group per env binding.
       ...['enabled', 'hosts', 'header', 'prefix'].map((f) => `execution.sandbox.proxy.<NAME>.${f}`),
+      // The per-personality pin, one generic row like env's <NAME>.
+      'execution.sandbox.for.<id>',
     ];
     expect(keys.sort()).toEqual([...WAVE0_KEYS, ...e2b, ...wave1].sort());
   });
@@ -141,6 +145,7 @@ describe('when a sandbox save takes effect (S15)', () => {
     'executionSandbox.cpu',
     'executionSandbox.memoryMb',
     'executionSandbox.env.<NAME>',
+    'executionSandbox.for.<id>',
   ])('%s is a routing key applied at gateway restart', (name) => {
     expect(SETTING_APPLIES[name]).toBe('gateway-restart');
   });
@@ -283,9 +288,12 @@ describe('the sandbox block on the save path', () => {
     });
   });
 
-  it('never sends the per-personality map: the personality editor owns it', () => {
+  it('sends the pins the form holds; not pinned removes the key', () => {
     const form = sandboxFormFromConfig({ ...read(), for: { researcher: 'e2b' } });
-    expect('for' in buildSandboxPatch(form)).toBe(false);
+    expect(buildSandboxPatch(form).for).toEqual({ researcher: 'e2b' });
+    expect(buildSandboxPatch({ ...form, for: { researcher: '' } }).for).toEqual({
+      researcher: null,
+    });
   });
 
   it('carries non-default values, a typed env value and an explicit removal', () => {
@@ -324,7 +332,7 @@ describe('the env value field is write-only', () => {
 });
 
 describe('the personality Execution tab provider select', () => {
-  it('renders a select whose default option clears the override', async () => {
+  it('renders a select whose not-pinned option clears the pin', async () => {
     const { SandboxProviderSelectView, personalityProviderPatch } = await import(
       '../../../components/personality/SandboxProviderSelect'
     );
@@ -337,12 +345,11 @@ describe('the personality Execution tab provider select', () => {
     const html = renderToStaticMarkup(
       createElement(SandboxProviderSelectView, {
         value: '',
-        defaultProvider: 'modal',
         providers: [view({})],
         onChange: () => undefined,
       }),
     );
     expect(html).toContain('Cloud sandbox provider');
-    expect(html).toContain('use the deployment default (modal)');
+    expect(html).toContain('not pinned');
   });
 });

@@ -178,3 +178,22 @@ describe('a sandbox posture survives the wire whole (plan 08 Task 0.2)', () => {
     });
   });
 });
+
+describe('the not-routed sandbox hint survives the wire', () => {
+  it('round-trips sandboxNotRouted beside dockerImageMissing', () => {
+    const docker: ExecutionPosture = {
+      backend: 'docker',
+      networkMode: 'bridge',
+      memoryMb: 256,
+      containerized: false,
+      mounts: [],
+      scratchPaths: [],
+      dockerImageMissing: { message: 'Docker sandbox has no image configured' },
+      sandboxNotRouted: { message: "personality 'engineer' is not routed to it" },
+    };
+    expect(sheetOut.parse({ markdown: '', posture: docker })).toEqual({
+      markdown: '',
+      posture: docker,
+    });
+  });
+});

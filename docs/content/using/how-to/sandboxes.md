@@ -57,6 +57,8 @@ execution.sandbox.proxy.GITHUB_TOKEN.hosts: api.github.com
 
 `printenv GITHUB_TOKEN` in the box then prints nothing. The hosts must already be allowed by the personality's egress. Keys: [config.yaml: sandbox credential proxy keys](../reference/config-yaml/sandbox-proxy.md).
 
+Once a run has read any untrusted output, including a sandbox command's own output, its later commands still run in the box, but plain `execution.sandbox.env` secrets are withheld from them for the rest of that run. The result starts with `note: secrets GITHUB_TOKEN were withheld from this command because this run read untrusted output; proxied secrets still apply`. A secret a goal needs after its first command belongs behind the credential proxy.
+
 ## 3. Restart and run a goal
 
 Routing keys apply when the agent loop is built, so restart the process:
@@ -110,6 +112,7 @@ The page shows every workspace on this deployment, `job:` and `eval:` included, 
 | Guarantee | Enforced by |
 |---|---|
 | A sandbox posture runs in the provider's box or its exec tools refuse; it never falls back to your machine, whatever the constitution permits. | The sandbox arm of `resolveExecutionPosture` (`packages/wiring/src/resolve-execution-posture.ts`); pinned by `sandbox-posture.test.ts`. |
+| After a run reads untrusted output, `terminal`, `run_code` and `run_tests` keep running in the box, and its later commands get no plain env secret, only proxied ones. | `containedExecWindowExempt` (`packages/safety/injection/src/downgrade.ts`), `containedInSandbox` (`packages/wiring/src/sandbox-workload-router.ts`), `windowLifted` in `packages/core/src/agent-loop/stages/per-call-enforcement.ts`, and `runTainted` in `SandboxExecutionBackend.exec`; pinned by `downgrade-contained-exec.test.ts`, `backend-taint.test.ts` and `sandbox-downgrade.test.ts`. |
 | Background processes (`process_*`) refuse on a sandbox posture. | `processSandboxUnsupported` in `packages/wiring/src/compose-tools.ts`; pinned by `compose-sandbox.test.ts`. |
 | A secret never reaches the box at creation; each command gets it, and its output shows `‹secret:NAME›` in its place. | `SandboxSpec` has no env field (`packages/types/src/sandbox-provider.ts`); `SandboxExecutionBackend.resolveBindings` and `createInjectedScrubber` (`extensions/execution-sandbox/src/backend.ts`); pinned by `compose-sandbox.test.ts`. |
 | The loaded config holds only `${secrets:…}` references, never the secret. | `resolveConfigSecrets` skips `executionSandbox.env`; pinned by `config-execution-sandbox.test.ts` ("keeps env references unresolved"). |
@@ -132,6 +135,7 @@ The page shows every workspace on this deployment, `job:` and `eval:` included, 
 - File tools (`read_file`, `write_file` and the rest) stay on this machine; only `terminal`, `run_code`, `run_tests` and `lint` run in the sandbox. The model is told so in its prompt (`sandboxNoteInjector`, `packages/wiring/src/sandbox-prompt-note.ts`).
 - E2B seed snapshots never expire on E2B's side. Ethos stops reusing one after `snapshotTtlHours` but cannot delete it; remove old ones in the E2B dashboard. `ethos doctor` shows the count.
 - Children a goal delegates share its workspace. Create, hibernate, restore and destroy on one workspace are serialised (`KeyLanes.serial`, `extensions/execution-sandbox/src/key-lanes.ts`), but the children's commands run at the same time in the same box and can overwrite each other's files.
+- Withholding plain secrets after untrusted output cannot reach back. A file that an earlier, untainted command wrote inside the box can still hold the secret, and a secret the agent saw before is scrubbed from later output but not unlearned. `postReadDowngrade.enabled: false` turns off the taint, so it also turns off the withholding.
 - A command can write a secret it received into a file. A filesystem hibernate then keeps that file in the snapshot, until Wave 4's proxy on E2B and Vercel.
 - Credential proxy: the provider sees the value (E2B returns it in its network info, which the adapter never logs or returns). Hosts are exact names only. A rotated value waits for the next restore: run `ethos sandbox hibernate <key>`, and the next command rebinds. E2B injects over HTTPS only. A tool that refuses to run without its env var (`gh` without `GH_TOKEN`) needs a placeholder, which Ethos does not set.
 - Credential proxy, unverified until a live run: whether the default templates trust the provider's CA, whether a binding survives an Ethos restart while the box runs, whether a Vercel stop snapshot keeps the policy, and whether Vercel redacts header values on readback.

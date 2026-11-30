@@ -3,35 +3,36 @@ import { useConfig } from '../../features/config/api/queries';
 import { useSandboxProviders } from '../../features/settings/api/execution';
 import { useConfigUpdate } from '../../features/settings/api/mutations';
 import type { ConfigUpdatePatch } from '../../pages/settings/lib/config-types';
-import { type SandboxProviderView, sandboxProviderOption } from '../../pages/settings/lib/sandbox';
+import {
+  type SandboxProviderView,
+  sandboxPinOptions,
+  sandboxPinValue,
+} from '../../pages/settings/lib/sandbox';
 
 // The per-personality sandbox provider (`execution.sandbox.for.<id>`, plan 08-sandbox-providers
 // Task 0.10). It saves itself through `config.update` on change: the personality editor's own
-// save bar writes the personality files, not config.yaml. Blank = use the deployment default.
+// save bar writes the personality files, not config.yaml. Settings → Execution → Sandbox edits
+// the same key through the page Save (`buildSandboxPatch`); both encode a choice with
+// `sandboxPinValue`. Blank = not pinned.
 
 export const USE_DEFAULT = '';
 
-/** The `config.update` patch for one personality's choice; the default option removes the key. */
+/** The `config.update` patch for one personality's choice; "not pinned" removes the key. */
 export function personalityProviderPatch(id: string, value: string): ConfigUpdatePatch {
-  return { executionSandbox: { for: { [id]: value === USE_DEFAULT ? null : value } } };
+  return { executionSandbox: { for: { [id]: sandboxPinValue(value) } } };
 }
 
 export function SandboxProviderSelectView({
   value,
-  defaultProvider,
   providers,
   onChange,
   disabled,
 }: {
   value: string;
-  defaultProvider: string | null;
   providers: readonly SandboxProviderView[];
   onChange: (value: string) => void;
   disabled?: boolean;
 }) {
-  const defaultLabel = defaultProvider
-    ? `use the deployment default (${defaultProvider})`
-    : 'use the deployment default (none chosen)';
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
       <Typography.Text style={{ fontSize: 13 }}>Cloud sandbox provider</Typography.Text>
@@ -40,12 +41,22 @@ export function SandboxProviderSelectView({
         onChange={onChange}
         disabled={disabled ?? false}
         style={{ width: 280 }}
-        options={[
-          { value: USE_DEFAULT, label: defaultLabel },
-          ...providers.map(sandboxProviderOption),
-        ]}
+        options={sandboxPinOptions(providers)}
       />
     </div>
+  );
+}
+
+/** The help under the select: what a pin does, and the one other way into a sandbox. */
+export function sandboxPinHelp(id: string, defaultProvider: string | null): string {
+  const fallback = defaultProvider
+    ? `the deployment default (${defaultProvider})`
+    : 'the deployment default (none chosen)';
+  return (
+    `Choosing a provider here is what routes this personality's tools into that cloud sandbox ` +
+    `(saved to config.yaml as execution.sandbox.for.${id}; applies at gateway restart). ` +
+    `Not pinned, it runs in a sandbox only if it declares execution: remote while execution.remote ` +
+    `is sandbox, and then on ${fallback}; otherwise its tools run on its normal posture.`
   );
 }
 
@@ -58,14 +69,12 @@ export function SandboxProviderSelect({ id }: { id: string }) {
     <div style={{ marginTop: 16 }}>
       <SandboxProviderSelectView
         value={sandbox?.for[id] ?? USE_DEFAULT}
-        defaultProvider={sandbox?.provider ?? null}
         providers={providers.data ?? []}
         onChange={(value) => save.mutate(personalityProviderPatch(id, value))}
         disabled={!sandbox || save.isPending}
       />
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8 }}>
-        Saved to config.yaml as execution.sandbox.for.{id} when you change it. Applies at gateway
-        restart. Only used when this personality runs in a cloud sandbox.
+        {sandboxPinHelp(id, sandbox?.provider ?? null)}
       </Typography.Paragraph>
     </div>
   );

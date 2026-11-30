@@ -40,6 +40,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { resolveSandbox, type SandboxConfig, secretRefFromValue } from '@ethosagent/config';
+import { runIsTainted } from '@ethosagent/core';
 import {
   ActivityFeed,
   type ActivityReader,
@@ -533,6 +534,8 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
           secrets: input.secrets,
           holderFor: (key) => holders.get(key),
           egressFor: (p) => planFor(p?.safety?.network),
+          // A tainted run's execs get no plain binding (backend.ts; sandbox-downgrade.test.ts).
+          runTainted: runIsTainted,
         });
       })();
       backends.set(name, build);

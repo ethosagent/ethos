@@ -1,3 +1,5 @@
+import type { DowngradeWindowCall } from '@ethosagent/types';
+
 // Default dangerous-tool list used by Ch.3d post-read downgrade.
 //
 // When `safety.injectionDefense.postReadDowngrade.tools` is `'auto'` (the
@@ -34,6 +36,37 @@ const DEFAULT_DOWNGRADED_TOOLS: ReadonlyArray<string> = [
 export function resolveDowngradedTools(spec: 'auto' | string[] | undefined): Set<string> {
   if (spec === undefined || spec === 'auto') return new Set(DEFAULT_DOWNGRADED_TOOLS);
   return new Set(spec);
+}
+
+/**
+ * The in-box exec tools: on a cloud-sandbox posture their ONLY execution path
+ * is the sandbox backend (`createExecutionRouting` routes them through the
+ * `exec` router, packages/wiring/src/compose-tools.ts). Running untrusted
+ * commands is what that box is for, so the post-read step window does not
+ * pause them there (`containedExecWindowExempt`). Not here: `write_file` /
+ * `patch_file` (file tools stay on the host by design), `process_*` (refused
+ * on a sandbox posture, `processSandboxUnsupported` in the same file),
+ * `sandbox_inspect` (not downgraded at all), and every web/browser tool.
+ */
+export const CONTAINED_EXEC_TOOLS: ReadonlySet<string> = new Set([
+  'terminal',
+  'run_code',
+  'run_tests',
+]);
+
+/**
+ * `InjectionDefenseKit.downgradeWindowExempt` for contained execution: true
+ * only for a `CONTAINED_EXEC_TOOLS` call that `isContained` says runs in a
+ * sandbox. Lifts the step window only; core still applies the run-scoped
+ * refusals and keeps the taint (`isDowngraded`,
+ * packages/core/src/agent-loop/stages/per-call-enforcement.ts). Pinned by
+ * ./__tests__/downgrade.test.ts and
+ * packages/core/src/__tests__/downgrade-contained-exec.test.ts.
+ */
+export function containedExecWindowExempt(
+  isContained: (call: DowngradeWindowCall) => boolean,
+): (call: DowngradeWindowCall) => boolean {
+  return (call) => CONTAINED_EXEC_TOOLS.has(call.toolName) && isContained(call);
 }
 
 // The rule this message states is enforced by `isDowngraded` and

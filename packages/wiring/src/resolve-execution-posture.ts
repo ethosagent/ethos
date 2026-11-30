@@ -215,7 +215,7 @@ export interface SandboxPostureInput {
 function sandboxProviderFor(
   personality: PersonalityConfig,
   requirement: 'remote' | 'none' | undefined,
-  s: SandboxPostureInput | undefined,
+  s: SandboxRoutingConfig | undefined,
 ): { provider: string | undefined } | undefined {
   if (!s || requirement === 'none') return undefined;
   const pinned = s.for[personality.id];
@@ -339,6 +339,10 @@ export interface ResolveExecutionPostureInput {
   mounts?: MountSpec[];
   /** Container memory ceiling (MB). Defaults to 256. */
   memoryMb?: number;
+  /** No `execution.docker.image`: a `docker` posture carries `dockerImageMissing`. */
+  dockerImageMissing?: boolean;
+  /** Routing only, for `sandboxNotRouted` on surfaces that pass no `sandbox` (read surfaces). */
+  sandboxRouting?: SandboxRoutingConfig;
   /** Optional log sink — containerized detection + A1 state are never silent. */
   log?: Logger;
 }
@@ -591,6 +595,14 @@ export function resolveExecutionPosture(input: ResolveExecutionPostureInput): Ex
     }
   }
 
+  // One source for "a configured sandbox does not run this personality, and its posture cannot
+  // run": read by the refusal (`withSandboxRoutingHint`, exec-refusal.ts) and every read surface.
+  if (backend === 'docker' && input.dockerImageMissing) {
+    posture.dockerImageMissing = { message: DOCKER_IMAGE_MISSING_MESSAGE };
+  }
+  const blocked = posture.dockerImageMissing ?? posture.dockerAbsent ?? posture.sshRefused;
+  const hint = blocked && sandboxNotRoutedHint(personality, input.sandbox ?? input.sandboxRouting);
+  if (hint) posture.sandboxNotRouted = { message: hint };
   return posture;
 }
 
@@ -637,6 +649,8 @@ export interface BuildExecutionPostureInput {
    * print a working sandbox for a posture whose every exec refuses.
    */
   dockerImage: string | undefined;
+  /** `execution.remote` + `execution.sandbox.provider` / `.for` — read ONLY for `sandboxNotRouted`. */
+  sandbox?: Partial<SandboxRoutingConfig>;
   log?: Logger;
 }
 
@@ -689,13 +703,68 @@ export async function buildExecutionPosture(
     ...(input.allowLocalFallback === true ? { allowLocalFallback: true } : {}),
     sshConfigured: input.sshConfigured,
     ...(input.sshTarget !== undefined ? { sshTarget: input.sshTarget } : {}),
+    ...(input.dockerImage ? {} : { dockerImageMissing: true }),
+    ...(input.sandbox ? { sandboxRouting: toRoutingConfig(input.sandbox) } : {}),
     log: input.log,
   });
-  if (posture.backend === 'docker') {
-    if (input.dockerImage) posture.dockerImage = input.dockerImage;
-    else posture.dockerImageMissing = { message: DOCKER_IMAGE_MISSING_MESSAGE };
-  }
+  if (posture.backend === 'docker' && input.dockerImage) posture.dockerImage = input.dockerImage;
   return posture;
+}
+
+/** The routing half of {@link SandboxPostureInput}: which personalities go to which provider. */
+export type SandboxRoutingConfig = Pick<SandboxPostureInput, 'remote' | 'provider' | 'for'>;
+
+/** `execution.remote` / `execution.sandbox.provider` / `.for` with their defaults (`ssh`, `{}`). */
+export function toRoutingConfig(c: Partial<SandboxRoutingConfig>): SandboxRoutingConfig;
+export function toRoutingConfig(
+  c: Partial<SandboxRoutingConfig> | undefined,
+): SandboxRoutingConfig | undefined;
+export function toRoutingConfig(c: Partial<SandboxRoutingConfig> | undefined) {
+  if (!c) return undefined;
+  return {
+    remote: c.remote ?? 'ssh',
+    for: c.for ?? {},
+    ...(c.provider !== undefined ? { provider: c.provider } : {}),
+  };
+}
+
+/** The provider `personality` routes to under `cfg` (`sandboxProviderFor`), or `undefined`. */
+export function sandboxRoutedProvider(
+  personality: PersonalityConfig,
+  cfg: SandboxRoutingConfig | undefined,
+): { provider: string | undefined } | undefined {
+  return sandboxProviderFor(personality, readExecutionRequirement(personality), cfg);
+}
+
+/**
+ * Why an exec-bearing personality is NOT in the cloud sandbox this deployment configured, as the
+ * sentence a refusal appends; `undefined` when no sandbox is configured, the personality is
+ * routed, declares `execution: none`, or has no exec tool. It reads the route, never sets it:
+ * a default provider routes only `execution: remote` personalities under `execution.remote:
+ * sandbox`, by design. Appended to the exec refusal by `withSandboxRoutingHint`
+ * (packages/wiring/src/exec-refusal.ts), set as `sandboxNotRouted` above; pinned by
+ * packages/wiring/src/__tests__/sandbox-routing-hint.test.ts.
+ */
+export function sandboxNotRoutedHint(
+  personality: PersonalityConfig,
+  cfg: SandboxRoutingConfig | undefined,
+): string | undefined {
+  if (!cfg || readExecutionRequirement(personality) === 'none' || !hasExecTool(personality)) {
+    return undefined;
+  }
+  const pin = Object.entries(cfg.for)[0];
+  const provider = cfg.provider ?? pin?.[1];
+  if (provider === undefined || sandboxRoutedProvider(personality, cfg)) return undefined;
+  const source =
+    cfg.provider !== undefined
+      ? `execution.sandbox.provider: ${cfg.provider}`
+      : `execution.sandbox.for.${pin?.[0]}: ${provider}`;
+  const id = personality.id;
+  return (
+    `A cloud sandbox provider is configured (${source}) but personality '${id}' is not routed to it; ` +
+    `set execution.sandbox.for.${id}: ${provider} (Personalities → ${id} → Execution → Cloud sandbox provider, ` +
+    'or Settings → Execution → Sandbox) and restart.'
+  );
 }
 
 const NO_KEY = {};

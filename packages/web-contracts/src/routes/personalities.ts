@@ -107,6 +107,8 @@ const ExecutionPostureSchema = z.object({
    * refuses. `message` is the refusal's own wording — render it verbatim.
    */
   dockerImageMissing: z.object({ message: z.string() }).optional(),
+  /** A configured cloud sandbox this personality is not routed to; render `message` verbatim. */
+  sandboxNotRouted: z.object({ message: z.string() }).optional(),
   /**
    * Why an `ssh` posture will not reach its target. `message` is the canonical
    * wording — render it verbatim rather than composing a second explanation of
