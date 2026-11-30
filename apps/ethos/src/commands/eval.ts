@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseTasksJsonl } from '@ethosagent/batch-runner';
@@ -11,6 +12,7 @@ import {
   summarizeEscalations,
   summarizeRepairs,
 } from '@ethosagent/eval-harness';
+import { ConsoleLogger } from '@ethosagent/logger';
 import { SQLiteObservabilityStore } from '@ethosagent/observability-sqlite';
 import {
   type EvolveResult,
@@ -19,7 +21,12 @@ import {
   skillEvolutionEvolveOptions,
 } from '@ethosagent/skill-evolver';
 import { EthosError, type ModelTierName } from '@ethosagent/types';
-import { learningSubmitPort, type UsageMeter, withUsageMeter } from '@ethosagent/wiring';
+import {
+  evalCaseEndRelease,
+  learningSubmitPort,
+  type UsageMeter,
+  withUsageMeter,
+} from '@ethosagent/wiring';
 import { sayFor, writeJson, writeJsonError } from '../json-output';
 import { gateNonInteractiveLoop } from '../lib/non-interactive-approval';
 import { releaseCommandRuntime } from '../lib/release-command-runtime';
@@ -279,6 +286,10 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     outputPath,
     defaultScorer: scorer,
     storage: getStorage(),
+    // Plan 08 Task 1.5: one workspace per run and case, destroyed eagerly at case end (retention
+    // after its last exec is the fallback when a release is refused).
+    runId: randomUUID(),
+    onCaseEnd: evalCaseEndRelease(runtime.sandbox, new ConsoleLogger()),
   });
 
   const start = Date.now();
@@ -627,6 +638,8 @@ export async function runEvalLocal(args: string[], config: EthosConfig): Promise
     defaultScorer: 'contains',
     storage: getStorage(),
     ...(opts.tier ? { tierOverride: opts.tier } : {}),
+    runId: randomUUID(),
+    onCaseEnd: evalCaseEndRelease(localRuntime.sandbox, new ConsoleLogger()),
   });
 
   const runStart = Date.now();

@@ -1,0 +1,15 @@
+{
+  "_note": "Hand-written from docs.fly.io/machines/api and its OpenAPI spec; not captured from live traffic (live capture is Task 2.5 Step 4).",
+  "request": {
+    "method": "DELETE",
+    "path": "/v1/apps/ethos-sandboxes/volumes/vol_abc123"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "vol_abc123",
+      "state": "destroyed",
+      "snapshot_retention": 0
+    }
+  }
+}

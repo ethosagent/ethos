@@ -106,10 +106,9 @@ interface RecordingBackend extends ExecutionBackend {
 }
 
 /**
- * A stand-in backend that records what the TOOL handed it. `name` is the ONLY
- * thing that makes a tool behave remotely now — there is no flag to pass — so a
- * test that wants the non-remote path names a non-ssh backend, exactly as the
- * compose path would wire one.
+ * A stand-in backend that records what the TOOL handed it. An ssh-named one answers
+ * `isRemote`, as `SshExecutionBackend` does; a test that wants the non-remote path
+ * names a non-ssh backend, exactly as the compose path would wire one.
  */
 function recordingBackend(opts?: {
   available?: boolean;
@@ -118,6 +117,7 @@ function recordingBackend(opts?: {
 }): RecordingBackend {
   const backend: RecordingBackend = {
     name: opts?.name ?? 'ssh',
+    isRemote: () => (opts?.name ?? 'ssh') === 'ssh',
     calls: [],
     availabilityChecks: 0,
     ...(opts?.probeError !== undefined ? { lastProbeError: opts.probeError } : {}),

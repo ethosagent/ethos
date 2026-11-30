@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { GoalsService } from '../services/goals.service';
+import { readLastEventId } from './sse-cursor';
 
 export interface GoalSseOptions {
   goals: GoalsService;
@@ -11,8 +12,7 @@ export function goalSseRoutes(opts: GoalSseOptions) {
 
   app.get('/goals/:id', async (c) => {
     const goalId = c.req.param('id');
-    const lastIdHeader = c.req.header('Last-Event-ID');
-    const sinceSeq = parseLastEventId(lastIdHeader);
+    const sinceSeq = readLastEventId(c) ?? 0;
 
     return streamSSE(c, async (stream) => {
       let lastSeq = sinceSeq;
@@ -93,10 +93,4 @@ export function goalSseRoutes(opts: GoalSseOptions) {
   });
 
   return app;
-}
-
-function parseLastEventId(raw: string | undefined): number {
-  if (!raw) return 0;
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 0 ? n : 0;
 }

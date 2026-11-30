@@ -799,6 +799,10 @@ try {
       await (await import('./commands/world')).runWorld(args.slice(1));
       break;
 
+    case 'sandbox': // lazy: operator commands for cloud sandbox workspaces (plan 08)
+      await (await import('./commands/sandbox')).runSandbox(args.slice(1));
+      break;
+
     case 'desktop': // lazy: operator commands for the desktop container
       await (await import('./commands/desktop')).runDesktop(args.slice(1));
       break;
@@ -960,20 +964,17 @@ try {
       break;
     }
 
-    case 'errors': {
+    case 'errors':
       await runErrors(args.slice(1));
       break;
-    }
 
-    case 'perf': {
+    case 'perf':
       await runPerf(args.slice(1));
       break;
-    }
 
-    case 'tail': {
+    case 'tail':
       await runTail(args.slice(1));
       break;
-    }
 
     case 'retention': {
       await runRetention(args[1] ?? 'show', args.slice(2));
@@ -985,10 +986,9 @@ try {
       break;
     }
 
-    case 'why': {
+    case 'why':
       await runWhy(args.slice(1));
       break;
-    }
 
     case 'data': {
       await runData(args[1] ?? 'stats', args.slice(2));

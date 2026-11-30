@@ -1,0 +1,1770 @@
+{
+  "sandboxes.activityTail": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "key": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "n": {
+          "maximum": 5000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "events": {
+          "items": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "created",
+                    "type": "string"
+                  },
+                  "seq": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "ts": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "seq",
+                  "ts",
+                  "key"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "restored",
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "filesystem",
+                      "memory"
+                    ],
+                    "type": "string"
+                  },
+                  "seq": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "ts": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "mode",
+                  "seq",
+                  "ts",
+                  "key"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "hibernated",
+                    "type": "string"
+                  },
+                  "performed": {
+                    "enum": [
+                      "filesystem",
+                      "memory"
+                    ],
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "seq": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "ts": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "performed",
+                  "reason",
+                  "seq",
+                  "ts",
+                  "key"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "destroyed",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "seq": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "ts": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason",
+                  "seq",
+                  "ts",
+                  "key"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "lost",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "seq": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "ts": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason",
+                  "seq",
+                  "ts",
+                  "key"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "seed",
+                    "type": "string"
+                  },
+                  "ok": {
+                    "type": "boolean"
+                  },
+                  "seq": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "step": {
+                    "type": "string"
+                  },
+                  "ts": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "step",
+                  "ok",
+                  "seq",
+                  "ts",
+                  "key"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "exec-start",
+                    "type": "string"
+                  },
+                  "seq": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "ts": {
+                    "type": "number"
+                  },
+                  "workspaceKey": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "command",
+                  "workspaceKey",
+                  "seq",
+                  "ts",
+                  "key"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "data": {
+                    "type": "string"
+                  },
+                  "exec": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "exec-chunk",
+                    "type": "string"
+                  },
+                  "seq": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "stream": {
+                    "enum": [
+                      "stdout",
+                      "stderr"
+                    ],
+                    "type": "string"
+                  },
+                  "ts": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "exec",
+                  "stream",
+                  "data",
+                  "seq",
+                  "ts",
+                  "key"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "durationMs": {
+                    "type": "number"
+                  },
+                  "exec": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "exec-end",
+                    "type": "string"
+                  },
+                  "seq": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "ts": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "exec",
+                  "code",
+                  "durationMs",
+                  "seq",
+                  "ts",
+                  "key"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "events"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "sandboxes.destroy": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "confirm": {
+          "const": true,
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "key": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "ok": {
+              "const": true,
+              "type": "boolean"
+            },
+            "state": {
+              "const": "destroyed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "key",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "ok": {
+              "const": false,
+              "type": "boolean"
+            },
+            "reason": {
+              "enum": [
+                "not-found",
+                "provider-not-registered",
+                "confirm-required",
+                "goal-running",
+                "not-hibernated",
+                "destroy-failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "route": {}
+  },
+  "sandboxes.get": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "key": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "const": true,
+              "type": "boolean"
+            },
+            "root": {
+              "type": "string"
+            },
+            "workspace": {
+              "additionalProperties": false,
+              "properties": {
+                "activeMinutes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "costUsd": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "cpu": {
+                  "type": "number"
+                },
+                "createdAt": {
+                  "type": "number"
+                },
+                "credentialProxy": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "holder": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "holderHeartbeatAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "key": {
+                  "type": "string"
+                },
+                "lastActivityAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lastActivityKind": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lastExecAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "memoryMb": {
+                  "type": "number"
+                },
+                "pinned": {
+                  "type": "boolean"
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "providerSandboxId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "region": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "retainUntil": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "secretEpoch": {
+                  "type": "number"
+                },
+                "snapshotExpiresAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "snapshotMode": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "filesystem",
+                        "memory"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "snapshotRef": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "creating",
+                    "running",
+                    "hibernating",
+                    "hibernated",
+                    "restoring",
+                    "destroying",
+                    "destroyed",
+                    "lost",
+                    "error"
+                  ],
+                  "type": "string"
+                },
+                "template": {
+                  "type": "string"
+                },
+                "wallMinutes": {
+                  "type": "number"
+                },
+                "workloadKind": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "goals",
+                        "chat",
+                        "jobs",
+                        "evals"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "workspaceKey": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "provider",
+                "state",
+                "region",
+                "providerSandboxId",
+                "activeMinutes",
+                "wallMinutes",
+                "costUsd",
+                "workspaceKey",
+                "snapshotRef",
+                "snapshotMode",
+                "snapshotExpiresAt",
+                "holder",
+                "holderHeartbeatAt",
+                "template",
+                "cpu",
+                "memoryMb",
+                "createdAt",
+                "lastExecAt",
+                "secretEpoch",
+                "retainUntil",
+                "pinned",
+                "workloadKind",
+                "lastActivityAt",
+                "lastActivityKind",
+                "credentialProxy"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "ok",
+            "workspace",
+            "root"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "ok": {
+              "const": false,
+              "type": "boolean"
+            },
+            "reason": {
+              "enum": [
+                "not-found",
+                "provider-not-registered",
+                "confirm-required",
+                "goal-running",
+                "not-hibernated",
+                "destroy-failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "route": {}
+  },
+  "sandboxes.health": {
+    "input": null,
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "devProviderActive": {
+          "type": "boolean"
+        },
+        "live": {
+          "type": "boolean"
+        },
+        "lostGoals": {
+          "type": "number"
+        },
+        "orphans": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "providers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "available": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "credentials": {
+                "type": "string"
+              },
+              "declared": {
+                "additionalProperties": false,
+                "properties": {
+                  "credentialProxy": {
+                    "type": "boolean"
+                  },
+                  "egress": {
+                    "enum": [
+                      "none",
+                      "onoff",
+                      "cidr",
+                      "domain",
+                      "cidr+domain"
+                    ],
+                    "type": "string"
+                  },
+                  "egressLive": {
+                    "type": "boolean"
+                  },
+                  "fork": {
+                    "type": "boolean"
+                  },
+                  "gpu": {
+                    "type": "boolean"
+                  },
+                  "hibernate": {
+                    "enum": [
+                      "none",
+                      "filesystem",
+                      "memory"
+                    ],
+                    "type": "string"
+                  },
+                  "idleBackstop": {
+                    "enum": [
+                      "pause",
+                      "stop",
+                      "terminate",
+                      "none"
+                    ],
+                    "type": "string"
+                  },
+                  "maxSessionMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "ports": {
+                    "enum": [
+                      "none",
+                      "tunnel",
+                      "public-url"
+                    ],
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "regions": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "enum": [
+                          "unpinnable",
+                          "operator"
+                        ],
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "resumeIdentity": {
+                    "enum": [
+                      "same",
+                      "new"
+                    ],
+                    "type": "string"
+                  },
+                  "selfHosted": {
+                    "type": "boolean"
+                  },
+                  "snapshot": {
+                    "type": "boolean"
+                  },
+                  "snapshotTtlMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stdin": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "hibernate",
+                  "resumeIdentity",
+                  "snapshotTtlMs",
+                  "snapshot",
+                  "egress",
+                  "egressLive",
+                  "stdin",
+                  "ports",
+                  "fork",
+                  "gpu",
+                  "regions",
+                  "selfHosted",
+                  "maxSessionMs",
+                  "idleBackstop",
+                  "credentialProxy"
+                ],
+                "type": "object"
+              },
+              "effective": {
+                "additionalProperties": false,
+                "properties": {
+                  "credentialProxy": {
+                    "type": "boolean"
+                  },
+                  "egress": {
+                    "enum": [
+                      "none",
+                      "onoff",
+                      "cidr",
+                      "domain",
+                      "cidr+domain"
+                    ],
+                    "type": "string"
+                  },
+                  "egressLive": {
+                    "type": "boolean"
+                  },
+                  "fork": {
+                    "type": "boolean"
+                  },
+                  "gpu": {
+                    "type": "boolean"
+                  },
+                  "hibernate": {
+                    "enum": [
+                      "none",
+                      "filesystem",
+                      "memory"
+                    ],
+                    "type": "string"
+                  },
+                  "idleBackstop": {
+                    "enum": [
+                      "pause",
+                      "stop",
+                      "terminate",
+                      "none"
+                    ],
+                    "type": "string"
+                  },
+                  "maxSessionMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "ports": {
+                    "enum": [
+                      "none",
+                      "tunnel",
+                      "public-url"
+                    ],
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "regions": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "enum": [
+                          "unpinnable",
+                          "operator"
+                        ],
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "resumeIdentity": {
+                    "enum": [
+                      "same",
+                      "new"
+                    ],
+                    "type": "string"
+                  },
+                  "selfHosted": {
+                    "type": "boolean"
+                  },
+                  "snapshot": {
+                    "type": "boolean"
+                  },
+                  "snapshotTtlMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stdin": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "hibernate",
+                  "resumeIdentity",
+                  "snapshotTtlMs",
+                  "snapshot",
+                  "egress",
+                  "egressLive",
+                  "stdin",
+                  "ports",
+                  "fork",
+                  "gpu",
+                  "regions",
+                  "selfHosted",
+                  "maxSessionMs",
+                  "idleBackstop",
+                  "credentialProxy"
+                ],
+                "type": "object"
+              },
+              "metrics": {
+                "additionalProperties": false,
+                "properties": {
+                  "downgrades": {
+                    "type": "number"
+                  },
+                  "pauseRefusals": {
+                    "type": "number"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "restoreP50Ms": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "restoreP95Ms": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "restores": {
+                    "type": "number"
+                  },
+                  "seedSnapshots": {
+                    "type": "number"
+                  },
+                  "workspaces": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "workspaces",
+                  "restores",
+                  "restoreP50Ms",
+                  "restoreP95Ms",
+                  "pauseRefusals",
+                  "downgrades",
+                  "seedSnapshots"
+                ],
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              },
+              "notes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "pricing": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "basis": {
+                        "const": "plugin-declared",
+                        "type": "string"
+                      },
+                      "rate": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "asOf": {
+                            "type": "string"
+                          },
+                          "gibSecondUsd": {
+                            "type": "number"
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "vcpuSecondUsd": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "vcpuSecondUsd",
+                          "gibSecondUsd",
+                          "source",
+                          "asOf"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "basis",
+                      "rate"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "basis": {
+                        "const": "unknown",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "basis"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "probe": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "failure": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "error": {
+                            "type": "string"
+                          },
+                          "step": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "step",
+                          "error"
+                        ],
+                        "type": "object"
+                      },
+                      "findings": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "capability": {
+                              "enum": [
+                                "hibernate",
+                                "egress",
+                                "stdin"
+                              ],
+                              "type": "string"
+                            },
+                            "declared": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "effective": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "capability",
+                            "declared",
+                            "effective",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "provider": {
+                        "type": "string"
+                      },
+                      "ranAt": {
+                        "type": "number"
+                      },
+                      "status": {
+                        "enum": [
+                          "passed",
+                          "downgraded",
+                          "failed"
+                        ],
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "version",
+                      "ranAt",
+                      "status",
+                      "findings"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "const": "pending",
+                    "type": "string"
+                  }
+                ]
+              },
+              "region": {
+                "type": "string"
+              },
+              "registered": {
+                "type": "boolean"
+              },
+              "snapshotsNeverExpire": {
+                "type": "boolean"
+              },
+              "source": {
+                "enum": [
+                  "builtin",
+                  "dev",
+                  "plugin"
+                ],
+                "type": "string"
+              },
+              "trusted": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "registered",
+              "available",
+              "credentials",
+              "region"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "rowsByState": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "shown": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "live",
+        "shown",
+        "devProviderActive",
+        "providers",
+        "rowsByState",
+        "orphans",
+        "lostGoals"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "sandboxes.hibernate": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "key": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "ok": {
+              "const": true,
+              "type": "boolean"
+            },
+            "state": {
+              "const": "hibernated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "key",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "ok": {
+              "const": false,
+              "type": "boolean"
+            },
+            "reason": {
+              "enum": [
+                "not-found",
+                "provider-not-registered",
+                "confirm-required",
+                "goal-running",
+                "not-hibernated",
+                "destroy-failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "route": {}
+  },
+  "sandboxes.inspect": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "git": {
+          "enum": [
+            "status",
+            "diff",
+            "log"
+          ],
+          "type": "string"
+        },
+        "key": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "lines": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "maxBytes": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "op": {
+          "enum": [
+            "ls",
+            "cat",
+            "tail",
+            "git"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        "stat": {
+          "type": "boolean"
+        },
+        "wake": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "op"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "status": {
+              "const": "ok",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "status",
+            "text",
+            "truncated"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "asleep",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "not-found",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "status": {
+              "const": "refused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "field": {
+              "type": "string"
+            },
+            "status": {
+              "const": "invalid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "field",
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "route": {}
+  },
+  "sandboxes.list": {
+    "input": null,
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "live": {
+          "type": "boolean"
+        },
+        "providers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "downgrades": {
+                "type": "number"
+              },
+              "pauseRefusals": {
+                "type": "number"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "restoreP50Ms": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "restoreP95Ms": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "restores": {
+                "type": "number"
+              },
+              "seedSnapshots": {
+                "type": "number"
+              },
+              "workspaces": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "provider",
+              "workspaces",
+              "restores",
+              "restoreP50Ms",
+              "restoreP95Ms",
+              "pauseRefusals",
+              "downgrades",
+              "seedSnapshots"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "workspaces": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "activeMinutes": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "costUsd": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "providerSandboxId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "region": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "type": "string"
+              },
+              "wallMinutes": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "key",
+              "provider",
+              "state",
+              "region",
+              "providerSandboxId",
+              "activeMinutes",
+              "wallMinutes",
+              "costUsd"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "live",
+        "workspaces",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "sandboxes.reapDryRun": {
+    "input": null,
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dryRun": {
+          "const": true,
+          "type": "boolean"
+        },
+        "providers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "deleteSeedSnapshots": {
+                "type": "number"
+              },
+              "destroyOrphans": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "destroyRetained": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "hibernateStale": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "markLost": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "provider": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "destroyOrphans",
+              "markLost",
+              "hibernateStale",
+              "destroyRetained",
+              "deleteSeedSnapshots"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "dryRun",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  }
+}

@@ -9,6 +9,11 @@ export function formatUsd(usd: number): string {
   return `$${usd.toFixed(2)}`;
 }
 
+/** A per-second compute rate exactly as declared, never rounded: `$0.00002`. */
+export function formatRateUsd(usd: number): string {
+  return `$${usd}`;
+}
+
 /** `950`, `12.3k`, `4.1M`. */
 export function formatTokens(n: number): string {
   if (n < 1000) return String(n);

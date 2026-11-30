@@ -27,6 +27,7 @@ import type {
 } from '@ethosagent/types';
 import type { DecisionCallRecord } from '../decision-site';
 import type { DecisionToolCallRecord } from '../decision-tool';
+import { type SandboxLifecycleInput, sandboxLifecyclePayload } from './sandbox-lifecycle-event';
 
 // ---------------------------------------------------------------------------
 // Ethos vocabulary — the only place these literals live in the codebase.
@@ -65,15 +66,8 @@ export const ETHOS_EVENT_CATEGORIES = [
   'a2a.auth',
   'a2a.rpc',
   'a2a.task',
-  // Personality-as-service over MCP (plan/phases/trust-before-reach.md Part 3,
-  // M-T3). METADATA ONLY — who asked, which personality, which session key,
-  // accepted or denied and why. Never the prompt and never the answer: the
-  // transcript of an exported turn lives in `sessions.db` under that session
-  // key (`platform = 'mcp'`), and duplicating it into observability.db would
-  // put conversation bodies under a retention window meant for telemetry.
-  // Written by the export server's fail-open audit sink via
-  // `recordEthosEvent`, the same shape the `a2a.*` sink uses in
-  // `apps/ethos/src/commands/serve.ts`.
+  // Personality-as-service over MCP (trust-before-reach.md Part 3, M-T3). METADATA ONLY,
+  // never prompt or answer (those live in sessions.db); written via `recordEthosEvent`.
   'mcp.export.auth',
   'mcp.export.discovery',
   'mcp.export.call',
@@ -122,6 +116,7 @@ export const ETHOS_EVENT_CATEGORIES = [
   'plugin_host.registration_drift',
   'plugin_host.stopped',
   'plugin_host.stats',
+  'sandbox.lifecycle', // plan 08 — `recordSandboxLifecycle` (sandbox-lifecycle-event.ts)
 ] as const;
 export type EthosEventCategory = (typeof ETHOS_EVENT_CATEGORIES)[number];
 
@@ -570,6 +565,11 @@ export class EthosObservability {
 
   recordChannelDeny(opts: EventBase & { severity?: EventSeverity }): void {
     this.emit('channel.deny', 'info', opts);
+  }
+
+  /** Plan 08 — one cloud sandbox lifecycle step; key hashed, no env value (see payload module). */
+  recordSandboxLifecycle(e: SandboxLifecycleInput): void {
+    this.emit('sandbox.lifecycle', e.ok ? 'info' : 'warn', {}, sandboxLifecyclePayload(e));
   }
 
   recordSkillScan(opts: EventBase & { severity?: EventSeverity }): void {

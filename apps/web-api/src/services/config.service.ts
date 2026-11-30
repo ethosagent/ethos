@@ -30,7 +30,14 @@ import {
   WEBHOOK_MODELLED_FIELDS,
 } from './config/constants';
 import { readDesktop, setDesktop } from './config/desktop';
-import { readExecutionSsh, setExecutionSsh } from './config/execution';
+import {
+  readExecutionDocker,
+  readExecutionSsh,
+  readExecutionTrust,
+  setExecutionDocker,
+  setExecutionSsh,
+  setExecutionTrust,
+} from './config/execution';
 import type { ConfigGetResult } from './config/get-result';
 import {
   auxTimeoutSeconds,
@@ -56,7 +63,6 @@ import {
   passBoundedInt,
   passNum,
   passNumOrNull,
-  passPositiveNum,
   passStr,
   pickEnum,
   pickEnumOrNull,
@@ -75,6 +81,8 @@ import {
   topLevelChainSecretRefs,
 } from './config/providers';
 import { redactKey } from './config/redact';
+import { readExecutionSandbox, setExecutionSandbox } from './config/sandbox';
+import { isDroppableSecretKey } from './config/secret-keys';
 import type { AuxModelUpdateInput } from './config/types';
 import type {
   ConfigServiceOptions,
@@ -420,23 +428,20 @@ export class ConfigService {
       pluginsAutoInstall:
         p['plugins.auto_install'] === undefined ? null : p['plugins.auto_install'] === 'true',
       webBaseUrl: passStr(p, 'webBaseUrl'),
-      // Defaults below mirror the `build*` helpers in packages/config — web-api
-      // parses the same file through its own reader and shares no code with them.
+      // Defaults mirror packages/config's `build*` helpers (web-api reads the file itself).
       retentionVacuumAfterPrune: passBool(p, 'retention.vacuumAfterPrune', false),
-      // Bounds below are the ones `validateSettingsPatch` enforces on the write
-      // path. An on-disk value outside them is one `@ethosagent/config` drops on
-      // load, so reporting it here would show a number the runtime is not using.
+      // Bounds are `validateSettingsPatch`'s: a value outside them is one
+      // `@ethosagent/config` drops on load, so the runtime is not using it.
       retentionMinVacuumIntervalDays: passBoundedInt(p, 'retention.minVacuumIntervalDays', 0),
       logsLevel: pickEnum(p['logs.level'], LOG_LEVELS, 'debug'),
       memoryCharLimits: {
         memory: passBoundedInt(p, 'memory.charLimits.memory', 1) ?? 524_288,
         user: passBoundedInt(p, 'memory.charLimits.user', 1) ?? 524_288,
       },
-      executionDocker: {
-        cpu: passPositiveNum(p, 'execution.docker.cpu') ?? 2,
-        diskMb: passBoundedInt(p, 'execution.docker.diskMb', 1),
-      },
+      executionDocker: readExecutionDocker(p),
       executionSsh: readExecutionSsh(p),
+      executionTrust: readExecutionTrust(p),
+      executionSandbox: await readExecutionSandbox(p, (v) => this.keyPreview(v), this.opts),
       desktop: readDesktop(p),
       kanban: {
         maxInProgress: passBoundedInt(p, 'kanban.maxInProgress', 1),
@@ -779,12 +784,13 @@ export class ConfigService {
       set('memory.charLimits.memory', patch.memoryCharLimits.memory);
       set('memory.charLimits.user', patch.memoryCharLimits.user);
     }
-    if (patch.executionDocker) {
-      set('execution.docker.cpu', patch.executionDocker.cpu);
-      set('execution.docker.diskMb', patch.executionDocker.diskMb);
-    }
+    if (patch.executionDocker) setExecutionDocker(set, patch.executionDocker);
     if (patch.executionSsh) setExecutionSsh(set, patch.executionSsh);
+    if (patch.executionTrust) setExecutionTrust(setList, patch.executionTrust);
     if (patch.desktop) setDesktop(set, patch.desktop);
+    if (patch.executionSandbox) {
+      await setExecutionSandbox(set, setList, deleteKeys, patch.executionSandbox, this.opts);
+    }
     if (patch.kanban) {
       set('kanban.maxInProgress', patch.kanban.maxInProgress);
       set('kanban.maxInProgressPerProfile', patch.kanban.maxInProgressPerProfile);
@@ -874,8 +880,11 @@ export class ConfigService {
       patch.browser?.proxyServer !== undefined ||
       patch.browser?.proxyUsername !== undefined ||
       patch.browser?.proxyPassword !== undefined;
+    // A removed sandbox env variable or provider key needs its stored reference to clean up.
+    const sb = patch.executionSandbox;
+    const touchesSandboxSecret = !!(sb?.env || sb?.providers || sb?.seed);
     const currentPassthrough =
-      replacesRecords || touchesTelephony || touchesBrowserProxy
+      replacesRecords || touchesTelephony || touchesBrowserProxy || touchesSandboxSecret
         ? ((await this.opts.config.read())?.passthrough ?? {})
         : {};
     const deletePrefix = (prefix: string): void => {
@@ -1280,21 +1289,7 @@ export class ConfigService {
         .filter((ref): ref is string => ref !== null),
     );
     const droppedSecretRefs = finalDeletes
-      .filter(
-        (k) =>
-          /^webhooks\.[^.]+\.secret$/.test(k) ||
-          /^voice\.(?:(?:tts|stt|realtime)\.)?providers\.[^.]+\.apiKey$/.test(k) ||
-          // Telephony credentials. Reachable from the UI for the first time in
-          // this phase, and both are cleared by dropping their whole block
-          // (`voiceTrunkProvider: null`, `voiceLivekitUrl: null`), which deletes
-          // the only config key pointing at the vault entry.
-          /^voice\.trunk\.(?:password|webhookSecret)$/.test(k) ||
-          /^voice\.livekit\.(?:apiKey|apiSecret)$/.test(k) ||
-          // Same shape: cleared by dropping the whole block
-          // (`browser.proxyServer: null`), which deletes the only config key
-          // pointing at the vault entry.
-          k === 'browser.proxy.password',
-      )
+      .filter(isDroppableSecretKey)
       .map((k) => secretRefFromValue(currentPassthrough[k] ?? ''))
       .filter((ref): ref is string => ref !== null && !survivingRefs.has(ref));
     if (finalDeletes.length > 0) {

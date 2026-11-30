@@ -1,5 +1,5 @@
 import type { AdoptedModel, CatalogModelLookup } from '@ethosagent/config';
-import type { SecretsResolver } from '@ethosagent/types';
+import type { SandboxWorkloadKind, SecretsResolver } from '@ethosagent/types';
 import type { ConfigRepository } from '../../repositories/config.repository';
 import type {
   LogLevelValue,
@@ -281,6 +281,56 @@ export interface ConfigUpdateInput {
     strictHostKeys?: 'accept-new' | 'yes' | null;
     remoteWorkdir?: string | null;
   };
+  /** `execution.trustedExecutionPlugins`, the whole list; null or empty trusts no plugin. */
+  executionTrust?: { trustedExecutionPlugins?: string[] | null };
+  /**
+   * `execution.remote` + `execution.sandbox.*`. Per-field merge; null clears one key.
+   * `egressAllow` replaces the whole list; `env` is write-only (blank keeps, null removes).
+   */
+  executionSandbox?: {
+    remote?: 'ssh' | 'sandbox' | null;
+    provider?: string | null;
+    for?: Record<string, string | null>;
+    idleMinutes?: number | null;
+    backstopExtraMinutes?: number | null;
+    retainHours?: number | null;
+    snapshotTtlHours?: number | null;
+    maxCostUsd?: number | null;
+    egressAllow?: string[] | null;
+    region?: string | null;
+    template?: string | null;
+    cpu?: number | null;
+    memoryMb?: number | null;
+    env?: Record<string, string | null>;
+    /** `execution.sandbox.proxy.<NAME>.*` (plan 08 Wave 4); null removes the entry. */
+    proxy?: Record<
+      string,
+      {
+        enabled?: boolean | null;
+        hosts?: string[] | null;
+        header?: string | null;
+        prefix?: string | null;
+      } | null
+    >;
+    /** `execution.sandbox.providers.<name>.<field>`; secret fields write-only (blank keeps, null clears). */
+    providers?: Record<string, Record<string, string | null | undefined> | undefined>;
+    /** `execution.sandbox.workloads`; null restores the default (all four). */
+    workloads?: SandboxWorkloadKind[] | null;
+    /** `execution.sandbox.trustedPlugins`, the whole list; null or empty trusts no plugin. */
+    trustedPlugins?: string[] | null;
+    /** `execution.sandbox.probe`; null restores the default (false). */
+    probe?: boolean | null;
+    /** `execution.sandbox.activity.bufferLines`; null restores the default. */
+    activity?: { bufferLines?: number | null };
+    /** `execution.sandbox.seed.*`; `tokenSecret` write-only (blank keeps, null clears). */
+    seed?: {
+      url?: string | null;
+      ref?: string | null;
+      depth?: number | null;
+      tokenSecret?: string | null;
+      reuseSnapshot?: boolean | null;
+    };
+  };
   /** `desktop.*` (plan 08 §Config surfaces). Per-field merge; null clears one key. */
   desktop?: {
     enabled?: boolean | null;
@@ -347,6 +397,18 @@ export interface ConfigUpdateResult {
 
 export interface ConfigServiceOptions {
   config: ConfigRepository;
+  /**
+   * The serving loop's sandbox provider registry (plan 08 Task 3.4), read per write: a plugin
+   * provider's declared fields (`describe(name).settings`) validate and vault its Settings
+   * values. Absent → every plugin provider field is refused.
+   */
+  sandboxProviders?: () => import('@ethosagent/types').SandboxProviderRegistry | undefined;
+  /**
+   * The serving process's live sandbox runtime (plan 08 Wave 4), read per write: its registry
+   * stands in for `sandboxProviders`, and `credentialProxyOf` decides whether a proxy binding may
+   * be enabled on the selected provider.
+   */
+  sandboxRuntime?: () => import('@ethosagent/wiring').SandboxRuntime | undefined;
   /** Resolves `${secrets:ref}` indirection in stored API keys (admin
    *  provider health checks). Optional — when omitted, secret-ref keys
    *  resolve to '' so checks fail honestly instead of probing with the

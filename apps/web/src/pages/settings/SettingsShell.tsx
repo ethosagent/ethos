@@ -45,6 +45,7 @@ import {
   type RetentionRow,
   retentionRowsFromConfig,
 } from './lib/rows';
+import { sandboxFormFromConfig } from './lib/sandbox';
 import { type SectionRoute, shouldScrollToSection } from './lib/section-scroll';
 import { computeDirty, type DirtySnapshot } from './lib/settings-dirty';
 import { visibleCategories } from './lib/taxonomy';
@@ -247,6 +248,8 @@ export function SettingsShell() {
           strictHostKeys: configQuery.data.executionSsh.strictHostKeys ?? '',
           remoteWorkdir: configQuery.data.executionSsh.remoteWorkdir ?? '',
         },
+        executionTrust: { ...configQuery.data.executionTrust },
+        executionSandbox: sandboxFormFromConfig(configQuery.data.executionSandbox),
         desktop: {
           ...configQuery.data.desktop,
           image: configQuery.data.desktop.image ?? '',

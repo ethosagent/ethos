@@ -121,7 +121,7 @@ import { pruneExpiredSessions } from '../lib/session-retention';
 import { watcherWakeMessage } from '../lib/watcher-wake';
 import { emitReady } from '../logger';
 import { applyPauseCorrections, hasHeartbeatBump } from '../pause-corrections';
-import { createPauseLifecycle } from '../pause-lifecycle';
+import { createSandboxAwarePauseLifecycle } from '../pause-lifecycle';
 import { createPlatformWebhookServer } from '../platform-webhook-server';
 import { closeProcessPluginHostPool, openProcessPluginHostPool } from '../plugin-host-pool';
 import { installProcessGuards } from '../process-guards';
@@ -771,6 +771,8 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     // Settings › Execution probe — the SYSTEM loop's own registry, so the
     // instance it probes is the one that executes (`resolve()` memoises).
     executionBackends: shared.executionBackends,
+    // The SYSTEM loop's live sandbox runtime: web-api borrows it, never composes a second.
+    sandbox: shared.sandbox,
     skillsCatalogDir,
     sttProviders: shared.sttProviders,
     ttsProviders: shared.ttsProviders,
@@ -1294,7 +1296,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
   // ONE per process, shared with the idle watcher below (see `pause-lifecycle.ts`).
   // A `NoopPauseLifecycle` unless the operator enabled `pauseClockCorrection`,
   // in which case it is a started clock-drift detector.
-  const pauseLifecycle = createPauseLifecycle(cfg);
+  const pauseLifecycle = createSandboxAwarePauseLifecycle(cfg);
   const reconciliation = await runBootReconciliation({
     cronEngine: scheduler,
     ...(shared.backgroundExecutor ? { backgroundExecutor: shared.backgroundExecutor } : {}),

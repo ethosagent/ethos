@@ -25,6 +25,7 @@ import type { LLMProvider, SecretsResolver, Storage, TeamManifest } from '@ethos
 import { RETENTION_DEFAULTS } from '@ethosagent/types';
 import {
   type CreateAgentLoopResult,
+  devSandboxProvidersFromEnv,
   EthosObservability,
   FunnelTracker,
   type InstallScanInput,
@@ -42,6 +43,7 @@ import { cliToolsetsRefusal } from './cli-overrides';
 import { setObservabilityService } from './error-log';
 import { logger } from './logger';
 import { getProcessPluginHostPool, resolvePluginHostChildEntry } from './plugin-host-pool';
+import { sandboxTransitionsSource, trackProcessSandbox } from './sandbox-suspend';
 import type { EthosLoopOptions } from './wiring-loop-options';
 
 // CLI-side adapter over @ethosagent/wiring. Resolves the rotation pool, data
@@ -464,6 +466,9 @@ export function buildServeBusySources(deps: {
     });
   }
 
+  // Plan 08: always registered; with no sandbox runtime it reports idle.
+  sources.push(sandboxTransitionsSource());
+
   const acpServer = deps.acpServer;
   if (acpServer) {
     sources.push({
@@ -669,6 +674,8 @@ export async function createAgentLoop(
     ...(lentPluginHostPool ? { pluginHostPool: lentPluginHostPool } : {}),
     ...(pluginHostChildEntry ? { pluginHostChildEntry } : {}),
     workingDir: opts.workingDir ?? process.cwd(),
+    // Plan 08 S5: the dev-only `fake` sandbox provider, only under ETHOS_SANDBOX_FAKE=1.
+    devSandboxProviders: devSandboxProvidersFromEnv(process.env),
     profile: opts.profile ?? 'cli',
     logger,
     meshRegistryPath: opts.meshRegistryPath,
@@ -687,7 +694,13 @@ export async function createAgentLoop(
     ...(opts.outbox ? { outbox: opts.outbox } : {}),
     ...(opts.disablePostTurnLearning === true ? { disablePostTurnLearning: true } : {}),
   });
-
+  // The suspend hook and the busy source see this loop's sandboxes until it is disposed.
+  const release = trackProcessSandbox(result.sandbox);
+  const dispose = result.dispose;
+  result.dispose = async () => {
+    release();
+    await dispose();
+  };
   return result;
 }
 

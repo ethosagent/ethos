@@ -40,18 +40,14 @@ import { REF_TO_ENV } from '@ethosagent/storage-fs';
 import type { PersonalityConfig, SecretsResolver } from '@ethosagent/types';
 import { buildVersionInfo } from '../version-info';
 import { getSecretsResolver, getStorage } from '../wiring';
-import {
-  checkDecisionLayer,
-  checkDockerSandbox,
-  decisionLayerLines,
-  dockerSandboxLines,
-} from './doctor-decisions';
+import { checkDecisionLayer, checkDockerSandbox, decisionLayerLines } from './doctor-decisions';
 import {
   runDoctorFix,
   runFunnelReport,
   runProviderProbe,
   runRecentErrorsReport,
 } from './doctor-reports';
+import { checkSandbox, executionDoctorLines } from './doctor-sandbox';
 import { CHANNEL_SDKS, CORE_SDKS, checkSdk, printRow, type RowResult } from './doctor-sdks';
 import type { CodexModelCheck, SecretCheckResult } from './doctor-secrets';
 import { isSet, SECRET_REF_RE } from './doctor-secrets';
@@ -728,6 +724,7 @@ export async function runDoctor(args: string[] = [], options?: DoctorOptions): P
         await loadDoctorPersonalities(storage),
       ),
       dockerSandbox: await checkDockerSandbox(config, await loadDoctorPersonalities(storage)),
+      sandbox: await checkSandbox(config),
       callCapture: {
         configured: callCapture.configured,
         ok: callCapture.ok,
@@ -795,9 +792,7 @@ export async function runDoctor(args: string[] = [], options?: DoctorOptions): P
       ),
     ))
       console.log(line);
-    for (const line of dockerSandboxLines(
-      await checkDockerSandbox(config, await loadDoctorPersonalities(storage)),
-    ))
+    for (const line of await executionDoctorLines(config, await loadDoctorPersonalities(storage)))
       console.log(line);
     const notices = configParseNotices(config);
     for (const err of notices.errors) console.log(`  ${c.red}✗${c.reset}  ${err}`);

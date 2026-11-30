@@ -17,6 +17,18 @@ export interface EvalRunOptions {
   /** Force every task onto this tier (`/tier deep` for the whole run) — the
    *  always-deep arm of the escalation comparison. */
   tierOverride?: ModelTierName;
+  /**
+   * This run's id, put in every session key (`eval:<runId>:[<personalityId>:]<taskId>`), so two
+   * runs of one case get two sessions and two sandbox workspaces (plan 08 Task 1.5). Absent →
+   * the run-less `eval:[<personalityId>:]<taskId>` key.
+   */
+  runId?: string;
+  /**
+   * Called once per case after its turn drained and was scored, with its session key. Wiring
+   * binds it to destroying the case's sandbox workspace (`evalCaseEndRelease`). A failure is
+   * written to the case's record and never changes its score.
+   */
+  onCaseEnd?: (sessionKey: string) => Promise<void> | void;
 }
 
 export interface EvalStats {

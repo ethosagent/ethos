@@ -75,6 +75,7 @@ describe('buildGatewayBusySources', () => {
       'dream-executor',
       'gateway-turns',
       'job-store',
+      'sandbox-transitions',
       'team-supervisors',
       'webhook-in-flight',
     ]);
@@ -231,6 +232,7 @@ describe('buildServeBusySources', () => {
       'call-capture',
       'cron-executions',
       'job-store',
+      'sandbox-transitions',
       'team-supervisors',
       'voice-lanes',
       'web-approvals',

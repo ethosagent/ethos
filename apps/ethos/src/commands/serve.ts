@@ -109,7 +109,7 @@ import { resolveSkillsCatalogDir } from '../lib/resolve-skills-catalog-dir';
 import { callCaptureWake, runWatcherWakeTurn } from '../lib/watcher-wake';
 import { emitReady } from '../logger';
 import { applyPauseCorrections, hasHeartbeatBump } from '../pause-corrections';
-import { createPauseLifecycle } from '../pause-lifecycle';
+import { createSandboxAwarePauseLifecycle } from '../pause-lifecycle';
 import { closeProcessPluginHostPool, openProcessPluginHostPool } from '../plugin-host-pool';
 import { installProcessGuards } from '../process-guards';
 import { notifyReady, startWatchdog } from '../sd-notify';
@@ -549,10 +549,11 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // The loop's SkillsInjector — backs `personalities.renderers`. Undefined on
   // the team-coordinator path, where the RPC degrades to no renderers.
   let skillsInjector: import('@ethosagent/skills').SkillsInjector | undefined;
-  // The loop's execution-backend registry — backs the Settings Execution
-  // probe. Undefined on the team-coordinator path, where the probe degrades to
-  // `backend_unresolved` rather than testing a registry this process invented.
+  // The loop's execution-backend registry (the Settings Execution probe) and its live sandbox
+  // runtime (borrowed by web-api, never a second one). Undefined on the team-coordinator path,
+  // where the probe degrades to `backend_unresolved` rather than testing one this process invented.
   let executionBackends: import('@ethosagent/types').ExecutionBackendRegistry | undefined;
+  let sandbox: import('@ethosagent/wiring').SandboxRuntime | undefined;
   // Releases the main loop's runtime (F06) — `cleanup` calls it last, after the
   // web API that borrowed the loop has been disposed.
   let disposeLoop: (() => Promise<void>) | undefined;
@@ -853,7 +854,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     voiceStack = result.voiceStack;
     refreshLoopPersonalities = result.refreshPersonalities;
     skillsInjector = result.skillsInjector;
-    executionBackends = result.executionBackends;
+    ({ executionBackends, sandbox } = result);
     disposeLoop = result.dispose;
   } else if (teamFlag) {
     // Chat UX: `ethos serve --team <name>` → run as the team's coordinator.
@@ -934,7 +935,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     voiceStack = result.voiceStack;
     refreshLoopPersonalities = result.refreshPersonalities;
     skillsInjector = result.skillsInjector;
-    executionBackends = result.executionBackends;
+    ({ executionBackends, sandbox } = result);
     disposeLoop = result.dispose;
   }
   let titleFn: ((systemPrompt: string, userMessage: string) => Promise<string>) | undefined;
@@ -1448,6 +1449,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     refreshLoopPersonalities,
     skillsInjector,
     executionBackends,
+    sandbox,
     skillsCatalogDir,
     sttProviders,
     ttsProviders,
@@ -1523,7 +1525,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // ONE per process (see `pause-lifecycle.ts`): a `NoopPauseLifecycle` unless
   // the operator enabled `pauseClockCorrection`, in which case it is a started
   // clock-drift detector. Declared here so `cleanup` can stop its timer.
-  const pauseLifecycle = createPauseLifecycle(config);
+  const pauseLifecycle = createSandboxAwarePauseLifecycle(config);
 
   // Resume-boundary clock corrections (plan/phases/clock-tolerance-pass.md §3/§4).
   //
@@ -2102,6 +2104,7 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     refreshLoopPersonalities,
     skillsInjector,
     executionBackends,
+    sandbox,
     skillsCatalogDir,
     sttProviders,
     ttsProviders,
@@ -2163,8 +2166,9 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     ...(skillsInjector ? { skillsInjector } : {}),
     // Settings › Execution — the probe reaches the loop's own backend instance
     // through this registry (`resolve()` memoises), so `Test connection` tests
-    // the object remote commands run on.
+    // the object remote commands run on; `sandbox` is the loop's live runtime, borrowed.
     ...(executionBackends ? { executionBackends } : {}),
+    ...(sandbox ? { sandbox } : {}),
     // Lane 6 (D5) — model-fit seam for the `personalities.characterSheet`
     // RPC: the SAME wiring assembler the CLI `personality show` calls, so the
     // two surfaces render one verdict. Cache-first probe (a web read is not a

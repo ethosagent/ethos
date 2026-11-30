@@ -1,4 +1,5 @@
 import {
+  deriveWorkspaceKey,
   type ExecChunk,
   type ExecutionBackend,
   type ExecutionRoute,
@@ -164,7 +165,10 @@ function makeTerminalTool(route: ExecutionRouter): Tool {
       // silent: the host `ctx.workingDir` goes to the remote as a remote path
       // (D8), and the capability ledger names the wrong binary. Deriving it
       // here means the two cannot come apart.
-      const remoteBackend = backend?.name === 'ssh';
+      // `isRemote(key)` answers for the backend this exec runs on (ssh, a cloud sandbox, or a
+      // workload router's target), so a routed session exec on docker keeps its host cwd.
+      const workspaceKey = deriveWorkspaceKey(ctx);
+      const remoteBackend = backend?.isRemote?.(workspaceKey) === true;
 
       // D8 — the host's `ctx.workingDir` is NEVER sent to a remote backend. It
       // names a directory on THIS machine; on the remote it is either absent
@@ -203,6 +207,8 @@ function makeTerminalTool(route: ExecutionRouter): Tool {
               env: {},
               personality,
               sessionId: ctx.sessionId,
+              // Which cloud workspace the command runs in; only the sandbox backend reads it.
+              workspaceKey,
               // UBP-042 — /stop or a steer aborts the turn; the command dies with it.
               signal: ctx.abortSignal,
             }),

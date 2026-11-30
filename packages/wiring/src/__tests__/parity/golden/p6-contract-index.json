@@ -158,12 +158,14 @@
     "evolver.pendingReject"
   ],
   "execution": [
-    "execution.probeSsh"
+    "execution.probeSsh",
+    "execution.sandboxProviders"
   ],
   "files": [
     "files.list"
   ],
   "goals": [
+    "goals.ask",
     "goals.cancel",
     "goals.create",
     "goals.get",
@@ -368,6 +370,16 @@
     "recipes.install",
     "recipes.list",
     "recipes.preflight"
+  ],
+  "sandboxes": [
+    "sandboxes.activityTail",
+    "sandboxes.destroy",
+    "sandboxes.get",
+    "sandboxes.health",
+    "sandboxes.hibernate",
+    "sandboxes.inspect",
+    "sandboxes.list",
+    "sandboxes.reapDryRun"
   ],
   "sessions": [
     "sessions.compact",

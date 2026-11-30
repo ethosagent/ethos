@@ -22,7 +22,7 @@
 // so each is searchable, and `voice.bargeIn.satellite.silenceMs` can carry `status: 'unread'` alone.
 
 import { KEY_CATEGORIES } from './keys-categories';
-import { DESKTOP_SETTINGS_ENTRIES } from './settings-index-desktop';
+import { EXECUTION_EXTRA_ENTRIES } from './settings-index-execution';
 import { INITIATIVES_SETTINGS_ENTRIES } from './settings-index-initiatives';
 
 /** Which Save writes this control: the page's Save bar, or the control itself. */
@@ -1359,7 +1359,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
       advanced: true,
     },
   ]),
-  ...DESKTOP_SETTINGS_ENTRIES,
+  ...EXECUTION_EXTRA_ENTRIES,
   // Backup (plan/phases/agent-state-backup.md §5). The three ACTIONS are
   // `stateBacked` — none is a `Form.Item`, because none writes a config key:
   // they call `rpc.backup.*` or navigate to a raw streaming route. The

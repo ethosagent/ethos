@@ -1,0 +1,36 @@
+{
+  "_note": "Hand-written from docs.fly.io/machines/api and its OpenAPI spec; not captured from live traffic (live capture is Task 2.5 Step 4).",
+  "request": {
+    "method": "GET",
+    "path": "/v1/apps/ethos-sandboxes/machines/148e2e2c1c2358"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "148e2e2c1c2358",
+      "name": "ethos-abc",
+      "state": "started",
+      "region": "iad",
+      "instance_id": "01J0INSTANCE0000000000000A",
+      "created_at": "2026-11-29T10:00:00Z",
+      "config": {
+        "image": "docker.io/library/ubuntu:24.04",
+        "metadata": {
+          "ethos.deployment": "d1",
+          "ethos.workspace": "w1"
+        },
+        "guest": {
+          "cpu_kind": "shared",
+          "cpus": 1,
+          "memory_mb": 4096
+        },
+        "mounts": [
+          {
+            "volume": "vol_abc123",
+            "path": "/workspace"
+          }
+        ]
+      }
+    }
+  }
+}

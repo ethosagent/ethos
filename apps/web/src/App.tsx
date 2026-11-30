@@ -92,6 +92,7 @@ import { PluginPage } from './pages/PluginPage';
 import { Plugins } from './pages/Plugins';
 import { RecipeDetail } from './pages/RecipeDetail';
 import { Recipes } from './pages/Recipes';
+import { SandboxDetail, Sandboxes } from './pages/Sandboxes';
 import { Sessions } from './pages/Sessions';
 import { SetupWhatsApp } from './pages/SetupWhatsApp';
 import { SigningIn } from './pages/SigningIn';
@@ -424,6 +425,8 @@ function AppShell() {
           <Route path="/dashboards/:id" element={<DashboardView />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="/kanban" element={<Kanban />} />
+          <Route path="/sandboxes" element={<Sandboxes />} />
+          <Route path="/sandboxes/:key" element={<SandboxDetail />} />
           <Route path="/onboarding" element={<Onboarding />} />
           <Route path="/setup/provider" element={<Onboarding startAtStep="provider" />} />
           <Route path="/setup/providers" element={<Onboarding startAtStep="multi-provider" />} />

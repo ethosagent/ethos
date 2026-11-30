@@ -124,4 +124,24 @@ describe('goals RPC', () => {
       { id: 'check-0', description: 'tests pass', command: 'pnpm test' },
     ]);
   });
+
+  it('ask returns the service result over the wire', async () => {
+    const store = new InMemoryGoalStore();
+    const executor = recordingExecutor({ canExecute: true });
+    const call = await boot({ store, executor });
+    const created = await call('create', { personalityId: 'p', goalText: 'Review this repo' });
+    const { goal } = ((await created.json()) as { json: { goal: { id: string } } }).json;
+
+    const res = await call('ask', { id: goal.id, question: 'where is it?' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ json: { ok: true, qid: 'q_test' } });
+
+    executor.ask = () => ({ ok: false, reason: 'question-pending', qid: 'q_test' });
+    const again = await call('ask', { id: goal.id, question: 'and now?' });
+    expect(await again.json()).toEqual({
+      json: { ok: false, reason: 'question-pending', qid: 'q_test' },
+    });
+
+    expect((await call('ask', { id: goal.id, question: '' })).status).toBe(400);
+  });
 });

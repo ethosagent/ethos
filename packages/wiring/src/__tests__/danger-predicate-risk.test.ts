@@ -96,3 +96,25 @@ describe('riskClassifiers seam', () => {
     expect(seen).toEqual(['risky']);
   });
 });
+
+// Plan 08 Task 0.2: a cloud `sandbox` posture is not a host-local posture, so
+// the local-posture shell list does not apply to it (the box is the boundary).
+describe('a sandbox posture is not a local posture', () => {
+  it('manual + sandbox leaves the local-posture shell tools unflagged', async () => {
+    const pred = createDangerPredicate({
+      getPersonality: () => person('manual'),
+      getExecutionPosture: () => ({
+        backend: 'sandbox',
+        sandboxProvider: 'fake',
+        networkMode: 'none',
+        memoryMb: 2048,
+        containerized: false,
+        mounts: [],
+        scratchPaths: [],
+      }),
+    });
+    for (const tool of ['terminal', 'process_start', 'run_tests', 'lint']) {
+      expect(await pred(payload(tool, { command: 'ls' }))).toBeNull();
+    }
+  });
+});

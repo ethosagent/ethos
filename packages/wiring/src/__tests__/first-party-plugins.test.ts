@@ -18,6 +18,7 @@ import {
   PROVIDER_CONTRACT_MAJOR as oc,
 } from '@ethosagent/llm-openai-compat';
 import { activate as activateXai, PROVIDER_CONTRACT_MAJOR as xc } from '@ethosagent/llm-xai';
+import { PLUGIN_CONTRACT_MAJOR } from '@ethosagent/plugin-contract';
 import { describe, expect, it } from 'vitest';
 import { activateFirstPartyPlugins } from '../activate-first-party';
 import {
@@ -113,6 +114,27 @@ describe('first-party plugin activation', () => {
         noopLog,
       ),
     ).rejects.toThrow(/pluginContractMajor/);
+  });
+
+  it('refuses registerSandboxProvider on the first-party path (plan 08 Task 0.3)', async () => {
+    await expect(
+      activateFirstPartyPlugins(
+        [
+          {
+            id: 'first-party-sandbox',
+            activate: (api) =>
+              api.registerSandboxProvider('cloud', () => {
+                throw new Error('factory must not run');
+              }),
+            contractMajor: PLUGIN_CONTRACT_MAJOR,
+          },
+        ],
+        new DefaultLLMProviderRegistry(),
+        noopLog,
+      ),
+    ).rejects.toThrow(
+      'First-party plugin "first-party-sandbox" called registerSandboxProvider(), which is not supported in the first-party activation path.',
+    );
   });
 
   it('built-in providers register via activate() under bare names', async () => {

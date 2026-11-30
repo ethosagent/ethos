@@ -63,6 +63,8 @@ export interface LoadPluginsDeps {
   memoryProviders: MemoryProviderRegistry;
   storageBackends?: import('@ethosagent/types').StorageRegistry;
   executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
+  /** Cloud sandbox providers (plan 08). Absent → `registerSandboxProvider` throws. */
+  sandboxProviders?: import('@ethosagent/types').SandboxProviderRegistry;
   sttProviders?: import('@ethosagent/types').SttProviderRegistry;
   ttsProviders?: import('@ethosagent/types').TtsProviderRegistry;
   activePerson: PersonalityConfig;
@@ -133,6 +135,7 @@ export async function loadPlugins(
     memoryProviders,
     storageBackends: deps.storageBackends,
     executionBackends: deps.executionBackends,
+    ...(deps.sandboxProviders ? { sandboxProviders: deps.sandboxProviders } : {}),
     sttProviders: deps.sttProviders,
     ttsProviders: deps.ttsProviders,
     filters: pluginFilters,

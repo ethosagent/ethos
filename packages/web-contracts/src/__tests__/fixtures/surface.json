@@ -342,6 +342,23 @@
     "RunnerCapabilitiesSchema",
     "SATELLITE_SOCKET_PATH",
     "SATELLITE_SOCKET_VERSION",
+    "SandboxActivityBufferLines",
+    "SandboxActivityEventSchema",
+    "SandboxActivityKinds",
+    "SandboxBounds",
+    "SandboxDomainRegex",
+    "SandboxEnvNameRegex",
+    "SandboxMaxCostUsd",
+    "SandboxPricingSchema",
+    "SandboxProbeSchema",
+    "SandboxProviderFields",
+    "SandboxProxyDefaultHeader",
+    "SandboxProxyMaxHosts",
+    "SandboxProxyMaxPrefix",
+    "SandboxProxyRefusedHeaders",
+    "SandboxSeedDepth",
+    "SandboxSettingFieldSchema",
+    "SandboxWorkloadKinds",
     "SessionCardSchema",
     "SessionDecisionSchema",
     "SessionSchema",
@@ -474,6 +491,7 @@
     "decodeSatelliteServerFrame",
     "decodeVoiceClientFrame",
     "decodeVoiceServerFrame",
+    "defaultSandboxProxyPrefix",
     "desktopVncCloseReason",
     "encodeBrowserTakeoverFrame",
     "encodeFrame",
@@ -484,6 +502,11 @@
     "generatePersonalityMark",
     "pcm16FromBytes",
     "pcm16ToBytes",
+    "pluginFieldSpec",
+    "sandboxProviderFieldValueError",
+    "sandboxProxyHeaderError",
+    "sandboxProxyHostError",
+    "sandboxProxyPrefixError",
     "splitFrame",
     "teamRingArcs",
     "teamRingGeometry",
@@ -511,7 +534,7 @@
     "personalities": {
       "list": "213193b706e5d34b80dcad5c2eb7801401b0644ab6a63607337ff7b569d85225",
       "get": "a7454674bc76be9dabbce6c306de110713ded07cfc273f7f7b6e0d89baee989c",
-      "characterSheet": "683dd70d76cee8e036a628851ebb0c243b22b311a1f6c0ead7dfcfeca4f9a9dc",
+      "characterSheet": "2a93a81a68c1259734bf903d32c27afb5a29445cb5f38a30c8626b01ec83a21a",
       "create": "b2ab174f14e41dd759b966213275f20a504661900c411ba0c2812ced5c50846b",
       "update": "58c5140f1126ee051883fd41c3cce51dfbc9d87cbc2fd63c8fce23f5d82d64ef",
       "delete": "90bb444af3d086c55c2d9dcab7281502f571d4f8f45df333cc2ad19679990835",
@@ -569,8 +592,8 @@
       "namePersonality": "4810a2a6d80821dfa4de6ad1e24a498af01fa78e9e2c45c3e86008e45c400988"
     },
     "config": {
-      "get": "75a4252cf47ae599fe58151946ffd0d47b5596177c126a777ec93715bbe99485",
-      "update": "4d983b1a9dcf01fde79a4d4cda4e1f4053dca5a89eb2f81cd9ec91880a0b4001"
+      "get": "d1d118835d33811c55fb4c2bb52e8bbda408ffdde4194a2024a13e67c34b51a7",
+      "update": "2ad1de3e97caf02116af2502fdf106435df055ddbf71e8f6c5665ffd06c311a9"
     },
     "debug": {
       "chat": "e5425dec33917445ead78aca61fe1f98f67517b00e9987ccc15b3528f60fbfed"
@@ -626,7 +649,7 @@
       "pendingReject": "8a04550642847f95161bee8c033895d975a9e6cff0e432ea44275c87cbe22a91"
     },
     "plugins": {
-      "list": "cf3852435a3a4057836822c9c13349bd9304a1e39784ac5fa65ebe8e7b87c5d1",
+      "list": "2591e559a23b738d8b2e022985df6a02b3c6a5c1f476b0d12fe1baa7a950a6d8",
       "install": "bd1af3502c125db86e86a783a0f3f1fc9f16d3c5995a71dca39a8972b6030d0c",
       "uninstall": "63424607d699dec5af819a6e12a62b618fdbda4220b1880767e726395ca429b8",
       "setCredential": "4bd8d5988ceeb886b5fce82f88328293ceed8c0f916b281b21d16ed93b582020",
@@ -795,9 +818,10 @@
       "list": "39224763360255ea020072e8a425f08d4b75e6eb9de8c25c3fc8498322412b8c"
     },
     "goals": {
-      "get": "b64f08a81057239082a99334bfb03f91ddce5dcd034744fdc63d3ac7813d33c9",
+      "get": "0816dba90454ee7c5984d94425dcb8b4000ce252f387f6854ab450c17fb541be",
       "list": "bd51ec372401f181aecc3525281eaafe077ec1e875934978579611060595ed67",
       "steer": "72984576b73ea28aacf6168bbe72ff5911f72151e57e3f70e6aa4552f0bf81b6",
+      "ask": "7dfa47b766a3ded535d248b97ccabcc4cff62555f9bebcf66bdc34ba1a6c1255",
       "cancel": "ec2e72b9bad9296d2f508702aa7494a4534d5686c232a6996435911db42400bd",
       "resume": "ec2e72b9bad9296d2f508702aa7494a4534d5686c232a6996435911db42400bd",
       "create": "fd91c47ec4b2889f8a6f2dadc31b15ea6e693ab275520390fd1cbf37d652c8ba",
@@ -869,8 +893,8 @@
       "rollback": "d089beeb7656e987a99887bcb85319de65c974942b56d3b4f8e7ff6d0488de2a"
     },
     "amendments": {
-      "list": "39406ebbd42285050847c360d8caf47bc948600da1d5ab358125faf2981f5afe",
-      "get": "754be5e50649745322627cf02b112626eab226d8033fd8d8896621b75e305b5b"
+      "list": "cbad20dcd3920ac7d7c3cff3c7aae4f6a34c8edb9a165977f8e47c711d734f5b",
+      "get": "3d406eb18da17d8daa773ce300042e5d4fd21a08f0fd223fdd028d135bde7113"
     },
     "channels": {
       "observed": "5c7036a09330db379b19514668a70ab58fdd70e12879a4470319bb36313e2c76"
@@ -941,7 +965,18 @@
       "restoreIdentity": "e1a620ecaf2f180826c922d03baebb75abce08db8dcf7b0d82d3d88774d7ac8c"
     },
     "execution": {
-      "probeSsh": "4475feef363bf126195c135a89036c247211af2023984658d91ca91b6f6664d3"
+      "probeSsh": "4475feef363bf126195c135a89036c247211af2023984658d91ca91b6f6664d3",
+      "sandboxProviders": "53bc529c1163d6c8f68e8428e27474d195fe28ad8b755e4c5ddf3f1556ca83e7"
+    },
+    "sandboxes": {
+      "list": "b08427226de80427f8f3af120fe37c3bd13307745b1a1f289b7515fe1de3b30e",
+      "get": "66c0d32a839284fdd1213c31e73b4ce81baef9a094e43c4a5f89e8b74c2e8ca4",
+      "activityTail": "0397c8637d4c77a65e3a7dfd2d7ab7bdc6f0656af92b1670818df05256c434b7",
+      "inspect": "ab712d40fc46d2682146d4437074ce38b2fd2eacec12d23879fa90353de8c485",
+      "hibernate": "0f1d650c03c08b02f82f3b6e1ff74d530d79012bfa550bb5ac901dd7e40707bd",
+      "destroy": "abbd9ab17a2330cddb6ca7f3c0ccaaf3039d4beb33a5cc7b1155184d873d1fba",
+      "reapDryRun": "895990b3d028c06f02999b31704716222b3002d5bb1ec60fa0ca8cb8eee67877",
+      "health": "46b9de916e205c85228f4b033cf2224c495c3da3814700b647d01e427d30d671"
     },
     "shares": {
       "preview": "a2c25875155efbb9e86024afccd1afb3b61465457a5a1d4df2c5b4e5a5bf7cb4",
@@ -994,8 +1029,8 @@
     "AlertCardPayloadSchema": "a78d4324ebbad936a660fd71a3c385103e0e13b1ccb87550b3d6e53d2f689fa3",
     "AmendmentFlagSchema": "887eb74c7e90d45cb720feb7432883c95e4818314ce50fce4421d6d234ae86a7",
     "AmendmentPermissionChangeViewSchema": "2bf1a3dddcdf939cda053260c4782ba3cf8e2bf80e5e010dce49de49236bb3d6",
-    "AmendmentRecordViewSchema": "b32b454fe92b9dc03f6266d0ef261610ea64007c3654880595425913bae5647f",
-    "AmendmentReviewViewSchema": "69664896852196586c59a2731745572a9f6c0ac9c07689b9a11df99f0c546a96",
+    "AmendmentRecordViewSchema": "9d5f369633d0b2ac257bd33a11c788d2bee18f5d6e1fe8360af5172a0ca07b70",
+    "AmendmentReviewViewSchema": "8230490dcba4e47c360adaf81aca1b817e221ef128b9aed3376f870843e5e0ac",
     "AmendmentStatusSchema": "5d40fcb02372afcfaf61d764ee4b5249b030e5ba1d90f7663e882d8f300e6c78",
     "ApiKeyMetadataSchema": "c5c16a77e070348e15cf2a1282ce7808491bafb31fdfdc92f89608815697fbb0",
     "ApiKeyScopeSchema": "57dc90d2561be8c66a54d3b2945f359e4705b2d8dc1f71428af1f3fad05b8a0c",
@@ -1274,7 +1309,7 @@
     "PersonalitySkillSchema": "1ac40e34b752dfe7a5920b48a4178de8f04f7e93bcf66e730ea81f019edd6084",
     "PlatformIdSchema": "c12ffc25e29b3c852168dc16457532857f1924f39ff7764e80c0b97296b49884",
     "PlatformStatusSchema": "88d4920c8175745ff6be4cbc9639ce1d21cb376a64daa9bc2144375c951ab8ae",
-    "PluginInfoSchema": "6c52a25bcaa7cb7b48bcdd13316ee4d1a8340572fc214b4aa719287dc7ea984b",
+    "PluginInfoSchema": "58b07499c744b653e3652c7ed628667a9cfaa6280a2d6a618f2b0c2e1d195ff3",
     "PluginScanFindingSchema": "c858d0f0af28756ff29556c2b78e165f199c3215075ce5b7b8f3c8533bfac2a4",
     "PluginSourceSchema": "33bd08ef618c227afcba5a903b3d61f91c1c97577b9ca7bdb3ef411a480e0061",
     "PreviewRoomPolicyInputSchema": "0775cc65212fac74568aefd59e2b68c3f6c2f393d91053b83088ce9566453a56",
@@ -1307,6 +1342,10 @@
     "RunStartEventSchema": "7776c63072a6b0a196cec1f5c3b8a841cc82e5cf921afd34c259217f31b9b9e8",
     "RunUpdateEventSchema": "72dff64a3f5c144aa6d814b16ed7f5618d34e6b49fa76d06381e7ed3fe50453d",
     "RunnerCapabilitiesSchema": "3a8d039ac9d59bba1a574b5af5eb5c10bd55c896b858d715166383d1105f31c3",
+    "SandboxActivityEventSchema": "3ee8f897ee4da605231fac0554a877bde7ce697c359c056f06e77320e804de2b",
+    "SandboxPricingSchema": "8bf114b9feedce6728232df18bc88bc0268a4404b53b65431f0a56d743e95da6",
+    "SandboxProbeSchema": "38ba46ce790d504e3dbeebbfcf9eb0d625de2c83e8137b673d040d3a881de8b0",
+    "SandboxSettingFieldSchema": "7787d508859040d4e2cedcd14b2063c0bf78d57dcd93503e9853e855e193e3dd",
     "SessionCardSchema": "05eaa2063c0f47088cdac298024cd8972313ab821b83e6912d60c34f44fd1e1c",
     "SessionDecisionSchema": "ba7f5cd7f0c35087ab510cea4724f33e492631cf4424d3a1ecea4d5ed4ab3d0d",
     "SessionSchema": "2f0b0ec0b5988ba577f08a140c81303c9a3b09f4d251645a37d1353c5580cf3f",

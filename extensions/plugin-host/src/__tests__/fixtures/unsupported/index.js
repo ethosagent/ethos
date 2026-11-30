@@ -6,6 +6,7 @@ const calls = {
   registerMemoryProvider: (api) => api.registerMemoryProvider('p', factory),
   registerStorage: (api) => api.registerStorage('p', factory),
   registerExecutionBackend: (api) => api.registerExecutionBackend('p', factory),
+  registerSandboxProvider: (api) => api.registerSandboxProvider('p', factory),
   registerPlatformAdapter: (api) => api.registerPlatformAdapter('p', factory),
   registerSttProvider: (api) => api.registerSttProvider('p', factory),
   registerTtsProvider: (api) => api.registerTtsProvider('p', factory),

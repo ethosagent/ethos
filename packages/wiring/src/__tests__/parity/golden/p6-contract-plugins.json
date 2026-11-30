@@ -485,6 +485,9 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "canonicalId": {
+                "type": "string"
+              },
               "description": {
                 "anyOf": [
                   {

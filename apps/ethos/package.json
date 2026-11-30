@@ -98,6 +98,7 @@
     "@ethosagent/delivery-ledger": "workspace:*",
     "@ethosagent/digest": "workspace:*",
     "@ethosagent/execution-local": "workspace:*",
+    "@ethosagent/execution-sandbox": "workspace:*",
     "@ethosagent/export-langfuse": "workspace:*",
     "@ethosagent/export-otlp": "workspace:*",
     "@ethosagent/gateway": "workspace:*",

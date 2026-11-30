@@ -1,3 +1,4 @@
+import { SandboxProviderFields } from '@ethosagent/web-contracts';
 import type { ConfigGetData } from '../lib/config-types';
 
 /** Every field `ConfigGetOutput` (`packages/web-contracts/src/routes/config.ts`)
@@ -179,6 +180,7 @@ export function configGetFixture(): ConfigGetData {
     logsLevel: 'debug',
     memoryCharLimits: { memory: 524_288, user: 524_288 },
     executionDocker: { cpu: 2, diskMb: null },
+    executionTrust: { trustedExecutionPlugins: [] },
     executionSsh: {
       host: null,
       user: null,
@@ -187,6 +189,50 @@ export function configGetFixture(): ConfigGetData {
       knownHostsFile: null,
       strictHostKeys: null,
       remoteWorkdir: null,
+    },
+    executionSandbox: {
+      remote: 'ssh',
+      provider: null,
+      for: {},
+      idleMinutes: 5,
+      backstopExtraMinutes: 5,
+      retainHours: 24,
+      snapshotTtlHours: null,
+      maxCostUsd: null,
+      egressAllow: [],
+      region: null,
+      template: null,
+      cpu: 2,
+      memoryMb: 4096,
+      envPreviews: {},
+      proxy: {},
+      // One block per provider in the table, as `config.get` returns it (all unset).
+      providers: Object.fromEntries(
+        Object.entries(SandboxProviderFields).map(([name, fields]) => [
+          name,
+          Object.fromEntries(
+            Object.entries(fields)
+              .filter(([, f]) => !f.secret)
+              .map(([f]) => [f, null]),
+          ),
+        ]),
+      ),
+      providerPreviews: Object.fromEntries(
+        Object.entries(SandboxProviderFields).map(([name, fields]) => [
+          name,
+          Object.fromEntries(
+            Object.entries(fields)
+              .filter(([, f]) => f.secret)
+              .map(([f]) => [f, null]),
+          ),
+        ]),
+      ),
+      workloads: ['goals', 'evals', 'jobs', 'chat'],
+      trustedPlugins: [],
+      probe: false,
+      providerSettings: {},
+      activity: { bufferLines: 500 },
+      seed: { url: null, ref: 'main', depth: 1, tokenSecretPreview: null, reuseSnapshot: true },
     },
     desktop: {
       enabled: false,

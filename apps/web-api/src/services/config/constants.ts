@@ -200,6 +200,8 @@ export const SETTINGS_PATCH_KEYS = [
   'memoryCharLimits',
   'executionDocker',
   'executionSsh',
+  'executionTrust',
+  'executionSandbox',
   'desktop',
   'kanban',
   'cronMaxParallelJobs',

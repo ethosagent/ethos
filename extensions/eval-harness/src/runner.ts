@@ -2,7 +2,7 @@ import type { AtroposRecord, AtroposUsage, BatchTask } from '@ethosagent/batch-r
 import { ATROPOS_SCHEMA_VERSION } from '@ethosagent/batch-runner';
 import type { AgentLoop } from '@ethosagent/core';
 import type { Storage } from '@ethosagent/types';
-import { answerSuffix } from '@ethosagent/types';
+import { answerSuffix, evalWorkspaceKey } from '@ethosagent/types';
 import {
   containsScorer,
   exactMatchScorer,
@@ -123,10 +123,13 @@ export class EvalRunner {
     // The personality is part of the key: a session's personality is bound at
     // creation and immutable, so a per-task-only key would bind on the first
     // personality and refuse every other one — exactly what a cross-personality
-    // eval does. Tasks that name no personality keep the plain `eval:<id>` key.
-    const sessionKey = task.personalityId
-      ? `eval:${task.personalityId}:${task.id}`
-      : `eval:${task.id}`;
+    // eval does. Tasks that name no personality keep the plain `eval:<id>` key. A run id
+    // (`EvalRunOptions.runId`) comes first, so each run of a case is its own workspace.
+    const sessionKey = evalWorkspaceKey({
+      ...(this.options.runId ? { runId: this.options.runId } : {}),
+      ...(task.personalityId ? { personalityId: task.personalityId } : {}),
+      taskId: task.id,
+    });
 
     await writer.append({
       schema_version: ATROPOS_SCHEMA_VERSION,
@@ -193,6 +196,17 @@ export class EvalRunner {
       scorerName = expected.match ?? this.options.defaultScorer;
       const scorer = this.resolveScorer(expected.match);
       score = await scorer(text, expected);
+    }
+
+    // Case end: the case's sandbox workspace is destroyed (plan 08 S10). After scoring, so a
+    // release failure is recorded but never scores the case.
+    if (this.options.onCaseEnd) {
+      try {
+        await this.options.onCaseEnd(sessionKey);
+      } catch (err) {
+        const why = `workspace release failed: ${err instanceof Error ? err.message : String(err)}`;
+        errorMsg = errorMsg ? `${errorMsg}; ${why}` : why;
+      }
     }
 
     await writer.append({

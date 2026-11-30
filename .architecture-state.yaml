@@ -133,14 +133,18 @@ register_anchors:
     - { path: packages/core/src/agent-loop/approval-posture.ts, line: 38, contains: "export function createApprovalPostureGuard" }
 
   G-EXEC:
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 267, contains: "export function resolveExecutionPosture" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 324, contains: "const dockerUnbuildable" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 365, contains: "posture.hostFallback = { reason: 'docker-disabled' }" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 445, contains: "dockerAvailable === false && !posture.dockerAbsent" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 374, contains: "export function resolveExecutionPosture" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 434, contains: "const dockerUnbuildable" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 495, contains: "posture.hostFallback = { reason: 'docker-disabled' }" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 575, contains: "dockerAvailable === false && !posture.dockerAbsent" }
     # The `execution: remote` requirement this deployment cannot meet. Refused
     # without consulting the constitution — a permitting one is permission to
     # run on THIS host, which is the one place the personality ruled out.
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 422, contains: "if (sshUnconfigured) {" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 552, contains: "if (sshUnconfigured) {" }
+    # Plan 08: a sandbox posture runs in the provider's box or is refused. The
+    # arm sets no hostFallback, mounts or ssh target; `sandboxRefusal` names why.
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 472, contains: "if (sandboxRoute && input.sandbox) {" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 230, contains: "function sandboxRefusal(" }
 
   G-WATCH:
     - { path: packages/safety/watcher/src/rules.ts, line: 20, contains: "export function rateLimitRule" }
@@ -149,7 +153,7 @@ register_anchors:
     - { path: packages/safety/watcher/src/rules.ts, line: 193, contains: "export function isExfilShapedTool" }
     - { path: packages/safety/watcher/src/rules.ts, line: 202, contains: "export function suspiciousSequenceRule" }
     - { path: packages/safety/watcher/src/rules.ts, line: 246, contains: "export function defaultRules" }
-    - { path: packages/wiring/src/build-agent-loop.ts, line: 634, contains: "defaultRules: watcherDefaultRules" }
+    - { path: packages/wiring/src/build-agent-loop.ts, line: 635, contains: "defaultRules: watcherDefaultRules" }
 
   G-CHAN:
     - { path: packages/safety/channel/src/channel-filter.ts, line: 136, contains: "export function checkMessage" }
@@ -199,7 +203,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 160 packages: 11 at Tier 0, 32 at Tier 1, 117 at Tier 2.
+# apps/ carries a tier. 169 packages: 11 at Tier 0, 39 at Tier 1, 119 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -407,6 +411,89 @@ tiers:
     package: "@ethosagent/execution-ssh"
     tier: 1
     assigned: 2026-09-05
+
+  # Tier 1 for the same reason execution-ssh is: it sits ON a trust boundary,
+  # the containment boundary for every cloud workspace (plan 08). It owns the
+  # one lifecycle manager that calls a sandbox provider (single owner, pinned
+  # by src/__tests__/single-owner.test.ts), the egress plan that fails safe
+  # (`egressPlan`, src/egress.ts), the per-exec secret scrub (`scrubInjected`,
+  # src/secret-scrub.ts) and the snapshot-mode rule that keeps secrets out of
+  # memory snapshots (`chooseSnapshotMode`, src/snapshot-mode.ts). The box's
+  # isolation itself is the provider's, not Ethos's. Proposed tier, pending
+  # the maintainer's confirmation (plan 08 §Protected paths, Task 0.4).
+  extensions/execution-sandbox:
+    package: "@ethosagent/execution-sandbox"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like the other execution backends: it carries a vault credential
+  # (the E2B API key, read from `execution/e2b/api_key` and passed to the SDK
+  # explicitly, src/client.ts) and maps the egress plan onto E2B's network
+  # options (`networkFor`, src/map.ts; an allowlist is allowOut + deny-all).
+  # Its `list` re-filters by tag so the orphan reaper never sees another
+  # deployment's box (src/index.ts). The box's isolation is E2B's. Proposed
+  # tier, pending the maintainer's confirmation (plan 08 Task 1.1).
+  extensions/execution-e2b:
+    package: "@ethosagent/execution-e2b"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Modal token
+  # pair (`execution/modal/token_id`, `token_secret`) and maps the egress plan
+  # onto Modal's allowlists (`networkFor`, src/map.ts; `open` is the IPv4
+  # space minus the metadata floor). Its `list` re-filters by tag so the
+  # orphan reaper never sees another deployment's box. The box's isolation is
+  # the provider's. Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-modal:
+    package: "@ethosagent/execution-modal"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Daytona API key
+  # (`execution/daytona/api_key`) and maps the egress plan onto Daytona's CIDR
+  # allow list (`networkFor`, src/map.ts; the metadata floor is subtracted,
+  # `subtractV4` in execution-sandbox). Its `list` re-filters by tag so the
+  # orphan reaper never sees another deployment's box. The box's isolation is
+  # the provider's. Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-daytona:
+    package: "@ethosagent/execution-daytona"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Vercel token
+  # (`execution/vercel/token`) and maps the egress plan onto Vercel's network
+  # policy (`networkPolicyFor`, src/map.ts; the metadata floor is always in
+  # `subnets.deny`). Its `list` re-filters by tag so the orphan reaper never
+  # sees another deployment's box. The box's isolation is the provider's.
+  # Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-vercel:
+    package: "@ethosagent/execution-vercel"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the AWS keys
+  # (`execution/agentcore/*`, passed as explicit credentials so the host chain
+  # never applies, src/client.ts) and refuses every plan a PUBLIC or VPC
+  # interpreter cannot enforce unless `acceptUnfilteredEgress` is set
+  # (`checkEgress`, src/map.ts). Its `list` re-filters by tag so the orphan
+  # reaper never sees another deployment's box. The box's isolation is the
+  # provider's. Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-agentcore:
+    package: "@ethosagent/execution-agentcore"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Fly API token
+  # (`execution/fly-machines/api_token`) over an injected fetch and refuses
+  # every plan, block included, unless `acceptUnfilteredEgress` is set,
+  # because Fly filters no egress (`assertEgress`, src/map.ts). Its `list`
+  # re-filters by tag so the orphan reaper never sees another deployment's
+  # box. The box's isolation is the provider's. Proposed tier, pending the
+  # maintainer's confirmation.
+  extensions/execution-fly-machines:
+    package: "@ethosagent/execution-fly-machines"
+    tier: 1
+    assigned: 2026-11-29
 
   # Tier 1: sits on a trust boundary. The laptop runs what a remote server
   # asks, and NodeGuard (src/node-guard.ts) is its admission check — tool,
@@ -696,6 +783,15 @@ tiers:
     tier: 2
     assigned: 2026-08-12
 
+  # Same standing as the other SQLite stores (goal-store, job-store): it
+  # stores workspace rows and makes no enforcement decision; the lifecycle
+  # manager in execution-sandbox (Tier 1) decides what is written. Proposed
+  # tier, pending the maintainer's confirmation (plan 08 Task 0.6).
+  extensions/sandbox-ledger:
+    package: "@ethosagent/sandbox-ledger"
+    tier: 2
+    assigned: 2026-11-29
+
   extensions/idle-watcher:
     package: "@ethosagent/idle-watcher"
     tier: 2
@@ -974,6 +1070,16 @@ tiers:
     package: "@ethosagent/tools-goals"
     tier: 2
     assigned: 2026-08-12
+
+  # Tier 2: `sandbox_inspect` reads another workspace through the lifecycle
+  # manager's read lease and cannot change one (no op writes; argv is a fixed
+  # template, src/argv.ts). Its permission checks live in wiring
+  # (packages/wiring/src/sandbox-inspect.ts). Proposed tier, pending the
+  # maintainer's confirmation (plan 08 Task 1.5.2).
+  extensions/tools-sandbox:
+    package: "@ethosagent/tools-sandbox"
+    tier: 2
+    assigned: 2026-11-29
 
   extensions/tools-initiatives:
     package: "@ethosagent/tools-initiatives"

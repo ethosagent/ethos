@@ -2,9 +2,27 @@ import {
   DESKTOP_DEFAULTS,
   dockerImageRefError,
   isVoiceChannelPlatform,
+  SANDBOX_ACTIVITY_BUFFER_LINES,
+  SANDBOX_BOUNDS,
+  SANDBOX_MAX_COST_USD,
+  SANDBOX_PROVIDER_FIELDS,
+  SANDBOX_REMOTES,
+  SANDBOX_SEED_DEPTH,
+  SANDBOX_WORKLOADS,
+  sandboxEnvNameError,
+  sandboxHostError,
+  sandboxPluginOf,
+  sandboxProviderFieldError,
+  sandboxProviderNameError,
+  sandboxRegionError,
+  sandboxSecretRefError,
+  sandboxSeedRefError,
+  sandboxSeedUrlError,
+  sandboxTemplateError,
   VOICE_CHANNEL_PLATFORMS,
 } from '@ethosagent/config';
 import { EthosError, RETENTION_NO_PERSONALITY_SCOPE } from '@ethosagent/types';
+import { sandboxProviderOfferError } from '@ethosagent/wiring';
 import {
   LOG_LEVELS,
   RECORD_KEY_RE,
@@ -16,6 +34,7 @@ import {
   VOICE_TRUNK_CODECS,
   VOICE_TRUNK_PROVIDERS,
 } from './constants';
+import { checkTrustList } from './trust-list';
 import type { ConfigUpdateInput } from './update-input';
 
 // -- update-patch validation -------------------------------------------------
@@ -170,7 +189,117 @@ function checkRetentionMap(
   }
 }
 
+/**
+ * MIRROR of `buildSandbox` in @ethosagent/config, which CLAMPS an out-of-range number and drops
+ * a malformed one. A save must not write a value the next start would change, so these refuse.
+ * An env value is a credential to vault, never a reference to another vault entry: a
+ * `${secrets:...}` value is accepted only as the variable's own reference.
+ */
+export function validateExecutionSandbox(s: NonNullable<ConfigUpdateInput['executionSandbox']>) {
+  for (const field of Object.keys(SANDBOX_BOUNDS) as Array<keyof typeof SANDBOX_BOUNDS>) {
+    const { min, max } = SANDBOX_BOUNDS[field];
+    checkInt(`execution.sandbox.${field}`, s[field], min, max);
+  }
+  checkPositive('execution.sandbox.maxCostUsd', s.maxCostUsd);
+  checkRange('execution.sandbox.maxCostUsd', s.maxCostUsd, 0, SANDBOX_MAX_COST_USD);
+  // Not dead: `ConfigService.update` is callable without the RPC's zod (pinned by
+  // config-sandbox.service.test.ts, "refuses an invalid remote").
+  if (
+    s.remote !== undefined &&
+    s.remote !== null &&
+    !(SANDBOX_REMOTES as readonly string[]).includes(s.remote)
+  ) {
+    invalidValue('execution.remote', "must be 'ssh' or 'sandbox'");
+  }
+  // A provider that is not offered yet (Fly Machines until its live exec check,
+  // `sandboxProviderOfferError` in packages/wiring/src/sandbox-builtins.ts) cannot be the active one.
+  const provider = (field: string, value: string | null | undefined) => {
+    const why =
+      value === undefined || value === null
+        ? null
+        : (sandboxProviderNameError(value) ?? sandboxProviderOfferError(value));
+    if (why) invalidValue(field, why);
+  };
+  provider('execution.sandbox.provider', s.provider);
+  for (const [id, value] of Object.entries(s.for ?? {})) {
+    checkRecordKey('execution.sandbox.for', id);
+    provider(`execution.sandbox.for.${id}`, value);
+  }
+  for (const host of s.egressAllow ?? []) {
+    const why = sandboxHostError(host);
+    if (why) invalidValue('execution.sandbox.egress.allow', `entry '${host}' ${why}`);
+  }
+  for (const [field, error] of [
+    ['region', sandboxRegionError],
+    ['template', sandboxTemplateError],
+  ] as const) {
+    const value = s[field];
+    const why = value === undefined || value === null ? null : error(value);
+    if (why) invalidValue(`execution.sandbox.${field}`, why);
+  }
+  checkTrustList('execution.sandbox.trustedPlugins', s.trustedPlugins, invalidValue);
+  for (const [name, fields] of Object.entries(s.providers ?? {})) {
+    // A plugin provider's fields are checked against its declaration when written
+    // (`setPluginProvider`, ./sandbox.ts), where the serving loop's registry is at hand.
+    if (sandboxPluginOf(name) !== undefined) continue;
+    for (const [field, value] of Object.entries(fields ?? {})) {
+      const key = `execution.sandbox.providers.${name}.${field}`;
+      const spec = SANDBOX_PROVIDER_FIELDS[name]?.[field];
+      if (spec === undefined) invalidValue(key, 'is not a provider setting');
+      if (typeof value !== 'string' || value === '') continue;
+      const why = spec.secret
+        ? sandboxSecretRefError(value, key)
+        : sandboxProviderFieldError(spec, value);
+      if (why) invalidValue(key, why);
+    }
+  }
+  checkInt(
+    'execution.sandbox.activity.bufferLines',
+    s.activity?.bufferLines,
+    SANDBOX_ACTIVITY_BUFFER_LINES.min,
+    SANDBOX_ACTIVITY_BUFFER_LINES.max,
+  );
+  validateSandboxSeed(s);
+  for (const [name, value] of Object.entries(s.env ?? {})) {
+    // Grammar and the reserved names (PATH, LD_*, NODE_OPTIONS, ...): one definition,
+    // `sandboxEnvNameError` in @ethosagent/config.
+    const nameWhy = sandboxEnvNameError(name);
+    if (nameWhy) invalidValue(`execution.sandbox.env.${name}`, nameWhy);
+    const key = `execution.sandbox.env.${name}`;
+    const refWhy = value ? sandboxSecretRefError(value, key) : null;
+    if (refWhy) invalidValue(key, refWhy);
+  }
+}
+
+/** `workloads` and `seed.*` (plan 08 Tasks 1.3, 1.4): the same definitions `buildSandbox` uses. */
+function validateSandboxSeed(s: NonNullable<ConfigUpdateInput['executionSandbox']>): void {
+  if (s.workloads !== undefined && s.workloads !== null) {
+    const bad = s.workloads.find((k) => !(SANDBOX_WORKLOADS as readonly string[]).includes(k));
+    if (s.workloads.length === 0)
+      invalidValue('execution.sandbox.workloads', 'needs at least one kind');
+    if (bad !== undefined) invalidValue('execution.sandbox.workloads', `unknown kind '${bad}'`);
+  }
+  const seed = s.seed;
+  if (!seed) return;
+  checkInt(
+    'execution.sandbox.seed.git.depth',
+    seed.depth,
+    SANDBOX_SEED_DEPTH.min,
+    SANDBOX_SEED_DEPTH.max,
+  );
+  const urlWhy = seed.url ? sandboxSeedUrlError(seed.url) : null;
+  if (urlWhy) invalidValue('execution.sandbox.seed.git.url', urlWhy);
+  const refWhy = seed.ref ? sandboxSeedRefError(seed.ref) : null;
+  if (refWhy) invalidValue('execution.sandbox.seed.git.ref', refWhy);
+  const key = 'execution.sandbox.seed.git.tokenSecret';
+  const tokenWhy = seed.tokenSecret ? sandboxSecretRefError(seed.tokenSecret, key) : null;
+  if (tokenWhy) invalidValue(key, tokenWhy);
+}
+
 export function validateSettingsPatch(patch: ConfigUpdateInput): void {
+  if (patch.executionSandbox) validateExecutionSandbox(patch.executionSandbox);
+  const trusted = patch.executionTrust?.trustedExecutionPlugins;
+  checkTrustList('execution.trustedExecutionPlugins', trusted, invalidValue);
   checkInt('displayToolPreviewLength', patch.displayToolPreviewLength, 0);
   checkInt('displayResumeRecapTurns', patch.displayResumeRecapTurns, 0, 10);
   if (patch.compaction) {

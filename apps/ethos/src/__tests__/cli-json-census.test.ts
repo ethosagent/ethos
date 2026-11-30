@@ -54,6 +54,7 @@ const JSON_EXEMPT: Record<string, string> = {
   'cache-attribution': 'internal library, no CLI output',
   'doctor-decisions': DOCTOR_SPLIT,
   'doctor-reports': DOCTOR_SPLIT,
+  'doctor-sandbox': DOCTOR_SPLIT,
   'doctor-sdks': DOCTOR_SPLIT,
   'doctor-secrets': DOCTOR_SPLIT,
   'doctor-shared': DOCTOR_SPLIT,

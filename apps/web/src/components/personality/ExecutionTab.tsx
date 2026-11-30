@@ -12,6 +12,7 @@ import {
   postureWhy,
 } from '../../lib/execution-posture';
 import { rpc } from '../../rpc';
+import { SandboxProviderSelect } from './SandboxProviderSelect';
 
 // Phase 2a, lane E2 — the Execution tab in the personality editor. Posture is
 // resolved server-side (`buildExecutionPosture`) and arrives on the
@@ -276,6 +277,8 @@ export function ExecutionTab({ id }: { id: string }) {
         Not saved. This selection changes what you see here only — the server resolves the effective
         posture, and a stored per-personality override is not implemented yet.
       </Typography.Paragraph>
+
+      <SandboxProviderSelect id={id} />
 
       <BoundaryBlock posture={posture} />
     </div>

@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { sandboxPluginOf } from '@ethosagent/config';
 import {
   DOCKER_IMAGE_MISSING_MESSAGE,
   DockerExecutionBackend,
   resolveNetworkMode,
   scratchTmpfsFor,
 } from '@ethosagent/execution-docker';
+import { egressPlan } from '@ethosagent/execution-sandbox';
 import { noopLogger } from '@ethosagent/logger';
 import type {
   Constitution,
@@ -13,7 +15,9 @@ import type {
   Logger,
   MountSpec,
   PersonalityConfig,
+  SandboxCapabilities,
 } from '@ethosagent/types';
+import { untrustedReason } from './sandbox-trust-gate';
 
 // Phase 2a, lane E1 — the FULL execution-posture resolver. Computes the
 // legible `{ backend, networkMode, memoryMb, ... }` posture from the
@@ -33,7 +37,7 @@ const DEFAULT_MEMORY_MB = 256;
 /**
  * Why an unbuildable Docker backend did not fall back to the host (S6 / D3).
  * Names the key an operator sets to allow it; surfaced as the exec tools'
- * refusal by `resolveExecRefusal` (packages/wiring/src/compose-tools.ts).
+ * refusal by `resolveExecRefusal` (packages/wiring/src/exec-refusal.ts).
  */
 export const LOCAL_FALLBACK_REFUSAL =
   "execution refused: Docker is disabled in this process, and running this personality's execution tools un-sandboxed on the host needs the operator opt-in `execution.allowLocalFallback: true` in ~/.ethos/config.yaml";
@@ -176,8 +180,111 @@ export function constitutionForbidsLocal(constitution?: Constitution): boolean {
   return exec?.requireSandbox === true || exec?.forbidLocal === true;
 }
 
+/**
+ * What the sandbox arm reads (plan 08 Task 0.11): `execution.remote`,
+ * `execution.sandbox.provider` / `.for.<id>` / `.region` / `.egress.allow`, and
+ * the provider registry. Never dials: availability is `sandboxAvailable`.
+ */
+export interface SandboxPostureInput {
+  remote: 'ssh' | 'sandbox';
+  provider?: string;
+  for: Readonly<Record<string, string>>;
+  region?: string;
+  egressAllow?: readonly string[];
+  known(name: string): boolean;
+  capabilitiesOf(name: string): SandboxCapabilities | undefined;
+  /** Credentials for the provider are present (a vault check, never a network call). */
+  sandboxAvailable(name: string): boolean;
+  /**
+   * The provider may resolve: built-ins always, `<pluginId>/<name>` only when the plugin is in
+   * `execution.sandbox.trustedPlugins` (plan 08 S14, `sandboxProviderTrusted`). Absent → no
+   * plugin provider is trusted (fail closed).
+   */
+  trusted?(name: string): boolean;
+  /** Why the startup probe could not run a box on this provider, when it could not (S13). */
+  probeFailure?(name: string): string | undefined;
+  /** Why a proxied binding cannot run on this provider (plan 08 Wave 4), when it cannot. */
+  credentialProxyRefusal?(name: string): string | undefined;
+}
+
+/**
+ * The provider a personality's posture routes to, or `undefined` for no sandbox:
+ * `for.<id>` first, then `execution: remote` with `execution.remote: sandbox`
+ * (the default provider, possibly none → refused `unconfigured`).
+ */
+function sandboxProviderFor(
+  personality: PersonalityConfig,
+  requirement: 'remote' | 'none' | undefined,
+  s: SandboxPostureInput | undefined,
+): { provider: string | undefined } | undefined {
+  if (!s || requirement === 'none') return undefined;
+  const pinned = s.for[personality.id];
+  if (pinned !== undefined && (requirement === 'remote' || hasExecTool(personality))) {
+    return { provider: pinned };
+  }
+  if (requirement === 'remote' && s.remote === 'sandbox') return { provider: s.provider };
+  return undefined;
+}
+
+/** Why a sandbox posture cannot reach a box, or `undefined` when it can. */
+function sandboxRefusal(
+  provider: string | undefined,
+  s: SandboxPostureInput,
+): ExecutionPosture['sandboxRefused'] {
+  const refused = (
+    reason: NonNullable<ExecutionPosture['sandboxRefused']>['reason'],
+    why: string,
+  ) => ({
+    reason,
+    message: `execution refused: ${why}. Execution tools are unavailable; the work never runs on this machine instead.`,
+  });
+  if (provider === undefined) {
+    return refused(
+      'unconfigured',
+      'this personality requires a cloud sandbox (execution.remote: sandbox) and no execution.sandbox.provider is set',
+    );
+  }
+  if (!s.known(provider)) {
+    return refused(
+      'provider-unknown',
+      `sandbox provider '${provider}' is not registered on this deployment`,
+    );
+  }
+  // `s.trusted` answered against the live list; `untrustedReason(_, [])` only words the refusal.
+  const trusted = s.trusted?.(provider) ?? sandboxPluginOf(provider) === undefined;
+  const untrusted = trusted ? undefined : untrustedReason(provider, []);
+  if (untrusted !== undefined) return refused('untrusted-plugin', untrusted);
+  const probeFailure = s.probeFailure?.(provider);
+  if (probeFailure !== undefined) {
+    return refused(
+      'probe-failed',
+      `sandbox provider '${provider}' failed its startup capability probe (${probeFailure}), so it is not offered`,
+    );
+  }
+  const unproxied = s.credentialProxyRefusal?.(provider);
+  if (unproxied !== undefined) return refused('credential-proxy-unsupported', unproxied);
+  if (!s.sandboxAvailable(provider)) {
+    return refused(
+      'credentials-missing',
+      `sandbox provider '${provider}' has no credentials in the vault`,
+    );
+  }
+  const regions = s.capabilitiesOf(provider)?.regions;
+  const pinnable =
+    regions === 'operator' || (Array.isArray(regions) && regions.includes(s.region ?? ''));
+  if (s.region !== undefined && !pinnable) {
+    return refused(
+      'region-unsupported',
+      `sandbox provider '${provider}' cannot pin execution.sandbox.region '${s.region}'`,
+    );
+  }
+  return undefined;
+}
+
 export interface ResolveExecutionPostureInput {
   personality: PersonalityConfig;
+  /** The sandbox arm's inputs (plan 08). Absent → no personality routes to a sandbox. */
+  sandbox?: SandboxPostureInput;
   /** Operator constitution — gates the A1 `local` consent option (A4). */
   constitution?: Constitution;
   /** Containerized detection signals (env/config/filesystem probes). */
@@ -280,8 +387,11 @@ export function resolveExecutionPosture(input: ResolveExecutionPostureInput): Ex
   const networkMode = resolveNetworkMode(personality);
 
   // Posture selection — requirement first, then what this machine offers.
+  const sandboxRoute = sandboxProviderFor(personality, requirement, input.sandbox);
   let backend: ExecutionPosture['backend'];
-  if (requirement === 'none') {
+  if (sandboxRoute) {
+    backend = 'sandbox';
+  } else if (requirement === 'none') {
     backend = 'none';
   } else if (requirement === 'remote') {
     backend = 'ssh';
@@ -358,6 +468,26 @@ export function resolveExecutionPosture(input: ResolveExecutionPostureInput): Ex
       ? { sshTarget: input.sshTarget }
       : {}),
   };
+
+  if (sandboxRoute && input.sandbox) {
+    // A sandbox posture runs in the provider's box or is refused (G-EXEC): it
+    // never takes `hostFallback`, a mount set or an ssh target. Pinned by
+    // __tests__/sandbox-posture.test.ts.
+    const provider = sandboxRoute.provider;
+    if (provider !== undefined) posture.sandboxProvider = provider;
+    if (input.sandbox.region !== undefined) posture.sandboxRegion = input.sandbox.region;
+    const refusedSandbox = sandboxRefusal(provider, input.sandbox);
+    if (refusedSandbox) posture.sandboxRefused = refusedSandbox;
+    const caps = provider !== undefined ? input.sandbox.capabilitiesOf(provider) : undefined;
+    if (caps) {
+      const e = memoEgressPlan(personality.safety?.network, caps, input.sandbox.egressAllow);
+      posture.egress = {
+        mode: e.mode,
+        honoured: e.honoured,
+        ...(e.reason ? { reason: e.reason } : {}),
+      };
+    }
+  }
 
   if (fallbackToLocal) {
     // Honest local fallback — un-sandboxed, runs on host. Surfaced on the
@@ -566,4 +696,30 @@ export async function buildExecutionPosture(
     else posture.dockerImageMissing = { message: DOCKER_IMAGE_MISSING_MESSAGE };
   }
   return posture;
+}
+
+const NO_KEY = {};
+type Plan = ReturnType<typeof egressPlan>;
+const egressMemo = new WeakMap<object, WeakMap<object, WeakMap<object, Plan>>>();
+
+/**
+ * `egressPlan` memoised per (network policy, capabilities, ceiling) object identity: the three
+ * come from loaded config and a built provider, so they are stable for a process, and a posture
+ * resolved per turn does not recompute the plan. Pinned by `__tests__/sandbox-posture.test.ts`
+ * ("memoEgressPlan").
+ */
+export function memoEgressPlan(
+  policy: NonNullable<PersonalityConfig['safety']>['network'],
+  caps: Pick<SandboxCapabilities, 'egress'>,
+  ceiling: readonly string[] | undefined,
+): Plan {
+  const byCaps = egressMemo.get(policy ?? NO_KEY) ?? new WeakMap();
+  egressMemo.set(policy ?? NO_KEY, byCaps);
+  const byCeiling = byCaps.get(caps) ?? new WeakMap();
+  byCaps.set(caps, byCeiling);
+  const have = byCeiling.get(ceiling ?? NO_KEY);
+  if (have) return have;
+  const plan = egressPlan(policy, caps, ceiling);
+  byCeiling.set(ceiling ?? NO_KEY, plan);
+  return plan;
 }

@@ -22,6 +22,7 @@ import {
 } from './routes/ops';
 import { personalities } from './routes/personalities';
 import { mcp, platforms, plugins } from './routes/platforms-plugins-mcp';
+import { sandboxes } from './routes/sandboxes';
 import { activity, sessions } from './routes/sessions-activity';
 import { shares } from './routes/shares';
 import { voice } from './routes/voice';
@@ -39,7 +40,30 @@ export type {
   BackupStoreRow,
   ExecutionProbeResult,
   ExecutionProbeState,
+  SandboxProviderEntry,
 } from './routes/backup-execution';
+export {
+  defaultSandboxProxyPrefix,
+  pluginFieldSpec,
+  SandboxActivityBufferLines,
+  SandboxBounds,
+  SandboxDomainRegex,
+  SandboxEnvNameRegex,
+  SandboxMaxCostUsd,
+  type SandboxProviderFieldKind,
+  type SandboxProviderFieldSpec,
+  SandboxProviderFields,
+  SandboxProxyDefaultHeader,
+  SandboxProxyMaxHosts,
+  SandboxProxyMaxPrefix,
+  SandboxProxyRefusedHeaders,
+  SandboxSeedDepth,
+  SandboxWorkloadKinds,
+  sandboxProviderFieldValueError,
+  sandboxProxyHeaderError,
+  sandboxProxyHostError,
+  sandboxProxyPrefixError,
+} from './routes/config-sandbox';
 export { type KeyBlobDetails, KeyBlobDetailsSchema } from './routes/keys';
 export {
   type DecisionProviderType,
@@ -99,6 +123,21 @@ export {
   type ModelRegistryWriteResult,
 } from './routes/models';
 export type { DockerAbsentWire, ExecutionPostureWire } from './routes/personalities';
+export {
+  SandboxPricingSchema,
+  SandboxProbeSchema,
+  type SandboxSettingField,
+  SandboxSettingFieldSchema,
+} from './routes/sandbox-provider-schemas';
+export {
+  type SandboxActivityEvent,
+  SandboxActivityEventSchema,
+  SandboxActivityKinds,
+  type SandboxesOutputs,
+  type SandboxInspectResult,
+  type SandboxListEntry,
+  type SandboxWorkspaceDetail,
+} from './routes/sandboxes';
 export type { ActivityHistoryItemWire, ContextAnatomyWire } from './routes/sessions-activity';
 export {
   type CallDetail,
@@ -180,6 +219,7 @@ export const contract = {
   catalog,
   backup,
   execution,
+  sandboxes,
   shares,
   initiatives,
   constitution,

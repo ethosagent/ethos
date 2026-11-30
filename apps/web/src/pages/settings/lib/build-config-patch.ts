@@ -28,6 +28,7 @@ import {
 } from './config-types';
 import { auxPatchFromForm, type FormShape } from './form-shape';
 import type { ChannelToolsetRow, QuickCommandRow, RetentionRow } from './rows';
+import { buildSandboxPatch } from './sandbox';
 import { type VoiceBotRow, voiceBotsPatchFromRows } from './voice-bots';
 import {
   audioFormatOrNull,
@@ -513,6 +514,9 @@ export function buildConfigPatch(
           : null,
       remoteWorkdir: strOrNull(values.executionSsh.remoteWorkdir),
     },
+    // The whole list; empty clears the key (no plugin execution backend trusted).
+    executionTrust: { trustedExecutionPlugins: values.executionTrust.trustedExecutionPlugins },
+    executionSandbox: buildSandboxPatch(values.executionSandbox),
     desktop: buildDesktopPatch(values.desktop),
     toolLoop: {
       maxToolCallsWarnAt: values.toolLoop.maxToolCallsWarnAt ?? null,

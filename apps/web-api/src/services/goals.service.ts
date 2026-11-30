@@ -9,6 +9,21 @@ import {
   type SessionStore,
 } from '@ethosagent/types';
 
+/** Structural twin of `AskResult` (extensions/goal-runner/src/ask.ts), so web-api never names the runner. */
+export type GoalAskResult =
+  | { ok: true; qid: string }
+  | { ok: false; reason: 'goal-not-running' }
+  | { ok: false; reason: 'question-pending'; qid: string };
+
+/** Structural twin of `AskState` (extensions/goal-runner/src/ask.ts `askState`). */
+export interface GoalAskState {
+  qid: string;
+  question?: string;
+  answer: string | null;
+  pending: boolean;
+  canAsk: boolean;
+}
+
 /**
  * The run-control half of the goal backend — exactly what GoalsService calls.
  * Structural, so web-api never names the concrete runner (ARCHITECTURE.md
@@ -21,6 +36,10 @@ export interface GoalExecutor {
   canExecute(): boolean;
   startGoal(goalId: string): Promise<void>;
   steer(goalId: string, message: string): boolean;
+  /** `GoalRunner.ask`: a question sent through `steer` (extensions/goal-runner/src/ask.ts). */
+  ask?(goalId: string, text: string): GoalAskResult;
+  /** `GoalRunner.askState`: the latest question, its answer, and whether a new one may be sent. */
+  askState?(goalId: string): GoalAskState | null;
   cancel(goalId: string): boolean;
   resume(goalId: string): Promise<boolean>;
 }
@@ -112,13 +131,20 @@ export class GoalsService {
     return goals;
   }
 
-  async get(id: string): Promise<{ goal: Goal; events: GoalEvent[]; attempts: GoalAttempt[] }> {
+  async get(id: string): Promise<{
+    goal: Goal;
+    events: GoalEvent[];
+    attempts: GoalAttempt[];
+    ask: GoalAskState | null;
+  }> {
     const store = this.goals?.store;
     const goal = store?.get(id);
     if (!store || !goal) throw new Error(`Goal not found: ${id}`);
     const events = store.getEvents(id);
     const attempts = store.getAttempts(id);
-    return { goal, events, attempts };
+    // The same backend `ask` resolves, so the state and the refusal follow one rule.
+    const ask = (await this.backendOf(id))?.executor.askState?.(id) ?? null;
+    return { goal, events, attempts, ask };
   }
 
   async list(opts?: { status?: string; limit?: number }): Promise<{ goals: Goal[] }> {
@@ -129,6 +155,12 @@ export class GoalsService {
   async steer(id: string, message: string): Promise<{ ok: boolean }> {
     const goals = await this.backendOf(id);
     return { ok: goals?.executor.steer(id, message) ?? false };
+  }
+
+  /** Same backend resolution and visibility as `steer`; refusals come back as `{ ok: false, reason }`. */
+  async ask(id: string, question: string): Promise<GoalAskResult> {
+    const goals = await this.backendOf(id);
+    return goals?.executor.ask?.(id, question) ?? { ok: false, reason: 'goal-not-running' };
   }
 
   async cancel(id: string): Promise<{ ok: boolean }> {

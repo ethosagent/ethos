@@ -14,4 +14,7 @@ import { os } from './context';
 
 export const executionRouter = {
   probeSsh: os.execution.probeSsh.handler(({ context }) => context.execution.probeSsh()),
+  sandboxProviders: os.execution.sandboxProviders.handler(({ context }) =>
+    context.execution.sandboxProviders(),
+  ),
 };

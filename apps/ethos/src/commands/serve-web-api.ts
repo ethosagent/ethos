@@ -109,6 +109,8 @@ export interface BuildServeWebApiOptions {
    * `backend_unresolved` with the reason, never a guessed `unreachable`.
    */
   executionBackends: import('@ethosagent/types').ExecutionBackendRegistry | undefined;
+  /** The loop's live sandbox runtime, borrowed by web-api; undefined like `executionBackends`. */
+  sandbox: import('@ethosagent/wiring').SandboxRuntime | undefined;
   skillsCatalogDir: ReturnType<typeof resolveSkillsCatalogDir>;
   sttProviders: import('@ethosagent/types').SttProviderRegistry | undefined;
   ttsProviders: import('@ethosagent/types').TtsProviderRegistry | undefined;

@@ -1,4 +1,4 @@
-export { isCloudMetadataHost } from './cloud-metadata';
+export { CLOUD_METADATA_CIDRS, cidrOverlapsMetadata, isCloudMetadataHost } from './cloud-metadata';
 export type { NetworkPolicy, PolicyCheckResult } from './policy';
 export { checkAllowDeny, hostnameMatches } from './policy';
 export {

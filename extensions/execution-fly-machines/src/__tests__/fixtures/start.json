@@ -1,0 +1,15 @@
+{
+  "_note": "Hand-written from docs.fly.io/machines/api and its OpenAPI spec; not captured from live traffic (live capture is Task 2.5 Step 4).",
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/ethos-sandboxes/machines/148e2e2c1c2358/start"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "previous_state": "suspended",
+      "migrated": false,
+      "new_host": ""
+    }
+  }
+}

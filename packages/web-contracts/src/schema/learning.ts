@@ -217,7 +217,7 @@ export const AmendmentRecordViewSchema = z.object({
     roomAudience: z.enum(['private', 'shared']),
     turn: z.number().optional(),
     traceId: z.string().optional(),
-    executionPosture: z.enum(['docker', 'ssh', 'local', 'none']),
+    executionPosture: z.enum(['docker', 'ssh', 'local', 'sandbox', 'none']),
     holdsShellTool: z.boolean(),
   }),
   preCheck: z.union([z.literal('ok'), z.object({ reason: z.string() })]),

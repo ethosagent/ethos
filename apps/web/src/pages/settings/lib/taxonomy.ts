@@ -242,6 +242,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       // The computer-use desktop container (plan 08 §Config surfaces). Not the
       // Desktop category below, which is the Ethos desktop shell.
       section('desktop', 'desktop'),
+      // Cloud sandbox providers and their policy (plan 08-sandbox-providers Task 0.10).
+      section('sandbox', 'sandbox'),
     ],
   },
   {

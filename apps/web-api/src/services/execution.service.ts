@@ -1,6 +1,18 @@
 import type { ExecutionBackend, ExecutionBackendRegistry } from '@ethosagent/types';
-import type { ExecutionProbeResult, ExecutionProbeState } from '@ethosagent/web-contracts';
+import type {
+  ExecutionProbeResult,
+  ExecutionProbeState,
+  SandboxProviderEntry,
+} from '@ethosagent/web-contracts';
 import type { ConfigRepository } from '../repositories/config.repository';
+
+export { sandboxCatalogOptions } from './sandbox-providers.service';
+
+import {
+  emptySandboxCatalog,
+  listSandboxProviders,
+  type SandboxCatalogSource,
+} from './sandbox-providers.service';
 
 // Settings › Execution (plan/phases/remote-execution-routing.md §6, T7).
 //
@@ -128,7 +140,8 @@ export interface ExecutionServiceOptions {
    * deployment can serve the web surface without one (onboarding mode, tests,
    * and any composition root that has not threaded it through). Absent means
    * this process cannot reach the object that would execute, and the probe says
-   * so rather than guessing.
+   * so rather than guessing. Read per call, so a getter on the options literal
+   * IS the binding (createWebApi binds the loop's registry late).
    */
   executionBackends?: ExecutionBackendRegistry;
   /**
@@ -138,10 +151,26 @@ export interface ExecutionServiceOptions {
    * tools refuse outright when it is missing.
    */
   personalities: { list(): ReadonlyArray<{ id: string; execution?: string }> };
+  /**
+   * Where `execution.sandboxProviders` gets its list: the registry-backed catalog composition
+   * supplies. Absent means no provider is wired and the list is empty
+   * (`emptySandboxCatalog`).
+   */
+  sandboxCatalog?: SandboxCatalogSource;
+  /** Names of dev-only providers this process was booted to list (`fake`). */
+  devSandboxProviders?: readonly string[];
 }
 
 export class ExecutionService {
   constructor(private readonly opts: ExecutionServiceOptions) {}
+
+  /** The sandbox providers Settings can offer, with their capabilities. */
+  async sandboxProviders(): Promise<SandboxProviderEntry[]> {
+    return listSandboxProviders(
+      this.opts.sandboxCatalog ?? emptySandboxCatalog,
+      this.opts.devSandboxProviders ?? [],
+    );
+  }
 
   async probeSsh(): Promise<ExecutionProbeResult> {
     const usedBy = this.opts.personalities

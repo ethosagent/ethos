@@ -231,6 +231,7 @@ export class LabService {
       outputPath,
       defaultScorer: scorer,
       storage: this.storage,
+      runId,
     });
 
     void this.driveEvalRun(runId, runner, tasks, expected).catch((err) => {

@@ -14,6 +14,12 @@ export type GoalStatus =
   | 'cancelled'
   | 'interrupted';
 
+/**
+ * Statuses whose run loop is still alive, so a steer (and an ask) is accepted: `GoalRunner.steer`
+ * (extensions/goal-runner/src/index.ts) refuses every other status.
+ */
+export const GOAL_LIVE_STATUSES: readonly GoalStatus[] = ['running', 'judging', 'retrying'];
+
 // ---------------------------------------------------------------------------
 // AcceptanceSpec — captured at intake, immutable during the run
 // ---------------------------------------------------------------------------
