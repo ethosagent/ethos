@@ -101,9 +101,18 @@ export interface MigrateOptions {
 // Constants
 // ---------------------------------------------------------------------------
 
-// Match what ships in extensions/personalities/data/. Hardcoded because Ethos
-// allows custom personalities — anything not in this list becomes 'migrated'.
-const BUILTIN_PERSONALITIES = new Set(['researcher', 'engineer', 'reviewer', 'coach', 'operator']);
+// Match what ships in extensions/personalities/data/ (minus archived/). Hardcoded
+// because Ethos allows custom personalities — anything not in this list becomes
+// 'migrated'. Pinned to the directories by __tests__/builtin-personalities.test.ts.
+// @internal exported for the pin test only.
+export const BUILTIN_PERSONALITIES: ReadonlySet<string> = new Set([
+  'debug',
+  'engineer',
+  'personality-architect',
+  'researcher',
+  'reviewer',
+  'team-architect',
+]);
 
 const PLATFORM_TOKEN_KEYS = [
   'telegramToken',
@@ -171,10 +180,9 @@ export class ClawMigrator {
         personalityResolved = personalityRequested;
       } else if (detected.soul) {
         personalityResolved = 'migrated';
-      } else if (personalityRequested) {
-        // Custom personality requested but no SOUL.md to back it — fall back.
-        personalityResolved = 'migrated';
       }
+      // else: custom personality requested but no SOUL.md to back it — keep
+      // the 'researcher' default; no personalities/migrated/ would exist.
     } else if (detected.soul) {
       personalityResolved = 'migrated';
     }
@@ -513,9 +521,7 @@ function readModel(plan: MigrationPlan): string {
   // directly, so fall back to a sensible default. The actual config copy
   // already preserves the user's chosen model — this is just for the
   // generated personality's intended-fit hint.
-  return plan.personality.resolved === 'researcher' || plan.personality.resolved === 'coach'
-    ? 'claude-opus-4-7'
-    : 'claude-sonnet-4-6';
+  return plan.personality.resolved === 'researcher' ? 'claude-opus-4-7' : 'claude-sonnet-4-6';
 }
 
 function errMsg(err: unknown): string {

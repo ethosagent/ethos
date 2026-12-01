@@ -4,7 +4,7 @@ description: "CLI sessions key on cwd basename — each project gets its own his
 kind: explanation
 audience: user
 slug: sessions-and-history
-updated: 2026-06-09
+updated: 2026-12-01
 ---
 
 ## Context
@@ -75,7 +75,7 @@ A surprise the implementation handles: `SELECT *` does not include `rowid`. The 
 
 `SessionStore.search(query, { limit, sessionId? })` runs a full-text query against `messages_fts`. The query is wrapped in double quotes to treat it as a phrase; internal quotes are escaped. The bm25 score is flipped (FTS5 returns negative scores; the result type uses higher-is-better) and the snippet is the slice of the message body around the first match.
 
-This is how `session_search` — a tool exposed to `researcher`, `reviewer`, and `coach` — answers "have we talked about X before". The data model is the same as the rest of the agent: the messages table is the source of truth, the FTS index is a search-time accelerator, and both live in the same `.db` file.
+This is how `session_search` — a tool exposed to `researcher`, `reviewer`, and `debug` — answers "have we talked about X before". The data model is the same as the rest of the agent: the messages table is the source of truth, the FTS index is a search-time accelerator, and both live in the same `.db` file.
 
 ### How a session is created
 

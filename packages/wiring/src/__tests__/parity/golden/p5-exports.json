@@ -157,6 +157,7 @@
       "BatchStats": "type",
       "BatchTask": "type",
       "CheckpointState": "type",
+      "addUsage": "value",
       "parseTasksJsonl": "value",
       "readCheckpoint": "value",
       "writeCheckpoint": "value"
@@ -211,6 +212,7 @@
   "@ethosagent/claw-migrate": {
     "entry": "extensions/claw-migrate/src/index.ts",
     "exports": {
+      "BUILTIN_PERSONALITIES": "value",
       "ClawMigrator": "value",
       "CopyKind": "type",
       "CopyOp": "type",
