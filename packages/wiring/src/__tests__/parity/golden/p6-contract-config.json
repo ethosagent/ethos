@@ -711,6 +711,108 @@
           ],
           "type": "string"
         },
+        "evolution": {
+          "additionalProperties": false,
+          "properties": {
+            "childrenPerGeneration": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "evalMode": {
+              "enum": [
+                "dry",
+                "sandbox"
+              ],
+              "type": "string"
+            },
+            "heldout": {
+              "additionalProperties": false,
+              "properties": {
+                "maxCostRatio": {
+                  "type": "number"
+                },
+                "maxQueriesPerVersion": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "minDelta": {
+                  "type": "number"
+                },
+                "minVerifiedShare": {
+                  "type": "number"
+                },
+                "perRun": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "perRun",
+                "maxQueriesPerVersion",
+                "minDelta",
+                "minVerifiedShare",
+                "maxCostRatio"
+              ],
+              "type": "object"
+            },
+            "maxCostUsdPerGeneration": {
+              "type": "number"
+            },
+            "maxCostUsdPerRun": {
+              "type": "number"
+            },
+            "maxGenerations": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "maxTrainTasks": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "mutatorModel": {
+              "type": "string"
+            },
+            "patience": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "personalities": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "smokeTasks": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "enabled",
+            "personalities",
+            "evalMode",
+            "mutatorModel",
+            "maxGenerations",
+            "childrenPerGeneration",
+            "smokeTasks",
+            "maxTrainTasks",
+            "maxCostUsdPerGeneration",
+            "maxCostUsdPerRun",
+            "patience",
+            "heldout"
+          ],
+          "type": "object"
+        },
         "executionDocker": {
           "additionalProperties": false,
           "properties": {
@@ -3112,6 +3214,7 @@
         "channelToolsets",
         "backup",
         "nightlyPass",
+        "evolution",
         "weeklyDigest",
         "modelCatalog",
         "logsRotation",
@@ -4155,6 +4258,206 @@
               "type": "null"
             }
           ]
+        },
+        "evolution": {
+          "additionalProperties": false,
+          "properties": {
+            "childrenPerGeneration": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "evalMode": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "dry",
+                    "sandbox"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "heldout": {
+              "properties": {
+                "maxCostRatio": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "maxQueriesPerVersion": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "minDelta": {
+                  "anyOf": [
+                    {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "minVerifiedShare": {
+                  "anyOf": [
+                    {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "perRun": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "maxCostUsdPerGeneration": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxCostUsdPerRun": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxGenerations": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxTrainTasks": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mutatorModel": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "patience": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "personalities": {
+              "anyOf": [
+                {
+                  "items": {
+                    "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "smokeTasks": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
         },
         "executionDocker": {
           "properties": {

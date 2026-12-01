@@ -194,6 +194,25 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   'modelCatalog.enabled': 'gateway-restart',
   'modelCatalog.ttlHours': 'gateway-restart',
   'modelCatalog.url': 'gateway-restart',
+  // 'live' = no restart: the value is re-read at the next call or run, not by an in-flight one (the enum
+  // has no "next run" level; this is the closest). Read paths: `ethos serve` re-reads config.yaml on every
+  // `evolution.*` RPC (`readSettings`, apps/web-api/src/lib/evolution-service.ts) and `ethos harness`
+  // calls `resolveEvolution` when the command starts (`runHarness`, apps/ethos/src/commands/harness.ts).
+  'evolution.enabled': 'live',
+  'evolution.evalMode': 'live',
+  'evolution.mutatorModel': 'live',
+  'evolution.maxGenerations': 'live',
+  'evolution.childrenPerGeneration': 'live',
+  'evolution.smokeTasks': 'live',
+  'evolution.maxTrainTasks': 'live',
+  'evolution.maxCostUsdPerGeneration': 'live',
+  'evolution.maxCostUsdPerRun': 'live',
+  'evolution.patience': 'live',
+  'evolution.heldout.perRun': 'live',
+  'evolution.heldout.maxQueriesPerVersion': 'live',
+  'evolution.heldout.minDelta': 'live',
+  'evolution.heldout.minVerifiedShare': 'live',
+  'evolution.heldout.maxCostRatio': 'live',
   name: 'gateway-restart',
   'nightlyPass.cron': 'gateway-restart',
   'nightlyPass.enabled': 'gateway-restart',

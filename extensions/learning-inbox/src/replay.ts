@@ -118,7 +118,7 @@ export interface ReplayArmRuntime {
 export interface CreateReplayArmInput {
   arm: ReplayArm;
   /** `null` for the baseline arm. */
-  shadow: OverlayShadow | null;
+  shadow: OverlayShadow | readonly OverlayShadow[] | null;
   /** The in-memory session the case's context was seeded into. */
   session: SessionStore;
 }
@@ -285,8 +285,8 @@ export interface ReplayReport extends VerdictResult {
 export interface RunReplayInput {
   candidateId: string;
   personalityId: string;
-  /** The candidate arm's shadow (`shadowForCandidate` in wiring). */
-  shadow: OverlayShadow;
+  /** The candidate arm's shadow(s) (`shadowForCandidate` in wiring): several for a variant. */
+  shadow: OverlayShadow | readonly OverlayShadow[];
   targetCases: readonly LearningCase[];
   /** The personality's case pool; target ids are excluded from it here. */
   regressionPool: readonly LearningCase[];
@@ -587,7 +587,7 @@ export interface ReplayCandidateDeps {
   /** `resolveLearningReplay(config)` from `@ethosagent/config`. `enabled` is the caller's gate. */
   settings: { maxCases: number; maxCostUsd: number };
   /** `shadowForCandidate` from `packages/wiring/src/learning-replay.ts`. */
-  shadowFor: (candidate: LearningCandidate) => Promise<OverlayShadow>;
+  shadowFor: (candidate: LearningCandidate) => Promise<OverlayShadow | readonly OverlayShadow[]>;
   /**
    * Absent → a short pool stays short and the run is `incomplete`. Present →
    * `replayCandidate` freezes regression cases from recent sessions first, but

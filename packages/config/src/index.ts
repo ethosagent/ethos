@@ -33,6 +33,11 @@ export {
   type CronTopLevelConfig,
 } from './builders/cron-background';
 export { DESKTOP_DEFAULTS, resolveDesktop } from './builders/desktop';
+export {
+  EVOLUTION_DEFAULTS,
+  type EvolutionSettings,
+  resolveEvolution,
+} from './builders/evolution';
 export { dockerImageRefError } from './builders/execution';
 export {
   LEARNING_REPLAY_DEFAULTS,

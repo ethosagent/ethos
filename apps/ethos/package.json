@@ -142,6 +142,7 @@
     "@ethosagent/web-contracts": "workspace:*",
     "@ethosagent/wiring": "workspace:*",
     "@ethosagent/world-sqlite": "workspace:*",
+    "@types/diff": "^7.0.0",
     "@types/nodemailer": "^6.4.17"
   },
   "optionalDependencies": {

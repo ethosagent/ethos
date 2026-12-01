@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import type { ContentStore, Storage } from '@ethosagent/types';
 
 const HASH_RE = /^[0-9a-f]{64}$/;
+const SHARD_RE = /^[0-9a-f]{2}$/;
+const REST_RE = /^[0-9a-f]{62}$/;
+const MTIME_BATCH = 64;
 
 /**
  * Content-addressed store backing `ContentStore` — the byte-storage half of
@@ -51,6 +54,41 @@ export class FsContentStore implements ContentStore {
 
   hash(content: string): string {
     return createHash('sha256').update(content, 'utf-8').digest('hex');
+  }
+
+  // --- gc surface -----------------------------------------------------------------------------
+  // Deliberately on the class, NOT on the frozen `ContentStore` interface (no delete there). The
+  // `<2hex>/<62hex>` layout lives only in this file, so a layout change cannot strand gc.
+  // The only caller of `remove` is `collectBlobs` (packages/wiring/src/harness-gc.ts).
+
+  /** Every well-formed blob hash on disk, sorted. Files not shaped like a blob are ignored. */
+  async listHashes(): Promise<string[]> {
+    const out: string[] = [];
+    for (const shard of await this.storage.list(this.root)) {
+      if (!SHARD_RE.test(shard)) continue;
+      for (const rest of await this.storage.list(join(this.root, shard))) {
+        if (REST_RE.test(rest)) out.push(shard + rest);
+      }
+    }
+    return out.sort();
+  }
+
+  /** Delete one blob; absent or malformed hash is a no-op. */
+  async remove(hash: string): Promise<void> {
+    if (!HASH_RE.test(hash)) return;
+    const path = this.blobPath(hash);
+    if (await this.storage.exists(path)) await this.storage.remove(path);
+  }
+
+  /** Modification times (epoch-ms, null when absent), read 64 at a time. */
+  async mtimesOf(hashes: readonly string[]): Promise<Map<string, number | null>> {
+    const out = new Map<string, number | null>();
+    for (let i = 0; i < hashes.length; i += MTIME_BATCH) {
+      const chunk = hashes.slice(i, i + MTIME_BATCH);
+      const times = await Promise.all(chunk.map((h) => this.storage.mtime(this.blobPath(h))));
+      for (const [j, h] of chunk.entries()) out.set(h, times[j] ?? null);
+    }
+    return out;
   }
 
   private blobPath(hash: string): string {

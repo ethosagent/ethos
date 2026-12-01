@@ -165,6 +165,8 @@ export interface ServiceContainer {
   amendments: import('../services/amendments.service').AmendmentsService;
   /** Initiative engine: settings, constitution block, ledger reads, decisions. */
   initiatives: import('../services/initiatives.service').InitiativesService;
+  /** Harness evolution: `evolution.*`. */
+  evolution: import('../services/evolution.service').EvolutionService;
   /** Connected wake satellites + the pushed routing table. Absent when this
    *  deployment mounts no satellite lane. */
   satellites?: import('../voice/satellite-registry').SatelliteRegistry;

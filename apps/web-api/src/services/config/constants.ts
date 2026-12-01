@@ -182,6 +182,7 @@ export const SETTINGS_PATCH_KEYS = [
   'wakeRoutes',
   'backup',
   'nightlyPass',
+  'evolution',
   'weeklyDigest',
   'modelCatalog',
   'logsRotation',

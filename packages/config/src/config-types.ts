@@ -24,6 +24,7 @@ import type {
 } from './builders/platforms';
 import type { PluginIsolationConfig, ToolLoadingMode } from './builders/tools';
 import type { WebhookHookConfig } from './builders/webhooks';
+import type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';
 import type { DecisionsConfig } from './decisions';
 import type { ActiveContext, ToolSettingsMap } from './keys';
 import type { NotificationsConfig } from './notifications';
@@ -1137,46 +1138,10 @@ export interface EthosConfig {
      */
     costWarnUsdPerLane?: number;
   };
-  /**
-   * Replay-gated learning (plan `trust-before-reach.md` L-D8). Operator
-   * settings, not identity: `PersonalityConfig` is deliberately untouched,
-   * because two deployments of the same personality can reasonably disagree
-   * about how much a nightly replay may spend.
-   *
-   * Every field is optional and absent means "the default". The defaults are
-   * `LEARNING_REPLAY_DEFAULTS`; read the block through `resolveLearningReplay`
-   * rather than spelling `?? 8` at each use, so the four numbers have one
-   * owner. Config keys:
-   *   learningReplay.enabled: true
-   *   learningReplay.maxCases: 8
-   *   learningReplay.maxCostUsd: 0.50
-   *   learningReplay.maxCandidatesPerRun: 5
-   */
-  learningReplay?: {
-    /**
-     * `false` stops replay running at all: the nightly `replay` step is a
-     * no-op and candidates wait for a human. It does NOT re-open the ungated
-     * auto-apply paths replay replaced (L-D1) — a candidate with no verdict is
-     * never auto-promoted.
-     */
-    enabled?: boolean;
-    /**
-     * Cases replayed per candidate, at most 3 of them target cases (L-D6).
-     * The floor of 3 is the verdict rule's, not this key's: below 3 no run can
-     * reach verdict `pass`, so a smaller value is refused here rather than
-     * quietly making every candidate `incomplete`.
-     */
-    maxCases?: number;
-    /**
-     * USD ceiling for one candidate's replay, summed from the replay loops'
-     * `usage` events (L-D7). Exceeding it stops the run with verdict
-     * `incomplete`, so the gate fails closed. Grader calls are not counted in
-     * dollars (`llmJudgeScorer` reports no usage); they are bounded by count.
-     */
-    maxCostUsd?: number;
-    /** Candidates one nightly `replay` step may run (L-D9). */
-    maxCandidatesPerRun?: number;
-  };
+  /** Replay-gated learning (L-D8); keys documented on `LearningReplayConfig`. */
+  learningReplay?: LearningReplayConfig;
+  /** Harness evolution (plan 05); keys documented on `EvolutionConfig`. */
+  evolution?: EvolutionConfig;
   /**
    * Kanban poll loop: periodically checks the board for tasks assigned to
    * this agent's personalityId with status=ready, and enqueues a stimulus.
@@ -1538,3 +1503,5 @@ export interface EthosConfig {
    */
   telemetry?: TelemetryConfig;
 }
+
+export type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';

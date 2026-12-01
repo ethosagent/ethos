@@ -7,21 +7,20 @@
 //
 // Two conventions worth knowing before you edit a row:
 //
-//   `stateBacked: true` — the control is NOT a named `Form.Item`. Rosters, row
-//   editors, tables and action buttons live in React state or save themselves.
-//   They are in the table anyway, because five real sections would otherwise render a count of 0
-//   for controls that visibly exist; T6 exempts them from the "has a form name" direction, since
-//   by definition they have none.
+//   `stateBacked: true` — the control is NOT a named `Form.Item`: rosters, row editors, tables
+//   and action buttons live in React state or save themselves. They are in the table anyway,
+//   because five real sections would otherwise render a count of 0 for controls that visibly
+//   exist; T6 exempts them from the "has a form name" direction (by definition they have none).
 //
-//   `key: null` — the control writes no `~/.ethos/config.yaml` key at all (electron-store, the
-//   keychain, a secret store, or a navigation button). `keyUnresolved` says which. The row renders
-//   no key line; it is not a TODO.
+//   `key: null` — the control writes no `~/.ethos/config.yaml` key at all (electron-store, the keychain,
+//   a secret store, or a navigation button). `keyUnresolved` says which; no key line is rendered.
 //
 // Five source `Form.Item`s each render N controls with N distinct keys (aux slots, background numbers,
-// browser tuning sliders, channel switches, barge-in surfaces). They are expanded one entry per key
-// so each is searchable, and `voice.bargeIn.satellite.silenceMs` can carry `status: 'unread'` alone.
+// browser tuning sliders, channel switches, barge-in surfaces); each key gets its own entry, so it is
+// searchable and `voice.bargeIn.satellite.silenceMs` can carry `status: 'unread'` alone.
 
 import { KEY_CATEGORIES } from './keys-categories';
+import { EVOLUTION_SETTINGS_ENTRIES } from './settings-index-evolution';
 import { EXECUTION_EXTRA_ENTRIES } from './settings-index-execution';
 import { INITIATIVES_SETTINGS_ENTRIES } from './settings-index-initiatives';
 
@@ -859,6 +858,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
     },
   ]),
   ...INITIATIVES_SETTINGS_ENTRIES,
+  ...EVOLUTION_SETTINGS_ENTRIES,
   ...group('jobs', 'limits', [
     {
       key: 'background.enabled',

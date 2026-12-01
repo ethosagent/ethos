@@ -16,7 +16,7 @@ import { z } from 'zod';
 // are rendered as ages, not compared against ledger windows.
 // ---------------------------------------------------------------------------
 
-export const LearningCandidateKindSchema = z.enum(['skill', 'expression']);
+export const LearningCandidateKindSchema = z.enum(['skill', 'expression', 'variant']);
 export const LearningCandidateOpSchema = z.enum(['create', 'rewrite', 'update']);
 export const LearningCandidateOriginSchema = z.enum([
   'fork',
@@ -26,6 +26,7 @@ export const LearningCandidateOriginSchema = z.enum([
   'web',
   'cli',
   'legacy',
+  'evolution',
 ]);
 export const LearningCandidateStatusSchema = z.enum([
   'pending_replay',
@@ -58,6 +59,29 @@ export const LearningCandidateViewSchema = z.object({
     ref: z.string().nullable(),
   }),
   targetCaseIds: z.array(z.string()),
+  /**
+   * The files a `variant` candidate writes or removes, parsed server-side
+   * (`toCandidateView`, apps/web-api learning.service.ts); empty for other kinds.
+   */
+  files: z.array(z.object({ rel: z.string(), action: z.enum(['write', 'remove']) })),
+  /** A `variant` candidate's identity and held-out win (plan 05 D13); null for other kinds. */
+  variant: z
+    .object({
+      variantId: z.string(),
+      /** The live variant it was measured against: the left side of its per-file diff. */
+      baseVariantId: z.string().nullable(),
+      /** Null for a restore: no measurement is claimed. */
+      heldout: z
+        .object({
+          contender: z.number(),
+          live: z.number(),
+          n: z.number().int(),
+          verifiedShare: z.number(),
+          costPerPass: z.number(),
+        })
+        .nullable(),
+    })
+    .nullable(),
   status: LearningCandidateStatusSchema,
   /** Null until a replay has run — "Not run" in the list. */
   verdict: LearningVerdictSchema.nullable(),

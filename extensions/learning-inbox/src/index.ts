@@ -185,6 +185,8 @@ export {
   readPromotionRecord,
   rollback,
   type SkillScope,
+  type VariantRecord,
+  type VariantRecordFile,
 } from './promote';
 export {
   type AssertionResult,
@@ -213,6 +215,7 @@ export {
   selectReplayCases,
 } from './replay';
 export {
+  assertNever,
   type CandidateChange,
   type CandidateEvidence,
   type CandidateFilter,
@@ -233,6 +236,15 @@ export {
   updateCandidate,
   writeReplayRun,
 } from './store';
+export {
+  compareVariantRel,
+  parseVariantContent,
+  serializeVariantContent,
+  type VariantCandidateContent,
+  type VariantFileChange,
+  type VariantHeldout,
+  variantBaseHash,
+} from './variant-content';
 export {
   type ArmOutcome,
   type CaseRole,

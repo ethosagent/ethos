@@ -74,10 +74,36 @@ export function groupCandidates(
   }));
 }
 
-/** New skill · Skill rewrite · Expression. */
+function assertNever(value: never): never {
+  throw new Error(`Unhandled learning candidate kind: ${String(value)}`);
+}
+
+/** New skill · Skill rewrite · Expression · Variant. */
 export function kindLabel(candidate: Pick<LearningCandidateView, 'kind' | 'op'>): string {
-  if (candidate.kind === 'expression') return 'Expression';
-  return candidate.op === 'create' ? 'New skill' : 'Skill rewrite';
+  switch (candidate.kind) {
+    case 'expression':
+      return 'Expression';
+    case 'variant':
+      return 'Variant';
+    case 'skill':
+      return candidate.op === 'create' ? 'New skill' : 'Skill rewrite';
+    default:
+      return assertNever(candidate.kind);
+  }
+}
+
+/** The kind filter chip: plural for skills, the kind's own name otherwise. */
+export function kindFilterLabel(kind: LearningCandidateView['kind']): string {
+  switch (kind) {
+    case 'skill':
+      return 'Skills';
+    case 'expression':
+      return 'Expression';
+    case 'variant':
+      return 'Variants';
+    default:
+      return assertNever(kind);
+  }
 }
 
 /** `fork` is the live post-turn fork, which the user knows as "Live". */
@@ -89,6 +115,7 @@ export const ORIGIN_LABELS: Record<LearningCandidateView['origin'], string> = {
   web: 'Web',
   cli: 'CLI',
   legacy: 'Legacy',
+  evolution: 'Evolution',
 };
 
 export const STATUS_WORDS: Record<LearningStatus, string> = {
@@ -217,11 +244,20 @@ export function formatStamp(iso: string): string {
 export function candidateTitle(
   candidate: Pick<LearningCandidateView, 'kind' | 'content' | 'destination'>,
 ): string {
-  if (candidate.kind === 'expression') return 'Expression update';
-  const name = frontmatterField(candidate.content, 'name');
-  if (name) return name;
-  const base = candidate.destination.split('/').pop() ?? candidate.destination;
-  return base.replace(/\.md$/, '') || candidate.destination;
+  switch (candidate.kind) {
+    case 'expression':
+      return 'Expression update';
+    case 'variant':
+      return 'Variant';
+    case 'skill': {
+      const name = frontmatterField(candidate.content, 'name');
+      if (name) return name;
+      const base = candidate.destination.split('/').pop() ?? candidate.destination;
+      return base.replace(/\.md$/, '') || candidate.destination;
+    }
+    default:
+      return assertNever(candidate.kind);
+  }
 }
 
 function frontmatterField(content: string, field: string): string | null {
@@ -381,7 +417,7 @@ export function candidateIdFromEvidenceRef(ref: string): string | null {
 export function learningPath(filter: {
   candidate?: string;
   personality?: string;
-  kind?: 'skill' | 'expression';
+  kind?: LearningCandidateView['kind'];
 }): string {
   const params = new URLSearchParams();
   if (filter.personality) params.set('personality', filter.personality);

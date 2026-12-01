@@ -3,7 +3,7 @@
 //
 // A replay measures a learning candidate: the same frozen case runs twice, once
 // on a loop that sees what is live (the BASELINE arm) and once on a loop that
-// sees exactly one path differently (the CANDIDATE arm). L-T4 owns the cases,
+// sees exactly one path (or, for a variant, one shadow list) differently (the CANDIDATE arm). L-T4 owns the cases,
 // the scoring and the verdict; this module owns the two loops and the isolation
 // between them and the operator's state.
 //
@@ -16,7 +16,7 @@
 // The three enforcers, named rather than assumed (rule 12):
 //
 //   1. `OverlayStorage` (`extensions/learning-inbox/src/overlay-storage.ts`) —
-//      what the arm READS. One shadowed path; every write, append, remove,
+//      what the arm READS. The shadow list (one path for a candidate, several for a variant); every write, append, remove,
 //      rename, mkdir and chmod throws `BoundaryError`. BOTH arms take one: a
 //      baseline is a measurement too, and must not write either.
 //   2. `CreateAgentLoopOptions.replay` (`./index.ts`) — what the arm IS. The
@@ -37,8 +37,15 @@
 //
 // Pinned by `./__tests__/replay-isolation.test.ts`.
 
+import { join } from 'node:path';
 import { InMemorySessionStore } from '@ethosagent/core';
-import { type OverlayShadow, OverlayStorage } from '@ethosagent/learning-inbox';
+import {
+  assertNever,
+  compareVariantRel,
+  type OverlayShadow,
+  OverlayStorage,
+  parseVariantContent,
+} from '@ethosagent/learning-inbox';
 import { parseLivingSoul, serializeLivingSoul } from '@ethosagent/personalities';
 import { FsStorage } from '@ethosagent/storage-fs';
 import type { SessionStore, Storage } from '@ethosagent/types';
@@ -62,15 +69,15 @@ export const REPLAY_RUN_OPTIONS = { dryRun: true, temperature: 0 } as const;
 
 /** The candidate fields a shadow is built from — all L-T4 needs to pass. */
 export interface ReplayCandidateRef {
-  kind: 'skill' | 'expression';
-  /** The live path the candidate would land on (`LearningCandidate.destination`). */
+  kind: 'skill' | 'expression' | 'variant';
+  /** The live path (the personality dir for a variant) the candidate would land on (`LearningCandidate.destination`). */
   destination: string;
-  /** The candidate's own bytes: a whole skill file, or an Expression region. */
+  /** The candidate's own bytes: a whole skill file, an Expression region, or variant JSON. */
   content: string;
 }
 
 /**
- * The one path a replay arm sees differently.
+ * The path(s) a replay arm sees differently: one for a candidate, a list for a variant.
  *
  *  - A SKILL candidate shadows its `destination` with its own bytes. When the
  *    candidate is a create, the overlay also makes the file appear in
@@ -89,12 +96,50 @@ export interface ReplayCandidateRef {
  * measure a soul nobody wrote.
  */
 export async function shadowForCandidate(
+  candidate: ReplayCandidateRef & { kind: 'skill' | 'expression' },
+  deps: { storage: Storage },
+): Promise<OverlayShadow>;
+export async function shadowForCandidate(
+  candidate: ReplayCandidateRef,
+  deps: { storage: Storage },
+): Promise<OverlayShadow | OverlayShadow[]>;
+export async function shadowForCandidate(
+  candidate: ReplayCandidateRef,
+  deps: { storage: Storage },
+): Promise<OverlayShadow | OverlayShadow[]> {
+  switch (candidate.kind) {
+    case 'skill':
+      return { path: candidate.destination, content: candidate.content };
+    case 'expression':
+      return expressionShadow(candidate, deps);
+    case 'variant':
+      return variantShadows(candidate);
+    default:
+      return assertNever(candidate.kind, 'candidate kind');
+  }
+}
+
+/**
+ * A VARIANT candidate shadows every file it changes under the personality dir (the whole
+ * variant is the measured unit, D13): its bytes for a write, `null` (hidden) for a remove.
+ * Surface and Core safety are the surface check's (`checkVariantSurface`), not this function's.
+ */
+function variantShadows(candidate: ReplayCandidateRef): OverlayShadow[] {
+  const content = parseVariantContent(candidate.content);
+  if (!content)
+    throw new Error('Cannot build a variant shadow: candidate content is not valid variant JSON.');
+  return [...content.files]
+    .sort((a, b) => compareVariantRel(a.rel, b.rel))
+    .map((f) => ({
+      path: join(candidate.destination, f.rel),
+      content: f.action === 'remove' ? null : (f.content ?? ''),
+    }));
+}
+
+async function expressionShadow(
   candidate: ReplayCandidateRef,
   deps: { storage: Storage },
 ): Promise<OverlayShadow> {
-  if (candidate.kind === 'skill') {
-    return { path: candidate.destination, content: candidate.content };
-  }
   const body = await deps.storage.read(candidate.destination);
   if (body === null) {
     throw new Error(
@@ -124,10 +169,10 @@ export type CreateReplayLoopOptions = Omit<
   'replay' | 'oneShot' | 'disableDocker' | 'disablePostTurnLearning'
 > & {
   /**
-   * The path this arm sees differently, or `null` for the BASELINE arm — which
+   * The path(s) this arm sees differently, or `null` for the BASELINE arm — which
    * still gets an overlay, so it cannot write either.
    */
-  shadow: OverlayShadow | null;
+  shadow: OverlayShadow | readonly OverlayShadow[] | null;
   /**
    * The arm's session store. Defaults to a fresh `InMemorySessionStore`, the
    * same isolation `ImprovementFork.run` step 4 uses. Passed in when the runner
@@ -140,7 +185,17 @@ export type CreateReplayLoopOptions = Omit<
    * the point. Injected in tests.
    */
   baseStorage?: Storage;
+  /**
+   * RunOptions spread LAST into every `loop.run` of this arm, so a caller cannot override them.
+   * Tools such as write_file and terminal bypass the overlay, so `dryRun` must not depend on the
+   * runner: the replayer passes `REPLAY_RUN_OPTIONS`, the variant loop adds its cap. Pinned by
+   * `__tests__/variant-isolation.test.ts` "caller cannot turn dryRun off".
+   */
+  forcedRunOptions?: ForcedRunOptions;
 };
+
+type LoopRunOptions = NonNullable<Parameters<CreateAgentLoopResult['loop']['run']>[1]>;
+export type ForcedRunOptions = Readonly<Partial<LoopRunOptions>>;
 
 /**
  * Assemble one arm of a replay. The caller disposes it (`result.dispose()`) —
@@ -150,12 +205,18 @@ export async function createReplayLoop(
   config: WiringConfig,
   opts: CreateReplayLoopOptions,
 ): Promise<CreateAgentLoopResult> {
-  const { shadow, session, baseStorage, ...rest } = opts;
+  const { shadow, session, baseStorage, forcedRunOptions, ...rest } = opts;
   const storage = new OverlayStorage(baseStorage ?? new FsStorage(), shadow);
-  return createAgentLoop(config, {
+  const runtime = await createAgentLoop(config, {
     ...rest,
     oneShot: true,
     disableDocker: true,
     replay: { storage, session: session ?? new InMemorySessionStore() },
   });
+  if (forcedRunOptions) {
+    // Delegates to the loop's own bound `run`: no new `AgentLoop.run` site (audience-census.test.ts).
+    const inner = runtime.loop.run.bind(runtime.loop);
+    runtime.loop.run = (text, callerOpts) => inner(text, { ...callerOpts, ...forcedRunOptions });
+  }
+  return runtime;
 }

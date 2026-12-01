@@ -83,6 +83,7 @@
     "@ethosagent/gateway": "workspace:*",
     "@ethosagent/goal-runner": "workspace:*",
     "@ethosagent/goal-store": "workspace:*",
+    "@ethosagent/harness-evolution": "workspace:*",
     "@ethosagent/initiative-runner": "workspace:*",
     "@ethosagent/initiative-store": "workspace:*",
     "@ethosagent/job-runner": "workspace:*",

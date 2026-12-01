@@ -33,7 +33,7 @@ export function buildWiringContext(opts: CreateAgentLoopOptions): BuildContextRe
 
   const wiringCtx: WiringContext = {
     // L-T3 — a replay arm reads the whole tree through its `OverlayStorage`:
-    // one shadowed path, every write refused (`CreateAgentLoopOptions.replay`).
+    // the shadow list (one path or several), every write refused (`CreateAgentLoopOptions.replay`).
     // Every other caller gets the plain filesystem, exactly as before.
     storage: opts.replay ? opts.replay.storage : new FsStorage(),
     dataDir,

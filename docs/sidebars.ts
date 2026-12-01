@@ -158,6 +158,7 @@ const sidebars: SidebarsConfig = {
           items: [
             'using/how-to/use-skills',
             'using/how-to/review-and-lock-skills',
+            'using/how-to/evolve-a-personality',
             splitDoc('using/how-to/manage-skill-evolution', 'Manage skill evolution', [
               '/reject-rollback-archive',
             ]),
@@ -256,6 +257,7 @@ const sidebars: SidebarsConfig = {
               '/gateway-and-serve',
               '/evolve-and-learn',
               '/skills-history',
+              '/harness',
               '/operations',
               '/diagnostics',
               '/maintenance',

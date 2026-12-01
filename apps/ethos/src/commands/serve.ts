@@ -99,6 +99,7 @@ import { processNodeHub } from '@ethosagent/wiring/nodes';
 import { boundedShutdownStep } from '../lib/bounded-shutdown-step';
 import { DeferredToolRegistry } from '../lib/deferred-tool-registry';
 import { disposeBeforeExit } from '../lib/dispose-before-exit';
+import { closePluginHostsAndEvolution, evolutionHarnessFor } from '../lib/evolution-web';
 import { scrubExpiredIncognito } from '../lib/incognito-retention';
 import { bumpKanbanHeartbeats, KanbanPollLoop, writeRunActivityComments } from '../lib/kanban-poll';
 import { createLateBoundGoals } from '../lib/late-goals';
@@ -110,7 +111,7 @@ import { callCaptureWake, runWatcherWakeTurn } from '../lib/watcher-wake';
 import { emitReady } from '../logger';
 import { applyPauseCorrections, hasHeartbeatBump } from '../pause-corrections';
 import { createSandboxAwarePauseLifecycle } from '../pause-lifecycle';
-import { closeProcessPluginHostPool, openProcessPluginHostPool } from '../plugin-host-pool';
+import { openProcessPluginHostPool } from '../plugin-host-pool';
 import { installProcessGuards } from '../process-guards';
 import { notifyReady, startWatchdog } from '../sd-notify';
 import { buildVersionInfo } from '../version-info';
@@ -439,7 +440,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
                 await disposeRealLoop?.();
               },
             ],
-            ['plugin hosts', closeProcessPluginHostPool],
+            ['plugin hosts + evolution harness', closePluginHostsAndEvolution],
             // This process's own sessions.db handles, lent to the web API only.
             [
               'sessions.db',
@@ -1607,7 +1608,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
         [
           ['web api', webDispose],
           ['agent loop', disposeLoop],
-          ['plugin hosts', closeProcessPluginHostPool],
+          ['plugin hosts + evolution harness', closePluginHostsAndEvolution],
           // This process's own sessions.db handles — last, once nothing that
           // borrowed them (the web API, the ACP server's loop) runs any more.
           [
@@ -2132,12 +2133,11 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     attachmentCache,
     sessionStore: session,
     contextLog,
-    // Drafting an Expression or a SOUL split is operator-initiated spend
-    // (background-usage-accounting §5.4): meter it on the build's meter.
+    // Drafting an Expression or a SOUL split is operator-initiated spend (§5.4): meter it.
+    evolutionHarness: evolutionHarnessFor(config),
     personalitiesLlm: async () =>
       opts.usageMeter.meter(await createLLM(config), 'personality_draft'),
-    // Per-team loops for web chat (D4): a team member's turn runs on its
-    // team's loop, built on demand through this factory.
+    // Per-team loops for web chat (D4): a member's turn runs on its team's loop, built on demand.
     ...(createTeamLoop ? { createTeamLoop } : {}),
     ...(mainLoopTeam ? { mainLoopTeam } : {}),
     // The loop's memory surfaces (F04): editor, Timeline, restore and approve

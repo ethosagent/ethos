@@ -1,6 +1,6 @@
 import { oc } from '@orpc/contract';
 import { z } from 'zod';
-import { ProviderEntrySchema } from '../schemas';
+import { EvolutionConfigSchema, ProviderEntrySchema } from '../schemas';
 import {
   AuxModelGetSchema,
   QuickCommandGetSchema,
@@ -444,6 +444,8 @@ const ConfigGetOutput = z.object({
     /** `nightlyPass.cron` — 5-field cron; default '0 3 * * *'. */
     cron: z.string(),
   }),
+  /** Harness evolution (`evolution.*`, plan 05); the defaults applied when a key is absent. */
+  evolution: EvolutionConfigSchema,
   /** Weekly governed-learning digest (`weeklyDigest.*`). */
   weeklyDigest: z.object({
     /** `weeklyDigest.enabled`; default false. */

@@ -34,6 +34,7 @@ import { SettingRow } from '../components/setting-row';
 import { nextRowId } from '../lib/row-id';
 import type { ChannelToolsetRow, QuickCommandRow } from '../lib/rows';
 import { useSettingsPane } from '../pane-context';
+import { EvolutionSection } from './automation-evolution';
 import { InitiativesSection } from './automation-initiatives';
 
 export function AutomationPane() {
@@ -56,6 +57,7 @@ export function AutomationPane() {
       <TeamSupervisorFields />
 
       <InitiativesSection />
+      <EvolutionSection />
     </>
   );
 }

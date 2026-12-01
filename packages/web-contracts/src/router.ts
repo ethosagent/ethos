@@ -6,6 +6,7 @@ import { cron, debug, evolver, skills } from './routes/cron-skills';
 import { a2a, amendments, channels, deliveries, learning, outbox, usage } from './routes/delivery';
 import { desktop } from './routes/desktop';
 import { documents, recipes } from './routes/docs-recipes';
+import { evolution } from './routes/evolution';
 import { constitution, initiatives } from './routes/initiatives';
 import { apiKeys, credentials, keys, namedSecrets, toolSettings } from './routes/keys';
 import { batch, evalNs, kanban, memory, mesh, teams } from './routes/memory-lab';
@@ -224,6 +225,7 @@ export const contract = {
   initiatives,
   constitution,
   worlds,
+  evolution,
 };
 
 export type Contract = typeof contract;

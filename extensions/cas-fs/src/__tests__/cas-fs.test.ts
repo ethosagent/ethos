@@ -95,4 +95,32 @@ describe('FsContentStore', () => {
     const shardDir = join(ROOT, hashFromSessionA.slice(0, 2));
     expect(await storage.list(shardDir)).toEqual([hashFromSessionA.slice(2)]);
   });
+  describe('gc surface (concrete class only)', () => {
+    it('listHashes returns only well-formed blobs, sorted; remove deletes one', async () => {
+      const a = await store.put('alpha');
+      const b = await store.put('beta');
+      await storage.mkdir(join(ROOT, 'zz'));
+      await storage.write(join(ROOT, 'zz', 'junk'), 'x');
+      await storage.write(join(ROOT, a.slice(0, 2), 'not-62-hex'), 'x');
+      expect(await store.listHashes()).toEqual([a, b].sort());
+      await store.remove(a);
+      expect(await store.has(a)).toBe(false);
+      expect(await store.has(b)).toBe(true);
+      await store.remove(store.hash('never stored')); // absent: no throw
+    });
+
+    it('mtimesOf reads many hashes in batches, null for absent', async () => {
+      const hashes: string[] = [];
+      for (let i = 0; i < 70; i++) hashes.push(await store.put(`blob ${i}`));
+      const absent = store.hash('absent');
+      const m = await store.mtimesOf([...hashes, absent]);
+      expect(m.size).toBe(71);
+      expect(m.get(absent)).toBeNull();
+      expect(typeof m.get(hashes[0] ?? '')).toBe('number');
+    });
+
+    it('listHashes on a missing root is empty', async () => {
+      expect(await new FsContentStore('/nope/cas', storage).listHashes()).toEqual([]);
+    });
+  });
 });

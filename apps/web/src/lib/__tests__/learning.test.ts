@@ -9,6 +9,7 @@ import {
   DRY_RUN_CAVEAT,
   deltaDirection,
   formatDelta,
+  kindFilterLabel,
   kindLabel,
   LEARNING_GROUPS,
   learningPath,
@@ -47,6 +48,9 @@ describe('chip labels', () => {
     expect(kindLabel({ kind: 'skill', op: 'rewrite' })).toBe('Skill rewrite');
     expect(kindLabel({ kind: 'skill', op: 'update' })).toBe('Skill rewrite');
     expect(kindLabel({ kind: 'expression', op: 'update' })).toBe('Expression');
+    expect(kindLabel({ kind: 'variant', op: 'update' })).toBe('Variant');
+    expect(kindFilterLabel('variant')).toBe('Variants');
+    expect(candidateTitle({ kind: 'variant', content: '{}', destination: '/x' })).toBe('Variant');
   });
 
   it('has a label for every origin, with the fork shown as Live', () => {

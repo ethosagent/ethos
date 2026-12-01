@@ -40,4 +40,10 @@ export {
   regexScorer,
   type Scorer,
 } from './scorers';
-export type { EvalExpected, EvalRunOptions, EvalStats } from './types';
+export type {
+  EvalExpected,
+  EvalLoopRunOptions,
+  EvalRunOptions,
+  EvalStats,
+  EvalTaskResult,
+} from './types';

@@ -38,7 +38,7 @@ export {
   renderCharacterSheet,
 } from './character-sheet';
 export { OUTBOUND_POLICY_PLATFORMS } from './config-builders';
-export { setConfigYamlScalars } from './config-yaml';
+export { extractRawSafetyBlock, parseConfigYaml, setConfigYamlScalars } from './config-yaml';
 // L-T3 — `packages/wiring/src/learning-replay.ts` builds an Expression
 // candidate's shadow bytes as `serializeLivingSoul({ core, expression:
 // candidate, learningLog: current })`, so Core and the learning log stay

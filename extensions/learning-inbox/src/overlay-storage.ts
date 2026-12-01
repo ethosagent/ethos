@@ -2,7 +2,7 @@
 // Part 4, L-T3, Design section 3).
 //
 // A replay answers one question — "does this candidate do better than what is
-// live?" — by running frozen cases against a loop that sees ONE path
+// live?" — by running frozen cases against a loop that sees a few paths
 // differently. `OverlayStorage` is that difference, and nothing more:
 //
 //   - a skill candidate shadows its `destination`, so the skills scanner reads
@@ -46,6 +46,10 @@
 //   - It synthesizes the shadowed FILE, never its ancestors. A `destination`
 //     whose parent directory does not exist on disk is not made to appear,
 //     because `mkdir` is refused like every other write.
+//   - Paths are compared case-sensitively: on a case-insensitive filesystem (macOS default) a
+//     hidden `skills/Foo.md` does NOT hide an on-disk `foo.md`. Hidden files
+//     (`content: null`, plan 05 D7): ancestors are never synthesized or hidden,
+//     and a hidden DIRECTORY name is not supported — only files.
 
 import { basename, dirname, resolve } from 'node:path';
 import {
@@ -56,26 +60,34 @@ import {
   type StorageWriteOptions,
 } from '@ethosagent/types';
 
-/** The one path a replay arm sees differently, and the bytes it sees there. */
+/** One path a replay or variant arm sees differently, and the bytes it sees there. */
 export interface OverlayShadow {
-  /** Absolute path — a skill candidate's `destination`, or a personality's `soulFile`. */
+  /** Absolute path — a skill candidate's `destination`, a personality's `soulFile`, a variant file. */
   path: string;
-  /** What `read` returns at `path`, whatever is (or is not) on disk. */
-  content: string;
+  /**
+   * What `read` returns at `path`, whatever is (or is not) on disk. `null` HIDES the path: it
+   * reads as absent and is dropped from listings (a variant that deletes a file, plan 05 D7).
+   */
+  content: string | null;
 }
 
 const WHY = 'replay overlay is read-only — a replay measures a candidate, it never writes';
 
+interface ShadowEntry {
+  name: string;
+  /** null = hidden. */
+  content: string | null;
+  bytes: Uint8Array | null;
+}
+
 export class OverlayStorage implements Storage {
   private readonly base: Storage;
-  private readonly shadow: OverlayShadow | null;
-  /** `resolve()`d once; every comparison is against this. */
-  private readonly shadowPath: string | null;
-  private readonly shadowDir: string | null;
-  private readonly shadowName: string | null;
-  private readonly shadowBytes: Uint8Array | null;
+  /** `resolve()`d path → entry; every comparison is against this. Last shadow for a path wins. */
+  private readonly byPath = new Map<string, ShadowEntry>();
+  /** `resolve()`d directory → names of shadow entries directly inside it. */
+  private readonly byDir = new Map<string, string[]>();
   /**
-   * One fixed mtime for the shadowed path, taken at construction. Consumers
+   * One fixed mtime for every shadowed path, taken at construction. Consumers
    * cache parsed content by mtime (`UniversalScanner.loadSkill`,
    * `FilePersonalityRegistry.loadFromDirectory`), so a stable value means one
    * parse per replay instead of one per read — and the shadow never changes
@@ -83,70 +95,96 @@ export class OverlayStorage implements Storage {
    */
   private readonly shadowMtimeMs: number;
 
-  constructor(base: Storage, shadow: OverlayShadow | null, opts?: { now?: () => number }) {
+  constructor(
+    base: Storage,
+    shadow: OverlayShadow | readonly OverlayShadow[] | null,
+    opts?: { now?: () => number },
+  ) {
     this.base = base;
-    this.shadow = shadow;
-    this.shadowPath = shadow ? resolve(shadow.path) : null;
-    this.shadowDir = this.shadowPath === null ? null : dirname(this.shadowPath);
-    this.shadowName = this.shadowPath === null ? null : basename(this.shadowPath);
-    this.shadowBytes = shadow ? new TextEncoder().encode(shadow.content) : null;
+    const list: readonly OverlayShadow[] =
+      shadow === null ? [] : Array.isArray(shadow) ? shadow : [shadow as OverlayShadow];
+    const encoder = new TextEncoder();
+    for (const s of list) {
+      const path = resolve(s.path);
+      this.byPath.set(path, {
+        name: basename(path),
+        content: s.content,
+        bytes: s.content === null ? null : encoder.encode(s.content),
+      });
+    }
+    for (const path of this.byPath.keys()) {
+      const dir = dirname(path);
+      this.byDir.set(dir, [...(this.byDir.get(dir) ?? []), basename(path)]);
+    }
     this.shadowMtimeMs = (opts?.now ?? Date.now)();
   }
 
-  private isShadow(path: string): boolean {
-    return this.shadowPath !== null && resolve(path) === this.shadowPath;
-  }
-
-  private isShadowDir(dir: string): boolean {
-    return this.shadowDir !== null && resolve(dir) === this.shadowDir;
+  private entryAt(path: string): ShadowEntry | undefined {
+    return this.byPath.get(resolve(path));
   }
 
   // --- Reads ----------------------------------------------------------
 
   async read(path: string): Promise<string | null> {
-    if (this.isShadow(path)) return this.shadow?.content ?? null;
-    return this.base.read(path);
+    const e = this.entryAt(path);
+    return e ? e.content : this.base.read(path);
   }
 
   async readBytes(path: string): Promise<Uint8Array | null> {
-    if (this.isShadow(path)) return this.shadowBytes;
-    return this.base.readBytes(path);
+    const e = this.entryAt(path);
+    return e ? e.bytes : this.base.readBytes(path);
   }
 
   async exists(path: string): Promise<boolean> {
-    if (this.isShadow(path)) return true;
-    return this.base.exists(path);
+    const e = this.entryAt(path);
+    return e ? e.content !== null : this.base.exists(path);
   }
 
   async mtime(path: string): Promise<number | null> {
-    if (this.isShadow(path)) return this.shadowMtimeMs;
-    return this.base.mtime(path);
+    const e = this.entryAt(path);
+    if (!e) return this.base.mtime(path);
+    return e.content === null ? null : this.shadowMtimeMs;
   }
 
   async list(dir: string): Promise<string[]> {
     const names = await this.base.list(dir);
-    if (!this.isShadowDir(dir) || this.shadowName === null) return names;
-    return names.includes(this.shadowName) ? names : [...names, this.shadowName];
+    const inDir = this.byDir.get(resolve(dir));
+    if (!inDir) return names;
+    const out = names.filter((n) => !this.isHiddenName(dir, n));
+    for (const n of inDir) {
+      const e = this.byPath.get(resolve(dir, n));
+      if (e && e.content !== null && !out.includes(n)) out.push(n);
+    }
+    return out;
   }
 
   async listEntries(dir: string): Promise<StorageDirEntry[]> {
     const entries = await this.base.listEntries(dir);
-    if (!this.isShadowDir(dir) || this.shadowName === null) return entries;
+    const inDir = this.byDir.get(resolve(dir));
+    if (!inDir) return entries;
     // A create must be VISIBLE, not just readable: the skills scanner walks
     // `listEntries` and never opens a file it did not list.
-    const shadowEntry: StorageDirEntry = {
-      name: this.shadowName,
-      isDir: false,
-      size: this.shadowBytes?.byteLength ?? 0,
-      mtimeMs: this.shadowMtimeMs,
-    };
-    const at = entries.findIndex((e) => e.name === this.shadowName);
-    if (at === -1) return [...entries, shadowEntry];
-    // A rewrite: the live entry's size and mtime would describe the live bytes,
-    // which is not what a read at this path returns.
-    const merged = [...entries];
-    merged[at] = shadowEntry;
-    return merged;
+    const out = entries.filter((e) => !this.isHiddenName(dir, e.name));
+    for (const name of inDir) {
+      const shadow = this.byPath.get(resolve(dir, name));
+      if (!shadow || shadow.content === null) continue;
+      const entry: StorageDirEntry = {
+        name,
+        isDir: false,
+        size: shadow.bytes?.byteLength ?? 0,
+        mtimeMs: this.shadowMtimeMs,
+      };
+      const at = out.findIndex((e) => e.name === name);
+      // A rewrite: the live entry's size and mtime would describe the live bytes,
+      // which is not what a read at this path returns.
+      if (at === -1) out.push(entry);
+      else out[at] = entry;
+    }
+    return out;
+  }
+
+  private isHiddenName(dir: string, name: string): boolean {
+    return this.byPath.get(resolve(dir, name))?.content === null;
   }
 
   // --- Writes: every one of them is refused ---------------------------
