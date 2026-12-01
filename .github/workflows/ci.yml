@@ -49,6 +49,8 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Build the docs site
         run: pnpm --filter docs run build
+      - name: Check the /guide performance budget
+        run: pnpm --filter docs check:guide-budget
       - name: Run docs:check page-acceptance gate
         run: bash scripts/check-docs.sh
 

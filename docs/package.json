@@ -5,7 +5,7 @@
   "scripts": {
     "docusaurus": "docusaurus",
     "start": "docusaurus start",
-    "prebuild": "tsx scripts/generate-cards.ts && tsx scripts/generate-llms.ts && tsx ../packages/wiring/scripts/build-model-catalog.ts",
+    "prebuild": "tsx scripts/generate-guide.ts && tsx scripts/generate-cards.ts && tsx scripts/generate-llms.ts && tsx ../packages/wiring/scripts/build-model-catalog.ts",
     "build": "docusaurus build",
     "swizzle": "docusaurus swizzle",
     "deploy": "docusaurus deploy",
@@ -13,12 +13,16 @@
     "serve": "docusaurus serve",
     "write-translations": "docusaurus write-translations",
     "write-heading-ids": "docusaurus write-heading-ids",
+    "generate:guide": "tsx scripts/generate-guide.ts",
     "generate:cards": "tsx scripts/generate-cards.ts",
     "generate:llms": "tsx scripts/generate-llms.ts",
     "check": "tsx scripts/docs-check.ts",
-    "typecheck": "tsc"
+    "typecheck": "tsx scripts/generate-guide.ts && tsc",
+    "check:guide-budget": "tsx scripts/check-guide-budget.ts",
+    "smoke:guide": "tsx scripts/smoke-guide.ts"
   },
   "dependencies": {
+    "3d-force-graph": "1.80.2",
     "@docusaurus/core": "3.10.1",
     "@docusaurus/faster": "3.10.2",
     "@docusaurus/preset-classic": "3.10.1",
@@ -27,7 +31,8 @@
     "prism-react-renderer": "^2.3.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "sharp": "^0.34.0"
+    "sharp": "^0.34.0",
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@docusaurus/module-type-aliases": "3.10.1",
@@ -36,8 +41,14 @@
     "@docusaurus/types": "3.10.1",
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
+    "@types/react-dom": "19.2.3",
+    "@types/three": "0.187.0",
+    "d3-force-3d": "3.0.6",
+    "playwright": "1.60.0",
     "tsx": "^4.23.15",
-    "typescript": "~6.0.2"
+    "typescript": "~6.0.2",
+    "yaml": "2.9.0",
+    "zod": "4.4.3"
   },
   "browserslist": {
     "production": [

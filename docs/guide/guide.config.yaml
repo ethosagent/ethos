@@ -1,0 +1,56 @@
+# The Ethos map (/guide): the root hub and the seven numbered sections (plan D8).
+# generate-guide.ts reads this file; docs/scripts/guide/validate.ts checks it:
+# V9 (every section in kinds.ts SECTION_IDS appears once, every concept in docs/guide/nodes/
+# sits in exactly one section's members), V6 (every href resolves), V8 (caps).
+# A section's number is its place in SECTION_IDS; members are listed in reading order.
+# Nothing is trimmed silently: a breach fails `pnpm --filter docs generate:guide`.
+
+root:
+  title: Ethos
+  lead: "Ethos is a toolkit for building AI agents whose personality is a folder of plain files. This map splits it into seven parts: start at 01 and work round."
+  docs: { label: "What is Ethos?", href: /docs/getting-started/what-is-ethos }
+  links:
+    - { label: "Ethos in 90 seconds", href: /docs/getting-started/architecture-90-seconds }
+
+sections:
+  - id: start
+    title: Start here
+    lead: "What Ethos is, the words you will meet on this map, and the quickest way to build something of your own."
+    docs: { label: "Quickstart", href: /docs/using/quickstart }
+    members: [ethos, glossary, build-your-own]
+
+  - id: personality
+    title: Personality
+    lead: "A personality is a folder of three files that decides who the agent is, which tools it may use and which AI model answers. This section covers each file."
+    docs: { label: "Personality as architecture", href: /docs/building/explanation/personality-as-architecture }
+    members: [personality-is-architecture, soul-md, toolset-yaml, config-yaml]
+
+  - id: loop
+    title: Runtime
+    lead: "The engine that runs one turn of a conversation: it builds the prompt, asks the model, runs tools, keeps the history and remembers what matters."
+    docs: { label: "Ethos in 90 seconds", href: /docs/getting-started/architecture-90-seconds }
+    members: [agent-loop, hooks-and-events, sessions, memory]
+
+  - id: models
+    title: Models & tools
+    lead: "Where the thinking and the doing come from: the AI models Ethos talks to, the tools an agent can call, plugins that add more, and the protocols other programs use to reach Ethos."
+    docs: { label: "Tool interface reference", href: /docs/building/reference/tool-interface }
+    members: [llm-providers, tools, plugins, mcp-and-acp]
+
+  - id: channels
+    title: Channels & delivery
+    lead: "How Ethos reaches people: chat apps such as Telegram and Slack, the terminal, web and desktop apps, and scheduled jobs, with replies that survive a crash."
+    docs: { label: "Deploy your first Telegram agent", href: /docs/using/tutorials/first-deploy-telegram }
+    members: [gateway, delivery-ledger, surfaces, cron-and-jobs]
+
+  - id: safety
+    title: Safety
+    lead: "The protections that stay on whatever a personality or plugin says: screening what comes in, limiting what goes out, and moving risky commands off your machine."
+    docs: { label: "The security boundary", href: /docs/security/security-boundary }
+    members: [safety-kernel, sandboxes]
+
+  - id: architecture
+    title: Architecture
+    lead: "The rules that keep the code in shape: which package may use which, and the one place where all the parts are put together."
+    docs: { label: "Why injection at construction", href: /docs/building/explanation/injection-at-construction }
+    members: [dependency-law, composition-root]

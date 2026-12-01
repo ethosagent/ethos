@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/config",
+  "description": "Reads, validates and writes ~/.ethos/config.yaml: typed keys, secret references instead of plaintext, bot bindings and the model registry config.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/wiring",
+  "description": "The composition root: createAgentLoop builds the loop and injects every provider, tool, hook and store; it also owns backup and locks.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

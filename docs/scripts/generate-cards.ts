@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 
 declare const __dirname: string | undefined;
@@ -37,6 +37,22 @@ const ACCENT = {
   developer: '#94A3B8', // operator grey — used by building/ tree
   shared: '#4A9EFF',
 } as const;
+
+/** Cards for routes that are not docs pages (`src/pages`). Emitted to `<slug>.png`. */
+export const EXTRA_CARDS: ReadonlyArray<{
+  slug: string;
+  title: string;
+  description: string;
+  accent: string;
+}> = [
+  {
+    slug: 'guide',
+    title: 'The Ethos map',
+    description:
+      'Ethos in seven coloured sections on one 3D map: the ideas inside each, a glossary and a guided tour.',
+    accent: ACCENT.default,
+  },
+];
 
 interface PageFrontMatter {
   title?: string;
@@ -112,7 +128,7 @@ function cardSlug(relPath: string, fm: PageFrontMatter): string {
  * librsvg; we fall back to the platform's sans-serif. The result still
  * reads cleanly at thumbnail size, which is what OG previews actually use.
  */
-function renderSvg(title: string, description: string, accent: string): string {
+export function renderSvg(title: string, description: string, accent: string): string {
   // Wrap long titles + descriptions so they don't overflow the canvas. The
   // limits here are eyeballed against the 1200×630 layout.
   const titleLines = wrap(title, 28).slice(0, 3);
@@ -224,8 +240,24 @@ async function main(): Promise<void> {
     rendered++;
   }
 
+  for (const card of EXTRA_CARDS) {
+    const outputPath = join(OUT_DIR, `${card.slug}.png`);
+    const cacheKey = hashPageInputs(card.title, card.description, card.accent);
+    nextCache[card.slug] = cacheKey;
+    if (cache[card.slug] === cacheKey && existsSync(outputPath)) {
+      skipped++;
+      continue;
+    }
+    await sharp(Buffer.from(renderSvg(card.title, card.description, card.accent)))
+      .png()
+      .toFile(outputPath);
+    rendered++;
+  }
+
   writeFileSync(CACHE_FILE, `${JSON.stringify(nextCache, null, 2)}\n`);
   console.log(`[og] ${rendered} card${rendered === 1 ? '' : 's'} rendered, ${skipped} cached`);
 }
 
-void main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  void main();
+}

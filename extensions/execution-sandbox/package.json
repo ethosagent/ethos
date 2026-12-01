@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Cloud sandbox execution backend: the single-owner lifecycle manager, reapers, egress plan, snapshot mode, secret scrub, cost, git seed engine, the fake provider and the provider contract kit (plan 08).",
+  "description": "Cloud sandbox execution backend: the single-owner lifecycle manager, reapers, egress plan, snapshot mode, secret scrub, cost, git seed engine, the fake provider and the provider contract kit.",
   "exports": {
     ".": {
       "import": "./src/index.ts",

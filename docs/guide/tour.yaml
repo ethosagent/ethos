@@ -1,0 +1,79 @@
+# The guided tour of /guide: start here, then each section in order (plan D8).
+# V5 checks every node and highlight exists, 8 to 12 steps, and the reading time;
+# V14 checks 3 to 5 chapters, each used, with steps grouped in chapter order.
+
+chapters:
+  - { id: meet, title: Meet Ethos }
+  - { id: inside, title: Inside an agent }
+  - { id: outside, title: Out in the world }
+  - { id: rules, title: The rules }
+
+steps:
+  - node: overview
+    chapter: meet
+    title: The map
+    text: |-
+      This is Ethos in seven parts. Each coloured cluster is one section, numbered 01 to 07, and the lines between sections show where ideas in one part lean on another.
+
+      Click a section to see what it does and the ideas inside it. Click an idea to read it in plain words first, then the detail, where it lives in the code and where to read more.
+
+  - node: ethos
+    chapter: meet
+    title: What Ethos is
+    text: |-
+      Ethos builds agents that hold a role. You describe the agent in a folder of files, and one runtime runs it wherever you talk to it: the terminal, a browser or a chat app.
+    highlight: [section-start]
+
+  - node: glossary
+    chapter: meet
+    title: The words you will meet
+    text: |-
+      Keep the glossary close. Each term has one sentence, and the ones with their own place on the map link straight to it.
+
+  - node: section-personality
+    chapter: inside
+    title: "02 Personality"
+    text: |-
+      A personality is the unit of Ethos. Three files decide who the agent is (`SOUL.md`), what it may do (`toolset.yaml`) and how it runs (`config.yaml`). Switching personality changes all of them at once.
+    highlight: [personality-is-architecture, soul-md, toolset-yaml, config-yaml]
+
+  - node: section-loop
+    chapter: inside
+    title: "03 Runtime"
+    text: |-
+      Every reply is one turn of the agent loop. It reads memory, builds the prompt, streams the model's answer, runs the tools the model asks for and stores the conversation. Hooks let code step in along the way.
+    highlight: [agent-loop, hooks-and-events, sessions, memory]
+
+  - node: section-models
+    chapter: outside
+    title: "04 Models & tools"
+    text: |-
+      The loop does not know which AI vendor answers: an LLM provider adapts each one. Tools are the actions the model can ask for, plugins add more of both, and MCP and ACP let other programs reach Ethos.
+    highlight: [llm-providers, tools, plugins, mcp-and-acp]
+
+  - node: section-channels
+    chapter: outside
+    title: "05 Channels & delivery"
+    text: |-
+      The gateway brings in chat apps and handles one message per chat at a time. The spool and the ledger keep a record so a crash costs a retry, not a message. Cron runs prompts on a schedule.
+    highlight: [gateway, delivery-ledger, surfaces, cron-and-jobs]
+
+  - node: section-safety
+    chapter: rules
+    title: "06 Safety"
+    text: |-
+      Some protections never switch off: the toolset is the only authority on tools, incoming text is screened, and a sandbox can move a personality's commands to a cloud machine.
+    highlight: [safety-kernel, sandboxes]
+
+  - node: section-architecture
+    chapter: rules
+    title: "07 Architecture"
+    text: |-
+      Imports point one way, from contracts up to apps, and a check fails the build when one points back. Only the wiring package picks the concrete parts and puts them together.
+    highlight: [dependency-law, composition-root]
+
+  - node: build-your-own
+    chapter: rules
+    title: Build your own
+    text: |-
+      Now make one. Create a folder under `~/.ethos/personalities/`, write the three files and switch to it with `/personality`. From there, a tool or a plugin is the next step.

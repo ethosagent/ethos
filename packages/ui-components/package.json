@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/ui-components",
+  "description": "Shared React renderers for the web UI: Markdown, HTML, fenced-block content and the plugin settings panel.",
   "version": "0.0.0",
   "private": true,
   "type": "module",
