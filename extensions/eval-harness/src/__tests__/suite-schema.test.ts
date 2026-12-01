@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { EvalTaskSchema, parseEvalTaskDocument } from '../suite/schema';
+
+const DIGEST =
+  'ghcr.io/ethos/eval@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+const validYaml = `schemaVersion: 1
+id: engineer/bugfix/date-parser
+personality: engineer
+category: bugfix
+difficulty: medium
+input:
+  prompt: Fix the parser.
+env:
+  image: ${DIGEST}
+  network: none
+  memoryMb: 2048
+  cpu: 2
+  timeoutSec: 600
+checker:
+  kind: command
+  run: bash checker/run.sh
+budget:
+  maxCostUsd: 0.6
+  maxToolCalls: 60
+source:
+  kind: authored
+`;
+
+describe('EvalTaskSchema', () => {
+  it('parses a valid task.yaml', () => {
+    const parsed = parseEvalTaskDocument(validYaml);
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(parsed.data.id).toBe('engineer/bugfix/date-parser');
+    expect(parsed.data.schemaVersion).toBe(1);
+  });
+
+  it('rejects an unknown top-level key (strict)', () => {
+    const parsed = parseEvalTaskDocument(`${validYaml}\nextraKey: true\n`);
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    expect(parsed.error.issues.some((i) => i.code === 'unrecognized_keys')).toBe(true);
+  });
+
+  it('rejects an id that does not match personality/category/slug', () => {
+    const bad = validYaml.replace('engineer/bugfix/date-parser', 'engineer/bugfix');
+    const parsed = parseEvalTaskDocument(bad);
+    expect(parsed.success).toBe(false);
+  });
+
+  it('rejects a non-digest env.image', () => {
+    const bad = validYaml.replace(DIGEST, 'node:24');
+    const parsed = parseEvalTaskDocument(bad);
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    expect(parsed.error.issues.some((i) => i.path.includes('image'))).toBe(true);
+  });
+
+  it('parses checker.all arrays via safeParse', () => {
+    const task = {
+      schemaVersion: 1,
+      id: 'engineer/bugfix/multi-check',
+      personality: 'engineer',
+      category: 'bugfix',
+      difficulty: 'medium',
+      input: { prompt: 'go' },
+      env: {
+        image: DIGEST,
+        network: 'none',
+        memoryMb: 512,
+        cpu: 1,
+        timeoutSec: 120,
+      },
+      checker: {
+        all: [
+          { kind: 'command', run: 'bash checker/run.sh' },
+          { kind: 'answer', run: '{"match":"exact","expected":"ok"}' },
+        ],
+      },
+      budget: { maxCostUsd: 0.1, maxToolCalls: 5 },
+      source: { kind: 'authored' },
+    };
+    const parsed = EvalTaskSchema.safeParse(task);
+    expect(parsed.success).toBe(true);
+  });
+});

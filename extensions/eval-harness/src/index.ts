@@ -39,6 +39,26 @@ export {
   regexScorer,
   type Scorer,
 } from './scorers';
+export {
+  type LoadError,
+  type LoadedBank,
+  type LoadedTask,
+  legacyJsonlSuite,
+  loadSuite,
+  type SuiteSource,
+} from './suite/loader';
+export {
+  type EvalTask,
+  EvalTaskSchema,
+  parseEvalTaskDocument,
+  parseSuiteManifestDocument,
+  type SuiteManifest,
+  SuiteManifestSchema,
+} from './suite/schema';
+export {
+  type EvalSplit,
+  splitOf,
+} from './suite/split';
 export type {
   EvalExpected,
   EvalLoopRunOptions,

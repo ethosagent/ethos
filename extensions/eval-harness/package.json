@@ -17,6 +17,8 @@
     "@ethosagent/core": "workspace:*",
     "@ethosagent/safety-redact": "workspace:*",
     "@ethosagent/storage-fs": "workspace:*",
-    "@ethosagent/types": "workspace:*"
+    "@ethosagent/types": "workspace:*",
+    "yaml": "2.9.0",
+    "zod": "4.4.3"
   }
 }
