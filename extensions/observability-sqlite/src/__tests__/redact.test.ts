@@ -1,5 +1,12 @@
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { InMemoryStorage } from '@ethosagent/storage-fs';
 import { describe, expect, it } from 'vitest';
+import { BlobStore } from '../blob-store';
 import { redactJson, redactString } from '../redact';
+import { ObservabilityService } from '../service';
+import { SQLiteObservabilityStore } from '../store';
 
 describe('redactString', () => {
   it('redacts GitHub PAT (ghp_ prefix)', () => {
@@ -96,5 +103,18 @@ describe('redactJson', () => {
     const result = redactJson(obj);
     expect((result.keys as string[])[0]).toBe('[REDACTED:aws-key]');
     expect((result.keys as string[])[1]).toBe('clean');
+  });
+});
+
+describe('turn trace attrs', () => {
+  it('turn trace attrs apply the personality redactPatterns', () => {
+    const store = new SQLiteObservabilityStore(join(tmpdir(), `obs-redact-${randomUUID()}.db`));
+    const service = new ObservabilityService(store, new BlobStore('/blobs', new InMemoryStorage()));
+    const traceId = service.startTrace({
+      kind: 'turn',
+      attrs: { note: 'ACME-42' },
+      redaction: { level: 'redacted', extraPatterns: ['ACME-\\d+'] },
+    });
+    expect(store.getTrace(traceId)?.attrs?.note).toBe('[REDACTED:custom]');
   });
 });

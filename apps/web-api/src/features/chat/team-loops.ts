@@ -1,5 +1,6 @@
 import type { AgentEvent, AgentLoop } from '@ethosagent/core';
 import type { NotificationRouter } from '@ethosagent/types';
+import type { DangerPredicate } from '../../services/approval-hook';
 import type { GoalsBackend } from '../../services/goals.service';
 
 // Team-scoped loops for the web chat surface (plan/phases/teams-as-a-scope.md
@@ -27,6 +28,13 @@ export interface TeamLoopHandle {
   refreshPersonalities?: () => Promise<void>;
   /** The loop's own notification router, so plugin monitors reach the web session. */
   notificationRouter?: NotificationRouter;
+  /**
+   * The approval modal's danger check for THIS loop. A team loop has its own
+   * hook registry and tool registry, so the main loop's predicate never sees a
+   * `requiresApproval` tool registered only here. Absent → the web API falls
+   * back to the main loop's predicate.
+   */
+  dangerPredicate?: DangerPredicate;
   dispose?: () => Promise<void>;
 }
 

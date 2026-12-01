@@ -13,9 +13,8 @@
 // `storage` on `CallCaptureToolsOptions`.
 //
 // DISPATCH: this is a plain function, not a registered `Tool` — it is never
-// LLM-callable. `requiresApproval: true` on a `Tool` is announcement-only in
-// this codebase (`packages/core/src/agent-loop/stages/tool-processing.ts`'s
-// own comment confirms it, not a gate), so the only real accept gate is the
+// LLM-callable. `Tool.requiresApproval` (see its JSDoc) only covers registered
+// tools, so the only real accept gate here is the
 // macOS OS-notification click handled by `extensions/platform-callcapture/
 // src/daemon.ts`'s `CallCaptureDaemon`, which calls `runCallCapture()`
 // directly and deterministically once a click is accepted — see

@@ -153,6 +153,11 @@ export function createApprovalDangerPredicate(
 ): DangerPredicate {
   const activeBySession = new Map<string, string>();
   const riskClassifiers = opts.hooks.flatMap((h) => REGISTERED_RISK_CLASSIFIERS.get(h) ?? []);
+  const approvalLookups = opts.hooks.flatMap((h) => {
+    const lookup = REGISTERED_APPROVAL_LOOKUPS.get(h);
+    return lookup ? [lookup] : [];
+  });
+  const requiresApproval = (name: string): boolean => approvalLookups.some((has) => has(name));
 
   for (const hooks of opts.hooks) {
     hooks.registerVoid('session_start', async (payload) => {
@@ -179,6 +184,7 @@ export function createApprovalDangerPredicate(
   const predicate = withSpokenConfirmation(
     createDangerPredicate({
       ...(opts.alwaysAsk ? { alwaysAsk: opts.alwaysAsk } : {}),
+      requiresApproval,
       ...(riskClassifiers.length > 0 ? { riskClassifiers } : {}),
       ...(opts.allowAutoApproveDangerousTools === true
         ? { allowAutoApproveDangerousTools: true }
@@ -282,4 +288,22 @@ export function registerRiskClassifiers(
     ...(REGISTERED_RISK_CLASSIFIERS.get(hooks) ?? []),
     ...classifiers,
   ]);
+}
+
+/**
+ * `Tool.requiresApproval` lookups (basis-existing-issues D2), keyed by the
+ * loop's hook registry like {@link registerRiskClassifiers}. `buildInfrastructure`
+ * registers one over the loop's tool registry, so every approval surface that
+ * builds its predicate over that registry flags a `requiresApproval` tool
+ * without each host forwarding the registry. The lookup is live: a tool
+ * registered later (a plugin) is seen. Pinned by
+ * approval-seams.entry-points.test.ts.
+ */
+const REGISTERED_APPROVAL_LOOKUPS = new WeakMap<HookRegistry, (toolName: string) => boolean>();
+
+export function registerToolApprovalLookup(
+  hooks: HookRegistry,
+  requiresApproval: (toolName: string) => boolean,
+): void {
+  REGISTERED_APPROVAL_LOOKUPS.set(hooks, requiresApproval);
 }

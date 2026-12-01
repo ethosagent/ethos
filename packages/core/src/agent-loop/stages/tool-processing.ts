@@ -396,10 +396,8 @@ export async function* processTools(
       obsConfig: ctx.obsConfig,
     });
     spanIds.set(tc.toolCallId, spanId ?? '');
-    // v2: requiresApproval is ANNOUNCEMENT ONLY, NOT A GATE — this emits the
-    // event then runs the tool regardless, and nothing consumes it. The real
-    // gate is the `before_tool_call` approval hook, whose danger predicate flags
-    // tools BY NAME (`APPROVAL_SURFACE_ALWAYS_ASK`, packages/wiring). v2.2 scope.
+    // This event is an ANNOUNCEMENT, not the gate: core emits it and does not
+    // block. Gated by `Tool.requiresApproval` (see its JSDoc).
     const reqApprovalTool = deps.tools.get(tc.toolName);
     if (reqApprovalTool?.requiresApproval) {
       yield {

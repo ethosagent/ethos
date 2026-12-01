@@ -23,4 +23,4 @@ Implements `Tool` from `@ethosagent/types`; writes through `MemoryProvider` and 
 pnpm vitest run extensions/tools-meeting
 ```
 
-Pinning test: `src/__tests__/meet-join.test.ts` holds availability gating (unavailable without a client, available once client and memory exist, `not_available` on execute without a client) and that the tool is marked `requiresApproval`. Limitation: per the comment in `extensions/tools-callcapture/src/index.ts`, `requiresApproval` is announcement-only in the loop; no test here pins it as a gate.
+Pinning test: `src/__tests__/meet-join.test.ts` holds availability gating (unavailable without a client, available once client and memory exist, `not_available` on execute without a client) and that the tool is marked `requiresApproval`. `requiresApproval` is gated by `Tool.requiresApproval`, enforced by `createDangerPredicate`'s `requiresApproval` option (`packages/wiring/src/danger-predicate.ts`) and pinned by `packages/wiring/src/__tests__/danger-predicate-requires-approval.test.ts`.

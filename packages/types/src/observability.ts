@@ -98,7 +98,7 @@ export interface Snapshot {
 }
 
 export interface ObservabilityStore {
-  insertTrace(trace: Trace): void;
+  insertTrace(trace: Trace, extraRedactPatterns?: string[]): void;
   closeTrace(traceId: string, status: 'ok' | 'error' | 'aborted'): void;
   insertSpan(span: Span, extraRedactPatterns?: string[]): void;
   closeSpan(

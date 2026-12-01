@@ -55,7 +55,10 @@ export function defineTool<TArgs = unknown>(def: ToolDefinition<TArgs>): Tool<TA
   return { capabilities: {}, ...def } as Tool<TArgs>;
 }
 
-/** Wrap a tool definition to require user approval before execution. */
+/**
+ * Wrap a tool definition to require user approval before execution.
+ * Gated by `Tool.requiresApproval` (see its JSDoc).
+ */
 export function needsApproval<TArgs>(def: ToolDefinition<TArgs>): ToolDefinition<TArgs> {
   return { ...def, requiresApproval: true };
 }

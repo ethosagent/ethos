@@ -202,8 +202,8 @@ export class SQLiteObservabilityStore implements ObservabilityStore {
   // Traces
   // ---------------------------------------------------------------------------
 
-  insertTrace(trace: Trace): void {
-    const attrsJson = trace.attrs ? JSON.stringify(redactJson(trace.attrs)) : null;
+  insertTrace(trace: Trace, extraRedactPatterns?: string[]): void {
+    const attrs = trace.attrs ? JSON.stringify(redactJson(trace.attrs, extraRedactPatterns)) : null;
     this.db
       .prepare(
         `INSERT OR IGNORE INTO traces
@@ -219,7 +219,7 @@ export class SQLiteObservabilityStore implements ObservabilityStore {
         trace.status ?? null,
         trace.subjectId ?? null,
         trace.snapshotId ?? null,
-        attrsJson,
+        attrs,
       );
   }
 

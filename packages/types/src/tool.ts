@@ -428,6 +428,15 @@ export interface Tool<TArgs = unknown> {
    * memory files or the agent's own tool listing).
    */
   outputIsUntrusted?: boolean;
+  /**
+   * Declares that every call needs human approval. Enforced by
+   * `createDangerPredicate` (`requiresApproval` option,
+   * packages/wiring/src/danger-predicate.ts), pinned by
+   * danger-predicate-requires-approval.test.ts. The tool is treated like an
+   * `alwaysAsk` tool in every mode: prompted where an approver exists, refused
+   * on unattended surfaces unless the operator pre-authorized dangerous tools.
+   * AgentLoop's `tool_approval_required` event only announces the flag.
+   */
   requiresApproval?: boolean;
   returnDirect?: boolean;
   outputSchema?: Record<string, unknown>;

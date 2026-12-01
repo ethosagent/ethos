@@ -9,13 +9,14 @@
 import type { EthosConfig } from '@ethosagent/config';
 import type { AgentLoop } from '@ethosagent/core';
 import type { createPersonalityRegistry } from '@ethosagent/personalities';
+import type { PersonalityRegistry } from '@ethosagent/types';
 import {
   APPROVAL_SURFACE_ALWAYS_ASK,
   createApprovalDangerPredicate,
   createLazyProvider,
   type SmartApproverDecisionSite,
 } from '@ethosagent/wiring';
-import { type createAgentLoop, createLLM } from '../wiring';
+import { type createAgentLoop, createLLM, type TeamLoopInfo } from '../wiring';
 
 export type ServePersonalityRegistry = Awaited<ReturnType<typeof createPersonalityRegistry>>;
 
@@ -51,7 +52,7 @@ export const SERVE_LOOP_PROFILE = 'web' as const;
  */
 export function buildServeDangerPredicate(
   loop: AgentLoop,
-  personalities: ServePersonalityRegistry,
+  personalities: PersonalityRegistry,
   config: EthosConfig,
   executionPostureFor: import('@ethosagent/wiring').CreateAgentLoopResult['executionPostureFor'],
   usageMeter: Pick<import('@ethosagent/wiring').UsageMeter, 'meter'>,
@@ -67,6 +68,26 @@ export function buildServeDangerPredicate(
     executionPostureFor,
     usageMeter,
   });
+}
+
+/**
+ * The web approval modal's danger check for a team loop. A team loop has its
+ * own hook and tool registries, so its `requiresApproval` tools are only seen
+ * by a predicate built over THAT loop and its approver decision, not the main
+ * loop's. Pinned by commands/__tests__/serve-team-loop-approval.test.ts.
+ */
+export function buildTeamDangerPredicate(
+  team: TeamLoopInfo,
+  config: EthosConfig,
+): ReturnType<typeof buildServeDangerPredicate> {
+  return buildServeDangerPredicate(
+    team.loop,
+    team.personalities,
+    config,
+    team.executionPostureFor,
+    team.usageMeter,
+    team.approverDecision,
+  );
 }
 
 /**

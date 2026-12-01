@@ -335,10 +335,8 @@ describe('createDangerPredicate — Ch.4b approvalMode', () => {
 
   // The pending-skill queue tools promote or discard a proposed skill, and the
   // agent is also what proposes skills — so left ungated it can approve its own
-  // proposal into the live library. `requiresApproval: true` on the Tool does
-  // NOT gate anything (tool-processing.ts emits the event then runs the tool);
-  // `alwaysAsk` is the only mechanism that prompts. This pins the flag set that
-  // all three approval-surface entry points construct with.
+  // proposal into the live library. This pins the `alwaysAsk` flag set that all
+  // three approval-surface entry points construct with.
   describe('APPROVAL_SURFACE_ALWAYS_ASK (production-shaped construction)', () => {
     const PENDING_TOOLS = ['skills_pending_approve', 'skills_pending_reject'];
 

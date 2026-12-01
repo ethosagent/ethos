@@ -159,6 +159,7 @@ import {
 } from './serve-listen';
 import {
   buildServeDangerPredicate,
+  buildTeamDangerPredicate,
   SERVE_LOOP_PROFILE,
   type ServeLoopFieldsInput,
   type ServeLoopOptions,
@@ -1382,13 +1383,13 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // ONE loop per team, built as the coordinator. The role gate
   // (`createKanbanRoleGateHook`, extensions/tools-kanban/src/role-gate.ts)
   // resolves the caller PER TURN: the loop stamps the turn's personality on
-  // every `before_tool_call` payload, and `createTeamAgentLoop` hands the
-  // gate the manifest's coordinator id, so a turn is authorised as
-  // `coordinator` iff its personality is the coordinator, else `member`
-  // (plan §9). A member completing its own ticket from the web is therefore
-  // allowed, and a member's turn cannot reach coordinator-only tools. The
-  // coordinator prompt (`before_prompt_build`) keys on the turn's personality
-  // the same way, so member turns do not get it.
+  // every `before_tool_call` payload, and `createTeamAgentLoop` hands the gate
+  // the manifest's coordinator id, so a turn is authorised as `coordinator` iff
+  // its personality is the coordinator, else `member` (plan §9). A member
+  // completing its own ticket from the web is therefore allowed, and a member's
+  // turn cannot reach coordinator-only tools. The coordinator prompt
+  // (`before_prompt_build`) keys on the turn's personality the same way, so
+  // member turns do not get it.
   //
   // Not threaded (same as the `--team` coordinator path above): serve's cron
   // scheduler and watcher manager, so the agent-callable `cron`/`watcher_*`
@@ -1402,10 +1403,9 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
       loop: team.loop,
       refreshPersonalities: team.refreshPersonalities,
       notificationRouter: team.notificationRouter,
-      // A goal for one of this team's personalities runs on THIS pair, the same
-      // way its chat turns run on this loop (web-api `goalsForPersonality`).
+      dangerPredicate: buildTeamDangerPredicate(team, config),
+      // A goal for a team personality runs on THIS pair (web-api `goalsForPersonality`).
       goals: team.goals,
-      // `TeamLoopRegistry.disposeAll` (via the web API's `dispose`) calls it.
       dispose: team.dispose,
     };
   };
