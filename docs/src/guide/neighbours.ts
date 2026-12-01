@@ -1,6 +1,7 @@
-import type { EdgeKind, NodeKind } from './kinds';
-import { EDGE_LABELS } from './kinds';
+import type { EdgeKind } from './kinds';
+import { EDGE_LABELS, UNDIRECTED_EDGE_KINDS } from './kinds';
 import type { Graph, GraphEdge, GraphNode } from './schema';
+import { nodeIndex } from './sections';
 
 // Neighbour groups for the panel (F12) and the focus/dim sets for the scene (CP-7).
 
@@ -16,7 +17,7 @@ export interface NeighbourRow {
 export interface NeighbourGroup {
   label: string;
   kind: EdgeKind;
-  /** `both` for the undirected `relates` kind. */
+  /** `both` for the undirected kinds (`relates`, `connects`). */
   direction: 'outgoing' | 'incoming' | 'both';
   count: number;
   rows: NeighbourRow[];
@@ -25,18 +26,9 @@ export interface NeighbourGroup {
 
 // F12 order: for each kind, the outgoing label then the incoming one.
 const ORDER: { kind: EdgeKind; direction: NeighbourGroup['direction'] }[] = [
-  { kind: 'implements', direction: 'outgoing' },
-  { kind: 'implements', direction: 'incoming' },
-  { kind: 'depends-on', direction: 'outgoing' },
-  { kind: 'depends-on', direction: 'incoming' },
-  { kind: 'in-layer', direction: 'outgoing' },
-  { kind: 'in-layer', direction: 'incoming' },
-  { kind: 'member-of', direction: 'outgoing' },
-  { kind: 'member-of', direction: 'incoming' },
-  { kind: 'uses-tool', direction: 'outgoing' },
-  { kind: 'uses-tool', direction: 'incoming' },
-  { kind: 'explains', direction: 'outgoing' },
-  { kind: 'explains', direction: 'incoming' },
+  { kind: 'part-of', direction: 'outgoing' },
+  { kind: 'part-of', direction: 'incoming' },
+  { kind: 'connects', direction: 'both' },
   { kind: 'relates', direction: 'both' },
 ];
 
@@ -55,14 +47,17 @@ export function groupNeighbours(
   expanded: ReadonlySet<string> = new Set(),
   cap: number = GROUP_CAP,
 ): NeighbourGroup[] {
-  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const byId = nodeIndex(graph);
   const buckets = new Map<string, NeighbourRow[]>();
   for (const edge of graph.edges) {
     if (edge.source === edge.target || (edge.source !== id && edge.target !== id)) continue;
     const other = byId.get(edge.source === id ? edge.target : edge.source);
     if (!other) continue;
-    const direction =
-      edge.kind === 'relates' ? 'both' : edge.source === id ? 'outgoing' : 'incoming';
+    const direction = UNDIRECTED_EDGE_KINDS.includes(edge.kind)
+      ? 'both'
+      : edge.source === id
+        ? 'outgoing'
+        : 'incoming';
     const key = `${edge.kind}:${direction}`;
     const rows = buckets.get(key) ?? [];
     rows.push({ node: other, edge });
@@ -122,27 +117,24 @@ export interface FocusSet {
 }
 
 /**
- * Which nodes the scene draws as focus, neighbour and dim (CP-7, NV-5, NV-6).
- * With a selection, everything outside the `depth`-hop neighbourhood is dim.
- * With none, only faded kinds are dim. A faded kind moves a node to `dim`; it is
- * never removed. The focused node and tour `highlight` nodes are never dimmed.
- * `matches` is the search result set (NV-3): while it is given, every node outside it
- * (and outside the focus) is dim, a non-matching neighbour included. An empty set dims all.
+ * Which nodes the scene draws as focus, neighbour and dim (CP-7). With a selection,
+ * everything outside the `depth`-hop neighbourhood is dim; with none, nothing is. The focused
+ * node and tour `highlight` nodes are never dimmed. `matches` is the search result set (NV-3):
+ * while it is given, every node outside it (and outside the focus) is dim, a non-matching
+ * neighbour included. An empty set dims all.
  */
 export function focusSet(
   graph: NeighbourGraph,
   id: string | null,
   depth: 1 | 2,
-  fadedKinds: readonly NodeKind[],
   highlight: readonly string[] = [],
   matches?: ReadonlySet<string>,
 ): FocusSet {
-  const kindOf = new Map(graph.nodes.map((n) => [n.id, n.kind]));
-  const faded = new Set(fadedKinds);
+  const known = new Set(graph.nodes.map((n) => n.id));
   const focus = new Set<string>();
   const neighbour = new Set<string>();
 
-  if (id !== null && kindOf.has(id)) {
+  if (id !== null && known.has(id)) {
     const adj = adjacency(graph);
     focus.add(id);
     let frontier = [id];
@@ -159,24 +151,18 @@ export function focusSet(
     }
   }
   for (const h of highlight) {
-    if (!kindOf.has(h)) continue;
+    if (!known.has(h)) continue;
     focus.add(h);
     neighbour.delete(h);
   }
   const selecting = focus.size > 0;
-  for (const n of [...neighbour]) {
-    const kind = kindOf.get(n);
-    if (kind !== undefined && faded.has(kind)) neighbour.delete(n);
-  }
   if (matches) {
     for (const n of [...neighbour]) if (!matches.has(n)) neighbour.delete(n);
   }
   const dim = new Set<string>();
-  for (const [nodeId, kind] of kindOf) {
+  for (const nodeId of known) {
     if (focus.has(nodeId) || neighbour.has(nodeId)) continue;
-    if (matches) {
-      if (!matches.has(nodeId) || faded.has(kind)) dim.add(nodeId);
-    } else if (selecting || faded.has(kind)) dim.add(nodeId);
+    if (matches ? !matches.has(nodeId) : selecting) dim.add(nodeId);
   }
   return { focus, neighbour, dim };
 }

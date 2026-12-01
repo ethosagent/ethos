@@ -1,11 +1,11 @@
 import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import DetailPanel, { placementFor } from '../../components/Guide/DetailPanel';
-import { KIND_STYLE, NODE_KINDS } from '../kinds';
-import { DOCS_EMPTY_TEXT, panelModel } from '../panel-model';
-import type { GraphNode } from '../schema';
-import { nodeToken } from '../theme';
-import { GRAPH, hubGraph } from './graph-fixture';
+import { NODE_KINDS, SECTION_TOKEN } from '../kinds';
+import { panelModel } from '../panel-model';
+import type { Graph, GraphNode } from '../schema';
+import { nodeToken } from '../sections';
+import { GRAPH } from './graph-fixture';
 import { A, html, noop, stateAfter } from './ui-helpers';
 
 // CP-1..CP-14, CP-17, CP-18, CP-20, CP-23, SH-3: DetailPanel renders every field its
@@ -47,10 +47,16 @@ describe('DetailPanel: every field for the concept node (F1-F15)', () => {
   it('F1 close button with its label', () => {
     expect(out).toContain('aria-label="Close panel"');
   });
-  it('F3 kind badge in the legend token, F4 title heading focusable, F5 subtitle', () => {
-    expect(out).toContain(`var(${KIND_STYLE.concept.token})`);
-    expect(out).toContain('>Concept<');
+  it('F3 section badge in the section token opens the hub, F4 title heading focusable', () => {
+    expect(out).toContain(`var(${SECTION_TOKEN.loop})`);
+    expect(out).toMatch(/<button[^>]*>03 · Agent loop<\/button>/);
     expect(out).toMatch(/<h2[^>]*tabindex="-1"[^>]*>Agent loop<\/h2>/);
+  });
+  it('F5 lead comes first, before the tour stop and the summary', () => {
+    expect(out).toContain('data-field="lead"');
+    expect(out.indexOf('The engine behind every reply.')).toBeLessThan(
+      out.indexOf('One turn: prompt, model, tools, result.'),
+    );
   });
   it('F6 tour stop with a start-here button', () => {
     expect(out).toContain('Tour stop 1 of 4');
@@ -65,15 +71,19 @@ describe('DetailPanel: every field for the concept node (F1-F15)', () => {
     expect(out).toContain('>Copy<');
     expect(out).toContain('href="/docs/building/loop"');
   });
-  it('F12 neighbours: groups with counts, rows are buttons that show the edge why', () => {
-    expect(out).toContain('Implemented by');
+  it('F12 neighbours: relates rows are buttons that show the edge why', () => {
     expect(out).toContain('Related');
-    expect(out).toMatch(/<button[^>]*>[\s\S]*?Core package[\s\S]*?<\/button>/);
-    expect(out).toContain('owns the loop');
+    expect(out).toMatch(/<button[^>]*>[\s\S]*?Tools[\s\S]*?<\/button>/);
     expect(out).toContain('the loop runs tools');
+    expect(out).not.toContain('>Part of');
   });
-  it('F13 docs link and extra links, F14 source link, F15 copy link', () => {
-    expect(out).toContain('Read the docs');
+  it('F13 where it lives and read more, F14 source link, F15 copy link', () => {
+    expect(out).toContain('Where it lives');
+    expect(out).toContain(
+      'href="https://github.com/ethosagent/ethos/blob/main/packages/core/src/agent-loop.ts"',
+    );
+    expect(out).toContain('<code>AgentLoop</code>');
+    expect(out).toContain('Read more');
     expect(out).toContain('href="/docs/getting-started/architecture"');
     expect(out).toContain('href="/docs/building/hooks"');
     expect(out).toContain(
@@ -86,7 +96,7 @@ describe('DetailPanel: every field for the concept node (F1-F15)', () => {
     expect(out).not.toContain('Back</button>');
     const model = panelModel(
       GRAPH,
-      stateAfter({ type: 'open', id: 'agent-loop' }, { type: 'open', id: 'toolset' }),
+      stateAfter({ type: 'open', id: 'agent-loop' }, { type: 'open', id: 'tools' }),
     );
     if (!model) throw new Error('no model');
     const trail = html(createElement(DetailPanel, props(model)));
@@ -96,42 +106,47 @@ describe('DetailPanel: every field for the concept node (F1-F15)', () => {
   });
 });
 
-describe('DetailPanel per kind (matrix)', () => {
-  it('every kind renders its badge token, its title and its summary', () => {
+describe('DetailPanel per kind', () => {
+  it('every kind renders its badge token, its title and its lead', () => {
     for (const kind of NODE_KINDS) {
       const node = GRAPH.nodes.find((n) => n.kind === kind);
       if (!node) throw new Error(`fixture has no ${kind}`);
       const out = render(node.id);
       expect(out, kind).toContain(`var(${nodeToken(node)})`);
-      expect(out, kind).toContain(node.title);
-      expect(out, kind).toContain(node.summary);
+      expect(out, kind).toContain(node.title.replace('&', '&amp;'));
+      expect(out, kind).toContain(node.lead);
       expect(out, kind).toContain('data-placement="drawer"');
     }
   });
 
-  it('F10 metadata is a dl of the rows the kind has', () => {
-    const pkg = render('pkg-core');
-    expect(pkg).toContain('<dl');
-    for (const label of ['Version', 'Layer', 'Dir']) expect(pkg).toContain(`>${label}<`);
-    expect(pkg).toContain('0.9.0');
-    expect(render('layer-core')).toContain('May import');
-    expect(render('researcher')).toContain('claude-opus-4');
-    expect(render('doc-quickstart')).toContain('tutorial');
+  it('a section hub lists its members with leads and its connected sections with reasons', () => {
+    const out = render('section-loop');
+    expect(out).toContain('>Section 03<');
+    expect(out).toContain('In this section');
+    expect(out).toContain('The engine behind every reply.');
+    expect(out).toContain('Connected sections');
+    expect(out).toContain('Models &amp; tools');
+    expect(out).toContain('Agent loop ↔ Tools: the loop runs tools');
   });
 
-  it('the personality badge uses its accent token', () => {
-    expect(render('researcher')).toContain('var(--ethos-accent-researcher)');
+  it('the root lists the sections', () => {
+    const out = render('overview');
+    expect(out).toContain('>The map<');
+    expect(out).toMatch(/Sections[\s\S]*Agent loop[\s\S]*Models &amp; tools/);
   });
 
-  it('F13 empty state when docs is null (CP-23)', () => {
-    const out = render('pkg-core');
-    expect(out).toContain(DOCS_EMPTY_TEXT);
-    expect(out).not.toContain('Read the docs');
+  it('the glossary renders a dl, a linked term as a button, a plain term as text', () => {
+    const out = render('memory');
+    expect(out).toContain('data-field="terms"');
+    expect(out).toMatch(/<dt><button[^>]*>Turn<\/button><\/dt>/);
+    expect(out).toContain('<dt>Scope</dt>');
+    expect(out).toContain('<code>reply</code>');
   });
 
-  it('F14 source label follows the node: Edit for authored, source otherwise', () => {
-    expect(render('doc-quickstart')).toContain('>Edit<');
-    expect(render('pkg-core')).toContain('>Source<');
+  it('hides Read more and Where it lives when a node has neither', () => {
+    const out = render('section-models');
+    expect(out).not.toContain('Read more');
+    expect(out).not.toContain('Where it lives');
   });
 });
 
@@ -148,11 +163,9 @@ describe('DetailPanel behaviour', () => {
   });
 
   it('F9 collapses a body over 600 chars behind Show more', () => {
-    const long: GraphNode = {
-      ...(GRAPH.nodes[0] as GraphNode),
-      body: `First paragraph.\n\n${'Tail sentence. '.repeat(60)}`,
-    };
-    const graph = { ...GRAPH, nodes: [long, ...GRAPH.nodes.slice(1)] };
+    const body = `First paragraph.\n\n${'Tail sentence. '.repeat(60)}`;
+    const nodes: GraphNode[] = GRAPH.nodes.map((n) => (n.id === 'agent-loop' ? { ...n, body } : n));
+    const graph = { ...GRAPH, nodes };
     const model = panelModel(graph, stateAfter({ type: 'open', id: 'agent-loop' }));
     if (!model) throw new Error('no model');
     const out = html(createElement(DetailPanel, props(model, { graph })));
@@ -162,16 +175,32 @@ describe('DetailPanel behaviour', () => {
   });
 
   it('F12 caps a group at 12 rows with a Show all N button', () => {
-    const graph = hubGraph(14);
-    const model = panelModel(graph, {
-      ...stateAfter(),
-      selected: 'hub',
-    });
+    const tools = GRAPH.nodes.find((n) => n.id === 'tools');
+    if (!tools) throw new Error('fixture');
+    const spokes = Array.from({ length: 14 }, (_, i) => ({
+      ...tools,
+      id: `spoke-${String(i).padStart(2, '0')}`,
+      title: `Spoke ${i}`,
+    }));
+    const graph: Graph = {
+      ...GRAPH,
+      nodes: [...GRAPH.nodes, ...spokes],
+      edges: [
+        ...GRAPH.edges,
+        ...spokes.map((sp) => ({
+          source: 'agent-loop',
+          target: sp.id,
+          kind: 'relates' as const,
+          why: 'x',
+        })),
+      ],
+    };
+    const model = panelModel(graph, { ...stateAfter(), selected: 'agent-loop' });
     if (!model) throw new Error('no model');
     const out = html(createElement(DetailPanel, props(model, { graph })));
-    expect(out).toContain('Used by');
-    expect(out).toContain('>14<');
-    expect(out).toContain('Show all 14');
+    expect(out).toContain('Related');
+    expect(out).toContain('>16<');
+    expect(out).toContain('Show all 16');
     expect(out).not.toContain('Spoke 9');
   });
 
@@ -186,17 +215,17 @@ describe('DetailPanel behaviour', () => {
       GRAPH,
       stateAfter({
         type: 'openEdge',
-        edge: { source: 'app-ethos', target: 'pkg-core', kind: 'depends-on' },
+        edge: { source: 'agent-loop', target: 'tools', kind: 'relates' },
       }),
     );
     if (!model) throw new Error('no model');
     const out = html(createElement(DetailPanel, props(model)));
-    expect(out).toContain('Ethos CLI → Core package');
-    expect(out).toContain('Depends on');
-    expect(out).toContain('workspace dependency');
+    expect(out).toContain('Agent loop → Tools');
+    expect(out).toContain('Related');
+    expect(out).toContain('the loop runs tools');
     expect(out).toContain('aria-label="Close panel"');
     expect(out).toContain('Copy link');
-    expect(out).toMatch(/<button[^>]*>Ethos CLI<\/button>/);
-    expect(out).toMatch(/<button[^>]*>Core package<\/button>/);
+    expect(out).toMatch(/<button[^>]*>Agent loop<\/button>/);
+    expect(out).toMatch(/<button[^>]*>Tools<\/button>/);
   });
 });

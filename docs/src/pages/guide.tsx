@@ -20,7 +20,7 @@ const LazyGuideApp = lazy(() => import('../components/Guide/GuideApp'));
 
 const TITLE = 'The Ethos map';
 const DESCRIPTION =
-  'Every Ethos concept, package, personality and docs page on one 3D graph, with a 24-stop guided tour.';
+  'Ethos in seven coloured sections on one 3D map: the ideas inside each, a glossary and a guided tour.';
 const OG_IMAGE = '/img/og/guide.png';
 
 function jsonLd(pageUrl: string, siteUrl: string): string {

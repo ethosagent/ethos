@@ -2,15 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ACCENT_TOKEN, ACCENTS, KIND_STYLE, NODE_KINDS } from '../kinds';
-import {
-  dim,
-  nodeToken,
-  parseColor,
-  SCENE_ROLE_TOKENS,
-  sceneTokenNames,
-  toSceneColors,
-} from '../theme';
+import { ROOT_TOKEN, SECTION_IDS, SECTION_TOKEN } from '../kinds';
+import { nodeToken } from '../sections';
+import { dim, parseColor, SCENE_ROLE_TOKENS, sceneTokenNames, toSceneColors } from '../theme';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const css = readFileSync(join(here, '../../css/custom.css'), 'utf8').replace(
@@ -48,24 +42,18 @@ function resolve(mode: 'light' | 'dark', token: string, seen: string[] = []): st
   return m?.[1] ? resolve(mode, m[1], [...seen, token]) : raw;
 }
 
-describe('KIND_STYLE (CP-2)', () => {
-  it('covers every NodeKind and the legend, badge and mesh read the same token', () => {
-    for (const kind of NODE_KINDS) {
-      expect(KIND_STYLE[kind], kind).toBeDefined();
-      expect(nodeToken({ kind })).toBe(KIND_STYLE[kind].token);
+describe('nodeToken (CP-2, plan D8)', () => {
+  it('a concept and a hub wear their section token; the root the neutral one', () => {
+    for (const section of SECTION_IDS) {
+      expect(nodeToken({ kind: 'concept', section })).toBe(SECTION_TOKEN[section]);
+      expect(nodeToken({ kind: 'section', section })).toBe(SECTION_TOKEN[section]);
     }
+    expect(nodeToken({ kind: 'root' })).toBe(ROOT_TOKEN);
   });
 
-  it('uses the personality accent token for a personality that has one', () => {
-    for (const accent of ACCENTS) {
-      expect(nodeToken({ kind: 'personality', accent })).toBe(ACCENT_TOKEN[accent]);
-    }
-    expect(nodeToken({ kind: 'personality' })).toBe(KIND_STYLE.personality.token);
-  });
-
-  it('does not redefine KIND_STYLE in theme.ts', () => {
+  it('theme.ts reads the tables from kinds.ts, it does not redefine them', () => {
     const src = readFileSync(join(here, '../theme.ts'), 'utf8');
-    expect(src).not.toMatch(/const\s+KIND_STYLE\b/);
+    expect(src).not.toMatch(/const\s+SECTION_TOKEN\b/);
     expect(src).toMatch(/from '\.\/kinds'/);
   });
 });
@@ -79,8 +67,8 @@ describe('toSceneColors', () => {
     expect(c.edge).toBe(`value(${SCENE_ROLE_TOKENS.edge})`);
     expect(c.edgeFocus).toBe(`value(${SCENE_ROLE_TOKENS.edgeFocus})`);
     expect(c.label).toBe(`value(${SCENE_ROLE_TOKENS.label})`);
-    for (const kind of NODE_KINDS) expect(c.kinds[kind]).toBe(`value(${KIND_STYLE[kind].token})`);
-    for (const a of ACCENTS) expect(c.accents[a]).toBe(`value(${ACCENT_TOKEN[a]})`);
+    expect(c.root).toBe(`value(${ROOT_TOKEN})`);
+    for (const s of SECTION_IDS) expect(c.sections[s]).toBe(`value(${SECTION_TOKEN[s]})`);
   });
 
   it('trims what the reader returns (getPropertyValue keeps leading spaces)', () => {
@@ -124,10 +112,9 @@ describe('token drift against custom.css (CP-2, CP-7)', () => {
 
   const tokens = sceneTokenNames();
 
-  it('lists every role, kind and accent token', () => {
+  it('lists every role and section token', () => {
     for (const t of Object.values(SCENE_ROLE_TOKENS)) expect(tokens).toContain(t);
-    for (const k of NODE_KINDS) expect(tokens).toContain(KIND_STYLE[k].token);
-    for (const a of ACCENTS) expect(tokens).toContain(ACCENT_TOKEN[a]);
+    for (const s of SECTION_IDS) expect(tokens).toContain(SECTION_TOKEN[s]);
   });
 
   for (const mode of ['light', 'dark'] as const) {
@@ -162,31 +149,47 @@ describe('token drift against custom.css (CP-2, CP-7)', () => {
   });
 });
 
-describe('only personalities carry an accent colour (Q1, T4/T9)', () => {
-  it('no doc node uses --ethos-link, which is the researcher accent in dark mode', () => {
-    expect(KIND_STYLE.doc.token).not.toBe('--ethos-link');
-    expect(resolve('dark', '--ethos-link')).toBe(resolve('dark', ACCENT_TOKEN.researcher));
-  });
+describe('section colours are not personality accents (plan D8)', () => {
+  const accents = [
+    '--ethos-accent-researcher',
+    '--ethos-accent-engineer',
+    '--ethos-accent-reviewer',
+  ];
 
-  it('no non-personality kind resolves to an identity accent in either mode', () => {
+  it('no section resolves to a personality accent or the link colour, in either mode', () => {
     for (const mode of ['light', 'dark'] as const) {
-      const accents = new Set(
-        [...ACCENTS.map((a) => resolve(mode, ACCENT_TOKEN[a])), resolve(mode, '--ethos-link')].map(
-          (v) => v.toLowerCase(),
-        ),
+      const taken = new Set(
+        [...accents, '--ethos-link'].map((t) => resolve(mode, t).toLowerCase()),
       );
-      for (const kind of NODE_KINDS) {
-        if (kind === 'personality') continue;
-        const v = resolve(mode, KIND_STYLE[kind].token).toLowerCase();
-        expect(accents.has(v), `${kind} (${mode}) -> ${v}`).toBe(false);
+      for (const s of SECTION_IDS) {
+        const v = resolve(mode, SECTION_TOKEN[s]).toLowerCase();
+        expect(taken.has(v), `${s} (${mode}) -> ${v}`).toBe(false);
       }
     }
   });
 
-  it('every kind token is a neutral --ethos-text-* or --ethos-border-* token', () => {
-    for (const kind of NODE_KINDS) {
-      if (kind === 'personality') continue;
-      expect(KIND_STYLE[kind].token, kind).toMatch(/^--ethos-(text|border)-[a-z]+$/);
+  it('the seven sections are seven different colours in each mode', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const values = SECTION_IDS.map((s) => resolve(mode, SECTION_TOKEN[s]).toLowerCase());
+      expect(new Set(values).size, mode).toBe(SECTION_IDS.length);
+    }
+  });
+
+  it('each section colour reads as text on the page background: 4.5:1 or more', () => {
+    const lum = (hex: string) => {
+      const c = parseColor(hex).map((v) => {
+        const x = v / 255;
+        return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * (c[0] ?? 0) + 0.7152 * (c[1] ?? 0) + 0.0722 * (c[2] ?? 0);
+    };
+    for (const mode of ['light', 'dark'] as const) {
+      const bg = lum(resolve(mode, '--ethos-bg-base'));
+      for (const s of SECTION_IDS) {
+        const fg = lum(resolve(mode, SECTION_TOKEN[s]));
+        const ratio = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+        expect(ratio, `${s} (${mode})`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 });

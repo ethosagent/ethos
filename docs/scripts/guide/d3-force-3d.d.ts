@@ -5,9 +5,16 @@ declare module 'd3-force-3d' {
     x?: number;
     y?: number;
     z?: number;
+    /** A fixed position: the simulation never moves this coordinate. */
+    fx?: number | null;
+    fy?: number | null;
+    fz?: number | null;
   }
   export interface Force {
     strength(value: number | ((n: never) => number)): this;
+  }
+  export interface ManyBodyForce extends Force {
+    distanceMax(value: number): this;
   }
   export interface LinkForce<N, L> extends Force {
     id(fn: (n: N) => string): this;
@@ -26,7 +33,7 @@ declare module 'd3-force-3d' {
     numDimensions?: number,
   ): Simulation<N>;
   export function forceLink<N extends SimNode, L>(links?: L[]): LinkForce<N, L>;
-  export function forceManyBody(): Force;
+  export function forceManyBody(): ManyBodyForce;
   export function forceCollide<N extends SimNode>(radius: number | ((n: N) => number)): Force;
   export function forceX(value: number | ((n: never) => number)): Force;
   export function forceY(value: number | ((n: never) => number)): Force;

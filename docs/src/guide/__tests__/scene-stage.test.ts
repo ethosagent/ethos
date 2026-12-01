@@ -5,11 +5,11 @@ import { GRAPH } from './graph-fixture';
 
 describe('edgeHoverText (CP-20)', () => {
   it('shows both titles, the outgoing label and the why', () => {
-    const e = GRAPH.edges.find((x) => x.kind === 'depends-on');
-    if (!e) throw new Error('fixture has no depends-on edge');
+    const e = GRAPH.edges.find((x) => x.kind === 'connects');
+    if (!e) throw new Error('fixture has no connects edge');
     const title = (id: string) => GRAPH.nodes.find((n) => n.id === id)?.title;
     expect(edgeHoverText(GRAPH, e)).toBe(
-      `${title(e.source)} → ${title(e.target)} · Depends on: ${e.why}`,
+      `${title(e.source)} → ${title(e.target)} · Connected sections: ${e.why}`,
     );
   });
 

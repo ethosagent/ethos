@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { Graph, GraphNode, NodeKind } from '../../src/guide/schema';
-import { nodeRadius } from '../../src/guide/spatial';
+import { ROOT_ID, SECTION_IDS, sectionNodeId } from '../../src/guide/kinds';
+import type { Graph } from '../../src/guide/schema';
+import { clusterStats, HUB_RING_RADIUS, hubAnchor, nodeRadius } from '../../src/guide/spatial';
 import { build } from '../guide/build';
 import { layout } from '../guide/layout';
-import { sampleSources } from './fixtures';
+import { concept, sampleSources } from './fixtures';
 
 function overlaps(g: Graph): string[] {
   const out: string[] = [];
@@ -17,48 +18,57 @@ function overlaps(g: Graph): string[] {
   return out;
 }
 
-/** A hub with many spokes of mixed kinds: the worst case for the collide force. */
-function dense(): Graph {
-  const kinds: NodeKind[] = ['package', 'extension', 'tool', 'doc', 'concept', 'layer'];
-  const node = (id: string, kind: NodeKind, weight: number): GraphNode => ({
-    id,
-    kind,
-    title: id,
-    summary: id,
-    body: '',
-    docs: null,
-    links: [],
-    meta: [],
-    origin: 'generated',
-    x: 0,
-    y: 0,
-    z: 0,
-    weight,
-  });
-  const nodes = [node('hub', 'package', 30)];
-  const edges: Graph['edges'] = [];
-  for (let i = 0; i < 30; i++) {
-    const id = `spoke-${String(i).padStart(2, '0')}`;
-    nodes.push(node(id, kinds[i % kinds.length] ?? 'tool', 1 + (i % 5)));
-    edges.push({ source: 'hub', target: id, kind: 'depends-on', why: 'x' });
+/** The fixture with a crowded section (eight concepts in loop), all linked across sections. */
+function crowded(): Graph {
+  const s = sampleSources();
+  const loop = s.config.sections.find((x) => x.id === 'loop');
+  for (let i = 0; i < 8; i++) {
+    const id = `extra-${i}`;
+    s.authored.push(concept(id, { related: [{ to: 'kernel', why: 'pulls across' }] }));
+    loop?.members.push(id);
   }
-  return {
-    version: 2,
-    nodes,
-    edges,
-    tour: { chapters: [], steps: [] },
-    bounds: { x: [0, 0], y: [0, 0], z: [0, 0] },
-  };
+  return layout(build(s));
 }
 
-describe('B4 layout collides at the drawn radius', () => {
-  it('no two nodes of the fixture graph overlap', () => {
-    expect(overlaps(layout(build(sampleSources())))).toEqual([]);
+describe('layout (plan D8)', () => {
+  const g = layout(build(sampleSources()));
+  const at = (id: string) => g.nodes.find((n) => n.id === id);
+
+  it('pins the root at the centre and each hub on its ring anchor', () => {
+    expect(at(ROOT_ID)).toMatchObject({ x: 0, y: 0, z: 0 });
+    for (const s of SECTION_IDS) {
+      const hub = at(sectionNodeId(s));
+      expect(hub && { x: hub.x, y: hub.y, z: hub.z }).toEqual(hubAnchor(s));
+    }
   });
-  it('no two nodes of a dense hub overlap', () => {
-    expect(overlaps(layout(dense()))).toEqual([]);
+  it('spaces the hubs evenly on the ring, section 01 at the top', () => {
+    expect(hubAnchor('start')).toEqual({ x: 0, y: HUB_RING_RADIUS, z: 50 });
+    const d = (a: (typeof SECTION_IDS)[number], b: (typeof SECTION_IDS)[number]) => {
+      const p = hubAnchor(a);
+      const q = hubAnchor(b);
+      return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+    };
+    expect(d('start', 'personality')).toBeGreaterThan(250);
+  });
+  it('keeps every section cluster apart: hubs at least 4 cluster radii from each other', () => {
+    for (const graph of [g, crowded()]) {
+      const stats = clusterStats(graph);
+      expect(stats.separated).toBe(true);
+      expect(stats.minHubDistance).toBeGreaterThanOrEqual(4 * stats.maxClusterRadius);
+    }
+  });
+  it('keeps each concept near its own hub, even when it links across sections', () => {
+    for (const n of crowded().nodes) {
+      if (n.kind !== 'concept' || n.section === undefined) continue;
+      const hub = hubAnchor(n.section);
+      expect(Math.hypot(n.x - hub.x, n.y - hub.y, n.z - hub.z)).toBeLessThan(65);
+    }
+  });
+  it('no two meshes overlap', () => {
+    expect(overlaps(g)).toEqual([]);
+    expect(overlaps(crowded())).toEqual([]);
   });
   it('stays deterministic', () => {
-    expect(layout(dense())).toEqual(layout(dense()));
+    expect(crowded()).toEqual(crowded());
   });
 });

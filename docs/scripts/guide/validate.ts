@@ -1,8 +1,6 @@
 // V1–V15. Each check throws GuideValidationError naming the check, the node or step, and the fix.
-// Nothing here trims or repairs. A breach by CURATED input (concepts, allowlisted tools, docs,
-// personalities and extensions, the tour) fails the build. A breach by GENERATED nodes (packages,
-// apps, layers, families) is a warning: the monorepo grows without asking the guide, so those caps
-// must not fail core CI (plan D4). Warnings are returned, printed once by generate-guide.ts.
+// Nothing here trims or repairs: every node is curated (docs/guide/), so every breach fails
+// `pnpm --filter docs generate:guide`.
 import {
   GITHUB_PREFIX,
   type Graph,
@@ -10,6 +8,7 @@ import {
   GraphSchema,
   isReservedId,
   type NodeKind,
+  SECTION_IDS,
 } from '../../src/guide/schema';
 import { tourWords, WORDS_PER_MINUTE } from '../../src/guide/tour';
 import type { GuideSources } from './build';
@@ -23,60 +22,22 @@ export class GuideValidationError extends Error {
   }
 }
 
-/** Collects a non-fatal finding. Every message names the file and constant to change. */
-export type Warn = (message: string) => void;
-
 export interface Check {
   id: string;
-  run(graph: Graph, sources: GuideSources, warn?: Warn): void;
+  run(graph: Graph, sources: GuideSources): void;
 }
 
-/** Kinds the generator derives from the workspace; their caps warn instead of throwing. */
-const GENERATED_KINDS: readonly NodeKind[] = ['package', 'app', 'layer', 'extension-family'];
-
 /** Edit these in this file (docs/scripts/guide/validate.ts). */
-const CAPS = { nodes: 160, edges: 400, degree: 30 } as const;
-/** Per-source caps from D4. */
-const KIND_CAPS: {
-  label: string;
-  kinds: NodeKind[];
-  cap: number;
-  trim: string;
-  /** Generated from the workspace: a breach warns (see GENERATED_KINDS). */
-  generated?: true;
-}[] = [
-  { label: 'layer', kinds: ['layer'], cap: 12, trim: 'archcheck layers' },
-  {
-    label: 'package and app',
-    kinds: ['package', 'app'],
-    cap: 40,
-    trim: 'workspace packages',
-    generated: true,
-  },
-  {
-    label: 'extension and family',
-    kinds: ['extension', 'extension-family'],
-    cap: 30,
-    trim: 'guide.config.yaml extensions:',
-  },
-  {
-    label: 'personality',
-    kinds: ['personality'],
-    cap: 3,
-    trim: 'guide.config.yaml personalities:',
-  },
-  { label: 'tool', kinds: ['tool'], cap: 12, trim: 'guide.config.yaml tools:' },
-  { label: 'doc', kinds: ['doc'], cap: 40, trim: 'guide.config.yaml docs:' },
-  { label: 'concept', kinds: ['concept'], cap: 25, trim: 'docs/guide/nodes/' },
-];
-const DEP_EDGE_CAP = 250;
-const DOCS_REQUIRED: NodeKind[] = ['concept', 'personality', 'layer', 'tool', 'doc'];
-
-/** build.ts falls back to this when a package.json has no description. */
-const PLACEHOLDER_SUMMARY = 'Workspace package in';
+export const CAPS = { nodes: 40, edges: 120, degree: 30, concepts: 30 } as const;
+/** The tour: a short walk, start here then each section in order. */
+export const TOUR_STEPS = { min: 8, max: 12 } as const;
+export const TOUR_MINUTES = { min: 2, max: 10 } as const;
+const DOCS_REQUIRED: NodeKind[] = ['root', 'concept'];
+const CONFIG = 'docs/guide/guide.config.yaml';
 
 const squash = (t: string) => t.replace(/\s+/g, ' ').trim();
 const stripFragment = (href: string) => href.split('#')[0] ?? href;
+const inlineLinks = (text: string) => [...text.matchAll(/\]\(([^)]*)\)/g)].map((m) => m[1] ?? '');
 
 function nodeHrefs(n: GraphNode): { where: string; href: string }[] {
   const out: { where: string; href: string }[] = [];
@@ -84,7 +45,12 @@ function nodeHrefs(n: GraphNode): { where: string; href: string }[] {
   for (const l of n.links) out.push({ where: 'links', href: l.href });
   if (n.source) out.push({ where: 'source', href: n.source.href });
   if (n.snippet) out.push({ where: 'snippet.from', href: n.snippet.from });
-  for (const m of n.body.matchAll(/\]\(([^)]*)\)/g)) out.push({ where: 'body', href: m[1] ?? '' });
+  for (const w of n.where) out.push({ where: 'where', href: w.href });
+  for (const href of inlineLinks(n.body)) out.push({ where: 'body', href });
+  for (const href of inlineLinks(n.lead)) out.push({ where: 'lead', href });
+  for (const t of n.terms ?? []) {
+    for (const href of inlineLinks(t.text)) out.push({ where: `term "${t.term}"`, href });
+  }
   return out;
 }
 
@@ -106,9 +72,20 @@ export const CHECKS: Check[] = [
     id: 'V2',
     run(g) {
       const seen = new Set<string>();
+      const titles = new Map<string, string>();
       for (const n of g.nodes) {
         if (seen.has(n.id)) throw new GuideValidationError('V2', `duplicate node id "${n.id}"`);
         seen.add(n.id);
+        // Search, labels and the glossary match on titles: two nodes must not share one.
+        const key = n.title.toLowerCase();
+        const other = titles.get(key);
+        if (other !== undefined) {
+          throw new GuideValidationError(
+            'V2',
+            `nodes "${other}" and "${n.id}" share the title "${n.title}"; rename one`,
+          );
+        }
+        titles.set(key, n.id);
       }
     },
   },
@@ -123,8 +100,18 @@ export const CHECKS: Check[] = [
           if (!ids.has(end))
             throw new GuideValidationError(
               'V3',
-              `edge ${label} names "${end}", which is not a node`,
+              `edge ${label} names "${end}", which is not a node (fix \`related:\` in docs/guide/nodes/)`,
             );
+        }
+      }
+      for (const n of g.nodes) {
+        for (const t of n.terms ?? []) {
+          if (t.see !== undefined && !ids.has(t.see)) {
+            throw new GuideValidationError(
+              'V3',
+              `node "${n.id}" term "${t.term}" points at "${t.see}", which is not a node`,
+            );
+          }
         }
       }
     },
@@ -137,7 +124,7 @@ export const CHECKS: Check[] = [
         if (!linked.has(n.id)) {
           throw new GuideValidationError(
             'V4',
-            `node "${n.id}" (${n.kind}) has no edges; link it from a concept or drop it from the allowlist`,
+            `node "${n.id}" (${n.kind}) has no edges; list it under a section in ${CONFIG}`,
           );
         }
       }
@@ -166,17 +153,17 @@ export const CHECKS: Check[] = [
           );
       }
       const n = g.tour.steps.length;
-      if (n < 20 || n > 30) {
+      if (n < TOUR_STEPS.min || n > TOUR_STEPS.max) {
         throw new GuideValidationError(
           'V5',
-          `the tour has ${n} steps; it needs 20 to 30 (docs/guide/tour.yaml)`,
+          `the tour has ${n} steps; it needs ${TOUR_STEPS.min} to ${TOUR_STEPS.max} (docs/guide/tour.yaml)`,
         );
       }
       const m = tourWords(g, 0) / WORDS_PER_MINUTE;
-      if (m < 12 || m > 18) {
+      if (m < TOUR_MINUTES.min || m > TOUR_MINUTES.max) {
         throw new GuideValidationError(
           'V5',
-          `the tour reads in ${m.toFixed(1)} minutes at ${WORDS_PER_MINUTE} wpm; it needs 12 to 18`,
+          `the tour reads in ${m.toFixed(1)} minutes at ${WORDS_PER_MINUTE} wpm; it needs ${TOUR_MINUTES.min} to ${TOUR_MINUTES.max}`,
         );
       }
     },
@@ -203,8 +190,7 @@ export const CHECKS: Check[] = [
       for (const n of g.nodes)
         for (const h of nodeHrefs(n)) check(`node "${n.id}"`, h.where, h.href);
       for (const [i, st] of g.tour.steps.entries()) {
-        for (const m of st.text.matchAll(/\]\(([^)]*)\)/g))
-          check(`tour step ${i + 1}`, 'text', m[1] ?? '');
+        for (const href of inlineLinks(st.text)) check(`tour step ${i + 1}`, 'text', href);
       }
     },
   },
@@ -219,96 +205,93 @@ export const CHECKS: Check[] = [
   },
   {
     id: 'V8',
-    run(g, _s, warn = () => undefined) {
+    run(g) {
+      const at = 'docs/scripts/guide/validate.ts';
       if (g.nodes.length > CAPS.nodes) {
         throw new GuideValidationError(
           'V8',
-          `nodes: ${g.nodes.length} exceeds the cap of ${CAPS.nodes} (CAPS.nodes in docs/scripts/guide/validate.ts); trim an allowlist in docs/guide/guide.config.yaml`,
+          `nodes: ${g.nodes.length} exceeds the cap of ${CAPS.nodes} (CAPS.nodes in ${at})`,
         );
       }
       if (g.edges.length > CAPS.edges) {
         throw new GuideValidationError(
           'V8',
-          `edges: ${g.edges.length} exceeds the cap of ${CAPS.edges} (CAPS.edges in docs/scripts/guide/validate.ts); trim an allowlist or authored edges`,
+          `edges: ${g.edges.length} exceeds the cap of ${CAPS.edges} (CAPS.edges in ${at}); trim \`related:\` in docs/guide/nodes/`,
         );
       }
-      const kindOf = new Map(g.nodes.map((n) => [n.id, n.kind]));
+      const concepts = g.nodes.filter((n) => n.kind === 'concept').length;
+      if (concepts > CAPS.concepts) {
+        throw new GuideValidationError(
+          'V8',
+          `concept nodes: ${concepts} exceeds the cap of ${CAPS.concepts} (CAPS.concepts in ${at})`,
+        );
+      }
       const degree = new Map<string, number>();
       for (const e of g.edges) {
         degree.set(e.source, (degree.get(e.source) ?? 0) + 1);
         degree.set(e.target, (degree.get(e.target) ?? 0) + 1);
       }
       for (const [id, d] of [...degree.entries()].sort()) {
-        if (d <= CAPS.degree) continue;
-        const kind = kindOf.get(id);
-        if (kind !== undefined && GENERATED_KINDS.includes(kind)) {
-          warn(
-            `${id} ${d} links (cap ${CAPS.degree}; CAPS.degree in docs/scripts/guide/validate.ts; the panel shows 12 rows and "show more")`,
+        if (d > CAPS.degree) {
+          throw new GuideValidationError(
+            'V8',
+            `node "${id}" has ${d} links; the cap is ${CAPS.degree} (CAPS.degree in ${at}); trim its \`related:\` in docs/guide/nodes/`,
           );
-          continue;
         }
-        throw new GuideValidationError(
-          'V8',
-          `node "${id}" has ${d} links; the cap is ${CAPS.degree} (CAPS.degree in docs/scripts/guide/validate.ts); trim its authored edges in docs/guide/nodes/ or guide.config.yaml`,
-        );
-      }
-      for (const c of KIND_CAPS) {
-        const count = g.nodes.filter((n) => c.kinds.includes(n.kind)).length;
-        if (count <= c.cap) continue;
-        if (c.generated) {
-          warn(
-            `${c.label} nodes ${count} (cap ${c.cap}; KIND_CAPS in docs/scripts/guide/validate.ts)`,
-          );
-          continue;
-        }
-        throw new GuideValidationError(
-          'V8',
-          `${c.label} nodes: ${count} exceeds the cap of ${c.cap} (KIND_CAPS in docs/scripts/guide/validate.ts); trim ${c.trim}`,
-        );
-      }
-      const deps = g.edges.filter((e) => e.kind === 'depends-on').length;
-      if (deps > DEP_EDGE_CAP) {
-        throw new GuideValidationError(
-          'V8',
-          `depends-on edges: ${deps} exceeds the cap of ${DEP_EDGE_CAP} (DEP_EDGE_CAP in docs/scripts/guide/validate.ts)`,
-        );
       }
     },
   },
   {
     id: 'V9',
     run(_g, s) {
-      const dirs = new Set(s.packages.map((p) => p.dir));
-      for (const e of s.config.extensions) {
-        if (!dirs.has(`extensions/${e}`))
-          throw new GuideValidationError(
-            'V9',
-            `allowlisted extension "${e}" has no extensions/${e}/package.json`,
-          );
+      const seen = new Set<string>();
+      for (const sec of s.config.sections) {
+        if (seen.has(sec.id))
+          throw new GuideValidationError('V9', `section "${sec.id}" appears twice in ${CONFIG}`);
+        seen.add(sec.id);
       }
-      const known = new Set(s.personalities.map((p) => p.id));
-      for (const p of s.config.personalities) {
-        if (!known.has(p))
-          throw new GuideValidationError(
-            'V9',
-            `allowlisted personality "${p}" has no extensions/personalities/data/${p}/`,
-          );
+      for (const id of SECTION_IDS) {
+        if (!seen.has(id))
+          throw new GuideValidationError('V9', `section "${id}" is missing from ${CONFIG}`);
       }
-      const inToolset = new Set(s.personalities.flatMap((p) => p.tools));
-      for (const t of s.config.tools) {
-        if (!inToolset.has(t.name))
-          throw new GuideValidationError(
-            'V9',
-            `allowlisted tool "${t.name}" is in no personality toolset.yaml`,
-          );
+      const concepts = new Set(s.authored.map((a) => a.id));
+      const home = new Map<string, string>();
+      for (const sec of s.config.sections) {
+        if (sec.members.length === 0) {
+          throw new GuideValidationError('V9', `section "${sec.id}" has no members in ${CONFIG}`);
+        }
+        for (const m of sec.members) {
+          if (!concepts.has(m)) {
+            throw new GuideValidationError(
+              'V9',
+              `section "${sec.id}" lists "${m}", which has no docs/guide/nodes/${m}.md`,
+            );
+          }
+          const other = home.get(m);
+          if (other !== undefined) {
+            throw new GuideValidationError(
+              'V9',
+              `concept "${m}" is in two sections ("${other}" and "${sec.id}"); keep it in one`,
+            );
+          }
+          home.set(m, sec.id);
+        }
       }
-      const routes = new Set(s.pages.map((p) => p.route));
-      for (const d of s.config.docs) {
-        if (!routes.has(d))
+      for (const a of s.authored) {
+        if (!home.has(a.id)) {
           throw new GuideValidationError(
             'V9',
-            `allowlisted doc "${d}" is not a page under docs/content`,
+            `concept "${a.id}" is in no section; add it to a section's members in ${CONFIG}`,
           );
+        }
+        for (const w of a.where) {
+          if (w.type === 'missing') {
+            throw new GuideValidationError(
+              'V9',
+              `concept "${a.id}" where-path "${w.path}" does not exist in the repo (docs/guide/nodes/${a.id}.md)`,
+            );
+          }
+        }
       }
     },
   },
@@ -421,24 +404,30 @@ export const CHECKS: Check[] = [
   {
     id: 'V15',
     run(g) {
-      // Runs in the docs build only (generate-guide.ts); no root test generates the real repo.
+      // The glossary: terms are unique, and a term named like a node links to that node.
+      const byTitle = new Map(g.nodes.map((n) => [n.title.toLowerCase(), n.id]));
       for (const n of g.nodes) {
-        if (!(n.kind === 'package' || n.kind === 'app' || n.kind === 'extension')) continue;
-        if (n.summary.startsWith(PLACEHOLDER_SUMMARY)) {
-          const dir = n.meta.find((m) => m.label === 'Dir')?.value;
-          throw new GuideValidationError(
-            'V15',
-            `${n.kind} node "${n.id}" has the placeholder summary "${n.summary}"; edit ${dir ? `${dir}/package.json` : 'its package.json'} and add a "description" field (one plain sentence, 160 characters or fewer)`,
-          );
+        const seen = new Set<string>();
+        for (const t of n.terms ?? []) {
+          const key = t.term.toLowerCase();
+          if (seen.has(key)) {
+            throw new GuideValidationError('V15', `node "${n.id}" defines "${t.term}" twice`);
+          }
+          seen.add(key);
+          const match = byTitle.get(key);
+          if (match !== undefined && match !== n.id && t.see !== match) {
+            throw new GuideValidationError(
+              'V15',
+              `node "${n.id}" term "${t.term}" has its own node; add \`see: ${match}\``,
+            );
+          }
         }
       }
     },
   },
 ];
 
-/** Runs V1..V15 in order and throws on the first failure. Returns the non-fatal warnings. */
-export function validate(graph: Graph, sources: GuideSources): string[] {
-  const warnings: string[] = [];
-  for (const c of CHECKS) c.run(graph, sources, (m) => warnings.push(m));
-  return warnings;
+/** Runs V1..V15 in order and throws on the first failure. */
+export function validate(graph: Graph, sources: GuideSources): void {
+  for (const c of CHECKS) c.run(graph, sources);
 }

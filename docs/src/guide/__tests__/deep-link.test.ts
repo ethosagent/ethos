@@ -25,7 +25,7 @@ describe('parseHash (SH-1, TR-7, CP-23)', () => {
   });
 
   it('treats GuideIndex page anchors as none, not as an unknown node', () => {
-    for (const h of ['#index', '#index-heading', '#kind-tool', '#kind-extension-family']) {
+    for (const h of ['#index', '#index-heading', '#tour-heading']) {
       expect(parseHash(h, GRAPH), h).toEqual({ kind: 'none' });
     }
     // The tour anchors still start the tour.

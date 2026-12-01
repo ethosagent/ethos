@@ -6,13 +6,13 @@
  *
  * Both are gitignored. Run via `pnpm --filter docs generate:guide`; `prebuild` and
  * `typecheck` run it first. The docs build is the only enforcer of the real repo (no root test
- * generates it). In validate.ts (V8) caps on curated input fail the build; caps on generated
- * nodes print as warnings in the summary line. Nothing is trimmed.
+ * generates it). Every V-check in validate.ts fails the build; nothing is trimmed.
  */
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Graph } from '../src/guide/schema';
+import { clusterStats } from '../src/guide/spatial';
 import { build } from './guide/build';
 import { collectSources } from './guide/collect';
 import { emitGraphTs, emitGuideMd, writeAtomic } from './guide/emit';
@@ -28,8 +28,6 @@ export interface GuideOutput {
   graph: Graph;
   graphTs: string;
   guideMd: string;
-  /** Non-fatal findings from validate.ts (generated nodes over a cap). */
-  warnings: string[];
 }
 
 /** Collect, build, lay out and validate. Every V-check runs; the first failure throws. */
@@ -40,16 +38,17 @@ export function generateGuide(repoRoot: string): GuideOutput {
   }
   const sources = collectSources(repoRoot);
   const graph = layout(build(sources));
-  const warnings = validate(graph, sources);
-  return { graph, graphTs: emitGraphTs(graph), guideMd: emitGuideMd(graph), warnings };
+  validate(graph, sources);
+  return { graph, graphTs: emitGraphTs(graph), guideMd: emitGuideMd(graph) };
 }
 
 function main(): void {
-  const { graph, graphTs, guideMd, warnings } = generateGuide(DEFAULT_ROOT);
+  const { graph, graphTs, guideMd } = generateGuide(DEFAULT_ROOT);
+  const { minHubDistance, maxClusterRadius } = clusterStats(graph);
   writeAtomic(join(DEFAULT_ROOT, 'docs/src/guide/generated/graph.ts'), graphTs);
   writeAtomic(join(DEFAULT_ROOT, 'docs/static/guide.md'), guideMd);
   console.log(
-    `[guide] ${graph.nodes.length} nodes, ${graph.edges.length} edges, ${graph.tour.chapters.length} chapters, ${graph.tour.steps.length} tour steps → src/guide/generated/graph.ts, static/guide.md · warnings: ${warnings.length === 0 ? 'none' : warnings.join('; ')}`,
+    `[guide] ${graph.nodes.length} nodes, ${graph.edges.length} edges, ${graph.tour.chapters.length} chapters, ${graph.tour.steps.length} tour steps → src/guide/generated/graph.ts, static/guide.md · hubs ${minHubDistance.toFixed(0)} apart, clusters <= ${maxClusterRadius.toFixed(0)} radius`,
   );
 }
 

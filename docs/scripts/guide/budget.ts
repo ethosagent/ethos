@@ -31,15 +31,15 @@ export const OTHER_ROUTE_MARKERS = [
 const SHARED_MARKERS = [
   ...THREE_MARKERS,
   'data-ethos-guide-graph',
-  'Every node, in text',
-  'Every kind is faded',
+  'Every section, in text',
+  'Click a section to focus it',
 ] as const;
 
 const SCENE_MARKERS = ['data-ethos-guide-graph', ...THREE_MARKERS] as const;
 // GuideIndex's heading, only in the route chunk (which also holds GRAPH).
-const ROUTE_MARKERS = ['Every node, in text'] as const;
+const ROUTE_MARKERS = ['Every section, in text'] as const;
 // Legend copy, only in the GuideApp (shell) chunk.
-const SHELL_MARKERS = ['Every kind is faded'] as const;
+const SHELL_MARKERS = ['Click a section to focus it'] as const;
 // The landing row added at T8.
 const LANDING_MARKERS = ['Open the map'] as const;
 

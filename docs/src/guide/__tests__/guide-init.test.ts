@@ -25,7 +25,7 @@ describe('initGuideState', () => {
   });
 
   it('opens a node from the hash on the first render (SH-1)', () => {
-    expect(initGuideState(GRAPH, '#researcher', WIDE).selected).toBe('researcher');
+    expect(initGuideState(GRAPH, '#section-loop', WIDE).selected).toBe('section-loop');
   });
 
   it('#tour-3 starts the tour at step 3 (TR-7)', () => {
@@ -51,34 +51,34 @@ describe('initGuideState', () => {
 describe('hash loop', () => {
   it('desiredHash: tour step, node, edge source, or nothing', () => {
     expect(desiredHash(stateAfter())).toBe('');
-    expect(desiredHash(stateAfter({ type: 'open', id: 'toolset' }))).toBe('#toolset');
+    expect(desiredHash(stateAfter({ type: 'open', id: 'memory' }))).toBe('#memory');
     expect(desiredHash(stateAfter({ type: 'tourStart', at: 1 }))).toBe('#tour-2');
-    const edge = { source: 'app-ethos', target: 'pkg-core', kind: 'depends-on' } as const;
-    expect(desiredHash(stateAfter({ type: 'openEdge', edge }))).toBe('#app-ethos');
+    const edge = { source: 'agent-loop', target: 'tools', kind: 'relates' } as const;
+    expect(desiredHash(stateAfter({ type: 'openEdge', edge }))).toBe('#agent-loop');
   });
 
   it('opening a node pushes, so browser Back walks the nodes (CP-14)', () => {
-    expect(hashToWrite('#toolset', '#agent-loop')).toBe('push');
-    expect(hashToWrite('#toolset', '')).toBe('push');
+    expect(hashToWrite('#memory', '#agent-loop')).toBe('push');
+    expect(hashToWrite('#memory', '')).toBe('push');
   });
 
   it('tour steps, a close and leaving the tour replace', () => {
     expect(hashToWrite('#tour-2', '#tour-1')).toBe('replace');
-    expect(hashToWrite('', '#toolset')).toBe('replace');
-    expect(hashToWrite('#toolset', '#tour-4')).toBe('replace');
+    expect(hashToWrite('', '#memory')).toBe('replace');
+    expect(hashToWrite('#memory', '#tour-4')).toBe('replace');
   });
 
   it('writes nothing when the bar already matches', () => {
-    expect(hashToWrite('#toolset', '#toolset')).toBeNull();
+    expect(hashToWrite('#memory', '#memory')).toBeNull();
   });
 
   it('our own write coming back as a location change is not re-read', () => {
-    expect(hashToRead('#toolset', '#toolset')).toBeNull();
+    expect(hashToRead('#memory', '#memory')).toBeNull();
     expect(hashToRead('#', '')).toBeNull();
   });
 
   it('a browser Back to another hash is read once', () => {
-    expect(hashToRead('#agent-loop', '#toolset')).toBe('#agent-loop');
+    expect(hashToRead('#agent-loop', '#memory')).toBe('#agent-loop');
   });
 
   it('an unknown id: the notice stays, the hash is replaced, and the clear is not re-read (D5)', () => {
@@ -103,20 +103,20 @@ describe('scene focus', () => {
     expect(none.dim.size).toBe(0);
     const hit = focusFor(GRAPH, stateAfter(), matchesFor(GRAPH, 'loop'));
     expect(hit.dim.has('agent-loop')).toBe(false);
-    expect(hit.dim.has('toolset')).toBe(true);
+    expect(hit.dim.has('memory')).toBe(true);
   });
 
   it('a tour step highlights its nodes and an open edge focuses both ends (CP-20, TR-3)', () => {
     const tour = focusFor(GRAPH, stateAfter({ type: 'tourStart', at: 2 }), undefined);
-    expect(tour.focus.has('tool-bash')).toBe(true);
-    expect(tour.focus.has('researcher')).toBe(true);
+    expect(tour.focus.has('tools')).toBe(true);
+    expect(tour.focus.has('memory')).toBe(true);
     const edge = stateAfter({
       type: 'openEdge',
-      edge: { source: 'app-ethos', target: 'pkg-core', kind: 'depends-on' },
+      edge: { source: 'agent-loop', target: 'tools', kind: 'relates' },
     });
     const focus = focusFor(GRAPH, edge, undefined);
-    expect(focus.focus.has('app-ethos')).toBe(true);
-    expect(focus.focus.has('pkg-core')).toBe(true);
+    expect(focus.focus.has('agent-loop')).toBe(true);
+    expect(focus.focus.has('tools')).toBe(true);
   });
 });
 
@@ -146,13 +146,10 @@ describe('tourBarProps', () => {
 
 describe('focus memo inputs', () => {
   it('a hover changes none of the fields GuideApp memoises focus on', () => {
-    const before = stateAfter(
-      { type: 'open', id: 'agent-loop' },
-      { type: 'toggleKind', kind: 'tool' },
-    );
-    const after = guideReducer(GRAPH, before, { type: 'hover', id: 'researcher' });
-    expect(after.hovered).toBe('researcher');
-    for (const key of ['selected', 'selectedEdge', 'depth', 'fadedKinds', 'tour'] as const) {
+    const before = stateAfter({ type: 'open', id: 'agent-loop' }, { type: 'setDepth', depth: 2 });
+    const after = guideReducer(GRAPH, before, { type: 'hover', id: 'section-loop' });
+    expect(after.hovered).toBe('section-loop');
+    for (const key of ['selected', 'selectedEdge', 'depth', 'tour'] as const) {
       expect(Object.is(after[key], before[key]), key).toBe(true);
     }
     expect(focusFor(GRAPH, after, undefined)).toEqual(focusFor(GRAPH, before, undefined));

@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  bridgeWidth,
   Disposer,
-  EDGE_LABEL_HIDDEN,
   EDGE_LABEL_MAX,
+  edgeClass,
   edgeColor,
   edgeLabelText,
   edgeState,
+  edgeTint,
   GEOMETRY_BUDGET,
   labelState,
   type MaterialKey,
@@ -14,16 +16,15 @@ import {
   nodeColor,
   nodeState,
   paintKey,
+  REST_FADE,
   recolor,
   SHAPES,
-  SLAB_HIT_PENALTY,
   scaleLineThreshold,
   shapeOf,
   shouldAnimate,
-  sinkBehindNodes,
   zoomedPosition,
 } from '../../components/Guide/scene-objects';
-import { KIND_STYLE, NODE_KINDS } from '../kinds';
+import { KIND_STYLE, NODE_KINDS, type SectionId } from '../kinds';
 import { focusSet } from '../neighbours';
 import { nodeRadius } from '../spatial';
 import { dim, type SceneColors } from '../theme';
@@ -37,18 +38,16 @@ const COLORS: SceneColors = {
   edge: '#3a3a3a',
   edgeFocus: '#9a9a98',
   label: '#e8e8e6',
-  kinds: {
-    concept: '#e8e8e6',
-    personality: '#e8e8e6',
-    layer: '#7e7e7d',
-    package: '#9a9a98',
-    app: '#9a9a98',
-    extension: '#9a9a98',
-    'extension-family': '#7e7e7d',
-    tool: '#9a9a98',
-    doc: '#7e7e7d',
+  root: '#e8e8e6',
+  sections: {
+    start: '#d4b26a',
+    personality: '#e38c66',
+    loop: '#74a8de',
+    models: '#5cbcae',
+    channels: '#9cc06a',
+    safety: '#e97a8d',
+    architecture: '#ab97d9',
   },
-  accents: { researcher: '#4a9eff', engineer: '#4ade80', reviewer: '#f59e0b' },
 };
 
 const byId = (id: string) => {
@@ -56,8 +55,14 @@ const byId = (id: string) => {
   if (!n) throw new Error(`fixture has no ${id}`);
   return n;
 };
+const edgeOf = (s: string, t: string) => {
+  const e = GRAPH.edges.find((x) => x.source === s && x.target === t);
+  if (!e) throw new Error(`fixture has no ${s} -> ${t}`);
+  return e;
+};
+const sectionOf = (id: string): SectionId | undefined => byId(id).section;
 
-describe('mesh mapping (CP-2: the mesh reads KIND_STYLE, like the badge and legend)', () => {
+describe('mesh mapping (CP-2, plan D8: the mesh wears the section colour, like the badge)', () => {
   it('every kind draws the KIND_STYLE shape', () => {
     for (const kind of NODE_KINDS) expect(shapeOf({ kind })).toBe(KIND_STYLE[kind].shape);
   });
@@ -66,137 +71,140 @@ describe('mesh mapping (CP-2: the mesh reads KIND_STYLE, like the badge and lege
     for (const n of NODES) expect(meshScale(n)).toBe(nodeRadius(n));
   });
 
-  it('only a personality paints with its accent; every other kind uses its kind tone', () => {
-    expect(paintKey(byId('researcher'))).toBe('accent:researcher');
-    expect(nodeColor(byId('researcher'), 'normal', COLORS)).toBe('#4a9eff');
-    for (const n of NODES.filter((x) => x.kind !== 'personality')) {
-      expect(paintKey(n)).toBe(`kind:${n.kind}`);
-      expect(nodeColor(n, 'normal', COLORS)).toBe(COLORS.kinds[n.kind]);
-    }
+  it('a concept and a hub paint with their section; the root with the neutral tone', () => {
+    expect(paintKey(byId('tools'))).toBe('section:models');
+    expect(nodeColor(byId('tools'), 'normal', COLORS)).toBe(COLORS.sections.models);
+    expect(nodeColor(byId('section-loop'), 'normal', COLORS)).toBe(COLORS.sections.loop);
+    expect(paintKey(byId('overview'))).toBe('root');
+    expect(nodeColor(byId('overview'), 'normal', COLORS)).toBe(COLORS.root);
   });
 
-  it('a dim node and a dim edge are blended 85% toward the background, not hidden (CP-7)', () => {
-    const pkg = byId('pkg-core');
-    expect(nodeColor(pkg, 'dim', COLORS)).toBe(dim(COLORS.kinds.package, COLORS.background, 0.85));
-    expect(edgeColor('dim', COLORS)).toBe(dim(COLORS.edge, COLORS.background, 0.85));
-    expect(edgeColor('normal', COLORS)).toBe(COLORS.edge);
-    expect(edgeColor('focus', COLORS)).toBe(COLORS.edgeFocus);
+  it('a dim node is blended 85% toward the background, not hidden (CP-7)', () => {
+    expect(nodeColor(byId('memory'), 'dim', COLORS)).toBe(
+      dim(COLORS.sections.loop, COLORS.background, 0.85),
+    );
   });
 
-  it('shares geometry: one per shape plus the edge line and the ring, within the smoke budget', () => {
+  it('shares geometry: one per shape plus the line, the rod and the ring, within the budget', () => {
     expect(new Set(SHAPES).size).toBe(SHAPES.length);
     expect(new Set(NODE_KINDS.map((k) => KIND_STYLE[k].shape))).toEqual(new Set(SHAPES));
-    expect(SHAPES.length + 2).toBeLessThanOrEqual(GEOMETRY_BUDGET);
-    expect(GEOMETRY_BUDGET).toBe(8);
+    expect(SHAPES.length + 3).toBeLessThanOrEqual(GEOMETRY_BUDGET);
+  });
+});
+
+describe('edge classes (plan D8: bridges on, cross-section concept links hidden at rest)', () => {
+  it('classifies connects as bridge, part-of as member, relates by section', () => {
+    expect(edgeClass(edgeOf('section-loop', 'section-models'), sectionOf)).toBe('bridge');
+    expect(edgeClass(edgeOf('memory', 'section-loop'), sectionOf)).toBe('member');
+    expect(edgeClass(edgeOf('agent-loop', 'memory'), sectionOf)).toBe('link');
+    expect(edgeClass(edgeOf('agent-loop', 'tools'), sectionOf)).toBe('cross');
+  });
+
+  it('tints a member edge with its section; every other edge is neutral', () => {
+    expect(edgeTint(edgeOf('memory', 'section-loop'), sectionOf)).toBe('loop');
+    expect(edgeTint(edgeOf('section-models', 'overview'), sectionOf)).toBe('models');
+    expect(edgeTint(edgeOf('agent-loop', 'memory'), sectionOf)).toBeNull();
+    expect(edgeTint(edgeOf('section-loop', 'section-models'), sectionOf)).toBeNull();
+  });
+
+  it('a resting member or link edge is faded toward the background; a bridge is not', () => {
+    expect(edgeColor('normal', 'member', 'loop', COLORS)).toBe(
+      dim(COLORS.sections.loop, COLORS.background, REST_FADE),
+    );
+    expect(edgeColor('normal', 'link', null, COLORS)).toBe(
+      dim(COLORS.edgeFocus, COLORS.background, REST_FADE),
+    );
+    expect(edgeColor('normal', 'bridge', null, COLORS)).toBe(COLORS.edgeFocus);
+    expect(edgeColor('focus', 'bridge', null, COLORS)).toBe(COLORS.label);
+    expect(edgeColor('focus', 'member', 'loop', COLORS)).toBe(COLORS.sections.loop);
+  });
+
+  it('a bridge rod is thicker for more concept links, and capped', () => {
+    expect(bridgeWidth(2)).toBeGreaterThan(bridgeWidth(1));
+    expect(bridgeWidth(40)).toBe(bridgeWidth(4));
   });
 });
 
 describe('focus, dim and labels follow focusSet (CP-7, NV-3, PF-1)', () => {
-  const selected = focusSet(GRAPH, 'pkg-core', 1, []);
+  const none = focusSet(GRAPH, null, 1);
+  const selected = focusSet(GRAPH, 'section-loop', 1);
 
-  it('node state comes from focusSet: focus, neighbour, dim', () => {
-    expect(nodeState('pkg-core', selected)).toBe('normal');
-    expect(nodeState('layer-core', selected)).toBe('normal');
-    expect(nodeState('researcher', selected)).toBe('dim');
-  });
-
-  it('with nothing selected and no search, nothing is dim', () => {
-    const none = focusSet(GRAPH, null, 1, []);
+  it('node state comes from focusSet', () => {
+    expect(nodeState('section-loop', selected)).toBe('normal');
+    expect(nodeState('memory', selected)).toBe('normal');
+    expect(nodeState('tools', selected)).toBe('dim');
     for (const n of NODES) expect(nodeState(n.id, none)).toBe('normal');
-    for (const e of GRAPH.edges) expect(edgeState(e, none)).toBe('normal');
   });
 
-  it('edges touching the focus are focus; every other edge is dim while selecting', () => {
+  it('at rest: every edge is normal except a cross-section concept link, which is hidden', () => {
     for (const e of GRAPH.edges) {
-      const touches = e.source === 'pkg-core' || e.target === 'pkg-core';
-      expect(edgeState(e, selected)).toBe(touches ? 'focus' : 'dim');
+      const cls = edgeClass(e, sectionOf);
+      expect(edgeState(e, none, cls)).toBe(cls === 'cross' ? 'hidden' : 'normal');
     }
   });
 
-  it('search dimming (no selection): an edge is dim when either end is dim', () => {
-    const search = focusSet(GRAPH, null, 1, [], [], new Set(['pkg-core', 'app-ethos']));
-    const shown = GRAPH.edges.find((e) => e.source === 'app-ethos' && e.target === 'pkg-core');
-    const hidden = GRAPH.edges.find((e) => e.source === 'researcher');
-    if (!shown || !hidden) throw new Error('fixture edges missing');
-    expect(edgeState(shown, search)).toBe('normal');
-    expect(edgeState(hidden, search)).toBe('dim');
+  it('a cross-section link shows (as focus) once one of its ends is focused', () => {
+    const cross = edgeOf('agent-loop', 'tools');
+    expect(edgeState(cross, focusSet(GRAPH, 'tools', 1), 'cross')).toBe('focus');
+    expect(edgeState(cross, selected, 'cross')).toBe('hidden');
   });
 
-  it('labels: focus and neighbours shown, degree >= 6 shown, others hidden, hovered always', () => {
-    const none = focusSet(GRAPH, null, 1, []);
-    expect(labelState(byId('pkg-core'), none, null)).toBe('normal'); // weight 6
-    expect(labelState(byId('toolset'), none, null)).toBe('hidden');
-    expect(labelState(byId('toolset'), none, 'toolset')).toBe('focus');
-    expect(labelState(byId('pkg-core'), selected, null)).toBe('focus');
-    expect(labelState(byId('layer-core'), selected, null)).toBe('normal');
-    expect(labelState(byId('researcher'), selected, null)).toBe('hidden');
-    expect(labelState(byId('researcher'), selected, 'researcher')).toBe('focus');
+  it('while selecting: edges touching the focus are focus; the others dim', () => {
+    for (const e of GRAPH.edges) {
+      const cls = edgeClass(e, sectionOf);
+      const touches = e.source === 'section-loop' || e.target === 'section-loop';
+      expect(edgeState(e, selected, cls)).toBe(
+        touches ? 'focus' : cls === 'cross' ? 'hidden' : 'dim',
+      );
+    }
   });
 
-  it('a dim high-degree node keeps a muted label so the map stays readable', () => {
-    const other = focusSet(GRAPH, 'researcher', 1, []);
-    expect(labelState(byId('pkg-core'), other, null)).toBe('dim');
+  it('labels: hubs and the root always on; a concept only when hovered, focused or a neighbour', () => {
+    expect(labelState(byId('section-loop'), none, null)).toBe('normal');
+    expect(labelState(byId('overview'), none, null)).toBe('normal');
+    expect(labelState(byId('tools'), none, null)).toBe('hidden');
+    expect(labelState(byId('tools'), none, 'tools')).toBe('focus');
+    // Selecting a section labels its members.
+    expect(labelState(byId('memory'), selected, null)).toBe('normal');
+    expect(labelState(byId('section-loop'), selected, null)).toBe('focus');
+    expect(labelState(byId('tools'), selected, null)).toBe('hidden');
+    // A dim hub keeps a muted label so the ring stays readable.
+    expect(labelState(byId('section-models'), focusSet(GRAPH, 'memory', 1), null)).toBe('dim');
   });
 });
 
-describe('edge labels appear only on the selected node edges (G1 ruling, CP-7)', () => {
-  const dep = GRAPH.edges.find((e) => e.source === 'app-ethos' && e.target === 'pkg-core');
-  const rel = GRAPH.edges.find((e) => e.kind === 'relates');
-  if (!dep || !rel) throw new Error('fixture edges missing');
+describe('edge labels (G1 ruling, CP-7)', () => {
+  const member = edgeOf('memory', 'section-loop');
+  const bridge = edgeOf('section-loop', 'section-models');
 
   it('is direction-aware relative to the selected node', () => {
-    expect(edgeLabelText(dep, 'app-ethos')).toBe('Depends on');
-    expect(edgeLabelText(dep, 'pkg-core')).toBe('Used by');
-    expect(edgeLabelText(rel, 'toolset')).toBe('Related');
+    expect(edgeLabelText(member, 'memory')).toBe('Part of');
+    expect(edgeLabelText(member, 'section-loop')).toBe('Contains');
+    expect(edgeLabelText(edgeOf('agent-loop', 'tools'), 'tools')).toBe('Related');
   });
 
   it('is hidden with no selection or on an edge that does not touch it', () => {
-    expect(edgeLabelText(dep, null)).toBe(EDGE_LABEL_HIDDEN);
-    expect(edgeLabelText(dep, 'researcher')).toBe(EDGE_LABEL_HIDDEN);
+    expect(edgeLabelText(member, null)).toBe(null);
+    expect(edgeLabelText(member, 'tools')).toBe(null);
   });
-});
 
-describe('edge labels on a crowded node show on hover only (T9)', () => {
-  const dep = GRAPH.edges.find((e) => e.source === 'app-ethos' && e.target === 'pkg-core');
-  const other = GRAPH.edges.find((e) => e !== dep && e.target === 'pkg-core');
-  if (!dep) throw new Error('fixture edge missing');
-
-  it('at 12 links or fewer every edge of the selected node keeps its label', () => {
-    expect(edgeLabelText(dep, 'pkg-core', { links: EDGE_LABEL_MAX, hovered: null })).toBe(
-      'Used by',
+  it('a bridge says how many concept links it stands for, hovered or on the open hub', () => {
+    expect(edgeLabelText(bridge, null, { links: 0, hovered: bridge })).toBe(
+      'Connected · 1 concept link',
     );
-    expect(edgeLabelText(dep, 'pkg-core', { links: 3, hovered: other ?? null })).toBe('Used by');
+    expect(edgeLabelText({ ...bridge, weight: 3 }, 'section-models')).toBe(
+      'Connected · 3 concept links',
+    );
+    expect(edgeLabelText({ ...bridge, weight: 3 }, null, { links: 0, hovered: null })).toBe(null);
   });
 
-  it('above 12 links only the hovered edge is labelled', () => {
+  it('above 12 links on the selected node, only the hovered edge is labelled (T9)', () => {
     const crowd = { links: EDGE_LABEL_MAX + 1, hovered: null };
-    expect(edgeLabelText(dep, 'pkg-core', crowd)).toBe(EDGE_LABEL_HIDDEN);
-    expect(edgeLabelText(dep, 'pkg-core', { ...crowd, hovered: dep })).toBe('Used by');
-    if (other)
-      expect(edgeLabelText(dep, 'pkg-core', { ...crowd, hovered: other })).toBe(EDGE_LABEL_HIDDEN);
-  });
-});
-
-describe('a layer slab never takes a click meant for a node (T9)', () => {
-  type Hit = { distance: number };
-  const hit = (distance: number): Hit => ({ distance });
-  const run = (intersects: Hit[], added: Hit) =>
-    sinkBehindNodes((_r, out) => {
-      out.push(added as never);
-    })({} as never, intersects as never);
-
-  it('sorts a nearer slab hit behind a farther node hit', () => {
-    const intersects = [hit(9)];
-    run(intersects, hit(2));
-    intersects.sort((a, b) => a.distance - b.distance);
-    expect(intersects.map((h) => h.distance)).toEqual([9, 2 + SLAB_HIT_PENALTY]);
-  });
-
-  it('only moves the hits the slab added, and the slab still wins when alone', () => {
-    const intersects = [hit(5)];
-    run(intersects, hit(1));
-    expect(intersects[0]?.distance).toBe(5);
-    expect(intersects[1]?.distance).toBe(1 + SLAB_HIT_PENALTY);
+    expect(edgeLabelText(member, 'memory', crowd)).toBe(null);
+    expect(edgeLabelText(member, 'memory', { ...crowd, hovered: member })).toBe('Part of');
+    expect(edgeLabelText(member, 'memory', { links: EDGE_LABEL_MAX, hovered: null })).toBe(
+      'Part of',
+    );
   });
 });
 
@@ -205,9 +213,10 @@ describe('colour application: GuideApp computes, Scene3D applies (G1 ruling)', (
 
   it('recolor sets every shared material from the given colours, creating nothing', () => {
     const entries: { key: MaterialKey; material: ReturnType<typeof fake> }[] = [
-      { key: { role: 'node', paint: byId('researcher'), state: 'normal' }, material: fake() },
-      { key: { role: 'node', paint: byId('pkg-core'), state: 'dim' }, material: fake() },
-      { key: { role: 'edge', state: 'focus' }, material: fake() },
+      { key: { role: 'node', paint: byId('tools'), state: 'normal' }, material: fake() },
+      { key: { role: 'node', paint: byId('overview'), state: 'dim' }, material: fake() },
+      { key: { role: 'edge', cls: 'bridge', tint: null, state: 'focus' }, material: fake() },
+      { key: { role: 'edge', cls: 'member', tint: 'loop', state: 'dim' }, material: fake() },
       { key: { role: 'ring' }, material: fake() },
     ];
     recolor(entries, COLORS);
@@ -219,10 +228,10 @@ describe('colour application: GuideApp computes, Scene3D applies (G1 ruling)', (
   });
 
   it('a theme flip changes the colours in place', () => {
-    const light: SceneColors = { ...COLORS, background: '#fafaf7', edge: '#d0d0cc' };
+    const light: SceneColors = { ...COLORS, background: '#fafaf7', edgeFocus: '#585857' };
     const m = fake();
-    recolor([{ key: { role: 'edge', state: 'dim' }, material: m }], light);
-    expect(m.color.set).toHaveBeenCalledWith(dim('#d0d0cc', '#fafaf7', 0.85));
+    recolor([{ key: { role: 'edge', cls: 'link', tint: null, state: 'dim' }, material: m }], light);
+    expect(m.color.set).toHaveBeenCalledWith(dim('#585857', '#fafaf7', 0.9));
   });
 });
 

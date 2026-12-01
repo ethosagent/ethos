@@ -1,15 +1,16 @@
-import { ACCENT_TOKEN, ACCENTS, type Accent, KIND_STYLE, NODE_KINDS, type NodeKind } from './kinds';
+import { ROOT_TOKEN, SECTION_IDS, SECTION_TOKEN, type SectionId } from './kinds';
 
-// Scene colours (D5 "Theme"). three.js does not read CSS, so the scene asks an injected
-// reader for each token's value. custom.css stays the only place a colour is written;
-// no hex literal lives here. KIND_STYLE is imported, never redefined.
+// Scene colours (D5 "Theme", plan D8). three.js does not read CSS, so the scene asks an injected
+// reader for each token's value. custom.css stays the only place a colour is written; no hex
+// literal lives here. Nodes wear their section's colour; the root wears the primary text tone.
 
-/** Scene roles that are not a node kind or an accent. */
+/** Scene roles that are not a section. */
 export const SCENE_ROLE_TOKENS = {
   background: '--ethos-bg-base',
   edge: '--ethos-border-strong',
   edgeFocus: '--ethos-text-secondary',
   label: '--ethos-text-primary',
+  root: ROOT_TOKEN,
 } as const;
 
 export interface SceneColors {
@@ -17,32 +18,15 @@ export interface SceneColors {
   edge: string;
   edgeFocus: string;
   label: string;
-  kinds: Record<NodeKind, string>;
-  accents: Record<Accent, string>;
-}
-
-/** The CSS token a node is drawn with: its accent for a personality, else its kind's token. */
-export function nodeToken(node: { kind: NodeKind; accent?: Accent | undefined }): string {
-  if (node.kind === 'personality' && node.accent !== undefined) return ACCENT_TOKEN[node.accent];
-  return KIND_STYLE[node.kind].token;
+  root: string;
+  sections: Record<SectionId, string>;
 }
 
 /** Every token name the scene reads, once each. The drift test checks them against custom.css. */
 export function sceneTokenNames(): string[] {
   return [
-    ...new Set([
-      ...Object.values(SCENE_ROLE_TOKENS),
-      ...NODE_KINDS.map((k) => KIND_STYLE[k].token),
-      ...ACCENTS.map((a) => ACCENT_TOKEN[a]),
-    ]),
+    ...new Set([...Object.values(SCENE_ROLE_TOKENS), ...SECTION_IDS.map((s) => SECTION_TOKEN[s])]),
   ];
-}
-
-function record<K extends string>(keys: readonly K[], value: (k: K) => string): Record<K, string> {
-  const out: Partial<Record<K, string>> = {};
-  for (const k of keys) out[k] = value(k);
-  // Every key was assigned in the loop above.
-  return out as Record<K, string>;
 }
 
 /** In the browser, `read` is `(n) => getComputedStyle(document.documentElement).getPropertyValue(n)`. */
@@ -52,13 +36,16 @@ export function toSceneColors(read: (token: string) => string): SceneColors {
     if (value === '') throw new Error(`Theme token ${token} has no value`);
     return value;
   };
+  const sections: Partial<Record<SectionId, string>> = {};
+  for (const s of SECTION_IDS) sections[s] = get(SECTION_TOKEN[s]);
   return {
     background: get(SCENE_ROLE_TOKENS.background),
     edge: get(SCENE_ROLE_TOKENS.edge),
     edgeFocus: get(SCENE_ROLE_TOKENS.edgeFocus),
     label: get(SCENE_ROLE_TOKENS.label),
-    kinds: record(NODE_KINDS, (k) => get(KIND_STYLE[k].token)),
-    accents: record(ACCENTS, (a) => get(ACCENT_TOKEN[a])),
+    root: get(SCENE_ROLE_TOKENS.root),
+    // Every section was assigned in the loop above.
+    sections: sections as Record<SectionId, string>,
   };
 }
 

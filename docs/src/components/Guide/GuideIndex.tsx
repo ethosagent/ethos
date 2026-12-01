@@ -1,16 +1,27 @@
-import { type ComponentType, Fragment, type ReactNode } from 'react';
-import { KIND_ORDER, KIND_STYLE } from '../../guide/kinds';
-import { renderMarkdownLite } from '../../guide/markdown-lite';
-import { groupNeighbours, type NeighbourGroup } from '../../guide/neighbours';
-import { DOCS_EMPTY_TEXT } from '../../guide/panel-model';
+import type { ComponentType, ReactNode } from 'react';
+import { isHub } from '../../guide/kinds';
+import { renderInlineMarkdown, renderMarkdownLite } from '../../guide/markdown-lite';
+import type { NeighbourGroup } from '../../guide/neighbours';
+import { connections, panelNeighbours } from '../../guide/panel-model';
 import type { Graph, GraphNode } from '../../guide/schema';
+import {
+  badgeLabel,
+  displayTitle,
+  membersLabel,
+  membersOf,
+  nodeIndex,
+  nodeToken,
+  rootNode,
+  sectionGroups,
+} from '../../guide/sections';
 import AnyLink from './AnyLink';
 import styles from './index.module.css';
 
-// Server-rendered text index of the whole map (D6, SH-5, PF-11). It renders the
-// same field set as the click panel for every node, so the content never
-// depends on the canvas or on JavaScript. Only types are imported from the
-// schema: zod must stay out of the route chunk (index-ssr.test.ts pins that).
+// Server-rendered text index of the whole map (D6, SH-5, PF-11, plan D8): the root, then each
+// section under a heading in its colour, its concepts and the glossary. It renders the same
+// field set as the click panel for every node, so the content never depends on the canvas or
+// on JavaScript. Only types are imported from the schema: zod must stay out of the route chunk
+// (index-ssr.test.ts pins that).
 
 export type LinkProps = { to: string; children?: ReactNode };
 export type LinkComponentType = ComponentType<LinkProps>;
@@ -30,21 +41,25 @@ function MarkdownLiteBody({ text, LinkComponent }: MarkdownProps) {
   return <>{renderMarkdownLite(text, LinkComponent)}</>;
 }
 
+type SubHeading = 'h4' | 'h5';
+
 function Neighbours({
   groups,
   LinkComponent,
+  Sub,
 }: {
   groups: NeighbourGroup[];
   LinkComponent: LinkComponentType;
+  Sub: SubHeading;
 }) {
   if (groups.length === 0) return null;
   return (
     <div className={styles.neighbours}>
       {groups.map((group) => (
         <section key={group.label}>
-          <h5 className={styles.groupLabel}>
+          <Sub className={styles.groupLabel}>
             {group.label} <span className={styles.count}>{group.count}</span>
-          </h5>
+          </Sub>
           <ul className={styles.rows}>
             {group.rows.map((r) => (
               <li key={`${r.node.id}-${r.edge.why}`}>
@@ -60,35 +75,86 @@ function Neighbours({
 }
 
 function NodeArticle({
+  graph,
   node,
-  groups,
   LinkComponent,
   Markdown,
 }: {
+  graph: Graph;
   node: GraphNode;
-  groups: NeighbourGroup[];
   LinkComponent: LinkComponentType;
   Markdown: MarkdownComponentType;
 }) {
+  const token = `var(${nodeToken(node)})`;
+  const hub = isHub(node.kind);
+  const members = membersOf(graph, node);
+  const Heading = hub ? 'h3' : 'h4';
+  // One level below the article heading, so no level is skipped.
+  const Sub: SubHeading = hub ? 'h4' : 'h5';
+  const linked = connections(graph, node.id);
+  const more = [...(node.docs ? [node.docs] : []), ...node.links];
   return (
-    <article id={node.id} className={styles.node}>
-      <h4 className={styles.nodeTitle}>{node.title}</h4>
+    <article
+      id={node.id}
+      className={styles.node}
+      data-kind={node.kind}
+      style={{ borderLeftColor: token }}
+    >
+      <Heading
+        className={hub ? styles.h3 : styles.nodeTitle}
+        style={hub ? { color: token } : undefined}
+      >
+        {displayTitle(node)}
+      </Heading>
       <p className={styles.meta}>
-        <span className={styles.kind}>{KIND_STYLE[node.kind].label}</span>
-        {node.docKind ? <span className={styles.mono}> · {node.docKind}</span> : null}
-        {node.subtitle ? <span className={styles.mono}> · {node.subtitle}</span> : null}
+        <span className={styles.kind} style={{ color: token }}>
+          {badgeLabel(node, graph)}
+        </span>
       </p>
-      <p className={styles.summary}>{node.summary}</p>
-      <div className={styles.body}>
-        <Markdown text={node.body} LinkComponent={LinkComponent} />
-      </div>
-      {node.meta.length > 0 ? (
+      <p className={styles.lead}>{renderInlineMarkdown(node.lead, LinkComponent)}</p>
+      {node.summary ? <p className={styles.summary}>{node.summary}</p> : null}
+      {node.body.trim() !== '' ? (
+        <div className={styles.body}>
+          <Markdown text={node.body} LinkComponent={LinkComponent} />
+        </div>
+      ) : null}
+      {members.length > 0 ? (
+        <>
+          <Sub className={styles.groupLabel}>{membersLabel(node.kind)}</Sub>
+          <ul className={styles.rows}>
+            {members.map((m) => (
+              <li key={m.id}>
+                <LinkComponent to={`#${m.id}`}>{displayTitle(m)}</LinkComponent>
+                <span className={styles.why}>{m.lead}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {linked.length > 0 ? (
+        <>
+          <Sub className={styles.groupLabel}>Connected sections</Sub>
+          <ul className={styles.rows}>
+            {linked.map((c) => (
+              <li key={c.section.id}>
+                <LinkComponent to={`#${c.section.id}`}>{c.section.title}</LinkComponent>
+                {c.links.map((l) => (
+                  <span key={`${l.from.id}-${l.to.id}`} className={styles.why}>
+                    {l.from.title} ↔ {l.to.title}: {l.why}
+                  </span>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {(node.terms ?? []).length > 0 ? (
         <dl className={styles.dl}>
-          {node.meta.map((m) => (
-            <Fragment key={m.label}>
-              <dt>{m.label}</dt>
-              <dd>{m.value}</dd>
-            </Fragment>
+          {(node.terms ?? []).map((t) => (
+            <div key={t.term}>
+              <dt>{t.see ? <LinkComponent to={`#${t.see}`}>{t.term}</LinkComponent> : t.term}</dt>
+              <dd>{renderInlineMarkdown(t.text, LinkComponent)}</dd>
+            </div>
           ))}
         </dl>
       ) : null}
@@ -102,45 +168,59 @@ function NodeArticle({
           </p>
         </>
       ) : null}
-      <p className={styles.links}>
-        {node.docs ? (
-          <>
-            Read the docs: <LinkComponent to={node.docs.href}>{node.docs.label}</LinkComponent>
-          </>
-        ) : (
-          DOCS_EMPTY_TEXT
-        )}
-      </p>
-      {node.links.length > 0 ? (
-        <ul className={styles.rows}>
-          {node.links.map((l) => (
-            <li key={l.href}>
-              <AnyLink link={l} Link={LinkComponent} />
-            </li>
-          ))}
-        </ul>
+      <Neighbours
+        groups={panelNeighbours(graph, node.id, new Set(), Infinity)}
+        LinkComponent={LinkComponent}
+        Sub={Sub}
+      />
+      {node.where.length > 0 ? (
+        <>
+          <Sub className={styles.groupLabel}>Where it lives</Sub>
+          <ul className={styles.rows}>
+            {node.where.map((w) => (
+              <li key={w.path}>
+                <a href={w.href} className={styles.mono}>
+                  {w.path}
+                </a>
+                <span className={styles.why}>{renderInlineMarkdown(w.why, LinkComponent)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {more.length > 0 ? (
+        <>
+          <Sub className={styles.groupLabel}>Read more</Sub>
+          <ul className={styles.rows}>
+            {more.map((l) => (
+              <li key={l.href}>
+                <AnyLink link={l} Link={LinkComponent} />
+              </li>
+            ))}
+          </ul>
+        </>
       ) : null}
       {node.source ? (
         <p className={styles.links}>
           <AnyLink link={node.source} Link={LinkComponent} />
         </p>
       ) : null}
-      <Neighbours groups={groups} LinkComponent={LinkComponent} />
     </article>
   );
 }
 
 export default function GuideIndex({ graph, LinkComponent, Markdown }: GuideIndexProps) {
   const Md = Markdown ?? MarkdownLiteBody;
-  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const byId = nodeIndex(graph);
   const indexed = graph.tour.steps.map((step, i) => ({ step, n: i + 1 }));
+  const root = rootNode(graph);
 
   return (
     <div className={styles.root}>
       <h1 className={styles.h1}>The Ethos map</h1>
       <p className={styles.intro}>
-        Every Ethos concept, package, personality and docs page, with the links between them. The
-        list below carries the same detail as the 3D map, so it works without JavaScript.
+        Ethos in seven coloured sections, the ideas inside each one in plain words, and a glossary.
+        The text below carries the same detail as the 3D map, so it works without JavaScript.
       </p>
 
       <section id="tour" aria-labelledby="tour-heading">
@@ -171,28 +251,25 @@ export default function GuideIndex({ graph, LinkComponent, Markdown }: GuideInde
 
       <section id="index" aria-labelledby="index-heading">
         <h2 id="index-heading" className={styles.h2}>
-          Every node, in text
+          Every section, in text
         </h2>
-        {KIND_ORDER.map((kind) => {
-          const list = graph.nodes.filter((n) => n.kind === kind);
-          if (list.length === 0) return null;
-          return (
-            <section key={kind} aria-labelledby={`kind-${kind}`}>
-              <h3 id={`kind-${kind}`} className={styles.h3}>
-                {KIND_STYLE[kind].label} <span className={styles.count}>{list.length}</span>
-              </h3>
-              {list.map((node) => (
-                <NodeArticle
-                  key={node.id}
-                  node={node}
-                  groups={groupNeighbours(graph, node.id, new Set(), Infinity)}
-                  LinkComponent={LinkComponent}
-                  Markdown={Md}
-                />
-              ))}
-            </section>
-          );
-        })}
+        {root ? (
+          <NodeArticle graph={graph} node={root} LinkComponent={LinkComponent} Markdown={Md} />
+        ) : null}
+        {sectionGroups(graph).map(({ hub, members }) => (
+          <section key={hub.id} aria-label={displayTitle(hub)}>
+            <NodeArticle graph={graph} node={hub} LinkComponent={LinkComponent} Markdown={Md} />
+            {members.map((node) => (
+              <NodeArticle
+                key={node.id}
+                graph={graph}
+                node={node}
+                LinkComponent={LinkComponent}
+                Markdown={Md}
+              />
+            ))}
+          </section>
+        ))}
       </section>
     </div>
   );

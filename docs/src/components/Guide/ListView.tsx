@@ -1,21 +1,18 @@
-import { KIND_ORDER, KIND_STYLE } from '../../guide/kinds';
 import type { Graph } from '../../guide/schema';
-import { nodeToken } from '../../guide/theme';
+import { badgeLabel, displayTitle, nodeOrder, nodeToken } from '../../guide/sections';
 import styles from './app.module.css';
 import KindGlyph from './KindGlyph';
 import TourBar, { type TourBarProps } from './TourBar';
 
 // MB-1, MB-2, MB-3, PF-5, ST-2: list mode, for narrow screens and for browsers without
-// WebGL. Dense 44px rows with the summary inline, so nothing is hover-only. A faded kind
-// stays in the list and reads dim; a search narrows the list to its matches.
+// WebGL. Dense 44px rows in section order with the plain-language lead inline, so nothing is
+// hover-only. A search narrows the list to its matches.
 
 export interface ListViewProps {
   graph: Pick<Graph, 'nodes'>;
   query: string;
   /** The search match set while `query` has text, else undefined. */
   matches: ReadonlySet<string> | undefined;
-  fadedKinds: readonly string[];
-  allFaded: boolean;
   selected: string | null;
   /** True when the map could be drawn but the screen is narrow: shows the nudge. */
   webgl: boolean;
@@ -24,26 +21,20 @@ export interface ListViewProps {
   onOpen(id: string): void;
   onShowMap(): void;
   onClearSearch(): void;
-  onShowAll(): void;
 }
 
 export default function ListView({
   graph,
   query,
   matches,
-  fadedKinds,
-  allFaded,
   selected,
   webgl,
   tour,
   onOpen,
   onShowMap,
   onClearSearch,
-  onShowAll,
 }: ListViewProps) {
-  const rows = KIND_ORDER.flatMap((kind) => graph.nodes.filter((n) => n.kind === kind)).filter(
-    (n) => matches === undefined || matches.has(n.id),
-  );
+  const rows = nodeOrder(graph).filter((n) => matches === undefined || matches.has(n.id));
   return (
     <div className={styles.list}>
       {webgl ? (
@@ -55,14 +46,6 @@ export default function ListView({
         </p>
       ) : null}
       {tour ? <TourBar {...tour} /> : null}
-      {allFaded ? (
-        <p className={styles.note}>
-          Every kind is faded.{' '}
-          <button type="button" className={styles.textButton} onClick={onShowAll}>
-            Show all
-          </button>
-        </p>
-      ) : null}
       {query.trim() !== '' && rows.length === 0 ? (
         <p className={styles.note}>
           No matches.{' '}
@@ -77,19 +60,19 @@ export default function ListView({
             <button
               type="button"
               data-row=""
-              data-dim={fadedKinds.includes(node.kind) ? 'true' : undefined}
+              data-kind={node.kind}
               aria-current={node.id === selected ? 'true' : undefined}
               className={styles.row}
               onClick={() => onOpen(node.id)}
             >
               <span className={styles.rowHead}>
-                <span className={styles.rowTitle}>{node.title}</span>
+                <span className={styles.rowTitle}>{displayTitle(node)}</span>
                 <span className={styles.rowKind} style={{ color: `var(${nodeToken(node)})` }}>
                   <KindGlyph kind={node.kind} token={nodeToken(node)} />
-                  {KIND_STYLE[node.kind].label}
+                  {badgeLabel(node, graph)}
                 </span>
               </span>
-              <span className={styles.rowSummary}>{node.summary}</span>
+              <span className={styles.rowSummary}>{node.lead}</span>
             </button>
           </li>
         ))}

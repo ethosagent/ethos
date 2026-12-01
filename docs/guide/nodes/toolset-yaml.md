@@ -1,7 +1,7 @@
 ---
 id: toolset-yaml
-kind: concept
 title: toolset.yaml
+lead: "toolset.yaml is the list of tools a personality may use. A built-in tool that is not on the list is hidden from the agent and refused if it asks for it anyway."
 summary: "toolset.yaml is a flat list of tool names. A built-in tool that is not on it is hidden from the model and refused if called."
 docs: { label: "Tool-level controls", href: /docs/security/controls/tools }
 links:
@@ -19,8 +19,11 @@ snippet:
     - session_search
     EOF
   from: /docs/using/tutorials/first-personality
-edges:
-  - { to: tools, kind: relates, why: "Decides which built-in tools a turn may call" }
+where:
+  - { path: extensions/personalities/data/reviewer/toolset.yaml, why: "The reviewer's list: no `write_file`" }
+  - { path: packages/core/src/tool-registry.ts, why: "`DefaultToolRegistry` enforces the list" }
+related:
+  - { to: tools, why: "Decides which built-in tools a turn may call" }
 ---
 `toolset.yaml` is the allowlist for built-in tools. `DefaultToolRegistry` enforces it twice: `toDefinitions` drops unlisted tools from what the model sees, and `executeParallel` refuses an unlisted call with a `not_available` error result. `tool-registry.test.ts` pins both halves (Law 8, rule S1).
 

@@ -2,8 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ROOT_ID, SECTION_IDS, sectionNodeId } from '../../src/guide/kinds';
 import type { GraphEdge, GraphNode } from '../../src/guide/schema';
-import { build, type GuideSources } from '../guide/build';
+import { nodeIndex, sectionLinks } from '../../src/guide/sections';
+import { build, whereHref } from '../guide/build';
 import { collectSources } from '../guide/collect';
 import { sampleSources } from './fixtures';
 
@@ -15,347 +17,119 @@ const node = (id: string): GraphNode => {
 };
 const edge = (s: string, t: string, kind: string): GraphEdge | undefined =>
   g.edges.find((e) => e.source === s && e.target === t && e.kind === kind);
-const meta = (n: GraphNode) => Object.fromEntries(n.meta.map((m) => [m.label, m.value]));
 
-describe('families and folding', () => {
-  it('folds a prefix with 3+ members into one family node', () => {
-    const f = node('family-tools');
-    expect(f.kind).toBe('extension-family');
-    expect(f.title).toBe('tools-* (4)');
-    expect(meta(f)).toEqual({ Members: '4' });
-    expect(f.body).toContain('`tools-file`');
-    expect(f.body).toContain('`tools-a2a`');
-    expect(node('family-memory').title).toBe('memory-* (3)');
+describe('root and section hubs', () => {
+  it('builds one root listing the seven hubs in section order', () => {
+    const root = node(ROOT_ID);
+    expect(root.kind).toBe('root');
+    expect(root.section).toBeUndefined();
+    expect(root.members).toEqual(SECTION_IDS.map(sectionNodeId));
   });
-  it('does not make a node for a folded extension', () => {
-    expect(g.nodes.some((n) => n.id === 'ext-tools-file')).toBe(false);
-    expect(g.nodes.some((n) => n.id === 'ext-gateway')).toBe(false);
+  it('numbers each hub by its place in SECTION_IDS and keeps its members in order', () => {
+    const hub = node('section-loop');
+    expect(hub).toMatchObject({ kind: 'section', section: 'loop', number: 3 });
+    expect(hub.members).toEqual(['agent-loop', 'memory']);
+    expect(edge('section-loop', ROOT_ID, 'part-of')?.why).toBe('Section 03 of 7');
   });
-  it('keeps an allowlisted extension as its own node, member-of its family when one exists', () => {
-    expect(node('ext-tools-code').kind).toBe('extension');
-    expect(edge('ext-tools-code', 'family-tools', 'member-of')?.why).toMatch(/tools-/);
-    expect(node('ext-llm-anthropic').kind).toBe('extension');
-    expect(g.edges.some((e) => e.source === 'ext-llm-anthropic' && e.kind === 'member-of')).toBe(
-      false,
-    );
+  it('puts each concept in its section, with a part-of edge to the hub', () => {
+    expect(node('memory').section).toBe('loop');
+    expect(edge('memory', 'section-loop', 'part-of')?.why).toBe('In section 03, Section loop');
   });
-  it('folds the rest into more-extensions', () => {
-    const m = node('more-extensions');
-    expect(m.kind).toBe('extension-family');
-    expect(m.body).toContain('`gateway`');
-    expect(m.body).toContain('`cron`');
-  });
-});
-
-describe('dependency edges', () => {
-  it('lifts to the shown node and dedups', () => {
-    const e = g.edges.filter((x) => x.source === 'pkg-wiring' && x.target === 'family-tools');
-    expect(e).toHaveLength(1);
-    expect(e[0]?.kind).toBe('depends-on');
-    expect(e[0]?.why).toBe('workspace dependency in `packages/wiring/package.json`');
-    expect(edge('pkg-wiring', 'more-extensions', 'depends-on')).toBeDefined();
-    expect(edge('pkg-wiring', 'pkg-core', 'depends-on')).toBeDefined();
-  });
-  it('drops edges into packages/types', () => {
-    expect(g.edges.filter((e) => e.kind === 'depends-on' && e.target === 'pkg-types')).toEqual([]);
-  });
-  it('does not emit self loops from lifting', () => {
-    expect(g.edges.filter((e) => e.source === e.target)).toEqual([]);
-  });
-});
-
-describe('layers', () => {
-  it('assigns the most specific matching kept layer and drops tests and app-entry', () => {
-    expect(g.nodes.some((n) => n.id === 'layer-tests' || n.id === 'layer-app-entry')).toBe(false);
-    expect(edge('pkg-core', 'layer-core', 'in-layer')?.why).toBe(
-      'matched archcheck glob `packages/core/src/**`',
-    );
-    // packages/safety/* is one folded node; its glob is longer than packages/*/src/**.
-    expect(edge('pkg-safety', 'layer-security-kernel', 'in-layer')).toBeDefined();
-    // packages/*/src/** is the only glob that matches wiring in the fixture, so it lands in support.
-    expect(edge('pkg-wiring', 'layer-support', 'in-layer')).toBeDefined();
-    // apps/ethos/src/index.ts matches app-entry first; that layer has no node, so the next kept match wins.
-    expect(edge('app-ethos', 'layer-apps', 'in-layer')).toBeDefined();
-  });
-});
-
-/** The fixture plus the two narrow layers that archcheck lists AFTER their broad ones. */
-function narrowSources(): GuideSources {
-  const s = sampleSources();
-  s.packages.push(
-    { dir: 'packages/sqlite', name: '@ethosagent/sqlite', version: '1.0.0', deps: [] },
-    {
-      dir: 'extensions/observability-sqlite',
-      name: '@ethosagent/observability-sqlite',
-      version: '1.0.0',
-      deps: [],
-    },
-  );
-  s.layers.push(
-    {
-      layer: 'observability-sqlite',
-      match: ['extensions/observability-sqlite/src/**'],
-      mayImport: ['contracts', 'vendored'],
-      statement: 'Observability owns its SQLite schema.',
-    },
-    {
-      layer: 'vendored',
-      match: ['packages/sqlite/src/**'],
-      mayImport: [],
-      statement: 'Vendored shim.',
-    },
-    {
-      layer: 'web-api-rpc',
-      match: ['apps/web-api/src/rpc/**'],
-      mayImport: ['contracts'],
-      statement: 'No package lives here in the fixture.',
-    },
-  );
-  s.config.extensions.push('observability-sqlite');
-  return s;
-}
-
-describe('B1 layer specificity', () => {
-  const n = build(narrowSources());
-  const has = (src: string, tgt: string) =>
-    n.edges.some((e) => e.source === src && e.target === tgt && e.kind === 'in-layer');
-  it('longest literal prefix wins, not the first match', () => {
-    // support (packages/*/src/**) is listed before vendored; vendored is narrower.
-    expect(has('pkg-sqlite', 'layer-vendored')).toBe(true);
-    expect(has('pkg-sqlite', 'layer-support')).toBe(false);
-    expect(has('ext-observability-sqlite', 'layer-observability-sqlite')).toBe(true);
-    expect(has('ext-observability-sqlite', 'layer-extensions')).toBe(false);
-  });
-  it('keeps apps/ethos in apps and wiring in support', () => {
-    expect(has('app-ethos', 'layer-apps')).toBe(true);
-    expect(has('pkg-wiring', 'layer-support')).toBe(true);
-  });
-  it('does not depend on the order of the layer list', () => {
-    const s = narrowSources();
-    s.layers.reverse();
-    const r = build(s);
-    expect(r.edges.filter((e) => e.kind === 'in-layer')).toEqual(
-      n.edges.filter((e) => e.kind === 'in-layer'),
-    );
-  });
-});
-
-describe('B2 in-layer lifting', () => {
-  it('families and more-extensions get an in-layer edge to each layer their members match', () => {
-    const n = build(narrowSources());
-    const has = (src: string, tgt: string) =>
-      n.edges.some((e) => e.source === src && e.target === tgt && e.kind === 'in-layer');
-    expect(has('family-tools', 'layer-extensions')).toBe(true);
-    expect(has('family-memory', 'layer-extensions')).toBe(true);
-    expect(has('more-extensions', 'layer-extensions')).toBe(true);
-  });
-  it('the layer is not an orphan when every extension is folded', () => {
+  it('leaves a concept that no section lists without a section (V1 and V9 report it)', () => {
     const s = sampleSources();
-    s.config.extensions = [];
-    const n = build(s);
-    expect(n.nodes.some((x) => x.id === 'ext-llm-anthropic')).toBe(false);
-    const into = n.edges.filter((e) => e.kind === 'in-layer' && e.target === 'layer-extensions');
-    expect(into.map((e) => e.source).sort()).toEqual([
-      'family-memory',
-      'family-tools',
-      'more-extensions',
-    ]);
-  });
-  it('emits a layer node only when it has an in-layer edge', () => {
-    const n = build(narrowSources());
-    const linked = new Set(n.edges.filter((e) => e.kind === 'in-layer').map((e) => e.target));
-    for (const l of n.nodes.filter((x) => x.kind === 'layer')) expect(linked.has(l.id)).toBe(true);
-    expect(n.nodes.some((x) => x.id === 'layer-web-api-rpc')).toBe(false);
+    s.authored.push({ ...(s.authored[0] as (typeof s.authored)[number]), id: 'stray' });
+    const stray = build(s).nodes.find((n) => n.id === 'stray');
+    expect(stray?.section).toBeUndefined();
   });
 });
 
-describe('B3 safety fold', () => {
-  const safety = ['channel', 'injection', 'network', 'redact', 'scanner', 'watcher', 'sandbox'];
-  function withSafety(): GuideSources {
-    const s = sampleSources();
-    s.packages = s.packages.filter((p) => !p.dir.startsWith('packages/safety/'));
-    for (const m of safety) {
-      s.packages.push({
-        dir: `packages/safety/${m}`,
-        name: `@ethosagent/safety-${m}`,
-        version: '1.0.0',
-        deps: ['@ethosagent/types'],
-      });
-    }
-    const wiring = s.packages.find((p) => p.dir === 'packages/wiring');
-    wiring?.deps.push(...safety.map((m) => `@ethosagent/safety-${m}`));
-    return s;
-  }
-  const n = build(withSafety());
-  const one = (id: string) => {
-    const f = n.nodes.find((x) => x.id === id);
-    if (!f) throw new Error(`no node ${id}`);
-    return f;
-  };
-  it('folds packages/safety/* into one pkg-safety node', () => {
-    const f = one('pkg-safety');
-    expect(f).toMatchObject({
-      kind: 'package',
-      title: 'safety-* (7)',
-      subtitle: 'packages/safety/*',
-      origin: 'generated',
-    });
-    expect(meta(f)).toEqual({
-      Members: '7',
-      Layer: 'security-kernel',
-      Dir: 'packages/safety/*',
-    });
-    for (const m of safety) expect(f.body).toContain(`- \`${m}\``);
-    expect(n.nodes.filter((x) => x.id.startsWith('pkg-safety-'))).toEqual([]);
-  });
-  it('lifts the edges and de-duplicates them', () => {
-    const into = n.edges.filter((e) => e.source === 'pkg-wiring' && e.target === 'pkg-safety');
-    expect(into).toHaveLength(1);
-    expect(into[0]?.kind).toBe('depends-on');
-    expect(n.edges.filter((e) => e.source === 'pkg-safety' && e.kind === 'in-layer')).toHaveLength(
-      1,
-    );
-  });
-  it('takes pkg-wiring to 30 links or fewer', () => {
-    expect(one('pkg-wiring').weight).toBeLessThanOrEqual(30);
-  });
-});
-
-describe('personalities', () => {
-  it('shows only allowlisted personalities and excludes system ones', () => {
-    expect(g.nodes.filter((n) => n.kind === 'personality').map((n) => n.id)).toEqual([
-      'personality-engineer',
-      'personality-researcher',
-      'personality-reviewer',
-    ]);
-  });
-});
-
-describe('per-kind panel fields', () => {
-  it('concept (authored)', () => {
+describe('concept fields', () => {
+  it('carries lead, summary, where, terms and the edit link', () => {
     const n = node('agent-loop');
-    expect(n).toMatchObject({ origin: 'authored', meta: [] });
-    expect(n.subtitle).toBeUndefined();
-    expect(n.source).toEqual({
-      label: 'Edit on GitHub',
-      href: 'https://github.com/ethosagent/ethos/tree/main/docs/guide/nodes/agent-loop.md',
-    });
-    expect(n.docs?.href).toBe('/docs/getting-started/architecture');
-    expect(n.snippet?.from).toBe('/docs/getting-started/glossary');
-    expect(edge('pkg-core', 'agent-loop', 'implements')?.why).toBe('packages/core owns AgentLoop');
-    expect(
-      g.edges.filter(
-        (e) => e.kind === 'relates' && e.source === 'agent-loop' && e.target === 'tools',
-      ),
-    ).toHaveLength(1);
-  });
-  it('personality', () => {
-    const n = node('personality-researcher');
-    expect(n).toMatchObject({
-      accent: 'researcher',
-      subtitle: 'claude-opus-4-7',
-      origin: 'generated',
-    });
-    expect(meta(n)).toEqual({ Model: 'claude-opus-4-7', Tools: '2' });
-    expect(n.body).toContain('- `web_search`');
+    expect(n.lead).toBe('What agent-loop is, in plain words.');
+    expect(n.where).toEqual([
+      {
+        path: 'packages/core/src/agent-loop.ts',
+        href: 'https://github.com/ethosagent/ethos/blob/main/packages/core/src/agent-loop.ts',
+        why: 'The `AgentLoop` class',
+      },
+      {
+        path: 'packages/core',
+        href: 'https://github.com/ethosagent/ethos/tree/main/packages/core',
+        why: 'Core',
+      },
+    ]);
     expect(n.source?.href).toBe(
-      'https://github.com/ethosagent/ethos/tree/main/extensions/personalities/data/researcher',
+      'https://github.com/ethosagent/ethos/blob/main/docs/guide/nodes/agent-loop.md',
     );
-    expect(n.docs?.href).toBe('/docs/getting-started/glossary');
-    expect(edge('personality-researcher', 'tool-web-search', 'uses-tool')?.why).toBe(
-      'listed in `toolset.yaml`',
+    expect(node('glossary').terms?.map((t) => t.term)).toEqual(['Memory', 'Turn']);
+  });
+  it('builds where hrefs as tree/ for a directory and blob/ for a file', () => {
+    expect(whereHref({ path: 'packages/core/', type: 'dir' })).toBe(
+      'https://github.com/ethosagent/ethos/tree/main/packages/core',
     );
-    // read_file is in toolsets but write_file / terminal are not allowlisted: no node, no edge.
-    expect(
-      g.edges
-        .filter((e) => e.kind === 'uses-tool')
-        .map((e) => e.target)
-        .sort(),
-    ).toEqual(['tool-read-file', 'tool-read-file', 'tool-read-file', 'tool-web-search']);
-  });
-  it('layer', () => {
-    const n = node('layer-core');
-    expect(n).toMatchObject({
-      subtitle: 'core',
-      summary: 'Core never imports implementations.',
-      body: '',
-    });
-    expect(meta(n)).toEqual({ 'May import': 'contracts, security-kernel' });
-    expect(n.source?.href).toBe(
-      'https://github.com/ethosagent/ethos/blob/main/architecture.config.ts',
-    );
-    expect(n.docs?.href).toBe('/docs/getting-started/architecture');
-    expect(meta(node('layer-apps'))).toEqual({ 'May import': 'contracts, wiring' });
-  });
-  it('package and app', () => {
-    const p = node('pkg-core');
-    expect(p).toMatchObject({
-      kind: 'package',
-      subtitle: '@ethosagent/core',
-      summary: 'Agent loop and registries.',
-      body: '',
-    });
-    expect(meta(p)).toEqual({ Version: '1.0.0', Layer: 'core', Dir: 'packages/core' });
-    expect(p.source?.href).toBe('https://github.com/ethosagent/ethos/tree/main/packages/core');
-    expect(p.docs).toBeNull();
-    expect(node('pkg-types').summary).toBe('Fixture package packages/types.');
-    expect(node('app-ethos').kind).toBe('app');
-  });
-  it('extension', () => {
-    const n = node('ext-llm-anthropic');
-    expect(n.subtitle).toBe('@ethosagent/llm-anthropic');
-    expect(meta(n)).toEqual({
-      Version: '1.0.0',
-      Layer: 'extensions',
-      Dir: 'extensions/llm-anthropic',
-    });
-    expect(n.source?.href).toBe(
-      'https://github.com/ethosagent/ethos/tree/main/extensions/llm-anthropic',
+    expect(whereHref({ path: 'ARCHITECTURE.md', type: 'file' })).toBe(
+      'https://github.com/ethosagent/ethos/blob/main/ARCHITECTURE.md',
     );
   });
-  it('extension-family', () => {
-    const n = node('family-tools');
-    expect(n.subtitle).toBe('extensions/tools-*');
-    expect(n.source?.href).toBe('https://github.com/ethosagent/ethos/tree/main/extensions');
-    expect(n.docs).toBeNull();
+  it('stores relates edges with the smaller id first, once', () => {
+    expect(edge('agent-loop', 'tools', 'relates')?.why).toBe('the loop executes tools');
+    expect(edge('agent-loop', 'gateway', 'relates')?.why).toBe('runs turns');
+    expect(g.edges.filter((e) => e.kind === 'relates')).toHaveLength(6);
   });
-  it('tool', () => {
-    const n = node('tool-read-file');
-    expect(n).toMatchObject({ subtitle: 'read_file', summary: 'Read a file in scope.' });
-    expect(meta(n)).toEqual({ 'Used by': '3 personalities' });
-    expect(n.docs?.href).toBe('/docs/using/tools');
-    expect(node('tool-web-search').source?.href).toContain('tools-web');
-    expect(meta(node('tool-web-search'))).toEqual({ 'Used by': '1 personality' });
+  it('weight is degree, and nodes and edges are sorted', () => {
+    const degree = g.edges.filter((e) => e.source === 'tools' || e.target === 'tools').length;
+    expect(node('tools').weight).toBe(degree);
+    expect(g.nodes.map((n) => n.id)).toEqual([...g.nodes.map((n) => n.id)].sort());
+    const key = (e: GraphEdge) => `${e.source}\u0000${e.target}\u0000${e.kind}`;
+    expect(g.edges.map(key)).toEqual([...g.edges.map(key)].sort());
   });
-  it('doc', () => {
-    const n = node('doc-getting-started-glossary');
-    expect(n).toMatchObject({
-      kind: 'doc',
-      docKind: 'reference',
-      title: 'Glossary',
-      subtitle: '/docs/getting-started/glossary',
-      summary: 'The vocabulary.',
-    });
-    expect(meta(n)).toEqual({ Kind: 'reference', Section: 'getting-started' });
-    expect(n.docs?.href).toBe('/docs/getting-started/glossary');
-    expect(n.source?.href).toBe(
-      'https://github.com/ethosagent/ethos/tree/main/docs/content/getting-started/glossary.md',
+});
+
+describe('section links (connects)', () => {
+  it('aggregates every cross-section relates edge into one hub pair with a weight', () => {
+    const loopModels = edge('section-loop', 'section-models', 'connects');
+    expect(loopModels?.weight).toBe(1);
+    expect(loopModels?.why).toBe('1 concept link: Agent loop ↔ Tools');
+    const personalityModels = edge('section-models', 'section-personality', 'connects');
+    expect(personalityModels?.weight).toBe(1);
+    expect(edge('section-channels', 'section-loop', 'connects')?.weight).toBe(1);
+  });
+  it('ignores relates edges inside one section', () => {
+    // agent-loop <-> memory are both in loop: no loop <-> loop edge.
+    expect(g.edges.some((e) => e.kind === 'connects' && e.source === e.target)).toBe(false);
+    const links = sectionLinks(nodeIndex(g), g.edges);
+    expect(links.every((l) => l.hubs[0] !== l.hubs[1])).toBe(true);
+  });
+  it('counts several concept links between the same two sections as one edge', () => {
+    const s = sampleSources();
+    const loop = s.authored.find((a) => a.id === 'memory');
+    loop?.related.push({ to: 'tools', why: 'memory tools' });
+    const built = build(s);
+    const e = built.edges.find(
+      (x) => x.kind === 'connects' && x.source === 'section-loop' && x.target === 'section-models',
     );
-    expect(node('doc-using-tools')).toBeDefined();
-    expect(g.nodes.some((x) => x.id === 'doc-using-other')).toBe(false);
+    expect(e?.weight).toBe(2);
+    expect(e?.why).toBe('2 concept links: Agent loop ↔ Tools; Memory ↔ Tools');
+    expect(built.edges.filter((x) => x.kind === 'connects')).toHaveLength(
+      g.edges.filter((x) => x.kind === 'connects').length,
+    );
   });
-  it('explains edges come from docs links', () => {
-    expect(edge('doc-using-tools', 'tool-read-file', 'explains')?.why).toMatch(/docs links/);
-    expect(edge('doc-using-tools', 'tools', 'explains')).toBeDefined();
-    expect(edge('doc-using-tools', 'doc-using-tools', 'explains')).toBeUndefined();
+  it('sectionLinks groups by hub pair and keeps the concept edges', () => {
+    const links = sectionLinks(nodeIndex(g), g.edges);
+    const pair = links.find((l) => l.hubs.join() === 'section-models,section-safety');
+    expect(pair?.edges.map((e) => `${e.source}-${e.target}`)).toEqual(['kernel-tools']);
+    expect(links.map((l) => l.hubs.join())).toEqual([...links.map((l) => l.hubs.join())].sort());
   });
-  it('weight is degree', () => {
-    const deg = (id: string) => g.edges.filter((e) => e.source === id || e.target === id).length;
-    for (const n of g.nodes) expect(n.weight).toBe(deg(n.id));
-  });
-  it('sorts nodes by id and edges by (source, target, kind)', () => {
-    const ids = g.nodes.map((n) => n.id);
-    expect(ids).toEqual([...ids].sort());
+  it('clips a long why to the 100-character limit', () => {
+    const s = sampleSources();
+    for (const [i, a] of s.authored.entries()) {
+      if (a.id !== 'tools') a.title = `A very long concept title number ${i} for clipping`;
+    }
+    for (const id of ['memory', 'soul', 'dependency-law']) {
+      s.authored.find((a) => a.id === id)?.related.push({ to: 'gateway', why: 'x' });
+    }
+    for (const e of build(s).edges) expect(e.why.length).toBeLessThanOrEqual(100);
   });
 });
 
@@ -375,74 +149,54 @@ describe('collectSources (tmp repo)', () => {
     return root;
   }
   const base = {
-    'packages/core/package.json': JSON.stringify({
-      name: '@ethosagent/core',
-      version: '1.0.0',
-      description: 'Core.',
-      dependencies: { '@ethosagent/types': 'workspace:*', zod: '^4.0.0' },
-    }),
-    'packages/types/package.json': JSON.stringify({ name: '@ethosagent/types', version: '1.0.0' }),
-    'extensions/tools-file/package.json': JSON.stringify({
-      name: '@ethosagent/tools-file',
-      version: '0.1.0',
-    }),
-    'extensions/README.md': 'not a package',
-    'apps/ethos/package.json': JSON.stringify({ name: '@ethosagent/ethos', version: '1.0.0' }),
-    '.archcheck/generated/graph.config.cjs':
-      'module.exports = { layers: [{ layer: "core", match: "packages/core/src/**", mayImport: ["contracts"], statement: "Core.", ruleId: "x" }] };',
-    'extensions/personalities/data/researcher/config.yaml':
-      'name: Researcher\ndescription: Research.\nmodel.default: claude-opus-4-7\n',
-    'extensions/personalities/data/researcher/toolset.yaml':
-      '# comment\n- web_search\n- read_file\n',
+    'packages/core/src/agent-loop.ts': 'export class AgentLoop {}\n',
     'docs/content/using/tools.md':
       '---\ntitle: "Tools"\ndescription: "All tools."\nkind: reference\nslug: tool-list\n---\nBody.\n',
     'docs/guide/guide.config.yaml':
-      'personalities: [researcher]\nextensions: []\ntools: []\ndocs: []\n',
+      'root: { title: Ethos, lead: The map. }\nsections:\n  - { id: loop, title: Agent loop, lead: Runs turns., members: [agent-loop] }\n',
     'docs/guide/tour.yaml': 'chapters: []\nsteps: []\n',
     'docs/guide/nodes/agent-loop.md':
-      '---\nid: agent-loop\nkind: concept\ntitle: Agent loop\nsummary: One turn.\ndocs: null\nlinks: []\nedges:\n  - { to: pkg-core, kind: implements, why: owns it }\n---\nThe body.\n',
+      '---\nid: agent-loop\ntitle: Agent loop\nlead: The engine.\nsummary: One turn.\ndocs: null\nwhere:\n  - { path: packages/core/src/agent-loop.ts, why: The class }\n  - { path: packages/core, why: Core }\n  - { path: packages/ghost, why: Gone }\nrelated:\n  - { to: tools, why: runs them }\n---\nThe body.\n',
   };
-  it('reads workspace, layers, personalities, pages, authored nodes', () => {
+  it('reads pages, sections, authored nodes and resolves where-paths on disk', () => {
     const s = collectSources(repo(base));
-    expect(s.packages.map((p) => p.dir)).toEqual([
-      'apps/ethos',
-      'extensions/tools-file',
-      'packages/core',
-      'packages/types',
-    ]);
-    expect(s.packages.find((p) => p.dir === 'packages/core')?.deps).toEqual(['@ethosagent/types']);
-    expect(s.layers[0]).toMatchObject({ layer: 'core', match: ['packages/core/src/**'] });
-    expect(s.personalities[0]).toMatchObject({
-      id: 'researcher',
-      model: 'claude-opus-4-7',
-      tools: ['web_search', 'read_file'],
+    expect(s.pages[0]).toMatchObject({ route: '/docs/using/tool-list', title: 'Tools' });
+    expect(s.config.sections[0]).toMatchObject({ id: 'loop', members: ['agent-loop'] });
+    expect(s.authored[0]).toMatchObject({
+      id: 'agent-loop',
+      lead: 'The engine.',
+      body: 'The body.',
+      docs: null,
+      related: [{ to: 'tools', why: 'runs them' }],
     });
-    expect(s.pages[0]).toMatchObject({
-      route: '/docs/using/tool-list',
-      title: 'Tools',
-      kind: 'reference',
-      section: 'using',
-    });
-    expect(s.authored[0]).toMatchObject({ id: 'agent-loop', body: 'The body.', docs: null });
-  });
-  it('throws with the file path on a malformed package.json', () => {
-    const root = repo({ ...base, 'packages/core/package.json': '{"name": 3}' });
-    expect(() => collectSources(root)).toThrow(/packages\/core\/package\.json/);
+    expect(s.authored[0]?.where.map((w) => w.type)).toEqual(['file', 'dir', 'missing']);
   });
   it('throws with the path when an authored id is not its file name', () => {
     const root = repo({
       ...base,
       'docs/guide/nodes/wrong-name.md':
-        '---\nid: agent-loop-2\nkind: concept\ntitle: X\nsummary: Y.\ndocs: null\n---\nz\n',
+        '---\nid: agent-loop-2\ntitle: X\nlead: L.\nsummary: Y.\ndocs: null\n---\nz\n',
     });
     expect(() => collectSources(root)).toThrow(/nodes\/wrong-name\.md.*agent-loop-2/);
   });
-  it('throws when .archcheck/generated/graph.config.cjs is missing', () => {
-    const { '.archcheck/generated/graph.config.cjs': _gone, ...rest } = base;
-    expect(() => collectSources(repo(rest))).toThrow(/graph\.config\.cjs/);
+  it('throws with the file path on a malformed authored node or an old `kind:` key', () => {
+    const bad = repo({ ...base, 'docs/guide/nodes/bad.md': '---\nid: bad\n---\nx\n' });
+    expect(() => collectSources(bad)).toThrow(/nodes\/bad\.md/);
+    const old = repo({
+      ...base,
+      'docs/guide/nodes/old.md':
+        '---\nid: old\nkind: concept\ntitle: X\nlead: L.\nsummary: Y.\ndocs: null\n---\nz\n',
+    });
+    expect(() => collectSources(old)).toThrow(/nodes\/old\.md/);
   });
-  it('throws with the file path on a malformed authored node', () => {
-    const root = repo({ ...base, 'docs/guide/nodes/bad.md': '---\nid: bad\n---\nx\n' });
-    expect(() => collectSources(root)).toThrow(/nodes\/bad\.md/);
+  it('throws when guide.config.yaml is missing or names an unknown section', () => {
+    const { 'docs/guide/guide.config.yaml': _gone, ...rest } = base;
+    expect(() => collectSources(repo(rest))).toThrow(/guide\.config\.yaml/);
+    const unknown = repo({
+      ...base,
+      'docs/guide/guide.config.yaml':
+        'root: { title: E, lead: L. }\nsections:\n  - { id: personalities, title: P, lead: L., members: [] }\n',
+    });
+    expect(() => collectSources(unknown)).toThrow(/guide\.config\.yaml/);
   });
 });

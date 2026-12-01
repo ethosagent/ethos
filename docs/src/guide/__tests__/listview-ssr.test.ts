@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import ListView from '../../components/Guide/ListView';
-import { KIND_STYLE } from '../kinds';
+import { badgeLabel } from '../sections';
 import { GRAPH } from './graph-fixture';
 import { A, html, noop } from './ui-helpers';
 
@@ -13,15 +13,12 @@ function render(over: Partial<Parameters<typeof ListView>[0]> = {}): string {
       graph: GRAPH,
       query: '',
       matches: undefined,
-      fadedKinds: [],
-      allFaded: false,
       selected: null,
       webgl: false,
       tour: null,
       onOpen: noop,
       onShowMap: noop,
       onClearSearch: noop,
-      onShowAll: noop,
       ...over,
     }),
   );
@@ -30,14 +27,19 @@ function render(over: Partial<Parameters<typeof ListView>[0]> = {}): string {
 describe('ListView', () => {
   const out = render();
 
-  it('has a row button per node with title, kind badge and summary (MB-2)', () => {
+  it('has a row button per node with title, section badge and lead (MB-2)', () => {
     expect(out.match(/data-row/g)).toHaveLength(GRAPH.nodes.length);
     for (const n of GRAPH.nodes) {
-      expect(out).toContain(n.title);
-      expect(out).toContain(n.summary);
-      expect(out).toContain(KIND_STYLE[n.kind].label);
+      expect(out).toContain(n.title.replace('&', '&amp;'));
+      expect(out).toContain(n.lead);
+      expect(out).toContain(badgeLabel(n, GRAPH).replace('&', '&amp;'));
     }
     expect(out).toMatch(/<button[^>]*data-row/);
+  });
+
+  it('lists rows in section order: root, then each hub and its members', () => {
+    const ids = [...out.matchAll(/data-kind="(\w+)"/g)].map((m) => m[1]);
+    expect(ids).toEqual(['root', 'section', 'concept', 'concept', 'section', 'concept']);
   });
 
   it('shows the desktop nudge only when WebGL is available (MB-3)', () => {
@@ -48,13 +50,7 @@ describe('ListView', () => {
   });
 
   it('marks the selected row', () => {
-    expect(render({ selected: 'researcher' })).toContain('aria-current="true"');
-  });
-
-  it('keeps faded kinds in the list but marks them dim (fade, do not hide)', () => {
-    const faded = render({ fadedKinds: ['tool'] });
-    expect(faded.match(/data-row/g)).toHaveLength(GRAPH.nodes.length);
-    expect(faded.match(/data-dim="true"/g)).toHaveLength(1);
+    expect(render({ selected: 'tools' })).toContain('aria-current="true"');
   });
 
   it('lists only the matches while a query has text', () => {
@@ -66,12 +62,6 @@ describe('ListView', () => {
     const none = render({ query: 'zzz', matches: new Set() });
     expect(none).toContain('No matches.');
     expect(none).toMatch(/<button[^>]*>Clear search<\/button>/);
-  });
-
-  it('says so when every kind is faded (ST-2)', () => {
-    const all = render({ allFaded: true });
-    expect(all).toContain('Every kind is faded.');
-    expect(all).toContain('>Show all<');
   });
 
   it('renders the tour stepper card above the rows when a tour runs (MB-1)', () => {

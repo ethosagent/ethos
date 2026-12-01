@@ -7,6 +7,7 @@ import SearchBox from './SearchBox';
 // page's only <h1>.
 
 export interface GuideHeaderProps {
+  nodes: readonly GraphNode[];
   query: string;
   results: readonly GraphNode[];
   searchRef: Ref<HTMLInputElement>;
@@ -32,6 +33,7 @@ export default function GuideHeader(props: GuideHeaderProps) {
     <header className={styles.strip}>
       <p className={styles.stripTitle}>The Ethos map</p>
       <SearchBox
+        nodes={props.nodes}
         query={props.query}
         results={props.results}
         inputRef={props.searchRef}

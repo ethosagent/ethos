@@ -1,15 +1,16 @@
 import { type KeyboardEvent, type Ref, useId, useState } from 'react';
-import { KIND_STYLE } from '../../guide/kinds';
 import type { GraphNode } from '../../guide/schema';
-import { nodeToken } from '../../guide/theme';
+import { badgeLabel, displayTitle, nodeToken } from '../../guide/sections';
 import styles from './app.module.css';
 import KindGlyph from './KindGlyph';
 
-// NV-3, ST-2: a WAI-ARIA 1.2 combobox over title, subtitle, summary and id. While the
+// NV-3, ST-2: a WAI-ARIA 1.2 combobox over title, id, lead and summary. While the
 // query has text the app dims every non-match on the map. `/` and Cmd/Ctrl+K focus the
 // input (keymap.ts); Esc clears it through the app's Esc chain, not here.
 
 export interface SearchBoxProps {
+  /** For the section badge on each result. */
+  nodes: readonly GraphNode[];
   query: string;
   results: readonly GraphNode[];
   inputRef?: Ref<HTMLInputElement>;
@@ -19,6 +20,7 @@ export interface SearchBoxProps {
 }
 
 export default function SearchBox({
+  nodes,
   query,
   results,
   inputRef,
@@ -93,8 +95,8 @@ export default function SearchBox({
               }}
             >
               <KindGlyph kind={node.kind} token={nodeToken(node)} />
-              <span>{node.title}</span>
-              <span className={styles.resultKind}>{KIND_STYLE[node.kind].label}</span>
+              <span>{displayTitle(node)}</span>
+              <span className={styles.resultKind}>{badgeLabel(node, { nodes })}</span>
             </div>
           ))}
         </div>

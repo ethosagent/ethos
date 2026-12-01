@@ -1,6 +1,6 @@
 import type { Graph, GraphNode } from './schema';
 
-// Title-first substring search over title + subtitle + summary + id (NV-3).
+// Title-first substring search over title + id + lead + summary (NV-3).
 
 export const MAX_RESULTS = 8;
 
@@ -10,8 +10,8 @@ function score(node: GraphNode, q: string): number | null {
   const title = node.title.toLowerCase();
   if (title.startsWith(q)) return 0;
   if (title.includes(q)) return 1;
-  if (node.id.includes(q) || node.subtitle?.toLowerCase().includes(q)) return 2;
-  if (node.summary.toLowerCase().includes(q)) return 3;
+  if (node.id.includes(q)) return 2;
+  if (node.lead.toLowerCase().includes(q) || node.summary?.toLowerCase().includes(q)) return 3;
   return null;
 }
 

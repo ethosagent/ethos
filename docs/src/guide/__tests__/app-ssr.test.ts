@@ -118,11 +118,6 @@ describe('GuideApp, 3D mode', () => {
     expect(none).toContain('No matches.');
     expect(none).toMatch(/<button[^>]*>Clear search<\/button>/);
   });
-
-  it('says so when every kind is faded (ST-2)', () => {
-    const faded = render({ initial: { allFaded: true } });
-    expect(faded).toContain('Every kind is faded.');
-  });
 });
 
 describe('GuideApp, list mode', () => {

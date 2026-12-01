@@ -1,58 +1,42 @@
-import { EDGE_KINDS, EDGE_LABELS, KIND_ORDER, KIND_STYLE, type NodeKind } from '../../guide/kinds';
+import { EDGE_KINDS, EDGE_LABELS, padNumber } from '../../guide/kinds';
+import type { Graph } from '../../guide/schema';
+import { nodeToken, sectionGroups } from '../../guide/sections';
 import styles from './app.module.css';
 import KindGlyph from './KindGlyph';
 
-// NV-2, NV-5, NV-6, ST-2: every node kind (a fade chip) and every edge kind, plus the
-// neighbour depth. A chip fades its kind, it never hides it. The swatch is the same
-// KIND_STYLE glyph and token as the node and the panel badge (CP-2).
+// NV-2, plan D8: the seven numbered sections with their colour swatch (the same KindGlyph and
+// token as the hub mesh and the panel badge, CP-2), every link kind, and the neighbour depth.
+// A section entry opens its hub, so the map focuses that section and labels its members.
 
 export interface LegendProps {
-  fadedKinds: readonly NodeKind[];
-  allFaded: boolean;
+  graph: Pick<Graph, 'nodes'>;
+  selected: string | null;
   depth: 1 | 2;
-  onToggleKind(kind: NodeKind): void;
-  onShowAll(): void;
+  onOpen(id: string): void;
   onSetDepth(depth: 1 | 2): void;
 }
 
-export default function Legend({
-  fadedKinds,
-  allFaded,
-  depth,
-  onToggleKind,
-  onShowAll,
-  onSetDepth,
-}: LegendProps) {
+export default function Legend({ graph, selected, depth, onOpen, onSetDepth }: LegendProps) {
   return (
     <section className={styles.legend} aria-label="Legend">
-      <h2 className={styles.microHeading}>Kinds</h2>
+      <h2 className={styles.microHeading}>Sections</h2>
+      <p className={styles.note}>Click a section to focus it.</p>
       <ul className={styles.chips}>
-        {KIND_ORDER.map((kind) => {
-          const style = KIND_STYLE[kind];
-          const shown = !fadedKinds.includes(kind);
-          return (
-            <li key={kind}>
-              <button
-                type="button"
-                className={styles.chip}
-                aria-pressed={shown}
-                onClick={() => onToggleKind(kind)}
-              >
-                <KindGlyph kind={kind} token={style.token} />
-                {style.label}
-              </button>
-            </li>
-          );
-        })}
+        {sectionGroups(graph).map(({ hub, members }) => (
+          <li key={hub.id}>
+            <button
+              type="button"
+              className={styles.chip}
+              aria-pressed={selected === hub.id}
+              onClick={() => onOpen(hub.id)}
+            >
+              <KindGlyph kind={hub.kind} token={nodeToken(hub)} />
+              <span className={styles.mono}>{padNumber(hub.number ?? 0)}</span> {hub.title}{' '}
+              <span className={styles.count}>{members.length}</span>
+            </button>
+          </li>
+        ))}
       </ul>
-      {allFaded ? (
-        <p className={styles.note}>
-          Every kind is faded.{' '}
-          <button type="button" className={styles.textButton} onClick={onShowAll}>
-            Show all
-          </button>
-        </p>
-      ) : null}
       <h2 className={styles.microHeading}>Links</h2>
       <ul className={styles.edgeList}>
         {EDGE_KINDS.map((kind) => (

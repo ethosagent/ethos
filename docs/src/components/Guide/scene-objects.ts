@@ -1,18 +1,20 @@
 import type * as THREE from 'three';
 import type { CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import {
-  type Accent,
   EDGE_LABELS,
+  isHub,
   KIND_STYLE,
   type KindShape,
   type NodeKind,
+  type SectionId,
 } from '../../guide/kinds';
 import type { FocusSet } from '../../guide/neighbours';
 import type { GraphEdge, GraphNode } from '../../guide/schema';
+import { displayTitle, nodeToken, paintSection } from '../../guide/sections';
 import { nodeRadius, type Vec3 } from '../../guide/spatial';
 import { dim, type SceneColors } from '../../guide/theme';
 
-// Meshes, shared materials, CSS2D labels and dispose bookkeeping for Scene3D (plan T6b, D5).
+// Meshes, shared materials, CSS2D labels and dispose bookkeeping for Scene3D (plan T6b, D5, D8).
 // three is a type-only import here: Scene3D passes the module in after its dynamic import,
 // so this file stays testable in node (scene-objects.test.ts) and out of every shared chunk.
 
@@ -20,28 +22,35 @@ import { dim, type SceneColors } from '../../guide/theme';
 // Pure mapping (unit-tested)
 
 export type NodeState = 'normal' | 'dim';
-export type EdgeState = 'normal' | 'focus' | 'dim';
+export type EdgeState = 'normal' | 'focus' | 'dim' | 'hidden';
 export type LabelState = 'hidden' | 'dim' | 'normal' | 'focus';
 
-/** D5 Labels: a node of degree >= 6 always shows its label. `weight` is the degree. */
-export const LABEL_DEGREE = 6;
+/**
+ * How an edge is drawn (plan D8): `bridge` is a section-to-section `connects` edge, a thick
+ * neutral rod that is always on; `member` ties a concept to its hub (or a hub to the root),
+ * faint in the section colour; `link` is a `relates` edge inside one section, faint; `cross` is
+ * a `relates` edge between sections, hidden until one of its ends is focused, so the overview
+ * shows the section bridges and not the concept-level tangle.
+ */
+export type EdgeClass = 'bridge' | 'member' | 'link' | 'cross';
+
 /** D5: dim = blend 85% toward the background. */
 export const DIM_AMOUNT = 0.85;
-/** One geometry per shape, the edge line and the hover/selection ring. T8's smoke asserts <= 8. */
+/** How far a resting member or link edge is blended toward the background: present, not loud. */
+export const REST_FADE = 0.6;
+/** One geometry per shape, the edge line, the bridge rod and the ring. T8's smoke asserts <= 8. */
 export const GEOMETRY_BUDGET = 8;
-export const SHAPES: readonly KindShape[] = [
-  'sphere',
-  'octahedron',
-  'box',
-  'cylinder',
-  'cone',
-  'plane',
-];
-export const EDGE_LABEL_HIDDEN = null;
+export const SHAPES: readonly KindShape[] = ['sphere', 'octahedron'];
 /** Above this many links on the selected node, edge labels show on hover only (the panel lists them). */
 export const EDGE_LABEL_MAX = 12;
-/** Added to a layer slab's hit distance so a node under the pointer always sorts first. */
-export const SLAB_HIT_PENALTY = 1e6;
+
+/** A bridge rod's radius: thicker for more concept links behind it. */
+export function bridgeWidth(weight: number): number {
+  return 0.6 + 0.35 * Math.min(Math.max(weight, 1), 4);
+}
+
+/** Hub and root label height, in mesh-local units (times the hub radius): clear of the cluster. */
+export const HUB_LABEL_LIFT = 5.5;
 
 type Raycast = (raycaster: THREE.Raycaster, intersects: THREE.Intersection[]) => void;
 
@@ -70,43 +79,26 @@ export function scaleLineThreshold(
   };
 }
 
-/**
- * A layer slab can sit in front of a node and take its click (T9). Hits the slab adds are pushed
- * far behind every node's, so the slab wins only when no node is under the pointer.
- */
-export function sinkBehindNodes(base: Raycast): Raycast {
-  return (raycaster, intersects) => {
-    const before = intersects.length;
-    base(raycaster, intersects);
-    for (let i = before; i < intersects.length; i += 1) {
-      const hit = intersects[i];
-      if (hit) hit.distance += SLAB_HIT_PENALTY;
-    }
-  };
-}
-
-type Paint = { kind: NodeKind; accent?: Accent | undefined };
+type Paint = { kind: NodeKind; section?: SectionId | undefined };
 
 export function shapeOf(node: { kind: NodeKind }): KindShape {
   return KIND_STYLE[node.kind].shape;
 }
 
 /** The mesh is a unit shape scaled by the radius the layout collides on (G1 B4). */
-export function meshScale(node: { kind: NodeKind; weight: number }): number {
+export function meshScale(node: { kind: NodeKind }): number {
   return nodeRadius(node);
 }
 
-/** Mirrors theme.nodeToken: only a personality wears its accent. */
+/** The shared-material key of a node's colour group (see `paintSection`). */
 export function paintKey(node: Paint): string {
-  return node.kind === 'personality' && node.accent !== undefined
-    ? `accent:${node.accent}`
-    : `kind:${node.kind}`;
+  const section = paintSection(node);
+  return section === 'root' ? 'root' : `section:${section}`;
 }
 
 function paintColor(node: Paint, colors: SceneColors): string {
-  return node.kind === 'personality' && node.accent !== undefined
-    ? colors.accents[node.accent]
-    : colors.kinds[node.kind];
+  const section = paintSection(node);
+  return section === 'root' ? colors.root : colors.sections[section];
 }
 
 export function nodeColor(node: Paint, state: NodeState, colors: SceneColors): string {
@@ -114,57 +106,103 @@ export function nodeColor(node: Paint, state: NodeState, colors: SceneColors): s
   return state === 'dim' ? dim(base, colors.background, DIM_AMOUNT) : base;
 }
 
-export function edgeColor(state: EdgeState, colors: SceneColors): string {
-  if (state === 'focus') return colors.edgeFocus;
-  return state === 'dim' ? dim(colors.edge, colors.background, DIM_AMOUNT) : colors.edge;
+/** Which class an edge draws as. `sectionOf` maps a node id to its section. */
+export function edgeClass(
+  edge: Pick<GraphEdge, 'source' | 'target' | 'kind'>,
+  sectionOf: (id: string) => SectionId | undefined,
+): EdgeClass {
+  if (edge.kind === 'connects') return 'bridge';
+  if (edge.kind === 'part-of') return 'member';
+  return sectionOf(edge.source) === sectionOf(edge.target) ? 'link' : 'cross';
+}
+
+/** The section colour a member edge is tinted with; null for a neutral edge. */
+export function edgeTint(
+  edge: Pick<GraphEdge, 'source' | 'kind'>,
+  sectionOf: (id: string) => SectionId | undefined,
+): SectionId | null {
+  return edge.kind === 'part-of' ? (sectionOf(edge.source) ?? null) : null;
+}
+
+export function edgeColor(
+  state: EdgeState,
+  cls: EdgeClass,
+  tint: SectionId | null,
+  colors: SceneColors,
+): string {
+  const bg = colors.background;
+  if (cls === 'bridge') {
+    if (state === 'focus') return colors.label;
+    return state === 'dim' ? dim(colors.edgeFocus, bg, 0.75) : colors.edgeFocus;
+  }
+  const base = tint === null ? colors.edgeFocus : colors.sections[tint];
+  if (state === 'focus') return base;
+  return dim(base, bg, state === 'dim' ? 0.9 : REST_FADE);
 }
 
 export function nodeState(id: string, focus: FocusSet): NodeState {
   return focus.dim.has(id) ? 'dim' : 'normal';
 }
 
-/** An edge from a focus node to a non-dim node is focus; while anything is focused, the rest dim. */
-export function edgeState(edge: Pick<GraphEdge, 'source' | 'target'>, f: FocusSet): EdgeState {
+/**
+ * An edge from a focus node to a non-dim node is focus; while anything is focused, the rest dim.
+ * A cross-section concept link is hidden unless it is focus.
+ */
+export function edgeState(
+  edge: Pick<GraphEdge, 'source' | 'target'>,
+  f: FocusSet,
+  cls: EdgeClass = 'link',
+): EdgeState {
   const { source: s, target: t } = edge;
   if ((f.focus.has(s) && !f.dim.has(t)) || (f.focus.has(t) && !f.dim.has(s))) return 'focus';
+  if (cls === 'cross') return 'hidden';
   if (f.dim.has(s) || f.dim.has(t) || f.focus.size > 0) return 'dim';
   return 'normal';
 }
 
-/** D5 Labels: focus, neighbours, degree >= 6 and the hovered node. Tour stops are in `focus`. */
+/**
+ * Labels (plan D8): the root and the section hubs always show theirs, larger; a concept shows
+ * its label only when hovered, focused or a neighbour of the focus (so selecting a section
+ * labels its members).
+ */
 export function labelState(
-  node: Pick<GraphNode, 'id' | 'weight'>,
+  node: Pick<GraphNode, 'id' | 'kind'>,
   f: FocusSet,
   hovered: string | null,
 ): LabelState {
   if (node.id === hovered || f.focus.has(node.id)) return 'focus';
-  if (f.neighbour.has(node.id)) return 'normal';
-  if (node.weight < LABEL_DEGREE) return 'hidden';
-  return f.dim.has(node.id) ? 'dim' : 'normal';
+  if (isHub(node.kind)) return f.dim.has(node.id) ? 'dim' : 'normal';
+  return f.neighbour.has(node.id) ? 'normal' : 'hidden';
 }
 
-/** Direction-aware label for an edge of the selected node; null hides it (G1 ruling). */
+/** Direction-aware label for an edge of the selected node, or a hovered bridge; null hides it. */
 export function edgeLabelText(
   edge: GraphEdge,
   selected: string | null,
   /** Links on the selected node and the edge under the pointer; omitted means few links. */
   crowd: { links: number; hovered: GraphEdge | null } = { links: 0, hovered: null },
 ): string | null {
-  if (selected === null) return EDGE_LABEL_HIDDEN;
-  if (crowd.links > EDGE_LABEL_MAX && crowd.hovered !== edge) return EDGE_LABEL_HIDDEN;
+  // A bridge says how many concept links it stands for, on hover or when a hub it joins is open.
+  const onSelected = edge.source === selected || edge.target === selected;
+  if (edge.kind === 'connects' && (crowd.hovered === edge || onSelected)) {
+    const n = edge.weight ?? 1;
+    return `Connected · ${n} concept ${n === 1 ? 'link' : 'links'}`;
+  }
+  if (selected === null) return null;
+  if (crowd.links > EDGE_LABEL_MAX && crowd.hovered !== edge) return null;
   if (edge.source === selected) return EDGE_LABELS[edge.kind].outgoing;
   if (edge.target === selected) return EDGE_LABELS[edge.kind].incoming;
-  return EDGE_LABEL_HIDDEN;
+  return null;
 }
 
 export type MaterialKey =
   | { role: 'node'; paint: Paint; state: NodeState }
-  | { role: 'edge'; state: EdgeState }
+  | { role: 'edge'; cls: EdgeClass; tint: SectionId | null; state: EdgeState }
   | { role: 'ring' };
 
 export function materialColor(key: MaterialKey, colors: SceneColors): string {
   if (key.role === 'node') return nodeColor(key.paint, key.state, colors);
-  if (key.role === 'edge') return edgeColor(key.state, colors);
+  if (key.role === 'edge') return edgeColor(key.state, key.cls, key.tint, colors);
   return colors.edgeFocus;
 }
 
@@ -249,9 +287,7 @@ export class Disposer {
 /** Only the classes used here: Scene3D destructures them from `await import('three')`. */
 export type ThreeLib = Pick<
   typeof THREE,
-  | 'BoxGeometry'
   | 'BufferGeometry'
-  | 'ConeGeometry'
   | 'CylinderGeometry'
   | 'DoubleSide'
   | 'Float32BufferAttribute'
@@ -278,23 +314,31 @@ interface NodeEntry {
   node: GraphNode;
   mesh: THREE.Mesh;
   label: CSS2DObject;
+  /** Shared materials by state, resolved on first use, so a repaint builds no key strings. */
+  mats: Partial<Record<NodeState, THREE.MeshLambertMaterial>>;
 }
 
 interface LinkEntry {
   edge: GraphEdge;
+  cls: EdgeClass;
+  tint: SectionId | null;
   group: THREE.Group;
-  line: THREE.Line;
+  /** A line, or a mesh rod for a bridge. */
+  body: THREE.Line | THREE.Mesh;
+  width: number;
   label: CSS2DObject;
+  /** Shared materials by state, resolved on first use. */
+  mats: Partial<Record<Exclude<EdgeState, 'hidden'>, THREE.Material>>;
 }
 
 export interface SceneObjects {
   nodeObject(id: string): THREE.Object3D | undefined;
   linkObject(index: number): THREE.Object3D | undefined;
-  /** linkPositionUpdate: place the shared unit line and the edge label between two nodes. */
+  /** linkPositionUpdate: place the shared unit line or rod and the edge label between two nodes. */
   positionLink(index: number, start: Vec3, end: Vec3): void;
   applyColors(colors: SceneColors): void;
   applyState(focus: FocusSet, hovered: string | null, selected: string | null): void;
-  /** The edge under the pointer: the only labelled one on a node with more than 12 links. */
+  /** The edge under the pointer: a bridge shows its label, and so does a crowded node's edge. */
   setHoveredEdge(edge: GraphEdge | null): void;
   readonly geometryCount: number;
   dispose(): void;
@@ -306,16 +350,7 @@ function shapeGeometry(three: ThreeLib, shape: KindShape): THREE.BufferGeometry 
     case 'sphere':
       return new three.SphereGeometry(1, 16, 12);
     case 'octahedron':
-      return new three.OctahedronGeometry(1.15);
-    case 'box':
-      return new three.BoxGeometry(1.3, 1.3, 1.3);
-    case 'cylinder':
-      return new three.CylinderGeometry(0.8, 0.8, 1.5, 16);
-    case 'cone':
-      return new three.ConeGeometry(0.9, 1.7, 16);
-    case 'plane':
-      // A layer is a flat slab, so it never vanishes edge-on while orbiting.
-      return new three.BoxGeometry(2, 0.2, 2);
+      return new three.OctahedronGeometry(1.25);
   }
 }
 
@@ -332,6 +367,10 @@ export function createSceneObjects(
   for (const shape of SHAPES) geometries.set(shape, shapeGeometry(three, shape));
   const lineGeometry = new three.BufferGeometry();
   lineGeometry.setAttribute('position', new three.Float32BufferAttribute([0, 0, 0, 0, 0, 1], 3));
+  // A unit rod from z=0 to z=1, so it is placed exactly like the unit line.
+  const rodGeometry = new three.CylinderGeometry(1, 1, 1, 8, 1, true);
+  rodGeometry.rotateX(Math.PI / 2);
+  rodGeometry.translate(0, 0, 0.5);
   const ringGeometry = new three.RingGeometry(1.35, 1.5, 40);
 
   const materials: { key: MaterialKey; material: THREE.Material & { color: THREE.Color } }[] = [];
@@ -347,16 +386,27 @@ export function createSceneObjects(
     }
     return m;
   };
-  const edgeMaterial = (state: EdgeState): THREE.LineBasicMaterial => {
-    const key: MaterialKey = { role: 'edge', state };
-    const m = new three.LineBasicMaterial({ color: materialColor(key, colors) });
-    materials.push({ key, material: m });
+  const lineMaterials = new Map<string, THREE.LineBasicMaterial>();
+  const rodMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  const edgeMaterial = (cls: EdgeClass, tint: SectionId | null, state: EdgeState) => {
+    const id = `${cls}|${tint ?? '-'}|${state}`;
+    const key: MaterialKey = { role: 'edge', cls, tint, state };
+    if (cls === 'bridge') {
+      let m = rodMaterials.get(id);
+      if (!m) {
+        m = new three.MeshBasicMaterial({ color: materialColor(key, colors) });
+        rodMaterials.set(id, m);
+        materials.push({ key, material: m });
+      }
+      return m;
+    }
+    let m = lineMaterials.get(id);
+    if (!m) {
+      m = new three.LineBasicMaterial({ color: materialColor(key, colors) });
+      lineMaterials.set(id, m);
+      materials.push({ key, material: m });
+    }
     return m;
-  };
-  const edgeMaterials: Record<EdgeState, THREE.LineBasicMaterial> = {
-    normal: edgeMaterial('normal'),
-    focus: edgeMaterial('focus'),
-    dim: edgeMaterial('dim'),
   };
   const ringMaterial = new three.MeshBasicMaterial({
     color: materialColor({ role: 'ring' }, colors),
@@ -375,30 +425,52 @@ export function createSceneObjects(
   for (const node of nodes) {
     const geometry = geometries.get(shapeOf(node));
     if (!geometry) continue;
-    const mesh = new three.Mesh(geometry, nodeMaterial(node, 'normal'));
-    if (shapeOf(node) === 'plane') {
-      mesh.raycast = sinkBehindNodes(three.Mesh.prototype.raycast.bind(mesh));
-    }
+    const normal = nodeMaterial(node, 'normal');
+    const mesh = new three.Mesh(geometry, normal);
     mesh.scale.setScalar(meshScale(node));
-    const label = new Label(element(classes.label, node.title));
-    label.position.set(0, 1.4, 0);
+    const el = element(classes.label, displayTitle(node));
+    el.dataset.kind = node.kind;
+    // A hub label is written in its section colour; CSS reads it as --label-color.
+    el.style.setProperty('--label-color', `var(${nodeToken(node)})`);
+    const label = new Label(el);
+    // A hub's label sits above its whole cluster, so members never cover it.
+    label.position.set(0, isHub(node.kind) ? HUB_LABEL_LIFT : 1.4, 0);
     label.center.set(0.5, 1);
     label.visible = false;
     mesh.add(label);
-    nodeEntries.set(node.id, { node, mesh, label });
+    nodeEntries.set(node.id, { node, mesh, label, mats: { normal } });
   }
 
+  const sectionOf = (id: string) => nodeEntries.get(id)?.node.section;
   const linkEntries = edges.map((edge): LinkEntry => {
     const group = new three.Group();
-    const line = new three.Line(lineGeometry, edgeMaterials.normal);
-    // See scaleLineThreshold for why the edge's hover threshold is rescaled.
-    line.raycast = scaleLineThreshold(line, (raycaster, hits) =>
-      three.Line.prototype.raycast.call(line, raycaster, hits),
-    );
+    const cls = edgeClass(edge, sectionOf);
+    const tint = edgeTint(edge, sectionOf);
+    const normal = edgeMaterial(cls, tint, 'normal');
+    let body: THREE.Line | THREE.Mesh;
+    if (cls === 'bridge') {
+      body = new three.Mesh(rodGeometry, normal);
+    } else {
+      const line = new three.Line(lineGeometry, normal);
+      // See scaleLineThreshold for why the edge's hover threshold is rescaled.
+      line.raycast = scaleLineThreshold(line, (raycaster, hits) =>
+        three.Line.prototype.raycast.call(line, raycaster, hits),
+      );
+      body = line;
+    }
     const label = new Label(element(classes.edgeLabel, ''));
     label.visible = false;
-    group.add(line, label);
-    return { edge, group, line, label };
+    group.add(body, label);
+    return {
+      edge,
+      cls,
+      tint,
+      group,
+      body,
+      width: bridgeWidth(edge.weight ?? 1),
+      label,
+      mats: { normal },
+    };
   });
 
   // Hover and selection rings: one object each, re-parented, turned to face the camera.
@@ -423,19 +495,16 @@ export function createSceneObjects(
 
   const unit = new three.Vector3(0, 0, 0);
   let selectedId: string | null = null;
+  /** Links on the selected node; recounted only when the selection changes, not on every hover. */
+  let selectedLinks = 0;
   let hoveredEdge: GraphEdge | null = null;
   const paintEdgeLabels = () => {
-    const links =
-      selectedId === null
-        ? 0
-        : linkEntries.reduce(
-            (n, { edge }) => n + (edge.source === selectedId || edge.target === selectedId ? 1 : 0),
-            0,
-          );
-    for (const { edge, label } of linkEntries) {
-      const text = edgeLabelText(edge, selectedId, { links, hovered: hoveredEdge });
-      label.visible = text !== EDGE_LABEL_HIDDEN;
-      if (text !== EDGE_LABEL_HIDDEN && label.element.textContent !== text) {
+    for (const { edge, body, label } of linkEntries) {
+      const text = body.visible
+        ? edgeLabelText(edge, selectedId, { links: selectedLinks, hovered: hoveredEdge })
+        : null;
+      label.visible = text !== null;
+      if (text !== null && label.element.textContent !== text) {
         label.element.textContent = text;
       }
     }
@@ -446,28 +515,48 @@ export function createSceneObjects(
     positionLink(index, start, end) {
       const entry = linkEntries[index];
       if (!entry) return;
-      const { line, label } = entry;
-      line.position.set(start.x, start.y, start.z);
+      const { body, label, cls, width } = entry;
+      body.position.set(start.x, start.y, start.z);
       unit.set(end.x, end.y, end.z);
-      const length = Math.max(line.position.distanceTo(unit), 1e-3);
-      line.lookAt(unit);
-      line.scale.set(1, 1, length);
+      const length = Math.max(body.position.distanceTo(unit), 1e-3);
+      body.lookAt(unit);
+      if (cls === 'bridge') body.scale.set(width, width, length);
+      else body.scale.set(1, 1, length);
       label.position.set((start.x + end.x) / 2, (start.y + end.y) / 2, (start.z + end.z) / 2);
     },
     applyColors(next) {
       recolor(materials, next);
     },
     applyState(focus, hovered, selected) {
-      for (const { node, mesh, label } of nodeEntries.values()) {
-        mesh.material = nodeMaterial(node, nodeState(node.id, focus));
+      for (const entry of nodeEntries.values()) {
+        const { node, mesh, label } = entry;
+        const nState = nodeState(node.id, focus);
+        const mat = entry.mats[nState] ?? nodeMaterial(node, nState);
+        entry.mats[nState] = mat;
+        if (mesh.material !== mat) mesh.material = mat;
         const state = labelState(node, focus, hovered);
         label.visible = state !== 'hidden';
-        label.element.dataset.state = state;
+        if (label.element.dataset.state !== state) label.element.dataset.state = state;
       }
-      for (const { edge, line } of linkEntries) {
-        line.material = edgeMaterials[edgeState(edge, focus)];
+      for (const entry of linkEntries) {
+        const { edge, cls, tint, body } = entry;
+        const state = edgeState(edge, focus, cls);
+        body.visible = state !== 'hidden';
+        const shown = state === 'hidden' ? 'dim' : state;
+        const mat = entry.mats[shown] ?? edgeMaterial(cls, tint, shown);
+        entry.mats[shown] = mat;
+        if (body.material !== mat) body.material = mat;
       }
-      selectedId = selected;
+      if (selected !== selectedId) {
+        selectedId = selected;
+        selectedLinks =
+          selected === null
+            ? 0
+            : linkEntries.reduce(
+                (n, { edge }) => n + (edge.source === selected || edge.target === selected ? 1 : 0),
+                0,
+              );
+      }
       paintEdgeLabels();
       placeRing(hoverRing, hovered);
       placeRing(selectRing, selected === hovered ? null : selected);
@@ -477,7 +566,7 @@ export function createSceneObjects(
       hoveredEdge = edge;
       paintEdgeLabels();
     },
-    geometryCount: geometries.size + 2,
+    geometryCount: geometries.size + 3,
     dispose() {
       hoverRing.removeFromParent();
       selectRing.removeFromParent();
@@ -485,10 +574,13 @@ export function createSceneObjects(
       for (const { label } of linkEntries) label.element.remove();
       for (const g of geometries.values()) g.dispose();
       lineGeometry.dispose();
+      rodGeometry.dispose();
       ringGeometry.dispose();
       for (const { material } of materials) material.dispose();
       nodeEntries.clear();
       nodeMaterials.clear();
+      lineMaterials.clear();
+      rodMaterials.clear();
     },
   };
 }

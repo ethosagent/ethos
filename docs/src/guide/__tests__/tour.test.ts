@@ -48,11 +48,11 @@ describe('minutesLeft (TR-6)', () => {
 describe('tourStopsFor (CP-13)', () => {
   it('lists every step index for a node, first one first', () => {
     expect(tourStopsFor(GRAPH, 'agent-loop')).toEqual([0, 3]);
-    expect(tourStopsFor(GRAPH, 'tool-bash')).toEqual([2]);
+    expect(tourStopsFor(GRAPH, 'tools')).toEqual([2]);
   });
 
   it('is empty for a node that is not a stop', () => {
-    expect(tourStopsFor(GRAPH, 'pkg-core')).toEqual([]);
+    expect(tourStopsFor(GRAPH, 'memory')).toEqual([]);
   });
 });
 

@@ -224,9 +224,9 @@ function MapRow(): ReactNode {
         <p className={shared.kicker}>The map</p>
         <h2 className={shared.h2}>See the whole system at once.</h2>
         <p className={shared.lead}>
-          Every package, personality and docs page on one 3D graph. Each line is a real
-          relationship, read from the repo or written down with its reason, and a 24-stop tour walks
-          you through it.
+          Ethos in seven coloured sections, each idea explained in plain words with where it lives
+          in the code. The lines show how the sections lean on each other, and a short tour walks
+          you through them.
         </p>
         <div className={styles.mapRow}>
           <Link className={clsx(shared.btn, shared.btnPop)} to="/guide">

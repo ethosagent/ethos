@@ -3,79 +3,92 @@
 // zod schemas, so zod stays out of every route chunk. This file must not
 // import anything: schema.test.ts pins that.
 
-export const NODE_KINDS = [
-  'concept',
-  'personality',
-  'layer',
-  'package',
-  'app',
-  'extension',
-  'extension-family',
-  'tool',
-  'doc',
-] as const;
+/** One root hub, seven numbered section hubs, and the concepts inside them (plan D8). */
+export const NODE_KINDS = ['root', 'section', 'concept'] as const;
 export type NodeKind = (typeof NODE_KINDS)[number];
 
-export const EDGE_KINDS = [
-  'depends-on',
-  'in-layer',
-  'member-of',
-  'uses-tool',
-  'explains',
-  'implements',
-  'relates',
-] as const;
+/** A hub (the root or a section) as against a concept. */
+export function isHub(kind: NodeKind): boolean {
+  return kind !== 'concept';
+}
+
+/**
+ * `part-of`: concept -> its section hub, section hub -> the root. `relates`: concept <-> concept.
+ * `connects`: section hub <-> section hub, derived by build.ts from the cross-section `relates`
+ * links (one edge per pair of sections, `weight` = how many concept links make it).
+ */
+export const EDGE_KINDS = ['part-of', 'relates', 'connects'] as const;
 export type EdgeKind = (typeof EDGE_KINDS)[number];
 
-export const DOC_KINDS = ['tutorial', 'how-to', 'reference', 'explanation'] as const;
-export type DocKind = (typeof DOC_KINDS)[number];
-
-export const ACCENTS = ['researcher', 'engineer', 'reviewer'] as const;
-export type Accent = (typeof ACCENTS)[number];
+/** The seven parts of Ethos, in map order: the position is the section's number (01–07). */
+export const SECTION_IDS = [
+  'start',
+  'personality',
+  'loop',
+  'models',
+  'channels',
+  'safety',
+  'architecture',
+] as const;
+export type SectionId = (typeof SECTION_IDS)[number];
 
 export const SNIPPET_LANGS = ['bash', 'yaml', 'ts', 'json'] as const;
 export type SnippetLang = (typeof SNIPPET_LANGS)[number];
 
+/** The root hub's id: the centre of the map. */
+export const ROOT_ID = 'overview';
+
+/** The node id of a section hub: `section-personality`. */
+export function sectionNodeId(section: SectionId): string {
+  return `section-${section}`;
+}
+
+/** 1-based number of a section (its place in SECTION_IDS). */
+export function sectionNumber(section: SectionId): number {
+  return SECTION_IDS.indexOf(section) + 1;
+}
+
+/** `02`: the two-digit form the legend, labels and badges show. */
+export function padNumber(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
 /** Direction-aware edge labels (D3). Shared by the panel, legend, guide.md and the SSR index. */
 export const EDGE_LABELS: Record<EdgeKind, { outgoing: string; incoming: string }> = {
-  'depends-on': { outgoing: 'Depends on', incoming: 'Used by' },
-  'in-layer': { outgoing: 'In layer', incoming: 'Contains' },
-  'member-of': { outgoing: 'Member of', incoming: 'Members' },
-  'uses-tool': { outgoing: 'Uses tool', incoming: 'Used by personality' },
-  explains: { outgoing: 'Explains', incoming: 'Explained by' },
-  implements: { outgoing: 'Implements', incoming: 'Implemented by' },
+  'part-of': { outgoing: 'Part of', incoming: 'Contains' },
   relates: { outgoing: 'Related', incoming: 'Related' },
+  connects: { outgoing: 'Connected sections', incoming: 'Connected sections' },
 };
 
-export type KindShape = 'sphere' | 'octahedron' | 'box' | 'cylinder' | 'cone' | 'plane';
+/** Edge kinds with no direction: the panel lists them once, as `both`. */
+export const UNDIRECTED_EDGE_KINDS: readonly EdgeKind[] = ['relates', 'connects'];
+
+export type KindShape = 'sphere' | 'octahedron';
+
+/** One table for the 3D mesh shape and the glyph (CP-2). Colour comes from the section, not the kind. */
+export const KIND_STYLE: Record<NodeKind, { label: string; shape: KindShape }> = {
+  root: { label: 'The map', shape: 'sphere' },
+  section: { label: 'Section', shape: 'octahedron' },
+  concept: { label: 'Concept', shape: 'sphere' },
+};
 
 /**
- * One table for the 3D mesh, the legend swatch and the panel's kind badge (CP-2).
- * `token` is a CSS custom property read at runtime; no hex lives in TypeScript.
- * Shape carries the kind first; tone is neutral (DESIGN.md), and only a
- * personality node swaps its token for `ACCENT_TOKEN[accent]`.
+ * CSS custom properties, one per section, defined in src/css/custom.css with light and dark
+ * values. No hex lives in TypeScript. Section colour on /guide is an approved deviation from
+ * DESIGN.md's neutral-node rule (plan D8); personality accent tokens are never reused here.
  */
-export const KIND_STYLE: Record<NodeKind, { label: string; shape: KindShape; token: string }> = {
-  concept: { label: 'Concept', shape: 'sphere', token: '--ethos-text-primary' },
-  // Not --ethos-link: that is var(--ethos-accent-researcher-text), which is #4a9eff in dark
-  // mode, the researcher accent. Only personality nodes may wear an accent. Doc nodes are
-  // tertiary text: a quieter tone than concept (primary) on the same sphere, and distinct
-  // from layer/extension-family (also tertiary) by shape.
-  doc: { label: 'Doc', shape: 'sphere', token: '--ethos-text-tertiary' },
-  personality: { label: 'Personality', shape: 'octahedron', token: '--ethos-text-primary' },
-  tool: { label: 'Tool', shape: 'octahedron', token: '--ethos-text-secondary' },
-  layer: { label: 'Layer', shape: 'plane', token: '--ethos-text-tertiary' },
-  package: { label: 'Package', shape: 'box', token: '--ethos-text-secondary' },
-  app: { label: 'App', shape: 'cylinder', token: '--ethos-text-secondary' },
-  extension: { label: 'Extension', shape: 'cone', token: '--ethos-text-secondary' },
-  'extension-family': { label: 'Extension family', shape: 'cone', token: '--ethos-text-tertiary' },
+export const SECTION_TOKEN: Record<SectionId, string> = {
+  start: '--ethos-guide-section-start',
+  personality: '--ethos-guide-section-personality',
+  loop: '--ethos-guide-section-loop',
+  models: '--ethos-guide-section-models',
+  channels: '--ethos-guide-section-channels',
+  safety: '--ethos-guide-section-safety',
+  architecture: '--ethos-guide-section-architecture',
 };
 
-export const ACCENT_TOKEN: Record<Accent, string> = {
-  researcher: '--ethos-accent-researcher',
-  engineer: '--ethos-accent-engineer',
-  reviewer: '--ethos-accent-reviewer',
-};
+/** The root hub has no section: it is drawn in the primary text tone. */
+export const ROOT_TOKEN = '--ethos-text-primary';
 
 /** Page anchors on /guide (V7). */
 export const RESERVED_IDS = [
@@ -87,8 +100,8 @@ export const RESERVED_IDS = [
   '__docusaurus',
 ] as const;
 
-/** `tour-<n>` and GuideIndex's `kind-<kind>` headings are anchors matched by prefix. */
-export const RESERVED_PREFIXES = ['tour-', 'kind-'] as const;
+/** `tour-<n>` is a GuideIndex anchor matched by prefix. */
+const RESERVED_PREFIXES = ['tour-'] as const;
 
 export function isReservedId(id: string): boolean {
   return (
@@ -96,19 +109,6 @@ export function isReservedId(id: string): boolean {
     RESERVED_PREFIXES.some((p) => id.startsWith(p))
   );
 }
-
-/** Group order for NodeNav, the list, the legend and GuideIndex. */
-export const KIND_ORDER: readonly NodeKind[] = [
-  'concept',
-  'personality',
-  'layer',
-  'package',
-  'app',
-  'extension-family',
-  'extension',
-  'tool',
-  'doc',
-];
 
 export const NODE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,47}$/;
 export const GITHUB_PREFIX = 'https://github.com/ethosagent/ethos/';
@@ -125,12 +125,12 @@ export function isAllowedHref(href: string): boolean {
 const CODE_SPAN = /`[^`\n]+`/g;
 
 /** The text with every code span removed: what is left is subject to the HTML ban. */
-export function outsideCode(text: string): string {
+function outsideCode(text: string): string {
   return text.replace(CODE_SPAN, '');
 }
 
 /** True when `text` has a `<` outside a code span. `Promise<void>` in backticks is fine. */
-export function containsRawHtml(text: string): boolean {
+function containsRawHtml(text: string): boolean {
   return outsideCode(text).includes('<');
 }
 

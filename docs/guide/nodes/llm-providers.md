@@ -1,7 +1,7 @@
 ---
 id: llm-providers
-kind: concept
 title: LLM providers
+lead: "An LLM provider connects Ethos to one AI model vendor, such as Anthropic or OpenAI, so the agent loop can talk to any of them in the same way."
 summary: "An LLM provider adapts one vendor API to the LLMProvider interface: complete() streams typed chunks for the loop to consume."
 docs: { label: "LLMProvider interface", href: /docs/building/reference/llm-provider-interface }
 links:
@@ -16,8 +16,9 @@ snippet:
       options: CompletionOptions,
     ): AsyncIterable<CompletionChunk>
   from: /docs/building/reference/llm-provider-interface
-edges:
-  - { to: family-llm, kind: implements, why: "The `llm-*` extensions: Anthropic, OpenAI-compatible, Bedrock and more" }
+where:
+  - { path: extensions/llm-anthropic, why: "The Anthropic provider" }
+  - { path: extensions/llm-openai-compat, why: "The OpenAI-compatible provider (OpenRouter, Ollama and more)" }
 ---
 `LLMProvider` is an interface in `@ethosagent/types`. Its `complete()` returns `AsyncIterable<CompletionChunk>`, and each provider maps its vendor's stream onto that union. `llm-provider-drift.test.ts` pins the list of chunk variants.
 

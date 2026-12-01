@@ -1,13 +1,15 @@
 ---
 id: soul-md
-kind: concept
 title: SOUL.md
+lead: "SOUL.md is a plain text file where you describe, in the first person, who the agent is and how it talks."
 summary: "SOUL.md is the personality's identity, written in first-person prose. It is the static base of the system prompt on every turn."
 docs: { label: "Create your first personality", href: /docs/using/tutorials/first-personality }
 links:
   - { label: "Glossary: SOUL.md", href: "/docs/getting-started/glossary#ethos-md" }
-edges:
-  - { to: agent-loop, kind: relates, why: "The loop puts SOUL.md at the front of every prompt" }
+where:
+  - { path: extensions/personalities/data/engineer/SOUL.md, why: "The engineer's identity, as an example" }
+related:
+  - { to: agent-loop, why: "The loop puts SOUL.md at the front of every prompt" }
 ---
 `SOUL.md` is first-person prose: who the agent is and how it speaks.
 

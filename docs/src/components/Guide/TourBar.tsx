@@ -1,5 +1,6 @@
 import { type TouchEvent, useRef } from 'react';
 import { renderMarkdownLite } from '../../guide/markdown-lite';
+import { nodeToken } from '../../guide/sections';
 import { chapterOf, minutesLeft, swipeDirection, type TourGraph } from '../../guide/tour';
 import styles from './app.module.css';
 import type { LinkComponentType } from './GuideIndex';
@@ -36,6 +37,7 @@ export default function TourBar({
   const total = graph.tour.steps.length;
   const current = graph.tour.steps[step];
   const chapter = chapterOf(graph.tour, step);
+  const stop = graph.nodes.find((n) => n.id === current?.node);
   const touch = useRef<{ x: number; y: number } | null>(null);
 
   const status = `Tour · Chapter ${chapter?.number ?? 1}: ${chapter?.title ?? ''} · ${step + 1} / ${total} · ~${minutesLeft(graph, step)} min left`;
@@ -58,6 +60,7 @@ export default function TourBar({
     <section
       className={styles.tourBar}
       data-variant={variant}
+      style={stop ? { borderLeftColor: `var(${nodeToken(stop)})` } : undefined}
       aria-label="Guided tour"
       onTouchStart={variant === 'stepper' ? onTouchStart : undefined}
       onTouchEnd={variant === 'stepper' ? onTouchEnd : undefined}

@@ -5,7 +5,9 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import sharp from 'sharp';
 import { shareUrl } from '../src/guide/deep-link';
 import { GRAPH } from '../src/guide/generated/graph';
-import { KIND_STYLE } from '../src/guide/kinds';
+import { SECTION_IDS } from '../src/guide/kinds';
+import { focusSet } from '../src/guide/neighbours';
+import { clusterStats } from '../src/guide/spatial';
 import { THREE_MARKERS } from './guide/budget';
 
 // Optional LOCAL smoke for /guide (plan T8, G2 condition). Not in CI.
@@ -31,9 +33,10 @@ const HEAP_GROWTH_MAX = 0.2;
 const GEOMETRIES_MAX = 8;
 // A dim must remove at least this share of the drawn ink, and clearing it must give it back.
 const DIM_MIN_DROP = 0.05;
-// Fading one kind dims only that kind's share of the nodes (the largest, Doc, is 30 of 120).
-const FADE_MIN_DROP = 0.02;
 const RESTORE_TOLERANCE = 0.03;
+/** "<step> / <total>" as the tour bar prints it. */
+const TOTAL = GRAPH.tour.steps.length;
+const at = (step: number) => `${step} / ${TOTAL}`;
 
 interface Result {
   name: string;
@@ -243,7 +246,6 @@ const centre = async (page: Page) => {
   if (!box) throw new Error('canvas has no box');
   return { x: box.x + box.width / 2, y: box.y + box.height / 2, box };
 };
-const isNodeKind = (kind: string): kind is keyof typeof KIND_STYLE => kind in KIND_STYLE;
 const node = (id: string) => {
   const n = GRAPH.nodes.find((g) => g.id === id);
   if (!n) throw new Error(`no node ${id}`);
@@ -255,7 +257,7 @@ const node = (id: string) => {
 async function deepLink(browser: Browser) {
   const { ctx, page, w } = await newPage(browser);
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
-  const n = node('pkg-core');
+  const n = node('section-loop');
 
   await page.goto(`${BASE}/guide`);
   await waitScene(page);
@@ -266,39 +268,38 @@ async function deepLink(browser: Browser) {
     `h1=${await page.locator('h1').count()}, tour bars=${await page.locator('section[aria-label="Guided tour"]').count()}`,
   );
 
-  await page.goto(`${BASE}/guide#pkg-core`);
+  await page.goto(`${BASE}/guide#${n.id}`);
   await waitFor(page, PANEL);
   await page.waitForTimeout(600);
   const missing: string[] = [];
   const panel = page.locator(PANEL);
   const text = await panel.textContent().then((t) => t ?? '');
   if ((await panelTitle(page)) !== n.title) missing.push('title');
-  if ((await panel.locator('[data-field=kind]').count()) === 0) missing.push('kind badge');
-  if (n.subtitle && !text.includes(n.subtitle)) missing.push('subtitle');
-  if (!text.includes(n.summary)) missing.push('summary');
-  for (const m of n.meta) {
-    if (!text.includes(m.label) || !text.includes(m.value)) missing.push(`meta ${m.label}`);
-  }
+  if ((await panel.locator('[data-field=kind]').count()) === 0) missing.push('section badge');
+  if (!text.includes(n.lead)) missing.push('lead');
   if (n.docs && (await panel.locator(`a[href="${n.docs.href}"]`).count()) === 0) {
     missing.push('docs link');
   }
   if (n.source && (await panel.locator(`a[href="${n.source.href}"]`).count()) === 0) {
     missing.push('source link');
   }
-  const counts = await panel
-    .locator('[data-field=neighbours] h3 span')
-    .allInnerTexts()
-    .then((t) => t.reduce((a, c) => a + Number(c), 0));
-  const incident = GRAPH.edges.filter((e) => e.source === n.id || e.target === n.id).length;
-  if (counts !== incident) missing.push(`neighbour count ${counts} != ${incident}`);
+  const members = await panel.locator('[data-field=members] li').count();
+  if (members !== (n.members ?? []).length) {
+    missing.push(`members ${members} != ${(n.members ?? []).length}`);
+  }
+  const linked = await panel.locator('[data-field=connections] li').count();
+  const incident = GRAPH.edges.filter(
+    (e) => e.kind === 'connects' && (e.source === n.id || e.target === n.id),
+  ).length;
+  if (linked !== incident) missing.push(`connected sections ${linked} != ${incident}`);
   if ((await panel.getByRole('button', { name: 'Copy link' }).count()) === 0) missing.push('copy');
   if ((await panel.getByRole('button', { name: 'Close panel' }).count()) === 0)
     missing.push('close');
   rec(
-    'deep link /guide#pkg-core opens the panel with every field (CP-1..5, CP-8)',
+    `deep link /guide#${n.id} opens the hub panel with every field (CP-1..5, CP-8)`,
     missing.length === 0,
     missing.length === 0
-      ? `title "${n.title}", ${n.meta.length} meta rows, ${incident} neighbour edges, docs+source+copy+close`
+      ? `title "${n.title}", ${members} members, ${linked} connected sections, docs+source+copy+close`
       : `missing: ${missing.join(', ')}`,
   );
 
@@ -326,7 +327,7 @@ async function deepLink(browser: Browser) {
   const clip = await page.evaluate(() => navigator.clipboard.readText());
   rec(
     'Copy link puts the deep link on the clipboard (CP-8)',
-    clip === shareUrl('https://ethosagent.ai', 'pkg-core'),
+    clip === shareUrl('https://ethosagent.ai', n.id),
     `clipboard="${clip}"`,
   );
 
@@ -345,8 +346,7 @@ async function deepLink(browser: Browser) {
     );
   }
 
-  // Canvas click on the centred node; hover tooltip. Not pkg-core: a layer slab can sit in
-  // front of a node (1 of 24 sampled nodes at T8), and then the click rightly opens the slab.
+  // Canvas click on the centred node; hover tooltip.
   const m = node('agent-loop');
   await page.goto(`${BASE}/guide#agent-loop`);
   await waitFor(page, PANEL);
@@ -365,7 +365,7 @@ async function deepLink(browser: Browser) {
   });
   rec(
     'hover shows the tooltip (CP-22)',
-    tip.includes(m.title) && tip.includes(m.summary),
+    tip.includes(m.title) && tip.includes(m.lead),
     `tooltip="${tip.slice(0, 80)}"`,
   );
   await page.mouse.click(c.x, c.y);
@@ -571,13 +571,13 @@ async function otherRoutes(browser: Browser, scene: Set<string>) {
     .waitFor({ timeout: 15_000 })
     .catch(() => undefined);
   rec(
-    'landing "Take the tour" starts the tour at 1 / 24',
+    `landing "Take the tour" starts the tour at ${at(1)}`,
     (await tourStatus(page).count()) > 0 &&
       (
         await tourStatus(page)
           .textContent()
           .then((t) => t ?? '')
-      ).includes('1 / 24'),
+      ).includes(at(1)),
     `status="${
       (await tourStatus(page).count()) > 0
         ? await tourStatus(page)
@@ -618,8 +618,8 @@ async function tourRun(browser: Browser) {
   }
   const hash4 = await hashOf(page);
   rec(
-    'tour: Start, Next x3 -> 4 / 24, the camera target changes each step (TR-3)',
-    statuses[3]?.includes('4 / 24') === true &&
+    `tour: Start, Next x3 -> ${at(4)}, the camera target changes each step (TR-3)`,
+    statuses[3]?.includes(at(4)) === true &&
       hash4 === '#tour-4' &&
       new Set(targets).size === targets.length,
     `${statuses[3]}; hash ${hash4}; ${new Set(targets).size}/${targets.length} distinct targets`,
@@ -634,7 +634,7 @@ async function tourRun(browser: Browser) {
     .then((t) => t ?? '');
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.waitForTimeout(400);
-  rec('tour: Back returns to 3 / 24', back.includes('3 / 24'), back);
+  rec(`tour: Back returns to ${at(3)}`, back.includes(at(3)), back);
   await page.reload();
   await waitScene(page);
   await tourStatus(page).waitFor({ timeout: 15_000 });
@@ -642,8 +642,8 @@ async function tourRun(browser: Browser) {
     .textContent()
     .then((t) => t ?? '');
   rec(
-    'reload on #tour-4 resumes the tour at 4 / 24',
-    resumed.includes('4 / 24') && (await hashOf(page)) === '#tour-4',
+    `reload on #tour-4 resumes the tour at ${at(4)}`,
+    resumed.includes(at(4)) && (await hashOf(page)) === '#tour-4',
     `${resumed}; hash ${await hashOf(page)}`,
   );
   await page
@@ -661,8 +661,8 @@ async function tourRun(browser: Browser) {
     .textContent()
     .then((t) => t ?? '');
   rec(
-    'tour keys: ArrowRight 5 / 24, ArrowLeft 4 / 24 (TR-4)',
-    right.includes('5 / 24') && left.includes('4 / 24'),
+    `tour keys: ArrowRight ${at(5)}, ArrowLeft ${at(4)} (TR-4)`,
+    right.includes(at(5)) && left.includes(at(4)),
     `${right} -> ${left}`,
   );
   await page.getByRole('button', { name: 'End tour' }).click();
@@ -710,60 +710,93 @@ async function dimming(browser: Browser) {
     `ink ${base.toFixed(2)} -> ${searched.toFixed(2)} (${(((searched - base) / base) * 100).toFixed(1)}%) -> ${cleared.toFixed(2)}; ${options} options`,
   );
   await idle(page);
-  const counts = new Map<string, number>();
-  for (const n of GRAPH.nodes) counts.set(n.kind, (counts.get(n.kind) ?? 0) + 1);
-  const [kind] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? ['package', 0];
-  const label = isNodeKind(kind) ? KIND_STYLE[kind].label : kind;
+  // Plan D8: a legend entry focuses its section; everything else dims, its members get labels.
+  const hub = node('section-safety');
   await page.getByRole('button', { name: 'Legend' }).click();
-  const chip = page.locator('section[aria-label="Legend"] button[aria-pressed]', {
-    hasText: label,
-  });
-  await chip.first().click();
+  await page
+    .locator('section[aria-label="Legend"] button[aria-pressed]', { hasText: hub.title })
+    .first()
+    .click();
+  await page.waitForTimeout(900);
+  const expectDim = GRAPH.nodes.filter(
+    (g) => g.kind === 'section' && focusSet(GRAPH, hub.id, 1).dim.has(g.id),
+  ).length;
+  // Not ink: the camera flies in to frame the cluster, so meshes grow on screen. The dim is
+  // read from the hub labels instead: the six other sections go to data-state="dim".
+  const opened = (await page.locator(PANEL).count()) ? await panelTitle(page) : '';
+  const labels = await page.evaluate(
+    (ids) => ({
+      dimHubs: document.querySelectorAll('[data-kind="section"][data-state="dim"]').length,
+      members: [...document.querySelectorAll('[data-kind="concept"]')].filter(
+        (e) =>
+          (e as HTMLElement).style.display !== 'none' &&
+          e.getAttribute('data-state') !== 'hidden' &&
+          ids.includes(e.textContent ?? ''),
+      ).length,
+    }),
+    (hub.members ?? []).map((id) => node(id).title),
+  );
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(600);
-  const faded = await ink(page);
-  const pressed = await chip.first().getAttribute('aria-pressed');
-  await chip.first().click();
-  await page.waitForTimeout(600);
-  const back = await ink(page);
+  const restored = await page.evaluate(
+    () => document.querySelectorAll('[data-kind="section"][data-state="dim"]').length,
+  );
   rec(
-    `legend toggle dims a kind (${label}, ${counts.get(kind)} nodes), toggling again restores`,
-    pressed === 'false' &&
-      faded < base * (1 - FADE_MIN_DROP) &&
-      Math.abs(back - base) / base < RESTORE_TOLERANCE,
-    `aria-pressed=${pressed}; ink ${base.toFixed(2)} -> ${faded.toFixed(2)} (${(((faded - base) / base) * 100).toFixed(1)}%) -> ${back.toFixed(2)}`,
+    `legend: clicking "${hub.title}" focuses that section, dims the rest and labels its members`,
+    opened === hub.title &&
+      expectDim > 0 &&
+      labels.dimHubs === expectDim &&
+      labels.members === (hub.members ?? []).length &&
+      restored === 0,
+    `panel "${opened}"; ${labels.dimHubs} other hubs dim (want ${expectDim}: hubs linked to it stay lit), ${labels.members}/${(hub.members ?? []).length} member labels; after Esc ${restored} dim`,
   );
   rec('console: zero errors while dimming', w.errors.length === 0, `${w.errors.length} errors`);
   await ctx.close();
 }
 
-// T9 blocking: a layer slab in front of a node must not take its canvas click.
-async function slabClick(browser: Browser) {
+// Plan D8: at rest the seven section labels are on and every concept label is off.
+async function labelsAtRest(browser: Browser) {
   const { ctx, page, w } = await newPage(browser);
-  const target = node('family-tools');
-  await page.goto(`${BASE}/guide#${target.id}`);
-  await waitFor(page, PANEL);
-  await page.waitForTimeout(700);
-  await page.keyboard.press('Escape');
-  await page.waitForTimeout(300);
-  const c = await centre(page);
-  await page.mouse.move(c.x + 2, c.y + 2);
-  await page.mouse.move(c.x, c.y);
-  await page.mouse.click(c.x, c.y);
-  await waitFor(page, PANEL, 3000).catch(() => undefined);
-  await page.waitForTimeout(300);
-  const opened = (await page.locator(PANEL).count()) ? await panelTitle(page) : '';
+  await page.goto(`${BASE}/guide`);
+  await waitScene(page);
+  await page.keyboard.press('Shift'); // ends the auto-rotate
+  await idle(page);
+  // A string, not a function: tsx's keepNames helper (`__name`) does not exist in the page.
+  const shown: { sections: number; concepts: number; hubSize: number } =
+    await page.evaluate(`(() => {
+    const visible = (kind) =>
+      [...document.querySelectorAll('[data-kind="' + kind + '"][data-state]')].filter(
+        (e) => e.style.display !== 'none' && e.getAttribute('data-state') !== 'hidden',
+      ).length;
+    const hub = document.querySelector('[data-kind="section"][data-state]');
+    return {
+      sections: visible('section'),
+      concepts: visible('concept'),
+      hubSize: hub ? Number.parseFloat(getComputedStyle(hub).fontSize) : 0,
+    };
+  })()`);
   rec(
-    'canvas click on family-tools opens family-tools, not the layer slab behind it (T9)',
-    opened === target.title && (await hashOf(page)) === `#${target.id}`,
-    `panel="${opened}", hash=${await hashOf(page)}`,
+    'at rest: every section label is on and larger, every concept label is off (plan D8)',
+    shown.sections === SECTION_IDS.length && shown.concepts === 0 && shown.hubSize >= 14,
+    `${shown.sections} section labels, ${shown.concepts} concept labels, hub label ${shown.hubSize}px`,
   );
-  rec('console: zero errors in the slab click', w.errors.length === 0, `${w.errors.length} errors`);
+  rec('console: zero errors at rest', w.errors.length === 0, `${w.errors.length} errors`);
   await ctx.close();
+}
+
+/** The computed layout, no browser: no two section clusters' bounding spheres may touch. */
+function layoutSeparation() {
+  const stats = clusterStats(GRAPH);
+  rec(
+    'layout: section clusters never overlap; hubs sit 4+ cluster radii apart (plan D8)',
+    stats.separated && stats.minHubDistance >= 4 * stats.maxClusterRadius,
+    `min hub distance ${stats.minHubDistance.toFixed(1)}, max cluster radius ${stats.maxClusterRadius.toFixed(1)} (${(stats.minHubDistance / stats.maxClusterRadius).toFixed(1)}x)`,
+  );
 }
 
 async function themeAndReset(browser: Browser) {
   const { ctx, page, w } = await newPage(browser);
-  await page.goto(`${BASE}/guide#pkg-core`);
+  await page.goto(`${BASE}/guide#section-loop`);
   await waitFor(page, PANEL);
   await idle(page);
   const before = {
@@ -799,7 +832,7 @@ async function themeAndReset(browser: Browser) {
   await idle(page);
 
   // Drag a node, Reset view: the picture equals a plain Fit.
-  await page.goto(`${BASE}/guide#pkg-core`);
+  await page.goto(`${BASE}/guide#section-loop`);
   await waitFor(page, PANEL);
   await page.waitForTimeout(800);
   await page.keyboard.press('Escape');
@@ -807,7 +840,7 @@ async function themeAndReset(browser: Browser) {
   await page.waitForTimeout(900);
   const reference = await shot(page);
   const c = await centre(page);
-  await page.goto(`${BASE}/guide#pkg-core`);
+  await page.goto(`${BASE}/guide#section-loop`);
   await waitFor(page, PANEL);
   await page.waitForTimeout(800);
   await page.keyboard.press('Escape');
@@ -840,7 +873,7 @@ async function viewports(browser: Browser, noGl: Browser, scene: Set<string>) {
   // 900x800: bottom sheet over the map.
   {
     const { ctx, page, w } = await newPage(browser, { viewport: { width: 900, height: 800 } });
-    await page.goto(`${BASE}/guide#pkg-core`);
+    await page.goto(`${BASE}/guide#section-loop`);
     await waitFor(page, PANEL);
     const placement = await page.locator(PANEL).getAttribute('data-placement');
     rec(
@@ -903,7 +936,7 @@ async function viewports(browser: Browser, noGl: Browser, scene: Set<string>) {
       .then((t) => t ?? '');
     rec(
       '375px: a swipe steps the tour (MB-1)',
-      s0.includes('1 / 24') && s1.includes('2 / 24') && s2.includes('1 / 24'),
+      s0.includes(at(1)) && s1.includes(at(2)) && s2.includes(at(1)),
       `${s0.split(' · ').pop()} -> swipe left -> ${s1.split(' · ').slice(-2)[0]} -> swipe right -> ${s2.split(' · ').slice(-2)[0]}`,
     );
     // Show details: the stepper card opens the sheet for the current stop (T9).
@@ -916,7 +949,7 @@ async function viewports(browser: Browser, noGl: Browser, scene: Set<string>) {
         .evaluateAll((els) => els.map((e) => e.getAttribute('data-field'))),
       title: await panelTitle(page),
     };
-    const want = ['kind', 'tour-stop', 'body', 'links'];
+    const want = ['kind', 'lead', 'tour-stop', 'members', 'links'];
     rec(
       '375px: Show details opens the sheet with the panel fields for the current stop (T9)',
       sheet.placement === 'sheet' && want.every((f) => sheet.fields.includes(f)),
@@ -940,7 +973,7 @@ async function viewports(browser: Browser, noGl: Browser, scene: Set<string>) {
     const stepperShown = await page.locator('section[data-variant=stepper]').isVisible();
     rec(
       '375px: Show details then Close keeps the tour on the same step with the stepper visible (G3)',
-      before.includes('2 / 24') && after === before && stepperShown,
+      before.includes(at(2)) && after === before && stepperShown,
       `before "${before.split(' · ').slice(-2)[0]}", after "${after.split(' · ').slice(-2)[0]}", stepper visible ${stepperShown}`,
     );
     rec('console: zero errors at 375px', w.errors.length === 0, `${w.errors.length} errors`);
@@ -1006,7 +1039,7 @@ async function viewports(browser: Browser, noGl: Browser, scene: Set<string>) {
 
 async function heap(browser: Browser) {
   const { ctx, page, w } = await newPage(browser);
-  await page.goto(`${BASE}/guide#pkg-core`);
+  await page.goto(`${BASE}/guide#section-loop`);
   await waitFor(page, PANEL);
   await idle(page);
   const afterLoad = await heapMB(page);
@@ -1056,6 +1089,8 @@ async function heap(browser: Browser) {
 // ---------- main ----------
 
 async function main(): Promise<number> {
+  // Needs no browser, so it runs (and counts) even when chromium is missing.
+  layoutSeparation();
   const server = serve(buildDir);
   const scene = sceneChunks(buildDir);
   const executablePath = process.env.ETHOS_SMOKE_CHROMIUM;
@@ -1072,7 +1107,7 @@ async function main(): Promise<number> {
       console.log(
         `smoke:guide skipped: no browser (${e instanceof Error ? e.message.split('\n')[0] : 'launch failed'}).\nRun: pnpm exec playwright install chromium (or set ETHOS_SMOKE_CHROMIUM)`,
       );
-      return 0;
+      return results.every((r) => r.ok) ? 0 : 1;
     }
     if (!browser || !noGl) return 0;
     const [chrome, bare] = [browser, noGl];
@@ -1082,7 +1117,7 @@ async function main(): Promise<number> {
       ['otherRoutes', () => otherRoutes(chrome, scene)],
       ['tour', () => tourRun(chrome)],
       ['dimming', () => dimming(chrome)],
-      ['slab', () => slabClick(chrome)],
+      ['labels', () => labelsAtRest(chrome)],
       ['theme', () => themeAndReset(chrome)],
       ['viewports', () => viewports(chrome, bare, scene)],
       ['heap', () => heap(chrome)],

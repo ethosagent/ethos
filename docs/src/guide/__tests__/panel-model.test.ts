@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { KIND_STYLE, NODE_KINDS } from '../kinds';
-import { edgePanelHeading, panelModel, tooltipText } from '../panel-model';
+import { KIND_STYLE, NODE_KINDS, ROOT_TOKEN, SECTION_TOKEN } from '../kinds';
+import {
+  connections,
+  edgePanelHeading,
+  panelModel,
+  panelNeighbours,
+  tooltipText,
+} from '../panel-model';
+import { badgeLabel, nodeToken } from '../sections';
 import { type GuideAction, type GuideState, guideReducer, initialState } from '../state';
-import { nodeToken } from '../theme';
 import { GRAPH, NODES } from './graph-fixture';
 
 function run(...actions: GuideAction[]): GuideState {
@@ -22,74 +28,105 @@ describe('panelModel: nothing open', () => {
 
 describe('panelModel: every kind (CP-1, CP-2, CP-3, CP-5, CP-17, CP-18)', () => {
   for (const kind of NODE_KINDS) {
-    it(`${kind}: F3, F4, F5, F8, F10, F13, F14 follow the per-kind matrix`, () => {
+    it(`${kind}: badge, title, lead, read more and source follow the node`, () => {
       const node = NODES.find((n) => n.kind === kind);
       if (!node) throw new Error(`fixture has no ${kind}`);
       const m = nodePanel(node.id);
-
       expect(m.kind).toEqual({
         kind,
-        label: KIND_STYLE[kind].label,
+        label: badgeLabel(node, GRAPH),
         shape: KIND_STYLE[kind].shape,
         token: nodeToken(node),
       });
       expect(m.title).toBe(node.title);
-      expect(m.subtitle).toBe(node.subtitle);
-      expect(m.summary).toBe(node.summary);
-      expect(m.meta).toEqual(node.meta);
-      expect(m.links).toEqual(node.links);
+      expect(m.lead).toBe(node.lead);
+      expect(m.summary).toBe(node.summary ?? null);
+      expect(m.where).toEqual(node.where);
+      expect(m.readMore).toEqual([...(node.docs ? [node.docs] : []), ...node.links]);
       expect(m.shareId).toBe(node.id);
-
-      if (node.docs) {
-        expect(m.docs).toEqual(node.docs);
-        expect(m.docsEmpty).toBeNull();
-      } else {
-        expect(m.docs).toBeNull();
-        expect(m.docsEmpty).toBe('No docs page for this yet. The source is the reference.');
-      }
-
-      if (node.source) {
-        // build.ts owns the label (S3); the panel passes it through.
-        expect(m.source).toEqual({ label: node.source.label, href: node.source.href });
-      } else {
-        expect(m.source).toBeNull();
-      }
+      expect(m.source).toEqual(
+        node.source ? { label: node.source.label, href: node.source.href } : null,
+      );
     });
   }
 
-  it('shows the matrix fields per kind (subtitle, meta labels, snippet, docs)', () => {
-    expect(nodePanel('researcher').subtitle).toBe('claude-opus-4');
-    expect(nodePanel('researcher').meta.map((r) => r.label)).toEqual(['Model', 'Tools']);
-    expect(nodePanel('layer-core').meta.map((r) => r.label)).toEqual(['May import']);
-    expect(nodePanel('pkg-core').meta.map((r) => r.label)).toEqual(['Version', 'Layer', 'Dir']);
-    expect(nodePanel('fam-tools').meta.map((r) => r.label)).toEqual(['Members']);
-    expect(nodePanel('tool-bash').meta.map((r) => r.label)).toEqual(['Used by']);
-    expect(nodePanel('doc-quickstart').meta.map((r) => r.label)).toEqual(['Kind', 'Section']);
-    expect(nodePanel('agent-loop').snippet?.lang).toBe('ts');
-    expect(nodePanel('tool-bash').snippet?.lang).toBe('bash');
-    expect(nodePanel('pkg-core').snippet).toBeNull();
-    expect(nodePanel('layer-core').docs?.label).toBe('The layer law');
+  it('badges: a concept names its numbered section, a hub its number, the root the map', () => {
+    expect(nodePanel('agent-loop').kind.label).toBe('03 · Agent loop');
+    expect(nodePanel('section-models').kind.label).toBe('Section 04');
+    expect(nodePanel('overview').kind.label).toBe('The map');
   });
 
-  it('omits the subtitle when the node has none (F5)', () => {
-    expect(nodePanel('agent-loop').subtitle).toBeUndefined();
+  it('the badge wears the section token; the root the neutral one (CP-2, plan D8)', () => {
+    expect(nodePanel('tools').kind.token).toBe(SECTION_TOKEN.models);
+    expect(nodePanel('section-loop').kind.token).toBe(SECTION_TOKEN.loop);
+    expect(nodePanel('overview').kind.token).toBe(ROOT_TOKEN);
   });
 
-  it('a personality badge takes its accent token, others the KIND_STYLE token (CP-2)', () => {
-    expect(nodePanel('researcher').kind.token).toBe('--ethos-accent-researcher');
-    expect(nodePanel('tool-bash').kind.token).toBe(KIND_STYLE.tool.token);
+  it('a concept links back to its section hub; a hub and the root do not', () => {
+    expect(nodePanel('memory').section).toEqual({
+      id: 'section-loop',
+      title: 'Agent loop',
+      lead: 'The engine that runs one turn.',
+      token: SECTION_TOKEN.loop,
+    });
+    expect(nodePanel('section-loop').section).toBeNull();
+    expect(nodePanel('overview').section).toBeNull();
   });
 
-  it('F12 neighbours come from groupNeighbours', () => {
-    expect(nodePanel('pkg-core').neighbours.map((g) => g.label)).toEqual([
-      'Implements',
-      'Used by',
-      'In layer',
+  it('a hub lists its members in order with their leads', () => {
+    expect(nodePanel('section-loop').members.map((m) => [m.id, m.lead])).toEqual([
+      ['agent-loop', 'The engine behind every reply.'],
+      ['memory', 'Memory in plain words.'],
+    ]);
+    expect(nodePanel('overview').members.map((m) => m.id)).toEqual([
+      'section-loop',
+      'section-models',
+    ]);
+    expect(nodePanel('tools').members).toEqual([]);
+  });
+
+  it('a section hub lists its connected sections with the concept links behind them', () => {
+    expect(nodePanel('section-loop').connections).toEqual([
+      {
+        section: {
+          id: 'section-models',
+          title: 'Models & tools',
+          lead: 'Where the thinking and the doing come from.',
+          token: SECTION_TOKEN.models,
+        },
+        links: [
+          {
+            from: { id: 'agent-loop', title: 'Agent loop' },
+            to: { id: 'tools', title: 'Tools' },
+            why: 'the loop runs tools',
+          },
+        ],
+      },
+    ]);
+    expect(connections(GRAPH, 'section-models')[0]?.links[0]?.from.id).toBe('tools');
+    expect(nodePanel('agent-loop').connections).toEqual([]);
+  });
+
+  it('glossary terms resolve their node; a term with no node has see: null', () => {
+    expect(nodePanel('memory').terms).toEqual([
+      {
+        term: 'Turn',
+        text: 'One message in, one `reply` out.',
+        see: { id: 'agent-loop', title: 'Agent loop' },
+      },
+      { term: 'Scope', text: 'Which memory a turn reads.', see: null },
     ]);
   });
 
-  it('F15 copy link carries the id', () => {
-    expect(nodePanel('toolset').shareId).toBe('toolset');
+  it('F12 neighbours are the relates links only (membership has its own blocks)', () => {
+    expect(nodePanel('agent-loop').neighbours.map((g) => g.label)).toEqual(['Related']);
+    expect(nodePanel('section-loop').neighbours).toEqual([]);
+    expect(panelNeighbours(GRAPH, 'tools').map((g) => g.count)).toEqual([1]);
+  });
+
+  it('F11 snippet passes through', () => {
+    expect(nodePanel('agent-loop').snippet?.lang).toBe('ts');
+    expect(nodePanel('tools').snippet).toBeNull();
   });
 });
 
@@ -149,13 +186,13 @@ describe('F2 breadcrumbs and F6/F7 tour (CP-13, CP-14)', () => {
   it('lists the last 3 opened nodes, current last', () => {
     const m = nodePanel(
       'agent-loop',
-      { type: 'open', id: 'toolset' },
-      { type: 'open', id: 'researcher' },
+      { type: 'open', id: 'tools' },
+      { type: 'open', id: 'memory' },
     );
     expect(m.breadcrumbs).toEqual([
       { id: 'agent-loop', title: 'Agent loop', current: false },
-      { id: 'toolset', title: 'Toolset', current: false },
-      { id: 'researcher', title: 'Researcher', current: true },
+      { id: 'tools', title: 'Tools', current: false },
+      { id: 'memory', title: 'Memory', current: true },
     ]);
     expect(m.canGoBack).toBe(true);
   });
@@ -167,47 +204,43 @@ describe('F2 breadcrumbs and F6/F7 tour (CP-13, CP-14)', () => {
       label: 'Tour stop 1 of 4 · Chapter 1',
       startHere: true,
     });
-    expect(nodePanel('tool-bash').tourStop?.label).toBe('Tour stop 3 of 4 · Chapter 2');
+    expect(nodePanel('tools').tourStop?.label).toBe('Tour stop 3 of 4 · Chapter 2');
   });
 
   it('F6 is absent for a node that is not a stop', () => {
-    expect(nodePanel('pkg-core').tourStop).toBeNull();
+    expect(nodePanel('memory').tourStop).toBeNull();
   });
 
   it('F7: during a tour the step title and text appear, and start-here is off', () => {
-    const m = nodePanel('researcher', { type: 'tourStart', at: 1 });
-    expect(m.tourText).toEqual({ title: 'A personality', text: 'six seven eight' });
+    const m = nodePanel('section-loop', { type: 'tourStart', at: 1 });
+    expect(m.tourText).toEqual({ title: 'A section', text: 'six seven eight' });
     expect(m.tourStop?.startHere).toBe(false);
   });
 
   it('F7 is absent when the user opened a different node mid-tour', () => {
-    const m = nodePanel(
-      'researcher',
-      { type: 'tourStart', at: 0 },
-      { type: 'open', id: 'toolset' },
-    );
-    expect(m.id).toBe('toolset');
+    const m = nodePanel('memory', { type: 'tourStart', at: 0 }, { type: 'open', id: 'tools' });
+    expect(m.id).toBe('tools');
     expect(m.tourText).toBeNull();
   });
 
   it('F7 is absent outside a tour', () => {
-    expect(nodePanel('researcher').tourText).toBeNull();
+    expect(nodePanel('section-loop').tourText).toBeNull();
   });
 });
 
 describe('edge mode (CP-20)', () => {
-  const edge = { source: 'app-ethos', target: 'pkg-core', kind: 'depends-on' as const };
+  const edge = { source: 'section-loop', target: 'section-models', kind: 'connects' as const };
 
   it('shows both endpoints, the label and the why', () => {
     const m = panelModel(GRAPH, run({ type: 'openEdge', edge }));
     expect(m).toEqual({
       mode: 'edge',
-      heading: 'Ethos CLI → Core package',
-      source: { id: 'app-ethos', title: 'Ethos CLI' },
-      target: { id: 'pkg-core', title: 'Core package' },
-      label: 'Depends on',
-      why: 'workspace dependency',
-      shareId: 'app-ethos',
+      heading: 'Agent loop → Models & tools',
+      source: { id: 'section-loop', title: 'Agent loop' },
+      target: { id: 'section-models', title: 'Models & tools' },
+      label: 'Connected sections',
+      why: '1 concept link: Agent loop ↔ Tools',
+      shareId: 'section-loop',
     });
   });
 
@@ -220,10 +253,10 @@ describe('tooltipText (CP-22, MB-2)', () => {
   it('is a subset of the panel fields, so touch users lose nothing', () => {
     for (const node of NODES) {
       const m = nodePanel(node.id);
-      const tip = tooltipText(node);
+      const tip = tooltipText(node, GRAPH);
       expect(tip.title).toBe(m.title);
       expect(tip.kind).toBe(m.kind.label);
-      expect(tip.summary).toBe(m.summary);
+      expect(tip.summary).toBe(m.lead);
       expect(Object.keys(tip).sort()).toEqual(['kind', 'summary', 'title']);
     }
   });

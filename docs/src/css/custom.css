@@ -103,6 +103,19 @@
   --ifm-navbar-height: 3.5rem;
   --doc-sidebar-width: 288px;
   --docusaurus-highlighted-code-line-bg: rgba(74, 158, 255, 0.1);
+
+  /* The Ethos map (/guide) section colours: one solid hue per section, read by
+     docs/src/guide/kinds.ts SECTION_TOKEN. A deliberate, approved deviation from
+     DESIGN.md's "neutral nodes, accents only for personalities" rule, scoped to
+     /guide only (plan 09-graph-guide D8). Not the personality accents. Each
+     value is >= 4.5:1 on --ethos-bg-base, so it also works as badge text. */
+  --ethos-guide-section-start: #8a6a24;
+  --ethos-guide-section-personality: #ad4f2b;
+  --ethos-guide-section-loop: #2f68a8;
+  --ethos-guide-section-models: #1c7a70;
+  --ethos-guide-section-channels: #53772a;
+  --ethos-guide-section-safety: #b1324a;
+  --ethos-guide-section-architecture: #6b55a0;
 }
 
 [data-theme="dark"] {
@@ -134,6 +147,15 @@
   --ethos-code-bg: #1b1a17;
   --ethos-code-header-bg: #232119;
   --ethos-code-border: #33312b;
+
+  /* /guide section colours, dark (see the light block): >= 6.9:1 on #0f0f0f. */
+  --ethos-guide-section-start: #d4b26a;
+  --ethos-guide-section-personality: #e38c66;
+  --ethos-guide-section-loop: #74a8de;
+  --ethos-guide-section-models: #5cbcae;
+  --ethos-guide-section-channels: #9cc06a;
+  --ethos-guide-section-safety: #e97a8d;
+  --ethos-guide-section-architecture: #ab97d9;
 
   --ifm-color-primary: #4a9eff;
   --ifm-background-color: var(--ethos-bg-base);

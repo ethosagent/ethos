@@ -69,9 +69,12 @@ describe('readGuideMarkdown', () => {
 describe.skipIf(!existsSync(GUIDE_MD))('generated guide.md', () => {
   const md = readFileSync(GUIDE_MD, 'utf8');
 
-  it.each(['# The Ethos map', '## Tour', '## Layers'])('has the section %s', (heading) => {
-    expect(md).toContain(`${heading}\n`);
-  });
+  it.each(['# The Ethos map', '## Tour', '## 01 Start here', '## 07 Architecture'])(
+    'has the section %s',
+    (heading) => {
+      expect(md).toContain(`${heading}\n`);
+    },
+  );
 
   it('survives the round trip into llms-full', () => {
     expect(appendGuideCorpus('# Full\n', md)).toContain(md.trim());

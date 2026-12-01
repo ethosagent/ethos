@@ -87,6 +87,11 @@ function renderInline(s: string, Link: MarkdownLink): ReactNode[] {
   return out;
 }
 
+/** One line, no blocks: `code`, **bold** and [links] only. For a term, a `why` or a lead row. */
+export function renderInlineMarkdown(text: string, LinkComponent: MarkdownLink): ReactNode[] {
+  return renderInline(text.replace(/\s+/g, ' ').trim(), LinkComponent);
+}
+
 export function renderMarkdownLite(text: string, LinkComponent: MarkdownLink): ReactNode[] {
   return parseBlocks(text).map((block, i) =>
     block.type === 'ul'

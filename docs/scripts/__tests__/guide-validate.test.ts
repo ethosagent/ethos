@@ -3,7 +3,7 @@ import type { Graph } from '../../src/guide/schema';
 import { tourWords } from '../../src/guide/tour';
 import { build, type GuideSources } from '../guide/build';
 import { layout } from '../guide/layout';
-import { CHECKS, GuideValidationError, validate } from '../guide/validate';
+import { CAPS, CHECKS, GuideValidationError, TOUR_MINUTES, validate } from '../guide/validate';
 import { sampleSources } from './fixtures';
 
 function fresh(): { g: Graph; s: GuideSources } {
@@ -38,8 +38,8 @@ describe('baseline', () => {
     expect(() => validate(g, s)).not.toThrow();
     expect(CHECKS.map((c) => c.id)).toEqual(Array.from({ length: 15 }, (_, i) => `V${i + 1}`));
     const m = tourWords(g, 0) / 200;
-    expect(m).toBeGreaterThanOrEqual(12);
-    expect(m).toBeLessThanOrEqual(18);
+    expect(m).toBeGreaterThanOrEqual(TOUR_MINUTES.min);
+    expect(m).toBeLessThanOrEqual(TOUR_MINUTES.max);
   });
   it('names the check and the node in the message', () => {
     const e = failure('V3', (g) => {
@@ -64,6 +64,12 @@ describe('V2 unique ids', () => {
       g.nodes.push({ ...concept(g) });
     });
     expect(e.message).toContain('tools');
+  });
+  it('rejects two nodes with the same title, ignoring case', () => {
+    const e = failure('V2', (g) => {
+      concept(g, 'memory').title = 'TOOLS';
+    });
+    expect(e.message).toMatch(/share the title "(TOOLS|Tools)"/);
   });
 });
 describe('V3 edge endpoints', () => {
@@ -105,13 +111,17 @@ describe('V5 tour', () => {
       if (step) step.chapter = 'ghost';
     });
   });
-  it('rejects fewer than 20 steps', () => {
+  it('rejects fewer than 8 steps and more than 12', () => {
     const e = failure('V5', (g) => {
-      g.tour.steps.length = 19;
+      g.tour.steps.length = 7;
     });
-    expect(e.message).toMatch(/19/);
+    expect(e.message).toMatch(/7 steps; it needs 8 to 12/);
+    failure('V5', (g) => {
+      const first = g.tour.steps[0];
+      if (first) for (let i = 0; i < 3; i++) g.tour.steps.push({ ...first });
+    });
   });
-  it('rejects a reading time outside 12-18 minutes', () => {
+  it('rejects a reading time outside the window', () => {
     const e = failure('V5', (g) => {
       for (const st of g.tour.steps) st.text = 'short';
     });
@@ -150,6 +160,19 @@ describe('V6 hrefs', () => {
       concept(g).links = [{ label: 'x', href: 'https://github.com/other/repo/x' }];
     });
   });
+  it('checks where-hrefs, lead links and glossary term links', () => {
+    failure('V6', (g) => {
+      concept(g).where = [{ path: 'x', href: 'https://example.com/x', why: 'x' }];
+    });
+    failure('V6', (g) => {
+      concept(g).lead = 'See [x](/docs/missing).';
+    });
+    const e = failure('V6', (g) => {
+      const t = concept(g, 'glossary').terms?.[0];
+      if (t) t.text = 'See [x](/docs/missing).';
+    });
+    expect(e.message).toContain('term "Memory"');
+  });
 });
 describe('V7 reserved ids', () => {
   it('rejects tour-3 and index', () => {
@@ -162,90 +185,71 @@ describe('V7 reserved ids', () => {
   });
 });
 describe('V8 caps', () => {
-  it('rejects more than 160 nodes', () => {
+  it('rejects more nodes than CAPS.nodes', () => {
     const e = failure('V8', (g) => {
-      for (let i = 0; i < 160; i++) g.nodes.push({ ...concept(g), id: `extra-${i}` });
+      for (let i = 0; i < CAPS.nodes; i++) g.nodes.push({ ...concept(g), id: `extra-${i}` });
     });
-    expect(e.message).toMatch(/nodes: \d+ exceeds the cap of 160/);
+    expect(e.message).toMatch(new RegExp(`nodes: \\d+ exceeds the cap of ${CAPS.nodes}`));
   });
-  it('rejects more than 400 edges', () => {
+  it('rejects more edges than CAPS.edges', () => {
     const e = failure('V8', (g) => {
-      for (let i = 0; i < 401; i++)
+      for (let i = 0; i <= CAPS.edges; i++)
         g.edges.push({ source: 'tools', target: 'agent-loop', kind: 'relates', why: `w${i}` });
     });
-    expect(e.message).toMatch(/edges: \d+ exceeds the cap of 400/);
+    expect(e.message).toMatch(new RegExp(`edges: \\d+ exceeds the cap of ${CAPS.edges}`));
   });
-  it('rejects a node with more than 30 links', () => {
+  it('rejects a node with more than 30 links, naming the constant', () => {
     const e = failure('V8', (g) => {
       for (let i = 0; i < 31; i++) {
-        g.nodes.push({ ...concept(g), id: `leaf-${i}` });
-        g.edges.push({ source: 'tools', target: `leaf-${i}`, kind: 'relates', why: 'x' });
+        g.edges.push({ source: 'tools', target: 'agent-loop', kind: 'relates', why: `w${i}` });
       }
     });
-    expect(e.message).toMatch(/tools.*\d+.*30/);
-  });
-  it('rejects a per-source cap (13 tools)', () => {
-    const e = failure('V8', (g) => {
-      for (let i = 0; i < 13; i++) g.nodes.push({ ...concept(g), id: `tool-x${i}`, kind: 'tool' });
-    });
-    expect(e.message).toMatch(/tool/);
-  });
-});
-describe('V8 generated nodes warn instead of throwing', () => {
-  const addLeaves = (g: Graph, hub: string, n: number) => {
-    for (let i = 0; i < n; i++) {
-      g.nodes.push({ ...concept(g), id: `leaf-${i}`, kind: 'doc' });
-      g.edges.push({ source: hub, target: `leaf-${i}`, kind: 'relates', why: 'x' });
-    }
-  };
-  const v8 = () => {
-    const check = CHECKS.find((c) => c.id === 'V8');
-    if (!check) throw new Error('no V8');
-    return check;
-  };
-  it('a generated node over the degree cap warns, naming the file and constant, and does not throw', () => {
-    const { g, s } = fresh();
-    addLeaves(g, 'pkg-wiring', 31);
-    const warnings: string[] = [];
-    expect(() => v8().run(g, s, (m) => warnings.push(m))).not.toThrow();
-    const w = warnings.find((m) => m.startsWith('pkg-wiring'));
-    expect(w).toMatch(/pkg-wiring \d+ links \(cap 30/);
-    expect(w).toContain('CAPS.degree in docs/scripts/guide/validate.ts');
-  });
-  it('more than 40 package and app nodes warns, and does not throw', () => {
-    const { g, s } = fresh();
-    for (let i = 0; i < 41; i++) g.nodes.push({ ...concept(g), id: `pkg-x${i}`, kind: 'package' });
-    const warnings: string[] = [];
-    expect(() => v8().run(g, s, (m) => warnings.push(m))).not.toThrow();
-    expect(warnings.join('\n')).toMatch(
-      /package and app nodes \d+ \(cap 40; KIND_CAPS in docs\/scripts\/guide\/validate\.ts\)/,
-    );
-  });
-  it('an authored node over the degree cap still throws, and names the constant', () => {
-    const e = failure('V8', (g) => addLeaves(g, 'tools', 31));
+    expect(e.message).toMatch(/agent-loop" has \d+ links; the cap is 30/);
     expect(e.message).toContain('CAPS.degree in docs/scripts/guide/validate.ts');
   });
+  it('rejects more concepts than CAPS.concepts', () => {
+    const e = failure('V8', (g) => {
+      for (let i = 0; i < CAPS.concepts; i++) g.nodes.push({ ...concept(g), id: `c-${i}` });
+      g.nodes.length = Math.min(g.nodes.length, CAPS.nodes);
+    });
+    expect(e.message).toMatch(/concept nodes/);
+  });
 });
-describe('V9 allowlists', () => {
-  it('rejects a missing extension', () => {
-    const e = failure('V9', (_g, s) => s.config.extensions.push('ghost-ext'));
-    expect(e.message).toContain('ghost-ext');
+describe('V9 sections', () => {
+  it('rejects a missing section', () => {
+    const e = failure('V9', (_g, s) => {
+      s.config.sections = s.config.sections.filter((x) => x.id !== 'safety');
+    });
+    expect(e.message).toContain('"safety" is missing');
   });
-  it('rejects a missing personality', () => {
-    failure('V9', (_g, s) => s.config.personalities.push('ghost'));
+  it('rejects a duplicate section', () => {
+    failure('V9', (_g, s) => {
+      const first = s.config.sections[0];
+      if (first) s.config.sections.push({ ...first });
+    });
   });
-  it('rejects a tool in no toolset', () => {
-    const e = failure('V9', (_g, s) =>
-      s.config.tools.push({
-        name: 'nowhere',
-        summary: 'x',
-        docs: { label: 'x', href: '/docs/using/tools' },
-      }),
-    );
-    expect(e.message).toContain('nowhere');
+  it('rejects a member with no node file', () => {
+    const e = failure('V9', (_g, s) => s.config.sections[0]?.members.push('ghost'));
+    expect(e.message).toContain('docs/guide/nodes/ghost.md');
   });
-  it('rejects a missing doc', () => {
-    failure('V9', (_g, s) => s.config.docs.push('/docs/ghost'));
+  it('rejects a concept in two sections, and one in none', () => {
+    const two = failure('V9', (_g, s) => s.config.sections[1]?.members.push('glossary'));
+    expect(two.message).toMatch(/glossary.*two sections/);
+    const none = failure('V9', (_g, s) => {
+      for (const sec of s.config.sections) sec.members = sec.members.filter((m) => m !== 'kernel');
+      s.config.sections = s.config.sections.map((sec) =>
+        sec.members.length === 0 ? { ...sec, members: ['memory'] } : sec,
+      );
+      const loop = s.config.sections.find((x) => x.id === 'loop');
+      if (loop) loop.members = ['agent-loop'];
+    });
+    expect(none.message).toMatch(/kernel.*no section/);
+  });
+  it('rejects a where-path that is not in the repo', () => {
+    const e = failure('V9', (_g, s) => {
+      s.authored[0]?.where.push({ path: 'packages/ghost', why: 'x', type: 'missing' });
+    });
+    expect(e.message).toContain('packages/ghost');
   });
 });
 describe('V10 order', () => {
@@ -270,27 +274,23 @@ describe('V11 snippets', () => {
   });
 });
 describe('V12 docs and source', () => {
-  it('rejects docs: null on a concept (the schema allows it)', () => {
+  it('rejects docs: null on a concept or the root (the schema allows it)', () => {
     const e = failure('V12', (g) => {
       concept(g).docs = null;
     });
     expect(e.message).toContain('tools');
+    failure('V12', (g) => {
+      concept(g, 'overview').docs = null;
+    });
   });
-  it('rejects docs: null on layer, personality, tool and doc nodes', () => {
-    for (const id of [
-      'layer-core',
-      'personality-researcher',
-      'tool-read-file',
-      'doc-using-tools',
-    ]) {
-      failure('V12', (g) => {
-        concept(g, id).docs = null;
-      });
-    }
+  it('allows a section hub without docs when it has a source', () => {
+    const { g, s } = fresh();
+    concept(g, 'section-loop').docs = null;
+    expect(() => CHECKS.find((c) => c.id === 'V12')?.run(g, s)).not.toThrow();
   });
   it('rejects a node with neither docs nor source', () => {
     failure('V12', (g) => {
-      const n = concept(g, 'pkg-core');
+      const n = concept(g, 'section-loop');
       n.docs = null;
       n.source = undefined;
     });
@@ -304,14 +304,28 @@ describe('V13 edge why', () => {
     });
   });
 });
-describe('V15 workspace summaries', () => {
-  it('rejects a package, app or extension with the fallback summary', () => {
+describe('V15 glossary terms', () => {
+  it('rejects a term named like a node that does not link to it', () => {
     const e = failure('V15', (g) => {
-      concept(g, 'pkg-core').summary = 'Workspace package in `packages/core`.';
+      const t = concept(g, 'glossary').terms?.[0];
+      if (t) t.see = undefined;
     });
-    expect(e.message).toMatch(
-      /pkg-core.*edit packages\/core\/package\.json and add a "description"/,
-    );
+    expect(e.message).toMatch(/term "Memory" has its own node; add `see: memory`/);
+  });
+  it('rejects a term defined twice', () => {
+    const e = failure('V15', (g) => {
+      concept(g, 'glossary').terms?.push({ term: 'turn', text: 'Again.' });
+    });
+    expect(e.message).toContain('twice');
+  });
+});
+describe('V3 term targets', () => {
+  it('rejects a term that points at a missing node', () => {
+    const e = failure('V3', (g) => {
+      const t = concept(g, 'glossary').terms?.[1];
+      if (t) t.see = 'ghost';
+    });
+    expect(e.message).toContain('term "Turn"');
   });
 });
 describe('V14 chapters', () => {
@@ -334,7 +348,7 @@ describe('V14 chapters', () => {
   it('rejects steps that are not grouped in chapter order', () => {
     failure('V14', (g) => {
       const a = g.tour.steps[0];
-      const b = g.tour.steps[10];
+      const b = g.tour.steps[9];
       if (a && b) [a.chapter, b.chapter] = [b.chapter, a.chapter];
     });
   });

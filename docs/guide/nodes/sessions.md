@@ -1,14 +1,15 @@
 ---
 id: sessions
-kind: concept
 title: Sessions
+lead: "A session is one saved conversation. In the terminal each project folder gets its own; in a chat app each chat gets its own."
 summary: "A session is a stored conversation, keyed by where it happens: the CLI keys on the working directory, a channel on the chat."
 docs: { label: "Why sessions follow the directory", href: /docs/using/explanation/sessions-and-history }
 links:
   - { label: "Glossary: session", href: "/docs/getting-started/glossary#session" }
-edges:
-  - { to: more-extensions, kind: implements, why: "Includes `session-sqlite`, the SQLite `SessionStore`" }
-  - { to: gateway, kind: relates, why: "The gateway keys a session per chat and runs one turn at a time in it" }
+where:
+  - { path: extensions/session-sqlite, why: "`SQLiteSessionStore`, the default session store" }
+related:
+  - { to: gateway, why: "The gateway keys a session per chat and runs one turn at a time in it" }
 ---
 The default `SessionStore`, `SQLiteSessionStore` in `extensions/session-sqlite`, runs SQLite in WAL mode with a `messages_fts` FTS5 index behind `session_search`.
 

@@ -1,7 +1,7 @@
 ---
 id: mcp-and-acp
-kind: concept
 title: MCP and ACP
+lead: "MCP (Model Context Protocol) and ACP let other programs work with Ethos. Over MCP an app such as Claude Desktop can call Ethos as a tool; over ACP a program can run turns directly."
 summary: "Ethos serves MCP so clients such as Claude Desktop can call it, and ethos acp serves JSON-RPC so another program can drive turns."
 docs: { label: "Use Ethos as an MCP server", href: /docs/using/how-to/use-as-mcp-server }
 links:
@@ -11,10 +11,11 @@ snippet:
   lang: bash
   code: "ethos mcp install claude-desktop"
   from: /docs/using/how-to/use-as-mcp-server
-edges:
-  - { to: app-mcp-server, kind: implements, why: "The MCP server behind `ethos mcp serve`" }
-  - { to: app-acp-server, kind: implements, why: "`AcpServer`: JSON-RPC over stdio (`ethos acp`), HTTP and WebSocket (`ethos serve`)" }
-  - { to: surfaces, kind: relates, why: "Two more ways in, for other programs instead of people" }
+where:
+  - { path: apps/mcp-server, why: "The MCP server behind `ethos mcp serve`" }
+  - { path: apps/acp-server, why: "`AcpServer`: JSON-RPC over stdio, HTTP and WebSocket" }
+related:
+  - { to: surfaces, why: "Two more ways in, for other programs instead of people" }
 ---
 `ethos mcp serve` is the operator console: nine tools over the whole install, on stdio by default (HTTP, if enabled, binds loopback only). `ethos mcp serve --personality <id>` publishes one personality as a single `ask` tool, and only when its config sets `mcp_export.enabled: true`.
 

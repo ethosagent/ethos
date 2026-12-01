@@ -1,19 +1,19 @@
 ---
 id: surfaces
-kind: concept
 title: Surfaces
+lead: "A surface is any place you talk to Ethos: the terminal, the terminal UI, the web dashboard, the desktop app or a chat app. They all show the same stream of updates."
 summary: "Every way to talk to Ethos, from the CLI and TUI to the web dashboard, desktop app and chat channels, reads the same AgentEvent stream."
 docs: { label: "Why surfaces share one stream", href: /docs/getting-started/architecture-90-seconds/surfaces-and-events }
 links:
   - { label: "Use the web dashboard", href: /docs/using/how-to/use-web-dashboard }
   - { label: "Desktop app", href: /docs/platforms/platform-desktop }
-edges:
-  - { to: app-ethos, kind: implements, why: "`ethos chat`, the terminal surface" }
-  - { to: app-web, kind: implements, why: "The React dashboard that `ethos serve` hosts" }
-  - { to: app-desktop, kind: implements, why: "The Electron desktop app" }
-  - { to: app-tui, kind: implements, why: "The terminal UI" }
-  - { to: pkg-surface-kit, kind: implements, why: "One AgentEvent translator with the audience gate, shared by surfaces" }
-  - { to: hooks-and-events, kind: relates, why: "Surfaces render the AgentEvent stream" }
+where:
+  - { path: apps/web, why: "The React dashboard that `ethos serve` hosts" }
+  - { path: apps/desktop, why: "The Electron desktop app" }
+  - { path: apps/tui, why: "The terminal UI" }
+  - { path: packages/surface-kit, why: "Shared AgentEvent translation with the audience gate" }
+related:
+  - { to: hooks-and-events, why: "Surfaces render the AgentEvent stream" }
 ---
 A surface drives `AgentLoop` and renders its events. The web dashboard, served by `ethos serve`, shows tool cards and usage. The desktop app and the TUI drive the same loop.
 

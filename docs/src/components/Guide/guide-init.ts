@@ -45,10 +45,7 @@ export function matchesFor(graph: Graph, query: string): Set<string> | undefined
 }
 
 /** The state fields `focusFor` reads: GuideApp memoises on these, so a hover is not one. */
-export type FocusInput = Pick<
-  GuideState,
-  'selected' | 'selectedEdge' | 'depth' | 'fadedKinds' | 'tour'
->;
+export type FocusInput = Pick<GuideState, 'selected' | 'selectedEdge' | 'depth' | 'tour'>;
 
 /**
  * What the scene draws as focus, neighbour and dim. A tour step's `highlight` and an open
@@ -62,7 +59,7 @@ export function focusFor(
   const step = state.tour ? graph.tour.steps[state.tour.step] : undefined;
   const edge = state.selectedEdge;
   const highlight = step?.highlight ?? (edge ? [edge.source, edge.target] : []);
-  return focusSet(graph, state.selected, state.depth, state.fadedKinds, highlight, matches);
+  return focusSet(graph, state.selected, state.depth, highlight, matches);
 }
 
 /** Props for TourBar: the bar over the map, or the stepper card over the list. */

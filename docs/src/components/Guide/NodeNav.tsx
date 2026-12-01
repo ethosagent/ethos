@@ -1,12 +1,11 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
-import { KIND_ORDER, KIND_STYLE } from '../../guide/kinds';
 import type { Graph, GraphNode } from '../../guide/schema';
-import { nodeToken } from '../../guide/theme';
+import { displayTitle, nodeToken, rootNode, sectionGroups } from '../../guide/sections';
 import styles from './app.module.css';
 import KindGlyph from './KindGlyph';
 
 // The keyboard and screen-reader layer (D5): WebGL is not DOM, so the canvas is aria-hidden
-// and this listbox is the accessible map. One tab stop (roving tabindex), grouped by kind.
+// and this listbox is the accessible map. One tab stop (roving tabindex), grouped by section.
 // Focusing a row sets `hovered`, so the 3D view shows that node's label; opening a node in
 // 3D moves the tab stop here. The rail is visually hidden until it has focus.
 
@@ -21,10 +20,15 @@ export interface NodeNavProps {
 export const navId = (id: string) => `nodenav-${id}`;
 
 export default function NodeNav({ graph, selected, onOpen, onHover }: NodeNavProps) {
-  const groups = KIND_ORDER.map((kind) => ({
-    kind,
-    nodes: graph.nodes.filter((n) => n.kind === kind),
-  })).filter((g) => g.nodes.length > 0);
+  const centre = rootNode(graph);
+  const groups = [
+    ...(centre ? [{ key: centre.id, label: centre.title, nodes: [centre] }] : []),
+    ...sectionGroups(graph).map((g) => ({
+      key: g.hub.id,
+      label: displayTitle(g.hub),
+      nodes: [g.hub, ...g.members],
+    })),
+  ];
   const flat: GraphNode[] = groups.flatMap((g) => g.nodes);
   const root = useRef<HTMLDivElement>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -81,11 +85,11 @@ export default function NodeNav({ graph, selected, onOpen, onHover }: NodeNavPro
         aria-label={`Map nodes, ${graph.nodes.length}`}
         className={styles.navList}
       >
-        {groups.map(({ kind, nodes }) => (
+        {groups.map(({ key, label, nodes }) => (
           // biome-ignore lint/a11y/useSemanticElements: a listbox group is not a form fieldset
-          <div key={kind} role="group" aria-label={KIND_STYLE[kind].label}>
+          <div key={key} role="group" aria-label={label}>
             <p className={styles.navHeading} aria-hidden="true">
-              {KIND_STYLE[kind].label}
+              {label}
             </p>
             {nodes.map((node) => (
               <div
@@ -101,7 +105,7 @@ export default function NodeNav({ graph, selected, onOpen, onHover }: NodeNavPro
                 onBlur={() => onHover(null)}
               >
                 <KindGlyph kind={node.kind} token={nodeToken(node)} />
-                {node.title}
+                {displayTitle(node)}
               </div>
             ))}
           </div>

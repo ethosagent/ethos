@@ -1,14 +1,14 @@
 ---
 id: hooks-and-events
-kind: concept
 title: Hooks and events
+lead: "Hooks are points in each turn where extra code can step in, for example to check a tool call before it runs. Events are the stream of updates a screen shows while the agent works."
 summary: "Hooks let code act at each boundary of a turn, under three execution models. Events are the typed stream that every surface renders."
 docs: { label: "Hook execution models", href: /docs/building/explanation/hook-execution-models }
 links:
   - { label: "HookRegistry reference", href: /docs/building/reference/hook-registry }
   - { label: "AgentEvent reference", href: /docs/building/reference/agent-event }
-edges:
-  - { to: pkg-core, kind: implements, why: "`DefaultHookRegistry` is in `packages/core`" }
+where:
+  - { path: packages/core/src/hook-registry.ts, why: "`DefaultHookRegistry` and its three execution models" }
 ---
 `HookRegistry` has three execution models:
 

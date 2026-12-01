@@ -2,6 +2,7 @@ import { type ReactElement, type RefObject, useEffect, useRef } from 'react';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { tooltipText } from '../../guide/panel-model';
 import type { SceneHandle, SceneProps } from '../../guide/scene-api';
+import { nodeIndex } from '../../guide/sections';
 import { cameraFor, flyMs } from '../../guide/spatial';
 import styles from './scene.module.css';
 import {
@@ -48,10 +49,8 @@ async function loadLibs() {
   // Destructured, so the bundler keeps only what is used (D7: Scene3D chunk <= 240 KB gz).
   const { default: ForceGraph3D } = await import('3d-force-graph');
   const {
-    BoxGeometry,
     BufferGeometry,
     Color,
-    ConeGeometry,
     CylinderGeometry,
     DoubleSide,
     Float32BufferAttribute,
@@ -72,9 +71,7 @@ async function loadLibs() {
     'three/examples/jsm/renderers/CSS2DRenderer.js'
   );
   const three = {
-    BoxGeometry,
     BufferGeometry,
-    ConeGeometry,
     CylinderGeometry,
     DoubleSide,
     Float32BufferAttribute,
@@ -138,7 +135,7 @@ function start(
   );
   built = objects;
 
-  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+  const nodeById = nodeIndex(graph);
   const data: NodeDatum[] = graph.nodes.map((n) => ({
     id: n.id,
     x: n.x,
@@ -169,7 +166,7 @@ function start(
     if (!node) return '';
     const cached = tips.get(node.id);
     if (cached) return cached;
-    const t = tooltipText(node);
+    const t = tooltipText(node, graph);
     const el = document.createElement('div');
     const rows: [string | undefined, string][] = [
       [styles.tipKind, t.kind],
@@ -194,9 +191,10 @@ function start(
   let flyingUntil = 0;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   // For the T8 smoke: what the GPU holds, the clear colour, and whether the loop runs.
+  const clearColor = new libs.Color();
   const report = () => {
     host.dataset.geometries = `${renderer.info.memory.geometries}`;
-    host.dataset.clearColor = `#${renderer.getClearColor(new libs.Color()).getHexString()}`;
+    host.dataset.clearColor = `#${renderer.getClearColor(clearColor).getHexString()}`;
   };
   const sync = () => {
     const run = shouldAnimate({

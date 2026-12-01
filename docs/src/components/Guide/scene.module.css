@@ -34,6 +34,29 @@
   color: var(--ethos-text-tertiary);
 }
 
+/* Section hubs and the root (plan D8): always labelled, larger, in the section colour
+   (--label-color is set per label from the section token). */
+.label[data-kind="section"],
+.label[data-kind="root"] {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--label-color, var(--ethos-text-primary));
+  /* A halo in the page colour, so a bridge passing behind never cuts through the text. */
+  text-shadow:
+    0 0 3px var(--ethos-bg-base),
+    0 0 3px var(--ethos-bg-base),
+    0 0 6px var(--ethos-bg-base);
+}
+
+.label[data-kind="root"] {
+  font-size: 17px;
+}
+
+.label[data-kind="section"][data-state="dim"],
+.label[data-kind="root"][data-state="dim"] {
+  color: var(--ethos-text-tertiary);
+}
+
 .edgeLabel {
   padding: 0 4px;
   border-radius: 4px;

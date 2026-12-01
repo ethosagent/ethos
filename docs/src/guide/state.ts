@@ -1,10 +1,10 @@
 import { parseHash } from './deep-link';
-import { EDGE_LABELS, type EdgeKind, KIND_STYLE, NODE_KINDS, type NodeKind } from './kinds';
+import { EDGE_LABELS, type EdgeKind, KIND_STYLE } from './kinds';
 import { neighbourIds } from './neighbours';
 import type { Graph } from './schema';
 import { firstStepOfChapter } from './tour';
 
-// The /guide reducer (D5): selection, trail, tour, search, filter, depth, hover, mode, notice.
+// The /guide reducer (D5): selection, trail, tour, search, depth, hover, mode, notice.
 // Pure: the app owns the URL and calls `hashChanged`; the scene reads the state.
 
 export type StateGraph = Pick<Graph, 'nodes' | 'edges' | 'tour'>;
@@ -29,9 +29,6 @@ export interface GuideState {
   /** 0-based step; null until the user starts a tour (TR-1). */
   readonly tour: { readonly step: number } | null;
   readonly query: string;
-  readonly fadedKinds: readonly NodeKind[];
-  /** Every kind faded: the UI says "Every kind is faded. Show all" (ST-2). */
-  readonly allFaded: boolean;
   readonly depth: 1 | 2;
   readonly hovered: string | null;
   readonly mode: 'map' | 'list';
@@ -49,7 +46,6 @@ export type GuideAction =
   | { type: 'tourGoChapter'; chapter: string }
   | { type: 'tourEnd' }
   | { type: 'search'; query: string }
-  | { type: 'toggleKind'; kind: NodeKind }
   | { type: 'setDepth'; depth: 1 | 2 }
   | { type: 'hover'; id: string | null }
   | { type: 'setMode'; mode: 'map' | 'list'; notice?: Notice | null }
@@ -72,8 +68,6 @@ export function initialState(): GuideState {
     trail: [],
     tour: null,
     query: '',
-    fadedKinds: [],
-    allFaded: false,
     depth: 1,
     hovered: null,
     mode: 'map',
@@ -165,14 +159,6 @@ export function guideReducer(
 
     case 'search':
       return action.query === state.query ? state : { ...state, query: action.query };
-
-    case 'toggleKind': {
-      const set = new Set(state.fadedKinds);
-      if (set.has(action.kind)) set.delete(action.kind);
-      else set.add(action.kind);
-      const fadedKinds = NODE_KINDS.filter((k) => set.has(k));
-      return { ...state, fadedKinds, allFaded: fadedKinds.length === NODE_KINDS.length };
-    }
 
     case 'setDepth':
       return action.depth === state.depth ? state : { ...state, depth: action.depth };

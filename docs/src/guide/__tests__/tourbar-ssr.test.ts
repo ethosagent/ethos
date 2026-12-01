@@ -57,7 +57,7 @@ describe('TourBar (stepper, MB-1)', () => {
   const out = render(1, 'stepper');
   it('is the swipeable card variant and carries the step title and text', () => {
     expect(out).toContain('data-variant="stepper"');
-    expect(out).toContain('A personality');
+    expect(out).toContain('A section');
     expect(out).toContain('six seven eight');
     expect(out).toContain('2 / 4');
   });

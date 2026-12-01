@@ -189,13 +189,16 @@ export default function GuideApp({
   const results = useMemo(() => searchNodes(graph, state.query), [graph, state.query]);
   const matches = useMemo(() => matchesFor(graph, state.query), [graph, state.query]);
   // Not on the whole state: a hover must not rebuild the focus set and repaint the scene.
-  const { selected, selectedEdge, depth, fadedKinds, tour } = state;
+  const { selected, selectedEdge, depth, tour, trail } = state;
   const focus = useMemo(
-    () => focusFor(graph, { selected, selectedEdge, depth, fadedKinds, tour }, matches),
-    [graph, selected, selectedEdge, depth, fadedKinds, tour, matches],
+    () => focusFor(graph, { selected, selectedEdge, depth, tour }, matches),
+    [graph, selected, selectedEdge, depth, tour, matches],
   );
 
-  const model = useMemo(() => panelModel(graph, state), [graph, state]);
+  const model = useMemo(
+    () => panelModel(graph, { selected, selectedEdge, trail, tour }),
+    [graph, selected, selectedEdge, trail, tour],
+  );
   const tourNode = state.tour ? graph.tour.steps[state.tour.step]?.node : undefined;
   // On a phone the stepper card carries the tour stop; a sheet would cover its buttons.
   // "Show details" on the stepper opens it for the current stop; the next step hides it again.
@@ -209,9 +212,6 @@ export default function GuideApp({
   const tourProps = tourBarProps(graph, state, view, LinkComponent, dispatch, () =>
     setDetailsStep(tourStep),
   );
-  const showAllKinds = () => {
-    for (const kind of state.fadedKinds) dispatch({ type: 'toggleKind', kind });
-  };
   const clearSearch = () => dispatch({ type: 'search', query: '' });
   const setMode = (mode: 'map' | 'list') => dispatch({ type: 'setMode', mode });
   const hover = (id: string | null) => dispatch({ type: 'hover', id });
@@ -226,6 +226,7 @@ export default function GuideApp({
   return (
     <div className={styles.root} data-view={view}>
       <GuideHeader
+        nodes={graph.nodes}
         query={state.query}
         results={results}
         searchRef={searchRef}
@@ -295,24 +296,20 @@ export default function GuideApp({
             graph={graph}
             query={state.query}
             matches={matches}
-            fadedKinds={state.fadedKinds}
-            allFaded={state.allFaded}
             selected={state.selected}
             webgl={webglOk && narrow}
             tour={tourProps}
             onOpen={openNode}
             onShowMap={() => setMode('map')}
             onClearSearch={clearSearch}
-            onShowAll={showAllKinds}
           />
         )}
-        {legendOpen || (view === 'map' && state.allFaded) ? (
+        {legendOpen ? (
           <Legend
-            fadedKinds={state.fadedKinds}
-            allFaded={state.allFaded}
+            graph={graph}
+            selected={state.selected}
             depth={state.depth}
-            onToggleKind={(kind) => dispatch({ type: 'toggleKind', kind })}
-            onShowAll={showAllKinds}
+            onOpen={openNode}
             onSetDepth={(depth) => dispatch({ type: 'setDepth', depth })}
           />
         ) : null}

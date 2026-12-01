@@ -11,6 +11,8 @@ import {
   NODE_KINDS,
   NodeSchema,
   RESERVED_IDS,
+  SECTION_IDS,
+  SECTION_TOKEN,
   TourSchema,
   TourStepSchema,
 } from '../schema';
@@ -21,13 +23,14 @@ function node(over: Record<string, unknown> = {}) {
   return {
     id: 'agent-loop',
     kind: 'concept',
+    section: 'loop',
     title: 'Agent loop',
+    lead: 'The engine behind every reply.',
     summary: 'One turn: prompt, model, tools, result.',
     body: 'The loop drains to exhaustion.',
+    where: [],
     docs: { label: 'Architecture in 90 seconds', href: '/docs/getting-started/architecture' },
     links: [],
-    meta: [],
-    origin: 'authored',
     x: 0,
     y: 0,
     z: 0,
@@ -45,7 +48,7 @@ function tour(chapters = 3) {
 
 function graph(over: Record<string, unknown> = {}) {
   return {
-    version: 2,
+    version: 3,
     nodes: [node(), node({ id: 'memory', title: 'Memory' })],
     edges: [
       {
@@ -89,8 +92,7 @@ describe('GraphSchema', () => {
       'tour-intro',
       'index',
       'index-heading',
-      'kind-tool',
-      'kind-',
+      'tour-heading',
       'map',
       'nodes',
       '__docusaurus',
@@ -101,36 +103,70 @@ describe('GraphSchema', () => {
     }
     expect(RESERVED_IDS).toEqual(expect.arrayContaining(['tour', 'index', 'map', 'nodes']));
     expect(RESERVED_IDS).toContain('index-heading');
-    // `tourism` and `kindred` are not page anchors, so they stay legal.
+    // `tourism` and `kind-tool` are not page anchors, so they stay legal.
     expect(NodeSchema.safeParse(node({ id: 'tourism' })).success).toBe(true);
-    expect(NodeSchema.safeParse(node({ id: 'kindred' })).success).toBe(true);
+    expect(NodeSchema.safeParse(node({ id: 'kind-tool' })).success).toBe(true);
   });
 
-  it('rejects docKind on a non-doc and requires it on a doc', () => {
-    const bad = NodeSchema.safeParse(node({ docKind: 'how-to' }));
+  it('requires a section on a concept and a hub, and forbids one on the root', () => {
+    const { section: _drop, ...noSection } = node();
+    const bad = NodeSchema.safeParse(noSection);
     expect(bad.success).toBe(false);
-    expect(issuePaths(bad)).toContain('docKind');
-    expect(NodeSchema.safeParse(node({ kind: 'doc' })).success).toBe(false);
-    expect(NodeSchema.safeParse(node({ kind: 'doc', docKind: 'how-to' })).success).toBe(true);
-    expect(NodeSchema.safeParse(node({ kind: 'doc', docKind: 'guide' })).success).toBe(false);
+    expect(issuePaths(bad)).toContain('section');
+    expect(NodeSchema.safeParse(node({ section: 'personalities' })).success).toBe(false);
+    const root = { ...noSection, id: 'overview', kind: 'root', members: ['section-loop'] };
+    expect(NodeSchema.safeParse(root).success).toBe(true);
+    expect(NodeSchema.safeParse({ ...root, section: 'loop' }).success).toBe(false);
+    expect(NodeSchema.safeParse({ ...root, members: undefined }).success).toBe(false);
   });
 
-  it('requires an accent on a personality node', () => {
-    const bad = NodeSchema.safeParse(node({ kind: 'personality' }));
-    expect(bad.success).toBe(false);
-    expect(issuePaths(bad)).toContain('accent');
+  it('a section hub needs its number and members; number and members are hub-only', () => {
+    const hub = node({ id: 'section-loop', kind: 'section', number: 3, members: ['agent-loop'] });
+    expect(NodeSchema.safeParse(hub).success).toBe(true);
+    expect(issuePaths(NodeSchema.safeParse({ ...hub, number: undefined }))).toContain('number');
+    expect(NodeSchema.safeParse({ ...hub, number: 8 }).success).toBe(false);
+    expect(issuePaths(NodeSchema.safeParse(node({ number: 3 })))).toContain('number');
+    expect(issuePaths(NodeSchema.safeParse(node({ members: ['x-y'] })))).toContain('members');
   });
 
-  it('rejects accent on a non-personality and an unknown accent', () => {
-    const bad = NodeSchema.safeParse(node({ accent: 'engineer' }));
-    expect(bad.success).toBe(false);
-    expect(issuePaths(bad)).toContain('accent');
-    expect(NodeSchema.safeParse(node({ kind: 'personality', accent: 'engineer' })).success).toBe(
-      true,
-    );
-    expect(NodeSchema.safeParse(node({ kind: 'personality', accent: 'purple' })).success).toBe(
+  it('a concept needs a lead and a summary', () => {
+    expect(issuePaths(NodeSchema.safeParse(node({ summary: undefined })))).toContain('summary');
+    expect(issuePaths(NodeSchema.safeParse(node({ lead: '' })))).toContain('lead');
+    expect(NodeSchema.safeParse(node({ lead: 'x'.repeat(241) })).success).toBe(false);
+  });
+
+  it('glossary terms: MarkdownLite text, a node id in `see`, concept only', () => {
+    const term = { term: 'Turn', text: 'One `message` in.', see: 'agent-loop' };
+    expect(NodeSchema.safeParse(node({ terms: [term] })).success).toBe(true);
+    expect(NodeSchema.safeParse(node({ terms: [{ ...term, see: 'Bad Id' }] })).success).toBe(false);
+    expect(NodeSchema.safeParse(node({ terms: [{ ...term, text: '<b>x</b>' }] })).success).toBe(
       false,
     );
+    const hub = node({
+      id: 'section-loop',
+      kind: 'section',
+      number: 3,
+      members: [],
+      terms: [term],
+    });
+    expect(issuePaths(NodeSchema.safeParse(hub))).toContain('terms');
+  });
+
+  it('where entries: a repo-relative path and a GitHub href', () => {
+    const w = {
+      path: 'packages/core',
+      href: 'https://github.com/ethosagent/ethos/tree/main/packages/core',
+      why: 'Core',
+    };
+    expect(NodeSchema.safeParse(node({ where: [w] })).success).toBe(true);
+    for (const bad of [
+      { ...w, path: '/etc/passwd' },
+      { ...w, path: 'a/../../x' },
+      { ...w, href: '/docs/x' },
+      { ...w, why: '' },
+    ]) {
+      expect(NodeSchema.safeParse(node({ where: [bad] })).success, JSON.stringify(bad)).toBe(false);
+    }
   });
 
   it('rejects MarkdownLite that holds a heading, HTML or an image', () => {
@@ -175,7 +211,6 @@ describe('GraphSchema', () => {
     const cases: [string, Record<string, unknown>][] = [
       ['summary', { summary: 'x'.repeat(161) }],
       ['title', { title: 'x'.repeat(61) }],
-      ['subtitle', { subtitle: 'x'.repeat(81) }],
       ['body', { body: 'x'.repeat(1201) }],
     ];
     for (const [path, over] of cases) {
@@ -203,21 +238,6 @@ describe('GraphSchema', () => {
     );
   });
 
-  it('rejects more than 6 meta rows, and over-long labels or values', () => {
-    const row = (i: number) => ({ label: `L${i}`, value: 'v' });
-    const seven = Array.from({ length: 7 }, (_, i) => row(i));
-    const r = NodeSchema.safeParse(node({ meta: seven }));
-    expect(r.success).toBe(false);
-    expect(issuePaths(r)).toContain('meta');
-    expect(NodeSchema.safeParse(node({ meta: seven.slice(0, 6) })).success).toBe(true);
-    expect(
-      NodeSchema.safeParse(node({ meta: [{ label: 'x'.repeat(21), value: 'v' }] })).success,
-    ).toBe(false);
-    expect(
-      NodeSchema.safeParse(node({ meta: [{ label: 'l', value: 'x'.repeat(61) }] })).success,
-    ).toBe(false);
-  });
-
   it('limits links to 5 and validates every href', () => {
     const l = (i: number) => ({ label: `Page ${i}`, href: `/docs/page-${i}` });
     expect(NodeSchema.safeParse(node({ links: [1, 2, 3, 4, 5].map(l) })).success).toBe(true);
@@ -239,9 +259,9 @@ describe('GraphSchema', () => {
     ).toBe(false);
   });
 
-  it('rejects an unknown node kind, origin, and non-finite coordinates', () => {
-    expect(NodeSchema.safeParse(node({ kind: 'blob' })).success).toBe(false);
-    expect(NodeSchema.safeParse(node({ origin: 'guessed' })).success).toBe(false);
+  it('rejects an unknown node kind, a removed field, and non-finite coordinates', () => {
+    expect(NodeSchema.safeParse(node({ kind: 'personality' })).success).toBe(false);
+    expect(NodeSchema.safeParse(node({ origin: 'authored' })).success).toBe(false);
     expect(NodeSchema.safeParse(node({ z: Number.NaN })).success).toBe(false);
     expect(NodeSchema.safeParse(node({ x: Number.POSITIVE_INFINITY })).success).toBe(false);
   });
@@ -271,8 +291,16 @@ describe('EdgeSchema', () => {
   });
 
   it('rejects an unknown edge kind and a bad endpoint id', () => {
-    expect(EdgeSchema.safeParse(edge({ kind: 'likes' })).success).toBe(false);
+    expect(EdgeSchema.safeParse(edge({ kind: 'depends-on' })).success).toBe(false);
     expect(EdgeSchema.safeParse(edge({ source: 'Bad Id' })).success).toBe(false);
+  });
+
+  it('requires a weight on a connects edge and allows it nowhere else', () => {
+    const c = edge({ source: 'section-loop', target: 'section-models', kind: 'connects' });
+    expect(EdgeSchema.safeParse(c).success).toBe(false);
+    expect(EdgeSchema.safeParse({ ...c, weight: 2 }).success).toBe(true);
+    expect(EdgeSchema.safeParse({ ...c, weight: 0 }).success).toBe(false);
+    expect(EdgeSchema.safeParse(edge({ weight: 1 })).success).toBe(false);
   });
 
   it('reports a missing why with the graph path', () => {
@@ -337,38 +365,47 @@ describe('EDGE_LABELS', () => {
   });
 
   it('matches the labels in the click-panel spec', () => {
-    expect(EDGE_LABELS['depends-on']).toEqual({ outgoing: 'Depends on', incoming: 'Used by' });
-    expect(EDGE_LABELS['uses-tool'].incoming).toBe('Used by personality');
+    expect(EDGE_LABELS['part-of']).toEqual({ outgoing: 'Part of', incoming: 'Contains' });
+    expect(EDGE_LABELS.connects.outgoing).toBe('Connected sections');
     expect(EDGE_LABELS.relates).toEqual({ outgoing: 'Related', incoming: 'Related' });
   });
 });
 
-describe('KIND_STYLE', () => {
-  it('has a style for every NodeKind with a unique shape and token pair', () => {
-    const seen = new Set<string>();
+describe('KIND_STYLE and SECTION_TOKEN', () => {
+  it('has a label and a shape for every NodeKind', () => {
     for (const kind of NODE_KINDS) {
-      const s = KIND_STYLE[kind];
-      expect(s, kind).toBeDefined();
-      expect(s.label.length, kind).toBeGreaterThan(0);
-      expect(s.token, kind).toMatch(/^--ethos-[a-z-]+$/);
-      const pair = `${s.shape}/${s.token}`;
-      expect(seen.has(pair), `${kind} duplicates ${pair}`).toBe(false);
-      seen.add(pair);
+      expect(KIND_STYLE[kind].label.length, kind).toBeGreaterThan(0);
+    }
+    expect(KIND_STYLE.section.shape).not.toBe(KIND_STYLE.concept.shape);
+  });
+
+  it('has one distinct guide token per section, never a personality accent (plan D8)', () => {
+    const tokens = SECTION_IDS.map((s) => SECTION_TOKEN[s]);
+    expect(new Set(tokens).size).toBe(SECTION_IDS.length);
+    for (const t of tokens) {
+      expect(t).toMatch(/^--ethos-guide-section-[a-z]+$/);
+      expect(t).not.toContain('accent');
     }
   });
 
-  it('only names tokens that exist in custom.css, in both themes', () => {
+  it('defines every section token in custom.css, once for light and once for dark', () => {
     const css = readFileSync(join(here, '../../css/custom.css'), 'utf8');
     const dark = css.indexOf('[data-theme="dark"]');
     expect(dark).toBeGreaterThan(0);
     const light = css.slice(0, dark);
     const darkBlock = css.slice(dark);
-    for (const kind of NODE_KINDS) {
-      const token = KIND_STYLE[kind].token;
-      expect(light, `${token} (light)`).toContain(`${token}:`);
-      // A token defined once in :root and not redefined for dark inherits, which is fine.
-      expect(light + darkBlock, `${token} (dark)`).toContain(`${token}:`);
+    const values = new Set<string>();
+    for (const s of SECTION_IDS) {
+      const token = SECTION_TOKEN[s];
+      const l = new RegExp(`${token}:\\s*(#[0-9a-f]{6});`).exec(light)?.[1];
+      const d = new RegExp(`${token}:\\s*(#[0-9a-f]{6});`).exec(darkBlock)?.[1];
+      expect(l, `${token} (light)`).toBeDefined();
+      expect(d, `${token} (dark)`).toBeDefined();
+      expect(l).not.toBe(d);
+      values.add(`${l}`);
     }
+    // Seven clearly different colours in light mode, too.
+    expect(values.size).toBe(SECTION_IDS.length);
   });
 });
 

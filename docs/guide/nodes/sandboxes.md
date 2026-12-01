@@ -1,7 +1,7 @@
 ---
 id: sandboxes
-kind: concept
 title: Sandboxes
+lead: "A sandbox runs an agent's commands on a separate cloud machine instead of your own computer. The machine sleeps while the work waits and wakes up with its files intact."
 summary: "A sandbox moves a personality's commands into a cloud box that sleeps while the work waits and wakes with its files."
 docs: { label: "Run goals in a cloud sandbox", href: /docs/using/how-to/sandboxes }
 links:
@@ -13,9 +13,10 @@ snippet:
     execution.sandbox.provider: fake
     execution.sandbox.for.engineer: fake
   from: /docs/using/how-to/sandboxes
-edges:
-  - { to: ext-execution-sandbox, kind: implements, why: "Lifecycle manager, reapers, egress plan and the provider contract kit" }
-  - { to: family-execution, kind: implements, why: "The `execution-*` backends, one per sandbox provider" }
+where:
+  - { path: extensions/execution-sandbox, why: "Lifecycle manager, reapers, egress plan and the provider contract kit" }
+related:
+  - { to: tools, why: "A sandboxed personality's terminal commands run in the box, not on the host" }
 ---
 Route a personality in `~/.ethos/config.yaml` with `execution.sandbox.for.<id>`. A goal then gets one workspace, `goal:<goal-id>`, which hibernates when the goal parks and is restored for its next command.
 

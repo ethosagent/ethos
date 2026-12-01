@@ -160,8 +160,8 @@ export function renderMapSection(siteUrl: string): string[] {
   return [
     '## Map',
     '',
-    `- [The Ethos map](${siteUrl}/guide) — every concept, package, personality and docs page on one graph, with a guided tour.`,
-    `- [The Ethos map as markdown](${siteUrl}/guide.md) — the same graph as plain text: each node with its summary and its neighbours.`,
+    `- [The Ethos map](${siteUrl}/guide) — Ethos in seven sections with the ideas inside each, a glossary and a guided tour.`,
+    `- [The Ethos map as markdown](${siteUrl}/guide.md) — the same map as plain text: each section, each idea in plain words, where it lives and what to read next.`,
     '',
   ];
 }

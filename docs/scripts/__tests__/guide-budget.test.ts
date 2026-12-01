@@ -25,8 +25,8 @@ function healthy(): BudgetInput {
   const chunks = [
     chunk('main.aaa.js', 'main code'),
     chunk('runtime~main.bbb.js', 'runtime'),
-    chunk('route.js', 'Every node, in text'),
-    chunk('shell.js', 'Every kind is faded'),
+    chunk('route.js', 'Every section, in text'),
+    chunk('shell.js', 'Click a section to focus it'),
     chunk('scene.js', `data-ethos-guide-graph ${THREE}`),
     chunk('landing.js', 'Open the map'),
     chunk('algolia.js', 'ZodError invalid_union'),
@@ -128,7 +128,7 @@ describe('checkGuide', () => {
     const input = healthy();
     input.chunks = input.chunks.map((c) =>
       c.file === 'shell.js'
-        ? chunk('shell.js', `Every kind is faded ${heavy(BUDGET.shellGz + 4096)}`)
+        ? chunk('shell.js', `Click a section to focus it ${heavy(BUDGET.shellGz + 4096)}`)
         : c.file === 'scene.js'
           ? chunk('scene.js', `data-ethos-guide-graph ${THREE} ${heavy(BUDGET.sceneGz + 4096)}`)
           : c,
@@ -143,8 +143,8 @@ describe('checkGuide', () => {
     const half = heavy(Math.ceil(BUDGET.shellGz * 0.6));
     input.chunks = [
       ...input.chunks.filter((c) => c.file !== 'shell.js'),
-      chunk('shell.js', `Every kind is faded ${half}`),
-      chunk('shell2.js', `Every kind is faded ${half}`),
+      chunk('shell.js', `Click a section to focus it ${half}`),
+      chunk('shell2.js', `Click a section to focus it ${half}`),
     ];
     expect(failed(input).map((r) => r.check)).toContain('shell chunks (gz)');
   });
@@ -153,7 +153,7 @@ describe('checkGuide', () => {
     const input = healthy();
     input.chunks = input.chunks.map((c) =>
       c.file === 'route.js'
-        ? chunk('route.js', `Every node, in text ${heavy(BUDGET.dataGz + 4096)}`)
+        ? chunk('route.js', `Every section, in text ${heavy(BUDGET.dataGz + 4096)}`)
         : c,
     );
     expect(failed(input).map((r) => r.check)).toContain('data, route chunk (gz)');
@@ -169,7 +169,7 @@ describe('checkGuide', () => {
     expect(failed(healthy())).toEqual([]);
     const input = healthy();
     input.chunks = input.chunks.map((c) =>
-      c.file === 'shell.js' ? chunk('shell.js', 'Every kind is faded ZodError') : c,
+      c.file === 'shell.js' ? chunk('shell.js', 'Click a section to focus it ZodError') : c,
     );
     expect(failed(input).map((r) => r.check)).toContain('zod in /guide chunks');
   });
@@ -183,7 +183,11 @@ describe('checkGuide', () => {
   });
 
   it('fails when main.js holds a three or guide marker, whatever its size', () => {
-    for (const marker of ['THREE.WebGLRenderer', 'data-ethos-guide-graph', 'Every node, in text']) {
+    for (const marker of [
+      'THREE.WebGLRenderer',
+      'data-ethos-guide-graph',
+      'Every section, in text',
+    ]) {
       const input = healthy();
       input.chunks = input.chunks.map((c) =>
         c.file === 'main.aaa.js' ? chunk('main.aaa.js', `main code ${marker}`) : c,

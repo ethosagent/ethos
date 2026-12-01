@@ -49,7 +49,7 @@ export const EXTRA_CARDS: ReadonlyArray<{
     slug: 'guide',
     title: 'The Ethos map',
     description:
-      'Every Ethos concept, package, personality and docs page on one 3D graph, with a guided tour.',
+      'Ethos in seven coloured sections on one 3D map: the ideas inside each, a glossary and a guided tour.',
     accent: ACCENT.default,
   },
 ];

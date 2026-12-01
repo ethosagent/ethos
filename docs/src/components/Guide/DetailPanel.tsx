@@ -1,19 +1,19 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { shareUrl } from '../../guide/deep-link';
-import { renderMarkdownLite } from '../../guide/markdown-lite';
+import { renderInlineMarkdown, renderMarkdownLite } from '../../guide/markdown-lite';
 import type { NeighbourGraph } from '../../guide/neighbours';
 import type { EdgePanel, NodePanel, PanelModel } from '../../guide/panel-model';
 import { ANNOUNCE } from '../../guide/state';
-import AnyLink from './AnyLink';
 import styles from './app.module.css';
 import type { LinkComponentType } from './GuideIndex';
 import KindGlyph from './KindGlyph';
-import { Neighbours, Snippet } from './PanelParts';
+import { Connections, Members, Neighbours, Snippet, Terms, WhereAndMore } from './PanelParts';
 
 // The click panel (plan "Click panel spec"). It renders the PanelModel from panel-model.ts
 // and nothing else, so panel-ssr.test.ts and GuideIndex show the same fields.
-// F1 close, F2 crumbs, F3 badge, F4 title, F5 subtitle, F6 tour stop, F7 tour text,
-// F8 summary, F9 body, F10 meta, F11 snippet, F12 neighbours, F13 docs, F14 source, F15 copy.
+// F1 close, F2 crumbs, F3 section badge, F4 title, F5 lead, F6 tour stop, F7 tour text,
+// F8 summary, F9 body, F10 members / connected sections / terms, F11 snippet, F12 neighbours,
+// F13 where it lives and read more, F14 source, F15 copy.
 
 export type Placement = 'drawer' | 'sheet';
 
@@ -150,12 +150,25 @@ function NodeBody(props: DetailPanelProps & { model: NodePanel }) {
       ) : null}
       <p className={styles.badge} data-field="kind" style={{ color: `var(${model.kind.token})` }}>
         <KindGlyph kind={model.kind.kind} token={model.kind.token} />
-        <span>{model.kind.label}</span>
+        {model.section ? (
+          <button
+            type="button"
+            className={styles.textButton}
+            style={{ color: 'inherit' }}
+            onClick={() => model.section && onOpen(model.section.id)}
+          >
+            {model.kind.label}
+          </button>
+        ) : (
+          <span>{model.kind.label}</span>
+        )}
       </p>
       <h2 ref={heading} tabIndex={-1} className={styles.title}>
         {model.title}
       </h2>
-      {model.subtitle ? <p className={styles.subtitle}>{model.subtitle}</p> : null}
+      <p className={styles.lead} data-field="lead">
+        {renderInlineMarkdown(model.lead, Link)}
+      </p>
       {model.tourStop ? (
         <p className={styles.tourStop} data-field="tour-stop">
           {model.tourStop.label}
@@ -179,7 +192,7 @@ function NodeBody(props: DetailPanelProps & { model: NodePanel }) {
           {renderMarkdownLite(model.tourText.text, Link)}
         </div>
       ) : null}
-      <p className={styles.summary}>{model.summary}</p>
+      {model.summary ? <p className={styles.summary}>{model.summary}</p> : null}
       {body && bodyText !== null ? (
         <div data-field="body" className={styles.body}>
           {renderMarkdownLite(bodyText, Link)}
@@ -195,43 +208,19 @@ function NodeBody(props: DetailPanelProps & { model: NodePanel }) {
           ) : null}
         </div>
       ) : null}
-      {model.meta.length > 0 ? (
-        <dl data-field="meta" className={styles.meta}>
-          {model.meta.map((row) => (
-            <div key={row.label}>
-              <dt>{row.label}</dt>
-              <dd>{row.value}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
+      <Members model={model} onOpen={onOpen} onHover={props.onHover} />
+      <Connections model={model} onOpen={onOpen} onHover={props.onHover} />
+      <Terms model={model} Link={Link} onOpen={onOpen} />
       {model.snippet ? (
         <Snippet snippet={model.snippet} Link={Link} copy={props.copy} announce={props.announce} />
       ) : null}
       <Neighbours model={model} graph={props.graph} onOpen={onOpen} onHover={props.onHover} />
-      <div data-field="links" className={styles.links}>
-        {model.docs ? (
-          <p>
-            Read the docs: <AnyLink link={model.docs} Link={Link} /> →
-          </p>
-        ) : (
-          <p>{model.docsEmpty}</p>
-        )}
-        {model.links.length > 0 ? (
-          <ul>
-            {model.links.map((l) => (
-              <li key={l.href}>
-                <AnyLink link={l} Link={Link} />
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {model.source ? (
-          <p data-field="source">
-            <AnyLink link={model.source} Link={Link} />
-          </p>
-        ) : null}
-      </div>
+      <WhereAndMore model={model} Link={Link} />
+      {model.source ? (
+        <p data-field="source" className={styles.links}>
+          <a href={model.source.href}>{model.source.label}</a>
+        </p>
+      ) : null}
       <div className={styles.actions}>
         <CopyLink id={model.shareId} {...props} />
       </div>

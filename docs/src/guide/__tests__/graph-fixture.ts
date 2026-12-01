@@ -1,18 +1,18 @@
 import type { Graph, GraphEdge, GraphNode } from '../schema';
 
-// Shared by the T4 logic tests: one node of every kind, a small tour, and
-// every edge kind. Typed literals, no casts.
+// Shared by the client logic tests: the root, two section hubs, three concepts (one of them a
+// glossary), every edge kind, and a small tour. Typed literals, no casts.
 
 const GH = 'https://github.com/ethosagent/ethos/';
+const CONFIG = { label: 'Edit on GitHub', href: `${GH}blob/main/docs/guide/guide.config.yaml` };
 
 function node(over: Partial<GraphNode> & Pick<GraphNode, 'id' | 'kind' | 'title'>): GraphNode {
   return {
-    summary: `${over.title} summary.`,
+    lead: `${over.title} in plain words.`,
     body: '',
+    where: [],
     docs: null,
     links: [],
-    meta: [],
-    origin: 'generated',
     x: 0,
     y: 0,
     z: 0,
@@ -23,137 +23,120 @@ function node(over: Partial<GraphNode> & Pick<GraphNode, 'id' | 'kind' | 'title'
 
 export const NODES: GraphNode[] = [
   node({
+    id: 'overview',
+    kind: 'root',
+    title: 'Ethos',
+    lead: 'The whole map.',
+    members: ['section-loop', 'section-models'],
+    docs: { label: 'What is Ethos?', href: '/docs/getting-started/what-is-ethos' },
+    source: CONFIG,
+    weight: 2,
+  }),
+  node({
+    id: 'section-loop',
+    kind: 'section',
+    section: 'loop',
+    number: 3,
+    title: 'Agent loop',
+    lead: 'The engine that runs one turn.',
+    members: ['agent-loop', 'memory'],
+    source: CONFIG,
+    x: 0,
+    y: 100,
+    z: 50,
+    weight: 4,
+  }),
+  node({
+    id: 'section-models',
+    kind: 'section',
+    section: 'models',
+    number: 4,
+    title: 'Models & tools',
+    lead: 'Where the thinking and the doing come from.',
+    members: ['tools'],
+    source: CONFIG,
+    x: 100,
+    y: 0,
+    z: -50,
+    weight: 3,
+  }),
+  node({
     id: 'agent-loop',
     kind: 'concept',
+    section: 'loop',
     title: 'Agent loop',
+    lead: 'The engine behind every reply.',
     summary: 'One turn: prompt, model, tools, result.',
     body: 'The loop drains to exhaustion.\n\nIt emits typed events.',
     docs: { label: 'Architecture in 90 seconds', href: '/docs/getting-started/architecture' },
     links: [{ label: 'Hooks', href: '/docs/building/hooks' }],
-    source: { label: 'Edit', href: `${GH}blob/main/docs/guide/nodes/agent-loop.md` },
+    where: [
+      {
+        path: 'packages/core/src/agent-loop.ts',
+        href: `${GH}blob/main/packages/core/src/agent-loop.ts`,
+        why: 'The `AgentLoop` class',
+      },
+    ],
+    source: { label: 'Edit on GitHub', href: `${GH}blob/main/docs/guide/nodes/agent-loop.md` },
     snippet: {
       lang: 'ts',
       code: 'for await (const e of loop.run(m)) {}',
       from: '/docs/building/loop',
     },
-    origin: 'authored',
     x: 10,
-    y: 0,
-    z: 0,
-    weight: 4,
+    y: 110,
+    z: 50,
+    weight: 3,
   }),
   node({
-    id: 'toolset',
+    id: 'memory',
     kind: 'concept',
-    title: 'Toolset',
-    docs: { label: 'Toolsets', href: '/docs/building/toolsets' },
-    origin: 'authored',
+    section: 'loop',
+    title: 'Memory',
+    summary: 'MEMORY.md and USER.md.',
+    terms: [
+      { term: 'Turn', see: 'agent-loop', text: 'One message in, one `reply` out.' },
+      { term: 'Scope', text: 'Which memory a turn reads.' },
+    ],
+    docs: { label: 'Memory', href: '/docs/using/memory' },
     x: -10,
+    y: 110,
+    z: 50,
+    weight: 2,
   }),
   node({
-    id: 'researcher',
-    kind: 'personality',
-    title: 'Researcher',
-    subtitle: 'claude-opus-4',
-    accent: 'researcher',
-    docs: { label: 'Researcher', href: '/docs/using/researcher' },
-    meta: [
-      { label: 'Model', value: 'claude-opus-4' },
-      { label: 'Tools', value: '2' },
-    ],
-    source: { label: 'Source', href: `${GH}tree/main/extensions/personalities/data/researcher` },
-    y: 10,
-  }),
-  node({
-    id: 'layer-core',
-    kind: 'layer',
-    title: 'Core',
-    subtitle: 'core',
-    docs: { label: 'The layer law', href: '/docs/building/layers' },
-    meta: [{ label: 'May import', value: 'contracts' }],
-    source: { label: 'Source', href: `${GH}blob/main/architecture.config.ts` },
-    y: -10,
-  }),
-  node({
-    id: 'pkg-core',
-    kind: 'package',
-    title: 'Core package',
-    subtitle: '@ethosagent/core',
-    meta: [
-      { label: 'Version', value: '0.9.0' },
-      { label: 'Layer', value: 'core' },
-      { label: 'Dir', value: 'packages/core' },
-    ],
-    source: { label: 'Source', href: `${GH}tree/main/packages/core` },
-    z: 10,
-    weight: 6,
-  }),
-  node({
-    id: 'app-ethos',
-    kind: 'app',
-    title: 'Ethos CLI',
-    subtitle: '@ethosagent/ethos',
-    meta: [{ label: 'Dir', value: 'apps/ethos' }],
-    source: { label: 'Source', href: `${GH}tree/main/apps/ethos` },
-    z: -10,
-  }),
-  node({
-    id: 'ext-anthropic',
-    kind: 'extension',
-    title: 'llm-anthropic',
-    subtitle: '@ethosagent/llm-anthropic',
-    meta: [{ label: 'Layer', value: 'extensions' }],
-    source: { label: 'Source', href: `${GH}tree/main/extensions/llm-anthropic` },
-    x: 20,
-  }),
-  node({
-    id: 'fam-tools',
-    kind: 'extension-family',
-    title: 'tools-* (37)',
-    subtitle: 'extensions/tools-*',
-    meta: [{ label: 'Members', value: '37' }],
-    source: { label: 'Source', href: `${GH}tree/main/extensions` },
-    x: -20,
-  }),
-  node({
-    id: 'tool-bash',
-    kind: 'tool',
-    title: 'bash',
-    subtitle: 'bash',
-    docs: { label: 'Bash tool', href: '/docs/using/tools#bash' },
-    meta: [{ label: 'Used by', value: '1 personality' }],
-    snippet: { lang: 'bash', code: 'ethos run bash', from: '/docs/using/tools' },
-    y: 20,
-  }),
-  node({
-    id: 'doc-quickstart',
-    kind: 'doc',
-    title: 'Quickstart',
-    subtitle: '/docs/getting-started/quickstart',
-    docKind: 'tutorial',
-    docs: { label: 'Quickstart', href: '/docs/getting-started/quickstart' },
-    meta: [
-      { label: 'Kind', value: 'tutorial' },
-      { label: 'Section', value: 'getting-started' },
-    ],
-    source: { label: 'Edit', href: `${GH}tree/main/docs/content/getting-started/quickstart.md` },
-    y: -20,
+    id: 'tools',
+    kind: 'concept',
+    section: 'models',
+    title: 'Tools',
+    summary: 'Actions the model can call.',
+    docs: { label: 'Tools', href: '/docs/using/tools' },
+    x: 110,
+    y: 0,
+    z: -50,
+    weight: 2,
   }),
 ];
 
 export const EDGES: GraphEdge[] = [
-  { source: 'pkg-core', target: 'layer-core', kind: 'in-layer', why: 'matched archcheck glob' },
-  { source: 'app-ethos', target: 'pkg-core', kind: 'depends-on', why: 'workspace dependency' },
-  { source: 'ext-anthropic', target: 'pkg-core', kind: 'depends-on', why: 'workspace dependency' },
-  { source: 'ext-anthropic', target: 'fam-tools', kind: 'member-of', why: 'extensions prefix' },
-  { source: 'researcher', target: 'tool-bash', kind: 'uses-tool', why: 'listed in toolset.yaml' },
-  { source: 'doc-quickstart', target: 'tool-bash', kind: 'explains', why: 'page covers it' },
-  { source: 'pkg-core', target: 'agent-loop', kind: 'implements', why: 'owns the loop' },
-  { source: 'agent-loop', target: 'toolset', kind: 'relates', why: 'the loop runs tools' },
+  { source: 'agent-loop', target: 'memory', kind: 'relates', why: 'the loop reads memory' },
+  { source: 'agent-loop', target: 'section-loop', kind: 'part-of', why: 'In section 03' },
+  { source: 'agent-loop', target: 'tools', kind: 'relates', why: 'the loop runs tools' },
+  { source: 'memory', target: 'section-loop', kind: 'part-of', why: 'In section 03' },
+  { source: 'section-loop', target: 'overview', kind: 'part-of', why: 'Section 03 of 7' },
+  {
+    source: 'section-loop',
+    target: 'section-models',
+    kind: 'connects',
+    why: '1 concept link: Agent loop ↔ Tools',
+    weight: 1,
+  },
+  { source: 'section-models', target: 'overview', kind: 'part-of', why: 'Section 04 of 7' },
+  { source: 'tools', target: 'section-models', kind: 'part-of', why: 'In section 04' },
 ];
 
 export const GRAPH: Graph = {
-  version: 2,
+  version: 3,
   nodes: NODES,
   edges: EDGES,
   tour: {
@@ -163,36 +146,16 @@ export const GRAPH: Graph = {
     ],
     steps: [
       { node: 'agent-loop', chapter: 'start', title: 'The loop', text: 'one two three four five' },
-      { node: 'researcher', chapter: 'start', title: 'A personality', text: 'six seven eight' },
+      { node: 'section-loop', chapter: 'start', title: 'A section', text: 'six seven eight' },
       {
-        node: 'tool-bash',
+        node: 'tools',
         chapter: 'loop',
         title: 'Tools',
         text: 'nine ten',
-        highlight: ['researcher'],
+        highlight: ['memory'],
       },
       { node: 'agent-loop', chapter: 'loop', title: 'Back to the loop', text: 'eleven' },
     ],
   },
-  bounds: { x: [-20, 20], y: [-20, 20], z: [-10, 10] },
+  bounds: { x: [-10, 110], y: [0, 110], z: [-50, 50] },
 };
-
-/** A hub with `n` package dependents, for cap tests. */
-export function hubGraph(n: number): Graph {
-  const hub = node({ id: 'hub', kind: 'package', title: 'Hub' });
-  const spokes = Array.from({ length: n }, (_, i) =>
-    node({ id: `spoke-${String(i).padStart(2, '0')}`, kind: 'package', title: `Spoke ${i}` }),
-  );
-  return {
-    version: 2,
-    nodes: [hub, ...spokes],
-    edges: spokes.map((s) => ({
-      source: s.id,
-      target: 'hub',
-      kind: 'depends-on' as const,
-      why: 'workspace dependency',
-    })),
-    tour: { chapters: [], steps: [] },
-    bounds: { x: [0, 0], y: [0, 0], z: [0, 0] },
-  };
-}

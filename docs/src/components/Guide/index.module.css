@@ -51,8 +51,10 @@
 }
 
 .node {
-  padding: 1rem 0;
+  padding: 1rem 0 1rem 0.75rem;
   border-top: 1px solid var(--ethos-border-subtle);
+  /* The colour is the node's section token, set inline (plan D8). */
+  border-left: 3px solid transparent;
   scroll-margin-top: calc(var(--ifm-navbar-height, 60px) + 1rem);
 }
 
@@ -86,8 +88,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+.node[data-kind="section"] {
+  margin-top: 1.5rem;
+}
+
+.node[data-kind="section"] .h3 {
+  margin-top: 0;
+}
+
+.lead {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
 .summary {
   margin: 0 0 0.5rem;
+  color: var(--ethos-text-secondary);
 }
 
 .body p,
@@ -97,21 +114,31 @@
 }
 
 .dl {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.125rem 1rem;
   margin: 0.5rem 0;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
+}
+
+.dl > div {
+  display: grid;
+  grid-template-columns: minmax(8rem, 10rem) 1fr;
+  gap: 0 1rem;
+  padding: 0.25rem 0;
+  border-top: 1px solid var(--ethos-border-subtle);
 }
 
 .dl dt {
-  color: var(--ethos-text-tertiary);
+  font-weight: 500;
 }
 
 .dl dd {
   margin: 0;
-  font-family: "Geist Mono", ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
+  color: var(--ethos-text-secondary);
+}
+
+@media (max-width: 480px) {
+  .dl > div {
+    grid-template-columns: 1fr;
+  }
 }
 
 .code {
@@ -168,7 +195,7 @@
 }
 
 .why {
-  margin-left: 0.5rem;
+  display: block;
   font-size: 0.75rem;
   color: var(--ethos-text-tertiary);
 }

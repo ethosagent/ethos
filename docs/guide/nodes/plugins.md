@@ -1,16 +1,17 @@
 ---
 id: plugins
-kind: concept
 title: Plugins
+lead: "A plugin is an add-on package that brings new tools, providers or commands into Ethos. A personality only gets a plugin's tools when its settings allow that plugin."
 summary: "A plugin adds tools, hooks, providers, slash commands and data sources from one activate() call, and each personality must allow it."
 docs: { label: "Create a plugin", href: /docs/building/how-to/create-a-plugin }
 links:
   - { label: "Plugin SDK reference", href: /docs/building/reference/plugin-sdk }
-edges:
-  - { to: pkg-plugin-sdk, kind: implements, why: "The author toolkit: `defineTool`, the plugin API and test helpers" }
-  - { to: pkg-plugin-contract, kind: implements, why: "Validates a plugin against the contract major it declares" }
-  - { to: hooks-and-events, kind: relates, why: "A plugin registers hooks through the same registry" }
-  - { to: tools, kind: relates, why: "A plugin's tools join the registry beside the built-ins" }
+where:
+  - { path: packages/plugin-sdk, why: "The author toolkit: `defineTool`, the plugin API, test helpers" }
+  - { path: packages/plugin-contract, why: "Checks a plugin against the contract major it declares" }
+related:
+  - { to: hooks-and-events, why: "A plugin registers hooks through the same registry" }
+  - { to: tools, why: "A plugin's tools join the registry beside the built-ins" }
 ---
 A plugin uses `@ethosagent/plugin-sdk` to register tools, hooks, LLM and sandbox providers, slash commands and dashboard data sources.
 

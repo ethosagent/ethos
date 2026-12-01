@@ -21,9 +21,7 @@ function repo(files: Record<string, string>): string {
 }
 
 const base = {
-  'packages/core/package.json': JSON.stringify({ name: '@ethosagent/core', version: '1.0.0' }),
-  '.archcheck/generated/graph.config.cjs':
-    'module.exports = { layers: [{ layer: "core", match: "packages/core/src/**", mayImport: [], statement: "Core." }] };',
+  'docs/content/using/tools.md': '---\ntitle: "Tools"\n---\nBody.\n',
 };
 
 describe('no skeleton mode', () => {
@@ -31,7 +29,10 @@ describe('no skeleton mode', () => {
     expect(() => generateGuide(repo(base))).toThrow(/docs\/guide\/tour\.yaml/);
   });
   it('fails when docs/guide/ exists but tour.yaml does not', () => {
-    const root = repo({ ...base, 'docs/guide/guide.config.yaml': 'docs: []\n' });
+    const root = repo({
+      ...base,
+      'docs/guide/guide.config.yaml': 'root: { title: E, lead: L. }\nsections: []\n',
+    });
     expect(() => generateGuide(root)).toThrow(/docs\/guide\/tour\.yaml/);
   });
 });

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { NODE_KINDS } from '../kinds';
 import {
   ANNOUNCE,
   announce,
@@ -20,7 +19,6 @@ describe('initialState (TR-1)', () => {
     expect(start.selected).toBeNull();
     expect(start.tour).toBeNull();
     expect(start.trail).toEqual([]);
-    expect(start.allFaded).toBe(false);
     expect(start.depth).toBe(1);
   });
 
@@ -43,17 +41,11 @@ describe('open and close', () => {
 
   it('trail is deduplicated (most recent last) and holds at most 3 (CP-14)', () => {
     const open = (id: string): GuideAction => ({ type: 'open', id });
-    const s = run(
-      start,
-      open('agent-loop'),
-      open('toolset'),
-      open('researcher'),
-      open('tool-bash'),
-    );
-    expect(s.trail).toEqual(['toolset', 'researcher', 'tool-bash']);
-    const again = run(s, open('toolset'));
-    expect(again.trail).toEqual(['researcher', 'tool-bash', 'toolset']);
-    expect(run(again, open('toolset')).trail).toEqual(['researcher', 'tool-bash', 'toolset']);
+    const s = run(start, open('agent-loop'), open('memory'), open('section-loop'), open('tools'));
+    expect(s.trail).toEqual(['memory', 'section-loop', 'tools']);
+    const again = run(s, open('memory'));
+    expect(again.trail).toEqual(['section-loop', 'tools', 'memory']);
+    expect(run(again, open('memory')).trail).toEqual(['section-loop', 'tools', 'memory']);
   });
 
   it('close clears the selection and any edge but keeps the trail (CP-6)', () => {
@@ -63,15 +55,15 @@ describe('open and close', () => {
   });
 
   it('openEdge selects an edge instead of a node (CP-20)', () => {
-    const edge = { source: 'app-ethos', target: 'pkg-core', kind: 'depends-on' as const };
+    const edge = { source: 'agent-loop', target: 'tools', kind: 'relates' as const };
     const s = run(start, { type: 'open', id: 'agent-loop' }, { type: 'openEdge', edge });
     expect(s.selected).toBeNull();
     expect(s.selectedEdge).toEqual(edge);
-    expect(run(s, { type: 'open', id: 'toolset' }).selectedEdge).toBeNull();
+    expect(run(s, { type: 'open', id: 'memory' }).selectedEdge).toBeNull();
   });
 
   it('ignores an edge that is not in the graph', () => {
-    const edge = { source: 'app-ethos', target: 'toolset', kind: 'depends-on' as const };
+    const edge = { source: 'memory', target: 'tools', kind: 'relates' as const };
     expect(run(start, { type: 'openEdge', edge })).toBe(start);
   });
 });
@@ -84,7 +76,7 @@ describe('tour (CP-13, TR-1..5)', () => {
   });
 
   it('tourStart(at) starts at a step and clamps', () => {
-    expect(run(start, { type: 'tourStart', at: 2 }).selected).toBe('tool-bash');
+    expect(run(start, { type: 'tourStart', at: 2 }).selected).toBe('tools');
     expect(run(start, { type: 'tourStart', at: 99 }).tour).toEqual({ step: 3 });
     expect(run(start, { type: 'tourStart', at: -5 }).tour).toEqual({ step: 0 });
   });
@@ -95,7 +87,7 @@ describe('tour (CP-13, TR-1..5)', () => {
     expect(s.tour).toEqual({ step: 0 });
     s = run(s, { type: 'tourNext' });
     expect(s.tour).toEqual({ step: 1 });
-    expect(s.selected).toBe('researcher');
+    expect(s.selected).toBe('section-loop');
     s = run(
       s,
       { type: 'tourNext' },
@@ -115,35 +107,35 @@ describe('tour (CP-13, TR-1..5)', () => {
   it('tourGoChapter jumps to the first step of that chapter', () => {
     const s = run(start, { type: 'tourStart' }, { type: 'tourGoChapter', chapter: 'loop' });
     expect(s.tour).toEqual({ step: 2 });
-    expect(s.selected).toBe('tool-bash');
+    expect(s.selected).toBe('tools');
     expect(run(s, { type: 'tourGoChapter', chapter: 'nope' })).toBe(s);
   });
 
   it('tourEnd keeps the selected node (TR-5)', () => {
     const s = run(start, { type: 'tourStart', at: 1 }, { type: 'tourEnd' });
     expect(s.tour).toBeNull();
-    expect(s.selected).toBe('researcher');
+    expect(s.selected).toBe('section-loop');
   });
 
   it('a tour step records the trail', () => {
     const s = run(start, { type: 'tourStart' }, { type: 'tourNext' }, { type: 'tourNext' });
-    expect(s.trail).toEqual(['agent-loop', 'researcher', 'tool-bash']);
+    expect(s.trail).toEqual(['agent-loop', 'section-loop', 'tools']);
   });
 });
 
 describe('hashChanged (SH-1, ST-2)', () => {
   it('opens a node', () => {
-    expect(run(start, { type: 'hashChanged', hash: '#toolset' }).selected).toBe('toolset');
+    expect(run(start, { type: 'hashChanged', hash: '#memory' }).selected).toBe('memory');
   });
 
   it('starts the tour at #tour-3', () => {
     const s = run(start, { type: 'hashChanged', hash: '#tour-3' });
     expect(s.tour).toEqual({ step: 2 });
-    expect(s.selected).toBe('tool-bash');
+    expect(s.selected).toBe('tools');
   });
 
   it('shows a notice for an unknown id and selects nothing', () => {
-    const s = run(start, { type: 'open', id: 'toolset' }, { type: 'hashChanged', hash: '#foo' });
+    const s = run(start, { type: 'open', id: 'memory' }, { type: 'hashChanged', hash: '#foo' });
     expect(s.selected).toBeNull();
     expect(s.notice).toEqual({ kind: 'unknown-id', id: 'foo' });
   });
@@ -161,34 +153,14 @@ describe('hashChanged (SH-1, ST-2)', () => {
   });
 
   it('opening a node clears an earlier notice', () => {
-    const s = run(start, { type: 'hashChanged', hash: '#foo' }, { type: 'open', id: 'toolset' });
+    const s = run(start, { type: 'hashChanged', hash: '#foo' }, { type: 'open', id: 'memory' });
     expect(s.notice).toBeNull();
   });
 });
 
-describe('search, filter, depth, hover, mode', () => {
+describe('search, depth, hover, mode', () => {
   it('search stores the query', () => {
     expect(run(start, { type: 'search', query: 'loop' }).query).toBe('loop');
-  });
-
-  it('toggleKind fades and unfades a kind; all kinds faded sets allFaded (ST-2, NV-5)', () => {
-    let s = run(start, { type: 'toggleKind', kind: 'doc' });
-    expect(s.fadedKinds).toEqual(['doc']);
-    expect(s.allFaded).toBe(false);
-    s = run(s, { type: 'toggleKind', kind: 'doc' });
-    expect(s.fadedKinds).toEqual([]);
-    for (const kind of NODE_KINDS) s = run(s, { type: 'toggleKind', kind });
-    expect(s.allFaded).toBe(true);
-    expect(run(s, { type: 'toggleKind', kind: 'tool' }).allFaded).toBe(false);
-  });
-
-  it('keeps faded kinds in the canonical kind order', () => {
-    const s = run(
-      start,
-      { type: 'toggleKind', kind: 'doc' },
-      { type: 'toggleKind', kind: 'concept' },
-    );
-    expect(s.fadedKinds).toEqual(['concept', 'doc']);
   });
 
   it('setDepth sets 1 or 2', () => {
@@ -196,9 +168,9 @@ describe('search, filter, depth, hover, mode', () => {
   });
 
   it('hover sets and clears, ignoring unknown ids', () => {
-    expect(run(start, { type: 'hover', id: 'toolset' }).hovered).toBe('toolset');
+    expect(run(start, { type: 'hover', id: 'memory' }).hovered).toBe('memory');
     expect(
-      run(start, { type: 'hover', id: 'toolset' }, { type: 'hover', id: null }).hovered,
+      run(start, { type: 'hover', id: 'memory' }, { type: 'hover', id: null }).hovered,
     ).toBeNull();
     expect(run(start, { type: 'hover', id: 'nope' })).toBe(start);
   });
@@ -218,13 +190,13 @@ describe('esc: the 4-step chain (CP-6, TR-4)', () => {
     const s = run(busy(), { type: 'esc' });
     expect(s.query).toBe('');
     expect(s.tour).toEqual({ step: 1 });
-    expect(s.selected).toBe('researcher');
+    expect(s.selected).toBe('section-loop');
   });
 
   it('2: then ends the tour and keeps the node (TR-5)', () => {
     const s = run(busy(), { type: 'esc' }, { type: 'esc' });
     expect(s.tour).toBeNull();
-    expect(s.selected).toBe('researcher');
+    expect(s.selected).toBe('section-loop');
   });
 
   it('3: then closes the panel', () => {
@@ -238,7 +210,7 @@ describe('esc: the 4-step chain (CP-6, TR-4)', () => {
   });
 
   it('closes an open edge at step 3', () => {
-    const edge = { source: 'app-ethos', target: 'pkg-core', kind: 'depends-on' as const };
+    const edge = { source: 'agent-loop', target: 'tools', kind: 'relates' as const };
     expect(run(start, { type: 'openEdge', edge }, { type: 'esc' }).selectedEdge).toBeNull();
   });
 });
@@ -247,13 +219,19 @@ describe('announce (CP-9)', () => {
   const next = (prev: GuideState, ...a: GuideAction[]) => run(prev, ...a);
 
   it('announces an opened node with kind and neighbour count', () => {
-    const s = next(start, { type: 'open', id: 'pkg-core' });
-    expect(announce(s, start, GRAPH)).toBe('Opened Core package. Package. 4 neighbours.');
+    const s = next(start, { type: 'open', id: 'section-loop' });
+    expect(announce(s, start, GRAPH)).toBe('Opened Agent loop. Section. 4 neighbours.');
   });
 
   it('uses the singular for one neighbour', () => {
-    const s = next(start, { type: 'open', id: 'toolset' });
-    expect(announce(s, start, GRAPH)).toBe('Opened Toolset. Concept. 1 neighbour.');
+    const one = {
+      ...GRAPH,
+      edges: GRAPH.edges.filter(
+        (e) => (e.source !== 'memory' && e.target !== 'memory') || e.kind === 'part-of',
+      ),
+    };
+    const s = run(start, { type: 'open', id: 'memory' });
+    expect(announce(s, start, one)).toBe('Opened Memory. Concept. 1 neighbour.');
   });
 
   it('announces a tour step with its position and title, ahead of the node', () => {
@@ -271,9 +249,9 @@ describe('announce (CP-9)', () => {
   });
 
   it('announces nothing when nothing relevant changed', () => {
-    const s = next(start, { type: 'open', id: 'pkg-core' });
+    const s = next(start, { type: 'open', id: 'tools' });
     expect(announce(s, s, GRAPH)).toBeNull();
-    expect(announce(next(s, { type: 'hover', id: 'toolset' }), s, GRAPH)).toBeNull();
+    expect(announce(next(s, { type: 'hover', id: 'memory' }), s, GRAPH)).toBeNull();
     expect(announce(next(s, { type: 'close' }), s, GRAPH)).toBeNull();
   });
 

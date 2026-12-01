@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { build, type GuideSources } from '../guide/build';
 import { emitGraphTs, emitGuideMd } from '../guide/emit';
 import { layout } from '../guide/layout';
+import { CAPS } from '../guide/validate';
 import { sampleSources } from './fixtures';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -31,18 +32,9 @@ describe('determinism', () => {
     const s = sampleSources();
     const shuffled: GuideSources = {
       ...s,
-      packages: reversed(s.packages),
-      layers: s.layers,
-      personalities: reversed(s.personalities),
       pages: reversed(s.pages),
-      authored: reversed(s.authored),
-      config: {
-        ...s.config,
-        extensions: reversed(s.config.extensions),
-        tools: reversed(s.config.tools),
-        docs: reversed(s.config.docs),
-        personalities: reversed(s.config.personalities),
-      },
+      authored: reversed(s.authored).map((a) => ({ ...a, related: reversed(a.related) })),
+      config: { ...s.config, sections: reversed(s.config.sections) },
     };
     const a = run(s);
     const b = run(shuffled);
@@ -62,24 +54,29 @@ describe('determinism', () => {
     expect(g.bounds.z[1] - g.bounds.z[0]).toBeGreaterThan(0);
     expect(g.bounds.z[0]).toBe(Math.min(...zs));
   });
-  it('guide.md lists the tour, every node and grouped neighbours', () => {
+  it('guide.md lists the tour, each section with its members, links and glossary', () => {
     const { md } = run(sampleSources());
     expect(md).toContain('## Tour');
     expect(md).toContain('### What it is');
-    expect(md).toContain('## Concepts');
-    expect(md).toContain('#### Depends on');
-    expect(md).toContain('#### Used by');
+    expect(md).toContain('## 03 Section loop\n');
+    expect(md).toContain('In this section:\n\n- Agent loop: What agent-loop is, in plain words.');
+    expect(md).toContain('Connected sections:');
+    expect(md).toContain('Where it lives:');
+    expect(md).toContain('- **Turn**: One message in, one reply out.');
+    expect(md.indexOf('## 01 Section start')).toBeLessThan(
+      md.indexOf('## 07 Section architecture'),
+    );
   });
-  // Opt-in only. The real monorepo is NOT part of root `pnpm test`: a package that gains a
-  // dependency must not fail core CI. The docs build is the enforcer: `prebuild` and `typecheck`
+  // Opt-in only. The real content is NOT part of root `pnpm test`: a where-path that moves in
+  // the repo must not fail core CI. The docs build is the enforcer: `prebuild` and `typecheck`
   // run `tsx scripts/generate-guide.ts` on the live repo (V1-V15), and the docs CI job runs both.
   it.skipIf(!process.env.ETHOS_GUIDE_REAL)(
     'd: the real repo builds inside the caps',
     async () => {
       const { generateGuide } = await import('../generate-guide');
       const out = generateGuide(REPO);
-      expect(out.graph.nodes.length).toBeLessThanOrEqual(160);
-      expect(out.graph.edges.length).toBeLessThanOrEqual(400);
+      expect(out.graph.nodes.length).toBeLessThanOrEqual(CAPS.nodes);
+      expect(out.graph.edges.length).toBeLessThanOrEqual(CAPS.edges);
       expect(generateGuide(REPO).graphTs).toBe(out.graphTs);
     },
     60_000,

@@ -353,10 +353,10 @@
     background-color 80ms var(--ethos-ease);
 }
 
-.chip[aria-pressed="false"] {
-  border-style: dashed;
-  color: var(--ethos-text-tertiary);
-  opacity: 0.6;
+/* The section that is open on the map. */
+.chip[aria-pressed="true"] {
+  border-color: var(--ethos-text-primary);
+  background: var(--ethos-bg-overlay);
 }
 
 .edgeName {
@@ -376,6 +376,8 @@
   max-width: min(640px, calc(100% - 2 * var(--guide-pad)));
   padding: 8px 12px;
   border: 1px solid var(--ethos-border-subtle);
+  /* The current stop's section colour, set inline by TourBar (plan D8). */
+  border-left: 4px solid var(--ethos-border-strong);
   border-radius: 8px;
   background: var(--ethos-bg-elevated);
 }
@@ -480,10 +482,6 @@
   color: var(--ethos-text-primary);
   text-align: left;
   cursor: pointer;
-}
-
-.row[data-dim="true"] {
-  opacity: 0.5;
 }
 
 .row[aria-current="true"] {
@@ -619,11 +617,10 @@
   outline-offset: 2px;
 }
 
-.subtitle {
+.lead {
   margin: 0 0 8px;
-  color: var(--ethos-text-secondary);
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 12px;
+  font-size: 15px;
+  line-height: 1.5;
 }
 
 .tourStop {
@@ -634,6 +631,7 @@
 
 .summary {
   margin: 8px 0;
+  color: var(--ethos-text-secondary);
 }
 
 .body p,
@@ -641,26 +639,32 @@
   margin: 0 0 8px;
 }
 
-.meta {
+.terms {
   margin: 12px 0;
 }
 
-.meta div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 0;
+.terms div {
+  padding: 6px 0;
   border-bottom: 1px solid var(--ethos-border-subtle);
 }
 
-.meta dt {
-  color: var(--ethos-text-tertiary);
+.terms dt {
+  font-weight: 600;
 }
 
-.meta dd {
+.terms dd {
   margin: 0;
-  font-family: var(--ifm-font-family-monospace);
-  font-variant-numeric: tabular-nums;
+  color: var(--ethos-text-secondary);
+}
+
+.whereRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.whereRows li {
+  padding: 4px 0;
 }
 
 .snippet {
