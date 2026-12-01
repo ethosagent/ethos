@@ -6,6 +6,7 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AcceptanceSpec, AgentEvent, GoalStatus, GoalStore } from '@ethosagent/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner, type GoalWorkspacePort, workspaceEventFor } from '../index';
+import { failJudge, passJudge } from './helpers/judges';
 
 type Call = [string, ...unknown[]];
 
@@ -93,7 +94,8 @@ describe('GoalRunner — workspace port', () => {
   });
 
   function runner(cfg: ConstructorParameters<typeof GoalRunner>[0]) {
-    const r = new GoalRunner(cfg);
+    // Goals here have no criteria: judge every one met so the runs complete.
+    const r = new GoalRunner({ judgeCheck: passJudge, ...cfg });
     runners.push(r);
     return r;
   }
@@ -137,7 +139,13 @@ describe('GoalRunner — workspace port', () => {
 
   it('exhausted → ended(exhausted)', async () => {
     const { port, calls } = recordingPort();
-    const r = runner({ store, workspace: port, runAttempt: turn(done('nothing useful')) });
+    const r = runner({
+      store,
+      workspace: port,
+      // The default pass-all judge would meet the check; this goal must miss.
+      judgeCheck: failJudge('no unicorn'),
+      runAttempt: turn(done('nothing useful')),
+    });
     const goal = makeGoal(store, {
       maxAttempts: 1,
       acceptanceCriteria: {

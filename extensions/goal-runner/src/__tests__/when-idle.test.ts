@@ -2,6 +2,9 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AgentEvent } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { GoalRunner } from '../index';
+import { passJudge } from './helpers/judges';
+
+/** Judges every goal met: these tests exercise run mechanics, not the judge. */
 
 // F06 follow-up — a host retiring a loop it replaced (the chat `/model`
 // switch) waits for the goal runs still going on it to FINISH, rather than
@@ -15,6 +18,7 @@ describe('GoalRunner.whenIdle (F06)', () => {
     });
     let aborted = false;
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: async function* (_sk, _fm, opts): AsyncGenerator<AgentEvent> {
         opts.abortSignal.addEventListener('abort', () => {

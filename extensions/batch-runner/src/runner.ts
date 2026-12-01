@@ -12,7 +12,7 @@ import type {
   BatchStats,
   BatchTask,
 } from './types';
-import { ATROPOS_SCHEMA_VERSION } from './types';
+import { ATROPOS_SCHEMA_VERSION, addUsage } from './types';
 
 export class BatchRunner {
   constructor(
@@ -124,11 +124,7 @@ export class BatchRunner {
             toolResults.push({ name: event.toolName, ok: event.ok });
             break;
           case 'usage':
-            usage = {
-              input_tokens: event.inputTokens,
-              output_tokens: event.outputTokens,
-              estimated_cost_usd: event.estimatedCostUsd,
-            };
+            usage = addUsage(usage, event);
             break;
         }
       }

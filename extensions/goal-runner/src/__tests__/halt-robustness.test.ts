@@ -3,6 +3,9 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AgentEvent, GoalStore } from '@ethosagent/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner, type GoalRunnerConfig } from '../index';
+import { passJudge } from './helpers/judges';
+
+/** Judges every goal met: these tests exercise run mechanics, not the judge. */
 
 async function waitForStatus(
   store: GoalStore,
@@ -79,7 +82,7 @@ describe('GoalRunner — structured halt events', () => {
       [{ type: 'done', text: 'finished cleanly', turnCount: 1 }],
     ]);
     const goal = makeGoal();
-    const runner = new GoalRunner({ store, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, runAttempt: fn });
 
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'completed');
@@ -105,7 +108,7 @@ describe('GoalRunner — structured halt events', () => {
     hooks.registerVoid('goal_failed', failedSpy);
 
     const goal = makeGoal({ maxRecoveryAttempts: 2 });
-    const runner = new GoalRunner({ store, hooks, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, hooks, runAttempt: fn });
 
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'failed');
@@ -126,7 +129,7 @@ describe('GoalRunner — structured halt events', () => {
       [{ type: 'done', text: 'fixed it', turnCount: 1 }],
     ]);
     const goal = makeGoal();
-    const runner = new GoalRunner({ store, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, runAttempt: fn });
 
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'completed');
@@ -142,7 +145,7 @@ describe('GoalRunner — structured halt events', () => {
       [{ type: 'done', text: 'finished cleanly', turnCount: 1 }],
     ]);
     const goal = makeGoal({ allowDangerousToolCalls: true });
-    const runner = new GoalRunner({ store, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, runAttempt: fn });
 
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'completed');
@@ -154,7 +157,7 @@ describe('GoalRunner — structured halt events', () => {
   it('watcher halts do NOT trigger recovery in dangerous mode', async () => {
     const { fn, calls } = makeScriptedRunner([WATCHER_HALT_BLOCK]);
     const goal = makeGoal({ allowDangerousToolCalls: true });
-    const runner = new GoalRunner({ store, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, runAttempt: fn });
 
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'completed');
@@ -202,7 +205,7 @@ describe('GoalRunner — structured halt events', () => {
       [{ type: 'done', text: 'recovered', turnCount: 1 }],
     ]);
     const goal = makeGoal();
-    const runner = new GoalRunner({ store, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, runAttempt: fn });
 
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'completed');
@@ -252,6 +255,7 @@ describe('GoalRunner — transient error retry', () => {
     };
     const goal = makeGoal();
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: fn as GoalRunnerConfig['runAttempt'],
       sleepFn: async (ms) => {
@@ -304,7 +308,7 @@ describe('GoalRunner — transient error retry', () => {
       [{ type: 'error', error: 'boom', code: 'execution_failed' }],
     ]);
     const goal = makeGoal();
-    const runner = new GoalRunner({ store, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, runAttempt: fn });
 
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'failed');
@@ -318,7 +322,7 @@ describe('GoalRunner — transient error retry', () => {
       [{ type: 'error', error: 'Watcher: request timeout storm', code: 'watcher_kill-switch' }],
     ]);
     const goal = makeGoal();
-    const runner = new GoalRunner({ store, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, runAttempt: fn });
 
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'failed');
@@ -366,7 +370,7 @@ describe('GoalRunner — steer window + double-start guard', () => {
       ],
       [{ type: 'done', text: 'attempt two', turnCount: 1 }],
     ]);
-    const runner = new GoalRunner({ store, hooks, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, hooks, runAttempt: fn });
 
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'judging');

@@ -8,4 +8,4 @@ export type {
   BatchTask,
   CheckpointState,
 } from './types';
-export { ATROPOS_SCHEMA_VERSION } from './types';
+export { ATROPOS_SCHEMA_VERSION, addUsage } from './types';

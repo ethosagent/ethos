@@ -2,6 +2,9 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AgentEvent, GoalStore } from '@ethosagent/types';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GoalRunner, type GoalRunnerConfig } from '../index';
+import { passJudge } from './helpers/judges';
+
+/** Judges every goal met: these tests exercise run mechanics, not the judge. */
 
 async function waitForStatus(
   store: GoalStore,
@@ -48,6 +51,7 @@ describe('GoalRunner — maxToolCallsPerTurn passthrough', () => {
     });
 
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: capturingRunAttempt as GoalRunnerConfig['runAttempt'],
     });
@@ -81,6 +85,7 @@ describe('GoalRunner — maxToolCallsPerTurn passthrough', () => {
     });
 
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: capturingRunAttempt as GoalRunnerConfig['runAttempt'],
     });

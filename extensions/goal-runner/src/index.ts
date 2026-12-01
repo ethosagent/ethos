@@ -2,6 +2,7 @@ import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { withUsageScope } from '@ethosagent/core';
 import type {
+  AcceptanceSpec,
   AgentEvent,
   Goal,
   GoalCompletedPayload,
@@ -220,6 +221,12 @@ export type AcceptanceCheckExecutor = (
   command: string,
   ctx: { personalityId: string; goalId?: string },
 ) => Promise<CommandResult>;
+
+/** No criteria is judged as an empty spec: the implicit goal check, fail-closed
+ *  (judge.ts IMPLICIT_GOAL_CHECK; __tests__/null-criteria.test.ts). */
+function judgedSpec(goal: Goal): AcceptanceSpec {
+  return goal.acceptanceCriteria ?? { checks: [], rubric: [], threshold: 1 };
+}
 
 /**
  * One run's AbortController, carrying the lease that run holds in the store.
@@ -1325,14 +1332,7 @@ export class GoalRunner {
     const goal = this.store.get(goalId);
     if (!goal) return false;
 
-    const spec = goal.acceptanceCriteria;
-    if (!spec) {
-      if (this.setStatus(run, goalId, 'completed', { outputMd: output, completedAt: Date.now() })) {
-        this.store.appendEvent(goalId, 'done', { attemptN });
-        this.fireGoalCompleted(goal, output, summary);
-      }
-      return true;
-    }
+    const spec = judgedSpec(goal);
 
     this.setStatus(run, goalId, 'judging');
     const exec = this.execAcceptanceCheck;
@@ -1411,8 +1411,7 @@ export class GoalRunner {
     const goal = this.store.get(goalId);
     if (!goal) return null;
 
-    const spec = goal.acceptanceCriteria;
-    if (!spec) return null;
+    const spec = judgedSpec(goal);
 
     const attempts = this.store.getAttempts(goalId);
     const lastAttempt = attempts[attempts.length - 1];

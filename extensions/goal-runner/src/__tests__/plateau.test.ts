@@ -43,13 +43,22 @@ function makeGoal(store: GoalStore, spec: AcceptanceSpec, maxAttempts: number) {
   });
 }
 
-/** Rubric-only spec: the placeholder rubric scores 0.5 for non-empty output
- *  and 0 for empty output, below the 0.8 threshold either way. */
+/** Rubric-only spec of two equal items: with `rubricJudge`, non-empty output
+ *  meets r1 only (score 0.5) and empty output meets nothing (score 0), below
+ *  the 0.8 threshold either way. */
 const rubricSpec: AcceptanceSpec = {
   checks: [],
-  rubric: [{ id: 'r1', description: 'quality', weight: 1 }],
+  rubric: [
+    { id: 'r1', description: 'quality', weight: 1 },
+    { id: 'r2', description: 'completeness', weight: 1 },
+  ],
   threshold: 0.8,
 };
+
+const rubricJudge = async ({ check, output }: { check: { id: string }; output: string }) => ({
+  pass: check.id === 'r1' && output.length > 0,
+  evidence: 'rubric stub',
+});
 
 const checkSpec: AcceptanceSpec = {
   checks: [{ id: 'c1', description: 'All CSV symbols are in the database' }],
@@ -87,7 +96,11 @@ describe('goal plateau (early exhaustion)', () => {
   it('exhausts after the third attempt when scores stay 0.5, 0.5, 0.5', async () => {
     // maxAttempts 5, so the stop at 3 is the plateau, not the attempt cap.
     const goal = makeGoal(store, rubricSpec, 5);
-    const runner = new GoalRunner({ store, runAttempt: attemptsWithOutputs(['some output']) });
+    const runner = new GoalRunner({
+      store,
+      judgeCheck: rubricJudge,
+      runAttempt: attemptsWithOutputs(['some output']),
+    });
 
     await runner.startGoal(goal.id);
     expect(await waitForTerminal(store, goal.id)).toBe('exhausted');
@@ -99,7 +112,11 @@ describe('goal plateau (early exhaustion)', () => {
     // 0, 0, 0.5, 0.5 — attempt 3 improved on both before it, attempt 4 did not
     // regress below attempt 2 — so only the attempt cap stops it.
     const goal = makeGoal(store, rubricSpec, 4);
-    const runner = new GoalRunner({ store, runAttempt: attemptsWithOutputs(['', '', 'better']) });
+    const runner = new GoalRunner({
+      store,
+      judgeCheck: rubricJudge,
+      runAttempt: attemptsWithOutputs(['', '', 'better']),
+    });
 
     await runner.startGoal(goal.id);
     expect(await waitForTerminal(store, goal.id)).toBe('exhausted');
