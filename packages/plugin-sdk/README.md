@@ -29,7 +29,7 @@ Subpaths: `@ethosagent/plugin-sdk` (main), `@ethosagent/plugin-sdk/tool-helpers`
 | `defineTool` | function | Builds a `Tool` from a `ToolDefinition` (`tool-helpers`). |
 | `ok` | function | Successful `ToolResult` (`tool-helpers`). |
 | `err` | function | Failed `ToolResult` with an error code (`tool-helpers`). |
-| `needsApproval` | function | Marks a tool definition as requiring approval (`tool-helpers`). |
+| `needsApproval` | function | Marks a tool definition as requiring approval (`tool-helpers`); gated by `Tool.requiresApproval` (see its JSDoc). |
 | `withCache` | function | Adds caching to a tool definition (`tool-helpers`). |
 | `withReturnDirect` | function | Marks a tool result to be returned directly (`tool-helpers`). |
 | `mockLLM` | function | Scripted `LLMProvider` for tests (`testing`). |

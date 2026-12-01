@@ -152,10 +152,8 @@ export const LOCAL_POSTURE_CONSEQUENTIAL_TOOLS: ReadonlyArray<string> = [
  * The two `skills_pending_*` entries promote or discard a proposed skill, and
  * the agent is also what
  * proposes skills: left ungated it can approve its own proposal into the live
- * library, which is a self-authorising write to the skill set. `requiresApproval:
- * true` on the tool does NOT achieve this — that flag is declarative only (see
- * `tool-processing.ts`, which emits `tool_approval_required` and then runs the
- * tool regardless). `alwaysAsk` is the mechanism that actually prompts.
+ * library, which is a self-authorising write to the skill set. `alwaysAsk`
+ * stays the by-name list; `Tool.requiresApproval` is the per-tool flag.
  *
  * Passed by every approval-surface entry point: `apps/ethos/src/commands/
  * serve.ts` and `apps/desktop/src/main/serve.ts` (web modal),
@@ -191,6 +189,13 @@ export interface CreateDangerPredicateOptions {
    * {@link APPROVAL_SURFACE_ALWAYS_ASK}.
    */
   alwaysAsk?: ReadonlyArray<string>;
+  /**
+   * Whether a registered tool declared `Tool.requiresApproval: true`. A tool
+   * that answers true is treated exactly like an `alwaysAsk` entry, in every
+   * mode (basis-existing-issues D2). Absent → no tool is flagged this way.
+   * See `Tool.requiresApproval` for the full contract.
+   */
+  requiresApproval?: (toolName: string) => boolean;
   /** Resolves the active personality config for a given session. The
    *  predicate uses it to read `safety.approvalMode`. Optional — when
    *  unset, every personality falls through to the legacy `manual`
@@ -448,7 +453,11 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
     let dangerReason: string | null = null;
     if (commandReason) {
       dangerReason = `${payload.toolName} requires explicit approval (${commandReason})`;
-    } else if (flagged.has(payload.toolName) || onHostShell(payload, personality)) {
+    } else if (
+      flagged.has(payload.toolName) ||
+      opts.requiresApproval?.(payload.toolName) === true ||
+      onHostShell(payload, personality)
+    ) {
       dangerReason = `${payload.toolName} requires explicit approval`;
     } else {
       // Enforcer of per-call risk: `riskClassifiers` (see its docs). Sequential

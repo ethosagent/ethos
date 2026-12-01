@@ -12,9 +12,11 @@ import {
 
 export const browserScreenshotTool: Tool = {
   name: 'browser_screenshot',
-  description: 'Take a screenshot of the current browser page. Returns base64-encoded JPEG.',
+  description:
+    'Take a screenshot of the current browser page. The picture is attached as an image the model can see; the text result holds the viewport dimensions and URL.',
   toolset: 'browser',
-  maxResultChars: 75_000,
+  outputIsUntrusted: true, // the pixels are page-authored; same stance as tools-desktop screenshot
+  maxResultChars: 2_000, // text only; the JPEG travels in `images` (VISION_IMAGE_MAX_BYTES applies)
   capabilities: {
     network: { allowedHosts: ['*'] }, // browser navigates agent-supplied URLs
     process: { allowedBinaries: ['docker'] },
@@ -39,21 +41,15 @@ export const browserScreenshotTool: Tool = {
     try {
       const screenshot = await session.page.screenshot({ type: 'jpeg', quality: 60 });
       const b64 = screenshot.toString('base64');
-      if (b64.length > 70_000) {
-        return {
-          ok: false,
-          error: `Screenshot too large (${Math.round(b64.length / 1024)}KB base64). The per-call budget is 75KB. Try reducing the viewport or page complexity.`,
-          code: 'execution_failed',
-        };
-      }
       const viewport = session.page.viewportSize() ?? { width: 1280, height: 720 };
       return {
         ok: true,
         value: JSON.stringify({
-          image_base64: b64,
+          marker: '[screenshot: browser page]', // stored-transcript stand-in for the image (ToolResult.images)
           dimensions: viewport,
           url: session.lastUrl,
         }),
+        images: [{ mediaType: 'image/jpeg', data: b64, filename: 'browser-screenshot.jpg' }],
       };
     } catch (err) {
       return {

@@ -143,8 +143,10 @@ async function runJudgedCheck(
  * a command go to the injected `judgeCheck` (fail-closed); without one they
  * fall back to a substring match against the attempt output, marked
  * `method: 'substring'`.
- * Rubric items still get placeholder scores — the eval-harness integration
- * (plan phase 2) replaces the rubric scoring.
+ * Each rubric item goes through the same `judgeCheck` (fail-closed): met scores
+ * 1, not met scores 0, `method: 'llm'`. With no judge wired a rubric item scores
+ * 0 with evidence "no rubric judge wired" — never a placeholder, so an unjudged
+ * rubric cannot converge. Pinned by __tests__/judge.test.ts ('rubric items').
  *
  * A spec with no checks and no rubric is NOT vacuously met: it is judged as one
  * implicit check, `IMPLICIT_GOAL_CHECK` ("the goal as stated is fully
@@ -195,12 +197,28 @@ export async function judge(input: JudgeInput, opts?: JudgeOptions): Promise<Ver
   }
 
   for (const rubric of input.spec.rubric) {
-    const score = input.output.length > 0 ? 0.5 : 0;
+    if (!opts?.judgeCheck) {
+      results.push({
+        id: rubric.id,
+        score: 0,
+        evidence: 'no rubric judge wired',
+        gap: rubric.description,
+      });
+      continue;
+    }
+    const judged = await runJudgedCheck(
+      { id: rubric.id, description: rubric.description },
+      input.goalText ?? '',
+      input.output,
+      opts.judgeCheck,
+    );
+    const score = judged.pass ? 1 : 0;
     results.push({
       id: rubric.id,
       score,
-      evidence: `rubric placeholder score: ${score}`,
-      gap: score < input.spec.threshold ? rubric.description : undefined,
+      evidence: judged.evidence,
+      ...(score < input.spec.threshold ? { gap: rubric.description } : {}),
+      method: 'llm',
     });
   }
 

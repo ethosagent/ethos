@@ -3,6 +3,9 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AgentEvent, GoalStore } from '@ethosagent/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner, type GoalRunnerConfig } from '../index';
+import { passJudge } from './helpers/judges';
+
+/** Judges every goal met: these tests exercise run mechanics, not the judge. */
 
 /** Build an async generator that yields the given events in order. */
 function fakeRunAttempt(events: AgentEvent[]) {
@@ -48,6 +51,7 @@ describe('GoalRunner — allowDangerousToolCalls', () => {
     });
 
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       hooks,
       // Three consecutive failures from the same tool, then a done — without the
@@ -97,6 +101,7 @@ describe('GoalRunner — allowDangerousToolCalls', () => {
     });
 
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: capturingRunAttempt as GoalRunnerConfig['runAttempt'],
     });

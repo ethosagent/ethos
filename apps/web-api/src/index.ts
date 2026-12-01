@@ -1220,7 +1220,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
             coordinator: t.coordinator,
           })),
         ...(opts.mainLoopTeam ? { mainLoopTeam: opts.mainLoopTeam } : {}),
-        onCreate: (_teamName, handle) => wireTurnLoop(handle.loop, handle.notificationRouter),
+        onCreate: (_teamName, handle) =>
+          wireTurnLoop(handle.loop, handle.notificationRouter, handle.dangerPredicate),
       })
     : undefined;
   if (teamLoops) disposers.push('team loops', () => teamLoops.disposeAll());
@@ -1959,13 +1960,14 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // Onboarding's danger check can only be built from the booted loop, so
   // `bindAgentLoop` may replace this before the main loop is wired.
   let dangerPredicate = opts.dangerPredicate;
-  const registerApprovalHook = (loop: AgentLoop): void => {
-    if (!dangerPredicate) return;
+  const registerApprovalHook = (loop: AgentLoop, loopPredicate?: DangerPredicate): void => {
+    const isDangerous = loopPredicate ?? dangerPredicate;
+    if (!isDangerous) return;
     const off = loop.hooks.registerModifying(
       'before_tool_call',
       createWebApprovalHook({
         approvals: approvalsService,
-        isDangerous: dangerPredicate,
+        isDangerous,
         // The web profile registers no terminal/process guard hook, so this is
         // what keeps a stored grant or lease from approving a hardline
         // command (openclaw-advisory-fixes Item 10).
@@ -2114,21 +2116,18 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // approval hook. Called above for a ready main loop (a hoisted declaration),
   // from the team registry's `onCreate`, and from `bindAgentLoop`.
   //
-  // Not re-wired for team loops: `opts.dangerPredicate` learns each session's
-  // personality from `session_start` on the registries it was BUILT with (the
-  // main loop's), so on a team loop an unknown session falls back to the
-  // predicate's `manual` default — it asks, never applies another
-  // personality's `approvalMode: 'off'`. The realtime voice tier and the
-  // batch `voice.runTurn` RPC stay on the main loop (their tool registry and
-  // hooks are bound at construction).
+  // A team loop brings its own `dangerPredicate` (over its own registries); one
+  // without falls back to the main predicate, which asks (`manual`) for sessions
+  // it never saw. Realtime voice and `voice.runTurn` stay on the main loop.
   function wireTurnLoop(
     loop: AgentLoop,
     router: import('@ethosagent/types').NotificationRouter | undefined,
+    loopPredicate?: DangerPredicate,
   ): void {
     if (router) wireNotificationRouter(loop, router);
     trackSessionKeys(loop);
     if (loop.clarifyBridge) presentClarify(loop.clarifyBridge);
-    registerApprovalHook(loop);
+    registerApprovalHook(loop, loopPredicate);
   }
 
   const app = createRoutes({

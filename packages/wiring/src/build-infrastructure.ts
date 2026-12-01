@@ -84,6 +84,7 @@ import type {
 } from '@ethosagent/types';
 import { SQLiteWorldGraphProvider, worldGraphDbPath } from '@ethosagent/world-sqlite';
 import { activateFirstPartyPlugins } from './activate-first-party';
+import { registerToolApprovalLookup } from './approval-seams';
 import { validateCallCaptureBinding } from './call-capture-binding';
 import {
   composeSandbox,
@@ -625,6 +626,9 @@ export async function buildInfrastructure(
   reducerRegistry.register(readFileReducer);
   reducerRegistry.register(kanbanListReducer);
   const tools = new DefaultToolRegistry(capabilityBackends, reducerRegistry);
+  // Gated by `Tool.requiresApproval` (see its JSDoc); every approval surface
+  // reads this lookup off the loop's hook registry.
+  registerToolApprovalLookup(hooks, (name) => tools.get(name)?.requiresApproval === true);
 
   // -------------------------------------------------------------------------
   // Clarify bridge

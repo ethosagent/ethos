@@ -1,5 +1,5 @@
 import type { AtroposRecord, AtroposUsage, BatchTask } from '@ethosagent/batch-runner';
-import { ATROPOS_SCHEMA_VERSION } from '@ethosagent/batch-runner';
+import { ATROPOS_SCHEMA_VERSION, addUsage } from '@ethosagent/batch-runner';
 import type { AgentEvent, AgentLoop } from '@ethosagent/core';
 import type { Storage } from '@ethosagent/types';
 import { answerSuffix, evalWorkspaceKey } from '@ethosagent/types';
@@ -145,8 +145,7 @@ export class EvalRunner {
     let skillFilesUsed: string[] = [];
     // Summed across the task's LLM calls: a multi-call task (tools, an
     // escalation) used to report only its last call.
-    const total: AtroposUsage = { input_tokens: 0, output_tokens: 0, estimated_cost_usd: 0 };
-    let sawUsage = false;
+    let usage: AtroposUsage | null = null;
     let escalations = 0;
     let errorMsg: string | undefined;
     const events: AgentEvent[] = [];
@@ -175,10 +174,7 @@ export class EvalRunner {
             }
             break;
           case 'usage':
-            sawUsage = true;
-            total.input_tokens += event.inputTokens;
-            total.output_tokens += event.outputTokens;
-            total.estimated_cost_usd += event.estimatedCostUsd;
+            usage = addUsage(usage, event);
             break;
           case 'tier_escalation':
             escalations += 1;
@@ -219,7 +215,7 @@ export class EvalRunner {
       turn: 0,
       role: 'assistant',
       content: text,
-      usage: sawUsage ? total : null,
+      usage,
       score,
       scorer: scorerName,
       skill_files_used: skillFilesUsed,
@@ -232,7 +228,7 @@ export class EvalRunner {
       taskId: task.id,
       score,
       toolNames,
-      costUsd: sawUsage ? total.estimated_cost_usd : null,
+      costUsd: usage?.estimated_cost_usd ?? null,
       response: text,
       error: errorMsg ?? null,
       scorer: scorerName,

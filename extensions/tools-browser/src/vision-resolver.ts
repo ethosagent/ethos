@@ -1,3 +1,5 @@
+import { estimateCost } from '@ethosagent/pricing';
+
 // ---------------------------------------------------------------------------
 // Vision resolver: a11y-first, falls back to LLM vision
 // ---------------------------------------------------------------------------
@@ -62,6 +64,20 @@ export function resolveByA11y(snapshotText: string, description: string): string
   return bestScore > 0.7 ? bestName : null;
 }
 
+const DEFAULT_ANTHROPIC_MODEL = 'claude-haiku-4-5-20251001';
+const DEFAULT_OPENAI_MODEL = 'gpt-4o';
+
+// A custom model absent from the rate table prices at $0 (`basis: 'unknown'`);
+// charge the default model's table rate instead so spend is not under-recorded.
+function visionCost(
+  model: string,
+  fallbackModel: string,
+  tokens: { inputTokens: number; outputTokens: number },
+): number {
+  const priced = estimateCost(model, tokens);
+  return priced.basis === 'unknown' ? estimateCost(fallbackModel, tokens).costUsd : priced.costUsd;
+}
+
 // Call vision model with screenshot + description, return coords + cost or null.
 export async function resolveByVision(
   screenshotB64: string,
@@ -78,8 +94,9 @@ export async function resolveByVision(
     if (provider === 'anthropic') {
       const { default: Anthropic } = await import('@anthropic-ai/sdk');
       const client = new Anthropic({ apiKey: opts.apiKey });
+      const model = opts.model ?? DEFAULT_ANTHROPIC_MODEL;
       const response = await client.messages.create({
-        model: opts.model ?? 'claude-haiku-4-5-20251001',
+        model,
         max_tokens: 64,
         messages: [
           {
@@ -99,17 +116,19 @@ export async function resolveByVision(
       if (textBlock?.type !== 'text') return null;
       const coords = parseCoords(textBlock.text);
       if (!coords) return null;
-      // Haiku pricing: $0.80/1M input, $4.00/1M output
-      const cost_usd =
-        response.usage.input_tokens * 0.0000008 + response.usage.output_tokens * 0.000004;
+      const cost_usd = visionCost(model, DEFAULT_ANTHROPIC_MODEL, {
+        inputTokens: response.usage.input_tokens,
+        outputTokens: response.usage.output_tokens,
+      });
       return { ...coords, cost_usd };
     }
 
     if (provider === 'openai') {
       const { default: OpenAI } = await import('openai');
       const client = new OpenAI({ apiKey: opts.apiKey });
+      const model = opts.model ?? DEFAULT_OPENAI_MODEL;
       const response = await client.chat.completions.create({
-        model: opts.model ?? 'gpt-4o',
+        model,
         // api.openai.com (the SDK default): `max_completion_tokens` for every
         // model — the reasoning families refuse `max_tokens`. The same rule as
         // `outputCapParam` (extensions/llm-openai-compat/src/transport.ts) for
@@ -134,10 +153,12 @@ export async function resolveByVision(
       if (!text) return null;
       const coords = parseCoords(text);
       if (!coords) return null;
-      // gpt-4o pricing: $2.50/1M input, $10.00/1M output
       const usage = response.usage;
       const cost_usd = usage
-        ? (usage.prompt_tokens ?? 0) * 0.0000025 + (usage.completion_tokens ?? 0) * 0.00001
+        ? visionCost(model, DEFAULT_OPENAI_MODEL, {
+            inputTokens: usage.prompt_tokens ?? 0,
+            outputTokens: usage.completion_tokens ?? 0,
+          })
         : 0;
       return { ...coords, cost_usd };
     }

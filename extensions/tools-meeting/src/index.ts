@@ -13,8 +13,7 @@
 // is deferred, plan §3(d)/§4).
 //
 // APPROVAL: joining a meeting is an outward action, so the tool is marked
-// `requiresApproval: true` — AgentLoop gates it on the approval surface (the
-// same mechanism the outbound `call` tool uses) before any meeting is joined.
+// `requiresApproval: true`. Gated by `Tool.requiresApproval` (see its JSDoc).
 
 import {
   buildTranscriptArtifact,

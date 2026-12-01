@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { AgentLoop } from '@ethosagent/core';
 import { describe, expect, it } from 'vitest';
 import { type TeamLoopHandle, TeamLoopRegistry, type TeamMembership } from '../team-loops';
@@ -229,5 +231,19 @@ describe('TeamLoopRegistry lifetime (F06)', () => {
     await disposing;
     await building.catch(() => {});
     expect(disposed).toBe(1);
+  });
+});
+
+// `createWebApi` cannot be driven to build a team loop without a teams
+// directory on disk, so the wiring is pinned at the source: a team loop's
+// approval hook uses the handle's own predicate, not the main loop's.
+describe('web API wiring of a team loop approval predicate', () => {
+  it('onCreate passes handle.dangerPredicate through wireTurnLoop to registerApprovalHook', () => {
+    const src = readFileSync(join(import.meta.dirname, '..', '..', '..', 'index.ts'), 'utf-8');
+    expect(src).toContain(
+      'wireTurnLoop(handle.loop, handle.notificationRouter, handle.dangerPredicate)',
+    );
+    expect(src).toContain('registerApprovalHook(loop, loopPredicate)');
+    expect(src).toContain('loopPredicate ?? dangerPredicate');
   });
 });

@@ -69,4 +69,66 @@ describe('toOpenAIMessages — tool_result before media', () => {
       },
     ]);
   });
+
+  const asst: Message = {
+    role: 'assistant',
+    content: [
+      { type: 'tool_use', id: 't1', name: 'a', input: {} },
+      { type: 'tool_use', id: 't2', name: 'b', input: {} },
+    ],
+  };
+
+  it('a text steer after the assistant tool_calls serializes [assistant, tool, tool, user]', () => {
+    const out = toOpenAIMessages([
+      asst,
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 't1', content: 'r1' },
+          { type: 'tool_result', tool_use_id: 't2', content: 'r2' },
+          { type: 'text', text: '[USER STEER]: stop' },
+        ],
+      },
+    ]);
+    expect(out.map((m) => m.role)).toEqual(['assistant', 'tool', 'tool', 'user']);
+    expect(out[1]).toMatchObject({ role: 'tool', tool_call_id: 't1' });
+  });
+
+  it('an image steer serializes [assistant, tool, tool, user(multipart image_url)]', () => {
+    const out = toOpenAIMessages([
+      asst,
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 't1', content: 'r1' },
+          { type: 'tool_result', tool_use_id: 't2', content: 'r2' },
+          { type: 'image', mediaType: 'image/png', data: 'AAAA' },
+        ],
+      },
+    ]);
+    expect(out.map((m) => m.role)).toEqual(['assistant', 'tool', 'tool', 'user']);
+    const user = out[3] as { content: Array<{ type: string }> };
+    expect(user.content.map((c) => c.type)).toEqual(['image_url']);
+  });
+
+  it('two tool results and a steer serialize [assistant, tool, tool, user]', () => {
+    const out = toOpenAIMessages([
+      asst,
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 't1', content: 'r1' },
+          { type: 'tool_result', tool_use_id: 't2', content: 'r2' },
+          { type: 'text', text: '[USER STEER]: stop' },
+        ],
+      },
+    ]);
+    expect(out.map((m) => m.role)).toEqual(['assistant', 'tool', 'tool', 'user']);
+  });
+
+  it('a user message without tool results is unchanged', () => {
+    expect(toOpenAIMessages([{ role: 'user', content: 'hello' }])).toEqual([
+      { role: 'user', content: 'hello' },
+    ]);
+  });
 });

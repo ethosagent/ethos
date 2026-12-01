@@ -520,6 +520,19 @@ export function parseCsv(value: string | undefined): string[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
+// Compiled the way `redactString` compiles it (packages/safety/redact). That
+// function never throws: it silently skips a bad pattern, so the operator's
+// redaction would quietly not apply. Refuse at load instead, with the pattern named.
+function assertCompilableRegex(p: string): void {
+  try {
+    new RegExp(p, 'g');
+  } catch (err) {
+    throw new Error(
+      `redactPatterns: invalid regex "${p}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 export function buildSafetyConfig(raw: Record<string, unknown>): PersonalitySafetyConfig {
   const result: PersonalitySafetyConfig = {};
   const obs = raw.observability as Record<string, unknown> | undefined;
@@ -548,6 +561,7 @@ export function buildSafetyConfig(raw: Record<string, unknown>): PersonalitySafe
     if (Array.isArray(obs.redactPatterns)) {
       for (const p of obs.redactPatterns) {
         if (typeof p !== 'string') throw new Error('redactPatterns entries must be strings');
+        assertCompilableRegex(p);
       }
       observability.redactPatterns = obs.redactPatterns as string[];
     }

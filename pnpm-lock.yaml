@@ -2455,6 +2455,9 @@ importers:
       '@ethosagent/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@ethosagent/pricing':
+        specifier: workspace:*
+        version: link:../../packages/pricing
       '@ethosagent/safety-network':
         specifier: workspace:*
         version: link:../../packages/safety/network

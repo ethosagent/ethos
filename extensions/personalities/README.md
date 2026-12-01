@@ -68,4 +68,4 @@ The YAML parsers are intentionally minimal — `parseConfigYaml` reads line by l
 |---|---|
 | `src/index.ts` | `FilePersonalityRegistry`, `createPersonalityRegistry`, YAML parsers, mtime cache. |
 | `src/__tests__/personalities.test.ts` | Loader, mtime cache, and built-in coverage tests. |
-| `data/<id>/` | Bundled built-in personalities (researcher, engineer, coach, operator, reviewer). |
+| `data/<id>/` | Bundled built-in personalities (debug, engineer, personality-architect, researcher, reviewer, team-architect). |

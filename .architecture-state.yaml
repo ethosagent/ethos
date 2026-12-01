@@ -94,7 +94,7 @@ register_anchors:
     - { path: packages/safety/injection/src/downgrade.ts, line: 36, contains: "export function resolveDowngradedTools" }
     - { path: packages/core/src/agent-loop/stages/context-assembly.ts, line: 444, contains: "deps.safety.injection.prelude" }
     - { path: packages/core/src/agent-loop.ts, line: 758, contains: "= resolveRunDowngrade(" }
-    - { path: packages/core/src/agent-loop/stages/tool-processing.ts, line: 772, contains: "handleUntrustedResult(" }
+    - { path: packages/core/src/agent-loop/stages/tool-processing.ts, line: 770, contains: "handleUntrustedResult(" }
     - { path: packages/core/src/agent-loop/result-defense.ts, line: 31, contains: "export async function handleUntrustedResult" }
     - { path: packages/wiring/src/decision-injection-classifier.ts, line: 89, contains: "export function createDecisionInjectionClassifier" }
     - { path: packages/wiring/src/decision-site.ts, line: 214, contains: "export function meetsThreshold" }
@@ -114,15 +114,15 @@ register_anchors:
     - { path: packages/safety/redact/src/index.ts, line: 259, contains: "export function detectSecrets" }
     - { path: packages/safety/redact/src/index.ts, line: 271, contains: "export function redactString" }
     - { path: packages/safety/redact/src/index.ts, line: 288, contains: "export function redactJson" }
-    - { path: extensions/observability-sqlite/src/store.ts, line: 206, contains: "redactJson(trace.attrs)" }
+    - { path: extensions/observability-sqlite/src/store.ts, line: 206, contains: "redactJson(trace.attrs, extraRedactPatterns)" }
     - { path: extensions/observability-sqlite/src/store.ts, line: 344, contains: "redactJson(span.attrs, extraRedactPatterns)" }
     - { path: extensions/observability-sqlite/src/store.ts, line: 397, contains: "redactJson(attrs, extraRedactPatterns)" }
     - { path: extensions/observability-sqlite/src/store.ts, line: 527, contains: "redactJson(event.details, extraRedactPatterns)" }
     - { path: packages/surface-kit/src/approval-args.ts, line: 42, contains: "export function formatApprovalArgs" }
 
   G-APP:
-    - { path: packages/wiring/src/danger-predicate.ts, line: 473, contains: "mode === 'smart' && opts.smartApprove" }
-    - { path: packages/wiring/src/danger-predicate.ts, line: 415, contains: "SMART_MODE_CONSEQUENTIAL_TOOLS" }
+    - { path: packages/wiring/src/danger-predicate.ts, line: 482, contains: "mode === 'smart' && opts.smartApprove" }
+    - { path: packages/wiring/src/danger-predicate.ts, line: 420, contains: "SMART_MODE_CONSEQUENTIAL_TOOLS" }
     - { path: packages/wiring/src/smart-approver.ts, line: 311, contains: "reviewer gave no usable verdict" }
     - { path: packages/wiring/src/smart-approver.ts, line: 319, contains: "reviewer error (fail-closed)" }
     - { path: packages/wiring/src/smart-approver.ts, line: 150, contains: "export function approverVerdictFrom" }
@@ -162,7 +162,7 @@ register_anchors:
     - { path: packages/safety/channel/src/channel-filter.ts, line: 33, contains: "contextVisibility?:" }
 
   G-AUDIT:
-    - { path: extensions/observability-sqlite/src/store.ts, line: 206, contains: "redactJson(trace.attrs)" }
+    - { path: extensions/observability-sqlite/src/store.ts, line: 206, contains: "redactJson(trace.attrs, extraRedactPatterns)" }
 
   # plan personality-memory-boundary-and-self-amendment, D19. The context-assembly
   # prefetch gate, the capability-resolver deny and `ScopedFsImpl.checkReach`'s

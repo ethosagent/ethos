@@ -3,6 +3,9 @@ import type { AgentEvent, GoalStatus, GoalStore, SteerSink } from '@ethosagent/t
 import { beforeEach, describe, expect, it } from 'vitest';
 import { askGoal, findAnswer, formatQuestion } from '../ask';
 import { GoalRunner } from '../index';
+import { passJudge } from './helpers/judges';
+
+/** Judges every goal met: these tests exercise run mechanics, not the judge. */
 
 async function waitForStatus(store: GoalStore, id: string, status: string): Promise<void> {
   const start = Date.now();
@@ -88,6 +91,7 @@ describe('askGoal against a real GoalRunner', () => {
       [{ type: 'done', text: 'two', turnCount: 1 }],
     ];
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       hooks,
       runAttempt: ((_sk: string, fm: string) => {
@@ -153,6 +157,7 @@ describe('askGoal against a real GoalRunner', () => {
       proceed = r;
     });
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: async function* (_sk, _fm, opts: { steerSink?: SteerSink }) {
         await answered;

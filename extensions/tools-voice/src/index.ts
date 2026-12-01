@@ -8,14 +8,10 @@
 // supplied at the app layer — this package binds ONLY to the interface, so it
 // typechecks and unit-tests against a fake trunk.
 //
-// APPROVAL: the tool is marked `requiresApproval: true`. That flag is
-// DECLARATIVE ONLY — AgentLoop emits a `tool_approval_required` event and then
-// runs the tool regardless (packages/core/.../tool-processing.ts); nothing
-// consumes the event today, so the flag on its own blocks nothing. The
-// mechanism that actually prompts is the `before_tool_call` approval hook, whose
-// danger predicate flags tools by name via `alwaysAsk`.
+// APPROVAL: the tool is marked `requiresApproval: true`. Gated by
+// `Tool.requiresApproval` (see its JSDoc).
 //
-// `call` IS in `APPROVAL_SURFACE_ALWAYS_ASK`
+// `call` is also in `APPROVAL_SURFACE_ALWAYS_ASK`
 // (packages/wiring/src/danger-predicate.ts), so on every surface that runs an
 // approval flow a dial is flagged for approval regardless of approval mode.
 // It is therefore also in `SPOKEN_CONFIRMATION_TOOLS`, which is derived from

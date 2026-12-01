@@ -2,7 +2,7 @@
 
 **The TypeScript AI agent framework where personality is architecture.**
 
-Each personality is a structural component, not a prompt: a curated toolset, a first-person identity, and a memory scope. Specialists ship by default — researcher, engineer, reviewer, coach, operator. Bring your own.
+Each personality is a structural component, not a prompt: a curated toolset, a first-person identity, and a memory scope. Specialists ship by default — researcher, engineer, reviewer, debug, personality-architect, team-architect. Bring your own.
 
 ## Install
 

@@ -211,11 +211,15 @@ describe('judge — mixed spec scoring and convergence', () => {
 
   it('keeps rubric score math unchanged when all checks pass', async () => {
     const execCommand = vi.fn().mockResolvedValue({ code: 0, stdout: '', stderr: '' });
+    const judgeCheck = vi.fn().mockResolvedValue({ pass: true, evidence: 'ok' });
 
-    const verdict = await judge({ output: 'work is done', spec: mixedSpec }, { execCommand });
+    const verdict = await judge(
+      { output: 'work is done', spec: mixedSpec },
+      { execCommand, judgeCheck },
+    );
 
-    // Rubric placeholder: 0.5 * weight 2 / total weight 2 = 0.5.
-    expect(verdict.score).toBe(0.5);
+    // Rubric r1 is judged met: 1 * weight 2 / total weight 2 = 1.
+    expect(verdict.score).toBe(1);
     expect(verdict.perCriterion).toHaveLength(3);
     expect(isConverged(verdict, mixedSpec.threshold)).toBe(true);
   });
@@ -227,6 +231,79 @@ describe('judge — mixed spec scoring and convergence', () => {
 
     expect(verdict.score).toBe(0);
     expect(isConverged(verdict, mixedSpec.threshold)).toBe(false);
+  });
+});
+
+describe('judge — rubric items', () => {
+  const rubricSpec = (threshold: number) =>
+    specWith({
+      rubric: [
+        { id: 'r1', description: 'clear prose', weight: 1 },
+        { id: 'r2', description: 'cites sources', weight: 3 },
+      ],
+      threshold,
+    });
+
+  it('does not converge a rubric-only spec when the judge says not met', async () => {
+    const spec = rubricSpec(0.5);
+    const judgeCheck = vi.fn().mockResolvedValue({ pass: false, evidence: 'thin' });
+
+    const verdict = await judge({ output: 'some output', spec, goalText: 'g' }, { judgeCheck });
+
+    expect(verdict.score).toBe(0);
+    expect(isConverged(verdict, spec.threshold)).toBe(false);
+  });
+
+  it('scores a met rubric item 1 with method llm, through the item description', async () => {
+    const spec = specWith({
+      rubric: [{ id: 'r1', description: 'clear prose', weight: 1 }],
+      threshold: 0.5,
+    });
+    const judgeCheck = vi.fn().mockResolvedValue({ pass: true, evidence: 'reads well' });
+
+    const verdict = await judge({ output: 'out', spec, goalText: 'g' }, { judgeCheck });
+
+    expect(judgeCheck).toHaveBeenCalledWith({
+      check: { id: 'r1', description: 'clear prose' },
+      goalText: 'g',
+      output: 'out',
+    });
+    expect(verdict.perCriterion[0]).toMatchObject({
+      id: 'r1',
+      score: 1,
+      evidence: 'reads well',
+      method: 'llm',
+    });
+    expect(verdict.score).toBe(1);
+    expect(isConverged(verdict, spec.threshold)).toBe(true);
+  });
+
+  it('scores 0 with "no rubric judge wired" evidence when no judge is wired', async () => {
+    const spec = rubricSpec(0.5);
+
+    const verdict = await judge({ output: 'plenty of output', spec, goalText: 'g' });
+
+    expect(verdict.score).toBe(0);
+    for (const result of verdict.perCriterion) {
+      expect(result.score).toBe(0);
+      expect(result.evidence).toBe('no rubric judge wired');
+    }
+    expect(isConverged(verdict, spec.threshold)).toBe(false);
+  });
+
+  it('weights a mix of met and unmet items as weightedSum / totalWeight', async () => {
+    const spec = rubricSpec(0.5);
+    const judgeCheck = vi.fn(async ({ check }: { check: { id: string } }) => ({
+      pass: check.id === 'r2',
+      evidence: check.id,
+    }));
+
+    const verdict = await judge({ output: 'out', spec, goalText: 'g' }, { judgeCheck });
+
+    // r1 unmet (0 * 1) + r2 met (1 * 3) = 3 / 4.
+    expect(verdict.score).toBe(0.75);
+    expect(verdict.perCriterion.find((c) => c.id === 'r1')?.gap).toBe('clear prose');
+    expect(verdict.perCriterion.find((c) => c.id === 'r2')?.gap).toBeUndefined();
   });
 });
 

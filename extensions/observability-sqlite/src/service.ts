@@ -70,7 +70,7 @@ export class ObservabilityService implements ObservabilityWriter {
       snapshotId: opts.snapshotId,
       attrs: opts.attrs,
     };
-    this.store.insertTrace(trace);
+    this.store.insertTrace(trace, opts.redaction?.extraPatterns);
     if (opts.redaction) {
       this.tracePolicies.set(traceId, opts.redaction);
     }
