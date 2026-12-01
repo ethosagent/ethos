@@ -246,6 +246,15 @@ export const WAL_STORES: readonly WalStoreRecord[] = [
     reason: 'Same pairing.db as gateway.ts — one file, two composition roots.',
   },
   {
+    source: 'extensions/harness-evolution/src/store.ts',
+    sites: 1,
+    database: 'learning/evolution/archive.db',
+    scope: 'state',
+    reason:
+      'Paid evaluation results and the variant family tree (plan 05, synchronous = FULL). ' +
+      'Re-running the evaluations costs real money and the lineage cannot be rebuilt.',
+  },
+  {
     source: 'extensions/sandbox-ledger/src/index.ts',
     sites: 1,
     database: 'sandboxes.db',

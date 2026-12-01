@@ -1576,6 +1576,18 @@ importers:
         specifier: workspace:*
         version: link:../../packages/types
 
+  extensions/harness-evolution:
+    dependencies:
+      '@ethosagent/personalities':
+        specifier: workspace:*
+        version: link:../personalities
+      '@ethosagent/sqlite':
+        specifier: workspace:*
+        version: link:../../packages/sqlite
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+
   extensions/idle-watcher:
     dependencies:
       '@ethosagent/logger':
@@ -3328,6 +3340,9 @@ importers:
       '@ethosagent/goal-store':
         specifier: workspace:*
         version: link:../../extensions/goal-store
+      '@ethosagent/harness-evolution':
+        specifier: workspace:*
+        version: link:../../extensions/harness-evolution
       '@ethosagent/initiative-runner':
         specifier: workspace:*
         version: link:../../extensions/initiative-runner

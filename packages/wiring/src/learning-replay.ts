@@ -3,7 +3,7 @@
 //
 // A replay measures a learning candidate: the same frozen case runs twice, once
 // on a loop that sees what is live (the BASELINE arm) and once on a loop that
-// sees exactly one path differently (the CANDIDATE arm). L-T4 owns the cases,
+// sees exactly one path (or, for a variant, one shadow list) differently (the CANDIDATE arm). L-T4 owns the cases,
 // the scoring and the verdict; this module owns the two loops and the isolation
 // between them and the operator's state.
 //
@@ -16,7 +16,7 @@
 // The three enforcers, named rather than assumed (rule 12):
 //
 //   1. `OverlayStorage` (`extensions/learning-inbox/src/overlay-storage.ts`) —
-//      what the arm READS. One shadowed path; every write, append, remove,
+//      what the arm READS. The shadow list (one path for a candidate, several for a variant); every write, append, remove,
 //      rename, mkdir and chmod throws `BoundaryError`. BOTH arms take one: a
 //      baseline is a measurement too, and must not write either.
 //   2. `CreateAgentLoopOptions.replay` (`./index.ts`) — what the arm IS. The
@@ -70,7 +70,7 @@ export interface ReplayCandidateRef {
 }
 
 /**
- * The one path a replay arm sees differently.
+ * The path(s) a replay arm sees differently: one for a candidate, a list for a variant.
  *
  *  - A SKILL candidate shadows its `destination` with its own bytes. When the
  *    candidate is a create, the overlay also makes the file appear in
@@ -124,10 +124,10 @@ export type CreateReplayLoopOptions = Omit<
   'replay' | 'oneShot' | 'disableDocker' | 'disablePostTurnLearning'
 > & {
   /**
-   * The path this arm sees differently, or `null` for the BASELINE arm — which
+   * The path(s) this arm sees differently, or `null` for the BASELINE arm — which
    * still gets an overlay, so it cannot write either.
    */
-  shadow: OverlayShadow | null;
+  shadow: OverlayShadow | readonly OverlayShadow[] | null;
   /**
    * The arm's session store. Defaults to a fresh `InMemorySessionStore`, the
    * same isolation `ImprovementFork.run` step 4 uses. Passed in when the runner

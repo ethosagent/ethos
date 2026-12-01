@@ -137,3 +137,96 @@ describe('the baseline arm — an overlay with no shadow', () => {
     await expect(overlay.write(LIVE_SKILL, 'x')).rejects.toBeInstanceOf(BoundaryError);
   });
 });
+
+describe('multi-shadow (plan 05 B1, D7)', () => {
+  const DIR = '/ethos/personalities/researcher';
+  const TOOLSET = `${DIR}/toolset.yaml`;
+  const CONFIG = `${DIR}/config.yaml`;
+  const CREATED = `${DIR}/skills/new.md`;
+
+  async function seeded(): Promise<OverlayStorage> {
+    await base.mkdir(`${DIR}/skills`);
+    await base.write(TOOLSET, '- web_search\n');
+    await base.write(CONFIG, 'name: R\n');
+    return new OverlayStorage(base, [
+      { path: SOUL, content: 'shadow soul' },
+      { path: CREATED, content: 'created skill' },
+      { path: TOOLSET, content: null },
+    ]);
+  }
+
+  it('R4 multi-shadow hides and refuses writes', async () => {
+    const overlay = await seeded();
+    expect(await overlay.read(SOUL)).toBe('shadow soul');
+    expect(await overlay.read(CREATED)).toBe('created skill');
+    // hidden: reads as absent everywhere
+    expect(await overlay.read(TOOLSET)).toBeNull();
+    expect(await overlay.readBytes(TOOLSET)).toBeNull();
+    expect(await overlay.exists(TOOLSET)).toBe(false);
+    expect(await overlay.mtime(TOOLSET)).toBeNull();
+    expect(await overlay.list(DIR)).not.toContain('toolset.yaml');
+    expect((await overlay.listEntries(DIR)).map((e) => e.name)).not.toContain('toolset.yaml');
+    // untouched file still comes from the base
+    expect(await overlay.read(CONFIG)).toBe('name: R\n');
+    // created file is synthesized in its directory, with a fixed mtime
+    const entries = await overlay.listEntries(`${DIR}/skills`);
+    expect(entries.map((e) => e.name)).toEqual(['new.md']);
+    expect(entries[0]?.mtimeMs).toBe(await overlay.mtime(CREATED));
+    expect(await overlay.list(`${DIR}/skills`)).toEqual(['new.md']);
+    // the rewrite replaces the live entry
+    expect((await overlay.listEntries(DIR)).filter((e) => e.name === 'SOUL.md')).toHaveLength(1);
+    // every write throws, including onto shadowed and hidden paths
+    for (const attempt of [
+      overlay.write(SOUL, 'x'),
+      overlay.writeAtomic(TOOLSET, 'x'),
+      overlay.append(CREATED, 'x'),
+      overlay.remove(CONFIG),
+      overlay.rename(CONFIG, `${DIR}/c2.yaml`),
+      overlay.mkdir(`${DIR}/new`),
+      overlay.chmod(CONFIG, 0o600),
+    ]) {
+      await expect(attempt).rejects.toBeInstanceOf(BoundaryError);
+    }
+    // the base is a view source only
+    expect(await base.read(TOOLSET)).toBe('- web_search\n');
+    expect(await base.read(SOUL)).toContain('immutable');
+  });
+
+  it('does not hide or synthesize ancestors of a created file', async () => {
+    const overlay = new OverlayStorage(base, [{ path: `${DIR}/skills/deep/x.md`, content: 'x' }]);
+    expect(await overlay.list(DIR)).toEqual(['SOUL.md']);
+    expect(await overlay.exists(`${DIR}/skills`)).toBe(false);
+  });
+
+  it('accepts an empty list as the baseline arm', async () => {
+    const overlay = new OverlayStorage(base, []);
+    expect(await overlay.read(LIVE_SKILL)).toBe('live research skill');
+    await expect(overlay.write(LIVE_SKILL, 'x')).rejects.toBeInstanceOf(BoundaryError);
+  });
+
+  it('single-shadow behaviour unchanged: a lone null-content shadow hides one file', async () => {
+    const overlay = new OverlayStorage(base, { path: LIVE_SKILL, content: null });
+    expect(await overlay.read(LIVE_SKILL)).toBeNull();
+    expect(await overlay.list(SKILLS)).toEqual([]);
+  });
+
+  it('normalises spellings of a hidden path and of the listed directory', async () => {
+    await base.write(TOOLSET, '- web_search\n');
+    const overlay = new OverlayStorage(base, [{ path: TOOLSET, content: null }]);
+    for (const spelled of [
+      `${DIR}//toolset.yaml`,
+      `${DIR}/./toolset.yaml`,
+      `${DIR}/skills/../toolset.yaml`,
+      `${TOOLSET}/`,
+    ]) {
+      expect(await overlay.read(spelled)).toBeNull();
+      expect(await overlay.exists(spelled)).toBe(false);
+    }
+    for (const dirSpelled of [`${DIR}/`, `${DIR}//`, `${DIR}/./`]) {
+      expect(await overlay.list(dirSpelled)).not.toContain('toolset.yaml');
+      expect((await overlay.listEntries(dirSpelled)).map((e) => e.name)).not.toContain(
+        'toolset.yaml',
+      );
+    }
+  });
+});

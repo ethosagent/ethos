@@ -792,6 +792,15 @@ tiers:
     tier: 2
     assigned: 2026-11-29
 
+  # Stores evaluation results and variant manifests; it decides nothing at
+  # enforcement time. Live personality files change only through the learning
+  # inbox's promote() (plan 05 D6). Proposed tier, pending the maintainer's
+  # confirmation.
+  extensions/harness-evolution:
+    package: "@ethosagent/harness-evolution"
+    tier: 2
+    assigned: 2026-12-01
+
   extensions/idle-watcher:
     package: "@ethosagent/idle-watcher"
     tier: 2
