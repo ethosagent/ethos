@@ -21,6 +21,7 @@ import type { DeliveriesService } from '../services/deliveries.service';
 import type { DesktopService } from '../services/desktop.service';
 import type { DigestService } from '../services/digest.service';
 import type { DocumentsService } from '../services/documents.service';
+import type { EvolutionService } from '../services/evolution.service';
 import type { EvolverService } from '../services/evolver.service';
 import type { ExecutionService } from '../services/execution.service';
 import type { GoalsService } from '../services/goals.service';
@@ -89,6 +90,8 @@ export interface RpcContext {
   roomPolicies: RoomPolicyService;
   /** Initiative engine: settings.yaml, the constitution block, ledger reads and decisions. */
   initiatives: InitiativesService;
+  /** Harness evolution (plan 05 F2): the tree, metrics, send and restore. */
+  evolution: EvolutionService;
   lab: LabService;
   kanban: KanbanService;
   teams: import('../services/teams.service').TeamsService;

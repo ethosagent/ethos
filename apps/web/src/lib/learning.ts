@@ -106,28 +106,6 @@ export function kindFilterLabel(kind: LearningCandidateView['kind']): string {
   }
 }
 
-/** The files a variant candidate changes, read from its JSON content; empty when it does not parse. */
-export function variantFiles(content: string): Array<{ rel: string; action: 'write' | 'remove' }> {
-  try {
-    const parsed: unknown = JSON.parse(content);
-    if (typeof parsed !== 'object' || parsed === null || !('files' in parsed)) return [];
-    const files = parsed.files;
-    if (!Array.isArray(files)) return [];
-    const out: Array<{ rel: string; action: 'write' | 'remove' }> = [];
-    for (const f of files) {
-      if (typeof f !== 'object' || f === null) continue;
-      const rel = 'rel' in f ? f.rel : null;
-      const action = 'action' in f ? f.action : null;
-      if (typeof rel === 'string' && (action === 'write' || action === 'remove')) {
-        out.push({ rel, action });
-      }
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
 /** `fork` is the live post-turn fork, which the user knows as "Live". */
 export const ORIGIN_LABELS: Record<LearningCandidateView['origin'], string> = {
   fork: 'Live',

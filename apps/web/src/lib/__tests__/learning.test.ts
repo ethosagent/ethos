@@ -17,7 +17,6 @@ import {
   rowPill,
   scorecardCaveats,
   unifiedDiff,
-  variantFiles,
   verdictPill,
   waitingLinkText,
 } from '../learning';
@@ -52,21 +51,6 @@ describe('chip labels', () => {
     expect(kindLabel({ kind: 'variant', op: 'update' })).toBe('Variant');
     expect(kindFilterLabel('variant')).toBe('Variants');
     expect(candidateTitle({ kind: 'variant', content: '{}', destination: '/x' })).toBe('Variant');
-  });
-
-  it('lists the files of a variant candidate and tolerates garbage', () => {
-    const content = JSON.stringify({
-      files: [
-        { rel: 'SOUL.md', action: 'write', content: 'x', baseHash: null },
-        { rel: 'skills/a.md', action: 'remove', baseHash: 'h' },
-        { rel: 5, action: 'write' },
-      ],
-    });
-    expect(variantFiles(content)).toEqual([
-      { rel: 'SOUL.md', action: 'write' },
-      { rel: 'skills/a.md', action: 'remove' },
-    ]);
-    expect(variantFiles('not json')).toEqual([]);
   });
 
   it('has a label for every origin, with the fork shown as Live', () => {

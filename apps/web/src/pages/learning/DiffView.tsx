@@ -1,4 +1,4 @@
-import { unifiedDiff, variantFiles } from '../../lib/learning';
+import { unifiedDiff } from '../../lib/learning';
 
 function LockGlyph() {
   return (
@@ -58,18 +58,5 @@ export function DiffView({
         </div>
       ))}
     </div>
-  );
-}
-
-export function VariantFiles({ content }: { content: string }) {
-  return (
-    <ul className="learning-sub" data-testid="learning-variant-files">
-      {variantFiles(content).map((f) => (
-        <li key={f.rel}>
-          <span className="learning-mono">{f.rel}</span> —{' '}
-          {f.action === 'write' ? 'rewritten' : 'removed'}
-        </li>
-      ))}
-    </ul>
   );
 }

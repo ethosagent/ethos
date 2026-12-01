@@ -167,6 +167,8 @@ export interface RunRow {
   /** JSON text of the run's `EvolutionConfig`. */
   configJson: string;
   startedAt: string;
+  /** The eval suite files the run was given (absent when a test seam supplied the suite). */
+  suite?: { tasksPath: string; expectedPath: string };
 }
 
 export interface GenerationRow {
@@ -243,4 +245,14 @@ export interface HeldoutQueryRow {
   wins: boolean;
   reasons: readonly string[];
   createdAt: string;
+}
+
+/** One row of `SQLiteEvolutionArchive.runs` (the web status view). */
+export interface RunSummaryRow {
+  id: string;
+  epochRootId: string;
+  startedAt: string;
+  endedAt: string | null;
+  stopReason: StopReason | null;
+  costUsd: number;
 }

@@ -293,17 +293,33 @@ export async function acquireEvolutionLock(
   dataDir: string,
   personalityId: string,
 ): Promise<{ release(): Promise<void> } | null> {
+  const r = await acquireEvolutionLockOrHolder(dataDir, personalityId);
+  return 'release' in r ? r : null;
+}
+
+/**
+ * `acquireEvolutionLock`, but a refusal names the live holder: `{ heldBy }` is its pid (null when
+ * the lock file body was unreadable). `ethos harness run` shows it so "is anything running?" is
+ * answerable (`harness.test.ts` "second concurrent run refuses with the holder pid").
+ */
+export async function acquireEvolutionLockOrHolder(
+  dataDir: string,
+  personalityId: string,
+): Promise<{ release(): Promise<void> } | { heldBy: number | null }> {
   try {
     const release = await acquireSentinelLock({
       lockPath: evolutionLockPath(dataDir, personalityId),
       timeoutMs: 0,
       retryMs: 50,
       unreadableStaleMs: 60_000,
-      refusal: () => EVOLUTION_LOCK_MARKER,
+      refusal: (pid) => `${EVOLUTION_LOCK_MARKER}:${pid ?? ''}`,
     });
     return { release: async () => release() };
   } catch (err) {
-    if (err instanceof Error && err.message === EVOLUTION_LOCK_MARKER) return null;
+    if (err instanceof Error && err.message.startsWith(`${EVOLUTION_LOCK_MARKER}:`)) {
+      const pid = Number(err.message.slice(EVOLUTION_LOCK_MARKER.length + 1));
+      return { heldBy: Number.isSafeInteger(pid) && pid > 0 ? pid : null };
+    }
     throw err;
   }
 }

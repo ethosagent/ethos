@@ -17,7 +17,7 @@ import {
   type VariantSubmission,
 } from '../promotion';
 import { insertRoot, planRoot } from '../root';
-import { SQLiteEvolutionArchive } from '../store';
+import { PENDING_EVALUATION, SQLiteEvolutionArchive } from '../store';
 import type { VariantRow } from '../types';
 
 const PID = 'sage';
@@ -84,6 +84,7 @@ async function setup(liveFiles: Record<string, string | null> = ROOT_FILES) {
     inbox,
     checks: { validate: async () => ({ ok: true }) },
     textChecks: { secrets: () => false, injection: () => false },
+    heldoutGate: { minDelta: 0.03, minVerifiedShare: 0, maxCostRatio: 1.25 },
     now: NOW,
   };
   const rootPlan = await planRoot(deps, PID);
@@ -129,7 +130,14 @@ async function setup(liveFiles: Record<string, string | null> = ROOT_FILES) {
     return row;
   }
 
-  function recordWin(variantId: string, liveId: string, ctx = CTX, suiteVersion = 'v1'): void {
+  function recordWin(
+    variantId: string,
+    liveId: string,
+    ctx = CTX,
+    suiteVersion = 'v1',
+    over: { verifiedShare?: number; liveMean?: number; at?: string } = {},
+  ): void {
+    const at = over.at ?? NOW();
     const ev = (vid: string, id: string, mean: number) =>
       archive.recordEvaluation(
         {
@@ -142,16 +150,16 @@ async function setup(liveFiles: Record<string, string | null> = ROOT_FILES) {
           n: 12,
           meanScore: mean,
           passes: 9,
-          verifiedShare: 0.8,
+          verifiedShare: over.verifiedShare ?? 0.8,
           costUsd: 0.9,
           stoppedBy: 'complete',
-          createdAt: NOW(),
+          createdAt: at,
         },
         [],
       );
-    const tag = `${ctx}-${suiteVersion}-${variantId.slice(0, 6)}`;
+    const tag = `${ctx}-${suiteVersion}-${variantId.slice(0, 6)}-${at}`;
     ev(variantId, `ec-${tag}`, 0.8);
-    ev(liveId, `el-${tag}`, 0.7);
+    ev(liveId, `el-${tag}`, over.liveMean ?? 0.7);
     archive.recordHeldoutQuery({
       id: `q-${tag}`,
       personalityId: PID,
@@ -161,7 +169,7 @@ async function setup(liveFiles: Record<string, string | null> = ROOT_FILES) {
       evaluationId: `ec-${tag}`,
       wins: true,
       reasons: [],
-      createdAt: NOW(),
+      createdAt: at,
     });
   }
   return {
@@ -202,6 +210,19 @@ describe('send (submitContender)', () => {
     });
   });
 
+  it('the digest says "unverified held-out" when the win carried that note', async () => {
+    const t = await setup();
+    const c = await t.child({ ...ROOT_FILES, 'SOUL.md': SOUL_B });
+    t.recordWin(c.id, t.rootId, CTX, 'v1', { verifiedShare: 0 });
+    await submitContender(t.deps, c.id, CURRENT);
+    expect(t.inbox.submitted[0]?.digest).toContain('unverified held-out');
+    const d = await setup();
+    const c2 = await d.child({ ...ROOT_FILES, 'SOUL.md': SOUL_B });
+    d.recordWin(c2.id, d.rootId);
+    await submitContender(d.deps, c2.id, CURRENT);
+    expect(d.inbox.submitted[0]?.digest).not.toContain('unverified');
+  });
+
   it('send refuses a win from another contextHash', async () => {
     const t = await setup();
     const c = await t.child({ ...ROOT_FILES, 'SOUL.md': SOUL_B });
@@ -221,6 +242,48 @@ describe('send (submitContender)', () => {
       ok: false,
       code: 'no_heldout_win',
     });
+  });
+
+  it('send re-judges with the CURRENT gate: tightening minVerifiedShare after a win refuses', async () => {
+    const t = await setup();
+    const c = await t.child({ ...ROOT_FILES, 'SOUL.md': SOUL_B });
+    t.recordWin(c.id, t.rootId, CTX, 'v1', { verifiedShare: 0 });
+    const strict = { ...t.deps, heldoutGate: { ...t.deps.heldoutGate, minVerifiedShare: 0.7 } };
+    const r = await submitContender(strict, c.id, CURRENT);
+    expect(r).toMatchObject({ ok: false, code: 'no_heldout_win' });
+    expect(r.ok ? '' : r.reason).toContain(
+      "set evolution.heldout.minVerifiedShare: 0 to allow unverified promotions (digest will say 'unverified held-out')",
+    );
+    expect(t.inbox.submitted).toEqual([]);
+  });
+
+  it('a later losing query overrides an earlier win', async () => {
+    const t = await setup();
+    const c = await t.child({ ...ROOT_FILES, 'SOUL.md': SOUL_B });
+    t.recordWin(c.id, t.rootId);
+    t.recordWin(c.id, t.rootId, CTX, 'v1', { at: '2026-12-02T00:00:00.000Z', liveMean: 0.95 });
+    expect(await submitContender(t.deps, c.id, CURRENT)).toMatchObject({
+      ok: false,
+      code: 'no_heldout_win',
+    });
+  });
+
+  it('a pending or incomplete query is not a result', async () => {
+    const t = await setup();
+    const c = await t.child({ ...ROOT_FILES, 'SOUL.md': SOUL_B });
+    t.recordWin(c.id, t.rootId);
+    t.archive.recordHeldoutQuery({
+      id: 'q-pending',
+      personalityId: PID,
+      suiteVersion: 'v1',
+      variantId: c.id,
+      liveVariantId: t.rootId,
+      evaluationId: PENDING_EVALUATION,
+      wins: false,
+      reasons: ['started'],
+      createdAt: '2026-12-03T00:00:00.000Z',
+    });
+    expect((await submitContender(t.deps, c.id, CURRENT)).ok).toBe(true);
   });
 
   it('refuses when live drifted since the win, and when already sent', async () => {

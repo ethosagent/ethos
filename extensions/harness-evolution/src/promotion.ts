@@ -7,7 +7,8 @@
 //
 // Enforcers, by guarantee (rule 12):
 //   - send needs a recorded held-out win in TODAY's context and suite ... `submitContender`
-//                                                 (`SQLiteEvolutionArchive.heldoutWin(id, contextHash, suiteVersion)`);
+//                                                 (`SQLiteEvolutionArchive.latestHeldout(id, contextHash, suiteVersion)`), re-judged by `wins`
+//                                                 with the current gate: the newest completed query decides;
 //                                                 `__tests__/reconcile.test.ts` "send requires ...", "send refuses a win from another ...".
 //   - restore only of a root, a promoted/rolled-back variant, or a live ancestor ... `submitRestore`
 //                                                 `restorable`; "restore refuses ...".
@@ -19,6 +20,7 @@
 
 import type { VariantBlobs } from './blobs';
 import type { LivePersonality } from './generation';
+import { type HeldoutGateConfig, unverifiedHint, wins } from './heldout';
 import { sha256Hex, variantIdOf } from './manifest';
 import { planRoot, type RootPlan } from './root';
 import type { SQLiteEvolutionArchive } from './store';
@@ -62,6 +64,14 @@ export interface VariantSubmission {
   /** `evolution:<runId>:<variantId>` or `restore:<variantId>`. */
   evidenceRef: string;
   digest: string;
+  /** Who submitted it (D20: a web restore is `web`). Absent means the harness itself. */
+  submitter?: Submitter;
+}
+
+/** The inbox candidate's `origin` and audit `actor` for a submission; default `evolution` / `harness`. */
+export interface Submitter {
+  origin: 'evolution' | 'web';
+  actor: string;
 }
 
 export interface InboxVariantView {
@@ -85,6 +95,8 @@ export interface PromotionDeps {
   inbox: VariantInboxPort;
   checks: VariantChecks;
   textChecks: SurfaceInput['textChecks'];
+  /** TODAY's gate settings: `submitContender` re-runs `wins` with them (D12). */
+  heldoutGate: HeldoutGateConfig;
   now?: () => string;
 }
 
@@ -178,11 +190,22 @@ export async function submitContender(
       `Variant is already ${variant.promotionState} (candidate ${variant.candidateId ?? '?'})`,
     );
   }
-  const win = archive.heldoutWin(variant.id, current.contextHash, current.suiteVersion);
-  if (!win) {
+  const win = archive.latestHeldout(variant.id, current.contextHash, current.suiteVersion);
+  if (!win?.live) {
     return refuse(
       'no_heldout_win',
       'No recorded held-out win for this variant under the current eval suite, models and scorer. `ethos harness climb` records one when a contender beats live on held-out tasks.',
+    );
+  }
+  // The NEWEST completed query decides, judged by today's gate, not by the stored flag.
+  const verdict = wins(win.contender, win.live, deps.heldoutGate);
+  if (!verdict.wins) {
+    const hint = unverifiedHint(verdict.reasons);
+    return refuse(
+      'no_heldout_win',
+      `The latest held-out result does not pass the current gate: ${verdict.reasons.join('; ')}.${
+        hint ? ` ${hint}.` : ''
+      }`,
     );
   }
   const live = await deps.readLive(variant.personalityId);
@@ -204,7 +227,7 @@ export async function submitContender(
   const costPerPass = c.costUsd / Math.max(1, c.passes);
   const heldout = {
     contender: c.meanScore,
-    live: win.live?.meanScore ?? 0,
+    live: win.live.meanScore,
     n: c.n,
     verifiedShare: c.verifiedShare,
     costPerPass,
@@ -213,6 +236,8 @@ export async function submitContender(
   const digest = [
     `held-out win: ${heldout.contender.toFixed(3)} vs live ${heldout.live.toFixed(3)} (n=${heldout.n}, verified ${(heldout.verifiedShare * 100).toFixed(0)}%, $${costPerPass.toFixed(4)}/pass)`,
     op ? `op: ${op.kind} — ${op.rationale}` : 'op: -',
+    // `wins` (heldout.ts) notes a win measured with minVerifiedShare 0 and no verified score.
+    ...verdict.notes,
   ].join('\n');
   return submitVariant(
     deps,
@@ -246,7 +271,11 @@ function restorable(archive: SQLiteEvolutionArchive, variant: VariantRow, liveId
  * claimed, so the human approves it as a rollback of the personality; today's surface and loader
  * checks still apply.
  */
-export async function submitRestore(deps: PromotionDeps, variantId: string): Promise<SendResult> {
+export async function submitRestore(
+  deps: PromotionDeps,
+  variantId: string,
+  submitter?: Submitter,
+): Promise<SendResult> {
   const { archive, blobs } = deps;
   const variant = archive.getVariant(variantId);
   if (!variant) return refuse('not_found', `No variant ${variantId}`);
@@ -287,6 +316,7 @@ export async function submitRestore(deps: PromotionDeps, variantId: string): Pro
       op: null,
       evidenceRef: `restore:${variant.id}`,
       digest: `restore ancestor ${variant.id}`,
+      ...(submitter ? { submitter } : {}),
     },
     plan.live,
     changes,

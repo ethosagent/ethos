@@ -99,6 +99,7 @@ import { processNodeHub } from '@ethosagent/wiring/nodes';
 import { boundedShutdownStep } from '../lib/bounded-shutdown-step';
 import { DeferredToolRegistry } from '../lib/deferred-tool-registry';
 import { disposeBeforeExit } from '../lib/dispose-before-exit';
+import { evolutionHarnessFor } from '../lib/evolution-web';
 import { scrubExpiredIncognito } from '../lib/incognito-retention';
 import { bumpKanbanHeartbeats, KanbanPollLoop, writeRunActivityComments } from '../lib/kanban-poll';
 import { createLateBoundGoals } from '../lib/late-goals';
@@ -2132,12 +2133,11 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     attachmentCache,
     sessionStore: session,
     contextLog,
-    // Drafting an Expression or a SOUL split is operator-initiated spend
-    // (background-usage-accounting §5.4): meter it on the build's meter.
+    // Drafting an Expression or a SOUL split is operator-initiated spend (§5.4): meter it.
+    evolutionHarness: evolutionHarnessFor(config),
     personalitiesLlm: async () =>
       opts.usageMeter.meter(await createLLM(config), 'personality_draft'),
-    // Per-team loops for web chat (D4): a team member's turn runs on its
-    // team's loop, built on demand through this factory.
+    // Per-team loops for web chat (D4): a member's turn runs on its team's loop, built on demand.
     ...(createTeamLoop ? { createTeamLoop } : {}),
     ...(mainLoopTeam ? { mainLoopTeam } : {}),
     // The loop's memory surfaces (F04): editor, Timeline, restore and approve

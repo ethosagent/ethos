@@ -5,8 +5,11 @@
 // runs first.
 
 import {
+  type EvaluationRow,
   type MutationOp,
   manifestDiff,
+  quotaUsedBySuite,
+  type RunSummaryRow,
   type SQLiteEvolutionArchive,
   type VariantBlobs,
   type VariantRow,
@@ -151,5 +154,121 @@ export async function diffView(
       before: before[path] ?? null,
       after: after[path] ?? null,
     })),
+  };
+}
+
+// --- web surfaces (plan 05 Task F2): the same archive reads, enriched for `evolution.*` ------------
+
+export interface LineageNode extends TreeNode {
+  alphaHeldout: number | null;
+  children: string[];
+  opRationale: string | null;
+}
+
+/** `treeView` plus each node's children, op rationale and latest held-out mean. */
+export function lineageView(
+  a: SQLiteEvolutionArchive,
+  personalityId: string,
+): { personalityId: string; nodes: LineageNode[] } {
+  const base = treeView(a, personalityId);
+  const held = new Map<string, number>();
+  for (const h of a.metricsInput(personalityId).heldout) held.set(h.variantId, h.contender);
+  const rationale = new Map(a.variants(personalityId).map((r) => [r.id, r.op?.rationale ?? null]));
+  const kids = new Map<string, string[]>();
+  for (const n of base.nodes) {
+    if (n.parentId === null) continue;
+    const list = kids.get(n.parentId);
+    if (list) list.push(n.id);
+    else kids.set(n.parentId, [n.id]);
+  }
+  return {
+    personalityId,
+    nodes: base.nodes.map((n) => ({
+      ...n,
+      alphaHeldout: held.get(n.id) ?? null,
+      children: kids.get(n.id) ?? [],
+      opRationale: rationale.get(n.id) ?? null,
+    })),
+  };
+}
+
+export interface OverviewView {
+  personalityId: string;
+  liveVariantId: string | null;
+  runs: RunSummaryRow[];
+  /** Held-out queries used against the newest suite version that has any. */
+  quota: { used: number; max: number };
+}
+
+export function overviewView(
+  a: SQLiteEvolutionArchive,
+  personalityId: string,
+  maxQueriesPerVersion: number,
+): OverviewView {
+  const bySuite = quotaUsedBySuite(a.metricsInput(personalityId), maxQueriesPerVersion);
+  const used = bySuite.at(-1)?.used ?? 0;
+  return {
+    personalityId,
+    liveVariantId: a.live(personalityId),
+    runs: a.runs(personalityId),
+    quota: { used, max: maxQueriesPerVersion },
+  };
+}
+
+export interface EvalSummary {
+  stage: EvaluationRow['stage'];
+  suiteVersion: string;
+  n: number;
+  meanScore: number;
+  passes: number;
+  verifiedShare: number;
+  costUsd: number;
+  createdAt: string;
+}
+
+export interface DetailView {
+  variant: VariantRow;
+  lineage: string[];
+  latestTrain: EvalSummary | null;
+  latestHeldout: EvalSummary | null;
+  /** Every evaluation of this variant, summed. */
+  costUsd: number;
+  descriptor: {
+    toolBucket: number | null;
+    promptBucket: number | null;
+    staticPromptBytes: number | null;
+  };
+  /** Why it was admitted: `better`, `pareto:N` or `cell:(x,y)`; null for roots and rejected children. */
+  admittedFor: string | null;
+}
+
+const summary = (e: EvaluationRow): EvalSummary => ({
+  stage: e.stage,
+  suiteVersion: e.suiteVersion,
+  n: e.n,
+  meanScore: e.meanScore,
+  passes: e.passes,
+  verifiedShare: e.verifiedShare,
+  costUsd: e.costUsd,
+  createdAt: e.createdAt,
+});
+
+export function detailView(a: SQLiteEvolutionArchive, variant: VariantRow): DetailView {
+  const evals = a.evaluationsOf(variant.id);
+  const complete = (e: EvaluationRow): boolean => e.stoppedBy === 'complete';
+  const train = evals.filter((e) => e.split === 'train' && complete(e)).at(-1);
+  const heldout = evals.filter((e) => e.split === 'heldout' && complete(e)).at(-1);
+  return {
+    variant,
+    lineage: a.ancestorIds(variant.id),
+    latestTrain: train ? summary(train) : null,
+    latestHeldout: heldout ? summary(heldout) : null,
+    costUsd: evals.reduce((sum, e) => sum + e.costUsd, 0),
+    descriptor: {
+      toolBucket: variant.toolBucket,
+      promptBucket: variant.promptBucket,
+      staticPromptBytes: variant.staticPromptBytes,
+    },
+    admittedFor: variant.status === 'admitted' ? variant.statusReason : null,
   };
 }

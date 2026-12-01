@@ -38,6 +38,7 @@ import { desktopRouter } from './desktop';
 import { digestRouter } from './digest';
 import { documentsRouter } from './documents';
 import { evalRouter } from './eval';
+import { evolutionRouter } from './evolution';
 import { evolverRouter } from './evolver';
 import { executionRouter } from './execution';
 import { goalsRouter } from './goals';
@@ -142,6 +143,7 @@ export const apiRouter = {
   learning: learningRouter,
   amendments: amendmentsRouter,
   initiatives: initiativesRouter,
+  evolution: evolutionRouter,
   constitution: constitutionRouter,
   channels: channelsRouter,
   a2a: a2aRouter,

@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 //
-// The Learning inbox (plan `trust-before-reach.md` Part 4, L-T9), driven in
-// jsdom the way `outbox-pane.test.ts` drives the Outbox.
+// The Learning inbox (plan `trust-before-reach.md` Part 4, L-T9), driven in jsdom like `outbox-pane.test.ts`.
 //
-// What is pinned here is what a reviewer's trust rests on: Δ carries its sign
-// and direction on every case; the dry-run caveat sits with every scorecard;
-// overriding a measurement cannot be done without a reason the human typed;
-// a Rollback that would discard a later edit is disabled and says why; and the
-// page is built from raw primitives with tokenised colour.
+// Pinned: Δ carries its sign and direction on every case; the dry-run caveat sits with every scorecard;
+// an override needs a typed reason; a Rollback that would discard a later edit is disabled and says why;
+// the page is built from raw primitives with tokenised colour.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -88,6 +85,8 @@ function candidate(over: Partial<LearningCandidateView> = {}): LearningCandidate
       ref: 'nightly:0.62',
     },
     targetCaseIds: ['k-up'],
+    files: [],
+    variant: null,
     status: 'pending_review',
     verdict: 'pass',
     submittedAt: iso(7_200_000),

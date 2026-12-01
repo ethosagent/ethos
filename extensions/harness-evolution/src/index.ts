@@ -1,15 +1,27 @@
+export { type AdmissionInput, type AdmissionPeer, admissionDelta, admit } from './admission';
 export { VariantBlobs } from './blobs';
 export { type ContextParts, contextHash, contextHashes } from './context-hash';
 export {
   type ClimbDeps,
   type ClimbOptions,
   type ClimbSummary,
+  type EvolutionOptions,
   type GenerationOutcome,
   type GenerationOutcomeKind,
   type HeldoutResult,
   type LivePersonality,
   runClimb,
+  runEvolution,
 } from './generation';
+export {
+  type HeldoutEval,
+  type HeldoutGateConfig,
+  type HeldoutVerdict,
+  heldoutAllowance,
+  MIN_HELDOUT_N,
+  UNVERIFIED_NOTE,
+  wins,
+} from './heldout';
 export {
   type EvalRunnerFactory,
   type EvalRunnerLike,
@@ -26,6 +38,21 @@ export {
   VariantOpError,
   variantIdOf,
 } from './manifest';
+export {
+  admissionRate,
+  bestHeldoutSeries,
+  computeMetrics,
+  costPerGeneration,
+  dedupeRate,
+  type EvolutionMetrics,
+  type GenerationMetricsRow,
+  type HeldoutMetricsRow,
+  type HeldoutPoint,
+  type MetricsInput,
+  promotionRollbackRate,
+  quotaUsedBySuite,
+  winShare,
+} from './metrics';
 export {
   type BuildMutatorInputArgs,
   buildMutatorInput,
@@ -47,6 +74,7 @@ export {
   reconcilePromotions,
   type SendRefusal,
   type SendResult,
+  type Submitter,
   submitContender,
   submitRestore,
   type VariantInboxPort,
@@ -54,6 +82,7 @@ export {
 } from './promotion';
 export { insertRoot, planRoot, type RootPlan } from './root';
 export { EVOLUTION_ARCHIVE_SCHEMA, EVOLUTION_ARCHIVE_VERSION } from './schema';
+export { mulberry32, parentWeights, selectParents, smokeSubset } from './selection';
 export {
   type ArchiveOptions,
   type EligibleVariant,

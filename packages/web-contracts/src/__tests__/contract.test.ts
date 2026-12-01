@@ -329,6 +329,7 @@ describe('contract router', () => {
       'digest',
       'documents',
       'eval',
+      'evolution',
       'evolver',
       'execution',
       'files',

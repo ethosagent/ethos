@@ -1,4 +1,4 @@
-// `ethos harness init | climb | status | tree | show | diff | send | restore` (plan 05 Tasks C5, D4).
+// `ethos harness init | climb | run | status | tree | show | diff | send | restore` (plan 05 Tasks C5, D4, E5).
 //
 // A thin shell over `createHarness` (packages/wiring/src/harness.ts): argument parsing, tables and
 // the `--json` documents. The gates (opt-in, built-ins refuse), the run lock, the redactor and the
@@ -32,18 +32,23 @@ const USAGE = [
   '  init <personality>                     record the live personality as the archive root',
   '  climb <personality> --tasks <tasks.jsonl> --expected <expected.jsonl>',
   '        [--generations N] [--budget USD]  greedy hill-climb: propose, evaluate, keep the best',
+  '  run <personality> --tasks <tasks.jsonl> --expected <expected.jsonl>',
+  '        [--generations N] [--budget USD] [--seed S]  open-ended search: DGM parents, smoke stage, admission,',
+  '        held-out at the end; never submits (use `send`)',
   '  status <personality>                   counts, live pointer and best score',
   '  tree <personality>                     lineage with status and train score',
   '  show <variant>                         one variant: op, lineage, files, score',
   '  diff <variant> [<other>]               changed files and a unified diff (default: its parent)',
-  '  send <variant> --tasks <tasks.jsonl> --expected <expected.jsonl>',
-  '        submit a held-out winner to the learning inbox (a human approves); the win must be from this suite',
+  '  send <variant> [--tasks <tasks.jsonl> --expected <expected.jsonl>]',
+  '        submit a held-out winner to the learning inbox (a human approves); the win must be from this suite;',
+  '        without the flags, the suite files of the run that recorded the win are used',
   '  restore <personality> <variant>        submit an earlier root/admitted variant to the inbox as a restore',
+  '  metrics <personality>                  best held-out series, cost per generation, rollback and admission rates',
   '',
   'Opt in first: evolution.enabled: true and evolution.personalities: <id> in config.yaml.',
 ];
 
-const VALUE_FLAGS = new Set(['--tasks', '--expected', '--generations', '--budget']);
+const VALUE_FLAGS = new Set(['--tasks', '--expected', '--generations', '--budget', '--seed']);
 
 function invalid(cause: string): EthosError {
   return new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE.join('\n') });
@@ -71,6 +76,13 @@ function positiveInt(raw: string | undefined, flag: string): number | undefined 
   if (raw === undefined) return undefined;
   const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
   if (!Number.isSafeInteger(n) || n < 1) throw invalid(`${flag} must be a positive integer`);
+  return n;
+}
+
+function nonNegativeInt(raw: string | undefined, flag: string): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(n)) throw invalid(`${flag} must be a non-negative integer`);
   return n;
 }
 
@@ -129,22 +141,25 @@ export async function runHarnessCommand(
       ]);
       return 0;
     }
-    case 'climb': {
+    case 'climb':
+    case 'run': {
       const tasksPath = flagValue(rest, '--tasks');
       const expectedPath = flagValue(rest, '--expected');
-      if (!tasksPath || !expectedPath) throw invalid('climb needs --tasks and --expected');
+      if (!tasksPath || !expectedPath) throw invalid(`${sub} needs --tasks and --expected`);
       const generations = positiveInt(flagValue(rest, '--generations'), '--generations');
       const budgetUsd = positiveNumber(flagValue(rest, '--budget'), '--budget');
+      const seed = sub === 'run' ? nonNegativeInt(flagValue(rest, '--seed'), '--seed') : undefined;
       const ac = new AbortController();
       const onSigint = (): void => ac.abort();
       process.once('SIGINT', onSigint);
       let s: Awaited<ReturnType<Harness['climb']>>;
       try {
-        s = await harness.climb(need('a personality id'), {
+        s = await harness[sub](need('a personality id'), {
           tasksPath,
           expectedPath,
           ...(generations !== undefined ? { generations } : {}),
           ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+          ...(seed !== undefined ? { seed } : {}),
           signal: ac.signal,
         });
       } finally {
@@ -161,14 +176,23 @@ export async function runHarnessCommand(
           g.reason ?? '',
         ]);
       }
+      const verdict = (h: (typeof s.contenders)[number]): string => {
+        const why = [...h.reasons, ...h.notes];
+        return `${short(h.variantId)} ${h.wins ? 'WIN' : 'no win'} ${fmt(h.candidateMean)} vs live ${fmt(h.liveMean)}${why.length ? ` (${why.join('; ')})` : ''}${h.hint ? `\n    ${h.hint}` : ''}`;
+      };
       emit({ ...s }, [
-        `harness climb  ${s.personalityId}  epoch ${s.epoch}  ${s.trainTasks} train tasks  root ${short(s.rootId)} alpha ${fmt(s.rootAlpha)}`,
+        `harness ${sub}  ${s.personalityId}  epoch ${s.epoch}  seed ${s.seed}  ${s.trainTasks} train tasks  root ${short(s.rootId)} alpha ${fmt(s.rootAlpha)}`,
+        ...(s.reanchored.length > 0
+          ? [`re-anchored ${s.reanchored.length} variant(s) under the new context`]
+          : []),
         ...table(rows),
         `best ${short(s.bestId)} alpha ${fmt(s.bestAlpha)}  stop: ${s.stopReason}  cost $${s.costUsd.toFixed(4)} (mutator $${s.mutatorCostUsd.toFixed(4)})`,
-        s.heldout
-          ? `held-out: ${s.heldout.wins ? 'WIN' : 'no win'} ${fmt(s.heldout.candidateMean)} vs live ${fmt(s.heldout.liveMean)}${s.heldout.reasons.length ? ` (${s.heldout.reasons.join('; ')})` : ''}`
-          : 'held-out: not run',
-        'Nothing was written to the live personality. Review with `ethos harness show <variant>`.',
+        ...(s.contenders.length > 0
+          ? ['held-out:', ...s.contenders.map((h) => `  ${verdict(h)}`)]
+          : ['held-out: not run']),
+        sub === 'run'
+          ? 'Nothing was written or submitted. Send a winner with `ethos harness send <variant> --tasks ... --expected ...`.'
+          : 'Nothing was written to the live personality. Review with `ethos harness show <variant>`.',
       ]);
       // 1 = the run failed (an eval or engine error), 130 = interrupted; other stops are normal.
       return s.stopReason === 'error' ? 1 : s.stopReason === 'aborted' ? 130 : 0;
@@ -233,8 +257,11 @@ export async function runHarnessCommand(
     case 'send': {
       const tasksPath = flagValue(rest, '--tasks');
       const expectedPath = flagValue(rest, '--expected');
-      if (!tasksPath || !expectedPath) throw invalid('send needs --tasks and --expected');
-      const r = await harness.send(need('a variant id'), { tasksPath, expectedPath });
+      if (!tasksPath !== !expectedPath) throw invalid('send needs --tasks and --expected together');
+      const r = await harness.send(
+        need('a variant id'),
+        tasksPath && expectedPath ? { tasksPath, expectedPath } : undefined,
+      );
       emit({ ...r }, submitted(r));
       return 0;
     }
@@ -244,6 +271,22 @@ export async function runHarnessCommand(
       if (!variantId) throw invalid('ethos harness restore needs a variant id');
       const r = await harness.restore(personalityId, variantId);
       emit({ ...r }, submitted(r));
+      return 0;
+    }
+    case 'metrics': {
+      const m = await harness.metrics(need('a personality id'));
+      const pct = (n: number | null): string => (n === null ? '-' : `${Math.round(n * 100)}%`);
+      const best = m.bestHeldout.at(-1);
+      const median = m.costPerGeneration.median;
+      emit({ ...m }, [
+        `best held-out ${best ? best.best.toFixed(3) : '-'} (live ${best?.live == null ? '-' : best.live.toFixed(3)}); target: non-decreasing across promotions`,
+        `median cost per generation ${median === null ? '-' : `$${median.toFixed(4)}`} over ${m.costPerGeneration.points.length} generation(s); target: <= maxCostUsdPerGeneration`,
+        `promotions: rolled back ${m.rollback.rolledBack} of ${m.rollback.promoted} promoted (${pct(m.rollback.rate)}); target <= 10%`,
+        `admission ${m.admission.admitted} of ${m.admission.evaluated} (${pct(m.admission.rate)}); healthy 10-40%`,
+        `dedupe ${m.dedupeRate === null ? 'not recorded' : pct(m.dedupeRate)}`,
+        `held-out quota: ${m.quota.map((q) => `${q.suiteVersion.slice(0, 10)}: ${q.used}/${q.max}`).join('  ') || 'none used'}`,
+        `wins ${m.winShare.wins}: better ${m.winShare.better}, novelty ${m.winShare.novelty}`,
+      ]);
       return 0;
     }
     case undefined:

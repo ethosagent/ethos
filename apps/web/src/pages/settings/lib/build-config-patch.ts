@@ -26,6 +26,7 @@ import {
   type VoiceSttProviderPatch,
   type VoiceTtsProviderPatch,
 } from './config-types';
+import { buildEvolutionPatch } from './evolution-form';
 import { auxPatchFromForm, type FormShape } from './form-shape';
 import type { ChannelToolsetRow, QuickCommandRow, RetentionRow } from './rows';
 import { buildSandboxPatch } from './sandbox';
@@ -468,6 +469,7 @@ export function buildConfigPatch(
       keep: values.backup.keep ?? null,
       dir: strOrNull(values.backup.dir),
     },
+    evolution: buildEvolutionPatch(values.evolution),
     nightlyPass: {
       enabled: values.nightlyPass.enabled,
       cron: strOrNull(values.nightlyPass.cron),

@@ -49,8 +49,25 @@ export interface ClimbOptions {
   seed?: number;
   /** Held-out clause: minimum mean delta over live. Default 0.03. */
   heldoutMinDelta?: number;
+  /** Default 0: the v0 "unverified held-out" posture (digest says so). 03 raises it to 0.7. */
+  heldoutMinVerifiedShare?: number;
+  heldoutMaxCostRatio?: number;
   maxHeldoutQueriesPerVersion?: number;
+  /** The eval suite files the run reads; stored on the run row so `send` can find the suite again. */
+  suite?: { tasksPath: string; expectedPath: string };
   signal?: AbortSignal;
+}
+
+/** The open-ended run (`runEvolution`): `ClimbOptions` plus the v1 knobs (D8, D11, D12, D17). */
+export interface EvolutionOptions extends ClimbOptions {
+  /** k parents (and children) per generation. Default 2. */
+  childrenPerGeneration?: number;
+  /** Smoke stage size; 0 skips the stage. Default 5. */
+  smokeTasks?: number;
+  /** Contenders evaluated on held-out per run. Default 2. */
+  heldoutPerRun?: number;
+  /** Admitted variants re-evaluated when the context changed. Default 3. */
+  reanchorTop?: number;
 }
 
 export type GenerationOutcomeKind =
@@ -76,7 +93,12 @@ export interface HeldoutResult {
   variantId: string;
   liveVariantId: string;
   wins: boolean;
+  /** Failed clauses of `wins`; empty on a win. */
   reasons: string[];
+  /** Caveats on a win, e.g. 'unverified held-out'. */
+  notes: string[];
+  /** Set when the only failed clause is the verified-share floor on unverified tasks (`unverifiedHint`). */
+  hint?: string;
   candidateMean: number;
   liveMean: number;
   n: number;
@@ -84,6 +106,8 @@ export interface HeldoutResult {
 
 export interface ClimbSummary {
   runId: string;
+  /** The run's seed: `opts.seed`, else a random 32-bit value (stored on the run, so a run can be replayed). */
+  seed: number;
   personalityId: string;
   epoch: number;
   rootId: string;
@@ -97,5 +121,10 @@ export interface ClimbSummary {
   stopReason: StopReason;
   costUsd: number;
   mutatorCostUsd: number;
+  /** The first held-out verdict (best contender), for the v0 shape. */
   heldout: HeldoutResult | null;
+  /** Every held-out verdict of the run, best train score first. */
+  contenders: HeldoutResult[];
+  /** Admitted variants re-evaluated at the start because the context changed (D17). */
+  reanchored: string[];
 }

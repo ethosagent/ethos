@@ -13,7 +13,13 @@
 // this package imports no `node:fs`. Ordered reads tie-break on `rowid`.
 
 import Database, { type Database as Db, migrate } from '@ethosagent/sqlite';
-import { EVOLUTION_ARCHIVE_SCHEMA, EVOLUTION_ARCHIVE_VERSION } from './schema';
+import type { MetricsInput } from './metrics';
+import { insertRun, type SuitePaths, suitePathsFor } from './run-suite';
+import {
+  EVOLUTION_ARCHIVE_SCHEMA,
+  EVOLUTION_ARCHIVE_VERSION,
+  EVOLUTION_ARCHIVE_MIGRATIONS as MIGRATIONS,
+} from './schema';
 import { assertVariantPath, CONFIG_ALLOWLIST } from './surface';
 import type {
   EvalSplit,
@@ -24,6 +30,7 @@ import type {
   MutationOp,
   PromotionState,
   RunRow,
+  RunSummaryRow,
   StopReason,
   TaskScoreRow,
   VariantManifest,
@@ -95,6 +102,9 @@ interface EvalDbRow {
   created_at: string;
 }
 
+/** `heldout_queries.evaluation_id` of a query whose evaluation has not been recorded yet. */
+export const PENDING_EVALUATION = '';
+
 export class SQLiteEvolutionArchive {
   private readonly db: Db;
   private readonly now: () => string;
@@ -110,6 +120,7 @@ export class SQLiteEvolutionArchive {
       name: 'harness-evolution',
       targetVersion: EVOLUTION_ARCHIVE_VERSION,
       baseline: EVOLUTION_ARCHIVE_SCHEMA,
+      migrations: MIGRATIONS,
     });
   }
 
@@ -125,20 +136,12 @@ export class SQLiteEvolutionArchive {
   // --- runs and generations -------------------------------------------------
 
   startRun(row: RunRow): void {
-    this.db
-      .prepare(
-        `INSERT INTO runs (id, personality_id, epoch_root_id, context_hash, seed, config_json, started_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        row.id,
-        row.personalityId,
-        row.epochRootId,
-        row.contextHash,
-        row.seed,
-        row.configJson,
-        row.startedAt,
-      );
+    insertRun(this.db, row);
+  }
+
+  /** The suite files of the run that recorded `variantId`'s newest held-out query (run-suite.ts). */
+  suitePathsFor(variantId: string): SuitePaths | null {
+    return suitePathsFor(this.db, variantId);
   }
 
   endRun(id: string, stop: StopReason, costUsd: number): void {
@@ -482,7 +485,10 @@ export class SQLiteEvolutionArchive {
          ORDER BY created_at DESC, rowid DESC LIMIT 1`,
       )
       .get(variantId, ctx, split);
-    if (!r) return null;
+    return r ? this.withScores(r) : null;
+  }
+
+  private withScores(r: EvalDbRow): EvaluationRow & { scores: TaskScoreRow[] } {
     const scores = this.db
       .prepare('SELECT * FROM task_scores WHERE evaluation_id = ? ORDER BY task_id, rowid')
       .all(r.id)
@@ -517,6 +523,9 @@ export class SQLiteEvolutionArchive {
   }
 
   // --- held-out quota (single owner of the counter, D12) --------------------
+  // A query row is inserted BEFORE its first evaluation runs with `evaluationId: PENDING_EVALUATION`
+  // (a sentinel: no schema change) and completed afterwards, so a throw mid-evaluation still spends
+  // quota. Joins on `evaluation_id` skip pending rows.
 
   recordHeldoutQuery(q: HeldoutQueryRow): void {
     this.db
@@ -538,37 +547,48 @@ export class SQLiteEvolutionArchive {
   }
 
   /**
-   * The newest held-out query that `variantId` WON in this exact context and suite version, with its
-   * contender evaluation and the live evaluation measured in the same context (null if live's was
-   * never stored). `send` requires it for TODAY's context (plan 05 D12, D17, `promotion.ts`
-   * `submitContender`): a win measured under another model, scorer, mode or suite does not count.
+   * Finish a placeholder query row (`PENDING_EVALUATION`) once its evaluation was recorded, or fix
+   * the verdict of an earlier row whose live half has since been measured.
    */
-  heldoutWin(
+  completeHeldoutQuery(
+    id: string,
+    evaluationId: string,
+    wins: boolean,
+    reasons: readonly string[],
+  ): void {
+    this.db
+      .prepare('UPDATE heldout_queries SET evaluation_id = ?, wins = ?, reasons = ? WHERE id = ?')
+      .run(evaluationId, wins ? 1 : 0, JSON.stringify(reasons), id);
+  }
+
+  /**
+   * The NEWEST held-out query of `variantId` whose contender evaluation completed in this exact
+   * context and suite version, with that evaluation (scores included) and the live evaluation
+   * measured in the same context (null if never stored). The stored `wins` flag is deliberately not
+   * a filter: `submitContender` (promotion.ts) re-runs `wins()` on these rows with TODAY's gate, so
+   * a later losing query overrides an earlier win and a tightened gate refuses an old one.
+   */
+  latestHeldout(
     variantId: string,
     contextHash: string,
     suiteVersion: string,
   ): {
     query: HeldoutQueryRow;
-    contender: EvaluationRow;
-    live: EvaluationRow | null;
+    contender: EvaluationRow & { scores: TaskScoreRow[] };
+    live: (EvaluationRow & { scores: TaskScoreRow[] }) | null;
   } | null {
     const q = this.db
       .prepare(
         `SELECT q.* FROM heldout_queries q JOIN evaluations e ON e.id = q.evaluation_id
-         WHERE q.variant_id = ? AND q.wins = 1 AND e.context_hash = ? AND q.suite_version = ?
+         WHERE q.variant_id = ? AND e.context_hash = ? AND q.suite_version = ?
+           AND e.split = 'heldout' AND e.stopped_by = 'complete'
          ORDER BY q.created_at DESC, q.rowid DESC LIMIT 1`,
       )
       .get(variantId, contextHash, suiteVersion);
     if (!q) return null;
     const c = this.db.prepare('SELECT * FROM evaluations WHERE id = ?').get(q.evaluation_id);
     if (!c) return null;
-    const contender = toEvaluation(c);
-    const l = this.db
-      .prepare(
-        `SELECT * FROM evaluations WHERE variant_id = ? AND context_hash = ? AND split = 'heldout'
-         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-      )
-      .get(q.live_variant_id, contender.contextHash);
+    const l = this.latestEvaluation(q.live_variant_id, contextHash, 'heldout');
     return {
       query: {
         id: q.id,
@@ -581,8 +601,8 @@ export class SQLiteEvolutionArchive {
         reasons: parseStringArray(q.reasons),
         createdAt: q.created_at,
       },
-      contender,
-      live: l ? toEvaluation(l) : null,
+      contender: this.withScores(c),
+      live: l && l.stoppedBy === 'complete' ? l : null,
     };
   }
 
@@ -593,6 +613,73 @@ export class SQLiteEvolutionArchive {
       )
       .get(personalityId, suiteVersion);
     return r.n;
+  }
+
+  /** Every row `metrics.ts` (plan 05 F1) needs for one personality, oldest first. */
+  metricsInput(personalityId: string): MetricsInput {
+    const generations = this.db
+      .prepare(
+        `SELECT g.run_id AS run_id, g.n AS n, g.cost_usd + g.mutator_cost_usd AS cost, g.started_at AS at
+         FROM generations g JOIN runs r ON r.id = g.run_id
+         WHERE r.personality_id = ? AND g.ended_at IS NOT NULL
+         ORDER BY g.started_at, g.rowid`,
+      )
+      .all(personalityId);
+    const heldout = this.db
+      .prepare(
+        `SELECT q.id AS id, q.variant_id AS variant_id, q.suite_version AS suite_version, q.wins AS wins,
+                q.created_at AS at, e.mean_score AS contender,
+                (SELECT l.mean_score FROM evaluations l
+                 WHERE l.variant_id = q.live_variant_id AND l.context_hash = e.context_hash
+                   AND l.split = 'heldout' ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1) AS live
+         FROM heldout_queries q JOIN evaluations e ON e.id = q.evaluation_id
+         WHERE q.personality_id = ? ORDER BY q.created_at, q.rowid`,
+      )
+      .all(personalityId);
+    return {
+      variants: this.variants(personalityId),
+      generations: generations.map((g) => ({
+        runId: g.run_id,
+        n: g.n,
+        costUsd: g.cost,
+        startedAt: g.at,
+      })),
+      heldout: heldout.map((h) => ({
+        queryId: h.id,
+        variantId: h.variant_id,
+        suiteVersion: h.suite_version,
+        wins: h.wins === 1,
+        createdAt: h.at,
+        contender: h.contender,
+        live: h.live,
+      })),
+    };
+  }
+
+  /** Every evaluation of one variant, oldest first (the detail panel's scores and cost). */
+  evaluationsOf(variantId: string): EvaluationRow[] {
+    return this.db
+      .prepare('SELECT * FROM evaluations WHERE variant_id = ? ORDER BY created_at, rowid')
+      .all(variantId)
+      .map(toEvaluation);
+  }
+
+  /** Runs of one personality, newest first. */
+  runs(personalityId: string): RunSummaryRow[] {
+    return this.db
+      .prepare(
+        `SELECT id, epoch_root_id, started_at, ended_at, stop_reason, cost_usd FROM runs
+         WHERE personality_id = ? ORDER BY started_at DESC, rowid DESC`,
+      )
+      .all(personalityId)
+      .map((r) => ({
+        id: r.id,
+        epochRootId: r.epoch_root_id,
+        startedAt: r.started_at,
+        endedAt: r.ended_at,
+        stopReason: r.stop_reason,
+        costUsd: r.cost_usd,
+      }));
   }
 }
 

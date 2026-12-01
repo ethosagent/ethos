@@ -149,6 +149,15 @@
     "eval.output",
     "eval.start"
   ],
+  "evolution": [
+    "evolution.diff",
+    "evolution.metrics",
+    "evolution.restore",
+    "evolution.send",
+    "evolution.status",
+    "evolution.tree",
+    "evolution.variant"
+  ],
   "evolver": [
     "evolver.configGet",
     "evolver.configUpdate",

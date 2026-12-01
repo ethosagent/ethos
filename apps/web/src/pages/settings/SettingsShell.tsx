@@ -33,6 +33,7 @@ import { rpc } from '../../rpc';
 import { CategoryRail } from './CategoryRail';
 import { buildConfigPatch, type SettingsRows } from './lib/build-config-patch';
 import type { ConfigUpdatePatch } from './lib/config-types';
+import { evolutionFormValues } from './lib/evolution-form';
 import { auxFormFromConfig, type FormShape } from './lib/form-shape';
 import { modelRegistryKeys } from './lib/model-registry';
 import { parseSettingsPath } from './lib/parse-settings-path';
@@ -227,6 +228,7 @@ export function SettingsShell() {
           dir: configQuery.data.backup.dir ?? '',
         },
         nightlyPass: { ...configQuery.data.nightlyPass },
+        evolution: evolutionFormValues(configQuery.data.evolution),
         weeklyDigest: { ...configQuery.data.weeklyDigest },
         modelCatalog: {
           enabled: configQuery.data.modelCatalog.enabled,

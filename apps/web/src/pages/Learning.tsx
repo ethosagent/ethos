@@ -36,7 +36,8 @@ import {
 import { type LearningRefusal, learningRefusal } from '../lib/learning-refusal';
 import { sessionOpenPath } from '../lib/workspaceRoutes';
 import { rpc } from '../rpc';
-import { DiffView, VariantFiles } from './learning/DiffView';
+import { DiffView } from './learning/DiffView';
+import { VariantReview } from './learning/VariantReview';
 
 // The Learning inbox (plan `trust-before-reach.md` Part 4, L-T9), built to the
 // mockup the user signed off on. Every proposed change to a skill or an
@@ -384,7 +385,7 @@ function CandidateDetail({ candidateId }: { candidateId: string }) {
           </div>
         ) : null}
         {candidate.kind === 'variant' ? (
-          <VariantFiles content={candidate.content} />
+          <VariantReview candidate={candidate} />
         ) : (
           <DiffView
             before={current.content}

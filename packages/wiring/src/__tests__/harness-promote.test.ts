@@ -94,6 +94,24 @@ async function setup() {
     },
     [],
   );
+  archive.recordEvaluation(
+    {
+      id: 'el',
+      variantId: plan.liveId,
+      contextHash: 'c',
+      split: 'heldout',
+      stage: 'heldout',
+      suiteVersion: 'v1',
+      n: 12,
+      meanScore: 0.5,
+      passes: 6,
+      verifiedShare: 0.8,
+      costUsd: 1,
+      stoppedBy: 'complete',
+      createdAt: NOW(),
+    },
+    [],
+  );
   archive.recordHeldoutQuery({
     id: 'q',
     personalityId: 'coder',
@@ -115,6 +133,7 @@ async function setup() {
       inbox,
       checks: { validate: async () => ({ ok: true }) },
       textChecks: evolutionTextChecks,
+      heldoutGate: { minDelta: 0.03, minVerifiedShare: 0, maxCostRatio: 1.25 },
       now: NOW,
     },
     childId,

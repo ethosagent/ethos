@@ -383,7 +383,7 @@ describe('runClimb', () => {
     expect(archive.quotaUsed('sage', 'v1')).toBe(1);
   });
 
-  it('a held-out result for the contender is reused, not re-queried', async () => {
+  it('a contender admitted in an earlier run is not re-queried', async () => {
     const { suite, calls } = stubSuite((v) => (soulHasExpr(v, 'Bee') ? 0.9 : 0.5));
     const { deps, archive } = setup(suite, [rewrite('Bee better.\n')]);
     await runClimb(deps, opts({ generations: 1 }));
@@ -391,7 +391,7 @@ describe('runClimb', () => {
     const again = await runClimb(deps, opts({ generations: 1 }));
     expect(calls.filter((c) => c.split === 'heldout')).toHaveLength(before);
     expect(archive.quotaUsed('sage', 'v1')).toBe(1);
-    expect(again.heldout?.wins).toBe(true);
+    expect(again.heldout).toBeNull();
   });
 
   it('a budget-stopped root evaluation does not set alpha', async () => {

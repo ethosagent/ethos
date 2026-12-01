@@ -9,6 +9,8 @@ import { rpc } from '../../rpc';
 import { ConfigEditor } from './ConfigEditor';
 import { IdentityEditor } from './IdentityEditor';
 import { InitiativesTab } from './InitiativesTab';
+import { LearningTab } from './LearningTab';
+import { LineageTab } from './LineageTab';
 import { PluginsAttachPanel } from './PluginsPanels';
 import { PersonalitySkillsPanel } from './SkillsPanels';
 import { ToolsetEditor } from './ToolsetPickers';
@@ -31,6 +33,8 @@ export type EditModalTabKey =
   | 'toolset'
   | 'execution'
   | 'initiatives'
+  | 'learning'
+  | 'lineage'
   | 'config'
   | 'soul'
   | 'skills'
@@ -146,6 +150,16 @@ export function EditModal({
               key: 'initiatives',
               label: 'Initiatives',
               children: <InitiativesTab id={id} onDirtyChange={reportDirty.initiatives} />,
+            },
+            {
+              key: 'learning',
+              label: 'Learning',
+              children: <LearningTab id={id} builtin={data.personality.builtin} />,
+            },
+            {
+              key: 'lineage',
+              label: 'Lineage',
+              children: <LineageTab id={id} />,
             },
             {
               key: 'config',

@@ -3,7 +3,21 @@
 
 // v2: partial index `idx_eval_train_complete` (the alpha lookups). The baseline creates it on an
 // existing v1 file (`migrate` always execs it), so no migration step is needed.
-export const EVOLUTION_ARCHIVE_VERSION = 2;
+// v3: `runs.tasks_path` / `runs.expected_path` (nullable): the eval suite files a run was given, so
+// `send` can re-resolve the suite a held-out win was measured on without `--tasks/--expected`. Existing
+// v2 files get the columns from `EVOLUTION_ARCHIVE_MIGRATIONS[3]`.
+export const EVOLUTION_ARCHIVE_VERSION = 3;
+
+export const EVOLUTION_ARCHIVE_MIGRATIONS: Record<
+  number,
+  (db: { exec(sql: string): void }) => void
+> = {
+  3: (db) => {
+    db.exec(
+      'ALTER TABLE runs ADD COLUMN tasks_path TEXT; ALTER TABLE runs ADD COLUMN expected_path TEXT;',
+    );
+  },
+};
 
 export const EVOLUTION_ARCHIVE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
@@ -11,7 +25,8 @@ CREATE TABLE IF NOT EXISTS runs (
   context_hash TEXT NOT NULL, seed INTEGER NOT NULL, config_json TEXT NOT NULL,
   started_at TEXT NOT NULL, ended_at TEXT, stop_reason TEXT
     CHECK (stop_reason IN ('generations','budget','patience','aborted','error') OR stop_reason IS NULL),
-  cost_usd REAL NOT NULL DEFAULT 0
+  cost_usd REAL NOT NULL DEFAULT 0,
+  tasks_path TEXT, expected_path TEXT
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS generations (

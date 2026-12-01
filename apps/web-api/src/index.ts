@@ -61,6 +61,7 @@ import { SessionsRepository } from './features/sessions/repository';
 import { SessionsService } from './features/sessions/service';
 import { buildShareFeature } from './features/share/wire';
 import { builtinRouteModules } from './lib/builtin-route-modules';
+import { buildEvolutionService } from './lib/evolution-service';
 import { buildInitiativesService } from './lib/initiatives-service';
 import { lateDelegate, lateFn } from './lib/late-slot';
 import { createPendingLoop } from './lib/pending-loop';
@@ -322,6 +323,8 @@ export interface CreateWebApiOptions {
    * answer `NOT_CONFIGURED`.
    */
   amendments?: AmendmentReader;
+  /** Composes a `Harness` for `evolution.*` (`ethos serve`); absent, those calls refuse `unavailable`. */
+  evolutionHarness?: import('./services/evolution.service').EvolutionHarnessFactory;
   /** The loop's initiative enablement cache; see lib/initiatives-service.ts. */
   initiativeEnablement?: Pick<import('@ethosagent/wiring').InitiativeEnablement, 'reload'>;
   /**
@@ -1013,14 +1016,10 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     ...(opts.contextAnatomyFn ? { contextAnatomy: opts.contextAnatomyFn } : {}),
   });
   const sharedMcpJsonStore = new McpJsonStore(storage);
-  // The learning review inbox (plan `trust-before-reach.md` Part 4, L-T8). One
-  // service for every human decision about a learned change: the `learning.*`
-  // RPCs AND the legacy procedures (`personalities.skillCandidate*`,
-  // `personalities.applyExpression`, `evolver.pending*`) decide through it, so
-  // the override rule and the `learning.*` audit rows have one owner
-  // (`LearningInbox`). The audit sink is the one outbox and tool approvals use:
-  // "what did a human let this agent do" is one question. The legacy queues are
-  // drained on first use, so a web-only deployment's inbox is not empty.
+  // The learning review inbox (plan `trust-before-reach.md` Part 4, L-T8): the one service every
+  // human decision about a learned change goes through (`learning.*` and the legacy procedures),
+  // so the override rule and the audit rows have one owner (`LearningInbox`). Legacy queues
+  // are drained on first use.
   const learningService = new LearningService({
     inbox: createLearningInbox({
       storage,
@@ -1032,10 +1031,10 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       ...(opts.learningReplay ? { replay: opts.learningReplay } : {}),
     }),
   });
-  // Self-amendments, read-only (D30): resolved per call, so the reader an
-  // onboarding boot installs through `bindAgentLoop` is picked up.
+  // Self-amendments, read-only (D30): resolved per call, so `bindAgentLoop`'s reader is picked up.
   const amendmentsService = new AmendmentsService(() => bound.amendments ?? opts.amendments);
   const initiativesService = buildInitiativesService(opts, storage);
+  const evolutionService = buildEvolutionService(opts, storage, learningService);
   const readConfigYaml = async () => {
     const src = await storage.read(join(opts.dataDir, 'config.yaml'));
     return src === null ? null : parseConfigYaml(src);
@@ -2192,6 +2191,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       learning: learningService,
       amendments: amendmentsService,
       initiatives: initiativesService,
+      evolution: evolutionService,
       calls: callsService,
       observedChats: observedChatsService,
       toolRegistry: opts.toolRegistry,

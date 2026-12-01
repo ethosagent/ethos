@@ -107,7 +107,7 @@ Harness evolution: a search over a personality's own SOUL.md, toolset and config
 | `evolution.heldout.perRun` | integer ≥ 1 | `2` | Contenders scored on the held-out set per run. |
 | `evolution.heldout.maxQueriesPerVersion` | integer ≥ 1 | `20` | Held-out queries allowed per suite version, so the held-out set is not worn out by repeated looks. |
 | `evolution.heldout.minDelta` | number 0 to 1 | `0.03` | Score a contender must beat the live version by on the held-out set. |
-| `evolution.heldout.minVerifiedShare` | number 0 to 1 | `0.7` | Share of held-out passes that must be verified. |
+| `evolution.heldout.minVerifiedShare` | number 0 to 1 | `0.7` | Share of held-out passes that must be verified. While held-out tasks have no verifier, no contender can win at the default; set `0` to allow unverified promotions (the inbox digest then says `unverified held-out`). Enforced by `wins` in `extensions/harness-evolution/src/heldout.ts`. |
 | `evolution.heldout.maxCostRatio` | number > 0 | `1.25` | Most the contender may cost per pass, as a multiple of the live version. |
 
 ```yaml

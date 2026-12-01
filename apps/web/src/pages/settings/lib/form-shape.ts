@@ -6,6 +6,7 @@
 // mint a second instance for these fields.
 
 import { type ConfigGetData, type ConfigUpdatePatch, strOrNull } from './config-types';
+import type { EvolutionFormValues } from './evolution-form';
 import type { SandboxFormValues } from './sandbox';
 import type { VoiceTelephonyFormValues } from './voice-telephony';
 
@@ -168,6 +169,8 @@ export interface FormShape extends VoiceTelephonyFormValues {
    *  default applies; `dir` blank = `<ethosDir>/backups`, computed in code. */
   backup: { enabled: boolean; cron: string; scope: string[]; keep: number | null; dir: string };
   nightlyPass: { enabled: boolean; cron: string };
+  /** `evolution.*` except `personalities` (the editor switch writes that); see `evolution-form.ts`. */
+  evolution: EvolutionFormValues;
   weeklyDigest: { enabled: boolean; cron: string; recipients: string[] };
   modelCatalog: { enabled: boolean; url: string; ttlHours: number | null };
   logsRotation: { enabled: boolean; maxBytes: number | null; maxFiles: number | null };

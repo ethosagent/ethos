@@ -1,15 +1,18 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type {
-  EvalSuitePort,
-  InboxVariantView,
-  VariantInboxPort,
-  VariantSubmission,
+import {
+  EVOLUTION_DB_RELATIVE,
+  type EvalSuitePort,
+  type InboxVariantView,
+  SQLiteEvolutionArchive,
+  type VariantInboxPort,
+  type VariantSubmission,
 } from '@ethosagent/harness-evolution';
 import { serializeLivingSoul } from '@ethosagent/personalities';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { acquireEvolutionLock } from '../evolution';
 import { createHarness, type HarnessDeps } from '../harness';
 
 // Plan 05 Task C5, the facade behind `ethos harness ...`: opt-in gates, init, climb (stubbed
@@ -273,8 +276,14 @@ describe('createHarness send / restore / reconcile', () => {
       });
     },
   };
+  // This suite has no verifier, so the win needs `minVerifiedShare: 0` (the v0 "unverified" posture).
+  const unverifiedOk = { ...settings, heldout: { ...settings.heldout, minVerifiedShare: 0 } };
   const withWin = (inbox: VariantInboxPort) =>
-    deps({ inbox, overrides: { ...deps().overrides, suite: () => tenHeldout } });
+    deps({
+      inbox,
+      settings: unverifiedOk,
+      overrides: { ...deps().overrides, suite: () => tenHeldout },
+    });
 
   it('send submits the climb winner (it holds a recorded held-out win) and never touches live files', async () => {
     const inbox = new FakeInbox();
@@ -287,6 +296,7 @@ describe('createHarness send / restore / reconcile', () => {
       'ethos learning approve c-1 --override "held-out win recorded by ethos harness"',
     );
     expect(inbox.submitted[0]?.evidenceRef).toContain(`:${childId}`);
+    expect(inbox.submitted[0]?.digest).toContain('unverified held-out');
     expect(readFileSync(join(dir, 'SOUL.md'), 'utf8')).toBe(SOUL);
     await expect(h.send(childId, req)).rejects.toMatchObject({ code: 'INVALID_INPUT' });
     h.close();
@@ -338,10 +348,72 @@ describe('createHarness send / restore / reconcile', () => {
       `ethos learning approve c-1 --override "restore ancestor ${run.rootId}"`,
     );
     expect(inbox.submitted[0]?.evidenceRef).toBe(`restore:${run.rootId}`);
+    expect(inbox.submitted[0]?.submitter).toBeUndefined();
     await expect(h.restore('other', run.rootId)).rejects.toMatchObject({
       code: 'PERSONALITY_NOT_FOUND',
     });
     h.close();
+  });
+
+  it('send without suite paths resolves them from the run that recorded the win; a run without paths is no_suite', async () => {
+    const inbox = new FakeInbox();
+    const h = createHarness(withWin(inbox));
+    const run = await h.climb('coder', {
+      ...req,
+      tasksPath: '/x/tasks.jsonl',
+      expectedPath: '/x/exp.jsonl',
+    });
+    const childId = run.generations[0]?.childId ?? '';
+    await expect(h.send(childId)).resolves.toMatchObject({ candidateId: 'c-1' });
+    h.close();
+
+    const bare = createHarness(withWin(new FakeInbox()));
+    // A run recorded without suite paths (a test seam, or a run from before archive v3).
+    const a = new SQLiteEvolutionArchive(join(home, EVOLUTION_DB_RELATIVE));
+    a.database.exec('UPDATE runs SET tasks_path = NULL, expected_path = NULL');
+    a.close();
+    await expect(bare.send(childId)).rejects.toMatchObject({
+      code: 'CONFIG_MISSING',
+      details: { refusal: 'no_suite' },
+    });
+    bare.close();
+  });
+
+  it('restore carries the submitter origin and actor; the CLI passes none', async () => {
+    const inbox = new FakeInbox();
+    const h = createHarness(withWin(inbox));
+    const run = await h.climb('coder', req);
+    const childId = run.generations[0]?.childId ?? '';
+    writeFileSync(join(dir, 'SOUL.md'), (await h.diff(childId)).files[0]?.after ?? '');
+    await h.restore('coder', run.rootId, { origin: 'web', actor: 'web' });
+    expect(inbox.submitted[0]?.submitter).toEqual({ origin: 'web', actor: 'web' });
+    h.close();
+  });
+
+  it('typed refusals: diff with no parent, a variant of another personality, a malformed constitution', async () => {
+    const inbox = new FakeInbox();
+    const h = createHarness(withWin(inbox));
+    const run = await h.climb('coder', req);
+    await expect(h.diff(run.rootId)).rejects.toMatchObject({ details: { refusal: 'no_parent' } });
+    h.close();
+    const other = createHarness({
+      ...withWin(inbox),
+      personalityKind: async () => 'user',
+      settings: { ...unverifiedOk, personalities: ['coder', 'other'] },
+    });
+    await expect(other.restore('other', run.rootId)).rejects.toMatchObject({
+      details: { refusal: 'variant_mismatch' },
+    });
+    other.close();
+
+    writeFileSync(join(home, 'constitution.yaml'), 'rules: [unterminated');
+    const { checks: _drop, ...noChecks } = deps({ inbox }).overrides ?? {};
+    const bad = createHarness({ ...withWin(inbox), overrides: noChecks });
+    await expect(bad.restore('coder', run.rootId)).rejects.toMatchObject({
+      code: 'CONFIG_INVALID',
+      details: { refusal: 'config_invalid' },
+    });
+    bad.close();
   });
 
   it('every command reconciles the archive from the inbox first', async () => {
@@ -365,6 +437,49 @@ describe('createHarness send / restore / reconcile', () => {
       promotionState: 'promoted',
       live: true,
     });
+    h.close();
+  });
+});
+
+// Plan 05 Task E5: `run` over the same composition as `climb`.
+describe('createHarness run', () => {
+  const req = { tasksPath: 'u', expectedPath: 'u', generations: 1, seed: 11 };
+
+  it('runs the open-ended loop through the gate and never submits to the inbox (O1)', async () => {
+    const submitted: unknown[] = [];
+    const inbox: VariantInboxPort = {
+      submit: async (s) => {
+        submitted.push(s);
+        return { candidateId: 'c-1' };
+      },
+      list: async () => [],
+    };
+    const h = createHarness(deps({ inbox }));
+    const r = await h.run('coder', req);
+    expect(r.generations[0]).toMatchObject({ outcome: 'admitted', reason: 'better' });
+    // childrenPerGeneration 2 with a constant mutator: the second child is a dedupe hit.
+    expect(r.generations.map((g) => g.outcome)).toEqual(['admitted', 'dedupe']);
+    expect(submitted).toEqual([]);
+    expect(readFileSync(join(dir, 'SOUL.md'), 'utf8')).toBe(SOUL);
+    h.close();
+  });
+
+  it('is gated like every method', async () => {
+    const h = createHarness(deps({ settings: { ...settings, personalities: ['other'] } }));
+    await expect(h.run('coder', req)).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    h.close();
+  });
+
+  it('second concurrent run refuses with the holder pid', async () => {
+    const held = await acquireEvolutionLock(home, 'coder');
+    expect(held).not.toBeNull();
+    const h = createHarness(deps());
+    await expect(h.run('coder', req)).rejects.toMatchObject({
+      code: 'JOB_LOCK_FAILED',
+      cause: expect.stringContaining(`pid ${process.pid}`),
+    });
+    await held?.release();
+    await expect(h.run('coder', req)).resolves.toMatchObject({ personalityId: 'coder' });
     h.close();
   });
 });

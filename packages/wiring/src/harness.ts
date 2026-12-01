@@ -1,4 +1,4 @@
-// The composition behind `ethos harness init | climb | status | tree | show | diff` (plan 05 Task C5).
+// The composition behind `ethos harness init | climb | run | status | tree | show | diff` (plan 05 Tasks C5, E5).
 //
 // `@ethosagent/harness-evolution` is an engine over ports; this file binds every port: the archive
 // (`SQLiteEvolutionArchive`), variant blobs (`FsContentStore`), the eval source (`JsonlSplitSource`
@@ -29,9 +29,11 @@ import type { AgentLoop } from '@ethosagent/core';
 import {
   type ClimbSummary,
   type ContextParts,
+  computeMetrics,
   contextHashes,
   EVOLUTION_DB_RELATIVE,
   type EvalSuitePort,
+  type EvolutionMetrics,
   insertRoot,
   JsonlSplitSource,
   type Mutator,
@@ -39,8 +41,10 @@ import {
   planRoot,
   reconcilePromotions,
   runClimb,
+  runEvolution,
   type SendResult,
   SQLiteEvolutionArchive,
+  type Submitter,
   submitContender,
   submitRestore,
   VariantBlobs,
@@ -54,7 +58,7 @@ import { createPersonalityRegistry } from '@ethosagent/personalities';
 import { createVariantMutator } from '@ethosagent/skill-evolver';
 import { EthosError, type LLMProvider, type Logger, type Storage } from '@ethosagent/types';
 import {
-  acquireEvolutionLock,
+  acquireEvolutionLockOrHolder,
   buildVariantChecks,
   createLivePersonalityReader,
   createVariantEvalRunnerFactory,
@@ -66,8 +70,14 @@ import {
   trackLlmCost,
 } from './evolution';
 import {
+  type DetailView,
   type DiffView,
+  detailView,
   diffView,
+  type LineageNode,
+  lineageView,
+  type OverviewView,
+  overviewView,
   type ShowView,
   type StatusView,
   showView,
@@ -182,6 +192,11 @@ export interface ClimbRequest {
   signal?: AbortSignal;
 }
 
+/** `ethos harness run`: a climb request plus the PRNG seed stored on the run row (D8). */
+export interface RunRequest extends ClimbRequest {
+  seed?: number;
+}
+
 /** The eval suite files `send` hashes today's context from, exactly as `climb` does. */
 export interface SendRequest {
   tasksPath: string;
@@ -202,18 +217,42 @@ export interface Harness {
     personalityId: string,
   ): Promise<{ personalityId: string; rootId: string; epoch: number; created: boolean }>;
   climb(personalityId: string, req: ClimbRequest): Promise<ClimbSummary>;
+  /**
+   * The open-ended run (Task E5): DGM parent selection, staged evaluation, admission, held-out at
+   * the end. Never submits to the inbox (O1): `send` is explicit.
+   */
+  run(personalityId: string, req: RunRequest): Promise<ClimbSummary>;
   status(personalityId: string): Promise<StatusView>;
   tree(personalityId: string): Promise<{ personalityId: string; nodes: TreeNode[] }>;
   show(idOrPrefix: string): Promise<ShowView>;
-  /** Submit a held-out winner to the inbox (D12/D13). Refuses without a recorded win. */
-  send(idOrPrefix: string, req: SendRequest): Promise<HarnessSubmission>;
-  /** Submit a root/admitted variant of `personalityId` as a restore candidate (D20). */
-  restore(personalityId: string, idOrPrefix: string): Promise<HarnessSubmission>;
+  /**
+   * Submit a held-out winner to the inbox (D12/D13). Refuses without a recorded win. Without `req`
+   * the suite is the one the run that recorded the win was given (`runs.tasks_path`); `no_suite`
+   * when that run stored none or its files are gone.
+   */
+  send(idOrPrefix: string, req?: SendRequest): Promise<HarnessSubmission>;
+  /**
+   * Submit a root/admitted variant of `personalityId` as a restore candidate (D20). `submitter` is
+   * who is asking (the web passes `{ origin: 'web', actor: 'web' }`); the CLI passes none.
+   */
+  restore(
+    personalityId: string,
+    idOrPrefix: string,
+    submitter?: Submitter,
+  ): Promise<HarnessSubmission>;
   diff(idOrPrefix: string, otherIdOrPrefix?: string): Promise<DiffView>;
+  /** `ethos harness metrics` and `evolution.metrics` (plan 05 Task F1). Read-only. */
+  metrics(personalityId: string): Promise<EvolutionMetrics>;
+  /** `evolution.status`: the live pointer, the runs and the held-out quota. Read-only. */
+  overview(personalityId: string): Promise<OverviewView>;
+  /** `evolution.tree`: the tree with children, op rationale and held-out score. Read-only. */
+  lineage(personalityId: string): Promise<{ personalityId: string; nodes: LineageNode[] }>;
+  /** `evolution.variant`: one variant with its evaluations. Read-only. */
+  detail(idOrPrefix: string): Promise<DetailView>;
   close(): void;
 }
 
-export type { DiffView, ShowView, StatusView, TreeNode };
+export type { DetailView, DiffView, LineageNode, OverviewView, ShowView, StatusView, TreeNode };
 
 const MIN_PREFIX = 6;
 
@@ -292,6 +331,7 @@ export function createHarness(deps: HarnessDeps): Harness {
         code: 'CONFIG_INVALID',
         cause: `The constitution is malformed: ${built.error}`,
         action: 'Fix ~/.ethos/constitution.yaml (see safe-mode docs), then retry.',
+        details: { refusal: 'config_invalid' },
       });
     }
     return built.checks;
@@ -316,6 +356,11 @@ export function createHarness(deps: HarnessDeps): Harness {
       inbox: deps.inbox,
       checks: withChecks ? await buildChecks() : { validate: async () => ({ ok: true }) },
       textChecks: evolutionTextChecks,
+      heldoutGate: {
+        minDelta: deps.settings.heldout.minDelta,
+        minVerifiedShare: deps.settings.heldout.minVerifiedShare,
+        maxCostRatio: deps.settings.heldout.maxCostRatio,
+      },
     };
   }
 
@@ -364,6 +409,8 @@ export function createHarness(deps: HarnessDeps): Harness {
         code: 'INVALID_INPUT',
         cause: r.reason,
         action: 'See `ethos harness show <variant>` and `ethos harness tree <personality>`.',
+        // The web RPC maps this to its 404/409 (apps/web-api evolution.service.ts); the CLI ignores it.
+        details: { refusal: r.code },
       });
     }
     return {
@@ -396,8 +443,114 @@ export function createHarness(deps: HarnessDeps): Harness {
         matches.length > 1
           ? `Variant prefix "${idOrPrefix}" matches more than one variant.`
           : `No variant matches "${idOrPrefix}".`,
+      details: { refusal: matches.length > 1 ? 'ambiguous_variant' : 'variant_not_found' },
       action: `Use a longer id (at least ${MIN_PREFIX} characters); see \`ethos harness tree <personality>\`.`,
     });
+  }
+
+  /** `climb` (v0 greedy) and `run` (v1 open-ended) share the composition; only the engine entry differs. */
+  async function search(
+    kind: 'climb' | 'run',
+    personalityId: string,
+    req: RunRequest,
+  ): Promise<ClimbSummary> {
+    const { archive: a, blobs: b } = await begin({ personalityId });
+    const s = deps.settings;
+    const runKey = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const override = deps.overrides?.mutator;
+    const llm = override ? null : await deps.createLLM();
+    const tracked = llm ? trackLlmCost(llm) : null;
+    const readLive = createLivePersonalityReader({ storage, dataDir });
+    const suite = makeSuite(personalityId, req, runKey, llm);
+    const loopFactory: VariantLoopFactory<AgentLoop> =
+      deps.overrides?.loopFactory ??
+      (async (variant) => {
+        const handle = await createVariantLoop(deps.wiringConfig, variant, {
+          dataDir,
+          workingDir: deps.workingDir,
+        });
+        return { loop: handle.loop, runOptions: handle.runOptions, dispose: handle.dispose };
+      });
+    const checks = await buildChecks();
+    // `tracked` is null exactly when a test seam supplied the mutator.
+    const mutator = tracked
+      ? createVariantMutator(tracked.llm, {
+          ...(s.mutatorModel ? { modelOverride: s.mutatorModel } : {}),
+          ...(req.signal ? { abortSignal: req.signal } : {}),
+          onRefusal: (r) => deps.log.warn('harness: mutator refusal', { code: r.code }),
+          onError: (err) => deps.log.warn('harness: mutator error', { err: String(err) }),
+        })
+      : override;
+    if (!mutator) {
+      throw new EthosError({
+        code: 'NOT_CONFIGURED',
+        cause: 'No mutator is available for harness evolution.',
+        action: 'Configure a provider so `climb` can propose variants.',
+      });
+    }
+
+    // One attempt, no queue: a live holder is named by pid (plan 05 Task E5).
+    const lockFor = async (pid: string) => {
+      const r = await acquireEvolutionLockOrHolder(dataDir, pid);
+      if ('release' in r) return r;
+      throw new EthosError({
+        code: 'JOB_LOCK_FAILED',
+        cause: `Another harness run (pid ${r.heldBy ?? 'unknown'}) holds the evolution lock for "${pid}".`,
+        action: 'Wait for it to finish, or check `ethos harness status`.',
+      });
+    };
+
+    // D17: scores are comparable only under equal models and scorer; both feed the context hash.
+    const context = await contextPartsFor(personalityId);
+    try {
+      const engineDeps = {
+        archive: a,
+        blobs: b,
+        suite,
+        loopFactory,
+        mutator,
+        checks,
+        textChecks: evolutionTextChecks,
+        redact: evolutionRedact,
+        readLive,
+        context,
+        acquireLock: lockFor,
+        ...(tracked ? { mutatorCostUsd: () => tracked.costUsd() } : {}),
+        onError: (err: unknown) => deps.log.warn('harness: engine error', { err: String(err) }),
+      };
+      const common = {
+        personalityId,
+        generations: req.generations ?? s.maxGenerations,
+        maxCostUsdPerRun: req.budgetUsd ?? s.maxCostUsdPerRun,
+        maxCostUsdPerGeneration: Math.min(
+          s.maxCostUsdPerGeneration,
+          req.budgetUsd ?? Number.POSITIVE_INFINITY,
+        ),
+        suite: { tasksPath: req.tasksPath, expectedPath: req.expectedPath },
+        maxTrainTasks: s.maxTrainTasks,
+        patience: s.patience,
+        heldoutMinDelta: s.heldout.minDelta,
+        heldoutMinVerifiedShare: s.heldout.minVerifiedShare,
+        heldoutMaxCostRatio: s.heldout.maxCostRatio,
+        maxHeldoutQueriesPerVersion: s.heldout.maxQueriesPerVersion,
+        ...(req.seed !== undefined ? { seed: req.seed } : {}),
+        ...(req.signal ? { signal: req.signal } : {}),
+      };
+      return kind === 'climb'
+        ? await runClimb(engineDeps, common)
+        : await runEvolution(engineDeps, {
+            ...common,
+            childrenPerGeneration: s.childrenPerGeneration,
+            smokeTasks: s.smokeTasks,
+            heldoutPerRun: s.heldout.perRun,
+          });
+    } finally {
+      try {
+        await storage.remove(evolutionScratchDir(dataDir, runKey), { recursive: true });
+      } catch (err) {
+        deps.log.warn('harness: scratch cleanup failed', { err: String(err) });
+      }
+    }
   }
 
   return {
@@ -414,84 +567,9 @@ export function createHarness(deps: HarnessDeps): Harness {
       return { personalityId, rootId: plan.liveId, epoch: plan.epoch, created: !plan.existed };
     },
 
-    async climb(personalityId, req) {
-      const { archive: a, blobs: b } = await begin({ personalityId });
-      const s = deps.settings;
-      const runKey = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-      const override = deps.overrides?.mutator;
-      const llm = override ? null : await deps.createLLM();
-      const tracked = llm ? trackLlmCost(llm) : null;
-      const readLive = createLivePersonalityReader({ storage, dataDir });
-      const suite = makeSuite(personalityId, req, runKey, llm);
-      const loopFactory: VariantLoopFactory<AgentLoop> =
-        deps.overrides?.loopFactory ??
-        (async (variant) => {
-          const handle = await createVariantLoop(deps.wiringConfig, variant, {
-            dataDir,
-            workingDir: deps.workingDir,
-          });
-          return { loop: handle.loop, runOptions: handle.runOptions, dispose: handle.dispose };
-        });
-      const checks = await buildChecks();
-      // `tracked` is null exactly when a test seam supplied the mutator.
-      const mutator = tracked
-        ? createVariantMutator(tracked.llm, {
-            ...(s.mutatorModel ? { modelOverride: s.mutatorModel } : {}),
-            ...(req.signal ? { abortSignal: req.signal } : {}),
-            onRefusal: (r) => deps.log.warn('harness: mutator refusal', { code: r.code }),
-            onError: (err) => deps.log.warn('harness: mutator error', { err: String(err) }),
-          })
-        : override;
-      if (!mutator) {
-        throw new EthosError({
-          code: 'NOT_CONFIGURED',
-          cause: 'No mutator is available for harness evolution.',
-          action: 'Configure a provider so `climb` can propose variants.',
-        });
-      }
+    climb: (personalityId, req) => search('climb', personalityId, req),
 
-      // D17: scores are comparable only under equal models and scorer; both feed the context hash.
-      const context = await contextPartsFor(personalityId);
-      try {
-        return await runClimb(
-          {
-            archive: a,
-            blobs: b,
-            suite,
-            loopFactory,
-            mutator,
-            checks,
-            textChecks: evolutionTextChecks,
-            redact: evolutionRedact,
-            readLive,
-            context,
-            acquireLock: (pid) => acquireEvolutionLock(dataDir, pid),
-            ...(tracked ? { mutatorCostUsd: () => tracked.costUsd() } : {}),
-            onError: (err) => deps.log.warn('harness: engine error', { err: String(err) }),
-          },
-          {
-            personalityId,
-            generations: req.generations ?? s.maxGenerations,
-            maxCostUsdPerRun: req.budgetUsd ?? s.maxCostUsdPerRun,
-            maxCostUsdPerGeneration: Math.min(
-              s.maxCostUsdPerGeneration,
-              req.budgetUsd ?? Number.POSITIVE_INFINITY,
-            ),
-            maxTrainTasks: s.maxTrainTasks,
-            patience: s.patience,
-            heldoutMinDelta: s.heldout.minDelta,
-            maxHeldoutQueriesPerVersion: s.heldout.maxQueriesPerVersion,
-            ...(req.signal ? { signal: req.signal } : {}),
-          },
-        );
-      } finally {
-        try {
-          await storage.remove(evolutionScratchDir(dataDir, runKey), { recursive: true });
-        } catch (err) {
-          deps.log.warn('harness: scratch cleanup failed', { err: String(err) });
-        }
-      }
-    },
+    run: (personalityId, req) => search('run', personalityId, req),
 
     async status(personalityId) {
       const { archive: a } = await begin({ personalityId });
@@ -511,12 +589,14 @@ export function createHarness(deps: HarnessDeps): Harness {
     async send(idOrPrefix, req) {
       const { archive: a, blobs: b, variant } = await begin({ variantId: idOrPrefix });
       const pid = variant.personalityId;
-      const ref = await makeSuite(pid, req, 'send', null).resolve(pid);
+      const paths = req ?? a.suitePathsFor(variant.id);
+      const ref = paths === null ? null : await makeSuite(pid, paths, 'send', null).resolve(pid);
       if (ref === null) {
         throw new EthosError({
           code: 'CONFIG_MISSING',
-          cause: `No eval suite found for "${pid}".`,
+          cause: `No eval suite found for "${pid}"${paths === null ? ': the run that recorded the win stored no suite paths' : ''}.`,
           action: 'Pass --tasks and --expected: the win is checked against the current suite.',
+          details: { refusal: 'no_suite' },
         });
       }
       const current = {
@@ -531,7 +611,7 @@ export function createHarness(deps: HarnessDeps): Harness {
       );
     },
 
-    async restore(personalityId, idOrPrefix) {
+    async restore(personalityId, idOrPrefix, submitter) {
       const { archive: a, blobs: b } = await begin({ personalityId });
       const variant = resolveVariant(a, idOrPrefix);
       if (variant.personalityId !== personalityId) {
@@ -539,9 +619,10 @@ export function createHarness(deps: HarnessDeps): Harness {
           code: 'INVALID_INPUT',
           cause: `Variant ${variant.id.slice(0, 12)} belongs to "${variant.personalityId}", not "${personalityId}".`,
           action: `Use \`ethos harness restore ${variant.personalityId} ${variant.id.slice(0, 12)}\`.`,
+          details: { refusal: 'variant_mismatch' },
         });
       }
-      const r = await submitRestore(await promotionDeps(a, b, true), variant.id);
+      const r = await submitRestore(await promotionDeps(a, b, true), variant.id, submitter);
       return submission(
         r,
         (cid) => `ethos learning approve ${cid} --override "restore ancestor ${variant.id}"`,
@@ -560,9 +641,32 @@ export function createHarness(deps: HarnessDeps): Harness {
           code: 'INVALID_INPUT',
           cause: `Variant ${right.id.slice(0, 12)} has no parent to compare with.`,
           action: 'Pass a second variant: `ethos harness diff <a> <b>`.',
+          details: { refusal: 'no_parent' },
         });
       }
       return diffView(b, left, right);
+    },
+
+    async metrics(personalityId) {
+      const { archive: a } = await begin({ personalityId });
+      return computeMetrics(a.metricsInput(personalityId), {
+        maxQueriesPerVersion: deps.settings.heldout.maxQueriesPerVersion,
+      });
+    },
+
+    async overview(personalityId) {
+      const { archive: a } = await begin({ personalityId });
+      return overviewView(a, personalityId, deps.settings.heldout.maxQueriesPerVersion);
+    },
+
+    async lineage(personalityId) {
+      const { archive: a } = await begin({ personalityId });
+      return lineageView(a, personalityId);
+    },
+
+    async detail(idOrPrefix) {
+      const { archive: a, variant } = await begin({ variantId: idOrPrefix });
+      return detailView(a, variant);
     },
 
     close() {

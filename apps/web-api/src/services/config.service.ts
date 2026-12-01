@@ -30,6 +30,7 @@ import {
   WEBHOOK_MODELLED_FIELDS,
 } from './config/constants';
 import { readDesktop, setDesktop } from './config/desktop';
+import { readEvolution, setEvolution } from './config/evolution';
 import {
   readExecutionDocker,
   readExecutionSsh,
@@ -399,6 +400,7 @@ export class ConfigService {
         keep: passNumOrNull(p, 'backup.keep'),
         dir: passStr(p, 'backup.dir'),
       },
+      evolution: readEvolution(p),
       nightlyPass: {
         enabled: passBool(p, 'nightlyPass.enabled', false),
         cron: p['nightlyPass.cron'] || '0 3 * * *',
@@ -575,11 +577,9 @@ export class ConfigService {
     if (cleaned.apiKey !== undefined && cleaned.apiKey === '') delete cleaned.apiKey;
     delete cleaned.providersVersion;
 
-    // A `providers` list is checked FIRST, before any write below — a stale or
-    // malformed one must leave the file and the vault exactly as they were.
-    // The same version is re-checked inside the repository's write lock
-    // (`ConfigRepository.update`), which closes the window between this read
-    // and that write.
+    // A `providers` list is checked FIRST, before any write below — a stale or malformed one
+    // must leave the file and the vault as they were. The version is re-checked inside the
+    // repository's write lock (`ConfigRepository.update`), closing the window to that write.
     const before = await this.opts.config.read();
     if (patch.providers !== undefined) {
       assertProviderRows(patch.providers, patch.providersVersion);
@@ -651,12 +651,10 @@ export class ConfigService {
       delete cleaned[spec.field];
     }
 
-    // Settings-page passthrough groups. Bounds are validated (mirroring
-    // packages/config's parse validation) so a direct — non-RPC — caller
-    // can't persist values the CLI loader would reject or drop.
+    // Settings-page passthrough groups: bounds validated like packages/config's parse, so a
+    // direct caller can't persist what the loader rejects. Scalars: undefined = unchanged;
+    // null or '' = delete the key (default applies again); else stringify and set.
     validateSettingsPatch(patch);
-    // Scalars: undefined = leave unchanged; null (or '') = delete the key so
-    // the built-in default applies again; anything else = stringify and set.
     const deleteKeys: string[] = [];
     const set = (key: string, v: string | number | boolean | null | undefined): void => {
       if (v === undefined) return;
@@ -756,6 +754,7 @@ export class ConfigService {
       set('backup.keep', patch.backup.keep);
       set('backup.dir', patch.backup.dir);
     }
+    if (patch.evolution) setEvolution(set, setList, patch.evolution);
     if (patch.nightlyPass) {
       set('nightlyPass.enabled', patch.nightlyPass.enabled);
       set('nightlyPass.cron', patch.nightlyPass.cron);

@@ -14,6 +14,7 @@ import {
   type LearningInboxRefusal,
   type LearningInboxResult,
   type ReplayReport,
+  variantViewOf,
 } from '@ethosagent/wiring';
 
 // The web half of the learning review inbox (plan `trust-before-reach.md`
@@ -238,6 +239,7 @@ export function toCandidateView(c: LearningCandidate): LearningCandidateView {
       ref: c.evidence.ref,
     },
     targetCaseIds: [...c.targetCaseIds],
+    ...(c.kind === 'variant' ? variantViewOf(c.content) : { files: [], variant: null }),
     status: c.status,
     verdict: c.verdict,
     submittedAt: c.submittedAt,

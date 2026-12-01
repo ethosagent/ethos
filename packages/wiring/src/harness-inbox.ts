@@ -14,6 +14,31 @@ import {
 } from '@ethosagent/learning-inbox';
 import type { Storage } from '@ethosagent/types';
 
+export interface VariantCandidateView {
+  files: Array<{ rel: string; action: 'write' | 'remove' }>;
+  variant: {
+    variantId: string;
+    baseVariantId: string | null;
+    heldout: {
+      contender: number;
+      live: number;
+      n: number;
+      verifiedShare: number;
+      costPerPass: number;
+    } | null;
+  } | null;
+}
+
+/** What the web inbox shows of a `variant` candidate's content (`toCandidateView`); empty when unparseable. */
+export function variantViewOf(content: string): VariantCandidateView {
+  const c = parseVariantContent(content);
+  if (!c) return { files: [], variant: null };
+  return {
+    files: c.files.map((f) => ({ rel: f.rel, action: f.action })),
+    variant: { variantId: c.variantId, baseVariantId: c.baseVariantId, heldout: c.heldout },
+  };
+}
+
 export function createVariantInbox(deps: { storage: Storage; dataDir: string }): VariantInboxPort {
   const { storage, dataDir } = deps;
   return {
@@ -22,7 +47,7 @@ export function createVariantInbox(deps: { storage: Storage; dataDir: string }):
         kind: 'variant',
         op: 'update',
         personalityId: s.personalityId,
-        origin: 'evolution',
+        origin: s.submitter?.origin ?? 'evolution',
         destination: s.destination,
         content: serializeVariantContent({
           variantId: s.variantId,
@@ -33,7 +58,7 @@ export function createVariantInbox(deps: { storage: Storage; dataDir: string }):
           op: s.op,
         }),
         evidence: { ref: s.evidenceRef, digest: s.digest },
-        actor: 'harness',
+        actor: s.submitter?.actor ?? 'harness',
       });
       return { candidateId: candidate.id };
     },

@@ -147,6 +147,9 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       // the kill switch. Per-personality settings live on the personality's
       // Initiatives tab.
       section('initiatives', 'initiatives'),
+      // Harness evolution: the search budget and held-out gate. Per-personality opt-in lives on the
+      // personality editor's Learning tab, not here.
+      section('evolution', 'Evolution'),
     ],
   },
   {
