@@ -4,6 +4,7 @@ import type {
   LearningCandidateView,
 } from '@ethosagent/web-contracts';
 import { EVOLUTION_REFUSAL_CODES } from '@ethosagent/web-contracts';
+import { formatScore } from './learning';
 
 // Pure derivations behind the Lineage tab, the Learning tab's evolution switch and the inbox's variant
 // view (plan 05 Tasks F3, F4). No React, no fetching: the same split `learning.ts` uses.
@@ -48,14 +49,15 @@ export function nodeBadge(
   }
 }
 
-const score = (n: number | null): string => (n === null ? '—' : n.toFixed(2));
-
 /** `train 0.62 · held-out 0.70`: the two chips beside a node. */
 export function scoreChips(n: Pick<EvolutionTreeNode, 'alphaTrain' | 'alphaHeldout'>): {
   train: string;
   heldout: string;
 } {
-  return { train: `train ${score(n.alphaTrain)}`, heldout: `held-out ${score(n.alphaHeldout)}` };
+  return {
+    train: `train ${formatScore(n.alphaTrain)}`,
+    heldout: `held-out ${formatScore(n.alphaHeldout)}`,
+  };
 }
 
 /** Ancestors of the live variant, the epoch roots, and variants that were promoted before (D20). */
@@ -106,6 +108,7 @@ export function canSend(
 }
 
 const REFUSAL_TEXT: Record<EvolutionRefusalCode, string> = {
+  not_found: 'Not found.',
   evolution_disabled: 'Harness evolution is off. Turn it on in Settings, Automation, Evolution.',
   not_opted_in:
     'This personality is not opted in. Use Evolve this personality on its Learning tab.',

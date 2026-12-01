@@ -71,9 +71,15 @@ export function layoutLineage(input: readonly LayoutInput[]): Layout {
   }
 
   const nodes = input.flatMap((n) => placed.get(n.id) ?? []);
+  let maxX = -1;
+  let maxY = -1;
+  for (const n of nodes) {
+    if (n.x > maxX) maxX = n.x;
+    if (n.y > maxY) maxY = n.y;
+  }
   return {
     nodes,
-    width: nodes.length === 0 ? 0 : Math.max(...nodes.map((n) => n.x)) + 1,
-    height: nodes.length === 0 ? 0 : Math.max(...nodes.map((n) => n.y)) + 1,
+    width: nodes.length === 0 ? 0 : maxX + 1,
+    height: nodes.length === 0 ? 0 : maxY + 1,
   };
 }

@@ -1,4 +1,5 @@
 import type { EvolutionTreeNode } from '@ethosagent/web-contracts';
+import { memo, useMemo } from 'react';
 import { nodeBadge, scoreChips } from '../../lib/evolution';
 import { layoutLineage } from '../../lib/lineage-layout';
 
@@ -12,7 +13,7 @@ const NODE_W = 148;
 const NODE_H = 56;
 const PAD = 12;
 
-export function LineageTree({
+export const LineageTree = memo(function LineageTree({
   nodes,
   selectedId,
   onSelect,
@@ -21,11 +22,11 @@ export function LineageTree({
   selectedId: string | null;
   onSelect: (id: string) => void;
 }) {
-  const layout = layoutLineage(nodes);
-  const at = new Map(layout.nodes.map((p) => [p.id, p]));
+  const layout = useMemo(() => layoutLineage(nodes), [nodes]);
+  const at = useMemo(() => new Map(layout.nodes.map((p) => [p.id, p])), [layout]);
   const px = (x: number): number => PAD + x * CELL_W;
   const py = (y: number): number => PAD + y * CELL_H;
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
   return (
     <svg
@@ -92,4 +93,4 @@ export function LineageTree({
       })}
     </svg>
   );
-}
+});

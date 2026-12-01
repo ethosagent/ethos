@@ -11,6 +11,7 @@
 //   - reproducible ... `mulberry32` seeded by a sha256 of (run seed, generation); "seeded sampling is reproducible".
 
 import { createHash } from 'node:crypto';
+import { median } from './climb-support';
 import type { EligibleVariant } from './store';
 
 const LAMBDA = 10;
@@ -36,20 +37,13 @@ function rngFor(seed: number, generation: number): () => number {
   return mulberry32(hashSeed(`${seed}:${generation}`));
 }
 
-function median(xs: readonly number[]): number {
-  const s = [...xs].sort((a, b) => a - b);
-  const m = s.length >> 1;
-  if (s.length === 0) return 0;
-  return s.length % 2 === 1 ? (s[m] as number) : ((s[m - 1] as number) + (s[m] as number)) / 2;
-}
-
 /** Normalised p_i for `eligible` (alpha and valid-child count per variant); sums to 1. */
 export function parentWeights(
   eligible: ReadonlyArray<Pick<EligibleVariant, 'alpha' | 'children'>>,
 ): number[] {
   // A non-finite alpha counts as 0 here (selectParents drops such variants before they get this far).
   const alphas = eligible.map((e) => (Number.isFinite(e.alpha) ? e.alpha : 0));
-  const mid = median(alphas);
+  const mid = median(alphas) ?? 0;
   const raw = eligible.map(
     (e, i) =>
       (1 / (1 + Math.exp(-LAMBDA * ((alphas[i] as number) - mid)))) * (1 / (1 + e.children)),

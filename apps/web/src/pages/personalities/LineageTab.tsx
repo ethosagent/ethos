@@ -8,7 +8,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App as AntApp, Button, Input, Spin, Typography } from 'antd';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { getClientId } from '../../lib/clientId';
 import {
   canSend,
@@ -51,6 +51,9 @@ export function LineageTab({ id }: { id: string }) {
     retry: false,
   });
 
+  const treeNodes = tree.data?.nodes;
+  const restorable = useMemo(() => restorableIds(treeNodes ?? []), [treeNodes]);
+
   if (status.isLoading) return <Centered />;
   if (status.error)
     return <Typography.Text type="secondary">{refusalMessage(status.error)}</Typography.Text>;
@@ -66,7 +69,7 @@ export function LineageTab({ id }: { id: string }) {
   if (tree.isLoading) return <Centered />;
   if (tree.error)
     return <Typography.Text type="secondary">{refusalMessage(tree.error)}</Typography.Text>;
-  const nodes = tree.data?.nodes ?? [];
+  const nodes = treeNodes ?? [];
   if (nodes.length === 0) {
     return (
       <Typography.Paragraph type="secondary">
@@ -75,7 +78,6 @@ export function LineageTab({ id }: { id: string }) {
       </Typography.Paragraph>
     );
   }
-  const restorable = restorableIds(nodes);
   const node = nodes.find((n) => n.id === selected) ?? null;
 
   return (

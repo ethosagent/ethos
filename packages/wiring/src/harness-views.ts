@@ -8,7 +8,6 @@ import {
   type EvaluationRow,
   type MutationOp,
   manifestDiff,
-  quotaUsedBySuite,
   type RunSummaryRow,
   type SQLiteEvolutionArchive,
   type VariantBlobs,
@@ -82,11 +81,12 @@ export function statusView(a: SQLiteEvolutionArchive, personalityId: string): St
   };
 }
 
+/** `rows` lets a caller that already read the variants (`lineageView`) avoid a second read. */
 export function treeView(
   a: SQLiteEvolutionArchive,
   personalityId: string,
+  rows: readonly VariantRow[] = a.variants(personalityId),
 ): { personalityId: string; nodes: TreeNode[] } {
-  const rows = a.variants(personalityId);
   const alphas = a.latestAlphas(personalityId);
   const liveId = a.live(personalityId);
   const known = new Set(rows.map((r) => r.id));
@@ -170,10 +170,10 @@ export function lineageView(
   a: SQLiteEvolutionArchive,
   personalityId: string,
 ): { personalityId: string; nodes: LineageNode[] } {
-  const base = treeView(a, personalityId);
-  const held = new Map<string, number>();
-  for (const h of a.metricsInput(personalityId).heldout) held.set(h.variantId, h.contender);
-  const rationale = new Map(a.variants(personalityId).map((r) => [r.id, r.op?.rationale ?? null]));
+  const variants = a.variants(personalityId);
+  const base = treeView(a, personalityId, variants);
+  const held = a.heldoutMeans(personalityId);
+  const rationale = new Map(variants.map((r) => [r.id, r.op?.rationale ?? null]));
   const kids = new Map<string, string[]>();
   for (const n of base.nodes) {
     if (n.parentId === null) continue;
@@ -205,7 +205,7 @@ export function overviewView(
   personalityId: string,
   maxQueriesPerVersion: number,
 ): OverviewView {
-  const bySuite = quotaUsedBySuite(a.metricsInput(personalityId), maxQueriesPerVersion);
+  const bySuite = a.quotaBySuite(personalityId, maxQueriesPerVersion);
   const used = bySuite.at(-1)?.used ?? 0;
   return {
     personalityId,

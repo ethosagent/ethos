@@ -147,6 +147,21 @@ describe('createHarness', () => {
     h.close();
   });
 
+  it('throttles reconcile when asked: once per interval, every call otherwise', async () => {
+    let t = 1000;
+    const d = deps();
+    const h = createHarness({ ...d, reconcileThrottle: { minIntervalMs: 2000, now: () => t } });
+    await h.init('coder');
+    await h.status('coder');
+    t += 1999;
+    await h.tree('coder');
+    expect((d as HarnessDeps & { reconciled: string[] }).reconciled).toHaveLength(1);
+    t += 2;
+    await h.tree('coder');
+    expect((d as HarnessDeps & { reconciled: string[] }).reconciled).toHaveLength(2);
+    h.close();
+  });
+
   it('init inserts the live root once and writes nothing to the personality dir', async () => {
     const h = createHarness(deps());
     const a = await h.init('coder');

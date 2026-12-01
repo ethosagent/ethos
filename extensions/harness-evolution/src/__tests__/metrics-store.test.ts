@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { quotaUsedBySuite } from '../metrics';
 import { SQLiteEvolutionArchive } from '../store';
 import type { EvaluationRow, VariantRow } from '../types';
 
@@ -103,6 +104,39 @@ describe('SQLiteEvolutionArchive.metricsInput / runs', () => {
         costUsd: 1.5,
       },
     ]);
+    a.close();
+  });
+});
+
+describe('aggregate reads used by the views', () => {
+  it('heldoutMeans and quotaBySuite equal what metricsInput implies, newest query wins, pending skipped', () => {
+    const a = new SQLiteEvolutionArchive(':memory:', { now: () => T });
+    a.insertVariant(row('root'));
+    a.insertVariant(row('kid', { parentId: 'root', origin: 'mutation', status: 'admitted' }));
+    a.recordEvaluation(ev('e1', 'kid', 0.6), []);
+    a.recordEvaluation({ ...ev('e2', 'kid', 0.9), suiteVersion: 's2' }, []);
+    const q = (id: string, evaluationId: string, suiteVersion: string, at: string) =>
+      a.recordHeldoutQuery({
+        id,
+        personalityId: 'sage',
+        suiteVersion,
+        variantId: 'kid',
+        liveVariantId: 'root',
+        evaluationId,
+        wins: false,
+        reasons: [],
+        createdAt: at,
+      });
+    q('q1', 'e1', 's1', '2026-12-01T00:00:01.000Z');
+    q('q2', 'e2', 's2', '2026-12-01T00:00:02.000Z');
+    q('q3', '', 's2', '2026-12-01T00:00:03.000Z'); // pending: not counted
+    expect(a.heldoutMeans('sage')).toEqual(new Map([['kid', 0.9]]));
+    expect(a.quotaBySuite('sage', 20)).toEqual([
+      { suiteVersion: 's1', used: 1, max: 20 },
+      { suiteVersion: 's2', used: 1, max: 20 },
+    ]);
+    expect(a.quotaBySuite('sage', 20)).toEqual(quotaUsedBySuite(a.metricsInput('sage'), 20));
+    expect(a.heldoutMeans('other').size).toBe(0);
     a.close();
   });
 });

@@ -14,6 +14,7 @@
 // the two apart needs a per-candidate history (the candidate's kind, send or restore) in the archive,
 // which `promotion_state` does not keep; the rate is therefore an approximation after a restore.
 
+import { median } from './climb-support';
 import type { VariantRow } from './types';
 
 export interface GenerationMetricsRow {
@@ -67,13 +68,6 @@ export function bestHeldoutSeries(input: MetricsInput): HeldoutPoint[] {
       best,
     };
   });
-}
-
-function median(xs: readonly number[]): number | null {
-  if (xs.length === 0) return null;
-  const s = [...xs].sort((a, b) => a - b);
-  const mid = s.length >> 1;
-  return s.length % 2 === 1 ? (s[mid] ?? null) : ((s[mid - 1] ?? 0) + (s[mid] ?? 0)) / 2;
 }
 
 export function costPerGeneration(

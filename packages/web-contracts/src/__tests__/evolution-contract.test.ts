@@ -12,6 +12,7 @@ import {
   EvolutionTreeInputSchema,
   EvolutionTreeOutputSchema,
   EvolutionVariantOutputSchema,
+  evolutionRefusalStatus,
 } from '../schemas';
 
 // plan 05 Task F2: the `evolution` namespace and its request/response examples.
@@ -121,5 +122,13 @@ describe('evolution contract', () => {
     expect(EVOLUTION_REFUSAL_CODES).toContain('no_heldout_win');
     expect(EVOLUTION_REFUSAL_CODES).toContain('stale');
     expect(EVOLUTION_REFUSAL_CODES).toContain('surface');
+  });
+
+  it('gives every refusal code exactly one status: 404 for the not-found family, else 409', () => {
+    expect(Object.keys(evolutionRefusalStatus).sort()).toEqual([...EVOLUTION_REFUSAL_CODES].sort());
+    expect(evolutionRefusalStatus.not_found).toBe(404);
+    expect(evolutionRefusalStatus.no_parent).toBe(404);
+    expect(evolutionRefusalStatus.evolution_disabled).toBe(409);
+    expect(evolutionRefusalStatus.built_in).toBe(409);
   });
 });

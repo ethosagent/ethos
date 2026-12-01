@@ -1,4 +1,5 @@
 import { EthosError } from '@ethosagent/types';
+import { EVOLUTION_REFUSAL_CODES, evolutionRefusalStatus } from '@ethosagent/web-contracts';
 import type { Harness } from '@ethosagent/wiring';
 import { describe, expect, it, vi } from 'vitest';
 import { EvolutionRefusal, EvolutionService } from '../../services/evolution.service';
@@ -61,71 +62,98 @@ type Approve = ConstructorParameters<typeof EvolutionService>[0]['learning']['ap
 const refusal = (e: unknown) => {
   expect(e).toBeInstanceOf(EvolutionRefusal);
   const r = e as EvolutionRefusal;
-  return { status: r.status, code: r.code };
+  return { status: evolutionRefusalStatus[r.code], code: r.code };
 };
 const send = (refusalCode: string, cause = 'nope') =>
   new EthosError({ code: 'INVALID_INPUT', cause, action: 'a', details: { refusal: refusalCode } });
 
 describe('EvolutionService status codes', () => {
-  it('status: 404 unknown, 409 built-in, enabled:false without opening the archive', async () => {
-    const { svc } = make({});
-    expect(refusal(await svc.status('ghost').catch((e) => e))).toEqual({
-      status: 404,
-      code: 'not_found',
+  it('status: kill switch answers enabled:false without opening the archive', async () => {
+    const opened = vi.fn();
+    const svc = new EvolutionService({
+      readSettings: async () => ({ ...settings, enabled: false }),
+      personalities: { describe: () => ({ builtin: false }) },
+      harness: async () => {
+        opened();
+        throw new Error('must not open');
+      },
+      learning: { approve: vi.fn() },
     });
-    expect(refusal(await svc.status('researcher').catch((e) => e))).toEqual({
-      status: 409,
-      code: 'built_in',
-    });
-    const off = make({}, { enabled: false });
-    expect(await off.svc.status('coder')).toEqual({
+    expect(await svc.status('coder')).toEqual({
       enabled: false,
       liveVariantId: null,
       runs: [],
       quota: { used: 0, max: 20 },
     });
+    expect(opened).not.toHaveBeenCalled();
   });
 
-  it('maps gate errors from the harness', async () => {
-    const gate = (code: 'PERSONALITY_NOT_FOUND' | 'PERSONALITY_READ_ONLY' | 'CONFIG_INVALID') =>
+  it('status: not opted in reads enabled:false; not_found and built_in refuse through the gate', async () => {
+    const gate = (c: string) =>
       make({
+        overview: async () => {
+          throw send(c);
+        },
+      }).svc.status('x');
+    expect((await gate('not_opted_in')).enabled).toBe(false);
+    expect(refusal(await gate('not_found').catch((e) => e))).toEqual({
+      status: 404,
+      code: 'not_found',
+    });
+    expect(refusal(await gate('built_in').catch((e) => e))).toEqual({
+      status: 409,
+      code: 'built_in',
+    });
+  });
+
+  it('status: opted in returns the overview', async () => {
+    const { svc } = make({
+      overview: async () => ({
+        personalityId: 'coder',
+        liveVariantId: 'v1',
+        runs: [],
+        quota: { used: 2, max: 20 },
+      }),
+    });
+    expect(await svc.status('coder')).toMatchObject({ enabled: true, liveVariantId: 'v1' });
+  });
+
+  it.each(EVOLUTION_REFUSAL_CODES)('details.refusal %s maps to its table status', async (code) => {
+    const { svc } = make({
+      lineage: async () => {
+        throw send(code);
+      },
+    });
+    expect(refusal(await svc.tree({ personalityId: 'coder' }).catch((e) => e))).toEqual({
+      status: code === 'not_found' || code === 'no_parent' ? 404 : 409,
+      code,
+    });
+  });
+
+  it('gate refusals (kill switch, built-in, not opted in) map from details.refusal alone', async () => {
+    for (const code of ['evolution_disabled', 'built_in', 'not_opted_in'] as const) {
+      const { svc } = make({
         lineage: async () => {
-          throw new EthosError({ code, cause: 'x', action: 'y' });
+          throw send(code);
         },
       });
-    expect(
-      refusal(
-        await gate('PERSONALITY_NOT_FOUND')
-          .svc.tree({ personalityId: 'g' })
-          .catch((e) => e),
-      ),
-    ).toEqual({ status: 404, code: 'not_found' });
-    expect(
-      refusal(
-        await gate('PERSONALITY_READ_ONLY')
-          .svc.tree({ personalityId: 'g' })
-          .catch((e) => e),
-      ),
-    ).toEqual({ status: 409, code: 'built_in' });
-    expect(
-      refusal(
-        await gate('CONFIG_INVALID')
-          .svc.tree({ personalityId: 'g' })
-          .catch((e) => e),
-      ),
-    ).toEqual({ status: 409, code: 'not_opted_in' });
-    const off = make(
-      {
+      expect(refusal(await svc.tree({ personalityId: 'g' }).catch((e) => e)).code).toBe(code);
+    }
+  });
+
+  it('rethrows an error without a known details.refusal (never guesses from err.code)', async () => {
+    for (const err of [
+      new EthosError({ code: 'CONFIG_INVALID', cause: 'x', action: 'y' }),
+      send('something_new'),
+      new Error('boom'),
+    ]) {
+      const { svc } = make({
         lineage: async () => {
-          throw new EthosError({ code: 'CONFIG_INVALID', cause: 'x', action: 'y' });
+          throw err;
         },
-      },
-      { enabled: false },
-    );
-    expect(refusal(await off.svc.tree({ personalityId: 'coder' }).catch((e) => e))).toEqual({
-      status: 409,
-      code: 'evolution_disabled',
-    });
+      });
+      await expect(svc.tree({ personalityId: 'g' })).rejects.toBe(err);
+    }
   });
 
   it('variant and diff: unknown id is 404, an ambiguous prefix 409; the harness is always closed', async () => {
@@ -170,7 +198,7 @@ describe('EvolutionService status codes', () => {
     expect((r as EvolutionRefusal).reasons).toEqual(['mean delta 0.01 < 0.03']);
     const missing = make({
       send: async () => {
-        throw new EthosError({ code: 'CONFIG_MISSING', cause: 'no suite', action: 'a' });
+        throw send('no_suite', 'no suite');
       },
     });
     expect(refusal(await missing.svc.send('v').catch((e) => e))).toEqual({

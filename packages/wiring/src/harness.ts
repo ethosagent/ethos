@@ -69,6 +69,7 @@ import {
   evolutionTextChecks,
   trackLlmCost,
 } from './evolution';
+import { collectBlobs, type GcReport, type GcRequest } from './harness-gc';
 import {
   type DetailView,
   type DiffView,
@@ -106,6 +107,10 @@ export async function createPersonalityKindResolver(
  * Refuses unless `evolution.enabled`, `personalityId` is listed in `evolution.personalities`, it is
  * a user personality (D16) and the eval mode is one this build can run (`dry` only before plan 07).
  * `kind` is null for a personality the registry does not know.
+ *
+ * Contract with the web service: each of the first four refusals carries `details.refusal` in
+ * `evolution_disabled | not_opted_in | built_in | not_found`, so it maps by code, never by message.
+ * Pinned by `__tests__/harness-gate.test.ts` "refusal codes".
  */
 function assertEnabled(settings: Pick<EvolutionSettings, 'enabled'>): void {
   if (!settings.enabled) {
@@ -114,6 +119,7 @@ function assertEnabled(settings: Pick<EvolutionSettings, 'enabled'>): void {
       cause: 'Harness evolution is off (evolution.enabled is false).',
       action:
         'Opt in with `evolution.enabled: true` and list the personality in `evolution.personalities` in ~/.ethos/config.yaml.',
+      details: { refusal: 'evolution_disabled' },
     });
   }
 }
@@ -129,6 +135,7 @@ export function evolutionGate(
       code: 'PERSONALITY_NOT_FOUND',
       cause: `Personality "${personalityId}" not found.`,
       action: 'Run `ethos personality list` to see available ids.',
+      details: { refusal: 'not_found' },
     });
   }
   if (kind === 'builtin') {
@@ -136,6 +143,7 @@ export function evolutionGate(
       code: 'PERSONALITY_READ_ONLY',
       cause: `Personality "${personalityId}" is built-in; harness evolution only evolves user personalities.`,
       action: `Duplicate it first: \`ethos personality duplicate ${personalityId} <new-id>\`.`,
+      details: { refusal: 'built_in' },
     });
   }
   if (!settings.personalities.includes(personalityId)) {
@@ -143,6 +151,7 @@ export function evolutionGate(
       code: 'CONFIG_INVALID',
       cause: `Personality "${personalityId}" is not listed in evolution.personalities.`,
       action: `Add it: \`evolution.personalities: ${[...settings.personalities, personalityId].join(', ')}\` in ~/.ethos/config.yaml.`,
+      details: { refusal: 'not_opted_in' },
     });
   }
   if (settings.evalMode !== 'dry') {
@@ -174,6 +183,11 @@ export interface HarnessDeps {
    * in harness-evolution), and `send` / `restore` become available.
    */
   inbox?: VariantInboxPort;
+  /**
+   * Long-lived hosts (`ethos serve`) reconcile at most once per `minIntervalMs`; unset = every method
+   * (the CLI). Pinned by `__tests__/harness.test.ts` "throttles reconcile".
+   */
+  reconcileThrottle?: { minIntervalMs: number; now?: () => number };
   /** Test seams: replace one port. Production passes none. */
   overrides?: {
     suite?: () => EvalSuitePort<AgentLoop>;
@@ -249,10 +263,26 @@ export interface Harness {
   lineage(personalityId: string): Promise<{ personalityId: string; nodes: LineageNode[] }>;
   /** `evolution.variant`: one variant with its evaluations. Read-only. */
   detail(idOrPrefix: string): Promise<DetailView>;
+  /**
+   * `ethos harness gc` (Task G3): remove blobs no variant names. Dry run unless `apply`; `apply` holds
+   * every archived personality's run lock and refuses while one is held. Not per personality: blobs are
+   * shared, so the reference set is the whole archive (`harness-gc.ts`).
+   */
+  gc(req?: GcRequest): Promise<GcReport>;
   close(): void;
 }
 
-export type { DetailView, DiffView, LineageNode, OverviewView, ShowView, StatusView, TreeNode };
+export type {
+  DetailView,
+  DiffView,
+  GcReport,
+  GcRequest,
+  LineageNode,
+  OverviewView,
+  ShowView,
+  StatusView,
+  TreeNode,
+};
 
 const MIN_PREFIX = 6;
 
@@ -266,6 +296,7 @@ export function createHarness(deps: HarnessDeps): Harness {
   const { storage, dataDir } = deps;
   let archive: SQLiteEvolutionArchive | null = null;
   let blobs: VariantBlobsType | null = null;
+  let store: FsContentStore | null = null;
 
   async function open(): Promise<{ archive: SQLiteEvolutionArchive; blobs: VariantBlobsType }> {
     if (archive === null || blobs === null) {
@@ -274,13 +305,21 @@ export function createHarness(deps: HarnessDeps): Harness {
       archive = new SQLiteEvolutionArchive(dbPath);
       const root = join(dataDir, 'learning', 'evolution', 'blobs');
       await storage.mkdir(root);
-      blobs = new VariantBlobs(new FsContentStore(root, storage));
+      store = new FsContentStore(root, storage);
+      blobs = new VariantBlobs(store);
     }
     return { archive, blobs };
   }
 
   /** D15: the optional hook, then the archive reconciled from the inbox's variant candidates. */
+  let lastReconcile = Number.NEGATIVE_INFINITY;
   async function reconcile(): Promise<void> {
+    const th = deps.reconcileThrottle;
+    if (th) {
+      const at = (th.now ?? Date.now)();
+      if (at - lastReconcile < th.minIntervalMs) return;
+      lastReconcile = at;
+    }
     await deps.reconcilePromotions?.();
     if (deps.inbox) {
       const o = await open();
@@ -347,6 +386,7 @@ export function createHarness(deps: HarnessDeps): Harness {
         code: 'NOT_CONFIGURED',
         cause: 'No learning inbox is wired for harness evolution.',
         action: 'Run this through `ethos harness` (it binds the inbox).',
+        details: { refusal: 'unavailable' },
       });
     }
     return {
@@ -448,6 +488,17 @@ export function createHarness(deps: HarnessDeps): Harness {
     });
   }
 
+  /** One attempt, no queue: a live holder is named by pid. */
+  async function lockOrRefuse(pid: string, action: string): Promise<{ release(): Promise<void> }> {
+    const r = await acquireEvolutionLockOrHolder(dataDir, pid);
+    if ('release' in r) return r;
+    throw new EthosError({
+      code: 'JOB_LOCK_FAILED',
+      cause: `Another harness run (pid ${r.heldBy ?? 'unknown'}) holds the evolution lock for "${pid}".`,
+      action,
+    });
+  }
+
   /** `climb` (v0 greedy) and `run` (v1 open-ended) share the composition; only the engine entry differs. */
   async function search(
     kind: 'climb' | 'run',
@@ -486,19 +537,13 @@ export function createHarness(deps: HarnessDeps): Harness {
         code: 'NOT_CONFIGURED',
         cause: 'No mutator is available for harness evolution.',
         action: 'Configure a provider so `climb` can propose variants.',
+        details: { refusal: 'unavailable' },
       });
     }
 
     // One attempt, no queue: a live holder is named by pid (plan 05 Task E5).
-    const lockFor = async (pid: string) => {
-      const r = await acquireEvolutionLockOrHolder(dataDir, pid);
-      if ('release' in r) return r;
-      throw new EthosError({
-        code: 'JOB_LOCK_FAILED',
-        cause: `Another harness run (pid ${r.heldBy ?? 'unknown'}) holds the evolution lock for "${pid}".`,
-        action: 'Wait for it to finish, or check `ethos harness status`.',
-      });
-    };
+    const lockFor = (pid: string) =>
+      lockOrRefuse(pid, 'Wait for it to finish, or check `ethos harness status`.');
 
     // D17: scores are comparable only under equal models and scorer; both feed the context hash.
     const context = await contextPartsFor(personalityId);
@@ -556,15 +601,25 @@ export function createHarness(deps: HarnessDeps): Harness {
   return {
     async init(personalityId) {
       const { archive: a, blobs: b } = await begin({ personalityId });
-      const readLive = createLivePersonalityReader({ storage, dataDir });
-      const plan = await planRoot({ archive: a, blobs: b, readLive }, personalityId);
-      await insertRoot(
-        { archive: a, blobs: b, now: () => new Date().toISOString() },
-        plan,
+      // init writes blobs (possibly re-using an orphan's bytes) and a root row: it holds the run lock
+      // so `gc --apply` cannot sweep between `blobs.put` and `insertRoot`.
+      const lock = await lockOrRefuse(
         personalityId,
-        null,
+        'Wait for it to finish, then retry `ethos harness init`.',
       );
-      return { personalityId, rootId: plan.liveId, epoch: plan.epoch, created: !plan.existed };
+      try {
+        const readLive = createLivePersonalityReader({ storage, dataDir });
+        const plan = await planRoot({ archive: a, blobs: b, readLive }, personalityId);
+        await insertRoot(
+          { archive: a, blobs: b, now: () => new Date().toISOString() },
+          plan,
+          personalityId,
+          null,
+        );
+        return { personalityId, rootId: plan.liveId, epoch: plan.epoch, created: !plan.existed };
+      } finally {
+        await lock.release();
+      }
     },
 
     climb: (personalityId, req) => search('climb', personalityId, req),
@@ -669,10 +724,43 @@ export function createHarness(deps: HarnessDeps): Harness {
       return detailView(a, variant);
     },
 
+    async gc(req = {}) {
+      assertEnabled(deps.settings);
+      const { archive: a } = await open();
+      if (store === null) throw new Error('harness gc: content store not open');
+      const held: Array<{ release(): Promise<void> }> = [];
+      try {
+        if (req.apply) {
+          // Union: an opted-in personality with no archived variant yet can still be mid-`init`.
+          const pids = new Set([...a.blobRefs().personalities, ...deps.settings.personalities]);
+          for (const pid of [...pids].sort()) {
+            held.push(
+              await lockOrRefuse(
+                pid,
+                'Wait for it to finish, then retry `ethos harness gc --apply`.',
+              ),
+            );
+          }
+        }
+        // Read AFTER every lock is held: nothing can add a reference between this read and the sweep.
+        const refs = a.blobRefs();
+        return await collectBlobs({
+          store,
+          referenced: refs.hashes,
+          apply: req.apply === true,
+          now: (req.now ?? Date.now)(),
+          log: deps.log,
+        });
+      } finally {
+        for (const l of held) await l.release();
+      }
+    },
+
     close() {
       archive?.close();
       archive = null;
       blobs = null;
+      store = null;
     },
   };
 }

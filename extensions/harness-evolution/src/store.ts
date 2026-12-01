@@ -1,18 +1,18 @@
 // `learning/evolution/archive.db`: the evolution archive (plan 05 D5).
 //
-// Single writer: `SQLiteEvolutionArchive` is the only code that writes these tables. LIMITATION:
-// no test pins that yet (the structural `no-live-writes.test.ts` from the plan's enforcement map
-// is scheduled with Task C4); today it holds because this is the only module importing
-// `@ethosagent/sqlite` in the package.
+// Single writer: `SQLiteEvolutionArchive` is the only code that writes these tables. Only this file and
+// `run-suite.ts` (a read helper) open the database; `eval-store.ts` takes only the `Database` type and is
+// constructed by the archive over its own connection, which delegates to it (the evaluation and
+// held-out section, split out to stay under the size cap). `__tests__/structure.test.ts` pins the imports.
+// Row mappers and parsers live in `store-rows.ts`.
 //
-// Durability: `synchronous = FULL`. An evaluation row is paid-for spend and nothing recomputes
-// it for free; commits are one per evaluation, minutes apart. Pinned by `__tests__/store.test.ts`
-// ("durability posture FULL") and listed in .claude/rules/sqlite-durability.md.
-//
-// The caller passes a path whose parent directory exists (wiring creates it through Storage);
-// this package imports no `node:fs`. Ordered reads tie-break on `rowid`.
+// Durability: `synchronous = FULL` (an evaluation row is paid-for spend, commits are minutes apart).
+// Pinned by `__tests__/store.test.ts` ("durability posture FULL"); listed in .claude/rules/sqlite-durability.md.
+// The caller passes a path whose parent directory exists (wiring creates it through Storage).
+// Ordered reads tie-break on `rowid`.
 
 import Database, { type Database as Db, migrate } from '@ethosagent/sqlite';
+import { EvaluationStore } from './eval-store';
 import type { MetricsInput } from './metrics';
 import { insertRun, type SuitePaths, suitePathsFor } from './run-suite';
 import {
@@ -20,7 +20,7 @@ import {
   EVOLUTION_ARCHIVE_VERSION,
   EVOLUTION_ARCHIVE_MIGRATIONS as MIGRATIONS,
 } from './schema';
-import { assertVariantPath, CONFIG_ALLOWLIST } from './surface';
+import { parseManifest, toVariant } from './store-rows';
 import type {
   EvalSplit,
   EvaluationRow,
@@ -33,23 +33,11 @@ import type {
   RunSummaryRow,
   StopReason,
   TaskScoreRow,
-  VariantManifest,
-  VariantRelPath,
   VariantRow,
   VariantStatus,
 } from './types';
 
 export const EVOLUTION_DB_RELATIVE = 'learning/evolution/archive.db';
-
-const OP_KINDS: ReadonlySet<string> = new Set([
-  'expression.rewrite',
-  'toolset.remove',
-  'toolset.restore',
-  'skill.rewrite',
-  'skill.create',
-  'skill.remove',
-  'config.set',
-]);
 
 /** SQL for "a valid child": passed the surface check and the smoke stage (D8). */
 const VALID_CHILD =
@@ -66,47 +54,11 @@ export interface ArchiveOptions {
   now?: () => string;
 }
 
-interface VariantDbRow {
-  id: string;
-  personality_id: string;
-  parent_id: string | null;
-  epoch: number;
-  origin: VariantRow['origin'];
-  manifest_json: string;
-  op_json: string | null;
-  status: VariantStatus;
-  status_reason: string | null;
-  tool_bucket: number | null;
-  prompt_bucket: number | null;
-  static_prompt_bytes: number | null;
-  run_id: string | null;
-  generation: number | null;
-  promotion_state: PromotionState;
-  candidate_id: string | null;
-  created_at: string;
-}
-
-interface EvalDbRow {
-  id: string;
-  variant_id: string;
-  context_hash: string;
-  split: EvaluationRow['split'];
-  stage: EvaluationRow['stage'];
-  suite_version: string;
-  n: number;
-  mean_score: number;
-  passes: number;
-  verified_share: number;
-  cost_usd: number;
-  stopped_by: string;
-  created_at: string;
-}
-
-/** `heldout_queries.evaluation_id` of a query whose evaluation has not been recorded yet. */
-export const PENDING_EVALUATION = '';
+export { PENDING_EVALUATION } from './eval-store';
 
 export class SQLiteEvolutionArchive {
   private readonly db: Db;
+  private readonly evals: EvaluationStore;
   private readonly now: () => string;
 
   constructor(dbPath: string, opts: ArchiveOptions = {}) {
@@ -122,6 +74,7 @@ export class SQLiteEvolutionArchive {
       baseline: EVOLUTION_ARCHIVE_SCHEMA,
       migrations: MIGRATIONS,
     });
+    this.evals = new EvaluationStore(this.db);
   }
 
   /** The open connection, for diagnostics and the store's own tests. */
@@ -388,7 +341,11 @@ export class SQLiteEvolutionArchive {
     return alphas;
   }
 
-  /** Highest train alpha in `ctx`; the earliest variant wins a tie. Read-only, offered to 06. */
+  /**
+   * Highest train alpha in `ctx`; the earliest variant wins a tie. Read-only. Kept although nothing in
+   * this repo calls it yet: it is the plan's named interface to plan 06 (`05-harness-evolution.md`, "To 06"
+   * line 233); `__tests__/store.test.ts` pins it.
+   */
   best(personalityId: string, ctx: string): VariantRow | null {
     let top: EligibleVariant | null = null;
     for (const v of this.eligible(personalityId, ctx)) {
@@ -414,6 +371,16 @@ export class SQLiteEvolutionArchive {
       .run(personalityId, variantId, at);
   }
 
+  /** Every personality and every blob hash a manifest names: the `harness gc` reference set (gc.ts). */
+  blobRefs(): { personalities: string[]; hashes: Set<string> } {
+    const rows = this.db.prepare('SELECT personality_id, manifest_json FROM variants').all();
+    const hashes = new Set<string>();
+    for (const r of rows) {
+      for (const h of Object.values(parseManifest(r.manifest_json))) if (h) hashes.add(h);
+    }
+    return { personalities: [...new Set<string>(rows.map((r) => r.personality_id))], hashes };
+  }
+
   live(personalityId: string): string | null {
     const r = this.db
       .prepare('SELECT variant_id FROM live_pointer WHERE personality_id = ?')
@@ -421,247 +388,52 @@ export class SQLiteEvolutionArchive {
     return r ? r.variant_id : null;
   }
 
-  // --- evaluations ----------------------------------------------------------
+  // --- evaluations and held-out quota: eval-store.ts (same connection) ------------------------
 
-  /**
-   * One transaction for the evaluation and its task scores. A held-out evaluation with any
-   * non-null `feedback` is refused (R2): held-out text must never be storable where the mutator
-   * input builder could read it. Pinned by `__tests__/store.test.ts` "R2 heldout feedback refused".
-   */
   recordEvaluation(e: EvaluationRow, scores: readonly TaskScoreRow[]): void {
-    if (e.split === 'heldout' && scores.some((s) => s.feedback !== null)) {
-      throw new Error('R2: heldout task scores must not carry feedback');
-    }
-    this.db.transaction(() => {
-      this.db
-        .prepare(
-          `INSERT INTO evaluations (id, variant_id, context_hash, split, stage, suite_version, n, mean_score,
-             passes, verified_share, cost_usd, stopped_by, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          e.id,
-          e.variantId,
-          e.contextHash,
-          e.split,
-          e.stage,
-          e.suiteVersion,
-          e.n,
-          e.meanScore,
-          e.passes,
-          e.verifiedShare,
-          e.costUsd,
-          e.stoppedBy,
-          e.createdAt,
-        );
-      const ins = this.db.prepare(
-        `INSERT INTO task_scores (evaluation_id, task_id, score, passed, verified, method, cost_usd, flags, feedback)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      for (const s of scores) {
-        ins.run(
-          e.id,
-          s.taskId,
-          s.score,
-          s.passed ? 1 : 0,
-          s.verified ? 1 : 0,
-          s.method,
-          s.costUsd,
-          JSON.stringify(s.flags),
-          s.feedback,
-        );
-      }
-    })();
+    this.evals.recordEvaluation(e, scores);
   }
 
-  latestEvaluation(
-    variantId: string,
-    ctx: string,
-    split: EvalSplit,
-  ): (EvaluationRow & { scores: TaskScoreRow[] }) | null {
-    const r = this.db
-      .prepare(
-        `SELECT * FROM evaluations WHERE variant_id = ? AND context_hash = ? AND split = ?
-         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-      )
-      .get(variantId, ctx, split);
-    return r ? this.withScores(r) : null;
+  latestEvaluation(variantId: string, ctx: string, split: EvalSplit) {
+    return this.evals.latestEvaluation(variantId, ctx, split);
   }
-
-  private withScores(r: EvalDbRow): EvaluationRow & { scores: TaskScoreRow[] } {
-    const scores = this.db
-      .prepare('SELECT * FROM task_scores WHERE evaluation_id = ? ORDER BY task_id, rowid')
-      .all(r.id)
-      .map(
-        (s): TaskScoreRow => ({
-          taskId: s.task_id,
-          score: s.score,
-          passed: s.passed === 1,
-          verified: s.verified === 1,
-          method: s.method,
-          costUsd: s.cost_usd,
-          flags: parseStringArray(s.flags),
-          feedback: s.feedback,
-        }),
-      );
-    return {
-      id: r.id,
-      variantId: r.variant_id,
-      contextHash: r.context_hash,
-      split: r.split,
-      stage: r.stage,
-      suiteVersion: r.suite_version,
-      n: r.n,
-      meanScore: r.mean_score,
-      passes: r.passes,
-      verifiedShare: r.verified_share,
-      costUsd: r.cost_usd,
-      stoppedBy: r.stopped_by,
-      createdAt: r.created_at,
-      scores,
-    };
-  }
-
-  // --- held-out quota (single owner of the counter, D12) --------------------
-  // A query row is inserted BEFORE its first evaluation runs with `evaluationId: PENDING_EVALUATION`
-  // (a sentinel: no schema change) and completed afterwards, so a throw mid-evaluation still spends
-  // quota. Joins on `evaluation_id` skip pending rows.
 
   recordHeldoutQuery(q: HeldoutQueryRow): void {
-    this.db
-      .prepare(
-        `INSERT INTO heldout_queries (id, personality_id, suite_version, variant_id, live_variant_id,
-           evaluation_id, wins, reasons, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        q.id,
-        q.personalityId,
-        q.suiteVersion,
-        q.variantId,
-        q.liveVariantId,
-        q.evaluationId,
-        q.wins ? 1 : 0,
-        JSON.stringify(q.reasons),
-        q.createdAt,
-      );
+    this.evals.recordHeldoutQuery(q);
   }
 
-  /**
-   * Finish a placeholder query row (`PENDING_EVALUATION`) once its evaluation was recorded, or fix
-   * the verdict of an earlier row whose live half has since been measured.
-   */
   completeHeldoutQuery(
     id: string,
     evaluationId: string,
     wins: boolean,
     reasons: readonly string[],
   ): void {
-    this.db
-      .prepare('UPDATE heldout_queries SET evaluation_id = ?, wins = ?, reasons = ? WHERE id = ?')
-      .run(evaluationId, wins ? 1 : 0, JSON.stringify(reasons), id);
+    this.evals.completeHeldoutQuery(id, evaluationId, wins, reasons);
   }
 
-  /**
-   * The NEWEST held-out query of `variantId` whose contender evaluation completed in this exact
-   * context and suite version, with that evaluation (scores included) and the live evaluation
-   * measured in the same context (null if never stored). The stored `wins` flag is deliberately not
-   * a filter: `submitContender` (promotion.ts) re-runs `wins()` on these rows with TODAY's gate, so
-   * a later losing query overrides an earlier win and a tightened gate refuses an old one.
-   */
-  latestHeldout(
-    variantId: string,
-    contextHash: string,
-    suiteVersion: string,
-  ): {
-    query: HeldoutQueryRow;
-    contender: EvaluationRow & { scores: TaskScoreRow[] };
-    live: (EvaluationRow & { scores: TaskScoreRow[] }) | null;
-  } | null {
-    const q = this.db
-      .prepare(
-        `SELECT q.* FROM heldout_queries q JOIN evaluations e ON e.id = q.evaluation_id
-         WHERE q.variant_id = ? AND e.context_hash = ? AND q.suite_version = ?
-           AND e.split = 'heldout' AND e.stopped_by = 'complete'
-         ORDER BY q.created_at DESC, q.rowid DESC LIMIT 1`,
-      )
-      .get(variantId, contextHash, suiteVersion);
-    if (!q) return null;
-    const c = this.db.prepare('SELECT * FROM evaluations WHERE id = ?').get(q.evaluation_id);
-    if (!c) return null;
-    const l = this.latestEvaluation(q.live_variant_id, contextHash, 'heldout');
-    return {
-      query: {
-        id: q.id,
-        personalityId: q.personality_id,
-        suiteVersion: q.suite_version,
-        variantId: q.variant_id,
-        liveVariantId: q.live_variant_id,
-        evaluationId: q.evaluation_id,
-        wins: q.wins === 1,
-        reasons: parseStringArray(q.reasons),
-        createdAt: q.created_at,
-      },
-      contender: this.withScores(c),
-      live: l && l.stoppedBy === 'complete' ? l : null,
-    };
+  latestHeldout(variantId: string, contextHash: string, suiteVersion: string) {
+    return this.evals.latestHeldout(variantId, contextHash, suiteVersion);
   }
 
   quotaUsed(personalityId: string, suiteVersion: string): number {
-    const r = this.db
-      .prepare(
-        'SELECT COUNT(*) AS n FROM heldout_queries WHERE personality_id = ? AND suite_version = ?',
-      )
-      .get(personalityId, suiteVersion);
-    return r.n;
+    return this.evals.quotaUsed(personalityId, suiteVersion);
+  }
+
+  heldoutMeans(personalityId: string): Map<string, number> {
+    return this.evals.heldoutMeans(personalityId);
+  }
+
+  quotaBySuite(personalityId: string, max: number) {
+    return this.evals.quotaBySuite(personalityId, max);
   }
 
   /** Every row `metrics.ts` (plan 05 F1) needs for one personality, oldest first. */
   metricsInput(personalityId: string): MetricsInput {
-    const generations = this.db
-      .prepare(
-        `SELECT g.run_id AS run_id, g.n AS n, g.cost_usd + g.mutator_cost_usd AS cost, g.started_at AS at
-         FROM generations g JOIN runs r ON r.id = g.run_id
-         WHERE r.personality_id = ? AND g.ended_at IS NOT NULL
-         ORDER BY g.started_at, g.rowid`,
-      )
-      .all(personalityId);
-    const heldout = this.db
-      .prepare(
-        `SELECT q.id AS id, q.variant_id AS variant_id, q.suite_version AS suite_version, q.wins AS wins,
-                q.created_at AS at, e.mean_score AS contender,
-                (SELECT l.mean_score FROM evaluations l
-                 WHERE l.variant_id = q.live_variant_id AND l.context_hash = e.context_hash
-                   AND l.split = 'heldout' ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1) AS live
-         FROM heldout_queries q JOIN evaluations e ON e.id = q.evaluation_id
-         WHERE q.personality_id = ? ORDER BY q.created_at, q.rowid`,
-      )
-      .all(personalityId);
-    return {
-      variants: this.variants(personalityId),
-      generations: generations.map((g) => ({
-        runId: g.run_id,
-        n: g.n,
-        costUsd: g.cost,
-        startedAt: g.at,
-      })),
-      heldout: heldout.map((h) => ({
-        queryId: h.id,
-        variantId: h.variant_id,
-        suiteVersion: h.suite_version,
-        wins: h.wins === 1,
-        createdAt: h.at,
-        contender: h.contender,
-        live: h.live,
-      })),
-    };
+    return this.evals.metricsInput(personalityId, this.variants(personalityId));
   }
 
-  /** Every evaluation of one variant, oldest first (the detail panel's scores and cost). */
   evaluationsOf(variantId: string): EvaluationRow[] {
-    return this.db
-      .prepare('SELECT * FROM evaluations WHERE variant_id = ? ORDER BY created_at, rowid')
-      .all(variantId)
-      .map(toEvaluation);
+    return this.evals.evaluationsOf(variantId);
   }
 
   /** Runs of one personality, newest first. */
@@ -681,114 +453,4 @@ export class SQLiteEvolutionArchive {
         costUsd: r.cost_usd,
       }));
   }
-}
-
-// --- row mapping (own STRICT tables; JSON columns are validated, not cast) ----
-
-function toVariant(r: VariantDbRow): VariantRow {
-  return {
-    id: r.id,
-    personalityId: r.personality_id,
-    parentId: r.parent_id,
-    epoch: r.epoch,
-    origin: r.origin,
-    manifest: parseManifest(r.manifest_json),
-    op: r.op_json === null ? null : parseOp(r.op_json),
-    status: r.status,
-    statusReason: r.status_reason,
-    toolBucket: r.tool_bucket,
-    promptBucket: r.prompt_bucket,
-    staticPromptBytes: r.static_prompt_bytes,
-    runId: r.run_id,
-    generation: r.generation,
-    promotionState: r.promotion_state,
-    candidateId: r.candidate_id,
-    createdAt: r.created_at,
-  };
-}
-
-function toEvaluation(r: EvalDbRow): EvaluationRow {
-  return {
-    id: r.id,
-    variantId: r.variant_id,
-    contextHash: r.context_hash,
-    split: r.split,
-    stage: r.stage,
-    suiteVersion: r.suite_version,
-    n: r.n,
-    meanScore: r.mean_score,
-    passes: r.passes,
-    verifiedShare: r.verified_share,
-    costUsd: r.cost_usd,
-    stoppedBy: r.stopped_by,
-    createdAt: r.created_at,
-  };
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-function parseManifest(text: string): VariantManifest['files'] {
-  // Every key is vetted by `assertVariantPath`, so the map holds only allowlisted paths.
-  const raw: unknown = JSON.parse(text);
-  if (!isRecord(raw)) throw new Error('archive: manifest_json is not an object');
-  const files: Record<VariantRelPath, string | null> = Object.create(null);
-  for (const [k, v] of Object.entries(raw)) {
-    assertVariantPath(k);
-    if (v !== null && typeof v !== 'string')
-      throw new Error(`archive: manifest entry ${k} is invalid`);
-    files[k] = v;
-  }
-  return files;
-}
-
-function parseOp(text: string): MutationOp {
-  const raw: unknown = JSON.parse(text);
-  if (!isRecord(raw) || typeof raw.kind !== 'string' || !OP_KINDS.has(raw.kind)) {
-    throw new Error('archive: op_json is not a MutationOp');
-  }
-  const bad = (what: string): never => {
-    throw new Error(`archive: op_json ${String(raw.kind)}: invalid ${what}`);
-  };
-  const rationale = typeof raw.rationale === 'string' ? raw.rationale : bad('rationale');
-  const file = (): VariantRelPath => {
-    if (typeof raw.file !== 'string') return bad('file');
-    assertVariantPath(raw.file);
-    return raw.file;
-  };
-  const str = (key: 'text' | 'content' | 'value'): string => {
-    const v = raw[key];
-    return typeof v === 'string' ? v : bad(key);
-  };
-  const tools = (): string[] => {
-    const v = raw.tools;
-    return Array.isArray(v) && v.every((t): t is string => typeof t === 'string')
-      ? v
-      : bad('tools');
-  };
-  switch (raw.kind) {
-    case 'expression.rewrite':
-      return { kind: raw.kind, text: str('text'), rationale };
-    case 'toolset.remove':
-    case 'toolset.restore':
-      return { kind: raw.kind, tools: tools(), rationale };
-    case 'skill.rewrite':
-    case 'skill.create':
-      return { kind: raw.kind, file: file(), content: str('content'), rationale };
-    case 'skill.remove':
-      return { kind: raw.kind, file: file(), rationale };
-    case 'config.set': {
-      const key = CONFIG_ALLOWLIST.find((k) => k === raw.key);
-      if (key === undefined) return bad('key');
-      return { kind: raw.kind, key, value: str('value'), rationale };
-    }
-    default:
-      return bad('kind');
-  }
-}
-
-function parseStringArray(text: string): string[] {
-  const raw: unknown = JSON.parse(text);
-  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
 }

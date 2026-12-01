@@ -120,7 +120,7 @@ evolution.heldout.minDelta: 0.03
 
 Notes:
 
-- **Nothing goes live from a search.** A variant can be sent to the learning inbox only with a recorded held-out win (`no_heldout_win` refusal in `submitContender`, `extensions/harness-evolution/src/promotion.ts`). It then needs a human to approve it with `ethos learning approve <id> --override "<reason>"`; the command is printed by `packages/wiring/src/harness.ts`.
+- **Nothing goes live from a search.** A variant can be sent to the learning inbox only with a recorded held-out win (`no_heldout_win` refusal in `submitContender`, `extensions/harness-evolution/src/promotion.ts`). It then needs a human to approve it with `ethos learning approve <id> --override "<reason>"`; the command is printed by `packages/wiring/src/harness.ts`. The walkthrough is [Evolve a personality](../../how-to/evolve-a-personality.md); the commands are in [CLI: ethos harness](../cli/harness.md).
 - Variants are scored in isolation. They are not written to the live personality directory.
 - These keys are operator settings in `config.yaml`. They are not fields of `PersonalityConfig`.
 - The search spends real model money. The two cost caps stop a generation or a run that crosses them.

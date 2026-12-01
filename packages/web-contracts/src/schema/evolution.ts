@@ -12,6 +12,7 @@ import { z } from 'zod';
 // ---------------------------------------------------------------------------
 
 export const EVOLUTION_REFUSAL_CODES = [
+  'not_found',
   'evolution_disabled',
   'not_opted_in',
   'built_in',
@@ -33,6 +34,32 @@ export const EVOLUTION_REFUSAL_CODES = [
 ] as const;
 export const EvolutionRefusalCodeSchema = z.enum(EVOLUTION_REFUSAL_CODES);
 export type EvolutionRefusalCode = z.infer<typeof EvolutionRefusalCodeSchema>;
+
+/**
+ * The HTTP status of each refusal code, the one table the web API maps with (rpc/evolution.ts).
+ * `Record<EvolutionRefusalCode, ...>` makes a code without a status a typecheck error.
+ */
+export const evolutionRefusalStatus: Record<EvolutionRefusalCode, 404 | 409> = {
+  not_found: 404,
+  no_parent: 404,
+  evolution_disabled: 409,
+  not_opted_in: 409,
+  built_in: 409,
+  no_heldout_win: 409,
+  already_sent: 409,
+  already_live: 409,
+  not_eligible: 409,
+  live_drifted: 409,
+  nothing_to_send: 409,
+  surface: 409,
+  stale: 409,
+  no_suite: 409,
+  ambiguous_variant: 409,
+  unavailable: 409,
+  locked: 409,
+  live_edited: 409,
+  config_invalid: 409,
+};
 
 export const EvolutionVariantStatusSchema = z.enum([
   'root',

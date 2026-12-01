@@ -1,4 +1,4 @@
-// `ethos harness init | climb | run | status | tree | show | diff | send | restore` (plan 05 Tasks C5, D4, E5).
+// `ethos harness init | climb | run | status | tree | show | diff | send | restore | metrics | gc` (plan 05 Tasks C5, D4, E5).
 //
 // A thin shell over `createHarness` (packages/wiring/src/harness.ts): argument parsing, tables and
 // the `--json` documents. The gates (opt-in, built-ins refuse), the run lock, the redactor and the
@@ -44,6 +44,7 @@ const USAGE = [
   '        without the flags, the suite files of the run that recorded the win are used',
   '  restore <personality> <variant>        submit an earlier root/admitted variant to the inbox as a restore',
   '  metrics <personality>                  best held-out series, cost per generation, rollback and admission rates',
+  '  gc [--apply]                           remove variant blobs no archived variant names (dry run unless --apply)',
   '',
   'Opt in first: evolution.enabled: true and evolution.personalities: <id> in config.yaml.',
 ];
@@ -72,24 +73,27 @@ function positionals(args: readonly string[]): string[] {
   return out;
 }
 
-function positiveInt(raw: string | undefined, flag: string): number | undefined {
+/**
+ * A numeric flag: absent is undefined; otherwise a plain decimal (`int`: digits only) of at least
+ * `min`. `min: Number.MIN_VALUE` means "greater than zero" for a decimal.
+ */
+function parseNum(
+  raw: string | undefined,
+  flag: string,
+  opts: { int: boolean; min: number },
+): number | undefined {
   if (raw === undefined) return undefined;
-  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-  if (!Number.isSafeInteger(n) || n < 1) throw invalid(`${flag} must be a positive integer`);
-  return n;
-}
-
-function nonNegativeInt(raw: string | undefined, flag: string): number | undefined {
-  if (raw === undefined) return undefined;
-  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-  if (!Number.isSafeInteger(n)) throw invalid(`${flag} must be a non-negative integer`);
-  return n;
-}
-
-function positiveNumber(raw: string | undefined, flag: string): number | undefined {
-  if (raw === undefined) return undefined;
-  const n = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : Number.NaN;
-  if (!Number.isFinite(n) || n <= 0) throw invalid(`${flag} must be a positive number`);
+  const shape = opts.int ? /^\d+$/ : /^\d+(\.\d+)?$/;
+  const n = shape.test(raw) ? Number(raw) : Number.NaN;
+  const ok = opts.int ? Number.isSafeInteger(n) : Number.isFinite(n);
+  if (!ok || n < opts.min) {
+    const what = !opts.int
+      ? 'a positive number'
+      : opts.min >= 1
+        ? 'a positive integer'
+        : 'a non-negative integer';
+    throw invalid(`${flag} must be ${what}`);
+  }
   return n;
 }
 
@@ -104,6 +108,42 @@ function table(rows: string[][]): string[] {
       .join('  ')
       .trimEnd(),
   );
+}
+
+type RunSummary = Awaited<ReturnType<Harness['climb']>>;
+
+const verdict = (h: RunSummary['contenders'][number]): string => {
+  const why = [...h.reasons, ...h.notes];
+  return `${short(h.variantId)} ${h.wins ? 'WIN' : 'no win'} ${fmt(h.candidateMean)} vs live ${fmt(h.liveMean)}${why.length ? ` (${why.join('; ')})` : ''}${h.hint ? `\n    ${h.hint}` : ''}`;
+};
+
+/** The text report of `climb` / `run`. */
+function runLines(sub: 'climb' | 'run', s: RunSummary): string[] {
+  const rows = [['gen', 'parent', 'child', 'outcome', 'alpha', 'note']];
+  for (const g of s.generations) {
+    rows.push([
+      String(g.n),
+      short(g.parentId),
+      short(g.childId),
+      g.outcome,
+      fmt(g.alpha),
+      g.reason ?? '',
+    ]);
+  }
+  return [
+    `harness ${sub}  ${s.personalityId}  epoch ${s.epoch}  seed ${s.seed}  ${s.trainTasks} train tasks  root ${short(s.rootId)} alpha ${fmt(s.rootAlpha)}`,
+    ...(s.reanchored.length > 0
+      ? [`re-anchored ${s.reanchored.length} variant(s) under the new context`]
+      : []),
+    ...table(rows),
+    `best ${short(s.bestId)} alpha ${fmt(s.bestAlpha)}  stop: ${s.stopReason}  cost $${s.costUsd.toFixed(4)} (mutator $${s.mutatorCostUsd.toFixed(4)})`,
+    ...(s.contenders.length > 0
+      ? ['held-out:', ...s.contenders.map((h) => `  ${verdict(h)}`)]
+      : ['held-out: not run']),
+    sub === 'run'
+      ? 'Nothing was written or submitted. Send a winner with `ethos harness send <variant> --tasks ... --expected ...`.'
+      : 'Nothing was written to the live personality. Review with `ethos harness show <variant>`.',
+  ];
 }
 
 function submitted(r: Awaited<ReturnType<Harness['send']>>): string[] {
@@ -146,13 +186,22 @@ export async function runHarnessCommand(
       const tasksPath = flagValue(rest, '--tasks');
       const expectedPath = flagValue(rest, '--expected');
       if (!tasksPath || !expectedPath) throw invalid(`${sub} needs --tasks and --expected`);
-      const generations = positiveInt(flagValue(rest, '--generations'), '--generations');
-      const budgetUsd = positiveNumber(flagValue(rest, '--budget'), '--budget');
-      const seed = sub === 'run' ? nonNegativeInt(flagValue(rest, '--seed'), '--seed') : undefined;
+      const generations = parseNum(flagValue(rest, '--generations'), '--generations', {
+        int: true,
+        min: 1,
+      });
+      const budgetUsd = parseNum(flagValue(rest, '--budget'), '--budget', {
+        int: false,
+        min: Number.MIN_VALUE,
+      });
+      const seed =
+        sub === 'run'
+          ? parseNum(flagValue(rest, '--seed'), '--seed', { int: true, min: 0 })
+          : undefined;
       const ac = new AbortController();
       const onSigint = (): void => ac.abort();
       process.once('SIGINT', onSigint);
-      let s: Awaited<ReturnType<Harness['climb']>>;
+      let s: RunSummary;
       try {
         s = await harness[sub](need('a personality id'), {
           tasksPath,
@@ -165,35 +214,7 @@ export async function runHarnessCommand(
       } finally {
         process.off('SIGINT', onSigint);
       }
-      const rows = [['gen', 'parent', 'child', 'outcome', 'alpha', 'note']];
-      for (const g of s.generations) {
-        rows.push([
-          String(g.n),
-          short(g.parentId),
-          short(g.childId),
-          g.outcome,
-          fmt(g.alpha),
-          g.reason ?? '',
-        ]);
-      }
-      const verdict = (h: (typeof s.contenders)[number]): string => {
-        const why = [...h.reasons, ...h.notes];
-        return `${short(h.variantId)} ${h.wins ? 'WIN' : 'no win'} ${fmt(h.candidateMean)} vs live ${fmt(h.liveMean)}${why.length ? ` (${why.join('; ')})` : ''}${h.hint ? `\n    ${h.hint}` : ''}`;
-      };
-      emit({ ...s }, [
-        `harness ${sub}  ${s.personalityId}  epoch ${s.epoch}  seed ${s.seed}  ${s.trainTasks} train tasks  root ${short(s.rootId)} alpha ${fmt(s.rootAlpha)}`,
-        ...(s.reanchored.length > 0
-          ? [`re-anchored ${s.reanchored.length} variant(s) under the new context`]
-          : []),
-        ...table(rows),
-        `best ${short(s.bestId)} alpha ${fmt(s.bestAlpha)}  stop: ${s.stopReason}  cost $${s.costUsd.toFixed(4)} (mutator $${s.mutatorCostUsd.toFixed(4)})`,
-        ...(s.contenders.length > 0
-          ? ['held-out:', ...s.contenders.map((h) => `  ${verdict(h)}`)]
-          : ['held-out: not run']),
-        sub === 'run'
-          ? 'Nothing was written or submitted. Send a winner with `ethos harness send <variant> --tasks ... --expected ...`.'
-          : 'Nothing was written to the live personality. Review with `ethos harness show <variant>`.',
-      ]);
+      emit({ ...s }, runLines(sub, s));
       // 1 = the run failed (an eval or engine error), 130 = interrupted; other stops are normal.
       return s.stopReason === 'error' ? 1 : s.stopReason === 'aborted' ? 130 : 0;
     }
@@ -286,6 +307,17 @@ export async function runHarnessCommand(
         `dedupe ${m.dedupeRate === null ? 'not recorded' : pct(m.dedupeRate)}`,
         `held-out quota: ${m.quota.map((q) => `${q.suiteVersion.slice(0, 10)}: ${q.used}/${q.max}`).join('  ') || 'none used'}`,
         `wins ${m.winShare.wins}: better ${m.winShare.better}, novelty ${m.winShare.novelty}`,
+      ]);
+      return 0;
+    }
+    case 'gc': {
+      const r = await harness.gc({ apply: rest.includes('--apply') });
+      const n = `${r.removed.length} unreferenced blob${r.removed.length === 1 ? '' : 's'}`;
+      emit({ ...r }, [
+        `${r.applied ? 'removed' : 'would remove'} ${n}; kept ${r.kept} of ${r.present}${r.skippedRecent > 0 ? `; skipped ${r.skippedRecent} written in the last 10 minutes` : ''}`,
+        ...(r.applied || r.removed.length === 0
+          ? []
+          : ['Run `ethos harness gc --apply` to delete them.']),
       ]);
       return 0;
     }

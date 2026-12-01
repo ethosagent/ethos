@@ -1,6 +1,7 @@
-export { type AdmissionInput, type AdmissionPeer, admissionDelta, admit } from './admission';
+export { type AdmissionInput, type AdmissionPeer, admit } from './admission';
 export { VariantBlobs } from './blobs';
 export { type ContextParts, contextHash, contextHashes } from './context-hash';
+export { type BlobGcPlan, planBlobGc } from './gc';
 export {
   type ClimbDeps,
   type ClimbOptions,
@@ -18,7 +19,6 @@ export {
   type HeldoutGateConfig,
   type HeldoutVerdict,
   heldoutAllowance,
-  MIN_HELDOUT_N,
   UNVERIFIED_NOTE,
   wins,
 } from './heldout';
@@ -82,7 +82,7 @@ export {
 } from './promotion';
 export { insertRoot, planRoot, type RootPlan } from './root';
 export { EVOLUTION_ARCHIVE_SCHEMA, EVOLUTION_ARCHIVE_VERSION } from './schema';
-export { mulberry32, parentWeights, selectParents, smokeSubset } from './selection';
+export { mulberry32, selectParents } from './selection';
 export {
   type ArchiveOptions,
   type EligibleVariant,

@@ -1,6 +1,7 @@
 // Pure helpers of the climb loop (generation.ts): scoring means, task narrowing, op redaction,
 // the one-line outcome the mutator is shown, and the stored train report.
 
+import type { ClimbSummary } from './climb-types';
 import { assertNever } from './manifest';
 import type { TrainReport, TrainTask } from './mutator-input';
 import type { SQLiteEvolutionArchive } from './store';
@@ -8,6 +9,38 @@ import type { EvalSuiteRef, EvalTaskRef, MutationOp, VariantStatus } from './typ
 
 export function mean(xs: readonly number[]): number {
   return xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length;
+}
+
+/** Median, or null for no values. Callers that want a number choose their own fallback (`?? 0`). */
+export function median(xs: readonly number[]): number | null {
+  if (xs.length === 0) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 === 1 ? (s[mid] ?? null) : ((s[mid - 1] ?? 0) + (s[mid] ?? 0)) / 2;
+}
+
+/** A run summary before anything ran. `stopReason` stays 'error' until a path sets it (generation.ts). */
+export function emptySummary(personalityId: string, seed: number): ClimbSummary {
+  return {
+    runId: '',
+    seed,
+    personalityId,
+    epoch: 0,
+    rootId: '',
+    contextHash: '',
+    suiteVersion: '',
+    trainTasks: 0,
+    rootAlpha: 0,
+    bestId: '',
+    bestAlpha: 0,
+    generations: [],
+    stopReason: 'error',
+    costUsd: 0,
+    mutatorCostUsd: 0,
+    heldout: null,
+    contenders: [],
+    reanchored: [],
+  };
 }
 
 export function isTrain(t: EvalTaskRef): t is TrainTask {

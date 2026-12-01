@@ -42,6 +42,15 @@ describe('evolutionGate', () => {
     expect(refuse({ evalMode: 'sandbox' as never }, 'coder', 'user')?.code).toBe('INVALID_INPUT');
   });
 
+  it('refusal codes: details.refusal maps the web service by code', () => {
+    const code = (s: Partial<typeof base>, id: string, k: 'builtin' | 'user' | null) =>
+      (refuse(s, id, k) as { details?: { refusal?: string } } | null)?.details?.refusal;
+    expect(code({ enabled: false }, 'coder', 'user')).toBe('evolution_disabled');
+    expect(code({}, 'sage', 'user')).toBe('not_opted_in');
+    expect(code({ personalities: ['r'] }, 'r', 'builtin')).toBe('built_in');
+    expect(code({ personalities: ['g'] }, 'g', null)).toBe('not_found');
+  });
+
   it('accepts an enabled, listed, user personality', () => {
     expect(refuse({}, 'coder', 'user')).toBeNull();
   });

@@ -10,6 +10,7 @@ import type {
   EvolutionTreeOutputSchema,
   EvolutionVariantOutputSchema,
 } from '@ethosagent/web-contracts';
+import { EVOLUTION_REFUSAL_CODES } from '@ethosagent/web-contracts';
 import type { Harness, PersonalityKind } from '@ethosagent/wiring';
 import type { z } from 'zod';
 import type { LearningRefusalCode, LearningServiceResult } from './learning.service';
@@ -27,14 +28,16 @@ import type { LearningRefusalCode, LearningServiceResult } from './learning.serv
 // (D20). Nothing here writes a live personality file: promotion is the inbox's alone.
 
 export class EvolutionRefusal extends Error {
+  readonly reasons: string[];
   constructor(
-    readonly status: 404 | 409,
-    readonly code: EvolutionRefusalCode | 'not_found',
+    readonly code: EvolutionRefusalCode,
     message: string,
-    readonly reasons: string[] = [],
   ) {
     super(message);
     this.name = 'EvolutionRefusal';
+    // The status is `evolutionRefusalStatus[code]` (web-contracts), applied in rpc/evolution.ts.
+    // The plan's `{ code, reasons }` body carries the sentence.
+    this.reasons = [message];
   }
 }
 
@@ -61,23 +64,14 @@ type LearningApprove = (input: {
 
 type Out<T extends z.ZodType> = z.infer<T>;
 
-/** `SendRefusal` (packages/harness-evolution promotion.ts) -> the wire code. */
-const SEND_REFUSALS: Record<string, EvolutionRefusalCode | 'not_found'> = {
-  not_found: 'not_found',
-  not_eligible: 'not_eligible',
-  no_heldout_win: 'no_heldout_win',
-  live_drifted: 'live_drifted',
-  already_sent: 'already_sent',
-  already_live: 'already_live',
-  nothing_to_send: 'nothing_to_send',
-  surface: 'surface',
-  config_invalid: 'config_invalid',
+/** Engine refusals that are not wire codes: both mean the variant id names nothing in this archive. */
+const ENGINE_ALIASES: Readonly<Record<string, EvolutionRefusalCode>> = {
+  variant_not_found: 'not_found',
+  variant_mismatch: 'not_found',
 };
 
 /** What the inbox's `approve` can refuse -> the wire code; absent codes leave the candidate pending. */
-const RESTORE_APPROVE_REFUSALS: Partial<
-  Record<LearningRefusalCode, EvolutionRefusalCode | 'not_found'>
-> = {
+const RESTORE_APPROVE_REFUSALS: Partial<Record<LearningRefusalCode, EvolutionRefusalCode>> = {
   stale: 'stale',
   invalid: 'surface',
   locked: 'locked',
@@ -86,76 +80,50 @@ const RESTORE_APPROVE_REFUSALS: Partial<
   not_promotable: 'not_eligible',
 };
 
-function refusalOf(err: unknown): string | null {
-  if (!(err instanceof EthosError)) return null;
-  const d = err.details;
-  if (typeof d === 'object' && d !== null && 'refusal' in d && typeof d.refusal === 'string') {
-    return d.refusal;
-  }
-  return null;
+function isRefusalCode(s: string): s is EvolutionRefusalCode {
+  return EVOLUTION_REFUSAL_CODES.some((c) => c === s);
 }
 
-/** Maps what a harness method throws to the plan's status codes; rethrows anything else. */
-export function toRefusal(err: unknown, settings: EvolutionSettings): never {
+function refusalOf(err: EthosError): string | null {
+  const d = err.details;
+  return typeof d === 'object' && d !== null && 'refusal' in d && typeof d.refusal === 'string'
+    ? d.refusal
+    : null;
+}
+
+/**
+ * Maps what a harness method throws to the plan's status codes by `details.refusal` alone (set by
+ * packages/wiring/src/harness.ts); rethrows anything else. The gate's own codes
+ * (`evolution_disabled`, `not_opted_in`, `built_in`, `not_found`) come from there too, so this file
+ * holds no copy of the gate.
+ */
+export function toRefusal(err: unknown): never {
   if (err instanceof EvolutionRefusal) throw err;
-  if (!(err instanceof EthosError)) throw err;
-  const refusal = refusalOf(err);
-  if (refusal === 'variant_not_found' || refusal === 'variant_mismatch')
-    throw new EvolutionRefusal(404, 'not_found', err.cause);
-  if (refusal === 'no_parent') throw new EvolutionRefusal(404, 'no_parent', err.cause);
-  if (refusal === 'ambiguous_variant') {
-    throw new EvolutionRefusal(409, 'ambiguous_variant', err.cause);
-  }
-  if (refusal !== null) {
-    const code = SEND_REFUSALS[refusal];
-    if (code === 'not_found') throw new EvolutionRefusal(404, 'not_found', err.cause);
-    if (code) throw new EvolutionRefusal(409, code, err.cause, [err.cause]);
-  }
-  switch (err.code) {
-    case 'PERSONALITY_NOT_FOUND':
-      throw new EvolutionRefusal(404, 'not_found', err.cause);
-    case 'PERSONALITY_READ_ONLY':
-      throw new EvolutionRefusal(409, 'built_in', err.cause);
-    case 'CONFIG_INVALID':
-      // A malformed constitution carries `details.refusal: 'config_invalid'` (handled above); the
-      // rest of CONFIG_INVALID is the evolution gate itself.
-      throw new EvolutionRefusal(
-        409,
-        settings.enabled ? 'not_opted_in' : 'evolution_disabled',
-        err.cause,
-      );
-    case 'CONFIG_MISSING':
-      throw new EvolutionRefusal(409, 'no_suite', err.cause);
-    case 'NOT_CONFIGURED':
-    case 'INVALID_INPUT':
-      throw new EvolutionRefusal(409, 'unavailable', err.cause);
-    default:
-      throw err;
-  }
+  const raw = err instanceof EthosError ? refusalOf(err) : null;
+  if (!(err instanceof EthosError) || raw === null) throw err;
+  const code = isRefusalCode(raw) ? raw : ENGINE_ALIASES[raw];
+  if (code === undefined) throw err;
+  throw new EvolutionRefusal(code, err.cause);
 }
 
 export class EvolutionService {
   constructor(private readonly opts: EvolutionServiceOptions) {}
 
   /** Opens a harness for the current settings, runs `fn`, always closes it; refusals are mapped. */
-  private async withHarness<T>(fn: (h: Harness, s: EvolutionSettings) => Promise<T>): Promise<T> {
+  private async withHarness<T>(fn: (h: Harness) => Promise<T>): Promise<T> {
     const settings = await this.opts.readSettings();
     const factory = this.opts.harness;
     if (!factory) {
-      throw new EvolutionRefusal(
-        409,
-        'unavailable',
-        'Harness evolution is not available in this host.',
-      );
+      throw new EvolutionRefusal('unavailable', 'Harness evolution is not available in this host.');
     }
     const harness = await factory({
       settings,
       personalityKind: async (id) => this.kindOf(id),
     });
     try {
-      return await fn(harness, settings);
+      return await fn(harness);
     } catch (err) {
-      return toRefusal(err, settings);
+      return toRefusal(err);
     } finally {
       harness.close();
     }
@@ -166,32 +134,33 @@ export class EvolutionService {
     return d ? (d.builtin ? 'builtin' : 'user') : null;
   }
 
+  /**
+   * A probe through the harness gate. `evolution.enabled: false` answers without opening the archive;
+   * a personality that is not opted in reads as `enabled: false`; unknown and built-in refuse.
+   */
   async status(personalityId: string): Promise<Out<typeof EvolutionStatusOutputSchema>> {
     const settings = await this.opts.readSettings();
-    const kind = this.kindOf(personalityId);
-    if (kind === null) {
-      throw new EvolutionRefusal(404, 'not_found', `Personality "${personalityId}" not found.`);
+    const off = {
+      enabled: false as const,
+      liveVariantId: null,
+      runs: [],
+      quota: { used: 0, max: settings.heldout.maxQueriesPerVersion },
+    };
+    if (!settings.enabled) return off;
+    try {
+      return await this.withHarness(async (h) => {
+        const o = await h.overview(personalityId);
+        return {
+          enabled: true as const,
+          liveVariantId: o.liveVariantId,
+          runs: o.runs.map((r) => ({ ...r })),
+          quota: o.quota,
+        };
+      });
+    } catch (err) {
+      if (err instanceof EvolutionRefusal && err.code === 'not_opted_in') return off;
+      throw err;
     }
-    if (kind === 'builtin') {
-      throw new EvolutionRefusal(
-        409,
-        'built_in',
-        `Personality "${personalityId}" is built-in; harness evolution only evolves user personalities.`,
-      );
-    }
-    const max = settings.heldout.maxQueriesPerVersion;
-    if (!settings.enabled || !settings.personalities.includes(personalityId)) {
-      return { enabled: false, liveVariantId: null, runs: [], quota: { used: 0, max } };
-    }
-    return this.withHarness(async (h) => {
-      const o = await h.overview(personalityId);
-      return {
-        enabled: true,
-        liveVariantId: o.liveVariantId,
-        runs: o.runs.map((r) => ({ ...r })),
-        quota: o.quota,
-      };
-    });
   }
 
   async tree(input: {
@@ -295,9 +264,7 @@ export class EvolutionService {
       });
       if (approved.ok) return { candidateId: sub.candidateId, approved: true };
       const code = RESTORE_APPROVE_REFUSALS[approved.code];
-      if (code === 'not_found')
-        throw new EvolutionRefusal(404, 'not_found', approved.reason, [approved.reason]);
-      if (code) throw new EvolutionRefusal(409, code, approved.reason, [approved.reason]);
+      if (code) throw new EvolutionRefusal(code, approved.reason);
       // `override_required` and the replay codes: the candidate is submitted and still awaits a human.
       return { candidateId: sub.candidateId, approved: false };
     });

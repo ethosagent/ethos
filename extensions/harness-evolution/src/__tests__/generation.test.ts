@@ -1,178 +1,53 @@
-import { serializeLivingSoul } from '@ethosagent/personalities';
-import type { ContentStore } from '@ethosagent/types';
-import { afterEach, describe, expect, it } from 'vitest';
-import { VariantBlobs } from '../blobs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contextHashes } from '../context-hash';
+import { runEvolution } from '../generation';
+import { applyOp, variantIdOf } from '../manifest';
+import type { SQLiteEvolutionArchive } from '../store';
+import type { EvalSuitePort, MaterializedVariant, VariantRow } from '../types';
 import {
-  type ClimbDeps,
-  type EvolutionOptions,
-  type LivePersonality,
-  runEvolution,
-} from '../generation';
-import { applyOp, sha256Hex, variantIdOf } from '../manifest';
-import { SQLiteEvolutionArchive } from '../store';
-import type {
-  EvalSuitePort,
-  EvalTaskRef,
-  EvalTaskScore,
-  MaterializedVariant,
-  MutationOp,
-  VariantRow,
-} from '../types';
+  closeArchives,
+  has,
+  LIVE_FILES,
+  opts,
+  reasonOf,
+  removeTools,
+  rewrite,
+  setup,
+  stub,
+} from './helpers/generation-fixture';
+
+afterEach(closeArchives);
 
 // Plan 05 Tasks E3 and E4 (loop half): staged evaluation, admission reasons, budgets, patience,
 // re-anchoring and the multi-contender held-out step, over stub ports.
 
-const SOUL = serializeLivingSoul({ core: 'Core.\n', expression: 'Be brief.\n', learningLog: [] });
-// Five tools: toolBucket 1. Removing two gives toolBucket 0, a different quality-diversity cell.
-const LIVE_FILES: Record<string, string | null> = {
-  'SOUL.md': SOUL,
-  'toolset.yaml': '- a\n- b\n- c\n- d\n- e\n',
-  'config.yaml': 'name: Sage\nmodel: m1\n',
-};
-const live: LivePersonality = {
-  dir: '/h/personalities/sage',
-  files: LIVE_FILES,
-  hasSkillsDir: false,
-};
+describe('runEvolution: eligible set reads', () => {
+  it('reads the eligible set once per admission, not per child', async () => {
+    // Every child scores below its parent: nothing is admitted, so the set is read exactly once.
+    const { suite } = stub((v) => (has(v, 'Worse') ? 0.1 : 0.5));
+    const { deps, archive } = setup(suite, [
+      rewrite('Worse1'),
+      rewrite('Worse2'),
+      rewrite('Worse3'),
+    ]);
+    const spy = vi.spyOn(archive, 'eligible');
+    const res = await runEvolution(deps, opts({ generations: 3, childrenPerGeneration: 2 }));
+    expect(res.generations.length).toBeGreaterThanOrEqual(4);
+    expect(res.generations.every((g) => g.outcome !== 'admitted')).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
 
-class MemoryStore implements ContentStore {
-  readonly blobs = new Map<string, string>();
-  async put(c: string) {
-    const h = sha256Hex(c);
-    this.blobs.set(h, c);
-    return h;
-  }
-  async get(h: string) {
-    return this.blobs.get(h) ?? null;
-  }
-  async has(h: string) {
-    return this.blobs.has(h);
-  }
-  hash(c: string) {
-    return sha256Hex(c);
-  }
-}
-
-const TRAIN: EvalTaskRef[] = ['t1', 't2', 't3', 't4'].map((id) => ({
-  id,
-  split: 'train',
-  prompt: `prompt ${id}`,
-}));
-const HELDOUT: EvalTaskRef[] = Array.from({ length: 10 }, (_, i) => ({
-  id: `h${String(i).padStart(2, '0')}`,
-  split: 'heldout',
-  prompt: `secret heldout ${i}`,
-}));
-
-const text = (v: MaterializedVariant): string =>
-  v.shadows.map((s) => `${s.path}=${s.content ?? ''}`).join('\n');
-const has = (v: MaterializedVariant, s: string): boolean => text(v).includes(s);
-
-interface Call {
-  variantId: string;
-  split: string;
-  tasks: number;
-}
-
-function stub(
-  scoreOf: (v: MaterializedVariant, split: string, taskId: string) => number,
-  over: { stoppedBy?: (call: number) => 'complete' | 'budget' | 'error' } = {},
-) {
-  const calls: Call[] = [];
-  const suite: EvalSuitePort = {
-    async resolve(personalityId) {
-      return { suiteId: 's', version: 'v1', personalityId };
-    },
-    async tasks(_s, split) {
-      return split === 'train' ? TRAIN : HELDOUT;
-    },
-    async run(input) {
-      const pool = input.split === 'train' ? TRAIN : HELDOUT;
-      const ids = input.taskIds ?? pool.map((t) => t.id);
-      calls.push({ variantId: input.variant.variantId, split: input.split, tasks: ids.length });
-      const scores: EvalTaskScore[] = ids.map((id) => {
-        const s = scoreOf(input.variant, input.split, id);
-        return {
-          taskId: id,
-          score: s,
-          passed: s >= 1,
-          method: 'contains',
-          verified: false,
-          feedback: input.split === 'train' ? 'fb' : null,
-          response: 'r',
-          toolCalls: [],
-          costUsd: 0.1,
-          error: null,
-          flags: [],
-        };
-      });
-      return {
-        suite: input.suite,
-        split: input.split,
-        scores,
-        totalCostUsd: ids.length * 0.1,
-        stoppedBy: over.stoppedBy?.(calls.length) ?? 'complete',
-      };
-    },
-  };
-  return { suite, calls };
-}
-
-const open: SQLiteEvolutionArchive[] = [];
-afterEach(() => {
-  for (const a of open.splice(0)) a.close();
+  it('re-reads after an admission so later parents and peers see it', async () => {
+    const { suite } = stub((v) => (has(v, 'Bee') ? 0.9 : 0.5));
+    const { deps, archive } = setup(suite, [rewrite('Bee')]);
+    const spy = vi.spyOn(archive, 'eligible');
+    const res = await runEvolution(deps, opts({ generations: 2 }));
+    const admitted = res.generations.filter((g) => g.outcome === 'admitted').length;
+    expect(admitted).toBeGreaterThanOrEqual(1);
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(1 + admitted);
+    expect(res.bestAlpha).toBeCloseTo(0.9);
+  });
 });
-
-function setup(suite: EvalSuitePort, ops: MutationOp[], over: Partial<ClimbDeps> = {}) {
-  const archive = new SQLiteEvolutionArchive(':memory:');
-  open.push(archive);
-  const store = new MemoryStore();
-  let i = 0;
-  const deps: ClimbDeps = {
-    archive,
-    blobs: new VariantBlobs(store),
-    suite,
-    loopFactory: async () => ({
-      loop: {},
-      runOptions: { dryRun: true, temperature: 0 },
-      dispose: async () => {},
-    }),
-    mutator: { propose: async () => ops[Math.min(i++, ops.length - 1)] ?? null },
-    checks: { validate: async () => ({ ok: true }) },
-    textChecks: { secrets: () => false, injection: () => false },
-    redact: (s) => s,
-    readLive: async () => live,
-    context: { evalMode: 'dry' },
-    now: () => '2026-12-01T00:00:00.000Z',
-    ...over,
-  };
-  return { deps, archive };
-}
-
-const opts = (over: Partial<EvolutionOptions> = {}): EvolutionOptions => ({
-  personalityId: 'sage',
-  generations: 1,
-  maxCostUsdPerRun: 100,
-  maxCostUsdPerGeneration: 100,
-  maxTrainTasks: 40,
-  childrenPerGeneration: 1,
-  smokeTasks: 0,
-  seed: 1,
-  ...over,
-});
-const rewrite = (t: string): MutationOp => ({
-  kind: 'expression.rewrite',
-  text: `${t}\n`,
-  rationale: 'r',
-});
-const removeTools = (tools: string[]): MutationOp => ({
-  kind: 'toolset.remove',
-  tools,
-  rationale: 'r',
-});
-const reasonOf = (a: SQLiteEvolutionArchive, id: string | null) =>
-  a.getVariant(id ?? '')?.statusReason;
 
 describe('runEvolution: staged evaluation (D11)', () => {
   it('smoke stage prunes: a bad child costs only the smoke tasks', async () => {
@@ -404,21 +279,15 @@ describe('runEvolution: held-out (D12)', () => {
     expect(res.heldout?.reasons).toContain('unverified');
   });
 
-  it('a run submits nothing: no candidate, no promotion state', async () => {
+  it('a run submits nothing and mutates no live file', async () => {
     const { suite } = stub(better);
+    const before = JSON.stringify(LIVE_FILES);
     const { deps, archive } = setup(suite, [rewrite('Bee1')]);
     await runEvolution(deps, opts());
+    expect(JSON.stringify(LIVE_FILES)).toBe(before);
     expect(
       archive.variants('sage').every((v) => v.candidateId === null && v.promotionState === 'none'),
     ).toBe(true);
-  });
-
-  it('live files are not mutated', async () => {
-    const { suite } = stub(better);
-    const before = JSON.stringify(LIVE_FILES);
-    const { deps } = setup(suite, [rewrite('Bee1')]);
-    await runEvolution(deps, opts());
-    expect(JSON.stringify(LIVE_FILES)).toBe(before);
   });
 });
 

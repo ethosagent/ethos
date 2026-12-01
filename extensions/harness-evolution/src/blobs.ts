@@ -1,4 +1,5 @@
 // Variant blob access (plan 05 D1, File Structure `blobs.ts`): the ONLY writer of variant bytes.
+// Single owners: `VariantBlobs` writes; `collectBlobs` (packages/wiring/src/harness-gc.ts) is the only deleter.
 //
 // Enforcers, by guarantee (rule 12):
 //   - blob bytes have one owner ......... `VariantBlobs.put` is the sole `ContentStore.put` caller in
