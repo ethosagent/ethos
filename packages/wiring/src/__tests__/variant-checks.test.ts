@@ -4,7 +4,7 @@
 
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import { type Constitution, type Logger, PERMISSIVE_DEFAULT_CONSTITUTION } from '@ethosagent/types';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createVariantChecks } from '../evolution';
 
 const DATA = '/ethos';
@@ -118,5 +118,15 @@ describe('createVariantChecks', () => {
   it('returns ok:false (no throw) when the live personality dir is missing', async () => {
     const res = await checks().validate({ personalityId: 'ghost', files: liveFiles() });
     expect(res).toMatchObject({ ok: false, code: 'loader' });
+  });
+
+  it('copies and loads the live baseline once per checker, not per child', async () => {
+    const c = checks();
+    const list = vi.spyOn(live, 'listEntries');
+    expect((await c.validate({ personalityId: 'checker', files: liveFiles() })).ok).toBe(true);
+    const after = list.mock.calls.length;
+    expect(after).toBeGreaterThan(0);
+    expect((await c.validate({ personalityId: 'checker', files: liveFiles() })).ok).toBe(true);
+    expect(list.mock.calls.length).toBe(after);
   });
 });

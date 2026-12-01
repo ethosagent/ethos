@@ -225,6 +225,40 @@ describe('variants', () => {
     expect(a.lineage('missing')).toEqual([]);
   });
 
+  it('ancestorIds runs root to id in one query and is empty for an unknown id', () => {
+    const a = archive();
+    a.insertVariant(variant('r'));
+    a.insertVariant(child('m', 'r', 'admitted'));
+    a.insertVariant(child('l', 'm', 'admitted'));
+    expect(a.ancestorIds('l')).toEqual(['r', 'm', 'l']);
+    expect(a.ancestorIds('missing')).toEqual([]);
+  });
+
+  it("latestAlphas returns each variant's newest complete train alpha", () => {
+    const a = archive();
+    a.insertVariant(variant('r'));
+    a.insertVariant(child('c', 'r', 'admitted'));
+    a.recordEvaluation(evaluation('r', 0.2), [score('t1', 0.2)]);
+    a.recordEvaluation(evaluation('r', 0.4), [score('t1', 0.4)]);
+    a.recordEvaluation(evaluation('c', 0.9, { stoppedBy: 'budget' }), [score('t1', 0.9)]);
+    const alphas = a.latestAlphas('sage');
+    expect(alphas.get('r')).toBe(0.4);
+    expect(alphas.has('c')).toBe(false);
+    expect(alphas.get('r')).toBe(a.latestAlpha('r', null)?.alpha);
+  });
+
+  it('variantsByPrefix is a literal prefix, bounded and scoped', () => {
+    const a = archive();
+    a.insertVariant(variant('abc123'));
+    a.insertVariant(variant('abc456'));
+    a.insertVariant(variant('x*1', { personalityId: 'other' }));
+    expect(a.variantsByPrefix('abc').map((v) => v.id)).toEqual(['abc123', 'abc456']);
+    expect(a.variantsByPrefix('abc', ['sage'], 1)).toHaveLength(1);
+    expect(a.variantsByPrefix('abc', ['other'])).toEqual([]);
+    expect(a.variantsByPrefix('x*')).toHaveLength(1);
+    expect(a.variantsByPrefix('*')).toEqual([]);
+  });
+
   it('clade_counts maintained on insert', () => {
     const a = archive();
     a.insertVariant(variant('r'));

@@ -14,9 +14,9 @@
 // is check-then-write and not atomic across processes. Every transition lands
 // in `audit.jsonl` so a double-apply is visible afterwards.
 
-import { createHash } from 'node:crypto';
 import type { Storage } from '@ethosagent/types';
 import { appendAudit } from './audit';
+import { sha256Hex } from './hash';
 import {
   candidateDir,
   candidatePath,
@@ -117,10 +117,7 @@ export interface LearningCandidate {
   updatedAt: string;
 }
 
-/** sha256, lowercase hex. Exported because the replay and promote paths hash the same bytes. */
-export function sha256Hex(content: string): string {
-  return createHash('sha256').update(content, 'utf8').digest('hex');
-}
+export { sha256Hex };
 
 /** Sortable, lowercase, `assertSafeId`-clean. */
 export function newCandidateId(now: () => number = Date.now): string {

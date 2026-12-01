@@ -7,7 +7,7 @@
 //   - unparseable or malformed content never promotes ....................... `parseVariantContent`
 //     returns null and `promoteVariant` refuses `invalid` (`__tests__/promote-variant.test.ts`).
 
-import { createHash } from 'node:crypto';
+import { sha256Hex } from './hash';
 
 export interface VariantFileChange {
   /** `SOUL.md`, `toolset.yaml`, `config.yaml` or `skills/<id>.md`, relative to the personality dir. */
@@ -43,7 +43,7 @@ export function variantBaseHash(
   files: ReadonlyArray<Pick<VariantFileChange, 'rel' | 'baseHash'>>,
 ): string {
   const lines = files.map((f) => `${f.rel}:${f.baseHash ?? '-'}`).sort();
-  return createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex');
+  return sha256Hex(lines.join('\n'));
 }
 
 /** Code-unit order: deterministic across locales, unlike `localeCompare`. */

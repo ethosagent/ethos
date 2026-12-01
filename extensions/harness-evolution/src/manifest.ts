@@ -14,6 +14,7 @@ import type { MutationOp, VariantManifest } from './types';
 /** A manifest key, or a file content map key. Same shape either way. */
 type FileMap = Readonly<Record<string, string | null | undefined>>;
 
+/** Must stay byte-identical to learning-inbox's `sha256Hex` (extensions/learning-inbox/src/store.ts): promotion compares the two. */
 export function sha256Hex(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
@@ -129,6 +130,7 @@ function requireFile(files: Readonly<Record<string, string | null>>, rel: string
   return text;
 }
 
-function assertNever(op: never): never {
-  throw new Error(`unknown mutation op: ${JSON.stringify(op)}`);
+/** Exhaustiveness guard for a closed union; the message names no value (it may carry a secret). */
+export function assertNever(value: never): never {
+  throw new Error(`unreachable: unhandled ${typeof value} case`);
 }

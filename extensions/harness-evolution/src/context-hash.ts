@@ -14,10 +14,10 @@ export interface ContextParts {
   skillLockStateHash?: string;
 }
 
-export function contextHash(suite: EvalSuiteRef, split: EvalSplit, parts: ContextParts): string {
+function hashOf(suiteVersion: string, split: EvalSplit, parts: ContextParts): string {
   return sha256Hex(
     JSON.stringify([
-      suite.version,
+      suiteVersion,
       split,
       parts.evalMode,
       parts.scorerVersion ?? '-',
@@ -26,4 +26,19 @@ export function contextHash(suite: EvalSuiteRef, split: EvalSplit, parts: Contex
       parts.skillLockStateHash ?? '-',
     ]),
   );
+}
+
+export function contextHash(suite: EvalSuiteRef, split: EvalSplit, parts: ContextParts): string {
+  return hashOf(suite.version, split, parts);
+}
+
+/** Both splits' hashes for one suite version: the one place a caller names a split (climb and send). */
+export function contextHashes(
+  suiteVersion: string,
+  parts: ContextParts,
+): { train: string; heldout: string } {
+  return {
+    train: hashOf(suiteVersion, 'train', parts),
+    heldout: hashOf(suiteVersion, 'heldout', parts),
+  };
 }

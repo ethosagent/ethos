@@ -13,7 +13,6 @@
 
 import { join } from 'node:path';
 import { FsContentStore } from '@ethosagent/cas-fs';
-import { loadConstitution } from '@ethosagent/constitution';
 import {
   checkVariantToday,
   EVOLUTION_DB_RELATIVE,
@@ -23,9 +22,10 @@ import {
   type VariantChecks,
 } from '@ethosagent/harness-evolution';
 import type { PromoteDeps } from '@ethosagent/learning-inbox';
+import { noopLogger } from '@ethosagent/logger';
 import { DefinitionChangedError, parseLivingSoul } from '@ethosagent/personalities';
-import type { Logger, Storage } from '@ethosagent/types';
-import { createLivePersonalityReader, createVariantChecks, evolutionTextChecks } from './evolution';
+import type { Storage } from '@ethosagent/types';
+import { buildVariantChecks, createLivePersonalityReader, evolutionTextChecks } from './evolution';
 
 export interface VariantPromoteContext {
   storage: Storage;
@@ -50,16 +50,6 @@ function hasDefinitionWriter(x: object): x is DefinitionWriter {
   return 'writeDefinitionBytes' in x && typeof x.writeDefinitionBytes === 'function';
 }
 
-const QUIET_LOG: Logger = {
-  debug() {},
-  info() {},
-  warn() {},
-  error() {},
-  child() {
-    return QUIET_LOG;
-  },
-};
-
 export type VariantPromotePorts = Pick<
   PromoteDeps,
   'checkVariant' | 'definitionBytes' | 'soulExpression'
@@ -72,15 +62,13 @@ export function variantPromotePorts(ctx: VariantPromoteContext): VariantPromoteP
 
   async function checks(): Promise<VariantChecks | string> {
     if (ctx.variantChecks) return ctx.variantChecks;
-    const loaded = await loadConstitution(storage, dataDir);
-    if (loaded.status === 'malformed') return `the constitution is malformed: ${loaded.error}`;
-    return createVariantChecks({
+    const built = await buildVariantChecks({
       storage,
       dataDir,
-      constitution: loaded.constitution,
       workingDir: ctx.workingDir ?? process.cwd(),
-      log: QUIET_LOG,
+      log: noopLogger,
     });
+    return built.ok ? built.checks : `the constitution is malformed: ${built.error}`;
   }
 
   return {

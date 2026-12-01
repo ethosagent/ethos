@@ -1,7 +1,9 @@
 // archive.db schema (plan 05 "Data model"). Every table is STRICT, pinned by
 // `__tests__/store.test.ts` ("STRICT tables"). The baseline is idempotent (`IF NOT EXISTS`).
 
-export const EVOLUTION_ARCHIVE_VERSION = 1;
+// v2: partial index `idx_eval_train_complete` (the alpha lookups). The baseline creates it on an
+// existing v1 file (`migrate` always execs it), so no migration step is needed.
+export const EVOLUTION_ARCHIVE_VERSION = 2;
 
 export const EVOLUTION_ARCHIVE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
@@ -48,6 +50,8 @@ CREATE TABLE IF NOT EXISTS evaluations (
   stopped_by TEXT NOT NULL, created_at TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_eval_variant ON evaluations(variant_id, context_hash, split, created_at);
+CREATE INDEX IF NOT EXISTS idx_eval_train_complete ON evaluations(variant_id, context_hash, created_at)
+  WHERE split = 'train' AND stopped_by = 'complete';
 
 CREATE TABLE IF NOT EXISTS task_scores (
   evaluation_id TEXT NOT NULL REFERENCES evaluations(id), task_id TEXT NOT NULL,

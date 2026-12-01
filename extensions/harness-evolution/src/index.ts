@@ -1,5 +1,5 @@
 export { VariantBlobs } from './blobs';
-export { type ContextParts, contextHash } from './context-hash';
+export { type ContextParts, contextHash, contextHashes } from './context-hash';
 export {
   type ClimbDeps,
   type ClimbOptions,
@@ -21,7 +21,6 @@ export {
 } from './jsonl-split-source';
 export {
   applyOp,
-  canonicalManifest,
   manifestDiff,
   sha256Hex,
   VariantOpError,

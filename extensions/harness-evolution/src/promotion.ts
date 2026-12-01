@@ -12,7 +12,7 @@
 //   - restore only of a root, a promoted/rolled-back variant, or a live ancestor ... `submitRestore`
 //                                                 `restorable`; "restore refuses ...".
 //   - a win is only valid against the live it was measured against ... `submitContender` `live_drifted`.
-//   - restore re-checks today's surface and loader ... `submitRestore` (`checkVariantSurface`,
+//   - restore re-checks today's surface and loader ... `submitRestore` (`checkVariant`,
 //                                                 `checks.validate`); "restore of a variant whose files fail ...".
 //   - restore and send go through the SAME inbox path (a `variant` candidate) ... both call `submitVariant`.
 //   - nothing here writes live files ............ `__tests__/no-live-writes.test.ts` scans this directory.
@@ -22,8 +22,9 @@ import type { LivePersonality } from './generation';
 import { sha256Hex, variantIdOf } from './manifest';
 import { planRoot, type RootPlan } from './root';
 import type { SQLiteEvolutionArchive } from './store';
-import { checkVariantSurface, type SurfaceInput } from './surface';
+import type { SurfaceInput } from './surface';
 import type { PromotionState, VariantChecks, VariantRow } from './types';
+import { checkVariant } from './variant-check';
 
 /** `LearningCandidate.status`, as the inbox reports it. */
 export type InboxStatus =
@@ -236,7 +237,7 @@ function restorable(archive: SQLiteEvolutionArchive, variant: VariantRow, liveId
     return true;
   const pointer = archive.live(variant.personalityId);
   const onLineage = (id: string | null): boolean =>
-    id !== null && archive.lineage(id).some((v) => v.id === variant.id);
+    id !== null && archive.ancestorIds(id).includes(variant.id);
   return onLineage(liveId) || onLineage(pointer);
 }
 
@@ -305,15 +306,15 @@ export async function checkVariantToday(
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const root = plan.existed ? deps.archive.getVariant(plan.epochRootId) : null;
   const epochRoot = root ? await deps.blobs.load(root.manifest) : plan.live.files;
-  const surface = checkVariantSurface({
+  const res = await checkVariant({
     epochRoot,
     child: full,
-    liveHasSkillsDir: plan.live.hasSkillsDir,
+    hasSkillsDir: plan.live.hasSkillsDir,
     textChecks: deps.textChecks,
+    checks: deps.checks,
+    personalityId: variant.personalityId,
   });
-  if (!surface.ok) return { ok: false, reason: `${surface.code}: ${surface.detail}` };
-  const loaded = await deps.checks.validate({ personalityId: variant.personalityId, files: full });
-  if (!loaded.ok) return { ok: false, reason: `${loaded.code}: ${loaded.detail}` };
+  if (!res.ok) return { ok: false, reason: `${res.code}: ${res.detail}` };
   return { ok: true };
 }
 
@@ -380,7 +381,11 @@ function chosenViews(all: readonly InboxVariantView[]): InboxVariantView[] {
     a.updatedAt < b.updatedAt ? -1 : a.updatedAt > b.updatedAt ? 1 : 0,
   );
   const perVariant = new Map<string, InboxVariantView[]>();
-  for (const v of byTime) perVariant.set(v.variantId, [...(perVariant.get(v.variantId) ?? []), v]);
+  for (const v of byTime) {
+    const list = perVariant.get(v.variantId);
+    if (list) list.push(v);
+    else perVariant.set(v.variantId, [v]);
+  }
   const chosen: InboxVariantView[] = [];
   for (const views of perVariant.values()) {
     const latest = views[views.length - 1];

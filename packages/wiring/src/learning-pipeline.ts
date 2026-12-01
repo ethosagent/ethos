@@ -376,6 +376,7 @@ export function createLearningReplayer(
             ...(opts.workingDir ? { workingDir: opts.workingDir } : {}),
             shadow,
             session,
+            forcedRunOptions: REPLAY_RUN_OPTIONS,
           }),
         newSession: () => new InMemorySessionStore(),
         grader: opts.grader,

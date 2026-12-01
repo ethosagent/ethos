@@ -6,10 +6,12 @@
 // mutator (`createVariantMutator`), the run lock and the secret redactor. apps/ethos stays thin.
 //
 // Enforcers, by guarantee (rule 12):
-//   - opt-in ................... `evolutionGate`: `evolution.enabled`, `evolution.personalities`;
+//   - opt-in ................... `assertEnabled` / `evolutionGate`: `evolution.enabled`, `evolution.personalities`;
 //                                `__tests__/harness-gate.test.ts`, `harness.test.ts` ("refuses ...").
 //   - built-ins refuse (D16) ... `evolutionGate` with `personalityKind` (the registry's `builtin`
 //                                flag, the same one `requireMutable` reads).
+//   - every method gated once .. `begin` (inside `createHarness`): by personality, or by variant (the
+//                                variant's own personality is gated after the prefix resolves).
 //   - promotions reconciled first (D15) ... `Harness` calls `deps.reconcilePromotions` at the start of
 //                                every method (`harness.test.ts` "calls reconcilePromotions first").
 //   - nothing live is written .. this module and the engine hold no personality writer
@@ -23,19 +25,16 @@
 import { join } from 'node:path';
 import { FsContentStore } from '@ethosagent/cas-fs';
 import type { EvolutionSettings } from '@ethosagent/config';
-import { loadConstitution } from '@ethosagent/constitution';
 import type { AgentLoop } from '@ethosagent/core';
 import {
   type ClimbSummary,
   type ContextParts,
-  contextHash,
+  contextHashes,
   EVOLUTION_DB_RELATIVE,
   type EvalSuitePort,
   insertRoot,
   JsonlSplitSource,
-  type MutationOp,
   type Mutator,
-  manifestDiff,
   type PromotionDeps,
   planRoot,
   reconcilePromotions,
@@ -56,8 +55,8 @@ import { createVariantMutator } from '@ethosagent/skill-evolver';
 import { EthosError, type LLMProvider, type Logger, type Storage } from '@ethosagent/types';
 import {
   acquireEvolutionLock,
+  buildVariantChecks,
   createLivePersonalityReader,
-  createVariantChecks,
   createVariantEvalRunnerFactory,
   createVariantLoop,
   EVOLUTION_SCORER_VERSION,
@@ -66,6 +65,16 @@ import {
   evolutionTextChecks,
   trackLlmCost,
 } from './evolution';
+import {
+  type DiffView,
+  diffView,
+  type ShowView,
+  type StatusView,
+  showView,
+  statusView,
+  type TreeNode,
+  treeView,
+} from './harness-views';
 import type { WiringConfig } from './index';
 
 export type PersonalityKind = 'builtin' | 'user';
@@ -88,11 +97,7 @@ export async function createPersonalityKindResolver(
  * a user personality (D16) and the eval mode is one this build can run (`dry` only before plan 07).
  * `kind` is null for a personality the registry does not know.
  */
-export function evolutionGate(
-  settings: Pick<EvolutionSettings, 'enabled' | 'personalities' | 'evalMode'>,
-  personalityId: string,
-  kind: PersonalityKind | null,
-): void {
+function assertEnabled(settings: Pick<EvolutionSettings, 'enabled'>): void {
   if (!settings.enabled) {
     throw new EthosError({
       code: 'CONFIG_INVALID',
@@ -101,6 +106,14 @@ export function evolutionGate(
         'Opt in with `evolution.enabled: true` and list the personality in `evolution.personalities` in ~/.ethos/config.yaml.',
     });
   }
+}
+
+export function evolutionGate(
+  settings: Pick<EvolutionSettings, 'enabled' | 'personalities' | 'evalMode'>,
+  personalityId: string,
+  kind: PersonalityKind | null,
+): void {
+  assertEnabled(settings);
   if (kind === null) {
     throw new EthosError({
       code: 'PERSONALITY_NOT_FOUND',
@@ -175,19 +188,6 @@ export interface SendRequest {
   expectedPath: string;
 }
 
-export interface TreeNode {
-  id: string;
-  parentId: string | null;
-  depth: number;
-  status: VariantRow['status'];
-  statusReason: string | null;
-  epoch: number;
-  opKind: MutationOp['kind'] | null;
-  alpha: number | null;
-  promotionState: VariantRow['promotionState'];
-  live: boolean;
-}
-
 export interface HarnessSubmission {
   candidateId: string;
   variantId: string;
@@ -202,38 +202,18 @@ export interface Harness {
     personalityId: string,
   ): Promise<{ personalityId: string; rootId: string; epoch: number; created: boolean }>;
   climb(personalityId: string, req: ClimbRequest): Promise<ClimbSummary>;
-  status(personalityId: string): Promise<{
-    personalityId: string;
-    live: string | null;
-    variants: number;
-    epochs: number;
-    counts: Record<string, number>;
-    bestId: string | null;
-    bestAlpha: number | null;
-  }>;
+  status(personalityId: string): Promise<StatusView>;
   tree(personalityId: string): Promise<{ personalityId: string; nodes: TreeNode[] }>;
-  show(idOrPrefix: string): Promise<{
-    variant: VariantRow;
-    op: MutationOp | null;
-    lineage: string[];
-    alpha: number | null;
-    files: string[];
-  }>;
+  show(idOrPrefix: string): Promise<ShowView>;
   /** Submit a held-out winner to the inbox (D12/D13). Refuses without a recorded win. */
   send(idOrPrefix: string, req: SendRequest): Promise<HarnessSubmission>;
   /** Submit a root/admitted variant of `personalityId` as a restore candidate (D20). */
   restore(personalityId: string, idOrPrefix: string): Promise<HarnessSubmission>;
-  diff(
-    idOrPrefix: string,
-    otherIdOrPrefix?: string,
-  ): Promise<{
-    a: string;
-    b: string;
-    changed: string[];
-    files: Array<{ path: string; before: string | null; after: string | null }>;
-  }>;
+  diff(idOrPrefix: string, otherIdOrPrefix?: string): Promise<DiffView>;
   close(): void;
 }
+
+export type { DiffView, ShowView, StatusView, TreeNode };
 
 const MIN_PREFIX = 6;
 
@@ -269,37 +249,52 @@ export function createHarness(deps: HarnessDeps): Harness {
     }
   }
 
-  /** Every method starts here: gate, then D15 reconcile, then open the archive. */
-  async function begin(personalityId: string) {
-    evolutionGate(deps.settings, personalityId, await deps.personalityKind(personalityId));
-    await reconcile();
-    return open();
+  interface Opened {
+    archive: SQLiteEvolutionArchive;
+    blobs: VariantBlobsType;
   }
 
-  async function beginAny() {
-    if (!deps.settings.enabled) evolutionGate(deps.settings, '-', 'user');
+  /**
+   * Every method starts here: gate, then D15 reconcile, then open the archive. A `variantId` target
+   * (id or prefix) is resolved AFTER the reconcile, then gated on the variant's own personality.
+   */
+  async function begin(target: { personalityId: string }): Promise<Opened>;
+  async function begin(target: { variantId: string }): Promise<Opened & { variant: VariantRow }>;
+  async function begin(
+    target: { personalityId: string } | { variantId: string },
+  ): Promise<Opened & { variant?: VariantRow }> {
+    if ('personalityId' in target) {
+      evolutionGate(
+        deps.settings,
+        target.personalityId,
+        await deps.personalityKind(target.personalityId),
+      );
+      await reconcile();
+      return open();
+    }
+    assertEnabled(deps.settings);
     await reconcile();
-    return open();
+    const opened = await open();
+    return { ...opened, variant: await resolveGated(opened.archive, target.variantId) };
   }
 
   /** `VariantChecks` over the live constitution, unless a test replaced the port. */
   async function buildChecks(): Promise<VariantChecks> {
     if (deps.overrides?.checks) return deps.overrides.checks;
-    const loaded = await loadConstitution(storage, dataDir);
-    if (loaded.status === 'malformed') {
-      throw new EthosError({
-        code: 'CONFIG_INVALID',
-        cause: `The constitution is malformed: ${loaded.error}`,
-        action: 'Fix ~/.ethos/constitution.yaml (see safe-mode docs), then retry.',
-      });
-    }
-    return createVariantChecks({
+    const built = await buildVariantChecks({
       storage,
       dataDir,
-      constitution: loaded.constitution,
       workingDir: deps.workingDir,
       log: deps.log,
     });
+    if (!built.ok) {
+      throw new EthosError({
+        code: 'CONFIG_INVALID',
+        cause: `The constitution is malformed: ${built.error}`,
+        action: 'Fix ~/.ethos/constitution.yaml (see safe-mode docs), then retry.',
+      });
+    }
+    return built.checks;
   }
 
   async function promotionDeps(
@@ -390,29 +385,24 @@ export function createHarness(deps: HarnessDeps): Harness {
   function resolveVariant(a: SQLiteEvolutionArchive, idOrPrefix: string): VariantRow {
     const exact = a.getVariant(idOrPrefix);
     if (exact) return exact;
-    const matches: VariantRow[] = [];
-    if (idOrPrefix.length >= MIN_PREFIX) {
-      for (const pid of deps.settings.personalities) {
-        for (const v of a.variants(pid)) if (v.id.startsWith(idOrPrefix)) matches.push(v);
-      }
-    }
+    const matches =
+      idOrPrefix.length >= MIN_PREFIX
+        ? a.variantsByPrefix(idOrPrefix, deps.settings.personalities)
+        : [];
     if (matches.length === 1 && matches[0]) return matches[0];
     throw new EthosError({
       code: 'INVALID_INPUT',
       cause:
         matches.length > 1
-          ? `Variant prefix "${idOrPrefix}" matches ${matches.length} variants.`
+          ? `Variant prefix "${idOrPrefix}" matches more than one variant.`
           : `No variant matches "${idOrPrefix}".`,
       action: `Use a longer id (at least ${MIN_PREFIX} characters); see \`ethos harness tree <personality>\`.`,
     });
   }
 
-  const alphaOf = (a: SQLiteEvolutionArchive, id: string): number | null =>
-    a.latestAlpha(id, null)?.alpha ?? null;
-
   return {
     async init(personalityId) {
-      const { archive: a, blobs: b } = await begin(personalityId);
+      const { archive: a, blobs: b } = await begin({ personalityId });
       const readLive = createLivePersonalityReader({ storage, dataDir });
       const plan = await planRoot({ archive: a, blobs: b, readLive }, personalityId);
       await insertRoot(
@@ -425,10 +415,11 @@ export function createHarness(deps: HarnessDeps): Harness {
     },
 
     async climb(personalityId, req) {
-      const { archive: a, blobs: b } = await begin(personalityId);
+      const { archive: a, blobs: b } = await begin({ personalityId });
       const s = deps.settings;
       const runKey = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-      const llm = deps.overrides?.mutator ? null : await deps.createLLM();
+      const override = deps.overrides?.mutator;
+      const llm = override ? null : await deps.createLLM();
       const tracked = llm ? trackLlmCost(llm) : null;
       const readLive = createLivePersonalityReader({ storage, dataDir });
       const suite = makeSuite(personalityId, req, runKey, llm);
@@ -442,14 +433,22 @@ export function createHarness(deps: HarnessDeps): Harness {
           return { loop: handle.loop, runOptions: handle.runOptions, dispose: handle.dispose };
         });
       const checks = await buildChecks();
-      const mutator =
-        deps.overrides?.mutator ??
-        createVariantMutator(tracked?.llm as LLMProvider, {
-          ...(s.mutatorModel ? { modelOverride: s.mutatorModel } : {}),
-          ...(req.signal ? { abortSignal: req.signal } : {}),
-          onRefusal: (r) => deps.log.warn('harness: mutator refusal', { code: r.code }),
-          onError: (err) => deps.log.warn('harness: mutator error', { err: String(err) }),
+      // `tracked` is null exactly when a test seam supplied the mutator.
+      const mutator = tracked
+        ? createVariantMutator(tracked.llm, {
+            ...(s.mutatorModel ? { modelOverride: s.mutatorModel } : {}),
+            ...(req.signal ? { abortSignal: req.signal } : {}),
+            onRefusal: (r) => deps.log.warn('harness: mutator refusal', { code: r.code }),
+            onError: (err) => deps.log.warn('harness: mutator error', { err: String(err) }),
+          })
+        : override;
+      if (!mutator) {
+        throw new EthosError({
+          code: 'NOT_CONFIGURED',
+          cause: 'No mutator is available for harness evolution.',
+          action: 'Configure a provider so `climb` can propose variants.',
         });
+      }
 
       // D17: scores are comparable only under equal models and scorer; both feed the context hash.
       const context = await contextPartsFor(personalityId);
@@ -495,84 +494,22 @@ export function createHarness(deps: HarnessDeps): Harness {
     },
 
     async status(personalityId) {
-      const { archive: a } = await begin(personalityId);
-      const rows = a.variants(personalityId);
-      const counts: Record<string, number> = {};
-      for (const r of rows) counts[r.status] = (counts[r.status] ?? 0) + 1;
-      let bestId: string | null = null;
-      let bestAlpha: number | null = null;
-      for (const r of rows) {
-        const alpha = alphaOf(a, r.id);
-        if (
-          (r.status === 'root' || r.status === 'admitted') &&
-          alpha !== null &&
-          (bestAlpha === null || alpha > bestAlpha)
-        ) {
-          bestId = r.id;
-          bestAlpha = alpha;
-        }
-      }
-      return {
-        personalityId,
-        live: a.live(personalityId),
-        variants: rows.length,
-        epochs: new Set(rows.map((r) => r.epoch)).size,
-        counts,
-        bestId,
-        bestAlpha,
-      };
+      const { archive: a } = await begin({ personalityId });
+      return statusView(a, personalityId);
     },
 
     async tree(personalityId) {
-      const { archive: a } = await begin(personalityId);
-      const rows = a.variants(personalityId);
-      const liveId = a.live(personalityId);
-      const known = new Set(rows.map((r) => r.id));
-      const kids = new Map<string | null, VariantRow[]>();
-      for (const r of rows) {
-        const key = r.parentId !== null && known.has(r.parentId) ? r.parentId : null;
-        kids.set(key, [...(kids.get(key) ?? []), r]);
-      }
-      const nodes: TreeNode[] = [];
-      const walk = (parent: string | null, depth: number): void => {
-        for (const r of kids.get(parent) ?? []) {
-          nodes.push({
-            id: r.id,
-            parentId: r.parentId,
-            depth,
-            status: r.status,
-            statusReason: r.statusReason,
-            epoch: r.epoch,
-            opKind: r.op?.kind ?? null,
-            alpha: alphaOf(a, r.id),
-            promotionState: r.promotionState,
-            live: r.id === liveId,
-          });
-          walk(r.id, depth + 1);
-        }
-      };
-      walk(null, 0);
-      return { personalityId, nodes };
+      const { archive: a } = await begin({ personalityId });
+      return treeView(a, personalityId);
     },
 
     async show(idOrPrefix) {
-      const { archive: a, blobs: _b } = await beginAny();
-      const variant = await resolveGated(a, idOrPrefix);
-      return {
-        variant,
-        op: variant.op,
-        lineage: a.lineage(variant.id).map((v) => v.id),
-        alpha: alphaOf(a, variant.id),
-        files: Object.entries(variant.manifest)
-          .filter(([, h]) => h !== null)
-          .map(([p]) => p)
-          .sort(),
-      };
+      const { archive: a, variant } = await begin({ variantId: idOrPrefix });
+      return showView(a, variant);
     },
 
     async send(idOrPrefix, req) {
-      const { archive: a, blobs: b } = await beginAny();
-      const variant = await resolveGated(a, idOrPrefix);
+      const { archive: a, blobs: b, variant } = await begin({ variantId: idOrPrefix });
       const pid = variant.personalityId;
       const ref = await makeSuite(pid, req, 'send', null).resolve(pid);
       if (ref === null) {
@@ -583,7 +520,7 @@ export function createHarness(deps: HarnessDeps): Harness {
         });
       }
       const current = {
-        contextHash: contextHash(ref, 'heldout', await contextPartsFor(pid)),
+        contextHash: contextHashes(ref.version, await contextPartsFor(pid)).heldout,
         suiteVersion: ref.version,
       };
       const r = await submitContender(await promotionDeps(a, b, false), variant.id, current);
@@ -595,7 +532,7 @@ export function createHarness(deps: HarnessDeps): Harness {
     },
 
     async restore(personalityId, idOrPrefix) {
-      const { archive: a, blobs: b } = await begin(personalityId);
+      const { archive: a, blobs: b } = await begin({ personalityId });
       const variant = resolveVariant(a, idOrPrefix);
       if (variant.personalityId !== personalityId) {
         throw new EthosError({
@@ -612,8 +549,7 @@ export function createHarness(deps: HarnessDeps): Harness {
     },
 
     async diff(idOrPrefix, otherIdOrPrefix) {
-      const { archive: a, blobs: b } = await beginAny();
-      const right = await resolveGated(a, idOrPrefix);
+      const { archive: a, blobs: b, variant: right } = await begin({ variantId: idOrPrefix });
       const left = otherIdOrPrefix
         ? await resolveGated(a, otherIdOrPrefix)
         : right.parentId !== null
@@ -626,21 +562,7 @@ export function createHarness(deps: HarnessDeps): Harness {
           action: 'Pass a second variant: `ethos harness diff <a> <b>`.',
         });
       }
-      const changed = manifestDiff(
-        { personalityId: left.personalityId, files: left.manifest },
-        { personalityId: right.personalityId, files: right.manifest },
-      );
-      const [before, after] = await Promise.all([b.load(left.manifest), b.load(right.manifest)]);
-      return {
-        a: left.id,
-        b: right.id,
-        changed,
-        files: changed.map((path) => ({
-          path,
-          before: before[path] ?? null,
-          after: after[path] ?? null,
-        })),
-      };
+      return diffView(b, left, right);
     },
 
     close() {

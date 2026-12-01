@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contextHash } from '../context-hash';
+import { contextHash, contextHashes } from '../context-hash';
 
 const suite = { suiteId: 's', version: 'v1', personalityId: 'sage' };
 
@@ -15,5 +15,15 @@ describe('contextHash', () => {
       contextHash(suite, 'train', { evalMode: 'dry', modelIds: ['a', 'b'], playbookHash: 'p' }),
     ];
     expect(new Set([base, ...others]).size).toBe(6);
+  });
+});
+
+describe('contextHashes', () => {
+  it('equals contextHash for each split', () => {
+    const parts = { evalMode: 'dry', modelIds: ['a'] };
+    expect(contextHashes('v1', parts)).toEqual({
+      train: contextHash(suite, 'train', parts),
+      heldout: contextHash(suite, 'heldout', parts),
+    });
   });
 });

@@ -10,7 +10,7 @@ Exported from `src/index.ts`.
 
 | Export | Kind | One line |
 |---|---|---|
-| `variantIdOf`, `canonicalManifest`, `manifestDiff`, `applyOp` | functions | `variantId = sha256(canonicalJson(manifest))`; pure op applier (`MutationOp`) over file contents. |
+| `variantIdOf`, `manifestDiff`, `applyOp` | functions | `variantId = sha256(canonicalJson(manifest))`; pure op applier (`MutationOp`) over file contents. |
 | `assertVariantPath`, `checkVariantSurface`, `descriptorOf`, `CONFIG_ALLOWLIST` | functions | Allowlist of paths and per-class change rules; MAP-Elites buckets. |
 | `SQLiteEvolutionArchive` | class | STRICT SQLite store for `learning/evolution/archive.db`, `synchronous = FULL`, single writer. |
 | `VariantManifest`, `MaterializedVariant`, `VariantLoopFactory`, `MutationOp`, ... | types | See `src/types.ts`. |

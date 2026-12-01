@@ -31,32 +31,32 @@ export class VariantBlobs {
   /** Store every non-null file; returns the manifest's file map. Unchanged files dedupe. */
   async put(files: FileContents): Promise<ManifestFiles> {
     const hashes = this.hashesOf(files);
-    for (const text of Object.values(files)) {
-      if (typeof text === 'string') await this.store.put(text);
-    }
+    // Distinct texts only: two writers for one hash would race on the same blob path.
+    const texts = new Set(Object.values(files).filter((t): t is string => typeof t === 'string'));
+    await Promise.all([...texts].map((text) => this.store.put(text)));
     return hashes;
   }
 
   /** Read a manifest back into file contents. A missing blob is an error, never an empty file. */
   async load(files: ManifestFiles): Promise<Record<string, string | null>> {
-    const out: Record<string, string | null> = {};
-    for (const [rel, hash] of Object.entries(files) as Array<[VariantRelPath, string | null]>) {
-      if (hash === null || hash === undefined) {
-        out[rel] = null;
-        continue;
-      }
-      const text = await this.store.get(hash);
-      if (text === null) {
-        throw new EthosError({
-          code: 'FILE_NOT_FOUND',
-          cause: `variant blob ${hash} (${rel}) is missing from the store.`,
-          action:
-            'A variant refused for a secret or injection pattern is never stored; pick another variant (`ethos harness tree <personality>`).',
-        });
-      }
-      out[rel] = text;
-    }
-    return out;
+    const entries = await Promise.all(
+      (Object.entries(files) as Array<[VariantRelPath, string | null | undefined]>).map(
+        async ([rel, hash]): Promise<[string, string | null]> => {
+          if (hash === null || hash === undefined) return [rel, null];
+          const text = await this.store.get(hash);
+          if (text === null) {
+            throw new EthosError({
+              code: 'FILE_NOT_FOUND',
+              cause: `variant blob ${hash} (${rel}) is missing from the store.`,
+              action:
+                'A variant refused for a secret or injection pattern is never stored; pick another variant (`ethos harness tree <personality>`).',
+            });
+          }
+          return [rel, text];
+        },
+      ),
+    );
+    return Object.fromEntries(entries);
   }
 
   /** The overlay shadow list for one variant: absolute path → bytes, null = hidden (D7). */

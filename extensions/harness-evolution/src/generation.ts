@@ -11,8 +11,8 @@
 //       pinned structurally by `__tests__/no-live-writes.test.ts`, by the "live files are not
 //       mutated" case in `__tests__/climb.test.ts`, and end to end by the guarded-Storage case
 //       in apps/ethos/src/commands/__tests__/harness.test.ts.
-//   - surface check runs BEFORE variant checks ..... `evaluateChild` below; `climb.test.ts`
-//       "invalid recorded with surface code, before variant checks run".
+//   - surface check runs BEFORE variant checks ..... `checkVariant` (variant-check.ts), called by
+//       `evaluateChild` below; `climb.test.ts` "invalid recorded with surface code, before variant checks run".
 //   - one run per personality ....................... `deps.acquireLock` (wiring: `acquireEvolutionLock`);
 //       `climb.test.ts` "refuses when the lock is held and releases it after a run".
 //   - dedupe by variantId, no second eval ........... `archive.getVariant(childId)`; "dedupe hit skips eval".
@@ -33,128 +33,42 @@
 
 import { randomUUID } from 'node:crypto';
 import { EthosError } from '@ethosagent/types';
-import type { VariantBlobs } from './blobs';
-import { type ContextParts, contextHash } from './context-hash';
+import { isTrain, mean, redactOp, renderOutcome, storedReport } from './climb-support';
+import type {
+  ClimbDeps,
+  ClimbOptions,
+  ClimbSummary,
+  GenerationOutcome,
+  HeldoutResult,
+} from './climb-types';
+import { contextHashes } from './context-hash';
 import { applyOp, VariantOpError, variantIdOf } from './manifest';
-import {
-  buildMutatorInput,
-  type Mutator,
-  type RecentOp,
-  type TrainReport,
-  type TrainTask,
-} from './mutator-input';
+import { buildMutatorInput, type RecentOp, type TrainReport } from './mutator-input';
 import { insertRoot, planRoot } from './root';
-import type { SQLiteEvolutionArchive } from './store';
-import { checkVariantSurface, descriptorOf, type SurfaceInput } from './surface';
+import type { EligibleVariant } from './store';
+import { descriptorOf } from './surface';
 import type {
   EvalSplit,
-  EvalSuitePort,
   EvalSuiteRef,
   EvalSuiteRunReport,
-  EvalTaskRef,
   EvaluationRow,
   MutationOp,
   StopReason,
   TaskScoreRow,
-  VariantChecks,
-  VariantLoopFactory,
   VariantManifest,
   VariantRow,
-  VariantStatus,
 } from './types';
+import { checkVariant } from './variant-check';
 
-export interface LivePersonality {
-  /** Absolute live dir. Read-only: nothing here is ever written. */
-  dir: string;
-  /** relPath → text, null = absent. Mutable-surface paths only. */
-  files: Readonly<Record<string, string | null>>;
-  hasSkillsDir: boolean;
-}
-
-export interface ClimbDeps<TLoop = unknown> {
-  archive: SQLiteEvolutionArchive;
-  blobs: VariantBlobs;
-  suite: EvalSuitePort<TLoop>;
-  loopFactory: VariantLoopFactory<TLoop>;
-  mutator: Mutator;
-  checks: VariantChecks;
-  textChecks: SurfaceInput['textChecks'];
-  /** The repo's secret redactor; applied to task text shown to the mutator. */
-  redact: (text: string) => string;
-  readLive(personalityId: string): Promise<LivePersonality>;
-  context: ContextParts;
-  /** `null` = another run holds the personality's lock. */
-  acquireLock?: (personalityId: string) => Promise<{ release(): Promise<void> } | null>;
-  /** Skill paths the skill lock forbids touching. */
-  lockedSkills?: ReadonlySet<string>;
-  /** Cumulative mutator spend in USD, read before and after each proposal. */
-  mutatorCostUsd?: () => number;
-  concurrency?: number;
-  now?: () => string;
-  newId?: () => string;
-  onError?: (err: unknown) => void;
-}
-
-export interface ClimbOptions {
-  personalityId: string;
-  generations: number;
-  maxCostUsdPerRun: number;
-  maxCostUsdPerGeneration: number;
-  maxTrainTasks: number;
-  patience?: number;
-  seed?: number;
-  /** Held-out clause: minimum mean delta over live. Default 0.03. */
-  heldoutMinDelta?: number;
-  maxHeldoutQueriesPerVersion?: number;
-  signal?: AbortSignal;
-}
-
-export type GenerationOutcomeKind =
-  | 'admitted'
-  | 'rejected'
-  | 'invalid'
-  | 'deferred'
-  | 'dedupe'
-  | 'no_proposal'
-  | 'op_error';
-
-export interface GenerationOutcome {
-  n: number;
-  parentId: string;
-  childId: string | null;
-  outcome: GenerationOutcomeKind;
-  alpha: number | null;
-  parentAlpha: number;
-  reason: string | null;
-}
-
-export interface HeldoutResult {
-  variantId: string;
-  liveVariantId: string;
-  wins: boolean;
-  reasons: string[];
-  candidateMean: number;
-  liveMean: number;
-  n: number;
-}
-
-export interface ClimbSummary {
-  runId: string;
-  personalityId: string;
-  epoch: number;
-  rootId: string;
-  contextHash: string;
-  suiteVersion: string;
-  trainTasks: number;
-  rootAlpha: number;
-  bestId: string;
-  bestAlpha: number;
-  generations: GenerationOutcome[];
-  stopReason: StopReason;
-  costUsd: number;
-  mutatorCostUsd: number;
-  heldout: HeldoutResult | null;
-}
+export type {
+  ClimbDeps,
+  ClimbOptions,
+  ClimbSummary,
+  GenerationOutcome,
+  GenerationOutcomeKind,
+  HeldoutResult,
+  LivePersonality,
+} from './climb-types';
 
 const MIN_DELTA = 0.02;
 const CONTENDER_MARGIN = 0.05;
@@ -166,46 +80,12 @@ const MUTATOR_TRIES = 2;
 
 type Files = Record<string, string | null>;
 
-function mean(xs: readonly number[]): number {
-  return xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length;
-}
+type Outcome = Omit<GenerationOutcome, 'n' | 'parentId' | 'parentAlpha'>;
 
-function isTrain(t: EvalTaskRef): t is TrainTask {
-  return t.split === 'train';
-}
-
-function redactOp(op: MutationOp, redact: (s: string) => string): MutationOp {
-  const rationale = redact(op.rationale);
-  switch (op.kind) {
-    case 'expression.rewrite':
-      return { ...op, text: redact(op.text), rationale };
-    case 'skill.rewrite':
-    case 'skill.create':
-      return { ...op, content: redact(op.content), rationale };
-    case 'config.set':
-      return { ...op, value: redact(op.value), rationale };
-    case 'toolset.remove':
-    case 'toolset.restore':
-    case 'skill.remove':
-      return { ...op, rationale };
-    default:
-      return assertNever(op);
-  }
-}
-
-function assertNever(op: never): never {
-  throw new Error(`unknown mutation op: ${JSON.stringify(op)}`);
-}
-
-function renderOutcome(r: {
-  status: VariantStatus;
-  reason: string | null;
-  delta: number | null;
-}): string {
-  if (r.status === 'admitted' && r.delta !== null) {
-    return `admitted (${r.delta >= 0 ? '+' : ''}${r.delta.toFixed(2)})`;
-  }
-  return r.reason ? `${r.status} (${r.reason})` : r.status;
+/** What one generation's proposal came to; `stop` ends the run after this generation is closed. */
+interface ChildResult {
+  outcome: Outcome;
+  stop?: StopReason;
 }
 
 export async function runClimb<TLoop = unknown>(
@@ -226,9 +106,27 @@ export async function runClimb<TLoop = unknown>(
     });
   }
 
-  let stop: StopReason = 'error';
+  // The single source of the stop reason: `archive.endRun` reads `summary.stopReason` in `finally`.
+  // It stays 'error' until a path below sets it, so a throw anywhere is recorded as an error
+  // (`climb.test.ts` "records an error stop and releases the lock").
+  const summary: ClimbSummary = {
+    runId: '',
+    personalityId: pid,
+    epoch: 0,
+    rootId: '',
+    contextHash: '',
+    suiteVersion: '',
+    trainTasks: 0,
+    rootAlpha: 0,
+    bestId: '',
+    bestAlpha: 0,
+    generations: [],
+    stopReason: 'error',
+    costUsd: 0,
+    mutatorCostUsd: 0,
+    heldout: null,
+  };
   let runCost = 0;
-  let runId = '';
   let started = false;
   try {
     const resolved = await deps.suite.resolve(pid);
@@ -242,7 +140,8 @@ export async function runClimb<TLoop = unknown>(
     const suite: EvalSuiteRef = resolved;
     const trainRefs = (await deps.suite.tasks(suite, 'train')).filter(isTrain);
     const trainTasks = trainRefs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const taskIds = trainTasks.slice(0, opts.maxTrainTasks).map((t) => t.id);
+    const trainSubset = trainTasks.slice(0, opts.maxTrainTasks);
+    const taskIds = trainSubset.map((t) => t.id);
     if (taskIds.length === 0) {
       throw new EthosError({
         code: 'CONFIG_MISSING',
@@ -250,16 +149,13 @@ export async function runClimb<TLoop = unknown>(
         action: 'Add at least two tasks: one is held out, the rest train.',
       });
     }
-    const idSet = new Set(taskIds);
-    const trainSubset = trainTasks.filter((t) => idSet.has(t.id));
-    const ctx = contextHash(suite, 'train', deps.context);
-    const heldoutCtx = contextHash(suite, 'heldout', deps.context);
+    const { train: ctx, heldout: heldoutCtx } = contextHashes(suite.version, deps.context);
 
     // --- root (D16) ---------------------------------------------------------
     const plan = await planRoot(deps, pid);
     const { live, liveId, epoch, epochRootId } = plan;
 
-    runId = newId();
+    const runId = newId();
     const seed = opts.seed ?? 0;
     archive.startRun({
       id: runId,
@@ -344,31 +240,39 @@ export async function runClimb<TLoop = unknown>(
       return row;
     };
 
-    const summary: ClimbSummary = {
+    Object.assign(summary, {
       runId,
-      personalityId: pid,
       epoch,
       rootId: liveId,
       contextHash: ctx,
       suiteVersion: suite.version,
       trainTasks: taskIds.length,
-      rootAlpha: 0,
       bestId: liveId,
-      bestAlpha: 0,
-      generations: [],
-      stopReason: 'generations',
-      costUsd: 0,
-      mutatorCostUsd: 0,
-      heldout: null,
+    });
+
+    /** The best eligible variant of this epoch in today's context; the earliest wins a tie. */
+    const topEligible = (): EligibleVariant | undefined => {
+      let top: EligibleVariant | undefined;
+      for (const v of archive.eligible(pid, ctx)) {
+        if (v.epoch !== epoch) continue;
+        if (top === undefined || v.alpha > top.alpha) top = v;
+      }
+      return top;
     };
-    const finish = (reason: StopReason): void => {
-      stop = reason;
-      summary.stopReason = reason;
+
+    const finalise = (): ClimbSummary => {
+      const top = topEligible();
+      summary.bestId = top?.id ?? liveId;
+      summary.bestAlpha = top?.alpha ?? summary.rootAlpha;
+      summary.costUsd = runCost;
+      summary.mutatorCostUsd = deps.mutatorCostUsd?.() ?? 0;
+      return summary;
     };
 
     const end = (reason: StopReason): ClimbSummary => {
-      finish(reason);
-      return finalise(summary);
+      const done = finalise();
+      done.stopReason = reason;
+      return done;
     };
 
     // --- ensure the root is evaluated on train in this context ----------------
@@ -390,39 +294,123 @@ export async function runClimb<TLoop = unknown>(
     }
     summary.bestAlpha = summary.rootAlpha;
 
+    /**
+     * Apply `op` to the parent, run the checks and, if it passes, the train evaluation; archive
+     * the child and say what came of it. `stop` is set when the evaluation did not complete.
+     */
+    const evaluateChild = async (g: {
+      n: number;
+      parent: EligibleVariant;
+      parentFiles: Files;
+      op: MutationOp;
+      genStartCost: number;
+    }): Promise<ChildResult> => {
+      const { n, parent, parentFiles, op } = g;
+      let childFiles: Files;
+      try {
+        childFiles = applyOp(parentFiles, op);
+      } catch (err) {
+        if (!(err instanceof VariantOpError)) throw err;
+        deps.onError?.(err);
+        return {
+          outcome: { childId: null, outcome: 'op_error', alpha: null, reason: err.message },
+        };
+      }
+
+      const childHashes = blobs.hashesOf(childFiles);
+      const manifest: VariantManifest = { personalityId: pid, files: childHashes };
+      const childId = variantIdOf(manifest);
+      if (archive.getVariant(childId)) {
+        return {
+          outcome: { childId, outcome: 'dedupe', alpha: null, reason: 'already archived' },
+        };
+      }
+
+      const base: Omit<VariantRow, 'status' | 'statusReason' | 'op'> = {
+        id: childId,
+        personalityId: pid,
+        parentId: parent.id,
+        epoch,
+        origin: 'mutation',
+        manifest: childHashes,
+        ...descriptorOf(childFiles),
+        runId,
+        generation: n,
+        promotionState: 'none',
+        candidateId: null,
+        createdAt: now(),
+      };
+
+      const checked = await checkVariant({
+        epochRoot: epochRootFiles,
+        child: childFiles,
+        hasSkillsDir: live.hasSkillsDir,
+        textChecks: deps.textChecks,
+        checks: deps.checks,
+        personalityId: pid,
+      });
+      const leaky = !checked.ok && checked.leaky;
+      if (!leaky) await blobs.put(childFiles);
+      if (!checked.ok) {
+        const reason = `${checked.stage}: ${checked.code} (${checked.detail})`;
+        archive.insertVariant({
+          ...base,
+          op: leaky ? redactOp(op, deps.redact) : op,
+          status: 'invalid',
+          statusReason: reason,
+        });
+        return { outcome: { childId, outcome: 'invalid', alpha: null, reason } };
+      }
+
+      const genSpent = runCost - g.genStartCost;
+      const allowance = Math.min(
+        opts.maxCostUsdPerRun - runCost,
+        opts.maxCostUsdPerGeneration - genSpent,
+      );
+      const report = await evaluate(childId, childFiles, 'train', taskIds, allowance);
+      if (report.stoppedBy !== 'complete') {
+        const why = report.stoppedBy === 'budget' ? 'budget' : 'eval_error';
+        archive.insertVariant({ ...base, op, status: 'deferred', statusReason: why });
+        record(childId, report, 'train', 'full');
+        return {
+          outcome: { childId, outcome: 'deferred', alpha: null, reason: why },
+          stop: why === 'budget' ? 'budget' : aborted() ? 'aborted' : 'error',
+        };
+      }
+      reports.set(childId, report);
+      const alpha = mean(report.scores.map((s) => s.score));
+      const delta = Math.max(MIN_DELTA, 1 / taskIds.length);
+      const better = alpha >= parent.alpha + delta;
+      archive.insertVariant({
+        ...base,
+        op,
+        status: better ? 'admitted' : 'rejected',
+        statusReason: better ? null : 'no_gain',
+      });
+      record(childId, report, 'train', 'full');
+      return {
+        outcome: {
+          childId,
+          outcome: better ? 'admitted' : 'rejected',
+          alpha,
+          reason: better ? null : 'no_gain',
+        },
+      };
+    };
+
     // --- generations ----------------------------------------------------------
     const patience = opts.patience ?? DEFAULT_PATIENCE;
     let dry = 0;
-    let n = 0;
-    finish('generations');
-    for (n = 1; n <= opts.generations; n++) {
+    for (let n = 1; n <= opts.generations; n++) {
       if (aborted()) return end('aborted');
       if (runCost >= opts.maxCostUsdPerRun) return end('budget');
 
-      const eligible = archive.eligible(pid, ctx).filter((v) => v.epoch === epoch);
-      let parent = eligible[0];
-      for (const v of eligible) if (parent && v.alpha > parent.alpha) parent = v;
+      const parent = topEligible();
       if (!parent) return end('error');
 
       archive.startGeneration({ runId, n, parentIds: [parent.id], startedAt: now() });
       const genStartCost = runCost;
       const mutatorBefore = deps.mutatorCostUsd?.() ?? 0;
-      let admitted = 0;
-      let childCount = 0;
-
-      const out = (o: Omit<GenerationOutcome, 'n' | 'parentId' | 'parentAlpha'>): void => {
-        summary.generations.push({ n, parentId: parent.id, parentAlpha: parent.alpha, ...o });
-      };
-      const closeGeneration = (): void => {
-        const mutatorCost = (deps.mutatorCostUsd?.() ?? 0) - mutatorBefore;
-        archive.endGeneration(runId, n, {
-          children: childCount,
-          admitted,
-          costUsd: runCost - genStartCost,
-          mutatorCostUsd: mutatorCost,
-          endedAt: now(),
-        });
-      };
 
       const parentFiles = await blobs.load(parent.manifest);
       const stored = reports.get(parent.id);
@@ -448,144 +436,40 @@ export async function runClimb<TLoop = unknown>(
       for (let t = 0; t < MUTATOR_TRIES && op === null; t++) op = await deps.mutator.propose(input);
       runCost += (deps.mutatorCostUsd?.() ?? 0) - mutatorBefore;
 
-      const settle = (): void => {
-        dry = admitted > 0 ? 0 : dry + 1;
-        closeGeneration();
-      };
-
-      if (op === null) {
-        out({ childId: null, outcome: 'no_proposal', alpha: null, reason: null });
-        settle();
-        if (dry >= patience) return end('patience');
-        continue;
-      }
-
-      let childFiles: Files;
-      try {
-        childFiles = applyOp(parentFiles, op);
-      } catch (err) {
-        if (!(err instanceof VariantOpError)) throw err;
-        deps.onError?.(err);
-        out({ childId: null, outcome: 'op_error', alpha: null, reason: err.message });
-        settle();
-        if (dry >= patience) return end('patience');
-        continue;
-      }
-
-      const childHashes = blobs.hashesOf(childFiles);
-      const manifest: VariantManifest = { personalityId: pid, files: childHashes };
-      const childId = variantIdOf(manifest);
-      if (archive.getVariant(childId)) {
-        out({ childId, outcome: 'dedupe', alpha: null, reason: 'already archived' });
-        settle();
-        if (dry >= patience) return end('patience');
-        continue;
-      }
-
-      childCount++;
-      const base: Omit<VariantRow, 'status' | 'statusReason' | 'op'> = {
-        id: childId,
-        personalityId: pid,
+      const result: ChildResult =
+        op === null
+          ? { outcome: { childId: null, outcome: 'no_proposal', alpha: null, reason: null } }
+          : await evaluateChild({ n, parent, parentFiles, op, genStartCost });
+      const kind = result.outcome.outcome;
+      summary.generations.push({
+        n,
         parentId: parent.id,
-        epoch,
-        origin: 'mutation',
-        manifest: childHashes,
-        ...descriptorOf(childFiles),
-        runId,
-        generation: n,
-        promotionState: 'none',
-        candidateId: null,
-        createdAt: now(),
-      };
+        parentAlpha: parent.alpha,
+        ...result.outcome,
+      });
 
-      const surface = checkVariantSurface({
-        epochRoot: epochRootFiles,
-        child: childFiles,
-        liveHasSkillsDir: live.hasSkillsDir,
-        textChecks: deps.textChecks,
+      // One child counts when it reached the archive: not a missing proposal, an inapplicable op or a dedupe hit.
+      const children = kind === 'no_proposal' || kind === 'op_error' || kind === 'dedupe' ? 0 : 1;
+      const admitted = kind === 'admitted' ? 1 : 0;
+      archive.endGeneration(runId, n, {
+        children,
+        admitted,
+        costUsd: runCost - genStartCost,
+        mutatorCostUsd: (deps.mutatorCostUsd?.() ?? 0) - mutatorBefore,
+        endedAt: now(),
       });
-      if (!surface.ok) {
-        const leaky = surface.code === 'secret' || surface.code === 'injection_pattern';
-        if (!leaky) await blobs.put(childFiles);
-        const reason = `surface: ${surface.code} (${surface.detail})`;
-        archive.insertVariant({
-          ...base,
-          op: leaky ? redactOp(op, deps.redact) : op,
-          status: 'invalid',
-          statusReason: reason,
-        });
-        out({ childId, outcome: 'invalid', alpha: null, reason });
-        settle();
-        if (dry >= patience) return end('patience');
-        continue;
-      }
-      const verdict = await deps.checks.validate({ personalityId: pid, files: childFiles });
-      await blobs.put(childFiles);
-      if (!verdict.ok) {
-        const reason = `check: ${verdict.code} (${verdict.detail})`;
-        archive.insertVariant({ ...base, op, status: 'invalid', statusReason: reason });
-        out({ childId, outcome: 'invalid', alpha: null, reason });
-        settle();
-        if (dry >= patience) return end('patience');
-        continue;
-      }
-
-      const genSpent = runCost - genStartCost;
-      const allowance = Math.min(
-        opts.maxCostUsdPerRun - runCost,
-        opts.maxCostUsdPerGeneration - genSpent,
-      );
-      const report = await evaluate(childId, childFiles, 'train', taskIds, allowance);
-      if (report.stoppedBy !== 'complete') {
-        const why = report.stoppedBy === 'budget' ? 'budget' : 'eval_error';
-        archive.insertVariant({ ...base, op, status: 'deferred', statusReason: why });
-        record(childId, report, 'train', 'full');
-        out({ childId, outcome: 'deferred', alpha: null, reason: why });
-        closeGeneration();
-        return end(why === 'budget' ? 'budget' : aborted() ? 'aborted' : 'error');
-      }
-      reports.set(childId, report);
-      const alpha = mean(report.scores.map((s) => s.score));
-      const delta = Math.max(MIN_DELTA, 1 / taskIds.length);
-      const better = alpha >= parent.alpha + delta;
-      archive.insertVariant({
-        ...base,
-        op,
-        status: better ? 'admitted' : 'rejected',
-        statusReason: better ? null : 'no_gain',
-      });
-      record(childId, report, 'train', 'full');
-      if (better) admitted++;
-      out({
-        childId,
-        outcome: better ? 'admitted' : 'rejected',
-        alpha,
-        reason: better ? null : 'no_gain',
-      });
-      settle();
+      if (result.stop) return end(result.stop);
+      dry = admitted > 0 ? 0 : dry + 1;
       if (dry >= patience) return end('patience');
     }
 
     // --- held-out, once, for the best admitted variant ------------------------
     await heldoutStep();
-    return finalise(summary);
-
-    function finalise(s: ClimbSummary): ClimbSummary {
-      const best = archive.best(pid, ctx);
-      const eligibleNow = archive.eligible(pid, ctx).filter((v) => v.epoch === epoch);
-      let top = eligibleNow[0];
-      for (const v of eligibleNow) if (top && v.alpha > top.alpha) top = v;
-      s.bestId = top?.id ?? best?.id ?? liveId;
-      s.bestAlpha = top?.alpha ?? s.rootAlpha;
-      s.costUsd = runCost;
-      s.mutatorCostUsd = deps.mutatorCostUsd?.() ?? 0;
-      return s;
-    }
+    summary.stopReason = 'generations';
+    return finalise();
 
     async function heldoutStep(): Promise<void> {
-      const eligibleNow = archive.eligible(pid, ctx).filter((v) => v.epoch === epoch);
-      let top = eligibleNow[0];
-      for (const v of eligibleNow) if (top && v.alpha > top.alpha) top = v;
+      const top = topEligible();
       if (!top || top.id === liveId) return;
       if (top.alpha < summary.rootAlpha + CONTENDER_MARGIN) return;
       const cap = opts.maxHeldoutQueriesPerVersion ?? DEFAULT_MAX_HELDOUT_QUERIES;
@@ -623,88 +507,46 @@ export async function runClimb<TLoop = unknown>(
         return;
       }
 
-      // D12: each held-out evaluation writes one query row, recorded as soon as the contender's
-      // evaluation returns, so quota cannot be spent unrecorded.
-      const contenderFiles = await blobs.load(top.manifest);
-      const cReport = await evaluate(
-        top.id,
-        contenderFiles,
-        'heldout',
-        undefined,
-        opts.maxCostUsdPerRun - runCost,
-      );
-      const cRow = record(top.id, cReport, 'heldout', 'heldout');
-      const recordQuery = (wins: boolean, reasons: string[]): void =>
-        archive.recordHeldoutQuery({
-          id: newId(),
-          personalityId: pid,
-          suiteVersion: suite.version,
-          variantId: top.id,
-          liveVariantId: liveId,
-          evaluationId: cRow.id,
-          wins,
-          reasons,
-          createdAt: now(),
-        });
-      if (cReport.stoppedBy !== 'complete') {
-        recordQuery(false, ['incomplete']);
-        return;
-      }
-
-      let liveRow: EvaluationRow | null = knownLive;
-      if (!liveRow) {
-        const lReport = await evaluate(
-          liveId,
-          liveFiles,
+      const heldout = async (variantId: string, files: Files) => {
+        const report = await evaluate(
+          variantId,
+          files,
           'heldout',
           undefined,
           opts.maxCostUsdPerRun - runCost,
         );
-        const stored = record(liveId, lReport, 'heldout', 'heldout');
-        if (lReport.stoppedBy !== 'complete') {
-          recordQuery(false, ['incomplete']);
-          return;
-        }
-        liveRow = stored;
+        return {
+          complete: report.stoppedBy === 'complete',
+          row: record(variantId, report, 'heldout', 'heldout'),
+        };
+      };
+
+      // D12: each held-out evaluation writes one query row, recorded as soon as the contender's
+      // evaluation returns, so quota cannot be spent unrecorded.
+      const cand = await heldout(top.id, await blobs.load(top.manifest));
+      let liveRow: EvaluationRow | null = knownLive;
+      let finished = cand.complete;
+      if (finished && !liveRow) {
+        const lv = await heldout(liveId, liveFiles);
+        finished = lv.complete;
+        liveRow = lv.row;
       }
-      const result = verdictOf(cRow, liveRow);
-      recordQuery(result.wins, result.reasons);
+      const result = finished && liveRow ? verdictOf(cand.row, liveRow) : null;
+      archive.recordHeldoutQuery({
+        id: newId(),
+        personalityId: pid,
+        suiteVersion: suite.version,
+        variantId: top.id,
+        liveVariantId: liveId,
+        evaluationId: cand.row.id,
+        wins: result?.wins ?? false,
+        reasons: result?.reasons ?? ['incomplete'],
+        createdAt: now(),
+      });
       summary.heldout = result;
     }
-  } catch (err) {
-    stop = 'error';
-    throw err;
   } finally {
-    if (started) archive.endRun(runId, stop, runCost);
+    if (started) archive.endRun(summary.runId, summary.stopReason, runCost);
     await lock.release();
   }
-}
-
-/** A train report rebuilt from archived rows: scores and feedback only (responses are not stored). */
-function storedReport(
-  archive: SQLiteEvolutionArchive,
-  variantId: string,
-  ctx: string,
-  suite: EvalSuiteRef,
-): TrainReport {
-  const row = archive.latestEvaluation(variantId, ctx, 'train');
-  return {
-    suite,
-    split: 'train',
-    scores: (row?.scores ?? []).map((s) => ({
-      taskId: s.taskId,
-      score: s.score,
-      passed: s.passed,
-      method: s.method,
-      verified: s.verified,
-      feedback: s.feedback,
-      response: '',
-      toolCalls: [],
-      costUsd: s.costUsd,
-      error: null,
-      flags: [...s.flags],
-    })),
-    totalCostUsd: row?.costUsd ?? 0,
-    stoppedBy: 'complete',
-  };
 }

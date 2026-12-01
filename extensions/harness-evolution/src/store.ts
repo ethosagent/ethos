@@ -200,18 +200,18 @@ export class SQLiteEvolutionArchive {
         );
       if (res.changes === 0) return { inserted: false };
       const admitted = row.status === 'admitted' ? 1 : 0;
+      const bump = this.db.prepare(
+        `INSERT INTO clade_counts (variant_id, descendants, admitted_descendants) VALUES (?, 1, ?)
+         ON CONFLICT(variant_id) DO UPDATE SET
+           descendants = descendants + 1, admitted_descendants = admitted_descendants + excluded.admitted_descendants`,
+      );
+      const parentOf = this.db.prepare('SELECT parent_id FROM variants WHERE id = ?');
       let ancestor = row.parentId;
       const seen = new Set<string>();
       while (ancestor !== null && !seen.has(ancestor)) {
         seen.add(ancestor);
-        this.db
-          .prepare(
-            `INSERT INTO clade_counts (variant_id, descendants, admitted_descendants) VALUES (?, 1, ?)
-             ON CONFLICT(variant_id) DO UPDATE SET
-               descendants = descendants + 1, admitted_descendants = admitted_descendants + excluded.admitted_descendants`,
-          )
-          .run(ancestor, admitted);
-        const next = this.db.prepare('SELECT parent_id FROM variants WHERE id = ?').get(ancestor);
+        bump.run(ancestor, admitted);
+        const next = parentOf.get(ancestor);
         ancestor = next ? next.parent_id : null;
       }
       return { inserted: true };
@@ -221,6 +221,26 @@ export class SQLiteEvolutionArchive {
   getVariant(id: string): VariantRow | null {
     const r = this.db.prepare('SELECT * FROM variants WHERE id = ?').get(id);
     return r ? toVariant(r) : null;
+  }
+
+  /**
+   * Up to `limit` variants whose id starts with `prefix`, optionally within `personalityIds`.
+   * `GLOB` with the pattern metacharacters of `prefix` escaped, so it is a literal prefix.
+   */
+  variantsByPrefix(prefix: string, personalityIds?: readonly string[], limit = 2): VariantRow[] {
+    const pattern = `${prefix.replace(/[*?[]/g, (c) => `[${c}]`)}*`;
+    const params: Array<string | number> = [pattern];
+    let scope = '';
+    if (personalityIds) {
+      if (personalityIds.length === 0) return [];
+      scope = ` AND personality_id IN (${personalityIds.map(() => '?').join(', ')})`;
+      params.push(...personalityIds);
+    }
+    params.push(limit);
+    const rows = this.db
+      .prepare(`SELECT * FROM variants WHERE id GLOB ?${scope} ORDER BY created_at, rowid LIMIT ?`)
+      .all(...params);
+    return rows.map(toVariant);
   }
 
   variants(
@@ -256,6 +276,24 @@ export class SQLiteEvolutionArchive {
       cursor = row.parentId;
     }
     return chain.reverse();
+  }
+
+  /**
+   * `id` and its ancestors, root first, `id` last (one recursive query). Empty when `id` is unknown.
+   * Unlike `lineage` it reads only `id` and `parent_id`, not whole rows.
+   */
+  ancestorIds(id: string): string[] {
+    const rows = this.db
+      .prepare(
+        `WITH RECURSIVE chain(id, parent_id, depth) AS (
+           SELECT id, parent_id, 0 FROM variants WHERE id = ?
+           UNION ALL
+           SELECT v.id, v.parent_id, chain.depth + 1 FROM variants v JOIN chain ON v.id = chain.parent_id
+           WHERE chain.depth < 100000
+         ) SELECT id FROM chain ORDER BY depth DESC`,
+      )
+      .all(id);
+    return rows.map((r) => r.id);
   }
 
   /**
@@ -329,6 +367,22 @@ export class SQLiteEvolutionArchive {
       )
       .get(variantId, ctx, ctx);
     return r ? { alpha: r.mean_score, ctx: r.context_hash } : null;
+  }
+
+  /** `latestAlpha(id, null)` for every variant of `personalityId` that has one, in one query. */
+  latestAlphas(personalityId: string): Map<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT e.variant_id AS variant_id, e.mean_score AS mean_score
+         FROM evaluations e JOIN variants v ON v.id = e.variant_id
+         WHERE v.personality_id = ? AND e.split = 'train' AND e.stage IN ${TRAIN_ALPHA_STAGES}
+           AND e.stopped_by = 'complete'
+         ORDER BY e.created_at, e.rowid`,
+      )
+      .all(personalityId);
+    const alphas = new Map<string, number>();
+    for (const r of rows) alphas.set(r.variant_id, r.mean_score);
+    return alphas;
   }
 
   /** Highest train alpha in `ctx`; the earliest variant wins a tie. Read-only, offered to 06. */

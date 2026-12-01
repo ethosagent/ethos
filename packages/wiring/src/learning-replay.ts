@@ -185,7 +185,17 @@ export type CreateReplayLoopOptions = Omit<
    * the point. Injected in tests.
    */
   baseStorage?: Storage;
+  /**
+   * RunOptions spread LAST into every `loop.run` of this arm, so a caller cannot override them.
+   * Tools such as write_file and terminal bypass the overlay, so `dryRun` must not depend on the
+   * runner: the replayer passes `REPLAY_RUN_OPTIONS`, the variant loop adds its cap. Pinned by
+   * `__tests__/variant-isolation.test.ts` "caller cannot turn dryRun off".
+   */
+  forcedRunOptions?: ForcedRunOptions;
 };
+
+type LoopRunOptions = NonNullable<Parameters<CreateAgentLoopResult['loop']['run']>[1]>;
+export type ForcedRunOptions = Readonly<Partial<LoopRunOptions>>;
 
 /**
  * Assemble one arm of a replay. The caller disposes it (`result.dispose()`) —
@@ -195,12 +205,18 @@ export async function createReplayLoop(
   config: WiringConfig,
   opts: CreateReplayLoopOptions,
 ): Promise<CreateAgentLoopResult> {
-  const { shadow, session, baseStorage, ...rest } = opts;
+  const { shadow, session, baseStorage, forcedRunOptions, ...rest } = opts;
   const storage = new OverlayStorage(baseStorage ?? new FsStorage(), shadow);
-  return createAgentLoop(config, {
+  const runtime = await createAgentLoop(config, {
     ...rest,
     oneShot: true,
     disableDocker: true,
     replay: { storage, session: session ?? new InMemorySessionStore() },
   });
+  if (forcedRunOptions) {
+    // Delegates to the loop's own bound `run`: no new `AgentLoop.run` site (audience-census.test.ts).
+    const inner = runtime.loop.run.bind(runtime.loop);
+    runtime.loop.run = (text, callerOpts) => inner(text, { ...callerOpts, ...forcedRunOptions });
+  }
+  return runtime;
 }

@@ -11,9 +11,10 @@
 //                                       (extensions/learning-inbox/src/overlay-storage.ts), pinned by
 //                                       `__tests__/variant-isolation.test.ts`
 //   - evaluation never executes tools  `VariantRunOptions.dryRun` → `DefaultToolRegistry.executeParallel`
-//                                       (packages/core/src/tool-registry.ts). `createVariantLoop` wraps
-//                                       `loop.run` so the variant's `runOptions` are spread LAST: a
-//                                       caller cannot turn `dryRun` off (variant-isolation.test.ts)
+//                                       (packages/core/src/tool-registry.ts). `createVariantLoop` passes
+//                                       `forcedRunOptions` to `createReplayLoop` (learning-replay.ts), which
+//                                       spreads them LAST: a caller cannot turn `dryRun` off
+//                                       (variant-isolation.test.ts)
 //   - shadows stay in the personality dir  `createVariantLoop` refuses any shadow outside
 //                                       `variant.personalityDir` with `BoundaryError`
 //                                       (variant-isolation.test.ts)
@@ -29,7 +30,7 @@
 // the F1 metrics land.
 
 import { dirname, join, resolve, sep } from 'node:path';
-import { enforceConstitution } from '@ethosagent/constitution';
+import { enforceConstitution, loadConstitution } from '@ethosagent/constitution';
 import type { AgentLoop } from '@ethosagent/core';
 import { EvalRunner } from '@ethosagent/eval-harness';
 import type {
@@ -64,7 +65,7 @@ import {
 } from './learning-replay';
 
 /** Cap on tool calls a dry run plans per turn (same value the replay tests use). */
-export const VARIANT_DRY_RUN_MAX_TOOL_CALLS = 8;
+const VARIANT_DRY_RUN_MAX_TOOL_CALLS = 8;
 
 export type CreateVariantLoopOptions = Omit<CreateReplayLoopOptions, 'shadow'>;
 
@@ -76,9 +77,9 @@ export interface VariantLoopHandle extends CreateAgentLoopResult {
  * One isolated loop for `variant`: `createReplayLoop` with the variant's whole shadow list
  * (SOUL.md, toolset.yaml, config.yaml, skills; `content: null` hides a file). Personality id,
  * memory scope and fs_reach stay identical to live, so the comparison measures only the files
- * (plan 05 D7). The caller disposes it. `loop.run` is wrapped so the variant's `runOptions`
- * (dryRun, cap, temperature) override whatever the caller passes: tools such as write_file and
- * terminal bypass the overlay, so dryRun must not depend on the caller.
+ * (plan 05 D7). The caller disposes it. The variant's `runOptions` (dryRun, cap, temperature)
+ * are `forcedRunOptions` of the replay loop: they override whatever the caller passes, because
+ * tools such as write_file and terminal bypass the overlay.
  */
 export async function createVariantLoop(
   config: WiringConfig,
@@ -96,13 +97,15 @@ export async function createVariantLoop(
       );
     }
   }
-  const runtime = await createReplayLoop(config, { ...opts, shadow: [...variant.shadows] });
   const runOptions: VariantRunOptions = {
     ...REPLAY_RUN_OPTIONS,
     dryRunMaxToolCalls: VARIANT_DRY_RUN_MAX_TOOL_CALLS,
   };
-  const inner = runtime.loop.run.bind(runtime.loop);
-  runtime.loop.run = (text, callerOpts) => inner(text, { ...callerOpts, ...runOptions });
+  const runtime = await createReplayLoop(config, {
+    ...opts,
+    shadow: [...variant.shadows],
+    forcedRunOptions: runOptions,
+  });
   return Object.assign(runtime, { runOptions });
 }
 
@@ -128,23 +131,60 @@ const SKILL_RE = /^skills\/.+\.md$/;
 export function createVariantChecks(deps: VariantChecksDeps): VariantChecks {
   const personalitiesDir = join(deps.dataDir, 'personalities');
 
-  async function copyDir(from: string, to: InMemoryStorage): Promise<void> {
-    await to.mkdir(from);
+  interface Snapshot {
+    dirs: string[];
+    files: Array<[string, Uint8Array]>;
+  }
+
+  async function snapshotDir(from: string, into: Snapshot): Promise<void> {
+    into.dirs.push(from);
     for (const entry of await deps.storage.listEntries(from)) {
       const path = join(from, entry.name);
       if (entry.isDir) {
-        await copyDir(path, to);
+        await snapshotDir(path, into);
         continue;
       }
       const bytes = await deps.storage.readBytes(path);
-      if (bytes !== null) await to.write(path, bytes);
+      if (bytes !== null) into.files.push([path, bytes]);
     }
+  }
+
+  async function restore(snap: Snapshot): Promise<InMemoryStorage> {
+    const mem = new InMemoryStorage();
+    for (const dir of snap.dirs) await mem.mkdir(dir);
+    for (const [path, bytes] of snap.files) await mem.write(path, bytes);
+    return mem;
   }
 
   async function load(mem: InMemoryStorage, id: string) {
     const registry = new FilePersonalityRegistry(mem, deps.dataDir);
     await registry.loadFromDirectory(personalitiesDir);
     return { registry, warnings: registry.describe(id)?.configWarnings ?? [] };
+  }
+
+  type Baseline = { ok: true; snap: Snapshot; warnings: string[] } | { ok: false; detail: string };
+
+  // One live copy and one baseline load per personality for the life of this checker (one climb or
+  // one promote check): the live dir is not written meanwhile, and every child starts from a fresh
+  // in-memory copy of the snapshot. Pinned by `__tests__/variant-checks.test.ts`.
+  const baselines = new Map<string, Promise<Baseline>>();
+
+  async function loadBaseline(personalityId: string): Promise<Baseline> {
+    const dir = join(personalitiesDir, personalityId);
+    if (!(await deps.storage.exists(dir))) {
+      return { ok: false, detail: `live personality dir missing: ${dir}` };
+    }
+    const snap: Snapshot = { dirs: [], files: [] };
+    await snapshotDir(dir, snap);
+    try {
+      return {
+        ok: true,
+        snap,
+        warnings: (await load(await restore(snap), personalityId)).warnings,
+      };
+    } catch (err) {
+      return { ok: false, detail: `live personality does not load: ${msg(err)}` };
+    }
   }
 
   return {
@@ -157,20 +197,16 @@ export function createVariantChecks(deps: VariantChecksDeps): VariantChecks {
         if (!vetted.ok) return { ok: false, code: 'skill_vet', detail: `${rel}: ${vetted.error}` };
       }
 
+      let pending = baselines.get(personalityId);
+      if (!pending) {
+        pending = loadBaseline(personalityId);
+        baselines.set(personalityId, pending);
+      }
+      const baseline = await pending;
+      if (!baseline.ok) return { ok: false, code: 'loader', detail: baseline.detail };
+
       const dir = join(personalitiesDir, personalityId);
-      if (!(await deps.storage.exists(dir))) {
-        return { ok: false, code: 'loader', detail: `live personality dir missing: ${dir}` };
-      }
-      const mem = new InMemoryStorage();
-      await copyDir(dir, mem);
-
-      let baseline: string[];
-      try {
-        baseline = (await load(mem, personalityId)).warnings;
-      } catch (err) {
-        return { ok: false, code: 'loader', detail: `live personality does not load: ${msg(err)}` };
-      }
-
+      const mem = await restore(baseline.snap);
       for (const [rel, text] of Object.entries(files)) {
         const path = join(dir, rel);
         if (text === null) {
@@ -187,7 +223,7 @@ export function createVariantChecks(deps: VariantChecksDeps): VariantChecks {
       } catch (err) {
         return { ok: false, code: 'loader', detail: msg(err) };
       }
-      const added = loaded.warnings.filter((w) => !baseline.includes(w));
+      const added = loaded.warnings.filter((w) => !baseline.warnings.includes(w));
       if (added.length > 0) return { ok: false, code: 'config_warning', detail: added.join('; ') };
 
       const cfg = loaded.registry.get(personalityId);
@@ -209,6 +245,26 @@ export function createVariantChecks(deps: VariantChecksDeps): VariantChecks {
       return { ok: true };
     },
   };
+}
+
+export interface BuildVariantChecksDeps {
+  storage: Storage;
+  dataDir: string;
+  workingDir: string;
+  log: Logger;
+}
+
+/**
+ * `createVariantChecks` over the live constitution. A malformed constitution is returned, not
+ * thrown, so each caller keeps its own error shape (`createHarness` throws `EthosError`,
+ * `variantPromotePorts` returns a refusal reason).
+ */
+export async function buildVariantChecks(
+  deps: BuildVariantChecksDeps,
+): Promise<{ ok: true; checks: VariantChecks } | { ok: false; error: string }> {
+  const loaded = await loadConstitution(deps.storage, deps.dataDir);
+  if (loaded.status === 'malformed') return { ok: false, error: loaded.error };
+  return { ok: true, checks: createVariantChecks({ ...deps, constitution: loaded.constitution }) };
 }
 
 function msg(err: unknown): string {
@@ -304,7 +360,7 @@ export function evolutionScratchDir(dataDir: string, runId: string): string {
  * `analyzeEvalOutput` reads. Pinned by `__tests__/harness-eval-scratch.test.ts`.
  */
 /** The runner's default scorer, and the version string that enters the context hash (D17). */
-export const EVOLUTION_DEFAULT_SCORER = 'contains' as const;
+const EVOLUTION_DEFAULT_SCORER = 'contains' as const;
 export const EVOLUTION_SCORER_VERSION = `${EVOLUTION_DEFAULT_SCORER}@1`;
 
 export function createVariantEvalRunnerFactory(deps: {

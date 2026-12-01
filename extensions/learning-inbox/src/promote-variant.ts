@@ -132,6 +132,135 @@ function ordered(files: readonly VariantFileChange[]): VariantFileChange[] {
   );
 }
 
+interface Plan {
+  file: VariantFileChange;
+  n: number;
+  abs: string;
+  live: string | null;
+  /** `applied`: already at the promoted bytes. `recovered`: SOUL.md already carried the variant's
+   * Expression (a crash before the record update). `pending`: still to write. */
+  state: 'pending' | 'applied' | 'recovered';
+  bytes: string | null;
+  promotedHash: string | null;
+}
+
+/** Read every file's live bytes and decide what is left to write; `stale` when live moved. */
+async function buildPlan(
+  deps: PromoteDeps,
+  candidate: LearningCandidate,
+  files: readonly VariantFileChange[],
+  prior: VariantRecord | null,
+  opts: PromoteOptions,
+  soulExpression: (md: string) => string,
+): Promise<Plan[] | PromoteResult> {
+  const plans: Plan[] = [];
+  for (const [n, file] of files.entries()) {
+    const abs = join(candidate.destination, file.rel);
+    const live = await deps.storage.read(abs);
+    const liveHash = live === null ? null : sha256Hex(live);
+    const done = prior?.files[n];
+    const applied =
+      done !== undefined &&
+      (file.action === 'remove'
+        ? liveHash === null
+        : done.promotedHash !== null && liveHash === done.promotedHash);
+    const recovered =
+      !applied &&
+      prior !== null &&
+      phaseOf(file.rel) === 2 &&
+      file.action === 'write' &&
+      live !== null &&
+      soulExpression(live) === soulExpression(file.content ?? '');
+    if (!applied && !recovered && liveHash !== file.baseHash) {
+      return refuse(deps, candidate, 'stale', `live file changed since submit: ${abs}`, opts);
+    }
+    plans.push({
+      file,
+      n,
+      abs,
+      live,
+      state: recovered ? 'recovered' : applied ? 'applied' : 'pending',
+      bytes: file.action === 'write' ? (file.content ?? '') : null,
+      promotedHash: recovered ? liveHash : (done?.promotedHash ?? null),
+    });
+  }
+  return plans;
+}
+
+/** Frontmatter, vet and lock checks for every skill still to be written; null when all pass. */
+async function vetSkills(
+  deps: PromoteDeps,
+  candidate: LearningCandidate,
+  plans: readonly Plan[],
+  opts: PromoteOptions,
+): Promise<PromoteResult | null> {
+  for (const p of plans) {
+    if (p.state !== 'pending' || phaseOf(p.file.rel) !== 0) continue;
+    if (p.bytes !== null) {
+      const fm = deps.checkSkillFrontmatter(p.bytes);
+      if (!fm.ok) {
+        return refuse(
+          deps,
+          candidate,
+          'invalid',
+          `${p.file.rel}: invalid frontmatter: ${fm.error}`,
+          opts,
+        );
+      }
+      const vetted = deps.vetSkill(p.bytes, {
+        candidateId: candidate.id,
+        personalityId: candidate.personalityId,
+      });
+      if (!vetted.ok)
+        return refuse(deps, candidate, 'invalid', `${p.file.rel}: ${vetted.error}`, opts);
+      p.bytes = vetted.content;
+    }
+    if (await deps.isSkillLocked(p.abs)) return refuseLocked(candidate, p.file.rel);
+  }
+  return null;
+}
+
+/** Snapshot every file's prior bytes, then write `promotion.json`, BEFORE the first live write. */
+async function snapshotAndRecord(
+  deps: PromoteDeps,
+  candidate: LearningCandidate,
+  plans: readonly Plan[],
+  variantId: string,
+  now: () => number,
+): Promise<VariantRecord> {
+  const { storage, dataDir } = deps;
+  await storage.mkdir(join(candidateDir(dataDir, candidate.id), 'prior'));
+  const entries: VariantRecordFile[] = [];
+  for (const p of plans) {
+    if (p.live !== null) {
+      await storage.writeAtomic(variantPriorPath(dataDir, candidate.id, p.n), p.live);
+    }
+    entries.push({
+      rel: p.file.rel,
+      abs: p.abs,
+      n: p.n,
+      action: p.file.action,
+      prior: p.live === null ? 'absent' : 'snapshot',
+      promotedHash: p.file.action === 'remove' ? null : p.promotedHash,
+    });
+  }
+  const record: VariantRecord = {
+    kind: 'variant',
+    variantId,
+    destination: candidate.destination,
+    files: entries,
+    soul: null,
+    promotedAt: new Date(now()).toISOString(),
+  };
+  await writeRecord(storage, dataDir, candidate.id, record);
+  return record;
+}
+
+/** Rolling back a variant that touched toolset.yaml / config.yaml needs the definition writer. */
+function needsDefinitionWriter(deps: PromoteDeps, record: VariantRecord): boolean {
+  return !deps.definitionBytes && record.files.some((f) => isDefinitionRel(f.rel));
+}
+
 export async function promoteVariant(
   deps: PromoteDeps,
   candidate: LearningCandidate,
@@ -178,111 +307,21 @@ export async function promoteVariant(
       ? existingRecord
       : null;
 
-  interface Plan {
-    file: VariantFileChange;
-    n: number;
-    abs: string;
-    live: string | null;
-    applied: boolean;
-    /** SOUL.md found already carrying the variant's Expression (crash before the record update). */
-    soulRecovered: boolean;
-    bytes: string | null;
-    promotedHash: string | null;
-  }
-  const plans: Plan[] = [];
-  for (const [n, file] of files.entries()) {
-    const abs = join(candidate.destination, file.rel);
-    const live = await storage.read(abs);
-    const liveHash = live === null ? null : sha256Hex(live);
-    const done = prior?.files[n];
-    let applied =
-      done !== undefined &&
-      (file.action === 'remove'
-        ? liveHash === null
-        : done.promotedHash !== null && liveHash === done.promotedHash);
-    const soulRecovered =
-      !applied &&
-      prior !== null &&
-      phaseOf(file.rel) === 2 &&
-      file.action === 'write' &&
-      live !== null &&
-      soulExpression(live) === soulExpression(file.content ?? '');
-    if (soulRecovered) applied = true;
-    if (!applied && liveHash !== file.baseHash) {
-      return refuse(deps, candidate, 'stale', `live file changed since submit: ${abs}`, opts);
-    }
-    plans.push({
-      file,
-      n,
-      abs,
-      live,
-      applied,
-      soulRecovered,
-      bytes: file.action === 'write' ? (file.content ?? '') : null,
-      promotedHash: soulRecovered ? liveHash : (done?.promotedHash ?? null),
-    });
+  const built = await buildPlan(deps, candidate, files, prior, opts, soulExpression);
+  if (!Array.isArray(built)) return built;
+  const plans = built;
+
+  const vetRefusal = await vetSkills(deps, candidate, plans, opts);
+  if (vetRefusal) return vetRefusal;
+  for (const p of plans) {
+    const phase = phaseOf(p.file.rel);
+    if ((phase === 0 || phase === 1) && p.bytes !== null) p.promotedHash = sha256Hex(p.bytes);
   }
 
-  for (const p of plans) {
-    if (p.applied || phaseOf(p.file.rel) !== 0) continue;
-    if (p.bytes !== null) {
-      const fm = deps.checkSkillFrontmatter(p.bytes);
-      if (!fm.ok) {
-        return refuse(
-          deps,
-          candidate,
-          'invalid',
-          `${p.file.rel}: invalid frontmatter: ${fm.error}`,
-          opts,
-        );
-      }
-      const vetted = deps.vetSkill(p.bytes, {
-        candidateId: candidate.id,
-        personalityId: candidate.personalityId,
-      });
-      if (!vetted.ok)
-        return refuse(deps, candidate, 'invalid', `${p.file.rel}: ${vetted.error}`, opts);
-      p.bytes = vetted.content;
-    }
-    if (await deps.isSkillLocked(p.abs)) return refuseLocked(candidate, p.file.rel);
-  }
-  for (const p of plans) {
-    if (phaseOf(p.file.rel) === 0 && p.bytes !== null) p.promotedHash = sha256Hex(p.bytes);
-    else if (phaseOf(p.file.rel) === 1 && p.bytes !== null) p.promotedHash = sha256Hex(p.bytes);
-  }
-
-  let record: VariantRecord;
-  if (prior) {
-    record = prior;
-  } else {
-    await storage.mkdir(join(candidateDir(dataDir, candidate.id), 'prior'));
-    const entries: VariantRecordFile[] = [];
-    for (const p of plans) {
-      if (p.live !== null) {
-        await storage.writeAtomic(variantPriorPath(dataDir, candidate.id, p.n), p.live);
-      }
-      entries.push({
-        rel: p.file.rel,
-        abs: p.abs,
-        n: p.n,
-        action: p.file.action,
-        prior: p.live === null ? 'absent' : 'snapshot',
-        promotedHash: p.file.action === 'remove' ? null : p.promotedHash,
-      });
-    }
-    record = {
-      kind: 'variant',
-      variantId: content.variantId,
-      destination: candidate.destination,
-      files: entries,
-      soul: null,
-      promotedAt: new Date(now()).toISOString(),
-    };
-    await writeRecord(storage, dataDir, candidate.id, record);
-  }
+  let record = prior ?? (await snapshotAndRecord(deps, candidate, plans, content.variantId, now));
 
   const meta = { actor: opts.actor ?? 'learning', candidateId: candidate.id };
-  const recovered = plans.filter((p) => p.soulRecovered);
+  const recovered = plans.filter((p) => p.state === 'recovered');
   if (recovered.length > 0) {
     record = {
       ...record,
@@ -294,7 +333,7 @@ export async function promoteVariant(
     await writeRecord(storage, dataDir, candidate.id, record);
   }
   for (const p of plans) {
-    if (p.applied) continue;
+    if (p.state !== 'pending') continue;
     const phase = phaseOf(p.file.rel);
     if (phase === 0) {
       if (p.bytes === null) {
@@ -393,7 +432,7 @@ export async function checkVariantRollback(
   record: VariantRecord,
 ): Promise<RollbackCheck> {
   const { storage, dataDir } = deps;
-  if (!deps.definitionBytes && record.files.some((f) => isDefinitionRel(f.rel))) {
+  if (needsDefinitionWriter(deps, record)) {
     return {
       ok: false,
       code: 'not_promotable',
@@ -450,7 +489,7 @@ export async function rollbackVariant(
 ): Promise<RollbackResult> {
   const { storage, dataDir } = deps;
   const meta = { actor: opts.actor ?? 'rollback', candidateId: candidate.id };
-  if (!deps.definitionBytes && record.files.some((f) => isDefinitionRel(f.rel))) {
+  if (needsDefinitionWriter(deps, record)) {
     return {
       ok: false,
       code: 'not_promotable',
