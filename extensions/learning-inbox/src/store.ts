@@ -24,19 +24,33 @@ import {
   replayRunIdFromFilename,
   replayRunPath,
 } from './paths';
+import { parseVariantContent, variantBaseHash } from './variant-content';
 
-/** What the candidate changes. */
-export type CandidateKind = 'skill' | 'expression';
+/** What the candidate changes. `variant` is a whole-personality change from harness evolution (plan 05 D13). */
+export type CandidateKind = 'skill' | 'expression' | 'variant';
+
+/** Exhaustiveness guard for `switch (candidate.kind)`: a new kind fails to compile at every site. */
+export function assertNever(value: never, what = 'value'): never {
+  throw new Error(`Unhandled ${what}: ${String(value)}`);
+}
 
 /**
  * How it changes it. `create` writes a file that does not exist, `rewrite`
  * replaces a named existing skill (`target_file`), `update` revises a
- * personality's Expression.
+ * personality's Expression, or applies a `variant`.
  */
 export type CandidateOp = 'create' | 'rewrite' | 'update';
 
 /** Which of the seven writer paths produced it. `legacy` is the one-time import. */
-export type CandidateOrigin = 'fork' | 'nightly' | 'chat' | 'eval' | 'web' | 'cli' | 'legacy';
+export type CandidateOrigin =
+  | 'fork'
+  | 'nightly'
+  | 'chat'
+  | 'eval'
+  | 'web'
+  | 'cli'
+  | 'legacy'
+  | 'evolution';
 
 /**
  * `pending_replay` → `pending_review` → `promoted` | `rejected` → `rolled_back`.
@@ -152,7 +166,7 @@ export async function submitCandidate(
   const existing = await readCandidate(storage, dataDir, id);
   if (existing) return existing;
 
-  const live = await storage.read(input.destination);
+  const baseHash = await baseHashFor(storage, input);
   const at = new Date(now()).toISOString();
   const candidate: LearningCandidate = {
     id,
@@ -162,7 +176,7 @@ export async function submitCandidate(
     origin: input.origin,
     destination: input.destination,
     content: input.content,
-    baseHash: live === null ? null : sha256Hex(live),
+    baseHash,
     evidence: {
       sessionIds: input.evidence?.sessionIds ?? [],
       taskIds: input.evidence?.taskIds ?? [],
@@ -191,6 +205,28 @@ export async function submitCandidate(
     now,
   );
   return candidate;
+}
+
+/**
+ * A skill or Expression fingerprints the live bytes at `destination`. A variant has no single live
+ * file: its `baseHash` is `variantBaseHash` of its per-file base hashes (`variant-content.ts`), and
+ * content that does not parse is refused here rather than stored.
+ */
+async function baseHashFor(storage: Storage, input: SubmitCandidateInput): Promise<string | null> {
+  switch (input.kind) {
+    case 'skill':
+    case 'expression': {
+      const live = await storage.read(input.destination);
+      return live === null ? null : sha256Hex(live);
+    }
+    case 'variant': {
+      const content = parseVariantContent(input.content);
+      if (!content) throw new Error('variant candidate content is not valid variant JSON');
+      return variantBaseHash(content.files);
+    }
+    default:
+      return assertNever(input.kind, 'candidate kind');
+  }
 }
 
 /** Null for a missing or unparseable record — a broken file must not stop a listing. */

@@ -17,6 +17,12 @@ export interface EvalTaskResult {
   score: number;
   toolNames: string[];
   costUsd: number | null;
+  /** The assistant text the scorer saw (unredacted; consumers redact and truncate). */
+  response: string;
+  /** Set when the turn threw (the task scores 0) or the case-end release failed (recorded after scoring, so the score stands). */
+  error: string | null;
+  /** The scorer that produced `score` (`exact` | `contains` | `regex` | `llm`). */
+  scorer: string;
 }
 
 export interface EvalRunOptions {

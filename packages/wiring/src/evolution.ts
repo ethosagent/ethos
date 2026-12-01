@@ -30,22 +30,32 @@
 
 import { dirname, join, resolve, sep } from 'node:path';
 import { enforceConstitution } from '@ethosagent/constitution';
+import type { AgentLoop } from '@ethosagent/core';
+import { EvalRunner } from '@ethosagent/eval-harness';
 import type {
+  EvalRunnerFactory,
+  LivePersonality,
   MaterializedVariant,
   VariantCheckResult,
   VariantChecks,
   VariantRunOptions,
 } from '@ethosagent/harness-evolution';
 import { FilePersonalityRegistry } from '@ethosagent/personalities';
+import { c2PatternCheck, shortPatternCheck } from '@ethosagent/safety-injection';
+import { detectSecrets, redactString } from '@ethosagent/safety-redact';
 import { checkSkillFrontmatter, vetPromotedSkill } from '@ethosagent/skills';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import {
+  assertSafeId,
   BoundaryError,
+  type CompletionChunk,
   type Constitution,
   ConstitutionViolationError,
+  type LLMProvider,
   type Logger,
   type Storage,
 } from '@ethosagent/types';
+import { acquireSentinelLock } from './backup/sentinel-lock';
 import type { CreateAgentLoopResult, WiringConfig } from './index';
 import {
   type CreateReplayLoopOptions,
@@ -203,4 +213,140 @@ export function createVariantChecks(deps: VariantChecksDeps): VariantChecks {
 
 function msg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+// ---------------------------------------------------------------------------
+// Task C4/C5 composition: lock, read-only live reader, text checks, eval runner, cost tracking.
+// ---------------------------------------------------------------------------
+
+const EVOLUTION_LOCK_MARKER = 'evolution_lock_held';
+
+/** `<dataDir>/learning/evolution/<personalityId>.lock`: one run per personality (plan 05 D5). */
+export function evolutionLockPath(dataDir: string, personalityId: string): string {
+  assertSafeId(personalityId, 'personality id');
+  return join(dataDir, 'learning', 'evolution', `${personalityId}.lock`);
+}
+
+/**
+ * The evolution run lock: one attempt (`timeoutMs: 0`, a second run must not queue behind the
+ * first). Resolves to `{ release }`, or `null` when a live run holds it. The protocol is
+ * `acquireSentinelLock` (packages/wiring/src/backup/sentinel-lock.ts:195): a dead holder is taken
+ * over, a live one is never. Pinned by `__tests__/harness-lock.test.ts`.
+ */
+export async function acquireEvolutionLock(
+  dataDir: string,
+  personalityId: string,
+): Promise<{ release(): Promise<void> } | null> {
+  try {
+    const release = await acquireSentinelLock({
+      lockPath: evolutionLockPath(dataDir, personalityId),
+      timeoutMs: 0,
+      retryMs: 50,
+      unreadableStaleMs: 60_000,
+      refusal: () => EVOLUTION_LOCK_MARKER,
+    });
+    return { release: async () => release() };
+  } catch (err) {
+    if (err instanceof Error && err.message === EVOLUTION_LOCK_MARKER) return null;
+    throw err;
+  }
+}
+
+const SKILL_FILE = /\.md$/;
+
+/**
+ * Read-only reader of the live mutable surface (SOUL.md, toolset.yaml, config.yaml, skills/*.md).
+ * Takes a `Storage` and calls only `read`, `exists` and `list`: the engine's only view of the live
+ * dir, and it cannot write.
+ */
+export function createLivePersonalityReader(deps: {
+  storage: Pick<Storage, 'read' | 'exists' | 'list'>;
+  dataDir: string;
+}): (personalityId: string) => Promise<LivePersonality> {
+  return async (personalityId) => {
+    const dir = join(deps.dataDir, 'personalities', personalityId);
+    const files: Record<string, string | null> = {};
+    for (const rel of ['SOUL.md', 'toolset.yaml', 'config.yaml']) {
+      files[rel] = await deps.storage.read(join(dir, rel));
+    }
+    const skillsDir = join(dir, 'skills');
+    const hasSkillsDir = await deps.storage.exists(skillsDir);
+    if (hasSkillsDir) {
+      for (const name of (await deps.storage.list(skillsDir)).sort()) {
+        if (!SKILL_FILE.test(name)) continue;
+        files[`skills/${name}`] = await deps.storage.read(join(skillsDir, name));
+      }
+    }
+    return { dir, files, hasSkillsDir };
+  };
+}
+
+/** The repo's scanners behind the engine's two text ports (secret scanner, injection patterns). */
+export const evolutionTextChecks = {
+  secrets: (text: string): boolean => detectSecrets(text).length > 0,
+  injection: (text: string): boolean =>
+    c2PatternCheck(text).containsInstructions || shortPatternCheck(text).containsInstructions,
+};
+
+/** The repo's redactor, passed to `buildMutatorInput` and `JsonlSplitSource`. */
+export const evolutionRedact = (text: string): string => redactString(text);
+
+/** `<dataDir>/learning/evolution/runs/<runId>`: per-run scratch for eval output (never analysed). */
+export function evolutionScratchDir(dataDir: string, runId: string): string {
+  assertSafeId(runId, 'run id');
+  return join(dataDir, 'learning', 'evolution', 'runs', runId);
+}
+
+/**
+ * Binds `JsonlSplitSource`'s runner factory to `EvalRunner`. `EvalRunner` writes every task's full
+ * prompt and response (held-out included) to its `outputPath`, so the path is ALWAYS a scratch file
+ * under `evolutionScratchDir`, never the `<tasks>.eval.jsonl` default that skill-evolver's
+ * `analyzeEvalOutput` reads. Pinned by `__tests__/harness-eval-scratch.test.ts`.
+ */
+/** The runner's default scorer, and the version string that enters the context hash (D17). */
+export const EVOLUTION_DEFAULT_SCORER = 'contains' as const;
+export const EVOLUTION_SCORER_VERSION = `${EVOLUTION_DEFAULT_SCORER}@1`;
+
+export function createVariantEvalRunnerFactory(deps: {
+  storage: Storage;
+  dataDir: string;
+  runId: string;
+  llmProvider?: LLMProvider;
+}): EvalRunnerFactory<AgentLoop> {
+  const scratch = evolutionScratchDir(deps.dataDir, deps.runId);
+  let seq = 0;
+  return ({ loop, runOptions, concurrency, onTaskResult }) => {
+    const outputPath = join(scratch, `eval-${++seq}.jsonl`);
+    const runner = new EvalRunner(loop, {
+      concurrency,
+      outputPath,
+      defaultScorer: EVOLUTION_DEFAULT_SCORER,
+      storage: deps.storage,
+      runId: `${deps.runId}-${seq}`,
+      runOptions,
+      onTaskResult,
+      ...(deps.llmProvider ? { llmProvider: deps.llmProvider } : {}),
+    });
+    return {
+      async run(tasks, expected) {
+        await deps.storage.mkdir(scratch);
+        return runner.run(tasks, expected);
+      },
+    };
+  };
+}
+
+/** Sums `usage.estimatedCostUsd` over every call: the mutator's spend, for the run budget. */
+export function trackLlmCost(llm: LLMProvider): { llm: LLMProvider; costUsd(): number } {
+  let total = 0;
+  const wrapped = Object.create(llm) as LLMProvider;
+  wrapped.complete = async function* (messages, tools, options) {
+    for await (const chunk of llm.complete(messages, tools, options)) {
+      if ((chunk as CompletionChunk).type === 'usage' && chunk.type === 'usage') {
+        total += chunk.usage.estimatedCostUsd;
+      }
+      yield chunk;
+    }
+  };
+  return { llm: wrapped, costUsd: () => total };
 }

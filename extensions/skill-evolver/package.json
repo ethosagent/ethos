@@ -15,9 +15,11 @@
   "dependencies": {
     "@ethosagent/batch-runner": "workspace:*",
     "@ethosagent/core": "workspace:*",
+    "@ethosagent/harness-evolution": "workspace:*",
     "@ethosagent/skills": "workspace:*",
     "@ethosagent/storage-fs": "workspace:*",
     "@ethosagent/types": "workspace:*",
-    "croner": "^9.0.0"
+    "croner": "^9.0.0",
+    "zod": "^4.3.6"
   }
 }

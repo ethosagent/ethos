@@ -1178,6 +1178,48 @@ export interface EthosConfig {
     maxCandidatesPerRun?: number;
   };
   /**
+   * Harness evolution (plan 05). Operator settings, not identity: `PersonalityConfig` is
+   * untouched. Opt-in: `enabled` defaults to false and only personalities listed in
+   * `personalities` take part (built-ins are refused). Read the block through `resolveEvolution`
+   * (`EVOLUTION_DEFAULTS` owns the numbers). Config keys:
+   *   evolution.enabled: true
+   *   evolution.personalities: coder, sage
+   *   evolution.evalMode: dry
+   *   evolution.mutatorModel: <alias or role>
+   *   evolution.maxGenerations: 5
+   *   evolution.childrenPerGeneration: 2
+   *   evolution.smokeTasks: 5
+   *   evolution.maxTrainTasks: 40
+   *   evolution.maxCostUsdPerGeneration: 2
+   *   evolution.maxCostUsdPerRun: 10
+   *   evolution.patience: 3
+   *   evolution.heldout.perRun: 2
+   *   evolution.heldout.maxQueriesPerVersion: 20
+   *   evolution.heldout.minDelta: 0.03
+   *   evolution.heldout.minVerifiedShare: 0.7
+   *   evolution.heldout.maxCostRatio: 1.25
+   */
+  evolution?: {
+    enabled?: boolean;
+    personalities?: string[];
+    evalMode?: 'dry' | 'sandbox';
+    mutatorModel?: string;
+    maxGenerations?: number;
+    childrenPerGeneration?: number;
+    smokeTasks?: number;
+    maxTrainTasks?: number;
+    maxCostUsdPerGeneration?: number;
+    maxCostUsdPerRun?: number;
+    patience?: number;
+    heldout?: {
+      perRun?: number;
+      maxQueriesPerVersion?: number;
+      minDelta?: number;
+      minVerifiedShare?: number;
+      maxCostRatio?: number;
+    };
+  };
+  /**
    * Kanban poll loop: periodically checks the board for tasks assigned to
    * this agent's personalityId with status=ready, and enqueues a stimulus.
    * Also runs board housekeeping (promote, rollup, reclaim).

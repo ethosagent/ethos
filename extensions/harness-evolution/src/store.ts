@@ -79,6 +79,22 @@ interface VariantDbRow {
   created_at: string;
 }
 
+interface EvalDbRow {
+  id: string;
+  variant_id: string;
+  context_hash: string;
+  split: EvaluationRow['split'];
+  stage: EvaluationRow['stage'];
+  suite_version: string;
+  n: number;
+  mean_score: number;
+  passes: number;
+  verified_share: number;
+  cost_usd: number;
+  stopped_by: string;
+  created_at: string;
+}
+
 export class SQLiteEvolutionArchive {
   private readonly db: Db;
   private readonly now: () => string;
@@ -254,7 +270,7 @@ export class SQLiteEvolutionArchive {
            SELECT v.*, v.rowid AS _row,
              (SELECT e.mean_score FROM evaluations e
                WHERE e.variant_id = v.id AND e.context_hash = ? AND e.split = 'train'
-                 AND e.stage IN ${TRAIN_ALPHA_STAGES}
+                 AND e.stage IN ${TRAIN_ALPHA_STAGES} AND e.stopped_by = 'complete'
                ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1) AS alpha,
              (SELECT COUNT(*) FROM variants c WHERE c.parent_id = v.id AND ${VALID_CHILD}) AS children
            FROM variants v
@@ -301,14 +317,13 @@ export class SQLiteEvolutionArchive {
     });
   }
 
-  private latestAlpha(
-    variantId: string,
-    ctx: string | null,
-  ): { alpha: number; ctx: string } | null {
+  /** Latest train alpha (complete full or reanchor evaluation); `ctx` null = any context. */
+  latestAlpha(variantId: string, ctx: string | null): { alpha: number; ctx: string } | null {
     const r = this.db
       .prepare(
         `SELECT mean_score, context_hash FROM evaluations
          WHERE variant_id = ? AND split = 'train' AND stage IN ${TRAIN_ALPHA_STAGES}
+           AND stopped_by = 'complete'
            AND (? IS NULL OR context_hash = ?)
          ORDER BY created_at DESC, rowid DESC LIMIT 1`,
       )
@@ -468,6 +483,55 @@ export class SQLiteEvolutionArchive {
       );
   }
 
+  /**
+   * The newest held-out query that `variantId` WON in this exact context and suite version, with its
+   * contender evaluation and the live evaluation measured in the same context (null if live's was
+   * never stored). `send` requires it for TODAY's context (plan 05 D12, D17, `promotion.ts`
+   * `submitContender`): a win measured under another model, scorer, mode or suite does not count.
+   */
+  heldoutWin(
+    variantId: string,
+    contextHash: string,
+    suiteVersion: string,
+  ): {
+    query: HeldoutQueryRow;
+    contender: EvaluationRow;
+    live: EvaluationRow | null;
+  } | null {
+    const q = this.db
+      .prepare(
+        `SELECT q.* FROM heldout_queries q JOIN evaluations e ON e.id = q.evaluation_id
+         WHERE q.variant_id = ? AND q.wins = 1 AND e.context_hash = ? AND q.suite_version = ?
+         ORDER BY q.created_at DESC, q.rowid DESC LIMIT 1`,
+      )
+      .get(variantId, contextHash, suiteVersion);
+    if (!q) return null;
+    const c = this.db.prepare('SELECT * FROM evaluations WHERE id = ?').get(q.evaluation_id);
+    if (!c) return null;
+    const contender = toEvaluation(c);
+    const l = this.db
+      .prepare(
+        `SELECT * FROM evaluations WHERE variant_id = ? AND context_hash = ? AND split = 'heldout'
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(q.live_variant_id, contender.contextHash);
+    return {
+      query: {
+        id: q.id,
+        personalityId: q.personality_id,
+        suiteVersion: q.suite_version,
+        variantId: q.variant_id,
+        liveVariantId: q.live_variant_id,
+        evaluationId: q.evaluation_id,
+        wins: q.wins === 1,
+        reasons: parseStringArray(q.reasons),
+        createdAt: q.created_at,
+      },
+      contender,
+      live: l ? toEvaluation(l) : null,
+    };
+  }
+
   quotaUsed(personalityId: string, suiteVersion: string): number {
     const r = this.db
       .prepare(
@@ -498,6 +562,24 @@ function toVariant(r: VariantDbRow): VariantRow {
     generation: r.generation,
     promotionState: r.promotion_state,
     candidateId: r.candidate_id,
+    createdAt: r.created_at,
+  };
+}
+
+function toEvaluation(r: EvalDbRow): EvaluationRow {
+  return {
+    id: r.id,
+    variantId: r.variant_id,
+    contextHash: r.context_hash,
+    split: r.split,
+    stage: r.stage,
+    suiteVersion: r.suite_version,
+    n: r.n,
+    meanScore: r.mean_score,
+    passes: r.passes,
+    verifiedShare: r.verified_share,
+    costUsd: r.cost_usd,
+    stoppedBy: r.stopped_by,
     createdAt: r.created_at,
   };
 }

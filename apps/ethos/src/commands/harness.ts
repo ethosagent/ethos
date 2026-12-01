@@ -1,0 +1,288 @@
+// `ethos harness init | climb | status | tree | show | diff | send | restore` (plan 05 Tasks C5, D4).
+//
+// A thin shell over `createHarness` (packages/wiring/src/harness.ts): argument parsing, tables and
+// the `--json` documents. The gates (opt-in, built-ins refuse), the run lock, the redactor and the
+// scratch eval output live in wiring; this file never touches `~/.ethos` itself, so the storage rule
+// (`apps/ethos/src/__tests__/no-raw-fs.test.ts`) holds. Errors are `EthosError`s; the top-level
+// handler in apps/ethos/src/index.ts renders them.
+
+import { type EthosConfig, ethosDir, resolveEvolution } from '@ethosagent/config';
+import { ConsoleLogger } from '@ethosagent/logger';
+import { EthosError } from '@ethosagent/types';
+import {
+  createHarness,
+  createPersonalityKindResolver,
+  createVariantInbox,
+  type Harness,
+  withUsageMeter,
+} from '@ethosagent/wiring';
+import { createTwoFilesPatch } from 'diff';
+import { splitJson, writeJson } from '../json-output';
+import { createLLM, getStorage, wiringConfigFor } from '../wiring';
+
+export interface HarnessIo {
+  out(line: string): void;
+}
+
+const CONSOLE_IO: HarnessIo = { out: (line) => console.log(line) };
+
+const USAGE = [
+  'Usage: ethos harness <command> [--json]',
+  '',
+  '  init <personality>                     record the live personality as the archive root',
+  '  climb <personality> --tasks <tasks.jsonl> --expected <expected.jsonl>',
+  '        [--generations N] [--budget USD]  greedy hill-climb: propose, evaluate, keep the best',
+  '  status <personality>                   counts, live pointer and best score',
+  '  tree <personality>                     lineage with status and train score',
+  '  show <variant>                         one variant: op, lineage, files, score',
+  '  diff <variant> [<other>]               changed files and a unified diff (default: its parent)',
+  '  send <variant> --tasks <tasks.jsonl> --expected <expected.jsonl>',
+  '        submit a held-out winner to the learning inbox (a human approves); the win must be from this suite',
+  '  restore <personality> <variant>        submit an earlier root/admitted variant to the inbox as a restore',
+  '',
+  'Opt in first: evolution.enabled: true and evolution.personalities: <id> in config.yaml.',
+];
+
+const VALUE_FLAGS = new Set(['--tasks', '--expected', '--generations', '--budget']);
+
+function invalid(cause: string): EthosError {
+  return new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE.join('\n') });
+}
+
+function flagValue(args: readonly string[], flag: string): string | undefined {
+  const i = args.indexOf(flag);
+  if (i === -1) return undefined;
+  const v = args[i + 1];
+  if (v === undefined || v.startsWith('--')) throw invalid(`${flag} needs a value`);
+  return v;
+}
+
+function positionals(args: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (VALUE_FLAGS.has(a)) i++;
+    else if (!a.startsWith('--')) out.push(a);
+  }
+  return out;
+}
+
+function positiveInt(raw: string | undefined, flag: string): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(n) || n < 1) throw invalid(`${flag} must be a positive integer`);
+  return n;
+}
+
+function positiveNumber(raw: string | undefined, flag: string): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isFinite(n) || n <= 0) throw invalid(`${flag} must be a positive number`);
+  return n;
+}
+
+const short = (id: string | null): string => (id === null ? '-' : id.slice(0, 10));
+const fmt = (n: number | null): string => (n === null ? '-' : n.toFixed(3));
+
+function table(rows: string[][]): string[] {
+  const widths = rows[0]?.map((_, c) => Math.max(...rows.map((r) => (r[c] ?? '').length))) ?? [];
+  return rows.map((r) =>
+    r
+      .map((cell, c) => cell.padEnd(widths[c] ?? 0))
+      .join('  ')
+      .trimEnd(),
+  );
+}
+
+function submitted(r: Awaited<ReturnType<Harness['send']>>): string[] {
+  return [
+    `submitted variant ${short(r.variantId)} as candidate ${r.candidateId} (${r.files.join(', ')})`,
+    'Nothing was written to the live personality. A human approves it in the inbox:',
+    `  ${r.approve}`,
+  ];
+}
+
+/** The command body, with the harness and output injected. Returns the exit code. */
+export async function runHarnessCommand(
+  argv: readonly string[],
+  harness: Harness,
+  io: HarnessIo = CONSOLE_IO,
+): Promise<number> {
+  const { json, args } = splitJson(argv);
+  const [sub, ...rest] = args;
+  const pos = positionals(rest);
+  const need = (what: string): string => {
+    const v = pos[0];
+    if (!v) throw invalid(`ethos harness ${sub} needs ${what}`);
+    return v;
+  };
+  const emit = (doc: Record<string, unknown>, text: string[]): void => {
+    if (json) writeJson({ ok: true, ...doc });
+    else for (const line of text) io.out(line);
+  };
+
+  switch (sub) {
+    case 'init': {
+      const r = await harness.init(need('a personality id'));
+      emit({ ...r }, [
+        `${r.created ? 'recorded' : 'already recorded'} root ${short(r.rootId)} (epoch ${r.epoch}) for ${r.personalityId}`,
+      ]);
+      return 0;
+    }
+    case 'climb': {
+      const tasksPath = flagValue(rest, '--tasks');
+      const expectedPath = flagValue(rest, '--expected');
+      if (!tasksPath || !expectedPath) throw invalid('climb needs --tasks and --expected');
+      const generations = positiveInt(flagValue(rest, '--generations'), '--generations');
+      const budgetUsd = positiveNumber(flagValue(rest, '--budget'), '--budget');
+      const ac = new AbortController();
+      const onSigint = (): void => ac.abort();
+      process.once('SIGINT', onSigint);
+      let s: Awaited<ReturnType<Harness['climb']>>;
+      try {
+        s = await harness.climb(need('a personality id'), {
+          tasksPath,
+          expectedPath,
+          ...(generations !== undefined ? { generations } : {}),
+          ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+          signal: ac.signal,
+        });
+      } finally {
+        process.off('SIGINT', onSigint);
+      }
+      const rows = [['gen', 'parent', 'child', 'outcome', 'alpha', 'note']];
+      for (const g of s.generations) {
+        rows.push([
+          String(g.n),
+          short(g.parentId),
+          short(g.childId),
+          g.outcome,
+          fmt(g.alpha),
+          g.reason ?? '',
+        ]);
+      }
+      emit({ ...s }, [
+        `harness climb  ${s.personalityId}  epoch ${s.epoch}  ${s.trainTasks} train tasks  root ${short(s.rootId)} alpha ${fmt(s.rootAlpha)}`,
+        ...table(rows),
+        `best ${short(s.bestId)} alpha ${fmt(s.bestAlpha)}  stop: ${s.stopReason}  cost $${s.costUsd.toFixed(4)} (mutator $${s.mutatorCostUsd.toFixed(4)})`,
+        s.heldout
+          ? `held-out: ${s.heldout.wins ? 'WIN' : 'no win'} ${fmt(s.heldout.candidateMean)} vs live ${fmt(s.heldout.liveMean)}${s.heldout.reasons.length ? ` (${s.heldout.reasons.join('; ')})` : ''}`
+          : 'held-out: not run',
+        'Nothing was written to the live personality. Review with `ethos harness show <variant>`.',
+      ]);
+      // 1 = the run failed (an eval or engine error), 130 = interrupted; other stops are normal.
+      return s.stopReason === 'error' ? 1 : s.stopReason === 'aborted' ? 130 : 0;
+    }
+    case 'status': {
+      const s = await harness.status(need('a personality id'));
+      emit({ ...s }, [
+        `${s.personalityId}: ${s.variants} variants in ${s.epochs} epoch(s); live ${short(s.live)}`,
+        `  ${
+          Object.entries(s.counts)
+            .map(([k, v]) => `${k} ${v}`)
+            .join('  ') || 'empty'
+        }`,
+        `  best ${short(s.bestId)} alpha ${fmt(s.bestAlpha)}`,
+      ]);
+      return 0;
+    }
+    case 'tree': {
+      const t = await harness.tree(need('a personality id'));
+      const lines = t.nodes.map((n) => {
+        const mark = n.live ? ' *live*' : '';
+        const note = n.statusReason ? ` (${n.statusReason})` : '';
+        const op = n.opKind ? ` ${n.opKind}` : '';
+        return `${'  '.repeat(n.depth)}${short(n.id)} ${n.status}${note}${op} alpha ${fmt(n.alpha)}${mark}`;
+      });
+      emit(
+        { ...t },
+        lines.length > 0 ? lines : ['(empty: run `ethos harness init <personality>`)'],
+      );
+      return 0;
+    }
+    case 'show': {
+      const r = await harness.show(need('a variant id'));
+      const v = r.variant;
+      emit({ ...r }, [
+        `variant ${v.id}`,
+        `  personality ${v.personalityId}  epoch ${v.epoch}  ${v.status}${v.statusReason ? ` (${v.statusReason})` : ''}  promotion ${v.promotionState}`,
+        `  alpha ${fmt(r.alpha)}  parent ${short(v.parentId)}  lineage ${r.lineage.map(short).join(' > ')}`,
+        `  op ${r.op ? `${r.op.kind}: ${r.op.rationale}` : '-'}`,
+        `  files ${r.files.join(', ')}`,
+      ]);
+      return 0;
+    }
+    case 'diff': {
+      const d = await harness.diff(need('a variant id'), pos[1]);
+      const text = d.files.map((f) =>
+        createTwoFilesPatch(
+          `a/${f.path}`,
+          `b/${f.path}`,
+          f.before ?? '',
+          f.after ?? '',
+          short(d.a),
+          short(d.b),
+        ).trimEnd(),
+      );
+      emit({ ...d }, [
+        `${short(d.a)} -> ${short(d.b)}: ${d.changed.join(', ') || 'no changes'}`,
+        ...text,
+      ]);
+      return 0;
+    }
+    case 'send': {
+      const tasksPath = flagValue(rest, '--tasks');
+      const expectedPath = flagValue(rest, '--expected');
+      if (!tasksPath || !expectedPath) throw invalid('send needs --tasks and --expected');
+      const r = await harness.send(need('a variant id'), { tasksPath, expectedPath });
+      emit({ ...r }, submitted(r));
+      return 0;
+    }
+    case 'restore': {
+      const personalityId = need('a personality id');
+      const variantId = pos[1];
+      if (!variantId) throw invalid('ethos harness restore needs a variant id');
+      const r = await harness.restore(personalityId, variantId);
+      emit({ ...r }, submitted(r));
+      return 0;
+    }
+    case undefined:
+    case 'help':
+    case '--help':
+    case '-h':
+      if (json) throw invalid('missing subcommand');
+      for (const line of USAGE) io.out(line);
+      return 0;
+    default:
+      throw invalid(`Unknown subcommand: ${sub}`);
+  }
+}
+
+/** Composition: the registry, the metered mutator LLM and the harness; disposed in `finally`. */
+export async function runHarness(args: string[], config: EthosConfig): Promise<void> {
+  const settings = resolveEvolution(config);
+  const dataDir = ethosDir();
+  const storage = getStorage();
+  const personalityKind = await createPersonalityKindResolver(storage, dataDir);
+  const wiringConfig = await wiringConfigFor(config);
+
+  await withUsageMeter({ dataDir }, async (usage) => {
+    const harness = createHarness({
+      settings,
+      wiringConfig,
+      storage,
+      dataDir,
+      workingDir: process.cwd(),
+      log: new ConsoleLogger(),
+      personalityKind,
+      inbox: createVariantInbox({ storage, dataDir }),
+      createLLM: async () => usage.meter(await createLLM(config), 'skill_evolver'),
+    });
+    try {
+      const code = await runHarnessCommand(args, harness);
+      if (code !== 0) process.exitCode = code;
+    } finally {
+      harness.close();
+    }
+  });
+}

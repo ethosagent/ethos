@@ -233,6 +233,9 @@ export class EvalRunner {
       score,
       toolNames,
       costUsd: sawUsage ? total.estimated_cost_usd : null,
+      response: text,
+      error: errorMsg ?? null,
+      scorer: scorerName,
     });
 
     return { score };

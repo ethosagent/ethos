@@ -727,6 +727,18 @@ export function serializeConfigLines(config: EthosConfig): string[] {
     if (lr.maxCandidatesPerRun !== undefined)
       lines.push(`learningReplay.maxCandidatesPerRun: ${lr.maxCandidatesPerRun}`);
   }
+  if (config.evolution) {
+    const ev = config.evolution;
+    const { heldout, personalities, ...scalars } = ev;
+    for (const [k, v] of Object.entries(scalars)) {
+      if (v !== undefined) lines.push(`evolution.${k}: ${v}`);
+    }
+    if (personalities !== undefined)
+      lines.push(`evolution.personalities: ${personalities.join(', ')}`);
+    for (const [k, v] of Object.entries(heldout ?? {})) {
+      if (v !== undefined) lines.push(`evolution.heldout.${k}: ${v}`);
+    }
+  }
   if (config.toolLoop) {
     if (config.toolLoop.maxToolCallsWarnAt !== undefined)
       lines.push(`toolLoop.maxToolCallsWarnAt: ${config.toolLoop.maxToolCallsWarnAt}`);

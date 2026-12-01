@@ -16,7 +16,7 @@ import { z } from 'zod';
 // are rendered as ages, not compared against ledger windows.
 // ---------------------------------------------------------------------------
 
-export const LearningCandidateKindSchema = z.enum(['skill', 'expression']);
+export const LearningCandidateKindSchema = z.enum(['skill', 'expression', 'variant']);
 export const LearningCandidateOpSchema = z.enum(['create', 'rewrite', 'update']);
 export const LearningCandidateOriginSchema = z.enum([
   'fork',
@@ -26,6 +26,7 @@ export const LearningCandidateOriginSchema = z.enum([
   'web',
   'cli',
   'legacy',
+  'evolution',
 ]);
 export const LearningCandidateStatusSchema = z.enum([
   'pending_replay',

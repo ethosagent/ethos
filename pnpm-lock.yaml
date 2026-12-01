@@ -481,6 +481,9 @@ importers:
       '@ethosagent/world-sqlite':
         specifier: workspace:*
         version: link:../../extensions/world-sqlite
+      '@types/diff':
+        specifier: ^7.0.0
+        version: 7.0.2
       '@types/nodemailer':
         specifier: ^6.4.17
         version: 6.4.23
@@ -2323,6 +2326,9 @@ importers:
       '@ethosagent/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@ethosagent/harness-evolution':
+        specifier: workspace:*
+        version: link:../harness-evolution
       '@ethosagent/skills':
         specifier: workspace:*
         version: link:../skills
@@ -2335,6 +2341,9 @@ importers:
       croner:
         specifier: ^9.0.0
         version: 9.1.0
+      zod:
+        specifier: ^4.3.6
+        version: 4.4.3
 
   extensions/skills:
     dependencies:

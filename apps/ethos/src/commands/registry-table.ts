@@ -100,6 +100,11 @@ export const COMMAND_TABLE: readonly CommandTableEntry[] = [
   { name: 'plugins', group: 'Agents', description: 'Plugin × personality attachment matrix' },
   { name: 'commands', group: 'Agents', description: 'List plugin-registered slash commands' },
   { name: 'evolve', group: 'Agents', description: 'Run a personality evolution cycle' },
+  {
+    name: 'harness',
+    group: 'Agents',
+    description: 'Evolve a personality harness: climb, tree, show, diff (opt-in)',
+  },
   { name: 'learn', group: 'Agents', description: 'Record a learning for future turns' },
   { name: 'learning', group: 'Agents', description: 'Review and replay the learning inbox' },
   {

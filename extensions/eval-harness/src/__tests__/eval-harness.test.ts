@@ -349,6 +349,9 @@ describe('EvalRunner', () => {
       score: number;
       toolNames: string[];
       costUsd: number | null;
+      response: string;
+      error: string | null;
+      scorer: string;
     }> = [];
     const runner = new EvalRunner(loop, {
       concurrency: 1,
@@ -369,6 +372,9 @@ describe('EvalRunner', () => {
         score: 1,
         toolNames: ['read_file'],
         costUsd: 0.001,
+        response: 'yes',
+        error: null,
+        scorer: 'contains',
       },
     ]);
   });

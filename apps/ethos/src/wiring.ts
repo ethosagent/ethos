@@ -546,7 +546,7 @@ export async function createLLM(
  * config a production loop is, or the baseline arm measures a different agent
  * from the one the candidate would change.
  */
-async function wiringConfigFor(
+export async function wiringConfigFor(
   config: EthosConfig &
     Pick<WiringConfig, 'teamName' | 'role' | 'coordinatorId' | 'postmortems' | 'trustPolicy'>,
 ): Promise<WiringConfig> {

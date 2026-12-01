@@ -2424,8 +2424,12 @@ export * from './backup-schedule';
 // publishing tools see. `createOutboundPolicyGate` is its policy half alone —
 // what an app root hands a `WatcherManager` at construction.
 export { createOutboundPolicyGate, createOutboxGate, type OutboxWiring } from './compose-tools';
+export * from './evolution';
 // Gateway singleton lock (reach-and-containment §2.7): `ethos gateway start|status`.
 export * from './gateway-lock';
+export * from './harness';
+export * from './harness-inbox';
+export * from './harness-promote';
 // `/mcp login` seam for the gateway (plan mcp-device-code-login §8.2).
 export * from './mcp-login';
 export * from './room-policy'; // per-room prompts and policy; also the `@ethosagent/wiring/room-policy` subpath

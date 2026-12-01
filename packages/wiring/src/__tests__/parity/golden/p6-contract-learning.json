@@ -104,7 +104,8 @@
             "kind": {
               "enum": [
                 "skill",
-                "expression"
+                "expression",
+                "variant"
               ],
               "type": "string"
             },
@@ -124,7 +125,8 @@
                 "eval",
                 "web",
                 "cli",
-                "legacy"
+                "legacy",
+                "evolution"
               ],
               "type": "string"
             },
@@ -285,7 +287,8 @@
             "kind": {
               "enum": [
                 "skill",
-                "expression"
+                "expression",
+                "variant"
               ],
               "type": "string"
             },
@@ -305,7 +308,8 @@
                 "eval",
                 "web",
                 "cli",
-                "legacy"
+                "legacy",
+                "evolution"
               ],
               "type": "string"
             },
@@ -1056,7 +1060,8 @@
         "kind": {
           "enum": [
             "skill",
-            "expression"
+            "expression",
+            "variant"
           ],
           "type": "string"
         },
@@ -1163,7 +1168,8 @@
               "kind": {
                 "enum": [
                   "skill",
-                  "expression"
+                  "expression",
+                  "variant"
                 ],
                 "type": "string"
               },
@@ -1183,7 +1189,8 @@
                   "eval",
                   "web",
                   "cli",
-                  "legacy"
+                  "legacy",
+                  "evolution"
                 ],
                 "type": "string"
               },
@@ -1355,7 +1362,8 @@
             "kind": {
               "enum": [
                 "skill",
-                "expression"
+                "expression",
+                "variant"
               ],
               "type": "string"
             },
@@ -1375,7 +1383,8 @@
                 "eval",
                 "web",
                 "cli",
-                "legacy"
+                "legacy",
+                "evolution"
               ],
               "type": "string"
             },
@@ -1536,7 +1545,8 @@
             "kind": {
               "enum": [
                 "skill",
-                "expression"
+                "expression",
+                "variant"
               ],
               "type": "string"
             },
@@ -1556,7 +1566,8 @@
                 "eval",
                 "web",
                 "cli",
-                "legacy"
+                "legacy",
+                "evolution"
               ],
               "type": "string"
             },
@@ -2234,7 +2245,8 @@
             "kind": {
               "enum": [
                 "skill",
-                "expression"
+                "expression",
+                "variant"
               ],
               "type": "string"
             },
@@ -2254,7 +2266,8 @@
                 "eval",
                 "web",
                 "cli",
-                "legacy"
+                "legacy",
+                "evolution"
               ],
               "type": "string"
             },

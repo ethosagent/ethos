@@ -16,6 +16,7 @@ import {
   formatStamp,
   formatUsd,
   groupCandidates,
+  kindFilterLabel,
   kindLabel,
   LEARNING_REJECTABLE,
   LEARNING_WAITING,
@@ -31,6 +32,7 @@ import {
   splitCaveat,
   timelineText,
   unifiedDiff,
+  variantFiles,
   verdictPill,
 } from '../lib/learning';
 import { type LearningRefusal, learningRefusal } from '../lib/learning-refusal';
@@ -64,7 +66,10 @@ export function Learning() {
   const [params, setParams] = useSearchParams();
   const personalityId = params.get('personality') ?? undefined;
   const kindParam = params.get('kind');
-  const kind = kindParam === 'skill' || kindParam === 'expression' ? kindParam : undefined;
+  const kind =
+    kindParam === 'skill' || kindParam === 'expression' || kindParam === 'variant'
+      ? kindParam
+      : undefined;
   const scope: LearningListScope = {
     ...(personalityId ? { personalityId } : {}),
     ...(kind ? { kind } : {}),
@@ -116,9 +121,7 @@ export function Learning() {
                 <span className="learning-mono">{personalityId}</span>
               </span>
             )}
-            {kind && (
-              <span className="learning-chip">{kind === 'skill' ? 'Skills' : 'Expression'}</span>
-            )}
+            {kind && <span className="learning-chip">{kindFilterLabel(kind)}</span>}
             <Button size="small" type="link" onClick={clearFilter}>
               Show all
             </Button>
@@ -381,11 +384,22 @@ function CandidateDetail({ candidateId }: { candidateId: string }) {
             <span className="learning-mono">{candidate.destination}</span> yet.
           </div>
         ) : null}
-        <DiffView
-          before={current.content}
-          after={candidate.content}
-          core={candidate.kind === 'expression' ? (current.core ?? '') : null}
-        />
+        {candidate.kind === 'variant' ? (
+          <ul className="learning-sub" data-testid="learning-variant-files">
+            {variantFiles(candidate.content).map((f) => (
+              <li key={f.rel}>
+                <span className="learning-mono">{f.rel}</span> —{' '}
+                {f.action === 'write' ? 'rewritten' : 'removed'}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <DiffView
+            before={current.content}
+            after={candidate.content}
+            core={candidate.kind === 'expression' ? (current.core ?? '') : null}
+          />
+        )}
       </section>
 
       {replay ? (

@@ -37,8 +37,15 @@
 //
 // Pinned by `./__tests__/replay-isolation.test.ts`.
 
+import { join } from 'node:path';
 import { InMemorySessionStore } from '@ethosagent/core';
-import { type OverlayShadow, OverlayStorage } from '@ethosagent/learning-inbox';
+import {
+  assertNever,
+  compareVariantRel,
+  type OverlayShadow,
+  OverlayStorage,
+  parseVariantContent,
+} from '@ethosagent/learning-inbox';
 import { parseLivingSoul, serializeLivingSoul } from '@ethosagent/personalities';
 import { FsStorage } from '@ethosagent/storage-fs';
 import type { SessionStore, Storage } from '@ethosagent/types';
@@ -62,10 +69,10 @@ export const REPLAY_RUN_OPTIONS = { dryRun: true, temperature: 0 } as const;
 
 /** The candidate fields a shadow is built from — all L-T4 needs to pass. */
 export interface ReplayCandidateRef {
-  kind: 'skill' | 'expression';
-  /** The live path the candidate would land on (`LearningCandidate.destination`). */
+  kind: 'skill' | 'expression' | 'variant';
+  /** The live path (the personality dir for a variant) the candidate would land on (`LearningCandidate.destination`). */
   destination: string;
-  /** The candidate's own bytes: a whole skill file, or an Expression region. */
+  /** The candidate's own bytes: a whole skill file, an Expression region, or variant JSON. */
   content: string;
 }
 
@@ -89,12 +96,50 @@ export interface ReplayCandidateRef {
  * measure a soul nobody wrote.
  */
 export async function shadowForCandidate(
+  candidate: ReplayCandidateRef & { kind: 'skill' | 'expression' },
+  deps: { storage: Storage },
+): Promise<OverlayShadow>;
+export async function shadowForCandidate(
+  candidate: ReplayCandidateRef,
+  deps: { storage: Storage },
+): Promise<OverlayShadow | OverlayShadow[]>;
+export async function shadowForCandidate(
+  candidate: ReplayCandidateRef,
+  deps: { storage: Storage },
+): Promise<OverlayShadow | OverlayShadow[]> {
+  switch (candidate.kind) {
+    case 'skill':
+      return { path: candidate.destination, content: candidate.content };
+    case 'expression':
+      return expressionShadow(candidate, deps);
+    case 'variant':
+      return variantShadows(candidate);
+    default:
+      return assertNever(candidate.kind, 'candidate kind');
+  }
+}
+
+/**
+ * A VARIANT candidate shadows every file it changes under the personality dir (the whole
+ * variant is the measured unit, D13): its bytes for a write, `null` (hidden) for a remove.
+ * Surface and Core safety are the surface check's (`checkVariantSurface`), not this function's.
+ */
+function variantShadows(candidate: ReplayCandidateRef): OverlayShadow[] {
+  const content = parseVariantContent(candidate.content);
+  if (!content)
+    throw new Error('Cannot build a variant shadow: candidate content is not valid variant JSON.');
+  return [...content.files]
+    .sort((a, b) => compareVariantRel(a.rel, b.rel))
+    .map((f) => ({
+      path: join(candidate.destination, f.rel),
+      content: f.action === 'remove' ? null : (f.content ?? ''),
+    }));
+}
+
+async function expressionShadow(
   candidate: ReplayCandidateRef,
   deps: { storage: Storage },
 ): Promise<OverlayShadow> {
-  if (candidate.kind === 'skill') {
-    return { path: candidate.destination, content: candidate.content };
-  }
   const body = await deps.storage.read(candidate.destination);
   if (body === null) {
     throw new Error(
