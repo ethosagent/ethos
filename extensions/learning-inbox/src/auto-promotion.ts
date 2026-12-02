@@ -44,7 +44,7 @@ export const LEARNING_AUTO_PROMOTE_CODE = 'learning.auto_promote';
 
 export type AutoPromotionMode = 'auto' | 'review';
 
-/** The three knobs, as the personality and the operator set them. */
+/** The knobs, as the personality and the operator set them. */
 export interface AutoPromotionKnobs {
   /** `PersonalityConfig.skill_evolution.promotion`. Skills only. */
   promotion?: 'review' | 'auto';
@@ -52,6 +52,11 @@ export interface AutoPromotionKnobs {
   approvalMode?: 'auto' | 'user';
   /** `~/.ethos/evolve-config.json` `autoApprove`. Skills only. */
   globalAutoApprove?: boolean;
+  /**
+   * `experience.promotion`, already gated by the caller on `experience.enabled` and the
+   * personality being listed (`learningPolicyFor`). Lessons only.
+   */
+  lessonPromotion?: 'review' | 'auto';
 }
 
 /** The knob that decided, by its config name; `null` when none was set. */
@@ -59,6 +64,7 @@ export type AutoPromotionKnob =
   | 'skill_evolution.promotion'
   | 'evolution_approval_mode'
   | 'autoApprove'
+  | 'experience.promotion'
   | null;
 
 /**
@@ -66,7 +72,9 @@ export type AutoPromotionKnob =
  * `evolution_approval_mode` > global `autoApprove` > review — the first knob
  * that is SET decides, so an explicit `review` or `user` on a personality beats
  * a global `autoApprove: true`. Expression: `evolution_approval_mode === 'auto'`
- * only; the skill knobs do not reach it.
+ * only; the skill knobs do not reach it. Lesson (D-4): `auto` only when `lessonPromotion` AND
+ * `evolution_approval_mode` are both `auto` (an operator who auto-applies Expressions has not
+ * consented to auto lessons); the skill knobs do not reach it.
  */
 export function explainAutoPromotion(
   kind: CandidateKind,
@@ -81,8 +89,10 @@ export function explainAutoPromotion(
       // D13: no knob reaches a variant. Pinned by 'R5 variant always needs a human'.
       return { mode: 'review', knob: null };
     case 'lesson':
-      // No auto-promotion for lessons until B3/B4 define their gate: always a human.
-      return { mode: 'review', knob: null };
+      return {
+        mode: knobs.lessonPromotion === 'auto' && knobs.approvalMode === 'auto' ? 'auto' : 'review',
+        knob: 'experience.promotion',
+      };
     case 'expression':
       return knobs.approvalMode === undefined ? { mode: 'review', knob: null } : byApprovalMode;
     case 'skill':
@@ -113,7 +123,7 @@ export interface AutoPromotionDecision {
   reason: string | null;
 }
 
-/** The three conditions above, and never for a `variant` (D13). Pure. */
+/** The three conditions above, and never for a `variant` (D13). Pure. Pinned for lessons by 'no lesson goes live without a pass verdict or a human'. */
 export function autoPromotionDecision(input: {
   candidate: Pick<LearningCandidate, 'kind' | 'personalityId'>;
   verdict: CandidateVerdict | null;
@@ -124,17 +134,15 @@ export function autoPromotionDecision(input: {
   if (input.candidate.kind === 'variant') {
     return { promote: false, reason: 'variant: always needs a human' };
   }
-  if (input.candidate.kind === 'lesson') {
-    return { promote: false, reason: 'lesson: always needs a human' };
-  }
   if (input.verdict !== 'pass') {
     return { promote: false, reason: `verdict ${input.verdict ?? 'not run'}; needs a human` };
   }
   if (input.mode !== 'auto') {
     return { promote: false, reason: 'approval mode is review; needs a human' };
   }
-  const kind: 'skill' | 'expression' = input.candidate.kind;
-  if (kind === 'skill' && input.scope !== 'personality') {
+  // A lesson lands only in its personality's playbook (`playbookPath`), so rule 3 holds by
+  // construction; an Expression likewise.
+  if (input.candidate.kind === 'skill' && input.scope !== 'personality') {
     return {
       promote: false,
       reason: `shared skill: tested on ${input.candidate.personalityId}, visible to every capability-matched personality; needs a human`,
@@ -225,8 +233,7 @@ function autoPromotionReason(
       visibility = `a variant for ${candidate.personalityId}`;
       break;
     case 'lesson':
-      // Unreachable: `autoPromotionDecision` never promotes a lesson.
-      visibility = `a lesson for ${candidate.personalityId}`;
+      visibility = `a lesson in ${candidate.personalityId}'s playbook, visible only to ${candidate.personalityId}`;
       break;
     default:
       return assertNever(candidate.kind, 'candidate kind');

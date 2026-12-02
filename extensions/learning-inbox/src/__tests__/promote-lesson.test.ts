@@ -8,7 +8,6 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { vetPromotedSkill } from '../../../skills/src/promotion-vet';
 import { checkSkillFrontmatter } from '../../../skills/src/skill-compat';
 import { SkillHistory, skillHistoryPromotePorts } from '../../../skills/src/skill-history';
-import { autoPromotionDecision, explainAutoPromotion } from '../auto-promotion';
 import { playbookPath } from '../paths';
 import {
   emptyPlaybook,
@@ -233,24 +232,6 @@ describe('promote — lessons', () => {
 
     expect(again.ok).toBe(true);
     expect((await livePlaybook()).entries.map((e) => e.text)).toEqual(['Lesson A.']);
-  });
-
-  it('R9 lesson never auto-promotes', () => {
-    expect(
-      explainAutoPromotion('lesson', {
-        approvalMode: 'auto',
-        promotion: 'auto',
-        globalAutoApprove: true,
-      }),
-    ).toEqual({ mode: 'review', knob: null });
-    expect(
-      autoPromotionDecision({
-        candidate: { kind: 'lesson', personalityId: PID },
-        verdict: 'pass',
-        mode: 'auto',
-        scope: 'personality',
-      }).promote,
-    ).toBe(false);
   });
 
   it('unknown kind throws', async () => {

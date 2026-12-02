@@ -26,6 +26,7 @@
 //                               target and regression cases (L-T2's builders)
 
 import { basename, join } from 'node:path';
+import { resolveExperience } from '@ethosagent/config';
 import {
   InMemorySessionStore,
   type PrivateChatSet,
@@ -286,12 +287,27 @@ export function learningPromoteDeps(ctx: PromoteContext): PromoteDeps {
  * own explicit `review` or `user` still wins.
  */
 export function learningPolicyFor(
-  ctx: LearningContext & { personalities: PersonalityLookup; autoApproveOverride?: boolean },
+  ctx: LearningContext & {
+    personalities: PersonalityLookup;
+    autoApproveOverride?: boolean;
+    /** `WiringConfig.experience`. Resolved once here; absent → lessons never auto-promote. */
+    experience?: WiringConfig['experience'];
+  },
 ): (
   candidate: LearningCandidate,
 ) => Promise<{ knobs: AutoPromotionKnobs; scope: SkillScope | undefined }> {
+  const experience = resolveExperience({ experience: ctx.experience });
   return async (candidate) => {
     const personality = ctx.personalities.get(candidate.personalityId);
+    // Belt and braces: C-tasks create no lessons for a disabled or unlisted personality, and
+    // the knob is `review` for one anyway.
+    // No experience block at all leaves the knob unset (the resolver reads it as review).
+    const lessonPromotion =
+      ctx.experience === undefined
+        ? undefined
+        : experience.enabled && experience.personalities.includes(candidate.personalityId)
+          ? experience.promotion
+          : 'review';
     const globalAutoApprove =
       ctx.autoApproveOverride ??
       (await loadEvolveConfig(join(ctx.dataDir, 'evolve-config.json'), ctx.storage).then(
@@ -303,6 +319,7 @@ export function learningPolicyFor(
         promotion: personality?.skill_evolution?.promotion,
         approvalMode: personality?.evolution_approval_mode,
         globalAutoApprove,
+        lessonPromotion,
       },
       scope: personality?.skill_evolution?.scope,
     };
@@ -386,7 +403,7 @@ export function createLearningReplayer(
         actor: opts.actor ?? 'replay',
         regressionTopUp,
         promote: learningPromoteDeps({ ...opts, observability }),
-        policyFor: learningPolicyFor(opts),
+        policyFor: learningPolicyFor({ ...opts, experience: config.experience }),
         observability,
       },
       candidateId,
