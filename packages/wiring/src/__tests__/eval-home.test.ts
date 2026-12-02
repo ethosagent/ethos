@@ -252,13 +252,67 @@ describe('eval home (D5)', () => {
     expect(third.hash).toBe(digest.digest('hex'));
     await operatorStorage.write(soulPath, before ?? 'Eval fixture soul.\n');
   });
+
+  it('copies fixture bytes including 0xff without UTF-8 mangling', async () => {
+    const fixtureDir = join(outerHome, 'fixture-binary');
+    mkdirSync(fixtureDir, { recursive: true });
+    const blob = Buffer.from([0x41, 0xff, 0x42]);
+    writeFileSync(join(fixtureDir, 'blob.bin'), blob);
+    const snap = await snapshotPersonality(operatorStorage, operatorDataDir, PERSONALITY);
+    const runDir = join(operatorDataDir, 'evals', 'homes', 'run-binary');
+    const home = await prepareEvalHome(
+      operatorStorage,
+      runDir,
+      'attempt-bin',
+      snap,
+      fixtureDir,
+      [],
+    );
+    try {
+      const roundTrip = await operatorStorage.readBytes(join(home.root, 'workspace', 'blob.bin'));
+      expect(roundTrip).not.toBeNull();
+      expect([...roundTrip!]).toEqual([...blob]);
+    } finally {
+      await home.dispose();
+    }
+  });
+
+  it('refuses absolute seedMemory paths', async () => {
+    const snap = await snapshotPersonality(operatorStorage, operatorDataDir, PERSONALITY);
+    const fixtureDir = join(outerHome, 'fixture');
+    await expect(
+      prepareEvalHome(
+        operatorStorage,
+        join(operatorDataDir, 'evals', 'homes', 'bad-seed'),
+        'a1',
+        snap,
+        fixtureDir,
+        ['/MEMORY.md'],
+      ),
+    ).rejects.toThrow(/relative/);
+  });
+
+  it('refuses seedMemory paths with ..', async () => {
+    const snap = await snapshotPersonality(operatorStorage, operatorDataDir, PERSONALITY);
+    const fixtureDir = join(outerHome, 'fixture');
+    await expect(
+      prepareEvalHome(
+        operatorStorage,
+        join(operatorDataDir, 'evals', 'homes', 'bad-seed'),
+        'a2',
+        snap,
+        fixtureDir,
+        ['../MEMORY.md'],
+      ),
+    ).rejects.toThrow(/\.\./);
+  });
 });
 
 describe('createEvalLoop', () => {
   async function openHome() {
     const snap = await snapshotPersonality(operatorStorage, operatorDataDir, PERSONALITY);
     const runDir = join(operatorDataDir, 'evals', 'homes', 'run-loop');
-    const home = await prepareEvalHome(
+    return prepareEvalHome(
       operatorStorage,
       runDir,
       `attempt-${Date.now()}`,
@@ -266,9 +320,9 @@ describe('createEvalLoop', () => {
       join(outerHome, 'fixture'),
       [],
     );
-    home.disableDocker = true;
-    return home;
   }
+
+  const loopOpts = { disableDocker: true as const };
 
   it('writes sessions into the home and leaves the operator sessions.db unchanged', async () => {
     const home = await openHome();
@@ -292,7 +346,7 @@ describe('createEvalLoop', () => {
     const countBeforeEval = sessionRowCount(operatorDb);
     expect(countBeforeEval).toBeGreaterThan(0);
 
-    const runtime = await createEvalLoop(operatorConfig(), home, loadTask());
+    const runtime = await createEvalLoop(operatorConfig(), home, loadTask(), loopOpts);
     try {
       const events: AgentEvent[] = [];
       for await (const ev of runtime.loop.run('hello', {
@@ -316,7 +370,7 @@ describe('createEvalLoop', () => {
     const operatorMemory = join(operatorDataDir, 'personalities', PERSONALITY, 'MEMORY.md');
     const beforeOperator = await operatorStorage.read(operatorMemory);
 
-    const runtime = await createEvalLoop(operatorConfig(), home, loadTask());
+    const runtime = await createEvalLoop(operatorConfig(), home, loadTask(), loopOpts);
     try {
       for await (const _ of runtime.loop.run('remember', {
         sessionKey: 'eval:tool-calling/eval-home:1',
@@ -345,8 +399,15 @@ describe('createEvalLoop', () => {
   });
 
   it('passes the task docker image into the loop', async () => {
-    const home = await openHome();
-    home.disableDocker = false;
+    const snap = await snapshotPersonality(operatorStorage, operatorDataDir, PERSONALITY);
+    const home = await prepareEvalHome(
+      operatorStorage,
+      join(operatorDataDir, 'evals', 'homes', 'run-docker'),
+      `attempt-${Date.now()}`,
+      snap,
+      join(outerHome, 'fixture'),
+      [],
+    );
     const runtime = await createEvalLoop(operatorConfig(), home, loadTask());
     try {
       const backend = runtime.executionBackends.get('docker');
@@ -369,6 +430,7 @@ describe('createEvalLoop', () => {
         { ...operatorConfig(), memoryCapture: { enabled: true } },
         home,
         loadTask(),
+        loopOpts,
       );
       try {
         const agentDone = spy.mock.calls.filter(([name]) => name === 'agent_done').length;
@@ -393,9 +455,11 @@ describe('createEvalLoop', () => {
       },
       warn: () => {},
       error: () => {},
+      debug: () => {},
+      child: () => logger as Logger,
     };
     home.logger = logger;
-    const runtime = await createEvalLoop(vaultOperatorConfig(), home, loadTask());
+    const runtime = await createEvalLoop(vaultOperatorConfig(), home, loadTask(), loopOpts);
     try {
       expect(home.memoryFingerprint).toBe('memory:markdown(forced-from-vault)');
       expect(runtime.memoryBundle.backend).toBe('markdown');

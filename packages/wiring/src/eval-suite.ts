@@ -7,9 +7,6 @@ import type { LoadedTask } from '@ethosagent/eval-harness';
 import type { Logger, Storage } from '@ethosagent/types';
 import { type CreateAgentLoopResult, createAgentLoop, type WiringConfig } from './index';
 
-/** Latest assembly duration in ms (tests and operators may read; not asserted). */
-export let lastEvalLoopAssemblyMs: number | undefined;
-
 const SNAPSHOT_FILES = new Set(['SOUL.md', 'toolset.yaml', 'config.yaml']);
 
 export interface EvalHome {
@@ -20,15 +17,22 @@ export interface EvalHome {
   memoryFingerprint?: string;
   /** Optional logger for assembly timing (tests inject this on the home). */
   logger?: Logger;
-  /** When true, skips Docker init (faster tests; docker-image pin sets false). */
-  disableDocker?: boolean;
   dispose(): Promise<void>;
+}
+
+/** Options for `createEvalLoop`. Tests pass `disableDocker`; production omits them. */
+export interface CreateEvalLoopOptions {
+  disableDocker?: boolean;
 }
 
 export type PersonalitySnapshot = { files: Map<string, string>; hash: string };
 
 function relPath(dataDir: string, abs: string): string {
   return relative(dataDir, abs).split(/[/\\]/).join('/');
+}
+
+function isSkillRelPath(rel: string): boolean {
+  return rel.startsWith('skills/') || rel.includes('/skills/');
 }
 
 function hashSnapshot(files: Map<string, string>): string {
@@ -38,6 +42,15 @@ function hashSnapshot(files: Map<string, string>): string {
     digest.update(files.get(path) ?? '');
   }
   return digest.digest('hex');
+}
+
+function rejectUnsafeSeedPath(seedFile: string): void {
+  if (seedFile.length === 0 || seedFile.startsWith('/') || /^[A-Za-z]:[\\/]/.test(seedFile)) {
+    throw new Error(`seedMemory path must be relative under the fixture: ${seedFile}`);
+  }
+  if (seedFile.split(/[/\\]/).some((part) => part === '..')) {
+    throw new Error(`seedMemory path must not contain ..: ${seedFile}`);
+  }
 }
 
 async function collectTree(
@@ -56,29 +69,34 @@ async function collectTree(
       continue;
     }
     if (skip?.has(entry.name)) continue;
-    const content = await storage.read(abs);
-    if (content === null) continue;
-    files.set(relPath(dataDir, abs), content);
+    const bytes = await storage.readBytes(abs);
+    if (bytes === null) continue;
+    files.set(relPath(dataDir, abs), Buffer.from(bytes).toString('latin1'));
   }
 }
 
 async function writePath(storage: Storage, path: string, content: string): Promise<void> {
-  await storage.mkdir(dirname(path), { recursive: true });
+  await storage.mkdir(dirname(path));
+  await storage.write(path, content);
+}
+
+async function writeBytesPath(storage: Storage, path: string, content: Uint8Array): Promise<void> {
+  await storage.mkdir(dirname(path));
   await storage.write(path, content);
 }
 
 async function copyTree(storage: Storage, srcDir: string, destDir: string): Promise<void> {
   if (!(await storage.exists(srcDir))) return;
-  await storage.mkdir(destDir, { recursive: true });
+  await storage.mkdir(destDir);
   for (const entry of await storage.listEntries(srcDir)) {
     const src = join(srcDir, entry.name);
     const dest = join(destDir, entry.name);
     if (entry.isDir) {
       await copyTree(storage, src, dest);
     } else {
-      const content = await storage.read(src);
-      if (content !== null) {
-        await writePath(storage, dest, content);
+      const bytes = await storage.readBytes(src);
+      if (bytes !== null) {
+        await writeBytesPath(storage, dest, bytes);
       }
     }
   }
@@ -130,17 +148,24 @@ export async function prepareEvalHome(
   const personalityId = personalityIdFromSnapshot(snap);
 
   for (const [rel, content] of snap.files) {
-    await writePath(storage, join(root, ...rel.split('/')), content);
+    const path = join(root, ...rel.split('/'));
+    if (isSkillRelPath(rel)) {
+      await writeBytesPath(storage, path, Uint8Array.from(Buffer.from(content, 'latin1')));
+    } else {
+      await writePath(storage, path, content);
+    }
   }
 
   await copyTree(storage, fixtureDir, workspace);
 
   for (const seedFile of seedMemory) {
-    const seeded = await storage.read(join(fixtureDir, seedFile));
+    rejectUnsafeSeedPath(seedFile);
+    const seeded = await storage.readBytes(join(fixtureDir, seedFile));
     if (seeded === null) {
       throw new Error(`seedMemory file ${seedFile} is missing under ${fixtureDir}`);
     }
-    await writePath(storage, join(root, 'personalities', personalityId, seedFile), seeded);
+    const seedDest = join(root, 'personalities', personalityId, ...seedFile.split('/'));
+    await writeBytesPath(storage, seedDest, seeded);
   }
 
   const dispose = async (): Promise<void> => {
@@ -161,6 +186,7 @@ export async function createEvalLoop(
   config: WiringConfig,
   home: EvalHome,
   task: LoadedTask,
+  loopOpts?: CreateEvalLoopOptions,
 ): Promise<CreateAgentLoopResult> {
   const started = performance.now();
   const forced = 'markdown' as const;
@@ -191,11 +217,10 @@ export async function createEvalLoop(
     oneShot: true,
     profile: 'cli',
     logger: home.logger,
-    disableDocker: home.disableDocker ?? false,
+    disableDocker: loopOpts?.disableDocker === true,
   });
 
   const ms = performance.now() - started;
-  lastEvalLoopAssemblyMs = ms;
   home.logger?.info(`createEvalLoop: assembly ${ms.toFixed(1)}ms`);
   return result;
 }

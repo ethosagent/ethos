@@ -2489,9 +2489,9 @@ export { resolveActiveLlmName, resolveCharacterSheetRouting } from './tier-diagn
 
 export { createOAuthService } from './oauth-factory';
 export {
+  type CreateEvalLoopOptions,
   createEvalLoop,
   type EvalHome,
-  lastEvalLoopAssemblyMs,
   type PersonalitySnapshot,
   prepareEvalHome,
   snapshotPersonality,
