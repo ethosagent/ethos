@@ -57,19 +57,22 @@ describe('lesson auto-promotion policy (D-4)', () => {
     expect(resolveAutoPromotion('lesson', {})).toBe('review');
   });
 
-  it('lesson: auto needs both experience.promotion and evolution_approval_mode', () => {
-    const table: Array<['review' | 'auto', 'user' | 'auto', 'auto' | 'review']> = [
-      ['review', 'user', 'review'],
-      ['review', 'auto', 'review'],
-      ['auto', 'user', 'review'],
-      ['auto', 'auto', 'auto'],
-    ];
-    for (const [lessonPromotion, approvalMode, expected] of table) {
+  it.each([
+    ['review', 'user', 'review'],
+    ['review', 'auto', 'review'],
+    ['auto', 'user', 'review'],
+    ['auto', 'auto', 'auto'],
+  ] as const)(
+    'lesson: experience.promotion %s + evolution_approval_mode %s -> %s',
+    (lessonPromotion, approvalMode, expected) => {
       expect(explainAutoPromotion('lesson', { lessonPromotion, approvalMode })).toEqual({
         mode: expected,
         knob: 'experience.promotion',
       });
-    }
+    },
+  );
+
+  it('lesson: auto needs both experience.promotion and evolution_approval_mode', () => {
     // Absent knobs never count as auto.
     expect(resolveAutoPromotion('lesson', { lessonPromotion: 'auto' })).toBe('review');
     expect(resolveAutoPromotion('lesson', { approvalMode: 'auto' })).toBe('review');
@@ -82,31 +85,41 @@ describe('lesson auto-promotion policy (D-4)', () => {
     expect(resolveAutoPromotion('lesson', { ...bothAuto, promotion: 'review' })).toBe('auto');
   });
 
-  it('the lesson knob does not reach the other kinds', () => {
-    for (const kind of ['skill', 'expression', 'variant'] as const) {
+  it.each(['skill', 'expression', 'variant'] as const)(
+    'the lesson knob does not reach a %s',
+    (kind) => {
       expect(resolveAutoPromotion(kind, { lessonPromotion: 'auto' })).toBe('review');
-    }
+    },
+  );
+
+  it('approvalMode alone still auto-applies an Expression', () => {
     // approvalMode alone still auto-applies an Expression (unchanged).
     expect(resolveAutoPromotion('expression', { approvalMode: 'auto' })).toBe('auto');
   });
 
-  it('autoPromotionDecision: a lesson is personality-visible, so scope never blocks it', () => {
-    const candidate = { kind: 'lesson' as const, personalityId: PID };
-    for (const scope of ['personality', 'shared', undefined] as const) {
-      expect(autoPromotionDecision({ candidate, verdict: 'pass', mode: 'auto', scope })).toEqual({
-        promote: true,
-        reason: null,
-      });
-    }
-  });
+  const lesson = { kind: 'lesson' as const, personalityId: PID };
 
-  it('autoPromotionDecision: a lesson needs a pass verdict and an auto resolution', () => {
-    const candidate = { kind: 'lesson' as const, personalityId: PID };
-    for (const verdict of ['regress', 'incomplete', null] as const) {
+  it.each(['personality', 'shared', undefined] as const)(
+    'autoPromotionDecision: a lesson is personality-visible, so scope %s never blocks it',
+    (scope) => {
       expect(
-        autoPromotionDecision({ candidate, verdict, mode: 'auto', scope: undefined }).promote,
+        autoPromotionDecision({ candidate: lesson, verdict: 'pass', mode: 'auto', scope }),
+      ).toEqual({ promote: true, reason: null });
+    },
+  );
+
+  it.each(['regress', 'incomplete', null] as const)(
+    'autoPromotionDecision: a lesson with verdict %s needs a human',
+    (verdict) => {
+      expect(
+        autoPromotionDecision({ candidate: lesson, verdict, mode: 'auto', scope: undefined })
+          .promote,
       ).toBe(false);
-    }
+    },
+  );
+
+  it('autoPromotionDecision: a lesson in review mode needs a human', () => {
+    const candidate = lesson;
     expect(
       autoPromotionDecision({ candidate, verdict: 'pass', mode: 'review', scope: undefined })
         .promote,
@@ -302,45 +315,46 @@ describe('replayAndResolve — lessons', () => {
 
   // The enforcer of the shared guarantee 'nothing learned goes live without a replay pass plus an
   // auto resolution, or a human approval', for lessons (plan D-4, global constraints).
-  it('no lesson goes live without a pass verdict or a human', async () => {
-    const knobSets: AutoPromotionKnobs[] = [
-      {},
-      { lessonPromotion: 'auto' },
-      { approvalMode: 'auto' },
-      { lessonPromotion: 'review', approvalMode: 'auto' },
-      { lessonPromotion: 'auto', approvalMode: 'user' },
-      bothAuto,
-      { ...bothAuto, promotion: 'auto', globalAutoApprove: true },
-    ];
-    // verdict regress (a worse candidate), incomplete (no frozen cases to replay), pass with a
-    // non-auto resolution, and null (never replayed: checked on the pure decision below).
-    for (const verdict of ['regress', 'incomplete', 'pass'] as const) {
-      for (const knobs of knobSets) {
-        storage = new InMemoryStorage();
-        if (verdict !== 'incomplete') await seedCases();
-        const before = await seedPlaybook();
-        const c = await submitLesson();
-        const autoResolved = resolveAutoPromotion('lesson', knobs) === 'auto';
+  // verdict regress (a worse candidate), incomplete (no frozen cases to replay) and pass, each
+  // under every knob set; a null verdict (never replayed) is checked on the pure decision below.
+  const knobSets: AutoPromotionKnobs[] = [
+    {},
+    { lessonPromotion: 'auto' },
+    { approvalMode: 'auto' },
+    { lessonPromotion: 'review', approvalMode: 'auto' },
+    { lessonPromotion: 'auto', approvalMode: 'user' },
+    bothAuto,
+    { ...bothAuto, promotion: 'auto', globalAutoApprove: true },
+  ];
+  const pinCases = (['regress', 'incomplete', 'pass'] as const).flatMap((verdict) =>
+    knobSets.map((knobs) => [verdict, knobs] as const),
+  );
 
-        const result = await replayAndResolve(
-          deps({ knobs, regress: verdict === 'regress' }),
-          c.id,
-        );
+  it.each(pinCases)(
+    'no lesson goes live without a pass verdict or a human: %s',
+    async (verdict, knobs) => {
+      if (verdict !== 'incomplete') await seedCases();
+      const before = await seedPlaybook();
+      const c = await submitLesson();
+      const autoResolved = resolveAutoPromotion('lesson', knobs) === 'auto';
 
-        const label = `${verdict} / ${JSON.stringify(knobs)}`;
-        expect(result.report.verdict, label).toBe(verdict);
-        if (verdict === 'pass' && autoResolved) {
-          expect(result.promotion?.ok, label).toBe(true);
-          expect(await storage.read(PB), label).not.toBe(before);
-        } else {
-          expect(result.promotion, label).toBeNull();
-          expect(await storage.read(PB), label).toBe(before);
-          expect((await readCandidate(storage, DATA, c.id))?.status, label).not.toBe('promoted');
-        }
+      const result = await replayAndResolve(deps({ knobs, regress: verdict === 'regress' }), c.id);
+
+      expect(result.report.verdict).toBe(verdict);
+      if (verdict === 'pass' && autoResolved) {
+        expect(result.promotion?.ok).toBe(true);
+        expect(await storage.read(PB)).not.toBe(before);
+      } else {
+        expect(result.promotion).toBeNull();
+        expect(await storage.read(PB)).toBe(before);
+        expect((await readCandidate(storage, DATA, c.id))?.status).not.toBe('promoted');
       }
-    }
-    // Never replayed: the pure decision refuses under every mode.
-    for (const mode of ['auto', 'review'] as const) {
+    },
+  );
+
+  it.each(['auto', 'review'] as const)(
+    'no lesson goes live without a pass verdict or a human: never replayed, mode %s',
+    (mode) => {
       expect(
         autoPromotionDecision({
           candidate: { kind: 'lesson', personalityId: PID },
@@ -349,6 +363,6 @@ describe('replayAndResolve — lessons', () => {
           scope: 'personality',
         }).promote,
       ).toBe(false);
-    }
-  });
+    },
+  );
 });

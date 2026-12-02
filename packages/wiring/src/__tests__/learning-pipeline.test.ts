@@ -135,7 +135,7 @@ describe('learningPolicyFor (L-D3 — one reader for the three knobs)', () => {
       autoApproveOverride: true,
     });
     const result = await policy({ personalityId: 'researcher' } as Parameters<typeof policy>[0]);
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       knobs: { promotion: 'auto', approvalMode: 'user', globalAutoApprove: true },
       scope: 'personality',
     });

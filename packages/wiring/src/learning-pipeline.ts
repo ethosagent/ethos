@@ -10,7 +10,8 @@
 //   - `learningSubmitPort`      the fork and chat `skill_propose`, the nightly
 //                               skill drafter, the eval-driven evolver
 //   - `learningPromoteDeps`     every human approval and the auto path
-//   - `learningPolicyFor`       the ONE reader of the three auto knobs (L-D3)
+//   - `learningPolicyFor`       the ONE reader of the auto knobs (L-D3,
+//                               plus `experience.promotion` for lessons)
 //   - `createLearningReplayer`  every replay: the nightly `replay` step,
 //                               `--auto-approve`, `ethos learning replay` and
 //                               the web's Run replay. It binds the regression
@@ -26,7 +27,7 @@
 //                               target and regression cases (L-T2's builders)
 
 import { basename, join } from 'node:path';
-import { resolveExperience } from '@ethosagent/config';
+import { experienceEnabledFor, resolveExperience } from '@ethosagent/config';
 import {
   InMemorySessionStore,
   type PrivateChatSet,
@@ -284,30 +285,26 @@ export function learningPromoteDeps(ctx: PromoteContext): PromoteDeps {
  * `autoApprove` read fresh on every call (it used to be cached per process by
  * the fork). `autoApproveOverride` is `--auto-approve` on `ethos eval|evolve`:
  * it stands in for the global knob for that command only, so a personality's
- * own explicit `review` or `user` still wins.
+ * own explicit `review` or `user` still wins. `experience.promotion` feeds lessons
+ * only, and only for an enabled flywheel and a listed personality (`experienceEnabledFor`).
  */
 export function learningPolicyFor(
   ctx: LearningContext & {
     personalities: PersonalityLookup;
     autoApproveOverride?: boolean;
-    /** `WiringConfig.experience`. Resolved once here; absent → lessons never auto-promote. */
+    /** `WiringConfig.experience`; absent → lessons never auto-promote. */
     experience?: WiringConfig['experience'];
   },
 ): (
   candidate: LearningCandidate,
 ) => Promise<{ knobs: AutoPromotionKnobs; scope: SkillScope | undefined }> {
-  const experience = resolveExperience({ experience: ctx.experience });
+  const settings = { experience: ctx.experience };
+  const promotion = resolveExperience(settings).promotion;
   return async (candidate) => {
     const personality = ctx.personalities.get(candidate.personalityId);
-    // Belt and braces: C-tasks create no lessons for a disabled or unlisted personality, and
-    // the knob is `review` for one anyway.
-    // No experience block at all leaves the knob unset (the resolver reads it as review).
-    const lessonPromotion =
-      ctx.experience === undefined
-        ? undefined
-        : experience.enabled && experience.personalities.includes(candidate.personalityId)
-          ? experience.promotion
-          : 'review';
+    const lessonPromotion = experienceEnabledFor(settings, candidate.personalityId)
+      ? promotion
+      : 'review';
     const globalAutoApprove =
       ctx.autoApproveOverride ??
       (await loadEvolveConfig(join(ctx.dataDir, 'evolve-config.json'), ctx.storage).then(
@@ -381,6 +378,7 @@ export function createLearningReplayer(
     opts.sessions,
     privateChatSetFrom(config.privateChats),
   );
+  const policyFor = learningPolicyFor({ ...opts, experience: config.experience });
   return async (candidateId) => {
     const observability = opts.observability ?? (await learningAuditSink(opts));
     return replayAndResolve(
@@ -403,7 +401,7 @@ export function createLearningReplayer(
         actor: opts.actor ?? 'replay',
         regressionTopUp,
         promote: learningPromoteDeps({ ...opts, observability }),
-        policyFor: learningPolicyFor({ ...opts, experience: config.experience }),
+        policyFor,
         observability,
       },
       candidateId,

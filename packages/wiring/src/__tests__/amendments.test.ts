@@ -1005,7 +1005,7 @@ describe('G2-1: a pending amendment is never applied by any automated path', () 
     const ctx = { storage, dataDir, personalities };
     // The knobs really are all on for this personality.
     const policy = await learningPolicyFor(ctx)({ personalityId: 'scout' } as never);
-    expect(policy.knobs).toEqual({
+    expect(policy.knobs).toMatchObject({
       promotion: 'auto',
       approvalMode: 'auto',
       globalAutoApprove: true,

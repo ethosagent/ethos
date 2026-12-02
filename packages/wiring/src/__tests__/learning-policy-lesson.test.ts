@@ -26,8 +26,8 @@ async function lessonKnob(experience: WiringConfig['experience'], personalityId 
 }
 
 describe('learningPolicyFor — lessonPromotion (D-4)', () => {
-  it('absent experience block → the knob is unset, which resolves to review', async () => {
-    expect(await lessonKnob(undefined)).toBeUndefined();
+  it('absent experience block → review', async () => {
+    expect(await lessonKnob(undefined)).toBe('review');
   });
 
   it('enabled and listed: carries experience.promotion', async () => {

@@ -1,10 +1,11 @@
 // The one auto resolver (plan `trust-before-reach.md` Part 4, L-D3) and the
 // only non-human promotion path (L-D1, L-D11, L-D13).
 //
-// Before this there were three auto knobs, each read by a different writer:
+// Before this there were three auto knobs (a fourth, `experience.promotion`, gates lessons),
+// each read by a different writer:
 // `skill_evolution.promotion` (nightly only), `evolution_approval_mode` (CLI
 // evolve and the nightly skill fallback) and the global `evolve-config.json`
-// `autoApprove` (the live fork only). `resolveAutoPromotion` reads all three in
+// `autoApprove` (the live fork only). `resolveAutoPromotion` reads them in
 // one precedence order, and `replayAndResolve` is the single place that turns
 // "the resolver said auto" into a promotion.
 //
@@ -13,8 +14,10 @@
 //      opinion never decides (L-D1);
 //   2. the resolver answering `auto`;
 //   3. a destination visible ONLY to the personality the replay ran on — a
-//      skill with `skill_evolution.scope: personality`, or an Expression
-//      (L-D11). Replay tests one personality; a shared skill runs on every
+//      skill with `skill_evolution.scope: personality`, an Expression, or a
+//      lesson in that personality's playbook (L-D11; a lesson's destination is
+//      held to `playbookPath` by `lessonPromotionBytes` / `promoteLesson`,
+//      pinned by `__tests__/promote-lesson.test.ts`). Replay tests one personality; a shared skill runs on every
 //      capability-matched one, so it always needs a human.
 // Anything else leaves the candidate in `pending_review` for a human.
 //
@@ -26,7 +29,8 @@
 // covered. A replay that does not promote, or a promotion `promote()` refuses,
 // writes none.
 //
-// Pinned by `__tests__/auto-promotion.test.ts`.
+// Pinned by `__tests__/auto-promotion.test.ts` and, for lessons,
+// `__tests__/auto-promotion-lesson.test.ts`.
 
 import type { LearningObservability } from './inbox';
 import { type PromoteDeps, type PromoteResult, promote, type SkillScope } from './promote';
@@ -90,7 +94,7 @@ export function explainAutoPromotion(
       return { mode: 'review', knob: null };
     case 'lesson':
       return {
-        mode: knobs.lessonPromotion === 'auto' && knobs.approvalMode === 'auto' ? 'auto' : 'review',
+        mode: knobs.lessonPromotion === 'auto' ? byApprovalMode.mode : 'review',
         knob: 'experience.promotion',
       };
     case 'expression':
@@ -131,8 +135,19 @@ export function autoPromotionDecision(input: {
   /** The personality's CURRENT `skill_evolution.scope`. Ignored for an Expression. */
   scope: SkillScope | undefined;
 }): AutoPromotionDecision {
-  if (input.candidate.kind === 'variant') {
-    return { promote: false, reason: 'variant: always needs a human' };
+  // Exhaustive over the kinds, so a new one is a compile error, never a fall-through to
+  // `promote: true`. An Expression and a lesson land only in their own personality's files (a
+  // lesson: held to `playbookPath` by `lessonPromotionBytes`, pinned by `promote-lesson.test.ts`).
+  const kind = input.candidate.kind;
+  switch (kind) {
+    case 'variant':
+      return { promote: false, reason: 'variant: always needs a human' };
+    case 'skill':
+    case 'expression':
+    case 'lesson':
+      break;
+    default:
+      return assertNever(kind, 'candidate kind');
   }
   if (input.verdict !== 'pass') {
     return { promote: false, reason: `verdict ${input.verdict ?? 'not run'}; needs a human` };
@@ -140,9 +155,7 @@ export function autoPromotionDecision(input: {
   if (input.mode !== 'auto') {
     return { promote: false, reason: 'approval mode is review; needs a human' };
   }
-  // A lesson lands only in its personality's playbook (`playbookPath`), so rule 3 holds by
-  // construction; an Expression likewise.
-  if (input.candidate.kind === 'skill' && input.scope !== 'personality') {
+  if (kind === 'skill' && input.scope !== 'personality') {
     return {
       promote: false,
       reason: `shared skill: tested on ${input.candidate.personalityId}, visible to every capability-matched personality; needs a human`,

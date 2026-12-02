@@ -23,8 +23,8 @@
  *      live skill file or an Expression, with its snapshot and refusals.
  *
  *   7. The one auto resolver and the one non-human promotion path
- *      (`auto-promotion.ts`, L-T6): `resolveAutoPromotion` reads the three
- *      auto knobs in one order (L-D3), and `replayAndResolve` promotes only on
+ *      (`auto-promotion.ts`, L-T6): `resolveAutoPromotion` reads the auto
+ *      knobs (the three, plus `experience.promotion` for lessons) in one order (L-D3), and `replayAndResolve` promotes only on
  *      a `pass` verdict, an `auto` answer, and a destination visible to the
  *      replayed personality alone (L-D11).
  *   8. The review inbox (`inbox.ts`, L-T8): `LearningInbox` — list, get,
