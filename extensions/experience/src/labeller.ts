@@ -1,42 +1,79 @@
 // Pure turn and session outcome aggregation (plan experience-flywheel A3). No store access.
 import type { OutcomeLabel, Polarity, SessionOutcome, TurnOutcome, TurnOutcomeKind } from './types';
 
+/**
+ * Minimum confidence for a clear turn or session outcome. Intentionally independent of the
+ * detector confidences in text-signals.ts (they happen to equal it today; do not couple them).
+ */
 export const CLEAR_OUTCOME_MIN_CONFIDENCE = 0.7;
 export const CONFLICT_FLOOR = 0.5;
 const FEEDBACK_CONFIDENCE = 0.95;
 
-function byObserved(a: OutcomeLabel, b: OutcomeLabel): number {
-  return a.observedAt < b.observedAt ? -1 : a.observedAt > b.observedAt ? 1 : 0;
+/** Latest label by observedAt; ties break on id so the result never depends on input order. */
+function latest(labels: readonly OutcomeLabel[]): OutcomeLabel | undefined {
+  let best: OutcomeLabel | undefined;
+  for (const l of labels) {
+    if (
+      !best ||
+      l.observedAt > best.observedAt ||
+      (l.observedAt === best.observedAt && l.id.localeCompare(best.id) > 0)
+    ) {
+      best = l;
+    }
+  }
+  return best;
+}
+
+function groupByMessage(labels: readonly OutcomeLabel[]): Map<string, OutcomeLabel[]> {
+  const byMessage = new Map<string, OutcomeLabel[]>();
+  for (const l of labels) {
+    if (l.messageId === null) continue;
+    const bucket = byMessage.get(l.messageId);
+    if (bucket) bucket.push(l);
+    else byMessage.set(l.messageId, [l]);
+  }
+  return byMessage;
 }
 
 /**
- * Preflight H6: a `reversal` in turn N neutralises the nearest earlier turn that carries a
- * correction, by setting `reversed = true` on that turn's correction labels. Returns a new
- * array (inputs are not mutated); the caller persists the result. Idempotent.
+ * Preflight H6 / R1: a correction is neutralised (`reversed = true`, the persisted marker the
+ * caller stores and E1 reads) when the user (a) sends a `reversal` in a LATER turn, which targets
+ * the nearest earlier corrected turn however far back it is, or (b) whose latest `user_feedback`
+ * on the corrected turn is a thumbs-up. A reversal in the SAME turn as a correction does not
+ * neutralise it (the detector already lets a reversal beat a correction in one message).
+ * Returns a new array; unchanged labels keep their reference. Idempotent.
  */
 export function applyReversals(
   labels: readonly OutcomeLabel[],
   userMessageIds: readonly string[],
 ): OutcomeLabel[] {
+  const byMessage = groupByMessage(labels);
+  const corrected = new Set<string>();
+  for (const [id, own] of byMessage)
+    if (own.some((l) => l.source === 'correction')) corrected.add(id);
   const index = new Map(userMessageIds.map((id, i) => [id, i]));
   const targets = new Set<string>();
-  for (const r of labels) {
-    if (r.source !== 'reversal' || r.messageId === null) continue;
-    const at = index.get(r.messageId);
+  for (const [id, own] of byMessage) {
+    const at = index.get(id);
     if (at === undefined) continue;
+    if (latest(own.filter((l) => l.source === 'user_feedback'))?.polarity === 'success') {
+      targets.add(id);
+    }
+    if (!own.some((l) => l.source === 'reversal')) continue;
     for (let i = at - 1; i >= 0; i--) {
-      const id = userMessageIds[i];
-      if (id === undefined) continue;
-      if (labels.some((l) => l.source === 'correction' && l.messageId === id)) {
-        targets.add(id);
+      const prior = userMessageIds[i];
+      if (prior !== undefined && corrected.has(prior)) {
+        targets.add(prior);
         break;
       }
     }
   }
   return labels.map((l) =>
-    l.source === 'correction' && l.messageId !== null && targets.has(l.messageId) && !l.reversed
-      ? { ...l, reversed: true }
-      : { ...l },
+    l.source === 'correction' && l.messageId !== null && targets.has(l.messageId)
+      ? l.reversed
+        ? l
+        : { ...l, reversed: true }
+      : l,
   );
 }
 
@@ -46,20 +83,23 @@ function maxConfidence(labels: readonly OutcomeLabel[], polarity: Polarity): num
   return m;
 }
 
-/** One outcome per user message, in order. Reversal labels and reversed corrections never aggregate. */
+/**
+ * One outcome per user message, in order. Reversal labels and reversed corrections never
+ * aggregate. `unclear` and `mixed` turns carry confidence = max(s, f): consumers must check
+ * `outcome`, not confidence alone.
+ */
 export function labelTurns(
   labels: readonly OutcomeLabel[],
   userMessageIds: readonly string[],
 ): TurnOutcome[] {
-  const resolved = applyReversals(labels, userMessageIds);
+  const byMessage = groupByMessage(applyReversals(labels, userMessageIds));
   const first = userMessageIds[0];
   return userMessageIds.map((messageId) => {
-    const own = resolved.filter((l) => l.messageId === messageId);
+    const own = byMessage.get(messageId) ?? [];
     const labelIds = own.map((l) => l.id);
-    const feedback = own.filter((l) => l.source === 'user_feedback').sort(byObserved);
-    const latest = feedback[feedback.length - 1];
-    if (latest) {
-      return { messageId, outcome: latest.polarity, confidence: FEEDBACK_CONFIDENCE, labelIds };
+    const feedback = latest(own.filter((l) => l.source === 'user_feedback'));
+    if (feedback) {
+      return { messageId, outcome: feedback.polarity, confidence: FEEDBACK_CONFIDENCE, labelIds };
     }
     const counted = own.filter(
       (l) =>
@@ -76,27 +116,38 @@ export function labelTurns(
   });
 }
 
+/** `unclear`/`mixed` carry max turn confidence; check `outcome`, not confidence alone. */
 export function labelSession(
   turns: readonly TurnOutcome[],
   sessionLevel: readonly OutcomeLabel[],
 ): { outcome: SessionOutcome; confidence: number } {
-  const verdicts = sessionLevel
-    .filter((l) => l.source === 'goal_verdict' && l.confidence >= CLEAR_OUTCOME_MIN_CONFIDENCE)
-    .sort(byObserved);
-  const verdict = verdicts[verdicts.length - 1];
+  const verdict = latest(
+    sessionLevel.filter(
+      (l) => l.source === 'goal_verdict' && l.confidence >= CLEAR_OUTCOME_MIN_CONFIDENCE,
+    ),
+  );
   if (verdict) return { outcome: verdict.polarity, confidence: verdict.confidence };
 
-  if (turns.some((t) => t.outcome === 'mixed')) {
-    return { outcome: 'mixed', confidence: Math.max(...turns.map((t) => t.confidence)) };
+  let anyMixed = false;
+  let hasFailure = false;
+  let hasSuccess = false;
+  let lastClear: TurnOutcomeKind = 'unclear';
+  let clearMax = 0;
+  let allMax = 0;
+  for (const t of turns) {
+    allMax = Math.max(allMax, t.confidence);
+    if (t.outcome === 'mixed') anyMixed = true;
+    if (t.outcome !== 'success' && t.outcome !== 'failure') continue;
+    if (t.outcome === 'failure') hasFailure = true;
+    else hasSuccess = true;
+    lastClear = t.outcome;
+    clearMax = Math.max(clearMax, t.confidence);
   }
-  const clear = turns.filter((t) => t.outcome === 'success' || t.outcome === 'failure');
-  if (clear.length === 0) return { outcome: 'unclear', confidence: 0 };
-  const confidence = Math.max(...clear.map((t) => t.confidence));
-  const firstFail = clear.findIndex((t) => t.outcome === 'failure');
-  const lastSuccess = clear.map((t) => t.outcome).lastIndexOf('success');
-  if (firstFail === -1) return { outcome: 'success', confidence };
-  if (lastSuccess === -1) return { outcome: 'failure', confidence };
-  // Failure then a later success = recovered. A success followed only by failure is
-  // ambiguous, so it is `mixed` (never mined, never counted).
-  return { outcome: lastSuccess > firstFail ? 'recovered' : 'mixed', confidence };
+  if (anyMixed) return { outcome: 'mixed', confidence: allMax };
+  if (!hasFailure && !hasSuccess) return { outcome: 'unclear', confidence: 0 };
+  if (!hasFailure) return { outcome: 'success', confidence: clearMax };
+  if (!hasSuccess) return { outcome: 'failure', confidence: clearMax };
+  // Recovered = a clear failure and the LAST clear turn is a success. Anything else with both
+  // polarities is ambiguous, so `mixed` (never mined, never counted).
+  return { outcome: lastClear === 'success' ? 'recovered' : 'mixed', confidence: clearMax };
 }
