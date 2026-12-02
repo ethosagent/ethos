@@ -17,7 +17,7 @@ import { buildDesktop, DESKTOP_LINE } from './builders/desktop';
 import { buildWeeklyDigest } from './builders/digest';
 import { buildEvolutionConfig } from './builders/evolution';
 import { buildExecutionConfig, takeExecutionLine } from './builders/execution';
-import { buildExperienceConfig } from './builders/experience';
+import { buildExperienceConfig, experienceNotices } from './builders/experience';
 import {
   buildChannelFilter,
   buildDiscordBackfill,
@@ -1878,6 +1878,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     ...gatewayWarnings,
     ...channels.warnings,
     ...pluginIsolationResult.warnings,
+    ...experienceNotices(config.experience),
     ...keyUse.notices(),
   ]);
   return config;

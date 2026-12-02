@@ -1,18 +1,38 @@
 import type { EthosConfig } from '../config-types';
-import { splitList } from './utils';
+import { bad, fraction, int, SAFE_ID, splitList } from './utils';
 
 /**
- * `experience.*` (plan experience-flywheel A6, Config surfaces). Operator settings in
- * `~/.ethos/config.yaml`, never fields of `PersonalityConfig`. Off by default; a personality
- * participates only when listed in `experience.personalities`. One owner of the defaults:
- * readers go through `resolveExperience`, never `?? 3` at a call site.
+ * Experience flywheel (plan experience-flywheel A6). Operator settings, not identity: never a
+ * `PersonalityConfig` field. Read through `resolveExperience` (`EXPERIENCE_DEFAULTS` owns the
+ * numbers). Config keys:
+ *   experience.enabled: true
+ *   experience.personalities: coder, sage
+ *   experience.promotion: review
+ *   experience.maxReflectionsPerRun: 3
+ *   experience.reflectMaxTokens: 400
+ *   experience.playbookMaxChars: 2000
+ *   experience.minConfidence: 0.7
+ *   experience.model: <alias>
  *
- * Changing these keys takes effect on the next gateway restart, not the next turn (the claim
- * the web Settings page makes for them is `gateway-restart`).
+ * Off by default; a personality participates only when listed in `experience.personalities`.
+ * Changing these keys takes effect on the next gateway restart, not the next turn (the claim the
+ * web Settings page makes for them is `gateway-restart`). A bad value fails the config parse, the
+ * same fail-closed behaviour as `evolution.*` and `learningReplay.*`.
  */
+export interface ExperienceConfig {
+  enabled?: boolean;
+  personalities?: string[];
+  promotion?: 'review' | 'auto';
+  maxReflectionsPerRun?: number;
+  reflectMaxTokens?: number;
+  playbookMaxChars?: number;
+  /** In [0, 1]; below 0.7 is raised to 0.7 by `resolveExperience`. The file keeps what was written. */
+  minConfidence?: number;
+  model?: string;
+}
+
 export const EXPERIENCE_DEFAULTS = {
   enabled: false,
-  personalities: [] as string[],
   promotion: 'review',
   maxReflectionsPerRun: 3,
   reflectMaxTokens: 400,
@@ -30,6 +50,7 @@ export interface ExperienceSettings {
   maxReflectionsPerRun: number;
   reflectMaxTokens: number;
   playbookMaxChars: number;
+  /** The effective value, already floored at 0.7. */
   minConfidence: number;
   /** `modelOverride` for the reflector; absent = the nightly provider's model. */
   model?: string;
@@ -60,24 +81,18 @@ export function experienceEnabledFor(
   return s.enabled && s.personalities.includes(personalityId);
 }
 
-const SAFE_ID = /^[a-z0-9][a-z0-9_-]*$/i;
-
-function bad(key: string, raw: string, expected: string): never {
-  throw new Error(`Invalid ${key} "${raw}". Expected ${expected}.`);
-}
-
-/** Whole-string validation (parseInt accepts "3 runs"), the same rule as `learningReplay.*`. */
-function int(kv: Record<string, string>, key: string): number | undefined {
-  const raw = kv[key];
-  if (raw === undefined) return undefined;
-  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-  if (!(Number.isSafeInteger(n) && n >= 1)) bad(key, raw, 'a positive integer');
-  return n;
+/** Parse-time notice (not an error) when a written `minConfidence` sits under the floor. */
+export function experienceNotices(e: EthosConfig['experience']): string[] {
+  if (e?.minConfidence === undefined || e.minConfidence >= MIN_CONFIDENCE_FLOOR) return [];
+  return [
+    `config.yaml: experience.minConfidence ${e.minConfidence} is below the ${MIN_CONFIDENCE_FLOOR} floor — ${MIN_CONFIDENCE_FLOOR} applies.`,
+  ];
 }
 
 export function buildExperienceConfig(kv: Record<string, string>): EthosConfig['experience'] {
   if (!Object.keys(kv).some((k) => k.startsWith('experience.'))) return undefined;
   const p = (k: string) => `experience.${k}`;
+  const set = <T>(name: string, v: T | undefined) => (v !== undefined ? { [name]: v } : {});
 
   const enabled = kv[p('enabled')];
   if (enabled !== undefined && enabled !== 'true' && enabled !== 'false') {
@@ -87,47 +102,41 @@ export function buildExperienceConfig(kv: Record<string, string>): EthosConfig['
   if (promotion !== undefined && promotion !== 'review' && promotion !== 'auto') {
     bad(p('promotion'), promotion, 'review or auto');
   }
-  const personalities =
-    kv[p('personalities')] === undefined ? undefined : splitList(kv[p('personalities')]);
+  const rawIds = kv[p('personalities')];
+  const personalities = rawIds === undefined ? undefined : splitList(rawIds);
   for (const id of personalities ?? []) {
     if (!SAFE_ID.test(id)) bad(p('personalities'), id, 'a comma-separated list of personality ids');
   }
-  // Validated, not clamped here: the file keeps what the operator wrote and `resolveExperience`
-  // applies the floor, so a round trip never rewrites the line.
-  const conf = kv[p('minConfidence')];
-  const minConfidence =
-    conf === undefined ? undefined : /^\d+(\.\d+)?$/.test(conf) ? Number(conf) : undefined;
-  if (conf !== undefined && minConfidence === undefined) bad(p('minConfidence'), conf, 'a number');
 
-  const set = <T>(name: string, v: T | undefined) => (v !== undefined ? { [name]: v } : {});
   return {
-    ...(enabled !== undefined ? { enabled: enabled === 'true' } : {}),
-    ...(personalities !== undefined ? { personalities } : {}),
-    ...(promotion !== undefined ? { promotion } : {}),
-    ...set('maxReflectionsPerRun', int(kv, p('maxReflectionsPerRun'))),
-    ...set('reflectMaxTokens', int(kv, p('reflectMaxTokens'))),
-    ...set('playbookMaxChars', int(kv, p('playbookMaxChars'))),
-    ...set('minConfidence', minConfidence),
-    ...(kv[p('model')] !== undefined ? { model: kv[p('model')] } : {}),
+    ...set('enabled', enabled === undefined ? undefined : enabled === 'true'),
+    ...set('personalities', personalities),
+    ...set('promotion', promotion),
+    ...set('maxReflectionsPerRun', int(kv, p('maxReflectionsPerRun'), 1)),
+    ...set('reflectMaxTokens', int(kv, p('reflectMaxTokens'), 1)),
+    ...set('playbookMaxChars', int(kv, p('playbookMaxChars'), 1)),
+    // Range-checked, not clamped here: the file keeps what the operator wrote and
+    // `resolveExperience` applies the floor, so a round trip never rewrites the line.
+    ...set('minConfidence', fraction(kv, p('minConfidence'))),
+    ...set('model', kv[p('model')]),
   };
 }
 
-/** The `experience.*` lines of `config.yaml`, in a fixed order; the serializer's one call. */
+const LINE_ORDER = [
+  'enabled',
+  'personalities',
+  'promotion',
+  'maxReflectionsPerRun',
+  'reflectMaxTokens',
+  'playbookMaxChars',
+  'minConfidence',
+  'model',
+] as const;
+
+/** The `experience.*` lines of `config.yaml`, in `LINE_ORDER`; the serializer's one call. */
 export function experienceLines(e: NonNullable<EthosConfig['experience']>): string[] {
-  const { personalities, ...scalars } = e;
-  const lines: string[] = [];
-  if (scalars.enabled !== undefined) lines.push(`experience.enabled: ${scalars.enabled}`);
-  if (personalities !== undefined)
-    lines.push(`experience.personalities: ${personalities.join(', ')}`);
-  for (const k of [
-    'promotion',
-    'maxReflectionsPerRun',
-    'reflectMaxTokens',
-    'playbookMaxChars',
-    'minConfidence',
-    'model',
-  ] as const) {
-    if (scalars[k] !== undefined) lines.push(`experience.${k}: ${scalars[k]}`);
-  }
-  return lines;
+  return LINE_ORDER.flatMap((k) => {
+    const v = e[k];
+    return v === undefined ? [] : [`experience.${k}: ${Array.isArray(v) ? v.join(', ') : v}`];
+  });
 }

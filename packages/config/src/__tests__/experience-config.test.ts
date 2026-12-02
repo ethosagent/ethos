@@ -88,22 +88,46 @@ describe('experience config', () => {
     expect(resolveExperience(empty).personalities).toEqual([]);
   });
 
-  it('experienceEnabledFor needs enabled AND the personality listed', async () => {
-    const on = await load(['experience.enabled: true', 'experience.personalities: coder']);
-    expect(experienceEnabledFor(on, 'coder')).toBe(true);
-    expect(experienceEnabledFor(on, 'sage')).toBe(false);
-    const off = await load(['experience.enabled: false', 'experience.personalities: coder']);
-    expect(experienceEnabledFor(off, 'coder')).toBe(false);
-    const none = await load(['experience.enabled: true']);
-    expect(experienceEnabledFor(none, 'coder')).toBe(false);
+  it.each([
+    [
+      'enabled and listed',
+      ['experience.enabled: true', 'experience.personalities: coder'],
+      'coder',
+      true,
+    ],
+    [
+      'enabled, not listed',
+      ['experience.enabled: true', 'experience.personalities: coder'],
+      'sage',
+      false,
+    ],
+    [
+      'disabled, listed',
+      ['experience.enabled: false', 'experience.personalities: coder'],
+      'coder',
+      false,
+    ],
+    ['enabled, no list', ['experience.enabled: true'], 'coder', false],
+  ])('experienceEnabledFor: %s', async (_name, lines, id, want) => {
+    expect(experienceEnabledFor(await load(lines), id)).toBe(want);
   });
 
-  it('minConfidence below 0.7 clamps to 0.7, above 1 clamps to 1', async () => {
-    expect(resolveExperience(await load(['experience.minConfidence: 0.2'])).minConfidence).toBe(
-      0.7,
+  it.each([
+    ['0.2', 0.7, true],
+    ['0', 0.7, true],
+    ['0.7', 0.7, false],
+    ['0.85', 0.85, false],
+    ['1', 1, false],
+  ])('minConfidence %s resolves to %s (notice: %s)', async (raw, want, notice) => {
+    const cfg = await load([`experience.minConfidence: ${raw}`]);
+    expect(resolveExperience(cfg).minConfidence).toBe(want);
+    const floor = configParseNotices(cfg).warnings.filter((w) =>
+      /experience\.minConfidence.*0\.7/.test(w),
     );
-    expect(resolveExperience(await load(['experience.minConfidence: 0'])).minConfidence).toBe(0.7);
-    expect(resolveExperience(await load(['experience.minConfidence: 1.5'])).minConfidence).toBe(1);
+    expect(floor.length).toBe(notice ? 1 : 0);
+  });
+
+  it('resolveExperience floors a programmatic minConfidence too', () => {
     expect(resolveExperience({ experience: { minConfidence: 0.1 } }).minConfidence).toBe(0.7);
   });
 
@@ -115,6 +139,8 @@ describe('experience config', () => {
     ['experience.reflectMaxTokens: -1', /experience\.reflectMaxTokens/],
     ['experience.playbookMaxChars: 1.5', /experience\.playbookMaxChars/],
     ['experience.minConfidence: high', /experience\.minConfidence/],
+    ['experience.minConfidence: 1.5', /experience\.minConfidence/],
+    ['experience.minConfidence: 5', /experience\.minConfidence/],
     ['experience.personalities: "bad id!"', /experience\.personalities/],
   ])('rejects %s', async (line, re) => {
     await expect(load([line])).rejects.toThrow(re);

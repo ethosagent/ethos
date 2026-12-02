@@ -10,6 +10,7 @@ import type {
 } from '@ethosagent/types';
 import type { ChannelsPlatformConfig } from './builders/channels';
 import type { BackgroundConfig, CronTopLevelConfig } from './builders/cron-background';
+import type { ExperienceConfig } from './builders/experience';
 import type {
   MemoryApprovalConfig,
   MemoryCaptureConfig,
@@ -24,11 +25,7 @@ import type {
 } from './builders/platforms';
 import type { PluginIsolationConfig, ToolLoadingMode } from './builders/tools';
 import type { WebhookHookConfig } from './builders/webhooks';
-import type {
-  EvolutionConfig,
-  ExperienceConfig,
-  LearningReplayConfig,
-} from './config-types-evolution';
+import type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';
 import type { DecisionsConfig } from './decisions';
 import type { ActiveContext, ToolSettingsMap } from './keys';
 import type { NotificationsConfig } from './notifications';
@@ -1510,8 +1507,5 @@ export interface EthosConfig {
   telemetry?: TelemetryConfig;
 }
 
-export type {
-  EvolutionConfig,
-  ExperienceConfig,
-  LearningReplayConfig,
-} from './config-types-evolution';
+export type { ExperienceConfig } from './builders/experience';
+export type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';

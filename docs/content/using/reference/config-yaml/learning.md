@@ -125,6 +125,38 @@ Notes:
 - These keys are operator settings in `config.yaml`. They are not fields of `PersonalityConfig`.
 - The search spends real model money. The two cost caps stop a generation or a run that crosses them.
 
+## experience.* {#experience}
+
+Type: object · Default: off · Required: no
+
+The experience flywheel: it reflects on past turns and keeps a per-personality playbook of lessons. Opt-in. Absent keys take `EXPERIENCE_DEFAULTS`, applied by `resolveExperience` in [`packages/config/src/builders/experience.ts`](https://github.com/ethosagent/ethos/blob/main/packages/config/src/builders/experience.ts). Integers and numbers are validated as the whole string, so `3 runs` is a parse error.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `experience.enabled` | boolean | `false` | Turns the flywheel on. Must be the literal `true` or `false`. |
+| `experience.personalities` | comma-separated ids | none | The personalities that take part. A personality not listed is skipped even when `enabled` is `true` (`experienceEnabledFor`). |
+| `experience.promotion` | `review` or `auto` | `review` | Whether a proposed lesson waits for a human (`review`) or may promote itself (`auto`). `auto` also needs `evolution_approval_mode` to allow it; either setting can hold a lesson back. |
+| `experience.maxReflectionsPerRun` | integer ≥ 1 | `3` | Reflections one nightly run may spend, shared across all listed personalities. |
+| `experience.reflectMaxTokens` | integer ≥ 1 | `400` | Output token cap for one reflection. |
+| `experience.playbookMaxChars` | integer ≥ 1 | `2000` | Size cap for a personality's playbook. |
+| `experience.minConfidence` | number 0 to 1 | `0.7` | Least confidence a labelled outcome needs to count. A value from 0 up to `0.7` is accepted but raised to `0.7`, the labeller's floor, and a config notice says so. A value above `1` is a parse error. |
+| `experience.model` | string | blank | Model alias for the reflector. Blank uses the nightly pass's model. |
+
+```yaml
+experience.enabled: true
+experience.personalities: coder, sage
+experience.promotion: review
+experience.maxReflectionsPerRun: 3
+experience.minConfidence: 0.8
+```
+
+Notes:
+
+- **Changes apply on the next gateway restart**, not on the next turn.
+- **A bad value fails closed.** An invalid `experience.*` value is a parse error, the same as `evolution.*` and `learningReplay.*`, so the config does not load until you fix it.
+- An unknown `experience.*` key is kept verbatim when the file is rewritten.
+- These keys are operator settings in `config.yaml`. They are not fields of `PersonalityConfig`.
+
 ## See also {#see-also}
 
 - [config.yaml reference](../config-yaml.md): the index of every section and its page.
