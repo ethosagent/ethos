@@ -1151,12 +1151,15 @@ describe('SuiteRunner fix round 2', () => {
       },
     } as unknown as AgentLoop;
 
+    let finishRunCalls = 0;
     const sink: EvalResultSink = {
       startRun: () => {},
       recordAttempt: () => {
         throw new Error('sink write failed');
       },
-      finishRun: () => {},
+      finishRun: () => {
+        finishRunCalls += 1;
+      },
     };
 
     const errors: unknown[] = [];
@@ -1191,6 +1194,103 @@ describe('SuiteRunner fix round 2', () => {
       ),
     ).rejects.toThrow('sink write failed');
     expect(timeline).toEqual(['dispose']);
+    expect(finishRunCalls).toBe(1);
     expect(errors.some((e) => e instanceof Error && e.message === 'sink write failed')).toBe(true);
+  });
+});
+
+describe('SuiteRunner fix round 3', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('does not dispose home twice when infra backoff aborts after pre-sleep dispose', async () => {
+    const caller = new AbortController();
+    const { sink, rows } = recordingSink();
+    let disposeCount = 0;
+    const loop: AgentLoop = {
+      run: async function* () {
+        yield { type: 'done', text: 'ok', turnCount: 1 } satisfies AgentEvent;
+      },
+    } as unknown as AgentLoop;
+
+    const runner = new SuiteRunner({
+      pool: runPool,
+      sink,
+      now: () => 0,
+      prepareHome: async () => ({
+        root: '/h',
+        workspace: '/h/ws',
+        personalityHash: 'h1',
+        dispose: async () => {
+          disposeCount += 1;
+          if (disposeCount > 1) throw new Error('dispose called twice');
+        },
+      }),
+      createLoop: async () => ({ loop, dispose: async () => {} }),
+      checker: async () => ({
+        pass: false,
+        score: 0,
+        detail: 'daemon',
+        graderCostUsd: 0,
+        infra: true,
+      }),
+    });
+
+    const spec = baseSpec([
+      { attemptId: 'a1', task: loadedTask(), suiteId: 'engineer', attempt: 1 },
+    ]);
+    const runP = runner.run(spec, caller.signal);
+    await vi.advanceTimersByTimeAsync(100);
+    caller.abort();
+    await vi.runAllTimersAsync();
+    await runP;
+    expect(disposeCount).toBe(1);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.outcome).toBe('infra_error');
+  });
+
+  it('records the attempt after sleep when abort races the timer winning', async () => {
+    const caller = new AbortController();
+    const { sink, rows } = recordingSink();
+    const loop: AgentLoop = {
+      run: async function* () {
+        yield { type: 'done', text: 'ok', turnCount: 1 } satisfies AgentEvent;
+      },
+    } as unknown as AgentLoop;
+
+    const runner = new SuiteRunner({
+      pool: runPool,
+      sink,
+      now: () => 0,
+      prepareHome: async () => ({
+        root: '/h',
+        workspace: '/h/ws',
+        personalityHash: 'h1',
+        dispose: async () => {},
+      }),
+      createLoop: async () => ({ loop, dispose: async () => {} }),
+      checker: async () => ({
+        pass: false,
+        score: 0,
+        detail: 'daemon',
+        graderCostUsd: 0,
+        infra: true,
+      }),
+    });
+
+    const spec = baseSpec([
+      { attemptId: 'a1', task: loadedTask(), suiteId: 'engineer', attempt: 1 },
+    ]);
+    const runP = runner.run(spec, caller.signal);
+    await vi.advanceTimersByTimeAsync(5000);
+    caller.abort();
+    await runP;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.outcome).toBe('infra_error');
   });
 });

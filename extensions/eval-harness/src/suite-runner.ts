@@ -200,18 +200,24 @@ function throwIfAborted(signal: AbortSignal): void {
 
 const neverAbortedPool = new AbortController().signal;
 
+const noopDisposeHome = async (): Promise<void> => {};
+
 async function sleepOrAbort(signal: AbortSignal, ms: number): Promise<boolean> {
   if (signal.aborted) return false;
   return new Promise<boolean>((resolve) => {
-    const timer = setTimeout(() => resolve(true), ms);
-    signal.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        resolve(false);
-      },
-      { once: true },
-    );
+    const onAbort = (): void => {
+      cleanup();
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const cleanup = (): void => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve(!signal.aborted);
+    }, ms);
+    signal.addEventListener('abort', onAbort);
   });
 }
 
@@ -405,33 +411,33 @@ export class SuiteRunner {
       poolOpts,
     );
 
-    if (workerError !== undefined) {
-      throw workerError;
-    }
-
     if (budgetStopped && completedAttempts < spec.attempts.length) {
       budgetStopped = true;
     }
 
     const infraErrorRate = completedAttempts > 0 ? infraErrors / completedAttempts : 0;
-    let status: RunStatus = 'completed';
-    if (callerAborted) {
-      status = 'failed';
-    } else if (budgetStopped) {
-      status = 'budget_stopped';
-    }
-    const coverage = spec.plannedAttempts > 0 ? completedAttempts / spec.plannedAttempts : 0;
-    if (
-      (status === 'budget_stopped' && coverage < COVERAGE_THRESHOLD) ||
-      (status !== 'failed' && infraErrorRate > INFRA_INVALID_RATE)
-    ) {
-      status = 'invalid';
+    let status: RunStatus = workerError !== undefined ? 'failed' : 'completed';
+    if (workerError === undefined) {
+      if (callerAborted) {
+        status = 'failed';
+      } else if (budgetStopped) {
+        status = 'budget_stopped';
+      }
+      const coverage = spec.plannedAttempts > 0 ? completedAttempts / spec.plannedAttempts : 0;
+      if (
+        (status === 'budget_stopped' && coverage < COVERAGE_THRESHOLD) ||
+        (status !== 'failed' && infraErrorRate > INFRA_INVALID_RATE)
+      ) {
+        status = 'invalid';
+      }
     }
 
     const summary: RunSummary = {
       runId: spec.runId,
       status,
-      ...(budgetStopped && !callerAborted ? { stopReason: 'budget_stopped' as const } : {}),
+      ...(budgetStopped && !callerAborted && workerError === undefined
+        ? { stopReason: 'budget_stopped' as const }
+        : {}),
       plannedAttempts: spec.plannedAttempts,
       completedAttempts,
       spentUsd,
@@ -447,6 +453,10 @@ export class SuiteRunner {
       infraErrorRate,
       finishedAt: this.deps.now(),
     });
+
+    if (workerError !== undefined) {
+      throw workerError;
+    }
 
     return summary;
   }
@@ -484,12 +494,20 @@ export class SuiteRunner {
     applyCost: (row: AttemptRow) => void,
   ): Promise<AttemptExecution | null> {
     let infraRetries = 0;
+    let pendingAfterAbort: AttemptExecution | null = null;
     for (let tryIndex = 0; tryIndex <= MAX_INFRA_RETRIES; tryIndex++) {
-      if (callerSignal.aborted) return null;
+      if (callerSignal.aborted) {
+        return pendingAfterAbort;
+      }
       const exec = await this.runAttemptOnce(spec, work, callerSignal);
       applyCost(exec.row);
+      const packaged = (): AttemptExecution => ({
+        row: { ...exec.row, infraRetries },
+        disposeHome: exec.disposeHome,
+      });
+      pendingAfterAbort = packaged();
       if (exec.row.outcome !== 'infra_error') {
-        return { row: { ...exec.row, infraRetries }, disposeHome: exec.disposeHome };
+        return packaged();
       }
       if (tryIndex < MAX_INFRA_RETRIES) {
         try {
@@ -502,14 +520,15 @@ export class SuiteRunner {
         if (backoff !== undefined) {
           const slept = await sleepOrAbort(callerSignal, backoff);
           if (!slept) {
-            return { row: { ...exec.row, infraRetries }, disposeHome: exec.disposeHome };
+            return { row: { ...exec.row, infraRetries }, disposeHome: noopDisposeHome };
           }
         }
+        pendingAfterAbort = { row: { ...exec.row, infraRetries }, disposeHome: noopDisposeHome };
         continue;
       }
-      return { row: { ...exec.row, infraRetries }, disposeHome: exec.disposeHome };
+      return packaged();
     }
-    return null;
+    return pendingAfterAbort;
   }
 
   private async runAttemptOnce(
