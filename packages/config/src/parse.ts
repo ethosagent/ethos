@@ -17,6 +17,7 @@ import { buildDesktop, DESKTOP_LINE } from './builders/desktop';
 import { buildWeeklyDigest } from './builders/digest';
 import { buildEvolutionConfig } from './builders/evolution';
 import { buildExecutionConfig, takeExecutionLine } from './builders/execution';
+import { buildExperienceConfig } from './builders/experience';
 import {
   buildChannelFilter,
   buildDiscordBackfill,
@@ -1014,10 +1015,10 @@ export function parseConfigYaml(src: string): EthosConfig {
       kv[`learningReplay.${lrp[1]}`] = parseConfigScalar(lrp[2]);
       continue;
     }
-    // evolution.<field>: <value>, evolution.heldout.<field>: <value>
-    const ev = line.match(/^evolution\.(\w+(?:\.\w+)?):\s*(.+)$/);
+    // evolution.<field>, evolution.heldout.<field>, experience.<field>: <value>
+    const ev = line.match(/^(evolution|experience)\.(\w+(?:\.\w+)?):\s*(.+)$/);
     if (ev) {
-      kv[`evolution.${ev[1]}`] = parseConfigScalar(ev[2]);
+      kv[`${ev[1]}.${ev[2]}`] = parseConfigScalar(ev[3]);
       continue;
     }
     // toolLoop.<field>: <value>  (hard caps and their soft-warn tiers)
@@ -1795,6 +1796,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     channelDigest: buildChannelDigestConfig(kv),
     learningReplay: buildLearningReplayConfig(kv),
     evolution: buildEvolutionConfig(kv),
+    experience: buildExperienceConfig(kv),
     toolLoop: buildToolLoop(toolLoopKv),
     mcp: mcpResult.mcp,
     kanban: buildKanban(kanbanKv),

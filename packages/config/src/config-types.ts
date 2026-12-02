@@ -24,7 +24,11 @@ import type {
 } from './builders/platforms';
 import type { PluginIsolationConfig, ToolLoadingMode } from './builders/tools';
 import type { WebhookHookConfig } from './builders/webhooks';
-import type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';
+import type {
+  EvolutionConfig,
+  ExperienceConfig,
+  LearningReplayConfig,
+} from './config-types-evolution';
 import type { DecisionsConfig } from './decisions';
 import type { ActiveContext, ToolSettingsMap } from './keys';
 import type { NotificationsConfig } from './notifications';
@@ -1142,6 +1146,8 @@ export interface EthosConfig {
   learningReplay?: LearningReplayConfig;
   /** Harness evolution (plan 05); keys documented on `EvolutionConfig`. */
   evolution?: EvolutionConfig;
+  /** Experience flywheel (plan experience-flywheel A6); keys documented on `ExperienceConfig`. */
+  experience?: ExperienceConfig;
   /**
    * Kanban poll loop: periodically checks the board for tasks assigned to
    * this agent's personalityId with status=ready, and enqueues a stimulus.
@@ -1504,4 +1510,8 @@ export interface EthosConfig {
   telemetry?: TelemetryConfig;
 }
 
-export type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';
+export type {
+  EvolutionConfig,
+  ExperienceConfig,
+  LearningReplayConfig,
+} from './config-types-evolution';

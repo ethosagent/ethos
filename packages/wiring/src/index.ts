@@ -530,6 +530,8 @@ export interface WiringConfig {
    * macro-loop is configured, capture never inline-consolidates.
    */
   nightlyPass?: { enabled?: boolean; cron?: string };
+  /** `experience.*` (mapped from `EthosConfig.experience`); read through `resolveExperience`. */
+  experience?: EthosConfig['experience'];
   /** Per-surface capture-notice opt-in (§3.3), mapped from display.memory_notices. */
   displayMemoryNotices?: boolean;
   /**

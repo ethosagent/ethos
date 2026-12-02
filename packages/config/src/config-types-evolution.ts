@@ -63,6 +63,31 @@ export interface LearningReplayConfig {
  *   evolution.heldout.minVerifiedShare: 0.7
  *   evolution.heldout.maxCostRatio: 1.25
  */
+/**
+ * Experience flywheel (plan experience-flywheel A6). Operator settings, not identity: never a
+ * `PersonalityConfig` field. Read through `resolveExperience` (`EXPERIENCE_DEFAULTS` owns the
+ * numbers). Config keys:
+ *   experience.enabled: true
+ *   experience.personalities: coder, sage
+ *   experience.promotion: review
+ *   experience.maxReflectionsPerRun: 3
+ *   experience.reflectMaxTokens: 400
+ *   experience.playbookMaxChars: 2000
+ *   experience.minConfidence: 0.7
+ *   experience.model: <alias>
+ */
+export interface ExperienceConfig {
+  enabled?: boolean;
+  personalities?: string[];
+  promotion?: 'review' | 'auto';
+  maxReflectionsPerRun?: number;
+  reflectMaxTokens?: number;
+  playbookMaxChars?: number;
+  /** Floored at 0.7 by `resolveExperience`; the file keeps what the operator wrote. */
+  minConfidence?: number;
+  model?: string;
+}
+
 export interface EvolutionConfig {
   enabled?: boolean;
   personalities?: string[];
