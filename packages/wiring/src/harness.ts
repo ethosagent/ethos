@@ -8,6 +8,8 @@
 // Enforcers, by guarantee (rule 12):
 //   - opt-in ................... `assertEnabled` / `evolutionGate`: `evolution.enabled`, `evolution.personalities`;
 //                                `__tests__/harness-gate.test.ts`, `harness.test.ts` ("refuses ...").
+//   - sandbox eval attested .... `applySandboxEval` via `createVariantLoop` (variant-sandbox.ts), not the
+//                                gate; `search` builds one loop up front (`__tests__/variant-sandbox-mode.test.ts`).
 //   - built-ins refuse (D16) ... `evolutionGate` with `personalityKind` (the registry's `builtin`
 //                                flag, the same one `requireMutable` reads).
 //   - every method gated once .. `begin` (inside `createHarness`): by personality, or by variant (the
@@ -105,7 +107,7 @@ export async function createPersonalityKindResolver(
 
 /**
  * Refuses unless `evolution.enabled`, `personalityId` is listed in `evolution.personalities`, it is
- * a user personality (D16) and the eval mode is one this build can run (`dry` only before plan 07).
+ * a user personality (D16). `evalMode: sandbox` is not gated here: `applySandboxEval` owns it.
  * `kind` is null for a personality the registry does not know.
  *
  * Contract with the web service: each of the first four refusals carries `details.refusal` in
@@ -152,14 +154,6 @@ export function evolutionGate(
       cause: `Personality "${personalityId}" is not listed in evolution.personalities.`,
       action: `Add it: \`evolution.personalities: ${[...settings.personalities, personalityId].join(', ')}\` in ~/.ethos/config.yaml.`,
       details: { refusal: 'not_opted_in' },
-    });
-  }
-  if (settings.evalMode !== 'dry') {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: `evolution.evalMode "${settings.evalMode}" is not available yet.`,
-      action:
-        'Use `evolution.evalMode: dry` (sandbox evaluation needs the sandbox providers plan).',
     });
   }
 }
@@ -519,9 +513,17 @@ export function createHarness(deps: HarnessDeps): Harness {
         const handle = await createVariantLoop(deps.wiringConfig, variant, {
           dataDir,
           workingDir: deps.workingDir,
+          evalMode: s.evalMode,
         });
         return { loop: handle.loop, runOptions: handle.runOptions, dispose: handle.dispose };
       });
+    // Sandbox mode: one loop up front (the live files, no shadow), so a `sandbox_not_attested`
+    // refusal comes before any run row, mutator call or evaluation.
+    if (s.evalMode === 'sandbox') {
+      const dir = join(dataDir, 'personalities', personalityId);
+      const probe = { variantId: 'preflight', personalityId, personalityDir: dir, shadows: [] };
+      await (await loopFactory(probe)).dispose();
+    }
     const checks = await buildChecks();
     // `tracked` is null exactly when a test seam supplied the mutator.
     const mutator = tracked

@@ -3,18 +3,21 @@
 // `@ethosagent/harness-evolution` may not import core, the constitution, skills or the loader
 // (plan 05 Global Constraints); this module is where those meet its ports.
 //
-//   - `createVariantLoop`   — one isolated, dry-run loop for a variant (`VariantLoopFactory`).
+//   - `createVariantLoop`   — one isolated loop for a variant (`VariantLoopFactory`), dry-run or sandbox.
 //   - `createVariantChecks` — `VariantChecks.validate`: does the child load as a personality?
 //
 // Enforcers, by guarantee (rule 12):
 //   - evaluation never writes ........ `OverlayStorage` write methods
 //                                       (extensions/learning-inbox/src/overlay-storage.ts), pinned by
-//                                       `__tests__/variant-isolation.test.ts`
-//   - evaluation never executes tools  `VariantRunOptions.dryRun` → `DefaultToolRegistry.executeParallel`
+//                                       `__tests__/variant-isolation.test.ts` and, in sandbox mode,
+//                                       `__tests__/variant-sandbox-mode.test.ts`
+//   - `dry`: evaluation never executes tools  `VariantRunOptions.dryRun` → `DefaultToolRegistry.executeParallel`
 //                                       (packages/core/src/tool-registry.ts). `createVariantLoop` passes
 //                                       `forcedRunOptions` to `createReplayLoop` (learning-replay.ts), which
 //                                       spreads them LAST: a caller cannot turn `dryRun` off
 //                                       (variant-isolation.test.ts)
+//   - `sandbox`: tools dispatched through `executeParallel` execute only inside an attested sandbox
+//                                       `applySandboxEval` (variant-sandbox.ts; variant-sandbox-mode.test.ts)
 //   - shadows stay in the personality dir  `createVariantLoop` refuses any shadow outside
 //                                       `variant.personalityDir` with `BoundaryError`
 //                                       (variant-isolation.test.ts)
@@ -23,13 +26,19 @@
 //                                       loop's own bound `run`, and evaluation goes through `EvalRunner`
 //                                       (audience census: packages/core/src/__tests__/audience-census.test.ts)
 //
-// LIMITATIONS (not enforced here): the overlay cannot stop raw SQLite or the network (replay.ts
-// `REPLAY_LIMITATIONS`); that is why variant evaluation is dry-run only until sandboxes (plan 05 H1).
-// Live MCP servers start during variant loop construction, exactly as in replay (the overlay does
-// not reach them). Variant usage is metered as `learning_replay` (build-agent-loop.ts ~1252) until
-// the F1 metrics land.
+// LIMITATIONS (not enforced here):
+//   - the overlay cannot stop raw SQLite or the network (replay.ts `REPLAY_LIMITATIONS`).
+//   - live MCP servers start during loop construction, as in replay, and in sandbox mode BEFORE
+//     the attestation refusal (the route is read from the built loop).
+//   - model usage is metered as `learning_replay` (build-agent-loop.ts ~1252) until F1; sandbox
+//     compute is not in a variant's eval cost or the run budget (only in `sandboxes.db`).
+//   - an eval box is hibernated, not destroyed, at dispose (retention reaps it); sandbox mode has
+//     no tool-call cap (core applies `dryRunMaxToolCalls` only under `dryRun`).
+//   - `SandboxExecutionBackend.attest()` (extensions/execution-sandbox/src/backend.ts) is partial,
+//     so only a backend that itself attests strict (e.g. a plugin backend) passes today.
 
 import { dirname, join, resolve, sep } from 'node:path';
+import type { EvolutionSettings } from '@ethosagent/config';
 import { enforceConstitution, loadConstitution } from '@ethosagent/constitution';
 import type { AgentLoop } from '@ethosagent/core';
 import { EvalRunner } from '@ethosagent/eval-harness';
@@ -63,11 +72,18 @@ import {
   createReplayLoop,
   REPLAY_RUN_OPTIONS,
 } from './learning-replay';
+import { applySandboxEval } from './variant-sandbox';
 
 /** Cap on tool calls a dry run plans per turn (same value the replay tests use). */
 const VARIANT_DRY_RUN_MAX_TOOL_CALLS = 8;
 
-export type CreateVariantLoopOptions = Omit<CreateReplayLoopOptions, 'shadow'>;
+export type CreateVariantLoopOptions = Omit<
+  CreateReplayLoopOptions,
+  'shadow' | 'forcedRunOptions'
+> & {
+  /** `evolution.evalMode`; absent → `dry`. */
+  evalMode?: EvolutionSettings['evalMode'];
+};
 
 export interface VariantLoopHandle extends CreateAgentLoopResult {
   runOptions: VariantRunOptions;
@@ -80,6 +96,9 @@ export interface VariantLoopHandle extends CreateAgentLoopResult {
  * (plan 05 D7). The caller disposes it. The variant's `runOptions` (dryRun, cap, temperature)
  * are `forcedRunOptions` of the replay loop: they override whatever the caller passes, because
  * tools such as write_file and terminal bypass the overlay.
+ *
+ * `evalMode: 'sandbox'` (plan 05 H1): `dryRun` is forced OFF and the loop is returned only after
+ * `applySandboxEval` passes; otherwise it is disposed before any turn and the call throws.
  */
 export async function createVariantLoop(
   config: WiringConfig,
@@ -97,15 +116,24 @@ export async function createVariantLoop(
       );
     }
   }
-  const runOptions: VariantRunOptions = {
-    ...REPLAY_RUN_OPTIONS,
-    dryRunMaxToolCalls: VARIANT_DRY_RUN_MAX_TOOL_CALLS,
-  };
+  const { evalMode = 'dry', ...replayOpts } = opts;
+  const sandbox = evalMode === 'sandbox';
+  const runOptions: VariantRunOptions = sandbox
+    ? { ...REPLAY_RUN_OPTIONS, dryRun: false }
+    : { ...REPLAY_RUN_OPTIONS, dryRunMaxToolCalls: VARIANT_DRY_RUN_MAX_TOOL_CALLS };
   const runtime = await createReplayLoop(config, {
-    ...opts,
+    ...replayOpts,
     shadow: [...variant.shadows],
     forcedRunOptions: runOptions,
   });
+  if (sandbox) {
+    try {
+      await applySandboxEval(runtime, variant.personalityId);
+    } catch (err) {
+      await runtime.dispose();
+      throw err;
+    }
+  }
   return Object.assign(runtime, { runOptions });
 }
 

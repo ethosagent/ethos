@@ -47,7 +47,7 @@ import {
   parseVariantContent,
 } from '@ethosagent/learning-inbox';
 import { parseLivingSoul, serializeLivingSoul } from '@ethosagent/personalities';
-import { FsStorage } from '@ethosagent/storage-fs';
+import { FsStorage, ScopedStorage } from '@ethosagent/storage-fs';
 import type { SessionStore, Storage } from '@ethosagent/types';
 import {
   type CreateAgentLoopOptions,
@@ -55,6 +55,7 @@ import {
   createAgentLoop,
   type WiringConfig,
 } from './index';
+import { DEV_FAKE_STATE_DIR } from './sandbox-builtins';
 
 export type { OverlayShadow } from '@ethosagent/learning-inbox';
 
@@ -194,6 +195,20 @@ export type CreateReplayLoopOptions = Omit<
   forcedRunOptions?: ForcedRunOptions;
 };
 
+/**
+ * The sandbox runtime's own Storage in a replay arm (`replay.sandboxStorage`): reads the state dir,
+ * writes ONLY the dev fake provider's state dir. Built-in providers write nothing through Storage
+ * (the ledger is raw SQLite, `compose-sandbox.ts` `openLedger`), so an eval box stays tracked
+ * while every other write is refused. Pinned by `__tests__/variant-sandbox-mode.test.ts`.
+ */
+function sandboxBookkeepingStorage(base: Storage, dataDir: string): Storage {
+  return new ScopedStorage(base, {
+    read: [`${dataDir}/`],
+    write: [join(dataDir, DEV_FAKE_STATE_DIR, '/')],
+    stateDirs: [dataDir],
+  });
+}
+
 type LoopRunOptions = NonNullable<Parameters<CreateAgentLoopResult['loop']['run']>[1]>;
 export type ForcedRunOptions = Readonly<Partial<LoopRunOptions>>;
 
@@ -206,12 +221,17 @@ export async function createReplayLoop(
   opts: CreateReplayLoopOptions,
 ): Promise<CreateAgentLoopResult> {
   const { shadow, session, baseStorage, forcedRunOptions, ...rest } = opts;
-  const storage = new OverlayStorage(baseStorage ?? new FsStorage(), shadow);
+  const base = baseStorage ?? new FsStorage();
+  const storage = new OverlayStorage(base, shadow);
   const runtime = await createAgentLoop(config, {
     ...rest,
     oneShot: true,
     disableDocker: true,
-    replay: { storage, session: session ?? new InMemorySessionStore() },
+    replay: {
+      storage,
+      session: session ?? new InMemorySessionStore(),
+      sandboxStorage: sandboxBookkeepingStorage(base, rest.dataDir),
+    },
   });
   if (forcedRunOptions) {
     // Delegates to the loop's own bound `run`: no new `AgentLoop.run` site (audience-census.test.ts).

@@ -331,7 +331,8 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
   const openLedger = () => {
     ledger ??= (async () => {
       if (input.ledger) return input.ledger;
-      await input.storage.mkdir(input.dataDir);
+      // Only when missing: a replay arm's storage may not write the state dir itself.
+      if (!(await input.storage.exists(input.dataDir))) await input.storage.mkdir(input.dataDir);
       return new SQLiteSandboxLedger(join(input.dataDir, 'sandboxes.db'));
     })();
     return ledger;

@@ -27,13 +27,13 @@ export function EvolutionSection() {
       <SettingRow
         label="Eval mode"
         formName="evolution.evalMode"
-        help="dry stubs tool calls. sandbox needs the sandbox providers and is not available yet."
+        help="dry stubs tool calls. sandbox runs terminal and code tools in the personality's sandbox and stubs the rest; a run refuses unless that sandbox's attestation is strict."
       >
         <Form.Item name={['evolution', 'evalMode']} style={NONE}>
           <Select
             options={[
               { value: 'dry', label: 'dry' },
-              { value: 'sandbox', label: 'sandbox', disabled: true },
+              { value: 'sandbox', label: 'sandbox' },
             ]}
           />
         </Form.Item>

@@ -167,9 +167,14 @@ cat ~/.ethos/personalities/coder/toolset.yaml
 
 **The send says the win is from another context.** — The model or the eval files changed since the run. Run again.
 
+**`Sandbox evaluation refused for "x": ...`** — `evolution.evalMode` is `sandbox`, and the personality's commands do not run in a sandbox whose attestation is strict. The message names what is missing: no sandbox route (`execution.sandbox.for.<id>`), a partial attestation, or `execution.sandbox.workloads` without `evals`. Set `evolution.evalMode: dry` to run anyway. Scores from the two modes are never compared: the mode is part of the context hash (`contextPartsFor`, `packages/wiring/src/harness.ts`; `contextHash`, `extensions/harness-evolution/src/context-hash.ts`).
+
 ## Limits
 
-- Evaluation is a dry run: tools are not executed, so removing a tool can look better than it is. Sandbox mode is refused until the sandbox providers land (`evolutionGate`).
+- Evaluation is a dry run by default: tools are not executed, so removing a tool can look better than it is. `evolution.evalMode: sandbox` runs the built-in `terminal`, `run_code`, `run_tests` and `lint` for real, only in a sandbox whose attestation is strict; every other tool dispatched through the tool registry stays a stub (`applySandboxEval`, `packages/wiring/src/variant-sandbox.ts`). The built-in sandbox backend's attestation is partial today, so only a backend that itself attests strict (for example a plugin backend) can pass.
+- Sandbox mode builds one evaluation loop at the start of `climb` and `run`, including its MCP servers, and refuses after that build, before any run is recorded or any model is called.
+- The turn-end memory flush calls the memory tool directly rather than through the registry, so it is not stubbed. It writes into the read-only overlay, as in dry mode.
+- Sandbox compute is not counted in a variant's eval cost or in `evolution.maxCostUsdPerRun`. It is recorded in the sandbox ledger.
 - Running a search (`init`, `climb`, `run`) and `gc` are CLI only. The web Lineage tab shows results and offers send and restore. (Whether this stays a UI-parity exception is pending the owner's confirmation.)
 - `dedupeRate` is not recorded, and the rollback rate counts the current state of each promotion (`extensions/harness-evolution/src/metrics.ts` header).
 - Lesson and playbook conflicts are not shown in the inbox variant view.

@@ -87,6 +87,9 @@ export function devSandboxProvidersFromEnv(env: Record<string, string | undefine
 
 /** The dev fake's demo seed remote (no network: the fake's simulated git serves it). */
 export const DEV_FAKE_SEED_URL = 'https://fake-git.invalid/ethos/demo.git';
+/** The dev fake's state dir under the data dir (`state.json`, `upstream.log`). */
+export const DEV_FAKE_STATE_DIR = 'sandbox-fake';
+
 /** Its one commit. A 40-hex ref resolves to itself, so the drill needs no ref lookup. */
 export const DEV_FAKE_SEED_COMMIT = 'e7405000000000000000000000000000000000de';
 
@@ -96,13 +99,13 @@ export const DEV_FAKE_SEED_COMMIT = 'e7405000000000000000000000000000000000de';
  * drill reads to see which host received a proxied header; no value is ever written.
  */
 function fakeUpstreamLog(opts: BuiltinRegistration): (req: FakeUpstreamRequest) => void {
-  const path = join(opts.dataDir, 'sandbox-fake', 'upstream.log');
+  const path = join(opts.dataDir, DEV_FAKE_STATE_DIR, 'upstream.log');
   return (req) => {
     const headers = Object.entries(req.headers)
       .map(([k, v]) => `${k}=sha256:${createHash('sha256').update(v).digest('hex').slice(0, 16)}`)
       .join(' ');
     void (async () => {
-      await opts.storage.mkdir(join(opts.dataDir, 'sandbox-fake'));
+      await opts.storage.mkdir(join(opts.dataDir, DEV_FAKE_STATE_DIR));
       await opts.storage.append(path, `${req.host}${req.path} ${headers}\n`);
     })().catch(() => undefined);
   };

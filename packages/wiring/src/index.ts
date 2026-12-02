@@ -78,6 +78,7 @@ import {
 } from './summarizer-prompt';
 import type { WiringContext } from './types';
 import { createUsageMeter, type UsageMeter } from './usage-meter';
+import type { ExecRouted } from './variant-sandbox';
 
 // ---------------------------------------------------------------------------
 // Messaging gateway — send function type re-exported for callers
@@ -709,8 +710,11 @@ export interface CreateAgentLoopOptions extends JobAffinityOptions {
    * `Storage` does not police a raw path. What keeps a replay from PUBLISHING
    * is `RunOptions.dryRun` (X-D6), which is the runner's job to pass, not this
    * option's. Pinned by `./__tests__/replay-isolation.test.ts`.
+   *
+   * `sandboxStorage` (plan 05 H1): the sandbox runtime's own Storage, write-scoped to its
+   * bookkeeping (`sandboxBookkeepingStorage`, `./learning-replay.ts`). Absent → `storage`.
    */
-  replay?: { storage: Storage; session: SessionStore };
+  replay?: { storage: Storage; session: SessionStore; sandboxStorage?: Storage };
   /** Optional log sink for non-fatal warnings (e.g. Docker missing, skill
    *  skipped). Defaults to a no-op so the package stays headless. */
   logger?: Logger;
@@ -1673,6 +1677,9 @@ export interface CreateAgentLoopResult extends InitiativeResult {
    * shell tools under a host-local posture (S6 / D1(a)).
    */
   executionPostureFor: (personalityId: string | undefined) => ExecutionPosture | undefined;
+  /** The exec route a personality's terminal/code tools resolve in THIS build, and exactly those
+   *  tools; sandbox evaluation gates both (`applySandboxEval`, variant-sandbox.ts). */
+  execRouted: ExecRouted;
   /** The McpManager instance from tool composition. Pass to createWebApi so
    *  re-auth via the web UI hits the live manager and updates the tool registry. */
   mcpManager: McpManager;

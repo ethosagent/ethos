@@ -357,7 +357,8 @@ export async function buildInfrastructure(
   // Cloud sandbox providers (plan 08). The `fake` only under the dev flag (S5).
   const sandboxProviders = new DefaultSandboxProviderRegistry();
   const devProviders = opts.devSandboxProviders ?? [];
-  const { storage } = wiringCtx;
+  // A replay arm's overlay refuses every write; its runtime gets `replay.sandboxStorage` instead.
+  const storage = opts.replay?.sandboxStorage ?? wiringCtx.storage;
   registerBuiltinSandboxProviders(sandboxProviders, { devProviders, storage, dataDir });
   const sandboxRuntime = composeSandbox({
     sandbox: config.executionSandbox,
@@ -366,8 +367,10 @@ export async function buildInfrastructure(
     storage,
     secrets: config.secretsResolver ?? NO_SECRETS,
     logger: log,
-    // Managers (and so reapers) are built lazily, on a sandbox posture's first exec.
-    startReapers: true,
+    // Managers (and so reapers) are built lazily, on a sandbox posture's first exec. A replay arm
+    // is one-shot and starts none (a host process reaps the same `sandboxes.db`); same probe.
+    startReapers: !opts.replay,
+    probe: 'run',
     // Every lifecycle kind (created, restored, hibernated, destroyed, lost, seed), metadata only,
     // as a `sandbox.lifecycle` event (plan 08 Task 1.5.1; sandbox-lifecycle-event.ts).
     onEvent: (key, entry) =>
