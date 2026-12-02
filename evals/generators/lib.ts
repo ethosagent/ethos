@@ -27,15 +27,38 @@ export function taskYaml(opts: {
   image: string;
   checkerRun: string;
   checkerTimeout?: number;
+  checkerKind?: 'command' | 'files' | 'state' | 'answer' | 'rubric';
   budget?: { maxCostUsd: number; maxToolCalls: number };
+  rubricReason?: string;
 }): string {
   const budget = opts.budget ?? { maxCostUsd: 0.6, maxToolCalls: 60 };
   const checkerTimeout = opts.checkerTimeout ?? 120;
+  const checkerKind = opts.checkerKind ?? 'command';
   const promptBlock = opts.prompt
     .trimEnd()
     .split('\n')
     .map((l) => `    ${l}`)
     .join('\n');
+  const checkerRunBlock =
+    checkerKind === 'files' || checkerKind === 'state'
+      ? opts.checkerRun
+          .trimEnd()
+          .split('\n')
+          .map((l) => `    ${l}`)
+          .join('\n')
+      : checkerKind === 'answer'
+        ? opts.checkerRun.trim()
+        : opts.checkerRun;
+  const rubricLine =
+    opts.rubricReason !== undefined && opts.rubricReason.length > 0
+      ? `rubricReason: ${opts.rubricReason}\n`
+      : '';
+  const checkerRunYaml =
+    checkerKind === 'files' || checkerKind === 'state'
+      ? `run: |\n${checkerRunBlock}`
+      : checkerKind === 'answer'
+        ? `run: ${JSON.stringify(opts.checkerRun.trim())}`
+        : `run: ${checkerRunYamlScalar(checkerRunBlock, checkerKind)}`;
   return `${CANARY}
 schemaVersion: 1
 id: ${opts.id}
@@ -52,15 +75,25 @@ env:
   cpu: 1
   timeoutSec: 600
 checker:
-  kind: command
-  run: ${opts.checkerRun}
+  kind: ${checkerKind}
+  ${checkerRunYaml}
   timeoutSec: ${checkerTimeout}
 budget:
   maxCostUsd: ${budget.maxCostUsd}
   maxToolCalls: ${budget.maxToolCalls}
-source:
+${rubricLine}source:
   kind: templated
 `;
+}
+
+function checkerRunYamlScalar(run: string, kind: string): string {
+  if (kind === 'answer') {
+    return JSON.stringify(run);
+  }
+  if (run.includes('\n') || run.includes(':') || run.includes('#')) {
+    return `|\n    ${run.replace(/\n/g, '\n    ')}`;
+  }
+  return run;
 }
 
 export function writeFile(baseDir: string, rel: string, content: string): void {
