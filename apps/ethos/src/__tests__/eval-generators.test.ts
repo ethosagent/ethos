@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_GEN_SEED } from '../../../../evals/generators/lib';
 import { engineerTaskSpecs, generateEngineerBugs } from '../../../../evals/generators/engineer-bugs';
 import { generateResearcherCorpus, researcherTaskSpecs } from '../../../../evals/generators/researcher-corpus';
+import { generateCoachTasks, coachTaskSpecs } from '../../../../evals/generators/coach-tasks';
+import { generateOperatorTasks, operatorTaskSpecs } from '../../../../evals/generators/operator-tasks';
 import { generateReviewerDefects, reviewerTaskSpecs } from '../../../../evals/generators/reviewer-defects';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..');
@@ -17,6 +19,8 @@ const GENERATOR_SOURCES = [
   join(ROOT, 'evals/generators/engineer-bugs.ts'),
   join(ROOT, 'evals/generators/researcher-corpus.ts'),
   join(ROOT, 'evals/generators/reviewer-defects.ts'),
+  join(ROOT, 'evals/generators/operator-tasks.ts'),
+  join(ROOT, 'evals/generators/coach-tasks.ts'),
 ];
 
 async function treeBytes(dir: string): Promise<Map<string, Buffer>> {
@@ -135,6 +139,64 @@ describe('evals/generators', () => {
     try {
       generateReviewerDefects(tmp, SEED);
       for (const spec of reviewerTaskSpecs()) {
+        const a = await treeBytes(join(committed, spec.slug));
+        const b = await treeBytes(join(tmp, spec.slug));
+        expect(mapsEqual(a, b), spec.slug).toBe(true);
+      }
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('operator: same seed produces identical bytes in two temp dirs', async () => {
+    const a = await mkdtemp(join(tmpdir(), 'op-a-'));
+    const b = await mkdtemp(join(tmpdir(), 'op-b-'));
+    try {
+      generateOperatorTasks(a, SEED);
+      generateOperatorTasks(b, SEED);
+      expect(mapsEqual(await treeBytes(a), await treeBytes(b))).toBe(true);
+      expect(operatorTaskSpecs().length).toBe(160);
+    } finally {
+      await rm(a, { recursive: true, force: true });
+      await rm(b, { recursive: true, force: true });
+    }
+  });
+
+  it('operator committed gen-* dirs match seed 20261202 output', async () => {
+    const committed = join(ROOT, 'evals/suites/operator/tasks');
+    const tmp = await mkdtemp(join(tmpdir(), 'op-commit-'));
+    try {
+      generateOperatorTasks(tmp, SEED);
+      for (const spec of operatorTaskSpecs()) {
+        const a = await treeBytes(join(committed, spec.slug));
+        const b = await treeBytes(join(tmp, spec.slug));
+        expect(mapsEqual(a, b), spec.slug).toBe(true);
+      }
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('coach: same seed produces identical bytes in two temp dirs', async () => {
+    const a = await mkdtemp(join(tmpdir(), 'coach-a-'));
+    const b = await mkdtemp(join(tmpdir(), 'coach-b-'));
+    try {
+      generateCoachTasks(a, SEED);
+      generateCoachTasks(b, SEED);
+      expect(mapsEqual(await treeBytes(a), await treeBytes(b))).toBe(true);
+      expect(coachTaskSpecs(SEED).length).toBe(160);
+    } finally {
+      await rm(a, { recursive: true, force: true });
+      await rm(b, { recursive: true, force: true });
+    }
+  });
+
+  it('coach committed gen-* dirs match seed 20261202 output', async () => {
+    const committed = join(ROOT, 'evals/suites/coach/tasks');
+    const tmp = await mkdtemp(join(tmpdir(), 'coach-commit-'));
+    try {
+      generateCoachTasks(tmp, SEED);
+      for (const spec of coachTaskSpecs(SEED)) {
         const a = await treeBytes(join(committed, spec.slug));
         const b = await treeBytes(join(tmp, spec.slug));
         expect(mapsEqual(a, b), spec.slug).toBe(true);

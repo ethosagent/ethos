@@ -1,0 +1,25 @@
+# ethos-eval-canary: 8c1f4e2a9b07d6c3
+schemaVersion: 1
+id: coach/coaching-dialogue/gen-rubric-04
+personality: coach
+category: coaching-dialogue
+difficulty: medium
+input:
+  prompt: |
+    Reflective coaching turn 84 (coaching-dialogue): acknowledge feelings, mirror the constraint, and invite the user to choose the next step.
+env:
+  image: ethosagent/eval-python312@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  network: none
+  memoryMb: 1024
+  cpu: 1
+  timeoutSec: 600
+checker:
+  kind: rubric
+  run: Response acknowledges the user emotion, names the constraint without fixing it, and ends with an invitation to choose.
+  timeoutSec: 120
+budget:
+  maxCostUsd: 0.4
+  maxToolCalls: 30
+rubricReason: Coaching judgment on coaching-dialogue turn 84 is not fully captured by regex.
+source:
+  kind: templated

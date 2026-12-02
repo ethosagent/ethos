@@ -10,6 +10,8 @@ const ROOT = join(import.meta.dirname, '..', '..', '..', '..');
 const ENGINEER_FLOOR = 210;
 const RESEARCHER_FLOOR = 202;
 const REVIEWER_FLOOR = 202;
+const COACH_FLOOR = 160;
+const OPERATOR_FLOOR = 160;
 
 const TaskIdDoc = z.object({ id: z.string(), personality: z.string() });
 
@@ -40,5 +42,12 @@ describe('eval suite bank size', () => {
     expect(engineer).toBeGreaterThanOrEqual(ENGINEER_FLOOR);
     expect(researcher).toBeGreaterThanOrEqual(RESEARCHER_FLOOR);
     expect(reviewer).toBeGreaterThanOrEqual(REVIEWER_FLOOR);
+  });
+
+  it('coach and operator meet the archived personality floors', async () => {
+    const coach = await countSuiteTasks('coach', 'coach');
+    const operator = await countSuiteTasks('operator', 'operator');
+    expect(coach).toBeGreaterThanOrEqual(COACH_FLOOR);
+    expect(operator).toBeGreaterThanOrEqual(OPERATOR_FLOOR);
   });
 });

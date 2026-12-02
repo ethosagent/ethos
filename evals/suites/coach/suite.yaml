@@ -4,7 +4,7 @@ personality: coach
 version: "1"
 network: none
 executableFloor: 0.5
-executableFloorReason: Rubric-heavy coaching suite; executable structural checks stay at or below 50%.
+executableFloorReason: Rubric tasks are capped at half because coaching judgment is not fully executable.
 categories:
   - coaching-dialogue
   - options-framing

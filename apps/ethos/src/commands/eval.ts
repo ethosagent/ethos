@@ -1,3 +1,4 @@
+import { accessSync, constants as fsConstants } from 'node:fs';
 import { access, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseTasksJsonl } from '@ethosagent/batch-runner';
@@ -151,6 +152,11 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     return;
   }
 
+  if (sub === 'suite') {
+    await runEvalSuiteCommand(rest, json);
+    return;
+  }
+
   if (sub === 'validate') {
     await runEvalValidate(rest, json);
     return;
@@ -169,6 +175,7 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     console.log(
       '       ethos eval local [--model <id>] [--dataset evals/local] [--tier deep] [--json]',
     );
+    console.log('       ethos eval suite run <suite> [--json]');
     console.log('       ethos eval validate [<suite…|all>] [--write-lock] [--docker] [--json]');
     console.log('');
     console.log('Options (run):');
@@ -424,6 +431,70 @@ async function evolveAfter(
     candidateIds: result.candidateIds,
     replays,
   };
+}
+
+const ARCHIVED_EVAL_PERSONALITIES = new Set(['coach', 'operator']);
+
+function personalityInstallPath(dataDir: string, personalityId: string): string {
+  return join(dataDir, 'personalities', personalityId, 'SOUL.md');
+}
+
+/** D4 gate: refuse before loop/docker when archived personalities are missing (F5 runs the suite). */
+export function gateEvalSuiteRun(suiteId: string, dataDir: string): void {
+  if (!ARCHIVED_EVAL_PERSONALITIES.has(suiteId)) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: `eval suite run is not supported for suite "${suiteId}" in this release`,
+      action: 'Pass coach or operator, or wait for ethos eval suite run <id> in the full runner.',
+    });
+  }
+  const soulPath = personalityInstallPath(dataDir, suiteId);
+  let installed = false;
+  try {
+    accessSync(soulPath, fsConstants.R_OK);
+    installed = true;
+  } catch {
+    installed = false;
+  }
+  if (!installed) {
+    throw new EthosError({
+      code: 'PERSONALITY_NOT_FOUND',
+      cause: `personality "${suiteId}" is not installed (it is retired as a built-in)`,
+      action: `copy extensions/personalities/data/archived/${suiteId} to ~/.ethos/personalities/${suiteId}, or skip this suite`,
+    });
+  }
+  throw new EthosError({
+    code: 'INVALID_INPUT',
+    cause: 'suite execution is not wired yet',
+    action: 'Use ethos eval validate until suite run is implemented.',
+  });
+}
+
+async function runEvalSuiteCommand(args: string[], json: boolean): Promise<void> {
+  const sub = args[0] ?? '';
+  const rest = args.slice(1).filter((a) => a !== '--json');
+  if (sub !== 'run') {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: 'ethos eval suite requires a subcommand',
+      action: 'Usage: ethos eval suite run <coach|operator> [--json]',
+    });
+  }
+  const suiteId = rest[0] ?? '';
+  if (suiteId.length === 0) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: 'ethos eval suite run requires a suite id',
+      action: 'Usage: ethos eval suite run <coach|operator> [--json]',
+    });
+  }
+  try {
+    gateEvalSuiteRun(suiteId, ethosDir());
+  } catch (err) {
+    if (json) throw err;
+    console.error(`${c.red}${err instanceof Error ? err.message : String(err)}${c.reset}`);
+    process.exit(1);
+  }
 }
 
 async function findEvalRepoRoot(startDir: string): Promise<string> {
