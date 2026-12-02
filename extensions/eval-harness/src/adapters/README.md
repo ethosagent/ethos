@@ -157,3 +157,117 @@ Each simulation records a binary task reward (0/1) from `reward_basis` (database
 **Go** — text half-duplex τ² is integratable via a registered `HalfDuplexAgent` (or LiteLLM-backed endpoint) plus an adapter-owned MCP bridge for domain tools, with user simulator and pass^k pins documented in upstream v2.0.0.
 
 Voice, full 900-call `text-v1` cost, and MCP bridge implementation remain follow-on work, not blockers for a scoped text adapter spike.
+
+## AppWorld (Task E5 spike)
+
+Notes-only spike for a future public adapter. No adapter code in E5. Upstream is **[StonyBrookNLP/appworld](https://github.com/StonyBrookNLP/appworld)**.
+
+### Pinned upstream release
+
+| Item | Value |
+| --- | --- |
+| Git tag (latest release) | [`v0.1.3.post1`](https://github.com/StonyBrookNLP/appworld/releases/tag/v0.1.3.post1) |
+| Commit | `66ad8099e12188ece0d3fe45e661dbc01880813b` |
+| Paper / site | [appworld.dev](https://appworld.dev/) · [arXiv:2407.16064](https://arxiv.org/abs/2407.16064) |
+| Evaluator | [`src/appworld/evaluator.py`](https://github.com/StonyBrookNLP/appworld/blob/main/src/appworld/evaluator.py) |
+| CLI | [`src/appworld/cli.py`](https://github.com/StonyBrookNLP/appworld/blob/main/src/appworld/cli.py) (`appworld evaluate`, `appworld serve`) |
+| Terminal-agent guide | [`guides/evaluating_terminal_agents.md`](https://github.com/StonyBrookNLP/appworld/blob/main/guides/evaluating_terminal_agents.md) |
+
+Upstream notes that **`main` is ahead of v0.1.3.post1**; pin a tag for reproducibility but expect to re-spike before shipping. MCP + multi-server terminal flows landed after the last release tag.
+
+### How agent code reaches AppWorld APIs from inside our sandbox
+
+AppWorld exposes **457 HTTP FastAPI APIs** across simulated day-to-day apps. Agents never touch real external services; calls mutate in-memory/SQLite task databases. Two integration modes matter for Ethos:
+
+**A. In-process Python SDK (baseline agents, lowest hop count)**
+
+- `AppWorld(task_id=…)` loads task DB state and exposes `world.execute("<python>")`, which runs agent-authored code in an IPython shell ([README — execution shell](https://github.com/StonyBrookNLP/appworld/blob/main/README.md)).
+- By default the HTTP stack uses FastAPI **TestClient** (no listening server): `apis.spotify.…` / `requester.request(…)` simulate HTTP inside the same process ([README — serverless execution](https://github.com/StonyBrookNLP/appworld/blob/main/README.md)).
+- `world.execute` auto-persists DB checkpoints under `{APPWORLD_ROOT}/experiments/outputs/{experiment_name}/tasks/{task_id}/`.
+
+This path does **not** map cleanly to an Ethos AgentLoop in TypeScript unless the adapter subprocesses a Python driver.
+
+**B. Isolated sandbox / terminal agent (recommended for Ethos)**
+
+Documented for agents that only see `.` or a narrow workspace ([`guides/evaluating_terminal_agents.md`](https://github.com/StonyBrookNLP/appworld/blob/main/guides/evaluating_terminal_agents.md)):
+
+1. **Isolate data** — set `APPWORLD_ROOT` away from the agent cwd; `appworld download data --root $APPWORLD_ROOT`.
+2. **Start sidecar servers** (adapter-owned, not inside agent fs reach):
+
+   ```bash
+   appworld serve multiple \
+     --environment "--port 8000" \
+     --apis "--port 9000" \
+     --mcp "http --port 10000 --output-type content_only" \
+     --root $APPWORLD_ROOT
+   ```
+
+3. **Activate task state** — `POST /initialize` on the environment server with `task_id`, `remote_apis_url`, `remote_mcp_url` (one active task per API-server process; scale with additional port sets — see [`verify.py` parallel note](https://github.com/StonyBrookNLP/appworld/blob/main/src/appworld/verify.py)).
+4. **Agent → APIs** — point the Ethos loop’s MCP client at `http://localhost:10000/mcp/` (HTTP MCP). MCP tools are named like `amazon__show_product` and proxy to the API server ([README — MCP agent framework](https://github.com/StonyBrookNLP/appworld/blob/main/README.md)). Alternate: any MCP client (OpenAI Agents, SmolAgents, Claude/Codex via `mcp-remote`) on the same URL.
+5. **Persist outcome** — if the agent does **not** use `world.execute`, call `POST /save` on the environment server with `task_id` before grading ([terminal guide — save](https://github.com/StonyBrookNLP/appworld/blob/main/guides/evaluating_terminal_agents.md)).
+
+Ethos adapter scope: own the server lifecycle, task activation, and MCP endpoint URL injected into the run’s tool surface; keep benchmark data and gold tests outside the agent sandbox.
+
+### How `appworld evaluate` maps to per-task pass/fail
+
+**CLI (single task)**
+
+```bash
+appworld evaluate default --task-id "$TASK_ID" --root "$APPWORLD_ROOT"
+```
+
+- `default` = experiment name (outputs live under `experiments/outputs/default/`).
+- On `main`, `dataset_name` is optional when `--task-id` is set ([`cli.py` `evaluate`](https://github.com/StonyBrookNLP/appworld/blob/main/src/appworld/cli.py)).
+
+**CLI (dataset)**
+
+```bash
+appworld evaluate {experiment_name} {dataset_name} --root /path/to/appworld/root
+```
+
+**Per-task binary outcome (checker field)**
+
+`evaluate_task` runs DB-state unit tests from the task’s encrypted evaluation module and accumulates results in `TestTracker` ([`evaluator.py`](https://github.com/StonyBrookNLP/appworld/blob/main/src/appworld/evaluator.py)):
+
+| Field | Meaning |
+| --- | --- |
+| `success` | **Per-task pass** — `pass_count == num_tests` (`TestTracker.success`) |
+| `passes` / `failures` | Requirement-level assertions (`requirement`, `label` e.g. `no_op_fail` / `no_op_pass`) |
+| `difficulty` | 1–3 from task metadata |
+| `num_tests` | Expected test count |
+
+Aggregate metrics use `success` (legacy alias `passes_fully`) per task id for **task goal completion (tgc)**; scenario-level **sgc** groups tasks by generator id.
+
+**Artifacts Ethos should parse**
+
+| Path (relative to `APPWORLD_ROOT`) | Use |
+| --- | --- |
+| `experiments/outputs/{experiment}/evaluations/{dataset}.json` or `on_only_{task_id}.json` | Batch JSON: `individual[task_id].success` |
+| `experiments/outputs/{experiment}/tasks/{task_id}/evaluation/report.md` | Human-readable assertion trace |
+| `experiments/outputs/{experiment}/tasks/{task_id}/dbs/` | End-state DBs used for grading |
+
+Grading is **state-based** (final DB vs start + collateral-damage tests), not transcript-based. The agent must call `supervisor.complete_task` (via API/MCP) where required; missing `complete_task` fails relevant tests.
+
+### License
+
+Dual release per [README — License](https://github.com/StonyBrookNLP/appworld/blob/main/README.md) and [LICENSE](https://github.com/StonyBrookNLP/appworld/blob/main/LICENSE):
+
+| Portion | Format | Terms |
+| --- | --- | --- |
+| **Public** | Plain text in repo (CLI, evaluator shell, guides, tests of public code) | **Apache 2.0** |
+| **Protected** | Encrypted `.bundle` (app implementations, API docs/code, tasks, evaluation tests) | **Apache 2.0** plus **public redistribution (and derivatives) must stay encrypted**; training models and serving outputs are **not** redistribution |
+
+Operational requirements: `git lfs pull`, `appworld install` / `appworld download data` to decrypt bundles locally; do not publish decrypted bundle contents. Canary string documented for training-data filtering (`appworld:d17ac3f:…` in README). Contact authors if license blocks a deployment pattern.
+
+### How encrypted data is handled
+
+- Protected code and task data ship as **encrypted `.bundle` archives** (git-LFS on GitHub and in the pip wheel) to limit LLM training leakage ([README — Release Disclaimer](https://github.com/StonyBrookNLP/appworld/blob/main/README.md)).
+- Local install unpacks bundles via `appworld install --repo` (after LFS) or pip install hooks; inspection is local-only.
+- **Test splits**: `train` / `dev` include setup + solution + evaluation programs; `test_normal` / `test_challenge` ship **evaluation programs only** so agents can score at home without seeing official solutions ([README](https://github.com/StonyBrookNLP/appworld/blob/main/README.md)).
+- Evaluator compares agent-produced DB snapshots on disk under the experiment output tree to ground-truth tests inside bundles — Ethos never needs plaintext test sources in the agent sandbox, only the grading CLI against saved `dbs/`.
+
+### Go / No-go (E5)
+
+**Go** — AppWorld exposes a documented HTTP+MCP path for sandboxed external agents, deterministic `success` per task in evaluation JSON, and Apache-2.0-compatible local eval with acceptable operational cost (sidecar servers + isolated `APPWORLD_ROOT`).
+
+Follow-on adapter work: server orchestration per task/worker, mandatory `/save` before `appworld evaluate`, version pin vs fast-moving `main`, and compliance with bundle redistribution rules. Terminal-agent flow is explicitly **experimental** upstream; treat Docker/sidecar hardening as adapter scope, not a benchmark blocker.
