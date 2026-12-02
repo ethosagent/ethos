@@ -5,6 +5,7 @@
 // the same way an Expression candidate with no SOUL.md does: `replayCandidate`
 // lets it propagate rather than measuring against a wrong baseline.
 
+import { InMemorySessionStore } from '@ethosagent/core';
 import {
   emptyPlaybook,
   lessonIdFor,
@@ -16,11 +17,13 @@ import {
   playbooksDir,
   promote,
   readCandidate,
+  readReplayRun,
+  replayCandidate,
   serializePlaybook,
   submitCandidate,
 } from '@ethosagent/learning-inbox';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
-import { BoundaryError } from '@ethosagent/types';
+import { BoundaryError, type LLMProvider } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { shadowForCandidate } from '../learning-replay';
 
@@ -138,6 +141,40 @@ describe('R9 lesson shadow', () => {
     const overlay = new OverlayStorage(storage, shadow);
     expect(await overlay.read(PATH)).toBe(shadow.content);
     await expect(overlay.write(PATH, 'x')).rejects.toBeInstanceOf(BoundaryError);
+    expect(await storage.read(PATH)).toBe(liveBytes);
+  });
+
+  it('a real stale lesson is recorded as an incomplete replay and leaves pending_replay', async () => {
+    const { storage, liveBytes } = await liveStorage();
+    const c = await submitCandidate(storage, DATA, {
+      kind: 'lesson',
+      op: 'update',
+      personalityId: PID,
+      origin: 'nightly',
+      destination: PATH,
+      content: JSON.stringify({ add: [], remove: ['l-gone00000000'] }),
+    });
+    const { candidate, report } = await replayCandidate(
+      {
+        storage,
+        dataDir: DATA,
+        createArm: async () => {
+          throw new Error('no case should run');
+        },
+        newSession: () => new InMemorySessionStore(),
+        grader: {} as LLMProvider,
+        runOptions: { dryRun: true, temperature: 0 },
+        settings: { maxCases: 8, maxCostUsd: 0.5 },
+        shadowFor: (cand) => shadowForCandidate(cand, deps(storage)),
+      },
+      c.id,
+    );
+    expect(report).toMatchObject({ verdict: 'incomplete', stopReason: 'error', cases: [] });
+    expect(report.error).toMatch(/stale against the live playbook/);
+    expect(candidate.status).toBe('pending_review');
+    expect(await readReplayRun(storage, DATA, c.id, report.runId)).toMatchObject({
+      error: report.error,
+    });
     expect(await storage.read(PATH)).toBe(liveBytes);
   });
 });

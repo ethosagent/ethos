@@ -7,7 +7,13 @@ import { InMemoryStorage } from '@ethosagent/storage-fs';
 import type { LLMProvider } from '@ethosagent/types';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { replayCandidate } from '../replay';
-import { listCandidates, readCandidate, readReplayRun, submitCandidate } from '../store';
+import {
+  listCandidates,
+  listReplayRunIds,
+  readCandidate,
+  readReplayRun,
+  submitCandidate,
+} from '../store';
 
 const DATA = '/ethos';
 const PID = 'scout';
@@ -101,5 +107,20 @@ describe('replayCandidate when the shadow cannot be built', () => {
     expect(reports.find((r) => r.candidateId === bad.id)?.stopReason).toBe('error');
     expect(reports.find((r) => r.candidateId === good.id)?.stopReason).not.toBe('error');
     expect(await listCandidates(storage, DATA, { status: 'pending_replay' })).toEqual([]);
+  });
+
+  it('still rejects a non-dry-run replay: the safety guard is not swallowed', async () => {
+    const c = await submit('x');
+    await expect(
+      replayCandidate(
+        {
+          ...deps(async () => ({ path: '/ethos/skills/x.md', content: 'ok' })),
+          runOptions: { dryRun: false, temperature: 0 } as never,
+        },
+        c.id,
+      ),
+    ).rejects.toThrow(/dryRun/);
+    expect((await readCandidate(storage, DATA, c.id))?.status).toBe('pending_replay');
+    expect(await listReplayRunIds(storage, DATA, c.id)).toEqual([]);
   });
 });

@@ -641,28 +641,34 @@ export async function replayCandidate(
     pool = await listCases(storage, dataDir, current.personalityId);
   }
 
-  let report: ReplayReport;
+  // Only building the shadow is allowed to fail softly: a candidate that cannot be shadowed
+  // (stale or corrupt lesson, Expression with no SOUL.md) is an incomplete replay, so it leaves
+  // `pending_replay` and is not retried every night. `runReplay` stays OUTSIDE the try: its
+  // dry-run guard and any bug in it must fail loudly (pinned by replay-shadow-failure.test.ts).
+  let shadow: OverlayShadow | readonly OverlayShadow[] | null = null;
+  let shadowError: unknown = null;
   try {
-    report = await runReplay({
-      candidateId,
-      personalityId: current.personalityId,
-      shadow: await deps.shadowFor(current),
-      targetCases: targets,
-      regressionPool: pool,
-      createArm: deps.createArm,
-      newSession: deps.newSession,
-      grader: deps.grader,
-      runOptions: deps.runOptions,
-      maxCases: deps.settings.maxCases,
-      maxCostUsd: deps.settings.maxCostUsd,
-      now: deps.now,
-    });
+    shadow = await deps.shadowFor(current);
   } catch (err) {
-    // Only `shadowFor` can throw here (`runReplay` records arm errors on the report): a
-    // candidate that cannot be shadowed (stale or corrupt lesson, Expression with no SOUL.md)
-    // is an incomplete replay, so it leaves `pending_replay` and is not retried every night.
-    report = shadowFailureReport(candidateId, current.personalityId, err, deps);
+    shadowError = err;
   }
+  const report =
+    shadow === null
+      ? shadowFailureReport(candidateId, current.personalityId, shadowError, deps)
+      : await runReplay({
+          candidateId,
+          personalityId: current.personalityId,
+          shadow,
+          targetCases: targets,
+          regressionPool: pool,
+          createArm: deps.createArm,
+          newSession: deps.newSession,
+          grader: deps.grader,
+          runOptions: deps.runOptions,
+          maxCases: deps.settings.maxCases,
+          maxCostUsd: deps.settings.maxCostUsd,
+          now: deps.now,
+        });
   report.skipped.unshift(...missing);
 
   await writeReplayRun(storage, dataDir, candidateId, report.runId, report, deps.now);
