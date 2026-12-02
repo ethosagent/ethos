@@ -56,7 +56,9 @@ export {
   SuiteManifestSchema,
 } from './suite/schema';
 export {
+  checkSplitLock,
   type EvalSplit,
+  mergeSplitLock,
   splitOf,
 } from './suite/split';
 export type {

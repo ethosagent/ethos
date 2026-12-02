@@ -1,11 +1,14 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, readdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { parseTasksJsonl } from '@ethosagent/batch-runner';
 import { type EthosConfig, ethosDir } from '@ethosagent/config';
 import {
   aggregateByCategory,
+  checkSplitLock,
   type EscalationRecord,
   EvalRunner,
+  mergeSplitLock,
+  parseEvalTaskDocument,
   parseExpectedJsonl,
   type RepairEvent,
   summarizeEscalations,
@@ -144,6 +147,11 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     return;
   }
 
+  if (sub === 'validate') {
+    await runEvalValidate(rest, json);
+    return;
+  }
+
   if (sub !== 'run') {
     if (json) {
       writeJsonError(
@@ -157,6 +165,7 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     console.log(
       '       ethos eval local [--model <id>] [--dataset evals/local] [--tier deep] [--json]',
     );
+    console.log('       ethos eval validate [--write-lock] [--json]');
     console.log('');
     console.log('Options (run):');
     console.log('  --expected, -e   Path to expected outputs JSONL (required)');
@@ -411,6 +420,161 @@ async function evolveAfter(
     candidateIds: result.candidateIds,
     replays,
   };
+}
+
+async function findEvalRepoRoot(startDir: string): Promise<string> {
+  let dir = startDir;
+  for (;;) {
+    const lockPath = join(dir, 'evals', 'splits.lock.json');
+    try {
+      await access(lockPath);
+      return dir;
+    } catch {
+      const parent = dirname(dir);
+      if (parent === dir) {
+        throw new EthosError({
+          code: 'FILE_NOT_FOUND',
+          cause: `Could not find evals/splits.lock.json walking up from ${startDir}`,
+          action: 'Run from an Ethos repository checkout that contains evals/splits.lock.json.',
+        });
+      }
+      dir = parent;
+    }
+  }
+}
+
+async function discoverSuiteTaskIds(repoRoot: string): Promise<string[]> {
+  const suitesRoot = join(repoRoot, 'evals', 'suites');
+  const ids: string[] = [];
+
+  async function walk(dir: string): Promise<void> {
+    try {
+      await access(dir);
+    } catch {
+      return;
+    }
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const ent of entries) {
+      const p = join(dir, ent.name);
+      if (ent.isDirectory()) {
+        await walk(p);
+      } else if (ent.name === 'task.yaml') {
+        const content = await readFile(p, 'utf-8');
+        const parsed = parseEvalTaskDocument(content);
+        if (!parsed.success) {
+          throw new EthosError({
+            code: 'EVAL_INVALID_LINE',
+            cause: `${p}: ${parsed.error.issues.map((i) => i.message).join('; ')}`,
+            action: 'Fix the task.yaml schema violations listed above.',
+          });
+        }
+        ids.push(parsed.data.id);
+      }
+    }
+  }
+
+  await walk(suitesRoot);
+  return ids;
+}
+
+function parseLockObject(lockRaw: unknown, lockPath: string): Record<string, string> {
+  if (typeof lockRaw !== 'object' || lockRaw === null || Array.isArray(lockRaw)) {
+    throw new EthosError({
+      code: 'EVAL_INVALID_LINE',
+      cause: `${lockPath} must be a JSON object`,
+      action: 'Fix evals/splits.lock.json or regenerate with ethos eval validate --write-lock.',
+    });
+  }
+  const lock: Record<string, string> = {};
+  for (const [k, v] of Object.entries(lockRaw)) {
+    if (typeof v !== 'string') {
+      throw new EthosError({
+        code: 'EVAL_INVALID_LINE',
+        cause: `${lockPath} entry "${k}" must be a string`,
+        action: 'Fix evals/splits.lock.json or regenerate with ethos eval validate --write-lock.',
+      });
+    }
+    lock[k] = v;
+  }
+  return lock;
+}
+
+function parseValidateArgs(args: string[]): { writeLock: boolean } {
+  let writeLock = false;
+  for (const arg of args) {
+    if (arg === '--write-lock') {
+      writeLock = true;
+    } else if (arg.startsWith('-')) {
+      throw new EthosError({
+        code: 'INVALID_INPUT',
+        cause: `Unknown option: ${arg}`,
+        action: 'Usage: ethos eval validate [--write-lock] [--json]',
+      });
+    }
+  }
+  return { writeLock };
+}
+
+/** Scan suite task.yaml ids against evals/splits.lock.json; optional lock refresh. */
+export async function runEvalValidate(args: string[], json: boolean): Promise<void> {
+  const { writeLock } = parseValidateArgs(args.filter((a) => a !== '--json'));
+  const repoRoot = await findEvalRepoRoot(process.cwd());
+  const lockPath = join(repoRoot, 'evals', 'splits.lock.json');
+
+  let lockSrc: string;
+  try {
+    lockSrc = await readFile(lockPath, 'utf-8');
+  } catch {
+    throw new EthosError({
+      code: 'FILE_NOT_FOUND',
+      cause: `Cannot read ${lockPath}`,
+      action: 'Ensure evals/splits.lock.json exists in the repository.',
+    });
+  }
+
+  let lockRaw: unknown;
+  try {
+    lockRaw = JSON.parse(lockSrc);
+  } catch (err) {
+    throw new EthosError({
+      code: 'EVAL_INVALID_LINE',
+      cause: `Invalid JSON in ${lockPath}: ${err instanceof Error ? err.message : String(err)}`,
+      action: 'Fix evals/splits.lock.json or regenerate with ethos eval validate --write-lock.',
+    });
+  }
+  const lock = parseLockObject(lockRaw, lockPath);
+  const taskIds = await discoverSuiteTaskIds(repoRoot);
+
+  if (writeLock) {
+    const merged = mergeSplitLock(taskIds, lock);
+    await writeFile(lockPath, `${JSON.stringify(merged, null, 2)}\n`, 'utf-8');
+    if (json) {
+      writeJson({
+        ok: true,
+        mode: 'validate',
+        writeLock: true,
+        tasks: taskIds.length,
+        lockPath,
+      });
+      return;
+    }
+    console.log(`Updated ${lockPath} (${taskIds.length} suite task ids)`);
+    return;
+  }
+
+  const errors = checkSplitLock(taskIds, lock);
+  if (errors.length > 0) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: errors.join('\n'),
+      action:
+        'Run ethos eval validate --write-lock to add missing ids, or remove retired lock entries.',
+    });
+  }
+
+  if (json) {
+    writeJson({ ok: true, mode: 'validate', tasks: taskIds.length });
+  }
 }
 
 // ---------------------------------------------------------------------------
