@@ -28,6 +28,7 @@ Each row names the code that enforces it and the test that pins it. `src/__tests
 | A child loads as a valid personality | `packages/wiring/src/evolution.ts` | `createVariantChecks` | `packages/wiring/src/__tests__/variant-checks.test.ts` |
 | Evaluation never writes | `extensions/learning-inbox/src/overlay-storage.ts` | `OverlayStorage` | `extensions/learning-inbox/src/__tests__/overlay-storage.test.ts` |
 | Evaluation runs in isolation | `packages/wiring/src/evolution.ts` | `createVariantLoop` | `packages/wiring/src/__tests__/variant-isolation.test.ts` |
+| Sandbox mode runs only exec tools, only in a strictly attested sandbox | `packages/wiring/src/variant-sandbox.ts` | `sandboxEvalRefusal` | `packages/wiring/src/__tests__/variant-sandbox-mode.test.ts` |
 | The engine never writes live personality files | `extensions/harness-evolution/src/blobs.ts` | `VariantBlobs` | `extensions/harness-evolution/src/__tests__/no-live-writes.test.ts` |
 | Live changes only through the inbox | `extensions/learning-inbox/src/promote-variant.ts` | `promoteVariant` | `extensions/learning-inbox/src/__tests__/promote-variant.test.ts` |
 | A variant is never auto-promoted | `extensions/learning-inbox/src/auto-promotion.ts` | `autoPromotionDecision` | `extensions/learning-inbox/src/__tests__/auto-promotion-variant.test.ts` |
@@ -44,7 +45,7 @@ Each row names the code that enforces it and the test that pins it. `src/__tests
 
 ## Limitations
 
-- Dry-run evaluation: tools are not executed, so a toolset removal can look better than it is (sandbox mode needs the sandbox providers plan).
+- Dry-run evaluation (the default): tools are not executed, so a toolset removal can look better than it is. `evalMode: sandbox` runs `terminal`, `run_code`, `run_tests` and `lint` for real, only on a sandbox whose attestation is strict; every other tool stays a stub. Today's `SandboxExecutionBackend.attest()` is partial, so sandbox mode refuses with every built-in provider. Sandbox compute is not counted in the run budget.
 - No verifier yet: held-out wins need `evolution.heldout.minVerifiedShare: 0` and are reported "unverified".
 - `dedupeRate` is null: dedupe hits are not stored (`src/metrics.ts`).
 - A variant promote writes files one at a time, not atomically across files (`promoteVariant` retries converge per file; rollback refuses a live edit).

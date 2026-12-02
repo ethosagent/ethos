@@ -167,9 +167,12 @@ cat ~/.ethos/personalities/coder/toolset.yaml
 
 **The send says the win is from another context.** — The model or the eval files changed since the run. Run again.
 
+**`Sandbox evaluation refused for "x": ...`** — `evolution.evalMode` is `sandbox`, and the personality's commands do not run in a sandbox whose attestation is strict. The message names what is missing: no sandbox route (`execution.sandbox.for.<id>`), a partial attestation, or `execution.sandbox.workloads` without `evals`. Set `evolution.evalMode: dry` to run anyway. Scores from the two modes are never compared: the mode is part of the context hash.
+
 ## Limits
 
-- Evaluation is a dry run: tools are not executed, so removing a tool can look better than it is. Sandbox mode is refused until the sandbox providers land (`evolutionGate`).
+- Evaluation is a dry run by default: tools are not executed, so removing a tool can look better than it is. `evolution.evalMode: sandbox` runs `terminal`, `run_code`, `run_tests` and `lint` for real, only in a sandbox whose attestation is strict; every other tool stays a stub (`sandboxEvalRefusal`, `confineToSandbox`, `packages/wiring/src/variant-sandbox.ts`). No built-in sandbox provider attests strict today, so sandbox mode refuses with all of them.
+- Sandbox compute is not counted in a variant's eval cost or in `evolution.maxCostUsdPerRun`. It is recorded in the sandbox ledger.
 - Running a search (`init`, `climb`, `run`) and `gc` are CLI only. The web Lineage tab shows results and offers send and restore. (Whether this stays a UI-parity exception is pending the owner's confirmation.)
 - `dedupeRate` is not recorded, and the rollback rate counts the current state of each promotion (`extensions/harness-evolution/src/metrics.ts` header).
 - Lesson and playbook conflicts are not shown in the inbox variant view.

@@ -37,6 +37,7 @@ A `<variant>` is an id or any prefix of at least 6 characters. `--json` prints o
 | all | Built-in personalities are refused. | `evolutionGate` with `personalityKind` |
 | `run`, `climb` | One run per personality; a second names the holder's pid. | `acquireEvolutionLock`, `packages/wiring/src/evolution.ts` |
 | `run`, `climb` | Variants are scored in isolation; no live file is written. | `OverlayStorage`; `extensions/harness-evolution/src/__tests__/no-live-writes.test.ts` |
+| `run`, `climb` | With `evolution.evalMode: sandbox`, the first evaluation refuses unless the personality's exec route is a sandbox with a strict attestation; then only `terminal`, `run_code`, `run_tests` and `lint` run, all other tools are stubs. | `sandboxEvalRefusal`, `confineToSandbox` (`packages/wiring/src/variant-sandbox.ts`); `packages/wiring/src/__tests__/variant-sandbox-mode.test.ts` |
 | `send` | Refused without a recorded held-out win under today's model and suite. | `submitContender`, `extensions/harness-evolution/src/promotion.ts` |
 | `send`, `restore` | Only submit. Approval is `ethos learning approve <id> --override "<reason>"`, by a human. | `autoPromotionDecision`, `extensions/learning-inbox/src/auto-promotion.ts` |
 | `gc` | Removes only unreferenced blobs older than 10 minutes; `--apply` refuses while any evolution run lock is held. | `collectBlobs` (`packages/wiring/src/harness-gc.ts`), `Harness.gc` (`packages/wiring/src/harness.ts`); `packages/wiring/src/__tests__/harness-gc.test.ts` |

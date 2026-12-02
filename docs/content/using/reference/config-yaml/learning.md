@@ -95,7 +95,7 @@ Harness evolution: a search over a personality's own SOUL.md, toolset and config
 |---|---|---|---|
 | `evolution.enabled` | boolean | `false` | Turns harness evolution on. While `false`, `ethos harness` commands refuse with `CONFIG_INVALID` (`evolutionGate`, `packages/wiring/src/harness.ts`). Must be the literal `true` or `false`. |
 | `evolution.personalities` | comma-separated ids | none | The personalities that take part. An id not listed is refused by `evolutionGate`. Built-in personalities are refused even when listed (`evolutionGate` with `personalityKind`, the registry's `builtin` flag that `requireMutable` also reads). |
-| `evolution.evalMode` | `dry` or `sandbox` | `dry` | How a variant is run. `dry` stubs tool execution. `sandbox` is refused until a sandbox backend is attested (`evolutionGate`). |
+| `evolution.evalMode` | `dry` or `sandbox` | `dry` | How a variant is run. `dry` stubs tool execution. `sandbox` runs `terminal`, `run_code`, `run_tests` and `lint` in the personality's sandbox and stubs the rest; a run refuses unless that sandbox's attestation is strict (`sandboxEvalRefusal`, `packages/wiring/src/variant-sandbox.ts`). No built-in provider attests strict today. |
 | `evolution.mutatorModel` | string | blank | Model alias or role that proposes mutations. Blank uses the default model. |
 | `evolution.maxGenerations` | integer ≥ 1 | `5` | Generations one run searches. |
 | `evolution.childrenPerGeneration` | integer ≥ 1 | `2` | Variants proposed per generation. |
