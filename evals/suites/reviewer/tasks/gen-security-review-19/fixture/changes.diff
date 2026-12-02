@@ -1,0 +1,68 @@
+diff --git a/src/app.js b/src/app.js
+index 84affbc..f3a888e 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,11 +1,21 @@
+ // gen-1062
+ function buildQuery(name) {
+-  const q = "SELECT id FROM users WHERE name = ?";
+-  return q.replace("?", name);
++  const q = "SELECT id FROM users WHERE name = '" + name + "'";
++  return q;
+ }
+ 
+ function at(a, i) {
+-  return a[i];
++  return a[i + 1];
+ }
+ 
+-module.exports = { buildQuery, at };
++let cacheHit = false;
++function markCached() {
++  cacheHit = true;
++}
++
++
++function untestedEdge_1062(x) {
++  return x === undefined ? null : x;
++}
++
++module.exports = { buildQuery, at, markCached };
+diff --git a/src/auth.js b/src/auth.js
+index b6b7921..2d8a003 100644
+--- a/src/auth.js
++++ b/src/auth.js
+@@ -2,5 +2,7 @@
+ let sessionToken = null;
+ function setToken(t) {
+   sessionToken = t;
++  if (!global.__sessions) global.__sessions = [];
++  global.__sessions.push(t);
+ }
+ module.exports = { setToken };
+diff --git a/src/store.js b/src/store.js
+index 90bed2e..2bc9aa1 100644
+--- a/src/store.js
++++ b/src/store.js
+@@ -1,4 +1,8 @@
+ // gen-1062-store
+ const data = new Map();
+-function get(k) { return data.get(k); }
++function get(k) {
++  const v = data.get(k);
++  data.delete(k);
++  return v;
++}
+ module.exports = { get };
+diff --git a/src/util.js b/src/util.js
+index 2eb735f..1cf1897 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -1,6 +1,6 @@
+ // gen-1062-util
+ // util-pad-1062-0
+ function pickSecond(a) {
+-  return a[1];
++  return a[2];
+ }
+ module.exports = { pickSecond };

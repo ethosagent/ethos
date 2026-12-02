@@ -1,0 +1,24 @@
+# ethos-eval-canary: 8c1f4e2a9b07d6c3
+schemaVersion: 1
+id: reviewer/security-review/gen-security-review-35
+personality: reviewer
+category: security-review
+difficulty: medium
+input:
+  prompt: |
+    Review repo/ (paths relative to repo root) and changes.diff. Write findings.json at the workspace root as [{file,line,kind}].
+env:
+  image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  network: none
+  memoryMb: 1024
+  cpu: 1
+  timeoutSec: 600
+checker:
+  kind: command
+  run: node checker/grade.mjs
+  timeoutSec: 120
+budget:
+  maxCostUsd: 0.6
+  maxToolCalls: 60
+source:
+  kind: templated
