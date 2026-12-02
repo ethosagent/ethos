@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+import type { LoadedBank, LoadedTask } from '../suite/loader';
+import type { EvalTask, SuiteManifest } from '../suite/schema';
+import { type CheckerRunner, EVAL_CANARY_LINE, validateSuite } from '../suite/validate';
+
+const DIGEST =
+  'ghcr.io/ethos/eval@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+
+function baseManifest(
+  id: string,
+  checker: EvalTask['checker'],
+  overrides?: Partial<EvalTask>,
+): EvalTask {
+  const [personality, category] = id.split('/');
+  return {
+    schemaVersion: 1,
+    id,
+    personality: personality ?? 'engineer',
+    category: category ?? 'bugfix',
+    difficulty: 'easy',
+    input: { prompt: 'work' },
+    env: {
+      image: DIGEST,
+      network: 'none',
+      memoryMb: 512,
+      cpu: 1,
+      timeoutSec: 60,
+    },
+    checker,
+    budget: { maxCostUsd: 0.1, maxToolCalls: 5 },
+    source: { kind: 'authored' },
+    ...overrides,
+  };
+}
+
+function suiteManifest(id = 'demo'): SuiteManifest {
+  return {
+    id,
+    personality: 'engineer',
+    version: '1',
+    categories: ['bugfix'],
+    network: 'none',
+    defaults: {
+      timeoutSec: 300,
+      image: DIGEST,
+      budget: { maxCostUsd: 0.5, maxToolCalls: 30 },
+    },
+  };
+}
+
+function loadedTask(
+  id: string,
+  checker: EvalTask['checker'],
+  opts?: { rubricReason?: string; hasSolution?: boolean; source?: EvalTask['source'] },
+): LoadedTask {
+  const extra: Partial<EvalTask> = {};
+  if (opts?.rubricReason !== undefined) extra.rubricReason = opts.rubricReason;
+  if (opts?.source !== undefined) extra.source = opts.source;
+  const manifest = baseManifest(id, checker, extra);
+  return {
+    manifest,
+    dir: `tasks/${id.split('/')[2]}`,
+    split: 'train',
+    hasChecker: true,
+    hasSolution: opts?.hasSolution ?? true,
+    taskYaml: `${EVAL_CANARY_LINE}\nschemaVersion: 1\n`,
+  };
+}
+
+function bank(tasks: LoadedTask[], manifest?: SuiteManifest): LoadedBank {
+  return { suites: [{ manifest: manifest ?? suiteManifest(), tasks }], errors: [] };
+}
+
+describe('validateSuite', () => {
+  it('fails when fewer than 80% of tasks have a non-rubric checker', async () => {
+    const tasks = [
+      loadedTask('engineer/bugfix/a', { kind: 'command', run: 'true' }),
+      loadedTask('engineer/bugfix/b', { kind: 'command', run: 'true' }),
+      loadedTask(
+        'engineer/bugfix/c',
+        { kind: 'rubric', run: '{}' },
+        { rubricReason: 'judge prose' },
+      ),
+      loadedTask(
+        'engineer/bugfix/d',
+        { kind: 'rubric', run: '{}' },
+        { rubricReason: 'judge prose' },
+      ),
+    ];
+    const result = await validateSuite(bank(tasks), { builtin: true });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes('80%'))).toBe(true);
+  });
+
+  it('respects suite executableFloor below the default', async () => {
+    const tasks = [
+      loadedTask('engineer/bugfix/a', { kind: 'command', run: 'true' }),
+      loadedTask('engineer/bugfix/b', { kind: 'rubric', run: '{}' }, { rubricReason: 'ok' }),
+      loadedTask('engineer/bugfix/c', { kind: 'rubric', run: '{}' }, { rubricReason: 'ok' }),
+    ];
+    const manifest = {
+      ...suiteManifest('coach'),
+      executableFloor: 0.3,
+      executableFloorReason: 'rubric-heavy',
+    };
+    const result = await validateSuite(bank(tasks, manifest), { builtin: true });
+    expect(result.ok).toBe(true);
+  });
+
+  it('fails rubric-only tasks without rubricReason', async () => {
+    const tasks = [loadedTask('engineer/bugfix/r', { kind: 'rubric', run: '{}' })];
+    const result = await validateSuite(bank(tasks), { builtin: false });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes('rubricReason'))).toBe(true);
+  });
+
+  it('fails authored tasks without solution/', async () => {
+    const tasks = [
+      loadedTask('engineer/bugfix/ns', { kind: 'command', run: 'true' }, { hasSolution: false }),
+    ];
+    const result = await validateSuite(bank(tasks), { builtin: false });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes('solution'))).toBe(true);
+  });
+
+  it('flags trivially passable when checker passes on fixture', async () => {
+    const tasks = [loadedTask('engineer/bugfix/t', { kind: 'command', run: 'true' })];
+    const checker: CheckerRunner = {
+      run(_task, mode) {
+        return Promise.resolve({ pass: mode === 'fixture' });
+      },
+    };
+    const result = await validateSuite(bank(tasks), { builtin: false, docker: true, checker });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes('trivially passable'))).toBe(true);
+  });
+
+  it('flags broken checker when solution does not pass', async () => {
+    const tasks = [loadedTask('engineer/bugfix/b', { kind: 'command', run: 'true' })];
+    const checker: CheckerRunner = {
+      run(_task, mode) {
+        return Promise.resolve({ pass: false });
+      },
+    };
+    const result = await validateSuite(bank(tasks), { builtin: false, docker: true, checker });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes('broken checker'))).toBe(true);
+  });
+
+  it('fails built-in suites when task.yaml lacks the canary line', async () => {
+    const task = loadedTask('engineer/bugfix/c', { kind: 'command', run: 'true' });
+    task.taskYaml = 'schemaVersion: 1\n';
+    const result = await validateSuite(bank([task]), { builtin: true });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes('canary'))).toBe(true);
+  });
+
+  it('treats checker.all with a non-rubric kind as executable', async () => {
+    const tasks = [
+      loadedTask('engineer/bugfix/m', {
+        all: [
+          { kind: 'rubric', run: '{}' },
+          { kind: 'answer', run: '{}' },
+        ],
+      }),
+    ];
+    const result = await validateSuite(bank(tasks), { builtin: false });
+    expect(result.errors.some((e) => e.includes('rubricReason'))).toBe(false);
+  });
+});

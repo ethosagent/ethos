@@ -120,6 +120,8 @@ export const SuiteManifestSchema = z
         budget: BudgetSchema,
       })
       .strict(),
+    executableFloor: z.number().min(0).max(1).optional(),
+    executableFloorReason: z.string().optional(),
   })
   .strict();
 

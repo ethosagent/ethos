@@ -18,6 +18,7 @@ export interface LoadedTask {
   split: EvalSplit;
   hasChecker: boolean;
   hasSolution: boolean;
+  taskYaml: string;
 }
 
 export interface LoadError {
@@ -199,6 +200,7 @@ export function legacyJsonlSuite(tasksJsonl: string, expectedJsonl: string): Loa
       split: splitOf(evalTask.id),
       hasChecker: true,
       hasSolution: false,
+      taskYaml: '',
     });
   }
 
@@ -288,6 +290,7 @@ export async function loadSuite(
       split,
       hasChecker,
       hasSolution,
+      taskYaml,
     });
   }
 

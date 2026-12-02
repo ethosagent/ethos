@@ -906,8 +906,10 @@
       "CalibrationSite": "type",
       "CaseResult": "type",
       "CategoryStat": "type",
+      "CheckerRunner": "type",
       "DecisionCalibrationInput": "type",
       "DecisionCalibrationReport": "type",
+      "EVAL_CANARY_LINE": "value",
       "EscalationRecord": "type",
       "EscalationSummary": "type",
       "EvalExpected": "type",
@@ -955,7 +957,8 @@
       "splitOf": "value",
       "summarizeEscalations": "value",
       "summarizeRepairs": "value",
-      "toolCalledScorer": "value"
+      "toolCalledScorer": "value",
+      "validateSuite": "value"
     }
   },
   "@ethosagent/execution-coding-agents": {

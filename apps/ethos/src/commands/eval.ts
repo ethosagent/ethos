@@ -7,12 +7,15 @@ import {
   checkSplitLock,
   type EscalationRecord,
   EvalRunner,
+  type LoadedBank,
+  loadSuite,
   mergeSplitLock,
   parseEvalTaskDocument,
   parseExpectedJsonl,
   type RepairEvent,
   summarizeEscalations,
   summarizeRepairs,
+  validateSuite,
 } from '@ethosagent/eval-harness';
 import { SQLiteObservabilityStore } from '@ethosagent/observability-sqlite';
 import {
@@ -21,6 +24,7 @@ import {
   SkillEvolver,
   skillEvolutionEvolveOptions,
 } from '@ethosagent/skill-evolver';
+import { FsStorage } from '@ethosagent/storage-fs';
 import { EthosError, type ModelTierName } from '@ethosagent/types';
 import { learningSubmitPort, type UsageMeter, withUsageMeter } from '@ethosagent/wiring';
 import { sayFor, writeJson, writeJsonError } from '../json-output';
@@ -165,7 +169,7 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     console.log(
       '       ethos eval local [--model <id>] [--dataset evals/local] [--tier deep] [--json]',
     );
-    console.log('       ethos eval validate [--write-lock] [--json]');
+    console.log('       ethos eval validate [<suite…|all>] [--write-lock] [--docker] [--json]');
     console.log('');
     console.log('Options (run):');
     console.log('  --expected, -e   Path to expected outputs JSONL (required)');
@@ -499,20 +503,47 @@ function parseLockObject(lockRaw: unknown, lockPath: string): Record<string, str
   return lock;
 }
 
-function parseValidateArgs(args: string[]): { writeLock: boolean } {
+function parseValidateArgs(args: string[]): {
+  writeLock: boolean;
+  docker: boolean;
+  suiteIds: string[];
+} {
   let writeLock = false;
+  let docker = false;
+  const suiteIds: string[] = [];
   for (const arg of args) {
     if (arg === '--write-lock') {
       writeLock = true;
+    } else if (arg === '--docker') {
+      docker = true;
     } else if (arg.startsWith('-')) {
       throw new EthosError({
         code: 'INVALID_INPUT',
         cause: `Unknown option: ${arg}`,
-        action: 'Usage: ethos eval validate [--write-lock] [--json]',
+        action: 'Usage: ethos eval validate [<suite…|all>] [--write-lock] [--docker] [--json]',
       });
+    } else {
+      suiteIds.push(arg);
     }
   }
-  return { writeLock };
+  return { writeLock, docker, suiteIds };
+}
+
+async function listBuiltinSuiteIds(repoRoot: string, requested: string[]): Promise<string[]> {
+  const suitesRoot = join(repoRoot, 'evals', 'suites');
+  if (requested.length === 0 || requested.includes('all')) {
+    let entries: Awaited<ReturnType<typeof readdir>>;
+    try {
+      entries = await readdir(suitesRoot, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    return entries
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b));
+  }
+  return [...requested].sort((a, b) => a.localeCompare(b));
 }
 
 /** Merge missing ids, then refuse when the lock is still dirty (retired keys or wrong splits). */
@@ -535,7 +566,16 @@ export function prepareSplitLockWrite(
 
 /** Scan suite task.yaml ids against evals/splits.lock.json; optional lock refresh. */
 export async function runEvalValidate(args: string[], json: boolean): Promise<void> {
-  const { writeLock } = parseValidateArgs(args.filter((a) => a !== '--json'));
+  const { writeLock, docker, suiteIds } = parseValidateArgs(args.filter((a) => a !== '--json'));
+
+  if (docker) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: 'checker runner is not wired',
+      action: 'omit --docker to run schema and lint only',
+    });
+  }
+
   const repoRoot = await findEvalRepoRoot(process.cwd());
   const lockPath = join(repoRoot, 'evals', 'splits.lock.json');
 
@@ -580,7 +620,19 @@ export async function runEvalValidate(args: string[], json: boolean): Promise<vo
     return;
   }
 
-  const errors = checkSplitLock(taskIds, lock);
+  const splitErrors = checkSplitLock(taskIds, lock);
+
+  const builtinSuiteIds = await listBuiltinSuiteIds(repoRoot, suiteIds);
+  const storage = new FsStorage(join(repoRoot, 'evals'));
+  const bank: LoadedBank = { suites: [], errors: [] };
+  for (const suiteId of builtinSuiteIds) {
+    const loaded = await loadSuite({ kind: 'dir', root: 'suites', storage }, suiteId);
+    bank.suites.push(...loaded.suites);
+    bank.errors.push(...loaded.errors);
+  }
+
+  const lint = await validateSuite(bank, { builtin: true, docker: false });
+  const errors = [...splitErrors, ...lint.errors];
   if (errors.length > 0) {
     throw new EthosError({
       code: 'INVALID_INPUT',
@@ -591,7 +643,12 @@ export async function runEvalValidate(args: string[], json: boolean): Promise<vo
   }
 
   if (json) {
-    writeJson({ ok: true, mode: 'validate', tasks: taskIds.length });
+    writeJson({
+      ok: true,
+      mode: 'validate',
+      tasks: taskIds.length,
+      suites: builtinSuiteIds.length,
+    });
   }
 }
 

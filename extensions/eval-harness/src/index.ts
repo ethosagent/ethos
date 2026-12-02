@@ -61,6 +61,11 @@ export {
   mergeSplitLock,
   splitOf,
 } from './suite/split';
+export {
+  type CheckerRunner,
+  EVAL_CANARY_LINE,
+  validateSuite,
+} from './suite/validate';
 export type {
   EvalExpected,
   EvalLoopRunOptions,
