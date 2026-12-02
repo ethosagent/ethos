@@ -1,9 +1,20 @@
+export { tokenJaccard, tokenSet } from './similarity';
 export {
   EXPERIENCE_DB_RELATIVE,
   experienceDbPath,
   labelId,
   SQLiteExperienceStore,
 } from './store';
+export type { TextSignalMatch } from './text-signals';
+export {
+  APPROVAL_CONFIDENCE,
+  CORRECTION_CONFIDENCE,
+  correctionKey,
+  detectApproval,
+  detectCorrection,
+  detectReversal,
+  REVERSAL_CONFIDENCE,
+} from './text-signals';
 export type {
   CorrectionRecord,
   CounterUpdate,

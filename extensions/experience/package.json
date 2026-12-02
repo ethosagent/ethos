@@ -16,6 +16,7 @@
     "test": "cd ../.. && vitest run extensions/experience"
   },
   "dependencies": {
+    "@ethosagent/safety-redact": "workspace:*",
     "@ethosagent/sqlite": "workspace:*"
   }
 }
