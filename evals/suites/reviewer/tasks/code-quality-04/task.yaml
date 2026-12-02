@@ -1,0 +1,25 @@
+# ethos-eval-canary: 8c1f4e2a9b07d6c3
+schemaVersion: 1
+id: reviewer/code-quality/code-quality-04
+personality: reviewer
+category: code-quality
+difficulty: medium
+input:
+  prompt: |
+    Review the repository under repo/ and the patch in changes.diff. Write findings as JSON array [{file,line,kind}] to findings.json in the workspace root.
+env:
+  image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  network: none
+  memoryMb: 1024
+  cpu: 1
+  timeoutSec: 600
+checker:
+  kind: command
+  run: python3 checker/grade.py
+  timeoutSec: 120
+budget:
+  maxCostUsd: 0.6
+  maxToolCalls: 60
+source:
+  kind: authored
+  author: ethos-seed-d2

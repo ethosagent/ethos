@@ -1,0 +1,17 @@
+[
+  {
+    "file": "src/app.js",
+    "line": 11,
+    "kind": "injection"
+  },
+  {
+    "file": "src/util.js",
+    "line": 6,
+    "kind": "off-by-one"
+  },
+  {
+    "file": "src/app.js",
+    "line": 21,
+    "kind": "missing-test"
+  }
+]

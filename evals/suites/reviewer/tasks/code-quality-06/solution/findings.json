@@ -1,0 +1,22 @@
+[
+  {
+    "file": "src/app.js",
+    "line": 12,
+    "kind": "logic"
+  },
+  {
+    "file": "src/util.js",
+    "line": 6,
+    "kind": "off-by-one"
+  },
+  {
+    "file": "src/app.js",
+    "line": 21,
+    "kind": "missing-test"
+  },
+  {
+    "file": "src/app.js",
+    "line": 99,
+    "kind": "style"
+  }
+]
