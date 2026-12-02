@@ -76,8 +76,8 @@ export interface WalStoreRecord {
 }
 
 /**
- * Every WAL store in the repo. 21 pragma sites across 20 modules, resolving to
- * 16 distinct database files — `sessions.db` has FIVE tenants sharing one file
+ * Every WAL store in the repo. 28 pragma sites across 21 modules, resolving to
+ * 22 distinct database files — `sessions.db` has FIVE tenants sharing one file
  * and `pairing.db` is opened from two commands.
  *
  * Five, not four, and the difference is that tenants are not modules:
@@ -112,6 +112,14 @@ export const WAL_STORES: readonly WalStoreRecord[] = [
     database: 'dashboards.db',
     scope: 'state',
     reason: 'Operator-authored dashboards; nothing else can reconstruct them.',
+  },
+  {
+    source: 'extensions/eval-store/src/index.ts',
+    sites: 1,
+    database: 'evals/evals.db',
+    scope: 'state',
+    reason:
+      'Eval run history, scores and regression alerts; trend and nightly compare depend on it surviving a move.',
   },
   {
     source: 'extensions/goal-store/src/index.ts',
