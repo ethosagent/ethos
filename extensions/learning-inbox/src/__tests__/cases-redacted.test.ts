@@ -10,7 +10,6 @@ import {
   caseFromSessionTurn,
   freezeCase,
   listCases,
-  redactCaseText,
 } from '../cases';
 import { MAX_CRITERIA_PER_CASE } from '../limits';
 import { casePath } from '../paths';
