@@ -52,6 +52,6 @@ describe('Modal egress matrix', () => {
     open: 'run', // the IPv4 space minus the metadata floor (`networkFor`, src/map.ts)
     hosts: 'run',
     cidrs: 'run',
-    openHostDeny: 'refuse', // a hostname cannot be carved out of a CIDR allowlist
+    openHostDeny: 'run', // egressPlan blocks it (egressDeny 'cidr'): enforced block-all
   });
 });

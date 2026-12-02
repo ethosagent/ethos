@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { egressPlan } from '@ethosagent/execution-sandbox';
 import { SandboxProviderError } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import {
@@ -33,6 +34,7 @@ describe('agentcoreCapabilities', () => {
       snapshotTtlMs: null,
       snapshot: false,
       egress: 'onoff',
+      egressDeny: 'none',
       egressLive: false,
       stdin: false,
       ports: 'none',
@@ -219,5 +221,14 @@ describe('toProviderError', () => {
   it('keeps a SandboxProviderError as is', () => {
     const e = new SandboxProviderError('busy', true, 'x');
     expect(toProviderError(e)).toBe(e);
+  });
+});
+
+describe('agentcoreCapabilities egressDeny (E1)', () => {
+  it("declares egressDeny 'none', so a hostname deny downgrades at plan time", () => {
+    const caps = agentcoreCapabilities({ region: undefined, mount: false });
+    expect(caps.egressDeny).toBe('none');
+    const plan = egressPlan({ allow: ['*'], deny: ['x.com'] }, caps);
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
   });
 });

@@ -28,3 +28,12 @@ for (const mode of ['memory', 'filesystem', 'none'] as const) {
     `fake mode=${mode} credentialProxy`,
   );
 }
+
+// Sandbox closeout T10: `snapshot-delete-idempotent` and `restore-applies-changed-egress`.
+for (const mode of ['memory', 'filesystem'] as const) {
+  runSandboxProviderConformance(
+    fakeFactory({ mode, snapshot: true, deleteSnapshot: true, credentialProxy: true }),
+    { live: false, fakeNetwork: true },
+    `fake mode=${mode} deleteSnapshot fakeNetwork`,
+  );
+}

@@ -27,7 +27,7 @@ This page is the RFC for a contract that makes a vendor one thin adapter
 instead. ARCHITECTURE.md §VI classifies "adding a new contract type" as a
 **Structural** amendment: unanimous maintainer agreement, an RFC, a validator
 update in the same PR, and a migration note. The plan behind it is
-`plan/phases/08-sandbox-providers.md` (decisions S2 and S3, Task 0.1).
+`plan/completed/08-sandbox-providers.md` (decisions S2 and S3, Task 0.1).
 
 **Status: approved by the maintainer 2026-11-29** (plan 08, decision N1).
 The decision record is
@@ -81,7 +81,7 @@ The amendment changes ARCHITECTURE.md in three places:
 
 `packages/types/src/__tests__/sandbox-provider-method-count.test.ts` lands
 in the same change as the type. It scans the interface bodies in the source,
-asserts the ten required methods, the four optional ones and the sixteen
+asserts the ten required methods, the six optional ones and the sixteen
 capability fields, and cross-checks all three lists against the §IX entry. A
 method added to the source without the manifest, or the other way round,
 fails on both halves.

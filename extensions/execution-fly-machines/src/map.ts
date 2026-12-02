@@ -60,6 +60,7 @@ export function flyCapabilities(): SandboxCapabilities {
     snapshotTtlMs: null,
     snapshot: false,
     egress: 'none',
+    egressDeny: 'none',
     egressLive: false,
     stdin: true,
     ports: 'none',

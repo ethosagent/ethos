@@ -2,8 +2,8 @@
 // options, egress plan -> network options, hibernate mode -> pause mode, and
 // SDK error -> SandboxProviderError.
 
-import { egressPlan } from '@ethosagent/execution-sandbox';
-import { SandboxProviderError, type SandboxSpec } from '@ethosagent/types';
+import { egressPlan, METADATA_DENY } from '@ethosagent/execution-sandbox';
+import { type EgressPlan, SandboxProviderError, type SandboxSpec } from '@ethosagent/types';
 import { ALL_TRAFFIC } from 'e2b';
 import { describe, expect, it } from 'vitest';
 import {
@@ -11,6 +11,7 @@ import {
   E2B_ALL_TRAFFIC,
   e2bCapabilities,
   networkFor,
+  networkUpdateFor,
   pauseModeFor,
   toProviderError,
 } from '../map';
@@ -106,6 +107,137 @@ describe('networkFor', () => {
   });
 });
 
+describe('a mixed allowlist keeps its CIDRs (rule E1: never narrow silently)', () => {
+  const mixed = egressPlan(
+    { allow: ['github.com', '10.1.0.0/16'] },
+    e2bCapabilities({ domain: true }),
+  );
+
+  it('egressPlan honours it as allowHosts with cidrs', () => {
+    expect(mixed.mode).toBe('allowHosts');
+    expect(mixed.honoured).toBe(true);
+    expect(mixed.cidrs).toEqual(['10.1.0.0/16']);
+  });
+
+  it('networkFor sends hosts and CIDRs in allowOut', () => {
+    expect(networkFor(mixed)).toEqual({
+      network: { allowOut: ['github.com', '10.1.0.0/16'], denyOut: [E2B_ALL_TRAFFIC] },
+    });
+  });
+
+  it('networkUpdateFor sends hosts and CIDRs in allowOut', () => {
+    expect(networkUpdateFor(mixed, [])).toEqual({
+      allowOut: ['github.com', '10.1.0.0/16'],
+      denyOut: [E2B_ALL_TRAFFIC],
+    });
+  });
+});
+
+describe('networkFor: hostname deny (E1, F1)', () => {
+  const hostDeny = { mode: 'open', honoured: true, deny: ['x.com', '169.254.169.254/32'] } as const;
+
+  it('throws unsupported when a non-CIDR reaches denyOut, naming the entry', () => {
+    expect(() => networkFor(hostDeny)).toThrow(
+      expect.objectContaining({ code: 'unsupported', retryable: false }),
+    );
+    expect(() => networkFor(hostDeny)).toThrow(/x\.com/);
+  });
+
+  it('networkUpdateFor refuses it too', () => {
+    expect(() => networkUpdateFor(hostDeny, [])).toThrow(/x\.com/);
+  });
+
+  it('end to end: a personality with deny [x.com] runs blocked (allowInternetAccess false), honoured: false', () => {
+    const plan = egressPlan({ deny: ['x.com'] }, e2bCapabilities({ domain: false }));
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
+    expect(networkFor(plan)).toEqual({ allowInternetAccess: false });
+  });
+
+  it('end to end: CIDR denies still reach denyOut with the floor', () => {
+    const plan = egressPlan(
+      { allow: ['*'], deny: ['10.0.0.0/8'] },
+      e2bCapabilities({ domain: false }),
+    );
+    expect(plan.mode).toBe('open');
+    expect(networkFor(plan).network?.denyOut).toEqual(
+      expect.arrayContaining(['10.0.0.0/8', ...METADATA_DENY]),
+    );
+  });
+});
+
+describe('allowlist plans refuse a deny entry beyond the metadata floor (reviewer fix 6)', () => {
+  // E2B lets allowOut beat denyOut, so a user deny that overlaps an allowed entry would not be
+  // enforced; the adapter refuses it rather than report honoured: true (mirrors Modal's rule).
+  const floor = [...METADATA_DENY];
+  const plans = {
+    allowCidrs: {
+      mode: 'allowCidrs',
+      cidrs: ['10.0.0.0/8'],
+      deny: ['10.1.0.0/16', ...floor],
+      honoured: true,
+    },
+    allowHosts: {
+      mode: 'allowHosts',
+      hosts: ['github.com'],
+      deny: ['10.1.0.0/16', ...floor],
+      honoured: true,
+    },
+  } as const;
+
+  for (const [name, plan] of Object.entries(plans)) {
+    it(`networkFor refuses a CIDR deny under ${name}, naming the entry`, () => {
+      expect(() => networkFor(plan)).toThrow(
+        expect.objectContaining({ code: 'unsupported', retryable: false }),
+      );
+      expect(() => networkFor(plan)).toThrow(/10\.1\.0\.0\/16/);
+    });
+
+    it(`networkUpdateFor refuses a CIDR deny under ${name}, naming the entry`, () => {
+      expect(() => networkUpdateFor(plan, [])).toThrow(
+        expect.objectContaining({ code: 'unsupported', retryable: false }),
+      );
+      expect(() => networkUpdateFor(plan, [])).toThrow(/10\.1\.0\.0\/16/);
+    });
+  }
+
+  it('refuses a hostname deny under an allowlist too', () => {
+    const plan: EgressPlan = {
+      mode: 'allowHosts',
+      hosts: ['github.com'],
+      deny: ['x.com'],
+      honoured: true,
+    };
+    expect(() => networkFor(plan)).toThrow(/x\.com/);
+    expect(() => networkUpdateFor(plan, [])).toThrow(/x\.com/);
+  });
+
+  it('the metadata floor alone is fine under an allowlist', () => {
+    const plan: EgressPlan = {
+      mode: 'allowCidrs',
+      cidrs: ['10.0.0.0/8'],
+      deny: floor,
+      honoured: true,
+    };
+    expect(networkFor(plan)).toEqual({
+      network: { allowOut: ['10.0.0.0/8'], denyOut: [E2B_ALL_TRAFFIC] },
+    });
+    expect(networkUpdateFor(plan, [])).toEqual({
+      allowOut: ['10.0.0.0/8'],
+      denyOut: [E2B_ALL_TRAFFIC],
+    });
+  });
+
+  it('an empty allowlist (block) carries no deny entries to refuse', () => {
+    const plan: EgressPlan = {
+      mode: 'allowHosts',
+      hosts: [],
+      deny: ['10.1.0.0/16'],
+      honoured: true,
+    };
+    expect(networkFor(plan)).toEqual({ allowInternetAccess: false });
+  });
+});
+
 describe('pauseModeFor', () => {
   it('memory is a full snapshot, filesystem is filesystem', () => {
     expect(pauseModeFor('memory')).toBe('full');
@@ -158,6 +290,7 @@ describe('e2bCapabilities', () => {
       snapshotTtlMs: null,
       snapshot: true,
       egress: 'cidr+domain',
+      egressDeny: 'cidr',
       egressLive: false,
       stdin: true,
       ports: 'none',

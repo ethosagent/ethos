@@ -23,7 +23,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Logger, SandboxCapabilities, SandboxProvider } from '@ethosagent/types';
 import { providerView } from './effective-provider';
-import { egressPlan } from './egress';
+import { egressPlan, takesCidrs, takesHosts } from './egress';
 import { collectExec } from './exec-stream';
 import type { ProviderProbeFinding, ProviderProbeResult, SandboxLedgerPort } from './ledger-port';
 import { SandboxLifecycleManager } from './manager';
@@ -56,8 +56,8 @@ export function effectiveCapabilities(
   declared: SandboxCapabilities,
   probe: Pick<ProviderProbeResult, 'status' | 'findings'> | null | undefined,
 ): SandboxCapabilities {
-  if (!probe || probe.status === 'failed') return declared;
   const out: SandboxCapabilities = { ...declared };
+  if (!probe || probe.status === 'failed') return clampEgressDeny(out);
   for (const f of probe.findings) {
     if (f.capability === 'stdin' && f.effective === false) out.stdin = false;
     if (f.capability === 'hibernate' && isKey(HIBERNATE_RANK, f.effective)) {
@@ -67,7 +67,23 @@ export function effectiveCapabilities(
       if (EGRESS_RANK[f.effective] < EGRESS_RANK[out.egress]) out.egress = f.effective;
     }
   }
-  return out;
+  return clampEgressDeny(out);
+}
+
+/**
+ * `egressDeny` never exceeds the effective `egress`: a provider that cannot allow hostnames
+ * cannot deny them either, so a probe downgrade of `egress` narrows the deny side with it
+ * (sandbox closeout, rule E1). An absent `egressDeny` stays absent: it reads as `egress`.
+ * Pinned by `__tests__/probe.test.ts` ("egressDeny clamp").
+ */
+function clampEgressDeny(caps: SandboxCapabilities): SandboxCapabilities {
+  if (caps.egressDeny === undefined) return caps;
+  const cidr =
+    (caps.egressDeny === 'cidr' || caps.egressDeny === 'cidr+domain') && takesCidrs(caps.egress);
+  const domain =
+    (caps.egressDeny === 'domain' || caps.egressDeny === 'cidr+domain') && takesHosts(caps.egress);
+  const egressDeny = cidr && domain ? 'cidr+domain' : cidr ? 'cidr' : domain ? 'domain' : 'none';
+  return { ...caps, egressDeny };
 }
 
 /** The claim set a probe result answers for: a changed claim (a setting) must re-probe. */
@@ -106,7 +122,7 @@ export async function probeProvider(
   }
 
   const egress = opts.egress ?? { blockedUrl: 'https://example.com', allowedHost: 'example.org' };
-  const takesHosts = declared.egress === 'domain' || declared.egress === 'cidr+domain';
+  const hostsAllowed = takesHosts(declared.egress);
   const ledger = createMemoryLedger();
   const manager = new SandboxLifecycleManager({
     provider: providerView(provider, { tags: PROBE_TAG }),
@@ -116,7 +132,7 @@ export async function probeProvider(
       cpu: opts.spec?.cpu ?? 1,
       memoryMb: opts.spec?.memoryMb ?? 1024,
       ...(opts.spec?.region !== undefined ? { region: opts.spec.region } : {}),
-      egress: egressPlan(takesHosts ? { allow: [egress.allowedHost] } : undefined, declared),
+      egress: egressPlan(hostsAllowed ? { allow: [egress.allowedHost] } : undefined, declared),
       backstopIdleMs: 10 * 60_000,
     },
     processHolder: `probe:${randomUUID()}`,
@@ -176,14 +192,14 @@ export async function probeProvider(
     }
 
     if (declared.egress !== 'none') {
-      const fallback = takesHosts ? 'onoff' : 'none';
+      const fallback = hostsAllowed ? 'onoff' : 'none';
       await check('egress', fallback, async () => {
         const r = await run(`curl -sS -m 5 -o /dev/null ${egress.blockedUrl}`);
         if (r.code === 0 || r.code === 127) {
           const why =
             r.code === 127
               ? 'curl is not installed in the box, so the egress claim could not be verified'
-              : `a box with a ${takesHosts ? 'host allowlist' : 'block'} plan reached ${egress.blockedUrl}`;
+              : `a box with a ${hostsAllowed ? 'host allowlist' : 'block'} plan reached ${egress.blockedUrl}`;
           downgrade('egress', fallback, why);
         }
       });

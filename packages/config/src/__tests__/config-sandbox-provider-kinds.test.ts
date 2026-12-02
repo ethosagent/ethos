@@ -68,6 +68,8 @@ describe('Wave 2 provider rows', () => {
     ['modal', 'environment', 'main'],
     ['modal', 'template', 'python:3.12-slim'],
     ['modal', 'snapshotTtlHours', '48'],
+    ['modal', 'snapshotOnExecEnd', 'true'],
+    ['modal', 'snapshotOnExecEnd', 'false'],
     ['modal', 'gpu', 'A100:2'],
     ['daytona', 'target', 'eu'],
     ['daytona', 'hibernate', 'memory'],
@@ -97,6 +99,7 @@ describe('Wave 2 provider rows', () => {
   it.each([
     'execution.sandbox.providers.modal.gpu: A100:0',
     'execution.sandbox.providers.modal.snapshotTtlHours: 0',
+    'execution.sandbox.providers.modal.snapshotOnExecEnd: banana',
     'execution.sandbox.providers.daytona.target: ap',
     'execution.sandbox.providers.vercel.plan: enterprise',
     'execution.sandbox.providers.agentcore.networkMode: sandbox',

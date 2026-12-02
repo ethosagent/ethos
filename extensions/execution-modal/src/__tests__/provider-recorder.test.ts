@@ -270,7 +270,7 @@ describe('Modal hibernate and restore', () => {
     const res = await provider.restore(hib.handle, spec);
     expect(res.processesPreserved).toBe(false);
     expect(res.handle.providerId).not.toBe(h.providerId);
-    expect(res.handle.snapshotRef).toBeUndefined();
+    expect(res.handle.snapshotRef).toBe(hib.handle.snapshotRef); // the source image stays the row ref
     expect(callsOf(mock.calls, 'create').at(-1)?.args[0]).toMatchObject({
       image: { imageId: hib.handle.snapshotRef },
       outboundDomainAllowlist: ['github.com'],
@@ -317,14 +317,16 @@ describe('Modal hibernate and restore', () => {
     expect(await provider.status(h)).toBe('running');
   });
 
-  it('the image a restore consumed is deleted after the box next hibernates', async () => {
+  it('the adapter leaves the restore source image to the manager when the box next hibernates', async () => {
     const { provider, mock } = modalOver();
     const h = await provider.create(specOf());
     const first = await provider.hibernate(h, 'filesystem');
     const restored = await provider.restore(first.handle, specOf());
     expect(mock.goneImages.has(first.handle.snapshotRef ?? '')).toBe(false);
     const second = await provider.hibernate(restored.handle, 'filesystem');
-    expect(mock.goneImages.has(first.handle.snapshotRef ?? '')).toBe(true);
+    // The manager drops the superseded ref after its ledger write (checkpoint.ts `take`); the
+    // adapter keeps no map of consumed images, so nothing is deleted here.
+    expect(mock.goneImages.has(first.handle.snapshotRef ?? '')).toBe(false);
     expect(mock.goneImages.has(second.handle.snapshotRef ?? '')).toBe(false);
   });
 });

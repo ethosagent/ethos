@@ -15,6 +15,7 @@ import type {
   ModalCreateOpts,
   ModalRunOpts,
 } from './client-like';
+import { isGone } from './map';
 
 type Sdk = typeof import('modal');
 
@@ -117,7 +118,19 @@ export function createModalClient(conn: ModalConnection): ModalClientLike {
 
   return {
     async create(opts) {
-      const [m, a, image] = await Promise.all([modal(), app(), imageFor(opts.image)]);
+      // The image lookup, the client and the app resolve in parallel. The image lookup is the one
+      // place a gone image surfaces (caught here by sentinel); any other create failure (app,
+      // quota, network) keeps its own error.
+      const srcId = 'imageId' in opts.image ? opts.image.imageId : undefined;
+      const [image, m, a] = await Promise.all([
+        imageFor(opts.image).catch((err: unknown) => {
+          if (srcId !== undefined && isGone(err)) return { imageGone: srcId };
+          throw err;
+        }),
+        modal(),
+        app(),
+      ]);
+      if ('imageGone' in image) return image;
       const { image: _image, ...params } = opts;
       const sb = await m.sandboxes.create(a, image, params);
       return { sandboxId: sb.sandboxId };

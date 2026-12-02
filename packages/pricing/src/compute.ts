@@ -20,6 +20,15 @@ export interface ComputeRate {
   asOf: string;
   source: 'vendor' | 'secondary' | 'local' | 'unknown';
   url?: string;
+  /** Vendor storage rate, USD per GiB-hour. Informational: `estimateComputeCost` does not apply it. */
+  storageGibHourUsd?: number;
+  /**
+   * Set when the vendor bills something while a box is stopped or archived that this table does
+   * not count: the reason and its source URL. `providerHealthNotes`
+   * (packages/wiring/src/sandbox-admin.ts) surfaces it in doctor and `sandboxes.health`; pinned by
+   * `packages/pricing/src/__tests__/compute.test.ts`.
+   */
+  unpricedWhileHibernated?: string;
 }
 
 const HOUR = 3600;
@@ -40,6 +49,9 @@ export const COMPUTE_PRICING: readonly ComputeRate[] = [
     asOf: '2026-11-27',
     source: 'vendor',
     url: 'https://www.daytona.io/pricing',
+    storageGibHourUsd: 0.000108,
+    unpricedWhileHibernated:
+      'storage while stopped or archived is billed by Daytona and not counted (https://www.daytona.io/pricing)',
   },
   {
     // ≈ $0.1419 per physical core-hour; one core is two vCPUs.

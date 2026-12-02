@@ -135,6 +135,19 @@ describe('disabledWhen', () => {
   });
 });
 
+describe('Modal snapshotOnExecEnd row', () => {
+  it('renders as a switch, disabled without the snapshot capability, with its help', () => {
+    const id = 'executionSandbox_providers_modal_snapshotOnExecEnd';
+    const html = render('modal', view({ name: 'modal' }, { snapshot: false }));
+    expect(html).toContain('Snapshot after every command');
+    expect(html).toMatch(new RegExp(`role="switch"[^>]*id="${id}"|id="${id}"[^>]*role="switch"`));
+    const spec = SandboxProviderFields.modal?.snapshotOnExecEnd;
+    if (!spec) throw new Error('snapshotOnExecEnd missing');
+    expect(fieldDisabled(spec, { ...CAPS, snapshot: false })).toBe(true);
+    expect(fieldDisabled(spec, CAPS)).toBe(false);
+  });
+});
+
 describe('controls by kind', () => {
   it('an enum is a select, a boolean is a switch', () => {
     const html = render('agentcore', view({ name: 'agentcore' }));

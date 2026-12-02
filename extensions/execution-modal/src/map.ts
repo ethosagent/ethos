@@ -3,11 +3,11 @@
 // the README and in the research note); the few facts only the JS bundle states are marked.
 
 import {
+  denyBeyondFloor,
   explicitTemplate,
   isCidr,
   isGone as isGoneWith,
   type MappedError,
-  METADATA_DENY,
   openAsV4Allowlist,
   overlapsMetadataFloor,
   providerErrorMapper,
@@ -60,6 +60,7 @@ export function modalCapabilities(opts: { snapshotTtlMs: number }): SandboxCapab
     snapshotTtlMs: opts.snapshotTtlMs,
     snapshot: true,
     egress: 'cidr+domain',
+    egressDeny: 'cidr',
     egressLive: false,
     stdin: true,
     ports: 'none',
@@ -105,8 +106,7 @@ function unsupported(why: string): SandboxProviderError {
 export function networkFor(plan: EgressPlan): NetworkFields {
   if (plan.mode === 'block') return { blockNetwork: true };
   if (plan.mode === 'open') return openAsAllowlist(plan.deny ?? []);
-  const floor = new Set(METADATA_DENY);
-  const extra = (plan.deny ?? []).find((d) => !floor.has(d));
+  const extra = denyBeyondFloor(plan);
   if (extra !== undefined) {
     throw unsupported(`deny entry '${extra}' cannot be carved out of an allowlist`);
   }

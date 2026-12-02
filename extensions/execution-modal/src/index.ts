@@ -85,10 +85,6 @@ export function createModalSandboxProvider(
       : MODAL_DEFAULT_SNAPSHOT_TTL_MS;
   const makeClient = deps.client ?? createModalClient;
   const capabilities = modalCapabilities({ snapshotTtlMs });
-  // The image each box was last restored from, by THIS process: it is no longer the box's
-  // snapshot (the ledger drops the ref on restore) and is deleted after the box's next
-  // hibernate or destroy. Kept until then so a crash mid-restore can retry from it.
-  const consumed = new Map<string, string>();
 
   const tokens = async (): Promise<{ id: string; secret: string } | null> => {
     const [id, secret] = await Promise.all([
@@ -116,19 +112,22 @@ export function createModalSandboxProvider(
   });
   /** One SDK call, its failure mapped to the port's typed error. */
   const call = callWith(clientNow, toProviderError);
-  /** Delete an image nobody needs now; an image already gone is fine, any other failure is logged. */
-  const dropImage = async (imageId: string): Promise<void> => {
+  /** Delete an image; already gone is success (the port requires idempotence), any other failure throws. */
+  const deleteImage = async (imageId: string): Promise<void> => {
     try {
       await call((c) => c.deleteImage(imageId));
     } catch (err) {
-      if (!isGone(err)) {
-        ctx.logger.warn('modal: image delete failed; it expires with its ttl', {
-          imageId,
-          error: String(err),
-        });
-      }
+      if (!isGone(err)) throw err;
     }
   };
+  /** Best-effort delete of an image nobody needs now; a failure is logged and the image expires with its ttl. */
+  const dropImage = (imageId: string): Promise<void> =>
+    deleteImage(imageId).catch((err: unknown) => {
+      ctx.logger.warn('modal: image delete failed; it expires with its ttl', {
+        imageId,
+        error: String(err),
+      });
+    });
   /** Whether the box has ended (exited, terminated or never existed). */
   const ended = async (id: string): Promise<boolean> => {
     try {
@@ -154,10 +153,6 @@ export function createModalSandboxProvider(
           `execution.sandbox.providers.modal.gpu '${gpu}' is not a GPU spec such as T4 or A100:2`,
         )
       : undefined;
-  const imageGone = (err: unknown): SandboxProviderError | null =>
-    isGone(err)
-      ? new SandboxProviderError('snapshot_expired', false, `Modal image is gone: ${String(err)}`)
-      : null;
   const absolute = (path: string): string => posix.resolve(SANDBOX_WORKSPACE_ROOT, path);
 
   /** Create a box from the spec; a missing/expired seed or restore image is `snapshot_expired`. */
@@ -169,16 +164,16 @@ export function createModalSandboxProvider(
       ...(gpu !== undefined ? { gpu } : {}),
       now: now(),
     });
-    // Validate the image first: `sandboxes.create` would fail the same way, but later and less clearly.
-    if ('imageId' in opts.image) {
-      const imageId = opts.image.imageId;
-      try {
-        await call((c) => c.imageExists(imageId));
-      } catch (err) {
-        throw imageGone(err) ?? err;
-      }
+    // One image lookup, inside `create`: a gone seed or restore image comes back as `imageGone`.
+    const made = await call((c) => c.create(opts));
+    if ('imageGone' in made) {
+      throw new SandboxProviderError(
+        'snapshot_expired',
+        false,
+        `Modal image is gone: ${made.imageGone}`,
+      );
     }
-    return call((c) => c.create(opts));
+    return made;
   };
 
   return {
@@ -246,11 +241,8 @@ export function createModalSandboxProvider(
         await dropImage(imageId);
         throw err;
       }
-      const old = consumed.get(h.providerId);
-      if (old !== undefined) {
-        consumed.delete(h.providerId);
-        await dropImage(old);
-      }
+      // The image this box was restored from is not dropped here: `restore` returned it as
+      // `snapshotRef`, so the manager drops it once the ledger holds the new image.
       return {
         handle: { ...h, snapshotRef: imageId },
         performed: 'filesystem' as const,
@@ -267,27 +259,30 @@ export function createModalSandboxProvider(
         );
       }
       const { sandboxId } = await createFrom({ ...spec, fromSnapshot: imageId });
-      consumed.set(sandboxId, imageId);
       return {
         handle: {
           providerId: sandboxId,
+          snapshotRef: imageId,
           ...(spec.region !== undefined ? { region: spec.region } : {}),
         },
-        // A filesystem snapshot never carries processes.
+        // The source image stays the row's ref until a checkpoint or hibernate replaces it, so a
+        // restored box that idles out early can be restored again. The manager, not this adapter,
+        // drops it once a new ref is in the ledger (checkpoint.ts `take`, `__tests__/checkpoint.test.ts`).
         processesPreserved: false,
       };
     },
 
     async destroy(h) {
       await terminate(h.providerId);
-      // A hibernated row's image dies with the row (the port has no snapshot-delete method).
+      // The row's latest image (a checkpoint, the hibernate image, or the restore source, carried
+      // as `h.snapshotRef` by `handleOfRow`) dies with the row.
       if (h.snapshotRef !== undefined) await dropImage(h.snapshotRef);
-      const old = consumed.get(h.providerId);
-      if (old !== undefined) {
-        consumed.delete(h.providerId);
-        await dropImage(old);
-      }
     },
+
+    // Unlike `dropImage` (best effort), a failure other than "already gone" propagates. Only a seed
+    // row's ref is kept for a retry (`forgetSeedSnapshot`, `__tests__/orphan-reaper.test.ts`); for a
+    // checkpoint or hibernate drop `manager.dropSnapshot` logs it and the image leaks until its ttl.
+    deleteSnapshot: deleteImage,
 
     async status(h) {
       if (!(await ended(h.providerId))) return 'running';

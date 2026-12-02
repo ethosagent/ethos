@@ -158,6 +158,8 @@ export function createE2BSandboxProvider(
 
     async restore(h, spec) {
       let processesPreserved = pausedWith.get(h.providerId) === 'memory';
+      // Built before any call, so a plan this adapter refuses never resumes a box.
+      const network = networkUpdateFor(spec.egress, []);
       await call(async (c) => {
         try {
           await c.connect(h.providerId, { timeoutMs: spec.backstopIdleMs });
@@ -167,6 +169,12 @@ export function createE2BSandboxProvider(
           await c.connect(h.providerId, { timeoutMs: spec.backstopIdleMs, onResume: 'reboot' });
           processesPreserved = false;
         }
+        // `connect` resumes with the config the box was paused with (F2): send the restore
+        // spec's egress now. A failure rejects, so the manager keeps the row hibernated and no
+        // exec runs; the resumed box stays up at E2B until its own backstop. With the
+        // credential proxy, its bind follows this call (it replaces the whole config).
+        // Pinned by `__tests__/restore-egress.test.ts`.
+        await c.updateNetwork(h.providerId, network);
       });
       pausedWith.delete(h.providerId);
       return { handle: { ...h }, processesPreserved };
@@ -233,6 +241,12 @@ export function createE2BSandboxProvider(
       } catch (err) {
         throw proxyBindError('E2B', toProviderError(err), rules);
       }
+    },
+
+    // Snapshots persist until deleted (d.ts:11895); `Sandbox.deleteSnapshot` answers `false` for an
+    // unknown id (d.ts:10724), which is success here: the delete is idempotent.
+    async deleteSnapshot(snapshotRef) {
+      await call((c) => c.deleteSnapshot(snapshotRef));
     },
 
     async snapshot(h, _ttlMs) {

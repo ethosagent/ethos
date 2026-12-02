@@ -4,8 +4,8 @@
 // Reads the source of `sandbox-provider.ts`, extracts the top-level members of
 // the `SandboxProvider` and `SandboxCapabilities` interfaces with a brace-depth
 // scan (the technique of `decision-provider-method-count.test.ts`), and asserts
-// the ten required methods, the five optional methods and the sixteen
-// capability fields. The same lists are mirrored in ARCHITECTURE.md's
+// the ten required methods, the six optional methods, the sixteen required
+// capability fields and the one optional capability field (`egressDeny`). The same lists are mirrored in ARCHITECTURE.md's
 // machine-readable `frozen_schemas.sandbox_provider` block, and this gate
 // cross-checks it — so a PR that adds a method or a capability flag without
 // bumping the manifest in the same commit fails on BOTH halves.
@@ -30,7 +30,17 @@ const FROZEN_METHODS = [
   'readFile',
   'writeFile',
 ];
-const OPTIONAL_METHODS = ['exposePort', 'fork', 'touch', 'snapshot', 'bindCredentialProxy'];
+const OPTIONAL_METHODS = [
+  'exposePort',
+  'fork',
+  'touch',
+  'snapshot',
+  'bindCredentialProxy',
+  'deleteSnapshot',
+];
+// Added by the closeout Substantive amendment (sandbox-closeout T1, pending maintainer approval):
+// the first optional field on SandboxCapabilities, appended after the sixteen required ones.
+const OPTIONAL_CAPABILITY_FIELDS = ['egressDeny'];
 // Companion type added by the Wave 4 Substantive amendment (plan 08 Task 4.1, pending maintainer
 // approval): one header the provider's egress proxy injects outside the box. Additive only.
 const PROXY_RULE_FIELDS = ['name', 'hosts', 'header', 'value'];
@@ -158,6 +168,7 @@ function readArchitectureManifest(md: string) {
     methods: list('frozen_methods'),
     optional: list('optional_methods'),
     capabilities: list('frozen_capability_fields'),
+    optionalCapabilities: list('optional_capability_fields'),
     settingFields: list('setting_field_fields'),
     settingKinds: list('setting_field_kinds'),
     proxyRuleFields: list('credential_proxy_rule_fields'),
@@ -173,7 +184,7 @@ describe('SandboxProvider method-count gate', () => {
     expect(methods.filter((m) => !m.optional).map((m) => m.name)).toEqual(FROZEN_METHODS);
   });
 
-  it('exposes exactly the five optional methods', () => {
+  it('exposes exactly the six optional methods', () => {
     expect(methods.filter((m) => m.optional).map((m) => m.name)).toEqual(OPTIONAL_METHODS);
   });
 
@@ -181,10 +192,12 @@ describe('SandboxProvider method-count gate', () => {
     expect(provider.filter((m) => m.kind === 'field').map((m) => m.name)).toEqual(['capabilities']);
   });
 
-  it('SandboxCapabilities has exactly the sixteen frozen fields, none optional', () => {
+  it('SandboxCapabilities has the sixteen required fields in order, then one optional (egressDeny)', () => {
     const caps = topLevelMembers(interfaceBody(src, 'SandboxCapabilities'));
-    expect(caps.map((m) => m.name)).toEqual(CAPABILITY_FIELDS);
-    expect(caps.every((m) => m.kind === 'field' && !m.optional)).toBe(true);
+    expect(caps.every((m) => m.kind === 'field')).toBe(true);
+    expect(caps.filter((m) => !m.optional).map((m) => m.name)).toEqual(CAPABILITY_FIELDS);
+    expect(caps.filter((m) => m.optional).map((m) => m.name)).toEqual(OPTIONAL_CAPABILITY_FIELDS);
+    expect(caps.at(-1)?.name).toBe('egressDeny');
   });
 
   it('matches the ARCHITECTURE.md §VII frozen_schemas manifest', () => {
@@ -193,6 +206,7 @@ describe('SandboxProvider method-count gate', () => {
     expect(manifest.count).toBe(FROZEN_METHODS.length);
     expect(manifest.optional).toEqual(OPTIONAL_METHODS);
     expect(manifest.capabilities).toEqual(CAPABILITY_FIELDS);
+    expect(manifest.optionalCapabilities).toEqual(OPTIONAL_CAPABILITY_FIELDS);
     expect(manifest.settingFields).toEqual(SETTING_FIELD_FIELDS);
     expect(manifest.settingKinds).toEqual(SETTING_FIELD_KINDS);
     expect(manifest.proxyRuleFields).toEqual(PROXY_RULE_FIELDS);
@@ -232,6 +246,10 @@ describe('SandboxSpec carries no secret (plan 07 D8 type-level enforcer)', () =>
     expectTypeOf<SandboxSpec>().not.toHaveProperty('envs');
     expectTypeOf<SandboxSpec>().not.toHaveProperty('envVars');
     expectTypeOf<SandboxSpec>().not.toHaveProperty('secrets');
+  });
+
+  it('archiveAfterMs is an optional number (closeout amendment)', () => {
+    expectTypeOf<SandboxSpec['archiveAfterMs']>().toEqualTypeOf<number | undefined>();
   });
 
   it('per-call env lives on ProviderExecOpts instead', () => {

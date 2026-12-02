@@ -1,8 +1,7 @@
-// SandboxLifecycleManager (plan 07 D11, plan 08 S4): the single owner of a
-// provider's lifecycle calls (`create`, `hibernate`, `restore`, `destroy`,
-// `snapshot`) and the only writer of the ledger. The backend, the reapers,
-// the goal port, the seeder and the CLI ask it. Pinned by
-// `__tests__/single-owner.test.ts`.
+// SandboxLifecycleManager (plan 07 D11, plan 08 S4): the single owner of a provider's lifecycle
+// calls (`create`, `hibernate`, `restore`, `destroy`, `snapshot`, `deleteSnapshot`) and the only
+// writer of the ledger. The backend, the reapers, the goal port, the seeder and the CLI ask it.
+// Pinned by `__tests__/single-owner.test.ts`.
 //
 // Per workspace key, lifecycle steps run on one promise chain, so a create,
 // a restore and a hibernate never interleave; execs are counted in flight
@@ -29,7 +28,8 @@ import {
   type ActivityRecorder,
   type SandboxActivityEntry,
 } from './activity-feed';
-import { boxSpec, handleOfRow } from './box-spec';
+import { boxSpec, handleOfRow, type ManagerSpec } from './box-spec';
+import { ExecEndCheckpoints } from './checkpoint';
 import { intervalsCostUsd, activeSeconds as sumActive } from './cost';
 import {
   errText,
@@ -62,14 +62,7 @@ export interface SandboxManagerOptions {
   provider: SandboxProvider;
   ledger: SandboxLedgerPort;
   /** What every new box is created with (from `execution.sandbox.*`). */
-  spec: {
-    template: string;
-    cpu: number;
-    memoryMb: number;
-    region?: string;
-    egress: EgressPlan;
-    backstopIdleMs: number;
-  };
+  spec: ManagerSpec;
   /** Holder for keys no goal lease owns: `process:<pid>:<bootId>`. */
   processHolder: string;
   clock?: () => number;
@@ -92,6 +85,8 @@ export interface SandboxManagerOptions {
   seed?: SeedEngine;
   /** The runtime's one activity feed (compose-sandbox.ts builds it); default a private one. */
   activity?: ActivityFeed;
+  /** Snapshot after each exec ends (checkpoint.ts); compose-sandbox.ts decides, from the caps. */
+  checkpointOnExecEnd?: boolean;
 }
 
 export interface SandboxExecContext {
@@ -117,6 +112,7 @@ export class SandboxLifecycleManager {
   private readonly held = new Map<string, string>();
   private readonly egress = new Map<string, EgressPlan>();
   private readonly feed: ActivityFeed;
+  private readonly checkpoints: ExecEndCheckpoints | null;
   private steps = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -127,6 +123,20 @@ export class SandboxLifecycleManager {
     this.clock = opts.clock ?? Date.now;
     this.staleMs = opts.holderStaleMs ?? 90_000;
     this.feed = opts.activity ?? new ActivityFeed({ clock: this.clock });
+    const snapshot = this.provider.snapshot?.bind(this.provider);
+    this.checkpoints =
+      opts.checkpointOnExecEnd && snapshot
+        ? new ExecEndCheckpoints({
+            snapshot,
+            row: (key) => this.ledger.getByKey(key),
+            ttlMs: this.capabilities.snapshotTtlMs,
+            record: (key, patch) => this.ledger.patch(key, patch),
+            drop: (ref) => this.dropSnapshot(ref),
+            event: (key, ok, detail, t0) => this.event(key, 'checkpoint', ok, detail, t0),
+            clock: this.clock,
+            logger: opts.logger,
+          })
+        : null;
   }
 
   get providerName(): string {
@@ -225,9 +235,7 @@ export class SandboxLifecycleManager {
       this.held.delete(key);
   }
 
-  // ---------------------------------------------------------------------------
   // Running
-  // ---------------------------------------------------------------------------
 
   /** Create, restore or reuse the key's box; the result is running. */
   ensureRunning(key: string, holder?: string): Promise<SandboxHandle> {
@@ -295,15 +303,16 @@ export class SandboxLifecycleManager {
         self.ledger.patch(key, { lastExecAt: at });
         const until = self.opts.retainAfterExec?.(key, at);
         if (until !== null && until !== undefined) self.ledger.setRetainUntil(key, until);
-        self.lanes.leave(key);
+        if (self.checkpoints) {
+          self.verified.delete(key); // the box may idle out before the next exec
+          void self.checkpoints.after(key).finally(() => self.lanes.leave(key));
+        } else self.lanes.leave(key);
       }
     }
     return { note, chunks: chunks() };
   }
 
-  // ---------------------------------------------------------------------------
   // Hibernate / destroy
-  // ---------------------------------------------------------------------------
 
   /**
    * Hibernate a running box after draining its in-flight execs. False (and no
@@ -356,15 +365,7 @@ export class SandboxLifecycleManager {
     this.verified.delete(key);
     if (!moved) return;
     this.ledger.closeInterval(key, now);
-    this.ledger.recordEvent({
-      workspaceKey: key,
-      kind: 'lost',
-      durationMs: null,
-      ok: false,
-      detail: reason,
-      createdAt: now,
-    });
-    this.feed.lifecycle(key, { kind: 'lost', reason });
+    this.event(key, 'lost', false, reason, undefined, { kind: 'lost', reason });
     this.opts.onLost?.(key, reason);
   }
 
@@ -401,9 +402,7 @@ export class SandboxLifecycleManager {
     this.ledger.patch(key, { pinned });
   }
 
-  // ---------------------------------------------------------------------------
   // Reaper support (every provider call still goes through this class)
-  // ---------------------------------------------------------------------------
 
   /** Boxes this deployment owns on the provider side. */
   listRemote(): ReturnType<SandboxProvider['list']> {
@@ -414,22 +413,12 @@ export class SandboxLifecycleManager {
   async destroyRemote(handle: SandboxHandle, reason: string): Promise<void> {
     const t0 = this.clock();
     await this.provider.destroy(handle);
-    this.ledger.recordEvent({
-      workspaceKey: `orphan:${handle.providerId}`,
-      kind: 'destroy',
-      durationMs: this.clock() - t0,
-      ok: true,
-      detail: reason,
-      createdAt: this.clock(),
-    });
+    this.event(`orphan:${handle.providerId}`, 'destroy', true, reason, t0);
   }
 
-  /**
-   * Forget an expired seed snapshot. The provider port has no snapshot-delete
-   * method, so the remote image is left to the provider's own
-   * `snapshotTtlMs` (plan 08 Task 0.8).
-   */
-  forgetSeedSnapshot(row: SeedSnapshotRow): void {
+  /** Forget an expired seed snapshot: delete the remote image (when the provider can), then the row. */
+  async forgetSeedSnapshot(row: SeedSnapshotRow): Promise<void> {
+    if (!(await this.dropSnapshot(row.snapshotRef))) return;
     this.ledger.deleteSeedSnapshot(row.provider, row.urlHash, row.commitSha);
   }
 
@@ -447,9 +436,7 @@ export class SandboxLifecycleManager {
     );
   }
 
-  // ---------------------------------------------------------------------------
   // Internals
-  // ---------------------------------------------------------------------------
 
   private async step<T>(key: string, fn: () => Promise<T>): Promise<T> {
     this.steps++;
@@ -466,6 +453,17 @@ export class SandboxLifecycleManager {
     const maxCostUsd = live.maxCostUsd ?? this.opts.maxCostUsd;
     const backstopIdleMs = live.backstopIdleMs ?? this.opts.spec.backstopIdleMs;
     return maxCostUsd !== undefined ? { maxCostUsd, backstopIdleMs } : { backstopIdleMs };
+  }
+
+  /** Delete a remote snapshot; false (logged) when refused; true when the provider has no method. */
+  private async dropSnapshot(ref: string): Promise<boolean> {
+    try {
+      await this.provider.deleteSnapshot?.(ref);
+      return true;
+    } catch (err) {
+      this.opts.logger?.warn('sandbox: snapshot delete failed', { ref, error: errText(err) });
+      return false;
+    }
   }
 
   /** The key's row, refused when another provider's manager owns it. */
@@ -747,6 +745,8 @@ export class SandboxLifecycleManager {
         snapshotExpiresAt: ttl === null ? null : this.clock() + ttl,
       });
       this.ledger.closeInterval(key, this.clock());
+      const old = row.snapshotRef; // a checkpoint this hibernate replaced is garbage now
+      if (old && old !== res.handle.snapshotRef) await this.dropSnapshot(old);
       this.event(key, 'hibernate', true, `${reason}:${performed}`, t0, {
         kind: 'hibernated',
         performed,

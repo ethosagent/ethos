@@ -65,6 +65,8 @@ export interface E2BClientLike {
   /** Every page of `Sandbox.list` for this query. */
   list(query: { metadata: Record<string, string>; state: SandboxState[] }): Promise<unknown[]>;
   createSnapshot(sandboxId: string, opts: { mode: SnapshotMode }): Promise<unknown>;
+  /** `Sandbox.deleteSnapshot` (d.ts:10724): `true` when deleted, `false` when it was not found. */
+  deleteSnapshot(snapshotId: string): Promise<boolean>;
   /**
    * `Sandbox.updateNetwork` (d.ts:10673): replaces the box's whole egress config, header rules
    * included (`SandboxNetworkUpdate`, d.ts:10023). Returns nothing: the network config (whose

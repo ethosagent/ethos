@@ -151,6 +151,13 @@ describe('createModalClient', () => {
     expect(calls('images.fromId')[0]?.args).toEqual(['im-7']);
   });
 
+  it('creating from a gone image id resolves once and reports imageGone without creating a box', async () => {
+    const r = await createModalClient(conn).create({ image: { imageId: 'im-gone' } });
+    expect(r).toEqual({ imageGone: 'im-gone' });
+    expect(calls('images.fromId')).toHaveLength(1);
+    expect(calls('sandboxes.create')).toHaveLength(0);
+  });
+
   it('runs argv text-mode with env and workdir, streams both outputs, and always closes stdin', async () => {
     const out: string[] = [];
     const err: string[] = [];

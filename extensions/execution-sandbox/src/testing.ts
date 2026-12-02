@@ -1,6 +1,8 @@
 // @ethosagent/execution-sandbox/testing — test doubles for the sandbox
-// layer: the fake provider (plan 08 S5), the in-memory ledger, the shared
-// ledger contract suite, and a helper that drains an exec stream.
+// layer: the fake provider (plan 08 S5), the in-memory ledger, and a helper
+// that drains an exec stream. Nothing here may import vitest: wiring bundles
+// this entry into the CLI. The vitest-based ledger contract suite is exported
+// from `./conformance` instead.
 
 export { type CollectedExec, collectExec } from './exec-stream';
 export type { FakeGitRemote } from './fake/git';
@@ -11,5 +13,4 @@ export {
   type FakeSandboxOptions,
   type FakeSandboxProvider,
 } from './fake/provider';
-export { ledgerPortSuite } from './ledger-port-suite';
 export { createMemoryLedger } from './memory-ledger';

@@ -1,3 +1,4 @@
+import { egressPlan } from '@ethosagent/execution-sandbox';
 import { SandboxProviderError } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { createFlyMachinesSandboxProvider, FLY_MACHINES_MANIFEST } from '../index';
@@ -22,6 +23,7 @@ describe('capabilities', () => {
       snapshotTtlMs: null,
       snapshot: false,
       egress: 'none',
+      egressDeny: 'none',
       egressLive: false,
       stdin: true,
       ports: 'none',
@@ -145,5 +147,14 @@ describe('factory', () => {
       { fetch: (() => undefined) as never },
     );
     expect(await p.isAvailable()).toBe(false);
+  });
+});
+
+describe('flyCapabilities egressDeny (E1)', () => {
+  it("declares egressDeny 'none', so a hostname deny downgrades at plan time", () => {
+    const caps = flyCapabilities();
+    expect(caps.egressDeny).toBe('none');
+    const plan = egressPlan({ allow: ['*'], deny: ['x.com'] }, caps);
+    expect(plan).toMatchObject({ mode: 'block', honoured: false });
   });
 });

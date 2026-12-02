@@ -124,10 +124,7 @@ export function createDaytonaSandboxProvider(
 
     async create(spec, signal) {
       signal?.throwIfAborted();
-      const { opts, egress } = createOptsFor(spec, { ...(target ? { target } : {}), memory });
-      if (egress.downgraded) {
-        ctx.logger.warn('daytona: egress narrowed to block-all', { reason: egress.downgraded });
-      }
+      const { opts } = createOptsFor(spec, { ...(target ? { target } : {}), memory });
       const info = narrow(SandboxInfoSchema, await call((c) => c.create(opts)), 'created sandbox');
       const id = info.id;
       // A stopped or paused box keeps its disk, so a restore never needs the workspace root. A
@@ -207,6 +204,8 @@ export function createDaytonaSandboxProvider(
           `Daytona sandbox ${h.providerId} is gone`,
         );
       }
+      // Rule E1: a plan Daytona cannot carry is refused (`unsupported`) before the box is started.
+      const egress = networkFor(spec.egress);
       // `start` resumes a paused box and starts a stopped or archived one (api-client
       // sandbox-api.d.ts:455); only the first keeps its processes.
       const wasPaused = pausedState(info.state);
@@ -214,10 +213,6 @@ export function createDaytonaSandboxProvider(
       // The same box comes back with the allow list it was created with: the spec's egress may
       // have changed since, so it is re-applied before the manager runs anything in it. A failure
       // refuses the restore (fail closed) and deletes nothing. Pinned by `__tests__/index.test.ts`.
-      const egress = networkFor(spec.egress);
-      if (egress.downgraded) {
-        ctx.logger.warn('daytona: egress narrowed to block-all', { reason: egress.downgraded });
-      }
       try {
         await call((c) => c.updateNetworkSettings(h.providerId, egress.opts));
       } catch (err) {

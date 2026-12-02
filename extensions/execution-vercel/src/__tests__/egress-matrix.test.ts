@@ -52,6 +52,6 @@ describe('Vercel egress matrix', () => {
     open: 'run', // every domain, the metadata floor in subnets.deny (`networkPolicyFor`)
     hosts: 'run',
     cidrs: 'run',
-    openHostDeny: 'refuse', // Vercel has no domain deny list
+    openHostDeny: 'run', // egressPlan blocks it (egressDeny 'cidr'): enforced block-all
   });
 });

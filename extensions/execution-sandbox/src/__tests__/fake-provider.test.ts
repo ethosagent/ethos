@@ -310,3 +310,59 @@ describe('fake provider never touches the host', () => {
     }
   });
 });
+
+describe('fake provider — checkpoint support (plan sandbox-closeout T6)', () => {
+  const opts = { mode: 'filesystem', snapshot: true, deleteSnapshot: true } as const;
+
+  it('terminateBox removes the box and keeps its snapshots; status is hibernated for a kept ref', async () => {
+    const f = createFakeSandboxProvider(opts);
+    const h = await f.create(spec());
+    const { snapshotRef } = (await f.snapshot?.(h, null)) ?? { snapshotRef: '' };
+    f.control.terminateBox(h.providerId);
+    expect(f.control.boxIds()).toEqual([]);
+    expect(f.control.snapshotRefs()).toEqual([snapshotRef]);
+    expect(await f.status({ ...h, snapshotRef })).toBe('hibernated');
+    expect(await f.status(h)).toBe('gone');
+  });
+
+  it('restore of a terminated box rebuilds it from the named snapshot, files intact', async () => {
+    const f = createFakeSandboxProvider(opts);
+    const h = await f.create(spec());
+    await f.writeFile(h, 'a.txt', new TextEncoder().encode('hi'));
+    const { snapshotRef } = (await f.snapshot?.(h, null)) ?? { snapshotRef: '' };
+    f.control.terminateBox(h.providerId);
+    const res = await f.restore({ ...h, snapshotRef }, spec());
+    expect(res.processesPreserved).toBe(false);
+    expect(new TextDecoder().decode(await f.readFile(res.handle, 'a.txt'))).toBe('hi');
+  });
+
+  it('restore without a kept snapshot is not_found; an expired one is gone too', async () => {
+    let now = 0;
+    const f = createFakeSandboxProvider({ ...opts, clock: () => now });
+    const h = await f.create(spec());
+    const { snapshotRef } = (await f.snapshot?.(h, 10)) ?? { snapshotRef: '' };
+    f.control.terminateBox(h.providerId);
+    await expect(f.restore(h, spec())).rejects.toMatchObject({ code: 'not_found' });
+    now = 11;
+    expect(await f.status({ ...h, snapshotRef })).toBe('gone');
+  });
+
+  it('deleteSnapshot is idempotent and absent unless asked for', async () => {
+    const f = createFakeSandboxProvider(opts);
+    const h = await f.create(spec());
+    const { snapshotRef } = (await f.snapshot?.(h, null)) ?? { snapshotRef: '' };
+    await f.deleteSnapshot?.(snapshotRef);
+    await f.deleteSnapshot?.(snapshotRef);
+    expect(f.control.snapshotRefs()).toEqual([]);
+    expect(
+      createFakeSandboxProvider({ mode: 'filesystem', snapshot: true }).deleteSnapshot,
+    ).toBeUndefined();
+  });
+
+  it('reports the configured idleBackstop and snapshotTtlMs', () => {
+    const f = createFakeSandboxProvider({ ...opts, idleBackstop: 'terminate', snapshotTtlMs: 5 });
+    expect(f.capabilities.idleBackstop).toBe('terminate');
+    expect(f.capabilities.snapshotTtlMs).toBe(5);
+    expect(createFakeSandboxProvider(opts).capabilities.idleBackstop).toBe('none');
+  });
+});

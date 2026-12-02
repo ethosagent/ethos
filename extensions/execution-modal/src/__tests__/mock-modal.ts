@@ -44,6 +44,8 @@ export interface MockModal {
     malformedList: boolean;
     /** `list` ignores the tag query (a server that drops the filter). */
     listIgnoresQuery: boolean;
+    /** `deleteImage` fails this many times with a server error (not a not-found). */
+    deleteImageFails: number;
   };
 }
 
@@ -78,6 +80,7 @@ export function createMockModal(
     malformedPoll: false,
     malformedList: false,
     listIgnoresQuery: false,
+    deleteImageFails: 0,
   };
   const log = (method: string, ...args: unknown[]) => calls.push({ method, args });
   const notFound = (what: string) => new MockModalError('NotFoundError', `${what} not found`, 5);
@@ -91,7 +94,9 @@ export function createMockModal(
       log('create', o);
       let fromSnapshot: string | undefined;
       if ('imageId' in o.image) {
-        if (goneImages.has(o.image.imageId)) throw notFound(`image ${o.image.imageId}`);
+        if (goneImages.has(o.image.imageId) || !o.image.imageId.startsWith('fake-snap-')) {
+          return { imageGone: o.image.imageId };
+        }
         fromSnapshot = o.image.imageId;
       }
       const handle = await fake.create({
@@ -178,6 +183,10 @@ export function createMockModal(
     },
     async deleteImage(imageId) {
       log('deleteImage', imageId);
+      if (faults.deleteImageFails > 0) {
+        faults.deleteImageFails--;
+        throw new MockModalError('InternalFailure', 'image delete failed (500)');
+      }
       if (goneImages.has(imageId)) throw notFound(`image ${imageId}`);
       goneImages.add(imageId);
     },

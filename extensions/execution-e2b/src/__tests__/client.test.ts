@@ -86,6 +86,10 @@ const sdk = vi.hoisted(() => {
       seen.push({ method: 'createSnapshot', args });
       return { snapshotId: 's1', names: [] };
     },
+    deleteSnapshot: async (...args: unknown[]) => {
+      seen.push({ method: 'deleteSnapshot', args });
+      return true;
+    },
   };
   return { seen, Sandbox, CommandExitError };
 });
@@ -130,6 +134,7 @@ describe('createE2BClient', () => {
     await c.getInfo('sbx-1');
     await c.list({ metadata: { a: 'b' }, state: ['running'] });
     await c.createSnapshot('sbx-1', { mode: 'filesystem' });
+    await c.deleteSnapshot('snap-1');
     for (const call of sdk.seen) {
       const opts = call.args.find((a) => typeof a === 'object' && a !== null && 'apiKey' in a);
       expect(opts, call.method).toMatchObject(EXPLICIT);

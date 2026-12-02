@@ -53,6 +53,7 @@ export function daytonaCapabilities(opts: { memory: boolean }): SandboxCapabilit
     snapshotTtlMs: null,
     snapshot: true,
     egress: 'cidr',
+    egressDeny: 'cidr',
     egressLive: false,
     stdin: false,
     ports: 'none',
@@ -66,6 +67,9 @@ export function daytonaCapabilities(opts: { memory: boolean }): SandboxCapabilit
   };
 }
 
+/** Daytona's longest auto-archive interval: 30 days in minutes (the plan's clamp; v0 Daytona.d.ts:138). */
+const MAX_ARCHIVE_MINUTES = 43_200;
+
 /** Whole minutes for an interval the SDK counts in minutes; 0 would disable it, so at least 1. */
 export function minutesFor(ms: number): number {
   return Math.max(1, Math.ceil(ms / 60_000));
@@ -73,8 +77,15 @@ export function minutesFor(ms: number): number {
 
 export interface EgressMapping {
   opts: Pick<DaytonaCreateOpts, 'networkBlockAll' | 'networkAllowList'>;
-  /** Set when the plan was narrower than asked: why the box got block-all instead. */
-  downgraded?: string;
+}
+
+/** Rule E1: a plan Daytona cannot carry exactly is refused, never run narrower or wider. */
+function unsupported(why: string): SandboxProviderError {
+  return new SandboxProviderError(
+    'unsupported',
+    false,
+    `Daytona cannot enforce this egress plan: ${why}`,
+  );
 }
 
 const BLOCK_ALL: EgressMapping['opts'] = { networkBlockAll: true };
@@ -84,16 +95,17 @@ const BLOCK_ALL: EgressMapping['opts'] = { networkBlockAll: true };
  * no deny list, so the allowed ranges (the whole IPv4 space for `open`) minus every denied range
  * (the plan's `deny` and `METADATA_DENY`, always) are sent as the allow list: the metadata floor
  * is a structural gap in what is allowed, not a rule that could lose to an allow. Anything the
- * SDK cannot carry (a hostname allow, an IPv6 entry, a hostname deny) fails closed to block-all.
+ * SDK cannot carry (a hostname allow, an IPv6 entry, a floor-overlapping allow, a hostname deny)
+ * throws `unsupported` naming the entry (rule E1), before a box exists or a restore runs anything.
+ * Pinned by `__tests__/map.test.ts` and `__tests__/index.test.ts`.
  * Limitation: the list is IPv4 only; an IPv6 deny entry is not enforceable and is not applied.
  */
 export function networkFor(plan: EgressPlan): EgressMapping {
   if (plan.mode === 'block') return { opts: BLOCK_ALL };
   if (plan.mode === 'allowHosts') {
-    return {
-      opts: BLOCK_ALL,
-      downgraded: 'Daytona egress is CIDR-only here: a hostname allowlist is blocked, not allowed',
-    };
+    throw unsupported(
+      'Daytona egress is CIDR-only here, so a hostname allowlist cannot be carried',
+    );
   }
   let allow: V4Range[] | undefined;
   if (plan.mode !== 'open') {
@@ -101,23 +113,17 @@ export function networkFor(plan: EgressPlan): EgressMapping {
     for (const c of plan.cidrs ?? []) {
       const r = parseV4(c);
       if (!r) {
-        return {
-          opts: BLOCK_ALL,
-          downgraded: `allow entry '${c}' is not an IPv4 CIDR; blocking all`,
-        };
+        throw unsupported(`allow entry '${c}' is not an IPv4 CIDR`);
       }
       if (overlapsMetadataFloor(c)) {
-        return {
-          opts: BLOCK_ALL,
-          downgraded: `allow entry '${c}' overlaps the cloud metadata floor; blocking all`,
-        };
+        throw unsupported(`allow entry '${c}' overlaps the cloud metadata floor`);
       }
       allow.push(r);
     }
   }
   // `open` is the whole IPv4 space; the floor and every IPv4 deny are carved out of the allow.
   const left = openAsV4Allowlist(plan.deny ?? [], allow);
-  if ('refuse' in left) return { opts: BLOCK_ALL, downgraded: `${left.refuse}; blocking all` };
+  if ('refuse' in left) throw unsupported(left.refuse);
   if (left.cidrs.length === 0) return { opts: BLOCK_ALL };
   return { opts: { networkAllowList: left.cidrs.join(',') } };
 }
@@ -131,8 +137,10 @@ export function networkFor(plan: EgressPlan): EgressMapping {
  *
  * Lifecycle: the backstop is `autoStopInterval`, or `autoPauseInterval` when `memory` (at most one
  * may be non-zero, Sandbox.d.ts:464-466); `autoDeleteInterval: -1` because Ethos owns deletion
- * (Sandbox.d.ts:523: a negative value disables it); `autoArchiveInterval` is left at Daytona's 7
- * days because the port carries no retention (see the research note).
+ * (Sandbox.d.ts:523: a negative value disables it); `autoArchiveInterval` (minutes, v0
+ * Daytona.d.ts:138,164) is `spec.archiveAfterMs` rounded up and clamped to 1..43200 (0 would mean
+ * "the maximum"), and omitted when the spec has none so Daytona's 7-day default stays. Pinned by
+ * `__tests__/archive.test.ts`.
  */
 export function createOptsFor(
   spec: SandboxSpec,
@@ -159,6 +167,9 @@ export function createOptsFor(
         ? { autoPauseInterval: minutes, autoStopInterval: 0 }
         : { autoStopInterval: minutes }),
       autoDeleteInterval: -1,
+      ...(spec.archiveAfterMs !== undefined
+        ? { autoArchiveInterval: Math.min(minutesFor(spec.archiveAfterMs), MAX_ARCHIVE_MINUTES) }
+        : {}),
       ...egress.opts,
     },
   };

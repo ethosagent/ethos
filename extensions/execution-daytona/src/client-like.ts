@@ -20,6 +20,7 @@ export type DaytonaCreateOpts = Pick<
   | 'autoStopInterval'
   | 'autoPauseInterval'
   | 'autoDeleteInterval'
+  | 'autoArchiveInterval'
   | 'networkBlockAll'
   | 'networkAllowList'
   | 'target'

@@ -101,6 +101,59 @@ describe('SandboxOrphanReaper.sweep (plan 07 D16)', () => {
     expect(s.ledger.expiredSeedSnapshots(s.c.now)).toEqual([]);
   });
 
+  describe('expired seed snapshots (plan sandbox-closeout T6)', () => {
+    const expired = (s: ReturnType<typeof setup>, ref: string) =>
+      s.ledger.recordSeedSnapshot({
+        provider: 'fake',
+        urlHash: 'h',
+        commitSha: 'c',
+        snapshotRef: ref,
+        createdAt: 0,
+        expiresAt: s.c.now - 1,
+      });
+    const deleteCalls = (s: ReturnType<typeof setup>) =>
+      s.fake.calls.filter((c) => c.method === 'deleteSnapshot');
+
+    it('deletes the remote image once, then forgets the row', async () => {
+      const s = setup({ snapshot: true, deleteSnapshot: true });
+      const ref = (await s.fake.snapshot?.(await strayBox(s, 'x'), null))?.snapshotRef ?? '';
+      expired(s, ref);
+      const reaper = new SandboxOrphanReaper({ manager: s.manager, clock: s.c.fn });
+      await reaper.sweep();
+      expect(deleteCalls(s).map((c) => c.args[0])).toEqual([ref]);
+      expect(s.fake.control.snapshotRefs()).toEqual([]);
+      expect(s.ledger.expiredSeedSnapshots(s.c.now)).toEqual([]);
+    });
+
+    it('dry run makes no delete call and keeps the row', async () => {
+      const s = setup({ snapshot: true, deleteSnapshot: true });
+      expired(s, 'snap');
+      const reaper = new SandboxOrphanReaper({ manager: s.manager, clock: s.c.fn });
+      await reaper.sweep({ dryRun: true });
+      expect(deleteCalls(s)).toHaveLength(0);
+      expect(s.ledger.expiredSeedSnapshots(s.c.now)).toHaveLength(1);
+    });
+
+    it('a provider without deleteSnapshot still forgets the row, with no throw', async () => {
+      const s = setup({ snapshot: true });
+      expired(s, 'snap');
+      const reaper = new SandboxOrphanReaper({ manager: s.manager, clock: s.c.fn });
+      await expect(reaper.sweep()).resolves.toBeDefined();
+      expect(s.ledger.expiredSeedSnapshots(s.c.now)).toEqual([]);
+    });
+
+    it('a delete the provider refuses keeps the row for the next sweep', async () => {
+      const s = setup({ snapshot: true, deleteSnapshot: true });
+      expired(s, 'snap');
+      s.fake.deleteSnapshot = async () => {
+        throw new Error('vendor down');
+      };
+      const reaper = new SandboxOrphanReaper({ manager: s.manager, clock: s.c.fn });
+      await reaper.sweep();
+      expect(s.ledger.expiredSeedSnapshots(s.c.now)).toHaveLength(1);
+    });
+  });
+
   it('dryRun returns the plan and makes no lifecycle call and no ledger write', async () => {
     const s = setup();
     const reaper = new SandboxOrphanReaper({ manager: s.manager, clock: s.c.fn });

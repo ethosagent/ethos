@@ -16,7 +16,12 @@ export interface BoxSpecInput {
   deploymentId: string;
   backstopIdleMs: number;
   fromSnapshot?: string;
+  /** `execution.sandbox.retainHours` in ms (compose-sandbox.ts); absent: the provider default. */
+  archiveAfterMs?: number;
 }
+
+/** What every new box is created with (`SandboxManagerOptions.spec`, from `execution.sandbox.*`). */
+export type ManagerSpec = Omit<BoxSpecInput, 'deploymentId' | 'fromSnapshot'>;
 
 export function boxSpec(key: string, s: BoxSpecInput): SandboxSpec {
   return {
@@ -29,6 +34,7 @@ export function boxSpec(key: string, s: BoxSpecInput): SandboxSpec {
     tags: { 'ethos.deployment': s.deploymentId, 'ethos.workspace': workspaceHash(key) },
     backstopIdleMs: s.backstopIdleMs,
     ...(s.fromSnapshot !== undefined ? { fromSnapshot: s.fromSnapshot } : {}),
+    ...(s.archiveAfterMs !== undefined ? { archiveAfterMs: s.archiveAfterMs } : {}),
   };
 }
 

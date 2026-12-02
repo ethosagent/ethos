@@ -779,7 +779,7 @@ const egressMemo = new WeakMap<object, WeakMap<object, WeakMap<object, Plan>>>()
  */
 export function memoEgressPlan(
   policy: NonNullable<PersonalityConfig['safety']>['network'],
-  caps: Pick<SandboxCapabilities, 'egress'>,
+  caps: Pick<SandboxCapabilities, 'egress' | 'egressDeny'>,
   ceiling: readonly string[] | undefined,
 ): Plan {
   const byCaps = egressMemo.get(policy ?? NO_KEY) ?? new WeakMap();

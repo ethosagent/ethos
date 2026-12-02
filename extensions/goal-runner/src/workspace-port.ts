@@ -9,7 +9,7 @@
 // `GoalWorkspaceHooks`, which logs and swallows a throw or a rejection. Pinned
 // by `__tests__/workspace-port.test.ts`.
 
-import type { Goal, GoalStatus, Logger } from '@ethosagent/types';
+import type { Goal, GoalStatus, GoalStore, Logger } from '@ethosagent/types';
 
 export type GoalParkReason = 'clarification' | 'budget' | 'watcher' | 'cancelled' | 'shutdown';
 export type GoalEndedStatus = 'completed' | 'exhausted' | 'failed';
@@ -23,6 +23,8 @@ export interface GoalWorkspacePort {
   interrupted(goalId: string): void | Promise<void>;
   /** USD of compute spent on the goal's workspace so far (plan 07 D14); absent = 0. */
   computeCostUsd?(goalId: string): number;
+  /** Seconds the goal's workspace was active so far (plan 07 D14); absent = 0. */
+  activeSeconds?(goalId: string): number;
 }
 
 /** The `errorText` the runner writes when the cost ceiling stops a run. */
@@ -62,6 +64,23 @@ export interface GoalSpend {
   totalUsd: number;
 }
 
+const ATTEMPT_END_STATUSES: ReadonlySet<GoalStatus> = new Set([
+  'judging',
+  'needs_clarification',
+  'failed',
+  'exhausted',
+  'completed',
+  'interrupted',
+  'cancelled',
+]);
+
+const TERMINAL_STATUSES: ReadonlySet<GoalStatus> = new Set([
+  'completed',
+  'failed',
+  'exhausted',
+  'cancelled',
+]);
+
 function money(n: number): string {
   return `$${n.toFixed(2)}`;
 }
@@ -69,10 +88,13 @@ function money(n: number): string {
 /** Wraps the optional port: every call is logged-and-swallowed, and pending calls can be awaited. */
 export class GoalWorkspaceHooks {
   private readonly pending = new Set<Promise<void>>();
+  /** Last sandbox usage written per goal, so an unchanged total is not written twice. */
+  private readonly lastUsage = new Map<string, string>();
 
   constructor(
     private readonly port: GoalWorkspacePort | undefined,
     private readonly logger?: Logger,
+    private readonly events?: Pick<GoalStore, 'appendEvent'>,
   ) {}
 
   prefetch(goalId: string, lease: string): void {
@@ -94,10 +116,38 @@ export class GoalWorkspaceHooks {
     errorText: string | null | undefined,
     shuttingDown: boolean,
   ): void {
+    if (ATTEMPT_END_STATUSES.has(status)) this.recordUsage(goalId);
+    // A terminal goal writes no more usage; drop its stamp so the map stays bounded.
+    if (TERMINAL_STATUSES.has(status)) this.lastUsage.delete(goalId);
     const ev = workspaceEventFor(status, { errorText, shuttingDown });
     if (!ev) return;
     if ('ended' in ev) this.call('ended', goalId, (p) => p.ended(goalId, ev.ended));
     else this.parked(goalId, ev.parked);
+  }
+
+  /**
+   * One `usage` event `{ source: 'sandbox', activeSeconds, costUsd }` (cumulative to date) when the
+   * port reports spend that differs from the last one written. Read before the port's
+   * `ended`/`interrupted` call so a destroyed box still reports. Pinned by
+   * `__tests__/workspace-port-usage.test.ts`.
+   */
+  private recordUsage(goalId: string): void {
+    const port = this.port;
+    if (!port || !this.events) return;
+    try {
+      const costUsd = port.computeCostUsd?.(goalId) ?? 0;
+      const activeSeconds = port.activeSeconds?.(goalId) ?? 0;
+      if (costUsd <= 0 && activeSeconds <= 0) return;
+      const stamp = `${costUsd}|${activeSeconds}`;
+      if (this.lastUsage.get(goalId) === stamp) return;
+      this.events.appendEvent(goalId, 'usage', { source: 'sandbox', activeSeconds, costUsd });
+      this.lastUsage.set(goalId, stamp);
+    } catch (err) {
+      this.logger?.warn('goal workspace: sandbox usage event failed; the goal continues', {
+        goalId,
+        error: String(err),
+      });
+    }
   }
 
   /** LLM spend plus the workspace's compute spend (a throwing port counts compute as 0). */

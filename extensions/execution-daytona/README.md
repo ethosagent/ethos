@@ -37,7 +37,7 @@ Keys are `execution.sandbox.providers.daytona.<key>` (`SANDBOX_PROVIDER_FIELDS`,
 | `resumeIdentity` | `same` | `start` resumes the same box. |
 | `snapshot` | `true` | `createSnapshot` captures the filesystem. |
 | `snapshotTtlMs` | `null` | Daytona keeps a snapshot until deleted. |
-| `egress` | `cidr` | `networkAllowList` and `networkBlockAll`. |
+| `egress`, `egressDeny` | `cidr`, `cidr` | `networkAllowList` and `networkBlockAll`; a CIDR deny under an allowlist is carried by subtraction (`networkFor`, src/map.ts). |
 | `egressLive`, `stdin`, `fork`, `gpu` | `false` | Not implemented or not offered by the call. |
 | `idleBackstop` | `stop`, or `pause` with `memory` | `autoStopInterval` or `autoPauseInterval`. |
 | `maxSessionMs` | `null` | `ttlMinutes` is never set. |
@@ -54,7 +54,7 @@ Archcheck layer `extensions`; imports `@ethosagent/types`, `@ethosagent/executio
 - The key comes from the vault and is passed to the SDK explicitly: `createDaytonaClient` (src/client.ts), `__tests__/client.test.ts` ("builds one SDK client with the vault key as its only option").
 - `isAvailable()` is a vault presence check and never builds a client: `__tests__/provider-recorder.test.ts`.
 - `create` never sends `envVars`, `secrets` or `volumes`: `createOptsFor` (src/map.ts), `__tests__/map.test.ts`.
-- Egress fails closed. `networkFor` (src/map.ts) sends the allowed IPv4 ranges (all of IPv4 for `open`) minus every deny range and `METADATA_DENY`, always, through `subtractV4` and `v4RangeToCidrs` from `@ethosagent/execution-sandbox`. A hostname allow, an IPv6 or hostname entry, or an allow overlapping the floor becomes block-all. Pinned by `__tests__/map.test.ts` and `__tests__/egress-matrix.test.ts`.
+- Egress fails closed. `networkFor` (src/map.ts) sends the allowed IPv4 ranges (all of IPv4 for `open`) minus every deny range and `METADATA_DENY`, always, through `subtractV4` and `v4RangeToCidrs` from `@ethosagent/execution-sandbox`. A hostname allowlist, an IPv6 entry, a hostname deny or an allow overlapping the floor is refused (`SandboxProviderError('unsupported')`, naming the entry; rule E1), never narrowed to block-all: `networkFor`, `unsupported` (src/map.ts). Pinned by `__tests__/map.test.ts`, `__tests__/index.test.ts` and `__tests__/egress-matrix.test.ts`.
 - `list` re-filters by label, so the orphan reaper never sees another deployment's box: `__tests__/provider-recorder.test.ts`.
 - A box in `error` or an unknown state is `unavailable`, never `gone`: `statusOf` (src/map.ts), `__tests__/provider-recorder.test.ts`.
 - `hibernate` pauses only with the opt-in and a box of class `linux-vm`, otherwise it stops and reports `performed: 'filesystem'`: `__tests__/provider-recorder.test.ts`.
@@ -65,10 +65,11 @@ Limitations and open unknowns:
 
 - The adapter binds the SDK's `.v0` client, because `.v2` cannot stop a Linux box and has no archive. If Daytona retires v0, the adapter needs a v2 rewrite.
 - Output arrives as one stdout chunk after the command ends, with no separate stderr; stdin is refused. Streaming sessions are not used because they would put a secret in the command text.
-- `autoArchiveInterval` is left at Daytona's default (7 days); Ethos does not derive it from `retainHours`.
-- Storage cost while a box is stopped or archived is not priced.
-- The IPv4-only allowlist cannot carry an IPv6 deny entry; it is not applied.
-- `domainAllowList` exists in the SDK but is not used, so a host allowlist is blocked, not allowed.
+- `autoArchiveInterval` (minutes, SDK v0 `Daytona.d.ts:138`) follows `execution.sandbox.retainHours` through `spec.archiveAfterMs`: rounded up, clamped to 1..43200 (30 days). Applies at gateway restart. With no retention the key is omitted and Daytona's 7-day default stays. No new config key. Pinned by `__tests__/archive.test.ts`.
+- Storage cost while a box is stopped or archived is not priced, and is reported as unpriced: `ComputeRate.unpricedWhileHibernated` (`packages/pricing/src/compute.ts`), shown by `providerHealthNotes` (`packages/wiring/src/sandbox-admin.ts`), pinned by `packages/wiring/src/__tests__/sandbox-builtins.test.ts`. The vendor rate is $0.000108 per GiB-hour (about $0.026 per 10 GiB-day).
+- The allowlist is IPv4 only. An IPv6 entry is refused, not dropped.
+- `domainAllowList` exists in the SDK but is not used, so a hostname allowlist is refused, not run as block-all.
+- `restore` re-applies the spec's egress with `updateNetworkSettings` (src/index.ts). Whether that lifts a block-all set at create is UNVERIFIED until the live run (plan sandbox-closeout L5, G13); check it by hand: restore a box created blocked with an allowlist and curl an allowed host. The kit's `restore-applies-changed-egress` case cannot answer it, because Daytona is `cidr` and the case needs `domain` or `cidr+domain`.
 - Seed snapshots cannot be deleted (the port has no delete method) and accumulate.
 - Unverified: that `us` and `eu` are the real region ids, a cap on allowlist entries (an `open` plan is about 47 CIDRs; a rejection fails closed), `mkdir -p /workspace` as the default user, and which snapshot yields a `linux-vm`.
 - `DAYTONA_LIVE_VERIFIED` is `false`: nothing here has run against a real account.

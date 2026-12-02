@@ -143,6 +143,10 @@ export function createE2BClient(conn: E2BConnection): E2BClientLike {
       const { Sandbox } = await loadSdk();
       return Sandbox.createSnapshot(id, { ...opts, ...base });
     },
+    async deleteSnapshot(snapshotId) {
+      const { Sandbox } = await loadSdk();
+      return Sandbox.deleteSnapshot(snapshotId, base);
+    },
     async updateNetwork(id, network) {
       const { Sandbox } = await loadSdk();
       await Sandbox.updateNetwork(id, network, base);

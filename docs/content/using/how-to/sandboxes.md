@@ -5,7 +5,7 @@ kind: how-to
 audience: user
 slug: sandboxes
 time: 10 min
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 A goal that runs for an hour should not run on your laptop. With a cloud sandbox, every command a goal runs lands in one box at a sandbox provider, the box sleeps when the goal waits, and it wakes with its files when the goal resumes, even after Ethos restarts. You rehearse the whole flow with the built-in `fake` provider, which keeps its boxes in memory and never touches your machine. To use a real one (e2b, modal, daytona, vercel, agentcore), see [Choose a sandbox provider](sandbox-providers.md).
@@ -133,7 +133,8 @@ The page shows every workspace on this deployment, `job:` and `eval:` included, 
 
 - `execution.sandbox.workloads` (default `goals, evals, jobs, chat`) picks which work runs in the sandbox. Unlisted work runs on the personality's normal sandboxed backend (docker or ssh); if that would run on this machine or is refused, the command is refused (`SANDBOX_NORMAL_REFUSAL`, `packages/wiring/src/sandbox-workload-router.ts`).
 - File tools (`read_file`, `write_file` and the rest) stay on this machine; only `terminal`, `run_code`, `run_tests` and `lint` run in the sandbox. The model is told so in its prompt (`sandboxNoteInjector`, `packages/wiring/src/sandbox-prompt-note.ts`).
-- E2B seed snapshots never expire on E2B's side. Ethos stops reusing one after `snapshotTtlHours` but cannot delete it; remove old ones in the E2B dashboard. `ethos doctor` shows the count.
+- E2B seed snapshots never expire on E2B's side. Ethos deletes one when it forgets it (`SandboxLifecycleManager.forgetSeedSnapshot`, `deleteSnapshot`; `orphan-reaper.test.ts`). A snapshot orphaned by a crash between create and delete stays until you remove it in the E2B dashboard. `ethos doctor` shows the count.
+- A goal's page shows compute spend beside LLM spend ("LLM $0.40 · compute $0.15", `GoalSpend`, `apps/web/src/features/goals/components/GoalSpend.tsx`; `apps/web/src/pages/__tests__/goal-compute-spend.test.ts`). Daytona storage while stopped is not in it.
 - Children a goal delegates share its workspace. Create, hibernate, restore and destroy on one workspace are serialised (`KeyLanes.serial`, `extensions/execution-sandbox/src/key-lanes.ts`), but the children's commands run at the same time in the same box and can overwrite each other's files.
 - Withholding plain secrets after untrusted output cannot reach back. A file that an earlier, untainted command wrote inside the box can still hold the secret, and a secret the agent saw before is scrubbed from later output but not unlearned. `postReadDowngrade.enabled: false` turns off the taint, so it also turns off the withholding.
 - A command can write a secret it received into a file. A filesystem hibernate then keeps that file in the snapshot, until Wave 4's proxy on E2B and Vercel.
