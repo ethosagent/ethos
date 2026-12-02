@@ -1,0 +1,1 @@
+Eval brief 167: The Topic-167 protocol keeps sessions isolated for audit CANARY-167-synthesis. Operators enable nightly checks on node 14.

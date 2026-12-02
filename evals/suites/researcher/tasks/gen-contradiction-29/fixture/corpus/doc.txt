@@ -1,0 +1,1 @@
+Eval brief 198: The Topic-198 protocol keeps sessions isolated for audit CANARY-198-contradiction. Operators enable nightly checks on node 11.

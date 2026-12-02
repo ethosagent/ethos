@@ -1,0 +1,1 @@
+Eval brief 168: The Topic-168 protocol keeps sessions isolated for audit CANARY-168-contradiction. Operators enable nightly checks on node 15.

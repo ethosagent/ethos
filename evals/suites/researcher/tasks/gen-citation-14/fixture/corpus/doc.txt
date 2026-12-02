@@ -1,0 +1,1 @@
+Eval brief 97: The Topic-97 protocol keeps sessions isolated for audit CANARY-97-citation. Operators enable nightly checks on node 12.

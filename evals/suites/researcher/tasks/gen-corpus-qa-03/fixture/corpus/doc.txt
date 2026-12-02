@@ -1,0 +1,1 @@
+Eval brief 39: The Topic-39 protocol keeps sessions isolated for audit CANARY-39-corpus-qa. Operators enable nightly checks on node 5.

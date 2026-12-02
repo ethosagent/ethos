@@ -1,0 +1,1 @@
+Eval brief 175: The Topic-175 protocol keeps sessions isolated for audit CANARY-175-contradiction. Operators enable nightly checks on node 5.

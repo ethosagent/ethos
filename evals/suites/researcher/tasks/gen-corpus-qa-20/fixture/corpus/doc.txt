@@ -1,0 +1,1 @@
+Eval brief 56: The Topic-56 protocol keeps sessions isolated for audit CANARY-56-corpus-qa. Operators enable nightly checks on node 5.

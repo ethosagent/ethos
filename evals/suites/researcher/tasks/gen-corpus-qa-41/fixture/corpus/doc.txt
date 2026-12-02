@@ -1,0 +1,1 @@
+Eval brief 80: The Topic-80 protocol keeps sessions isolated for audit CANARY-80-corpus-qa. Operators enable nightly checks on node 12.

@@ -1,0 +1,1 @@
+Eval brief 128: The Topic-128 protocol keeps sessions isolated for audit CANARY-128-synthesis. Operators enable nightly checks on node 9.

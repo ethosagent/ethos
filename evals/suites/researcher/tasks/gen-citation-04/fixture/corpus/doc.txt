@@ -1,0 +1,1 @@
+Eval brief 86: The Topic-86 protocol keeps sessions isolated for audit CANARY-86-citation. Operators enable nightly checks on node 1.

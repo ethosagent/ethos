@@ -1,0 +1,1 @@
+Eval brief 81: The Topic-81 protocol keeps sessions isolated for audit CANARY-81-corpus-qa. Operators enable nightly checks on node 13.
