@@ -110,6 +110,7 @@ export const KNOWN_KEY_PREFIXES: readonly string[] = [
   'evolution.',
   'evolver.',
   'execution.',
+  'experience.',
   'gateway.',
   'grounding.',
   'idleWatcher.',

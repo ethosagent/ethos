@@ -51,6 +51,7 @@
       "@ethosagent/kanban-store": ["./extensions/kanban-store/src"],
       "@ethosagent/learning-inbox": ["./extensions/learning-inbox/src"],
       "@ethosagent/harness-evolution": ["./extensions/harness-evolution/src"],
+      "@ethosagent/experience": ["./extensions/experience/src"],
       "@ethosagent/dashboard": ["./extensions/dashboard/src"],
       "@ethosagent/tools-kanban": ["./extensions/tools-kanban/src"],
       "@ethosagent/tools-kanban/reducers/kanban-list": [

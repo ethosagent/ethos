@@ -88,8 +88,16 @@ import { basename, join } from 'node:path';
 import type { LearningLogEntry, Storage } from '@ethosagent/types';
 import { readTargetFile } from './import-legacy';
 import { candidateDir } from './paths';
+import { checkLessonRollback, promoteLesson, rollbackLesson } from './promote-lesson';
 import { checkVariantRollback, promoteVariant, rollbackVariant } from './promote-variant';
-import { parsePromotionRecord } from './promotion-record';
+import {
+  type PromotionRecord,
+  parsePromotionRecord,
+  promotionRecordPath,
+  refuse,
+  withReason,
+  writeRecord,
+} from './promotion-record';
 import {
   assertNever,
   type LearningCandidate,
@@ -189,49 +197,8 @@ export interface PromoteOptions {
   reason?: string;
 }
 
-/** What a promotion replaced, kept beside the candidate as `promotion.json`. */
-export type PromotionRecord =
-  | {
-      kind: 'skill';
-      destination: string;
-      /** `snapshot` → the replaced bytes are in `prior.md`; `absent` → it was a create. */
-      prior: 'snapshot' | 'absent';
-      /** sha256 of the bytes promotion wrote. Rollback refuses when the live file differs. */
-      promotedHash: string;
-      promotedAt: string;
-    }
-  | {
-      kind: 'expression';
-      destination: string;
-      /** The revision `evolveExpression` returned. */
-      revisionId: string;
-      /** The snapshot rollback reverts to. */
-      prevExpressionRef: string;
-      promotedAt: string;
-    }
-  | VariantRecord;
-
-/** One file of a promoted variant. `n` indexes its snapshot `candidates/<id>/prior/<n>`. */
-export interface VariantRecordFile {
-  rel: string;
-  abs: string;
-  n: number;
-  action: 'write' | 'remove';
-  prior: 'snapshot' | 'absent';
-  /** sha256 of the bytes written; null for a remove, or for SOUL.md until it is applied. */
-  promotedHash: string | null;
-}
-
-export interface VariantRecord {
-  kind: 'variant';
-  variantId: string;
-  destination: string;
-  /** Apply order: skills, definition files, SOUL.md. */
-  files: VariantRecordFile[];
-  /** The Expression revision, when SOUL.md was part of the variant and has been applied. */
-  soul: { revisionId: string; prevExpressionRef: string } | null;
-  promotedAt: string;
-}
+export type { PromotionRecord, VariantRecord, VariantRecordFile } from './promotion-record';
+export { promotionRecordPath } from './promotion-record';
 
 export type PromoteRefusal = 'not_found' | 'not_promotable' | 'invalid' | 'stale' | 'locked';
 
@@ -284,10 +251,6 @@ export function priorSnapshotPath(dataDir: string, candidateId: string): string 
   return join(candidateDir(dataDir, candidateId), 'prior.md');
 }
 
-export function promotionRecordPath(dataDir: string, candidateId: string): string {
-  return join(candidateDir(dataDir, candidateId), 'promotion.json');
-}
-
 export async function readPromotionRecord(
   storage: Storage,
   dataDir: string,
@@ -327,6 +290,13 @@ export async function promote(
       return promoteExpression(deps, candidate, opts);
     case 'variant':
       return promoteVariant(
+        deps,
+        candidate,
+        opts,
+        await readPromotionRecord(deps.storage, deps.dataDir, candidate.id),
+      );
+    case 'lesson':
+      return promoteLesson(
         deps,
         candidate,
         opts,
@@ -552,6 +522,8 @@ export async function checkRollback(
       }
       return checkVariantRollback(deps, candidate, record);
     }
+    case 'lesson':
+      return checkLessonRollback(deps, candidate, record);
     default:
       return assertNever(record, 'promotion record');
   }
@@ -653,6 +625,8 @@ export async function rollback(
       break;
     case 'variant':
       return rollbackVariant(deps, check.candidate, record, opts);
+    case 'lesson':
+      return rollbackLesson(deps, check.candidate, record, opts);
     default:
       return assertNever(record, 'promotion record');
   }
@@ -733,37 +707,4 @@ function refuseLocked(
     reason: `${id} is locked — unlock it on the Skills page or with \`ethos skills unlock ${id}${flag}\``,
     candidate,
   };
-}
-
-async function refuse(
-  deps: PromoteDeps,
-  candidate: LearningCandidate,
-  code: 'invalid' | 'stale',
-  reason: string,
-  opts: PromoteOptions,
-): Promise<PromoteResult> {
-  const updated = await updateCandidate(
-    deps.storage,
-    deps.dataDir,
-    candidate.id,
-    { status: code, actor: opts.actor, reason },
-    deps.now ?? Date.now,
-  );
-  return { ok: false, code, reason, candidate: updated };
-}
-
-async function writeRecord(
-  storage: Storage,
-  dataDir: string,
-  candidateId: string,
-  record: PromotionRecord,
-): Promise<void> {
-  await storage.writeAtomic(
-    promotionRecordPath(dataDir, candidateId),
-    `${JSON.stringify(record, null, 2)}\n`,
-  );
-}
-
-function withReason(summary: string, reason: string | undefined): string {
-  return reason ? `${summary} — ${reason}` : summary;
 }

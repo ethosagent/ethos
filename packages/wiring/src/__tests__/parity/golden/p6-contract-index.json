@@ -170,6 +170,9 @@
     "execution.probeSsh",
     "execution.sandboxProviders"
   ],
+  "experience": [
+    "experience.feedback"
+  ],
   "files": [
     "files.list"
   ],

@@ -42,6 +42,7 @@ import { InMemorySessionStore } from '@ethosagent/core';
 import {
   assertNever,
   compareVariantRel,
+  lessonPromotionBytes,
   type OverlayShadow,
   OverlayStorage,
   parseVariantContent,
@@ -68,14 +69,27 @@ export type { OverlayShadow } from '@ethosagent/learning-inbox';
  */
 export const REPLAY_RUN_OPTIONS = { dryRun: true, temperature: 0 } as const;
 
-/** The candidate fields a shadow is built from — all L-T4 needs to pass. */
-export interface ReplayCandidateRef {
-  kind: 'skill' | 'expression' | 'variant';
-  /** The live path (the personality dir for a variant) the candidate would land on (`LearningCandidate.destination`). */
-  destination: string;
-  /** The candidate's own bytes: a whole skill file, an Expression region, or variant JSON. */
-  content: string;
-}
+/**
+ * The candidate fields a shadow is built from. A lesson also needs its id and personality:
+ * its bytes stamp the id and the live playbook is parsed per personality.
+ */
+export type ReplayCandidateRef =
+  | {
+      kind: 'skill' | 'expression' | 'variant';
+      /** The live path (the personality dir for a variant) the candidate would land on (`LearningCandidate.destination`). */
+      destination: string;
+      /** The candidate's own bytes: a whole skill file, an Expression region, or variant JSON. */
+      content: string;
+    }
+  | {
+      kind: 'lesson';
+      id: string;
+      personalityId: string;
+      /** Must be the personality's playbook path (checked by `lessonPromotionBytes`). */
+      destination: string;
+      /** The lesson delta JSON. */
+      content: string;
+    };
 
 /**
  * The path(s) a replay arm sees differently: one for a candidate, a list for a variant.
@@ -92,21 +106,34 @@ export interface ReplayCandidateRef {
  *    claim of Expression evolution: Core is out of reach (`living-soul.ts`
  *    grammar; `extensions/personalities/src/__tests__/living-soul-core-invariant.test.ts`).
  *
+ *  - A LESSON candidate shadows the playbook path with the bytes the playbook WOULD have
+ *    after promotion: the live playbook, strictly parsed, with the delta applied.
+ *
  * Throws when an Expression candidate's `destination` does not exist: a
  * personality with no SOUL.md has no Core to preserve, and inventing one would
- * measure a soul nobody wrote.
+ * measure a soul nobody wrote. A lesson throws for the same reason when the live
+ * playbook is corrupt (`PlaybookCorruptError`) or the delta is stale against it:
+ * either would make the baseline wrong, so the replay does not run.
  */
 export async function shadowForCandidate(
   candidate: ReplayCandidateRef & { kind: 'skill' | 'expression' },
   deps: { storage: Storage },
 ): Promise<OverlayShadow>;
 export async function shadowForCandidate(
-  candidate: ReplayCandidateRef,
+  candidate: ReplayCandidateRef & { kind: 'variant' },
   deps: { storage: Storage },
+): Promise<OverlayShadow[]>;
+export async function shadowForCandidate(
+  candidate: ReplayCandidateRef & { kind: 'lesson' },
+  deps: { storage: Storage; dataDir: string },
+): Promise<OverlayShadow>;
+export async function shadowForCandidate(
+  candidate: ReplayCandidateRef,
+  deps: { storage: Storage; dataDir: string },
 ): Promise<OverlayShadow | OverlayShadow[]>;
 export async function shadowForCandidate(
   candidate: ReplayCandidateRef,
-  deps: { storage: Storage },
+  deps: { storage: Storage; dataDir?: string },
 ): Promise<OverlayShadow | OverlayShadow[]> {
   switch (candidate.kind) {
     case 'skill':
@@ -115,8 +142,10 @@ export async function shadowForCandidate(
       return expressionShadow(candidate, deps);
     case 'variant':
       return variantShadows(candidate);
+    case 'lesson':
+      return lessonShadow(candidate, deps);
     default:
-      return assertNever(candidate.kind, 'candidate kind');
+      return assertNever(candidate, 'candidate kind');
   }
 }
 
@@ -135,6 +164,15 @@ function variantShadows(candidate: ReplayCandidateRef): OverlayShadow[] {
       path: join(candidate.destination, f.rel),
       content: f.action === 'remove' ? null : (f.content ?? ''),
     }));
+}
+
+async function lessonShadow(
+  candidate: ReplayCandidateRef & { kind: 'lesson' },
+  deps: { storage: Storage; dataDir?: string },
+): Promise<OverlayShadow> {
+  if (!deps.dataDir) throw new Error('Cannot build a lesson shadow: no dataDir.');
+  // The same bytes `promoteLesson` would write: one implementation, so the two cannot drift.
+  return lessonPromotionBytes({ storage: deps.storage, dataDir: deps.dataDir }, candidate);
 }
 
 async function expressionShadow(

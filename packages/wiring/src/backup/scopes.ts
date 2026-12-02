@@ -76,9 +76,9 @@ export interface WalStoreRecord {
 }
 
 /**
- * Every WAL store in the repo. 21 pragma sites across 20 modules, resolving to
- * 16 distinct database files — `sessions.db` has FIVE tenants sharing one file
- * and `pairing.db` is opened from two commands.
+ * Every WAL store in the repo. The drift gate in
+ * `__tests__/scopes.test.ts` pins the site and database counts. `sessions.db` has
+ * FIVE tenants sharing one file and `pairing.db` is opened from two commands.
  *
  * Five, not four, and the difference is that tenants are not modules:
  * `extensions/session-sqlite/src/index.ts` holds two of them, which is what its
@@ -253,6 +253,13 @@ export const WAL_STORES: readonly WalStoreRecord[] = [
     reason:
       'Paid evaluation results and the variant family tree (plan 05, synchronous = FULL). ' +
       'Re-running the evaluations costs real money and the lineage cannot be rebuilt.',
+  },
+  {
+    source: 'extensions/experience/src/store.ts',
+    sites: 1,
+    database: 'learning/experience.db',
+    scope: 'state',
+    reason: 'Outcome labels, feedback and lesson counters; labels recompute nightly.',
   },
   {
     source: 'extensions/sandbox-ledger/src/index.ts',

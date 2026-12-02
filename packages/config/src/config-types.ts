@@ -10,6 +10,7 @@ import type {
 } from '@ethosagent/types';
 import type { ChannelsPlatformConfig } from './builders/channels';
 import type { BackgroundConfig, CronTopLevelConfig } from './builders/cron-background';
+import type { ExperienceConfig } from './builders/experience';
 import type {
   MemoryApprovalConfig,
   MemoryCaptureConfig,
@@ -1142,6 +1143,8 @@ export interface EthosConfig {
   learningReplay?: LearningReplayConfig;
   /** Harness evolution (plan 05); keys documented on `EvolutionConfig`. */
   evolution?: EvolutionConfig;
+  /** Experience flywheel (plan experience-flywheel A6); keys documented on `ExperienceConfig`. */
+  experience?: ExperienceConfig;
   /**
    * Kanban poll loop: periodically checks the board for tasks assigned to
    * this agent's personalityId with status=ready, and enqueues a stimulus.
@@ -1504,4 +1507,5 @@ export interface EthosConfig {
   telemetry?: TelemetryConfig;
 }
 
+export type { ExperienceConfig } from './builders/experience';
 export type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';

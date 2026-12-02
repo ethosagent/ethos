@@ -17,6 +17,7 @@ import type {
 } from '@ethosagent/types';
 import { EthosError } from '@ethosagent/types';
 import { appendDecisionRow, readDecisionRows, SESSION_DECISIONS_SCHEMA } from './decisions';
+import { escapeFtsQuery, extractSnippet } from './fts-helpers';
 import { SqliteKeyValueStore } from './kv-store';
 import { readMessagePage } from './message-page';
 import { USAGE_LEDGER_SCHEMA } from './usage-ledger';
@@ -949,6 +950,18 @@ export class SQLiteSessionStore implements SessionStore {
     return this.run(() => this.undoTurnsSync(sessionId, n));
   }
 
+  /** Soft-deleted `user` rows (what `undoTurns` removed), oldest first. Read by the experience undo signal. */
+  async listUndoneUserMessages(sessionId: string): Promise<StoredMessage[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT *, rowid AS _row FROM messages
+         WHERE session_id = ? AND role = 'user' AND deleted_at IS NOT NULL
+         ORDER BY timestamp ASC, rowid ASC`,
+      )
+      .all(sessionId);
+    return (rows as MessageRow[]).map(this.rowToMessage);
+  }
+
   private undoTurnsSync(sessionId: string, n: number): number {
     if (n < 1) return 0;
     const users = this.db
@@ -1666,22 +1679,4 @@ function rowToCompression(r: CompressionRow): CompressionEvent {
     postTotalTokens: r.post_total_tokens,
     durationMs: r.duration_ms,
   };
-}
-
-// ---------------------------------------------------------------------------
-// FTS helpers
-// ---------------------------------------------------------------------------
-
-function escapeFtsQuery(query: string): string {
-  // Wrap in quotes to treat as a phrase; escape internal quotes
-  return `"${query.replace(/"/g, '""')}"`;
-}
-
-function extractSnippet(content: string, query: string): string {
-  const lower = content.toLowerCase();
-  const idx = lower.indexOf(query.toLowerCase());
-  if (idx < 0) return content.slice(0, 200);
-  const start = Math.max(0, idx - 50);
-  const end = Math.min(content.length, idx + 150);
-  return content.slice(start, end);
 }

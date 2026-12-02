@@ -382,7 +382,7 @@ export function createLearningReplayer(
         grader: opts.grader,
         runOptions: REPLAY_RUN_OPTIONS,
         settings: opts.settings,
-        shadowFor: (candidate) => shadowForCandidate(candidate, { storage }),
+        shadowFor: (candidate) => shadowForCandidate(candidate, { storage, dataDir }),
         actor: opts.actor ?? 'replay',
         regressionTopUp,
         promote: learningPromoteDeps({ ...opts, observability }),
@@ -492,6 +492,9 @@ export function createLearningInbox(opts: LearningInboxOptions): LearningInbox {
       }),
     current: async (candidate) => {
       switch (candidate.kind) {
+        case 'lesson':
+          // The destination is the playbook file; its delta has no single-file diff to show.
+          return { content: await opts.storage.read(candidate.destination), core: null };
         case 'variant':
           // The destination is the personality directory: no single live file to diff against.
           return { content: null, core: null };

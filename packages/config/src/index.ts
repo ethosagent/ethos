@@ -40,6 +40,12 @@ export {
 } from './builders/evolution';
 export { dockerImageRefError } from './builders/execution';
 export {
+  EXPERIENCE_DEFAULTS,
+  type ExperienceSettings,
+  experienceEnabledFor,
+  resolveExperience,
+} from './builders/experience';
+export {
   LEARNING_REPLAY_DEFAULTS,
   type LearningReplaySettings,
   resolveLearningReplay,

@@ -1497,6 +1497,18 @@ importers:
         specifier: ^4.3.6
         version: 4.6.7
 
+  extensions/experience:
+    dependencies:
+      '@ethosagent/safety-redact':
+        specifier: workspace:*
+        version: link:../../packages/safety/redact
+      '@ethosagent/sqlite':
+        specifier: workspace:*
+        version: link:../../packages/sqlite
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+
   extensions/export-langfuse:
     dependencies:
       '@ethosagent/observability-sqlite':
@@ -3361,6 +3373,9 @@ importers:
       '@ethosagent/execution-vercel':
         specifier: workspace:*
         version: link:../../extensions/execution-vercel
+      '@ethosagent/experience':
+        specifier: workspace:*
+        version: link:../../extensions/experience
       '@ethosagent/export-otlp':
         specifier: workspace:*
         version: link:../../extensions/export-otlp

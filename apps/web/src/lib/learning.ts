@@ -85,6 +85,8 @@ export function kindLabel(candidate: Pick<LearningCandidateView, 'kind' | 'op'>)
       return 'Expression';
     case 'variant':
       return 'Variant';
+    case 'lesson':
+      return 'Lesson';
     case 'skill':
       return candidate.op === 'create' ? 'New skill' : 'Skill rewrite';
     default:
@@ -101,6 +103,8 @@ export function kindFilterLabel(kind: LearningCandidateView['kind']): string {
       return 'Expression';
     case 'variant':
       return 'Variants';
+    case 'lesson':
+      return 'Lessons';
     default:
       return assertNever(kind);
   }
@@ -249,6 +253,8 @@ export function candidateTitle(
       return 'Expression update';
     case 'variant':
       return 'Variant';
+    case 'lesson':
+      return 'Lesson';
     case 'skill': {
       const name = frontmatterField(candidate.content, 'name');
       if (name) return name;

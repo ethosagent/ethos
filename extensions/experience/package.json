@@ -1,0 +1,23 @@
+{
+  "name": "@ethosagent/experience",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Experience flywheel: outcome labels, feedback, lesson counters and their SQLite store (learning/experience.db).",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts",
+      "production": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts",
+    "test": "cd ../.. && vitest run extensions/experience"
+  },
+  "dependencies": {
+    "@ethosagent/safety-redact": "workspace:*",
+    "@ethosagent/sqlite": "workspace:*",
+    "@ethosagent/types": "workspace:*"
+  }
+}

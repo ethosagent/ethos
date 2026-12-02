@@ -115,3 +115,13 @@ export function amendmentAppliedPath(dataDir: string, amendmentId: string): stri
 export function amendmentApplyLockPath(dataDir: string): string {
   return join(amendmentsDir(dataDir), '.apply.lock');
 }
+
+/** Live lessons, one file per personality. Single writer: `promote()`/`rollback()`. */
+export function playbooksDir(dataDir: string): string {
+  return join(learningDir(dataDir), 'playbooks');
+}
+
+export function playbookPath(dataDir: string, personalityId: string): string {
+  assertSafeId(personalityId, 'personalityId');
+  return join(playbooksDir(dataDir), `${personalityId}.json`);
+}

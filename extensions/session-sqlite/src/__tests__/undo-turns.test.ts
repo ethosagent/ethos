@@ -130,3 +130,19 @@ describe('SQLiteSessionStore.undoTurns under a committing peer', () => {
     }
   }, 30_000);
 });
+
+describe('SQLiteSessionStore.listUndoneUserMessages', () => {
+  it('returns only soft-deleted user rows, oldest first', async () => {
+    const store = new SQLiteSessionStore(':memory:');
+    const { id } = await store.createSession(baseSession);
+    await store.appendMessage({ sessionId: id, role: 'user', content: 'keep' });
+    await store.appendMessage({ sessionId: id, role: 'assistant', content: 'a1' });
+    await store.appendMessage({ sessionId: id, role: 'user', content: 'undo me' });
+    await store.appendMessage({ sessionId: id, role: 'assistant', content: 'a2' });
+    expect(await store.listUndoneUserMessages(id)).toEqual([]);
+    await store.undoTurns(id, 1);
+    const undone = await store.listUndoneUserMessages(id);
+    expect(undone.map((m) => [m.role, m.content])).toEqual([['user', 'undo me']]);
+    store.close();
+  });
+});

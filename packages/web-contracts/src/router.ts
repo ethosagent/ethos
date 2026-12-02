@@ -7,6 +7,7 @@ import { a2a, amendments, channels, deliveries, learning, outbox, usage } from '
 import { desktop } from './routes/desktop';
 import { documents, recipes } from './routes/docs-recipes';
 import { evolution } from './routes/evolution';
+import { experience } from './routes/experience';
 import { constitution, initiatives } from './routes/initiatives';
 import { apiKeys, credentials, keys, namedSecrets, toolSettings } from './routes/keys';
 import { batch, evalNs, kanban, memory, mesh, teams } from './routes/memory-lab';
@@ -208,6 +209,7 @@ export const contract = {
   usage,
   outbox,
   learning,
+  experience,
   amendments,
   channels,
   a2a,

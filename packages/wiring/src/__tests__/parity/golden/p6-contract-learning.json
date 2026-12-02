@@ -128,7 +128,8 @@
               "enum": [
                 "skill",
                 "expression",
-                "variant"
+                "variant",
+                "lesson"
               ],
               "type": "string"
             },
@@ -404,7 +405,8 @@
               "enum": [
                 "skill",
                 "expression",
-                "variant"
+                "variant",
+                "lesson"
               ],
               "type": "string"
             },
@@ -1247,7 +1249,8 @@
           "enum": [
             "skill",
             "expression",
-            "variant"
+            "variant",
+            "lesson"
           ],
           "type": "string"
         },
@@ -1378,7 +1381,8 @@
                 "enum": [
                   "skill",
                   "expression",
-                  "variant"
+                  "variant",
+                  "lesson"
                 ],
                 "type": "string"
               },
@@ -1665,7 +1669,8 @@
               "enum": [
                 "skill",
                 "expression",
-                "variant"
+                "variant",
+                "lesson"
               ],
               "type": "string"
             },
@@ -1941,7 +1946,8 @@
               "enum": [
                 "skill",
                 "expression",
-                "variant"
+                "variant",
+                "lesson"
               ],
               "type": "string"
             },
@@ -2734,7 +2740,8 @@
               "enum": [
                 "skill",
                 "expression",
-                "variant"
+                "variant",
+                "lesson"
               ],
               "type": "string"
             },

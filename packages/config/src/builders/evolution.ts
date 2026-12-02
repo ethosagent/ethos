@@ -1,5 +1,5 @@
 import type { EthosConfig } from '../config-types';
-import { splitList } from './utils';
+import { bad, fraction, int, SAFE_ID, splitList } from './utils';
 
 /**
  * `evolution.*` (plan 05 Task C5, Config surfaces). Off by default; a personality participates
@@ -73,34 +73,11 @@ export function resolveEvolution(config: Pick<EthosConfig, 'evolution'>): Evolut
   };
 }
 
-const SAFE_ID = /^[a-z0-9][a-z0-9_-]*$/i;
-
-function bad(key: string, raw: string, expected: string): never {
-  throw new Error(`Invalid ${key} "${raw}". Expected ${expected}.`);
-}
-
-/** Whole-string validation (parseInt/parseFloat accept "8 cases"), the same rule as `learningReplay.*`. */
-function int(kv: Record<string, string>, key: string, min: number): number | undefined {
-  const raw = kv[key];
-  if (raw === undefined) return undefined;
-  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-  if (!(Number.isSafeInteger(n) && n >= min)) bad(key, raw, `an integer of ${min} or more`);
-  return n;
-}
-
 function positive(kv: Record<string, string>, key: string): number | undefined {
   const raw = kv[key];
   if (raw === undefined) return undefined;
   const n = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : Number.NaN;
   if (!(Number.isFinite(n) && n > 0)) bad(key, raw, 'a positive number');
-  return n;
-}
-
-function fraction(kv: Record<string, string>, key: string): number | undefined {
-  const raw = kv[key];
-  if (raw === undefined) return undefined;
-  const n = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : Number.NaN;
-  if (!(Number.isFinite(n) && n >= 0 && n <= 1)) bad(key, raw, 'a number from 0 to 1');
   return n;
 }
 

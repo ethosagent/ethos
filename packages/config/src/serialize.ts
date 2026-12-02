@@ -1,6 +1,7 @@
 import { SECRET_NAME_RE } from '@ethosagent/types';
 import { channelsToLines } from './builders/channels';
 import { backgroundToLines } from './builders/cron-background';
+import { experienceLines } from './builders/experience';
 import type { BotBudgetConfig } from './builders/platforms';
 import { retentionToLines } from './builders/retention';
 import type { EthosConfig } from './config-types';
@@ -739,6 +740,7 @@ export function serializeConfigLines(config: EthosConfig): string[] {
       if (v !== undefined) lines.push(`evolution.heldout.${k}: ${v}`);
     }
   }
+  if (config.experience) lines.push(...experienceLines(config.experience));
   if (config.toolLoop) {
     if (config.toolLoop.maxToolCallsWarnAt !== undefined)
       lines.push(`toolLoop.maxToolCallsWarnAt: ${config.toolLoop.maxToolCallsWarnAt}`);

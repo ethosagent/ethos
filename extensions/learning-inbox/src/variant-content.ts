@@ -8,6 +8,7 @@
 //     returns null and `promoteVariant` refuses `invalid` (`__tests__/promote-variant.test.ts`).
 
 import { sha256Hex } from './hash';
+import { isRecord } from './json-guards';
 
 export interface VariantFileChange {
   /** `SOUL.md`, `toolset.yaml`, `config.yaml` or `skills/<id>.md`, relative to the personality dir. */
@@ -55,9 +56,6 @@ export function serializeVariantContent(content: VariantCandidateContent): strin
   const files = [...content.files].sort((a, b) => compareVariantRel(a.rel, b.rel));
   return JSON.stringify({ ...content, files });
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function parseFile(v: unknown): VariantFileChange | null {
   if (!isRecord(v)) return null;
