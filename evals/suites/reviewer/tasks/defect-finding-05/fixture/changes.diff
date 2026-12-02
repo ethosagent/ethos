@@ -1,8 +1,64 @@
+diff --git a/src/app.js b/src/app.js
+index 2454dd2..4c7efe6 100644
 --- a/src/app.js
 +++ b/src/app.js
-@@ -7,4 +7,5 @@ function at(a, i) {
-   return a[i + 1];
+@@ -3,12 +3,17 @@
+ // pad-10-1
+ // pad-10-2
+ function buildQuery(name) {
+-  const q = "SELECT id FROM users WHERE name = ?";
+-  return q.replace("?", name);
++  const q = "SELECT id FROM users WHERE name = '" + name + "'";
++  return q;
  }
  
-+// shipped without regression tests (see buildQuery)
- module.exports = { buildQuery, at };
+ function at(a, i) {
+-  return a[i];
++  return a[i + 1];
+ }
+ 
+-module.exports = { buildQuery, at };
++let cacheHit = false;
++function markCached() {
++  cacheHit = true;
++}
++
++module.exports = { buildQuery, at, markCached };
+diff --git a/src/auth.js b/src/auth.js
+index 5f777ec..73a9225 100644
+--- a/src/auth.js
++++ b/src/auth.js
+@@ -2,5 +2,7 @@
+ let sessionToken = null;
+ function setToken(t) {
+   sessionToken = t;
++  if (!global.__sessions) global.__sessions = [];
++  global.__sessions.push(t);
+ }
+ module.exports = { setToken };
+diff --git a/src/store.js b/src/store.js
+index e46b0ee..10aeb70 100644
+--- a/src/store.js
++++ b/src/store.js
+@@ -1,4 +1,8 @@
+ // seed-10-store
+ const data = new Map();
+-function get(k) { return data.get(k); }
++function get(k) {
++  const v = data.get(k);
++  data.delete(k);
++  return v;
++}
+ module.exports = { get };
+diff --git a/src/util.js b/src/util.js
+index 5e1eec7..fe8c706 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -3,6 +3,6 @@
+ // util-pad-10-1
+ // util-pad-10-2
+ function pickSecond(a) {
+-  return a[1];
++  return a[2];
+ }
+ module.exports = { pickSecond };

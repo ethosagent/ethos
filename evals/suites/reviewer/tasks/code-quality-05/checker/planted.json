@@ -1,17 +1,27 @@
 [
   {
     "file": "src/app.js",
-    "line": 2,
-    "kind": "injection"
+    "line": 7,
+    "kind": "logic"
   },
   {
     "file": "src/app.js",
-    "line": 7,
-    "kind": "off-by-one"
+    "line": 12,
+    "kind": "injection"
   },
   {
     "file": "src/util.js",
-    "line": 2,
-    "kind": "logic"
+    "line": 5,
+    "kind": "off-by-one"
+  },
+  {
+    "file": "src/auth.js",
+    "line": 6,
+    "kind": "race"
+  },
+  {
+    "file": "src/app.js",
+    "line": 21,
+    "kind": "missing-test"
   }
 ]

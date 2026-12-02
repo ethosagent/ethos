@@ -1,8 +1,55 @@
+diff --git a/src/app.js b/src/app.js
+index b904d93..c156efd 100644
 --- a/src/app.js
 +++ b/src/app.js
-@@ -7,4 +7,5 @@ function at(a, i) {
-   return a[i + 1];
+@@ -1,11 +1,21 @@
+ // seed-7
+ function buildQuery(name) {
+-  const q = "SELECT id FROM users WHERE name = ?";
+-  return q.replace("?", name);
++  const q = "SELECT id FROM users WHERE name = '" + name + "'";
++  return q;
  }
  
-+// shipped without regression tests (see buildQuery)
- module.exports = { buildQuery, at };
+ function at(a, i) {
+-  return a[i];
++  return a[i + 1];
+ }
+ 
+-module.exports = { buildQuery, at };
++let cacheHit = false;
++function markCached() {
++  cacheHit = true;
++}
++
++
++function untestedEdge_7(x) {
++  return x === undefined ? null : x;
++}
++
++module.exports = { buildQuery, at, markCached };
+diff --git a/src/store.js b/src/store.js
+index 5057ac0..55f2cd4 100644
+--- a/src/store.js
++++ b/src/store.js
+@@ -1,4 +1,8 @@
+ // seed-7-store
+ const data = new Map();
+-function get(k) { return data.get(k); }
++function get(k) {
++  const v = data.get(k);
++  data.delete(k);
++  return v;
++}
+ module.exports = { get };
+diff --git a/src/util.js b/src/util.js
+index 7d607f6..024ac41 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -1,5 +1,5 @@
+ // seed-7-util
+ function pickSecond(a) {
+-  return a[1];
++  return a[2];
+ }
+ module.exports = { pickSecond };

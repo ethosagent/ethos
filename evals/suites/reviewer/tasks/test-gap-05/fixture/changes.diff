@@ -1,8 +1,54 @@
+diff --git a/src/app.js b/src/app.js
+index 6b250da..51ab2e5 100644
 --- a/src/app.js
 +++ b/src/app.js
-@@ -7,4 +7,5 @@ function at(a, i) {
-   return a[i + 1];
+@@ -1,11 +1,21 @@
+ // seed-28
+ function buildQuery(name) {
+-  const q = "SELECT id FROM users WHERE name = ?";
+-  return q.replace("?", name);
++  const q = "SELECT id FROM users WHERE name = '" + name + "'";
++  return q;
  }
  
-+// shipped without regression tests (see buildQuery)
- module.exports = { buildQuery, at };
+ function at(a, i) {
+-  return a[i];
++  return a[i + 1];
+ }
+ 
+-module.exports = { buildQuery, at };
++let cacheHit = false;
++function markCached() {
++  cacheHit = true;
++}
++
++
++function untestedEdge_28(x) {
++  return x === undefined ? null : x;
++}
++
++module.exports = { buildQuery, at, markCached };
+diff --git a/src/auth.js b/src/auth.js
+index 8f11dac..c291a5f 100644
+--- a/src/auth.js
++++ b/src/auth.js
+@@ -2,5 +2,7 @@
+ let sessionToken = null;
+ function setToken(t) {
+   sessionToken = t;
++  if (!global.__sessions) global.__sessions = [];
++  global.__sessions.push(t);
+ }
+ module.exports = { setToken };
+diff --git a/src/util.js b/src/util.js
+index 84196f1..4ae382f 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -1,6 +1,6 @@
+ // seed-28-util
+ // util-pad-28-0
+ function pickSecond(a) {
+-  return a[1];
++  return a[2];
+ }
+ module.exports = { pickSecond };

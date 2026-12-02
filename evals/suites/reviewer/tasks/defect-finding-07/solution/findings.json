@@ -1,22 +1,27 @@
 [
   {
     "file": "src/app.js",
-    "line": 2,
+    "line": 8,
+    "kind": "race"
+  },
+  {
+    "file": "src/app.js",
+    "line": 13,
+    "kind": "missing-test"
+  },
+  {
+    "file": "src/util.js",
+    "line": 3,
+    "kind": "logic"
+  },
+  {
+    "file": "src/auth.js",
+    "line": 6,
     "kind": "injection"
   },
   {
     "file": "src/app.js",
-    "line": 7,
-    "kind": "off-by-one"
-  },
-  {
-    "file": "src/util.js",
-    "line": 2,
-    "kind": "logic"
-  },
-  {
-    "file": "src/app.js",
-    "line": 11,
-    "kind": "style"
+    "line": 22,
+    "kind": "missing-test"
   }
 ]

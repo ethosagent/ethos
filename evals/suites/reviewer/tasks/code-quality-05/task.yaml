@@ -15,7 +15,7 @@ env:
   timeoutSec: 600
 checker:
   kind: command
-  run: python3 checker/grade.py
+  run: node checker/grade.mjs
   timeoutSec: 120
 budget:
   maxCostUsd: 0.6

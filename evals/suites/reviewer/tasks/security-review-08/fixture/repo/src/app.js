@@ -1,11 +1,13 @@
+// seed-23
+// pad-23-0
+// pad-23-1
 function buildQuery(name) {
-  const q = "SELECT * FROM users WHERE name='" + name + "'";
-  return q;
+  const q = "SELECT id FROM users WHERE name = ?";
+  return q.replace("?", name);
 }
 
 function at(a, i) {
-  return a[i + 1];
+  return a[i];
 }
-// TODO: add tests for buildQuery
 
 module.exports = { buildQuery, at };

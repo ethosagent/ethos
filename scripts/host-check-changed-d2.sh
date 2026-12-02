@@ -38,17 +38,18 @@ check_researcher() {
 check_reviewer() {
   slug="$1"
   base="$ROOT/evals/suites/reviewer/tasks/$slug"
-  rm -rf /tmp/rev /tmp/revs /tmp/rev-chk /tmp/revs-chk
-  mkdir -p /tmp/rev/repo/src /tmp/revs/repo/src /tmp/rev-chk /tmp/revs-chk
+  rm -rf /tmp/rev /tmp/revs
+  mkdir -p /tmp/rev /tmp/revs
   cp -R "$base/fixture/." /tmp/rev/
   cp -R "$base/fixture/." /tmp/revs/
   cp -R "$base/solution/." /tmp/revs/
-  cp "$base/checker/grade.py" "$base/checker/planted.json" /tmp/rev-chk/
-  cp "$base/checker/grade.py" "$base/checker/planted.json" /tmp/revs-chk/
-  sed "s|/workspace|/tmp/rev|g; s|/checker|/tmp/rev-chk|g" /tmp/rev-chk/grade.py > /tmp/rev_grade.py
-  sed "s|/workspace|/tmp/revs|g; s|/checker|/tmp/revs-chk|g" /tmp/revs-chk/grade.py > /tmp/revs_grade.py
-  python3 /tmp/rev_grade.py && fx=0 || fx=1
-  python3 /tmp/revs_grade.py && sx=0 || sx=1
+  mkdir -p /tmp/rev/checker /tmp/revs/checker
+  sed "s|/workspace|/tmp/rev|g" "$base/checker/grade.mjs" > /tmp/rev/checker/grade.mjs
+  sed "s|/workspace|/tmp/revs|g" "$base/checker/grade.mjs" > /tmp/revs/checker/grade.mjs
+  cp "$base/checker/planted.json" /tmp/rev/checker/planted.json
+  cp "$base/checker/planted.json" /tmp/revs/checker/planted.json
+  (cd /tmp/rev && node checker/grade.mjs) && fx=0 || fx=1
+  (cd /tmp/revs && node checker/grade.mjs) && sx=0 || sx=1
   echo "reviewer/$slug fixture=$fx solution=$sx"
   test "$fx" -ne 0 -a "$sx" -eq 0
 }

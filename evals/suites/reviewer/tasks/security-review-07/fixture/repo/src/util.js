@@ -1,3 +1,4 @@
+// seed-22-util
 function pickSecond(a) {
   return a[1];
 }

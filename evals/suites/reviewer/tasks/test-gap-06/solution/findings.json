@@ -1,22 +1,22 @@
 [
   {
     "file": "src/app.js",
-    "line": 2,
-    "kind": "injection"
-  },
-  {
-    "file": "src/app.js",
-    "line": 7,
-    "kind": "off-by-one"
-  },
-  {
-    "file": "src/util.js",
-    "line": 2,
+    "line": 4,
     "kind": "logic"
   },
   {
     "file": "src/app.js",
-    "line": 11,
-    "kind": "style"
+    "line": 9,
+    "kind": "injection"
+  },
+  {
+    "file": "src/util.js",
+    "line": 5,
+    "kind": "off-by-one"
+  },
+  {
+    "file": "src/app.js",
+    "line": 18,
+    "kind": "missing-test"
   }
 ]
