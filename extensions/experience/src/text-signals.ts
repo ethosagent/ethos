@@ -11,7 +11,7 @@ export const CORRECTION_CONFIDENCE = 0.7;
 export const APPROVAL_CONFIDENCE = 0.7;
 export const REVERSAL_CONFIDENCE = 0.8;
 
-const EVIDENCE_MAX = 200;
+export const EVIDENCE_MAX = 200;
 
 // Every pattern is anchored at the start of a clause (D-7: precision over recall).
 const CORRECTION_CLAUSE = [
@@ -54,7 +54,8 @@ function analyse(userText: string): { reversal: boolean; correction: boolean; ap
   };
 }
 
-function evidenceOf(text: string): string {
+/** Redacted, length-capped evidence string; the one PII boundary for signal evidence. */
+export function evidenceOf(text: string): string {
   return redactPii(redactString(text)).slice(0, EVIDENCE_MAX);
 }
 

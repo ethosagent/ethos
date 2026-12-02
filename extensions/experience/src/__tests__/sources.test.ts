@@ -1,6 +1,6 @@
-import type { GoalAttempt, Session, StoredMessage } from '@ethosagent/types';
+import type { GoalAttempt, GoalStatus, Session, StoredMessage } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { SQLiteSessionStore } from '../../../session-sqlite/src/index';
+import { applyReversals, labelTurns } from '../labeller';
 import {
   feedbackSource,
   type GoalVerdictRead,
@@ -8,6 +8,7 @@ import {
   transcriptSource,
   undoSource,
 } from '../sources';
+import { labelId } from '../store';
 import type { SignalWindow } from '../types';
 
 const T = (min: number) => new Date(Date.UTC(2026, 11, 1, 10, min)).toISOString();
@@ -59,7 +60,7 @@ describe('transcriptSource', () => {
     expect(out.filter((s) => s.source === 'correction')).toEqual([]);
   });
 
-  it('reversal targets the latest earlier corrected turn', async () => {
+  it('reversal is emitted on the previous turn like every follow-up signal', async () => {
     const out = await transcriptSource().collect(
       win([
         msg('u1', 'user', 'use pnpm', 0),
@@ -70,7 +71,7 @@ describe('transcriptSource', () => {
       ]),
     );
     expect(out.find((s) => s.source === 'reversal')).toMatchObject({
-      messageId: 'u1',
+      messageId: 'u2',
       polarity: 'success',
       confidence: 0.8,
     });
@@ -106,6 +107,96 @@ describe('transcriptSource', () => {
     expect(single.filter((s) => s.source === 'tool_error')).toEqual([]);
   });
 
+  it('R1 transcript reversal neutralises the correction end to end', async () => {
+    const signals = await transcriptSource().collect(
+      win([
+        msg('u1', 'user', 'use pnpm', 0),
+        msg('a1', 'assistant', 'npm', 1),
+        msg('u2', 'user', 'no, use pnpm instead', 2),
+        msg('a2', 'assistant', 'pnpm', 3),
+        msg('u3', 'user', 'actually you were right', 4),
+        msg('a3', 'assistant', 'ok', 5),
+      ]),
+    );
+    const labels = signals.map((sig) => ({
+      ...sig,
+      id: labelId(sig),
+      sessionKey: 'cli:p',
+      personalityId: 'sage',
+      labelledAt: T(59),
+      reversed: false,
+    }));
+    const ids = ['u1', 'u2', 'u3'];
+    expect(applyReversals(labels, ids).find((l) => l.source === 'correction')?.reversed).toBe(true);
+    expect(labelTurns(labels, ids)[0]?.outcome).toBe('unclear');
+  });
+
+  it('reversal with no earlier correction is a labeller no-op', async () => {
+    const signals = await transcriptSource().collect(
+      win([
+        msg('u1', 'user', 'use pnpm', 0),
+        msg('a1', 'assistant', 'ok', 1),
+        msg('u2', 'user', 'actually you were right', 2),
+      ]),
+    );
+    expect(signals.find((s) => s.source === 'reversal')).toMatchObject({ messageId: 'u1' });
+    const labels = signals.map((sig) => ({
+      ...sig,
+      id: labelId(sig),
+      sessionKey: 'cli:p',
+      personalityId: 'sage',
+      labelledAt: T(59),
+      reversed: false,
+    }));
+    expect(labelTurns(labels, ['u1', 'u2'])[0]?.outcome).not.toBe('failure');
+  });
+
+  it('an approval in the first user message has no previous turn', async () => {
+    const out = await transcriptSource().collect(
+      win([msg('u1', 'user', 'thanks', 0), msg('a1', 'assistant', 'hi', 1)]),
+    );
+    expect(out.filter((s) => s.source === 'approval')).toEqual([]);
+  });
+
+  it('one errored and one unrecorded tool result does not fire tool_error', async () => {
+    const out = await transcriptSource().collect(
+      win([
+        msg('u1', 'user', 'go', 0),
+        msg('t1', 'tool_result', 'x', 1, { toolName: 'bash', isError: true }),
+        msg('t2', 'tool_result', 'x', 1, { toolName: 'bash' }),
+      ]),
+    );
+    expect(out.filter((s) => s.source === 'tool_error')).toEqual([]);
+  });
+
+  it('retry fires at exactly 10 minutes and not at 10 minutes 1 second', async () => {
+    const at = (secs: number) => new Date(Date.UTC(2026, 11, 1, 10, 0, secs));
+    const run = (gap: number) =>
+      transcriptSource().collect(
+        win([
+          { ...msg('u1', 'user', 'deploy it', 0), timestamp: at(0) },
+          { ...msg('u2', 'user', 'deploy it', 0), timestamp: at(gap) },
+        ]),
+      );
+    expect((await run(600)).filter((s) => s.source === 'retry')).toHaveLength(1);
+    expect((await run(601)).filter((s) => s.source === 'retry')).toEqual([]);
+  });
+
+  it('retry ignores empty messages and repeated approvals', async () => {
+    const empty = await transcriptSource().collect(
+      win([msg('u1', 'user', '  ', 0), msg('u2', 'user', ' ', 1)]),
+    );
+    expect(empty.filter((s) => s.source === 'retry')).toEqual([]);
+    const thanks = await transcriptSource().collect(
+      win([
+        msg('u1', 'user', 'Thanks', 0),
+        msg('a1', 'assistant', 'hi', 1),
+        msg('u2', 'user', 'thanks', 2),
+      ]),
+    );
+    expect(thanks.filter((s) => s.source === 'retry')).toEqual([]);
+  });
+
   it('retry detection', async () => {
     const out = await transcriptSource().collect(
       win([
@@ -123,39 +214,18 @@ describe('transcriptSource', () => {
 });
 
 describe('undoSource', () => {
-  it('undo source reads soft-deleted user rows', async () => {
-    const store = new SQLiteSessionStore(':memory:');
-    const s = await store.createSession({
-      key: 'cli:undo',
-      platform: 'cli',
-      provider: 'p',
-      model: 'm',
-      usage: {
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheReadTokens: 0,
-        cacheCreationTokens: 0,
-        estimatedCostUsd: 0,
-        apiCallCount: 0,
-        compactionCount: 0,
-      },
-    });
-    await store.appendMessage({ sessionId: s.id, role: 'user', content: 'q1' });
-    await store.appendMessage({ sessionId: s.id, role: 'assistant', content: 'a1' });
-    await store.undoTurns(s.id, 1);
-    const out = await undoSource((id) => store.listUndoneUserMessages(id)).collect({
-      ...win([]),
-      session: { ...session, id: s.id },
-    });
+  it('undo source turns each soft-deleted user row into a failure', async () => {
+    const undone = [msg('u9', 'user', 'wipe it', 7)];
+    const out = await undoSource(async (id) => (id === 's1' ? undone : [])).collect(win([]));
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({
       source: 'undo',
       polarity: 'failure',
       confidence: 0.8,
-      sessionId: s.id,
+      sessionId: 's1',
+      messageId: 'u9',
+      observedAt: T(7),
     });
-    expect(out[0]?.messageId).toBeTruthy();
-    store.close();
   });
 });
 
@@ -186,50 +256,56 @@ function attempt(methods: Array<'command' | 'llm' | 'substring' | undefined>): G
 
 describe('goalVerdictSource', () => {
   const run = (read: GoalVerdictRead) => goalVerdictSource(read).collect(win([]));
-
-  it('goal: command-checked convergence is 0.9', async () => {
-    const out = await run(async () => ({
-      attempt: attempt(['command', 'llm']),
-      goalStatus: 'completed',
-    }));
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({
-      source: 'goal_verdict',
-      messageId: null,
-      polarity: 'success',
-      confidence: 0.9,
-    });
+  const cases: Array<[string, GoalAttempt, GoalStatus, object | null]> = [
+    [
+      'goal: command-checked convergence is 0.9',
+      attempt(['command', 'llm']),
+      'completed',
+      { polarity: 'success', confidence: 0.9 },
+    ],
+    [
+      'goal: llm-only convergence is 0.75',
+      attempt(['llm']),
+      'completed',
+      { polarity: 'success', confidence: 0.75 },
+    ],
+    [
+      'goal: exhausted is failure 0.8',
+      attempt(['llm']),
+      'exhausted',
+      { polarity: 'failure', confidence: 0.8 },
+    ],
+    [
+      'goal: substring verdict yields no signal',
+      attempt(['command', 'substring']),
+      'completed',
+      null,
+    ],
+    [
+      'goal: exhausted substring verdict yields no signal',
+      attempt(['substring']),
+      'exhausted',
+      null,
+    ],
+    ['goal: running status yields no signal', attempt(['llm']), 'running', null],
+    [
+      'goal: missing verdict yields no signal',
+      { ...attempt(['llm']), verdict: null },
+      'completed',
+      null,
+    ],
+  ];
+  it.each(cases)('%s', async (_n, a, goalStatus, expected) => {
+    const out = await run(async () => ({ attempt: a, goalStatus }));
+    if (expected === null) expect(out).toEqual([]);
+    else
+      expect(out).toEqual([
+        expect.objectContaining({ source: 'goal_verdict', messageId: null, ...expected }),
+      ]);
   });
 
-  it('goal: llm-only convergence is 0.75', async () => {
-    const out = await run(async () => ({ attempt: attempt(['llm']), goalStatus: 'completed' }));
-    expect(out[0]).toMatchObject({ polarity: 'success', confidence: 0.75 });
-  });
-
-  it('goal: exhausted is failure 0.8', async () => {
-    const out = await run(async () => ({ attempt: attempt(['llm']), goalStatus: 'exhausted' }));
-    expect(out[0]).toMatchObject({ polarity: 'failure', confidence: 0.8 });
-  });
-
-  it('goal: substring verdict yields no signal', async () => {
-    const out = await run(async () => ({
-      attempt: attempt(['command', 'substring']),
-      goalStatus: 'completed',
-    }));
-    expect(out).toEqual([]);
-  });
-
-  it('goal: no attempt, no verdict or other status yields no signal', async () => {
+  it('goal: no attempt yields no signal', async () => {
     expect(await run(async () => null)).toEqual([]);
-    expect(await run(async () => ({ attempt: attempt(['llm']), goalStatus: 'running' }))).toEqual(
-      [],
-    );
-    expect(
-      await run(async () => ({
-        attempt: { ...attempt(['llm']), verdict: null },
-        goalStatus: 'completed',
-      })),
-    ).toEqual([]);
   });
 });
 
@@ -250,9 +326,9 @@ describe('feedbackSource', () => {
   ];
 
   it('feedback up/down attaches to the turn containing messageId', async () => {
-    const out = await feedbackSource({
-      latestFeedback: () => [row('up', 'a1'), row('down', 'a2')],
-    }).collect(win(messages));
+    const out = await feedbackSource(() => [row('up', 'a1'), row('down', 'a2')]).collect(
+      win(messages),
+    );
     expect(out).toHaveLength(2);
     expect(out[0]).toMatchObject({
       source: 'user_feedback',
@@ -264,16 +340,12 @@ describe('feedbackSource', () => {
   });
 
   it('feedback: cleared yields no signal', async () => {
-    const out = await feedbackSource({
-      latestFeedback: () => [row('cleared', 'a1')],
-    }).collect(win(messages));
+    const out = await feedbackSource(() => [row('cleared', 'a1')]).collect(win(messages));
     expect(out).toEqual([]);
   });
 
   it('feedback on an unknown message yields no signal', async () => {
-    const out = await feedbackSource({
-      latestFeedback: () => [row('up', 'zzz')],
-    }).collect(win(messages));
+    const out = await feedbackSource(() => [row('up', 'zzz')]).collect(win(messages));
     expect(out).toEqual([]);
   });
 });

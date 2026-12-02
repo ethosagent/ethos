@@ -21,7 +21,10 @@ export interface OutcomeSignal {
   sessionId: string;
   /** The user message that OPENED the labelled turn; null = session-level (goal verdict). */
   messageId: string | null;
-  /** A 'reversal' signal carries 'success' and targets the corrected turn. */
+  /**
+   * A 'reversal' carries 'success' and sits on the turn BEFORE the reversing message, like every
+   * follow-up signal; `applyReversals` picks the corrected turn it neutralises.
+   */
   polarity: Polarity;
   /** In [0, 1]. */
   confidence: number;
@@ -112,9 +115,11 @@ export interface CorrectionRecord {
 
 /** What a signal source sees: one session's live messages and the window being labelled. */
 export interface SignalWindow {
+  /** Reserved for the eval/verifier seam (#2/#3); no A4 source reads it. */
   personalityId: string;
   session: Session;
   messages: readonly StoredMessage[];
+  /** Reserved for the eval/verifier seam (#2/#3); no A4 source reads it. */
   windowStart: string;
   windowEnd: string;
 }
