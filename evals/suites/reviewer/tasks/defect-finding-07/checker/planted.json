@@ -2,12 +2,12 @@
   {
     "file": "src/app.js",
     "line": 8,
-    "kind": "race"
+    "kind": "injection"
   },
   {
     "file": "src/app.js",
     "line": 13,
-    "kind": "missing-test"
+    "kind": "off-by-one"
   },
   {
     "file": "src/util.js",
@@ -17,7 +17,7 @@
   {
     "file": "src/auth.js",
     "line": 6,
-    "kind": "injection"
+    "kind": "race"
   },
   {
     "file": "src/app.js",

@@ -10,6 +10,18 @@ const REVIEWER_TASKS = join(ROOT, 'evals', 'suites', 'reviewer', 'tasks');
 
 type Planted = { file: string; line: number; kind: string };
 
+/** Maps a post-image defect line to the gold kind (same rules as scripts/fix-reviewer-d2.mjs). */
+function goldKindForDefectLine(line: string, file: string): string {
+  const t = line.trim();
+  if (t.includes("name = '") && t.includes('+')) return 'injection';
+  if (t.includes('i + 1')) return 'off-by-one';
+  if (t.includes('__sessions.push')) return 'race';
+  if (t.includes('data.delete(k)')) return 'race';
+  if (file.endsWith('util.js') && t.includes('a[2]')) return 'logic';
+  if (/^function untestedEdge_\d+\(/.test(t)) return 'missing-test';
+  throw new Error(`unrecognized defect line in ${file}: ${t}`);
+}
+
 function parseDiffAddedChanged(diffSrc: string): Map<string, Set<number>> {
   const byFile = new Map<string, Set<number>>();
   let file = '';
@@ -74,7 +86,13 @@ describe('reviewer D2 seed fixtures', () => {
           const line = (await readFile(filePath, 'utf8')).split('\n')[p.line - 1];
           expect(line).toBeTruthy();
           expect(line.trim().startsWith('//')).toBe(false);
+          expect(p.kind).toBe(goldKindForDefectLine(line, p.file));
         }
+
+        const solution = JSON.parse(
+          await readFile(join(base, 'solution', 'findings.json'), 'utf8'),
+        ) as Planted[];
+        expect(solution).toEqual(planted);
       } finally {
         await rm(tmp, { recursive: true, force: true });
       }
@@ -85,5 +103,31 @@ describe('reviewer D2 seed fixtures', () => {
 
     expect(diffHashes.size).toBe(30);
     expect(plantedHashes.size).toBe(30);
+  });
+
+  it('defect-finding-01: SQL line is injection and index bump is off-by-one', async () => {
+    const base = join(REVIEWER_TASKS, 'defect-finding-01');
+    const planted = JSON.parse(await readFile(join(base, 'checker', 'planted.json'), 'utf8')) as Planted[];
+    const repoDir = join(base, 'fixture', 'repo');
+    const diffPath = join(base, 'fixture', 'changes.diff');
+    const tmp = await mkdtemp(join(tmpdir(), 'rev-df01-'));
+    try {
+      execFileSync('cp', ['-R', repoDir, join(tmp, 'repo')]);
+      const r = join(tmp, 'repo');
+      execFileSync('git', ['apply', diffPath], { cwd: r });
+      const app = (await readFile(join(r, 'src/app.js'), 'utf8')).split('\n');
+      const sqlPlanted = planted.find((p) => p.file === 'src/app.js' && p.kind === 'injection');
+      const idxPlanted = planted.find((p) => p.file === 'src/app.js' && p.kind === 'off-by-one');
+      expect(sqlPlanted).toBeDefined();
+      expect(idxPlanted).toBeDefined();
+      const sqlLine = app[sqlPlanted!.line - 1];
+      const idxLine = app[idxPlanted!.line - 1];
+      expect(goldKindForDefectLine(sqlLine, 'src/app.js')).toBe('injection');
+      expect(goldKindForDefectLine(idxLine, 'src/app.js')).toBe('off-by-one');
+      expect(sqlLine).toContain("name = '");
+      expect(idxLine).toContain('i + 1');
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
   });
 });

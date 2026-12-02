@@ -12,12 +12,12 @@
   {
     "file": "src/util.js",
     "line": 6,
-    "kind": "race"
+    "kind": "logic"
   },
   {
     "file": "src/auth.js",
     "line": 6,
-    "kind": "missing-test"
+    "kind": "race"
   },
   {
     "file": "src/app.js",

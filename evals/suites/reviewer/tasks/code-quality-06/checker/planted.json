@@ -12,7 +12,7 @@
   {
     "file": "src/util.js",
     "line": 6,
-    "kind": "race"
+    "kind": "logic"
   },
   {
     "file": "src/app.js",

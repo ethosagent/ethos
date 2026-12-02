@@ -93,11 +93,8 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: 'seed@ethos.local',
 };
 
-const KINDS = ['injection', 'off-by-one', 'race', 'missing-test', 'logic'];
-
 /** @returns {{ pre: Record<string,string>, post: Record<string,string>, planted: {file:string,line:number,kind:string}[] }} */
 function scenario(index) {
-  const k = (offset) => KINDS[(index + offset) % KINDS.length];
   const tag = `seed-${index}`;
   const pad = Array.from({ length: index % 7 }, (_, j) => `// pad-${index}-${j}`);
 
@@ -163,9 +160,9 @@ function scenario(index) {
   const postFiles = { 'src/app.js': postApp, 'src/util.js': postUtil };
 
   const planted = [
-    { file: 'src/app.js', line: lineOf(postApp, (l) => l.includes("name = '")), kind: k(0) },
-    { file: 'src/app.js', line: lineOf(postApp, (l) => l.includes('i + 1')), kind: k(1) },
-    { file: 'src/util.js', line: lineOf(postUtil, (l) => l.includes('a[2]')), kind: k(2) },
+    { file: 'src/app.js', line: lineOf(postApp, (l) => l.includes("name = '")), kind: 'injection' },
+    { file: 'src/app.js', line: lineOf(postApp, (l) => l.includes('i + 1')), kind: 'off-by-one' },
+    { file: 'src/util.js', line: lineOf(postUtil, (l) => l.includes('a[2]')), kind: 'logic' },
   ];
 
   if ((index & 1) === 0) {
@@ -194,7 +191,7 @@ function scenario(index) {
     planted.push({
       file: 'src/auth.js',
       line: lineOf(postAuth, (l) => l.includes('__sessions.push')),
-      kind: k(3),
+      kind: 'race',
     });
   }
 
@@ -222,7 +219,7 @@ function scenario(index) {
     planted.push({
       file: 'src/store.js',
       line: lineOf(postStore, (l) => l.includes('data.delete')),
-      kind: k(4),
+      kind: 'race',
     });
   }
 
