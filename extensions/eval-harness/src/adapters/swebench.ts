@@ -1,0 +1,352 @@
+import type { Storage } from '@ethosagent/types';
+import { z } from 'zod';
+import type { CheckerResult } from '../checkers';
+import type { LoadedBank, LoadedTask } from '../suite/loader';
+import { EvalTaskSchema, type SuiteManifest } from '../suite/schema';
+import type { AttemptArtefact, PublicSuiteAdapter } from './types';
+
+/** Pinned SWE-bench harness release (see adapters/README.md). */
+export const SWEBENCH_HARNESS_RELEASE = 'v5.0.1';
+export const SWEBENCH_HARNESS_COMMIT = '87ab1f6ced28f75ba73ca899dc759b019310944a';
+export const SWEBENCH_VERIFIED_DATASET = 'princeton-nlp/SWE-bench_Verified';
+
+export const SWEBENCH_ADAPTER_ID = 'swebench-verified';
+
+export const SWEBENCH_NO_RESULTS_DETAIL = 'swebench harness failed without results file';
+
+const DATASET_BASENAME = 'dataset.json';
+
+const DEFAULT_DIGEST =
+  'ghcr.io/ethos/eval-swebench-default@sha256:0000000000000000000000000000000000000000000000000000000000000000';
+
+const SwebenchInstanceSchema = z
+  .object({
+    instance_id: z.string().min(1),
+    image: z.string().min(1),
+    problem_statement: z.string().min(1),
+  })
+  .strict();
+
+const DatasetSchema = z.array(SwebenchInstanceSchema);
+
+const RunReportSchema = z
+  .object({
+    resolved_ids: z.array(z.string()).default([]),
+    unresolved_ids: z.array(z.string()).default([]),
+    error_ids: z.array(z.string()).default([]),
+    infra_failure_ids: z.array(z.string()).default([]),
+    completed_ids: z.array(z.string()).default([]),
+  })
+  .strict();
+
+export type SwebenchPrediction = {
+  instance_id: string;
+  model_name_or_path: string;
+  model_patch: string;
+};
+
+export type SwebenchGradeExec = (
+  args: string[],
+) => Promise<{ exitCode: number; stdout: string }>;
+
+export type SwebenchRunReport = z.infer<typeof RunReportSchema>;
+
+function joinPath(...parts: string[]): string {
+  return parts.filter((p) => p.length > 0).join('/');
+}
+
+function taskIdForInstance(instanceId: string): string {
+  return `engineer/swebench/${instanceId}`;
+}
+
+function instanceIdFromTaskId(taskId: string): string | null {
+  const prefix = 'engineer/swebench/';
+  if (!taskId.startsWith(prefix)) {
+    return null;
+  }
+  const rest = taskId.slice(prefix.length);
+  return rest.length > 0 ? rest : null;
+}
+
+/** JSONL prediction line shape from an agent workspace diff (no live git). */
+export function buildSwebenchPrediction(
+  instanceId: string,
+  modelNameOrPath: string,
+  workspacePatch: string,
+): SwebenchPrediction {
+  return {
+    instance_id: instanceId,
+    model_name_or_path: modelNameOrPath,
+    model_patch: workspacePatch,
+  };
+}
+
+export function formatPredictionsJsonl(predictions: SwebenchPrediction[]): string {
+  return predictions.map((p) => JSON.stringify(p)).join('\n');
+}
+
+export function parseSwebenchRunReport(raw: string): SwebenchRunReport | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const parsed = RunReportSchema.safeParse(json);
+  if (!parsed.success) {
+    return null;
+  }
+  return parsed.data;
+}
+
+export function checkerResultsFromRunReport(
+  report: SwebenchRunReport,
+  instanceIds: readonly string[],
+): Map<string, CheckerResult> {
+  const resolved = new Set(report.resolved_ids);
+  const unresolved = new Set(report.unresolved_ids);
+  const errors = new Set(report.error_ids);
+  const infra = new Set(report.infra_failure_ids);
+  const out = new Map<string, CheckerResult>();
+
+  for (const instanceId of instanceIds) {
+    if (resolved.has(instanceId)) {
+      out.set(instanceId, {
+        pass: true,
+        score: 1,
+        detail: 'resolved',
+        graderCostUsd: 0,
+        infra: false,
+      });
+      continue;
+    }
+    const isInfra = infra.has(instanceId);
+    if (unresolved.has(instanceId)) {
+      out.set(instanceId, {
+        pass: false,
+        score: 0,
+        detail: isInfra ? 'unresolved (infra_failure_ids)' : 'unresolved',
+        graderCostUsd: 0,
+        infra: isInfra,
+      });
+      continue;
+    }
+    if (errors.has(instanceId)) {
+      out.set(instanceId, {
+        pass: false,
+        score: 0,
+        detail: 'error_ids',
+        graderCostUsd: 0,
+        infra: isInfra,
+      });
+      continue;
+    }
+    out.set(instanceId, {
+      pass: false,
+      score: 0,
+      detail: 'not in run report',
+      graderCostUsd: 0,
+      infra: false,
+    });
+  }
+  return out;
+}
+
+function infraFailureForAll(instanceIds: readonly string[], detail: string): Map<string, CheckerResult> {
+  const out = new Map<string, CheckerResult>();
+  for (const id of instanceIds) {
+    out.set(id, {
+      pass: false,
+      score: 0,
+      detail,
+      graderCostUsd: 0,
+      infra: true,
+    });
+  }
+  return out;
+}
+
+export type GradeSwebenchOpts = {
+  exec: SwebenchGradeExec;
+  maxWorkers: number;
+  runId: string;
+  datasetName: string;
+  predictionsPath: string;
+  resultsPath: string;
+  readResults: () => Promise<string | null>;
+  modelNameOrPath: string;
+  patchesByInstanceId: Map<string, string>;
+  attempts: AttemptArtefact[];
+};
+
+export async function gradeSwebenchWithExec(opts: GradeSwebenchOpts): Promise<Map<string, CheckerResult>> {
+  const instanceIds = opts.attempts
+    .map((a) => instanceIdFromTaskId(a.taskId))
+    .filter((id): id is string => id !== null);
+
+  const predictions: SwebenchPrediction[] = [];
+  for (const instanceId of instanceIds) {
+    const patch = opts.patchesByInstanceId.get(instanceId) ?? '';
+    predictions.push(buildSwebenchPrediction(instanceId, opts.modelNameOrPath, patch));
+  }
+
+  const args = [
+    '-m',
+    'swebench.harness.run_evaluation',
+    '--dataset_name',
+    opts.datasetName,
+    '--predictions_path',
+    opts.predictionsPath,
+    '--run_id',
+    opts.runId,
+    '--max_workers',
+    String(opts.maxWorkers),
+  ];
+
+  const { exitCode } = await opts.exec(['python', ...args]);
+  const raw = await opts.readResults();
+  if (raw === null || raw.trim().length === 0) {
+    if (exitCode !== 0) {
+      return infraFailureForAll(instanceIds, SWEBENCH_NO_RESULTS_DETAIL);
+    }
+    return infraFailureForAll(instanceIds, SWEBENCH_NO_RESULTS_DETAIL);
+  }
+
+  const report = parseSwebenchRunReport(raw);
+  if (report === null) {
+    if (exitCode !== 0) {
+      return infraFailureForAll(instanceIds, SWEBENCH_NO_RESULTS_DETAIL);
+    }
+    return infraFailureForAll(instanceIds, 'swebench run report parse failed');
+  }
+
+  return checkerResultsFromRunReport(report, instanceIds);
+}
+
+function buildSuiteManifest(revision: string): SuiteManifest {
+  return {
+    id: SWEBENCH_ADAPTER_ID,
+    personality: 'engineer',
+    version: revision,
+    categories: ['swebench'],
+    network: 'none',
+    defaults: {
+      timeoutSec: 1800,
+      image: DEFAULT_DIGEST,
+      budget: { maxCostUsd: 2, maxToolCalls: 120 },
+    },
+    executableFloor: 1,
+    executableFloorReason: 'SWE-bench tasks use checker.kind external (harness grading only)',
+  };
+}
+
+function buildTaskManifest(instance: z.infer<typeof SwebenchInstanceSchema>): z.infer<typeof EvalTaskSchema> | null {
+  const id = taskIdForInstance(instance.instance_id);
+  const candidate = {
+    schemaVersion: 1 as const,
+    id,
+    personality: 'engineer',
+    category: 'swebench',
+    difficulty: 'hard' as const,
+    input: { prompt: instance.problem_statement },
+    env: {
+      image: instance.image,
+      network: 'none' as const,
+      memoryMb: 8192,
+      cpu: 4,
+      timeoutSec: 1800,
+    },
+    checker: { kind: 'external' as const },
+    budget: { maxCostUsd: 2, maxToolCalls: 120 },
+    source: { kind: 'public' as const },
+  };
+  const parsed = EvalTaskSchema.safeParse(candidate);
+  if (!parsed.success) {
+    return null;
+  }
+  return parsed.data;
+}
+
+export async function materializeSwebenchVerified(
+  storage: Storage,
+  cacheDir: string,
+  revision: string,
+  opts: { limit?: number },
+): Promise<LoadedBank> {
+  const datasetPath = joinPath(cacheDir, DATASET_BASENAME);
+  const raw = await storage.read(datasetPath);
+  const errors: LoadedBank['errors'] = [];
+  if (raw === null) {
+    errors.push({
+      file: datasetPath,
+      path: '(root)',
+      message: `missing ${DATASET_BASENAME} in cache (import fetches once into cacheDir)`,
+    });
+    return { suites: [], errors };
+  }
+
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch (err) {
+    errors.push({
+      file: datasetPath,
+      path: '(root)',
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return { suites: [], errors };
+  }
+
+  const parsed = DatasetSchema.safeParse(json);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      errors.push({
+        file: datasetPath,
+        path: issue.path.map(String).join('.') || '(root)',
+        message: issue.message,
+      });
+    }
+    return { suites: [], errors };
+  }
+
+  let instances = parsed.data;
+  if (opts.limit !== undefined && opts.limit >= 0) {
+    instances = instances.slice(0, opts.limit);
+  }
+
+  const manifest = buildSuiteManifest(revision);
+  const tasks: LoadedTask[] = [];
+
+  for (const instance of instances) {
+    const evalTask = buildTaskManifest(instance);
+    if (evalTask === null) {
+      errors.push({
+        file: datasetPath,
+        path: instance.instance_id,
+        message: 'failed to build EvalTask for instance',
+      });
+      continue;
+    }
+    tasks.push({
+      manifest: evalTask,
+      dir: joinPath(cacheDir, 'tasks', instance.instance_id),
+      split: 'heldout',
+      hasChecker: true,
+      hasSolution: false,
+      taskYaml: '',
+    });
+  }
+
+  return {
+    suites: [{ manifest, tasks }],
+    errors,
+  };
+}
+
+export const swebenchVerifiedAdapter: PublicSuiteAdapter = {
+  id: SWEBENCH_ADAPTER_ID,
+  revision: SWEBENCH_HARNESS_RELEASE,
+  materialize(storage, cacheDir, opts) {
+    return materializeSwebenchVerified(storage, cacheDir, SWEBENCH_HARNESS_RELEASE, opts);
+  },
+};

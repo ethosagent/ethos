@@ -27,6 +27,8 @@ async function runLeafChecker(spec: CheckerSpec, ctx: CheckerContext): Promise<C
       return runCommandChecker(spec, ctx);
     case 'state':
       return runStateChecker(spec, ctx);
+    case 'external':
+      return failResult('checker kind external is graded by the public suite harness');
     default:
       return failResult(`unknown checker kind: ${String(kind)}`);
   }

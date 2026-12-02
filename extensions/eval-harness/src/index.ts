@@ -5,6 +5,24 @@ export type {
   PublicSuiteAdapter,
 } from './adapters/types';
 export {
+  SWEBENCH_ADAPTER_ID,
+  SWEBENCH_HARNESS_COMMIT,
+  SWEBENCH_HARNESS_RELEASE,
+  SWEBENCH_NO_RESULTS_DETAIL,
+  SWEBENCH_VERIFIED_DATASET,
+  buildSwebenchPrediction,
+  checkerResultsFromRunReport,
+  formatPredictionsJsonl,
+  gradeSwebenchWithExec,
+  materializeSwebenchVerified,
+  parseSwebenchRunReport,
+  swebenchVerifiedAdapter,
+  type GradeSwebenchOpts,
+  type SwebenchGradeExec,
+  type SwebenchPrediction,
+  type SwebenchRunReport,
+} from './adapters/swebench';
+export {
   type CheckerContext,
   type CheckerResult,
   type CheckerSpec,

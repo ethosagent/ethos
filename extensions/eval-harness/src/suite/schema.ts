@@ -38,7 +38,7 @@ const InputSchema = z
   .strict();
 
 type CheckerShape = {
-  kind?: 'command' | 'files' | 'state' | 'answer' | 'tool' | 'rubric';
+  kind?: 'command' | 'files' | 'state' | 'answer' | 'tool' | 'rubric' | 'external';
   run?: string;
   timeoutSec?: number;
   all?: CheckerShape[];
@@ -47,7 +47,7 @@ type CheckerShape = {
 const CheckerSchema: z.ZodType<CheckerShape> = z.lazy(() =>
   z
     .object({
-      kind: z.enum(['command', 'files', 'state', 'answer', 'tool', 'rubric']).optional(),
+      kind: z.enum(['command', 'files', 'state', 'answer', 'tool', 'rubric', 'external']).optional(),
       run: z.string().optional(),
       timeoutSec: z.number().optional(),
       all: z.array(CheckerSchema).optional(),
