@@ -16,10 +16,8 @@ const EVIDENCE_MAX = 200;
 // Every pattern is anchored at the start of a clause (D-7: precision over recall).
 const CORRECTION_CLAUSE = [
   /^(no|nope)$/,
-  /^(no|nope)\s*[-\u2013\u2014:]/,
-  /^(no|nope) (that's|that is|it's|it is) (not|wrong|broken|incorrect)\b/,
-  /^(no|nope) it should be\b/,
-  /^(no|nope) (wrong|not|don't|do not|use|stop|i said)\b/,
+  /^(no|nope)(\s+-|\s*[\u2013\u2014:])/,
+  /^(no|nope) ((that's|that is|it's|it is) (not|wrong|broken|incorrect)|it should be|wrong|not|don't|do not|use|stop|i said)\b/,
   /^(wrong|that's (not|wrong)|not quite|don't|do not|stop|i said|actually,? (use|it's|do))\b/,
   /^use \S+ (instead|not)\b/,
   /^instead of\b/,
@@ -31,12 +29,6 @@ const REVERSAL_CLAUSE = [
   /^my (bad|mistake)\b/,
 ];
 
-interface Analysis {
-  reversal: boolean;
-  correction: boolean;
-  approval: boolean;
-}
-
 export interface TextSignals {
   correction: (TextSignalMatch & { key: string }) | null;
   approval: TextSignalMatch | null;
@@ -44,7 +36,7 @@ export interface TextSignals {
 }
 
 /** Normalise once, split into clauses once, test every pattern family. */
-function analyse(userText: string): Analysis {
+function analyse(userText: string): { reversal: boolean; correction: boolean; approval: boolean } {
   const clauses = userText
     .toLowerCase()
     .replace(/[\u2018\u2019]/g, "'")

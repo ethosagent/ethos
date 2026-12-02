@@ -37,6 +37,8 @@ describe('detectors', () => {
     'please use pnpm not npm',
     'write it with a loop instead of recursion',
     "no that's fine",
+    'no-op is fine',
+    'No-brainer, thanks',
     "No that's great",
     "no it's fine, thanks",
     'fix my mistake in the config',
