@@ -7,6 +7,7 @@ import type { AcceptanceSpec, AgentEvent, GoalStatus, GoalStore } from '@ethosag
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GoalRunner, type GoalWorkspacePort } from '../index';
 import { GoalWorkspaceHooks } from '../workspace-port';
+import { passJudge } from './helpers/judges';
 
 function port(opts: { cost?: number; secs?: number } = {}): GoalWorkspacePort {
   return {
@@ -67,7 +68,12 @@ describe('GoalRunner: sandbox usage event', () => {
     });
 
   it('a port reporting $0.15 and 42 s yields exactly one sandbox usage event', async () => {
-    const r = runner({ store, workspace: port({ cost: 0.15, secs: 42 }), runAttempt: llm });
+    const r = runner({
+      judgeCheck: passJudge,
+      store,
+      workspace: port({ cost: 0.15, secs: 42 }),
+      runAttempt: llm,
+    });
     const goal = goalOf();
     await r.startGoal(goal.id);
     await waitFor(status(store, goal.id, 'completed'), 'completed');
@@ -77,7 +83,12 @@ describe('GoalRunner: sandbox usage event', () => {
   });
 
   it('goal.costUsd stays the LLM sum only', async () => {
-    const r = runner({ store, workspace: port({ cost: 0.15, secs: 42 }), runAttempt: llm });
+    const r = runner({
+      judgeCheck: passJudge,
+      store,
+      workspace: port({ cost: 0.15, secs: 42 }),
+      runAttempt: llm,
+    });
     const goal = goalOf();
     await r.startGoal(goal.id);
     await waitFor(status(store, goal.id, 'completed'), 'completed');
@@ -99,13 +110,18 @@ describe('GoalRunner: sandbox usage event', () => {
   });
 
   it('no port, or a port reporting nothing, writes no sandbox usage event', async () => {
-    const a = runner({ store, runAttempt: llm });
+    const a = runner({ judgeCheck: passJudge, store, runAttempt: llm });
     const g1 = goalOf();
     await a.startGoal(g1.id);
     await waitFor(status(store, g1.id, 'completed'), 'completed');
     expect(sandboxUsage(store, g1.id)).toHaveLength(0);
 
-    const b = runner({ store, workspace: port({ cost: 0, secs: 0 }), runAttempt: llm });
+    const b = runner({
+      judgeCheck: passJudge,
+      store,
+      workspace: port({ cost: 0, secs: 0 }),
+      runAttempt: llm,
+    });
     const g2 = goalOf();
     await b.startGoal(g2.id);
     await waitFor(status(store, g2.id, 'completed'), 'completed');
@@ -119,7 +135,7 @@ describe('GoalRunner: sandbox usage event', () => {
         throw new Error('boom');
       },
     };
-    const r = runner({ store, workspace: bad, runAttempt: llm });
+    const r = runner({ judgeCheck: passJudge, store, workspace: bad, runAttempt: llm });
     const goal = goalOf();
     await r.startGoal(goal.id);
     await waitFor(status(store, goal.id, 'completed'), 'completed');

@@ -350,6 +350,8 @@ export function createLazyInitiativeStore(deps: {
   storage: Storage;
   dataDir: string;
   capFor?: (initiativeId: string) => number;
+  /** The store's clock (window `started`, day spend). Tests pass the runner's `clock` here. */
+  now?: () => number;
 }): LazyInitiativeStore {
   const path = initiativesDbPath(deps.dataDir);
   const caps = new Map<string, number>();
@@ -360,6 +362,7 @@ export function createLazyInitiativeStore(deps: {
     opened ??= new SQLiteInitiativeStore(path, {
       capFor,
       explorationCapFor: (id) => explorationCaps.get(id) ?? 0,
+      now: deps.now,
     });
     return opened;
   };

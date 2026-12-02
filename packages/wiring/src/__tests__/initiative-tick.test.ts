@@ -69,7 +69,7 @@ afterEach(() => {
 
 function setup(opts: { gate?: Promise<void>; reloads?: string[] } = {}) {
   const storage = new FsStorage();
-  const ledger = createLazyInitiativeStore({ storage, dataDir });
+  const ledger = createLazyInitiativeStore({ storage, dataDir, now: () => T0.getTime() });
   closers.push(ledger);
   const session = new SQLiteSessionStore(join(dataDir, 'sessions.db'));
   closers.push(session as unknown as { close(): void });
