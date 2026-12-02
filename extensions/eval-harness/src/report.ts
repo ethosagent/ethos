@@ -28,7 +28,7 @@ const RunSpecSchema = z
   .object({
     taskIds: z.array(nonEmpty).optional(),
   })
-  .strict();
+  .passthrough();
 
 export type PublishableRunStatus =
   | 'running'

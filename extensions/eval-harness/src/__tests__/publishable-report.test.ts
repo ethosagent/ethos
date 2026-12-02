@@ -82,6 +82,20 @@ describe('publishableReport', () => {
     });
   });
 
+  it('honours taskIds when spec JSON has extra keys', () => {
+    const result = publishableReport(
+      validRun({
+        plannedAttempts: 1,
+        specJson: JSON.stringify({ taskIds: ['a', 'b'], suiteId: 'engineer' }),
+      }),
+      [attempt('a', 'pass')],
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      cause: 'planned task "b" has no attempt',
+    });
+  });
+
   it('refuses infra 0.06 and allows 0.05', () => {
     const high = Array.from({ length: 50 }, (_, i) =>
       attempt(`engineer/a/t${i}`, i < 3 ? 'infra_error' : 'pass'),
