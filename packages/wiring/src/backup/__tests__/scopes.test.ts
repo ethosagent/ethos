@@ -108,10 +108,20 @@ describe('backup scopes: WAL store drift gate', () => {
     }
   });
 
-  it('resolves the 30 sites to 23 distinct database files', () => {
+  it('learning/experience.db is a WAL store carried by state, once', () => {
+    const rows = WAL_STORES.filter((s) => s.database === 'learning/experience.db');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.scope).toBe('state');
+    // The `learning` directory rule carries the database file; the live sidecars never travel.
+    expect(classifyPath('learning/experience.db').scope).toBe('state');
+    expect(classifyPath('learning/experience.db-wal').scope).toBeNull();
+    expect(classifyPath('learning/experience.db-shm').scope).toBeNull();
+  });
+
+  it('resolves the 31 sites to 24 distinct database files', () => {
     const files = new Set(WAL_STORES.map((s) => s.database));
-    expect(WAL_STORES.reduce((n, s) => n + s.sites, 0)).toBe(30);
-    expect(files.size).toBe(23);
+    expect(WAL_STORES.reduce((n, s) => n + s.sites, 0)).toBe(31);
+    expect(files.size).toBe(24);
   });
 });
 

@@ -23,9 +23,7 @@ paths:
 
 # SQLite durability posture
 
-Every store above runs `journal_mode = WAL`. The `synchronous` setting on top of it is decided PER STORE, and it is not a performance knob — it is a durability trade. Do not sweep it across the roster in either direction.
-
-What the trade is, per [sqlite.org](https://www.sqlite.org/pragma.html#pragma_synchronous): in WAL mode `synchronous = NORMAL` is "safe from corruption" and "always consistent", but it stops fsyncing the WAL on every commit, so "a transaction committed in WAL mode with synchronous=NORMAL might roll back following a power loss or system crash". Application crashes lose nothing — the OS still holds the writes. The exposure is exactly: a power cut or kernel panic can drop the last few transactions. Measured on this repo's write paths, that fsync is ~4.5 ms and is 42x–330x the cost of the write it protects; the cost is per-COMMIT, not per-row, so it is the same ~4.5 ms whatever the row holds.
+Every store above runs `journal_mode = WAL`. The `synchronous` setting on top of it is decided PER STORE, and it is not a performance knob — it is a durability trade. Do not sweep it across the roster in either direction. What the trade is, per [sqlite.org](https://www.sqlite.org/pragma.html#pragma_synchronous): in WAL mode `synchronous = NORMAL` is "safe from corruption" and "always consistent", but it stops fsyncing the WAL on every commit, so "a transaction committed in WAL mode with synchronous=NORMAL might roll back following a power loss or system crash". Application crashes lose nothing — the OS still holds the writes. The exposure is exactly: a power cut or kernel panic can drop the last few transactions. Measured on this repo's write paths, that fsync is ~4.5 ms and is 42x–330x the cost of the write it protects; the cost is per-COMMIT, not per-row, so it is the same ~4.5 ms whatever the row holds.
 
 `NORMAL` — reconstructible or expendable data on a hot path:
 
@@ -33,6 +31,7 @@ What the trade is, per [sqlite.org](https://www.sqlite.org/pragma.html#pragma_sy
 |---|---|
 | `extensions/channel-transcript-sqlite/` | Observational: lines other people said in a watched room, on a retention window with a prune cron. One commit per observed message, inline on the gateway's inbound path, in a synchronous API — every ms stops the event loop for every bot. |
 | `extensions/observability-sqlite/` | Telemetry with an explicit retention window. Many commits per turn (a span per tool call and per LLM call, plus events and counters). The tail a power cut drops belongs to a turn that did not finish either. |
+| `extensions/experience/` | `learning/experience.db`: outcome labels are recomputed from `sessions.db` every night and a lost lesson exposure under-counts by one. Pinned by the `durability posture` case in `__tests__/store.test.ts`. |
 | `extensions/session-cards/` | A card is a rendering of a tool result, and the store already degrades one card at a time by design (an unparseable row is skipped on read). |
 
 `FULL` — a lost transaction breaks a guarantee made elsewhere. All of these are pinned by a `durability posture` test in the store's own `__tests__`, so a blanket change cannot take them silently:

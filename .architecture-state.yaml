@@ -792,6 +792,11 @@ tiers:
     tier: 2
     assigned: 2026-11-29
 
+  extensions/experience:
+    package: "@ethosagent/experience"
+    tier: 2
+    assigned: 2026-11-27
+
   # Stores evaluation results and variant manifests; it decides nothing at
   # enforcement time. Live personality files change only through the learning
   # inbox's promote() (plan 05 D6). Proposed tier, pending the maintainer's

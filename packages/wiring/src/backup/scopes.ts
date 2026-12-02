@@ -76,8 +76,8 @@ export interface WalStoreRecord {
 }
 
 /**
- * Every WAL store in the repo. 21 pragma sites across 20 modules, resolving to
- * 16 distinct database files — `sessions.db` has FIVE tenants sharing one file
+ * Every WAL store in the repo. 31 pragma sites across 30 modules, resolving to
+ * 24 distinct database files — `sessions.db` has FIVE tenants sharing one file
  * and `pairing.db` is opened from two commands.
  *
  * Five, not four, and the difference is that tenants are not modules:
@@ -253,6 +253,13 @@ export const WAL_STORES: readonly WalStoreRecord[] = [
     reason:
       'Paid evaluation results and the variant family tree (plan 05, synchronous = FULL). ' +
       'Re-running the evaluations costs real money and the lineage cannot be rebuilt.',
+  },
+  {
+    source: 'extensions/experience/src/store.ts',
+    sites: 1,
+    database: 'learning/experience.db',
+    scope: 'state',
+    reason: 'Outcome labels, feedback and lesson counters; labels recompute nightly.',
   },
   {
     source: 'extensions/sandbox-ledger/src/index.ts',
