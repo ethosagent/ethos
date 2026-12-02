@@ -1,3 +1,10 @@
+export {
+  applyReversals,
+  CLEAR_OUTCOME_MIN_CONFIDENCE,
+  CONFLICT_FLOOR,
+  labelSession,
+  labelTurns,
+} from './labeller';
 export { jaccardSets, tokenJaccard, tokenSet } from './similarity';
 export {
   EXPERIENCE_DB_RELATIVE,
