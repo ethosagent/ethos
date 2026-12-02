@@ -1,4 +1,5 @@
 export { readCheckpoint, writeCheckpoint } from './checkpoint';
+export { type PoolOptions, runPool } from './pool';
 export { BatchRunner, parseTasksJsonl } from './runner';
 export type {
   AtroposRecord,
