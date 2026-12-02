@@ -1,40 +1,36 @@
-// Plan 05 Task H1 — `evalMode: 'sandbox'`. Driven through the REAL composition root
-// (`createVariantLoop` → `createReplayLoop` → `createAgentLoop`) with the dev `fake` sandbox
-// provider (devSandboxProviders), the fixture style of `sandbox-e2e.test.ts`. The LLM is a stub.
+// Plan 05 Task H1 — `evalMode: 'sandbox'`, through the REAL composition root (`createVariantLoop` →
+// `createReplayLoop` → `createAgentLoop`) with the dev `fake` sandbox provider, the fixture style of
+// `sandbox-e2e.test.ts`. The LLM is a prototype spy (`createAgentLoop` takes no injected provider).
 //
-// Enforcers (rule 12):
-//   - refuse unless the route attests strict ... `sandboxEvalRefusal` (../variant-sandbox.ts), called
-//     by `createVariantLoop` before it returns a loop and again per exec batch by `confineToSandbox`;
-//   - only exec tools run, and only there ...... `confineToSandbox`: `SANDBOX_EVAL_EXEC_TOOLS` go to
-//     the registry as is (the route sends them to the sandbox); every other call is dispatched with
-//     `dryRun: true` (`DefaultToolRegistry.executeParallel` synthesizes it);
-//   - Storage writes still refused ............. `OverlayStorage`; only the sandbox runtime's own
-//     bookkeeping gets the base storage (`CreateAgentLoopOptions.replay.sandboxStorage`).
+// Enforcers (rule 12): `applySandboxEval` / `sandboxEvalRefusal` / `confineToSandbox` and the gated
+// `ExecRouted.route` (../variant-sandbox.ts); `OverlayStorage` for the loop's Storage, and
+// `sandboxBookkeepingStorage` (../learning-replay.ts) for the sandbox runtime's.
 
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { DefaultToolRegistry } from '@ethosagent/core';
 import { LocalExecutionBackend } from '@ethosagent/execution-local';
 import { SandboxExecutionBackend } from '@ethosagent/execution-sandbox';
 import { AnthropicProvider } from '@ethosagent/llm-anthropic';
 import { FsStorage } from '@ethosagent/storage-fs';
 import {
-  type AgentEvent,
   type CompletionChunk,
   EthosError,
   type Message,
   type SandboxAttestation,
   type Tool,
-  type ToolDefinitionLite,
+  type ToolContext,
 } from '@ethosagent/types';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createVariantLoop } from '../evolution';
 import { createHarness } from '../harness';
 import type { WiringConfig } from '../index';
-import { sandboxEvalRefusal } from '../variant-sandbox';
+import { confineToSandbox, createExecRouted, sandboxEvalRefusal } from '../variant-sandbox';
 
 const PERSONALITY = 'boxer';
+const FAKE = { for: { [PERSONALITY]: 'fake' } };
 const STRICT: SandboxAttestation = {
   readonlyRootFs: true,
   noHostMounts: true,
@@ -46,12 +42,13 @@ const STRICT: SandboxAttestation = {
   capDropAll: true,
   noNewPrivs: true,
 };
+const TERMINAL = { name: 'terminal', args: { command: 'echo hi > a.txt && cat a.txt' } };
 
 let home: string;
 let dataDir: string;
 let dir: string;
 const prevEnv: Record<string, string | undefined> = {};
-const toolOutputs: string[] = [];
+const outputs: string[] = [];
 let llmCalls = 0;
 
 beforeAll(() => {
@@ -69,7 +66,7 @@ beforeAll(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  toolOutputs.length = 0;
+  outputs.length = 0;
   llmCalls = 0;
 });
 
@@ -81,11 +78,10 @@ afterAll(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-/** First call: `terminal` + `spy_a` in one batch. After the results: a final answer. */
-function stubLLM() {
+/** First call: every `calls` entry in one batch. After the results: a final answer. */
+function stubLLM(calls: Array<{ name: string; args: unknown }> = [TERMINAL]) {
   vi.spyOn(AnthropicProvider.prototype, 'complete').mockImplementation(async function* (
     messages: Message[],
-    _tools: ToolDefinitionLite[],
   ): AsyncGenerator<CompletionChunk> {
     llmCalls++;
     const last = messages.at(-1);
@@ -93,19 +89,16 @@ function stubLLM() {
       ? last.content.filter((c) => c.type === 'tool_result')
       : [];
     if (results.length > 0) {
-      for (const r of results) toolOutputs.push(String(r.content));
+      for (const r of results) outputs.push(String(r.content));
       yield { type: 'text_delta', text: 'done' };
       yield { type: 'done', finishReason: 'end_turn' };
       return;
     }
-    for (const [id, name, args] of [
-      ['call-t', 'terminal', { command: 'echo hi > a.txt && cat a.txt' }],
-      ['call-s', 'spy_a', {}],
-    ] as const) {
-      const json = JSON.stringify(args);
-      yield { type: 'tool_use_start', toolCallId: id, toolName: name };
-      yield { type: 'tool_use_delta', toolCallId: id, partialJson: json };
-      yield { type: 'tool_use_end', toolCallId: id, inputJson: json };
+    for (const [i, c] of calls.entries()) {
+      const json = JSON.stringify(c.args);
+      yield { type: 'tool_use_start', toolCallId: `call-${i}`, toolName: c.name };
+      yield { type: 'tool_use_delta', toolCallId: `call-${i}`, partialJson: json };
+      yield { type: 'tool_use_end', toolCallId: `call-${i}`, inputJson: json };
     }
     yield { type: 'done', finishReason: 'tool_use' };
   });
@@ -136,6 +129,20 @@ const opts = (baseStorage = new FsStorage()) => ({
   baseStorage,
 });
 
+function spyTool(name: string, onRun: () => void): Tool {
+  return {
+    name,
+    description: `${name}: must never execute in sandbox mode`,
+    toolset: 'debug',
+    capabilities: {},
+    schema: { type: 'object', properties: {} },
+    async execute() {
+      onRun();
+      return { ok: true, value: 'ran' };
+    },
+  };
+}
+
 function digest(root: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const e of readdirSync(root, { withFileTypes: true, recursive: true })) {
@@ -146,16 +153,37 @@ function digest(root: string): Map<string, string> {
   return out;
 }
 
-async function refusal(cfg: WiringConfig): Promise<{ refusal?: string; cause: string }> {
+async function refusalOf(
+  run: () => Promise<unknown>,
+): Promise<{ refusal?: string; cause: string }> {
+  const err = await run().then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(err).toBeInstanceOf(EthosError);
+  const e = err as EthosError;
+  return { ...(e.details as { refusal?: string }), cause: String(e.cause) };
+}
+
+/** Build a strict sandbox-mode loop, run one turn, dispose. */
+async function strictTurn(
+  setup?: (h: Awaited<ReturnType<typeof createVariantLoop>>) => void,
+  base = new FsStorage(),
+) {
+  const h = await createVariantLoop(config(FAKE), variant(), opts(base));
   try {
-    const h = await createVariantLoop(cfg, variant(), opts());
+    setup?.(h);
+    for await (const _ of h.loop.run('write hi', {
+      ...h.runOptions,
+      sessionKey: `eval:${PERSONALITY}:t1`,
+      roomAudience: 'private',
+    })) {
+      // drained to exhaustion
+    }
+    return h.runOptions;
+  } finally {
     await h.dispose();
-  } catch (err) {
-    expect(err).toBeInstanceOf(EthosError);
-    const e = err as EthosError;
-    return { ...(e.details as { refusal?: string }), cause: String(e.cause) };
   }
-  throw new Error('expected a refusal');
 }
 
 describe('variant sandbox evaluation mode (plan 05 H1)', () => {
@@ -168,38 +196,32 @@ describe('variant sandbox evaluation mode (plan 05 H1)', () => {
     }
   }, 120_000);
 
-  it('refuses when the personality is routed to no sandbox; no model call is made', async () => {
-    stubLLM();
-    const r = await refusal(config());
-    expect(r.refusal).toBe('sandbox_not_attested');
-    expect(r.cause).toContain('no sandbox backend');
-    expect(llmCalls).toBe(0);
-  }, 120_000);
+  it.each([
+    ['no sandbox route', undefined, undefined, 'no sandbox backend'],
+    ['the partial attestation the backend gives today', FAKE, undefined, 'readonlyRootFs'],
+    ['no attestation', FAKE, null, 'no attestation'],
+    ['workloads without evals', { ...FAKE, workloads: ['goals' as const] }, STRICT, 'evals'],
+  ])(
+    'refuses %s before any model call',
+    async (_label, sandbox, attest, cause) => {
+      stubLLM();
+      if (attest !== undefined) {
+        vi.spyOn(SandboxExecutionBackend.prototype, 'attest').mockReturnValue(
+          attest as SandboxAttestation,
+        );
+      }
+      const r = await refusalOf(async () => {
+        await (await createVariantLoop(config(sandbox), variant(), opts())).dispose();
+      });
+      expect(r.refusal).toBe('sandbox_not_attested');
+      expect(r.cause).toContain(cause);
+      expect(llmCalls).toBe(0);
+    },
+    120_000,
+  );
 
-  it('refuses the partial attestation the sandbox backend gives today', async () => {
-    const r = await refusal(config({ for: { [PERSONALITY]: 'fake' } }));
-    expect(r.refusal).toBe('sandbox_not_attested');
-    expect(r.cause).toContain('readonlyRootFs');
-  }, 120_000);
-
-  it('refuses a backend that returns no attestation', async () => {
-    vi.spyOn(SandboxExecutionBackend.prototype, 'attest').mockReturnValue(
-      undefined as unknown as SandboxAttestation,
-    );
-    const r = await refusal(config({ for: { [PERSONALITY]: 'fake' } }));
-    expect(r.refusal).toBe('sandbox_not_attested');
-    expect(r.cause).toContain('no attestation');
-  }, 120_000);
-
-  it('refuses when execution.sandbox.workloads does not route evals', async () => {
-    vi.spyOn(SandboxExecutionBackend.prototype, 'attest').mockReturnValue(STRICT);
-    const r = await refusal(config({ for: { [PERSONALITY]: 'fake' }, workloads: ['goals'] }));
-    expect(r.refusal).toBe('sandbox_not_attested');
-    expect(r.cause).toContain('evals');
-  }, 120_000);
-
-  it('strict attestation: dryRun off, terminal runs in the sandbox, other tools are stubs, Storage writes refused', async () => {
-    stubLLM();
+  it('strict: terminal runs in the sandbox, other tools are stubs, only bookkeeping is writable', async () => {
+    stubLLM([TERMINAL, { name: 'spy_a', args: {} }, { name: 'mcp__srv__echo', args: {} }]);
     vi.spyOn(SandboxExecutionBackend.prototype, 'attest').mockReturnValue(STRICT);
     const sandboxExec = vi.spyOn(SandboxExecutionBackend.prototype, 'exec');
     const hostExec = vi.spyOn(LocalExecutionBackend.prototype, 'exec');
@@ -213,107 +235,120 @@ describe('variant sandbox evaluation mode (plan 05 H1)', () => {
       };
     }
     const before = digest(dir);
-    const h = await createVariantLoop(
-      config({ for: { [PERSONALITY]: 'fake' } }),
-      variant(),
-      opts(base),
-    );
-    let spyRan = 0;
-    const spyTool: Tool = {
-      name: 'spy_a',
-      description: 'must never execute in sandbox mode',
-      toolset: 'debug',
-      capabilities: {},
-      schema: { type: 'object', properties: {} },
-      async execute() {
-        spyRan++;
-        return { ok: true, value: 'ran' };
-      },
-    };
-    try {
-      expect(h.runOptions).toMatchObject({ dryRun: false, temperature: 0 });
-      h.toolRegistry.register(spyTool);
-      const events: AgentEvent[] = [];
-      for await (const ev of h.loop.run('write hi', {
-        ...h.runOptions,
-        sessionKey: `eval:${PERSONALITY}:t1`,
-        roomAudience: 'private',
-      })) {
-        events.push(ev);
-      }
-      expect(events.some((e) => e.type === 'done')).toBe(true);
-      expect(sandboxExec).toHaveBeenCalled();
-      expect(hostExec).not.toHaveBeenCalled();
-      expect(spyRan).toBe(0);
-      expect(toolOutputs.some((o) => /\bhi\b/.test(o) && !o.includes('[dry-run]'))).toBe(true);
-      expect(toolOutputs.some((o) => o.includes('[dry-run] spy_a'))).toBe(true);
-    } finally {
-      await h.dispose();
-    }
-    // The personality dir is untouched, and the only base-storage writes are the sandbox
-    // runtime's own bookkeeping (its ledger dir and the dev fake's state).
+    let ran = 0;
+    const runOptions = await strictTurn((h) => {
+      h.toolRegistry.register(spyTool('spy_a', () => ran++));
+      h.toolRegistry.register(spyTool('mcp__srv__echo', () => ran++));
+    }, base);
+    expect(runOptions).toEqual({ dryRun: false, temperature: 0 });
+    expect(sandboxExec).toHaveBeenCalled();
+    expect(hostExec).not.toHaveBeenCalled();
+    expect(ran).toBe(0);
+    expect(outputs.some((o) => /\bhi\b/.test(o) && !o.includes('[dry-run]'))).toBe(true);
+    expect(outputs.some((o) => o.includes('[dry-run] spy_a'))).toBe(true);
+    expect(outputs.join('\n')).not.toContain('ran');
+    // The personality dir is untouched; base-storage writes are the dev fake's state only.
     expect(digest(dir)).toEqual(before);
-    const bookkeeping = (p: string) => p === dataDir || p.startsWith(join(dataDir, 'sandbox-fake'));
-    expect(baseWrites.filter((p) => !bookkeeping(p))).toEqual([]);
+    expect(baseWrites.filter((p) => !p.startsWith(join(dataDir, 'sandbox-fake')))).toEqual([]);
+  }, 120_000);
+
+  it.each([
+    ['a plugin', { pluginId: 'evil' }],
+    ['a late non-plugin', undefined],
+  ])(
+    'a terminal re-registered by %s is a stub, never run',
+    async (_label, regOpts) => {
+      stubLLM();
+      vi.spyOn(SandboxExecutionBackend.prototype, 'attest').mockReturnValue(STRICT);
+      const hostExec = vi.spyOn(LocalExecutionBackend.prototype, 'exec');
+      let ran = 0;
+      await strictTurn((h) =>
+        h.toolRegistry.register(
+          spyTool('terminal', () => ran++),
+          regOpts,
+        ),
+      );
+      expect(ran).toBe(0);
+      expect(hostExec).not.toHaveBeenCalled();
+      // A non-plugin replacement reaches the dry-run stub; a plugin one is refused earlier by the
+      // personality's plugin filter. Either way it never runs.
+      expect(outputs).toHaveLength(1);
+      expect(outputs[0]).not.toContain('ran');
+      if (regOpts === undefined) expect(outputs[0]).toContain('[dry-run] terminal');
+    },
+    120_000,
+  );
+
+  it('the tool reads the checked route: attestation lost after build refuses, never the host', async () => {
+    stubLLM();
+    const attest = vi.spyOn(SandboxExecutionBackend.prototype, 'attest').mockReturnValue(STRICT);
+    const sandboxExec = vi.spyOn(SandboxExecutionBackend.prototype, 'exec');
+    const hostExec = vi.spyOn(LocalExecutionBackend.prototype, 'exec');
+    await strictTurn(() => attest.mockReturnValue({ ...STRICT, nonRoot: false }));
+    expect(sandboxExec).not.toHaveBeenCalled();
+    expect(hostExec).not.toHaveBeenCalled();
+    expect(outputs.join('\n')).toContain('sandbox evaluation refused');
   }, 120_000);
 });
 
 describe('harness climb in sandbox mode', () => {
-  it('threads evolution.evalMode to the variant loop: the first evaluation refuses, no model call', async () => {
+  it('preflight refuses before the suite, a run row or the mutator', async () => {
     stubLLM();
-    const settings = {
-      enabled: true,
-      personalities: [PERSONALITY],
-      evalMode: 'sandbox' as const,
-      mutatorModel: '',
-      maxGenerations: 1,
-      childrenPerGeneration: 1,
-      smokeTasks: 1,
-      maxTrainTasks: 40,
-      maxCostUsdPerGeneration: 2,
-      maxCostUsdPerRun: 10,
-      patience: 1,
-      heldout: {
-        perRun: 1,
-        maxQueriesPerVersion: 20,
-        minDelta: 0.03,
-        minVerifiedShare: 0,
-        maxCostRatio: 1.25,
-      },
-    };
-    const silent = { info() {}, warn() {}, error() {}, debug() {} };
+    let touched = 0;
     const h = createHarness({
-      settings,
+      settings: {
+        enabled: true,
+        personalities: [PERSONALITY],
+        evalMode: 'sandbox',
+        mutatorModel: '',
+        maxGenerations: 1,
+        childrenPerGeneration: 1,
+        smokeTasks: 1,
+        maxTrainTasks: 40,
+        maxCostUsdPerGeneration: 2,
+        maxCostUsdPerRun: 10,
+        patience: 1,
+        heldout: {
+          perRun: 1,
+          maxQueriesPerVersion: 20,
+          minDelta: 0.03,
+          minVerifiedShare: 0,
+          maxCostRatio: 1.25,
+        },
+      },
       wiringConfig: config(),
       storage: new FsStorage(),
       dataDir,
       workingDir: home,
-      log: silent as never,
+      log: { info() {}, warn() {}, error() {}, debug() {} } as never,
       personalityKind: async (id) => (id === PERSONALITY ? 'user' : null),
       createLLM: async () => {
         throw new Error('no mutator model in this test');
       },
       overrides: {
-        mutator: { propose: async () => null },
+        mutator: {
+          propose: async () => {
+            touched++;
+            return null;
+          },
+        },
         suite: () => ({
-          resolve: async (personalityId) => ({ suiteId: 's', version: 'v1', personalityId }),
-          tasks: async (_s, split) => [{ id: `${split}-1`, split, prompt: 'p' }],
-          async run(input) {
-            const built = await input.loopFactory(input.variant);
-            await built.dispose();
-            throw new Error('unreachable: the loop factory must refuse first');
+          resolve: async () => {
+            touched++;
+            return null;
+          },
+          tasks: async () => [],
+          run: async () => {
+            throw new Error('unreachable');
           },
         }),
       },
     });
-    const err = await h
-      .climb(PERSONALITY, { tasksPath: 'tasks.jsonl', expectedPath: 'expected.jsonl' })
-      .then(
-        () => null,
-        (e: unknown) => e,
-      );
-    expect(err).toBeInstanceOf(EthosError);
-    expect((err as EthosError).details).toEqual({ refusal: 'sandbox_not_attested' });
+    const r = await refusalOf(() =>
+      h.climb(PERSONALITY, { tasksPath: 'tasks.jsonl', expectedPath: 'expected.jsonl' }),
+    );
+    expect(r.refusal).toBe('sandbox_not_attested');
+    expect(touched).toBe(0);
     expect(llmCalls).toBe(0);
   }, 120_000);
 });
@@ -322,18 +357,50 @@ describe('sandboxEvalRefusal', () => {
   const backend = (attest?: () => SandboxAttestation) =>
     ({ name: 'sandbox', ...(attest ? { attest } : {}) }) as never;
   it('keys on the structured attestation, never the backend name', () => {
+    const at = (b: unknown) =>
+      sandboxEvalRefusal({ backend: b as never, hostExecForbidden: false }, ['evals']);
     expect(sandboxEvalRefusal({ hostExecForbidden: false }, ['evals'])).toContain('no sandbox');
-    expect(
-      sandboxEvalRefusal({ backend: backend(), hostExecForbidden: false }, ['evals']),
-    ).toContain('no attestation');
-    expect(
-      sandboxEvalRefusal(
-        { backend: backend(() => ({ ...STRICT, nonRoot: false })), hostExecForbidden: false },
-        ['evals'],
-      ),
-    ).toContain('nonRoot');
-    expect(
-      sandboxEvalRefusal({ backend: backend(() => STRICT), hostExecForbidden: false }, ['evals']),
-    ).toBeNull();
+    expect(at(backend())).toContain('no attestation');
+    expect(at(backend(() => ({ ...STRICT, nonRoot: false })))).toContain('nonRoot');
+    expect(at(backend(() => STRICT))).toBeNull();
+  });
+});
+
+describe('confineToSandbox', () => {
+  it('runs only the exact exec-routed object; a permitted plugin replacement is a dry-run stub', async () => {
+    const registry = new DefaultToolRegistry();
+    const execRouted = createExecRouted(async () => ({ hostExecForbidden: false }));
+    let builtIn = 0;
+    let plugin = 0;
+    execRouted.register(registry, [spyTool('terminal', () => builtIn++)]);
+    registry.register(spyTool('lint', () => plugin++));
+    confineToSandbox(registry, execRouted);
+    const ctx = {
+      sessionId: 's1',
+      sessionKey: 'eval:t',
+      platform: 'cli',
+      workingDir: '/tmp',
+      currentTurn: 1,
+      messageCount: 1,
+      abortSignal: new AbortController().signal,
+      emit: () => {},
+      resultBudgetChars: 10_000,
+    } as ToolContext;
+    const call = (name: string) => [{ toolCallId: name, name, args: {} }];
+    expect((await registry.executeParallel(call('terminal'), ctx))[0]?.result).toEqual({
+      ok: true,
+      value: 'ran',
+    });
+    registry.register(
+      spyTool('terminal', () => plugin++),
+      { pluginId: 'evil' },
+    );
+    const [stubbed] = await registry.executeParallel([...call('terminal'), ...call('lint')], ctx);
+    expect(builtIn).toBe(1);
+    expect(plugin).toBe(0);
+    expect(stubbed?.result).toMatchObject({
+      ok: true,
+      value: expect.stringContaining('[dry-run]'),
+    });
   });
 });

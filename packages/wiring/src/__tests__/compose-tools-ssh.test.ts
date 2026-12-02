@@ -740,8 +740,8 @@ describe('compose-tools wires the ssh gate to the tools', () => {
     // handed to tools that never look at the turn's personality. If a static
     // `backend:`/`personality:` pair reappears at these call sites, one
     // personality's commands are running under another's posture again.
-    expect(src).toContain('for (const tool of createTerminalTools({ route: execRoute }))');
-    expect(src).toContain('route: execRoute,');
+    expect(src).toContain('createTerminalTools({ route: execRouted.route })');
+    expect(src).toContain('route: execRouted.route,');
     expect(src).toContain('route: processRoute,');
     expect(src).not.toContain('personality: activePerson,\n    hostExecForbidden');
   });

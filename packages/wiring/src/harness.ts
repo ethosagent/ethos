@@ -8,8 +8,8 @@
 // Enforcers, by guarantee (rule 12):
 //   - opt-in ................... `assertEnabled` / `evolutionGate`: `evolution.enabled`, `evolution.personalities`;
 //                                `__tests__/harness-gate.test.ts`, `harness.test.ts` ("refuses ...").
-//   - sandbox eval attested .... `createVariantLoop` → `sandboxEvalRefusal` (variant-sandbox.ts), not the
-//                                gate; `__tests__/variant-sandbox-mode.test.ts`.
+//   - sandbox eval attested .... `applySandboxEval` via `createVariantLoop` (variant-sandbox.ts), not the
+//                                gate; `search` builds one loop up front (`__tests__/variant-sandbox-mode.test.ts`).
 //   - built-ins refuse (D16) ... `evolutionGate` with `personalityKind` (the registry's `builtin`
 //                                flag, the same one `requireMutable` reads).
 //   - every method gated once .. `begin` (inside `createHarness`): by personality, or by variant (the
@@ -107,7 +107,7 @@ export async function createPersonalityKindResolver(
 
 /**
  * Refuses unless `evolution.enabled`, `personalityId` is listed in `evolution.personalities`, it is
- * a user personality (D16). The eval mode is not gated here (see the end of `evolutionGate`).
+ * a user personality (D16). `evalMode: sandbox` is not gated here: `applySandboxEval` owns it.
  * `kind` is null for a personality the registry does not know.
  *
  * Contract with the web service: each of the first four refusals carries `details.refusal` in
@@ -156,9 +156,6 @@ export function evolutionGate(
       details: { refusal: 'not_opted_in' },
     });
   }
-  // `evalMode: sandbox` passes: whether a sandbox is attested is known only once a loop's exec
-  // route is resolved, so its single owner is `sandboxEvalRefusal` in `createVariantLoop`
-  // (variant-sandbox.ts), which refuses before the first evaluation runs (plan 05 H1).
 }
 
 export interface HarnessDeps {
@@ -520,6 +517,13 @@ export function createHarness(deps: HarnessDeps): Harness {
         });
         return { loop: handle.loop, runOptions: handle.runOptions, dispose: handle.dispose };
       });
+    // Sandbox mode: one loop up front (the live files, no shadow), so a `sandbox_not_attested`
+    // refusal comes before any run row, mutator call or evaluation.
+    if (s.evalMode === 'sandbox') {
+      const dir = join(dataDir, 'personalities', personalityId);
+      const probe = { variantId: 'preflight', personalityId, personalityDir: dir, shadows: [] };
+      await (await loopFactory(probe)).dispose();
+    }
     const checks = await buildChecks();
     // `tracked` is null exactly when a test seam supplied the mutator.
     const mutator = tracked

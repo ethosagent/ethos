@@ -16,12 +16,8 @@
 //                                       `forcedRunOptions` to `createReplayLoop` (learning-replay.ts), which
 //                                       spreads them LAST: a caller cannot turn `dryRun` off
 //                                       (variant-isolation.test.ts)
-//   - `sandbox`: evaluation executes tools only inside an attested sandbox backend
-//                                       `sandboxEvalRefusal` (variant-sandbox.ts: `isStrictAttestation` on the
-//                                       exec route's backend) refuses before a loop is returned; then
-//                                       `confineToSandbox` lets only `SANDBOX_EVAL_EXEC_TOOLS` run (re-checked
-//                                       per batch) and stubs every other tool with `dryRun: true`
-//                                       (variant-sandbox-mode.test.ts)
+//   - `sandbox`: tools dispatched through `executeParallel` execute only inside an attested sandbox
+//                                       `applySandboxEval` (variant-sandbox.ts; variant-sandbox-mode.test.ts)
 //   - shadows stay in the personality dir  `createVariantLoop` refuses any shadow outside
 //                                       `variant.personalityDir` with `BoundaryError`
 //                                       (variant-isolation.test.ts)
@@ -30,16 +26,16 @@
 //                                       loop's own bound `run`, and evaluation goes through `EvalRunner`
 //                                       (audience census: packages/core/src/__tests__/audience-census.test.ts)
 //
-// LIMITATIONS (not enforced here): the overlay cannot stop raw SQLite or the network (replay.ts
-// `REPLAY_LIMITATIONS`); that is why only exec tools run for real, and only in an attested sandbox.
-// Live MCP servers start during variant loop construction, exactly as in replay (the overlay does
-// not reach them). Variant model usage is metered as `learning_replay` (build-agent-loop.ts ~1252)
-// until the F1 metrics land; sandbox compute is NOT counted in a variant's eval cost or the run
-// budget (it is in the sandbox ledger, `sandboxes.db`), and an eval box is hibernated, not
-// destroyed, at loop dispose (retention reaps it). In sandbox mode the dry-run tool-call cap does
-// not apply (core applies `dryRunMaxToolCalls` only under `dryRun`). Today's
-// `SandboxExecutionBackend.attest()` (extensions/execution-sandbox/src/backend.ts) is partial, so
-// sandbox mode refuses with every built-in provider until a provider's confinement is attested.
+// LIMITATIONS (not enforced here):
+//   - the overlay cannot stop raw SQLite or the network (replay.ts `REPLAY_LIMITATIONS`).
+//   - live MCP servers start during loop construction, as in replay, and in sandbox mode BEFORE
+//     the attestation refusal (the route is read from the built loop).
+//   - model usage is metered as `learning_replay` (build-agent-loop.ts ~1252) until F1; sandbox
+//     compute is not in a variant's eval cost or the run budget (only in `sandboxes.db`).
+//   - an eval box is hibernated, not destroyed, at dispose (retention reaps it); sandbox mode has
+//     no tool-call cap (core applies `dryRunMaxToolCalls` only under `dryRun`).
+//   - `SandboxExecutionBackend.attest()` (extensions/execution-sandbox/src/backend.ts) is partial,
+//     so only a backend that itself attests strict (e.g. a plugin backend) passes today.
 
 import { dirname, join, resolve, sep } from 'node:path';
 import type { EvolutionSettings } from '@ethosagent/config';
@@ -76,14 +72,14 @@ import {
   createReplayLoop,
   REPLAY_RUN_OPTIONS,
 } from './learning-replay';
-import { confineToSandbox, sandboxEvalRefusal, sandboxNotAttestedError } from './variant-sandbox';
+import { applySandboxEval } from './variant-sandbox';
 
 /** Cap on tool calls a dry run plans per turn (same value the replay tests use). */
 const VARIANT_DRY_RUN_MAX_TOOL_CALLS = 8;
 
 export type CreateVariantLoopOptions = Omit<
   CreateReplayLoopOptions,
-  'shadow' | 'forcedRunOptions' | 'sandboxBookkeeping'
+  'shadow' | 'forcedRunOptions'
 > & {
   /** `evolution.evalMode`; absent → `dry`. */
   evalMode?: EvolutionSettings['evalMode'];
@@ -101,9 +97,8 @@ export interface VariantLoopHandle extends CreateAgentLoopResult {
  * are `forcedRunOptions` of the replay loop: they override whatever the caller passes, because
  * tools such as write_file and terminal bypass the overlay.
  *
- * `evalMode: 'sandbox'` (plan 05 H1): `dryRun` is forced OFF, and the loop is returned only when
- * the variant personality's exec route is an attested sandbox (`sandboxEvalRefusal`); otherwise it
- * is disposed before any turn runs and the call throws `sandbox_not_attested`.
+ * `evalMode: 'sandbox'` (plan 05 H1): `dryRun` is forced OFF and the loop is returned only after
+ * `applySandboxEval` passes; otherwise it is disposed before any turn and the call throws.
  */
 export async function createVariantLoop(
   config: WiringConfig,
@@ -123,27 +118,17 @@ export async function createVariantLoop(
   }
   const { evalMode = 'dry', ...replayOpts } = opts;
   const sandbox = evalMode === 'sandbox';
-  const runOptions: VariantRunOptions = {
-    ...REPLAY_RUN_OPTIONS,
-    ...(sandbox ? { dryRun: false } : {}),
-    dryRunMaxToolCalls: VARIANT_DRY_RUN_MAX_TOOL_CALLS,
-  };
+  const runOptions: VariantRunOptions = sandbox
+    ? { ...REPLAY_RUN_OPTIONS, dryRun: false }
+    : { ...REPLAY_RUN_OPTIONS, dryRunMaxToolCalls: VARIANT_DRY_RUN_MAX_TOOL_CALLS };
   const runtime = await createReplayLoop(config, {
     ...replayOpts,
     shadow: [...variant.shadows],
     forcedRunOptions: runOptions,
-    ...(sandbox ? { sandboxBookkeeping: true } : {}),
   });
   if (sandbox) {
     try {
-      const route = await runtime.executionRouteFor(variant.personalityId);
-      const refusal = sandboxEvalRefusal(route, runtime.sandbox.workloads);
-      if (refusal !== null) throw sandboxNotAttestedError(variant.personalityId, refusal);
-      confineToSandbox(runtime.toolRegistry, {
-        route: runtime.executionRouteFor,
-        workloads: runtime.sandbox.workloads,
-        personalityId: variant.personalityId,
-      });
+      await applySandboxEval(runtime, variant.personalityId);
     } catch (err) {
       await runtime.dispose();
       throw err;

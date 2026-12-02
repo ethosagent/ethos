@@ -1698,7 +1698,7 @@ export async function buildAgentLoop(
     // raw host shell (`createAcceptanceCheckExecutor`).
     execAcceptanceCheck: createAcceptanceCheckExecutor({
       personalities,
-      route: toolsResult.executionRouteFor,
+      route: toolsResult.execRouted.route,
       postureFor: toolsResult.executionPostureFor,
       hostBackend: () =>
         infra.executionBackends.resolve('local', {
@@ -2024,7 +2024,7 @@ export async function buildAgentLoop(
     ...(onMemoryCapturedFn ? { onMemoryCaptured: onMemoryCapturedFn } : {}),
     ...(approverDecision ? { approverDecision } : {}),
     executionPostureFor: toolsResult.executionPostureFor,
-    executionRouteFor: toolsResult.executionRouteFor,
+    execRouted: toolsResult.execRouted,
     ...(runCallCaptureFn ? { runCallCapture: runCallCaptureFn } : {}),
     notificationRouter,
     pluginLoader,

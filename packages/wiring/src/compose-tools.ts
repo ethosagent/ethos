@@ -157,6 +157,7 @@ import { applySkillPassthrough, deriveSkillPassthrough } from './skill-passthrou
 import type { WiringContext } from './types';
 import { scanUiTemplates } from './ui-templates';
 import type { UsageMeter } from './usage-meter';
+import { createExecRouted, type ExecRouted } from './variant-sandbox';
 import { resolveSipTrunkClient } from './voice-stack';
 import { worldBuildBindings } from './world-build-bindings';
 import { createWorldRuntime, type WorldRuntime } from './worlds';
@@ -673,8 +674,8 @@ export interface ComposeToolsResult {
   desktopViews?: import('@ethosagent/tools-desktop').DesktopViewRegistry;
   /** `ExecutionRouting.resolvePosture` — surfaced as `CreateAgentLoopResult.executionPostureFor`. */
   executionPostureFor: ExecutionRouting['resolvePosture'];
-  /** `ExecutionRouting.exec` — the route a goal's command acceptance checks run on (S1). */
-  executionRouteFor: ExecutionRouting['exec'];
+  /** `routing.exec` and the tools built on it; `.route` is what goal acceptance checks run on (S1). */
+  execRouted: ExecRouted;
 }
 
 /**
@@ -1326,7 +1327,7 @@ export async function composeAllTools(
   disposers.push('execution routing', () => routing.dispose());
   const posture = routing.posture;
   const executionBackend = routing.backend;
-  const execRoute = routing.exec;
+  const execRouted = createExecRouted(routing.exec);
   const processRoute = routing.process;
 
   // Whether host execution is forbidden for the DEPLOYMENT DEFAULT. Read by the
@@ -1449,7 +1450,7 @@ export async function composeAllTools(
   tools.register(createRedditWebSearchTool(siteSearchToolOptions));
   tools.register(createRedditSearchTool());
   tools.register(createRedditThreadTool());
-  for (const tool of createTerminalTools({ route: execRoute })) tools.register(tool);
+  execRouted.register(tools, createTerminalTools({ route: execRouted.route }));
   if (config.nodes?.enabled === true) registerNodeTools(tools, processNodeHub(log)); // D18
   const assetDirFor = createAssetDirResolver((id) => personalities.get(id), {
     ethosHome: dataDir,
@@ -1642,19 +1643,18 @@ export async function composeAllTools(
 
   // Vision tools are registered after plugin loading (they need `llm`).
 
-  // Code tools (run_code/run_tests/lint) are registered unconditionally and
-  // route through the SAME resolved posture as terminal/process (F1): docker →
-  // backend, local/none → host ScopedProcess, docker-without-backend → refuse.
-  // run_code self-gates on `backend !== undefined` via its `isAvailable()`.
-  for (const tool of composeCode(wiringCtx, {
-    route: execRoute,
+  // Code tools (run_code/run_tests/lint) are registered unconditionally and route through the SAME
+  // resolved posture as terminal/process (F1): docker → backend, local/none → host ScopedProcess,
+  // docker-without-backend → refuse. run_code self-gates on `backend !== undefined` (`isAvailable()`).
+  const codeTools = composeCode(wiringCtx, {
+    route: execRouted.route,
     // `run_code.isAvailable()` is sync and has no turn context, so it answers
     // the process-level question — whether this deployment wired a code
     // execution backend at all — exactly as it did before. `execute()` gives
     // the per-turn truth.
     backendWired: executionBackend !== undefined,
-  }).tools)
-    tools.register(tool);
+  }).tools;
+  execRouted.register(tools, codeTools);
 
   if (!opts.disableDocker) {
     for (const tool of composeBrowser(wiringCtx, {
@@ -2295,7 +2295,7 @@ export async function composeAllTools(
     ...(worldCapture ? { worldCapture } : {}),
     ...(worlds ? { worlds } : {}),
     executionPostureFor: routing.resolvePosture,
-    executionRouteFor: routing.exec,
+    execRouted,
     ...(desktop
       ? { runImageWindow: desktop.runImageWindow, desktopViews: desktop.viewRegistry }
       : {}),
