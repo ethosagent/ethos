@@ -515,6 +515,24 @@ function parseValidateArgs(args: string[]): { writeLock: boolean } {
   return { writeLock };
 }
 
+/** Merge missing ids, then refuse when the lock is still dirty (retired keys or wrong splits). */
+export function prepareSplitLockWrite(
+  taskIds: readonly string[],
+  lock: Record<string, string>,
+): Record<string, string> {
+  const merged = mergeSplitLock(taskIds, lock);
+  const errors = checkSplitLock(taskIds, merged);
+  if (errors.length > 0) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: errors.join('\n'),
+      action:
+        'Fix splits.lock.json (remove retired ids, correct values to match splitOf) before --write-lock.',
+    });
+  }
+  return merged;
+}
+
 /** Scan suite task.yaml ids against evals/splits.lock.json; optional lock refresh. */
 export async function runEvalValidate(args: string[], json: boolean): Promise<void> {
   const { writeLock } = parseValidateArgs(args.filter((a) => a !== '--json'));
@@ -546,7 +564,7 @@ export async function runEvalValidate(args: string[], json: boolean): Promise<vo
   const taskIds = await discoverSuiteTaskIds(repoRoot);
 
   if (writeLock) {
-    const merged = mergeSplitLock(taskIds, lock);
+    const merged = prepareSplitLockWrite(taskIds, lock);
     await writeFile(lockPath, `${JSON.stringify(merged, null, 2)}\n`, 'utf-8');
     if (json) {
       writeJson({

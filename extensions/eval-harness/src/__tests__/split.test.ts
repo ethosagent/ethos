@@ -21,9 +21,12 @@ describe('splitOf', () => {
 
 describe('mergeSplitLock', () => {
   it('does not rewrite an existing entry', () => {
-    const lock = { 'task/a': 'train' as const };
-    const merged = mergeSplitLock(['task/a', 'task/b'], lock);
-    expect(merged['task/a']).toBe('train');
+    const id = 'task/a';
+    expect(splitOf(id)).toBe('train');
+    const lock = { [id]: 'heldout' as const };
+    const merged = mergeSplitLock([id, 'task/b'], lock);
+    expect(merged[id]).toBe('heldout');
+    expect(merged[id]).not.toBe(splitOf(id));
     expect(merged['task/b']).toBe(splitOf('task/b'));
   });
 });
@@ -31,8 +34,6 @@ describe('mergeSplitLock', () => {
 describe('checkSplitLock', () => {
   it('reports task removed when a lock key has no task', () => {
     const errors = checkSplitLock([], { 'retired/task': 'train' });
-    expect(errors.some((e) => e.includes('task removed: retire it by id, never reuse'))).toBe(
-      true,
-    );
+    expect(errors.some((e) => e.includes('task removed: retire it by id, never reuse'))).toBe(true);
   });
 });
