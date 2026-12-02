@@ -34,6 +34,8 @@ export interface DesktopStepRow {
 export interface DesktopStepStore {
   appendStep(row: DesktopStepRow): Promise<void>;
   listSteps(sessionId: string, runSeq?: number): Promise<DesktopStepRow[]>;
+  /** Newest row of the session that has a frame; null when none does. */
+  latestFramedStep(sessionId: string): Promise<DesktopStepRow | null>;
   /** Deletes rows older than the epoch-ms cutoff; returns their frame paths. */
   prune(cutoffMs: number): Promise<string[]>;
   /** Highest recorded run sequence of a session; 0 when nothing is recorded. */
@@ -60,6 +62,8 @@ export interface RecordStepInput {
 export interface DesktopRecorder {
   appendStep(input: RecordStepInput): Promise<DesktopStepRow>;
   listSteps(sessionId: string, runSeq?: number): Promise<DesktopStepRow[]>;
+  /** Newest row of the session that has a frame; null when none does. */
+  latestFramedStep(sessionId: string): Promise<DesktopStepRow | null>;
   /** The PNG of a recorded frame, read through Storage; null when it was never written or is pruned. */
   readFrame(sessionId: string, runSeq: number, step: number): Promise<Uint8Array | null>;
   /** Highest recorded run sequence of a session; 0 when nothing is recorded. */
@@ -150,6 +154,7 @@ export function createDesktopRecorder(opts: DesktopRecorderOptions): DesktopReco
       return row;
     },
     listSteps: (sessionId, runSeq) => opts.store.listSteps(sessionId, runSeq),
+    latestFramedStep: (sessionId) => opts.store.latestFramedStep(sessionId),
     maxRunSeq: (sessionId) => opts.store.maxRunSeq(sessionId),
     readFrame: (sessionId, runSeq, step) =>
       opts.storage.readBytes(join(opts.rootDir, framePathFor(sessionId, runSeq, step))),

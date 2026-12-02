@@ -203,6 +203,7 @@ describe('DesktopSessionManager', () => {
           throw new Error('unused');
         },
         listSteps: async () => [],
+        latestFramedStep: async () => null,
         readFrame: async () => null,
         maxRunSeq: async (id: string) => recorded.get(id) ?? 0,
       },

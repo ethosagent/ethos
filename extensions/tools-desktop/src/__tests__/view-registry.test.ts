@@ -186,6 +186,7 @@ describe('manager.viewRegistry()', () => {
 
   it('without a recorder, history is empty and frames are null', async () => {
     const { registry } = make({ recorder: undefined });
+    expect(await registry.latestFramedStep('s1')).toBeNull();
     expect(await registry.listSteps('s1')).toEqual([]);
     expect(await registry.readFrame('s1', 1, 1)).toBeNull();
   });

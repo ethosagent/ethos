@@ -93,6 +93,9 @@ class FakeRegistry implements DesktopViewRegistry {
   async listSteps(): Promise<DesktopStepRecord[]> {
     return [];
   }
+  async latestFramedStep(): Promise<DesktopStepRecord | null> {
+    return null;
+  }
   async readFrame(): Promise<Uint8Array | null> {
     return null;
   }

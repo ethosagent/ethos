@@ -16,7 +16,6 @@ export function DesktopDrawerSection({ sessionId }: { sessionId: string | null }
     <section className="right-drawer-section">
       <h3 className="right-drawer-section-title">Desktop</h3>
       <DesktopThumbnail
-        sessionId={sessionId}
         status={status.data}
         onOpen={() => {
           const next = new URLSearchParams(params);

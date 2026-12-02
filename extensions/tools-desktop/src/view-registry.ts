@@ -41,6 +41,8 @@ export interface DesktopViewRegistry {
   onLockTransition(listener: DesktopLockListener): () => void;
   /** Recorded steps of a session (any process's, from the shared sessions.db); empty without a recorder. */
   listSteps(sessionId: string, runSeq?: number): Promise<DesktopStepRow[]>;
+  /** Newest recorded row of a session that has a frame; null without a recorder or a frame. */
+  latestFramedStep(sessionId: string): Promise<DesktopStepRow | null>;
   /** A recorded frame's PNG bytes, or null when it was never written or has been pruned. */
   readFrame(sessionId: string, runSeq: number, step: number): Promise<Uint8Array | null>;
 }

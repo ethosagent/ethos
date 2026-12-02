@@ -39,7 +39,10 @@ export interface DesktopManagerOptions {
    * `actor: 'human'`, tools `desktop_takeover` / `desktop_handback`), and where the live view reads
    * recorded steps and frames from. Absent: nothing is recorded and the view's history is empty.
    */
-  recorder?: Pick<DesktopRecorder, 'appendStep' | 'listSteps' | 'readFrame' | 'maxRunSeq'>;
+  recorder?: Pick<
+    DesktopRecorder,
+    'appendStep' | 'listSteps' | 'latestFramedStep' | 'readFrame' | 'maxRunSeq'
+  >;
   /** Interval for the idle sweeper started by `start()`. Default 60 s. */
   sweepIntervalMs?: number;
   /** This manager's `ethos.owner` label value. Default `<hostname>:<pid>:<startedAt>`. */
@@ -485,6 +488,8 @@ export function createDesktopSessionManager(opts: DesktopManagerOptions): Deskto
     onLockTransition: (listener) => manager.onLockTransition(listener),
     listSteps: async (sessionId, runSeq) =>
       (await opts.recorder?.listSteps(sessionId, runSeq)) ?? [],
+    latestFramedStep: async (sessionId) =>
+      (await opts.recorder?.latestFramedStep(sessionId)) ?? null,
     readFrame: async (sessionId, runSeq, step) =>
       (await opts.recorder?.readFrame(sessionId, runSeq, step)) ?? null,
   };

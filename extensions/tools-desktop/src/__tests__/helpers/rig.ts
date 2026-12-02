@@ -109,6 +109,10 @@ export class MemoryStepStore implements DesktopStepStore {
       (r) => r.sessionId === sessionId && (runSeq === undefined || r.runSeq === runSeq),
     );
   }
+  async latestFramedStep(sessionId: string) {
+    const framed = this.rows.filter((r) => r.sessionId === sessionId && r.framePath !== null);
+    return framed.sort((a, b) => b.runSeq - a.runSeq || b.step - a.step)[0] ?? null;
+  }
   async maxRunSeq(sessionId: string) {
     return Math.max(0, ...this.rows.filter((r) => r.sessionId === sessionId).map((r) => r.runSeq));
   }

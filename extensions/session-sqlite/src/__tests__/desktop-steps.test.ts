@@ -85,6 +85,34 @@ describe('SqliteDesktopSteps', () => {
     expect(await store.listRuns('s_1')).toEqual([1, 3]);
   });
 
+  it('latestFramedStep is the newest row with a frame, skipping later frameless rows', async () => {
+    expect(await store.latestFramedStep('s_1')).toBeNull();
+    await store.appendStep(step({ runSeq: 1, step: 1 }));
+    await store.appendStep(step({ runSeq: 2, step: 1, framePath: null }));
+    await store.appendStep(step({ runSeq: 1, step: 2 }));
+    await store.appendStep(step({ runSeq: 2, step: 2, actor: 'system', framePath: null }));
+    await store.appendStep(step({ sessionId: 's_2', runSeq: 9, step: 9 }));
+    const got = await store.latestFramedStep('s_1');
+    expect([got?.runSeq, got?.step]).toEqual([1, 2]);
+    await store.appendStep(
+      step({ runSeq: 2, step: 3, framePath: 'desktop/recordings/abc/2/3.png' }),
+    );
+    expect((await store.latestFramedStep('s_1'))?.step).toBe(3);
+  });
+
+  it('latestFramedStep is served by the partial idx_desktop_steps_framed index', async () => {
+    const db = new Database(dbPath);
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT *, rowid AS _row FROM desktop_steps
+         WHERE session_id = ? AND frame_path IS NOT NULL
+         ORDER BY run_seq DESC, step DESC, _row DESC LIMIT 1`,
+      )
+      .all('s_1') as Array<{ detail: string }>;
+    db.close();
+    expect(plan.map((p) => p.detail).join('\n')).toContain('idx_desktop_steps_framed');
+  });
+
   it('maxRunSeq is the highest recorded run of that session, 0 when none', async () => {
     expect(await store.maxRunSeq('s_1')).toBe(0);
     await store.appendStep(step({ runSeq: 3 }));

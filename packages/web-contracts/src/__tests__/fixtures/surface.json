@@ -806,7 +806,7 @@
       "test": "f4a18187f3f8bc89d4dea301b38653e06077e91ad81212326207639913cccbf0"
     },
     "desktop": {
-      "status": "49e9e82dc4bfd266eb0f6679408e824fe93722e7a6875d9e3cde80efdca79ac7",
+      "status": "f8cca3be37eb3086db69f469aa691f530709848929acf179141d65fd571c7fe3",
       "takeover": "4f3eb661b80d3d717bdc4f14603996c4ef686460d82a3aaaf563730cdde68a36",
       "handback": "144be8b241eb96ba0f1f70a4d7d5595ac9ca25a0fe29b9d4ad5d4ea61c9c4334",
       "stop": "67735b9df6617ac9261889237664533d88bcd0598d450aeace30ce21ee0a1631",
@@ -1145,7 +1145,7 @@
     "DesktopNetworkSchema": "02dc3bf71a6229867049bdbfc8f1cf5aea8f112db48ba9b1fe05de2ac494df88",
     "DesktopStateSchema": "79af9ec5480e4b1f1f83550b67b050581f86d38ae322cf33549061b1af67740a",
     "DesktopStatusInputSchema": "63a1649780cf1db0e938d2828859ad6cea839335f89c53f6fb36521ca0471dc8",
-    "DesktopStatusOutputSchema": "214a230fa8e568622c205f287ac118bd1c136fc1a827ef05f97754e0a98e200c",
+    "DesktopStatusOutputSchema": "740ad84f53cec4fcd68fcfec6145c13dfc881872c1e1962a425085875bbed302",
     "DesktopStepActorSchema": "56c77b681413c7bddebbb14d7f922f4cddce523b8491d86d0bf42e5d8cc57c64",
     "DesktopStepApprovalSchema": "39ac56c4afb64f8ab75dde189c8fb2fc6fec4cefbc3b563c677724e40e215b80",
     "DesktopStepEffectSchema": "6025406888f95982d108f8efa775231a8edb9b563250858f352b2868a2269324",
