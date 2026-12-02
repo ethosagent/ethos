@@ -80,6 +80,9 @@ export function explainAutoPromotion(
     case 'variant':
       // D13: no knob reaches a variant. Pinned by 'R5 variant always needs a human'.
       return { mode: 'review', knob: null };
+    case 'lesson':
+      // No auto-promotion for lessons until B3/B4 define their gate: always a human.
+      return { mode: 'review', knob: null };
     case 'expression':
       return knobs.approvalMode === undefined ? { mode: 'review', knob: null } : byApprovalMode;
     case 'skill':
@@ -120,6 +123,9 @@ export function autoPromotionDecision(input: {
 }): AutoPromotionDecision {
   if (input.candidate.kind === 'variant') {
     return { promote: false, reason: 'variant: always needs a human' };
+  }
+  if (input.candidate.kind === 'lesson') {
+    return { promote: false, reason: 'lesson: always needs a human' };
   }
   if (input.verdict !== 'pass') {
     return { promote: false, reason: `verdict ${input.verdict ?? 'not run'}; needs a human` };
@@ -217,6 +223,10 @@ function autoPromotionReason(
     case 'variant':
       // Unreachable: `autoPromotionDecision` never promotes a variant.
       visibility = `a variant for ${candidate.personalityId}`;
+      break;
+    case 'lesson':
+      // Unreachable: `autoPromotionDecision` never promotes a lesson.
+      visibility = `a lesson for ${candidate.personalityId}`;
       break;
     default:
       return assertNever(candidate.kind, 'candidate kind');

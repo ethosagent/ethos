@@ -27,7 +27,7 @@ import {
 import { parseVariantContent, variantBaseHash } from './variant-content';
 
 /** What the candidate changes. `variant` is a whole-personality change from harness evolution (plan 05 D13). */
-export type CandidateKind = 'skill' | 'expression' | 'variant';
+export type CandidateKind = 'skill' | 'expression' | 'variant' | 'lesson';
 
 /** Exhaustiveness guard for `switch (candidate.kind)`: a new kind fails to compile at every site. */
 export function assertNever(value: never, what = 'value'): never {
@@ -221,6 +221,9 @@ async function baseHashFor(storage: Storage, input: SubmitCandidateInput): Promi
       if (!content) throw new Error('variant candidate content is not valid variant JSON');
       return variantBaseHash(content.files);
     }
+    case 'lesson':
+      // A lesson is a delta, not whole-file bytes: `applyLessonDelta` is its stale check (playbook.ts).
+      return null;
     default:
       return assertNever(input.kind, 'candidate kind');
   }

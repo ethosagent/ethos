@@ -88,8 +88,9 @@ import { basename, join } from 'node:path';
 import type { LearningLogEntry, Storage } from '@ethosagent/types';
 import { readTargetFile } from './import-legacy';
 import { candidateDir } from './paths';
+import { checkLessonRollback, promoteLesson, rollbackLesson } from './promote-lesson';
 import { checkVariantRollback, promoteVariant, rollbackVariant } from './promote-variant';
-import { parsePromotionRecord } from './promotion-record';
+import { type PromotionRecord, parsePromotionRecord } from './promotion-record';
 import {
   assertNever,
   type LearningCandidate,
@@ -189,49 +190,7 @@ export interface PromoteOptions {
   reason?: string;
 }
 
-/** What a promotion replaced, kept beside the candidate as `promotion.json`. */
-export type PromotionRecord =
-  | {
-      kind: 'skill';
-      destination: string;
-      /** `snapshot` → the replaced bytes are in `prior.md`; `absent` → it was a create. */
-      prior: 'snapshot' | 'absent';
-      /** sha256 of the bytes promotion wrote. Rollback refuses when the live file differs. */
-      promotedHash: string;
-      promotedAt: string;
-    }
-  | {
-      kind: 'expression';
-      destination: string;
-      /** The revision `evolveExpression` returned. */
-      revisionId: string;
-      /** The snapshot rollback reverts to. */
-      prevExpressionRef: string;
-      promotedAt: string;
-    }
-  | VariantRecord;
-
-/** One file of a promoted variant. `n` indexes its snapshot `candidates/<id>/prior/<n>`. */
-export interface VariantRecordFile {
-  rel: string;
-  abs: string;
-  n: number;
-  action: 'write' | 'remove';
-  prior: 'snapshot' | 'absent';
-  /** sha256 of the bytes written; null for a remove, or for SOUL.md until it is applied. */
-  promotedHash: string | null;
-}
-
-export interface VariantRecord {
-  kind: 'variant';
-  variantId: string;
-  destination: string;
-  /** Apply order: skills, definition files, SOUL.md. */
-  files: VariantRecordFile[];
-  /** The Expression revision, when SOUL.md was part of the variant and has been applied. */
-  soul: { revisionId: string; prevExpressionRef: string } | null;
-  promotedAt: string;
-}
+export type { PromotionRecord, VariantRecord, VariantRecordFile } from './promotion-record';
 
 export type PromoteRefusal = 'not_found' | 'not_promotable' | 'invalid' | 'stale' | 'locked';
 
@@ -327,6 +286,13 @@ export async function promote(
       return promoteExpression(deps, candidate, opts);
     case 'variant':
       return promoteVariant(
+        deps,
+        candidate,
+        opts,
+        await readPromotionRecord(deps.storage, deps.dataDir, candidate.id),
+      );
+    case 'lesson':
+      return promoteLesson(
         deps,
         candidate,
         opts,
@@ -552,6 +518,8 @@ export async function checkRollback(
       }
       return checkVariantRollback(deps, candidate, record);
     }
+    case 'lesson':
+      return checkLessonRollback(deps, candidate, record);
     default:
       return assertNever(record, 'promotion record');
   }
@@ -653,6 +621,8 @@ export async function rollback(
       break;
     case 'variant':
       return rollbackVariant(deps, check.candidate, record, opts);
+    case 'lesson':
+      return rollbackLesson(deps, check.candidate, record, opts);
     default:
       return assertNever(record, 'promotion record');
   }

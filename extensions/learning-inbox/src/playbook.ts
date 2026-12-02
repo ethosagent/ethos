@@ -108,7 +108,8 @@ function parseEntry(v: unknown): PlaybookEntry | null {
   return { id, text, scope, sourceSessionIds, sourceCandidateId, createdAt };
 }
 
-function parseEntries(v: unknown): PlaybookEntry[] | null {
+/** Structural parse of an entry list; `null` when any entry is malformed. */
+export function parseEntries(v: unknown): PlaybookEntry[] | null {
   if (!Array.isArray(v)) return null;
   const out: PlaybookEntry[] = [];
   for (const raw of v) {

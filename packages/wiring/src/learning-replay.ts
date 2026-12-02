@@ -70,7 +70,7 @@ export const REPLAY_RUN_OPTIONS = { dryRun: true, temperature: 0 } as const;
 
 /** The candidate fields a shadow is built from — all L-T4 needs to pass. */
 export interface ReplayCandidateRef {
-  kind: 'skill' | 'expression' | 'variant';
+  kind: 'skill' | 'expression' | 'variant' | 'lesson';
   /** The live path (the personality dir for a variant) the candidate would land on (`LearningCandidate.destination`). */
   destination: string;
   /** The candidate's own bytes: a whole skill file, an Expression region, or variant JSON. */
@@ -115,6 +115,8 @@ export async function shadowForCandidate(
       return expressionShadow(candidate, deps);
     case 'variant':
       return variantShadows(candidate);
+    case 'lesson':
+      throw new Error('lesson replay is not yet supported (experience-flywheel B3)');
     default:
       return assertNever(candidate.kind, 'candidate kind');
   }

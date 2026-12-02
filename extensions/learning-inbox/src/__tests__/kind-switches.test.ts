@@ -37,9 +37,11 @@ function kindSwitches(text: string): string[] {
 }
 
 describe('R10 candidate kind switches', () => {
-  it('CandidateKind is exactly skill | expression | variant (a new kind must update this sweep)', () => {
+  it('CandidateKind is exactly skill | expression | variant | lesson (a new kind must update this sweep)', () => {
     const store = readFileSync(join(ROOT, 'extensions/learning-inbox/src/store.ts'), 'utf8');
-    expect(store).toContain("export type CandidateKind = 'skill' | 'expression' | 'variant';");
+    expect(store).toContain(
+      "export type CandidateKind = 'skill' | 'expression' | 'variant' | 'lesson';",
+    );
   });
 
   it('finds the switches (a scanner that finds none cannot pass)', () => {
@@ -55,6 +57,7 @@ describe('R10 candidate kind switches', () => {
       expect(body).toContain("case 'skill'");
       expect(body).toContain("case 'expression'");
       expect(body).toContain("case 'variant'");
+      expect(body).toContain("case 'lesson'");
       // No `default`, or a default that throws via `assertNever`: never one that returns.
       // promotion-record.ts parses an unvalidated stored string, so its default is `return null` by design.
       if (body.includes('default:') && !file.endsWith('promotion-record.ts')) {

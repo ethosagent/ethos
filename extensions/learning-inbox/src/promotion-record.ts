@@ -1,6 +1,52 @@
-import type { PromotionRecord, VariantRecord, VariantRecordFile } from './promote';
+import { isValidLessonEntry, parseEntries, parseLessonDelta } from './playbook';
+import type { LessonRecord } from './promote-lesson';
 
 // Structural parse of `promotion.json`, split from `promote.ts` (pure move; type-only import back).
+
+/** What a promotion replaced, kept beside the candidate as `promotion.json`. */
+export type PromotionRecord =
+  | {
+      kind: 'skill';
+      destination: string;
+      /** `snapshot` → the replaced bytes are in `prior.md`; `absent` → it was a create. */
+      prior: 'snapshot' | 'absent';
+      /** sha256 of the bytes promotion wrote. Rollback refuses when the live file differs. */
+      promotedHash: string;
+      promotedAt: string;
+    }
+  | {
+      kind: 'expression';
+      destination: string;
+      /** The revision `evolveExpression` returned. */
+      revisionId: string;
+      /** The snapshot rollback reverts to. */
+      prevExpressionRef: string;
+      promotedAt: string;
+    }
+  | VariantRecord
+  | LessonRecord;
+
+/** One file of a promoted variant. `n` indexes its snapshot `candidates/<id>/prior/<n>`. */
+export interface VariantRecordFile {
+  rel: string;
+  abs: string;
+  n: number;
+  action: 'write' | 'remove';
+  prior: 'snapshot' | 'absent';
+  /** sha256 of the bytes written; null for a remove, or for SOUL.md until it is applied. */
+  promotedHash: string | null;
+}
+
+export interface VariantRecord {
+  kind: 'variant';
+  variantId: string;
+  destination: string;
+  /** Apply order: skills, definition files, SOUL.md. */
+  files: VariantRecordFile[];
+  /** The Expression revision, when SOUL.md was part of the variant and has been applied. */
+  soul: { revisionId: string; prevExpressionRef: string } | null;
+  promotedAt: string;
+}
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -51,6 +97,22 @@ export function parsePromotionRecord(parsed: unknown): PromotionRecord | null {
         parsedSoul = { revisionId, prevExpressionRef };
       }
       return { kind, variantId, destination, files: parsedFiles, soul: parsedSoul, promotedAt };
+    }
+    case 'lesson': {
+      const { delta, appliedAdds, removed } = parsed;
+      const parsedDelta = parseLessonDelta(JSON.stringify(delta));
+      const adds = parseEntries(appliedAdds);
+      const gone = parseEntries(removed);
+      if (parsedDelta === null || adds === null || gone === null) return null;
+      if (!adds.every(isValidLessonEntry) || !gone.every(isValidLessonEntry)) return null;
+      return {
+        kind,
+        destination,
+        delta: parsedDelta,
+        appliedAdds: adds,
+        removed: gone,
+        promotedAt,
+      };
     }
     default:
       return null;
