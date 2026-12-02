@@ -138,6 +138,11 @@ export interface SuiteRunnerDeps {
   onError?: (e: unknown) => void;
 }
 
+interface AttemptExecution {
+  row: AttemptRow;
+  disposeHome: () => Promise<void>;
+}
+
 const INFRA_BACKOFF_MS = [5_000, 30_000] as const;
 const MAX_INFRA_RETRIES = 2;
 const COVERAGE_THRESHOLD = 0.8;
@@ -153,6 +158,13 @@ export function attemptSeedUint32(runSeed: string, taskId: string, attempt: numb
     .update(String(attempt))
     .digest()
     .readUInt32BE(0);
+}
+
+function mergeAbortSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal {
+  if (a && b) return AbortSignal.any([a, b]);
+  if (a) return a;
+  if (b) return b;
+  return new AbortController().signal;
 }
 
 async function copyTree(storage: Storage, srcDir: string, destDir: string): Promise<void> {
@@ -176,6 +188,12 @@ async function copyTree(storage: Storage, srcDir: string, destDir: string): Prom
 function isAbortError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === 'AbortError') return true;
   return err instanceof Error && err.name === 'AbortError';
+}
+
+function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -277,34 +295,77 @@ export class SuiteRunner {
     let infraErrors = 0;
     let budgetStopped = false;
     let inFlight = 0;
+    let budgetGate = Promise.resolve();
+    const runBudgetStop = new AbortController();
+    const poolSignal = mergeAbortSignals(signal, runBudgetStop.signal);
 
     const poolOpts: PoolOptions = {
       concurrency: spec.concurrency,
-      signal,
+      signal: poolSignal,
       order: { seed: spec.runSeed },
+    };
+
+    const applyCost = (row: AttemptRow): void => {
+      spentUsd += row.costUsd + row.graderCostUsd;
+      graderCostUsd += row.graderCostUsd;
     };
 
     await this.deps.pool(
       spec.attempts,
-      async (work) => {
-        const projected = spentUsd + (inFlight + 1) * spec.p90CostPerTask;
-        if (projected > spec.budgetUsd) {
-          budgetStopped = true;
-          return;
-        }
+      async (work, workerSignal) => {
+        if (workerSignal.aborted) return;
 
-        inFlight += 1;
+        let allowed = false;
+        let gateRelease: () => void = () => {};
+        const gateWait = budgetGate;
+        budgetGate = new Promise<void>((resolve) => {
+          gateRelease = resolve;
+        });
+        await gateWait;
         try {
-          const row = await this.runAttemptWithRetries(spec, work);
-          if (row !== null) {
-            this.deps.sink.recordAttempt(row);
-            completedAttempts += 1;
-            spentUsd += row.costUsd + row.graderCostUsd;
-            graderCostUsd += row.graderCostUsd;
-            if (row.outcome === 'infra_error') infraErrors += 1;
+          if (workerSignal.aborted) {
+            budgetStopped = true;
+            runBudgetStop.abort();
+            return;
           }
+          const projected = spentUsd + (inFlight + 1) * spec.p90CostPerTask;
+          if (projected > spec.budgetUsd) {
+            budgetStopped = true;
+            runBudgetStop.abort();
+            return;
+          }
+          inFlight += 1;
+          allowed = true;
+        } finally {
+          gateRelease();
+        }
+        if (!allowed) return;
+
+        let disposeHome: (() => Promise<void>) | undefined;
+        try {
+          throwIfAborted(workerSignal);
+          const result = await this.runAttemptWithRetries(spec, work, workerSignal, applyCost);
+          if (result) {
+            this.deps.sink.recordAttempt(result.row);
+            completedAttempts += 1;
+            if (result.row.outcome === 'infra_error') infraErrors += 1;
+            disposeHome = result.disposeHome;
+          }
+        } catch (err) {
+          this.deps.onError?.(err);
+          const row = this.errorAttemptRow(spec, work, err);
+          applyCost(row);
+          this.deps.sink.recordAttempt(row);
+          completedAttempts += 1;
         } finally {
           inFlight -= 1;
+          if (disposeHome) {
+            try {
+              await disposeHome();
+            } catch (err) {
+              this.deps.onError?.(err);
+            }
+          }
         }
       },
       poolOpts,
@@ -350,28 +411,67 @@ export class SuiteRunner {
     return summary;
   }
 
+  private errorAttemptRow(spec: ResolvedRunSpec, work: ResolvedAttempt, err: unknown): AttemptRow {
+    const task = work.task;
+    const detail = err instanceof Error ? err.message : String(err);
+    return {
+      attemptId: work.attemptId,
+      runId: spec.runId,
+      suiteId: work.suiteId,
+      taskId: task.manifest.id,
+      split: task.split,
+      attempt: work.attempt,
+      outcome: 'agent_error',
+      score: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+      graderCostUsd: 0,
+      latencyMs: 0,
+      toolCalls: 0,
+      infraRetries: 0,
+      escalations: 0,
+      seed: attemptSeedUint32(spec.runSeed, task.manifest.id, work.attempt),
+      checkerDetail: detail,
+      createdAt: this.deps.now(),
+    };
+  }
+
   private async runAttemptWithRetries(
     spec: ResolvedRunSpec,
     work: ResolvedAttempt,
-  ): Promise<AttemptRow | null> {
+    workerSignal: AbortSignal,
+    applyCost: (row: AttemptRow) => void,
+  ): Promise<AttemptExecution | null> {
     let infraRetries = 0;
     for (let tryIndex = 0; tryIndex <= MAX_INFRA_RETRIES; tryIndex++) {
-      const row = await this.runAttemptOnce(spec, work);
-      if (row.outcome !== 'infra_error') {
-        return { ...row, infraRetries };
+      if (workerSignal.aborted) return null;
+      const exec = await this.runAttemptOnce(spec, work, workerSignal);
+      applyCost(exec.row);
+      if (exec.row.outcome !== 'infra_error') {
+        return { row: { ...exec.row, infraRetries }, disposeHome: exec.disposeHome };
       }
       if (tryIndex < MAX_INFRA_RETRIES) {
+        try {
+          await exec.disposeHome();
+        } catch (err) {
+          this.deps.onError?.(err);
+        }
         infraRetries += 1;
         const backoff = INFRA_BACKOFF_MS[tryIndex];
         if (backoff !== undefined) await sleep(backoff);
         continue;
       }
-      return { ...row, infraRetries };
+      return { row: { ...exec.row, infraRetries }, disposeHome: exec.disposeHome };
     }
     return null;
   }
 
-  private async runAttemptOnce(spec: ResolvedRunSpec, work: ResolvedAttempt): Promise<AttemptRow> {
+  private async runAttemptOnce(
+    spec: ResolvedRunSpec,
+    work: ResolvedAttempt,
+    workerSignal: AbortSignal,
+  ): Promise<AttemptExecution> {
     const started = this.deps.now();
     const task = work.task;
     const attemptAbort = new AbortController();
@@ -386,12 +486,14 @@ export class SuiteRunner {
     let home: EvalHome | undefined;
     let loopHandle: EvalLoopHandle | undefined;
 
+    const attemptSignal = mergeAbortSignals(workerSignal, attemptAbort.signal);
+
     const baseRunOpts = {
       sessionKey: `eval:${work.attemptId}`,
       personalityId: task.manifest.personality,
       roomAudience: 'private' as const,
       seed,
-      abortSignal: attemptAbort.signal,
+      abortSignal: attemptSignal,
       ...(spec.temperature !== undefined ? { temperature: spec.temperature } : {}),
       ...(spec.tierOverride !== undefined ? { tierOverride: spec.tierOverride } : {}),
     };
@@ -404,7 +506,16 @@ export class SuiteRunner {
       events: [],
     };
 
+    let checkerResult: CheckerResult = {
+      pass: false,
+      score: 0,
+      detail: 'checker did not run',
+      graderCostUsd: 0,
+      infra: false,
+    };
+
     try {
+      throwIfAborted(workerSignal);
       home = await this.deps.prepareHome(work.attemptId, spec.personalitySnap, task);
       loopHandle = await this.deps.createLoop(home, task);
 
@@ -416,10 +527,16 @@ export class SuiteRunner {
         task.manifest.budget,
         attemptAbort,
       );
+      if (timedOut && collect.outcome === undefined) {
+        collect.outcome = 'timeout';
+      } else if (collect.outcome === undefined && attemptAbort.signal.aborted) {
+        collect.outcome = 'budget_exceeded';
+      }
 
       const turns = task.manifest.input.turns ?? [];
       for (const turn of turns) {
-        if (collect.outcome !== undefined) break;
+        if (collect.outcome !== undefined || timedOut) break;
+        throwIfAborted(workerSignal);
         await drainTurn(
           loopHandle.loop,
           turn,
@@ -428,21 +545,25 @@ export class SuiteRunner {
           task.manifest.budget,
           attemptAbort,
         );
-      }
-      if (timedOut) {
-        collect.outcome = 'timeout';
-      } else if (collect.outcome === undefined && attemptAbort.signal.aborted) {
-        collect.outcome = 'budget_exceeded';
+        if (timedOut && collect.outcome === undefined) {
+          collect.outcome = 'timeout';
+        } else if (collect.outcome === undefined && attemptAbort.signal.aborted) {
+          collect.outcome = 'budget_exceeded';
+        }
       }
     } catch (err) {
       this.deps.onError?.(err);
       if (collect.outcome === undefined) {
-        collect.outcome = 'agent_error';
+        collect.outcome = isAbortError(err) ? 'timeout' : 'agent_error';
       }
     } finally {
       clearTimeout(timeoutId);
       if (loopHandle) {
-        await loopHandle.dispose();
+        try {
+          await loopHandle.dispose();
+        } catch (err) {
+          this.deps.onError?.(err);
+        }
         loopHandle = undefined;
       }
     }
@@ -450,46 +571,49 @@ export class SuiteRunner {
     const checkerMount = join(home?.root ?? join(spec.runDir, work.attemptId), 'checker');
     const workspace = home?.workspace ?? join(spec.runDir, work.attemptId, 'workspace');
     const checkerSrc = join(task.dir, 'checker');
-    if (home) {
-      await copyTree(spec.storage, checkerSrc, checkerMount);
-    }
 
-    let checkerResult: CheckerResult = {
-      pass: false,
-      score: 0,
-      detail: 'checker did not run',
-      graderCostUsd: 0,
-      infra: false,
-    };
-
-    if (collect.outcome === undefined) {
-      try {
-        const toolCalls = toolCallsFromEvents(collect.events);
-        checkerResult = await this.deps.checker(task.manifest.checker, {
-          workspaceDir: workspace,
-          checkerDir: checkerMount,
-          finalText: collect.text,
-          toolCalls,
-          sandbox: spec.sandbox,
-          agentModel: spec.agentModel,
-          image: task.manifest.env.image,
-          signal: attemptAbort.signal,
-        });
-      } catch (err) {
-        this.deps.onError?.(err);
-        checkerResult = {
-          pass: false,
-          score: 0,
-          detail: err instanceof Error ? err.message : String(err),
-          graderCostUsd: 0,
-          infra: true,
-        };
+    try {
+      throwIfAborted(workerSignal);
+      if (home) {
+        await copyTree(spec.storage, checkerSrc, checkerMount);
       }
-    }
 
-    if (home) {
-      await home.dispose();
-      home = undefined;
+      if (collect.outcome === undefined) {
+        try {
+          const toolCalls = toolCallsFromEvents(collect.events);
+          checkerResult = await this.deps.checker(task.manifest.checker, {
+            workspaceDir: workspace,
+            checkerDir: checkerMount,
+            finalText: collect.text,
+            toolCalls,
+            sandbox: spec.sandbox,
+            agentModel: spec.agentModel,
+            image: task.manifest.env.image,
+            signal: attemptSignal,
+          });
+        } catch (err) {
+          this.deps.onError?.(err);
+          checkerResult = {
+            pass: false,
+            score: 0,
+            detail: err instanceof Error ? err.message : String(err),
+            graderCostUsd: 0,
+            infra: true,
+          };
+        }
+      }
+    } catch (err) {
+      this.deps.onError?.(err);
+      if (collect.outcome === undefined) {
+        collect.outcome = 'agent_error';
+      }
+      checkerResult = {
+        pass: false,
+        score: 0,
+        detail: err instanceof Error ? err.message : String(err),
+        graderCostUsd: 0,
+        infra: false,
+      };
     }
 
     let outcome: AttemptOutcome;
@@ -509,7 +633,7 @@ export class SuiteRunner {
 
     const usage = collect.usage ?? { input_tokens: 0, output_tokens: 0, estimated_cost_usd: 0 };
 
-    return {
+    const row: AttemptRow = {
       attemptId: work.attemptId,
       runId: spec.runId,
       suiteId: work.suiteId,
@@ -531,5 +655,14 @@ export class SuiteRunner {
       finalText: collect.text,
       createdAt: this.deps.now(),
     };
+
+    const homeRef = home;
+    const disposeHome = async (): Promise<void> => {
+      if (homeRef) {
+        await homeRef.dispose();
+      }
+    };
+
+    return { row, disposeHome };
   }
 }
