@@ -22,7 +22,7 @@
   {
     "file": "src/store.js",
     "line": 5,
-    "kind": "race"
+    "kind": "logic"
   },
   {
     "file": "src/app.js",

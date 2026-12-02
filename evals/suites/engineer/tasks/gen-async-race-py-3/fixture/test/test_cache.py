@@ -4,6 +4,6 @@ class T(unittest.TestCase):
     def test_inval(self):
         self.assertEqual(get(3), 15)
         bump()
-        self.assertEqual(get(3), 15)
+        self.assertEqual(get(3), 16)
 if __name__ == '__main__':
     unittest.main()

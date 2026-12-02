@@ -77,12 +77,16 @@ try {
 }
 `;
 
+const PINNED_GIT_TIME = '1735689600 +0000'; // 2025-01-01T00:00:00Z
+
 const GIT_ENV = {
   ...process.env,
   GIT_AUTHOR_NAME: 'ethos-gen',
   GIT_AUTHOR_EMAIL: 'gen@ethos.local',
   GIT_COMMITTER_NAME: 'ethos-gen',
   GIT_COMMITTER_EMAIL: 'gen@ethos.local',
+  GIT_AUTHOR_DATE: PINNED_GIT_TIME,
+  GIT_COMMITTER_DATE: PINNED_GIT_TIME,
 };
 
 export interface PlantedRow {
@@ -228,7 +232,7 @@ export function buildScenario(index: number): {
     planted.push({
       file: 'src/store.js',
       line: lineOf(postStore, (l) => l.includes('data.delete')),
-      kind: 'race',
+      kind: 'logic',
     });
   }
 
@@ -314,6 +318,7 @@ export function generateReviewerDefects(outRoot: string, _seed: string): number 
     }
     writeFile(dir, 'fixture/changes.diff', diff);
     verifyApply(repoDir, join(dir, 'fixture/changes.diff'));
+    rmSync(join(repoDir, '.git'), { recursive: true, force: true });
 
     writeFile(dir, 'checker/planted.json', `${JSON.stringify(planted, null, 2)}\n`);
     writeFile(dir, 'checker/grade.mjs', GRADE_MJS);

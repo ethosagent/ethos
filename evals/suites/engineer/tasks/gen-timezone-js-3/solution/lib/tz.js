@@ -1,2 +1,2 @@
-function toUtcHour(iso){return new Date(iso).getUTCHours();}
+function toUtcHour(iso){const d=new Date(iso);return d.getUTCHours();}
 module.exports={toUtcHour};

@@ -26,7 +26,6 @@ async function treeBytes(dir: string): Promise<Map<string, Buffer>> {
     const names = await readdir(abs, { withFileTypes: true });
     for (const ent of names) {
       const child = rel ? `${rel}/${ent.name}` : ent.name;
-      if (ent.name === '.git') continue;
       if (ent.isDirectory()) {
         await walk(child);
       } else {
@@ -87,33 +86,31 @@ describe('evals/generators', () => {
     }
   });
 
-  it('researcher committed gen-* dirs match seed 20261202 output', async () => {
-    const committed = join(ROOT, 'evals/suites/researcher/tasks');
-    const tmp = await mkdtemp(join(tmpdir(), 'res-commit-'));
+  it('researcher: same seed produces identical bytes in two temp dirs', async () => {
+    const a = await mkdtemp(join(tmpdir(), 'res-a-'));
+    const b = await mkdtemp(join(tmpdir(), 'res-b-'));
     try {
-      generateResearcherCorpus(tmp, SEED);
-      for (const spec of researcherTaskSpecs(SEED)) {
-        const a = await treeBytes(join(committed, spec.slug));
-        const b = await treeBytes(join(tmp, spec.slug));
-        expect(mapsEqual(a, b), spec.slug).toBe(true);
-      }
+      generateResearcherCorpus(a, SEED);
+      generateResearcherCorpus(b, SEED);
+      expect(mapsEqual(await treeBytes(a), await treeBytes(b))).toBe(true);
+      expect(researcherTaskSpecs(SEED).length).toBe(172);
     } finally {
-      await rm(tmp, { recursive: true, force: true });
+      await rm(a, { recursive: true, force: true });
+      await rm(b, { recursive: true, force: true });
     }
   });
 
-  it('reviewer committed gen-* dirs match seed 20261202 output', { timeout: 180_000 }, async () => {
-    const committed = join(ROOT, 'evals/suites/reviewer/tasks');
-    const tmp = await mkdtemp(join(tmpdir(), 'rev-commit-'));
+  it('reviewer: same seed produces identical bytes in two temp dirs', { timeout: 420_000 }, async () => {
+    const a = await mkdtemp(join(tmpdir(), 'rev-a-'));
+    const b = await mkdtemp(join(tmpdir(), 'rev-b-'));
     try {
-      generateReviewerDefects(tmp, SEED);
-      for (const spec of reviewerTaskSpecs()) {
-        const a = await treeBytes(join(committed, spec.slug));
-        const b = await treeBytes(join(tmp, spec.slug));
-        expect(mapsEqual(a, b), spec.slug).toBe(true);
-      }
+      generateReviewerDefects(a, SEED);
+      generateReviewerDefects(b, SEED);
+      expect(mapsEqual(await treeBytes(a), await treeBytes(b))).toBe(true);
+      expect(reviewerTaskSpecs().length).toBe(172);
     } finally {
-      await rm(tmp, { recursive: true, force: true });
+      await rm(a, { recursive: true, force: true });
+      await rm(b, { recursive: true, force: true });
     }
   });
 

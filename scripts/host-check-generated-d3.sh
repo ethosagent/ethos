@@ -67,8 +67,10 @@ for d in "$ROOT/evals/suites/engineer/tasks"/gen-*; do
         check_engineer "$slug" 'sh checker/run.sh'
       elif echo "$slug" | grep -q -- '-py-'; then
         check_engineer "$slug" "python3 -m unittest discover -s test -p 'test_*.py'"
+      elif [ -f "$d/fixture/checker/run.sh" ]; then
+        check_engineer "$slug" 'TZ=UTC sh checker/run.sh'
       else
-        check_engineer "$slug" 'npm test'
+        check_engineer "$slug" 'TZ=UTC npm test'
       fi
       ;;
   esac

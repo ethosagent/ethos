@@ -6,7 +6,7 @@ category: bugfix
 difficulty: easy
 input:
   prompt: |
-    utc_tag does not force UTC (variant 0). Fix lib/tz.sh.
+    utc_hour_from_iso adds one to the parsed hour (variant 0). Fix lib/tz.sh.
 env:
   image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   network: none

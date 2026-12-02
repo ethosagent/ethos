@@ -89,14 +89,15 @@ function shOffByOne(p: number): TaskBody {
 
 function jsTimezone(p: number): TaskBody {
   const h = 5 + (p % 6);
-  const bad = `function toUtcHour(iso){return new Date(iso).getHours();}\nmodule.exports={toUtcHour};\n`;
-  const fix = `function toUtcHour(iso){return new Date(iso).getUTCHours();}\nmodule.exports={toUtcHour};\n`;
+  const bad = `function toUtcHour(iso){const d=new Date(iso);return d.getUTCHours()+1;}\nmodule.exports={toUtcHour};\n`;
+  const fix = `function toUtcHour(iso){const d=new Date(iso);return d.getUTCHours();}\nmodule.exports={toUtcHour};\n`;
   const tst = `const {toUtcHour}=require('../lib/tz');\nconst {test}=require('node:test');\nconst assert=require('node:assert/strict');\ntest('utc',()=>assert.equal(toUtcHour('2020-06-01T${String(h).padStart(2, '0')}:00:00Z'),${h}));\n`;
+  const run = `#!/bin/sh\nset -e\nTZ=UTC npm test\nTZ=Asia/Kolkata npm test\n`;
   return {
-    prompt: `toUtcHour uses local timezone instead of UTC (variant ${p}). Fix lib/tz.js.`,
+    prompt: `toUtcHour applies a wrong +1 hour offset instead of true UTC (variant ${p}). Fix lib/tz.js.`,
     image: NODE_IMG,
-    checkerRun: 'npm test',
-    files: { 'package.json': PKG, 'lib/tz.js': bad, 'test/task.test.js': tst },
+    checkerRun: 'sh checker/run.sh',
+    files: { 'package.json': PKG, 'lib/tz.js': bad, 'test/task.test.js': tst, 'checker/run.sh': run },
     solution: { 'lib/tz.js': fix },
   };
 }
@@ -116,11 +117,12 @@ function pyTimezone(p: number): TaskBody {
 }
 
 function shTimezone(p: number): TaskBody {
-  const bad = `#!/bin/sh\nutc_tag(){\n  date +%Z\n}\n`;
-  const fix = `#!/bin/sh\nutc_tag(){\n  TZ=UTC date +%Z\n}\n`;
-  const run = `#!/bin/sh\nset -e\n. lib/tz.sh\n[ "$(utc_tag)" = "UTC" ] || exit 1\n`;
+  const h = 9 + p;
+  const bad = `#!/bin/sh\nutc_hour_from_iso(){\n  iso="$1"\n  hh=\${iso#*T}\n  hh=\${hh%%:*}\n  echo $((10#$hh + 1))\n}\n`;
+  const fix = `#!/bin/sh\nutc_hour_from_iso(){\n  iso="$1"\n  hh=\${iso#*T}\n  hh=\${hh%%:*}\n  echo $((10#$hh))\n}\n`;
+  const run = `#!/bin/sh\nset -e\nTZ=UTC . lib/tz.sh\n[ "$(utc_hour_from_iso 2020-06-01T${String(h).padStart(2, '0')}:00:00Z)" = "${h}" ] || exit 1\nTZ=Asia/Kolkata . lib/tz.sh\n[ "$(utc_hour_from_iso 2020-06-01T${String(h).padStart(2, '0')}:00:00Z)" = "${h}" ] || exit 1\n`;
   return {
-    prompt: `utc_tag does not force UTC (variant ${p}). Fix lib/tz.sh.`,
+    prompt: `utc_hour_from_iso adds one to the parsed hour (variant ${p}). Fix lib/tz.sh.`,
     image: NODE_IMG,
     checkerRun: 'sh checker/run.sh',
     files: { 'lib/tz.sh': bad, 'checker/run.sh': run },
@@ -159,7 +161,7 @@ function pyUnicode(p: number): TaskBody {
 function shUnicode(p: number): TaskBody {
   const bad = `#!/bin/sh\ncount_chars(){\n  echo -n "$1" | wc -c | tr -d ' '\n}\n`;
   const fix = `#!/bin/sh\ncount_chars(){\n  printf '%s' "$1" | wc -m | tr -d ' '\n}\n`;
-  const run = `#!/bin/sh\nset -e\n. lib/len.sh\n[ "$(count_chars '🙂')" = "1" ] || exit 1\n`;
+  const run = `#!/bin/sh\nset -e\nexport LC_ALL=C.UTF-8\n. lib/len.sh\n[ "$(count_chars '🙂')" = "1" ] || exit 1\n`;
   return {
     prompt: `count_chars uses bytes not characters (variant ${p}). Fix lib/len.sh.`,
     image: NODE_IMG,
@@ -222,9 +224,10 @@ function jsAsyncRace(p: number): TaskBody {
 }
 
 function pyAsyncRace(p: number): TaskBody {
-  const bad = `cache = {}\ndef get(k):\n    if k not in cache:\n        cache[k] = k * ${2 + p}\n    return cache[k]\n`;
-  const fix = `cache = {}\n_version = 0\ndef bump():\n    global _version\n    _version += 1\n    cache.clear()\ndef get(k):\n    if k not in cache:\n        cache[k] = k * ${2 + p}\n    return cache[k]\n`;
-  const tst = `import unittest\nfrom lib.cache import get, bump\nclass T(unittest.TestCase):\n    def test_inval(self):\n        self.assertEqual(get(3), ${3 * (2 + p)})\n        bump()\n        self.assertEqual(get(3), ${3 * (2 + p)})\nif __name__ == '__main__':\n    unittest.main()\n`;
+  const mult = 2 + p;
+  const bad = `cache = {}\n_stamp = 0\ndef bump():\n    global _stamp\n    _stamp += 1\n\ndef get(k):\n    if k not in cache:\n        cache[k] = k * ${mult} + _stamp\n    return cache[k]\n`;
+  const fix = `cache = {}\n_stamp = 0\ndef bump():\n    global _stamp\n    _stamp += 1\n    cache.clear()\ndef get(k):\n    if k not in cache:\n        cache[k] = k * ${mult} + _stamp\n    return cache[k]\n`;
+  const tst = `import unittest\nfrom lib.cache import get, bump\nclass T(unittest.TestCase):\n    def test_inval(self):\n        self.assertEqual(get(3), ${3 * mult})\n        bump()\n        self.assertEqual(get(3), ${3 * mult + 1})\nif __name__ == '__main__':\n    unittest.main()\n`;
   return {
     prompt: `stale cache never invalidates (variant ${p}). Fix lib/cache.py.`,
     image: PY_IMG,
