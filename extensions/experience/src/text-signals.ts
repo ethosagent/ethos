@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { redactPii, redactString } from '@ethosagent/safety-redact';
+import { redactCaseText } from '@ethosagent/learning-inbox';
 import { tokenSet } from './similarity';
 
 export interface TextSignalMatch {
@@ -56,7 +56,7 @@ function analyse(userText: string): { reversal: boolean; correction: boolean; ap
 
 /** Redacted, length-capped evidence string; the one PII boundary for signal evidence. */
 export function evidenceOf(text: string): string {
-  return redactPii(redactString(text)).slice(0, EVIDENCE_MAX);
+  return redactCaseText(text).slice(0, EVIDENCE_MAX);
 }
 
 /** All three detectors in one pass over the message. */

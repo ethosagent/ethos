@@ -113,12 +113,14 @@ export {
   type CaseSource,
   captureCases,
   caseFromEvalTask,
+  caseFromGoal,
   caseFromKanbanTask,
   caseFromSessionTurn,
   caseIdFor,
   type EvalCaseTask,
   enforceCasePoolCap,
   freezeCase,
+  type GoalCaseTask,
   isExcludedSessionKey,
   type KanbanCaseTask,
   LEARNING_EXCLUDED_KEY_PREFIXES,
@@ -126,6 +128,7 @@ export {
   listCases,
   pinnedCaseIds,
   readCase,
+  redactCaseText,
   type SessionCaseTurn,
 } from './cases';
 export {

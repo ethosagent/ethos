@@ -16,6 +16,7 @@
   "dependencies": {
     "@ethosagent/eval-harness": "workspace:*",
     "@ethosagent/safety-groundtruth": "workspace:*",
+    "@ethosagent/safety-redact": "workspace:*",
     "@ethosagent/types": "workspace:*"
   },
   "devDependencies": {

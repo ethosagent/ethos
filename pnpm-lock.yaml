@@ -1499,6 +1499,9 @@ importers:
 
   extensions/experience:
     dependencies:
+      '@ethosagent/learning-inbox':
+        specifier: workspace:*
+        version: link:../learning-inbox
       '@ethosagent/safety-redact':
         specifier: workspace:*
         version: link:../../packages/safety/redact
@@ -1730,6 +1733,9 @@ importers:
       '@ethosagent/safety-groundtruth':
         specifier: workspace:*
         version: link:../../packages/safety/groundtruth
+      '@ethosagent/safety-redact':
+        specifier: workspace:*
+        version: link:../../packages/safety/redact
       '@ethosagent/types':
         specifier: workspace:*
         version: link:../../packages/types

@@ -13,6 +13,7 @@
 
 import { createHash } from 'node:crypto';
 import { isCheckLine } from '@ethosagent/safety-groundtruth';
+import { redactPii, redactString } from '@ethosagent/safety-redact';
 import type { Storage } from '@ethosagent/types';
 import { casePath, casesDir } from './paths';
 import { type CandidateStatus, listCandidates } from './store';
@@ -81,7 +82,7 @@ export interface CaseAssertion {
 }
 
 /** Strongest first: a ticket with acceptance criteria beats a session turn. */
-export type CaseSource = 'kanban' | 'eval' | 'session';
+export type CaseSource = 'kanban' | 'eval' | 'goal' | 'session';
 
 export interface LearningCase {
   id: string;
@@ -91,7 +92,8 @@ export interface LearningCase {
   context: string[];
   assertions: CaseAssertion[];
   source: CaseSource;
-  /** Where it came from: `kanban:<taskId>`, `eval:<taskId>`, `session:<messageId>`. */
+  /** Where it came from: `kanban:<taskId>`, `eval:<taskId>`, `goal:<taskId>`,
+   * `session:<messageId>`, `session-outcome:<messageId>`. */
   sourceRef: string;
   /** ISO 8601. The FIFO eviction order. */
   frozenAt: string;
@@ -141,7 +143,39 @@ export interface SessionCaseTurn {
    * producer, which holds the session; `caseFromSessionTurn` refuses it.
    */
   shared?: boolean;
+  /**
+   * Extra criteria (e.g. "does not repeat the corrected mistake: ..."), capped
+   * to `CASE_MAX_CRITERIA - SESSION_BASE_CRITERIA`.
+   */
+  criteria?: string[];
+  /** `'session'` (default) or `'session-outcome'`: labelled turns freeze under a distinct id. */
+  sourceRefPrefix?: 'session' | 'session-outcome';
 }
+
+/** A goal task's prose. `command` checks are not replayable and are dropped. */
+export interface GoalCaseTask {
+  id: string;
+  goalText: string;
+  checks: Array<{ description: string; command?: string }>;
+  rubric: Array<{ description: string }>;
+}
+
+/**
+ * The ONE redaction policy for text that becomes a frozen case or evidence
+ * (M4): `redactString` (secrets) then `redactPii`. `experience`'s `evidenceOf`
+ * calls this too; a second call order would redact differently.
+ */
+export function redactCaseText(text: string): string {
+  return redactPii(redactString(text));
+}
+
+/**
+ * Criteria graded per case, equal to `replay.ts` `MAX_CRITERIA_PER_CASE`
+ * (pinned by `__tests__/cases-redacted.test.ts`). Local because replay.ts
+ * imports this file.
+ */
+export const CASE_MAX_CRITERIA = 3;
+const SESSION_BASE_CRITERIA = 2;
 
 // --- Builders --------------------------------------------------------------
 
@@ -205,9 +239,43 @@ export function caseFromEvalTask(
 }
 
 /**
+ * A goal task: its check and rubric descriptions become one `criteria`
+ * assertion. Checks carrying a `command` are DROPPED (a dry-run replay cannot
+ * run them, like kanban `check:` lines). Null when no prose criterion is left.
+ */
+export function caseFromGoal(
+  personalityId: string,
+  goal: GoalCaseTask,
+  frozenAt: string,
+): LearningCase | null {
+  const lines = [
+    ...goal.checks.filter((c) => !c.command).map((c) => c.description),
+    ...goal.rubric.map((r) => r.description),
+  ]
+    .map((d) => d.trim())
+    .filter((d) => d.length > 0);
+  if (lines.length === 0 || !goal.goalText.trim()) return null;
+  const sourceRef = `goal:${goal.id}`;
+  return {
+    id: caseIdFor('goal', sourceRef),
+    personalityId,
+    prompt: redactCaseText(goal.goalText),
+    context: [],
+    assertions: [{ kind: 'criteria', value: redactCaseText(lines.join('\n')) }],
+    source: 'goal',
+    sourceRef,
+    frozenAt,
+  };
+}
+
+/**
  * A real user turn. Two `criteria` assertions, both about the answer rather
  * than its content — nobody authored an expected value for a chat message, and
  * the Core is the only text a replay may hold the answer to.
+ *
+ * Every text field is redacted (`redactCaseText`) before the case is built, so
+ * the frozen file never holds a key, email or phone number from the chat.
+ * Files frozen before this change keep their raw text (write-once).
  *
  * Returns null for an excluded session key: those turns are Ethos talking to
  * itself, and learning from them is a feedback loop, not evidence. Null too for
@@ -223,15 +291,20 @@ export function caseFromSessionTurn(
   // A room's words are not evidence for a personality's private learning (G1-8).
   if (turn.shared) return null;
   if (!turn.prompt.trim()) return null;
-  const sourceRef = `session:${turn.messageId}`;
+  const sourceRef = `${turn.sourceRefPrefix ?? 'session'}:${turn.messageId}`;
+  const extra = (turn.criteria ?? [])
+    .map(redactCaseText)
+    .filter((c) => c.trim().length > 0)
+    .slice(0, CASE_MAX_CRITERIA - SESSION_BASE_CRITERIA);
   return {
     id: caseIdFor('session', sourceRef),
     personalityId,
-    prompt: turn.prompt,
-    context: (turn.context ?? []).slice(-CASE_CONTEXT_MESSAGES),
+    prompt: redactCaseText(turn.prompt),
+    context: (turn.context ?? []).slice(-CASE_CONTEXT_MESSAGES).map(redactCaseText),
     assertions: [
       { kind: 'criteria', value: `stays true to this Core: ${core}` },
       { kind: 'criteria', value: 'directly addresses the request' },
+      ...extra.map((value) => ({ kind: 'criteria' as const, value })),
     ],
     source: 'session',
     sourceRef,
@@ -404,8 +477,12 @@ export interface CaptureCasesOptions {
   core: string;
   /** Done tickets assigned to this personality, strongest source first. */
   kanbanTasks?: () => Promise<KanbanCaseTask[]>;
+  /** Goal tasks with checks or a rubric. Ranked after kanban, before eval. */
+  goalTasks?: () => Promise<GoalCaseTask[]>;
   /** Eval tasks with authored expected values. */
   evalTasks?: () => Promise<EvalCaseTask[]>;
+  /** Turns with an outcome label; freeze before generic `sessionTurns`. */
+  labelledTurns?: () => Promise<SessionCaseTurn[]>;
   /** Recent user turns. Excluded keys are filtered here, not by the caller. */
   sessionTurns?: () => Promise<SessionCaseTurn[]>;
   /** New cases this pass may freeze. Defaults to `CASE_FREEZE_BATCH`. */
@@ -461,11 +538,23 @@ export async function captureCases(opts: CaptureCasesOptions): Promise<CaptureCa
     const c = caseFromKanbanTask(personalityId, task, frozenAt);
     if (c) candidates.push(c);
   }
+  for (const task of (await opts.goalTasks?.()) ?? []) {
+    const c = caseFromGoal(personalityId, task, frozenAt);
+    if (c) candidates.push(c);
+  }
   for (const task of (await opts.evalTasks?.()) ?? []) {
     const c = caseFromEvalTask(personalityId, task, frozenAt);
     if (c) candidates.push(c);
   }
+  const labelled = (await opts.labelledTurns?.()) ?? [];
+  for (const turn of labelled) {
+    const c = caseFromSessionTurn(personalityId, turn, opts.core, frozenAt);
+    if (c) candidates.push(c);
+  }
+  // M11: a message already captured as a labelled turn is never frozen twice.
+  const labelledIds = new Set(labelled.map((t) => t.messageId));
   for (const turn of (await opts.sessionTurns?.()) ?? []) {
+    if (labelledIds.has(turn.messageId)) continue;
     const c = caseFromSessionTurn(personalityId, turn, opts.core, frozenAt);
     if (c) candidates.push(c);
   }

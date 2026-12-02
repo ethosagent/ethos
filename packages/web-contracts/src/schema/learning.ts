@@ -123,7 +123,7 @@ export const LearningReplayArmViewSchema = z.object({
 export const LearningReplayCaseViewSchema = z.object({
   caseId: z.string(),
   role: z.enum(['target', 'regression']),
-  source: z.enum(['kanban', 'eval', 'session']),
+  source: z.enum(['kanban', 'eval', 'goal', 'session']),
   sourceRef: z.string(),
   prompt: z.string(),
   baseline: LearningReplayArmViewSchema.nullable(),
