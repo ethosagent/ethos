@@ -709,8 +709,12 @@ export interface CreateAgentLoopOptions extends JobAffinityOptions {
    * `Storage` does not police a raw path. What keeps a replay from PUBLISHING
    * is `RunOptions.dryRun` (X-D6), which is the runner's job to pass, not this
    * option's. Pinned by `./__tests__/replay-isolation.test.ts`.
+   *
+   * `sandboxStorage` (sandbox evaluation only, plan 05 H1): the storage the sandbox runtime keeps
+   * its own bookkeeping in (ledger dir, provider state), so a box it opens is still tracked and
+   * reaped. Absent → the overlay, as before. Pinned by `__tests__/variant-sandbox-mode.test.ts`.
    */
-  replay?: { storage: Storage; session: SessionStore };
+  replay?: { storage: Storage; session: SessionStore; sandboxStorage?: Storage };
   /** Optional log sink for non-fatal warnings (e.g. Docker missing, skill
    *  skipped). Defaults to a no-op so the package stays headless. */
   logger?: Logger;
@@ -1673,6 +1677,9 @@ export interface CreateAgentLoopResult extends InitiativeResult {
    * shell tools under a host-local posture (S6 / D1(a)).
    */
   executionPostureFor: (personalityId: string | undefined) => ExecutionPosture | undefined;
+  /** The exec route (backend, refusal) a personality's terminal/code tools resolve in THIS build
+   *  (`ExecutionRouting.exec`); sandbox evaluation checks its attestation (variant-sandbox.ts). */
+  executionRouteFor: import('@ethosagent/types').ExecutionRouter;
   /** The McpManager instance from tool composition. Pass to createWebApi so
    *  re-auth via the web UI hits the live manager and updates the tool registry. */
   mcpManager: McpManager;

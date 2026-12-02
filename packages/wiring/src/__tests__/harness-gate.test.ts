@@ -38,8 +38,8 @@ describe('evolutionGate', () => {
     expect(refuse({ personalities: ['ghost'] }, 'ghost', null)?.code).toBe('PERSONALITY_NOT_FOUND');
   });
 
-  it('refuses sandbox eval mode until sandboxes land', () => {
-    expect(refuse({ evalMode: 'sandbox' as never }, 'coder', 'user')?.code).toBe('INVALID_INPUT');
+  it('lets sandbox eval mode through: the attestation check at loop creation is the enforcer (H1)', () => {
+    expect(refuse({ evalMode: 'sandbox' as never }, 'coder', 'user')).toBeNull();
   });
 
   it('refusal codes: details.refusal maps the web service by code', () => {

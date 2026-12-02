@@ -357,7 +357,8 @@ export async function buildInfrastructure(
   // Cloud sandbox providers (plan 08). The `fake` only under the dev flag (S5).
   const sandboxProviders = new DefaultSandboxProviderRegistry();
   const devProviders = opts.devSandboxProviders ?? [];
-  const { storage } = wiringCtx;
+  // A sandbox-evaluation replay hands the runtime a writable storage for its own bookkeeping.
+  const storage = opts.replay?.sandboxStorage ?? wiringCtx.storage;
   registerBuiltinSandboxProviders(sandboxProviders, { devProviders, storage, dataDir });
   const sandboxRuntime = composeSandbox({
     sandbox: config.executionSandbox,

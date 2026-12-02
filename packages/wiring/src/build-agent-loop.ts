@@ -2024,6 +2024,7 @@ export async function buildAgentLoop(
     ...(onMemoryCapturedFn ? { onMemoryCaptured: onMemoryCapturedFn } : {}),
     ...(approverDecision ? { approverDecision } : {}),
     executionPostureFor: toolsResult.executionPostureFor,
+    executionRouteFor: toolsResult.executionRouteFor,
     ...(runCallCaptureFn ? { runCallCapture: runCallCaptureFn } : {}),
     notificationRouter,
     pluginLoader,

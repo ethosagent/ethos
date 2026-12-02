@@ -8,6 +8,8 @@
 // Enforcers, by guarantee (rule 12):
 //   - opt-in ................... `assertEnabled` / `evolutionGate`: `evolution.enabled`, `evolution.personalities`;
 //                                `__tests__/harness-gate.test.ts`, `harness.test.ts` ("refuses ...").
+//   - sandbox eval attested .... `createVariantLoop` → `sandboxEvalRefusal` (variant-sandbox.ts), not the
+//                                gate; `__tests__/variant-sandbox-mode.test.ts`.
 //   - built-ins refuse (D16) ... `evolutionGate` with `personalityKind` (the registry's `builtin`
 //                                flag, the same one `requireMutable` reads).
 //   - every method gated once .. `begin` (inside `createHarness`): by personality, or by variant (the
@@ -105,7 +107,7 @@ export async function createPersonalityKindResolver(
 
 /**
  * Refuses unless `evolution.enabled`, `personalityId` is listed in `evolution.personalities`, it is
- * a user personality (D16) and the eval mode is one this build can run (`dry` only before plan 07).
+ * a user personality (D16). The eval mode is not gated here (see the end of `evolutionGate`).
  * `kind` is null for a personality the registry does not know.
  *
  * Contract with the web service: each of the first four refusals carries `details.refusal` in
@@ -154,14 +156,9 @@ export function evolutionGate(
       details: { refusal: 'not_opted_in' },
     });
   }
-  if (settings.evalMode !== 'dry') {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: `evolution.evalMode "${settings.evalMode}" is not available yet.`,
-      action:
-        'Use `evolution.evalMode: dry` (sandbox evaluation needs the sandbox providers plan).',
-    });
-  }
+  // `evalMode: sandbox` passes: whether a sandbox is attested is known only once a loop's exec
+  // route is resolved, so its single owner is `sandboxEvalRefusal` in `createVariantLoop`
+  // (variant-sandbox.ts), which refuses before the first evaluation runs (plan 05 H1).
 }
 
 export interface HarnessDeps {
@@ -519,6 +516,7 @@ export function createHarness(deps: HarnessDeps): Harness {
         const handle = await createVariantLoop(deps.wiringConfig, variant, {
           dataDir,
           workingDir: deps.workingDir,
+          evalMode: s.evalMode,
         });
         return { loop: handle.loop, runOptions: handle.runOptions, dispose: handle.dispose };
       });

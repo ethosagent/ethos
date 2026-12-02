@@ -192,6 +192,12 @@ export type CreateReplayLoopOptions = Omit<
    * `__tests__/variant-isolation.test.ts` "caller cannot turn dryRun off".
    */
   forcedRunOptions?: ForcedRunOptions;
+  /**
+   * Sandbox evaluation (plan 05 H1): the sandbox runtime keeps its bookkeeping (ledger dir, provider
+   * state) in the BASE storage, not the overlay, so a box it opens stays tracked and reaped. The
+   * loop's own `Storage` stays the overlay. Absent → unchanged (no exec runs under `dryRun`).
+   */
+  sandboxBookkeeping?: boolean;
 };
 
 type LoopRunOptions = NonNullable<Parameters<CreateAgentLoopResult['loop']['run']>[1]>;
@@ -205,13 +211,18 @@ export async function createReplayLoop(
   config: WiringConfig,
   opts: CreateReplayLoopOptions,
 ): Promise<CreateAgentLoopResult> {
-  const { shadow, session, baseStorage, forcedRunOptions, ...rest } = opts;
-  const storage = new OverlayStorage(baseStorage ?? new FsStorage(), shadow);
+  const { shadow, session, baseStorage, forcedRunOptions, sandboxBookkeeping, ...rest } = opts;
+  const base = baseStorage ?? new FsStorage();
+  const storage = new OverlayStorage(base, shadow);
   const runtime = await createAgentLoop(config, {
     ...rest,
     oneShot: true,
     disableDocker: true,
-    replay: { storage, session: session ?? new InMemorySessionStore() },
+    replay: {
+      storage,
+      session: session ?? new InMemorySessionStore(),
+      ...(sandboxBookkeeping === true ? { sandboxStorage: base } : {}),
+    },
   });
   if (forcedRunOptions) {
     // Delegates to the loop's own bound `run`: no new `AgentLoop.run` site (audience-census.test.ts).
