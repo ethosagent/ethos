@@ -382,7 +382,7 @@ export function createLearningReplayer(
         grader: opts.grader,
         runOptions: REPLAY_RUN_OPTIONS,
         settings: opts.settings,
-        shadowFor: (candidate) => shadowForCandidate(candidate, { storage }),
+        shadowFor: (candidate) => shadowForCandidate(candidate, { storage, dataDir }),
         actor: opts.actor ?? 'replay',
         regressionTopUp,
         promote: learningPromoteDeps({ ...opts, observability }),

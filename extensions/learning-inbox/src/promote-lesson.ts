@@ -55,6 +55,14 @@ export interface LessonRecord {
   promotedAt: string;
 }
 
+/** The delta as promoted: every add stamped with the candidate that produced it. */
+function stampDelta(delta: LessonDelta, candidateId: string): LessonDelta {
+  return {
+    add: delta.add.map((e) => ({ ...e, sourceCandidateId: candidateId })),
+    remove: delta.remove,
+  };
+}
+
 type Loaded = { ok: true; playbook: Playbook } | { ok: false; reason: string };
 
 /** The one corrupt-file path: a corrupt playbook is a refusal reason, never an empty playbook. */
@@ -74,6 +82,30 @@ function isApplied(pb: Playbook, r: LessonRecord): boolean {
     r.appliedAdds.every((e) => byId.get(e.id)?.text === e.text) &&
     r.removed.every((e) => !byId.has(e.id))
   );
+}
+
+/**
+ * The bytes `promoteLesson` WOULD write for this candidate (same destination check, strict
+ * read, `sourceCandidateId` stamping, `applyLessonDelta`, `serializePlaybook`), for the replay
+ * shadow. Throws a plain Error naming the reason when promotion would refuse: wrong destination,
+ * invalid delta, corrupt live playbook (`PlaybookCorruptError`) or a stale delta. Pinned by
+ * `packages/wiring/src/__tests__/learning-replay-lesson.test.ts` 'R9 lesson shadow'.
+ */
+export async function lessonPromotionBytes(
+  deps: { storage: Storage; dataDir: string },
+  c: Pick<LearningCandidate, 'id' | 'personalityId' | 'destination' | 'content'>,
+): Promise<{ path: string; content: string }> {
+  const path = playbookPath(deps.dataDir, c.personalityId);
+  if (c.destination !== path)
+    throw new Error('lesson destination must be the personality playbook');
+  const parsed = parseLessonDelta(c.content);
+  if (parsed === null) throw new Error('lesson content is not a valid delta');
+  const live = parsePlaybook(await deps.storage.read(path), c.personalityId);
+  const applied = applyLessonDelta(live, stampDelta(parsed, c.id));
+  if (!applied.ok) {
+    throw new Error(`lesson delta is stale against the live playbook: ${applied.reason}`);
+  }
+  return { path, content: serializePlaybook(applied.playbook) };
 }
 
 export async function promoteLesson(
@@ -103,10 +135,7 @@ export async function promoteLesson(
     record = prior; // crashed after the live write: converge on the record
   } else {
     const src = prior?.delta ?? parsed;
-    const delta: LessonDelta = {
-      add: src.add.map((e) => ({ ...e, sourceCandidateId: c.id })),
-      remove: src.remove,
-    };
+    const delta = stampDelta(src, c.id);
     const applied = applyLessonDelta(loaded.playbook, delta);
     if (!applied.ok) return refuse(deps, c, 'stale', applied.reason, opts);
     record = {

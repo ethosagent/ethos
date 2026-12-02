@@ -641,20 +641,28 @@ export async function replayCandidate(
     pool = await listCases(storage, dataDir, current.personalityId);
   }
 
-  const report = await runReplay({
-    candidateId,
-    personalityId: current.personalityId,
-    shadow: await deps.shadowFor(current),
-    targetCases: targets,
-    regressionPool: pool,
-    createArm: deps.createArm,
-    newSession: deps.newSession,
-    grader: deps.grader,
-    runOptions: deps.runOptions,
-    maxCases: deps.settings.maxCases,
-    maxCostUsd: deps.settings.maxCostUsd,
-    now: deps.now,
-  });
+  let report: ReplayReport;
+  try {
+    report = await runReplay({
+      candidateId,
+      personalityId: current.personalityId,
+      shadow: await deps.shadowFor(current),
+      targetCases: targets,
+      regressionPool: pool,
+      createArm: deps.createArm,
+      newSession: deps.newSession,
+      grader: deps.grader,
+      runOptions: deps.runOptions,
+      maxCases: deps.settings.maxCases,
+      maxCostUsd: deps.settings.maxCostUsd,
+      now: deps.now,
+    });
+  } catch (err) {
+    // Only `shadowFor` can throw here (`runReplay` records arm errors on the report): a
+    // candidate that cannot be shadowed (stale or corrupt lesson, Expression with no SOUL.md)
+    // is an incomplete replay, so it leaves `pending_replay` and is not retried every night.
+    report = shadowFailureReport(candidateId, current.personalityId, err, deps);
+  }
   report.skipped.unshift(...missing);
 
   await writeReplayRun(storage, dataDir, candidateId, report.runId, report, deps.now);
@@ -671,6 +679,32 @@ export async function replayCandidate(
     deps.now,
   );
   return { candidate, report };
+}
+
+/** The scorecard for a candidate whose shadow could not be built: no case ran, verdict incomplete. */
+function shadowFailureReport(
+  candidateId: string,
+  personalityId: string,
+  err: unknown,
+  deps: ReplayCandidateDeps,
+): ReplayReport {
+  const now = deps.now ?? Date.now;
+  const at = new Date(now()).toISOString();
+  return {
+    ...computeVerdict({ cases: [], withinBudget: true }),
+    runId: newReplayRunId(now),
+    candidateId,
+    testedOn: personalityId,
+    startedAt: at,
+    finishedAt: at,
+    costUsd: 0,
+    maxCostUsd: deps.settings.maxCostUsd,
+    stopReason: 'error',
+    error: err instanceof Error ? err.message : String(err),
+    cases: [],
+    skipped: [],
+    limitations: REPLAY_LIMITATIONS,
+  };
 }
 
 async function topUpRegressionPool(

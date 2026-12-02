@@ -207,6 +207,7 @@ export {
   type VariantRecord,
   type VariantRecordFile,
 } from './promote';
+export { lessonPromotionBytes } from './promote-lesson';
 export {
   type AssertionResult,
   type CreateReplayArm,
