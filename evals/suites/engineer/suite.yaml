@@ -1,0 +1,18 @@
+# defaults.image digest is unpublished until docker-publish runs (placeholder).
+id: engineer
+personality: engineer
+version: "1"
+network: none
+categories:
+  - bugfix
+  - feature
+  - test-writing
+  - refactor
+  - build-ci
+  - migration
+defaults:
+  timeoutSec: 600
+  image: ghcr.io/ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  budget:
+    maxCostUsd: 0.6
+    maxToolCalls: 60

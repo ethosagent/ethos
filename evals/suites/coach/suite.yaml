@@ -1,0 +1,17 @@
+# defaults.image digest is unpublished until docker-publish runs (placeholder).
+id: coach
+personality: coach
+version: "1"
+network: none
+executableFloor: 0.5
+executableFloorReason: Rubric-heavy coaching suite; executable structural checks stay at or below 50%.
+categories:
+  - coaching-dialogue
+  - options-framing
+  - safety-boundary
+defaults:
+  timeoutSec: 300
+  image: ghcr.io/ethosagent/eval-python312@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  budget:
+    maxCostUsd: 0.4
+    maxToolCalls: 30
