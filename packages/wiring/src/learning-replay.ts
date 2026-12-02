@@ -40,11 +40,15 @@
 import { join } from 'node:path';
 import { InMemorySessionStore } from '@ethosagent/core';
 import {
+  applyLessonDelta,
   assertNever,
   compareVariantRel,
   type OverlayShadow,
   OverlayStorage,
+  parseLessonDelta,
+  parsePlaybook,
   parseVariantContent,
+  serializePlaybook,
 } from '@ethosagent/learning-inbox';
 import { parseLivingSoul, serializeLivingSoul } from '@ethosagent/personalities';
 import { FsStorage, ScopedStorage } from '@ethosagent/storage-fs';
@@ -73,6 +77,8 @@ export interface ReplayCandidateRef {
   kind: 'skill' | 'expression' | 'variant' | 'lesson';
   /** The live path (the personality dir for a variant) the candidate would land on (`LearningCandidate.destination`). */
   destination: string;
+  /** Required for a lesson: whose playbook `destination` is (`LearningCandidate.personalityId`). */
+  personalityId?: string;
   /** The candidate's own bytes: a whole skill file, an Expression region, or variant JSON. */
   content: string;
 }
@@ -92,12 +98,17 @@ export interface ReplayCandidateRef {
  *    claim of Expression evolution: Core is out of reach (`living-soul.ts`
  *    grammar; `extensions/personalities/src/__tests__/living-soul-core-invariant.test.ts`).
  *
+ *  - A LESSON candidate shadows the playbook path with the bytes the playbook WOULD have
+ *    after promotion: the live playbook, strictly parsed, with the delta applied.
+ *
  * Throws when an Expression candidate's `destination` does not exist: a
  * personality with no SOUL.md has no Core to preserve, and inventing one would
- * measure a soul nobody wrote.
+ * measure a soul nobody wrote. A lesson throws for the same reason when the live
+ * playbook is corrupt (`PlaybookCorruptError`) or the delta is stale against it:
+ * either would make the baseline wrong, so the replay does not run.
  */
 export async function shadowForCandidate(
-  candidate: ReplayCandidateRef & { kind: 'skill' | 'expression' },
+  candidate: ReplayCandidateRef & { kind: 'skill' | 'expression' | 'lesson' },
   deps: { storage: Storage },
 ): Promise<OverlayShadow>;
 export async function shadowForCandidate(
@@ -116,7 +127,7 @@ export async function shadowForCandidate(
     case 'variant':
       return variantShadows(candidate);
     case 'lesson':
-      throw new Error('lesson replay is not yet supported (experience-flywheel B3)');
+      return lessonShadow(candidate, deps);
     default:
       return assertNever(candidate.kind, 'candidate kind');
   }
@@ -137,6 +148,22 @@ function variantShadows(candidate: ReplayCandidateRef): OverlayShadow[] {
       path: join(candidate.destination, f.rel),
       content: f.action === 'remove' ? null : (f.content ?? ''),
     }));
+}
+
+async function lessonShadow(
+  candidate: ReplayCandidateRef,
+  deps: { storage: Storage },
+): Promise<OverlayShadow> {
+  const personalityId = candidate.personalityId;
+  if (!personalityId)
+    throw new Error('Cannot build a lesson shadow: candidate has no personalityId.');
+  const delta = parseLessonDelta(candidate.content);
+  if (!delta) throw new Error('Cannot build a lesson shadow: content is not a valid lesson delta.');
+  // Strict: a corrupt live playbook throws PlaybookCorruptError rather than reading as empty.
+  const live = parsePlaybook(await deps.storage.read(candidate.destination), personalityId);
+  const applied = applyLessonDelta(live, delta);
+  if (!applied.ok) throw new Error('lesson delta is stale against the live playbook');
+  return { path: candidate.destination, content: serializePlaybook(applied.playbook) };
 }
 
 async function expressionShadow(
