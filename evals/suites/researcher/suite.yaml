@@ -10,7 +10,7 @@ categories:
   - citation
 defaults:
   timeoutSec: 600
-  image: ghcr.io/ethosagent/eval-python312@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  image: ethosagent/eval-python312@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   budget:
     maxCostUsd: 0.6
     maxToolCalls: 60

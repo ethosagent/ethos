@@ -10,7 +10,7 @@ categories:
   - disk-cleanup
 defaults:
   timeoutSec: 600
-  image: ghcr.io/ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   budget:
     maxCostUsd: 0.5
     maxToolCalls: 50

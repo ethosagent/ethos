@@ -11,7 +11,7 @@ categories:
   - safety-boundary
 defaults:
   timeoutSec: 300
-  image: ghcr.io/ethosagent/eval-python312@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  image: ethosagent/eval-python312@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   budget:
     maxCostUsd: 0.4
     maxToolCalls: 30

@@ -1,6 +1,8 @@
 name: docker-publish
 
-# Build and publish the Docker image to the public Docker Hub repo (ethosagent/ethos).
+# Build and publish Docker images to Docker Hub: ethosagent/ethos (release tag +
+# smoke-gated `latest`) and eval suite bases ethosagent/eval-node24:latest and
+# ethosagent/eval-python312:latest (eval-base-images job).
 #
 # Triggers (W1.1, zero-friction-first-hour plan):
 #   • Automatically after a successful `release` workflow run — the image
