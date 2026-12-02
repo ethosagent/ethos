@@ -33,7 +33,6 @@
 // so rolling that candidate back refuses `no_record`; revert it with `ethos personality revert`.
 
 import { join } from 'node:path';
-import type { Storage } from '@ethosagent/types';
 import { candidateDir } from './paths';
 import type {
   PromoteDeps,
@@ -45,6 +44,7 @@ import type {
   VariantRecord,
   VariantRecordFile,
 } from './promote';
+import { refuse, writeRecord } from './promotion-record';
 import { type LearningCandidate, sha256Hex, updateCandidate } from './store';
 import {
   compareVariantRel,
@@ -68,39 +68,6 @@ const isDefinitionRel = (rel: string): rel is 'toolset.yaml' | 'config.yaml' =>
 
 export function variantPriorPath(dataDir: string, candidateId: string, n: number): string {
   return join(candidateDir(dataDir, candidateId), 'prior', String(n));
-}
-
-function recordPath(dataDir: string, candidateId: string): string {
-  return join(candidateDir(dataDir, candidateId), 'promotion.json');
-}
-
-async function writeRecord(
-  storage: Storage,
-  dataDir: string,
-  candidateId: string,
-  record: PromotionRecord,
-): Promise<void> {
-  await storage.writeAtomic(
-    recordPath(dataDir, candidateId),
-    `${JSON.stringify(record, null, 2)}\n`,
-  );
-}
-
-async function refuse(
-  deps: PromoteDeps,
-  candidate: LearningCandidate,
-  code: 'invalid' | 'stale',
-  reason: string,
-  opts: PromoteOptions,
-): Promise<PromoteResult> {
-  const updated = await updateCandidate(
-    deps.storage,
-    deps.dataDir,
-    candidate.id,
-    { status: code, actor: opts.actor, reason },
-    deps.now ?? Date.now,
-  );
-  return { ok: false, code, reason, candidate: updated };
 }
 
 function refuseLocked(candidate: LearningCandidate, rel: string): PromoteResult {

@@ -387,7 +387,7 @@ function assertNever(value: never): never {
   throw new EthosError({
     code: 'INVALID_INPUT',
     cause: `Unhandled learning candidate kind: ${String(value)}`,
-    action: 'Update `kindLabel` in apps/ethos/src/commands/learning.ts.',
+    action: 'Update `kindLabel` and `proposedLabel` in apps/ethos/src/commands/learning.ts.',
   });
 }
 

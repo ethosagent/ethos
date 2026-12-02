@@ -1,7 +1,13 @@
-import { isValidLessonEntry, parseEntries, parseLessonDelta } from './playbook';
+import { join } from 'node:path';
+import type { Storage } from '@ethosagent/types';
+import { candidateDir } from './paths';
+import { isValidLessonEntry, parseEntries, parseLessonDeltaValue } from './playbook';
+import type { PromoteDeps, PromoteOptions, PromoteResult } from './promote';
 import type { LessonRecord } from './promote-lesson';
+import { type LearningCandidate, updateCandidate } from './store';
 
-// Structural parse of `promotion.json`, split from `promote.ts` (pure move; type-only import back).
+// The `promotion.json` record types, its path, its parse and its one writer, plus the shared refusal
+// helper. Split from `promote.ts` (type-only import back); promote*.ts all write through here.
 
 /** What a promotion replaced, kept beside the candidate as `promotion.json`. */
 export type PromotionRecord =
@@ -100,7 +106,7 @@ export function parsePromotionRecord(parsed: unknown): PromotionRecord | null {
     }
     case 'lesson': {
       const { delta, appliedAdds, removed } = parsed;
-      const parsedDelta = parseLessonDelta(JSON.stringify(delta));
+      const parsedDelta = parseLessonDeltaValue(delta);
       const adds = parseEntries(appliedAdds);
       const gone = parseEntries(removed);
       if (parsedDelta === null || adds === null || gone === null) return null;
@@ -117,4 +123,43 @@ export function parsePromotionRecord(parsed: unknown): PromotionRecord | null {
     default:
       return null;
   }
+}
+
+export function promotionRecordPath(dataDir: string, candidateId: string): string {
+  return join(candidateDir(dataDir, candidateId), 'promotion.json');
+}
+
+/** The one writer of `promotion.json`; callers write it BEFORE the first live write. */
+export async function writeRecord(
+  storage: Storage,
+  dataDir: string,
+  candidateId: string,
+  record: PromotionRecord,
+): Promise<void> {
+  await storage.writeAtomic(
+    promotionRecordPath(dataDir, candidateId),
+    `${JSON.stringify(record, null, 2)}\n`,
+  );
+}
+
+export function withReason(summary: string, reason: string | undefined): string {
+  return reason ? `${summary} — ${reason}` : summary;
+}
+
+/** A refusal that marks the candidate `invalid` or `stale` and audits it. */
+export async function refuse(
+  deps: PromoteDeps,
+  candidate: LearningCandidate,
+  code: 'invalid' | 'stale',
+  reason: string,
+  opts: PromoteOptions,
+): Promise<PromoteResult> {
+  const updated = await updateCandidate(
+    deps.storage,
+    deps.dataDir,
+    candidate.id,
+    { status: code, actor: opts.actor, reason },
+    deps.now ?? Date.now,
+  );
+  return { ok: false, code, reason, candidate: updated };
 }

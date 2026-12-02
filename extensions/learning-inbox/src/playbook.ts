@@ -174,7 +174,11 @@ export function serializePlaybook(p: Playbook): string {
 
 /** null for anything that is not a non-empty, well-formed delta. */
 export function parseLessonDelta(content: string): LessonDelta | null {
-  const json = tryJson(content);
+  return parseLessonDeltaValue(tryJson(content));
+}
+
+/** `parseLessonDelta` for an already-parsed value. */
+export function parseLessonDeltaValue(json: unknown): LessonDelta | null {
   if (!isRecord(json)) return null;
   const add = parseEntries(json.add);
   const remove = json.remove;

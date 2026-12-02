@@ -24,7 +24,7 @@ import {
   promotionRecordPath,
   rollback,
 } from '../promote';
-import { assertNever, readCandidate, submitCandidate, updateCandidate } from '../store';
+import { readCandidate, submitCandidate, updateCandidate } from '../store';
 
 const DATA = '/ethos';
 const PID = 'scout';
@@ -86,6 +86,14 @@ async function submitLesson(
     { kind: 'lesson', op: 'update', personalityId: PID, origin: 'nightly', destination, content },
     now,
   );
+}
+
+/** Writes a valid playbook holding `entries`; returns its bytes. */
+async function seed(entries: PlaybookEntry[]): Promise<string> {
+  const bytes = serializePlaybook({ ...emptyPlaybook(PID), entries });
+  await storage.mkdir(join(DATA, 'learning', 'playbooks'));
+  await storage.write(PB, bytes);
+  return bytes;
 }
 
 async function livePlaybook() {
@@ -166,9 +174,7 @@ describe('promote — lessons', () => {
   it('promote then rollback restores the exact prior bytes (record shape round-trip)', async () => {
     const keep = entry('Keep me.');
     const drop = entry('Drop me.');
-    const seeded = serializePlaybook({ ...emptyPlaybook(PID), entries: [keep, drop] });
-    await storage.mkdir(join(DATA, 'learning', 'playbooks'));
-    await storage.write(PB, seeded);
+    const seeded = await seed([keep, drop]);
     const c = await submitLesson({ add: [entry('New one.')], remove: [drop.id] });
 
     const promoted = await promote(deps(), c.id);
@@ -210,14 +216,14 @@ describe('promote — lessons', () => {
     await promote(deps(), c.id);
     await storage.write(PB, 'garbage');
     const rolled = await rollback(deps(), c.id);
-    expect(rolled.ok).toBe(false);
+    expect(rolled.ok === false && rolled.code).toBe('not_promotable');
+    expect(rolled.ok === false && rolled.reason).toMatch(/corrupt/i);
     expect(await storage.read(PB)).toBe('garbage');
   });
 
   it('a retried promote converges through the record', async () => {
     const drop = entry('Drop me.');
-    await storage.mkdir(join(DATA, 'learning', 'playbooks'));
-    await storage.write(PB, serializePlaybook({ ...emptyPlaybook(PID), entries: [drop] }));
+    await seed([drop]);
     const c = await submitLesson({ add: [entry('Lesson A.')], remove: [drop.id] });
     expect((await promote(deps(), c.id)).ok).toBe(true);
     // A crash after the live write left the candidate pending; the removed id is gone from the file.
@@ -247,7 +253,82 @@ describe('promote — lessons', () => {
     ).toBe(false);
   });
 
-  it('unknown kind throws', () => {
-    expect(() => assertNever('bogus' as never, 'candidate kind')).toThrow(/bogus/);
+  it('unknown kind throws', async () => {
+    const c = await submitLesson({ add: [entry('Lesson A.')], remove: [] });
+    const file = join(DATA, 'learning', 'candidates', c.id, 'candidate.json');
+    const raw = (await storage.read(file)) ?? '';
+    await storage.write(file, raw.replace('"kind": "lesson"', '"kind": "bogus"'));
+    await expect(promote(deps(), c.id)).rejects.toThrow(/bogus/);
+  });
+
+  it('a crash between the record and the playbook write converges on retry and rolls back', async () => {
+    const keep = entry('Keep me.');
+    const seeded = await seed([keep]);
+    const c = await submitLesson({ add: [entry('Lesson A.')], remove: [] });
+    const realWrite = storage.writeAtomic.bind(storage);
+    let failed = false;
+    storage.writeAtomic = async (path: string, content: string) => {
+      if (path === PB && !failed) {
+        failed = true;
+        throw new Error('disk full');
+      }
+      return realWrite(path, content);
+    };
+
+    await expect(promote(deps(), c.id)).rejects.toThrow('disk full');
+    expect(await storage.exists(promotionRecordPath(DATA, c.id))).toBe(true);
+    expect(await storage.read(PB)).toBe(seeded);
+    expect((await readCandidate(storage, DATA, c.id))?.status).toBe('pending_replay');
+
+    expect((await promote(deps(), c.id)).ok).toBe(true);
+    expect((await livePlaybook()).entries).toHaveLength(2);
+    expect((await rollback(deps(), c.id)).ok).toBe(true);
+    expect(await storage.read(PB)).toBe(seeded);
+  });
+
+  it('rollback onto a previously absent playbook leaves an empty canonical playbook', async () => {
+    const c = await submitLesson({ add: [entry('Lesson A.')], remove: [] });
+    await promote(deps(), c.id);
+    expect((await rollback(deps(), c.id)).ok).toBe(true);
+    expect(await storage.read(PB)).toBe(serializePlaybook(emptyPlaybook(PID)));
+  });
+
+  it('a tampered record destination makes rollback refuse and write nothing', async () => {
+    const c = await submitLesson({ add: [entry('Lesson A.')], remove: [] });
+    await promote(deps(), c.id);
+    const recFile = promotionRecordPath(DATA, c.id);
+    const evil = join(DATA, 'skills', 'evil.md');
+    const rec = JSON.parse((await storage.read(recFile)) ?? '{}');
+    rec.destination = evil;
+    await storage.write(recFile, JSON.stringify(rec));
+    // The attacker's target already holds the entry, so only the destination check can stop the write.
+    await storage.mkdir(join(DATA, 'skills'));
+    const evilBytes = await storage.read(PB);
+    await storage.write(evil, evilBytes ?? '');
+    const before = await storage.read(PB);
+
+    const check = await checkRollback(deps(), c.id);
+    const rolled = await rollback(deps(), c.id);
+
+    expect(check.ok).toBe(false);
+    expect(rolled.ok).toBe(false);
+    expect(await storage.read(evil)).toBe(evilBytes);
+    expect(await storage.read(PB)).toBe(before);
+    expect((await readCandidate(storage, DATA, c.id))?.status).toBe('promoted');
+  });
+
+  it('a prior record with a foreign destination is ignored on promote', async () => {
+    const c = await submitLesson({ add: [entry('Lesson A.')], remove: [] });
+    await promote(deps(), c.id);
+    const recFile = promotionRecordPath(DATA, c.id);
+    const rec = JSON.parse((await storage.read(recFile)) ?? '{}');
+    rec.destination = join(DATA, 'skills', 'evil.md');
+    rec.delta.add = [entry('Smuggled.')];
+    await storage.write(recFile, JSON.stringify(rec));
+    await updateCandidate(storage, DATA, c.id, { status: 'pending_review', actor: 't' }, now);
+
+    await promote(deps(), c.id);
+
+    expect((await livePlaybook()).entries.map((e) => e.text)).toEqual(['Lesson A.']);
   });
 });

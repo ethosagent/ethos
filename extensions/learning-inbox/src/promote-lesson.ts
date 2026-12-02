@@ -10,14 +10,18 @@
 //     candidate's status is unchanged (`PlaybookCorruptError` caught here; 'corrupt live playbook').
 //   - `promotion.json` is written BEFORE the live playbook write; a retry resolves through the
 //     record, never through `applyLessonDelta` alone (a retried delta with removes is `stale` there).
+//   - Rollback, and a retry, trust a record's `destination` only when it equals `playbookPath` for
+//     the candidate's personality (`checkLessonRollback`, `promoteLesson`; 'tampered record destination').
 //   - Rollback applies `invertLessonDelta(record)` and refuses `live_edited` when an added
 //     entry is missing or changed, or a removed one has reappeared (`checkLessonRollback`).
 //
 // LIMITATION: the playbook write is read-modify-write without a cross-process lock (L-D10 class).
+// A concurrent double promote of the SAME candidate from two processes can silently succeed twice:
+// the second sees the entries already present, records `appliedAdds: []`, and its rollback removes
+// nothing. Rollback onto a previously absent playbook leaves an empty canonical playbook file.
 
-import { join } from 'node:path';
 import type { Storage } from '@ethosagent/types';
-import { candidateDir, playbookPath, playbooksDir } from './paths';
+import { playbookPath, playbooksDir } from './paths';
 import {
   applyLessonDelta,
   invertLessonDelta,
@@ -36,6 +40,7 @@ import type {
   RollbackCheck,
   RollbackResult,
 } from './promote';
+import { type PromotionRecord, refuse, withReason, writeRecord } from './promotion-record';
 import { type LearningCandidate, updateCandidate } from './store';
 
 export interface LessonRecord {
@@ -52,7 +57,8 @@ export interface LessonRecord {
 
 type Loaded = { ok: true; playbook: Playbook } | { ok: false; reason: string };
 
-async function loadPlaybook(storage: Storage, path: string, pid: string): Promise<Loaded> {
+/** The one corrupt-file path: a corrupt playbook is a refusal reason, never an empty playbook. */
+async function readPlaybookOrRefuse(storage: Storage, path: string, pid: string): Promise<Loaded> {
   try {
     return { ok: true, playbook: parsePlaybook(await storage.read(path), pid) };
   } catch (err) {
@@ -61,79 +67,48 @@ async function loadPlaybook(storage: Storage, path: string, pid: string): Promis
   }
 }
 
-function sameEntry(a: PlaybookEntry | undefined, b: PlaybookEntry): boolean {
-  return a !== undefined && a.text === b.text;
-}
-
 /** The record's effect is already in the live playbook. */
 function isApplied(pb: Playbook, r: LessonRecord): boolean {
   const byId = new Map(pb.entries.map((e) => [e.id, e]));
   return (
-    r.appliedAdds.every((e) => sameEntry(byId.get(e.id), e)) &&
+    r.appliedAdds.every((e) => byId.get(e.id)?.text === e.text) &&
     r.removed.every((e) => !byId.has(e.id))
   );
-}
-
-async function writeRecord(
-  storage: Storage,
-  dataDir: string,
-  candidateId: string,
-  record: LessonRecord,
-): Promise<void> {
-  await storage.mkdir(candidateDir(dataDir, candidateId));
-  await storage.writeAtomic(
-    join(candidateDir(dataDir, candidateId), 'promotion.json'),
-    `${JSON.stringify(record, null, 2)}\n`,
-  );
-}
-
-async function invalid(
-  deps: PromoteDeps,
-  c: LearningCandidate,
-  reason: string,
-  opts: PromoteOptions,
-  code: 'invalid' | 'stale' = 'invalid',
-): Promise<PromoteResult> {
-  const updated = await updateCandidate(
-    deps.storage,
-    deps.dataDir,
-    c.id,
-    { status: code, actor: opts.actor, reason },
-    deps.now ?? Date.now,
-  );
-  return { ok: false, code, reason, candidate: updated };
 }
 
 export async function promoteLesson(
   deps: PromoteDeps,
   c: LearningCandidate,
   opts: PromoteOptions,
-  existing: { kind: string } | null,
+  existing: PromotionRecord | null,
 ): Promise<PromoteResult> {
   const { storage, dataDir } = deps;
   const now = deps.now ?? Date.now;
   const path = playbookPath(dataDir, c.personalityId);
   if (c.destination !== path) {
-    return invalid(deps, c, 'lesson destination must be the personality playbook', opts);
+    return refuse(deps, c, 'invalid', 'lesson destination must be the personality playbook', opts);
   }
   const parsed = parseLessonDelta(c.content);
-  if (parsed === null) return invalid(deps, c, 'lesson content is not a valid delta', opts);
-  const loaded = await loadPlaybook(storage, path, c.personalityId);
+  if (parsed === null)
+    return refuse(deps, c, 'invalid', 'lesson content is not a valid delta', opts);
+  const loaded = await readPlaybookOrRefuse(storage, path, c.personalityId);
   if (!loaded.ok) {
     return { ok: false, code: 'not_promotable', reason: loaded.reason, candidate: c };
   }
 
-  const prior = existing?.kind === 'lesson' ? (existing as LessonRecord) : null;
+  // A record naming any other destination is not ours: ignore it.
+  const prior = existing?.kind === 'lesson' && existing.destination === path ? existing : null;
   let record: LessonRecord;
-  if (prior !== null && prior.destination === path && isApplied(loaded.playbook, prior)) {
+  if (prior !== null && isApplied(loaded.playbook, prior)) {
     record = prior; // crashed after the live write: converge on the record
   } else {
+    const src = prior?.delta ?? parsed;
     const delta: LessonDelta = {
-      add: (prior?.delta ?? parsed).add.map((e) => ({ ...e, sourceCandidateId: c.id })),
-      remove: (prior?.delta ?? parsed).remove,
+      add: src.add.map((e) => ({ ...e, sourceCandidateId: c.id })),
+      remove: src.remove,
     };
     const applied = applyLessonDelta(loaded.playbook, delta);
-    if (!applied.ok) return invalid(deps, c, applied.reason, opts, 'stale');
+    if (!applied.ok) return refuse(deps, c, 'stale', applied.reason, opts);
     record = {
       kind: 'lesson',
       destination: path,
@@ -155,25 +130,35 @@ export async function promoteLesson(
     {
       status: 'promoted',
       actor: opts.actor,
-      reason: `promoted to ${path}${opts.reason ? ` — ${opts.reason}` : ''}`,
+      reason: withReason(`promoted to ${path}`, opts.reason),
     },
     now,
   );
   return { ok: true, candidate: updated, record };
 }
 
-export async function checkLessonRollback(
+type LessonCheck = { ok: true; playbook: Playbook } | Extract<RollbackCheck, { ok: false }>;
+
+async function verifyLessonRollback(
   deps: PromoteDeps,
   candidate: LearningCandidate,
   record: LessonRecord,
-): Promise<RollbackCheck> {
-  const loaded = await loadPlaybook(deps.storage, record.destination, candidate.personalityId);
-  if (!loaded.ok) return { ok: false, code: 'live_edited', reason: loaded.reason, candidate };
-  const byId = new Map(loaded.playbook.entries.map((e) => [e.id, e]));
-  const edited =
-    !record.appliedAdds.every((e) => sameEntry(byId.get(e.id), e)) ||
-    record.removed.some((e) => byId.has(e.id));
-  if (edited) {
+): Promise<LessonCheck> {
+  // `promotion.json` is on disk and could be edited: refuse before any read of the destination.
+  const path = playbookPath(deps.dataDir, candidate.personalityId);
+  if (record.destination !== path) {
+    return {
+      ok: false,
+      code: 'no_record',
+      reason: `The promotion record names ${record.destination}, not the personality playbook`,
+      candidate,
+    };
+  }
+  const loaded = await readPlaybookOrRefuse(deps.storage, path, candidate.personalityId);
+  if (!loaded.ok) {
+    return { ok: false, code: 'not_promotable', reason: loaded.reason, candidate };
+  }
+  if (!isApplied(loaded.playbook, record)) {
     return {
       ok: false,
       code: 'live_edited',
@@ -181,22 +166,33 @@ export async function checkLessonRollback(
       candidate,
     };
   }
-  return { ok: true, candidate, record };
+  return { ok: true, playbook: loaded.playbook };
 }
 
-/** Call only after `checkLessonRollback` passed. */
+export async function checkLessonRollback(
+  deps: PromoteDeps,
+  candidate: LearningCandidate,
+  record: LessonRecord,
+): Promise<RollbackCheck> {
+  const v = await verifyLessonRollback(deps, candidate, record);
+  return v.ok ? { ok: true, candidate, record } : v;
+}
+
+/**
+ * Re-verifies and reads the playbook right before the write, not trusting the `checkRollback` that
+ * ran earlier in `rollback()`: another writer may have changed the file in between. The inverse
+ * applies to this one read.
+ */
 export async function rollbackLesson(
   deps: PromoteDeps,
   candidate: LearningCandidate,
   record: LessonRecord,
   opts: PromoteOptions,
 ): Promise<RollbackResult> {
-  const loaded = await loadPlaybook(deps.storage, record.destination, candidate.personalityId);
-  if (!loaded.ok) return { ok: false, code: 'live_edited', reason: loaded.reason, candidate };
-  const inverse = applyLessonDelta(loaded.playbook, invertLessonDelta(record));
-  if (!inverse.ok) {
-    return { ok: false, code: 'live_edited', reason: inverse.reason, candidate };
-  }
+  const check = await verifyLessonRollback(deps, candidate, record);
+  if (!check.ok) return check;
+  const inverse = applyLessonDelta(check.playbook, invertLessonDelta(record));
+  if (!inverse.ok) return { ok: false, code: 'live_edited', reason: inverse.reason, candidate };
   await deps.storage.writeAtomic(record.destination, serializePlaybook(inverse.playbook));
   const updated = await updateCandidate(
     deps.storage,
@@ -205,7 +201,7 @@ export async function rollbackLesson(
     {
       status: 'rolled_back',
       actor: opts.actor,
-      reason: `restored ${record.destination}${opts.reason ? ` — ${opts.reason}` : ''}`,
+      reason: withReason(`restored ${record.destination}`, opts.reason),
     },
     deps.now ?? Date.now,
   );

@@ -90,7 +90,14 @@ import { readTargetFile } from './import-legacy';
 import { candidateDir } from './paths';
 import { checkLessonRollback, promoteLesson, rollbackLesson } from './promote-lesson';
 import { checkVariantRollback, promoteVariant, rollbackVariant } from './promote-variant';
-import { type PromotionRecord, parsePromotionRecord } from './promotion-record';
+import {
+  type PromotionRecord,
+  parsePromotionRecord,
+  promotionRecordPath,
+  refuse,
+  withReason,
+  writeRecord,
+} from './promotion-record';
 import {
   assertNever,
   type LearningCandidate,
@@ -191,6 +198,7 @@ export interface PromoteOptions {
 }
 
 export type { PromotionRecord, VariantRecord, VariantRecordFile } from './promotion-record';
+export { promotionRecordPath } from './promotion-record';
 
 export type PromoteRefusal = 'not_found' | 'not_promotable' | 'invalid' | 'stale' | 'locked';
 
@@ -241,10 +249,6 @@ const TARGET_FILE_RE = /^[a-zA-Z0-9_-]+(\.md)?$/;
 
 export function priorSnapshotPath(dataDir: string, candidateId: string): string {
   return join(candidateDir(dataDir, candidateId), 'prior.md');
-}
-
-export function promotionRecordPath(dataDir: string, candidateId: string): string {
-  return join(candidateDir(dataDir, candidateId), 'promotion.json');
 }
 
 export async function readPromotionRecord(
@@ -703,37 +707,4 @@ function refuseLocked(
     reason: `${id} is locked — unlock it on the Skills page or with \`ethos skills unlock ${id}${flag}\``,
     candidate,
   };
-}
-
-async function refuse(
-  deps: PromoteDeps,
-  candidate: LearningCandidate,
-  code: 'invalid' | 'stale',
-  reason: string,
-  opts: PromoteOptions,
-): Promise<PromoteResult> {
-  const updated = await updateCandidate(
-    deps.storage,
-    deps.dataDir,
-    candidate.id,
-    { status: code, actor: opts.actor, reason },
-    deps.now ?? Date.now,
-  );
-  return { ok: false, code, reason, candidate: updated };
-}
-
-async function writeRecord(
-  storage: Storage,
-  dataDir: string,
-  candidateId: string,
-  record: PromotionRecord,
-): Promise<void> {
-  await storage.writeAtomic(
-    promotionRecordPath(dataDir, candidateId),
-    `${JSON.stringify(record, null, 2)}\n`,
-  );
-}
-
-function withReason(summary: string, reason: string | undefined): string {
-  return reason ? `${summary} — ${reason}` : summary;
 }
