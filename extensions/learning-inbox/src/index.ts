@@ -129,6 +129,7 @@ export {
   pinnedCaseIds,
   readCase,
   redactCaseText,
+  SESSION_EXTRA_CRITERIA,
   type SessionCaseTurn,
 } from './cases';
 export {

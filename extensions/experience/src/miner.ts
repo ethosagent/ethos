@@ -2,12 +2,11 @@
 import {
   CASE_CONTEXT_MESSAGES,
   isExcludedSessionKey,
-  MAX_CRITERIA_PER_CASE,
-  redactCaseText,
+  SESSION_EXTRA_CRITERIA,
   type SessionCaseTurn,
 } from '@ethosagent/learning-inbox';
 import type { Session, StoredMessage } from '@ethosagent/types';
-import { labelSession } from './labeller';
+import { applyReversals } from './labeller';
 import { segmentTurns } from './sources';
 import type { OutcomeLabel, SessionOutcome, TurnOutcome } from './types';
 
@@ -23,53 +22,76 @@ export interface MinedTurn {
 const isPlainText = (m: StoredMessage): boolean =>
   (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0;
 
-/** Redacted correction criteria for one turn; reversed corrections are never used. */
-function correctionCriteria(turnId: string, labels: readonly OutcomeLabel[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const own = labels
-    .filter((l) => l.source === 'correction' && !l.reversed && l.messageId === turnId)
-    .sort((a, b) => (a.observedAt === b.observedAt ? 0 : a.observedAt < b.observedAt ? -1 : 1));
-  for (const l of own) {
-    // Evidence is already redacted at write; redacting again keeps criteria safe by construction.
-    const evidence = redactCaseText(l.evidence).trim();
-    if (evidence === '' || seen.has(evidence)) continue;
-    seen.add(evidence);
-    out.push(`does not repeat the corrected mistake: ${evidence}`);
-  }
-  return out.slice(0, MAX_CRITERIA_PER_CASE);
-}
+/** Latest first: observedAt descending, ties on id descending (the labeller's `latest` rule). */
+const newestFirst = (a: OutcomeLabel, b: OutcomeLabel): number =>
+  a.observedAt === b.observedAt
+    ? a.id < b.id
+      ? 1
+      : a.id > b.id
+        ? -1
+        : 0
+    : a.observedAt < b.observedAt
+      ? 1
+      : -1;
 
 /**
- * Clear-outcome turns of one session as case turns. Refuses (returns `[]`) a shared session
- * (R7, `miner.test.ts` "R7 shared session yields no turn"), an excluded session key, and any
- * session whose outcome is not in `MINABLE_OUTCOMES`. Only `success`/`failure` turns at or above
+ * Clear-outcome turns of one session as case turns. `sessionOutcome` is the caller's stored
+ * outcome; only `MINABLE_OUTCOMES` are mined. Only `success`/`failure` turns at or above
  * `minConfidence` are mined.
+ *
+ * Reversals are resolved here (`applyReversals`), never trusted from the caller's `reversed`
+ * flag. A failed turn's criterion is its most recent live correction's `evidence`, capped at
+ * `SESSION_EXTRA_CRITERIA`. Redaction is enforced upstream, not here: evidence is redacted when
+ * the label is written (`evidenceOf` in text-signals.ts) and `freezeCase` redacts criteria
+ * (`extensions/learning-inbox/src/__tests__/cases-redacted.test.ts`). The miner never reads raw
+ * message text for criteria.
+ *
+ * The shared/excluded early return is an optimisation; `caseFromSessionTurn` (cases.ts) is the
+ * enforcer (R7: `miner.test.ts` "R7 shared session yields no turn"). A per-turn shared flag
+ * inside a private session is not visible here; the caller must filter it.
  */
 export function minedCaseTurns(input: {
   session: Session;
   messages: readonly StoredMessage[];
   turns: readonly TurnOutcome[];
   labels: readonly OutcomeLabel[];
+  sessionOutcome: SessionOutcome;
   shared: boolean;
   minConfidence: number;
 }): MinedTurn[] {
-  const { session, messages, turns, labels } = input;
-  if (input.shared) return [];
-  if (isExcludedSessionKey(session.key)) return [];
-  const sessionLevel = labels.filter((l) => l.messageId === null);
-  if (!MINABLE_OUTCOMES.includes(labelSession(turns, sessionLevel).outcome)) return [];
+  const { session, messages, turns } = input;
+  if (input.shared || isExcludedSessionKey(session.key)) return [];
+  if (!MINABLE_OUTCOMES.includes(input.sessionOutcome)) return [];
 
+  const userIds = messages.filter((m) => m.role === 'user').map((m) => m.id);
+  const corrections = new Map<string, OutcomeLabel[]>();
+  for (const l of applyReversals(input.labels, userIds)) {
+    if (l.source !== 'correction' || l.reversed || l.messageId === null) continue;
+    const bucket = corrections.get(l.messageId);
+    if (bucket) bucket.push(l);
+    else corrections.set(l.messageId, [l]);
+  }
   const plain = messages.filter(isPlainText);
-  const byId = new Map(segmentTurns(messages).map((t) => [t.user.id, t.user]));
+  const plainAt = new Map(plain.map((m, i) => [m.id, i]));
+  const userById = new Map(segmentTurns(messages).map((t) => [t.user.id, t.user]));
+
   const out: MinedTurn[] = [];
   for (const t of turns) {
     if (t.outcome !== 'success' && t.outcome !== 'failure') continue;
     if (t.confidence < input.minConfidence) continue;
-    const user = byId.get(t.messageId);
+    const user = userById.get(t.messageId);
     if (!user || user.content.trim() === '') continue;
-    const at = plain.findIndex((m) => m.id === user.id);
-    const criteria = t.outcome === 'failure' ? correctionCriteria(t.messageId, labels) : [];
+    const at = plainAt.get(user.id);
+    const seen = new Set<string>();
+    const criteria =
+      t.outcome === 'failure'
+        ? [...(corrections.get(t.messageId) ?? [])]
+            .sort(newestFirst)
+            .map((l) => l.evidence.trim())
+            .filter((e) => e !== '' && !seen.has(e) && seen.add(e))
+            .slice(0, SESSION_EXTRA_CRITERIA)
+            .map((e) => `does not repeat the corrected mistake: ${e}`)
+        : [];
     out.push({
       sessionId: session.id,
       role: t.outcome === 'failure' ? 'failed' : 'succeeded',
@@ -78,7 +100,7 @@ export function minedCaseTurns(input: {
         messageId: user.id,
         prompt: user.content,
         context:
-          at < 0
+          at === undefined
             ? []
             : plain.slice(Math.max(0, at - CASE_CONTEXT_MESSAGES), at).map((m) => m.content),
         sourceRefPrefix: 'session-outcome',

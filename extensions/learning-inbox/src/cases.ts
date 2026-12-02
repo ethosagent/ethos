@@ -130,6 +130,11 @@ export interface EvalCaseTask {
   match?: 'exact' | 'contains' | 'regex' | 'llm';
 }
 
+/** Base criteria every session case carries (`caseFromSessionTurn`). */
+const SESSION_BASE_CRITERIA = 2;
+/** Extra criteria a session case can hold: the one owner of that cap (preflight L5). */
+export const SESSION_EXTRA_CRITERIA = MAX_CRITERIA_PER_CASE - SESSION_BASE_CRITERIA;
+
 export interface SessionCaseTurn {
   /** The session key, checked against `LEARNING_EXCLUDED_KEY_PREFIXES`. */
   sessionKey: string;
@@ -300,7 +305,7 @@ export function caseFromSessionTurn(
   ];
   const extra = (turn.criteria ?? [])
     .filter((c) => c.trim().length > 0)
-    .slice(0, MAX_CRITERIA_PER_CASE - base.length);
+    .slice(0, SESSION_EXTRA_CRITERIA);
   return {
     id: caseIdFor('session', sourceRef),
     personalityId,

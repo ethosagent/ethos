@@ -1,10 +1,10 @@
-import { MAX_CRITERIA_PER_CASE } from '@ethosagent/learning-inbox';
+import { caseFromSessionTurn, SESSION_EXTRA_CRITERIA } from '@ethosagent/learning-inbox';
 import type { Session, StoredMessage } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { labelTurns } from '../labeller';
+import { labelSession, labelTurns } from '../labeller';
 import { MINABLE_OUTCOMES, minedCaseTurns } from '../miner';
 import { labelId } from '../store';
-import type { OutcomeLabel, OutcomeSource, TurnOutcome } from '../types';
+import type { OutcomeLabel, OutcomeSource, SessionOutcome, TurnOutcome } from '../types';
 
 const T0 = '2026-12-01T10:00:00.000Z';
 
@@ -55,13 +55,20 @@ function lab(
 
 function mine(
   labels: OutcomeLabel[],
-  over: { shared?: boolean; key?: string; turns?: TurnOutcome[] } = {},
+  over: { shared?: boolean; key?: string; turns?: TurnOutcome[]; outcome?: SessionOutcome } = {},
 ) {
+  const turns = over.turns ?? labelTurns(labels, IDS);
   return minedCaseTurns({
     session: session(over.key),
     messages: MESSAGES,
-    turns: over.turns ?? labelTurns(labels, IDS),
+    turns,
     labels,
+    sessionOutcome:
+      over.outcome ??
+      labelSession(
+        turns,
+        labels.filter((l) => l.messageId === null),
+      ).outcome,
     shared: over.shared ?? false,
     minConfidence: 0.7,
   });
@@ -103,6 +110,7 @@ describe('minedCaseTurns', () => {
       messages: MESSAGES,
       turns: labelTurns(labels, IDS),
       labels,
+      sessionOutcome: 'success',
       shared: false,
       minConfidence: 0.95,
     });
@@ -150,32 +158,59 @@ describe('minedCaseTurns', () => {
     expect(r[0]?.turn.criteria ?? []).toEqual([]);
   });
 
-  it('criteria come from redacted evidence and are capped', () => {
+  it('reversal label with reversed:false everywhere still drops the correction criterion', () => {
     const labels = [
+      lab('correction', 'u0', 'failure', 0.9, { evidence: 'use pnpm' }),
+      lab('reversal', 'u1', 'success', 0.9),
+      lab('retry', 'u0', 'failure', 0.8),
+    ];
+    expect(labels.every((l) => !l.reversed)).toBe(true);
+    const out = mine(labels);
+    const u0 = out.find((m) => m.turn.messageId === 'u0');
+    expect(u0?.role).toBe('failed');
+    expect(u0?.turn.criteria ?? []).toEqual([]);
+  });
+
+  it('criteria are capped at SESSION_EXTRA_CRITERIA and the most recent correction wins', () => {
+    const labels = [
+      lab('correction', 'u0', 'failure', 0.9, { evidence: 'first', id: 'c1' }),
       lab('correction', 'u0', 'failure', 0.9, {
-        evidence: 'wrong key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789',
-        id: 'c1',
-      }),
-      lab('correction', 'u0', 'failure', 0.9, {
-        evidence: 'second mistake',
+        evidence: 'second',
         id: 'c2',
         observedAt: '2026-12-01T10:01:00.000Z',
       }),
       lab('correction', 'u0', 'failure', 0.9, {
-        evidence: 'third mistake',
+        evidence: 'third',
         id: 'c3',
         observedAt: '2026-12-01T10:02:00.000Z',
       }),
+    ];
+    const criteria = mine(labels)[0]?.turn.criteria;
+    expect(criteria).toHaveLength(SESSION_EXTRA_CRITERIA);
+    expect(criteria?.[0]).toBe('does not repeat the corrected mistake: third');
+  });
+
+  it('end to end: the frozen case carries the most recent correction criterion', () => {
+    const labels = [
+      lab('correction', 'u0', 'failure', 0.9, { evidence: 'older', id: 'c1' }),
       lab('correction', 'u0', 'failure', 0.9, {
-        evidence: 'fourth mistake',
-        id: 'c4',
-        observedAt: '2026-12-01T10:03:00.000Z',
+        evidence: 'newer',
+        id: 'c2',
+        observedAt: '2026-12-01T10:05:00.000Z',
       }),
     ];
-    const criteria = mine(labels)[0]?.turn.criteria ?? [];
-    expect(criteria.length).toBeLessThanOrEqual(MAX_CRITERIA_PER_CASE);
-    expect(criteria.length).toBeGreaterThan(0);
-    expect(criteria.join('\n')).not.toContain('sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789');
+    const turn = mine(labels)[0]?.turn;
+    expect(turn).toBeDefined();
+    if (!turn) return;
+    const c = caseFromSessionTurn('sage', turn, 'core', T0);
+    const values = c?.assertions.map((a) => a.value) ?? [];
+    expect(values).toHaveLength(2 + SESSION_EXTRA_CRITERIA);
+    expect(values.at(-1)).toBe('does not repeat the corrected mistake: newer');
+  });
+
+  it('a stored mixed session outcome is never mined, whatever the turns say', () => {
+    const labels = [lab('approval', 'u0', 'success', 0.9)];
+    expect(mine(labels, { outcome: 'mixed' })).toEqual([]);
   });
 
   it('context holds up to 4 preceding plain-text messages, oldest first', () => {
