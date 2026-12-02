@@ -72,6 +72,17 @@ export {
   summarizeEscalations,
   summarizeRepairs,
 } from './local-report';
+export {
+  publishableReport,
+  runIsValid,
+  type PublishableAttempt,
+  type PublishableReport,
+  type PublishableReportOk,
+  type PublishableReportRefused,
+  type PublishableReportResult,
+  type PublishableRun,
+  type PublishableRunStatus,
+} from './report';
 export { EvalRunner, parseExpectedJsonl } from './runner';
 export {
   containsScorer,

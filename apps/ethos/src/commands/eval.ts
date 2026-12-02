@@ -33,6 +33,7 @@ import { gateNonInteractiveLoop } from '../lib/non-interactive-approval';
 import { releaseCommandRuntime } from '../lib/release-command-runtime';
 import { createAgentLoop, createLLM, getStorage } from '../wiring';
 import { runEvalDraft } from './eval-draft';
+import { runEvalReport } from './eval-report';
 import { findEvalRepoRoot } from './eval-repo-root';
 import { type EvolveReplayOutcome, replayEvolvedCandidates } from './evolve';
 
@@ -166,6 +167,11 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
 
   if (sub === 'draft') {
     await runEvalDraft(rest);
+    return;
+  }
+
+  if (sub === 'report') {
+    await runEvalReport(rest, { json });
     return;
   }
 
