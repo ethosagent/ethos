@@ -62,10 +62,12 @@ import { SessionsService } from './features/sessions/service';
 import { buildShareFeature } from './features/share/wire';
 import { builtinRouteModules } from './lib/builtin-route-modules';
 import { buildEvolutionService } from './lib/evolution-service';
+import { buildExperienceService } from './lib/experience-service';
 import { buildInitiativesService } from './lib/initiatives-service';
 import { lateDelegate, lateFn } from './lib/late-slot';
 import { createPendingLoop } from './lib/pending-loop';
 import { buildPlatformServices } from './lib/platform-services';
+import { buildWorldsService } from './lib/worlds-service';
 import { AUTH_COOKIE } from './middleware/auth';
 import type { ApiKeyAdminStore } from './middleware/bearer-auth';
 import { createCookieVerifier } from './middleware/cookie-verifier';
@@ -132,7 +134,7 @@ import { UsageService } from './services/usage.service';
 import { VoiceService } from './services/voice.service';
 import { VoiceLaneModeService } from './services/voice-lane-mode.service';
 import { WakeRoutesService } from './services/wake-routes.service';
-import { type WorldsRuntime, WorldsService } from './services/worlds.service';
+import type { WorldsRuntime } from './services/worlds.service';
 import { createBrowserVoiceSessionOpener } from './voice/browser-voice-session';
 import { withImplicitWakeRoutes } from './voice/implicit-wake-routes';
 import { createRealtimeControlDeps } from './voice/realtime-control-deps';
@@ -1183,18 +1185,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     identityMap: opts.identityMap,
     pending: opts.memoryBundle.pending,
   });
-  // The owner's world-model surface. Cookie-only (SCOPE_MAP has no `worlds`); the actor is the
-  // same `web:<admin>` the share links record.
-  const worldsService = new WorldsService({
-    runtime: opts.worlds,
-    actor: share.actor,
-    publishWorld: (input) => share.service.publishWorld(input),
-    personalityIds: async () => (await opts.personalities.list()).map((p) => p.id),
-    memoryNotes: async (personalityId) => {
-      const files = await memoryService.list(personalityId).catch(() => ({ items: [] }));
-      return files.items.map((f) => ({ scope: `${personalityId}:${f.store}`, text: f.content }));
-    },
-  });
+  const worldsService = buildWorldsService(opts, share, memoryService);
+  const experienceService = buildExperienceService(opts, storage, disposers);
   // Ticket hooks attach to the main loop's registry when that loop is wired
   // (`wireMainLoop`) — during onboarding it does not exist yet.
   const kanbanService = new KanbanService({ mesh });
@@ -2168,6 +2160,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       apiKeys: apiKeysService,
       shares: share.service,
       worlds: worldsService,
+      experience: experienceService,
       digest: digestService,
       documents: documentsService,
       modelRegistry: modelRegistryService,

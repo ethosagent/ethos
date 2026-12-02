@@ -147,11 +147,15 @@
     "EvolveSkillAppliedEventSchema",
     "EvolveSkillPendingEventSchema",
     "EvolverRunSchema",
+    "ExperienceFeedbackInputSchema",
+    "ExperienceFeedbackOutputSchema",
     "ExplorationStateSchema",
     "ExploringNowInputSchema",
     "ExploringNowOutputSchema",
     "ExternalLoginSourceSchema",
+    "FEEDBACK_NOTE_MAX",
     "FRAME_HEADER_OFFSET",
+    "FeedbackRatingSchema",
     "GoalAttemptSchema",
     "GoalEventSchema",
     "GoalEventTypeSchema",
@@ -920,6 +924,9 @@
       "reject": "b972220824aeb724f4340a2555a9ad2f371e7e7f073b5021f3c4c6716453a86a",
       "rollback": "b972220824aeb724f4340a2555a9ad2f371e7e7f073b5021f3c4c6716453a86a"
     },
+    "experience": {
+      "feedback": "9fd1e506d7c6eab0cd02da162fea3f46bf4ae5e2f9868fbf563afff7f28b5703"
+    },
     "amendments": {
       "list": "cbad20dcd3920ac7d7c3cff3c7aae4f6a34c8edb9a165977f8e47c711d734f5b",
       "get": "3d406eb18da17d8daa773ce300042e5d4fd21a08f0fd223fdd028d135bde7113"
@@ -1192,10 +1199,13 @@
     "EvolveSkillAppliedEventSchema": "fb56c3060c00c58000827950b01ca80291125f2f97a9e27db6f79e001b68123b",
     "EvolveSkillPendingEventSchema": "c87328cd530e4c7c28d046e0d311b30868e2e47de1dd1b4a078f251ed15e1eda",
     "EvolverRunSchema": "5d4ed8c4bd14733dc3ca5363ec101fb1371e33c99cfdc1a8a9c643ec35239ef2",
+    "ExperienceFeedbackInputSchema": "f107394dfa7f61be9a211b94ddc68a66861bd2528f1216394d5a8d367302d790",
+    "ExperienceFeedbackOutputSchema": "b72327a7ec8596d7223764d48ce201ae0a4478600471c9033e1b4da3c4db46e9",
     "ExplorationStateSchema": "0faa4993e8fd883b970d2870d0baf6f31908ba9961cedaf6cc4992795549aa55",
     "ExploringNowInputSchema": "44947b17d957896587d96f60e7e6ab33c35436763462d926aa127b72fe879189",
     "ExploringNowOutputSchema": "e8a1729f4fbae9b4d2f0a381aaa70668ab46734514de78233ccd5a235c6d133f",
     "ExternalLoginSourceSchema": "a8d8c1e53bb2960d8acfcf528721c9c15ccc7fe0676aa0632032ca09b351c8c2",
+    "FeedbackRatingSchema": "feaa2e35238ac897dce811a92f61ab3368d214286cb3e68954b4f8d7193c8c2b",
     "GoalAttemptSchema": "799756565ba3eef9674d2d52d8da95c6676559ab3279934e1b20b74d6824220e",
     "GoalEventSchema": "c1446ff25a983052da5dcd3ea5ad366580cd93a05d556291d9a4a12611920a56",
     "GoalEventTypeSchema": "563912ac55d5774601aa3994d3f12ad3f67b330b90077b8a990ad0ecf402b404",

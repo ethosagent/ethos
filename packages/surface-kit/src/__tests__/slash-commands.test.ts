@@ -55,6 +55,7 @@ describe('SLASH_COMMANDS registry', () => {
       'commands',
       'learn',
       'undo',
+      'feedback',
       'rewind',
       'title',
       'attach',

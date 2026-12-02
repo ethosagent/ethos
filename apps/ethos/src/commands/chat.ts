@@ -51,6 +51,7 @@ import { cliToolsetsRefusal } from '../cli-overrides';
 import { appendErrorLog } from '../error-log';
 import { resolveAtRefs } from '../lib/at-refs';
 import { makeCompleter } from '../lib/autocomplete';
+import { runFeedbackSlashCommand, runUndoSlash } from '../lib/chat-history-slash';
 import {
   INCOGNITO_ENTRY_LINE,
   INCOGNITO_PROMPT_TAG,
@@ -2426,27 +2427,13 @@ async function handleSlashCommand(
       runGoalsSlash({ goals: ctx.goals, out, c });
       break;
 
-    case 'undo': {
-      const count = Math.max(1, Number.parseInt(arg || '1', 10) || 1);
-      const { SQLiteSessionStore } = await import('@ethosagent/session-sqlite');
-      const store = new SQLiteSessionStore(join(ethosDir(), 'sessions.db'));
-      try {
-        const session = await store.getSessionByKey(state.sessionKey);
-        if (!session) {
-          out(`${c.dim}[no session found — send a message first]${c.reset}\n`);
-          break;
-        }
-        const removed = await store.undoTurns(session.id, count);
-        if (!removed) {
-          out(`${c.dim}[nothing to undo]${c.reset}\n`);
-        } else {
-          out(`${c.dim}[undid ${removed} turn${removed > 1 ? 's' : ''}]${c.reset}\n`);
-        }
-      } finally {
-        store.close();
-      }
+    case 'undo':
+      await runUndoSlash(arg, state.sessionKey, { out, c });
       break;
-    }
+
+    case 'feedback':
+      await runFeedbackSlashCommand(arg, state, ctx.storage, { out, c });
+      break;
 
     case 'compact': {
       if (arg === 'status') {

@@ -41,6 +41,7 @@ import { evalRouter } from './eval';
 import { evolutionRouter } from './evolution';
 import { evolverRouter } from './evolver';
 import { executionRouter } from './execution';
+import { experienceRouter } from './experience';
 import { goalsRouter } from './goals';
 import { constitutionRouter, initiativesRouter } from './initiatives';
 import { kanbanRouter } from './kanban';
@@ -141,6 +142,7 @@ export const apiRouter = {
   usage: usageRouter,
   outbox: outboxRouter,
   learning: learningRouter,
+  experience: experienceRouter,
   amendments: amendmentsRouter,
   initiatives: initiativesRouter,
   evolution: evolutionRouter,

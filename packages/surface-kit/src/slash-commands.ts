@@ -185,6 +185,13 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     usage: '/undo [N]',
     surfaces: ['cli'],
   },
+  // CLI only: web has thumbs on each reply (`experience.feedback`), gateway chats have no target row.
+  {
+    name: 'feedback',
+    description: 'Rate the last reply (feeds what the agent learns)',
+    usage: '/feedback up|down|clear [note]',
+    surfaces: ['cli'],
+  },
   // No gateway: a chat platform has no composer to prefill (plan ux-3-rewind, Open decision 6).
   {
     name: 'rewind',

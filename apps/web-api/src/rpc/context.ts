@@ -24,6 +24,7 @@ import type { DocumentsService } from '../services/documents.service';
 import type { EvolutionService } from '../services/evolution.service';
 import type { EvolverService } from '../services/evolver.service';
 import type { ExecutionService } from '../services/execution.service';
+import type { ExperienceService } from '../services/experience.service';
 import type { GoalsService } from '../services/goals.service';
 import type { InitiativesService } from '../services/initiatives.service';
 import type { KanbanService } from '../services/kanban.service';
@@ -101,6 +102,7 @@ export interface RpcContext {
   shares: ShareService;
   /** The owner's world-model surface (plan world-model 7.2); cookie-only, answers NOT_CONFIGURED when `world.enabled` is off. */
   worlds: WorldsService;
+  experience: ExperienceService;
   digest: DigestService;
   /** Browse / delete files under a personality's declared workdir. */
   documents: DocumentsService;
