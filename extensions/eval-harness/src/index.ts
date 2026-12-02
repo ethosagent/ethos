@@ -1,4 +1,11 @@
 export {
+  type CheckerContext,
+  type CheckerResult,
+  type CheckerSpec,
+  resolveRubricJudge,
+  runChecker,
+} from './checkers';
+export {
   type ApproverCase,
   type ApproverLabel,
   type CalibrationDigest,

@@ -1171,9 +1171,15 @@ importers:
       '@ethosagent/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@ethosagent/safety-groundtruth':
+        specifier: workspace:*
+        version: link:../../packages/safety/groundtruth
       '@ethosagent/safety-redact':
         specifier: workspace:*
         version: link:../../packages/safety/redact
+      '@ethosagent/sandbox-docker':
+        specifier: workspace:*
+        version: link:../sandbox-docker
       '@ethosagent/storage-fs':
         specifier: workspace:*
         version: link:../../packages/storage-fs
