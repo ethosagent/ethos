@@ -27,7 +27,10 @@ describe('runPool', () => {
     const items = [1, 2, 3, 4, 5];
     const started: number[] = [];
     const finished: number[] = [];
-    let unblockFirst: (() => void) | undefined;
+    let unblockFirst: () => void = () => {};
+    const firstBlocked = new Promise<void>((resolve) => {
+      unblockFirst = resolve;
+    });
 
     const poolPromise = runPool(
       items,
@@ -35,26 +38,14 @@ describe('runPool', () => {
         started.push(item);
         if (item === 1) {
           ac.abort();
-          await new Promise<void>((resolve) => {
-            unblockFirst = resolve;
-          });
+          await firstBlocked;
         }
         finished.push(item);
       },
       { concurrency: 1, signal: ac.signal },
     );
 
-    await new Promise<void>((resolve) => {
-      const tick = () => {
-        if (unblockFirst) {
-          unblockFirst();
-          resolve();
-        } else {
-          setImmediate(tick);
-        }
-      };
-      tick();
-    });
+    unblockFirst();
 
     const result = await poolPromise;
 

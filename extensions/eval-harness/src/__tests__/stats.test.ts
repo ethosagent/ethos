@@ -14,6 +14,7 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const statsSource = readFileSync(join(__dirname, '../stats.ts'), 'utf8');
+const rngSource = readFileSync(join(__dirname, '../../../batch-runner/src/pool.ts'), 'utf8');
 
 function comb(n: number, k: number): number {
   if (k < 0 || k > n) return 0;
@@ -40,6 +41,7 @@ function brutePassAtK(n: number, c: number, k: number): number {
 describe('stats.ts hygiene', () => {
   it('does not use Math.random', () => {
     expect(statsSource).not.toMatch(/Math\.random/);
+    expect(rngSource).not.toMatch(/Math\.random/);
   });
 });
 

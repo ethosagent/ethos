@@ -162,6 +162,7 @@
       "parseTasksJsonl": "value",
       "readCheckpoint": "value",
       "runPool": "value",
+      "seededRng": "value",
       "writeCheckpoint": "value"
     }
   },

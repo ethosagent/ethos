@@ -80,7 +80,7 @@ export const EvalTaskSchema = z
   })
   .strict()
   .superRefine((val, ctx) => {
-    const first = val.id.split('/')[0];
+    const [first, second] = val.id.split('/');
     if (first !== val.personality) {
       ctx.addIssue({
         code: 'custom',
@@ -88,15 +88,7 @@ export const EvalTaskSchema = z
         path: ['personality'],
       });
     }
-    const segments = val.id.split('/');
-    if (segments.some((s) => s.length === 0)) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'id segments must be non-empty',
-        path: ['id'],
-      });
-    }
-    if (segments[1] !== undefined && segments[1] !== val.category) {
+    if (second !== val.category) {
       ctx.addIssue({
         code: 'custom',
         message: 'category must equal the second segment of id',
@@ -125,48 +117,36 @@ export const SuiteManifestSchema = z
 export type EvalTask = z.infer<typeof EvalTaskSchema>;
 export type SuiteManifest = z.infer<typeof SuiteManifestSchema>;
 
-function yamlToUnknown(yamlContent: string): unknown {
-  return parseYaml(yamlContent);
+export type LoadIssue = { code: string; message: string; path: readonly PropertyKey[] };
+
+type YamlParseResult<T> =
+  | { success: true; data: T }
+  | { success: false; error: { issues: readonly LoadIssue[] } };
+
+function parseYamlDocument<S extends z.ZodType>(
+  schema: S,
+  yamlContent: string,
+): YamlParseResult<z.infer<S>> {
+  let raw: unknown;
+  try {
+    raw = parseYaml(yamlContent);
+  } catch (err) {
+    return {
+      success: false,
+      error: {
+        issues: [
+          { code: 'custom', message: err instanceof Error ? err.message : String(err), path: [] },
+        ],
+      },
+    };
+  }
+  return schema.safeParse(raw);
 }
 
 export function parseEvalTaskDocument(yamlContent: string) {
-  let raw: unknown;
-  try {
-    raw = yamlToUnknown(yamlContent);
-  } catch (err) {
-    return {
-      success: false as const,
-      error: {
-        issues: [
-          {
-            code: 'custom',
-            message: err instanceof Error ? err.message : String(err),
-            path: [] as PropertyKey[],
-          },
-        ],
-      },
-    };
-  }
-  return EvalTaskSchema.safeParse(raw);
+  return parseYamlDocument(EvalTaskSchema, yamlContent);
 }
 
 export function parseSuiteManifestDocument(yamlContent: string) {
-  let raw: unknown;
-  try {
-    raw = yamlToUnknown(yamlContent);
-  } catch (err) {
-    return {
-      success: false as const,
-      error: {
-        issues: [
-          {
-            code: 'custom',
-            message: err instanceof Error ? err.message : String(err),
-            path: [] as PropertyKey[],
-          },
-        ],
-      },
-    };
-  }
-  return SuiteManifestSchema.safeParse(raw);
+  return parseYamlDocument(SuiteManifestSchema, yamlContent);
 }
