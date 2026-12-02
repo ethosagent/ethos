@@ -50,10 +50,8 @@ describe('/feedback slash command', () => {
   let lines: string[];
 
   const run = (arg: string, sessionKey = 'cli:rate') =>
-    runFeedbackSlash(arg, {
-      sessionKey,
+    runFeedbackSlash(arg, sessionKey, new FsStorage(), {
       dataDir,
-      storage: new FsStorage(),
       sessions,
       out: (s) => lines.push(s),
       c,

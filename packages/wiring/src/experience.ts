@@ -53,7 +53,11 @@ export interface RecordFeedbackRequest {
   rating: FeedbackInput['rating'];
   note?: string;
   surface: FeedbackInput['surface'];
-  /** A caller that already loaded the session and picked the message (the CLI) skips the re-read. */
+  /**
+   * Trusted in-process callers only (the CLI); never fill from request input. A caller that
+   * already loaded the session and picked the message skips the re-read. The pair is still
+   * checked to belong together and to match `sessionId`.
+   */
   resolved?: { session: Session; message: StoredMessage };
 }
 
@@ -74,7 +78,14 @@ const refuse = (code: RecordFeedbackRefusal, reason: string): RecordFeedbackResu
 export async function recordSessionFeedback(
   req: RecordFeedbackRequest,
 ): Promise<RecordFeedbackResult> {
-  const session = req.resolved?.session ?? (await req.sessions.getSession(req.sessionId));
+  const { resolved } = req;
+  if (
+    resolved &&
+    (resolved.message.sessionId !== resolved.session.id || resolved.session.id !== req.sessionId)
+  ) {
+    return refuse('session_not_found', `No session ${req.sessionId}`);
+  }
+  const session = resolved?.session ?? (await req.sessions.getSession(req.sessionId));
   if (!session) return refuse('session_not_found', `No session ${req.sessionId}`);
   if (isIncognitoSession(session)) {
     return refuse('incognito_session', 'Feedback is not recorded in an incognito session');

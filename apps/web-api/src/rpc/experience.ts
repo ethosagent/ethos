@@ -25,7 +25,12 @@ export const experienceRouter = {
   feedback: os.experience.feedback.handler(async ({ input, context }) => {
     const result = await context.experience.feedback(input);
     if (result.ok) return { id: result.id };
+    // An incognito session answers byte-for-byte like an unknown one.
+    const unknown = result.code === 'incognito_session';
     const { code, status } = REFUSAL[result.code];
-    throw new ORPCError(code, { status, message: result.reason });
+    throw new ORPCError(code, {
+      status,
+      message: unknown ? `No session ${input.sessionId}` : result.reason,
+    });
   }),
 };

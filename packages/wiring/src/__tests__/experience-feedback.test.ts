@@ -35,6 +35,27 @@ describe('recordSessionFeedback refusals', () => {
     expect(d.recordFeedback).not.toHaveBeenCalled();
   });
 
+  it('refuses a resolved pair that does not belong together or to sessionId', async () => {
+    const d = deps(session(), []);
+    const base = { ...d.req, rating: 'up' as const, surface: 'cli' as const };
+    const foreignMessage = { ...msg('m1', 'assistant'), sessionId: 'other' };
+    const mismatched = await recordSessionFeedback({
+      ...base,
+      sessionId: 's1',
+      messageId: 'm1',
+      resolved: { session: session(), message: foreignMessage },
+    });
+    expect(mismatched).toMatchObject({ ok: false, code: 'session_not_found' });
+    const wrongId = await recordSessionFeedback({
+      ...base,
+      sessionId: 'someone-else',
+      messageId: 'm1',
+      resolved: { session: session(), message: msg('m1', 'assistant') },
+    });
+    expect(wrongId).toMatchObject({ ok: false, code: 'session_not_found' });
+    expect(d.recordFeedback).not.toHaveBeenCalled();
+  });
+
   it('refuses a note over the limit', async () => {
     const d = deps(session(), [msg('m1', 'assistant')]);
     const r = await recordSessionFeedback({

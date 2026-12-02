@@ -243,6 +243,10 @@ describe('experience.feedback RPC', () => {
     });
     expect(res.status).toBe(404);
     expect(experience.latestFeedback(inc.id)).toEqual([]);
+    // Indistinguishable from an unknown session: same status, code and message shape.
+    const ghost = await feedback({ sessionId: 'ghost', messageId: a.id, rating: 'down' });
+    expect(res.body.code).toBe(ghost.body.code);
+    expect(res.body.message).toBe(ghost.body.message?.replace('ghost', inc.id));
   });
 
   it('the wiring rating and note limit match the web contract', () => {

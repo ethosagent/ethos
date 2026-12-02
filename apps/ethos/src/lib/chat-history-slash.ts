@@ -1,3 +1,4 @@
+import { ethosDir } from '@ethosagent/config';
 import { getSlashCommand } from '@ethosagent/surface-kit';
 import type { SessionStore, Storage } from '@ethosagent/types';
 import {
@@ -39,10 +40,9 @@ export async function runUndoSlash(
   }
 }
 
-export interface FeedbackSlashDeps extends SlashPalette {
-  sessionKey: string;
-  dataDir: string;
-  storage: Storage;
+export interface FeedbackSlashOptions extends SlashPalette {
+  /** Defaults to `ethosDir()`; tests point it at a temp dir. */
+  dataDir?: string;
   /** Test seam; absent, the real session store under `dataDir` is opened and closed here. */
   sessions?: SessionStore;
 }
@@ -57,8 +57,14 @@ function feedbackRating(word: string): 'up' | 'down' | 'cleared' | undefined {
  * and note-length refusals come from wiring's `recordSessionFeedback` (one owner for every
  * surface); this only renders them.
  */
-export async function runFeedbackSlash(arg: string, deps: FeedbackSlashDeps): Promise<void> {
+export async function runFeedbackSlash(
+  arg: string,
+  sessionKey: string,
+  storage: Storage,
+  deps: FeedbackSlashOptions,
+): Promise<void> {
   const { out, c } = deps;
+  const dataDir = deps.dataDir ?? ethosDir();
   const [word = '', ...rest] = arg.trim().split(/\s+/);
   const rating = feedbackRating(word);
   if (!rating) {
@@ -68,11 +74,11 @@ export async function runFeedbackSlash(arg: string, deps: FeedbackSlashDeps): Pr
     return;
   }
   const note = rest.join(' ');
-  const owned = deps.sessions ? undefined : createSessionStore({ dataDir: deps.dataDir });
+  const owned = deps.sessions ? undefined : createSessionStore({ dataDir });
   const sessions = deps.sessions ?? owned;
-  const store = await openExperienceStore(deps.dataDir, deps.storage);
+  const store = await openExperienceStore(dataDir, storage);
   try {
-    const session = await sessions?.getSessionByKey(deps.sessionKey);
+    const session = await sessions?.getSessionByKey(sessionKey);
     if (!sessions || !session) {
       out(`${c.dim}[no session yet — send a message first]${c.reset}\n`);
       return;

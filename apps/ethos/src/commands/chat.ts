@@ -2432,13 +2432,7 @@ async function handleSlashCommand(
       break;
 
     case 'feedback':
-      await runFeedbackSlash(arg, {
-        sessionKey: state.sessionKey,
-        dataDir: ethosDir(),
-        storage: ctx.storage,
-        out,
-        c,
-      });
+      await runFeedbackSlash(arg, state.sessionKey, ctx.storage, { out, c });
       break;
 
     case 'compact': {
