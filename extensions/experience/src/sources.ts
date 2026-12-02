@@ -17,14 +17,14 @@ const FEEDBACK_CONFIDENCE = 0.95;
 /** Every undone (soft-deleted) user row of the session. */
 export type UndoRead = (sessionId: string) => Promise<StoredMessage[]>;
 
-export interface FeedbackRow {
+export interface FeedbackReadRow {
   messageId: string;
   rating: 'up' | 'down' | 'cleared';
   note?: string;
   createdAt: string;
 }
 /** The latest rating per message; `SQLiteExperienceStore.latestFeedback` fits. */
-export type FeedbackRead = (sessionId: string) => FeedbackRow[] | Promise<FeedbackRow[]>;
+export type FeedbackRead = (sessionId: string) => FeedbackReadRow[] | Promise<FeedbackReadRow[]>;
 
 /**
  * The goal's last attempt plus the goal's own status. `GoalAttempt` has no converged/exhausted
@@ -42,10 +42,10 @@ interface Turn {
 }
 
 function segmentTurns(messages: readonly StoredMessage[]): Turn[] {
-  const starts = messages.flatMap((m, i) => (m.role === 'user' ? [i] : []));
-  return starts.map((a, k) => ({
-    user: messages[a] as StoredMessage,
-    rows: messages.slice(a, starts[k + 1] ?? messages.length),
+  const users = messages.flatMap((m, i) => (m.role === 'user' ? [{ m, i }] : []));
+  return users.map(({ m, i }, k) => ({
+    user: m,
+    rows: messages.slice(i, users[k + 1]?.i ?? messages.length),
   }));
 }
 
@@ -88,11 +88,6 @@ export function transcriptSource(): OutcomeSignalSource {
     async collect(w) {
       const sessionId = w.session.id;
       const out: OutcomeSignal[] = [];
-      const signal = (
-        s: Omit<OutcomeSignal, 'sessionId' | 'observedAt'> & { observedAt: string },
-      ): void => {
-        out.push({ sessionId, ...s });
-      };
       const turns = segmentTurns(w.messages);
       let prevText = '';
       turns.forEach((turn, k) => {
@@ -100,7 +95,8 @@ export function transcriptSource(): OutcomeSignalSource {
         const text = msg.content.trim().toLowerCase();
         const toolErr = toolErrorSignal(turn);
         if (toolErr) {
-          signal({
+          out.push({
+            sessionId,
             source: 'tool_error',
             messageId: msg.id,
             polarity: 'failure',
@@ -115,41 +111,30 @@ export function transcriptSource(): OutcomeSignalSource {
           const at = iso(msg);
           // Follow-ups in user message k+1 label turn k. A reversal does too; `applyReversals`
           // (labeller) resolves which earlier corrected turn it neutralises.
-          if (found.correction) {
-            signal({
-              source: 'correction',
+          const follow = (
+            source: 'correction' | 'approval' | 'reversal',
+            polarity: 'success' | 'failure',
+            match: { confidence: number; evidence: string; key?: string },
+          ): void => {
+            out.push({
+              source,
+              sessionId,
               messageId: prev.id,
-              polarity: 'failure',
-              confidence: found.correction.confidence,
-              evidence: found.correction.evidence,
-              correctionKey: found.correction.key,
+              polarity,
+              confidence: match.confidence,
+              evidence: match.evidence,
+              ...(match.key === undefined ? {} : { correctionKey: match.key }),
               observedAt: at,
             });
-          }
-          if (found.approval) {
-            signal({
-              source: 'approval',
-              messageId: prev.id,
-              polarity: 'success',
-              confidence: found.approval.confidence,
-              evidence: found.approval.evidence,
-              observedAt: at,
-            });
-          }
-          if (found.reversal) {
-            signal({
-              source: 'reversal',
-              messageId: prev.id,
-              polarity: 'success',
-              confidence: found.reversal.confidence,
-              evidence: found.reversal.evidence,
-              observedAt: at,
-            });
-          }
+          };
+          if (found.correction) follow('correction', 'failure', found.correction);
+          if (found.approval) follow('approval', 'success', found.approval);
+          if (found.reversal) follow('reversal', 'success', found.reversal);
           // A repeated "thanks" is courtesy, not a retry; empty messages never repeat.
           const repeated = text !== '' && text === prevText && !found.approval;
           if (repeated && msg.timestamp.getTime() - prev.timestamp.getTime() <= RETRY_WINDOW_MS) {
-            signal({
+            out.push({
+              sessionId,
               source: 'retry',
               messageId: prev.id,
               polarity: 'failure',

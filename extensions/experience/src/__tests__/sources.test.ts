@@ -148,7 +148,7 @@ describe('transcriptSource', () => {
       labelledAt: T(59),
       reversed: false,
     }));
-    expect(labelTurns(labels, ['u1', 'u2'])[0]?.outcome).not.toBe('failure');
+    expect(labelTurns(labels, ['u1', 'u2'])[0]?.outcome).toBe('unclear');
   });
 
   it('an approval in the first user message has no previous turn', async () => {

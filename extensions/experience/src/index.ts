@@ -6,7 +6,7 @@ export {
   labelTurns,
 } from './labeller';
 export { jaccardSets, tokenJaccard, tokenSet } from './similarity';
-export type { FeedbackRead, FeedbackRow, GoalVerdictRead, UndoRead } from './sources';
+export type { FeedbackRead, FeedbackReadRow, GoalVerdictRead, UndoRead } from './sources';
 export { feedbackSource, goalVerdictSource, transcriptSource, undoSource } from './sources';
 export {
   EXPERIENCE_DB_RELATIVE,
