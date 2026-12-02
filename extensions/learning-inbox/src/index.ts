@@ -165,9 +165,26 @@ export {
   LEARNING_DIR,
   learningDir,
   legacyImportMarkerPath,
+  playbookPath,
+  playbooksDir,
   replayRunIdFromFilename,
   replayRunPath,
 } from './paths';
+export {
+  type ApplyDeltaResult,
+  applyLessonDelta,
+  emptyPlaybook,
+  invertLessonDelta,
+  LESSON_MAX_CHARS,
+  type LessonDelta,
+  type LessonScope,
+  lessonIdFor,
+  type Playbook,
+  type PlaybookEntry,
+  parseLessonDelta,
+  parsePlaybook,
+  serializePlaybook,
+} from './playbook';
 export {
   checkRollback,
   type ExpressionRevisions,
