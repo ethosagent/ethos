@@ -1,41 +1,35 @@
 import { access, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Session, SessionStore, StoredMessage } from '@ethosagent/types';
+import type { Session, StoredMessage } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseLocalArgs } from '../eval';
 import {
   buildDraftPromptFromMessages,
+  type DraftEvalSessionReader,
   draftEvalFromSession,
   parseDraftArgs,
   redactDraftPrompt,
   sessionIdToDraftSlug,
 } from '../eval-draft';
 
-class MemorySessionStore implements SessionStore {
-  sessions = new Map<string, Session>();
-  messages = new Map<string, StoredMessage[]>();
+type MemorySessionStore = DraftEvalSessionReader & {
+  sessions: Map<string, Session>;
+  messages: Map<string, StoredMessage[]>;
+};
 
-  async createSession(): Promise<Session> {
-    throw new Error('not implemented');
-  }
-  async getSession(id: string): Promise<Session | null> {
-    return this.sessions.get(id) ?? null;
-  }
-  async getSessionByKey(): Promise<Session | null> {
-    return null;
-  }
-  async updateSession(): Promise<void> {}
-  async deleteSession(): Promise<void> {}
-  async listSessions(): Promise<Session[]> {
-    return [];
-  }
-  async appendMessage(): Promise<StoredMessage> {
-    throw new Error('not implemented');
-  }
-  async getMessages(sessionId: string): Promise<StoredMessage[]> {
-    return this.messages.get(sessionId) ?? [];
-  }
-  async updateUsage(): Promise<void> {}
+function memorySessionStore(): MemorySessionStore {
+  const sessions = new Map<string, Session>();
+  const messages = new Map<string, StoredMessage[]>();
+  return {
+    sessions,
+    messages,
+    async getSession(id: string) {
+      return sessions.get(id) ?? null;
+    },
+    async getMessages(sessionId: string) {
+      return messages.get(sessionId) ?? [];
+    },
+  };
 }
 
 const FAKE_OPENAI_KEY = 'sk-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH';
@@ -81,7 +75,7 @@ function baseSession(id: string, patch?: Partial<Session>): Session {
 
 describe('draftEvalFromSession', () => {
   it('refuses shared-room sessions without creating a directory', async () => {
-    const store = new MemorySessionStore();
+    const store = memorySessionStore();
     const id = 'Sess_ABC';
     store.sessions.set(id, baseSession(id, { metadata: { roomAudience: 'shared' } }));
     const outDir = await tempOutDir();
@@ -97,7 +91,7 @@ describe('draftEvalFromSession', () => {
   });
 
   it('redacts email and fake OpenAI keys from the written yaml', async () => {
-    const store = new MemorySessionStore();
+    const store = memorySessionStore();
     const id = 'email-key-session';
     store.sessions.set(id, baseSession(id, { personalityId: 'muse' }));
     const t0 = new Date('2025-01-02T10:00:00Z');
@@ -127,7 +121,7 @@ describe('draftEvalFromSession', () => {
   });
 
   it('refuses personality mismatch without writing', async () => {
-    const store = new MemorySessionStore();
+    const store = memorySessionStore();
     const id = 'bound-wrong';
     store.sessions.set(id, baseSession(id, { personalityId: 'coach' }));
     store.messages.set(id, [
@@ -147,7 +141,7 @@ describe('draftEvalFromSession', () => {
   });
 
   it('does not overwrite an existing draft directory', async () => {
-    const store = new MemorySessionStore();
+    const store = memorySessionStore();
     const id = 'dup-draft';
     store.sessions.set(id, baseSession(id));
     store.messages.set(id, [
@@ -162,7 +156,7 @@ describe('draftEvalFromSession', () => {
   });
 
   it('throws FILE_NOT_FOUND when session is missing', async () => {
-    const store = new MemorySessionStore();
+    const store = memorySessionStore();
     const outDir = await tempOutDir();
     await expect(
       draftEvalFromSession(store, {
