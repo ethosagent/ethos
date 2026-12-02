@@ -27,9 +27,8 @@
 //   extensions/session-sqlite/   @ethosagent/sqlite opens raw paths. WAL, FTS5, and
 //   extensions/memory-vector/    atomic transactions don't fit a generic Storage
 //   extensions/job-store/         interface without losing ACID guarantees.
-//   extensions/eval-store/          (eval-store mkdirSyncs the same way; its run claim is
-//   extensions/delivery-ledger/     a conditional UPDATE, which no Storage call can express
-//                                   — same shape as the share-links row.)
+//   extensions/eval-store/          (eval-store mkdirSyncs the same way as the other SQLite
+//   extensions/delivery-ledger/     stores.)
 //   extensions/delivery-ledger/   (job-store, delivery-ledger, session-cards, call-log
 //   extensions/session-cards/     and notify-queue also mkdirSync the db's parent dir.
 //   extensions/call-log/          delivery-ledger's atomic redelivery claim is a

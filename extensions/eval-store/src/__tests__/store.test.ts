@@ -81,6 +81,157 @@ describe('SQLiteEvalStore — trend ordering', () => {
 });
 
 describe('SQLiteEvalStore — latestRun valid filter', () => {
+  it('skips a newer under-coverage budget_stopped and returns the prior valid run', () => {
+    const store = memoryStore();
+    const suite = 'engineer';
+
+    seedRun(store, 'older-valid', 4, { startedAt: 1000 });
+    for (let i = 0; i < 4; i++) {
+      store.recordAttempt(
+        attemptRow({
+          runId: 'older-valid',
+          attemptId: `ov-${i}`,
+          taskId: `ovt-${i}`,
+          attempt: i + 1,
+        }),
+      );
+    }
+    store.finishRun('older-valid', {
+      status: 'completed',
+      spentUsd: 1,
+      graderCostUsd: 0,
+      completedAttempts: 4,
+      infraErrorRate: 0,
+      finishedAt: 1001,
+    });
+
+    seedRun(store, 'newer-thin', 4, { startedAt: 2000 });
+    for (let i = 0; i < 3; i++) {
+      store.recordAttempt(
+        attemptRow({
+          runId: 'newer-thin',
+          attemptId: `nt-${i}`,
+          taskId: `ntt-${i}`,
+          attempt: i + 1,
+        }),
+      );
+    }
+    store.finishRun('newer-thin', {
+      status: 'budget_stopped',
+      spentUsd: 0.5,
+      graderCostUsd: 0,
+      completedAttempts: 3,
+      infraErrorRate: 0,
+      finishedAt: 2001,
+    });
+
+    expect(store.latestRun(suite, { status: 'valid' })?.runId).toBe('older-valid');
+    store.close();
+  });
+
+  it('excludes budget_stopped at 7/10 and allows 8/10', () => {
+    const store = memoryStore();
+    const suite = 'engineer';
+
+    seedRun(store, 'stopped-7', 10, { startedAt: 1000 });
+    for (let i = 0; i < 7; i++) {
+      store.recordAttempt(
+        attemptRow({
+          runId: 'stopped-7',
+          attemptId: `s7-${i}`,
+          taskId: `s7t-${i}`,
+          attempt: i + 1,
+        }),
+      );
+    }
+    store.finishRun('stopped-7', {
+      status: 'budget_stopped',
+      spentUsd: 0.7,
+      graderCostUsd: 0,
+      completedAttempts: 7,
+      infraErrorRate: 0,
+      finishedAt: 1001,
+    });
+
+    seedRun(store, 'stopped-8', 10, { startedAt: 2000 });
+    for (let i = 0; i < 8; i++) {
+      store.recordAttempt(
+        attemptRow({
+          runId: 'stopped-8',
+          attemptId: `s8-${i}`,
+          taskId: `s8t-${i}`,
+          attempt: i + 1,
+        }),
+      );
+    }
+    store.finishRun('stopped-8', {
+      status: 'budget_stopped',
+      spentUsd: 0.8,
+      graderCostUsd: 0,
+      completedAttempts: 8,
+      infraErrorRate: 0,
+      finishedAt: 2001,
+    });
+
+    expect(store.latestRun(suite, { status: 'valid' })?.runId).toBe('stopped-8');
+    expect(store.latestRun(suite, { status: 'valid' })?.runId).not.toBe('stopped-7');
+    store.close();
+  });
+
+  it('applies trigger after validity so an older matching trigger wins', () => {
+    const store = memoryStore();
+    const suite = 'engineer';
+
+    seedRun(store, 'cli-valid', 4, { startedAt: 1000 });
+    for (let i = 0; i < 4; i++) {
+      store.recordAttempt(
+        attemptRow({
+          runId: 'cli-valid',
+          attemptId: `cv-${i}`,
+          taskId: `cvt-${i}`,
+          attempt: i + 1,
+        }),
+      );
+    }
+    store.finishRun('cli-valid', {
+      status: 'completed',
+      spentUsd: 1,
+      graderCostUsd: 0,
+      completedAttempts: 4,
+      infraErrorRate: 0,
+      finishedAt: 1001,
+    });
+
+    store.startRun({
+      runId: 'nightly-thin',
+      trigger: 'nightly',
+      plannedAttempts: 4,
+      budgetUsd: 3,
+      startedAt: 2000,
+    });
+    for (let i = 0; i < 3; i++) {
+      store.recordAttempt(
+        attemptRow({
+          runId: 'nightly-thin',
+          attemptId: `nv-${i}`,
+          taskId: `nvt-${i}`,
+          attempt: i + 1,
+        }),
+      );
+    }
+    store.finishRun('nightly-thin', {
+      status: 'budget_stopped',
+      spentUsd: 0.5,
+      graderCostUsd: 0,
+      completedAttempts: 3,
+      infraErrorRate: 0,
+      finishedAt: 2001,
+    });
+
+    expect(store.latestRun(suite, { status: 'valid', trigger: 'cli' })?.runId).toBe('cli-valid');
+    store.close();
+  });
+
   it('returns only completed or coverage-valid budget_stopped runs', () => {
     const store = memoryStore();
     const suite = 'engineer';
@@ -150,6 +301,29 @@ describe('SQLiteEvalStore — latestRun valid filter', () => {
 
     expect(store.latestRun(suite, { status: 'valid' })?.runId).toBe('budget-valid');
 
+    store.close();
+  });
+});
+
+describe('SQLiteEvalStore — recordAttempt artefact_path', () => {
+  it('leaves artefact_path null when the sink passes finalText only', () => {
+    const store = memoryStore();
+    seedRun(store);
+    store.recordAttempt(
+      attemptRow({
+        finalText: 'This is the assistant reply, not a filesystem path.',
+      }),
+    );
+    expect(store.attempts('run-1')[0]?.artefactPath).toBeUndefined();
+    store.close();
+  });
+
+  it('stores artefactPath when the row carries a real path', () => {
+    const store = memoryStore();
+    seedRun(store);
+    const path = 'homes/run-1/att-1/transcript.txt';
+    store.recordAttempt(attemptRow({ artefactPath: path }));
+    expect(store.attempts('run-1')[0]?.artefactPath).toBe(path);
     store.close();
   });
 });

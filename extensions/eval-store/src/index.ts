@@ -60,7 +60,9 @@ export interface AttemptRow {
   escalations: number;
   seed: number;
   checkerDetail: string;
+  /** Ignored for storage unless paired with a real on-disk artefact. */
   finalText?: string;
+  artefactPath?: string;
   createdAt: number;
 }
 
@@ -140,8 +142,6 @@ export interface SQLiteEvalStoreOptions {
   now?: () => number;
 }
 
-const COVERAGE_THRESHOLD = 0.8;
-
 /** `<dataDir>/evals/evals.db` — single owner path (plan D14). */
 export function evalsDbPath(dataDir: string): string {
   return join(dataDir, 'evals', 'evals.db');
@@ -201,7 +201,8 @@ function toTaskStatus(db: TaskStatusDbRow): TaskStatusRow {
 
 function attemptCountMeetsCoverage(attemptCount: number, plannedAttempts: number): boolean {
   if (plannedAttempts <= 0) return attemptCount > 0;
-  return attemptCount / plannedAttempts >= COVERAGE_THRESHOLD;
+  // Integer ratio: count/planned >= 0.8  <=>  count*5 >= planned*4 (no CAST truncate).
+  return attemptCount * 5 >= plannedAttempts * 4;
 }
 
 function isValidCompletedRun(
@@ -232,10 +233,9 @@ export class SQLiteEvalStore {
     attemptsForRun: Stmt;
     runById: Stmt;
     countAttempts: Stmt;
-    latestValidRun: Stmt;
     trendRuns: Stmt;
     taskStatus: Stmt;
-    claimRun: Stmt;
+    latestRunCandidates: Stmt;
   };
 
   constructor(dbPath: string, _options: SQLiteEvalStoreOptions = {}) {
@@ -285,18 +285,14 @@ export class SQLiteEvalStore {
       countAttempts: this.db.prepare(
         'SELECT COUNT(*) AS count FROM eval_attempts WHERE run_id = ?',
       ),
-      latestValidRun: this.db.prepare(`
+      latestRunCandidates: this.db.prepare(`
         SELECT r.* FROM eval_runs r
         WHERE EXISTS (
           SELECT 1 FROM eval_attempts a
           WHERE a.run_id = r.run_id AND a.suite_id = ?
         )
         AND r.status IN ('completed', 'budget_stopped')
-        AND (
-          SELECT COUNT(*) FROM eval_attempts ea WHERE ea.run_id = r.run_id
-        ) >= CAST(r.planned_attempts * ${COVERAGE_THRESHOLD} AS INTEGER)
         ORDER BY r.started_at DESC, r.rowid DESC
-        LIMIT 1
       `),
       trendRuns: this.db.prepare(`
         SELECT DISTINCT r.run_id, r.started_at, r.rowid, r.planned_attempts, r.status
@@ -306,10 +302,6 @@ export class SQLiteEvalStore {
         LIMIT ?
       `),
       taskStatus: this.db.prepare('SELECT * FROM eval_task_status WHERE task_id = ?'),
-      claimRun: this.db.prepare(`
-        UPDATE eval_runs SET summary_json = ?
-        WHERE run_id = ? AND status = 'running' AND (summary_json IS NULL OR summary_json = '')
-      `),
     };
   }
 
@@ -355,7 +347,7 @@ export class SQLiteEvalStore {
       row.escalations,
       row.seed,
       row.checkerDetail,
-      row.finalText ?? null,
+      row.artefactPath ?? null,
       row.createdAt,
     );
   }
@@ -373,15 +365,6 @@ export class SQLiteEvalStore {
       summary,
       runId,
     );
-  }
-
-  /**
-   * Conditional UPDATE: marks a running run as claimed by `workerId`. Returns
-   * whether this caller won the claim (plan D14 run resume / duplicate cron).
-   */
-  tryClaimRun(runId: string, workerId: string): boolean {
-    const result = this.stmts.claimRun.run(workerId, runId);
-    return result.changes === 1;
   }
 
   run(runId: string): EvalRunRow | null {
@@ -404,14 +387,18 @@ export class SQLiteEvalStore {
 
   latestRun(suiteId: string, opts?: LatestRunOptions): EvalRunRow | null {
     if (opts?.status === 'valid') {
-      const raw = this.stmts.latestValidRun.get(suiteId);
-      const parsed = parseRunRow(raw);
-      if (!parsed) return null;
-      if (opts.trigger !== undefined && parsed.trigger !== opts.trigger) return null;
-      const countRow = this.stmts.countAttempts.get(parsed.run_id);
-      const count = isRecord(countRow) && typeof countRow.count === 'number' ? countRow.count : 0;
-      if (!isValidCompletedRun(parsed.status, count, parsed.planned_attempts)) return null;
-      return toRunRow(parsed);
+      const rows = this.stmts.latestRunCandidates.all(suiteId);
+      for (const raw of rows) {
+        const parsed = parseRunRow(raw);
+        if (!parsed) continue;
+        if (opts.trigger !== undefined && parsed.trigger !== opts.trigger) continue;
+        const countRow = this.stmts.countAttempts.get(parsed.run_id);
+        const count =
+          isRecord(countRow) && typeof countRow.count === 'number' ? countRow.count : 0;
+        if (!isValidCompletedRun(parsed.status, count, parsed.planned_attempts)) continue;
+        return toRunRow(parsed);
+      }
+      return null;
     }
     const raw = this.db
       .prepare(
