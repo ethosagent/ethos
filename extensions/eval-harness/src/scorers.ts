@@ -47,35 +47,51 @@ function parseJudgeVerdict(text: string): number | null {
   return null;
 }
 
+export interface LlmJudgeScore {
+  score: number;
+  graderCostUsd: number;
+}
+
+export async function llmJudgeScore(
+  llm: LLMProvider,
+  response: string,
+  expected: EvalExpected,
+): Promise<LlmJudgeScore> {
+  const capable = llm.capabilities?.structuredOutput === true;
+  const instruction = capable
+    ? `Criteria: ${expected.expected}\n\nResponse:\n${response}\n\nDoes the response meet the criteria? Reply with a JSON object {"meets": true} or {"meets": false}.`
+    : `Criteria: ${expected.expected}\n\nResponse:\n${response}\n\nDoes the response meet the criteria? Reply with only "1" (yes) or "0" (no).`;
+  const messages: Message[] = [{ role: 'user', content: instruction }];
+  const options: CompletionOptions = capable
+    ? {
+        maxTokens: 20,
+        temperature: 0,
+        providerOptions: structuredOutputOption(JUDGE_VERDICT_SCHEMA, { name: 'judge_verdict' }),
+      }
+    : { maxTokens: 5, temperature: 0 };
+
+  let text = '';
+  let graderCostUsd = 0;
+  for await (const chunk of llm.complete(messages, [], options)) {
+    if (chunk.type === 'text_delta') text += chunk.text;
+    if (chunk.type === 'usage') graderCostUsd = chunk.usage.estimatedCostUsd;
+  }
+  text = text.trim();
+
+  let score = 0;
+  if (capable) {
+    const verdict = parseJudgeVerdict(text);
+    if (verdict !== null) score = verdict;
+    else score = text.startsWith('1') ? 1 : 0;
+  } else {
+    score = text.startsWith('1') ? 1 : 0;
+  }
+
+  return { score, graderCostUsd };
+}
+
 export function llmJudgeScorer(llm: LLMProvider): Scorer {
   return async (response: string, expected: EvalExpected): Promise<number> => {
-    // §3 — a schema-capable endpoint gets grammar-constrained decoding so the
-    // verdict parses without repair. Non-capable endpoints keep the original
-    // "reply 1 or 0" prompt + parse, byte-identical to before.
-    const capable = llm.capabilities?.structuredOutput === true;
-    const instruction = capable
-      ? `Criteria: ${expected.expected}\n\nResponse:\n${response}\n\nDoes the response meet the criteria? Reply with a JSON object {"meets": true} or {"meets": false}.`
-      : `Criteria: ${expected.expected}\n\nResponse:\n${response}\n\nDoes the response meet the criteria? Reply with only "1" (yes) or "0" (no).`;
-    const messages: Message[] = [{ role: 'user', content: instruction }];
-    const options: CompletionOptions = capable
-      ? {
-          maxTokens: 20,
-          temperature: 0,
-          providerOptions: structuredOutputOption(JUDGE_VERDICT_SCHEMA, { name: 'judge_verdict' }),
-        }
-      : { maxTokens: 5, temperature: 0 };
-
-    let text = '';
-    for await (const chunk of llm.complete(messages, [], options)) {
-      if (chunk.type === 'text_delta') text += chunk.text;
-    }
-    text = text.trim();
-
-    if (capable) {
-      const verdict = parseJudgeVerdict(text);
-      if (verdict !== null) return verdict;
-      // Fall back to the textual parse if a capable model returned prose.
-    }
-    return text.startsWith('1') ? 1 : 0;
+    return (await llmJudgeScore(llm, response, expected)).score;
   };
 }

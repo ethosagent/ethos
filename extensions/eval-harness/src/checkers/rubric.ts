@@ -1,4 +1,4 @@
-import { llmJudgeScorer } from '../scorers';
+import { llmJudgeScore } from '../scorers';
 import type { EvalExpected } from '../types';
 import {
   type CheckerContext,
@@ -34,11 +34,10 @@ export async function runRubricChecker(
     return resolved;
   }
 
-  const scorer = llmJudgeScorer(resolved.judge);
   const expected: EvalExpected = { id: 'rubric', expected: criteria, match: 'llm' };
-  const score = await scorer(ctx.finalText, expected);
-  if (score >= 1) {
-    return passResult(1, 'rubric satisfied');
+  const judged = await llmJudgeScore(resolved.judge, ctx.finalText, expected);
+  if (judged.score >= 1) {
+    return passResult(1, 'rubric satisfied', judged.graderCostUsd);
   }
-  return failResult('rubric not satisfied', { score: 0 });
+  return failResult('rubric not satisfied', { score: 0, graderCostUsd: judged.graderCostUsd });
 }

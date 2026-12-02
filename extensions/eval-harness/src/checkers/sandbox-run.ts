@@ -19,8 +19,33 @@ export function containerCommandLine(run: string): string {
   return run.replace(/\bchecker\//g, '/checker/');
 }
 
-export function sandboxUnavailable(stderr: string): boolean {
-  return stderr.includes('Docker not available');
+const CHECKER_COMMAND_TIMEOUT = /^Docker command timed out after /i;
+
+export function isCheckerCommandTimeout(message: string): boolean {
+  return CHECKER_COMMAND_TIMEOUT.test(message);
+}
+
+export function isDaemonInfraFailure(stderr: string, extra = ''): boolean {
+  const hay = `${stderr}\n${extra}`;
+  if (hay.includes('Docker not available')) return true;
+  if (hay.includes('Cannot connect to the Docker daemon')) return true;
+  if (/error response from daemon/i.test(hay)) return true;
+  if (/pull access denied|image pull|failed to pull/i.test(hay)) return true;
+  if (hay.includes('connection timed out') && !isCheckerCommandTimeout(hay)) return true;
+  return false;
+}
+
+export function classifySandboxOutcome(
+  stderr: string,
+  message: string,
+): { timedOut: boolean; infra: boolean } {
+  if (isCheckerCommandTimeout(message)) {
+    return { timedOut: true, infra: false };
+  }
+  if (isDaemonInfraFailure(stderr, message)) {
+    return { timedOut: false, infra: true };
+  }
+  return { timedOut: false, infra: false };
 }
 
 export async function runInCheckerSandbox(
@@ -45,19 +70,23 @@ export async function runInCheckerSandbox(
   }
   try {
     const result = await ctx.sandbox.run(ctx.image, cmd, checkerRunOptions(ctx, timeoutMs));
-    if (sandboxUnavailable(result.stderr)) {
+    const { timedOut, infra } = classifySandboxOutcome(result.stderr, result.stderr);
+    if (infra) {
+      return { ...result, timedOut, infra: true };
+    }
+    if (result.exitCode !== 0 && isDaemonInfraFailure(result.stderr)) {
       return { ...result, timedOut: false, infra: true };
     }
-    return { ...result, timedOut: false, infra: false };
+    return { ...result, timedOut, infra: false };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const timedOut = message.includes('timed out');
+    const { timedOut, infra } = classifySandboxOutcome('', message);
     return {
       exitCode: 1,
       stdout: '',
       stderr: message,
       timedOut,
-      infra: !timedOut,
+      infra,
     };
   }
 }

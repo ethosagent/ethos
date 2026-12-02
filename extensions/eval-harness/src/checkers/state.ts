@@ -7,42 +7,77 @@ import {
   passResult,
 } from './types';
 
-function parseStateRun(run: string): { kind: 'json' | 'sqlite'; body: string } | null {
-  const trimmed = run.trim();
-  if (trimmed.startsWith('json:')) {
-    return { kind: 'json', body: trimmed.slice('json:'.length).trim() };
+function workspaceContainerPath(rel: string): string {
+  const trimmed = rel.replace(/^\//, '');
+  return `/workspace/${trimmed}`;
+}
+
+function safeWorkspaceRel(path: string): string | null {
+  const norm = path.replace(/^\//, '');
+  if (norm.length === 0) return null;
+  const segments = norm.split('/');
+  if (segments.some((s) => s === '..')) return null;
+  return norm;
+}
+
+type ParsedState =
+  | { kind: 'json'; path: string; expected: string }
+  | { kind: 'sqlite'; dbPath: string; query: string; expected: string };
+
+function parseStateRun(run: string): ParsedState | { error: string } {
+  const lines = run.split('\n');
+  const head = lines[0]?.trim() ?? '';
+  if (head.startsWith('json:')) {
+    const path = head.slice('json:'.length).trim();
+    const rel = safeWorkspaceRel(path);
+    if (rel === null) {
+      return { error: 'json: requires a safe workspace-relative path' };
+    }
+    const expected = lines.slice(1).join('\n');
+    if (expected.length === 0) {
+      return { error: 'json: requires expected content after the path line' };
+    }
+    return { kind: 'json', path: rel, expected };
   }
-  if (trimmed.startsWith('sqlite:')) {
-    return { kind: 'sqlite', body: trimmed.slice('sqlite:'.length).trim() };
+  if (head.startsWith('sqlite:')) {
+    const dbTail = head.slice('sqlite:'.length).trim();
+    const dbRel = dbTail.length > 0 ? safeWorkspaceRel(dbTail) : 'state.sqlite';
+    if (dbRel === null) {
+      return { error: 'sqlite: database path is not safe' };
+    }
+    const query = lines[1]?.trim() ?? '';
+    if (query.length === 0) {
+      return { error: 'sqlite: requires a query on the second line' };
+    }
+    const expected = lines.slice(2).join('\n');
+    if (expected.length === 0) {
+      return { error: 'sqlite: requires expected query output' };
+    }
+    return {
+      kind: 'sqlite',
+      dbPath: workspaceContainerPath(dbRel),
+      query,
+      expected,
+    };
   }
-  return null;
+  return { error: 'state checker run must start with json: or sqlite:' };
 }
 
 export async function runStateChecker(
   spec: CheckerSpec,
   ctx: CheckerContext,
 ): Promise<CheckerResult> {
-  const run = spec.run?.trim() ?? '';
+  const run = spec.run ?? '';
   const parsed = parseStateRun(run);
-  if (parsed === null) {
-    return failResult('state checker run must start with json: or sqlite:');
+  if ('error' in parsed) {
+    return failResult(parsed.error);
   }
 
   const timeoutMs = (spec.timeoutSec ?? 120) * 1000;
 
   if (parsed.kind === 'json') {
-    const rel = parsed.body;
-    if (rel.length === 0) {
-      return failResult('json: requires a workspace-relative path');
-    }
-    const cmd = [
-      'sh',
-      '-c',
-      `test -f ${rel.startsWith('/') ? `/workspace${rel}` : `/workspace/${rel}`} && ` +
-        `test -f /checker/expected/${rel.replace(/^\//, '')} && ` +
-        `cmp -s /workspace/${rel.replace(/^\//, '')} /checker/expected/${rel.replace(/^\//, '')}`,
-    ];
-    const result = await runInCheckerSandbox(ctx, cmd, timeoutMs);
+    const containerPath = workspaceContainerPath(parsed.path);
+    const result = await runInCheckerSandbox(ctx, ['cat', containerPath], timeoutMs);
     if (result.infra) {
       return failResult(result.stderr || 'checker sandbox unavailable', { infra: true });
     }
@@ -50,17 +85,19 @@ export async function runStateChecker(
       return failResult('state json check timed out');
     }
     if (result.exitCode !== 0) {
-      return failResult(`json state mismatch for ${rel}`);
+      return failResult(`json state missing or unreadable: ${parsed.path}`);
     }
-    return passResult(1, `json state matched ${rel}`);
+    if (result.stdout !== parsed.expected) {
+      return failResult(`json state mismatch for ${parsed.path}`);
+    }
+    return passResult(1, `json state matched ${parsed.path}`);
   }
 
-  const query = parsed.body;
-  if (query.length === 0) {
-    return failResult('sqlite: requires a query');
-  }
-  const cmd = ['sh', '-c', `sqlite3 /workspace/state.sqlite ${JSON.stringify(query)}`];
-  const result = await runInCheckerSandbox(ctx, cmd, timeoutMs);
+  const result = await runInCheckerSandbox(
+    ctx,
+    ['sqlite3', parsed.dbPath, parsed.query],
+    timeoutMs,
+  );
   if (result.infra) {
     return failResult(result.stderr || 'checker sandbox unavailable', { infra: true });
   }
@@ -69,6 +106,9 @@ export async function runStateChecker(
   }
   if (result.exitCode !== 0) {
     return failResult(`sqlite check failed: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
+  }
+  if (result.stdout.trimEnd() !== parsed.expected.trimEnd()) {
+    return failResult('sqlite query output did not match expected');
   }
   return passResult(1, 'sqlite state check passed');
 }

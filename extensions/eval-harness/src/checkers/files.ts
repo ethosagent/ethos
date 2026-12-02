@@ -1,5 +1,6 @@
 import { type GroundTruthCheck, parseChecks } from '@ethosagent/safety-groundtruth';
 import { runInCheckerSandbox } from './sandbox-run';
+import { shellQuote } from './shell-quote';
 import {
   type CheckerContext,
   type CheckerResult,
@@ -8,18 +9,14 @@ import {
   passResult,
 } from './types';
 
-function posixPath(path: string): string {
+export function posixPath(path: string): string {
   if (path.startsWith('/')) {
     return `/workspace${path}`;
   }
   return `/workspace/${path}`;
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function probeArgv(check: GroundTruthCheck): string[] {
+export function probeArgv(check: GroundTruthCheck): string[] {
   switch (check.verb) {
     case 'file_exists':
       return ['sh', '-c', `test -f ${shellQuote(posixPath(check.path))}`];
@@ -33,8 +30,8 @@ function probeArgv(check: GroundTruthCheck): string[] {
       return ['sh', '-c', `grep -Fq -- ${sub} ${p}`];
     }
     case 'run': {
-      const inner = check.command.replace(/'/g, `'\\''`);
-      return ['sh', '-c', `cd /workspace && ${inner}; ec=$?; test $ec -eq ${check.exitCode}`];
+      const script = `eval ${shellQuote(check.command)}; ec=$?; test $ec -eq ${check.exitCode}`;
+      return ['sh', '-c', script];
     }
   }
 }
