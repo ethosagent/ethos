@@ -49,12 +49,29 @@ describe('EvalTaskSchema', () => {
     expect(parsed.success).toBe(false);
   });
 
+  it('rejects category when it does not match the second id segment', () => {
+    const bad = validYaml.replace('category: bugfix', 'category: planning');
+    const parsed = parseEvalTaskDocument(bad);
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    expect(parsed.error.issues.some((i) => i.path.some((p) => String(p) === 'category'))).toBe(true);
+  });
+
+  it('rejects an unknown key under checker (strict)', () => {
+    const parsed = parseEvalTaskDocument(
+      validYaml.replace('  run: bash checker/run.sh', '  run: bash checker/run.sh\n  typoKey: true'),
+    );
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    expect(parsed.error.issues.some((i) => i.code === 'unrecognized_keys')).toBe(true);
+  });
+
   it('rejects a non-digest env.image', () => {
     const bad = validYaml.replace(DIGEST, 'node:24');
     const parsed = parseEvalTaskDocument(bad);
     expect(parsed.success).toBe(false);
     if (parsed.success) return;
-    expect(parsed.error.issues.some((i) => i.path.includes('image'))).toBe(true);
+    expect(parsed.error.issues.some((i) => i.path.some((p) => String(p) === 'image'))).toBe(true);
   });
 
   it('parses checker.all arrays via safeParse', () => {

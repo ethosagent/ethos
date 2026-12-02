@@ -52,6 +52,7 @@ const CheckerSchema: z.ZodType<CheckerShape> = z.lazy(() =>
       timeoutSec: z.number().optional(),
       all: z.array(CheckerSchema).optional(),
     })
+    .strict()
     .superRefine((val, ctx) => {
       const hasAll = val.all !== undefined && val.all.length > 0;
       if (!hasAll && val.kind === undefined) {

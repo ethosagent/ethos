@@ -35,14 +35,14 @@ function joinPath(...parts: string[]): string {
   return parts.filter((p) => p.length > 0).join('/');
 }
 
-function formatZodPath(path: (string | number)[]): string {
+function formatZodPath(path: PropertyKey[]): string {
   if (path.length === 0) return '(root)';
   return path.map((p) => String(p)).join('.');
 }
 
 function issueToLoadError(
   file: string,
-  issues: { message: string; path: (string | number)[] }[],
+  issues: { message: string; path: PropertyKey[] }[],
 ): LoadError[] {
   return issues.map((issue) => ({
     file,
