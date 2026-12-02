@@ -6,9 +6,11 @@ import {
   applyLessonDelta,
   emptyPlaybook,
   invertLessonDelta,
+  isValidLessonEntry,
   LESSON_MAX_CHARS,
   type LessonScope,
   lessonIdFor,
+  PlaybookCorruptError,
   type PlaybookEntry,
   parseLessonDelta,
   parsePlaybook,
@@ -63,13 +65,46 @@ describe('serializePlaybook', () => {
 });
 
 describe('parsePlaybook', () => {
-  it('null or invalid input is an empty playbook', () => {
+  it('null is an empty playbook', () => {
     expect(parsePlaybook(null, PID)).toEqual(emptyPlaybook(PID));
-    expect(parsePlaybook('not json', PID)).toEqual(emptyPlaybook(PID));
-    expect(parsePlaybook('{"version":1,"entries":"x"}', PID)).toEqual(emptyPlaybook(PID));
   });
+
+  const good = entry('When A, do B', '2026-01-01T00:00:00.000Z');
+  const file = (over: Record<string, unknown> = {}, entries: unknown[] = [good]) =>
+    JSON.stringify({ version: 1, personalityId: PID, entries, ...over });
+  it.each([
+    ['truncated JSON', '{"version":1,"personali'],
+    ['array top level', '[]'],
+    ['missing version', '{}'],
+    ['bad entry field', file({}, [{ ...good, createdAt: 5 }])],
+    ['duplicate ids', file({}, [good, good])],
+    ['personalityId mismatch', file({ personalityId: 'other' })],
+    ['multi-line text', file({}, [{ ...good, text: 'a\nb' }])],
+  ])('corrupt input (%s) throws PlaybookCorruptError', (_n, raw) => {
+    expect(() => parsePlaybook(raw, PID)).toThrow(PlaybookCorruptError);
+  });
+
   it('an unknown version throws', () => {
-    expect(() => parsePlaybook('{"version":2,"personalityId":"r","entries":[]}', PID)).toThrow();
+    expect(() =>
+      parsePlaybook('{"version":2,"personalityId":"researcher","entries":[]}', PID),
+    ).toThrow(PlaybookCorruptError);
+  });
+});
+
+describe('isValidLessonEntry', () => {
+  const a = entry('When A, do B', '2026-01-01T00:00:00.000Z');
+  it.each([['\u2028'], ['\t'], ['\r']])('rejects control/separator char %j', (c) => {
+    const text = `a${c}b`;
+    expect(isValidLessonEntry({ ...a, text, id: lessonIdFor(text, PERSONALITY) })).toBe(false);
+  });
+  it('accepts a normal entry', () => {
+    expect(isValidLessonEntry(a)).toBe(true);
+  });
+  it('rejects a skill scope containing |', () => {
+    const scope = { kind: 'skill', skill: 'a|b.md' } as const;
+    const e = { ...a, scope, id: lessonIdFor(a.text, scope) };
+    expect(isValidLessonEntry(e)).toBe(false);
+    expect(parseLessonDelta(JSON.stringify({ add: [e], remove: [] }))).toBeNull();
   });
 });
 
@@ -109,10 +144,58 @@ describe('applyLessonDelta', () => {
     const delta = { add: [c], remove: [a.id] };
     const applied = applyLessonDelta(original, delta);
     if (!applied.ok) throw new Error('unreachable');
-    const undo = invertLessonDelta(delta, [a]);
+    const undo = invertLessonDelta(applied);
     const restored = applyLessonDelta(applied.playbook, undo);
     if (!restored.ok) throw new Error('unreachable');
     expect(serializePlaybook(restored.playbook)).toBe(serializePlaybook(original));
+  });
+});
+
+describe('delta bookkeeping', () => {
+  const a = entry('When A, do B', '2026-01-01T00:00:00.000Z');
+  const c = entry('When C, do D', '2026-01-02T00:00:00.000Z');
+  const base = { ...emptyPlaybook(PID), entries: [a] };
+
+  it('partial apply reports only real adds; invert keeps the pre-existing lesson', () => {
+    const d = { add: [a, c], remove: [] };
+    const r = applyLessonDelta(base, d);
+    if (!r.ok) throw new Error('unreachable');
+    expect(r.appliedAdds).toEqual([c]);
+    const undo = invertLessonDelta(r);
+    const back = applyLessonDelta(r.playbook, undo);
+    if (!back.ok) throw new Error('unreachable');
+    expect(back.playbook.entries).toEqual([a]);
+  });
+
+  it('second candidate with identical text is alreadyApplied and inverts to nothing', () => {
+    const r = applyLessonDelta(base, { add: [a], remove: [] });
+    if (!r.ok) throw new Error('unreachable');
+    expect(r).toMatchObject({ alreadyApplied: true, appliedAdds: [] });
+    expect(invertLessonDelta(r)).toEqual({ add: [], remove: [] });
+  });
+
+  it('removed holds the live entries actually removed', () => {
+    const r = applyLessonDelta(base, { add: [], remove: [a.id] });
+    if (!r.ok) throw new Error('unreachable');
+    expect(r.removed).toEqual([a]);
+    expect(invertLessonDelta(r)).toEqual({ add: [a], remove: [] });
+  });
+
+  it('same id with text differing only in case or whitespace is stale', () => {
+    // Same id by construction (normalised); the live bytes differ, so it is not a no-op.
+    const variant = { ...a, text: 'WHEN A,  do B' };
+    expect(variant.id).toBe(lessonIdFor(variant.text, PERSONALITY));
+    expect(applyLessonDelta(base, { add: [variant], remove: [] })).toMatchObject({
+      ok: false,
+      code: 'stale',
+    });
+  });
+
+  it('refuses an invalid add', () => {
+    const bad = { ...a, text: 'x\ny' };
+    expect(applyLessonDelta(emptyPlaybook(PID), { add: [bad], remove: [] })).toMatchObject({
+      ok: false,
+    });
   });
 });
 
