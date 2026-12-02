@@ -51,7 +51,7 @@ import { cliToolsetsRefusal } from '../cli-overrides';
 import { appendErrorLog } from '../error-log';
 import { resolveAtRefs } from '../lib/at-refs';
 import { makeCompleter } from '../lib/autocomplete';
-import { runFeedbackSlashCommand, runUndoSlash } from '../lib/chat-history-slash';
+import { runFeedbackSlash, runUndoSlash } from '../lib/chat-history-slash';
 import {
   INCOGNITO_ENTRY_LINE,
   INCOGNITO_PROMPT_TAG,
@@ -2428,11 +2428,17 @@ async function handleSlashCommand(
       break;
 
     case 'undo':
-      await runUndoSlash(arg, state.sessionKey, { out, c });
+      await runUndoSlash(arg, { sessionKey: state.sessionKey, dataDir: ethosDir(), out, c });
       break;
 
     case 'feedback':
-      await runFeedbackSlashCommand(arg, state, ctx.storage, { out, c });
+      await runFeedbackSlash(arg, {
+        sessionKey: state.sessionKey,
+        dataDir: ethosDir(),
+        storage: ctx.storage,
+        out,
+        c,
+      });
       break;
 
     case 'compact': {

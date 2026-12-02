@@ -5,12 +5,13 @@
 // `personalityId` resolution have one owner.
 
 import { join } from 'node:path';
+import { isIncognitoSession } from '@ethosagent/core';
 import {
   experienceDbPath as dbPathOf,
   type FeedbackInput,
   SQLiteExperienceStore,
 } from '@ethosagent/experience';
-import type { SessionStore, Storage } from '@ethosagent/types';
+import type { Session, SessionStore, Storage, StoredMessage } from '@ethosagent/types';
 
 export { type FeedbackInput, SQLiteExperienceStore };
 
@@ -30,9 +31,14 @@ export async function openExperienceStore(
   return new SQLiteExperienceStore(dbPathOf(dataDir));
 }
 
+/** Longest feedback note. Mirrored by web-contracts' `FEEDBACK_NOTE_MAX` (pinned equal by apps/web-api/src/__tests__/routes/experience-rpc.test.ts). */
+export const FEEDBACK_NOTE_MAX = 500;
+
 export type RecordFeedbackRefusal =
   | 'session_not_found'
   | 'session_unbound'
+  | 'incognito_session'
+  | 'note_too_long'
   | 'not_assistant_message';
 
 export type RecordFeedbackResult =
@@ -47,35 +53,52 @@ export interface RecordFeedbackRequest {
   rating: FeedbackInput['rating'];
   note?: string;
   surface: FeedbackInput['surface'];
+  /** A caller that already loaded the session and picked the message (the CLI) skips the re-read. */
+  resolved?: { session: Session; message: StoredMessage };
 }
+
+const refuse = (code: RecordFeedbackRefusal, reason: string): RecordFeedbackResult => ({
+  ok: false,
+  code,
+  reason,
+});
 
 /**
  * Record one explicit rating on an assistant message. `personalityId` is read from the session
- * row, never from the caller. A session in a shared room is accepted: shared sessions are
- * filtered at labelling time (plan task C5), not at capture.
+ * row, never from the caller. An incognito session (`metadata.incognito`, `isIncognitoSession`
+ * in core) is refused here for every surface, so no row outlives the scrub. A shared-room session
+ * is accepted: shared sessions are filtered at labelling time (plan task C5), not at capture.
+ * Known cost: without `resolved`, validation reads the session's whole transcript, because a
+ * newest-N read would wrongly refuse an older message.
  */
 export async function recordSessionFeedback(
   req: RecordFeedbackRequest,
 ): Promise<RecordFeedbackResult> {
-  const session = await req.sessions.getSession(req.sessionId);
-  if (!session) {
-    return { ok: false, code: 'session_not_found', reason: `No session ${req.sessionId}` };
+  const session = req.resolved?.session ?? (await req.sessions.getSession(req.sessionId));
+  if (!session) return refuse('session_not_found', `No session ${req.sessionId}`);
+  if (isIncognitoSession(session)) {
+    return refuse('incognito_session', 'Feedback is not recorded in an incognito session');
   }
   if (!session.personalityId) {
-    return {
-      ok: false,
-      code: 'session_unbound',
-      reason: 'This session has no personality, so feedback has nothing to attach to',
-    };
+    return refuse(
+      'session_unbound',
+      'This session has no personality, so feedback has nothing to attach to',
+    );
   }
-  const messages = await req.sessions.getMessages(session.id);
-  const target = messages.find((m) => m.id === req.messageId);
+  if (req.note && req.note.length > FEEDBACK_NOTE_MAX) {
+    return refuse(
+      'note_too_long',
+      `Note is ${req.note.length} characters; the limit is ${FEEDBACK_NOTE_MAX}`,
+    );
+  }
+  const target =
+    req.resolved?.message ??
+    (await req.sessions.getMessages(session.id)).find((m) => m.id === req.messageId);
   if (target?.role !== 'assistant') {
-    return {
-      ok: false,
-      code: 'not_assistant_message',
-      reason: 'Feedback applies to an assistant message of this session',
-    };
+    return refuse(
+      'not_assistant_message',
+      'Feedback applies to an assistant message of this session',
+    );
   }
   const { id } = req.store.recordFeedback({
     sessionId: session.id,
@@ -86,4 +109,16 @@ export async function recordSessionFeedback(
     surface: req.surface,
   });
   return { ok: true, id };
+}
+
+/** How many newest rows to scan: enough to pass a turn's trailing tool results. */
+const LAST_ASSISTANT_TAIL = 200;
+
+/** The newest assistant row of a session, or null. */
+export async function findLastAssistantMessage(
+  sessions: Pick<SessionStore, 'getMessages'>,
+  sessionId: string,
+): Promise<StoredMessage | null> {
+  const tail = await sessions.getMessages(sessionId, { limit: LAST_ASSISTANT_TAIL });
+  return [...tail].reverse().find((m) => m.role === 'assistant') ?? null;
 }

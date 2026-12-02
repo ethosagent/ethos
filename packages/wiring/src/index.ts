@@ -2401,8 +2401,8 @@ export * from './backup-schedule';
 // what an app root hands a `WatcherManager` at construction.
 export { createOutboundPolicyGate, createOutboxGate, type OutboxWiring } from './compose-tools';
 export * from './evolution';
-// Gateway singleton lock (reach-and-containment §2.7): `ethos gateway start|status`.
 export * from './experience'; // experience flywheel: store opener and `recordSessionFeedback` (plan A5)
+// Gateway singleton lock (reach-and-containment §2.7): `ethos gateway start|status`.
 export * from './gateway-lock';
 export * from './harness';
 export * from './harness-inbox';

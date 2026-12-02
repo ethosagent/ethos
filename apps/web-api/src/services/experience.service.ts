@@ -1,6 +1,7 @@
 import type { SessionStore } from '@ethosagent/types';
+import type { ExperienceFeedbackInput } from '@ethosagent/web-contracts';
 import {
-  type RecordFeedbackRefusal,
+  type RecordFeedbackResult,
   recordSessionFeedback,
   type SQLiteExperienceStore,
 } from '@ethosagent/wiring';
@@ -15,29 +16,24 @@ export interface ExperienceServiceDeps {
   openStore: () => Promise<SQLiteExperienceStore>;
 }
 
-export type ExperienceFeedbackRequest = {
-  sessionId: string;
-  messageId: string;
-  rating: 'up' | 'down' | 'cleared';
-  note?: string | undefined;
-};
-
-export type ExperienceServiceResult =
-  | { ok: true; id: string }
-  | { ok: false; code: RecordFeedbackRefusal; reason: string };
-
 export class ExperienceService {
   private store: Promise<SQLiteExperienceStore> | undefined;
 
   constructor(private readonly deps: ExperienceServiceDeps) {}
 
+  /** Opens once and caches the handle; a rejected open is dropped so the next call retries. */
   private openOnce(): Promise<SQLiteExperienceStore> {
-    this.store ??= this.deps.openStore();
-    return this.store;
+    if (this.store) return this.store;
+    const opening = this.deps.openStore();
+    this.store = opening;
+    opening.catch(() => {
+      if (this.store === opening) this.store = undefined;
+    });
+    return opening;
   }
 
   /** Surface is always `'web'` here; the CLI records its own. */
-  async feedback(input: ExperienceFeedbackRequest): Promise<ExperienceServiceResult> {
+  async feedback(input: ExperienceFeedbackInput): Promise<RecordFeedbackResult> {
     return recordSessionFeedback({
       store: await this.openOnce(),
       sessions: this.deps.sessions,
@@ -53,6 +49,6 @@ export class ExperienceService {
   async close(): Promise<void> {
     const open = this.store;
     this.store = undefined;
-    if (open) (await open).close();
+    (await open?.catch(() => undefined))?.close();
   }
 }

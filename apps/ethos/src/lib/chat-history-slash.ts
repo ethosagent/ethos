@@ -1,6 +1,11 @@
-import { ethosDir } from '@ethosagent/config';
+import { getSlashCommand } from '@ethosagent/surface-kit';
 import type { SessionStore, Storage } from '@ethosagent/types';
-import { createSessionStore, openExperienceStore, recordSessionFeedback } from '@ethosagent/wiring';
+import {
+  createSessionStore,
+  findLastAssistantMessage,
+  openExperienceStore,
+  recordSessionFeedback,
+} from '@ethosagent/wiring';
 
 // Slash commands that act on the live session's stored history: `/undo` and `/feedback`.
 // Split out of chat.ts, which has no size headroom (`.size-baseline.json`).
@@ -13,11 +18,10 @@ export interface SlashPalette {
 /** `/undo [N]`: drop the last N turns of the live session. */
 export async function runUndoSlash(
   arg: string,
-  sessionKey: string,
-  { out, c }: SlashPalette,
+  { sessionKey, dataDir, out, c }: SlashPalette & { sessionKey: string; dataDir: string },
 ): Promise<void> {
   const count = Math.max(1, Number.parseInt(arg || '1', 10) || 1);
-  const store = createSessionStore({ dataDir: ethosDir() });
+  const store = createSessionStore({ dataDir });
   try {
     const session = await store.getSessionByKey(sessionKey);
     if (!session) {
@@ -35,55 +39,58 @@ export async function runUndoSlash(
   }
 }
 
-export const FEEDBACK_USAGE = 'Usage: /feedback up|down|clear [note]';
-/** Mirrors `FEEDBACK_NOTE_MAX` in `@ethosagent/web-contracts` (the web RPC's limit). */
-const NOTE_MAX = 500;
-/** The newest rows are enough to find the last assistant reply, tool results included. */
-const TAIL = 200;
-const RATINGS = { up: 'up', down: 'down', clear: 'cleared' } as const;
-
 export interface FeedbackSlashDeps extends SlashPalette {
   sessionKey: string;
   dataDir: string;
   storage: Storage;
-  sessions: SessionStore;
+  /** Test seam; absent, the real session store under `dataDir` is opened and closed here. */
+  sessions?: SessionStore;
 }
 
-/** `/feedback up|down|clear [note]`: rate the last assistant reply of the live session. */
+function feedbackRating(word: string): 'up' | 'down' | 'cleared' | undefined {
+  if (word === 'up' || word === 'down') return word;
+  return word === 'clear' ? 'cleared' : undefined;
+}
+
+/**
+ * `/feedback up|down|clear [note]`: rate the last assistant reply of the live session. Incognito
+ * and note-length refusals come from wiring's `recordSessionFeedback` (one owner for every
+ * surface); this only renders them.
+ */
 export async function runFeedbackSlash(arg: string, deps: FeedbackSlashDeps): Promise<void> {
   const { out, c } = deps;
   const [word = '', ...rest] = arg.trim().split(/\s+/);
-  const rating = word in RATINGS ? RATINGS[word as keyof typeof RATINGS] : undefined;
+  const rating = feedbackRating(word);
   if (!rating) {
-    out(`${c.dim}${FEEDBACK_USAGE}${c.reset}\n`);
+    out(
+      `${c.dim}Usage: ${getSlashCommand('feedback')?.usage ?? '/feedback up|down|clear [note]'}${c.reset}\n`,
+    );
     return;
   }
   const note = rest.join(' ');
-  if (note.length > NOTE_MAX) {
-    out(`${c.red}[note too long: ${note.length} characters, the limit is ${NOTE_MAX}]${c.reset}\n`);
-    return;
-  }
-  const session = await deps.sessions.getSessionByKey(deps.sessionKey);
-  if (!session) {
-    out(`${c.dim}[no session yet — send a message first]${c.reset}\n`);
-    return;
-  }
-  const tail = await deps.sessions.getMessages(session.id, { limit: TAIL });
-  const last = [...tail].reverse().find((m) => m.role === 'assistant');
-  if (!last) {
-    out(`${c.dim}[no assistant reply to rate yet]${c.reset}\n`);
-    return;
-  }
+  const owned = deps.sessions ? undefined : createSessionStore({ dataDir: deps.dataDir });
+  const sessions = deps.sessions ?? owned;
   const store = await openExperienceStore(deps.dataDir, deps.storage);
   try {
+    const session = await sessions?.getSessionByKey(deps.sessionKey);
+    if (!sessions || !session) {
+      out(`${c.dim}[no session yet — send a message first]${c.reset}\n`);
+      return;
+    }
+    const message = await findLastAssistantMessage(sessions, session.id);
+    if (!message) {
+      out(`${c.dim}[no assistant reply to rate yet]${c.reset}\n`);
+      return;
+    }
     const result = await recordSessionFeedback({
       store,
-      sessions: deps.sessions,
+      sessions,
       sessionId: session.id,
-      messageId: last.id,
+      messageId: message.id,
       rating,
       ...(note ? { note } : {}),
       surface: 'cli',
+      resolved: { session, message },
     });
     out(
       result.ok
@@ -92,32 +99,6 @@ export async function runFeedbackSlash(arg: string, deps: FeedbackSlashDeps): Pr
     );
   } finally {
     store.close();
-  }
-}
-
-/** The chat REPL's `/feedback`: opens the real session store, refuses in an incognito session. */
-export async function runFeedbackSlashCommand(
-  arg: string,
-  state: { sessionKey: string; incognito: boolean },
-  storage: Storage,
-  palette: SlashPalette,
-): Promise<void> {
-  if (state.incognito) {
-    palette.out(
-      `${palette.c.dim}[feedback is not recorded in an incognito session]${palette.c.reset}\n`,
-    );
-    return;
-  }
-  const sessions = createSessionStore({ dataDir: ethosDir() });
-  try {
-    await runFeedbackSlash(arg, {
-      ...palette,
-      sessionKey: state.sessionKey,
-      dataDir: ethosDir(),
-      storage,
-      sessions,
-    });
-  } finally {
-    sessions.close();
+    owned?.close();
   }
 }

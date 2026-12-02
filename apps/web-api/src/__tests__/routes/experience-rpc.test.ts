@@ -3,10 +3,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQLiteSessionStore, SqliteApiKeyStore } from '@ethosagent/session-sqlite';
 import { FsStorage } from '@ethosagent/storage-fs';
-import { openExperienceStore, type SQLiteExperienceStore } from '@ethosagent/wiring';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  FEEDBACK_NOTE_MAX as CONTRACT_NOTE_MAX,
+  type FeedbackRatingSchema,
+} from '@ethosagent/web-contracts';
+import {
+  FEEDBACK_NOTE_MAX,
+  type FeedbackInput,
+  openExperienceStore,
+  type SQLiteExperienceStore,
+} from '@ethosagent/wiring';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
 import { createWebApi, WebTokenRepository } from '../../index';
+import { ExperienceService } from '../../services/experience.service';
 import {
   makeStubAgentLoop,
   makeStubMemoryBundle,
@@ -76,15 +86,7 @@ describe('experience.feedback RPC', () => {
     });
     cookie = (exchange.headers.get('set-cookie') ?? '').split(/;\s*/)[0] ?? '';
 
-    const s = await sessions.createSession({
-      key: 'web:exp',
-      platform: 'web',
-      provider: 'anthropic',
-      model: 'claude-test',
-      personalityId: 'engineer',
-      usage: ZERO_USAGE,
-    });
-    sessionId = s.id;
+    sessionId = (await makeSession('web:exp')).id;
     const user = await sessions.appendMessage({ sessionId, role: 'user', content: 'use npm' });
     const assistant = await sessions.appendMessage({
       sessionId,
@@ -102,6 +104,22 @@ describe('experience.feedback RPC', () => {
     keys.close();
     await rm(dataDir, { recursive: true, force: true });
   });
+
+  function makeSession(
+    key: string,
+    extra: { personalityId?: string; metadata?: Record<string, unknown> } = {
+      personalityId: 'engineer',
+    },
+  ) {
+    return sessions.createSession({
+      key,
+      platform: 'web',
+      provider: 'anthropic',
+      model: 'claude-test',
+      usage: ZERO_USAGE,
+      ...extra,
+    });
+  }
 
   async function feedback(input: unknown, headers: Record<string, string> = {}) {
     const res = await app.request('/rpc/experience/feedback', {
@@ -201,5 +219,59 @@ describe('experience.feedback RPC', () => {
       { cookie: '', authorization: `Bearer ${secret}` },
     );
     expect(bearer.status).toBe(403);
+  });
+
+  it('feedback: 400 session without a personality (session_unbound)', async () => {
+    const bare = await makeSession('web:bare', {});
+    const a = await sessions.appendMessage({ sessionId: bare.id, role: 'assistant', content: 'x' });
+    const res = await feedback({ sessionId: bare.id, messageId: a.id, rating: 'up' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('BAD_REQUEST');
+  });
+
+  it('feedback: 404 incognito session, nothing recorded', async () => {
+    const inc = await makeSession('web:inc', {
+      personalityId: 'engineer',
+      metadata: { incognito: true },
+    });
+    const a = await sessions.appendMessage({ sessionId: inc.id, role: 'assistant', content: 'x' });
+    const res = await feedback({
+      sessionId: inc.id,
+      messageId: a.id,
+      rating: 'down',
+      note: 'private',
+    });
+    expect(res.status).toBe(404);
+    expect(experience.latestFeedback(inc.id)).toEqual([]);
+  });
+
+  it('the wiring rating and note limit match the web contract', () => {
+    expectTypeOf<FeedbackInput['rating']>().toEqualTypeOf<z.infer<typeof FeedbackRatingSchema>>();
+    expect(FEEDBACK_NOTE_MAX).toBe(CONTRACT_NOTE_MAX);
+  });
+
+  it('ExperienceService does not cache a failed open and close() does not rethrow it', async () => {
+    let calls = 0;
+    const svc = new ExperienceService({
+      sessions,
+      openStore: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('disk full');
+        return experience;
+      },
+    });
+    const input = { sessionId, messageId: assistantMessageId, rating: 'up' as const };
+    await expect(svc.feedback(input)).rejects.toThrow('disk full');
+    const retry = await svc.feedback(input);
+    expect(retry.ok).toBe(true);
+    expect(calls).toBe(2);
+    const failing = new ExperienceService({
+      sessions,
+      openStore: async () => {
+        throw new Error('nope');
+      },
+    });
+    await expect(failing.feedback(input)).rejects.toThrow('nope');
+    await expect(failing.close()).resolves.toBeUndefined();
   });
 });

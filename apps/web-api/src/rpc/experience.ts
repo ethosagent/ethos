@@ -5,7 +5,7 @@ import { os } from './context';
 // Experience namespace — explicit feedback on assistant messages (plan experience-flywheel A5).
 // Thin: one procedure marshals input into `ExperienceService` and maps one refusal. Cookie-only:
 // `experience` is absent from SCOPE_MAP (middleware/dual-auth.ts), so a bearer API key fails
-// closed; pinned by rpc/__tests__/experience.test.ts.
+// closed; pinned by apps/web-api/src/__tests__/routes/experience-rpc.test.ts.
 
 /**
  * HTTP status and oRPC code per refusal. A `Record` over the refusal union, so a refusal wiring
@@ -14,7 +14,10 @@ import { os } from './context';
  */
 const REFUSAL: Record<RecordFeedbackRefusal, { code: string; status: number }> = {
   session_not_found: { code: 'NOT_FOUND', status: 404 },
+  // 404, not 403/400: an incognito session must not be confirmed to exist.
+  incognito_session: { code: 'NOT_FOUND', status: 404 },
   session_unbound: { code: 'BAD_REQUEST', status: 400 },
+  note_too_long: { code: 'BAD_REQUEST', status: 400 },
   not_assistant_message: { code: 'BAD_REQUEST', status: 400 },
 };
 
