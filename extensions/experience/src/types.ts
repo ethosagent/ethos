@@ -1,4 +1,5 @@
 // Experience flywheel contracts (plan experience-flywheel A1). Pure types; no runtime code.
+import type { Session, StoredMessage } from '@ethosagent/types';
 
 export type OutcomeSource =
   | 'goal_verdict'
@@ -107,4 +108,19 @@ export interface CorrectionRecord {
   observedAt: string;
   reversed: boolean;
   evidence: string;
+}
+
+/** What a signal source sees: one session's live messages and the window being labelled. */
+export interface SignalWindow {
+  personalityId: string;
+  session: Session;
+  messages: readonly StoredMessage[];
+  windowStart: string;
+  windowEnd: string;
+}
+
+/** The seam roadmap #2 (eval) and #3 (verifier) plug into: register another source in wiring. */
+export interface OutcomeSignalSource {
+  readonly id: string;
+  collect(w: SignalWindow): Promise<OutcomeSignal[]>;
 }

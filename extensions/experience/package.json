@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@ethosagent/safety-redact": "workspace:*",
-    "@ethosagent/sqlite": "workspace:*"
+    "@ethosagent/sqlite": "workspace:*",
+    "@ethosagent/types": "workspace:*"
   }
 }

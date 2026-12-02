@@ -6,6 +6,8 @@ export {
   labelTurns,
 } from './labeller';
 export { jaccardSets, tokenJaccard, tokenSet } from './similarity';
+export type { GoalVerdictRead } from './sources';
+export { feedbackSource, goalVerdictSource, transcriptSource, undoSource } from './sources';
 export {
   EXPERIENCE_DB_RELATIVE,
   experienceDbPath,
@@ -31,10 +33,12 @@ export type {
   LessonStats,
   OutcomeLabel,
   OutcomeSignal,
+  OutcomeSignalSource,
   OutcomeSource,
   Polarity,
   SessionOutcome,
   SessionOutcomeRow,
+  SignalWindow,
   TurnOutcome,
   TurnOutcomeKind,
 } from './types';
