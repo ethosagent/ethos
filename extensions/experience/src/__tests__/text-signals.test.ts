@@ -19,26 +19,44 @@ describe('detectors', () => {
     expect(detectReversal('no, use pnpm')).toBeNull();
   });
 
-  it('"No problem, thanks!" is approval, not correction', () => {
+  it('"No problem, thanks!" is approval and not a correction', () => {
     expect(detectCorrection('No problem, thanks!')).toBeNull();
-    expect(detectApproval('thanks!')?.confidence).toBe(APPROVAL_CONFIDENCE);
+    expect(detectApproval('No problem, thanks!')?.confidence).toBe(APPROVAL_CONFIDENCE);
   });
 
-  it('"No problem, thanks!" approval via allowlisted idiom', () => {
-    // The idiom is skipped, then the remaining clause is checked for approval.
-    expect(detectApproval('No problem, thanks!')).not.toBeNull();
+  it.each([
+    'No problem.',
+    'No worries.',
+    'no thanks.',
+    'No problem, thanks!',
+    'no idea what happened',
+    'no big deal',
+    'is there no way to do this?',
+    'there is no spoon',
+    'please use pnpm not npm',
+    'write it with a loop instead of recursion',
+    'fix my mistake in the config',
+  ])('not a correction: %s', (text) => {
+    expect(detectCorrection(text)).toBeNull();
   });
 
-  it('prose that merely mentions "no" does not match', () => {
-    expect(detectCorrection('is there no way to do this?')).toBeNull();
-    expect(detectCorrection('there is no spoon')).toBeNull();
+  it.each([
+    'No, use pnpm',
+    'nope',
+    "no that's wrong",
+    'ok, no, use pnpm',
+    'use yarn instead of npm',
+    'use pnpm instead',
+    'instead of that, run the tests',
+    'actually, use pnpm',
+    'Thanks. No, use pnpm',
+  ])('correction: %s', (text) => {
+    expect(detectCorrection(text)?.confidence).toBe(0.7);
   });
 
-  it('matches a correction clause after a comma, and "instead of" forms', () => {
-    expect(detectCorrection('ok, no, use pnpm')).not.toBeNull();
-    expect(detectCorrection('use yarn instead of npm')).not.toBeNull();
-    expect(detectCorrection('please use pnpm not npm')).not.toBeNull();
-    expect(detectCorrection('use pnpm instead')).not.toBeNull();
+  it('a sentence with both approval and correction yields both', () => {
+    expect(detectApproval('Thanks. No, use pnpm')).not.toBeNull();
+    expect(detectCorrection('Thanks. No, use pnpm')).not.toBeNull();
   });
 
   it('reversal wins over correction', () => {
@@ -46,9 +64,14 @@ describe('detectors', () => {
     expect(r?.confidence).toBe(REVERSAL_CONFIDENCE);
     expect(REVERSAL_CONFIDENCE).toBe(0.8);
     expect(detectCorrection('actually you were right, use npm')).toBeNull();
-    expect(detectReversal('ignore my last correction')).not.toBeNull();
-    expect(detectReversal('my bad')).not.toBeNull();
   });
+
+  it.each(['ignore my last correction', 'my bad', 'my mistake, use npm', 'that was right'])(
+    'reversal: %s',
+    (text) => {
+      expect(detectReversal(text)).not.toBeNull();
+    },
+  );
 
   it('"perfect, that worked" is approval', () => {
     expect(detectApproval('perfect, that worked')?.confidence).toBe(0.7);
@@ -72,6 +95,10 @@ describe('correctionKey', () => {
     expect(correctionKey('No, use pnpm!')).toBe(correctionKey('use pnpm no'));
     expect(correctionKey('No, use pnpm!')).toMatch(/^[0-9a-f]{12}$/);
     expect(correctionKey('no, use pnpm')).not.toBe(correctionKey('no, use npm'));
+  });
+
+  it('key format is stable (stopword list is a storage contract)', () => {
+    expect(correctionKey('no, use pnpm')).toBe('97b3983ea9f8');
   });
 });
 

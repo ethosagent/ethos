@@ -13,33 +13,44 @@ export const REVERSAL_CONFIDENCE = 0.8;
 
 const EVIDENCE_MAX = 200;
 
-/** Courtesy idioms that start with "no" but are not corrections (preflight M1). */
-const NO_IDIOMS: readonly string[] = ['no problem', 'no worries', 'no thanks', 'no rush'];
-
-const CORRECTION_CLAUSE =
-  /^(no|nope|wrong|that's (not|wrong)|not quite|don't|do not|stop|i said|actually,? (use|it's|do))\b/;
-const CORRECTION_ANYWHERE = [/\buse (\S+) (instead|not)\b/, /\binstead of\b/];
+// Every pattern is anchored at the start of a clause (D-7: precision over recall).
+const CORRECTION_CLAUSE = [
+  /^(no|nope)$/,
+  /^(no|nope) (that's|that is|it's|it is|wrong|not|don't|do not|use|stop|i said)\b/,
+  /^(wrong|that's (not|wrong)|not quite|don't|do not|stop|i said|actually,? (use|it's|do))\b/,
+  /^use \S+ (instead|not)\b/,
+  /^instead of\b/,
+];
 const APPROVAL_CLAUSE = /^(thanks|thank you|perfect|great|works|that worked|lgtm|nice)\b/;
-const REVERSAL_PATTERNS = [
-  /\b(actually )?(you were|that was) right\b/,
-  /\bignore (my|that) (last|correction)\b/,
-  /\bmy (bad|mistake)\b/,
+const REVERSAL_CLAUSE = [
+  /^(actually )?(you were|that was) right\b/,
+  /^ignore (my|that) (last|correction)\b/,
+  /^my (bad|mistake)\b/,
 ];
 
-/** Message start, plus each clause that follows a comma. */
-function clauses(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[’‘]/g, "'")
-    .split(',')
-    .map((c) => c.trim())
-    .filter((c) => c.length > 0);
+interface Analysis {
+  reversal: boolean;
+  correction: boolean;
+  approval: boolean;
 }
 
-function startsWithIdiom(clause: string): boolean {
-  return NO_IDIOMS.some(
-    (i) => clause === i || clause.startsWith(`${i} `) || clause.startsWith(`${i}!`),
-  );
+/** Normalise once, split into clauses once, test every pattern family. */
+function analyse(userText: string): Analysis {
+  const clauses = userText
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\bactually,\s*/g, 'actually ')
+    .split(/[,.;!?\n]+/)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+  const any = (ps: readonly RegExp[]) => clauses.some((c) => ps.some((p) => p.test(c)));
+  const reversal = any(REVERSAL_CLAUSE);
+  return {
+    reversal,
+    // A reversal neutralises a correction in the same message.
+    correction: !reversal && any(CORRECTION_CLAUSE),
+    approval: any([APPROVAL_CLAUSE]),
+  };
 }
 
 function evidenceOf(text: string): string {
@@ -47,18 +58,12 @@ function evidenceOf(text: string): string {
 }
 
 export function detectReversal(userText: string): TextSignalMatch | null {
-  const lower = userText.toLowerCase();
-  if (!REVERSAL_PATTERNS.some((p) => p.test(lower))) return null;
+  if (!analyse(userText).reversal) return null;
   return { confidence: REVERSAL_CONFIDENCE, evidence: evidenceOf(userText) };
 }
 
 export function detectCorrection(userText: string): (TextSignalMatch & { key: string }) | null {
-  if (detectReversal(userText)) return null;
-  const lower = userText.toLowerCase().replace(/[’‘]/g, "'");
-  const hit =
-    clauses(userText).some((c) => !startsWithIdiom(c) && CORRECTION_CLAUSE.test(c)) ||
-    CORRECTION_ANYWHERE.some((p) => p.test(lower));
-  if (!hit) return null;
+  if (!analyse(userText).correction) return null;
   return {
     confidence: CORRECTION_CONFIDENCE,
     evidence: evidenceOf(userText),
@@ -67,7 +72,7 @@ export function detectCorrection(userText: string): (TextSignalMatch & { key: st
 }
 
 export function detectApproval(userText: string): TextSignalMatch | null {
-  if (!clauses(userText).some((c) => APPROVAL_CLAUSE.test(c))) return null;
+  if (!analyse(userText).approval) return null;
   return { confidence: APPROVAL_CONFIDENCE, evidence: evidenceOf(userText) };
 }
 

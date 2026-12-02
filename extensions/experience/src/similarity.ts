@@ -1,3 +1,7 @@
+/**
+ * Key-format contract: correctionKey hashes tokens filtered by this list, so
+ * changing it changes every stored correction key. Pinned in text-signals.test.ts.
+ */
 const STOPWORDS: ReadonlySet<string> = new Set([
   'a',
   'an',
@@ -31,12 +35,15 @@ export function tokenSet(text: string): ReadonlySet<string> {
   return new Set(tokens);
 }
 
-/** Token Jaccard similarity in [0, 1]. Two empty sets score 0. */
-export function tokenJaccard(a: string, b: string): number {
-  const sa = tokenSet(a);
-  const sb = tokenSet(b);
-  if (sa.size === 0 && sb.size === 0) return 0;
+/** Jaccard similarity of two token sets in [0, 1]. Two empty sets score 0. */
+export function jaccardSets(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  if (a.size === 0 && b.size === 0) return 0;
   let inter = 0;
-  for (const t of sa) if (sb.has(t)) inter += 1;
-  return inter / (sa.size + sb.size - inter);
+  for (const t of a) if (b.has(t)) inter += 1;
+  return inter / (a.size + b.size - inter);
+}
+
+/** Token Jaccard similarity in [0, 1]. */
+export function tokenJaccard(a: string, b: string): number {
+  return jaccardSets(tokenSet(a), tokenSet(b));
 }

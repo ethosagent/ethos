@@ -1,4 +1,4 @@
-export { tokenJaccard, tokenSet } from './similarity';
+export { jaccardSets, tokenJaccard, tokenSet } from './similarity';
 export {
   EXPERIENCE_DB_RELATIVE,
   experienceDbPath,
