@@ -1,0 +1,24 @@
+# ethos-eval-canary: 8c1f4e2a9b07d6c3
+schemaVersion: 1
+id: engineer/bugfix/gen-sign-error-js-2
+personality: engineer
+category: bugfix
+difficulty: medium
+input:
+  prompt: |
+    neg is identity (sign error variant 2). Fix lib/sign.js.
+env:
+  image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  network: none
+  memoryMb: 1024
+  cpu: 1
+  timeoutSec: 600
+checker:
+  kind: command
+  run: npm test
+  timeoutSec: 120
+budget:
+  maxCostUsd: 0.6
+  maxToolCalls: 60
+source:
+  kind: templated

@@ -1,0 +1,24 @@
+# ethos-eval-canary: 8c1f4e2a9b07d6c3
+schemaVersion: 1
+id: engineer/bugfix/gen-wrong-comparison-py-3
+personality: engineer
+category: bugfix
+difficulty: easy
+input:
+  prompt: |
+    in_range excludes endpoints (variant 3). Fix lib/cmp.py.
+env:
+  image: ethosagent/eval-python312@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  network: none
+  memoryMb: 1024
+  cpu: 1
+  timeoutSec: 600
+checker:
+  kind: command
+  run: python3 -m unittest discover -s test -p 'test_*.py'
+  timeoutSec: 120
+budget:
+  maxCostUsd: 0.6
+  maxToolCalls: 60
+source:
+  kind: templated
