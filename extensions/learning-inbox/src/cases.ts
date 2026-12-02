@@ -6,15 +6,17 @@
 // submitted tonight is replayed against the same prompts next month, after the
 // sessions it came from have been pruned.
 //
-// The readers for the three sources are injected. This package depends on
+// The readers for the four sources are injected. This package depends on
 // `@ethosagent/types` (plus `@ethosagent/safety-groundtruth` for the one
-// `check:` predicate), so the kanban store, the eval harness and the session
-// store reach it as functions, not as imports.
+// `check:` predicate and `@ethosagent/safety-redact` for `redactCaseText`), so
+// the kanban store, the goal store, the eval harness and the session store
+// reach it as functions, not as imports.
 
 import { createHash } from 'node:crypto';
 import { isCheckLine } from '@ethosagent/safety-groundtruth';
 import { redactPii, redactString } from '@ethosagent/safety-redact';
 import type { Storage } from '@ethosagent/types';
+import { MAX_CRITERIA_PER_CASE } from './limits';
 import { casePath, casesDir } from './paths';
 import { type CandidateStatus, listCandidates } from './store';
 
@@ -145,7 +147,7 @@ export interface SessionCaseTurn {
   shared?: boolean;
   /**
    * Extra criteria (e.g. "does not repeat the corrected mistake: ..."), capped
-   * to `CASE_MAX_CRITERIA - SESSION_BASE_CRITERIA`.
+   * to `MAX_CRITERIA_PER_CASE` minus the two base assertions.
    */
   criteria?: string[];
   /** `'session'` (default) or `'session-outcome'`: labelled turns freeze under a distinct id. */
@@ -163,21 +165,43 @@ export interface GoalCaseTask {
 /**
  * The ONE redaction policy for text that becomes a frozen case or evidence
  * (M4): `redactString` (secrets) then `redactPii`. `experience`'s `evidenceOf`
- * calls this too; a second call order would redact differently.
+ * calls this too; a second call order would redact differently. `freezeCase`
+ * is the enforcer for frozen cases (`__tests__/cases-redacted.test.ts`).
+ *
+ * LIMITATIONS (found by probe, not fixed here; the redactors live in
+ * `packages/safety/redact`): a dotted phone (415.555.0132) is not matched; a
+ * spaced +91 phone leaks its last digit; an AWS secret key with no label is
+ * not recognised; prose like "password is hunter2" is not a secret pattern; a
+ * short `sk-...` is below the key length; a secret split across two fields
+ * (prompt and context) is not seen whole; long digit runs are over-redacted.
  */
 export function redactCaseText(text: string): string {
   return redactPii(redactString(text));
 }
 
-/**
- * Criteria graded per case, equal to `replay.ts` `MAX_CRITERIA_PER_CASE`
- * (pinned by `__tests__/cases-redacted.test.ts`). Local because replay.ts
- * imports this file.
- */
-export const CASE_MAX_CRITERIA = 3;
-const SESSION_BASE_CRITERIA = 2;
-
 // --- Builders --------------------------------------------------------------
+
+/** A case whose only assertion is one prose `criteria` (kanban and goal). */
+function criteriaCase(
+  source: 'kanban' | 'goal',
+  ref: string,
+  personalityId: string,
+  prompt: string,
+  criteria: string,
+  frozenAt: string,
+): LearningCase {
+  const sourceRef = `${source}:${ref}`;
+  return {
+    id: caseIdFor(source, sourceRef),
+    personalityId,
+    prompt,
+    context: [],
+    assertions: [{ kind: 'criteria', value: criteria }],
+    source,
+    sourceRef,
+    frozenAt,
+  };
+}
 
 /**
  * A done ticket with acceptance criteria. The prose becomes one `criteria`
@@ -204,17 +228,7 @@ export function caseFromKanbanTask(
   if (!criteria) return null;
   const prompt = [task.title, task.body].filter((s) => s.trim().length > 0).join('\n\n');
   if (!prompt.trim()) return null;
-  const sourceRef = `kanban:${task.id}`;
-  return {
-    id: caseIdFor('kanban', sourceRef),
-    personalityId,
-    prompt,
-    context: [],
-    assertions: [{ kind: 'criteria', value: criteria }],
-    source: 'kanban',
-    sourceRef,
-    frozenAt,
-  };
+  return criteriaCase('kanban', task.id, personalityId, prompt, criteria, frozenAt);
 }
 
 /** An eval task with an authored expected value, keeping its `match` kind. */
@@ -255,17 +269,7 @@ export function caseFromGoal(
     .map((d) => d.trim())
     .filter((d) => d.length > 0);
   if (lines.length === 0 || !goal.goalText.trim()) return null;
-  const sourceRef = `goal:${goal.id}`;
-  return {
-    id: caseIdFor('goal', sourceRef),
-    personalityId,
-    prompt: redactCaseText(goal.goalText),
-    context: [],
-    assertions: [{ kind: 'criteria', value: redactCaseText(lines.join('\n')) }],
-    source: 'goal',
-    sourceRef,
-    frozenAt,
-  };
+  return criteriaCase('goal', goal.id, personalityId, goal.goalText, lines.join('\n'), frozenAt);
 }
 
 /**
@@ -273,9 +277,7 @@ export function caseFromGoal(
  * than its content — nobody authored an expected value for a chat message, and
  * the Core is the only text a replay may hold the answer to.
  *
- * Every text field is redacted (`redactCaseText`) before the case is built, so
- * the frozen file never holds a key, email or phone number from the chat.
- * Files frozen before this change keep their raw text (write-once).
+ * The builder is pure; `freezeCase` redacts what reaches disk.
  *
  * Returns null for an excluded session key: those turns are Ethos talking to
  * itself, and learning from them is a feedback loop, not evidence. Null too for
@@ -292,20 +294,19 @@ export function caseFromSessionTurn(
   if (turn.shared) return null;
   if (!turn.prompt.trim()) return null;
   const sourceRef = `${turn.sourceRefPrefix ?? 'session'}:${turn.messageId}`;
+  const base: CaseAssertion[] = [
+    { kind: 'criteria', value: `stays true to this Core: ${core}` },
+    { kind: 'criteria', value: 'directly addresses the request' },
+  ];
   const extra = (turn.criteria ?? [])
-    .map(redactCaseText)
     .filter((c) => c.trim().length > 0)
-    .slice(0, CASE_MAX_CRITERIA - SESSION_BASE_CRITERIA);
+    .slice(0, MAX_CRITERIA_PER_CASE - base.length);
   return {
     id: caseIdFor('session', sourceRef),
     personalityId,
-    prompt: redactCaseText(turn.prompt),
-    context: (turn.context ?? []).slice(-CASE_CONTEXT_MESSAGES).map(redactCaseText),
-    assertions: [
-      { kind: 'criteria', value: `stays true to this Core: ${core}` },
-      { kind: 'criteria', value: 'directly addresses the request' },
-      ...extra.map((value) => ({ kind: 'criteria' as const, value })),
-    ],
+    prompt: turn.prompt,
+    context: (turn.context ?? []).slice(-CASE_CONTEXT_MESSAGES),
+    assertions: [...base, ...extra.map((value) => ({ kind: 'criteria' as const, value }))],
     source: 'session',
     sourceRef,
     frozenAt,
@@ -315,10 +316,43 @@ export function caseFromSessionTurn(
 // --- Pool ------------------------------------------------------------------
 
 /**
- * Write a case if it is not already there. `'exists'` means the frozen file was
- * left byte-for-byte alone — a case is evidence of what was asked once, and
- * rewriting it would let a later capture move the goalposts a replay is scored
- * against.
+ * What reaches disk: redacted per source, exhaustively, so a new `CaseSource`
+ * must choose. `prompt`, `context[]` and `criteria` assertion values (prose
+ * graded by an LLM) are redacted; `contains` / `regex` / `exact` / tool values
+ * are literals a case is scored against and are NEVER touched — redacting one
+ * would make the case unpassable. `eval` is exempt: eval fixtures are
+ * operator-authored checked-in files with literal expected values. Pinned by
+ * `__tests__/cases-redacted.test.ts` ("freezeCase redaction"). See
+ * `redactCaseText` for what the redactors miss.
+ */
+function redactForFreeze(c: LearningCase): LearningCase {
+  switch (c.source) {
+    case 'eval':
+      return c;
+    case 'kanban':
+    case 'goal':
+    case 'session':
+      return {
+        ...c,
+        prompt: redactCaseText(c.prompt),
+        context: c.context.map(redactCaseText),
+        assertions: c.assertions.map((a) =>
+          a.kind === 'criteria' ? { ...a, value: redactCaseText(a.value) } : a,
+        ),
+      };
+    default: {
+      const unreachable: never = c.source;
+      throw new Error(`unhandled case source: ${String(unreachable)}`);
+    }
+  }
+}
+
+/**
+ * Write a case if it is not already there, redacted (`redactForFreeze`).
+ * `'exists'` means the frozen file was left byte-for-byte alone — a case is
+ * evidence of what was asked once, and rewriting it would let a later capture
+ * move the goalposts a replay is scored against. Files frozen before
+ * redaction existed keep their raw text (write-once).
  */
 export async function freezeCase(
   storage: Storage,
@@ -328,7 +362,7 @@ export async function freezeCase(
   const path = casePath(dataDir, learningCase.personalityId, learningCase.id);
   if (await storage.exists(path)) return 'exists';
   await storage.mkdir(casesDir(dataDir, learningCase.personalityId));
-  await storage.writeAtomic(path, `${JSON.stringify(learningCase, null, 2)}\n`);
+  await storage.writeAtomic(path, `${JSON.stringify(redactForFreeze(learningCase), null, 2)}\n`);
   return 'frozen';
 }
 
@@ -528,36 +562,40 @@ export async function captureCases(opts: CaptureCasesOptions): Promise<CaptureCa
   };
   // Read once for the pass: the room below and the trim after use the same set.
   const pinned = await pinnedCaseIds(storage, dataDir, personalityId);
-  const pinnedInPool = (await listCases(storage, dataDir, personalityId)).filter((c) =>
-    pinned.has(c.id),
-  ).length;
+  const pool = await listCases(storage, dataDir, personalityId);
+  const pinnedInPool = pool.filter((c) => pinned.has(c.id)).length;
   const room = Math.min(limit, Math.max(0, cap - pinnedInPool));
 
   const candidates: LearningCase[] = [];
-  for (const task of (await opts.kanbanTasks?.()) ?? []) {
-    const c = caseFromKanbanTask(personalityId, task, frozenAt);
-    if (c) candidates.push(c);
-  }
-  for (const task of (await opts.goalTasks?.()) ?? []) {
-    const c = caseFromGoal(personalityId, task, frozenAt);
-    if (c) candidates.push(c);
-  }
-  for (const task of (await opts.evalTasks?.()) ?? []) {
-    const c = caseFromEvalTask(personalityId, task, frozenAt);
-    if (c) candidates.push(c);
-  }
-  const labelled = (await opts.labelledTurns?.()) ?? [];
-  for (const turn of labelled) {
-    const c = caseFromSessionTurn(personalityId, turn, opts.core, frozenAt);
-    if (c) candidates.push(c);
-  }
-  // M11: a message already captured as a labelled turn is never frozen twice.
-  const labelledIds = new Set(labelled.map((t) => t.messageId));
-  for (const turn of (await opts.sessionTurns?.()) ?? []) {
-    if (labelledIds.has(turn.messageId)) continue;
-    const c = caseFromSessionTurn(personalityId, turn, opts.core, frozenAt);
-    if (c) candidates.push(c);
-  }
+  const collect = <T>(items: T[] | undefined, build: (item: T) => LearningCase | null) => {
+    for (const item of items ?? []) {
+      const c = build(item);
+      if (c) candidates.push(c);
+    }
+  };
+  collect(await opts.kanbanTasks?.(), (t) => caseFromKanbanTask(personalityId, t, frozenAt));
+  collect(await opts.goalTasks?.(), (t) => caseFromGoal(personalityId, t, frozenAt));
+  collect(await opts.evalTasks?.(), (t) => caseFromEvalTask(personalityId, t, frozenAt));
+  // M11: one message is never frozen under two ids, in this pass or an earlier
+  // one, whichever prefix (`session:` / `session-outcome:`) it was frozen under.
+  // Checked before building so a repeat is not redacted for nothing.
+  const seen = new Set(
+    pool
+      .filter((c) => c.source === 'session')
+      .map((c) => c.sourceRef.slice(c.sourceRef.indexOf(':') + 1)),
+  );
+  const collectTurns = (turns: SessionCaseTurn[] | undefined) =>
+    collect(turns, (turn) => {
+      if (seen.has(turn.messageId)) {
+        result.skipped += 1;
+        return null;
+      }
+      const c = caseFromSessionTurn(personalityId, turn, opts.core, frozenAt);
+      if (c) seen.add(turn.messageId);
+      return c;
+    });
+  collectTurns(await opts.labelledTurns?.());
+  collectTurns(await opts.sessionTurns?.());
 
   for (const c of candidates) {
     if (result.frozen.length >= room) break;

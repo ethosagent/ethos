@@ -52,6 +52,7 @@ import {
   readCase,
   type SessionCaseTurn,
 } from './cases';
+import { MAX_CRITERIA_PER_CASE } from './limits';
 import type { OverlayShadow } from './overlay-storage';
 import {
   type CandidateStatus,
@@ -82,7 +83,7 @@ export const REPLAY_DRY_RUN_MAX_TOOL_CALLS = 8;
  * candidate at most. `selectReplayCases` is the enforcer: a case with more
  * criteria than this is skipped, not partly graded.
  */
-export const MAX_CRITERIA_PER_CASE = 3;
+export { MAX_CRITERIA_PER_CASE };
 
 /** Printed on every scorecard (L-D4). */
 export const REPLAY_LIMITATIONS: readonly string[] = [

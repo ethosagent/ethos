@@ -3,16 +3,17 @@
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  CASE_MAX_CRITERIA,
   captureCases,
+  caseFromEvalTask,
   caseFromGoal,
+  caseFromKanbanTask,
   caseFromSessionTurn,
   freezeCase,
   listCases,
   redactCaseText,
 } from '../cases';
+import { MAX_CRITERIA_PER_CASE } from '../limits';
 import { casePath } from '../paths';
-import { MAX_CRITERIA_PER_CASE } from '../replay';
 
 const DATA = '/ethos';
 const PID = 'researcher';
@@ -20,7 +21,7 @@ const CORE = 'I am precise and I cite.';
 const AT = '2026-09-12T00:00:00.000Z';
 
 const SECRETS = [
-  'sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789',
+  `sk-ant-api03-${'AbCdEfGhIj0123456789'.repeat(5)}`,
   'AKIAIOSFODNN7EXAMPLE',
   'jane@example.com',
   '415-555-0132',
@@ -86,7 +87,6 @@ describe('labelled turns', () => {
   });
 
   it('caps criteria so the total never exceeds MAX_CRITERIA_PER_CASE', () => {
-    expect(CASE_MAX_CRITERIA).toBe(MAX_CRITERIA_PER_CASE);
     const c = caseFromSessionTurn(
       PID,
       { sessionKey: 'k', messageId: 'm', prompt: 'p', criteria: ['a', 'b', 'c'] },
@@ -157,5 +157,66 @@ describe('captureCases order', () => {
       'session-outcome:m1',
       'session:m2',
     ]);
+  });
+});
+
+describe('freezeCase redaction (AA2)', () => {
+  const dirty = `${SECRETS[1]} ${SECRETS[2]} ${SECRETS[0]}`;
+
+  it('redacts a kanban case but leaves literal assertion values alone', async () => {
+    const c = caseFromKanbanTask(
+      PID,
+      { id: 'k1', title: `t ${dirty}`, body: 'b', acceptanceCriteria: `crit ${dirty}` },
+      AT,
+    );
+    if (!c) throw new Error('no case');
+    c.assertions.push({ kind: 'contains', value: SECRETS[2] ?? '' });
+    await freezeCase(storage, DATA, c);
+    const frozen = JSON.parse((await storage.read(casePath(DATA, PID, c.id))) ?? '{}');
+    const raw = JSON.stringify({ ...frozen, assertions: frozen.assertions.slice(0, 1) });
+    for (const s of SECRETS.slice(0, 3)) expect(raw).not.toContain(s);
+    expect(frozen.assertions[1]).toEqual({ kind: 'contains', value: SECRETS[2] });
+  });
+
+  it('freezes an eval case byte-identical', async () => {
+    const c = caseFromEvalTask(
+      PID,
+      { id: 'e', prompt: dirty, expected: dirty, match: 'exact' },
+      AT,
+    );
+    if (!c) throw new Error('no case');
+    await freezeCase(storage, DATA, c);
+    expect(await storage.read(casePath(DATA, PID, c.id))).toBe(`${JSON.stringify(c, null, 2)}\n`);
+  });
+});
+
+describe('captureCases across passes (AA3)', () => {
+  const run = (o: { labelled?: boolean; session?: boolean }) =>
+    captureCases({
+      storage,
+      dataDir: DATA,
+      personalityId: PID,
+      core: CORE,
+      now: () => Date.parse(AT),
+      labelledTurns: async () =>
+        o.labelled
+          ? [{ sessionKey: 'k', messageId: 'm1', prompt: 'p', sourceRefPrefix: 'session-outcome' }]
+          : [],
+      sessionTurns: async () =>
+        o.session ? [{ sessionKey: 'k', messageId: 'm1', prompt: 'p' }] : [],
+    });
+
+  it('labelled night 1, generic night 2: one case', async () => {
+    await run({ labelled: true });
+    const r = await run({ session: true });
+    expect(r.frozen).toEqual([]);
+    expect(await listCases(storage, DATA, PID)).toHaveLength(1);
+  });
+
+  it('generic night 1, labelled night 2: one case', async () => {
+    await run({ session: true });
+    const r = await run({ labelled: true });
+    expect(r.frozen).toEqual([]);
+    expect(await listCases(storage, DATA, PID)).toHaveLength(1);
   });
 });
