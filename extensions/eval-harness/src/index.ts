@@ -1,3 +1,9 @@
+export type {
+  AttemptArtefact,
+  PublicGradeExecResult,
+  PublicGradeSandbox,
+  PublicSuiteAdapter,
+} from './adapters/types';
 export {
   type CheckerContext,
   type CheckerResult,
@@ -27,6 +33,11 @@ export {
   type ToolCallExpectation,
   toolCalledScorer,
 } from './dry-run-plan';
+export {
+  learningTasks,
+  type TrainingAttemptRow,
+  trainingRows,
+} from './learning-export';
 export {
   aggregateByCategory,
   type CategoryStat,

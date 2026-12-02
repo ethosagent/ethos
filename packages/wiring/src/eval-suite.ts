@@ -3,7 +3,7 @@
 
 import { createHash } from 'node:crypto';
 import { dirname, join, relative } from 'node:path';
-import type { LoadedTask } from '@ethosagent/eval-harness';
+import { type LoadedTask, type TrainingAttemptRow, trainingRows } from '@ethosagent/eval-harness';
 import type { Logger, Storage } from '@ethosagent/types';
 import { type CreateAgentLoopResult, createAgentLoop, type WiringConfig } from './index';
 
@@ -180,6 +180,18 @@ export async function prepareEvalHome(
     personalityHash: snap.hash,
     dispose,
   };
+}
+
+export interface TrainingAttemptReader {
+  attempts(runId: string): TrainingAttemptRow[];
+}
+
+/** Returns train, non-public attempt rows; throws on held-out or public (D8.1). */
+export function exportTrainingRecords(
+  runId: string,
+  reader: TrainingAttemptReader,
+): TrainingAttemptRow[] {
+  return trainingRows(reader.attempts(runId));
 }
 
 export async function createEvalLoop(
