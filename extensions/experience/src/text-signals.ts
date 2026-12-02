@@ -16,12 +16,15 @@ const EVIDENCE_MAX = 200;
 // Every pattern is anchored at the start of a clause (D-7: precision over recall).
 const CORRECTION_CLAUSE = [
   /^(no|nope)$/,
-  /^(no|nope) (that's|that is|it's|it is|wrong|not|don't|do not|use|stop|i said)\b/,
+  /^(no|nope)\s*[-\u2013\u2014:]/,
+  /^(no|nope) (that's|that is|it's|it is) (not|wrong|broken|incorrect)\b/,
+  /^(no|nope) it should be\b/,
+  /^(no|nope) (wrong|not|don't|do not|use|stop|i said)\b/,
   /^(wrong|that's (not|wrong)|not quite|don't|do not|stop|i said|actually,? (use|it's|do))\b/,
   /^use \S+ (instead|not)\b/,
   /^instead of\b/,
 ];
-const APPROVAL_CLAUSE = /^(thanks|thank you|perfect|great|works|that worked|lgtm|nice)\b/;
+const APPROVAL_CLAUSE = [/^(thanks|thank you|perfect|great|works|that worked|lgtm|nice)\b/];
 const REVERSAL_CLAUSE = [
   /^(actually )?(you were|that was) right\b/,
   /^ignore (my|that) (last|correction)\b/,
@@ -32,6 +35,12 @@ interface Analysis {
   reversal: boolean;
   correction: boolean;
   approval: boolean;
+}
+
+export interface TextSignals {
+  correction: (TextSignalMatch & { key: string }) | null;
+  approval: TextSignalMatch | null;
+  reversal: TextSignalMatch | null;
 }
 
 /** Normalise once, split into clauses once, test every pattern family. */
@@ -49,7 +58,7 @@ function analyse(userText: string): Analysis {
     reversal,
     // A reversal neutralises a correction in the same message.
     correction: !reversal && any(CORRECTION_CLAUSE),
-    approval: any([APPROVAL_CLAUSE]),
+    approval: any(APPROVAL_CLAUSE),
   };
 }
 
@@ -57,23 +66,29 @@ function evidenceOf(text: string): string {
   return redactPii(redactString(text)).slice(0, EVIDENCE_MAX);
 }
 
-export function detectReversal(userText: string): TextSignalMatch | null {
-  if (!analyse(userText).reversal) return null;
-  return { confidence: REVERSAL_CONFIDENCE, evidence: evidenceOf(userText) };
-}
-
-export function detectCorrection(userText: string): (TextSignalMatch & { key: string }) | null {
-  if (!analyse(userText).correction) return null;
+/** All three detectors in one pass over the message. */
+export function detectAll(userText: string): TextSignals {
+  const a = analyse(userText);
+  const evidence = a.reversal || a.correction || a.approval ? evidenceOf(userText) : '';
   return {
-    confidence: CORRECTION_CONFIDENCE,
-    evidence: evidenceOf(userText),
-    key: correctionKey(userText),
+    reversal: a.reversal ? { confidence: REVERSAL_CONFIDENCE, evidence } : null,
+    correction: a.correction
+      ? { confidence: CORRECTION_CONFIDENCE, evidence, key: correctionKey(userText) }
+      : null,
+    approval: a.approval ? { confidence: APPROVAL_CONFIDENCE, evidence } : null,
   };
 }
 
+export function detectReversal(userText: string): TextSignalMatch | null {
+  return detectAll(userText).reversal;
+}
+
+export function detectCorrection(userText: string): (TextSignalMatch & { key: string }) | null {
+  return detectAll(userText).correction;
+}
+
 export function detectApproval(userText: string): TextSignalMatch | null {
-  if (!analyse(userText).approval) return null;
-  return { confidence: APPROVAL_CONFIDENCE, evidence: evidenceOf(userText) };
+  return detectAll(userText).approval;
 }
 
 /** Lowercase, strip punctuation and stopwords, sort unique tokens, join by ' '; sha256[:12]. */

@@ -5,11 +5,12 @@ export {
   labelId,
   SQLiteExperienceStore,
 } from './store';
-export type { TextSignalMatch } from './text-signals';
+export type { TextSignalMatch, TextSignals } from './text-signals';
 export {
   APPROVAL_CONFIDENCE,
   CORRECTION_CONFIDENCE,
   correctionKey,
+  detectAll,
   detectApproval,
   detectCorrection,
   detectReversal,

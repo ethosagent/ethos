@@ -4,6 +4,7 @@ import {
   APPROVAL_CONFIDENCE,
   CORRECTION_CONFIDENCE,
   correctionKey,
+  detectAll,
   detectApproval,
   detectCorrection,
   detectReversal,
@@ -35,6 +36,9 @@ describe('detectors', () => {
     'there is no spoon',
     'please use pnpm not npm',
     'write it with a loop instead of recursion',
+    "no that's fine",
+    "No that's great",
+    "no it's fine, thanks",
     'fix my mistake in the config',
   ])('not a correction: %s', (text) => {
     expect(detectCorrection(text)).toBeNull();
@@ -43,6 +47,13 @@ describe('detectors', () => {
   it.each([
     'No, use pnpm',
     'nope',
+    "no it's not right",
+    'No - use pnpm',
+    "No \u2014 that's wrong",
+    'no: use pnpm',
+    'No - wrong file',
+    'no it should be pnpm',
+    'pre-commit, no it should be pnpm',
     "no that's wrong",
     'ok, no, use pnpm',
     'use yarn instead of npm',
@@ -87,6 +98,15 @@ describe('detectors', () => {
     expect(detectApproval('thanks, mail me at bob@example.com')?.evidence).not.toContain(
       'bob@example.com',
     );
+  });
+});
+
+describe('detectAll', () => {
+  it('returns all three signals from one pass', () => {
+    const all = detectAll('Thanks. No, use pnpm');
+    expect(all.approval).not.toBeNull();
+    expect(all.correction?.key).toBe(correctionKey('Thanks. No, use pnpm'));
+    expect(all.reversal).toBeNull();
   });
 });
 
