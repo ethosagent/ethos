@@ -5,6 +5,8 @@ export {
   labelSession,
   labelTurns,
 } from './labeller';
+export type { MinedTurn } from './miner';
+export { MINABLE_OUTCOMES, minedCaseTurns } from './miner';
 export { jaccardSets, tokenJaccard, tokenSet } from './similarity';
 export type { FeedbackRead, FeedbackReadRow, GoalVerdictRead, UndoRead } from './sources';
 export { feedbackSource, goalVerdictSource, transcriptSource, undoSource } from './sources';

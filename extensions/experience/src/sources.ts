@@ -36,12 +36,12 @@ export type GoalVerdictRead = (
 ) => Promise<{ attempt: GoalAttempt; goalStatus: GoalStatus } | null>;
 
 /** A turn opens at a user row and holds every row up to the next user row. */
-interface Turn {
+export interface Turn {
   user: StoredMessage;
   rows: StoredMessage[];
 }
 
-function segmentTurns(messages: readonly StoredMessage[]): Turn[] {
+export function segmentTurns(messages: readonly StoredMessage[]): Turn[] {
   const users = messages.flatMap((m, i) => (m.role === 'user' ? [{ m, i }] : []));
   return users.map(({ m, i }, k) => ({
     user: m,
