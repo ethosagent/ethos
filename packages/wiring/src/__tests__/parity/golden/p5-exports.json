@@ -3195,7 +3195,9 @@
     "exports": {
       "DockerSandbox": "value",
       "ExecResult": "type",
-      "RunOptions": "type"
+      "RunOptions": "type",
+      "SandboxMount": "type",
+      "buildRunArgs": "value"
     }
   },
   "@ethosagent/sdk": {

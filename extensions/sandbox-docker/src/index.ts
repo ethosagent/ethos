@@ -10,6 +10,12 @@ export interface ExecResult {
   exitCode: number;
 }
 
+export interface SandboxMount {
+  hostPath: string;
+  containerPath: string;
+  mode: 'ro' | 'rw';
+}
+
 export interface RunOptions {
   stdin?: string;
   timeoutMs?: number;
@@ -19,6 +25,74 @@ export interface RunOptions {
   /** `--cpus` quota. Default 2, matching the previous hardcoded value. */
   cpu?: number;
   signal?: AbortSignal;
+  mounts?: SandboxMount[];
+  workdir?: string;
+  requireDigest?: boolean;
+}
+
+const DIGEST_PINNED_IMAGE = /@sha256:[a-f0-9]{64}$/i;
+
+function assertMountHostPath(hostPath: string): void {
+  if (hostPath.includes(':') || hostPath.includes('\n') || hostPath.includes('\r')) {
+    throw new Error(`Invalid mount hostPath: ${JSON.stringify(hostPath)}`);
+  }
+}
+
+function assertDigestPinned(image: string): void {
+  if (!DIGEST_PINNED_IMAGE.test(image)) {
+    throw new Error(
+      `Image must be pinned by digest (…@sha256:<64 hex>), got: ${JSON.stringify(image)}`,
+    );
+  }
+}
+
+export function buildRunArgs(
+  image: string,
+  cmd: string[],
+  opts: RunOptions,
+  containerName: string,
+): string[] {
+  const {
+    stdin,
+    env = [],
+    networkMode = 'none',
+    memoryMb = 256,
+    cpu = 2,
+    mounts = [],
+    workdir,
+    requireDigest = false,
+  } = opts;
+
+  if (requireDigest) {
+    assertDigestPinned(image);
+  }
+
+  for (const mount of mounts) {
+    assertMountHostPath(mount.hostPath);
+  }
+
+  const args = ['docker', 'run', '--rm'];
+  args.push('--name', containerName);
+  if (stdin !== undefined) args.push('-i');
+  args.push('--network', networkMode);
+  args.push(`--memory=${memoryMb}m`);
+  args.push('--memory-swap', `${memoryMb}m`); // disable swap
+  args.push('--cpus', String(cpu));
+  args.push('--pids-limit', '256');
+  args.push('--cap-drop', 'ALL'); // drop all Linux capabilities
+  args.push('--security-opt', 'no-new-privileges');
+  for (const e of env) {
+    args.push('-e', e);
+  }
+  for (const mount of mounts) {
+    args.push('-v', `${mount.hostPath}:${mount.containerPath}:${mount.mode}`);
+  }
+  if (workdir !== undefined) {
+    args.push('--workdir', workdir);
+  }
+  args.push('--', image, ...cmd);
+
+  return args;
 }
 
 // ---------------------------------------------------------------------------
@@ -46,32 +120,11 @@ export class DockerSandbox {
       return { stdout: '', stderr: 'Docker not available', exitCode: 1 };
     }
 
-    const {
-      stdin,
-      timeoutMs = 30_000,
-      env = [],
-      networkMode = 'none',
-      memoryMb = 256,
-      cpu = 2,
-      signal,
-    } = opts;
+    const { stdin, timeoutMs = 30_000, signal } = opts;
 
     const containerName = `ethos-sandbox-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-    const args = ['docker', 'run', '--rm'];
-    args.push('--name', containerName);
-    if (stdin !== undefined) args.push('-i');
-    args.push('--network', networkMode);
-    args.push(`--memory=${memoryMb}m`);
-    args.push('--memory-swap', `${memoryMb}m`); // disable swap
-    args.push('--cpus', String(cpu));
-    args.push('--pids-limit', '256');
-    args.push('--cap-drop', 'ALL'); // drop all Linux capabilities
-    args.push('--security-opt', 'no-new-privileges');
-    for (const e of env) {
-      args.push('-e', e);
-    }
-    args.push('--', image, ...cmd);
+    const args = buildRunArgs(image, cmd, opts, containerName);
 
     return this.spawnRaw(args, stdin, timeoutMs, containerName, signal);
   }
