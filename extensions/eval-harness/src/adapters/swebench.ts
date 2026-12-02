@@ -14,6 +14,11 @@ export const SWEBENCH_ADAPTER_ID = 'swebench-verified';
 
 export const SWEBENCH_NO_RESULTS_DETAIL = 'swebench harness failed without results file';
 
+/** v5.0.1 `RUN_EVALUATION_LOG_DIR` (see adapters/README.md). */
+export const SWEBENCH_RUN_EVALUATION_LOG_DIR = 'logs/run_evaluation';
+
+export const SWEBENCH_CONTAINER_WORKDIR = '/testbed';
+
 const DATASET_BASENAME = 'dataset.json';
 
 const DEFAULT_DIGEST =
@@ -29,15 +34,24 @@ const SwebenchInstanceSchema = z
 
 const DatasetSchema = z.array(SwebenchInstanceSchema);
 
-const RunReportSchema = z
-  .object({
-    resolved_ids: z.array(z.string()).default([]),
-    unresolved_ids: z.array(z.string()).default([]),
-    error_ids: z.array(z.string()).default([]),
-    infra_failure_ids: z.array(z.string()).default([]),
-    completed_ids: z.array(z.string()).default([]),
-  })
-  .strict();
+const RunReportSchema = z.object({
+  resolved_ids: z.array(z.string()).default([]),
+  unresolved_ids: z.array(z.string()).default([]),
+  error_ids: z.array(z.string()).default([]),
+  infra_failure_ids: z.array(z.string()).default([]),
+  completed_ids: z.array(z.string()).default([]),
+  failure_reasons: z.record(z.string(), z.string()).optional(),
+  schema_version: z.number().optional(),
+  total_instances: z.number().optional(),
+  submitted_instances: z.number().optional(),
+  completed_instances: z.number().optional(),
+  resolved_instances: z.number().optional(),
+  unresolved_instances: z.number().optional(),
+  error_instances: z.number().optional(),
+  infra_failure_instances: z.number().optional(),
+  ambiguous_failure_instances: z.number().optional(),
+  empty_patch_instances: z.number().optional(),
+});
 
 export type SwebenchPrediction = {
   instance_id: string;
@@ -166,6 +180,20 @@ function infraFailureForAll(instanceIds: readonly string[], detail: string): Map
   return out;
 }
 
+function gradedFailureForAll(instanceIds: readonly string[], detail: string): Map<string, CheckerResult> {
+  const out = new Map<string, CheckerResult>();
+  for (const id of instanceIds) {
+    out.set(id, {
+      pass: false,
+      score: 0,
+      detail,
+      graderCostUsd: 0,
+      infra: false,
+    });
+  }
+  return out;
+}
+
 export type GradeSwebenchOpts = {
   exec: SwebenchGradeExec;
   maxWorkers: number;
@@ -173,11 +201,53 @@ export type GradeSwebenchOpts = {
   datasetName: string;
   predictionsPath: string;
   resultsPath: string;
+  writePredictions: (predictionsPath: string, jsonl: string) => Promise<void>;
   readResults: () => Promise<string | null>;
   modelNameOrPath: string;
   patchesByInstanceId: Map<string, string>;
   attempts: AttemptArtefact[];
 };
+
+export function swebenchPerInstanceLogDir(
+  runId: string,
+  modelNameOrPath: string,
+  instanceId: string,
+): string {
+  const modelDir = modelNameOrPath.replace(/\//g, '__');
+  return joinPath(SWEBENCH_RUN_EVALUATION_LOG_DIR, runId, modelDir, instanceId);
+}
+
+export type ExtractSwebenchWorkspaceOpts = {
+  exec: SwebenchGradeExec;
+  image: string;
+  containerName: string;
+  workspaceDir: string;
+};
+
+/** Seed attempt workspace from an instance image via `docker create` + `docker cp` (injected exec). */
+export async function extractSwebenchWorkspaceFromImage(
+  opts: ExtractSwebenchWorkspaceOpts,
+): Promise<{ createExitCode: number; cpExitCode: number; containerIdStdout: string }> {
+  const create = await opts.exec([
+    'docker',
+    'create',
+    '--name',
+    opts.containerName,
+    opts.image,
+  ]);
+  const containerRef = create.stdout.trim().length > 0 ? create.stdout.trim() : opts.containerName;
+  const cp = await opts.exec([
+    'docker',
+    'cp',
+    `${containerRef}:${SWEBENCH_CONTAINER_WORKDIR}/.`,
+    opts.workspaceDir,
+  ]);
+  return {
+    createExitCode: create.exitCode,
+    cpExitCode: cp.exitCode,
+    containerIdStdout: create.stdout,
+  };
+}
 
 export async function gradeSwebenchWithExec(opts: GradeSwebenchOpts): Promise<Map<string, CheckerResult>> {
   const instanceIds = opts.attempts
@@ -189,6 +259,8 @@ export async function gradeSwebenchWithExec(opts: GradeSwebenchOpts): Promise<Ma
     const patch = opts.patchesByInstanceId.get(instanceId) ?? '';
     predictions.push(buildSwebenchPrediction(instanceId, opts.modelNameOrPath, patch));
   }
+
+  await opts.writePredictions(opts.predictionsPath, formatPredictionsJsonl(predictions));
 
   const args = [
     '-m',
@@ -203,21 +275,15 @@ export async function gradeSwebenchWithExec(opts: GradeSwebenchOpts): Promise<Ma
     String(opts.maxWorkers),
   ];
 
-  const { exitCode } = await opts.exec(['python', ...args]);
+  await opts.exec(['python', ...args]);
   const raw = await opts.readResults();
   if (raw === null || raw.trim().length === 0) {
-    if (exitCode !== 0) {
-      return infraFailureForAll(instanceIds, SWEBENCH_NO_RESULTS_DETAIL);
-    }
     return infraFailureForAll(instanceIds, SWEBENCH_NO_RESULTS_DETAIL);
   }
 
   const report = parseSwebenchRunReport(raw);
   if (report === null) {
-    if (exitCode !== 0) {
-      return infraFailureForAll(instanceIds, SWEBENCH_NO_RESULTS_DETAIL);
-    }
-    return infraFailureForAll(instanceIds, 'swebench run report parse failed');
+    return gradedFailureForAll(instanceIds, 'swebench run report parse failed');
   }
 
   return checkerResultsFromRunReport(report, instanceIds);

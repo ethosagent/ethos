@@ -3,12 +3,17 @@ import { join } from 'node:path';
 import type { Storage } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import {
+  SWEBENCH_CONTAINER_WORKDIR,
   SWEBENCH_NO_RESULTS_DETAIL,
+  SWEBENCH_RUN_EVALUATION_LOG_DIR,
   buildSwebenchPrediction,
   checkerResultsFromRunReport,
+  extractSwebenchWorkspaceFromImage,
+  formatPredictionsJsonl,
   gradeSwebenchWithExec,
   materializeSwebenchVerified,
   parseSwebenchRunReport,
+  swebenchPerInstanceLogDir,
   swebenchVerifiedAdapter,
 } from '../adapters/swebench';
 import type { AttemptArtefact } from '../adapters/types';
@@ -130,7 +135,7 @@ describe('swebenchVerifiedAdapter', () => {
     expect(results.get('django__django-11299')?.detail).toBe('unresolved');
   });
 
-  it('exec failure with no results marks infra on attempts', async () => {
+  it('writes predictions JSONL before invoking the harness', async () => {
     const attempts: AttemptArtefact[] = [
       {
         taskId: 'engineer/swebench/sympy__sympy-20590',
@@ -139,27 +144,146 @@ describe('swebenchVerifiedAdapter', () => {
       },
     ];
     const argvLog: string[][] = [];
-    const results = await gradeSwebenchWithExec({
+    let writtenPath = '';
+    let writtenBody = '';
+    await gradeSwebenchWithExec({
       exec: async (args) => {
         argvLog.push(args);
-        return { exitCode: 1, stdout: '' };
+        return { exitCode: 0, stdout: '' };
       },
       maxWorkers: 4,
       runId: 'ethos-run-1',
       datasetName: 'princeton-nlp/SWE-bench_Verified',
       predictionsPath: '/tmp/preds.jsonl',
       resultsPath: '/tmp/results.json',
+      writePredictions: async (path, jsonl) => {
+        writtenPath = path;
+        writtenBody = jsonl;
+      },
+      readResults: async () =>
+        JSON.stringify({
+          schema_version: 2,
+          resolved_ids: ['sympy__sympy-20590'],
+          unresolved_ids: [],
+          error_ids: [],
+          infra_failure_ids: [],
+          completed_ids: ['sympy__sympy-20590'],
+          resolved_instances: 1,
+        }),
+      modelNameOrPath: 'ethos-agent',
+      patchesByInstanceId: new Map([['sympy__sympy-20590', DIFF_TEXT]]),
+      attempts,
+    });
+
+    expect(writtenPath).toBe('/tmp/preds.jsonl');
+    expect(writtenBody).toBe(
+      formatPredictionsJsonl([
+        buildSwebenchPrediction('sympy__sympy-20590', 'ethos-agent', DIFF_TEXT),
+      ]),
+    );
+    expect(argvLog).toHaveLength(1);
+    expect(argvLog[0]?.[0]).toBe('python');
+  });
+
+  it('exec failure with no results marks infra on attempts', async () => {
+    const attempts: AttemptArtefact[] = [
+      {
+        taskId: 'engineer/swebench/sympy__sympy-20590',
+        split: 'heldout',
+        source: 'public',
+      },
+    ];
+    const results = await gradeSwebenchWithExec({
+      exec: async () => ({ exitCode: 1, stdout: '' }),
+      maxWorkers: 4,
+      runId: 'ethos-run-1',
+      datasetName: 'princeton-nlp/SWE-bench_Verified',
+      predictionsPath: '/tmp/preds.jsonl',
+      resultsPath: '/tmp/results.json',
+      writePredictions: async () => {},
       readResults: async () => null,
       modelNameOrPath: 'ethos-agent',
       patchesByInstanceId: new Map([['sympy__sympy-20590', DIFF_TEXT]]),
       attempts,
     });
 
-    expect(argvLog[0]).toContain('--max_workers');
-    expect(argvLog[0]?.[argvLog[0].indexOf('--max_workers') + 1]).toBe('4');
     const row = results.get('sympy__sympy-20590');
     expect(row?.infra).toBe(true);
     expect(row?.detail).toBe(SWEBENCH_NO_RESULTS_DETAIL);
+  });
+
+  it('non-zero harness exit with v5 aggregate still grades (not infra)', async () => {
+    const raw = await readFile(join(__dirname, 'fixtures', 'swebench', 'run-report.json'), 'utf8');
+    const attempts: AttemptArtefact[] = [
+      {
+        taskId: 'engineer/swebench/sympy__sympy-20590',
+        split: 'heldout',
+        source: 'public',
+      },
+      {
+        taskId: 'engineer/swebench/django__django-11299',
+        split: 'heldout',
+        source: 'public',
+      },
+    ];
+    const results = await gradeSwebenchWithExec({
+      exec: async () => ({ exitCode: 2, stdout: 'harness complained' }),
+      maxWorkers: 4,
+      runId: 'ethos-run-2',
+      datasetName: 'princeton-nlp/SWE-bench_Verified',
+      predictionsPath: '/tmp/preds.jsonl',
+      resultsPath: '/tmp/ethos-agent.ethos-run-2.json',
+      writePredictions: async () => {},
+      readResults: async () => raw,
+      modelNameOrPath: 'ethos-agent',
+      patchesByInstanceId: new Map([
+        ['sympy__sympy-20590', DIFF_TEXT],
+        ['django__django-11299', ''],
+      ]),
+      attempts,
+    });
+
+    expect(results.get('sympy__sympy-20590')?.pass).toBe(true);
+    expect(results.get('sympy__sympy-20590')?.infra).toBe(false);
+    expect(results.get('django__django-11299')?.pass).toBe(false);
+    expect(results.get('django__django-11299')?.infra).toBe(false);
+  });
+
+  it('extractSwebenchWorkspaceFromImage runs docker create then docker cp', async () => {
+    const argvLog: string[][] = [];
+    await extractSwebenchWorkspaceFromImage({
+      exec: async (args) => {
+        argvLog.push(args);
+        if (args[0] === 'docker' && args[1] === 'create') {
+          return { exitCode: 0, stdout: 'container-abc123\n' };
+        }
+        return { exitCode: 0, stdout: '' };
+      },
+      image: FIXTURE_IMAGE,
+      containerName: 'ethos-swebench-sympy',
+      workspaceDir: '/homes/run1/workspace',
+    });
+
+    expect(argvLog).toHaveLength(2);
+    expect(argvLog[0]).toEqual([
+      'docker',
+      'create',
+      '--name',
+      'ethos-swebench-sympy',
+      FIXTURE_IMAGE,
+    ]);
+    expect(argvLog[1]?.[0]).toBe('docker');
+    expect(argvLog[1]?.[1]).toBe('cp');
+    expect(argvLog[1]?.[2]).toBe(`container-abc123:${SWEBENCH_CONTAINER_WORKDIR}/.`);
+    expect(argvLog[1]?.[3]).toBe('/homes/run1/workspace');
+  });
+
+  it('swebenchPerInstanceLogDir uses logs/run_evaluation', () => {
+    expect(
+      swebenchPerInstanceLogDir('run-42', 'org/model', 'sympy__sympy-20590'),
+    ).toBe(
+      `${SWEBENCH_RUN_EVALUATION_LOG_DIR}/run-42/org__model/sympy__sympy-20590`,
+    );
   });
 
   it('materializeSwebenchVerified respects limit', async () => {

@@ -37,28 +37,28 @@ From [`swebench/image_builder/constants`](https://github.com/SWE-bench/SWE-bench
 | `CONTAINER_USER` | `root` |
 | `CONTAINER_ENV_NAME` | `testbed` |
 
-The repo checkout under test lives at `/testbed` inside the instance image. Ethos attempt workspaces are seeded from that tree (`docker create` + `docker cp`, implemented outside this spike when the CLI wires extraction).
+The repo checkout under test lives at `/testbed` inside the instance image. Ethos seeds attempt workspaces with `extractSwebenchWorkspaceFromImage` (`docker create` + `docker cp` via injected exec; no image pull in the adapter).
 
 ### Evaluation logs and pass/fail fields
 
-Per-instance logs (always under `logs/evaluation/`):
+Per-instance logs (v5.0.1):
 
 ```text
-logs/evaluation/<run_id>/<model_name_or_path with / → __>/<instance_id>/
+logs/run_evaluation/<run_id>/<model_name_or_path with / → __>/<instance_id>/
   report.json       # graded outcome
   test_output.txt
   run_instance.log
   patch.diff
 ```
 
-- `RUN_EVALUATION_LOG_DIR` = `logs/evaluation` ([`constants/__init__.py`](https://github.com/SWE-bench/SWE-bench/blob/v5.0.1/swebench/harness/constants/__init__.py)).
+- `RUN_EVALUATION_LOG_DIR` = `logs/run_evaluation` ([`constants/__init__.py`](https://github.com/SWE-bench/SWE-bench/blob/v5.0.1/swebench/harness/constants/__init__.py) at v5.0.1).
 - Per-instance pass/fail: in `report.json`, JSON object keyed by `instance_id`; field **`resolved`** (boolean). Set by `get_eval_report` / `make_run_report` ([`reporting.py`](https://github.com/SWE-bench/SWE-bench/blob/v5.0.1/swebench/harness/reporting.py), [`grading.py`](https://github.com/SWE-bench/SWE-bench/blob/v5.0.1/swebench/harness/grading.py)).
 
 Run-level aggregate (written by `make_run_report` at end of `run_evaluation`):
 
-- Default `report_dir` is `.` (process cwd), not under `logs/evaluation/`.
+- Default `report_dir` is `.` (process cwd), not under `logs/run_evaluation/`.
 - File name: `<model_name_or_path with / → __>.<run_id>.json` (see `make_run_report` in `reporting.py` v5.0.1).
-- Fields Ethos parses for batch grading:
+- Fields Ethos parses for batch grading (extra count fields such as `resolved_instances`, `schema_version`, and `failure_reasons` are accepted):
 
 | Field | Meaning |
 | --- | --- |
@@ -68,9 +68,7 @@ Run-level aggregate (written by `make_run_report` at end of `run_evaluation`):
 | `infra_failure_ids` | Classified environment/infra failure (`failure_reasons` may include reasons) |
 | `completed_ids` | Instances that produced a `report.json` |
 
-Lists are also counted as `resolved_instances`, `unresolved_instances`, etc., in the same JSON object.
-
-Predictions input (JSONL, one object per line):
+Predictions input (JSONL, one object per line; written to `--predictions_path` before the harness runs):
 
 ```json
 {"instance_id": "…", "model_name_or_path": "…", "model_patch": "…"}
@@ -80,8 +78,4 @@ Predictions input (JSONL, one object per line):
 
 ### Harness failure → `infra: true`
 
-If the grading `exec` exits non-zero **and** the aggregate results JSON cannot be read from the path passed to the adapter, every instance in that batch is marked `CheckerResult.infra: true` with detail `swebench harness failed without results file`. Individual ids listed in `infra_failure_ids` are also marked `infra: true` when a results file is present.
-
-### D12 alignment note
-
-Plan D12 references reading under `logs/evaluation/<run_id>/` and does not name the v5 aggregate filename (`<model>.<run_id>.json` in `report_dir`). That is an upstream v5.0.1 reporting change, not a conflict with D12’s per-instance `report.json` / `resolved` spike; this README pins v5.0.1 aggregate field names above.
+If the aggregate results JSON **cannot be read** from the path the caller supplies, every instance in that batch is marked `CheckerResult.infra: true` with detail `swebench harness failed without results file`. A non-zero harness exit with a readable, parseable aggregate is graded normally. Individual ids in `infra_failure_ids` are marked `infra: true` when a results file is present.
