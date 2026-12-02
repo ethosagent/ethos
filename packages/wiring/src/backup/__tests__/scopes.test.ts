@@ -9,6 +9,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, relative } from 'node:path';
+import { EXPERIENCE_DB_RELATIVE } from '@ethosagent/experience';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   classifyPath,
@@ -108,14 +109,18 @@ describe('backup scopes: WAL store drift gate', () => {
     }
   });
 
-  it('learning/experience.db is a WAL store carried by state, once', () => {
-    const rows = WAL_STORES.filter((s) => s.database === 'learning/experience.db');
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.scope).toBe('state');
-    // The `learning` directory rule carries the database file; the live sidecars never travel.
-    expect(classifyPath('learning/experience.db').scope).toBe('state');
-    expect(classifyPath('learning/experience.db-wal').scope).toBeNull();
-    expect(classifyPath('learning/experience.db-shm').scope).toBeNull();
+  // The WAL_STORES row carries each database (via DATABASE_SCOPES); the live `-wal`/`-shm`
+  // sidecars are excluded by DB_SIDECAR.
+  it('classifies every WAL store database as its scope, sidecars never, each database once', () => {
+    const seen = new Set<string>();
+    for (const row of WAL_STORES) {
+      if (row.scope === null || seen.has(row.database)) continue;
+      seen.add(row.database);
+      expect(classifyPath(row.database).scope, row.database).toBe(row.scope);
+      expect(classifyPath(`${row.database}-wal`).scope, `${row.database}-wal`).toBeNull();
+      expect(classifyPath(`${row.database}-shm`).scope, `${row.database}-shm`).toBeNull();
+    }
+    expect(WAL_STORES.some((s) => s.database === EXPERIENCE_DB_RELATIVE)).toBe(true);
   });
 
   it('resolves the 31 sites to 24 distinct database files', () => {

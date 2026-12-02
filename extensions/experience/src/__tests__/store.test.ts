@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import Database from '@ethosagent/sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EXPERIENCE_DB_RELATIVE, experienceDbPath, labelId, SQLiteExperienceStore } from '../store';
-import type { CounterUpdate, OutcomeLabel, SessionOutcomeRow } from '../types';
+import type { CounterUpdate, LessonExposure, OutcomeLabel, SessionOutcomeRow } from '../types';
 
 const dirs: string[] = [];
 const open: SQLiteExperienceStore[] = [];
@@ -19,14 +19,7 @@ function store(path = ':memory:'): SQLiteExperienceStore {
   return s;
 }
 afterEach(() => {
-  for (const s of open.splice(0)) {
-    try {
-      s.close();
-    } catch (err) {
-      // Already closed by the test body.
-      void err;
-    }
-  }
+  for (const s of open.splice(0)) s.close();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -65,10 +58,45 @@ function outcome(
   };
 }
 
+const SETTLED = '2026-12-02T00:00:00.000Z';
+const NIGHT = '2026-12-02T03:00:00.000Z';
+
+function exposure(over: Partial<Omit<LessonExposure, 'id'>> = {}): Omit<LessonExposure, 'id'> {
+  return {
+    sessionId: 's1',
+    personalityId: 'sage',
+    lessonIds: ['L1'],
+    exposedAt: '2026-12-01T10:00:00.000Z',
+    ...over,
+  };
+}
+
+function counts(
+  exposureId: string,
+  as: CounterUpdate['as'],
+  over: Partial<CounterUpdate> = {},
+): CounterUpdate {
+  return { exposureId, personalityId: 'sage', lessonIds: ['L1'], as, at: NIGHT, ...over };
+}
+
+function seed(
+  s: SQLiteExperienceStore,
+  sessionId: string,
+  over: Partial<Omit<SessionOutcomeRow, 'caseIds' | 'reflectedAt' | 'candidateId'>> = {},
+): void {
+  s.replaceSessionLabels(sessionId, [], outcome({ sessionId, ...over }));
+}
+
 describe('SQLiteExperienceStore', () => {
   it('names the database under learning/', () => {
     expect(EXPERIENCE_DB_RELATIVE).toBe('learning/experience.db');
     expect(experienceDbPath('/data')).toBe(join('/data', 'learning', 'experience.db'));
+  });
+
+  it('close is idempotent', () => {
+    const s = store();
+    s.close();
+    expect(() => s.close()).not.toThrow();
   });
 
   it('tables are STRICT', () => {
@@ -147,26 +175,61 @@ describe('SQLiteExperienceStore', () => {
   });
 
   it('labelId is a stable 16 hex digest of source|session|message|observedAt', () => {
-    const a = labelId({
-      source: 'correction',
+    const base = {
+      source: 'correction' as const,
       sessionId: 's1',
       messageId: 'm1',
       observedAt: 't',
-    });
+    };
+    const a = labelId(base);
     expect(a).toMatch(/^[0-9a-f]{16}$/);
-    expect(a).toBe(
-      labelId({ source: 'correction', sessionId: 's1', messageId: 'm1', observedAt: 't' }),
+    expect(a).toBe(labelId({ ...base }));
+    expect(a).not.toBe(labelId({ ...base, source: 'approval' }));
+  });
+
+  it('replaceSessionLabels rejects a duplicate label id and rolls back', () => {
+    const s = store();
+    s.replaceSessionLabels('s1', [label({ messageId: 'm1' })], outcome());
+    const dup = label({ messageId: 'm2' });
+    expect(() =>
+      s.replaceSessionLabels('s1', [dup, { ...dup }], outcome({ labelCount: 9 })),
+    ).toThrow();
+    expect(s.labelsFor('s1').map((l) => l.messageId)).toEqual(['m1']);
+  });
+
+  it('replaceSessionLabels rejects a label for another session', () => {
+    const s = store();
+    expect(() =>
+      s.replaceSessionLabels('s1', [label({ sessionId: 's2', messageId: 'm1' })], outcome()),
+    ).toThrow(/s2/);
+    expect(s.labelsFor('s1')).toEqual([]);
+    expect(s.sessionOutcomes({ personalityId: 'sage' })).toEqual([]);
+  });
+
+  it('timestamps are normalised so `:00Z` and `:00.500Z` order correctly', () => {
+    const s = store();
+    s.replaceSessionLabels(
+      's1',
+      [
+        label({ messageId: 'm2', observedAt: '2026-12-01T10:00:00.500Z' }),
+        label({ messageId: 'm1', observedAt: '2026-12-01T10:00:00Z' }),
+      ],
+      outcome({ labelCount: 2 }),
     );
-    expect(a).not.toBe(
-      labelId({ source: 'approval', sessionId: 's1', messageId: 'm1', observedAt: 't' }),
-    );
+    // Raw strings would sort '...00.500Z' before '...00Z' ('.' < 'Z').
+    expect(s.labelsFor('s1').map((l) => l.messageId)).toEqual(['m1', 'm2']);
+    expect(s.labelsFor('s1')[0]?.observedAt).toBe('2026-12-01T10:00:00.000Z');
+    // A range bound in the short form still includes the .500 label and excludes earlier ones.
+    s.recordExposure(exposure({ exposedAt: '2026-12-01T10:00:00.500Z' }));
+    expect(s.uncountedExposures('sage', '2026-12-01T10:00:00Z', 10)).toEqual([]);
+    expect(s.uncountedExposures('sage', '2026-12-01T10:00:01Z', 10)).toHaveLength(1);
   });
 
   it('sessionOutcomes filters by outcome, unreflected and limit', () => {
     const s = store();
-    s.replaceSessionLabels('a', [], outcome({ sessionId: 'a', outcome: 'failure' }));
-    s.replaceSessionLabels('b', [], outcome({ sessionId: 'b', outcome: 'success' }));
-    s.replaceSessionLabels('c', [], outcome({ sessionId: 'c', personalityId: 'other' }));
+    seed(s, 'a', { outcome: 'failure' });
+    seed(s, 'b', { outcome: 'success' });
+    seed(s, 'c', { personalityId: 'other' });
     s.markReflected('a', null, '2026-12-02T04:00:00.000Z');
     expect(s.sessionOutcomes({ personalityId: 'sage' }).map((r) => r.sessionId)).toEqual([
       'a',
@@ -199,29 +262,13 @@ describe('SQLiteExperienceStore', () => {
 
   it('exposures are counted once per exposure (R3 applyCounts is idempotent per exposure)', () => {
     const s = store();
-    s.recordExposure({
-      sessionId: 's1',
-      personalityId: 'sage',
-      lessonIds: ['L1', 'L2'],
-      exposedAt: '2026-12-01T10:00:00.000Z',
-    });
-    s.recordExposure({
-      sessionId: 's2',
-      personalityId: 'sage',
-      lessonIds: ['L1'],
-      exposedAt: '2026-12-03T10:00:00.000Z',
-    });
-    const settled = s.uncountedExposures('sage', '2026-12-02T00:00:00.000Z', 10);
+    s.recordExposure(exposure({ lessonIds: ['L1', 'L2'] }));
+    s.recordExposure(exposure({ sessionId: 's2', exposedAt: '2026-12-03T10:00:00.000Z' }));
+    const settled = s.uncountedExposures('sage', SETTLED, 10);
     expect(settled).toHaveLength(1);
     expect(settled[0]?.lessonIds).toEqual(['L1', 'L2']);
 
-    const update: CounterUpdate = {
-      exposureId: settled[0]?.id ?? '',
-      personalityId: 'sage',
-      lessonIds: ['L1', 'L2'],
-      as: 'success',
-      at: '2026-12-02T03:00:00.000Z',
-    };
+    const update = counts(settled[0]?.id ?? '', 'success', { lessonIds: ['L1', 'L2'] });
     expect(s.applyCounts([update])).toEqual({ applied: 1 });
     expect(s.applyCounts([update])).toEqual({ applied: 0 });
     const stats = s.stats('sage');
@@ -229,28 +276,29 @@ describe('SQLiteExperienceStore', () => {
       ['L1', 1, 0, 1],
       ['L2', 1, 0, 1],
     ]);
-    expect(stats[0]?.lastUsedAt).toBe('2026-12-02T03:00:00.000Z');
-    expect(s.uncountedExposures('sage', '2026-12-02T00:00:00.000Z', 10)).toEqual([]);
+    expect(stats[0]?.lastUsedAt).toBe(NIGHT);
+    expect(s.uncountedExposures('sage', SETTLED, 10)).toEqual([]);
   });
 
   it('applyCounts: failure bumps harmful, skipped only exposures (M14)', () => {
     const s = store();
-    for (const sid of ['s1', 's2']) {
-      s.recordExposure({
-        sessionId: sid,
-        personalityId: 'sage',
-        lessonIds: ['L1'],
-        exposedAt: '2026-12-01T10:00:00.000Z',
-      });
-    }
-    const [a, b] = s.uncountedExposures('sage', '2026-12-02T00:00:00.000Z', 10);
-    const at = '2026-12-02T03:00:00.000Z';
-    s.applyCounts([
-      { exposureId: a?.id ?? '', personalityId: 'sage', lessonIds: ['L1'], as: 'failure', at },
-      { exposureId: b?.id ?? '', personalityId: 'sage', lessonIds: ['L1'], as: 'skipped', at },
-    ]);
+    s.recordExposure(exposure({ sessionId: 's1' }));
+    s.recordExposure(exposure({ sessionId: 's2' }));
+    const [a, b] = s.uncountedExposures('sage', SETTLED, 10);
+    s.applyCounts([counts(a?.id ?? '', 'failure'), counts(b?.id ?? '', 'skipped')]);
     const [st] = s.stats('sage');
     expect([st?.helpful, st?.harmful, st?.exposures]).toEqual([0, 1, 2]);
+  });
+
+  it('applyCounts never counts another personality’s exposure', () => {
+    const s = store();
+    s.recordExposure(exposure({ personalityId: 'other' }));
+    const [e] = s.uncountedExposures('other', SETTLED, 10);
+    expect(s.applyCounts([counts(e?.id ?? '', 'success', { personalityId: 'sage' })])).toEqual({
+      applied: 0,
+    });
+    expect(s.stats('sage')).toEqual([]);
+    expect(s.uncountedExposures('other', SETTLED, 10)).toHaveLength(1);
   });
 
   it('retiredIds reflects setRetired both ways', () => {

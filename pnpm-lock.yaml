@@ -3367,6 +3367,9 @@ importers:
       '@ethosagent/execution-vercel':
         specifier: workspace:*
         version: link:../../extensions/execution-vercel
+      '@ethosagent/experience':
+        specifier: workspace:*
+        version: link:../../extensions/experience
       '@ethosagent/export-otlp':
         specifier: workspace:*
         version: link:../../extensions/export-otlp

@@ -79,6 +79,7 @@
     "@ethosagent/execution-sandbox": "workspace:*",
     "@ethosagent/execution-ssh": "workspace:*",
     "@ethosagent/execution-vercel": "workspace:*",
+    "@ethosagent/experience": "workspace:*",
     "@ethosagent/export-otlp": "workspace:*",
     "@ethosagent/gateway": "workspace:*",
     "@ethosagent/goal-runner": "workspace:*",

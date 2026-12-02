@@ -76,9 +76,9 @@ export interface WalStoreRecord {
 }
 
 /**
- * Every WAL store in the repo. 31 pragma sites across 30 modules, resolving to
- * 24 distinct database files — `sessions.db` has FIVE tenants sharing one file
- * and `pairing.db` is opened from two commands.
+ * Every WAL store in the repo. The drift gate in
+ * `__tests__/scopes.test.ts` pins the site and database counts. `sessions.db` has
+ * FIVE tenants sharing one file and `pairing.db` is opened from two commands.
  *
  * Five, not four, and the difference is that tenants are not modules:
  * `extensions/session-sqlite/src/index.ts` holds two of them, which is what its
