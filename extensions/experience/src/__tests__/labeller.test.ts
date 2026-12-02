@@ -119,7 +119,7 @@ describe('labelTurns', () => {
       'success',
       0.9,
     ],
-    ['first-message correction is ignored', [correction('t0')], 'unclear', 0],
+    ['a correction on the first turn counts', [correction('t0')], 'failure', 0.7],
   ] as const)('%s', (_name, labels, outcome, confidence) => {
     const id = labels[0]?.messageId ?? 't1';
     expect(turnOf(labels, id)).toMatchObject({ outcome, confidence });
@@ -142,7 +142,7 @@ describe('applyReversals', () => {
   });
 
   it('K5 searches back past uncorrected turns to the nearest corrected one', () => {
-    const c = correction('t0');
+    const c = correction('t1');
     expect(reversedOf(applyReversals([c, reversal('t3')], IDS), c)).toBe(true);
   });
 

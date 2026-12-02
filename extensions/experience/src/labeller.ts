@@ -16,7 +16,7 @@ function latest(labels: readonly OutcomeLabel[]): OutcomeLabel | undefined {
     if (
       !best ||
       l.observedAt > best.observedAt ||
-      (l.observedAt === best.observedAt && l.id.localeCompare(best.id) > 0)
+      (l.observedAt === best.observedAt && l.id > best.id)
     ) {
       best = l;
     }
@@ -93,7 +93,6 @@ export function labelTurns(
   userMessageIds: readonly string[],
 ): TurnOutcome[] {
   const byMessage = groupByMessage(applyReversals(labels, userMessageIds));
-  const first = userMessageIds[0];
   return userMessageIds.map((messageId) => {
     const own = byMessage.get(messageId) ?? [];
     const labelIds = own.map((l) => l.id);
@@ -102,9 +101,7 @@ export function labelTurns(
       return { messageId, outcome: feedback.polarity, confidence: FEEDBACK_CONFIDENCE, labelIds };
     }
     const counted = own.filter(
-      (l) =>
-        l.source !== 'reversal' &&
-        !(l.source === 'correction' && (l.reversed || messageId === first)),
+      (l) => l.source !== 'reversal' && !(l.source === 'correction' && l.reversed),
     );
     const s = maxConfidence(counted, 'success');
     const f = maxConfidence(counted, 'failure');
@@ -116,7 +113,7 @@ export function labelTurns(
   });
 }
 
-/** `unclear`/`mixed` carry max turn confidence; check `outcome`, not confidence alone. */
+/** A session `unclear` carries confidence 0; `mixed` carries the max turn confidence. Check `outcome`. */
 export function labelSession(
   turns: readonly TurnOutcome[],
   sessionLevel: readonly OutcomeLabel[],
