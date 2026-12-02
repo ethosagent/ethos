@@ -28,8 +28,30 @@ function taskHasExecutableChecker(checker: CheckerShape): boolean {
   return !checkerNodeRubricOnly(checker);
 }
 
+function lintSuiteExecutableFloorReason(suite: LoadedBank['suites'][0], errors: string[]): boolean {
+  const floor = suite.manifest.executableFloor;
+  if (floor === undefined || floor >= DEFAULT_EXECUTABLE_FLOOR) {
+    return true;
+  }
+  const reason = suite.manifest.executableFloorReason?.trim() ?? '';
+  if (reason.length === 0) {
+    errors.push(
+      `suite ${suite.manifest.id}: executableFloor below 0.8 requires executableFloorReason in suite.yaml`,
+    );
+    return false;
+  }
+  return true;
+}
+
 function suiteExecutableFloor(manifest: LoadedBank['suites'][0]['manifest']): number {
-  return manifest.executableFloor ?? DEFAULT_EXECUTABLE_FLOOR;
+  const floor = manifest.executableFloor;
+  if (floor === undefined) return DEFAULT_EXECUTABLE_FLOOR;
+  if (floor < DEFAULT_EXECUTABLE_FLOOR) {
+    const reason = manifest.executableFloorReason?.trim() ?? '';
+    if (reason.length === 0) return DEFAULT_EXECUTABLE_FLOOR;
+    return floor;
+  }
+  return floor;
 }
 
 function lintExecutableShare(
@@ -97,7 +119,12 @@ export async function validateSuite(
     errors.push(`${err.file} (${err.path}): ${err.message}`);
   }
 
+  if (opts.docker && opts.checker === undefined) {
+    errors.push('checker runner is not wired');
+  }
+
   for (const suite of bank.suites) {
+    lintSuiteExecutableFloorReason(suite, errors);
     lintExecutableShare(suite, opts.builtin, errors);
     for (const task of suite.tasks) {
       lintRubricReason(task, errors);

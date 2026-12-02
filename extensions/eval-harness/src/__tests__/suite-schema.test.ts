@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EvalTaskSchema, parseEvalTaskDocument } from '../suite/schema';
+import { EvalTaskSchema, parseEvalTaskDocument, parseSuiteManifestDocument } from '../suite/schema';
 
 const DIGEST =
   'ghcr.io/ethos/eval@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -54,12 +54,17 @@ describe('EvalTaskSchema', () => {
     const parsed = parseEvalTaskDocument(bad);
     expect(parsed.success).toBe(false);
     if (parsed.success) return;
-    expect(parsed.error.issues.some((i) => i.path.some((p) => String(p) === 'category'))).toBe(true);
+    expect(parsed.error.issues.some((i) => i.path.some((p) => String(p) === 'category'))).toBe(
+      true,
+    );
   });
 
   it('rejects an unknown key under checker (strict)', () => {
     const parsed = parseEvalTaskDocument(
-      validYaml.replace('  run: bash checker/run.sh', '  run: bash checker/run.sh\n  typoKey: true'),
+      validYaml.replace(
+        '  run: bash checker/run.sh',
+        '  run: bash checker/run.sh\n  typoKey: true',
+      ),
     );
     expect(parsed.success).toBe(false);
     if (parsed.success) return;
@@ -99,6 +104,38 @@ describe('EvalTaskSchema', () => {
       source: { kind: 'authored' },
     };
     const parsed = EvalTaskSchema.safeParse(task);
+    expect(parsed.success).toBe(true);
+  });
+});
+
+const suiteDigest =
+  'ghcr.io/ethos/eval@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+const validSuiteYaml = `id: engineer
+personality: engineer
+version: "1"
+categories:
+  - bugfix
+defaults:
+  timeoutSec: 300
+  image: ${suiteDigest}
+  budget:
+    maxCostUsd: 0.5
+    maxToolCalls: 30
+`;
+
+describe('SuiteManifestSchema', () => {
+  it('rejects executableFloor below 0.8 without executableFloorReason', () => {
+    const parsed = parseSuiteManifestDocument(`${validSuiteYaml}executableFloor: 0.3\n`);
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    expect(parsed.error.issues.some((i) => i.message.includes('executableFloorReason'))).toBe(true);
+  });
+
+  it('accepts executableFloor below 0.8 with executableFloorReason', () => {
+    const parsed = parseSuiteManifestDocument(
+      `${validSuiteYaml}executableFloor: 0.3\nexecutableFloorReason: rubric-heavy coach suite\n`,
+    );
     expect(parsed.success).toBe(true);
   });
 });

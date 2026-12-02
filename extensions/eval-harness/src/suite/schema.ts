@@ -123,7 +123,19 @@ export const SuiteManifestSchema = z
     executableFloor: z.number().min(0).max(1).optional(),
     executableFloorReason: z.string().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.executableFloor !== undefined && val.executableFloor < 0.8) {
+      const reason = val.executableFloorReason?.trim() ?? '';
+      if (reason.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'executableFloor below 0.8 requires a non-empty executableFloorReason',
+          path: ['executableFloorReason'],
+        });
+      }
+    }
+  });
 
 export type EvalTask = z.infer<typeof EvalTaskSchema>;
 export type SuiteManifest = z.infer<typeof SuiteManifestSchema>;

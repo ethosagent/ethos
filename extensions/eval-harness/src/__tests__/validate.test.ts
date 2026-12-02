@@ -92,6 +92,19 @@ describe('validateSuite', () => {
     expect(result.errors.some((e) => e.includes('80%'))).toBe(true);
   });
 
+  it('requires executableFloorReason when executableFloor is below 0.8', async () => {
+    const tasks = [
+      loadedTask('engineer/bugfix/a', { kind: 'command', run: 'true' }),
+      loadedTask('engineer/bugfix/b', { kind: 'rubric', run: '{}' }, { rubricReason: 'ok' }),
+      loadedTask('engineer/bugfix/c', { kind: 'rubric', run: '{}' }, { rubricReason: 'ok' }),
+    ];
+    const manifest = { ...suiteManifest('coach'), executableFloor: 0.3 };
+    const result = await validateSuite(bank(tasks, manifest), { builtin: true });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes('executableFloorReason'))).toBe(true);
+    expect(result.errors.some((e) => e.includes('80%'))).toBe(true);
+  });
+
   it('respects suite executableFloor below the default', async () => {
     const tasks = [
       loadedTask('engineer/bugfix/a', { kind: 'command', run: 'true' }),
@@ -153,6 +166,13 @@ describe('validateSuite', () => {
     const result = await validateSuite(bank([task]), { builtin: true });
     expect(result.ok).toBe(false);
     expect(result.errors.some((e) => e.includes('canary'))).toBe(true);
+  });
+
+  it('fails when docker is true without a checker runner', async () => {
+    const tasks = [loadedTask('engineer/bugfix/d', { kind: 'command', run: 'true' })];
+    const result = await validateSuite(bank(tasks), { builtin: false, docker: true });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes('checker runner'))).toBe(true);
   });
 
   it('treats checker.all with a non-rubric kind as executable', async () => {

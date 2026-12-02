@@ -532,16 +532,15 @@ function parseValidateArgs(args: string[]): {
 async function listBuiltinSuiteIds(repoRoot: string, requested: string[]): Promise<string[]> {
   const suitesRoot = join(repoRoot, 'evals', 'suites');
   if (requested.length === 0 || requested.includes('all')) {
-    let entries: Awaited<ReturnType<typeof readdir>>;
     try {
-      entries = await readdir(suitesRoot, { withFileTypes: true });
+      const entries = await readdir(suitesRoot, { withFileTypes: true });
+      return entries
+      .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b));
     } catch {
       return [];
     }
-    return entries
-      .filter((e) => e.isDirectory())
-      .map((e) => e.name)
-      .sort((a, b) => a.localeCompare(b));
   }
   return [...requested].sort((a, b) => a.localeCompare(b));
 }
@@ -623,10 +622,11 @@ export async function runEvalValidate(args: string[], json: boolean): Promise<vo
   const splitErrors = checkSplitLock(taskIds, lock);
 
   const builtinSuiteIds = await listBuiltinSuiteIds(repoRoot, suiteIds);
-  const storage = new FsStorage(join(repoRoot, 'evals'));
+  const suitesRoot = join(repoRoot, 'evals', 'suites');
+  const storage = new FsStorage();
   const bank: LoadedBank = { suites: [], errors: [] };
   for (const suiteId of builtinSuiteIds) {
-    const loaded = await loadSuite({ kind: 'dir', root: 'suites', storage }, suiteId);
+    const loaded = await loadSuite({ kind: 'dir', root: suitesRoot, storage }, suiteId);
     bank.suites.push(...loaded.suites);
     bank.errors.push(...loaded.errors);
   }
@@ -634,11 +634,21 @@ export async function runEvalValidate(args: string[], json: boolean): Promise<vo
   const lint = await validateSuite(bank, { builtin: true, docker: false });
   const errors = [...splitErrors, ...lint.errors];
   if (errors.length > 0) {
+    let action: string;
+    if (splitErrors.length > 0 && lint.errors.length > 0) {
+      action =
+        'Fix evals/splits.lock.json (see split errors above) and fix task.yaml / suite.yaml under evals/suites/.';
+    } else if (splitErrors.length > 0) {
+      action =
+        'Run ethos eval validate --write-lock to add missing ids, or remove retired lock entries.';
+    } else {
+      action =
+        'Fix task.yaml, suite.yaml, and task directories under evals/suites/ per the cause lines above.';
+    }
     throw new EthosError({
       code: 'INVALID_INPUT',
       cause: errors.join('\n'),
-      action:
-        'Run ethos eval validate --write-lock to add missing ids, or remove retired lock entries.',
+      action,
     });
   }
 
