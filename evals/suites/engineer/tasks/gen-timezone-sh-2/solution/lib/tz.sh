@@ -3,5 +3,9 @@ utc_hour_from_iso(){
   iso="$1"
   hh=${iso#*T}
   hh=${hh%%:*}
-  echo $((10#$hh))
+  case "$hh" in
+    0*) hh=${hh#0};;
+  esac
+  [ -z "$hh" ] && hh=0
+  echo $((hh))
 }

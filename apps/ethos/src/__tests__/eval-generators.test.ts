@@ -100,6 +100,21 @@ describe('evals/generators', () => {
     }
   });
 
+  it('researcher committed gen-* dirs match seed 20261202 output', async () => {
+    const committed = join(ROOT, 'evals/suites/researcher/tasks');
+    const tmp = await mkdtemp(join(tmpdir(), 'res-commit-'));
+    try {
+      generateResearcherCorpus(tmp, SEED);
+      for (const spec of researcherTaskSpecs(SEED)) {
+        const a = await treeBytes(join(committed, spec.slug));
+        const b = await treeBytes(join(tmp, spec.slug));
+        expect(mapsEqual(a, b), spec.slug).toBe(true);
+      }
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('reviewer: same seed produces identical bytes in two temp dirs', { timeout: 420_000 }, async () => {
     const a = await mkdtemp(join(tmpdir(), 'rev-a-'));
     const b = await mkdtemp(join(tmpdir(), 'rev-b-'));
@@ -111,6 +126,21 @@ describe('evals/generators', () => {
     } finally {
       await rm(a, { recursive: true, force: true });
       await rm(b, { recursive: true, force: true });
+    }
+  });
+
+  it('reviewer committed gen-* dirs match seed 20261202 output', { timeout: 420_000 }, async () => {
+    const committed = join(ROOT, 'evals/suites/reviewer/tasks');
+    const tmp = await mkdtemp(join(tmpdir(), 'rev-commit-'));
+    try {
+      generateReviewerDefects(tmp, SEED);
+      for (const spec of reviewerTaskSpecs()) {
+        const a = await treeBytes(join(committed, spec.slug));
+        const b = await treeBytes(join(tmp, spec.slug));
+        expect(mapsEqual(a, b), spec.slug).toBe(true);
+      }
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
     }
   });
 

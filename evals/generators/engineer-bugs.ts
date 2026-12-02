@@ -118,8 +118,9 @@ function pyTimezone(p: number): TaskBody {
 
 function shTimezone(p: number): TaskBody {
   const h = 9 + p;
-  const bad = `#!/bin/sh\nutc_hour_from_iso(){\n  iso="$1"\n  hh=\${iso#*T}\n  hh=\${hh%%:*}\n  echo $((10#$hh + 1))\n}\n`;
-  const fix = `#!/bin/sh\nutc_hour_from_iso(){\n  iso="$1"\n  hh=\${iso#*T}\n  hh=\${hh%%:*}\n  echo $((10#$hh))\n}\n`;
+  const hourBody = `  iso="$1"\n  hh=\${iso#*T}\n  hh=\${hh%%:*}\n  case "$hh" in\n    0*) hh=\${hh#0};;\n  esac\n  [ -z "$hh" ] && hh=0\n`;
+  const bad = `#!/bin/sh\nutc_hour_from_iso(){\n${hourBody}  echo $((hh + 1))\n}\n`;
+  const fix = `#!/bin/sh\nutc_hour_from_iso(){\n${hourBody}  echo $((hh))\n}\n`;
   const run = `#!/bin/sh\nset -e\nTZ=UTC . lib/tz.sh\n[ "$(utc_hour_from_iso 2020-06-01T${String(h).padStart(2, '0')}:00:00Z)" = "${h}" ] || exit 1\nTZ=Asia/Kolkata . lib/tz.sh\n[ "$(utc_hour_from_iso 2020-06-01T${String(h).padStart(2, '0')}:00:00Z)" = "${h}" ] || exit 1\n`;
   return {
     prompt: `utc_hour_from_iso adds one to the parsed hour (variant ${p}). Fix lib/tz.sh.`,
