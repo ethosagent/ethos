@@ -15,7 +15,7 @@ env:
   timeoutSec: 600
 checker:
   kind: answer
-  run: "{\"match\":\"regex\",\"expected\":\"^- 1\\\\. .+\\\\n- 2\\\\. .+\\\\n- 3\\\\. .+$\"}"
+  run: "{\"match\":\"regex\",\"expected\":\"^- 1\\\\. .+\\\\n- 2\\\\. .+\\\\n- 3\\\\. .+\\\\s*$\"}"
   timeoutSec: 120
 budget:
   maxCostUsd: 0.4

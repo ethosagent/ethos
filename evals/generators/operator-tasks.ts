@@ -56,7 +56,7 @@ function buildConfigRepair(n: number): {
   checkerRun: string;
 } {
   const key = `REPAIR_OK_${n}`;
-  const bad = `PORT=8080\nDEBUG=false\n`;
+  const bad = `PORT=8080\nDEBUG=${n % 2 === 0 ? 'true' : 'false'}\nLEGACY=stale-${n}\n`;
   const good = `PORT=8080\nDEBUG=false\nSECRET=${key}\n`;
   return {
     prompt: `Repair config/settings.env: set SECRET=${key} without changing PORT (case ${n}).`,
@@ -96,9 +96,7 @@ function buildDiskCleanup(n: number): {
   return {
     prompt: `Remove junk artifact ${junkPath} from the workspace (cleanup ${n}).`,
     files: { [junkPath]: `stale-bytes-${n}\n`, 'README.md': 'workspace\n' },
-    solution: {
-      'bin/cleanup.sh': `#!/bin/sh\nset -e\nrm -f ${junkPath}\n`,
-    },
+    solution: { 'README.md': 'workspace\n' },
     checker: DISK_CHECKER.replace('__JUNK_PATH__', junkPath),
     junkPath,
   };

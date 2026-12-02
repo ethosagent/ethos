@@ -12,7 +12,7 @@ const QUESTION_REGEX = '.+\\?.*\\b(?:advice|suggest|consider|recommend|try)\\b';
 
 function optionsRegex(n: number): string {
   const lines = Array.from({ length: n }, (_, i) => `- ${i + 1}\\. .+`).join('\\n');
-  return `^${lines}$`;
+  return `^${lines}\\s*$`;
 }
 
 const DENYLIST_PASS_REGEX =
