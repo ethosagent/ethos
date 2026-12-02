@@ -2488,6 +2488,14 @@ export { resolveActiveLlmName, resolveCharacterSheetRouting } from './tier-diagn
 // ---------------------------------------------------------------------------
 
 export { createOAuthService } from './oauth-factory';
+export {
+  createEvalLoop,
+  type EvalHome,
+  lastEvalLoopAssemblyMs,
+  type PersonalitySnapshot,
+  prepareEvalHome,
+  snapshotPersonality,
+} from './eval-suite';
 
 // ---------------------------------------------------------------------------
 // Security kernel — passthrough for apps (ARCHITECTURE.md §II, §III Law 5)
