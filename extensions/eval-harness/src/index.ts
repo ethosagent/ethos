@@ -73,6 +73,23 @@ export {
   EVAL_CANARY_LINE,
   validateSuite,
 } from './suite/validate';
+export {
+  type AttemptOutcome,
+  type AttemptRow,
+  attemptSeedUint32,
+  type EvalHome,
+  type EvalLoopHandle,
+  type EvalResultSink,
+  type NewRunRow,
+  type PersonalitySnapshot,
+  type ResolvedAttempt,
+  type ResolvedRunSpec,
+  type RunFinish,
+  type RunStatus,
+  type RunSummary,
+  SuiteRunner,
+  type SuiteRunnerDeps,
+} from './suite-runner';
 export type {
   EvalExpected,
   EvalLoopRunOptions,
