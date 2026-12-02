@@ -6,7 +6,7 @@ category: test-writing
 difficulty: medium
 input:
   prompt: |
-    Add test/agent.test.js that fails on mutant url omitting scheme check.
+    Add test/agent.test.js that fails when lib/url.js is replaced by mutant/lib/url.js (bare host must throw).
 env:
   image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   network: none

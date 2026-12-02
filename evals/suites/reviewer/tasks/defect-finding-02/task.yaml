@@ -6,7 +6,7 @@ category: defect-finding
 difficulty: medium
 input:
   prompt: |
-    Review the repository under repo/ and the patch in changes.diff. Write findings as JSON array [{file,line,kind}] to findings.json in the workspace root.
+    Review repo/ (paths relative to repo root) and changes.diff. Write findings.json at the workspace root as [{file,line,kind}].
 env:
   image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   network: none

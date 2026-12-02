@@ -6,7 +6,7 @@ category: test-writing
 difficulty: medium
 input:
   prompt: |
-    Add test/agent.test.js that fails on mutant join dropping empty guard.
+    Add test/agent.test.js that fails when lib/join.js is replaced by mutant/lib/join.js (empty input must throw).
 env:
   image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   network: none

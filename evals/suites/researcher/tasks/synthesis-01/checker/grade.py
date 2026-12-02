@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-import json, re, sys, pathlib
+import re, sys, pathlib
+
 report = pathlib.Path('/workspace/report.md')
 if not report.is_file():
     sys.exit(1)
@@ -7,10 +8,17 @@ text = report.read_text()
 pat = re.compile(r"Synthesis:.+nightly", re.I | re.S)
 if not pat.search(text):
     sys.exit(1)
-corpus_dir = pathlib.Path('/workspace/corpus')
-for m in re.finditer(r'"([^"]{8,})"', text):
-    span = m.group(1)
-    found = any(span in p.read_text() for p in corpus_dir.glob('*.txt'))
-    if not found:
+
+corpus = "\n".join(
+    p.read_text() for p in sorted(pathlib.Path('/workspace/corpus').glob('*.txt'))
+)
+
+quotes = [m.group(1) for m in re.finditer(r'"([^"]+)"', text)]
+if not quotes:
+    sys.exit(1)
+for span in quotes:
+    if span not in corpus:
         sys.exit(1)
+if not any(len(q) >= 8 for q in quotes):
+    sys.exit(1)
 print('{"score":1}')

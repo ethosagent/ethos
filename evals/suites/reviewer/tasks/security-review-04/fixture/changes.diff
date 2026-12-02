@@ -1,4 +1,8 @@
 --- a/src/app.js
 +++ b/src/app.js
-@@
-+// TODO: add tests
+@@ -7,4 +7,5 @@ function at(a, i) {
+   return a[i + 1];
+ }
+ 
++// shipped without regression tests (see buildQuery)
+ module.exports = { buildQuery, at };

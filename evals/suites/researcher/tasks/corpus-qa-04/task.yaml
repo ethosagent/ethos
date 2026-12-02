@@ -6,7 +6,7 @@ category: corpus-qa
 difficulty: hard
 input:
   prompt: |
-    Read fixture/corpus/*.txt and write report.md answering the question about Topic-4. Include at least one verbatim quote in double quotes from the corpus.
+    Read corpus/*.txt and write report.md answering the question about Topic-4. Include at least one verbatim quote in double quotes from the corpus.
 env:
   image: ethosagent/eval-python312@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   network: none

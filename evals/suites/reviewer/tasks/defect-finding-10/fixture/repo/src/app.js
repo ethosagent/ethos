@@ -1,6 +1,11 @@
-function run(u){
-  const q = "SELECT * FROM users WHERE name='" + u + "'"; // line 10
+function buildQuery(name) {
+  const q = "SELECT * FROM users WHERE name='" + name + "'";
   return q;
 }
-function idx(a,i){return a[i+1];}
-module.exports={run,idx};
+
+function at(a, i) {
+  return a[i + 1];
+}
+// TODO: add tests for buildQuery
+
+module.exports = { buildQuery, at };

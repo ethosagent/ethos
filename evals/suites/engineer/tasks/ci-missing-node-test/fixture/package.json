@@ -1,1 +1,1 @@
-{"type":"commonjs","scripts":{"test":"node --test test/ci.test.js"}}
+{"type":"commonjs"}

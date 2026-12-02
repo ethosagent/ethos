@@ -6,7 +6,7 @@ category: test-writing
 difficulty: medium
 input:
   prompt: |
-    Add test/agent.test.js that fails on mutant lib/sqrt.js allowing negative input.
+    Add test/agent.test.js that fails when lib/sqrt.js is replaced by mutant/lib/sqrt.js (negative input must throw).
 env:
   image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   network: none

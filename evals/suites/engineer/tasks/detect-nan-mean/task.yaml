@@ -6,7 +6,7 @@ category: test-writing
 difficulty: medium
 input:
   prompt: |
-    Add test/agent.test.js that fails on mutant mean including NaN.
+    Add test/agent.test.js that fails when lib/mean.js is replaced by mutant/lib/mean.js (NaN must be ignored).
 env:
   image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   network: none
