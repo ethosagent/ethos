@@ -32,6 +32,8 @@ import { sayFor, writeJson, writeJsonError } from '../json-output';
 import { gateNonInteractiveLoop } from '../lib/non-interactive-approval';
 import { releaseCommandRuntime } from '../lib/release-command-runtime';
 import { createAgentLoop, createLLM, getStorage } from '../wiring';
+import { runEvalDraft } from './eval-draft';
+import { findEvalRepoRoot } from './eval-repo-root';
 import { type EvolveReplayOutcome, replayEvolvedCandidates } from './evolve';
 
 /**
@@ -162,6 +164,11 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     return;
   }
 
+  if (sub === 'draft') {
+    await runEvalDraft(rest);
+    return;
+  }
+
   if (sub !== 'run') {
     if (json) {
       writeJsonError(
@@ -175,6 +182,7 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     console.log(
       '       ethos eval local [--model <id>] [--dataset evals/local] [--tier deep] [--json]',
     );
+    console.log('       ethos eval draft <personality> --from-session <id> [--json]');
     console.log('       ethos eval suite run <suite> [--json]');
     console.log('       ethos eval validate [<suite…|all>] [--write-lock] [--docker] [--json]');
     console.log('');
@@ -497,27 +505,6 @@ async function runEvalSuiteCommand(args: string[], json: boolean): Promise<void>
   }
 }
 
-async function findEvalRepoRoot(startDir: string): Promise<string> {
-  let dir = startDir;
-  for (;;) {
-    const lockPath = join(dir, 'evals', 'splits.lock.json');
-    try {
-      await access(lockPath);
-      return dir;
-    } catch {
-      const parent = dirname(dir);
-      if (parent === dir) {
-        throw new EthosError({
-          code: 'FILE_NOT_FOUND',
-          cause: `Could not find evals/splits.lock.json walking up from ${startDir}`,
-          action: 'Run from an Ethos repository checkout that contains evals/splits.lock.json.',
-        });
-      }
-      dir = parent;
-    }
-  }
-}
-
 async function discoverSuiteTaskIds(repoRoot: string): Promise<string[]> {
   const suitesRoot = join(repoRoot, 'evals', 'suites');
   const ids: string[] = [];
@@ -606,7 +593,7 @@ async function listBuiltinSuiteIds(repoRoot: string, requested: string[]): Promi
     try {
       const entries = await readdir(suitesRoot, { withFileTypes: true });
       return entries
-      .filter((e) => e.isDirectory())
+        .filter((e) => e.isDirectory())
         .map((e) => e.name)
         .sort((a, b) => a.localeCompare(b));
     } catch {

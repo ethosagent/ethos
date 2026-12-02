@@ -175,6 +175,20 @@ describe('validateSuite', () => {
     expect(result.errors.some((e) => e.includes('checker runner'))).toBe(true);
   });
 
+  it('fails when task.yaml still contains TODO-checker', async () => {
+    const task = loadedTask('engineer/bugfix/drafty', { kind: 'command', run: 'true' });
+    task.taskYaml = `${EVAL_CANARY_LINE}\nchecker:\n  run: echo TODO-checker\n`;
+    const result = await validateSuite(bank([task]), { builtin: false });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes('TODO-checker'))).toBe(true);
+  });
+
+  it('does not fail a normal task for TODO-checker lint', async () => {
+    const tasks = [loadedTask('engineer/bugfix/clean', { kind: 'command', run: 'true' })];
+    const result = await validateSuite(bank(tasks), { builtin: false });
+    expect(result.errors.some((e) => e.includes('TODO-checker'))).toBe(false);
+  });
+
   it('treats checker.all with a non-rubric kind as executable', async () => {
     const tasks = [
       loadedTask('engineer/bugfix/m', {

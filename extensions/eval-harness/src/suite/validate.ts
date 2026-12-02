@@ -92,6 +92,14 @@ function lintCanary(task: LoadedTask, errors: string[]): void {
   }
 }
 
+function lintTodoChecker(task: LoadedTask, errors: string[]): void {
+  if (task.taskYaml.includes('TODO-checker')) {
+    errors.push(
+      `task ${task.manifest.id}: checker run still contains TODO-checker; replace before promotion`,
+    );
+  }
+}
+
 async function gateCheckerDocker(
   tasks: LoadedTask[],
   checker: CheckerRunner,
@@ -129,6 +137,7 @@ export async function validateSuite(
     for (const task of suite.tasks) {
       lintRubricReason(task, errors);
       lintAuthoredSolution(task, errors);
+      lintTodoChecker(task, errors);
       if (opts.builtin) {
         lintCanary(task, errors);
       }
