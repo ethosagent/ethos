@@ -28,6 +28,22 @@ export type {
   PublicSuiteAdapter,
 } from './adapters/types';
 export {
+  type AlertDecision,
+  type AnalysisAlertRow,
+  type AnalysisAttemptRow,
+  type AnalysisRunRow,
+  type AnalysisStore,
+  type AnalysisTaskStatus,
+  type AnalysisTaskStatusRow,
+  type AnalyzeDeps,
+  analyzeRun,
+  type CategoryMove,
+  type RunAnalysis,
+  type SplitScores,
+  type SuiteAnalysis,
+  type TaskStatusChange,
+} from './analyze';
+export {
   type CheckerContext,
   type CheckerResult,
   type CheckerSpec,
@@ -96,6 +112,15 @@ export {
 } from './report';
 export type { RunSpec, RunSummary } from './run-spec';
 export { EvalRunner, parseExpectedJsonl } from './runner';
+export {
+  nightlySeed,
+  type SampleCandidate,
+  type SampleInput,
+  type SampleResult,
+  type SampleTaskStatus,
+  sampleSize,
+  sampleTasks,
+} from './sampler';
 export {
   type ScoredAttempt,
   type SuiteScore,

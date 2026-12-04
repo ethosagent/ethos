@@ -12,6 +12,7 @@ import {
   type RunSpec,
   type RunSummary,
   type SuiteScore,
+  sampleTasks,
   splitOf,
 } from '@ethosagent/eval-harness';
 import { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
@@ -380,6 +381,130 @@ describe('runEvalSuite — publishable report reads one suite (R12)', () => {
   });
 });
 
+describe('runEvalSuite — nightly sample (D11, plan 02 F1)', () => {
+  const taskIds = TASKS.map((t) => `engineer/demo/${t.slug}`);
+
+  it('runs exactly the tasks the sampler picks, over both splits', async () => {
+    const sample = { perPersonality: 2, seed: 'seed-x' };
+    const summary = await runEvalSuiteWith(config, spec({ split: 'all', sample }), env());
+    const expected = sampleTasks({
+      tasks: taskIds.map((id) => ({
+        id,
+        personality: 'engineer',
+        category: 'demo',
+        split: splitOf(id),
+      })),
+      statusOf: () => undefined,
+      samplePerPersonality: 2,
+      seed: 'seed-x',
+      budgetUsdLeft: 10,
+      perTaskBudgetCapUsd: 1,
+    });
+    expect(expected.taskIds).toHaveLength(2);
+    const store = openStore();
+    try {
+      const ran = store.attempts(summary.runId).map((r) => r.taskId);
+      expect(ran.sort()).toEqual(expected.taskIds);
+      expect(store.run(summary.runId)?.plannedAttempts).toBe(2);
+      expect(JSON.parse(store.run(summary.runId)?.specJson ?? '{}').suiteTaskIds).toEqual({
+        demo: expected.taskIds,
+      });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('leaves saturated and retired tasks out of the sample', async () => {
+    const store = openStore();
+    try {
+      // Statuses are analyzeRun's to write; seeding the table directly stands in for it.
+      store.db
+        .prepare(
+          'INSERT INTO eval_task_status (task_id, status, reason, since, updated_at) VALUES (?, ?, ?, 0, 0)',
+        )
+        .run('engineer/demo/t0', 'saturated', 'seeded');
+      store.db
+        .prepare(
+          'INSERT INTO eval_task_status (task_id, status, reason, since, updated_at) VALUES (?, ?, ?, 0, 0)',
+        )
+        .run('engineer/demo/t4', 'retired', 'seeded');
+    } finally {
+      store.close();
+    }
+    const summary = await runEvalSuiteWith(
+      config,
+      spec({ split: 'all', sample: { perPersonality: 40, seed: 's' } }),
+      env(),
+    );
+    const after = openStore();
+    try {
+      expect(after.attempts(summary.runId).map((r) => r.taskId)).toEqual(['engineer/demo/t1']);
+    } finally {
+      after.close();
+    }
+  });
+
+  it('keeps the suite fingerprint of the full bank, so a sample does not change the key', async () => {
+    const full = await runEvalSuiteWith(config, spec({ split: 'all' }), env());
+    const sampled = await runEvalSuiteWith(
+      config,
+      spec({ split: 'all', sample: { perPersonality: 1, seed: 's' } }),
+      env(),
+    );
+    expect(sampled.perSuite[0]?.fingerprintKey).toBe(full.perSuite[0]?.fingerprintKey);
+  });
+});
+
+describe('runEvalSuite — analyzeRun after the run (plan 02 F1)', () => {
+  it('writes a regression alert against the last valid weekly run', async () => {
+    const weekly = await runEvalSuiteWith(
+      config,
+      spec({ split: 'all', trigger: 'weekly' }),
+      env({
+        checker: async () => ({
+          pass: true,
+          score: 1,
+          detail: 'ok',
+          graderCostUsd: 0,
+          infra: false,
+        }),
+      }),
+    );
+    const nightly = await runEvalSuiteWith(
+      config,
+      spec({ split: 'all', trigger: 'nightly' }),
+      env(),
+    );
+    const store = openStore();
+    try {
+      expect(store.alerts(weekly.runId)).toEqual([]);
+      const alerts = store.alerts(nightly.runId);
+      // All three passed weekly; t1 fails now: delta −1/3 → hard.
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toMatchObject({
+        alertId: `${nightly.runId}--demo`,
+        baselineRunId: weekly.runId,
+        suiteId: 'demo',
+        severity: 'hard',
+      });
+      expect(alerts[0]?.delta).toBeCloseTo(-1 / 3, 12);
+      expect(JSON.parse(alerts[0]?.changedJson ?? '{}').changed).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('reports an analyzeRun failure to onError and still returns the summary', async () => {
+    const errors: unknown[] = [];
+    vi.spyOn(SQLiteEvalStore.prototype, 'recentRuns').mockImplementation(() => {
+      throw new Error('analysis broke');
+    });
+    const summary = await runEvalSuiteWith(config, spec(), env({ onError: (e) => errors.push(e) }));
+    expect(summary.status).toBe('completed');
+    expect(errors).toEqual([new Error('analysis broke')]);
+  });
+});
+
 describe('runEvalSuite — refusals', () => {
   it('refuses a suite whose personality is not installed (D2/D4 text)', async () => {
     writeSuite(suitesDir, 'coach', 'coach');
@@ -390,12 +515,6 @@ describe('runEvalSuite — refusals', () => {
       action:
         'copy extensions/personalities/data/archived/coach to ~/.ethos/personalities/coach, or skip this suite',
     });
-  });
-
-  it('refuses a sample until the sampler exists', async () => {
-    await expect(
-      runEvalSuiteWith(config, spec({ sample: { perPersonality: 1, seed: 's' } }), env()),
-    ).rejects.toBeInstanceOf(EthosError);
   });
 
   it('refuses an unknown suite', async () => {

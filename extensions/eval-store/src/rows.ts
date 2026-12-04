@@ -226,3 +226,51 @@ export function parseTaskStatusRow(row: unknown): TaskStatusDbRow | null {
     updated_at: row.updated_at,
   };
 }
+
+export type AlertSeverity = 'soft' | 'hard';
+
+export interface AlertDbRow {
+  alert_id: string;
+  run_id: string;
+  baseline_run_id: string;
+  suite_id: string;
+  severity: AlertSeverity;
+  delta: number;
+  ci_low: number;
+  ci_high: number;
+  changed_json: string;
+  created_at: number;
+}
+
+const SEVERITIES = new Set<AlertSeverity>(['soft', 'hard']);
+
+export function parseAlertRow(row: unknown): AlertDbRow | null {
+  if (!isRecord(row)) return null;
+  const severity = row.severity;
+  if (!isString(severity) || !SEVERITIES.has(severity as AlertSeverity)) return null;
+  if (
+    !isString(row.alert_id) ||
+    !isString(row.run_id) ||
+    !isString(row.baseline_run_id) ||
+    !isString(row.suite_id) ||
+    !isNumber(row.delta) ||
+    !isNumber(row.ci_low) ||
+    !isNumber(row.ci_high) ||
+    !isString(row.changed_json) ||
+    !isInt(row.created_at)
+  ) {
+    return null;
+  }
+  return {
+    alert_id: row.alert_id,
+    run_id: row.run_id,
+    baseline_run_id: row.baseline_run_id,
+    suite_id: row.suite_id,
+    severity: severity as AlertSeverity,
+    delta: row.delta,
+    ci_low: row.ci_low,
+    ci_high: row.ci_high,
+    changed_json: row.changed_json,
+    created_at: row.created_at,
+  };
+}

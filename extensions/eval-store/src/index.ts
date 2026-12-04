@@ -2,6 +2,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import Database, { migrate } from '@ethosagent/sqlite';
 import {
+  type AlertDbRow,
+  type AlertSeverity,
   type AttemptDbRow,
   type AttemptOutcome,
   type AttemptSource,
@@ -9,6 +11,7 @@ import {
   type EvalSplit,
   type EvalTaskStatus,
   type EvalTrigger,
+  parseAlertRow,
   parseAttemptRow,
   parseRunRow,
   parseTaskStatusRow,
@@ -18,6 +21,7 @@ import {
 import { EVAL_STORE_MIGRATIONS, EVAL_STORE_SCHEMA_VERSION, SCHEMA } from './schema';
 
 export type {
+  AlertSeverity,
   AttemptOutcome,
   AttemptSource,
   EvalRunStatus,
@@ -139,6 +143,28 @@ export interface TaskStatusRow {
   updatedAt: number;
 }
 
+/** One `eval_alerts` row (D11). Written only by `analyzeRun`. */
+export interface AlertRow {
+  /** Deterministic: `<runId>--<suiteId>`, so a re-analysis never duplicates it. */
+  alertId: string;
+  runId: string;
+  baselineRunId: string;
+  suiteId: string;
+  severity: AlertSeverity;
+  delta: number;
+  ciLow: number;
+  ciHigh: number;
+  /** `{ changed, from, to, categories }` as canonical JSON (D11, D13). */
+  changedJson: string;
+  createdAt: number;
+}
+
+export interface RecentRunsOptions {
+  status: 'valid';
+  trigger?: RunTrigger;
+  limit: number;
+}
+
 export interface LatestRunOptions {
   status?: 'valid';
   trigger?: RunTrigger;
@@ -224,6 +250,21 @@ function toTaskStatus(db: TaskStatusDbRow): TaskStatusRow {
   };
 }
 
+function toAlert(db: AlertDbRow): AlertRow {
+  return {
+    alertId: db.alert_id,
+    runId: db.run_id,
+    baselineRunId: db.baseline_run_id,
+    suiteId: db.suite_id,
+    severity: db.severity,
+    delta: db.delta,
+    ciLow: db.ci_low,
+    ciHigh: db.ci_high,
+    changedJson: db.changed_json,
+    createdAt: db.created_at,
+  };
+}
+
 function attemptCountMeetsCoverage(attemptCount: number, plannedAttempts: number): boolean {
   if (plannedAttempts <= 0) return attemptCount > 0;
   // Integer ratio: count/planned >= 0.8  <=>  count*5 >= planned*4 (no CAST truncate).
@@ -294,6 +335,10 @@ export class SQLiteEvalStore implements EvalScoreReader {
     trendStats: Stmt;
     taskStatus: Stmt;
     latestRunCandidates: Stmt;
+    upsertTaskStatus: Stmt;
+    insertAlertIgnore: Stmt;
+    alertsForRun: Stmt;
+    latestAlert: Stmt;
   };
 
   constructor(dbPath: string, _options: SQLiteEvalStoreOptions = {}) {
@@ -371,6 +416,27 @@ export class SQLiteEvalStore implements EvalScoreReader {
          WHERE run_id = ? AND suite_id = ? AND outcome != 'infra_error'`,
       ),
       taskStatus: this.db.prepare('SELECT * FROM eval_task_status WHERE task_id = ?'),
+      upsertTaskStatus: this.db.prepare(`
+        INSERT INTO eval_task_status (task_id, status, reason, since, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(task_id) DO UPDATE SET
+          status = excluded.status,
+          reason = excluded.reason,
+          since = excluded.since,
+          updated_at = excluded.updated_at
+      `),
+      insertAlertIgnore: this.db.prepare(`
+        INSERT OR IGNORE INTO eval_alerts (
+          alert_id, run_id, baseline_run_id, suite_id, severity, delta, ci_low, ci_high,
+          changed_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+      alertsForRun: this.db.prepare(
+        'SELECT * FROM eval_alerts WHERE run_id = ? ORDER BY created_at ASC, rowid ASC',
+      ),
+      latestAlert: this.db.prepare(
+        'SELECT * FROM eval_alerts WHERE suite_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1',
+      ),
     };
   }
 
@@ -499,6 +565,24 @@ export class SQLiteEvalStore implements EvalScoreReader {
     return parsed ? this.suiteRunRow(parsed, suiteId) : null;
   }
 
+  /**
+   * Up to `limit` runs valid for `suiteId` (R11), newest first (started_at,
+   * then rowid), optionally of one trigger. Each carries the suite's own
+   * fingerprint key. `analyzeRun` reads its weekly window and baseline here.
+   */
+  recentRuns(suiteId: string, opts: RecentRunsOptions): EvalRunRow[] {
+    const out: EvalRunRow[] = [];
+    for (const raw of this.stmts.latestRunCandidates.all(suiteId)) {
+      if (out.length >= opts.limit) break;
+      const parsed = parseRunRow(raw);
+      if (!parsed) continue;
+      if (opts.trigger !== undefined && parsed.trigger !== opts.trigger) continue;
+      if (!this.suiteRunValid(parsed, suiteId)) continue;
+      out.push(this.suiteRunRow(parsed, suiteId));
+    }
+    return out;
+  }
+
   /** The last `limit` runs valid for `suiteId` (R11), oldest first, tie-broken on rowid. */
   trend(suiteId: string, limit: number): TrendPoint[] {
     const newestFirst: TrendPoint[] = [];
@@ -538,6 +622,49 @@ export class SQLiteEvalStore implements EvalScoreReader {
   taskStatus(taskId: string): TaskStatusRow | null {
     const parsed = parseTaskStatusRow(this.stmts.taskStatus.get(taskId));
     return parsed ? toTaskStatus(parsed) : null;
+  }
+
+  /**
+   * Single owner: only `analyzeRun` (eval-harness `src/analyze.ts`) calls this
+   * (pinned by `__tests__/single-owner.test.ts`).
+   */
+  upsertTaskStatus(row: TaskStatusRow): void {
+    this.stmts.upsertTaskStatus.run(row.taskId, row.status, row.reason, row.since, row.updatedAt);
+  }
+
+  /**
+   * Single owner: only `analyzeRun` calls this (pinned by
+   * `__tests__/single-owner.test.ts`). A second write of the same id is ignored.
+   */
+  insertAlert(row: AlertRow): void {
+    this.stmts.insertAlertIgnore.run(
+      row.alertId,
+      row.runId,
+      row.baselineRunId,
+      row.suiteId,
+      row.severity,
+      row.delta,
+      row.ciLow,
+      row.ciHigh,
+      row.changedJson,
+      row.createdAt,
+    );
+  }
+
+  /** Alerts raised for `runId`, by created_at then rowid. */
+  alerts(runId: string): AlertRow[] {
+    const out: AlertRow[] = [];
+    for (const raw of this.stmts.alertsForRun.all(runId)) {
+      const parsed = parseAlertRow(raw);
+      if (parsed) out.push(toAlert(parsed));
+    }
+    return out;
+  }
+
+  /** The newest alert of `suiteId`, tie-broken on rowid; `null` when none. */
+  latestAlert(suiteId: string): AlertRow | null {
+    const parsed = parseAlertRow(this.stmts.latestAlert.get(suiteId));
+    return parsed ? toAlert(parsed) : null;
   }
 
   close(): void {

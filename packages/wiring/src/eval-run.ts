@@ -8,6 +8,7 @@ import { runPool } from '@ethosagent/batch-runner';
 import { ethosDir } from '@ethosagent/config';
 import {
   type AttemptOutcome,
+  analyzeRun,
   canonicalJson,
   type EvalFingerprint,
   type EvalLoopHandle,
@@ -23,10 +24,12 @@ import {
   type RunStatus,
   type RunSummary,
   runChecker,
+  type SampleResult,
   SEED_POLICY,
   type SuiteManifest,
   SuiteRunner,
   type SuiteScore,
+  sampleTasks,
   scoreSuite,
   suiteFingerprintKey,
   suiteStatus,
@@ -216,6 +219,78 @@ function projectedAttemptCost(store: SQLiteEvalStore, suites: readonly ResolvedS
   return Math.max(0, ...suites.flatMap((s) => s.tasks.map((t) => t.manifest.budget.maxCostUsd)));
 }
 
+/** Per-task pass rate (c/n), `infra_error` excluded (D10). */
+function passRates(rows: ReturnType<SQLiteEvalStore['attempts']>): Map<string, number> {
+  const cells = new Map<string, { c: number; n: number }>();
+  for (const row of rows) {
+    if (row.outcome === 'infra_error') continue;
+    const cell = cells.get(row.taskId) ?? { c: 0, n: 0 };
+    cell.n += 1;
+    if (row.outcome === 'pass') cell.c += 1;
+    cells.set(row.taskId, cell);
+  }
+  return new Map([...cells].map(([id, cell]) => [id, cell.c / cell.n]));
+}
+
+/**
+ * D11: draw the sample with `sampleTasks` from the full banks. Statuses come
+ * from `eval_task_status`; the cost estimate is the p90 attempt cost of each
+ * suite's last valid weekly run, else the largest per-task cap, times the
+ * spec's attempts. Sentinels compare that weekly run with the latest valid run.
+ * Returns the suites cut to their sampled tasks (empty suites dropped).
+ */
+function sampleSuites(
+  dataDir: string,
+  suites: readonly ResolvedSuite[],
+  spec: RunSpec & { sample: NonNullable<RunSpec['sample']> },
+): { suites: ResolvedSuite[]; sample: SampleResult } {
+  const store = new SQLiteEvalStore(evalsDbPath(dataDir));
+  try {
+    const costs: number[] = [];
+    const baseline = new Map<string, number>();
+    const latest = new Map<string, number>();
+    for (const suite of suites) {
+      const weekly = store.latestRun(suite.id, { status: 'valid', trigger: 'weekly' });
+      if (!weekly) continue;
+      const weeklyRows = store.attempts(weekly.runId).filter((r) => r.suiteId === suite.id);
+      for (const row of weeklyRows) costs.push(row.costUsd);
+      const last = store.latestRun(suite.id, { status: 'valid' });
+      if (!last || last.runId === weekly.runId) continue;
+      for (const [id, rate] of passRates(weeklyRows)) baseline.set(id, rate);
+      const lastRows = store.attempts(last.runId).filter((r) => r.suiteId === suite.id);
+      for (const [id, rate] of passRates(lastRows)) latest.set(id, rate);
+    }
+    const cap = Math.max(
+      0,
+      ...suites.flatMap((s) => s.tasks.map((t) => t.manifest.budget.maxCostUsd)),
+    );
+    const sample = sampleTasks({
+      tasks: suites.flatMap((s) =>
+        s.tasks.map((t) => ({
+          id: t.manifest.id,
+          personality: t.manifest.personality,
+          category: t.manifest.category,
+          split: t.split,
+        })),
+      ),
+      statusOf: (id) => store.taskStatus(id)?.status,
+      samplePerPersonality: spec.sample.perPersonality,
+      seed: spec.sample.seed,
+      budgetUsdLeft: spec.budgetUsd,
+      ...(costs.length > 0 ? { p90CostPerTask: percentile(costs, 90) * spec.attempts } : {}),
+      perTaskBudgetCapUsd: cap * spec.attempts,
+      recent: { baseline, latest },
+    });
+    const picked = new Set(sample.taskIds);
+    const cut = suites
+      .map((s) => ({ ...s, tasks: s.tasks.filter((t) => picked.has(t.manifest.id)) }))
+      .filter((s) => s.tasks.length > 0);
+    return { suites: cut, sample };
+  } finally {
+    store.close();
+  }
+}
+
 /**
  * Run `spec` with explicit collaborators. One `runEvalSuite` call is one
  * `eval_runs` row, one budget and one pool, however many suites it covers;
@@ -226,13 +301,6 @@ export async function runEvalSuiteWith(
   spec: RunSpec,
   env: EvalSuiteEnv,
 ): Promise<RunSummary> {
-  if (spec.sample !== undefined) {
-    // Seam: plan 02 F1 adds the sampler (`sampler.ts`) and applies it here.
-    throw invalidSpec(
-      'eval run sampling is not available yet',
-      'Run the full suite (omit sample) until the sampler lands.',
-    );
-  }
   if (spec.suites.length === 0) {
     throw invalidSpec('eval run names no suite', 'Pass at least one suite id.');
   }
@@ -302,8 +370,16 @@ export async function runEvalSuiteWith(
   }
   const runFingerprintKey = fingerprintKey(fingerprint);
 
+  // The fingerprint above covers each full bank, so a nightly sample keeps the
+  // suite's key and `changed` names config changes, not a different draw (D13).
+  const drawn =
+    spec.sample !== undefined
+      ? sampleSuites(dataDir, suites, { ...spec, sample: spec.sample })
+      : undefined;
+  const planned = drawn?.suites ?? suites;
+
   const attempts: ResolvedAttempt[] = [];
-  for (const suite of suites) {
+  for (const suite of planned) {
     for (const task of suite.tasks) {
       for (let attempt = 1; attempt <= spec.attempts; attempt++) {
         attempts.push({
@@ -335,8 +411,12 @@ export async function runEvalSuiteWith(
         taskIds: [...new Set(attempts.map((a) => a.task.manifest.id))],
         // Planned tasks per suite, so `publishableReport` can judge one suite (R12).
         suiteTaskIds: Object.fromEntries(
-          suites.map((suite) => [suite.id, suite.tasks.map((t) => t.manifest.id)]),
+          planned.map((suite) => [suite.id, suite.tasks.map((t) => t.manifest.id)]),
         ),
+        // D11: recently regressed tasks left out of the sample, shown unscored.
+        ...(drawn !== undefined
+          ? { sampleSize: drawn.sample.size, sentinelTaskIds: drawn.sample.sentinels }
+          : {}),
       }),
       fingerprintJson: canonicalJson(fingerprint),
       fingerprintKey: runFingerprintKey,
@@ -368,7 +448,7 @@ export async function runEvalSuiteWith(
           status: fin.status,
           fingerprintKey: runFingerprintKey,
           perSuite: perSuiteScores({
-            suites,
+            suites: planned,
             split: spec.split,
             attemptsPerTask: spec.attempts,
             rows: store.attempts(id),
@@ -413,7 +493,7 @@ export async function runEvalSuiteWith(
         budgetUsd: spec.budgetUsd,
         concurrency: Math.max(1, Math.min(spec.concurrency, EVAL_SUITE_MAX_CONCURRENCY)),
         plannedAttempts: attempts.length,
-        p90CostPerTask: projectedAttemptCost(store, suites),
+        p90CostPerTask: projectedAttemptCost(store, planned),
         attempts,
         storage,
         runDir,
@@ -429,6 +509,14 @@ export async function runEvalSuiteWith(
       env.signal,
     );
     if (!summary) throw new Error(`eval run ${runId} finished without a summary`);
+    // Every finished run is analyzed here, once, with the store that recorded
+    // it (plan 02 F1): task statuses and alerts land before the caller reads
+    // them. The run is already recorded, so a failed analysis is reported, not thrown.
+    try {
+      analyzeRun(runId, { store, now: env.now });
+    } catch (err) {
+      env.onError?.(err);
+    }
     return summary;
   } finally {
     store.close();
