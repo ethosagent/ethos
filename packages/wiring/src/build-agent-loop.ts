@@ -1681,6 +1681,9 @@ export async function buildAgentLoop(
     'session_list_by_date',
     'team_memory_read',
     'team_memory_search',
+    // Verifier-first goals: its only write is the draft row of its own goal
+    // (`goal_propose_checks`, extensions/tools-goals); it changes no workspace state.
+    'goal_propose_checks',
   ]);
   const goalRunner = new GoalRunner({
     store: goalStore,

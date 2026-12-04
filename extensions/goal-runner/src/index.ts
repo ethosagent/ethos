@@ -96,6 +96,19 @@ const GOAL_PLANNING_DIRECTIVE =
   'numbered steps toward the goal, the key assumptions you are making, and the ' +
   'main risks. Output only the plan.';
 
+/**
+ * Appended to the planning directive when `verifierMode` is not `off`. Static
+ * text (same for every goal): the prompt prefix stays cacheable. The tool it
+ * names is `goal_propose_checks` (extensions/tools-goals).
+ */
+const GOAL_DRAFTING_PARAGRAPH =
+  'Before you finish, call `goal_propose_checks` with executable checks that ' +
+  'would FAIL now and PASS when the goal is done, plus rubric items for what ' +
+  'a script cannot check. Find the real test files and commands with your ' +
+  'read-only tools; prefer checks that match output or a JUnit report over ' +
+  'bare exit codes. A person approves the checks before any work starts, and ' +
+  'the runner, not you, runs them afterwards.';
+
 /** Minimal in-memory SteerSink — an array-backed FIFO queue. */
 class ArraySteerSink implements SteerSink {
   private queue: string[] = [];
@@ -150,8 +163,13 @@ export interface LeasedGoalStore extends GoalStore {
   interruptStale(staleMs: number): string[];
 }
 
+/** `goals.verifier.mode`. Anything but `off` makes the planning turn draft checks. */
+export type GoalRunnerVerifierMode = 'off' | 'optional' | 'required';
+
 export interface GoalRunnerConfig {
   store: LeasedGoalStore;
+  /** Verifier-first goals (`goals.verifier.mode`). Absent or `off`: the planning prompt is unchanged. */
+  verifierMode?: GoalRunnerVerifierMode;
   /** This runner's id — the prefix of every run lease it takes. Defaults to a random UUID. */
   ownerId?: string;
   /** How often a live run's lease is refreshed. Default 30s. */
@@ -271,6 +289,7 @@ export class GoalRunner {
   private sleep: (ms: number) => Promise<void>;
   private execAcceptanceCheck: AcceptanceCheckExecutor | undefined;
   private readonly ws: GoalWorkspaceHooks;
+  private readonly verifierMode: GoalRunnerVerifierMode;
 
   constructor(config: GoalRunnerConfig) {
     this.store = config.store;
@@ -281,6 +300,7 @@ export class GoalRunner {
     this.hooks = config.hooks;
     this.runAttempt = config.runAttempt;
     this.runPlan = config.runPlan;
+    this.verifierMode = config.verifierMode ?? 'off';
     this.judgeCheck = config.judgeCheck;
     this.sleep = config.sleepFn ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.execAcceptanceCheck = config.execAcceptanceCheck;
@@ -568,7 +588,7 @@ export class GoalRunner {
       cleanupInjector = this.hooks.registerModifying('before_prompt_build', async (payload) => {
         if (payload.sessionId !== sessionKey) return null;
         return {
-          prependSystem: `${this.renderGoalPrompt(goal)}\n\n${GOAL_PLANNING_DIRECTIVE}\n\n${GOAL_AUTONOMY_DIRECTIVE}`,
+          prependSystem: `${this.renderGoalPrompt(goal)}\n\n${this.planningDirective()}\n\n${GOAL_AUTONOMY_DIRECTIVE}`,
         };
       });
     }
@@ -696,6 +716,13 @@ export class GoalRunner {
     return base;
   }
 
+  /** The planning directive; the drafting paragraph is added only when the verifier is on. */
+  private planningDirective(): string {
+    return this.verifierMode === 'off'
+      ? GOAL_PLANNING_DIRECTIVE
+      : `${GOAL_PLANNING_DIRECTIVE}\n\n${GOAL_DRAFTING_PARAGRAPH}`;
+  }
+
   /**
    * Render the planning turn's first message: the goal spec plus a directive to
    * produce the plan. When the goal has no acceptanceCriteria, the model is also
@@ -703,7 +730,7 @@ export class GoalRunner {
    * (structured AcceptanceSpec auto-drafting is deferred to a follow-up).
    */
   private renderPlanPrompt(goal: Goal): string {
-    const lines: string[] = [this.renderGoalPrompt(goal), '', GOAL_PLANNING_DIRECTIVE];
+    const lines: string[] = [this.renderGoalPrompt(goal), '', this.planningDirective()];
     if (!goal.acceptanceCriteria) {
       lines.push(
         '',

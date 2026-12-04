@@ -2630,6 +2630,9 @@ importers:
 
   extensions/tools-goals:
     dependencies:
+      '@ethosagent/goal-verifier':
+        specifier: workspace:*
+        version: link:../goal-verifier
       '@ethosagent/types':
         specifier: workspace:*
         version: link:../../packages/types
