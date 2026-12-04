@@ -467,13 +467,16 @@ const GoalChecksGetOutput = z.object({
   draft: GoalCheckDraftSchema.nullable(),
   lock: GoalCheckLockSchema.nullable(),
   tier: ApprovalTierSchema,
+  /** `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`. */
   warnings: z.array(z.string()),
+  /** Per-check strength of the latest draft (`checkStrength`, goal-verifier), keyed by check id. */
+  strengths: z.record(z.string(), z.enum(['strong', 'weak'])),
 });
 
 const GoalChecksApproveInput = z.object({
   id: z.string().min(1),
-  rev: z.number().int(),
-  draftSha256: z.string().min(1),
+  rev: z.number().int().min(1),
+  draftSha256: z.string().regex(/^[0-9a-f]{64}$/),
   acknowledgeWeak: z.boolean().optional(),
 });
 const GoalChecksApproveOutput = z.object({ lock: GoalCheckLockSchema });
@@ -520,7 +523,7 @@ const GoalEvidenceGetOutput = z.object({
 const GoalReopenInput = z.object({ id: z.string().min(1), reason: z.string().min(1) });
 const GoalReopenOutput = z.object({ goal: GoalSchema });
 
-const GoalMetricsInput = z.object({ sinceDays: z.number().min(1).optional() });
+const GoalMetricsInput = z.object({ sinceDays: z.number().int().min(1).max(3650).optional() });
 
 /** @experimental */
 export const goals = {

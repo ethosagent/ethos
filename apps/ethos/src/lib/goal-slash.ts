@@ -1,5 +1,18 @@
 import type { AskResult } from '@ethosagent/goal-runner';
-import { GOAL_LIVE_STATUSES, type GoalStatus, type GoalStore } from '@ethosagent/types';
+import {
+  GOAL_LIVE_STATUSES,
+  type GoalStatus,
+  type GoalStore,
+  type GoalVerificationStore,
+} from '@ethosagent/types';
+import { ReviewServiceError } from '@ethosagent/wiring';
+import {
+  approveShownDraft,
+  formatChecks,
+  type GoalReviewCliPort,
+  lockedLine,
+  readDraft,
+} from './goal-checks';
 
 /**
  * A loop's goal store and the executor `createAgentLoop` built with it
@@ -22,6 +35,10 @@ export interface LoopGoals {
     cancel(goalId: string): boolean;
     resume(goalId: string): Promise<boolean>;
   };
+  /** Draft and lock reads for `/goal checks`. Absent: approval is not available in this session. */
+  verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock'>;
+  /** The one `GoalReviewService`, composed by wiring (Task D4). Absent: `/goal approve` says so. */
+  review?: GoalReviewCliPort;
 }
 
 export interface GoalSlashDeps {
@@ -37,6 +54,7 @@ export interface GoalSlashDeps {
  *  (pinned by lib/__tests__/goal-slash-ask.test.ts). */
 export const GOAL_ASK_WAIT_MS = 120_000;
 export const GOAL_ASK_POLL_MS = 1000;
+const APPROVAL_UNAVAILABLE = 'Approving checks is not available in this session.';
 const ASK_USAGE = 'Usage: /goal ask <id> "<question>"';
 const LIVE_STATUSES: ReadonlySet<string> = new Set<GoalStatus>(GOAL_LIVE_STATUSES);
 
@@ -85,6 +103,50 @@ async function runGoalAsk(arg: string, deps: GoalSlashDeps): Promise<void> {
   out(`${c.yellow}No answer yet; \`/goal status\` to check later${c.reset}\n`);
 }
 
+/** `/goal checks <id>` and `/goal approve <id> <sha8>`: the chat face of `ethos goals`. */
+async function runGoalChecksSlash(sub: 'checks' | 'approve', parts: string[], deps: GoalSlashDeps) {
+  const { goals, out, c } = deps;
+  const goalId = parts[1];
+  const sha = parts[2];
+  if (!goalId || (sub === 'approve' && !sha)) {
+    out(
+      `${c.yellow}Usage: /goal ${sub === 'checks' ? 'checks <id>' : 'approve <id> <sha8>'}${c.reset}\n`,
+    );
+    return;
+  }
+  if (!goals.verification || (sub === 'approve' && !goals.review)) {
+    out(`${c.red}${APPROVAL_UNAVAILABLE}${c.reset}\n`);
+    return;
+  }
+  const { verification } = goals;
+  const reader = {
+    get: (id: string) => goals.store.get(id),
+    latestDraft: (id: string) => verification.latestDraft(id),
+    getLock: (id: string) => verification.getLock(id),
+  };
+  try {
+    if (sub === 'checks') {
+      const { goal, draft } = readDraft(reader, goalId);
+      for (const l of formatChecks(goal, draft, [])) out(`${l}\n`);
+      out(
+        `${c.dim}Approve with: /goal approve ${goalId} ${draft.draftSha256.slice(0, 8)}${c.reset}\n`,
+      );
+      return;
+    }
+    if (!goals.review || !sha) return;
+    const lock = await approveShownDraft(
+      { store: reader, review: goals.review },
+      { goalId, shaPrefix: sha, acknowledgeWeak: false },
+    );
+    out(`${c.green}${lockedLine(lock)}${c.reset}\n`);
+  } catch (err) {
+    if (!(err instanceof ReviewServiceError)) throw err;
+    out(
+      `${c.yellow}${err.message}${err.code === 'weak_spec' ? ' (use `ethos goals approve <id> --sha <prefix> --ack-weak`)' : ''}${c.reset}\n`,
+    );
+  }
+}
+
 /** Refusal printed instead of creating (or resuming) a goal nothing would run. */
 export const GOAL_EXECUTION_UNAVAILABLE =
   'Goal execution is not available in this session — nothing would run the goal.';
@@ -100,7 +162,7 @@ export async function runGoalSlash(arg: string, deps: GoalSlashDeps): Promise<vo
   const { goals, out, c } = deps;
   if (!arg) {
     out(
-      `${c.dim}Usage: /goal <description> | /goal cancel|resume|steer|ask <id> [message]${c.reset}\n`,
+      `${c.dim}Usage: /goal [--quick] <description> | /goal cancel|resume|steer|ask|checks <id> [message] | /goal approve <id> <sha8>${c.reset}\n`,
     );
     return;
   }
@@ -109,6 +171,11 @@ export async function runGoalSlash(arg: string, deps: GoalSlashDeps): Promise<vo
 
   if (sub === 'ask') {
     await runGoalAsk(arg, deps);
+    return;
+  }
+
+  if (sub === 'checks' || sub === 'approve') {
+    await runGoalChecksSlash(sub, subParts, deps);
     return;
   }
 
@@ -157,12 +224,20 @@ export async function runGoalSlash(arg: string, deps: GoalSlashDeps): Promise<vo
     out(`${c.red}${GOAL_EXECUTION_UNAVAILABLE}${c.reset}\n`);
     return;
   }
+  // `--quick`: skip verification for this goal (`CreateGoalInput.verify: false`).
+  const quick = /^--quick\s+/.test(arg);
+  const text = quick ? arg.replace(/^--quick\s+/, '').trim() : arg;
+  if (!text) {
+    out(`${c.yellow}Usage: /goal --quick <description>${c.reset}\n`);
+    return;
+  }
   const goal = goals.store.create({
     userId: 'default-user',
     personalityId: deps.personalityId,
     origin: 'cli',
-    title: arg.slice(0, 80),
-    goalText: arg,
+    title: text.slice(0, 80),
+    goalText: text,
+    ...(quick ? { verify: false } : {}),
   });
   out(`${c.green}Goal created: ${goal.id}${c.reset}\n`);
   out(`${c.dim}  "${goal.goalText}"${c.reset}\n`);

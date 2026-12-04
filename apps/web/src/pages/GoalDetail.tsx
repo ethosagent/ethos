@@ -1,12 +1,19 @@
 import { Button, Input, Spin, Tabs, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { CheckApproval } from '../components/goals/CheckApproval';
 import { ExecutionGraph } from '../components/goals/ExecutionGraph';
 import { GoalChecks } from '../components/goals/GoalChecks';
 import { GoalOutputModal } from '../components/goals/GoalOutputModal';
 import { VerificationBadge } from '../components/goals/VerificationBadge';
 import { useGoalCancel, useGoalResume, useGoalSteer } from '../features/goals/api/mutations';
 import { useGoalDetail } from '../features/goals/api/queries';
+import {
+  useApproveChecks,
+  useEditChecks,
+  useGoalChecks,
+  useRejectChecks,
+} from '../features/goals/api/verifier';
 import { GoalAskPanel } from '../features/goals/components/GoalAskPanel';
 import { GoalSpend } from '../features/goals/components/GoalSpend';
 import { useSandboxExists } from '../features/sandboxes/api/queries';
@@ -37,6 +44,8 @@ const STATUS_CONFIG: Record<string, { color: string; label: string; icon: string
     icon: '✗',
   },
   exhausted: { color: 'var(--warning)', label: 'Exhausted', icon: '✗' },
+  awaiting_approval: { color: 'var(--warning)', label: 'Awaiting approval', icon: '!' },
+  needs_review: { color: 'var(--warning)', label: 'Needs review', icon: '!' },
 };
 
 const ACTIVE_STATUSES = new Set([
@@ -82,6 +91,9 @@ export function GoalDetail() {
   const cancelMutation = useGoalCancel(goalId);
   const resumeMutation = useGoalResume(goalId);
   const steerMutation = useGoalSteer(goalId);
+  const approveChecks = useApproveChecks(goalId);
+  const editChecks = useEditChecks(goalId);
+  const rejectChecks = useRejectChecks(goalId);
 
   const [steerText, setSteerText] = useState('');
   const [journeyOpen, setJourneyOpen] = useState(true);
@@ -101,6 +113,8 @@ export function GoalDetail() {
   const events = data?.events ?? [];
   const attempts = data?.attempts ?? [];
 
+  const awaitingApproval = goal?.status === 'awaiting_approval';
+  const checksQuery = useGoalChecks(goalId, awaitingApproval);
   const isActive = goal ? ACTIVE_STATUSES.has(goal.status) : false;
   const isTerminal = goal ? TERMINAL_STATUSES.has(goal.status) : false;
 
@@ -305,6 +319,18 @@ export function GoalDetail() {
           flexDirection: 'column',
         }}
       >
+        {awaitingApproval && checksQuery.data?.draft && (
+          <CheckApproval
+            draft={checksQuery.data.draft}
+            tier={checksQuery.data.tier}
+            warnings={checksQuery.data.warnings}
+            strengths={checksQuery.data.strengths}
+            busy={approveChecks.isPending || editChecks.isPending || rejectChecks.isPending}
+            onApprove={(a) => approveChecks.mutate(a)}
+            onEdit={(spec) => editChecks.mutate(spec)}
+            onReject={(a) => rejectChecks.mutate(a)}
+          />
+        )}
         {hasSandbox && (
           <Tabs
             size="small"

@@ -25,6 +25,7 @@ import type { EvolutionService } from '../services/evolution.service';
 import type { EvolverService } from '../services/evolver.service';
 import type { ExecutionService } from '../services/execution.service';
 import type { ExperienceService } from '../services/experience.service';
+import type { GoalReviewWebService } from '../services/goal-review.service';
 import type { GoalsService } from '../services/goals.service';
 import type { InitiativesService } from '../services/initiatives.service';
 import type { KanbanService } from '../services/kanban.service';
@@ -77,6 +78,8 @@ export interface RpcContext {
   skills: SkillsService;
   evolver: EvolverService;
   goals: GoalsService;
+  /** Approval of a goal's drafted checks; composed by wiring (D4). Absent → `goals.checks.*` answer NOT_CONFIGURED. */
+  goalReview?: GoalReviewWebService;
   mesh: MeshService;
   memory: MemoryService;
   plugins: PluginsService;

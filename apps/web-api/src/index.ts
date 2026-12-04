@@ -107,6 +107,7 @@ import { createDiscoveredChatStore } from './services/discovered-chats';
 import { DocumentsService } from './services/documents.service';
 import { EvolverService } from './services/evolver.service';
 import { ExecutionService } from './services/execution.service';
+import type { GoalReviewWebService } from './services/goal-review.service';
 import { type GoalsBackend, GoalsService } from './services/goals.service';
 import { KanbanService } from './services/kanban.service';
 import { KeysService } from './services/keys.service';
@@ -209,6 +210,9 @@ export interface CreateWebApiOptions {
    *  path. Borrowed, never disposed here. Absent → goal reads are empty and
    *  create/resume are refused (`GoalsService.requireExecution`). */
   goals?: GoalsBackend;
+  /** Approval of a goal's drafted checks, built by wiring (D4) around the one `GoalReviewService`.
+   *  Absent → `goals.checks.*` answer NOT_CONFIGURED. */
+  goalReview?: GoalReviewWebService;
   /** Durable background-job store from wiring's CreateAgentLoopResult. Backs the
    *  Tasks surface (list/get/cancel). Absent when background delegation is
    *  disabled — the tasks RPC degrades to empty reads. */
@@ -2145,6 +2149,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       skills: skillsService,
       evolver: evolverService,
       goals: goalsService,
+      ...(opts.goalReview ? { goalReview: opts.goalReview } : {}),
       mesh: meshService,
       memory: memoryService,
       plugins: pluginsService,

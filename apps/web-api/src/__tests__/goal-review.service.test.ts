@@ -1,0 +1,257 @@
+import type {
+  ExecutableCheck,
+  Goal,
+  GoalCheckDraft,
+  GoalCheckLock,
+  VerifierSpec,
+} from '@ethosagent/types';
+import { canonicalJson, ReviewServiceError, sha256Hex } from '@ethosagent/wiring';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  GoalReviewApiError,
+  type GoalReviewPort,
+  GoalReviewWebService,
+  REVIEW_ERROR_HTTP,
+} from '../services/goal-review.service';
+
+const STRONG: ExecutableCheck = {
+  id: 'c1',
+  kind: 'command',
+  description: 'build prints ok',
+  run: 'pnpm build',
+  stdout: { op: 'contains', value: 'ok' },
+};
+const WEAK: ExecutableCheck = { id: 'w1', kind: 'command', description: 'exits 0', run: 'true' };
+const HTTP: ExecutableCheck = {
+  id: 'h1',
+  kind: 'http',
+  description: 'health',
+  method: 'GET',
+  url: 'https://example.com/health',
+  expectStatus: 200,
+};
+
+const spec = (...checks: ExecutableCheck[]): VerifierSpec => ({
+  version: 1,
+  checks,
+  rubric: [],
+  threshold: 0.8,
+});
+
+function draftOf(s: VerifierSpec, rev = 1): GoalCheckDraft {
+  return {
+    goalId: 'g1',
+    rev,
+    spec: s,
+    draftSha256: sha256Hex(canonicalJson(s)),
+    draftedBy: 'agent',
+    notes: null,
+    createdAt: 1,
+  };
+}
+
+const goal = { id: 'g1', status: 'awaiting_approval' } as unknown as Goal;
+
+function setup(opts?: {
+  draft?: GoalCheckDraft | null;
+  lock?: GoalCheckLock | null;
+  docker?: boolean;
+  review?: Partial<GoalReviewPort>;
+  alreadyPassing?: string[];
+  status?: Goal['status'];
+}) {
+  const drafts: GoalCheckDraft[] =
+    opts?.draft === null ? [] : [opts?.draft ?? draftOf(spec(STRONG))];
+  const saveDraft = vi.fn((i: Omit<GoalCheckDraft, 'rev' | 'createdAt'>): GoalCheckDraft => {
+    const saved = { ...i, rev: drafts.length + 1, createdAt: 2 };
+    drafts.push(saved);
+    return saved;
+  });
+  const review: GoalReviewPort = {
+    approveDraft: vi.fn(async () => ({ payloadSha256: 'p' }) as unknown as GoalCheckLock),
+    rejectDraft: vi.fn(async () => goal),
+    ...opts?.review,
+  };
+  const svc = new GoalReviewWebService({
+    store: {
+      get: (id) => (id === 'g1' ? { ...goal, status: opts?.status ?? 'awaiting_approval' } : null),
+      latestDraft: () => drafts.at(-1) ?? null,
+      getLock: () => opts?.lock ?? null,
+      saveDraft,
+    },
+    review,
+    dockerAvailable: async () => opts?.docker ?? true,
+    alreadyPassing: () => opts?.alreadyPassing ?? [],
+    configuredDrivers: () => new Set(['sqlite']),
+  });
+  return { svc, review, saveDraft, drafts };
+}
+
+describe('GoalReviewWebService error mapping', () => {
+  const cases: Array<[ConstructorParameters<typeof ReviewServiceError>[0], number, string]> = [
+    ['conflict', 409, 'CONFLICT'],
+    ['bad_state', 409, 'CONFLICT'],
+    ['lock_mismatch', 409, 'CONFLICT'],
+    ['resume_failed', 409, 'CONFLICT'],
+    ['forbidden', 403, 'FORBIDDEN'],
+    ['weak_spec', 422, 'UNPROCESSABLE_CONTENT'],
+    ['not_found', 404, 'NOT_FOUND'],
+  ];
+  it.each(cases)('approve maps %s to %i %s', async (code, status, orpc) => {
+    const { svc } = setup({
+      review: {
+        approveDraft: async () => {
+          throw new ReviewServiceError(code, `boom ${code}`);
+        },
+      },
+    });
+    const draft = draftOf(spec(STRONG));
+    const err = await svc
+      .approve({ id: 'g1', rev: 1, draftSha256: draft.draftSha256 })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GoalReviewApiError);
+    expect(err).toMatchObject({
+      status,
+      orpcCode: orpc,
+      reviewCode: code,
+      message: `boom ${code}`,
+    });
+  });
+
+  it('the table covers every ReviewErrorCode', () => {
+    expect(Object.keys(REVIEW_ERROR_HTTP).sort()).toEqual(
+      [
+        'bad_state',
+        'conflict',
+        'forbidden',
+        'lock_mismatch',
+        'not_found',
+        'resume_failed',
+        'weak_spec',
+      ].sort(),
+    );
+  });
+
+  it('an unexpected error is not swallowed', async () => {
+    const { svc } = setup({
+      review: {
+        rejectDraft: async () => {
+          throw new TypeError('db gone');
+        },
+      },
+    });
+    await expect(svc.reject({ id: 'g1', reason: '', runUnverified: false })).rejects.toThrow(
+      'db gone',
+    );
+  });
+});
+
+describe('GoalReviewWebService.approve', () => {
+  it('passes the shown rev and hash, via web, as operator', async () => {
+    const { svc, review } = setup();
+    const d = draftOf(spec(STRONG));
+    await svc.approve({ id: 'g1', rev: 1, draftSha256: d.draftSha256, acknowledgeWeak: true });
+    expect(review.approveDraft).toHaveBeenCalledWith({
+      goalId: 'g1',
+      rev: 1,
+      draftSha256: d.draftSha256,
+      actor: 'web',
+      via: 'web',
+      operator: true,
+      acknowledgeWeak: true,
+    });
+  });
+});
+
+describe('GoalReviewWebService.get warnings', () => {
+  it('flags a weak spec, missing docker and an already-passing check up front', async () => {
+    const { svc } = setup({
+      draft: draftOf(spec(WEAK)),
+      docker: false,
+      alreadyPassing: ['w1'],
+    });
+    const out = await svc.get('g1');
+    expect(out.tier).toBe('T0');
+    expect(out.lock).toBeNull();
+    expect(out.strengths).toEqual({ w1: 'weak' });
+    expect(out.warnings).toEqual(['weak_spec', 'docker_unavailable', 'already_passing:w1']);
+  });
+
+  it('is quiet for a strong spec with docker', async () => {
+    const { svc } = setup();
+    expect((await svc.get('g1')).warnings).toEqual([]);
+  });
+
+  it('does not ask for docker when no check needs a sandbox', async () => {
+    const { svc } = setup({ draft: draftOf(spec(HTTP, STRONG)), docker: false });
+    expect((await svc.get('g1')).warnings).toContain('docker_unavailable');
+    const only = setup({ draft: draftOf(spec({ ...HTTP, id: 'h2' })), docker: false });
+    expect((await only.svc.get('g1')).warnings).not.toContain('docker_unavailable');
+  });
+
+  it('a goal with no draft answers tier T0 and no warnings', async () => {
+    const { svc } = setup({ draft: null });
+    expect(await svc.get('g1')).toMatchObject({
+      draft: null,
+      lock: null,
+      tier: 'T0',
+      strengths: {},
+      warnings: [],
+    });
+  });
+
+  it('an unknown goal is a 404', async () => {
+    const { svc } = setup();
+    await expect(svc.get('nope')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('GoalReviewWebService.edit', () => {
+  it('saves a validated, normalized spec as a new operator draft', async () => {
+    const { svc, saveDraft } = setup();
+    const out = await svc.edit({ id: 'g1', spec: spec(STRONG, { ...WEAK, id: 'w2' }) });
+    expect(out.draft.rev).toBe(2);
+    expect(saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ goalId: 'g1', draftedBy: 'operator' }),
+    );
+    const saved = saveDraft.mock.calls[0]?.[0];
+    expect(saved?.draftSha256).toBe(sha256Hex(canonicalJson(saved?.spec)));
+  });
+
+  it('refuses an invalid spec with 400 and the issues', async () => {
+    const { svc, saveDraft } = setup();
+    const bad = spec({ ...STRONG, run: '' });
+    await expect(svc.edit({ id: 'g1', spec: bad })).rejects.toMatchObject({
+      status: 400,
+      orpcCode: 'BAD_REQUEST',
+    });
+    expect(saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('refuses once the goal is not parked, and once it is locked', async () => {
+    const running = setup({ status: 'running' });
+    await expect(running.svc.edit({ id: 'g1', spec: spec(STRONG) })).rejects.toMatchObject({
+      status: 409,
+    });
+    const locked = setup({ lock: {} as GoalCheckLock });
+    await expect(locked.svc.edit({ id: 'g1', spec: spec(STRONG) })).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(running.saveDraft).not.toHaveBeenCalled();
+    expect(locked.saveDraft).not.toHaveBeenCalled();
+  });
+});
+
+describe('GoalReviewWebService.reject', () => {
+  it('forwards run-unverified and cancel to the one review service', async () => {
+    const { svc, review } = setup();
+    await svc.reject({ id: 'g1', reason: 'nope', runUnverified: true });
+    expect(review.rejectDraft).toHaveBeenCalledWith({
+      goalId: 'g1',
+      reason: 'nope',
+      runUnverified: true,
+      actor: 'web',
+      via: 'web',
+    });
+  });
+});

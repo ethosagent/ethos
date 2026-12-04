@@ -1,4 +1,34 @@
+import { EthosError } from '@ethosagent/types';
+import { ORPCError } from '@orpc/server';
+import { GoalReviewApiError, type GoalReviewWebService } from '../services/goal-review.service';
 import { os } from './context';
+
+/** The review service is composed by wiring (D4); a host without one answers NOT_CONFIGURED. */
+async function review<T>(
+  svc: GoalReviewWebService | undefined,
+  run: (s: GoalReviewWebService) => Promise<T>,
+): Promise<T> {
+  if (!svc) {
+    throw new EthosError({
+      code: 'NOT_CONFIGURED',
+      cause: 'Goal check approval is not available on this server.',
+      action: 'Enable goals.verifier.mode and restart the server.',
+    });
+  }
+  try {
+    return await run(svc);
+  } catch (err) {
+    // The one place a review refusal becomes an ORPCError; the table is `REVIEW_ERROR_HTTP`.
+    if (err instanceof GoalReviewApiError) {
+      throw new ORPCError(err.orpcCode, {
+        status: err.status,
+        message: err.message,
+        data: { reason: err.reviewCode ?? null, issues: err.issues ?? [] },
+      });
+    }
+    throw err;
+  }
+}
 
 export const goalsRouter = {
   get: os.goals.get.handler(({ input, context }) => context.goals.get(input.id)),
@@ -16,4 +46,18 @@ export const goalsRouter = {
   toolResult: os.goals.toolResult.handler(({ input, context }) =>
     context.goals.toolResult(input.goalId, input.toolCallId),
   ),
+  checks: {
+    get: os.goals.checks.get.handler(({ input, context }) =>
+      review(context.goalReview, (s) => s.get(input.id)),
+    ),
+    approve: os.goals.checks.approve.handler(({ input, context }) =>
+      review(context.goalReview, (s) => s.approve(input)),
+    ),
+    edit: os.goals.checks.edit.handler(({ input, context }) =>
+      review(context.goalReview, (s) => s.edit(input)),
+    ),
+    reject: os.goals.checks.reject.handler(({ input, context }) =>
+      review(context.goalReview, (s) => s.reject(input)),
+    ),
+  },
 };

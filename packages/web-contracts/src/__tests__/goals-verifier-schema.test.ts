@@ -1,7 +1,12 @@
-import { KNOWN_GOAL_STATUSES } from '@ethosagent/types';
+import { KNOWN_GOAL_STATUSES, type VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { goals } from '../routes/ops';
-import { GoalStatusSchema, VerifierSpecSchema } from '../schema/goals-jobs';
+import {
+  GoalCheckDraftSchema,
+  GoalStatusSchema,
+  VerifierSpecSchema,
+  type VerifierSpecWire,
+} from '../schema/goals-jobs';
 
 const baseSpec = {
   version: 1,
@@ -56,9 +61,33 @@ describe('verifier wire schemas', () => {
   it('approve input requires draftSha256', () => {
     const schema = goals.checks.approve['~orpc'].inputSchema;
     expect(schema).toBeDefined();
-    const ok = { id: 'g1', rev: 2, draftSha256: 'abc' };
+    const ok = { id: 'g1', rev: 2, draftSha256: 'a'.repeat(64) };
     expect(schema?.['~standard'].validate(ok)).toMatchObject({ value: ok });
     const res = schema?.['~standard'].validate({ id: 'g1', rev: 2 });
     expect(res).toHaveProperty('issues');
+  });
+});
+
+// Compile-time guard (A2 carry): the wire spec is assignable to the domain spec with no cast. If a
+// wire schema widens past `VerifierSpec` (a plain string where a template literal is required), this
+// file stops compiling under `pnpm typecheck`.
+const wireSpecToDomain = (s: VerifierSpecWire): VerifierSpec => s;
+
+describe('VerifierSpecWire is a VerifierSpec', () => {
+  it('assigns without a cast (compile-time) and bounds the draft fields', () => {
+    expect(typeof wireSpecToDomain).toBe('function');
+    const sha = 'a'.repeat(64);
+    const draft = {
+      goalId: 'g1',
+      rev: 1,
+      spec: baseSpec,
+      draftSha256: sha,
+      draftedBy: 'agent',
+      notes: null,
+      createdAt: 1,
+    };
+    expect(GoalCheckDraftSchema.safeParse(draft).success).toBe(true);
+    expect(GoalCheckDraftSchema.safeParse({ ...draft, rev: 0 }).success).toBe(false);
+    expect(GoalCheckDraftSchema.safeParse({ ...draft, draftSha256: 'xyz' }).success).toBe(false);
   });
 });

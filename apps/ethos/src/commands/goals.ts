@@ -1,0 +1,137 @@
+import { EthosError } from '@ethosagent/types';
+import { ReviewServiceError } from '@ethosagent/wiring';
+import { splitJson } from '../json-output';
+import {
+  approveShownDraft,
+  checkWarnings,
+  formatChecks,
+  type GoalChecksReader,
+  type GoalReviewCliPort,
+  goalChecksExitCode,
+  lockedLine,
+  readDraft,
+} from '../lib/goal-checks';
+
+// ethos goals checks <id>
+// ethos goals approve <id> --sha <prefix> [--rev <n>] [--ack-weak]
+// ethos goals reject <id> [--unverified] [--reason <text>]     (all take --json)
+//
+// Exit codes: 0 ok, 1 usage or not found, 2 conflict (the checks moved: stale), 3 forbidden (tier),
+// 4 weak spec without --ack-weak. The mapping is `goalChecksExitCode` (lib/goal-checks.ts); pinned by
+// __tests__/goals-command.test.ts "approve exit codes". The decision is `GoalReviewService`, injected.
+
+const USAGE =
+  'Usage: ethos goals (checks <id> | approve <id> --sha <prefix> [--rev <n>] [--ack-weak] | reject <id> [--unverified] [--reason <text>])';
+
+const usageError = (cause: string): EthosError =>
+  new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE });
+
+export interface GoalsCommandDeps {
+  store: GoalChecksReader;
+  review: GoalReviewCliPort;
+  /** Docker reachable now (`DockerBackend.isAvailable`). */
+  dockerAvailable: () => Promise<boolean>;
+  out: (line: string) => void;
+  err: (line: string) => void;
+}
+
+function flagValue(args: readonly string[], flag: string): string | undefined {
+  const at = args.indexOf(flag);
+  if (at === -1) return undefined;
+  const v = args[at + 1];
+  if (v === undefined || v.startsWith('--')) throw usageError(`${flag} needs a value`);
+  return v;
+}
+
+/** Run one subcommand and return its exit code. Bad input throws `EthosError`; a review refusal is an exit code. */
+export async function runGoalsCommand(
+  argv: readonly string[],
+  d: GoalsCommandDeps,
+): Promise<number> {
+  const { json, args } = splitJson(argv);
+  const [sub, goalId] = args;
+  if (!sub) throw usageError('missing subcommand');
+  if (sub !== 'checks' && sub !== 'approve' && sub !== 'reject') {
+    throw usageError(`unknown subcommand "${sub}"`);
+  }
+  if (!goalId || goalId.startsWith('--')) throw usageError('missing goal id');
+  const rest = args.slice(2);
+  try {
+    if (sub === 'checks') {
+      const { goal, draft } = readDraft(d.store, goalId);
+      const warnings = await checkWarnings(draft, d.dockerAvailable);
+      if (json) {
+        d.out(
+          JSON.stringify({ ok: true, goal: { id: goal.id, status: goal.status }, draft, warnings }),
+        );
+        return 0;
+      }
+      for (const l of formatChecks(goal, draft, warnings)) d.out(l);
+      d.out(`Approve with: ethos goals approve ${goalId} --sha ${draft.draftSha256.slice(0, 8)}`);
+      return 0;
+    }
+    if (sub === 'approve') {
+      const shaPrefix = flagValue(rest, '--sha');
+      if (!shaPrefix)
+        throw usageError('approve needs --sha <prefix> (the sha `ethos goals checks` shows)');
+      const revText = flagValue(rest, '--rev');
+      const rev = revText === undefined ? undefined : Number(revText);
+      if (rev !== undefined && !Number.isInteger(rev)) throw usageError('--rev must be an integer');
+      const lock = await approveShownDraft(d, {
+        goalId,
+        shaPrefix,
+        ...(rev !== undefined ? { rev } : {}),
+        acknowledgeWeak: rest.includes('--ack-weak'),
+      });
+      d.out(json ? JSON.stringify({ ok: true, lock }) : lockedLine(lock));
+      return 0;
+    }
+    const goal = await d.review.rejectDraft({
+      goalId,
+      reason: flagValue(rest, '--reason') ?? '',
+      runUnverified: rest.includes('--unverified'),
+      actor: 'cli',
+      via: 'cli',
+    });
+    d.out(
+      json
+        ? JSON.stringify({ ok: true, goal: { id: goal.id, status: goal.status } })
+        : `Checks rejected. Goal ${goal.id} is ${goal.status}.`,
+    );
+    return 0;
+  } catch (err) {
+    if (err instanceof ReviewServiceError) {
+      if (err.code === 'not_found') {
+        throw new EthosError({
+          code: 'NOT_FOUND',
+          cause: err.message,
+          action: 'List goals with /goals in `ethos chat`, or check the id.',
+        });
+      }
+      d.err(err.message);
+      return goalChecksExitCode(err.code);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Entry from `ethos goals ...`. The review service is composed by wiring (Task D4:
+ * `createGoalVerification` → `GoalReviewService`) and handed to `runGoalsCommand`; until a host
+ * provides one, the command says so instead of building a second service of its own.
+ */
+export async function runGoals(
+  argv: string[],
+  load: () => Promise<GoalsCommandDeps | null>,
+): Promise<void> {
+  const deps = await load();
+  if (!deps) {
+    throw new EthosError({
+      code: 'NOT_CONFIGURED',
+      cause: 'Goal check approval is not available: verifier-first goals are not enabled.',
+      action: 'Set goals.verifier.mode to optional or required in config.yaml, then retry.',
+    });
+  }
+  const code = await runGoalsCommand(argv, deps);
+  if (code !== 0) process.exitCode = code;
+}

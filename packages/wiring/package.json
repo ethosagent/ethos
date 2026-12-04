@@ -83,6 +83,7 @@
     "@ethosagent/export-otlp": "workspace:*",
     "@ethosagent/gateway": "workspace:*",
     "@ethosagent/goal-runner": "workspace:*",
+    "@ethosagent/goal-verifier": "workspace:*",
     "@ethosagent/goal-store": "workspace:*",
     "@ethosagent/harness-evolution": "workspace:*",
     "@ethosagent/initiative-runner": "workspace:*",

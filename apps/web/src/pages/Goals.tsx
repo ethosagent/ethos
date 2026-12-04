@@ -27,6 +27,8 @@ const STATUS_CONFIG: Record<string, { color: string; label: string; icon: string
     icon: '✗',
   },
   exhausted: { color: 'var(--warning)', label: 'Exhausted', icon: '✗' },
+  awaiting_approval: { color: 'var(--warning)', label: 'Awaiting approval', icon: '!' },
+  needs_review: { color: 'var(--warning)', label: 'Needs review', icon: '!' },
 };
 
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'interrupted', 'exhausted']);
@@ -38,6 +40,9 @@ const ACTIVE_STATUSES = new Set([
   'retrying',
   'needs_clarification',
 ]);
+
+/** Parked on a person: sorted with the active goals, without the running pulse. */
+const NEEDS_PERSON = new Set(['awaiting_approval', 'needs_review']);
 
 function formatDuration(startedAt: number, completedAt: number | null): string {
   const end = completedAt ?? Date.now();
@@ -96,8 +101,8 @@ export function Goals() {
     ? filterGoalsByPersonality(data?.goals ?? [], personalityId)
     : (data?.goals ?? []);
   const sorted = [...allGoals].sort((a, b) => {
-    const aActive = ACTIVE_STATUSES.has(a.status) ? 0 : 1;
-    const bActive = ACTIVE_STATUSES.has(b.status) ? 0 : 1;
+    const aActive = ACTIVE_STATUSES.has(a.status) || NEEDS_PERSON.has(a.status) ? 0 : 1;
+    const bActive = ACTIVE_STATUSES.has(b.status) || NEEDS_PERSON.has(b.status) ? 0 : 1;
     if (aActive !== bActive) return aActive - bActive;
     return b.startedAt - a.startedAt;
   });

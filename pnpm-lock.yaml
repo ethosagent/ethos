@@ -3407,6 +3407,9 @@ importers:
       '@ethosagent/goal-store':
         specifier: workspace:*
         version: link:../../extensions/goal-store
+      '@ethosagent/goal-verifier':
+        specifier: workspace:*
+        version: link:../../extensions/goal-verifier
       '@ethosagent/harness-evolution':
         specifier: workspace:*
         version: link:../../extensions/harness-evolution

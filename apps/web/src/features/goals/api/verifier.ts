@@ -1,0 +1,50 @@
+import type { VerifierSpecWire } from '@ethosagent/web-contracts';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { App as AntApp } from 'antd';
+import { rpc } from '../../../rpc';
+import { goalsKeys } from './keys';
+
+/** The drafted checks of a goal, their tier, strengths and up-front warnings. */
+export function useGoalChecks(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...goalsKeys.detail(id), 'checks'],
+    queryFn: () => rpc.goals.checks.get({ id }),
+    enabled: enabled && id.length > 0,
+  });
+}
+
+function useChecksMutation<V, R>(title: string, run: (v: V) => Promise<R>) {
+  const queryClient = useQueryClient();
+  const { notification } = AntApp.useApp();
+  return useMutation({
+    mutationFn: run,
+    // A refused approval (409 stale, 403, 422) leaves the card as is; refetch so the person sees the newer draft.
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: goalsKeys.all() }),
+    onError: (err) =>
+      notification.error({
+        message: title,
+        description: err instanceof Error ? err.message : String(err),
+        placement: 'topRight',
+      }),
+  });
+}
+
+export function useApproveChecks(id: string) {
+  return useChecksMutation(
+    'Approval failed',
+    (v: { rev: number; draftSha256: string; acknowledgeWeak: boolean }) =>
+      rpc.goals.checks.approve({ id, ...v }),
+  );
+}
+
+export function useEditChecks(id: string) {
+  return useChecksMutation('Edit failed', (spec: VerifierSpecWire) =>
+    rpc.goals.checks.edit({ id, spec }),
+  );
+}
+
+export function useRejectChecks(id: string) {
+  return useChecksMutation('Reject failed', (v: { runUnverified: boolean }) =>
+    rpc.goals.checks.reject({ id, reason: '', runUnverified: v.runUnverified }),
+  );
+}

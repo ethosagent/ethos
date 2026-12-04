@@ -121,7 +121,7 @@
           "type": "boolean"
         },
         "draftSha256": {
-          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$",
           "type": "string"
         },
         "id": {
@@ -130,7 +130,7 @@
         },
         "rev": {
           "maximum": 9007199254740991,
-          "minimum": -9007199254740991,
+          "minimum": 1,
           "type": "integer"
         }
       },
@@ -355,7 +355,7 @@
                               },
                               "env": {
                                 "additionalProperties": {
-                                  "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                                  "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
                                   "type": "string"
                                 },
                                 "propertyNames": {
@@ -953,7 +953,7 @@
                                 "type": "string"
                               },
                               "dsn": {
-                                "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                                "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
                                 "type": "string"
                               },
                               "expect": {
@@ -1345,7 +1345,7 @@
                                   "type": "string"
                                 },
                                 {
-                                  "pattern": "^files:",
+                                  "pattern": "^files:[\\s\\S]{0,}$",
                                   "type": "string"
                                 }
                               ]
@@ -1529,7 +1529,7 @@
                       },
                       "env": {
                         "additionalProperties": {
-                          "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                          "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
                           "type": "string"
                         },
                         "propertyNames": {
@@ -2107,7 +2107,7 @@
                         "type": "string"
                       },
                       "dsn": {
-                        "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                        "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
                         "type": "string"
                       },
                       "expect": {
@@ -2485,7 +2485,7 @@
                           "type": "string"
                         },
                         {
-                          "pattern": "^files:",
+                          "pattern": "^files:[\\s\\S]{0,}$",
                           "type": "string"
                         }
                       ]
@@ -2544,6 +2544,7 @@
               "type": "number"
             },
             "draftSha256": {
+              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             },
             "draftedBy": {
@@ -2569,7 +2570,7 @@
             },
             "rev": {
               "maximum": 9007199254740991,
-              "minimum": -9007199254740991,
+              "minimum": 1,
               "type": "integer"
             },
             "spec": {
@@ -2654,7 +2655,7 @@
                           },
                           "env": {
                             "additionalProperties": {
-                              "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                              "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
                               "type": "string"
                             },
                             "propertyNames": {
@@ -3252,7 +3253,7 @@
                             "type": "string"
                           },
                           "dsn": {
-                            "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                            "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
                             "type": "string"
                           },
                           "expect": {
@@ -3644,7 +3645,7 @@
                               "type": "string"
                             },
                             {
-                              "pattern": "^files:",
+                              "pattern": "^files:[\\s\\S]{0,}$",
                               "type": "string"
                             }
                           ]
@@ -3732,6 +3733,7 @@
                   "type": "number"
                 },
                 "draftSha256": {
+                  "pattern": "^[0-9a-f]{64}$",
                   "type": "string"
                 },
                 "draftedBy": {
@@ -3757,7 +3759,7 @@
                 },
                 "rev": {
                   "maximum": 9007199254740991,
-                  "minimum": -9007199254740991,
+                  "minimum": 1,
                   "type": "integer"
                 },
                 "spec": {
@@ -3842,7 +3844,7 @@
                               },
                               "env": {
                                 "additionalProperties": {
-                                  "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                                  "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
                                   "type": "string"
                                 },
                                 "propertyNames": {
@@ -4440,7 +4442,7 @@
                                 "type": "string"
                               },
                               "dsn": {
-                                "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                                "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
                                 "type": "string"
                               },
                               "expect": {
@@ -4832,7 +4834,7 @@
                                   "type": "string"
                                 },
                                 {
-                                  "pattern": "^files:",
+                                  "pattern": "^files:[\\s\\S]{0,}$",
                                   "type": "string"
                                 }
                               ]
@@ -5100,7 +5102,7 @@
                                   },
                                   "env": {
                                     "additionalProperties": {
-                                      "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                                      "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
                                       "type": "string"
                                     },
                                     "propertyNames": {
@@ -5698,7 +5700,7 @@
                                     "type": "string"
                                   },
                                   "dsn": {
-                                    "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                                    "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
                                     "type": "string"
                                   },
                                   "expect": {
@@ -6090,7 +6092,7 @@
                                       "type": "string"
                                     },
                                     {
-                                      "pattern": "^files:",
+                                      "pattern": "^files:[\\s\\S]{0,}$",
                                       "type": "string"
                                     }
                                   ]
@@ -6184,6 +6186,19 @@
             }
           ]
         },
+        "strengths": {
+          "additionalProperties": {
+            "enum": [
+              "strong",
+              "weak"
+            ],
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
         "tier": {
           "enum": [
             "T0",
@@ -6203,7 +6218,8 @@
         "draft",
         "lock",
         "tier",
-        "warnings"
+        "warnings",
+        "strengths"
       ],
       "type": "object"
     },
@@ -8121,8 +8137,9 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "sinceDays": {
+          "maximum": 3650,
           "minimum": 1,
-          "type": "number"
+          "type": "integer"
         }
       },
       "type": "object"

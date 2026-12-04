@@ -34,10 +34,13 @@ export const VerificationLevelSchema = z.enum([
   'legacy',
 ]);
 
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 /** `${secrets:NAME}` — the only form a DSN or env value may take on the wire. */
 const SecretRefSchema = z
-  .string()
-  .regex(/^\$\{secrets:[^}\s]+\}$/, 'must be a ${secrets:NAME} reference');
+  .templateLiteral(['${secrets:', z.string(), '}'])
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the message names the literal syntax
+  .refine((v) => /^\$\{secrets:[^}\s]+\}$/.test(v), 'must be a ${secrets:NAME} reference');
 
 export const MatcherSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('equals'), value: z.string(), trim: z.boolean().optional() }),
@@ -124,7 +127,10 @@ export const RubricItemSchema = z.object({
   description: z.string(),
   weight: z.number(),
   evidence: z.array(
-    z.union([z.enum(['diff', 'check_results', 'worker_summary']), z.string().regex(/^files:/)]),
+    z.union([
+      z.enum(['diff', 'check_results', 'worker_summary']),
+      z.templateLiteral(['files:', z.string()]),
+    ]),
   ),
 });
 
@@ -153,9 +159,9 @@ export const LockPayloadSchema = z.object({
 
 export const GoalCheckDraftSchema = z.object({
   goalId: z.string(),
-  rev: z.number().int(),
+  rev: z.number().int().min(1),
   spec: VerifierSpecSchema,
-  draftSha256: z.string(),
+  draftSha256: z.string().regex(SHA256_HEX),
   draftedBy: z.enum(['agent', 'creator', 'operator']),
   notes: z.string().nullable(),
   createdAt: z.number(),
