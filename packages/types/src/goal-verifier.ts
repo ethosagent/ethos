@@ -19,10 +19,10 @@ export type VerificationLevel = 'verified' | 'verified_host' | 'human' | 'unveri
 // Check schema (D1)
 // ---------------------------------------------------------------------------
 
-export type CheckKind = 'test' | 'command' | 'http' | 'sql' | 'file';
-
 /** The five kinds the runner executes itself (everything except the judged rubric). */
 export const EXECUTABLE_CHECK_KINDS = ['test', 'command', 'http', 'sql', 'file'] as const;
+
+export type CheckKind = (typeof EXECUTABLE_CHECK_KINDS)[number];
 
 export function isExecutableCheckKind(x: unknown): x is CheckKind {
   return typeof x === 'string' && (EXECUTABLE_CHECK_KINDS as readonly string[]).includes(x);

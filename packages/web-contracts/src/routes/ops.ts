@@ -2,14 +2,21 @@ import { JOB_STEER_MAX_CHARS } from '@ethosagent/types';
 import { oc } from '@orpc/contract';
 import { z } from 'zod';
 import {
+  ApprovalTierSchema,
   BackgroundJobDetailSchema,
   BackgroundJobEventSchema,
   BackgroundJobSummarySchema,
   DigestLatestSchema,
+  EvidenceRowSchema,
   GoalAttemptSchema,
+  GoalCheckDraftSchema,
+  GoalCheckLockSchema,
   GoalEventSchema,
   GoalSchema,
   GoalStatusSchema,
+  VerdictSchema,
+  VerifierMetricsSchema,
+  VerifierSpecSchema,
 } from '../schemas';
 
 // ---------------------------------------------------------------------------
@@ -452,6 +459,69 @@ const GoalToolResultOutput = z.object({
   output: z.string().optional(),
 });
 
+// Verifier-first goals. Contracts only; handlers live in apps/web-api.
+// Failure modes (oRPC code -> HTTP): NOT_FOUND 404, CONFLICT 409, FORBIDDEN 403,
+// UNPROCESSABLE_CONTENT 422, BAD_REQUEST 400, GONE 410.
+const GoalChecksGetInput = z.object({ id: z.string().min(1) });
+const GoalChecksGetOutput = z.object({
+  draft: GoalCheckDraftSchema.nullable(),
+  lock: GoalCheckLockSchema.nullable(),
+  tier: ApprovalTierSchema,
+  warnings: z.array(z.string()),
+});
+
+const GoalChecksApproveInput = z.object({
+  id: z.string().min(1),
+  rev: z.number().int(),
+  draftSha256: z.string().min(1),
+  acknowledgeWeak: z.boolean().optional(),
+});
+const GoalChecksApproveOutput = z.object({ lock: GoalCheckLockSchema });
+
+const GoalChecksEditInput = z.object({ id: z.string().min(1), spec: VerifierSpecSchema });
+const GoalChecksEditOutput = z.object({ draft: GoalCheckDraftSchema });
+
+const GoalChecksRejectInput = z.object({
+  id: z.string().min(1),
+  reason: z.string(),
+  runUnverified: z.boolean(),
+});
+const GoalChecksRejectOutput = z.object({ goal: GoalSchema });
+
+const GoalReviewGetInput = z.object({ id: z.string().min(1) });
+const GoalReviewGetOutput = z.object({
+  reason: z.string(),
+  attemptN: z.number().int(),
+  verdict: VerdictSchema.nullable(),
+  evidence: z.array(EvidenceRowSchema),
+});
+
+const GoalReviewDecideInput = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['accept', 'reject', 'retry']),
+  note: z.string(),
+});
+const GoalReviewDecideOutput = z.object({ goal: GoalSchema });
+
+const GoalEvidenceListInput = z.object({
+  id: z.string().min(1),
+  attemptN: z.number().int().optional(),
+});
+const GoalEvidenceListOutput = z.object({ rows: z.array(EvidenceRowSchema) });
+
+const GoalEvidenceGetInput = z.object({ id: z.string().min(1), evidenceId: z.string().min(1) });
+const GoalEvidenceGetOutput = z.object({
+  mime: z.string(),
+  text: z.string(),
+  redacted: z.boolean(),
+  truncated: z.boolean(),
+});
+
+const GoalReopenInput = z.object({ id: z.string().min(1), reason: z.string().min(1) });
+const GoalReopenOutput = z.object({ goal: GoalSchema });
+
+const GoalMetricsInput = z.object({ sinceDays: z.number().min(1).optional() });
+
 /** @experimental */
 export const goals = {
   get: oc.input(GoalGetInput).output(GoalGetOutput),
@@ -463,6 +533,22 @@ export const goals = {
   create: oc.input(GoalCreateInput).output(GoalCreateOutput),
   settings: oc.output(GoalSettingsOutput),
   toolResult: oc.input(GoalToolResultInput).output(GoalToolResultOutput),
+  checks: {
+    get: oc.input(GoalChecksGetInput).output(GoalChecksGetOutput),
+    approve: oc.input(GoalChecksApproveInput).output(GoalChecksApproveOutput),
+    edit: oc.input(GoalChecksEditInput).output(GoalChecksEditOutput),
+    reject: oc.input(GoalChecksRejectInput).output(GoalChecksRejectOutput),
+  },
+  review: {
+    get: oc.input(GoalReviewGetInput).output(GoalReviewGetOutput),
+    decide: oc.input(GoalReviewDecideInput).output(GoalReviewDecideOutput),
+  },
+  evidence: {
+    list: oc.input(GoalEvidenceListInput).output(GoalEvidenceListOutput),
+    get: oc.input(GoalEvidenceGetInput).output(GoalEvidenceGetOutput),
+  },
+  reopen: oc.input(GoalReopenInput).output(GoalReopenOutput),
+  metrics: oc.input(GoalMetricsInput).output(VerifierMetricsSchema),
 };
 
 // ---------------------------------------------------------------------------

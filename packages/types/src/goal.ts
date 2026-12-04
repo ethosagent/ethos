@@ -1,4 +1,4 @@
-import type { JudgeVote, VerificationLevel, VerifierSpec } from './goal-verifier';
+import type { ApprovalTier, JudgeVote, VerificationLevel, VerifierSpec } from './goal-verifier';
 
 // ---------------------------------------------------------------------------
 // Goal status
@@ -325,5 +325,5 @@ export interface GoalAwaitingHumanPayload {
   personalityId: string;
   kind: 'approve_checks' | 'review';
   reason: string;
-  tier?: 'T0' | 'T1' | 'T2';
+  tier?: ApprovalTier;
 }
