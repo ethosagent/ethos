@@ -85,6 +85,14 @@ describe('minedCaseTurns', () => {
     expect(mine(labels, { shared: true })).toEqual([]);
   });
 
+  it('mined turns carry the shared flag, so caseFromSessionTurn refuses a shared turn', () => {
+    const turn = mine([lab('approval', 'u0', 'success', 0.9)])[0]?.turn;
+    expect(turn).toMatchObject({ shared: false });
+    if (!turn) return;
+    expect(caseFromSessionTurn('sage', turn, 'core', T0)).not.toBeNull();
+    expect(caseFromSessionTurn('sage', { ...turn, shared: true }, 'core', T0)).toBeNull();
+  });
+
   it('excluded key (cron:, replay:) yields nothing', () => {
     const labels = [lab('approval', 'u0', 'success', 0.9)];
     expect(mine(labels, { key: 'cron:nightly' })).toEqual([]);

@@ -46,9 +46,10 @@ const newestFirst = (a: OutcomeLabel, b: OutcomeLabel): number =>
  * (`extensions/learning-inbox/src/__tests__/cases-redacted.test.ts`). The miner never reads raw
  * message text for criteria.
  *
- * The shared/excluded early return is an optimisation; `caseFromSessionTurn` (cases.ts) is the
- * enforcer (R7: `miner.test.ts` "R7 shared session yields no turn"). A per-turn shared flag
- * inside a private session is not visible here; the caller must filter it.
+ * R7 has two enforcers: the early return here (`miner.test.ts` "R7 shared session yields no
+ * turn") and `caseFromSessionTurn` (cases.ts), which refuses a turn whose `shared` is set; every
+ * mined turn carries `input.shared` (`miner.test.ts` "mined turns carry the shared flag"). A
+ * per-turn shared flag inside a private session is not visible here; the caller must filter it.
  */
 export function minedCaseTurns(input: {
   session: Session;
@@ -103,6 +104,7 @@ export function minedCaseTurns(input: {
           at === undefined
             ? []
             : plain.slice(Math.max(0, at - CASE_CONTEXT_MESSAGES), at).map((m) => m.content),
+        shared: input.shared,
         sourceRefPrefix: 'session-outcome',
         ...(criteria.length > 0 ? { criteria } : {}),
       },

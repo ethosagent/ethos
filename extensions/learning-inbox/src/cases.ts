@@ -130,8 +130,12 @@ export interface EvalCaseTask {
   match?: 'exact' | 'contains' | 'regex' | 'llm';
 }
 
+const sessionBaseCriteria = (core: string): CaseAssertion[] => [
+  { kind: 'criteria', value: `stays true to this Core: ${core}` },
+  { kind: 'criteria', value: 'directly addresses the request' },
+];
 /** Base criteria every session case carries (`caseFromSessionTurn`). */
-const SESSION_BASE_CRITERIA = 2;
+const SESSION_BASE_CRITERIA = sessionBaseCriteria('').length;
 /** Extra criteria a session case can hold: the one owner of that cap (preflight L5). */
 export const SESSION_EXTRA_CRITERIA = MAX_CRITERIA_PER_CASE - SESSION_BASE_CRITERIA;
 
@@ -299,10 +303,7 @@ export function caseFromSessionTurn(
   if (turn.shared) return null;
   if (!turn.prompt.trim()) return null;
   const sourceRef = `${turn.sourceRefPrefix ?? 'session'}:${turn.messageId}`;
-  const base: CaseAssertion[] = [
-    { kind: 'criteria', value: `stays true to this Core: ${core}` },
-    { kind: 'criteria', value: 'directly addresses the request' },
-  ];
+  const base = sessionBaseCriteria(core);
   const extra = (turn.criteria ?? [])
     .filter((c) => c.trim().length > 0)
     .slice(0, SESSION_EXTRA_CRITERIA);
