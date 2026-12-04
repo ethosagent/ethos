@@ -289,8 +289,8 @@ export interface PackageSnapshot {
   packages: Record<string, PackageManifest>;
   /**
    * package.json paths that were symlinks at capture, by the path their manifest was read from (the
-   * resolved target, see `resolveLinkTarget`), or null when the target cannot be followed. `packages`
-   * holds the target's manifest under the link path.
+   * resolved target, see `resolveLinkTarget`), or null when the target is not a regular file the baseline
+   * listing records (`packageSources`). `packages` holds the target's manifest under the link path.
    */
   links?: Record<string, string | null>;
 }
@@ -298,7 +298,11 @@ export interface PackageSnapshot {
 /**
  * Where a symlink at `linkPath` with the listing digest `target` (the link's target string) points,
  * as a canonical workspace-relative path; null for an absolute target, one that escapes the workspace
- * or an empty one. Single-hop: a target that is itself a symlink is refused by `readFiles` and fails closed.
+ * or an empty one. Pure path arithmetic: whether the target is a followable regular file is decided at capture
+ * by `packageSources` (package-binding.ts), which sets the link to null otherwise (chain, directory symlink,
+ * dangling or directory target); `packageReasons` (package-binding.ts) then flags on every attempt.
+ * LIMITATION (no enforcer): an in-tree ABSOLUTE target (`/src/a.json`) is treated as outside the workspace and
+ * flagged on every attempt even when it names a file inside the tree; write the link relative.
  */
 export function resolveLinkTarget(linkPath: string, target: string): string | null {
   if (target === '') return null;

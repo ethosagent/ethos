@@ -132,7 +132,22 @@ class FakeSandbox implements CheckSandbox {
       listing: LISTING,
     };
     if (m instanceof Error) throw m;
-    return m;
+    return this.bound(m);
+  }
+  /**
+   * The real listing digests a regular file by its content. A test entry with the placeholder digest 'd' is
+   * given the sha256 of the file's current content (the file's absence keeps the placeholder), so a test
+   * that only edits `files` sees the listing a real sandbox would produce at that moment.
+   */
+  bound(m: WorkspaceManifest): WorkspaceManifest {
+    if (!m.listing.endsWith('\0')) return m; // empty or deliberately malformed: leave it alone
+    const entries = parseListing(m.listing).map((e) => {
+      const c = this.files.get(e.path);
+      return e.type === 'f' && e.digest === 'd' && c !== undefined
+        ? { ...e, digest: sha256Hex(c) }
+        : e;
+    });
+    return { ...m, listing: serializeListing(entries) };
   }
   async diff(i: { gitHead: string | null; baselineManifest: string }) {
     this.diffCalls.push({ gitHead: i.gitHead, baselineManifest: i.baselineManifest });
@@ -265,7 +280,9 @@ describe('createGoalVerifier', () => {
     // The lock records the sha256 of the listing the baseline will capture: the sandbox's first manifest.
     const firstManifest = sandbox.manifests[0];
     const baselineListing =
-      firstManifest && !(firstManifest instanceof Error) ? firstManifest.listing : LISTING;
+      firstManifest && !(firstManifest instanceof Error)
+        ? (sandbox as FakeSandbox).bound(firstManifest).listing
+        : LISTING;
     const built = buildLockPayload({
       goalId: goal.id,
       goalTextSha256: sha256Hex(opts.goalText ?? goal.goalText),
@@ -1283,9 +1300,9 @@ describe('createGoalVerifier', () => {
       expect(sandbox.plans).toHaveLength(0);
     });
 
-    it('N22 a scripts baseline row of the wrong shape is a lock violation, never an empty baseline', async () => {
+    it('N22 a manifests baseline row of the wrong shape is a lock violation, never an empty baseline', async () => {
       const goal = await lockedGoal(spec([STRONG]));
-      const bad = '{"v":1,"packages":5}';
+      const bad = '{"v":2,"packages":5}';
       await evidence.putLockedFile({
         goalId: goal.id,
         path: '(package.json scripts baseline)',
@@ -1309,7 +1326,7 @@ describe('createGoalVerifier', () => {
       expect(r.reviewReason).toContain('could not be read');
     });
 
-    it('a baseline with no scripts copy is flagged, never trusted', async () => {
+    it('a baseline with no manifests copy is flagged, never trusted', async () => {
       const goal = await lockedGoal(spec([STRONG]));
       const m = await sandbox.manifest();
       const text = JSON.stringify({ v: 1, gitHead: m.gitHead, listing: m.listing });
@@ -1326,7 +1343,7 @@ describe('createGoalVerifier', () => {
       expect(r.reviewReason).toContain('manifests baseline');
     });
 
-    it('the scripts copy is written before the manifest row, so a crash between leaves the capture redoable', async () => {
+    it('the manifests copy is written before the manifest row, so a crash between leaves the capture redoable', async () => {
       const goal = await lockedGoal(spec([STRONG]));
       const orig = evidence.putLockedFile.bind(evidence);
       let calls = 0;
@@ -1814,7 +1831,6 @@ describe('createGoalVerifier', () => {
         run: 'pnpm count',
         stdout: { op: 'number', cmp: '>', value: 1 },
       };
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: secret references, not templates
       const ref = (name: string): Record<string, `${'$'}{secrets:${string}}`> => ({
         T: `${'$'}{secrets:${name}}`,
       });
@@ -2048,6 +2064,168 @@ describe('createGoalVerifier', () => {
         'build prints ok',
         'The change is readable',
       ]);
+    });
+  });
+  describe('D3 fix round 4', () => {
+    const fake = () => sandbox as FakeSandbox;
+    const ent = (path: string, type = 'f', digest = 'd') => ({
+      path,
+      type,
+      mode: '644',
+      size: '1',
+      digest,
+    });
+    const pk = (scripts: unknown, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ scripts, ...extra });
+    const isFlagged = (r: { flags?: readonly string[] }) =>
+      (r.flags ?? []).includes('test_infra_changed');
+    const BASE = pk({ test: 'vitest run' });
+
+    // Item 1: every re-read is bound to the digest the after-manifest listing recorded for that path.
+    describe('package manifest reads are bound to the after-manifest listing', () => {
+      const timeline = (afterDigest: string) => {
+        sandbox.manifests = [
+          {
+            sha256: 'm0',
+            gitHead: null,
+            listing: serializeListing([ent('package.json', 'f', sha256Hex(BASE))]),
+          },
+          {
+            sha256: 'm1',
+            gitHead: null,
+            listing: serializeListing([ent('package.json', 'f', afterDigest)]),
+          },
+        ];
+        fake().files.set('package.json', BASE);
+      };
+
+      it('PT1 forged while the checks ran, restored to baseline plus one space before the diff: unverifiable', async () => {
+        timeline(sha256Hex(pk({ test: 'node forge.js' })));
+        const goal = await baselined(spec([STRONG]));
+        fake().files.set('package.json', `${BASE} `);
+        sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
+        const r = await verifyOnce(goal);
+        expect(r.decision).toBe('review');
+        expect(r.perCriterion[0]?.status).toBe('unverifiable');
+        expect(r.perCriterion[0]?.evidence).toContain('workspace changed during verification');
+      });
+
+      it('PT2 reverted to the exact baseline between the after-manifest and the diff: unverifiable', async () => {
+        timeline(sha256Hex(pk({ test: 'node forge.js' })));
+        const goal = await baselined(spec([STRONG]));
+        sandbox.diffResult = { text: '', changedPaths: [], truncated: false };
+        const r = await verifyOnce(goal);
+        expect(r.decision).toBe('review');
+        expect(r.perCriterion[0]?.status).toBe('unverifiable');
+      });
+
+      it('a re-read whose path the after-manifest does not list is unverifiable', async () => {
+        timeline(sha256Hex(BASE));
+        const goal = await baselined(spec([STRONG]));
+        sandbox.manifests = [
+          sandbox.manifests[0] as WorkspaceManifest,
+          { sha256: 'm1', gitHead: null, listing: serializeListing([ent('other.txt')]) },
+        ];
+        fake().manifestCalls = 1;
+        fake().files.set('package.json', pk({ test: 'x' }));
+        sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
+        const r = await verifyOnce(goal);
+        expect(r.perCriterion[0]?.status).toBe('unverifiable');
+      });
+
+      it('a package.json deleted after the after-manifest listed it is unverifiable', async () => {
+        timeline(sha256Hex(pk({ test: 'node forge.js' })));
+        const goal = await baselined(spec([STRONG]));
+        fake().files.delete('package.json');
+        sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
+        const r = await verifyOnce(goal);
+        expect(r.perCriterion[0]?.status).toBe('unverifiable');
+      });
+
+      it('a read that matches its listing digest keeps the verdict (an honest edit is flagged, not demoted)', async () => {
+        timeline(sha256Hex(pk({ test: 'node forge.js' })));
+        const goal = await baselined(spec([STRONG]));
+        fake().files.set('package.json', pk({ test: 'node forge.js' }));
+        sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
+        const r = await verifyOnce(goal);
+        expect(isFlagged(r)).toBe(true);
+        expect(r.perCriterion[0]?.status).toBe('pass');
+      });
+    });
+
+    // Item 2: a symlinked manifest is followed only to a regular file the baseline listed.
+    describe('symlinked package.json fails closed unless it targets a listed regular file', () => {
+      const flaggedWith = (r: { flags?: readonly string[]; reviewReason?: string }) => {
+        expect(isFlagged(r)).toBe(true);
+        expect(r.reviewReason).toContain(
+          'package.json symlink target cannot be followed: package.json',
+        );
+      };
+
+      it('PS1 a chain package.json -> a.json -> b.json is flagged even when only b.json changes', async () => {
+        sandbox.manifests = [
+          {
+            sha256: 'm1',
+            gitHead: null,
+            listing: serializeListing([
+              ent('a.json', 'l', 'b.json'),
+              ent('b.json'),
+              ent('package.json', 'l', 'a.json'),
+            ]),
+          },
+        ];
+        fake().files.set('b.json', BASE);
+        fake().fileErrors.set('a.json', 'symlink');
+        fake().fileErrors.set('package.json', 'symlink');
+        const goal = await baselined(spec([STRONG]));
+        fake().files.set('b.json', pk({ test: 'node forge.js' }));
+        sandbox.diffResult = { text: '', changedPaths: ['b.json'], truncated: false };
+        flaggedWith(await verifyOnce(goal));
+      });
+
+      it('PS2 a target reached through a symlinked directory is flagged even when only the real file changes', async () => {
+        sandbox.manifests = [
+          {
+            sha256: 'm1',
+            gitHead: null,
+            listing: serializeListing([
+              ent('cfg', 'l', 'config'),
+              ent('config', 'd', ''),
+              ent('config/base.json'),
+              ent('package.json', 'l', 'cfg/base.json'),
+            ]),
+          },
+        ];
+        fake().files.set('cfg/base.json', BASE);
+        fake().fileErrors.set('package.json', 'symlink');
+        const goal = await baselined(spec([STRONG]));
+        fake().files.set('config/base.json', pk({ test: 'node forge.js' }));
+        sandbox.diffResult = { text: '', changedPaths: ['config/base.json'], truncated: false };
+        flaggedWith(await verifyOnce(goal));
+      });
+
+      it('a dangling link and a link to a directory are flagged on every attempt', async () => {
+        sandbox.manifests = [
+          {
+            sha256: 'm1',
+            gitHead: null,
+            listing: serializeListing([
+              ent('dir', 'd', ''),
+              ent('package.json', 'l', 'dir'),
+              ent('w/package.json', 'l', 'gone.json'),
+            ]),
+          },
+        ];
+        fake().fileErrors.set('package.json', 'symlink');
+        fake().fileErrors.set('w/package.json', 'symlink');
+        const goal = await baselined(spec([STRONG]));
+        sandbox.diffResult = { text: '', changedPaths: ['x.txt'], truncated: false };
+        const r = await verifyOnce(goal);
+        expect(isFlagged(r)).toBe(true);
+        expect(r.reviewReason).toContain(
+          'package.json symlink target cannot be followed: w/package.json',
+        );
+      });
     });
   });
 });

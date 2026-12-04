@@ -17,8 +17,9 @@
 //   - the FIRST baseline row of a kind wins ........................................ `baselineRow` takes the first row;
 //       pinned by "V23 the FIRST baseline row wins: an appended row cannot replace it".
 //   - the stored listing is the one the lock recorded ................................ `verifyLocked` compares
-//       sha256(listing) with `lock.payload.baseline.manifestSha256` when that is a sha256 hex string (P24); pinned by
-//       "a stored baseline listing whose sha256 differs from the lock is a lock violation".
+//       sha256(listing) with `lock.payload.baseline.manifestSha256`, which MUST be a sha256 hex string (P24; a
+//       non-hex value is a violation even with no baseline); pinned by "a stored baseline listing whose sha256
+//       differs from the lock is a lock violation" and "R3-7 ...".
 //   - checks run in the lock's images, never current config ........................ `runCheckInner` reads
 //       `lock.payload.sandbox` (P24); pinned by "check images come from the lock even when deps.images differs" and
 //       "a driver the lock recorded no image for is unverifiable...".
@@ -36,18 +37,25 @@
 //   - a truncated stream never satisfies a matcher ................................... `evaluateMatcher(..., {truncated})`
 //       at all five sites; pinned by "truncated stdout fails not_contains", "V7", "V8", "V9", "V42".
 //   - a failed or unreadable query / file never passes ................................ pinned by "V46", "V40", "V41".
-//   - a `test` check whose report is missing or does not parse FAILS (P25) ............. `mapRun`; a missing report whose
-//       `CheckRunResult.junitCause` is infra|limit (a failed or over-cap `docker cp`, our own result, P26) stays
-//       unverifiable, workspace or no cause fails; pinned by "P25 ..." and "I-C ..." cases.
+//   - a `test` check whose report is missing or does not parse FAILS (P25) ............. `mapRun`; exit first: a non-zero
+//       exit is FAIL whatever `CheckRunResult.junitCause` says; only an exit-0 run whose cause is infra|limit (a failed
+//       or over-cap `docker cp`, our own result, P26) stays unverifiable, workspace or no cause fails; pinned by "P25 ...",
+//       "I-C ..." and "R3-1 exit %s with a null report ...".
 //   - worker-added or changed test infrastructure parks the attempt ................... `detectTestInfraChanges` ->
 //       flag `test_infra_changed` -> `buildVerdict` review; .git paths do not trip it. Pinned by "R6 conftest added...",
 //       "R6 locked test edited parks for review", "git noise is not test_infra_changed".
 //   - the WHOLE parsed package.json, minus a metadata allowlist, is compared against the baseline copy, never diff text
-//       (P22, P27) ........ `captureBaseline` stores every package.json (criterion `PACKAGE_SCRIPTS_BASELINE`, read in chunks of
+//       (P22, P27) ........ `captureBaseline` stores every package.json (criterion `PACKAGE_MANIFESTS_BASELINE`, read in chunks of
 //       100), `packageReasons` re-reads the ones whose content-hash listing entry changed and compares with
 //       `packageManifestChanges`; a parse failure, unreadable file or missing copy fails closed. Globs and segment rules
 //       (lockfiles, setup and config files, PnP, vendor, site-packages) are `detectTestInfraChanges`. Pinned by "E1".."E4",
-//       "P27 ...", "I-A ...", "a baseline with no scripts copy is flagged...", and test-infra.test.ts "P27 ...".
+//       "P27 ...", "I-A ...", "a baseline with no manifests copy is flagged...", and test-infra.test.ts "P27 ...".
+//   - a symlinked package.json is followed only to a regular file of the baseline listing; any other link fails closed
+//       on every attempt ........ `packageSources` (package-binding.ts); pinned by "R3-2 ...", "PS1", "PS2".
+//   - a package.json text that decides a verdict is the text the after-manifest listing recorded ........ `unboundReads`
+//       (package-binding.ts) via `testInfraReasons`; a mismatch demotes passes to unverifiable. Pinned by "PT1", "PT2".
+//   - everything the after-manifest saw changed must still be in the diff listing ........ the diff block of `verifyLocked`
+//       (`compareListings`); pinned by "a workspace that changed during verification is unverifiable" and "PT2".
 //   - a worker-only claim is never proof ............................................. `buildVerdict` gets ONLY the rows
 //       this call created (`ctx.rows`), so the "evidence scoped to this goal and attempt" obligation of
 //       buildVerdict is enforced here; pinned by "evidence map holds only this attempt..." and "V26 a prior attempt's
@@ -77,8 +85,10 @@
 //   - In-process forgery: the locked test imports worker source, so worker code inside the test process can write
 //     `/out/junit.xml` itself (docker-sandbox.ts `readJUnit`). No glob closes it. An executable check proves "the tests
 //     the approver saw passed in a clean sandbox", not that the worker's code is honest; `verified` means no more.
-//   - `lock.payload.baseline.manifestSha256` is checked only when it is a sha256 hex string; what the lock builder
-//     writes there is decided in D4 (the baseline is captured after the lock, so it may stay a placeholder).
+//   - A process that outlives the checks can swap a file after the after-manifest and restore it before the read:
+//     only a read that differs from the listed digest is caught (package-binding.ts header).
+//   - An in-tree absolute symlink target for package.json is flagged on every attempt (test-infra.ts
+//     `resolveLinkTarget`).
 //   - A locked file is stored as UTF-8 text, so a non-UTF-8 fixture does not round-trip byte-exact: see the
 //     evidence-store.ts header ("putLockedFile stores UTF-8 text"), not here.
 //   - A secret that is not a valid identifier is scrubbed under a sanitised label in evidence.
@@ -112,6 +122,7 @@ import { type JUnitSummary, judgeTestReport, parseJUnit } from './junit';
 import { LockViolationError, verifyLock } from './lock';
 import { compareListings, parseListing } from './manifest-listing';
 import { evaluateMatcher } from './matcher';
+import { packageReasons, packageSources } from './package-binding';
 import type { JudgeInput, JudgePanel } from './panel';
 import { evaluateApproval } from './review-service';
 import type { CheckRunPlan, CheckRunResult, CheckSandbox } from './sandbox';
@@ -337,17 +348,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     if (!baselineRow(goal.id, PACKAGE_MANIFESTS_BASELINE)) {
       // A symlinked package.json is read through its target (the sandbox refuses to read a symlink itself);
       // `links` remembers where, so an edit of the target at verify time is compared too.
-      const sources = new Map<string, string>();
-      const links: Record<string, string | null> = {};
-      for (const e of parseListing(m.listing)) {
-        if (!isPackageJsonPath(e.path)) continue;
-        if (e.type === 'f') sources.set(e.path, e.path);
-        else if (e.type === 'l') {
-          const target = resolveLinkTarget(e.path, e.digest);
-          links[e.path] = target;
-          if (target !== null) sources.set(e.path, target);
-        }
-      }
+      const { sources, links } = packageSources(parseListing(m.listing));
       const read = await readChunked(ws, [...new Set(sources.values())], signal);
       const byPath = new Map(read.map((x) => [x.path, x]));
       const packages: Record<string, PackageManifest> = {};
@@ -604,7 +605,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
           await put(ctx, 'diff', 'runner', null, d.text, 'text/x-diff');
           // The diff takes a fresh listing after the checks ran. Everything the after-manifest showed as
           // changed must still be listed, or a process that outlived the checks reverted the infra edits
-          // the checks ran against (decisions P25 amendment 3).
+          // the checks ran against (decisions P27). Content is bound separately: `unboundReads`.
           if (afterListing !== null) {
             const listed = new Set(d.changedPaths);
             const hidden = compareListings(baseline.listing, afterListing).filter(
@@ -617,7 +618,20 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
               );
             }
           }
-          infra = await testInfraReasons(ctx, ws, d.changedPaths, baseline.manifests);
+          const found = await testInfraReasons(
+            ctx,
+            ws,
+            d.changedPaths,
+            baseline.manifests,
+            afterListing,
+          );
+          infra = found.reasons;
+          if (found.unbound.length > 0) {
+            demote(
+              'unverifiable',
+              `workspace changed during verification: package.json read does not match the listing (${found.unbound.join(', ').slice(0, 200)})`,
+            );
+          }
           if (infra.length > 0) flags.push('test_infra_changed');
         } catch (err) {
           const cause = causeOf(err);
@@ -693,56 +707,22 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     ws: string,
     changedPaths: readonly string[],
     snapshot: PackageSnapshot | null,
-  ): Promise<string[]> {
-    return detectTestInfraChanges({
+    afterListing: string | null,
+  ): Promise<{ reasons: string[]; unbound: string[] }> {
+    const pkg = await packageReasons({
       changedPaths,
-      lockFiles: ctx.lock.payload.lockedFiles.map((f) => f.path),
-      packageReasons: await packageReasons(ctx, ws, changedPaths, snapshot),
+      snapshot,
+      afterListing,
+      read: (paths) => readChunked(ws, paths, ctx.signal),
     });
-  }
-
-  /**
-   * P22, P27: each package.json whose listing entry changed (added, edited or deleted: the content-hash
-   * listing of P20 proves every other one byte-identical to the baseline) is re-read and its parsed
-   * manifest, minus the metadata allowlist, compared with the baseline copy. The diff text is never
-   * consulted. A missing baseline copy or an unreadable file fails closed.
-   * Pinned by verifier.test.ts E1-E4, "P27 ...", "I-A ..." and "a baseline with no scripts copy".
-   */
-  async function packageReasons(
-    ctx: Ctx,
-    ws: string,
-    changedPaths: readonly string[],
-    snapshot: PackageSnapshot | null,
-  ): Promise<string[]> {
-    if (snapshot === null) return ['package.json manifests baseline is missing'];
-    const paths = [...new Set(changedPaths.filter(isPackageJsonPath))];
-    const reasons: string[] = [];
-    // Symlinked package.json: an edit of the target changes the manifest the link stands for.
-    const changedKeys = new Set(
-      changedPaths.map((p) => resolveLinkTarget('package.json', p)?.toLowerCase()),
-    );
-    const viaLink = new Map<string, string>();
-    for (const [link, target] of Object.entries(snapshot.links ?? {})) {
-      if (target === null) {
-        reasons.push(`package.json symlink target cannot be followed: ${link}`);
-      } else if (!paths.includes(link) && changedKeys.has(target.toLowerCase())) {
-        viaLink.set(link, target);
-      }
-    }
-    const toRead = [...new Set([...paths, ...viaLink.values()])];
-    const current = new Map<string, string | null>();
-    if (toRead.length > 0) {
-      const byPath = new Map((await readChunked(ws, toRead, ctx.signal)).map((x) => [x.path, x]));
-      const note = (name: string, from: string) => {
-        const f = byPath.get(from);
-        if (f !== undefined && 'content' in f) current.set(name, f.content);
-        else if (f !== undefined && f.error === 'missing') current.set(name, null);
-        else reasons.push(`package.json could not be read: ${name}`);
-      };
-      for (const p of paths) note(p, p);
-      for (const [link, target] of viaLink) note(link, target);
-    }
-    return [...reasons, ...packageManifestChanges({ baseline: snapshot, current })];
+    return {
+      reasons: detectTestInfraChanges({
+        changedPaths,
+        lockFiles: ctx.lock.payload.lockedFiles.map((f) => f.path),
+        packageReasons: pkg.reasons,
+      }),
+      unbound: pkg.unbound,
+    };
   }
 
   // -------------------------------------------------------------------------------------------
