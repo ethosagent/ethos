@@ -345,7 +345,7 @@ export type GoalVerifierMode = 'off' | 'optional' | 'required';
 
 export interface ProposeChecksDeps {
   /** Draft rows (`SQLiteGoalStore` implements it). */
-  verification: Pick<GoalVerificationStore, 'saveDraft'>;
+  verification: Pick<GoalVerificationStore, 'saveDraft' | 'getLock'>;
   goals: Pick<GoalStore, 'get'>;
   /** Read per call, so a config reload takes effect. No `process.env` in tools. */
   mode: () => GoalVerifierMode;
@@ -353,11 +353,17 @@ export interface ProposeChecksDeps {
   configuredDrivers: ReadonlySet<string>;
 }
 
+/** Same bound as a check description (goal-verifier spec.ts MAX_DESCRIPTION). */
+const MAX_NOTES = 300;
+/** Issues listed in an `input_invalid` result, and the longest path shown for each. */
+const MAX_ISSUES_SHOWN = 20;
+const MAX_ISSUE_PATH = 120;
+
 const PLAN_SESSION_RE = /^goal:([^:]+):plan$/;
 
 /**
  * The goal a planning session belongs to, or null for any other session key.
- * The only gate on `goal_propose_checks`: a worker attempt (`goal:<id>:attempt-n`)
+ * The session gate on `goal_propose_checks`: a worker attempt (`goal:<id>:attempt-n`)
  * or a chat session can never draft checks. Pinned by propose-checks.test.ts
  * "propose_checks refuses outside a planning session".
  */
@@ -423,10 +429,17 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
       if (args.notes !== undefined && typeof args.notes !== 'string') {
         return errorResult('notes must be a string', 'input_invalid');
       }
+      if (args.notes !== undefined && args.notes.length > MAX_NOTES) {
+        return errorResult(`notes must be at most ${MAX_NOTES} chars`, 'input_invalid');
+      }
       try {
         const goal = deps.goals.get(goalId);
-        if (!goal || goal.status !== 'planning') {
+        if (goal?.status !== 'planning') {
           return errorResult('this goal is not in its planning phase', 'not_available');
+        }
+        // Defence in depth: SQLiteGoalStore.lockChecks is the write-once owner.
+        if (deps.verification.getLock(goalId) !== null) {
+          return errorResult('checks already locked for this goal', 'not_available');
         }
         const checked = validateCheckSpec(
           {
@@ -438,7 +451,14 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
           { configuredDrivers: deps.configuredDrivers },
         );
         if (!checked.ok) {
-          const lines = checked.issues.map((i) => `${i.path || '(spec)'}: ${i.message}`);
+          const lines = checked.issues.slice(0, MAX_ISSUES_SHOWN).map((i) => {
+            const path = i.path || '(spec)';
+            const shown =
+              path.length > MAX_ISSUE_PATH ? `${path.slice(0, MAX_ISSUE_PATH)}\u2026` : path;
+            return `${shown}: ${i.message}`;
+          });
+          const more = checked.issues.length - lines.length;
+          if (more > 0) lines.push(`\u2026${more} more`);
           return errorResult(`checks are invalid:\n${lines.join('\n')}`, 'input_invalid');
         }
         const { spec } = checked;
@@ -452,7 +472,11 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
         const tier = classifyTier(spec);
         const warnings: string[] = [];
         if (spec.checks.length === 0) {
-          warnings.push('No executable checks: only the judged rubric decides this goal.');
+          warnings.push(
+            deps.mode() === 'required'
+              ? 'No executable checks: in required mode this goal cannot auto-complete without an executable check; it will wait for a human review.'
+              : 'No executable checks: only the judged rubric decides this goal.',
+          );
         } else if (!spec.checks.some((c) => checkStrength(c) === 'strong')) {
           warnings.push(
             'Every check is weak (exit code only): add an output matcher or a JUnit report.',

@@ -98,7 +98,8 @@ const GOAL_PLANNING_DIRECTIVE =
 
 /**
  * Appended to the planning directive when `verifierMode` is not `off`. Static
- * text (same for every goal): the prompt prefix stays cacheable. The tool it
+ * text (same for every goal): the prompt prefix stays cacheable, pinned by
+ * packages/core/src/__tests__/prompt-prefix-stability.test.ts. The tool it
  * names is `goal_propose_checks` (extensions/tools-goals).
  */
 const GOAL_DRAFTING_PARAGRAPH =

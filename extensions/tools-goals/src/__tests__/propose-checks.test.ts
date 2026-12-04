@@ -30,14 +30,17 @@ const GOOD = {
   threshold: 0.8,
 };
 
-function setup(mode: GoalVerifierMode = 'optional', status = 'planning') {
+function setup(mode: GoalVerifierMode = 'optional', status = 'planning', locked = false) {
   const drafts: GoalCheckDraft[] = [];
   const saveDraft = (input: Omit<GoalCheckDraft, 'rev' | 'createdAt'>): GoalCheckDraft => {
     const d: GoalCheckDraft = { ...input, rev: drafts.length + 1, createdAt: 1 };
     drafts.push(d);
     return d;
   };
-  const verification = { saveDraft } as unknown as GoalVerificationStore;
+  const verification = {
+    saveDraft,
+    getLock: () => (locked ? ({ goalId: 'g1' } as unknown) : null),
+  } as unknown as GoalVerificationStore;
   const goals = {
     get: (id: string) => (id === 'g1' ? { id, status } : null),
   } as unknown as GoalStore;
@@ -160,5 +163,54 @@ describe('goal_propose_checks', () => {
     );
     expect(res.ok).toBe(true);
     if (res.ok) expect(JSON.parse(res.value).warnings.join(' ')).toMatch(/weak/i);
+  });
+
+  it('caps the input_invalid text: 20 issues, truncated paths, "more" count', async () => {
+    const { tool, drafts } = setup();
+    const env: Record<string, string> = {};
+    for (let i = 0; i < 500; i++) env[`${'k'.repeat(1000)}${i}`] = 'x';
+    const res = await tool.execute(
+      {
+        checks: [{ id: 'c', kind: 'command', description: 'd', run: 'true', env }],
+        rubric: [],
+      },
+      ctx('goal:g1:plan'),
+    );
+    expect(res).toMatchObject({ ok: false, code: 'input_invalid' });
+    if (!res.ok) {
+      expect(res.error.length).toBeLessThan(6000);
+      expect(res.error).toMatch(/\u2026\d+ more|\u2026 ?\d+ more/);
+      expect(res.error.split('\n').length).toBeLessThanOrEqual(22);
+    }
+    expect(drafts).toHaveLength(0);
+  });
+
+  it('refuses notes over the length cap', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute({ ...GOOD, notes: 'n'.repeat(301) }, ctx('goal:g1:plan'));
+    expect(res).toMatchObject({ ok: false, code: 'input_invalid' });
+    expect(drafts).toHaveLength(0);
+    expect((await tool.execute({ ...GOOD, notes: 'n'.repeat(300) }, ctx('goal:g1:plan'))).ok).toBe(
+      true,
+    );
+  });
+
+  it('refuses once the checks are locked (defence in depth)', async () => {
+    const { tool, drafts } = setup('optional', 'planning', true);
+    const res = await tool.execute(GOOD, ctx('goal:g1:plan'));
+    expect(res).toMatchObject({ ok: false, code: 'not_available' });
+    if (!res.ok) expect(res.error).toContain('checks already locked');
+    expect(drafts).toHaveLength(0);
+  });
+
+  it('required mode: a rubric-only draft warns it cannot auto-complete', async () => {
+    const { tool } = setup('required');
+    const res = await tool.execute({ checks: [], rubric: GOOD.rubric }, ctx('goal:g1:plan'));
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(JSON.parse(res.value).warnings.join(' ')).toContain(
+        'cannot auto-complete without an executable check',
+      );
+    }
   });
 });
