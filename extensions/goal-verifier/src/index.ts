@@ -21,6 +21,7 @@ export {
   EVIDENCE_GOAL_CAP,
   EvidenceStore,
   EvidenceStoreError,
+  WORKSPACE_BASELINE,
 } from './evidence-store';
 export type { JudgeCandidate, JudgePick, ModelFamily } from './family';
 export { modelFamily, pickCrossFamilyJudge } from './family';
@@ -67,7 +68,16 @@ export {
   validateCheckSpec,
 } from './spec';
 export { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
-export { detectTestInfraChanges, TEST_INFRA_GLOBS } from './test-infra';
+export { detectTestInfraChanges, packageJsonScriptDiffs, TEST_INFRA_GLOBS } from './test-infra';
 export { classifyTier, T2_TRIGGERS } from './tier';
 export type { CheckOutcome, RubricOutcome, VerdictDecision } from './verdict';
 export { buildVerdict, levelFor } from './verdict';
+export type {
+  GoalVerifier,
+  GoalVerifierApproval,
+  GoalVerifierDeps,
+  GoalVerifierInput,
+  GoalVerifierResult,
+  GoalVerifierSkipReason,
+} from './verifier';
+export { createGoalVerifier, MAX_JUDGE_EVIDENCE_CHARS, VerifyAbortedError } from './verifier';

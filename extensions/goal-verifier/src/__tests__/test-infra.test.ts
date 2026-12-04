@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { detectTestInfraChanges, globMatches, TEST_INFRA_GLOBS } from '../test-infra';
+import {
+  detectTestInfraChanges,
+  globMatches,
+  packageJsonScriptDiffs,
+  TEST_INFRA_GLOBS,
+} from '../test-infra';
 
 const detect = (
   changedPaths: string[],
@@ -110,5 +115,64 @@ describe('detectTestInfraChanges', () => {
     expect(detect([], [], [{ path: '/abs/package.json', keys: ['test'] }])).toEqual([
       'non-canonical path: /abs/package.json',
     ]);
+  });
+});
+
+describe('.git paths in changedPaths', () => {
+  it('git noise is not test infrastructure (changedPaths include every .git path)', () => {
+    expect(
+      detect([
+        '.git/index',
+        '.git/HEAD',
+        '.git/config',
+        '.git/hooks/pre-commit',
+        '.git/objects/ab/cdef0123',
+        '.git/refs/heads/main',
+        '.git/logs/HEAD',
+        'sub/.git/index',
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe('package.json script diffs', () => {
+  const diff = (lines: string[]) =>
+    `diff --git a/package.json b/package.json\n${lines.join('\n')}\n`;
+  const cur = (scripts: Record<string, string>) =>
+    new Map([['package.json', JSON.stringify({ scripts, devDependencies: { vitest: '1' } })]]);
+  const run = (diffText: string, scripts: Record<string, string>, paths = ['package.json']) =>
+    packageJsonScriptDiffs({ changedPaths: paths, diffText, current: cur(scripts) });
+
+  it('a changed test script is reported', () => {
+    expect(
+      run(diff(['-    "test": "vitest run",', '+    "test": "true",']), { test: 'true' }),
+    ).toEqual([{ path: 'package.json', keys: ['test', 'test'] }]);
+  });
+  it('a removed test script is reported', () => {
+    expect(run(diff(['-    "test": "vitest run",']), {})).toEqual([
+      { path: 'package.json', keys: ['test'] },
+    ]);
+  });
+  it('an added dependency or non-test script is not', () => {
+    expect(
+      run(diff(['+    "left-pad": "1.0.0",', '+    "build": "tsc",']), { build: 'tsc' }),
+    ).toEqual([]);
+    // a dependency whose name mentions test is not a script of the current file
+    expect(run(diff(['+    "vitest": "1.0.0",']), { build: 'tsc' })).toEqual([]);
+  });
+  it('without a diff block it falls back to the current test scripts (fail-closed)', () => {
+    expect(run('', { test: 'true', build: 'tsc' })).toEqual([
+      { path: 'package.json', keys: ['test'] },
+    ]);
+    expect(run('', { build: 'tsc' })).toEqual([]);
+  });
+  it('only package.json paths are considered, nested too', () => {
+    expect(run(diff(['+    "test": "x",']), { test: 'x' }, ['src/a.ts'])).toEqual([]);
+    const nested = packageJsonScriptDiffs({
+      changedPaths: ['web/package.json'],
+      diffText: '',
+      current: new Map([['web/package.json', '{"scripts":{"test:unit":"x"}}']]),
+    });
+    expect(nested).toEqual([{ path: 'web/package.json', keys: ['test:unit'] }]);
   });
 });

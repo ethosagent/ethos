@@ -7,6 +7,7 @@ import type {
   VerificationLevel,
   VerifierSpec,
 } from '@ethosagent/types';
+import { weightedScore } from '@ethosagent/types';
 import { checkStrength } from './spec';
 
 export interface CheckOutcome {
@@ -96,9 +97,9 @@ const validScore = (s: number | null): boolean =>
   s === null || (Number.isFinite(s) && s >= 0 && s <= 1);
 
 /**
- * Limitation (no enforcer yet): `evidence` must be scoped to this goal and attempt. This function
- * only checks the producer of the rows it is given; the D3 caller (GoalRunner.judgeAttempt) must
- * build the map from that attempt's rows. Until D3 lands nothing enforces it.
+ * `evidence` must be scoped to this goal and attempt. This function only checks the producer of the
+ * rows it is given; the caller builds the map. Enforcer: `verify` in verifier.ts passes ONLY the rows
+ * it created in that call (`ctx.rows`); pinned by verifier.test.ts "evidence map holds only this attempt".
  */
 export function buildVerdict(i: {
   spec: VerifierSpec;
@@ -156,14 +157,13 @@ export function buildVerdict(i: {
   const weakSpec = !i.spec.checks.some((c) => checkStrength(c) === 'strong');
   if (weakSpec && !flags.includes('weak_spec')) flags.push('weak_spec');
 
-  let totalWeight = 0;
-  let weighted = 0;
-  i.spec.rubric.forEach((item, n) => {
-    const r = rubric[n];
-    totalWeight += item.weight;
-    weighted += item.weight * (r?.status === 'pass' ? (r.score ?? 1) : 0);
-  });
-  const score = rubric.length === 0 ? 1 : totalWeight > 0 ? weighted / totalWeight : 0;
+  const score = weightedScore(
+    i.spec.rubric.map((item, n) => {
+      const r = rubric[n];
+      return { weight: item.weight, score: r?.status === 'pass' ? (r.score ?? 1) : 0 };
+    }),
+    rubric.length === 0 ? 1 : 0,
+  );
 
   const strengthById = new Map(i.spec.checks.map((c) => [c.id, checkStrength(c)]));
   const perCriterion: CriterionResult[] = [

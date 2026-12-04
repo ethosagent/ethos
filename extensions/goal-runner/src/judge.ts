@@ -1,4 +1,5 @@
 import type { AcceptanceCheck, AcceptanceSpec, CriterionResult, Verdict } from '@ethosagent/types';
+import { weightedScore } from '@ethosagent/types';
 
 export interface JudgeInput {
   output: string;
@@ -222,12 +223,13 @@ export async function judge(input: JudgeInput, opts?: JudgeOptions): Promise<Ver
     });
   }
 
-  const totalWeight = input.spec.rubric.reduce((sum, r) => sum + r.weight, 0);
-  const weightedSum = input.spec.rubric.reduce((sum, r) => {
-    const result = results.find((cr) => cr.id === r.id);
-    return sum + (result?.score ?? 0) * r.weight;
-  }, 0);
-  const score = totalWeight > 0 ? weightedSum / totalWeight : 1;
+  const score = weightedScore(
+    input.spec.rubric.map((r) => ({
+      weight: r.weight,
+      score: results.find((cr) => cr.id === r.id)?.score ?? 0,
+    })),
+    1,
+  );
 
   const allChecksPassed = input.spec.checks.every((c) => {
     const result = results.find((cr) => cr.id === c.id);

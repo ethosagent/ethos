@@ -1,4 +1,9 @@
-import type { AcceptanceSpec, GoalAttempt, Verdict } from '@ethosagent/types';
+import type { AcceptanceSpec, CriterionResult, GoalAttempt, Verdict } from '@ethosagent/types';
+
+/** A check the runner's sandbox ran and failed (verifier-first goals). */
+function isSandboxFailure(cr: CriterionResult): boolean {
+  return cr.method === 'sandbox' && cr.status === 'fail';
+}
 
 export type RetryStrategy = 'patch' | 'pivot' | 'clarify';
 
@@ -39,8 +44,24 @@ export function buildRetryContext(opts: {
     parts.push(`\n## Plan\n${opts.planMd}`);
   }
 
+  // Verifier-first verdicts: the failing checks come first, with the runner's evidence. They ride in
+  // this first user message, never the system prompt (static-first, prompt-prefix-stability.test.ts).
+  const failing = opts.latestVerdict.perCriterion.filter(isSandboxFailure);
+  if (failing.length > 0) {
+    parts.push('\n## Failing checks');
+    for (const cr of failing) {
+      const ids = cr.evidenceIds?.length ? ` (evidence: ${cr.evidenceIds.join(', ')})` : '';
+      parts.push(`- ${cr.gap ?? cr.evidence}${ids}`);
+    }
+  }
+  const contested = opts.latestVerdict.perCriterion.filter((c) => c.status === 'contested');
+  if (contested.length > 0) {
+    parts.push(`\nJudges disagree on: ${contested.map((c) => c.id).join(', ')}`);
+  }
+
   parts.push('\n## Gap Report');
   for (const cr of opts.latestVerdict.perCriterion) {
+    if (isSandboxFailure(cr)) continue; // listed under Failing checks
     if (cr.pass === true || (cr.score !== undefined && cr.score >= opts.spec.threshold)) {
       parts.push(`- OK ${cr.evidence} — preserve this`);
     } else {

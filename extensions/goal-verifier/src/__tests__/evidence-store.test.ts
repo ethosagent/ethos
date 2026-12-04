@@ -450,6 +450,27 @@ describe('EvidenceStore.putLockedFile', () => {
     ).rejects.toMatchObject({ code: 'locked_file_too_large' });
   });
 
+  it('tags the row with a criterion id and takes a larger per-blob ceiling (the workspace baseline)', async () => {
+    const { store, rows } = setup();
+    const big = 'z'.repeat(EVIDENCE_BLOB_CAP + 10);
+    const row = await store.putLockedFile({
+      goalId: 'g1',
+      path: '(workspace baseline)',
+      text: big,
+      sha256: sha256Hex(big),
+      criterionId: 'workspace_manifest',
+      maxBytes: EVIDENCE_GOAL_CAP,
+    });
+    expect(row).toMatchObject({
+      kind: 'baseline',
+      producer: 'runner',
+      criterionId: 'workspace_manifest',
+    });
+    expect(rows.all).toHaveLength(1);
+    expect(await store.read(row, { operator: false })).toEqual({ refused: 'redacted' });
+    expect(await store.read(row, { operator: true })).toEqual({ text: big });
+  });
+
   it('refuses, never stubs, once the goal cap is reached; parallel puts reserve atomically', async () => {
     const { store } = setup();
     const chunk = 'y'.repeat(EVIDENCE_BLOB_CAP - 10);

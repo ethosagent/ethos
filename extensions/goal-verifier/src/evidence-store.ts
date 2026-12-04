@@ -62,6 +62,8 @@ import type {
 
 export const EVIDENCE_BLOB_CAP = 1024 * 1024;
 export const EVIDENCE_GOAL_CAP = 32 * 1024 * 1024;
+/** `criterionId` of the `baseline` row holding the pre-work workspace listing (verifier.ts `captureBaseline`). */
+export const WORKSPACE_BASELINE = 'workspace_manifest';
 
 /** `ContentStore` is frozen at four methods; deletion is the concrete `FsContentStore.remove` (cas-fs). */
 export type EvidenceBlobStore = ContentStore & { remove(hash: string): Promise<void> };
@@ -239,12 +241,17 @@ export class EvidenceStore {
     path: string;
     text: string;
     sha256: string;
+    /** Tags the row (the workspace baseline uses `WORKSPACE_BASELINE`); locked files leave it null. */
+    criterionId?: string;
+    /** Per-blob ceiling; default EVIDENCE_BLOB_CAP. The workspace baseline listing may be larger. */
+    maxBytes?: number;
   }): Promise<EvidenceRow> {
     const size = Buffer.byteLength(i.text, 'utf-8');
-    if (size > EVIDENCE_BLOB_CAP) {
+    const cap = i.maxBytes ?? EVIDENCE_BLOB_CAP;
+    if (size > cap) {
       throw new EvidenceStoreError(
         'locked_file_too_large',
-        `${i.path} is ${size} bytes, over the ${EVIDENCE_BLOB_CAP} byte cap`,
+        `${i.path} is ${size} bytes, over the ${cap} byte cap`,
       );
     }
     if (this.deps.cas.hash(i.text) !== i.sha256) {
@@ -270,7 +277,7 @@ export class EvidenceStore {
         return this.deps.rows.appendEvidence({
           goalId: i.goalId,
           attemptN: null,
-          criterionId: null,
+          criterionId: i.criterionId ?? null,
           kind: 'baseline',
           producer: 'runner',
           contentSha256,

@@ -106,9 +106,15 @@ describe('GoalRunner -> GoalReviewService.autoLock through the port', () => {
         needsApproval: () => ({ outcome: 'auto_approve', via }),
         autoLock: (goal) => service.autoLock(goal.id),
         approvedCheckDescriptions: () => [],
-        verify: async () => {
-          throw new Error('not used');
-        },
+        // The goal is locked now, so the runner verifies it through the port; this test is about the lock.
+        verify: async () => ({
+          score: 1,
+          perCriterion: [],
+          flags: [],
+          decision: 'converged' as const,
+          verification: 'verified' as const,
+          level: 'verified' as const,
+        }),
         captureBaseline: async () => {},
       },
       runPlan: async function* (): AsyncGenerator<AgentEvent> {

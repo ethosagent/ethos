@@ -116,6 +116,25 @@ export interface VerifierSpec {
 
 export type CheckStrength = 'strong' | 'weak';
 
+/**
+ * Weighted mean of rubric scores. `noWeight` is the answer when the weights sum to nothing (no
+ * items, or all zero): the legacy judge counts that as met (1), the verifier-first verdict counts
+ * a non-empty rubric with no weight as unmet (0). One implementation for both callers:
+ * extensions/goal-runner judge.ts and extensions/goal-verifier verdict.ts.
+ */
+export function weightedScore(
+  items: ReadonlyArray<{ weight: number; score: number }>,
+  noWeight: number,
+): number {
+  let total = 0;
+  let sum = 0;
+  for (const it of items) {
+    total += it.weight;
+    sum += it.weight * it.score;
+  }
+  return total > 0 ? sum / total : noWeight;
+}
+
 export type ApprovalTier = 'T0' | 'T1' | 'T2';
 
 // ---------------------------------------------------------------------------

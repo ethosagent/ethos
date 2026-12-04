@@ -162,3 +162,67 @@ export function detectTestInfraChanges(i: {
   }
   return [...reasons].sort();
 }
+
+const PACKAGE_JSON = /(^|\/)package\.json$/i;
+const KEY_LINE = /^[+-]\s*"([^"]+)"\s*:/;
+
+/**
+ * The `packageJsonScriptDiffs` input of `detectTestInfraChanges`, from what the sandbox hands the
+ * verifier: the changed paths, the git diff text and the CURRENT content of each changed
+ * package.json. There is no baseline copy of package.json, so it reads the diff:
+ *  - a changed `"key":` line (added or removed) whose key mentions "test" counts when the key is
+ *    a script of the current file, or was removed (a deleted `test` script);
+ *  - a package.json with no block in the diff text (no git, or the text was cut) falls back to
+ *    its current test scripts, fail-closed.
+ * A dependency such as `"vitest": "^1"` is not a script, so adding one is not a script change.
+ * Pinned by test-infra.test.ts "package.json script diffs".
+ */
+export function packageJsonScriptDiffs(i: {
+  changedPaths: readonly string[];
+  diffText: string;
+  current: ReadonlyMap<string, string>;
+}): Array<{ path: string; keys: string[] }> {
+  const out: Array<{ path: string; keys: string[] }> = [];
+  for (const path of i.changedPaths) {
+    if (!PACKAGE_JSON.test(path)) continue;
+    const currentScripts = scriptKeys(i.current.get(path));
+    const block = diffBlock(i.diffText, path);
+    let keys: string[];
+    if (block === null) {
+      keys = currentScripts.filter((k) => TEST_KEY.test(k));
+    } else {
+      keys = [];
+      for (const line of block.split('\n')) {
+        if (line.startsWith('+++') || line.startsWith('---')) continue;
+        const m = KEY_LINE.exec(line);
+        const key = m?.[1];
+        if (key === undefined || !TEST_KEY.test(key)) continue;
+        if (line.startsWith('-') || currentScripts.includes(key)) keys.push(key);
+      }
+    }
+    if (keys.length > 0) out.push({ path, keys });
+  }
+  return out;
+}
+
+function scriptKeys(text: string | undefined): string[] {
+  if (text === undefined) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  if (typeof parsed !== 'object' || parsed === null || !('scripts' in parsed)) return [];
+  const scripts = parsed.scripts;
+  return typeof scripts === 'object' && scripts !== null ? Object.keys(scripts) : [];
+}
+
+/** The text of one file's section in a `git diff`, or null when it has none. */
+function diffBlock(diffText: string, path: string): string | null {
+  const head = `diff --git a/${path} b/${path}`;
+  const at = diffText.indexOf(head);
+  if (at === -1) return null;
+  const next = diffText.indexOf('\ndiff --git ', at + head.length);
+  return diffText.slice(at, next === -1 ? undefined : next);
+}

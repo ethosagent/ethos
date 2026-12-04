@@ -7,6 +7,7 @@ import type {
   ApprovalTier,
   Goal,
   GoalAwaitingHumanPayload,
+  GoalCheckLock,
   GoalCompletedPayload,
   GoalExhaustedPayload,
   GoalFailedPayload,
@@ -23,7 +24,7 @@ import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
 import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
 import { type CheckJudge, type CommandResult, isConverged, judge } from './judge';
 import { buildRetryContext, classifyFailure, isPlateau, type RetryStrategy } from './retry-context';
-import type { GoalVerifierPort } from './verifier-port';
+import type { GoalVerifierPort, GoalVerifyResult } from './verifier-port';
 import { GoalWorkspaceHooks, type GoalWorkspacePort } from './workspace-port';
 
 export * from './ask';
@@ -117,6 +118,10 @@ const GOAL_DRAFTING_PARAGRAPH =
   'bare exit codes. A person approves the checks before any work starts, and ' +
   'the runner, not you, runs them afterwards.';
 
+/** Why `required` mode parks a goal that has no locked checks. */
+const REQUIRED_NO_LOCK =
+  'goals.verifier.mode is required and this goal has no locked checks, so it cannot complete on its own';
+
 /** Minimal in-memory SteerSink — an array-backed FIFO queue. */
 class ArraySteerSink implements SteerSink {
   private queue: string[] = [];
@@ -177,6 +182,11 @@ export interface LeasedGoalStore extends GoalStore {
   ): boolean;
   /** Interrupt every active goal whose lease is older than `staleMs`; returns their ids. */
   interruptStale(staleMs: number): string[];
+  /**
+   * The goal's write-once check lock (`SQLiteGoalStore`, verifier-first goals). Absent on a store
+   * without one: every goal then judges on the legacy path.
+   */
+  getLock?(goalId: string): GoalCheckLock | null;
 }
 
 /** `goals.verifier.mode`. Anything but `off` makes the planning turn draft checks. */
@@ -263,6 +273,16 @@ export type AcceptanceCheckExecutor = (
  *  (judge.ts IMPLICIT_GOAL_CHECK; __tests__/null-criteria.test.ts). */
 function judgedSpec(goal: Goal): AcceptanceSpec {
   return goal.acceptanceCriteria ?? { checks: [], rubric: [], threshold: 1 };
+}
+
+/** The locked criteria as the retry context lists them (descriptions only; the lock is the contract). */
+function lockedAcceptance(lock: GoalCheckLock): AcceptanceSpec {
+  const { spec } = lock.payload;
+  return {
+    checks: spec.checks.map((c) => ({ id: c.id, description: c.description })),
+    rubric: spec.rubric.map((r) => ({ id: r.id, description: r.description, weight: r.weight })),
+    threshold: spec.threshold,
+  };
 }
 
 /**
@@ -1327,7 +1347,12 @@ export class GoalRunner {
         const reason = gate.reason ?? 'completion rejected';
         this.store.appendEvent(goal.id, 'complete_rejected', { reason });
         if (n >= goal.maxAttempts) {
-          if (this.setStatus(controller, goal.id, 'exhausted', { outputPartial: output })) {
+          if (
+            this.setStatus(controller, goal.id, 'exhausted', {
+              outputPartial: output,
+              verificationLevel: this.exhaustedLevel(goal),
+            })
+          ) {
             this.fireGoalExhausted(goal, output, null);
           }
           this.release(goal.id, controller);
@@ -1520,9 +1545,23 @@ export class GoalRunner {
     const goal = this.store.get(goalId);
     if (!goal) return false;
 
+    // A goal with a lock is verified against it, by the verifier, never by the legacy judge. With no
+    // lock (or no verifier wired) everything below is the pre-verifier path, unchanged (R14).
+    const lock = this.verifier ? (this.store.getLock?.(goalId) ?? null) : null;
+    if (this.verifier && lock) {
+      return this.judgeLocked(goal, lock, attemptN, output, summary, run, this.verifier);
+    }
+    // `required` mode: no lock, no auto-complete (decisions D11, H1).
+    const needsLock = this.verifier !== undefined && this.verifierMode === 'required';
+
     const spec = judgedSpec(goal);
 
     this.setStatus(run, goalId, 'judging');
+    if (needsLock && goal.acceptanceCriteria === null) {
+      // Null criteria complete unjudged-in-spirit today; under `required` they go to a person at once.
+      this.parkForReview(goal, run, attemptN, REQUIRED_NO_LOCK);
+      return false;
+    }
     const exec = this.execAcceptanceCheck;
     // A judge model call is billed to this goal, never to whatever async
     // context the run started from (plan background-usage-accounting D10).
@@ -1551,6 +1590,10 @@ export class GoalRunner {
     const level: VerificationLevel = goal.acceptanceCriteria === null ? 'unverified' : 'legacy';
 
     if (isConverged(verdict, spec.threshold)) {
+      if (needsLock) {
+        this.parkForReview(goal, run, attemptN, REQUIRED_NO_LOCK);
+        return false;
+      }
       if (
         this.setStatus(run, goalId, 'completed', {
           outputMd: output,
@@ -1600,6 +1643,134 @@ export class GoalRunner {
     return false;
   }
 
+  /** The level an exhausted goal is stamped with: a lock never makes an exhausted goal "verified". */
+  private exhaustedLevel(goal: Goal): VerificationLevel {
+    if (this.verifier && this.store.getLock?.(goal.id)) return 'unverified';
+    return goal.acceptanceCriteria === null ? 'unverified' : 'legacy';
+  }
+
+  /**
+   * Park the goal on a person (`needs_review`): one lease-checked status write, then the event and the
+   * hook, once. False when the write was refused (cancelled, or another run holds the lease): nothing
+   * else is written then.
+   */
+  private parkForReview(
+    goal: Goal,
+    run: RunController | undefined,
+    attemptN: number,
+    reason: string,
+  ): boolean {
+    if (!this.setStatus(run, goal.id, 'needs_review')) return false;
+    this.store.appendEvent(goal.id, 'review_requested', { reason, attemptN });
+    this.fireGoalAwaitingHuman(goal, { kind: 'review', reason });
+    return true;
+  }
+
+  /**
+   * Verifier-first path of `judgeAttempt`: the verifier runs the locked checks and answers
+   * `converged | retry | review`; this maps it onto goal status. The status write is the lease gate:
+   * if the goal was cancelled or another run took it while the checks ran, `setStatus('judging')`
+   * is refused and NOTHING else is written (pinned by runner-verify.test.ts "lease lost mid-verify
+   * writes nothing"). A verifier that throws parks the goal for review (fail closed); one that
+   * throws because the run was stopped ends the run quietly. There is no plateau check: a verifier
+   * score is the rubric score alone and does not move while checks fail.
+   */
+  private async judgeLocked(
+    goal: Goal,
+    lock: GoalCheckLock,
+    attemptN: number,
+    output: string,
+    summary: string | undefined,
+    run: RunController | undefined,
+    verifier: GoalVerifierPort,
+  ): Promise<boolean> {
+    const goalId = goal.id;
+    this.setStatus(run, goalId, 'judging');
+    this.store.appendEvent(goalId, 'verify_start', { attemptN, lockSha256: lock.payloadSha256 });
+    const signal = run?.signal ?? new AbortController().signal;
+
+    let result: GoalVerifyResult;
+    try {
+      result = await withUsageScope(
+        { attribution: { sourceRef: goalId, personalityId: goal.personalityId } },
+        () =>
+          verifier.verify({
+            goal,
+            attemptN,
+            output,
+            ...(summary === undefined ? {} : { summary }),
+            signal,
+          }),
+      );
+    } catch (err) {
+      if (run && this.endIfStopped(goalId, run)) return false;
+      if (run && this.stoppedByShutdown(run)) {
+        this.interruptForShutdown(goalId, run, output);
+        return false;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!this.setStatus(run, goalId, 'judging')) return false;
+      this.store.appendEvent(goalId, 'error', { error: msg, code: 'verify_failed' });
+      this.parkForReview(goal, run, attemptN, `Verification failed: ${msg}`);
+      return false;
+    }
+
+    if (!this.setStatus(run, goalId, 'judging')) return false;
+
+    const { decision, reviewReason, level, ...verdict } = result;
+    this.store.updateAttempt(goalId, attemptN, {
+      verdict,
+      outputMd: output,
+      completedAt: Date.now(),
+    });
+    this.store.appendEvent(goalId, 'verify_done', {
+      attemptN,
+      decision,
+      score: verdict.score,
+      lockSha256: lock.payloadSha256,
+      ...(level === undefined ? {} : { level }),
+      ...(reviewReason === undefined ? {} : { reason: reviewReason }),
+    });
+
+    if (decision === 'converged') {
+      if (
+        this.setStatus(run, goalId, 'completed', {
+          outputMd: output,
+          completedAt: Date.now(),
+          verificationLevel: level ?? 'unverified',
+        })
+      ) {
+        this.store.appendEvent(goalId, 'done', { score: verdict.score, attemptN });
+        this.fireGoalCompleted(goal, output, summary);
+      }
+      return true;
+    }
+
+    if (decision === 'review') {
+      this.parkForReview(goal, run, attemptN, reviewReason ?? 'Verification needs a person');
+      return false;
+    }
+
+    if (attemptN >= goal.maxAttempts) {
+      if (
+        this.setStatus(run, goalId, 'exhausted', {
+          outputPartial: output,
+          verificationLevel: 'unverified',
+        })
+      ) {
+        this.fireGoalExhausted(goal, output, verdict);
+      }
+      return false;
+    }
+
+    this.store.appendEvent(goalId, 'complete_rejected', {
+      score: verdict.score,
+      gaps: verdict.perCriterion.filter((c) => c.gap).map((c) => c.gap),
+    });
+    this.setStatus(run, goalId, 'retrying');
+    return false;
+  }
+
   /**
    * Recover orphaned goals on boot: mark `interrupted` every active goal whose
    * lease went quiet for `staleMs` (`LeasedGoalStore.interruptStale`). Goals a
@@ -1617,7 +1788,8 @@ export class GoalRunner {
     const goal = this.store.get(goalId);
     if (!goal) return null;
 
-    const spec = judgedSpec(goal);
+    const lock = this.verifier ? (this.store.getLock?.(goalId) ?? null) : null;
+    const spec = lock ? lockedAcceptance(lock) : judgedSpec(goal);
 
     const attempts = this.store.getAttempts(goalId);
     const lastAttempt = attempts[attempts.length - 1];
