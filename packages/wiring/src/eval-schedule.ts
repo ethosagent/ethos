@@ -3,9 +3,8 @@
 // out. The `eval-nightly` / `eval-weekly` handlers in apps/ethos call these;
 // pinned by `__tests__/eval-schedule.test.ts`.
 
-import { createHash } from 'node:crypto';
 import { type EthosConfig, resolveEvalSuite } from '@ethosagent/config';
-import type { RunSpec } from '@ethosagent/eval-harness';
+import { nightlySeed, type RunSpec } from '@ethosagent/eval-harness';
 
 /**
  * `YYYY-MM-DD` of `date` in LOCAL time. Cron fires in the host's local time
@@ -19,11 +18,6 @@ function localIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-/** D11: `sampleSeed = sha256(ISO date)` — one draw per day, reproducible. */
-export function evalSampleSeed(today: Date): string {
-  return createHash('sha256').update(localIsoDate(today)).digest('hex');
-}
-
 /** The nightly stratified sample (D11): every configured suite, both splits, 1 attempt. */
 export function nightlySpec(config: Pick<EthosConfig, 'evalSuite'>, today: Date): RunSpec {
   const s = resolveEvalSuite(config);
@@ -31,7 +25,10 @@ export function nightlySpec(config: Pick<EthosConfig, 'evalSuite'>, today: Date)
     suites: s.suites,
     split: 'all',
     attempts: 1,
-    sample: { perPersonality: s.nightly.samplePerPersonality, seed: evalSampleSeed(today) },
+    sample: {
+      perPersonality: s.nightly.samplePerPersonality,
+      seed: nightlySeed(localIsoDate(today)),
+    },
     budgetUsd: s.nightly.budgetUsd,
     concurrency: s.maxConcurrency,
     trigger: 'nightly',

@@ -106,4 +106,16 @@ describe('runScheduledEval', () => {
     expect(out).toBe(renderRunMarkdown(SUMMARY, [ALERT]));
     expect(out).toContain('**HARD** engineer');
   });
+
+  it('keeps the finished run report when reading its alerts throws', async () => {
+    const deps = stubDeps(SUNDAY);
+    deps.alerts = () => {
+      throw new Error('evals.db locked');
+    };
+    const out = await runScheduledEval('weekly', makeConfig(), deps);
+    expect(out).toBe(renderRunMarkdown(SUMMARY, [], 'evals.db locked'));
+    expect(out).toContain('## Eval run run-7');
+    expect(out).toContain('alerts unreadable: evals.db locked');
+    expect(out).not.toContain('No regression alert.');
+  });
 });

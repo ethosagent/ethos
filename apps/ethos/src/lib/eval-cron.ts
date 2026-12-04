@@ -38,5 +38,11 @@ export async function runScheduledEval(
   }
   const spec = kind === 'nightly' ? nightlySpec(config, today) : weeklySpec(config);
   const summary = await deps.run(spec);
-  return renderRunMarkdown(summary, deps.alerts(summary.runId));
+  // The run is finished and paid for: an unreadable alert row must not lose its report.
+  try {
+    return renderRunMarkdown(summary, deps.alerts(summary.runId));
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return renderRunMarkdown(summary, [], reason);
+  }
 }

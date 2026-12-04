@@ -312,9 +312,12 @@ async function runScheduledEvalJob(
     import('@ethosagent/wiring'),
     import('./version-info'),
   ]);
-  const wiringConfig = await wiringConfigFor(config);
   return runScheduledEval(kind, config, {
-    run: (spec) => runEvalSuite(wiringConfig, spec, { ethosVersion: buildVersionInfo().version }),
+    // Resolved inside the run, so a nightly that skips (R22) never reads secrets.
+    run: async (spec) =>
+      runEvalSuite(await wiringConfigFor(config), spec, {
+        ethosVersion: buildVersionInfo().version,
+      }),
     alerts: (runId) => {
       const store = new SQLiteEvalStore(evalsDbPath(ethosDir()));
       try {

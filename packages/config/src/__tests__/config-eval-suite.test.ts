@@ -175,6 +175,31 @@ describe('evalSuite config', () => {
     );
   });
 
+  it('round-trips registry and chatId values with surrounding whitespace or quotes', async () => {
+    for (const value of [' lead', 'trail ', '"quoted"', "it's", 'say "hi" ', '\\back']) {
+      const storage = await seed([]);
+      await writeConfig(
+        storage,
+        {
+          provider: 'anthropic',
+          model: 'm',
+          apiKey: 'sk',
+          personality: 'researcher',
+          evalSuite: {
+            public: { swebenchVerified: { registry: value } },
+            alert: { origin: { platform: 'slack', chatId: value } },
+          },
+        },
+        new InMemorySecretsResolver(),
+      );
+      const back = await readRawConfig(storage);
+      expect(back?.evalSuite?.public?.swebenchVerified?.registry, JSON.stringify(value)).toBe(
+        value,
+      );
+      expect(back?.evalSuite?.alert?.origin?.chatId, JSON.stringify(value)).toBe(value);
+    }
+  });
+
   it('writes nothing for a block the operator never set', async () => {
     const storage = await seed([]);
     const cfg = await readRawConfig(storage);

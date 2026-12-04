@@ -326,6 +326,8 @@ function alertLines(alert: AnalysisAlertRow): string[] {
 export function renderRunMarkdown(
   summary: RunSummary,
   alerts: readonly AnalysisAlertRow[],
+  /** Why the alerts could not be read; says so instead of "No regression alert.". */
+  alertsUnreadable?: string,
 ): string {
   const lines = [
     `## Eval run ${summary.runId} (${summary.status})`,
@@ -346,7 +348,9 @@ export function renderRunMarkdown(
     );
   }
   lines.push('');
-  if (alerts.length === 0) {
+  if (alertsUnreadable !== undefined) {
+    lines.push(`alerts unreadable: ${alertsUnreadable}`);
+  } else if (alerts.length === 0) {
     lines.push('No regression alert.');
   } else {
     lines.push('### Alerts', '');

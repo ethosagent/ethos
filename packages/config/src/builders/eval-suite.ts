@@ -204,6 +204,10 @@ export function buildEvalSuiteConfig(kv: Record<string, string>): EthosConfig['e
 /** The `evalSuite.*` lines `writeConfig` emits, in the order the doc comment lists them. */
 export function evalSuiteLines(cfg: NonNullable<EthosConfig['evalSuite']>): string[] {
   const lines: string[] = [];
+  // Values go out raw: `serializeConfigLines` runs every line through
+  // `renderConfigLine` (-> `renderConfigScalar`, the single owner of quoting),
+  // so quoting here would double-quote. Only the explicit empty is spelled
+  // `""`, as `renderConfigLine` leaves it. Pinned by config-eval-suite.test.ts.
   const put = (key: string, v: string | number | boolean | undefined) => {
     if (v !== undefined) lines.push(`${P}${key}: ${v === '' ? '""' : v}`);
   };

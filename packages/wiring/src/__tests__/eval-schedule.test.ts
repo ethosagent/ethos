@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import type { EthosConfig } from '@ethosagent/config';
-import { describe, expect, it } from 'vitest';
-import { evalSampleSeed, nightlySpec, nightlyYieldsToWeekly, weeklySpec } from '../eval-schedule';
+import { nightlySeed } from '@ethosagent/eval-harness';
+import { afterEach, describe, expect, it } from 'vitest';
+import { nightlySpec, nightlyYieldsToWeekly, weeklySpec } from '../eval-schedule';
 
 // The RunSpecs the `eval-nightly` / `eval-weekly` system jobs run (plan 02 F2,
 // D11, D15, D19), and the R22 rule that the weekly run owns its day.
@@ -22,7 +22,7 @@ describe('nightlySpec', () => {
       attempts: 1,
       sample: {
         perPersonality: 40,
-        seed: createHash('sha256').update('2026-12-07').digest('hex'),
+        seed: nightlySeed('2026-12-07'),
       },
       budgetUsd: 3,
       concurrency: 16,
@@ -53,7 +53,7 @@ describe('nightlySpec', () => {
     const other = nightlySpec(makeConfig(), SUNDAY).sample?.seed;
     expect(a).toBe(again);
     expect(a).not.toBe(other);
-    expect(a).toBe(evalSampleSeed(MONDAY));
+    expect(a).toBe(nightlySeed('2026-12-07'));
   });
 });
 
@@ -101,5 +101,34 @@ describe('nightlyYieldsToWeekly (R22)', () => {
     for (const cron of ['0 2 * * *', '0 2 * * 0,3', '0 2 * * 0-2', '0 2 * * SUN', '0 2 * * 8']) {
       expect(nightlyYieldsToWeekly(on(cron), SUNDAY), cron).toBe(false);
     }
+  });
+});
+
+// Cron fires in the host's local time (croner gets no timezone), so the seed
+// date and the weekday are LOCAL, not UTC. `process.env.TZ` set at runtime is
+// honoured by Node's `Date` (verified: the assertions below fail under UTC).
+describe('local time, not UTC', () => {
+  const saved = process.env.TZ;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  });
+
+  // 2026-12-06T21:00Z is Sunday in UTC but already Monday 02:30 in Asia/Kolkata.
+  const instant = new Date('2026-12-06T21:00:00Z');
+
+  it('seeds from the local date', () => {
+    process.env.TZ = 'Asia/Kolkata';
+    expect(nightlySpec(makeConfig(), instant).sample?.seed).toBe(nightlySeed('2026-12-07'));
+    process.env.TZ = 'UTC';
+    expect(nightlySpec(makeConfig(), instant).sample?.seed).toBe(nightlySeed('2026-12-06'));
+  });
+
+  it('checks the weekday in local time', () => {
+    const config = makeConfig({ evalSuite: { weekly: { enabled: true } } }); // weekly on Sunday
+    process.env.TZ = 'Asia/Kolkata';
+    expect(nightlyYieldsToWeekly(config, instant)).toBe(false);
+    process.env.TZ = 'UTC';
+    expect(nightlyYieldsToWeekly(config, instant)).toBe(true);
   });
 });

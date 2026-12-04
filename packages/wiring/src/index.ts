@@ -2394,7 +2394,6 @@ export {
   runEvalSuite,
 } from './eval-run';
 export {
-  evalSampleSeed,
   nightlySpec,
   nightlyYieldsToWeekly,
   weeklySpec,
