@@ -315,4 +315,48 @@ describe('EvidenceStore hardening', () => {
     expect(total).toBeLessThanOrEqual(EVIDENCE_GOAL_CAP);
     expect(rows.all.filter((r) => r.bytes < 500).length).toBeGreaterThan(0);
   });
+
+  it('merged overlapping secrets list every name', async () => {
+    const { store, cas } = setup();
+    const row = await store.put({
+      ...base,
+      text: 'out AAABBBCCC end',
+      secretValues: new Map([
+        ['X', 'AAABBB'],
+        ['Y', 'BBBCCC'],
+      ]),
+    });
+    expect(cas.blobs.get(row.contentSha256)).toBe('out [REDACTED:secret:X+Y] end');
+  });
+
+  it('prune excludes in-flight puts: a blob a just-appended row references survives', async () => {
+    const { store, cas, rows, setNow } = setup();
+    // Mirrors FsContentStore.put: an existing blob short-circuits, then the caller resumes later.
+    const origPut = cas.put.bind(cas);
+    cas.put = async (c: string) => {
+      const had = cas.blobs.has(cas.hash(c));
+      const k = await origPut(c);
+      if (had) await new Promise((r) => setTimeout(r, 20));
+      return k;
+    };
+    await store.put({ ...base, goalId: 'g1', text: '' });
+    setNow(10_000);
+    const inflight = store.put({ ...base, goalId: 'g2', text: '' });
+    await new Promise((r) => setTimeout(r, 5));
+    await store.prune({ goalIds: ['g1'], olderThanMs: 1 });
+    const row = await inflight;
+    expect(rows.all.find((r) => r.id === row.id)?.purgedAt).toBeNull();
+    expect(await store.read(row, { operator: true })).toEqual({ text: '' });
+  });
+
+  it('prune marks rows purged before removing bytes and surfaces a remove failure afterwards', async () => {
+    const { store, cas, rows, setNow } = setup();
+    const row = await store.put({ ...base, text: 'doomed' });
+    cas.remove = async () => {
+      throw new Error('disk gone');
+    };
+    setNow(10_000);
+    await expect(store.prune({ goalIds: ['g1'], olderThanMs: 1 })).rejects.toThrow('disk gone');
+    expect(rows.all.find((r) => r.id === row.id)?.purgedAt).toBe(10_000);
+  });
 });

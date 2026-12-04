@@ -36,7 +36,10 @@
 //     lookbehind lives in @ethosagent/safety-redact (carried to the final review).
 //   - `detectSecrets` uses the same regexes as `redactString`, so `redacted = true` is not an independent
 //     check: it only fires when one pattern's replacement unlocks another.
-//   - `prune` and `put` are not atomic across processes. D4 must hold the goal lock around `prune`.
+//   - In-process, `prune` takes an exclusive gate and waits for in-flight `put`s (`enterPut`/`exitPut`);
+//     pinned by "prune excludes in-flight puts". Across processes there is no such gate: D4 must hold ONE
+//     lock global to the evidence root (not per goal, a put in goal B can reuse goal A's blob) around both
+//     `prune` and every `put`.
 //   - D3 obligation: every locked file's bytes must be referenced by a `baseline` evidence row (KEEP_KINDS)
 //     so `prune` can never delete them; prune only guards bytes that some non-purged row names.
 import { detectSecrets, redactPii, redactString } from '@ethosagent/safety-redact';
@@ -100,28 +103,33 @@ export class EvidenceStoreError extends Error {
 
 /** Every occurrence of every secret in the ORIGINAL text, overlaps merged, replaced once. */
 function scrubSecretValues(text: string, secrets: ReadonlyMap<string, string>): string {
-  const spans: Array<{ start: number; end: number; name: string }> = [];
+  const spans: Array<{ start: number; end: number; names: string[] }> = [];
   for (const [name, value] of secrets) {
     if (!SECRET_NAME_RE.test(name)) throw new EvidenceStoreError('bad_secret_name', name);
     if (value.length === 0) continue;
     for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + 1)) {
-      spans.push({ start: at, end: at + value.length, name });
+      spans.push({ start: at, end: at + value.length, names: [name] });
     }
   }
   spans.sort((a, b) => a.start - b.start || b.end - a.end);
   let out = '';
   let pos = 0;
-  let cur: { start: number; end: number; name: string } | null = null;
+  let cur: { start: number; end: number; names: string[] } | null = null;
   const flush = () => {
     if (!cur) return;
-    out += `${text.slice(pos, cur.start)}[REDACTED:secret:${cur.name}]`;
+    out += `${text.slice(pos, cur.start)}[REDACTED:secret:${cur.names.join('+')}]`;
     pos = cur.end;
   };
   for (const s of spans) {
-    if (cur && s.start < cur.end) cur.end = Math.max(cur.end, s.end);
-    else {
+    if (cur && s.start < cur.end) {
+      // A span fully inside the current one adds no bytes, so its name adds nothing either.
+      if (s.end > cur.end) {
+        cur.end = s.end;
+        for (const n of s.names) if (!cur.names.includes(n)) cur.names.push(n);
+      }
+    } else {
       flush();
-      cur = { ...s };
+      cur = { ...s, names: [...s.names] };
     }
   }
   flush();
@@ -140,6 +148,12 @@ export class EvidenceStore {
   private readonly now: () => number;
   /** Bytes of puts in flight per goal; taken before the first await, released in `finally`. */
   private readonly reserved = new Map<string, number>();
+  // Reader/writer gate: puts share, prune is exclusive (see the header: "prune excludes in-flight puts").
+  private putsInFlight = 0;
+  private pruning = false;
+  private readonly gateWaiters: Array<() => void> = [];
+  private drainWaiter: (() => void) | null = null;
+  private pruneTail: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: EvidenceStoreDeps) {
     this.now = deps.now ?? Date.now;
@@ -159,35 +173,55 @@ export class EvidenceStore {
     const capped = capText(scrubbed);
     let { text } = capped;
     let truncated = capped.truncated;
-    // 5. per-goal cap, checked and reserved with no await in between, so parallel puts cannot all pass.
-    let size = Buffer.byteLength(text, 'utf-8');
-    if (this.liveBytes(i.goalId) + (this.reserved.get(i.goalId) ?? 0) + size > EVIDENCE_GOAL_CAP) {
-      text = `[evidence omitted: per-goal cap of ${EVIDENCE_GOAL_CAP} bytes reached]`;
-      truncated = true;
-      redacted = false;
-      size = Buffer.byteLength(text, 'utf-8');
-    }
-    this.reserved.set(i.goalId, (this.reserved.get(i.goalId) ?? 0) + size);
+    // The shared slot is held until the row is appended: `prune` waits for it, so it cannot delete a blob
+    // a put has just decided to reuse.
+    await this.enterPut();
     try {
-      // 6-7. bytes, then the row.
-      const contentSha256 = await this.deps.cas.put(text);
-      return this.deps.rows.appendEvidence({
-        goalId: i.goalId,
-        attemptN: i.attemptN,
-        criterionId: i.criterionId,
-        kind: i.kind,
-        producer: i.producer,
-        contentSha256,
-        bytes: size,
-        mime: i.mime,
-        redacted,
-        truncated,
-      });
+      // 5. per-goal cap, checked and reserved with no await in between, so parallel puts cannot all pass.
+      let size = Buffer.byteLength(text, 'utf-8');
+      if (
+        this.liveBytes(i.goalId) + (this.reserved.get(i.goalId) ?? 0) + size >
+        EVIDENCE_GOAL_CAP
+      ) {
+        text = `[evidence omitted: per-goal cap of ${EVIDENCE_GOAL_CAP} bytes reached]`;
+        truncated = true;
+        redacted = false;
+        size = Buffer.byteLength(text, 'utf-8');
+      }
+      this.reserved.set(i.goalId, (this.reserved.get(i.goalId) ?? 0) + size);
+      try {
+        // 6-7. bytes, then the row.
+        const contentSha256 = await this.deps.cas.put(text);
+        return this.deps.rows.appendEvidence({
+          goalId: i.goalId,
+          attemptN: i.attemptN,
+          criterionId: i.criterionId,
+          kind: i.kind,
+          producer: i.producer,
+          contentSha256,
+          bytes: size,
+          mime: i.mime,
+          redacted,
+          truncated,
+        });
+      } finally {
+        const left = (this.reserved.get(i.goalId) ?? 0) - size;
+        if (left > 0) this.reserved.set(i.goalId, left);
+        else this.reserved.delete(i.goalId);
+      }
     } finally {
-      const left = (this.reserved.get(i.goalId) ?? 0) - size;
-      if (left > 0) this.reserved.set(i.goalId, left);
-      else this.reserved.delete(i.goalId);
+      this.exitPut();
     }
+  }
+
+  private async enterPut(): Promise<void> {
+    while (this.pruning) await new Promise<void>((r) => this.gateWaiters.push(r));
+    this.putsInFlight++;
+  }
+
+  private exitPut(): void {
+    this.putsInFlight--;
+    if (this.putsInFlight === 0) this.drainWaiter?.();
   }
 
   async read(row: EvidenceRow, opts: { operator: boolean }): Promise<EvidenceReadResult> {
@@ -202,37 +236,67 @@ export class EvidenceStore {
   /**
    * Purge evidence older than `olderThanMs` for `goalIds` (the caller passes terminal goals only). Rows are
    * kept and marked purged; a blob is deleted only when no non-purged row still references its hash.
+   * A `goalIds` entry absent from `allGoalIds()` is skipped (fail-safe). Rows are marked purged before bytes
+   * are removed; a remove failure is thrown after all rows are marked (orphan bytes only).
    */
   async prune(i: {
     goalIds: readonly string[];
     olderThanMs: number;
   }): Promise<{ purged: number; keptShared: number }> {
-    const at = this.now();
-    const cutoff = at - i.olderThanMs;
-    const target = new Set(i.goalIds);
-    const victims: EvidenceRow[] = [];
-    const live: EvidenceRow[] = [];
-    for (const goalId of await this.deps.allGoalIds()) {
-      for (const r of this.deps.rows.listEvidence(goalId)) {
-        if (r.purgedAt !== null) continue;
-        if (target.has(goalId) && !KEEP_KINDS.has(r.kind) && r.createdAt <= cutoff) victims.push(r);
-        else live.push(r);
+    // Exclusive slot: queue behind earlier prunes, block new puts, wait for in-flight puts to drain.
+    const prev = this.pruneTail;
+    let release = () => {};
+    this.pruneTail = new Promise<void>((r) => {
+      release = r;
+    });
+    await prev;
+    this.pruning = true;
+    try {
+      if (this.putsInFlight > 0) await new Promise<void>((r) => (this.drainWaiter = r));
+      this.drainWaiter = null;
+      const at = this.now();
+      const cutoff = at - i.olderThanMs;
+      const target = new Set(i.goalIds);
+      const victims: EvidenceRow[] = [];
+      const live: EvidenceRow[] = [];
+      for (const goalId of await this.deps.allGoalIds()) {
+        for (const r of this.deps.rows.listEvidence(goalId)) {
+          if (r.purgedAt !== null) continue;
+          if (target.has(goalId) && !KEEP_KINDS.has(r.kind) && r.createdAt <= cutoff)
+            victims.push(r);
+          else live.push(r);
+        }
       }
+      // Referenced = every non-purged row of every goal that is not itself about to be purged.
+      const referenced = new Set(live.map((r) => r.contentSha256));
+      // Rows first: a failed remove then leaves orphan bytes, never a live row without bytes.
+      if (victims.length > 0) {
+        this.deps.rows.markEvidencePurged(
+          victims.map((r) => r.id),
+          at,
+        );
+      }
+      let keptShared = 0;
+      let removeError: unknown = null;
+      for (const hash of new Set(victims.map((r) => r.contentSha256))) {
+        if (referenced.has(hash)) {
+          keptShared++;
+          continue;
+        }
+        try {
+          await this.deps.cas.remove(hash);
+        } catch (err) {
+          removeError ??= err;
+        }
+      }
+      if (removeError !== null) throw removeError;
+
+      return { purged: victims.length, keptShared };
+    } finally {
+      this.pruning = false;
+      for (const w of this.gateWaiters.splice(0)) w();
+      release();
     }
-    // Referenced = every non-purged row of every goal that is not itself about to be purged.
-    const referenced = new Set(live.map((r) => r.contentSha256));
-    let keptShared = 0;
-    for (const hash of new Set(victims.map((r) => r.contentSha256))) {
-      if (referenced.has(hash)) keptShared++;
-      else await this.deps.cas.remove(hash);
-    }
-    if (victims.length > 0) {
-      this.deps.rows.markEvidencePurged(
-        victims.map((r) => r.id),
-        at,
-      );
-    }
-    return { purged: victims.length, keptShared };
   }
 
   /** Bytes the goal's live (non-purged) rows hold, each distinct blob counted once. */
