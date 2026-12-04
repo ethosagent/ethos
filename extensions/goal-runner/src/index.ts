@@ -24,6 +24,12 @@ import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
 import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
 import { type CheckJudge, type CommandResult, isConverged, judge } from './judge';
 import { buildRetryContext, classifyFailure, isPlateau, type RetryStrategy } from './retry-context';
+import {
+  finishReview,
+  pendingRetry,
+  type ReviewDecisionInput,
+  reviewTransitions,
+} from './review-decision';
 import type { GoalVerifierPort, GoalVerifyResult } from './verifier-port';
 import { GoalWorkspaceHooks, type GoalWorkspacePort } from './workspace-port';
 
@@ -38,7 +44,9 @@ export {
   NO_EXECUTOR_EVIDENCE,
 } from './judge';
 export { createLLMCheckJudge, type LLMCheckJudgeOptions } from './llm-check-judge';
+export * from './notifications';
 export { buildRetryContext, classifyFailure, type RetryStrategy } from './retry-context';
+export type { ReviewDecisionInput, ReviewDecisionKind, ReviewTransitions } from './review-decision';
 export * from './verifier-port';
 export * from './workspace-port';
 
@@ -728,7 +736,61 @@ export class GoalRunner {
       if (!owns(goal) || !this.decisionRecorded(goal.id)) continue;
       if (await this.resumeAfterApproval(goal.id)) resumed.push(goal.id);
     }
+    // A retry a person recorded on a `needs_review` goal is started here too (same single start, same owner filter).
+    for (const goal of this.store.list({ status: 'needs_review' })) {
+      const retry = pendingRetry(this.store, goal);
+      if (retry && owns(goal) && (await this.retryReviewed(goal, retry.note)))
+        resumed.push(goal.id);
+    }
     return resumed;
+  }
+
+  /**
+   * A person's accept / reject / exhaust of a `needs_review` goal: one conditional write (`ReviewGoalStore`),
+   * then this runner's workspace hook and goal_* notification. The new status, or null when the goal was not in
+   * review (already decided, cancelled, or a store that cannot decide). Pinned by __tests__/review-decision.test.ts.
+   */
+  finishReview(goalId: string, d: ReviewDecisionInput): GoalStatus | null {
+    return finishReview(
+      {
+        store: this.store,
+        left: (goal, to, info) => {
+          this.ws.statusWritten(goal.id, to, info.errorText, this.shuttingDown);
+          if (to === 'completed') this.fireGoalCompleted(goal, info.output);
+          else if (to === 'failed') this.fireGoalFailed(goal, info.errorText ?? '', info.output);
+          else this.fireGoalExhausted(goal, info.output, info.verdict);
+        },
+      },
+      goalId,
+      d,
+    );
+  }
+
+  /** Start attempt n+1 of a goal a person sent back: the note leads its first message. False when not started. */
+  private async retryReviewed(goal: Goal, note: string): Promise<boolean> {
+    const transitions = reviewTransitions(this.store);
+    if (this.shuttingDown || !this.runAttempt || !transitions) return false;
+    const n = this.store.getAttempts(goal.id).at(-1)?.n ?? 0;
+    // No attempt left to retry into: the decision ends the goal instead.
+    if (n >= goal.maxAttempts)
+      return this.finishReview(goal.id, { kind: 'exhaust', note }) !== null;
+    const controller = this.newRun();
+    if (!transitions.resumeFromReview(goal.id, controller.lease)) return false;
+    const fresh = this.store.get(goal.id);
+    if (!fresh) return false;
+    this.activeRuns.set(goal.id, controller);
+    this.activeRunState.set(goal.id, {
+      getPartial: () => '',
+      queuedSteers: note.trim() ? [`[REVIEWER NOTE] ${note.trim()}`] : [],
+    });
+    this.ensureHeartbeat();
+    this.ws.prefetch(goal.id, controller.lease);
+    const ctx = this.getRetryContext(goal.id) ?? this.renderGoalPrompt(fresh);
+    this.track(
+      this.detached(() => this.runAttemptLoop(fresh, controller, n + 1, ctx)),
+      controller,
+    );
+    return true;
   }
 
   /** An approved lock, or a "run unverified" rejection (the only review that leaves a goal parked). */
@@ -1948,148 +2010,4 @@ export class GoalRunner {
     if (!this.hooks) return;
     void this.hooks.fireVoid('goal_needs_clarification', { goalId, reason });
   }
-}
-
-// ---------------------------------------------------------------------------
-// Gateway subscriber — wires goal hooks to channel notifications
-// ---------------------------------------------------------------------------
-
-/**
- * A channel approval card for a goal's drafted checks. Structural, like `GoalVerifierPort`: the
- * gateway host builds it (`createGoalApprovalCards`, apps/ethos/src/commands/gateway-approval.ts),
- * so goal-runner never imports an adapter or the review service.
- */
-export interface GoalApprovalCards {
-  /** True when a card was posted; false (or a throw) sends the text fallback instead. */
-  postApprovalCard(input: {
-    goalId: string;
-    platform: string;
-    chatId: string;
-    tier: ApprovalTier;
-  }): Promise<boolean>;
-  /**
-   * Extra lines for the text fallback of this goal (for example a weak-spec warning and the exact CLI
-   * command). Absent or undefined: the plain text only.
-   */
-  fallbackNote?(goalId: string): string | undefined;
-}
-
-/** What a channel gets when a goal waits on a human and no card was posted: the web path and the CLI. */
-function awaitingHumanText(p: GoalAwaitingHumanPayload, note?: string): string {
-  const web = `Web: /goals/${p.goalId}`;
-  if (p.kind === 'review') {
-    return `Goal needs review: ${p.title}\n${p.reason}\n${web}`;
-  }
-  const privileged =
-    p.tier === 'T2'
-      ? '\nThese checks are privileged (T2): only an operator can approve them, in the web UI or the CLI.'
-      : '';
-  const head = `Goal waiting for approval of its checks: ${p.title}\n${p.reason}${privileged}\n${web}\n`;
-  // With a note, the note carries the one approve command that will work (a weak draft refuses the
-  // placeholder one), so the placeholder is left out.
-  if (note) return `${head}CLI: ethos goals checks ${p.goalId}\n${note}`;
-  return (
-    `${head}CLI: ethos goals checks ${p.goalId}, then ethos goals approve ${p.goalId} --rev N --sha <sha8> ` +
-    '(`checks` prints the exact line).'
-  );
-}
-
-/**
- * Wire goal hooks to channel messages. `cards` (optional) posts an approval card for T0/T1 checks;
- * T2, a platform with no card, a failed post and a goal with no `cards` all get `awaitingHumanText`,
- * which carries no buttons. Pinned by apps/ethos/src/__tests__/gateway-goal-approval.test.ts.
- */
-export function registerGoalNotifications(
-  hooks: HookRegistry,
-  send: (platform: string, chatId: string, text: string) => Promise<void>,
-  cards?: GoalApprovalCards,
-  logger?: Logger,
-): () => void {
-  const cleanups: Array<() => void> = [];
-
-  cleanups.push(
-    hooks.registerVoid('goal_completed', async (payload) => {
-      const origin = parseChannelOrigin(payload.origin);
-      if (!origin) return;
-      await send(
-        origin.platform,
-        origin.chatId,
-        `Goal completed: ${payload.title}\n${payload.summary || '(no summary)'}`,
-      );
-    }),
-  );
-
-  cleanups.push(
-    hooks.registerVoid('goal_failed', async (payload) => {
-      const origin = parseChannelOrigin(payload.origin);
-      if (!origin) return;
-      await send(
-        origin.platform,
-        origin.chatId,
-        `Goal failed: ${payload.title}\n${payload.errorText ?? '(unknown error)'}`,
-      );
-    }),
-  );
-
-  cleanups.push(
-    hooks.registerVoid('goal_exhausted', async (payload) => {
-      const origin = parseChannelOrigin(payload.origin);
-      if (!origin) return;
-      const score = payload.verdict ? ` (score: ${payload.verdict.score.toFixed(2)})` : '';
-      await send(
-        origin.platform,
-        origin.chatId,
-        `Goal exhausted: ${payload.title}${score}\nBest attempt delivered but did not meet acceptance criteria.`,
-      );
-    }),
-  );
-
-  cleanups.push(
-    hooks.registerVoid('goal_awaiting_human', async (payload) => {
-      const origin = parseChannelOrigin(payload.origin);
-      if (!origin) return;
-      const failed = (what: string, err: unknown) =>
-        logger?.error(`${what}; sending plain text instead`, {
-          goalId: payload.goalId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      let note: string | undefined;
-      if (payload.kind === 'approve_checks') {
-        if (cards && payload.tier && payload.tier !== 'T2') {
-          try {
-            const posted = await cards.postApprovalCard({
-              goalId: payload.goalId,
-              platform: origin.platform,
-              chatId: origin.chatId,
-              tier: payload.tier,
-            });
-            if (posted) return;
-          } catch (err) {
-            failed('goal approval card failed', err);
-          }
-        }
-        try {
-          note = cards?.fallbackNote?.(payload.goalId);
-        } catch (err) {
-          failed('goal approval note failed', err);
-        }
-      }
-      await send(origin.platform, origin.chatId, awaitingHumanText(payload, note));
-    }),
-  );
-
-  return () => {
-    for (const fn of cleanups) fn();
-  };
-}
-
-/** Parse a channel-style GoalOrigin ('platform:chatId') into parts, or null for non-channel origins. */
-function parseChannelOrigin(origin: GoalOrigin): { platform: string; chatId: string } | null {
-  if (origin === 'web' || origin === 'cli') return null;
-  const idx = origin.indexOf(':');
-  if (idx < 1) return null;
-  const platform = origin.slice(0, idx);
-  const chatId = origin.slice(idx + 1);
-  if (!chatId) return null;
-  return { platform, chatId };
 }

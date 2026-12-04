@@ -60,7 +60,7 @@ export interface GoalsBackend {
   /** The loop's own `GoalReviewService`, when verifier-first goals are composed on it (wiring `LoopGoals.review`). */
   review?: GoalReviewPort<'web' | 'cli'>;
   /** The rest of the verifier-first fields wiring composes on the loop (`LoopGoals`); see `wireGoals`. */
-  verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock'> &
+  verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'> &
     Partial<Pick<GoalVerificationStore, 'saveDraft'>>;
   dockerAvailable?: () => Promise<boolean>;
   composed?: { configuredDrivers(): ReadonlySet<string> };

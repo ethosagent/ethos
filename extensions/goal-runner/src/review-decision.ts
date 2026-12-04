@@ -1,0 +1,136 @@
+import type { Goal, GoalStatus, GoalStore, Verdict, VerificationLevel } from '@ethosagent/types';
+
+// What a person's decision on a `needs_review` goal does to the goal, kept out of index.ts (size budget).
+// `GoalRunner` is still the one writer of goal status: it calls these with a host that fires its hooks and
+// starts its runs.
+//
+// What this guarantees, and what enforces it (rule 12):
+//   - a decision applies at most once ... `ReviewTransitions` writes are conditional on `needs_review`
+//       (`ReviewGoalStore`, extensions/goal-store review-store.ts); pinned by "a decision on a goal that is not
+//       in review changes nothing".
+//   - accept is stamped `human` and keeps the attempt's output; reject fails the goal with the note;
+//       exhaust is never verified .... `finishReview`; pinned by review-decision.test.ts.
+//   - a retry is only ever recorded by surfaces, and started by the host sweep (P28) ... `pendingRetry`
+//       reads the `review_decided` event; pinned by "the sweep starts a recorded retry".
+//
+// Limitation (no enforcer): a store without `ReviewTransitions` (a test fake) cannot decide a review; every
+// call answers null / false.
+
+export type ReviewDecisionKind = 'accept' | 'reject' | 'exhaust';
+
+export interface ReviewDecisionInput {
+  kind: ReviewDecisionKind;
+  note: string;
+}
+
+type LeaveStatus = Extract<GoalStatus, 'completed' | 'failed' | 'exhausted'>;
+
+/** The two conditional writes `ReviewGoalStore` provides. */
+export interface ReviewTransitions {
+  leaveReview(
+    goalId: string,
+    to: LeaveStatus,
+    extra?: {
+      outputMd?: string;
+      outputPartial?: string;
+      errorText?: string;
+      verificationLevel?: VerificationLevel;
+    },
+  ): boolean;
+  resumeFromReview(goalId: string, owner: string): boolean;
+}
+
+export function reviewTransitions(store: GoalStore): ReviewTransitions | null {
+  if (
+    'leaveReview' in store &&
+    typeof store.leaveReview === 'function' &&
+    'resumeFromReview' in store &&
+    typeof store.resumeFromReview === 'function'
+  ) {
+    const { leaveReview, resumeFromReview } = store;
+    return {
+      leaveReview: (...a) => leaveReview.apply(store, a),
+      resumeFromReview: (...a) => resumeFromReview.apply(store, a),
+    };
+  }
+  return null;
+}
+
+export interface ReviewHost {
+  store: GoalStore;
+  /** After the status write applied: the workspace hook and the goal_* notification for `to`. */
+  left(
+    goal: Goal,
+    to: LeaveStatus,
+    info: { output: string; errorText?: string; verdict: Verdict | null },
+  ): void;
+}
+
+const DEFAULT_REJECT = 'Rejected in review';
+
+/** Apply accept / reject / exhaust. Returns the new status, or null when nothing changed. */
+export function finishReview(
+  host: ReviewHost,
+  goalId: string,
+  d: ReviewDecisionInput,
+): LeaveStatus | null {
+  const { store } = host;
+  const transitions = reviewTransitions(store);
+  const goal = store.get(goalId);
+  if (!transitions || !goal || goal.status !== 'needs_review') return null;
+  const attempts = store.getAttempts(goalId);
+  const last = attempts.at(-1);
+  const output = last?.outputMd ?? goal.outputPartial ?? '';
+  const verdict = last?.verdict ?? null;
+
+  if (d.kind === 'accept') {
+    if (
+      !transitions.leaveReview(goalId, 'completed', {
+        outputMd: output,
+        verificationLevel: 'human',
+      })
+    ) {
+      return null;
+    }
+    store.appendEvent(goalId, 'done', {
+      score: verdict?.score ?? null,
+      attemptN: last?.n ?? 0,
+      via: 'human',
+    });
+    host.left(goal, 'completed', { output, verdict });
+    return 'completed';
+  }
+  if (d.kind === 'reject') {
+    const errorText = d.note.trim() || DEFAULT_REJECT;
+    if (!transitions.leaveReview(goalId, 'failed', { errorText, outputPartial: output }))
+      return null;
+    host.left(goal, 'failed', { output, errorText, verdict });
+    return 'failed';
+  }
+  if (
+    !transitions.leaveReview(goalId, 'exhausted', {
+      outputPartial: output,
+      verificationLevel: 'unverified',
+    })
+  ) {
+    return null;
+  }
+  host.left(goal, 'exhausted', { output, verdict });
+  return 'exhausted';
+}
+
+/**
+ * The note of a retry a person recorded for a goal that is still in review and has not been started: the
+ * LAST `review_requested` / `review_decided` event is a retry decision. Seq-ordered, so a goal that retried
+ * and was parked again (a newer `review_requested`) is not retried twice. Null when there is none.
+ */
+export function pendingRetry(store: GoalStore, goal: Goal): { note: string } | null {
+  if (goal.status !== 'needs_review') return null;
+  const last = store
+    .getEvents(goal.id)
+    .filter((e) => e.eventType === 'review_requested' || e.eventType === 'review_decided')
+    .at(-1);
+  if (last?.eventType !== 'review_decided' || last.payload.kind !== 'retry') return null;
+  const note = last.payload.note;
+  return { note: typeof note === 'string' ? note : '' };
+}

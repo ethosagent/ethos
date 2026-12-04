@@ -76,6 +76,7 @@ describe('GoalRunner -> GoalReviewService.autoLock through the port', () => {
         rejectAwaitingApproval: (id, o) => runner().rejectAwaitingApproval(id, o),
         resume: (id) => runner().resume(id),
         steer: (id, m) => runner().steer(id, m),
+        finishReview: (id, d) => runner().finishReview(id, d),
       },
       evidence: new EvidenceStore({
         cas,

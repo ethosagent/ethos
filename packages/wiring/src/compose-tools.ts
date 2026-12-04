@@ -8,7 +8,8 @@ import {
   SessionManager,
 } from '@ethosagent/core';
 import type { GoalRunner } from '@ethosagent/goal-runner';
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import type { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import { autonomyTier, KanbanStore } from '@ethosagent/kanban-store';
 import type { RouteFactFn } from '@ethosagent/memory-capture';
 import type { PendingNotify, PendingNotifyQueue } from '@ethosagent/notify-queue';
@@ -1587,7 +1588,7 @@ export async function composeAllTools(
   // AgentLoop). It must exist for ANY personality so web-created goals execute,
   // independent of whether the personality exposes goal_* tools. Only the
   // agent-facing goal_* TOOLS stay gated by the personality's toolset.
-  const goalStore = new SQLiteGoalStore(join(dataDir, 'goals.db'));
+  const goalStore = new ReviewGoalStore(join(dataDir, 'goals.db'));
   // Lent to hosts as `CreateAgentLoopResult.goals`; its lifetime is this
   // loop's, so it is closed here, by the loop's dispose, and nowhere else.
   disposers.push('goal store', () => goalStore.close());

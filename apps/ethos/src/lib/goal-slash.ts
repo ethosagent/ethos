@@ -5,7 +5,7 @@ import {
   type GoalStore,
   type GoalVerificationStore,
 } from '@ethosagent/types';
-import { ReviewServiceError } from '@ethosagent/wiring';
+import { ReviewServiceError, readReview } from '@ethosagent/wiring';
 import {
   approveShownDraft,
   checkWarnings,
@@ -14,6 +14,7 @@ import {
   lockedLine,
   readDraft,
 } from './goal-checks';
+import { formatReview, isReviewDecision, reviewOutcome } from './goal-review-cli';
 
 /**
  * A loop's goal store and the executor `createAgentLoop` built with it
@@ -37,7 +38,7 @@ export interface LoopGoals {
     resume(goalId: string): Promise<boolean>;
   };
   /** Draft and lock reads for `/goal checks`. Absent: approval is not available in this session. */
-  verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock'>;
+  verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'>;
   /** The one `GoalReviewService`, composed by wiring (Task D4). Absent: `/goal approve` says so. */
   review?: GoalReviewCliPort;
   /** Docker reachable now. Absent: `/goal checks` cannot warn that sandboxed checks are unverifiable. */
@@ -161,12 +162,60 @@ async function runGoalChecksSlash(sub: 'checks' | 'approve', parts: string[], de
   }
 }
 
+const REVIEW_USAGE = 'Usage: /goal review <id> [accept|reject|retry] [note]';
+
+/** `/goal review <id>` shows a needs_review goal; `/goal review <id> accept|reject|retry [note]` decides it. */
+async function runGoalReviewSlash(parts: string[], deps: GoalSlashDeps): Promise<void> {
+  const { goals, out, c } = deps;
+  const [, goalId, word, ...noteWords] = parts;
+  if (!goalId || (word !== undefined && !isReviewDecision(word))) {
+    out(`${c.yellow}${REVIEW_USAGE}${c.reset}\n`);
+    return;
+  }
+  const { review, verification } = goals;
+  if (!review || !verification) {
+    out(`${c.red}Reviewing goals is not available in this session.${c.reset}\n`);
+    return;
+  }
+  try {
+    if (word === undefined) {
+      const view = readReview(
+        {
+          get: (id) => goals.store.get(id),
+          getAttempts: (id) => goals.store.getAttempts(id),
+          getEvents: (id) => goals.store.getEvents(id),
+          listEvidence: (id, o) => verification.listEvidence(id, o),
+        },
+        goalId,
+      );
+      const goal = goals.store.get(goalId);
+      review.markReviewStarted(goalId, 'cli');
+      if (goal) {
+        const hint = `/goal review ${goalId} accept|reject|retry [note]`;
+        for (const l of formatReview(goal, view, hint)) out(`${l}\n`);
+      }
+      return;
+    }
+    const goal = await review.decideReview({
+      goalId,
+      kind: word,
+      note: noteWords.join(' '),
+      actor: 'cli',
+      via: 'cli',
+    });
+    out(`${c.green}${reviewOutcome(goal, word)}${c.reset}\n`);
+  } catch (err) {
+    if (!(err instanceof ReviewServiceError)) throw err;
+    out(`${c.yellow}${err.message}${c.reset}\n`);
+  }
+}
+
 /** Refusal printed instead of creating (or resuming) a goal nothing would run. */
 export const GOAL_EXECUTION_UNAVAILABLE =
   'Goal execution is not available in this session — nothing would run the goal.';
 
 /**
- * `/goal <text>` and `/goal cancel|resume|steer|ask|checks|approve <id> [message]`. Those six are
+ * `/goal <text>` and `/goal cancel|resume|steer|ask|checks|approve|review <id> [message]`. Those seven are
  * reserved first words (limitation, nothing escapes them: there is no `/goal new` and no quoting), so
  * goal text that begins with one of them cannot be created from chat; start it with another word, or
  * create it on the web or `ethos goals`. Create and
@@ -179,7 +228,7 @@ export async function runGoalSlash(arg: string, deps: GoalSlashDeps): Promise<vo
   const { goals, out, c } = deps;
   if (!arg) {
     out(
-      `${c.dim}Usage: /goal [--quick] <description> | /goal cancel|resume|steer|ask|checks <id> [message] | /goal approve <id> <rev> <sha8>${c.reset}\n`,
+      `${c.dim}Usage: /goal [--quick] <description> | /goal cancel|resume|steer|ask|checks <id> [message] | /goal approve <id> <rev> <sha8> | /goal review <id> [accept|reject|retry] [note]${c.reset}\n`,
     );
     return;
   }
@@ -188,6 +237,12 @@ export async function runGoalSlash(arg: string, deps: GoalSlashDeps): Promise<vo
 
   if (sub === 'ask') {
     await runGoalAsk(arg, deps);
+    return;
+  }
+
+  // `review` is a subcommand only before a goal id (`g_...`), so goal text like "Review this repository" still creates a goal.
+  if (sub === 'review' && /^review\s+g_\S+/i.test(arg)) {
+    await runGoalReviewSlash(subParts, deps);
     return;
   }
 

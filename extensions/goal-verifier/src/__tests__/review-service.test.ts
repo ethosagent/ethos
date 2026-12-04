@@ -143,13 +143,13 @@ describe('GoalReviewService', () => {
       rows: store,
       allGoalIds: () => store.list().map((g) => g.id),
     });
-    // P28: the service never starts a run on an approval. `resumeAfterApproval` is handed over as a spy
-    // (a variable, so it is not an excess property) and every test below asserts it is never called.
+    // P28: no run on approval. `resumeAfterApproval` is a spy (a variable, so no excess-property error); tests assert it is never called.
     const runner = {
       resumeAfterApproval: resume,
       rejectAwaitingApproval: reject,
       resume: vi.fn(),
       steer: vi.fn(),
+      finishReview: vi.fn(() => null),
     };
     return new GoalReviewService({
       store,

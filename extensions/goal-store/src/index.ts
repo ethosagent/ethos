@@ -454,7 +454,7 @@ function statusAssignments(
 // ---------------------------------------------------------------------------
 
 export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
-  private readonly db: Database.Database;
+  protected readonly db: Database.Database;
 
   constructor(dbPath: string) {
     if (dbPath !== ':memory:') {

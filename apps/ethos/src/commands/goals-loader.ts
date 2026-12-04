@@ -32,10 +32,10 @@ import type { GoalsCommandDeps } from './goals';
 type GoalsLoop = GatableLoop &
   ReleasableRuntime & {
     goals: {
-      store: Pick<GoalStore, 'get'>;
+      store: Pick<GoalStore, 'get' | 'getAttempts' | 'getEvents'>;
       review?: GoalsCommandDeps['review'];
       dockerAvailable?: GoalsCommandDeps['dockerAvailable'];
-      verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock'>;
+      verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'>;
     };
   };
 
@@ -66,6 +66,9 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
       return {
         store: {
           get: (id) => store.get(id),
+          getAttempts: (id) => store.getAttempts(id),
+          getEvents: (id) => store.getEvents(id),
+          listEvidence: (id, o) => verification.listEvidence(id, o),
           latestDraft: (id) => verification.latestDraft(id),
           getLock: (id) => verification.getLock(id),
         },

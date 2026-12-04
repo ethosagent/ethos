@@ -32,6 +32,9 @@ export function reviewFace(goals: GoalsBackend | undefined): GoalReviewWebServic
   return new GoalReviewWebService({
     store: {
       get: (id) => store.get(id),
+      getAttempts: (id) => store.getAttempts(id),
+      getEvents: (id) => store.getEvents(id),
+      listEvidence: (id, o) => verification.listEvidence(id, o),
       latestDraft: (id) => verification.latestDraft(id),
       getLock: (id) => verification.getLock(id),
       saveDraft,

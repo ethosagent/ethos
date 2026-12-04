@@ -5,13 +5,16 @@ import { CheckApproval, ChecksUnavailable } from '../components/goals/CheckAppro
 import { ExecutionGraph } from '../components/goals/ExecutionGraph';
 import { GoalChecks } from '../components/goals/GoalChecks';
 import { GoalOutputModal } from '../components/goals/GoalOutputModal';
+import { ReviewPanel } from '../components/goals/ReviewPanel';
 import { VerificationBadge } from '../components/goals/VerificationBadge';
 import { useGoalCancel, useGoalResume, useGoalSteer } from '../features/goals/api/mutations';
 import { useGoalDetail } from '../features/goals/api/queries';
 import {
   useApproveChecks,
+  useDecideReview,
   useEditChecks,
   useGoalChecks,
+  useGoalReview,
   useRejectChecks,
 } from '../features/goals/api/verifier';
 import { GoalAskPanel } from '../features/goals/components/GoalAskPanel';
@@ -115,6 +118,9 @@ export function GoalDetail() {
 
   const awaitingApproval = goal?.status === 'awaiting_approval';
   const checksQuery = useGoalChecks(goalId, awaitingApproval);
+  const needsReview = goal?.status === 'needs_review';
+  const reviewQuery = useGoalReview(goalId, needsReview);
+  const decideReview = useDecideReview(goalId);
   const isActive = goal ? ACTIVE_STATUSES.has(goal.status) : false;
   const isTerminal = goal ? TERMINAL_STATUSES.has(goal.status) : false;
 
@@ -331,6 +337,23 @@ export function GoalDetail() {
             onApprove={(a) => approveChecks.mutate(a)}
             onEdit={(spec) => editChecks.mutate(spec)}
             onReject={(a) => rejectChecks.mutate(a)}
+          />
+        )}
+        {needsReview && reviewQuery.data && goal && (
+          <ReviewPanel
+            review={reviewQuery.data}
+            maxAttempts={goal.maxAttempts}
+            busy={decideReview.isPending}
+            onDecide={(a) => decideReview.mutate(a)}
+          />
+        )}
+        {needsReview && reviewQuery.isError && (
+          <ChecksUnavailable
+            message={
+              reviewQuery.error instanceof Error
+                ? reviewQuery.error.message
+                : String(reviewQuery.error)
+            }
           />
         )}
         {awaitingApproval &&

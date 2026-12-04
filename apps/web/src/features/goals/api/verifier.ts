@@ -48,3 +48,20 @@ export function useRejectChecks(id: string) {
     rpc.goals.checks.reject({ id, reason: v.reason, runUnverified: v.runUnverified }),
   );
 }
+
+/** Why a `needs_review` goal is parked, its verdict and evidence. Opening it records `review_started` once, server-side. */
+export function useGoalReview(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...goalsKeys.detail(id), 'review'],
+    queryFn: () => rpc.goals.review.get({ id }),
+    enabled: enabled && id.length > 0,
+  });
+}
+
+export function useDecideReview(id: string) {
+  return useChecksMutation(
+    'Decision failed',
+    (v: { kind: 'accept' | 'reject' | 'retry'; note: string }) =>
+      rpc.goals.review.decide({ id, kind: v.kind, note: v.note }),
+  );
+}

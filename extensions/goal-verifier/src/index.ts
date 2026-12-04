@@ -37,6 +37,8 @@ export type { MatchResult } from './matcher';
 export { evaluateMatcher, jsonPathGet } from './matcher';
 export type { JudgeInput, JudgePanel, JudgeSlot } from './panel';
 export { createJudgePanel } from './panel';
+export type { ReviewView } from './review-decide';
+export { readReview } from './review-decide';
 export type {
   ApprovalEvaluation,
   ApproveDraftInput,

@@ -123,6 +123,7 @@ describe('GoalRunner + createGoalVerifier + EvidenceStore + SQLiteGoalStore', ()
         rejectAwaitingApproval: (id, o) => goalRunner.rejectAwaitingApproval(id, o),
         resume: (id) => goalRunner.resume(id),
         steer: (id, m) => goalRunner.steer(id, m),
+        finishReview: (id, d) => goalRunner.finishReview(id, d),
       },
       evidence,
       buildLock: async (goal: Goal, draft): Promise<BuiltLock> => ({

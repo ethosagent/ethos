@@ -133,7 +133,12 @@ describe('/goal --quick, checks and approve', () => {
       store,
       executor: executor(),
       verification: store,
-      review: { approveDraft, rejectDraft: vi.fn() },
+      review: {
+        approveDraft,
+        rejectDraft: vi.fn(),
+        decideReview: vi.fn(),
+        markReviewStarted: vi.fn(),
+      },
     };
     await runGoalSlash(`approve ${goal.id} 1 ${d.draftSha256.slice(0, 8)}`, {
       goals,

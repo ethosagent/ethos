@@ -1,5 +1,5 @@
 import { EthosError } from '@ethosagent/types';
-import { ReviewServiceError } from '@ethosagent/wiring';
+import { ReviewServiceError, readReview } from '@ethosagent/wiring';
 import { splitJson } from '../json-output';
 import {
   approveShownDraft,
@@ -11,23 +11,31 @@ import {
   lockedLine,
   readDraft,
 } from '../lib/goal-checks';
+import {
+  formatReview,
+  type GoalReviewReader,
+  isReviewDecision,
+  REVIEW_DECISIONS,
+  reviewOutcome,
+} from '../lib/goal-review-cli';
 
 // ethos goals checks <id>
 // ethos goals approve <id> --rev <n> --sha <prefix, >= 8 hex> [--ack-weak]
-// ethos goals reject <id> [--unverified] [--reason <text>]     (all take --json)
+// ethos goals reject <id> [--unverified] [--reason <text>]
+// ethos goals review <id> [accept|reject|retry] [--note <text>]   (all take --json)
 //
 // Exit codes: 0 ok, 1 usage or not found, 2 conflict (the checks moved: stale), 3 forbidden (tier),
 // 4 weak spec without --ack-weak. The mapping is `goalChecksExitCode` (lib/goal-checks.ts); pinned by
 // __tests__/goals-command.test.ts "approve exit codes". The decision is `GoalReviewService`, injected.
 
 const USAGE =
-  'Usage: ethos goals (checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>])';
+  'Usage: ethos goals (checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>])';
 
 const usageError = (cause: string): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE });
 
 export interface GoalsCommandDeps {
-  store: GoalChecksReader;
+  store: GoalChecksReader & GoalReviewReader;
   review: GoalReviewCliPort;
   /** Docker reachable now (`DockerBackend.isAvailable`). */
   dockerAvailable: () => Promise<boolean>;
@@ -58,6 +66,41 @@ function flagValue(args: readonly string[], flag: string): string | undefined {
   return v;
 }
 
+/**
+ * `review <id>` shows the review (and records the first look); `review <id> accept|reject|retry [--note]` decides it.
+ * A refusal is an exit code through the caller's `catch`, like every other subcommand.
+ */
+async function runReview(
+  goalId: string,
+  rest: readonly string[],
+  json: boolean,
+  d: GoalsCommandDeps,
+): Promise<number> {
+  const word = rest[0]?.startsWith('--') ? undefined : rest[0];
+  if (word !== undefined && !isReviewDecision(word)) {
+    throw usageError(`unknown decision "${word}"; use ${REVIEW_DECISIONS.join('|')}`);
+  }
+  const note = flagValue(rest, '--note') ?? '';
+  if (word === undefined) {
+    const view = readReview(d.store, goalId);
+    const goal = d.store.get(goalId);
+    d.review.markReviewStarted(goalId, 'cli');
+    if (json) d.out(JSON.stringify({ ok: true, review: view }));
+    else if (goal) {
+      const hint = `ethos goals review ${goalId} accept|reject|retry [--note <text>]`;
+      for (const l of formatReview(goal, view, hint)) d.out(l);
+    }
+    return 0;
+  }
+  const goal = await d.review.decideReview({ goalId, kind: word, note, actor: 'cli', via: 'cli' });
+  d.out(
+    json
+      ? JSON.stringify({ ok: true, goal: { id: goal.id, status: goal.status } })
+      : [reviewOutcome(goal, word), word === 'retry' ? hostNote(d) : ''].filter(Boolean).join('\n'),
+  );
+  return 0;
+}
+
 /** Run one subcommand and return its exit code. Bad input throws `EthosError`; a review refusal is an exit code. */
 export async function runGoalsCommand(
   argv: readonly string[],
@@ -66,12 +109,13 @@ export async function runGoalsCommand(
   const { json, args } = splitJson(argv);
   const [sub, goalId] = args;
   if (!sub) throw usageError('missing subcommand');
-  if (sub !== 'checks' && sub !== 'approve' && sub !== 'reject') {
+  if (sub !== 'checks' && sub !== 'approve' && sub !== 'reject' && sub !== 'review') {
     throw usageError(`unknown subcommand "${sub}"`);
   }
   if (!goalId || goalId.startsWith('--')) throw usageError('missing goal id');
   const rest = args.slice(2);
   try {
+    if (sub === 'review') return await runReview(goalId, rest, json, d);
     if (sub === 'checks') {
       const { goal, draft } = readDraft(d.store, goalId);
       const warnings = await checkWarnings(draft, d);

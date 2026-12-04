@@ -51,6 +51,7 @@ function draftOf(s: VerifierSpec, rev = 1): GoalCheckDraft {
 }
 
 const goal = { id: 'g1', status: 'awaiting_approval' } as unknown as Goal;
+const NO_READS = { getAttempts: () => [], getEvents: () => [], listEvidence: () => [] };
 
 function setup(opts?: {
   draft?: GoalCheckDraft | null;
@@ -70,11 +71,14 @@ function setup(opts?: {
   const review: GoalReviewPort = {
     approveDraft: vi.fn(async () => ({ payloadSha256: 'p' }) as unknown as GoalCheckLock),
     rejectDraft: vi.fn(async () => goal),
+    decideReview: vi.fn(async () => goal),
+    markReviewStarted: vi.fn(),
     ...opts?.review,
   };
   const svc = new GoalReviewWebService({
     store: {
       get: (id) => (id === 'g1' ? { ...goal, status: opts?.status ?? 'awaiting_approval' } : null),
+      ...NO_READS,
       latestDraft: () => drafts.at(-1) ?? null,
       getLock: () => opts?.lock ?? null,
       saveDraft,
@@ -314,6 +318,8 @@ describe('GoalReviewWebService.routedBy (a goal is reviewed on its OWNING loop)'
   const portOf = (): GoalReviewPort => ({
     approveDraft: vi.fn(async () => ({ payloadSha256: 'p' }) as unknown as GoalCheckLock),
     rejectDraft: vi.fn(async () => teamGoal),
+    decideReview: vi.fn(async () => teamGoal),
+    markReviewStarted: vi.fn(),
   });
 
   function routed() {
@@ -322,6 +328,7 @@ describe('GoalReviewWebService.routedBy (a goal is reviewed on its OWNING loop)'
     const svc = new GoalReviewWebService({
       store: {
         get: (id) => (id === 'g1' ? teamGoal : null),
+        ...NO_READS,
         latestDraft: () => draftOf(spec(STRONG)),
         getLock: () => null,
         saveDraft: vi.fn() as never,
@@ -350,6 +357,7 @@ describe('GoalReviewWebService.routedBy (a goal is reviewed on its OWNING loop)'
     const svc = new GoalReviewWebService({
       store: {
         get: () => goal,
+        ...NO_READS,
         latestDraft: () => null,
         getLock: () => null,
         saveDraft: vi.fn() as never,

@@ -157,6 +157,7 @@ describe('goals RPC', () => {
       verification: {
         latestDraft: () => null,
         getLock: () => null,
+        listEvidence: () => [],
         saveDraft: () => {
           throw new Error('unused');
         },
@@ -168,6 +169,10 @@ describe('goals RPC', () => {
         rejectDraft: async () => {
           throw refusal;
         },
+        decideReview: async () => {
+          throw refusal;
+        },
+        markReviewStarted: () => {},
       },
       dockerAvailable: async () => true,
       composed: { configuredDrivers: () => new Set() },
@@ -196,6 +201,29 @@ describe('goals RPC', () => {
       expect(res.status).toBe(404);
       const body = (await res.json()) as { json: { code: string } };
       expect(body.json.code).toBe('NOT_FOUND');
+    });
+
+    it('decide on a goal that is not in review is 409 CONFLICT with its reason', async () => {
+      const call = await boot(
+        backendRefusing(
+          new ReviewServiceError('bad_state', 'goal g1 is running, not needs_review'),
+        ),
+      );
+      const res = await call('review/decide', { id: 'g1', kind: 'accept', note: '' });
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as {
+        json: { code: string; data: { reason: string | null } };
+      };
+      expect(body.json.code).toBe('CONFLICT');
+      expect(body.json.data.reason).toBe('bad_state');
+    });
+
+    it('review.get and review.decide are 503 NOT_CONFIGURED without a review service', async () => {
+      const call = await boot();
+      expect((await call('review/get', { id: 'g1' })).status).toBe(503);
+      expect((await call('review/decide', { id: 'g1', kind: 'retry', note: 'x' })).status).toBe(
+        503,
+      );
     });
 
     it('is 503 NOT_CONFIGURED when the host composed no review service', async () => {

@@ -15,6 +15,8 @@ import {
   evaluateApproval,
   type ReviewErrorCode,
   ReviewServiceError,
+  type ReviewView,
+  readReview,
   sha256Hex,
   T2_TRIGGERS,
   validateCheckSpec,
@@ -98,11 +100,21 @@ export interface GoalReviewPort<Via extends string = 'web'> {
     actor: string;
     via: Via;
   }): Promise<Goal>;
+  /** A person's accept, reject or retry of a `needs_review` goal (`GoalReviewService.decideReview`). */
+  decideReview(i: {
+    goalId: string;
+    kind: 'accept' | 'reject' | 'retry';
+    note: string;
+    actor: string;
+    via: Via;
+  }): Promise<Goal>;
+  /** Records the first look at a review, once (`GoalReviewService.markReviewStarted`). */
+  markReviewStarted(goalId: string, actor: string): void;
 }
 
 export interface GoalReviewWebDeps {
-  store: Pick<GoalStore, 'get'> &
-    Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'saveDraft'>;
+  store: Pick<GoalStore, 'get' | 'getAttempts' | 'getEvents'> &
+    Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'saveDraft' | 'listEvidence'>;
   review: GoalReviewPort;
   /** Docker reachable now (`DockerBackend.isAvailable`). Without it, sandboxed checks are unverifiable. */
   dockerAvailable: () => Promise<boolean>;
@@ -158,6 +170,8 @@ export class GoalReviewWebService {
       review: {
         approveDraft: async (i) => (await owner(i.goalId)).approveDraft(i),
         rejectDraft: async (i) => (await owner(i.goalId)).rejectDraft(i),
+        decideReview: async (i) => (await owner(i.goalId)).decideReview(i),
+        markReviewStarted: (goalId, actor) => main.markReviewStarted(goalId, actor),
       },
     });
   }
@@ -265,6 +279,30 @@ export class GoalReviewWebService {
         goalId: i.id,
         reason: i.reason,
         runUnverified: i.runUnverified,
+        actor: WEB_ACTOR,
+        via: 'web',
+      }),
+    );
+    return { goal };
+  }
+
+  /** The review panel's data for a goal in `needs_review`; opening it records `review_started` once. */
+  async reviewGet(id: string): Promise<ReviewView> {
+    const view = await this.mapped(async () => readReview(this.deps.store, id));
+    this.deps.review.markReviewStarted(id, WEB_ACTOR);
+    return view;
+  }
+
+  async decide(i: {
+    id: string;
+    kind: 'accept' | 'reject' | 'retry';
+    note: string;
+  }): Promise<{ goal: Goal }> {
+    const goal = await this.mapped(() =>
+      this.deps.review.decideReview({
+        goalId: i.id,
+        kind: i.kind,
+        note: i.note,
         actor: WEB_ACTOR,
         via: 'web',
       }),

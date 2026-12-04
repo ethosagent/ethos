@@ -52,7 +52,7 @@
 //     and an 8+ hex prefix in `approveShownDraft` (apps/ethos/src/lib/goal-checks.ts; pinned by
 //     goals-command.test.ts "binds to the shown rev and hash") and then hand this service the store's own
 //     rev and hash, so `approveDraft`'s comparison there is the store against itself.
-//   - `decideReview` (needs_review) lands with the review flow (Task E2); it is not here.
+//   - `decideReview` / `markReviewStarted` (needs_review) are in review-decide.ts, which has its own guarantees.
 
 import type {
   ApprovalDecisionEvent,
@@ -68,28 +68,10 @@ import type {
 } from '@ethosagent/types';
 import { canonicalJson, sha256Hex } from './canonical';
 import type { EvidenceStore } from './evidence-store';
+import { decideReview, markReviewStarted, type ReviewDecisionInput } from './review-decide';
+import { type ReviewErrorCode, ReviewServiceError } from './review-error';
 import { checkStrength } from './spec';
 import { classifyTier } from './tier';
-
-export type ReviewErrorCode =
-  | 'conflict'
-  | 'weak_spec'
-  | 'forbidden'
-  | 'not_found'
-  | 'bad_state'
-  | 'lock_mismatch'
-  | 'resume_failed';
-
-/** Every refusal of this service. Surfaces map `code` to a status (web 409/403/422, CLI exit code). */
-export class ReviewServiceError extends Error {
-  constructor(
-    readonly code: ReviewErrorCode,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'ReviewServiceError';
-  }
-}
 
 export interface BuiltLock {
   payload: LockPayload;
@@ -116,6 +98,11 @@ export interface GoalReviewServiceDeps {
     rejectAwaitingApproval(id: string, opts: { runUnverified: boolean }): Promise<boolean>;
     resume(id: string): Promise<boolean>;
     steer(id: string, m: string): boolean;
+    /** `GoalRunner.finishReview`: the one write that ends a `needs_review` goal; null when it was not in review. */
+    finishReview(
+      id: string,
+      d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
+    ): GoalStatus | null;
   };
   evidence: EvidenceStore;
   buildLock: (goal: Goal, draft: GoalCheckDraft) => Promise<BuiltLock>;
@@ -549,6 +536,27 @@ export class GoalReviewService {
     });
     return goal;
   }
+
+  /**
+   * A person's accept, reject or retry of a goal in `needs_review` (web and CLI only: a channel never decides a
+   * review, D4 carry). Records the decision; the goal's status is written by the runner (review-decide.ts).
+   */
+  async decideReview(i: ReviewDecisionInput): Promise<Goal> {
+    return decideReview(
+      {
+        store: this.deps.store,
+        evidence: this.deps.evidence,
+        runner: this.deps.runner,
+        fail: (code, message) => new ReviewServiceError(code, message),
+      },
+      i,
+    );
+  }
+
+  /** The first look at a review is recorded once, for the review-minutes metric. */
+  markReviewStarted(goalId: string, actor: string): void {
+    markReviewStarted(this.deps.store, goalId, actor);
+  }
 }
 
 /** The card id a channel adapter posts: `goal-checks:<goalId>:<rev>:<sha12>`. */
@@ -565,3 +573,5 @@ function parseCardId(id: string): { goalId: string; rev: number; sha12: string }
   if (!goalId || sha12?.length !== SHA_PREFIX_LEN || !Number.isInteger(rev) || rev < 1) return null;
   return { goalId, rev, sha12 };
 }
+
+export { type ReviewErrorCode, ReviewServiceError };

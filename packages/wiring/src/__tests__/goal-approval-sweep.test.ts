@@ -60,6 +60,7 @@ describe('approval records, the host sweep resumes (P28)', () => {
         rejectAwaitingApproval: (id, o) => runner.rejectAwaitingApproval(id, o),
         resume: (id) => runner.resume(id),
         steer: (id, m) => runner.steer(id, m),
+        finishReview: (id, d) => runner.finishReview(id, d),
       },
       evidence: new EvidenceStore({
         cas: memCas(),

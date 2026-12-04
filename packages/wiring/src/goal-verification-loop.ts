@@ -53,7 +53,10 @@ export interface LoopGoals {
    * `dockerAvailable` are exactly the fields of `LoopGoals` (apps/ethos/src/lib/goal-slash.ts), so a host
    * forwards the pair as is; `alreadyPassing` is deliberately never set (goal-verification.ts).
    */
-  verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'saveDraft'>;
+  verification?: Pick<
+    GoalVerificationStore,
+    'latestDraft' | 'getLock' | 'saveDraft' | 'listEvidence'
+  >;
   /** The ONE review service (every human decision on a goal's checks goes through it). */
   review?: GoalReviewService;
   dockerAvailable?: () => Promise<boolean>;

@@ -26,6 +26,8 @@ function backend(store: InMemoryGoalStore, resumed: string[], approved: string[]
     review: {
       approveDraft: vi.fn(async (i) => (approved.push(i.goalId), lock)),
       rejectDraft: vi.fn(async () => ({}) as Goal),
+      decideReview: vi.fn(async () => ({}) as Goal),
+      markReviewStarted: vi.fn(),
     },
   };
 }
@@ -46,7 +48,12 @@ describe('wireGoals', () => {
     const teamApproved: string[] = [];
     const main = {
       ...backend(store, mainResumed, mainApproved),
-      verification: { latestDraft: () => null, getLock: () => null, saveDraft: vi.fn() as never },
+      verification: {
+        latestDraft: () => null,
+        getLock: () => null,
+        listEvidence: () => [],
+        saveDraft: vi.fn() as never,
+      },
       dockerAvailable: async () => true,
       composed: { configuredDrivers: () => new Set<string>() },
     };
@@ -143,9 +150,15 @@ describe('reviewFace', () => {
       verification: {
         latestDraft: () => ({ ...draft, goalId: g.id }),
         getLock: () => null,
+        listEvidence: () => [],
         saveDraft: vi.fn() as never,
       },
-      review: { approveDraft, rejectDraft: vi.fn() },
+      review: {
+        approveDraft,
+        rejectDraft: vi.fn(),
+        decideReview: vi.fn(),
+        markReviewStarted: vi.fn(),
+      },
       dockerAvailable: async () => false,
       composed: { configuredDrivers: () => new Set(['postgres']) },
     });

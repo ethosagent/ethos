@@ -41,6 +41,16 @@ export interface GoalReviewCliPort {
     actor: string;
     via: 'cli';
   }): Promise<Goal>;
+  /** A person's accept, reject or retry of a `needs_review` goal. */
+  decideReview(i: {
+    goalId: string;
+    kind: 'accept' | 'reject' | 'retry';
+    note: string;
+    actor: string;
+    via: 'cli';
+  }): Promise<Goal>;
+  /** Records the first look at a review, once. */
+  markReviewStarted(goalId: string, actor: string): void;
 }
 
 export type GoalChecksReader = Pick<GoalStore, 'get'> &

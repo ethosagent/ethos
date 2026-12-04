@@ -65,6 +65,8 @@ vi.mock('../../features/goals/api/verifier', () => ({
   useApproveChecks: mutation,
   useEditChecks: mutation,
   useRejectChecks: mutation,
+  useDecideReview: mutation,
+  useGoalReview: () => ({ data: undefined, isError: false }),
 }));
 vi.mock('../../features/sandboxes/api/queries', () => ({ useSandboxExists: () => false }));
 vi.mock('../../features/goals/components/GoalAskPanel', () => ({ GoalAskPanel: () => null }));

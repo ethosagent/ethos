@@ -92,6 +92,7 @@ export const runnerStub = {
   rejectAwaitingApproval: vi.fn(async (_id: string, _o: { runUnverified: boolean }) => true),
   resume: vi.fn(async (_id: string) => true),
   steer: vi.fn((_id: string, _m: string) => true),
+  finishReview: vi.fn(() => null),
 };
 
 export function input(over: Partial<GoalVerificationInput> = {}): GoalVerificationInput {

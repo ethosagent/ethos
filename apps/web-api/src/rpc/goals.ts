@@ -60,4 +60,12 @@ export const goalsRouter = {
       review(context.goalReview, (s) => s.reject(input)),
     ),
   },
+  review: {
+    get: os.goals.review.get.handler(({ input, context }) =>
+      review(context.goalReview, (s) => s.reviewGet(input.id)),
+    ),
+    decide: os.goals.review.decide.handler(({ input, context }) =>
+      review(context.goalReview, (s) => s.decide(input)),
+    ),
+  },
 };

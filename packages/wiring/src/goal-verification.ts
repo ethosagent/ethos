@@ -90,6 +90,10 @@ export interface ReviewRunner {
   rejectAwaitingApproval(id: string, opts: { runUnverified: boolean }): Promise<boolean>;
   resume(id: string): Promise<boolean>;
   steer(id: string, m: string): boolean;
+  finishReview(
+    id: string,
+    d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
+  ): GoalStatus | null;
 }
 
 export interface GoalVerificationInput {
@@ -433,6 +437,7 @@ export async function createGoalVerification(
       rejectAwaitingApproval: (id, o) => i.runner().rejectAwaitingApproval(id, o),
       resume: (id) => i.runner().resume(id),
       steer: (id, m) => i.runner().steer(id, m),
+      finishReview: (id, d) => i.runner().finishReview(id, d),
     },
     evidence,
     buildLock,
