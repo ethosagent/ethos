@@ -18,3 +18,10 @@ export {
 } from './spec';
 export { detectTestInfraChanges, TEST_INFRA_GLOBS } from './test-infra';
 export { classifyTier } from './tier';
+export type { CheckOutcome, RubricOutcome, VerdictDecision } from './verdict';
+export {
+  assertEvidenceProvenance,
+  buildVerdict,
+  EvidenceProvenanceError,
+  levelFor,
+} from './verdict';
