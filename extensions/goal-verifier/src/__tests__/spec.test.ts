@@ -109,7 +109,27 @@ const rows: Array<[string, unknown, string | null]> = [
     'checks[0].query',
   ],
   ['sql not select', spec([sqlCheck({ query: 'DELETE FROM users' })]), 'checks[0].query'],
-  ['sql leading comment then select ok', spec([sqlCheck({ query: '-- hi\n select 1;' })]), null],
+  [
+    'sql leading line comment refused',
+    spec([sqlCheck({ query: '-- leading\nSELECT 1' })]),
+    'checks[0].query',
+  ],
+  [
+    'sql trailing line comment refused',
+    spec([sqlCheck({ query: 'SELECT 1 -- trailing' })]),
+    'checks[0].query',
+  ],
+  [
+    'sql bare CR ends comment bypass',
+    spec([sqlCheck({ query: '-- x\rDELETE FROM t WHERE id IN (\nSELECT 1)' })]),
+    'checks[0].query',
+  ],
+  ['sql CRLF refused', spec([sqlCheck({ query: 'SELECT 1\r\n' })]), 'checks[0].query'],
+  [
+    'sql multi-line with LF only ok',
+    spec([sqlCheck({ query: 'SELECT a,\n  b\nFROM t\nWHERE a > 1;\n' })]),
+    null,
+  ],
   ['sql with ok', spec([sqlCheck({ query: 'with a as (select 1) select * from a' })]), null],
   [
     'sql bypass dollar quote',

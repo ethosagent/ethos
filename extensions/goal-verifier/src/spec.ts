@@ -28,7 +28,6 @@ const MAX_FILE_BYTES = 1024 * 1024;
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const SECRET_REF_RE = /^\$\{secrets:[A-Za-z0-9_./-]+\}$/;
 const SECRET_OPEN = ['$', '{secrets:'].join('');
-const SECRET_PREFIX = SECRET_OPEN;
 const GLOB_CHARS_RE = /[*?[\]{}!]/;
 const SQL_DRIVERS = ['postgres', 'sqlite', 'clickhouse', 'mysql'] as const;
 const RUBRIC_EVIDENCE = ['diff', 'check_results', 'worker_summary'] as const;
@@ -160,26 +159,19 @@ function readTrim(value: string, trim: unknown, path: string, c: Collector): Mat
 }
 
 /**
- * Conservative, dialect-free gate (not a SQL parser). Quoting is ignored on purpose:
- * any `;` outside one optional trailing `;` is refused, as are characters that open
- * quoting or comment forms differing between dialects (backslash, `#`, backtick,
- * dollar quotes) and block comments (PostgreSQL nests them). Only leading `--` comments are stripped before the SELECT/WITH check.
+ * Conservative, dialect-free gate (not a SQL parser). Quoting is ignored on purpose.
+ * Refused anywhere: any comment syntax (`--`, `/*`; dialects disagree on where they end),
+ * carriage returns, `;` except one trailing, backslash, `#`, backtick and dollar quotes.
+ * The query must then start with SELECT or WITH.
  */
 function sqlProblem(q: string): string | null {
   const body = q.replace(/;\s*$/, '');
-  if (body.includes('/*')) return 'must not contain block comments';
+  if (body.includes('--') || body.includes('/*')) return 'must not contain comments';
+  if (body.includes('\r')) return 'must not contain carriage returns';
   if (body.includes(';')) return 'must be a single statement (no ";" except one trailing)';
   if (/[\\#`]/.test(body)) return 'must not contain backslashes, "#" or backticks';
   if (/\$([A-Za-z_][A-Za-z0-9_]*)?\$/.test(body)) return 'must not use dollar-quoted strings';
-  let rest = body;
-  for (;;) {
-    rest = rest.trimStart();
-    if (rest.startsWith('--')) {
-      const nl = rest.indexOf('\n');
-      rest = nl === -1 ? '' : rest.slice(nl + 1);
-    } else break;
-  }
-  if (!/^(select|with)\b/i.test(rest)) return 'must start with SELECT or WITH';
+  if (!/^\s*(select|with)\b/i.test(body)) return 'must start with SELECT or WITH';
   return null;
 }
 
@@ -389,7 +381,7 @@ function readHttp(v: Obj, path: string, c: Collector, id: string): HttpCheck {
         if (!HEADER_NAME_RE.test(k))
           c.add(`${path}.headers.${k}`, 'is not a valid HTTP header name');
         else if (!isStr(val)) c.add(`${path}.headers.${k}`, 'must be a string');
-        else if (val.startsWith(SECRET_PREFIX) && !isSecretRef(val)) {
+        else if (val.startsWith(SECRET_OPEN) && !isSecretRef(val)) {
           c.add(
             `${path}.headers.${k}`,
             `looks like a secret reference but is malformed; use ${SECRET_OPEN}NAME}`,
