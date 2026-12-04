@@ -607,7 +607,24 @@ export class GoalRunner {
       await this.runAttemptLoop(withPlan, controller, 1, this.renderGoalPrompt(withPlan));
       return;
     }
+    if (this.verifier && !(await this.recaptureBaseline(goal, controller, this.verifier))) return;
     await this.runAttemptLoop(goal, controller, 1, this.renderGoalPrompt(goal));
+  }
+
+  /**
+   * A locked goal entering attempt 1 may be missing its baseline (the capture failed, the goal was
+   * resumed): capture it before the attempt. Only `planThenRun` calls this, and a goal with attempts
+   * resumes through `runAttemptLoop` instead, so the workspace has not been worked on yet. The port's
+   * `captureBaseline` is once-only, so this is a no-op when one exists.
+   * Pinned by runner-verify.test.ts "re-captures it before attempt 1".
+   */
+  private async recaptureBaseline(
+    goal: Goal,
+    controller: RunController,
+    verifier: GoalVerifierPort,
+  ): Promise<boolean> {
+    if (!this.store.getLock?.(goal.id)) return true;
+    return this.captureBaseline(goal, controller, verifier);
   }
 
   /**
@@ -624,6 +641,7 @@ export class GoalRunner {
   ): Promise<Goal | 'stop'> {
     const decision = verifier.needsApproval(goal);
     if (decision.outcome === 'skip') {
+      if (!(await this.recaptureBaseline(goal, controller, verifier))) return 'stop';
       if (decision.reason) {
         this.store.appendEvent(goal.id, 'checks_drafted', { skipped: decision.reason });
       }
@@ -1685,7 +1703,8 @@ export class GoalRunner {
     verifier: GoalVerifierPort,
   ): Promise<boolean> {
     const goalId = goal.id;
-    this.setStatus(run, goalId, 'judging');
+    // The lease gate comes first: a lost lease runs no docker, writes no verify_start and no evidence.
+    if (!this.setStatus(run, goalId, 'judging')) return false;
     this.store.appendEvent(goalId, 'verify_start', { attemptN, lockSha256: lock.payloadSha256 });
     const signal = run?.signal ?? new AbortController().signal;
 

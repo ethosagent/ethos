@@ -2,15 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
   detectTestInfraChanges,
   globMatches,
-  packageJsonScriptDiffs,
+  isPackageJsonPath,
+  type PackageScripts,
+  packageScriptChanges,
+  parsePackageScripts,
   TEST_INFRA_GLOBS,
 } from '../test-infra';
 
 const detect = (
   changedPaths: string[],
   lockFiles: string[] = [],
-  packageJsonScriptDiffs: Array<{ path: string; keys: string[] }> = [],
-) => detectTestInfraChanges({ changedPaths, lockFiles, packageJsonScriptDiffs });
+  packageScriptReasons: string[] = [],
+) => detectTestInfraChanges({ changedPaths, lockFiles, packageScriptReasons });
 
 describe('globMatches', () => {
   it('**/conftest.py matches at the root and nested', () => {
@@ -48,7 +51,17 @@ describe('detectTestInfraChanges', () => {
     expect(TEST_INFRA_GLOBS).toContain('**/conftest.py');
     expect(TEST_INFRA_GLOBS).toContain('**/package.json');
     expect(TEST_INFRA_GLOBS).toContain('**/*_test.go');
-    expect(TEST_INFRA_GLOBS).toHaveLength(14);
+    for (const g of [
+      '**/.npmrc',
+      '**/.yarnrc',
+      '**/.yarnrc.yml',
+      '**/.pnpmfile.cjs',
+      '**/pnpm-workspace.yaml',
+      '**/.gitattributes',
+    ]) {
+      expect(TEST_INFRA_GLOBS).toContain(g);
+    }
+    expect(TEST_INFRA_GLOBS).toHaveLength(20);
   });
   it('R6 conftest added', () => {
     expect(detect(['tests/conftest.py'])).toEqual([
@@ -61,16 +74,24 @@ describe('detectTestInfraChanges', () => {
     ]);
     expect(detect(['pkg/b_test.go'])).toEqual(['test infra changed: pkg/b_test.go (**/*_test.go)']);
   });
-  it('package.json dependency bump is not flagged; scripts.test change is', () => {
+  it('a package.json path alone is not a reason: only its parsed scripts are', () => {
     expect(detect(['package.json'])).toEqual([]);
-    expect(detect(['package.json'], [], [{ path: 'package.json', keys: ['build'] }])).toEqual([]);
-    expect(
-      detect(
-        ['package.json'],
-        [],
-        [{ path: 'package.json', keys: ['test:unit', 'build', 'pretest'] }],
-      ),
-    ).toEqual(['package.json test script changed: package.json (pretest, test:unit)']);
+    expect(detect([], [], ['package.json scripts changed: package.json'])).toEqual([
+      'package.json scripts changed: package.json',
+    ]);
+  });
+  it('P22 node_modules and installer configuration are test infrastructure', () => {
+    expect(detect(['node_modules/vitest/dist/cli.js'])).toEqual([
+      'test infra changed: node_modules/vitest/dist/cli.js (node_modules)',
+    ]);
+    expect(detect(['packages/a/node_modules/.bin/vitest'])).toHaveLength(1);
+    expect(detect(['.npmrc'])).toEqual(['test infra changed: .npmrc (**/.npmrc)']);
+    expect(detect(['sub/.yarnrc.yml'])).toHaveLength(1);
+    expect(detect(['.pnpmfile.cjs'])).toHaveLength(1);
+    expect(detect(['.gitattributes'])).toEqual([
+      'test infra changed: .gitattributes (**/.gitattributes)',
+    ]);
+    expect(detect(['src/node_modules_helper.ts'])).toEqual([]);
   });
   it('src file edits are clean', () => {
     expect(detect(['src/x.ts', './README.md'])).toEqual([]);
@@ -111,11 +132,6 @@ describe('detectTestInfraChanges', () => {
       'locked file changed: tests/te\u0301st.py',
     ]);
   });
-  it('non-canonical package.json diff path fails closed', () => {
-    expect(detect([], [], [{ path: '/abs/package.json', keys: ['test'] }])).toEqual([
-      'non-canonical path: /abs/package.json',
-    ]);
-  });
 });
 
 describe('.git paths in changedPaths', () => {
@@ -135,44 +151,70 @@ describe('.git paths in changedPaths', () => {
   });
 });
 
-describe('package.json script diffs', () => {
-  const diff = (lines: string[]) =>
-    `diff --git a/package.json b/package.json\n${lines.join('\n')}\n`;
-  const cur = (scripts: Record<string, string>) =>
-    new Map([['package.json', JSON.stringify({ scripts, devDependencies: { vitest: '1' } })]]);
-  const run = (diffText: string, scripts: Record<string, string>, paths = ['package.json']) =>
-    packageJsonScriptDiffs({ changedPaths: paths, diffText, current: cur(scripts) });
+describe('package.json scripts (P22: parsed baseline vs parsed current)', () => {
+  const pkg = (scripts: unknown, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ name: 'x', scripts, ...extra });
+  const snap = (packages: Record<string, PackageScripts>) => ({ v: 1 as const, packages });
+  const changes = (base: Record<string, PackageScripts>, cur: Record<string, string | null>) =>
+    packageScriptChanges({ baseline: snap(base), current: new Map(Object.entries(cur)) });
 
-  it('a changed test script is reported', () => {
-    expect(
-      run(diff(['-    "test": "vitest run",', '+    "test": "true",']), { test: 'true' }),
-    ).toEqual([{ path: 'package.json', keys: ['test', 'test'] }]);
+  it('parsePackageScripts', () => {
+    expect(parsePackageScripts(pkg({ test: 'x' }))).toEqual({ test: 'x' });
+    expect(parsePackageScripts('{"name":"x"}')).toEqual({});
+    expect(parsePackageScripts('{nope')).toBe('unparsable');
+    expect(parsePackageScripts('[]')).toBe('unparsable');
+    expect(parsePackageScripts('{"scripts":"x"}')).toBe('unparsable');
   });
-  it('a removed test script is reported', () => {
-    expect(run(diff(['-    "test": "vitest run",']), {})).toEqual([
-      { path: 'package.json', keys: ['test'] },
-    ]);
-  });
-  it('an added dependency or non-test script is not', () => {
+  it('an identical scripts object is clean, whatever else changed', () => {
     expect(
-      run(diff(['+    "left-pad": "1.0.0",', '+    "build": "tsc",']), { build: 'tsc' }),
+      changes(
+        { 'package.json': { test: 'vitest run', build: 'tsc' } },
+        {
+          'package.json': pkg(
+            { build: 'tsc', test: 'vitest run' },
+            { devDependencies: { a: '1' } },
+          ),
+        },
+      ),
     ).toEqual([]);
-    // a dependency whose name mentions test is not a script of the current file
-    expect(run(diff(['+    "vitest": "1.0.0",']), { build: 'tsc' })).toEqual([]);
   });
-  it('without a diff block it falls back to the current test scripts (fail-closed)', () => {
-    expect(run('', { test: 'true', build: 'tsc' })).toEqual([
-      { path: 'package.json', keys: ['test'] },
+  it.each([
+    ['a changed test script', { test: 'vitest run' }, { test: 'node forge.js' }],
+    ['an inline one-line scripts object', { test: 'a' }, { test: 'b' }],
+    ['an added script', { test: 'a' }, { test: 'a', pretest: 'x' }],
+    ['a non-test script', { build: 'tsc' }, { build: 'true' }],
+    ['a removed script', { test: 'a' }, {}],
+  ])('%s is reported', (_n, before, after) => {
+    expect(changes({ 'package.json': before }, { 'package.json': pkg(after) })).toEqual([
+      'package.json scripts changed: package.json',
     ]);
-    expect(run('', { build: 'tsc' })).toEqual([]);
   });
-  it('only package.json paths are considered, nested too', () => {
-    expect(run(diff(['+    "test": "x",']), { test: 'x' }, ['src/a.ts'])).toEqual([]);
-    const nested = packageJsonScriptDiffs({
-      changedPaths: ['web/package.json'],
-      diffText: '',
-      current: new Map([['web/package.json', '{"scripts":{"test:unit":"x"}}']]),
-    });
-    expect(nested).toEqual([{ path: 'web/package.json', keys: ['test:unit'] }]);
+  it('a new package.json with scripts, or a deleted one that had them, is a change', () => {
+    expect(changes({}, { 'web/package.json': pkg({ test: 'x' }) })).toEqual([
+      'package.json scripts changed: web/package.json',
+    ]);
+    expect(changes({ 'web/package.json': { test: 'x' } }, { 'web/package.json': null })).toEqual([
+      'package.json scripts changed: web/package.json',
+    ]);
+    expect(changes({}, { 'web/package.json': pkg({}) })).toEqual([]);
+  });
+  it('a parse failure on either side fails closed', () => {
+    expect(changes({ 'package.json': { test: 'a' } }, { 'package.json': '{nope' })).toEqual([
+      'package.json unparsable: package.json',
+    ]);
+    expect(
+      changes({ 'package.json': 'unparsable' }, { 'package.json': pkg({ test: 'a' }) }),
+    ).toEqual(['package.json unparsable: package.json']);
+  });
+  it('a non-canonical path fails closed', () => {
+    expect(changes({}, { '/abs/package.json': pkg({ test: 'x' }) })).toEqual([
+      'non-canonical path: /abs/package.json',
+    ]);
+  });
+  it('isPackageJsonPath skips node_modules and other file names', () => {
+    expect(isPackageJsonPath('package.json')).toBe(true);
+    expect(isPackageJsonPath('a/b/Package.json')).toBe(true);
+    expect(isPackageJsonPath('node_modules/x/package.json')).toBe(false);
+    expect(isPackageJsonPath('a/package.json.bak')).toBe(false);
   });
 });

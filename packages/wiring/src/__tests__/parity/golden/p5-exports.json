@@ -1891,7 +1891,7 @@
       "levelFor": "value",
       "modelFamily": "value",
       "normalizeSpec": "value",
-      "packageJsonScriptDiffs": "value",
+      "packageScriptChanges": "value",
       "parseJUnit": "value",
       "parseListing": "value",
       "pickCrossFamilyJudge": "value",

@@ -292,6 +292,59 @@ describe('GoalRunner.judgeAttempt with a locked goal', () => {
     expect(completed).not.toHaveBeenCalled();
   });
 
+  it('R20 a lost lease before verify runs nothing: no verify, no verify_start', async () => {
+    const goal = lockedGoal();
+    const orig = store.updateRunStatus.bind(store);
+    vi.spyOn(store, 'updateRunStatus').mockImplementation((id, owner, status, extra) =>
+      status === 'judging' ? false : orig(id, owner, status, extra),
+    );
+    const r = runner();
+    await r.startGoal(goal.id);
+    await waitFor(() => attempts.length === 1, 'attempt ran');
+    await r.whenIdle();
+    expect(verifyCalls).toHaveLength(0);
+    expect(types(goal.id)).not.toContain('verify_start');
+    expect(types(goal.id)).not.toContain('verify_done');
+  });
+
+  it('a locked goal with no baseline yet re-captures it before attempt 1 (resume after a failed capture)', async () => {
+    const goal = lockedGoal();
+    const captured: string[] = [];
+    const r = runner({
+      verifier: {
+        ...port(),
+        captureBaseline: async (g) => {
+          captured.push(g.id);
+        },
+      },
+      runPlan: async function* (): AsyncGenerator<AgentEvent> {
+        yield { type: 'done', text: 'PLAN', turnCount: 1 };
+      },
+    });
+    await r.startGoal(goal.id);
+    await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
+    expect(captured).toEqual([goal.id]);
+  });
+
+  it('a failed re-capture ends the goal instead of verifying without a baseline', async () => {
+    const goal = lockedGoal();
+    const r = runner({
+      verifier: {
+        ...port(),
+        captureBaseline: async () => {
+          throw new Error('disk full');
+        },
+      },
+      runPlan: async function* (): AsyncGenerator<AgentEvent> {
+        yield { type: 'done', text: 'PLAN', turnCount: 1 };
+      },
+    });
+    await r.startGoal(goal.id);
+    await waitFor(() => store.get(goal.id)?.status === 'failed', 'failed');
+    expect(attempts).toHaveLength(0);
+    expect(verifyCalls).toHaveLength(0);
+  });
+
   it('a verifier that throws because the run was cancelled writes nothing', async () => {
     const goal = lockedGoal();
     const r = runner();

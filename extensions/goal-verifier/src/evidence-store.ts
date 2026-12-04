@@ -26,9 +26,11 @@
 //       outside goalIds survives and stays readable", "never deletes a hash referenced only by a baseline
 //       row" and the boundary test "pins the boundary".
 //   - a locked file is stored as the raw bytes the lock hashed ... `putLockedFile` (no scrub, redact or truncate;
-//       refuses a hash mismatch, a file over EVIDENCE_BLOB_CAP and a full goal cap; the row is `redacted: true`
+//       refuses a hash mismatch, a file over EVIDENCE_BLOB_CAP and a full baseline cap (`baselineCapBytes`, outside
+//       EVIDENCE_GOAL_CAP); the row is `redacted: true`
 //       so a non-operator read is refused); pinned by "P12 stores the raw bytes unredacted...", "refuses bytes
-//       that do not hash to the lock sha", "refuses a file over the blob cap", "refuses, never stubs...". This
+//       that do not hash to the lock sha", "refuses a file over the blob cap", "refuses, never stubs...",
+//       "P23 a large baseline does not consume the goal budget". This
 //       is the ONE exception to the redaction guarantees above: a locked file is a fixture the lock hashes, and
 //       redacting it would make staging report a false `lock_violation` on every goal.
 //   - base64 payloads are refused ......................... `put` (mime containing ';base64') until plan item
@@ -62,8 +64,12 @@ import type {
 
 export const EVIDENCE_BLOB_CAP = 1024 * 1024;
 export const EVIDENCE_GOAL_CAP = 32 * 1024 * 1024;
+/** Default ceiling for a goal's `baseline` rows (the workspace listing, the package scripts, locked files). */
+export const EVIDENCE_BASELINE_CAP = 256 * 1024 * 1024;
 /** `criterionId` of the `baseline` row holding the pre-work workspace listing (verifier.ts `captureBaseline`). */
 export const WORKSPACE_BASELINE = 'workspace_manifest';
+/** `criterionId` of the `baseline` row holding every package.json's parsed `scripts` at baseline time (P22). */
+export const PACKAGE_SCRIPTS_BASELINE = 'package_scripts';
 
 /** `ContentStore` is frozen at four methods; deletion is the concrete `FsContentStore.remove` (cas-fs). */
 export type EvidenceBlobStore = ContentStore & { remove(hash: string): Promise<void> };
@@ -79,6 +85,8 @@ export interface EvidenceStoreDeps {
   now?: () => number;
   /** EVERY goal that has evidence, terminal included: the reference set `prune` checks blobs against. */
   allGoalIds: () => readonly string[] | Promise<readonly string[]>;
+  /** Ceiling for one goal's `baseline` rows; they never count against EVIDENCE_GOAL_CAP. Default EVIDENCE_BASELINE_CAP. */
+  baselineCapBytes?: number;
 }
 
 export interface EvidencePutInput {
@@ -165,6 +173,8 @@ export class EvidenceStore {
   private readonly now: () => number;
   /** Bytes of puts in flight per goal; taken before the first await, released in `finally`. */
   private readonly reserved = new Map<string, number>();
+  /** The same, for `putLockedFile` (kind `baseline`), which has its own ceiling. */
+  private readonly reservedBaseline = new Map<string, number>();
   // Reader/writer gate: puts share, prune is exclusive (see the header: "prune excludes in-flight puts").
   private putsInFlight = 0;
   private pruning = false;
@@ -176,14 +186,20 @@ export class EvidenceStore {
     this.now = deps.now ?? Date.now;
   }
 
+  /**
+   * Steps 1-2 of `put` for text that is not stored as a blob (a verdict's detail string): exact resolved
+   * values first, then token-shape and PII redaction. Pinned by verifier.test.ts "detail strings are redacted".
+   */
+  redactText(text: string, secretValues?: ReadonlyMap<string, string>): string {
+    return redactPii(redactString(scrubSecretValues(text, secretValues ?? new Map())));
+  }
+
   async put(i: EvidencePutInput): Promise<EvidenceRow> {
     if (i.mime.includes(';base64')) {
       throw new EvidenceStoreError('base64_unsupported', 'binary evidence waits for plan item #8');
     }
     // 1-2. exact-value scrub, then pattern and PII redaction.
-    const scrubbed = redactPii(
-      redactString(scrubSecretValues(i.text, i.secretValues ?? new Map())),
-    );
+    const scrubbed = this.redactText(i.text, i.secretValues);
     // 3. anything a pattern still sees makes the blob operator-only.
     let redacted = detectSecrets(scrubbed).length > 0;
     // 4. per-blob cap.
@@ -259,13 +275,14 @@ export class EvidenceStore {
     }
     await this.enterPut();
     try {
+      const cap = this.deps.baselineCapBytes ?? EVIDENCE_BASELINE_CAP;
       if (
-        this.liveBytes(i.goalId) + (this.reserved.get(i.goalId) ?? 0) + size >
-        EVIDENCE_GOAL_CAP
+        this.liveBytes(i.goalId, true) + (this.reservedBaseline.get(i.goalId) ?? 0) + size >
+        cap
       ) {
         throw new EvidenceStoreError('goal_cap_reached', `no room for ${i.path}`);
       }
-      this.reserved.set(i.goalId, (this.reserved.get(i.goalId) ?? 0) + size);
+      this.reservedBaseline.set(i.goalId, (this.reservedBaseline.get(i.goalId) ?? 0) + size);
       try {
         const contentSha256 = await this.deps.cas.put(i.text);
         if (contentSha256 !== i.sha256) {
@@ -287,9 +304,9 @@ export class EvidenceStore {
           truncated: false,
         });
       } finally {
-        const left = (this.reserved.get(i.goalId) ?? 0) - size;
-        if (left > 0) this.reserved.set(i.goalId, left);
-        else this.reserved.delete(i.goalId);
+        const left = (this.reservedBaseline.get(i.goalId) ?? 0) - size;
+        if (left > 0) this.reservedBaseline.set(i.goalId, left);
+        else this.reservedBaseline.delete(i.goalId);
       }
     } finally {
       this.exitPut();
@@ -381,11 +398,17 @@ export class EvidenceStore {
     }
   }
 
-  /** Bytes the goal's live (non-purged) rows hold, each distinct blob counted once. */
-  private liveBytes(goalId: string): number {
+  /**
+   * Bytes the goal's live (non-purged) rows hold, each distinct blob counted once. `baseline` rows count
+   * on their own ceiling (`baselineCapBytes`), so a large workspace listing never turns later evidence
+   * into stubs: `baseline` selects them, otherwise they are excluded.
+   */
+  private liveBytes(goalId: string, baseline = false): number {
     const seen = new Map<string, number>();
     for (const r of this.deps.rows.listEvidence(goalId)) {
-      if (r.purgedAt === null) seen.set(r.contentSha256, r.bytes);
+      if (r.purgedAt === null && (r.kind === 'baseline') === baseline) {
+        seen.set(r.contentSha256, r.bytes);
+      }
     }
     let total = 0;
     for (const b of seen.values()) total += b;

@@ -55,7 +55,7 @@ function memRows(clock: () => number): Rows & { all: EvidenceRow[] } {
   };
 }
 
-function setup() {
+function setup(baselineCapBytes?: number) {
   let t = 1_000;
   const cas = new MemCas();
   const rows = memRows(() => t);
@@ -64,6 +64,7 @@ function setup() {
     rows,
     now: () => t,
     allGoalIds: () => [...new Set(rows.all.map((r) => r.goalId))],
+    ...(baselineCapBytes === undefined ? {} : { baselineCapBytes }),
   });
   return { cas, rows, store, setNow: (n: number) => (t = n) };
 }
@@ -471,8 +472,8 @@ describe('EvidenceStore.putLockedFile', () => {
     expect(await store.read(row, { operator: true })).toEqual({ text: big });
   });
 
-  it('refuses, never stubs, once the goal cap is reached; parallel puts reserve atomically', async () => {
-    const { store } = setup();
+  it('refuses, never stubs, once the baseline cap is reached; parallel puts reserve atomically', async () => {
+    const { store } = setup(EVIDENCE_GOAL_CAP);
     const chunk = 'y'.repeat(EVIDENCE_BLOB_CAP - 10);
     const texts = Array.from({ length: 40 }, (_, i) => `${i}${chunk}`);
     const results = await Promise.allSettled(
@@ -486,6 +487,48 @@ describe('EvidenceStore.putLockedFile', () => {
     ).length;
     expect(ok).toBe(Math.floor(EVIDENCE_GOAL_CAP / (EVIDENCE_BLOB_CAP - 9)));
     expect(ok + refused).toBe(40);
+  });
+
+  it('P23 a large baseline does not consume the goal budget', async () => {
+    const { store, rows } = setup();
+    const nul = String.fromCharCode(0);
+    // ~16 MiB, far over the 1 MiB blob cap on purpose
+    const listing = ['p', 'f', '644', '1', 'd', ''].join(nul).repeat(1_000_000);
+    await store.putLockedFile({
+      goalId: 'g1',
+      path: '(workspace baseline)',
+      text: listing,
+      sha256: sha256Hex(listing),
+      criterionId: 'workspace_manifest',
+      maxBytes: Number.MAX_SAFE_INTEGER,
+    });
+    // 31 MiB of ordinary evidence still fits beside it: nothing becomes an omitted stub.
+    const chunk = 'z'.repeat(EVIDENCE_BLOB_CAP - 100);
+    for (let n = 0; n < 31; n++) {
+      const row = await store.put({ ...base, text: `${n}${chunk}` });
+      expect(row.truncated).toBe(false);
+    }
+    expect(rows.all.filter((r) => r.kind === 'check_stdout')).toHaveLength(31);
+  });
+
+  it('P23 the baseline has its own ceiling and refuses (never stubs) beyond it', async () => {
+    const { store } = setup(100);
+    const text = 'a'.repeat(80);
+    await store.putLockedFile({ goalId: 'g1', path: 'one', text, sha256: sha256Hex(text) });
+    const more = 'b'.repeat(40);
+    await expect(
+      store.putLockedFile({ goalId: 'g1', path: 'two', text: more, sha256: sha256Hex(more) }),
+    ).rejects.toMatchObject({ code: 'goal_cap_reached' });
+  });
+
+  it('redactText scrubs exact secret values, then known token shapes', () => {
+    const { store } = setup();
+    const out = store.redactText(
+      'value hunter2-secret and AKIAIOSFODNN7EXAMPLE',
+      new Map([['PW', 'hunter2-secret']]),
+    );
+    expect(out).not.toContain('hunter2-secret');
+    expect(out).not.toContain('AKIAIOSFODNN7EXAMPLE');
   });
 
   it('prune never removes a locked file', async () => {

@@ -12,6 +12,7 @@ import { sha256Hex } from '../canonical';
 import { SandboxInspectionError } from '../docker-sandbox';
 import { EvidenceStore } from '../evidence-store';
 import { buildLockPayload } from '../lock';
+import { serializeListing } from '../manifest-listing';
 import type { JudgeInput, JudgePanel } from '../panel';
 import type { CheckRunPlan, CheckRunResult, CheckSandbox, WorkspaceManifest } from '../sandbox';
 import type { RubricOutcome } from '../verdict';
@@ -111,6 +112,8 @@ class FakeSandbox implements CheckSandbox {
   };
   diffCalls: Array<{ gitHead: string | null; baselineManifest: string }> = [];
   files = new Map<string, string>();
+  /** A readFiles error other than 'missing' for a path (for example 'output truncated'). */
+  fileErrors = new Map<string, string>();
 
   async isAvailable() {
     return this.available;
@@ -137,6 +140,8 @@ class FakeSandbox implements CheckSandbox {
   }
   async readFiles(_ws: string, paths: readonly string[]) {
     return paths.map((p) => {
+      const e = this.fileErrors.get(p);
+      if (e !== undefined) return { path: p, error: e };
       const c = this.files.get(p);
       return c === undefined ? { path: p, error: 'missing' } : { path: p, content: c };
     });
@@ -232,7 +237,14 @@ describe('createGoalVerifier', () => {
   /** Create a goal and write its lock (and locked-file evidence) the way the review service does. */
   async function lockedGoal(
     s: VerifierSpec,
-    opts: { goalText?: string; lockedText?: string; lockedTextSha?: string } = {},
+    opts: {
+      goalText?: string;
+      lockedText?: string;
+      lockedTextSha?: string;
+      image?: string;
+      imagesByDriver?: Record<string, string>;
+      manifestSha256?: string;
+    } = {},
   ): Promise<Goal> {
     const goal = store.create({
       userId: 'u',
@@ -249,8 +261,8 @@ describe('createGoalVerifier', () => {
       goalTextSha256: sha256Hex(opts.goalText ?? goal.goalText),
       spec: s,
       lockedFiles: needsFile ? [{ path: 'a.test.ts', sha256: sha, bytes: text.length }] : [],
-      baseline: { gitHead: null, manifestSha256: 'm' },
-      sandbox: { image: IMG, imagesByDriver: {} },
+      baseline: { gitHead: null, manifestSha256: opts.manifestSha256 ?? 'm' },
+      sandbox: { image: opts.image ?? IMG, imagesByDriver: opts.imagesByDriver ?? {} },
       judge: { panel: [] },
     });
     if (needsFile) {
@@ -507,21 +519,40 @@ describe('createGoalVerifier', () => {
         expect(r.decision).toBe('retry');
       });
 
-      it('a missing junit report is unverifiable, before judgeTestReport', async () => {
-        sandbox.results.set('t1', runResult({ junit: null }));
+      it.each([
+        ['a clean exit', 0],
+        ['a failing exit', 1],
+      ])('P25 a missing junit report after %s is a FAIL that names why', async (_n, exitCode) => {
+        sandbox.results.set('t1', runResult({ junit: null, exitCode }));
         const goal = await baselined(spec([TEST]));
         const r = await verifyOnce(goal);
-        expect(r.decision).toBe('review');
-        expect(r.perCriterion[0]?.status).toBe('unverifiable');
+        expect(r.decision).toBe('retry');
+        expect(r.perCriterion[0]?.status).toBe('fail');
+        expect(r.perCriterion[0]?.evidence).toContain('junit report is missing');
       });
 
-      it('an unparseable junit report is unverifiable', async () => {
+      it('P25 an unparseable junit report is a FAIL that names why', async () => {
         sandbox.results.set('t1', runResult({ junit: '<testsuite><testcase' }));
         const goal = await baselined(spec([TEST]));
         const r = await verifyOnce(goal);
-        expect(r.perCriterion[0]?.status).toBe('unverifiable');
-        expect(r.decision).toBe('review');
+        expect(r.perCriterion[0]?.status).toBe('fail');
+        expect(r.perCriterion[0]?.evidence).toContain('junit report does not parse');
+        expect(r.decision).toBe('retry');
       });
+
+      it.each(['infra', 'limit'] as const)(
+        'P25 a missing report with setupCause %s stays unverifiable',
+        async (cause) => {
+          sandbox.results.set(
+            't1',
+            runResult({ junit: null, exitCode: null, setupFailed: true, setupCause: cause }),
+          );
+          const goal = await baselined(spec([TEST]));
+          const r = await verifyOnce(goal);
+          expect(r.perCriterion[0]?.status).toBe('unverifiable');
+          expect(r.decision).toBe('review');
+        },
+      );
 
       it('a valid junit report passes and the locked file is staged from the lock', async () => {
         sandbox.results.set('t1', runResult({ junit: JUNIT_OK }));
@@ -681,27 +712,6 @@ describe('createGoalVerifier', () => {
         const goal = await baselined(spec([STRONG]));
         const r = await verifyOnce(goal);
         expect(r.decision).toBe('converged');
-        expect(r.flags ?? []).not.toContain('test_infra_changed');
-      });
-
-      it('a package.json test-script change is test infra; adding a dependency is not', async () => {
-        const goal = await baselined(spec([STRONG]));
-        (sandbox as FakeSandbox).files.set(
-          'package.json',
-          '{"scripts":{"test":"true"},"devDependencies":{"vitest":"1"}}',
-        );
-        sandbox.diffResult = {
-          text: 'diff --git a/package.json b/package.json\n-    "test": "vitest run",\n+    "test": "true",\n',
-          changedPaths: ['package.json'],
-          truncated: false,
-        };
-        expect((await verifyOnce(goal)).flags).toContain('test_infra_changed');
-        sandbox.diffResult = {
-          text: 'diff --git a/package.json b/package.json\n+    "left-pad": "1.0.0"\n',
-          changedPaths: ['package.json'],
-          truncated: false,
-        };
-        const r = await verifyOnce(goal, { attemptN: 2 });
         expect(r.flags ?? []).not.toContain('test_infra_changed');
       });
 
@@ -880,6 +890,527 @@ describe('createGoalVerifier', () => {
         expect(total).toBeLessThanOrEqual(MAX_JUDGE_EVIDENCE_CHARS);
         expect(total).toBeGreaterThan(60_000);
       });
+    });
+  });
+
+  describe('package.json scripts are compared parsed, never from diff text (P22)', () => {
+    const PKG_LISTING = serializeListing([
+      { path: 'package.json', type: 'f', mode: '644', size: '1', digest: 'd' },
+      { path: 'web/package.json', type: 'f', mode: '644', size: '1', digest: 'd' },
+      { path: 'node_modules/x/package.json', type: 'f', mode: '644', size: '1', digest: 'd' },
+    ]);
+    const fake = () => sandbox as FakeSandbox;
+    const pkg = (scripts: unknown, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ name: 'x', scripts, ...extra });
+
+    /** Baseline with the given package.json texts on disk; the caller then changes them. */
+    async function baselinedWithPackages(files: Record<string, string>) {
+      sandbox.manifests = [{ sha256: 'm1', gitHead: null, listing: PKG_LISTING }];
+      fake().files.set('web/package.json', pkg({}));
+      for (const [p, t] of Object.entries(files)) fake().files.set(p, t);
+      return baselined(spec([STRONG]));
+    }
+    const flagged = async (goal: Goal, attemptN = 1) => {
+      const r = await verifyOnce(goal, { attemptN });
+      return { r, flagged: (r.flags ?? []).includes('test_infra_changed') };
+    };
+
+    it('E1 a one-line scripts object that is edited is flagged', async () => {
+      const goal = await baselinedWithPackages({
+        'package.json': '{"scripts": { "test": "vitest run" }}',
+      });
+      fake().files.set('package.json', '{"scripts": { "test": "node forge.js" }}');
+      sandbox.diffResult = {
+        text: 'diff --git a/package.json b/package.json\n-  "scripts": { "test": "vitest run" },\n+  "scripts": { "test": "node forge.js" },\n',
+        changedPaths: ['package.json'],
+        truncated: false,
+      };
+      const { r, flagged: f } = await flagged(goal);
+      expect(f).toBe(true);
+      expect(r.decision).toBe('review');
+      expect(r.reviewReason).toContain('package.json scripts changed: package.json');
+    });
+
+    it('E2 a forged diff header in an earlier file hides nothing', async () => {
+      const goal = await baselinedWithPackages({ 'package.json': pkg({ test: 'vitest run' }) });
+      fake().files.set('package.json', pkg({ test: 'node forge.js' }));
+      sandbox.diffResult = {
+        text: 'diff --git a/aaa.txt b/aaa.txt\n+diff --git a/package.json b/package.json\n+nothing\ndiff --git a/package.json b/package.json\n-    "test": "vitest run",\n+    "test": "node forge.js",\n',
+        changedPaths: ['aaa.txt', 'package.json'],
+        truncated: false,
+      };
+      expect((await flagged(goal)).flagged).toBe(true);
+    });
+
+    it('E3 a binary-patch diff (.gitattributes) hides nothing, and .gitattributes is itself infra', async () => {
+      const goal = await baselinedWithPackages({ 'package.json': pkg({ test: 'vitest run' }) });
+      fake().files.set('package.json', pkg({ test: 'node forge.js' }));
+      sandbox.diffResult = {
+        text: 'diff --git a/package.json b/package.json\nGIT binary patch\nliteral 12\nzcmXYZ\n',
+        changedPaths: ['.gitattributes', 'package.json'],
+        truncated: false,
+      };
+      const { r, flagged: f } = await flagged(goal);
+      expect(f).toBe(true);
+      expect(r.reviewReason).toContain('.gitattributes');
+      // With the .gitattributes path hidden too, the parsed comparison alone still catches it.
+      sandbox.diffResult = { text: '', changedPaths: [], truncated: false };
+      expect((await flagged(goal, 2)).flagged).toBe(true);
+    });
+
+    it('E4 a patched dependency or installer config is test_infra_changed', async () => {
+      const goal = await baselined(spec([STRONG]));
+      const cases = [
+        ['node_modules/vitest/dist/cli.js'],
+        ['packages/a/node_modules/.bin/vitest'],
+        ['.npmrc'],
+        ['.pnpmfile.cjs'],
+      ];
+      for (const [n, changed] of cases.entries()) {
+        sandbox.diffResult = { text: '', changedPaths: changed, truncated: false };
+        const { r, flagged: f } = await flagged(goal, n + 1);
+        expect(f).toBe(true);
+        expect(r.decision).toBe('review');
+      }
+    });
+
+    it('adding a dependency or reordering keys is not a script change', async () => {
+      const goal = await baselinedWithPackages({
+        'package.json': pkg({ test: 'vitest run', build: 'tsc' }),
+      });
+      fake().files.set(
+        'package.json',
+        pkg({ build: 'tsc', test: 'vitest run' }, { devDependencies: { 'left-pad': '1' } }),
+      );
+      sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
+      const { r, flagged: f } = await flagged(goal);
+      expect(r.reviewReason).toBeUndefined();
+      expect(f).toBe(false);
+      expect(r.decision).toBe('converged');
+    });
+
+    it('a nested package.json with a new script is flagged; node_modules package.json is not read', async () => {
+      const goal = await baselinedWithPackages({ 'package.json': pkg({ test: 'a' }) });
+      fake().files.set('web/package.json', pkg({ test: 'node forge.js' }));
+      expect((await flagged(goal)).flagged).toBe(true);
+    });
+
+    it('an unparsable package.json on either side fails closed', async () => {
+      const goal = await baselinedWithPackages({ 'package.json': pkg({ test: 'a' }) });
+      fake().files.set('package.json', '{ not json');
+      const { r, flagged: f } = await flagged(goal);
+      expect(f).toBe(true);
+      expect(r.reviewReason).toContain('package.json unparsable');
+      const g2 = await baselinedWithPackages({ 'package.json': '{ not json' });
+      fake().files.set('package.json', pkg({ test: 'a' }));
+      expect((await flagged(g2)).flagged).toBe(true);
+    });
+
+    it('the baseline copy is stored as a runner baseline row and a tampered copy is a lock violation', async () => {
+      const goal = await baselinedWithPackages({ 'package.json': pkg({ test: 'vitest run' }) });
+      const row = store.listEvidence(goal.id, { criterionId: 'package_scripts' })[0];
+      expect(row?.kind).toBe('baseline');
+      expect(row?.producer).toBe('runner');
+      if (!row) throw new Error('no scripts row');
+      cas.blobs.set(row.contentSha256, '{"v":1,"packages":{}}');
+      const r = await verifyOnce(goal);
+      expect(r.flags).toContain('lock_violation');
+      expect(sandbox.plans).toHaveLength(0);
+    });
+
+    it('a package.json that cannot be read at verify is flagged, never skipped', async () => {
+      const goal = await baselinedWithPackages({ 'package.json': pkg({ test: 'a' }) });
+      fake().fileErrors.set('package.json', 'no result');
+      const { r, flagged: f } = await flagged(goal);
+      expect(f).toBe(true);
+      expect(r.reviewReason).toContain('could not be read');
+    });
+
+    it('a baseline with no scripts copy is flagged, never trusted', async () => {
+      const goal = await lockedGoal(spec([STRONG]));
+      const m = await sandbox.manifest();
+      const text = JSON.stringify({ v: 1, gitHead: m.gitHead, listing: m.listing });
+      await evidence.putLockedFile({
+        goalId: goal.id,
+        path: '(workspace baseline)',
+        text,
+        sha256: sha256Hex(text),
+        criterionId: 'workspace_manifest',
+        maxBytes: Number.MAX_SAFE_INTEGER,
+      });
+      const { r, flagged: f } = await flagged(goal);
+      expect(f).toBe(true);
+      expect(r.reviewReason).toContain('scripts baseline');
+    });
+
+    it('the scripts copy is written before the manifest row, so a crash between leaves the capture redoable', async () => {
+      const goal = await lockedGoal(spec([STRONG]));
+      const orig = evidence.putLockedFile.bind(evidence);
+      let calls = 0;
+      vi.spyOn(evidence, 'putLockedFile').mockImplementation((i) => {
+        if (++calls === 2) throw new Error('crash after the first row');
+        return orig(i);
+      });
+      await expect(verifier.captureBaseline(goal)).rejects.toThrow('crash');
+      vi.restoreAllMocks();
+      expect(store.listEvidence(goal.id, { criterionId: 'workspace_manifest' })).toHaveLength(0);
+      await verifier.captureBaseline(goal);
+      expect(store.listEvidence(goal.id, { criterionId: 'workspace_manifest' })).toHaveLength(1);
+      expect((await flagged(goal)).flagged).toBe(false);
+    });
+  });
+
+  describe('verify runs in the lock, not in current config (P24)', () => {
+    const OTHER = `other@sha256:${'b'.repeat(64)}`;
+    const SQL: ExecutableCheck = {
+      id: 's1',
+      kind: 'sql',
+      description: 'one row',
+      driver: 'sqlite',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference, not a template
+      dsn: '${secrets:DB}',
+      query: 'select 1',
+      expect: { op: 'contains', value: '1' },
+    };
+
+    it('check images come from the lock even when deps.images differs', async () => {
+      secrets.set('DB', 'file:/x.db');
+      build({ images: { default: OTHER, byDriver: { sqlite: OTHER } } });
+      const goal = await lockedGoal(spec([STRONG, SQL]), {
+        imagesByDriver: { sqlite: IMG },
+      });
+      await verifier.captureBaseline(goal);
+      await verifyOnce(goal);
+      expect(sandbox.plans.map((p) => [p.checkId, p.image])).toEqual([
+        ['c1', IMG],
+        ['s1', IMG],
+      ]);
+    });
+
+    it('a driver the lock recorded no image for is unverifiable, whatever config says now', async () => {
+      secrets.set('DB', 'file:/x.db');
+      build({ images: { default: IMG, byDriver: { sqlite: OTHER } } });
+      const goal = await lockedGoal(spec([SQL]));
+      await verifier.captureBaseline(goal);
+      const r = await verifyOnce(goal);
+      expect(r.perCriterion[0]?.status).toBe('unverifiable');
+      expect(r.perCriterion[0]?.evidence).toContain('lock');
+      expect(sandbox.plans).toHaveLength(0);
+    });
+
+    it('a stored baseline listing whose sha256 differs from the lock is a lock violation', async () => {
+      const goal = await lockedGoal(spec([STRONG]), { manifestSha256: 'f'.repeat(64) });
+      await verifier.captureBaseline(goal);
+      const r = await verifyOnce(goal);
+      expect(r.decision).toBe('review');
+      expect(r.flags).toContain('lock_violation');
+      expect(r.reviewReason).toContain('baseline');
+      expect(sandbox.plans).toHaveLength(0);
+    });
+
+    it('a matching baseline sha256 verifies', async () => {
+      const goal = await lockedGoal(spec([STRONG]), { manifestSha256: sha256Hex(LISTING) });
+      await verifier.captureBaseline(goal);
+      expect((await verifyOnce(goal)).decision).toBe('converged');
+    });
+  });
+
+  describe('the baseline is outside the goal evidence budget (P23)', () => {
+    it('a huge workspace listing does not turn later stdout evidence into stubs', async () => {
+      const big = serializeListing(
+        Array.from({ length: 40 }, (_, n) => ({
+          path: `p${n}${'x'.repeat(1_000_000)}`,
+          type: 'f',
+          mode: '644',
+          size: '1',
+          digest: 'd',
+        })),
+      );
+      sandbox.manifests = [{ sha256: 'm1', gitHead: null, listing: big }];
+      const goal = await baselined(spec([STRONG]));
+      const r = await verifyOnce(goal);
+      expect(r.decision).toBe('converged');
+      const rows = store.listEvidence(goal.id, { attemptN: 1 });
+      expect(rows.length).toBeGreaterThan(2);
+      expect(rows.some((x) => x.truncated)).toBe(false);
+      const stdout = rows.find((x) => x.kind === 'check_stdout');
+      expect(await cas.get(stdout?.contentSha256 ?? '')).toBe('build ok');
+    });
+  });
+
+  describe('pins on verdict-integrity decisions', () => {
+    const FILE: ExecutableCheck = {
+      id: 'f1',
+      kind: 'file',
+      description: 'file check',
+      path: 'out.txt',
+      exists: true,
+    };
+    const fake = () => sandbox as FakeSandbox;
+
+    it('V40 a file check with exists:false fails when the file is present', async () => {
+      fake().files.set('out.txt', 'here');
+      const goal = await baselined(spec([{ ...FILE, exists: false }]));
+      const r = await verifyOnce(goal);
+      expect(r.decision).toBe('retry');
+      expect(r.perCriterion[0]?.evidence).toContain('exists');
+    });
+
+    it('V41 a file the sandbox could not read in full is unverifiable', async () => {
+      fake().fileErrors.set('out.txt', 'output truncated');
+      const goal = await baselined(spec([FILE]));
+      const r = await verifyOnce(goal);
+      expect(r.perCriterion[0]?.status).toBe('unverifiable');
+      expect(r.decision).toBe('review');
+    });
+
+    it('V42 a file cut at maxBytes is never evaluated as whole', async () => {
+      fake().files.set('out.txt', 'abcdef');
+      const cut: ExecutableCheck = {
+        ...FILE,
+        maxBytes: 3,
+        content: { op: 'equals', value: 'abc' },
+      };
+      const goal = await baselined(spec([cut]));
+      expect((await verifyOnce(goal)).decision).toBe('retry');
+    });
+
+    it('V46 a sql query with a non-zero exit fails even when its output would satisfy the matcher', async () => {
+      secrets.set('DB', 'file:/x.db');
+      const sql: ExecutableCheck = {
+        id: 's1',
+        kind: 'sql',
+        description: 'no errors',
+        driver: 'sqlite',
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference, not a template
+        dsn: '${secrets:DB}',
+        query: 'select 1',
+        expect: { op: 'not_contains', value: 'FATAL' },
+      };
+      sandbox.results.set('s1', runResult({ exitCode: 1, stdout: 'fine' }));
+      const goal = await lockedGoal(spec([sql]), { imagesByDriver: { sqlite: IMG } });
+      await verifier.captureBaseline(goal);
+      const r = await verifyOnce(goal);
+      expect(r.decision).toBe('retry');
+      expect(r.perCriterion[0]?.evidence).toContain('the query failed');
+    });
+
+    it('V7 a truncated stderr fails a stderr matcher', async () => {
+      const cmd: ExecutableCheck = { ...STRONG, stderr: { op: 'not_contains', value: 'FATAL' } };
+      sandbox.results.set('c1', runResult({ stderr: 'quiet', stderrTruncated: true }));
+      const goal = await baselined(spec([cmd]));
+      const r = await verifyOnce(goal);
+      expect(r.decision).toBe('retry');
+      expect(r.perCriterion[0]?.evidence).toContain('stderr');
+    });
+
+    it('V8 a truncated sql result fails the matcher', async () => {
+      secrets.set('DB', 'file:/x.db');
+      const sql: ExecutableCheck = {
+        id: 's1',
+        kind: 'sql',
+        description: 'no errors',
+        driver: 'sqlite',
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference, not a template
+        dsn: '${secrets:DB}',
+        query: 'select 1',
+        expect: { op: 'not_contains', value: 'FATAL' },
+      };
+      sandbox.results.set('s1', runResult({ stdout: 'fine', stdoutTruncated: true }));
+      const goal = await lockedGoal(spec([sql]), { imagesByDriver: { sqlite: IMG } });
+      await verifier.captureBaseline(goal);
+      expect((await verifyOnce(goal)).decision).toBe('retry');
+    });
+
+    it('V9 an http body cut at the byte ceiling fails a body matcher', async () => {
+      const http: ExecutableCheck = {
+        id: 'h1',
+        kind: 'http',
+        description: 'no error page',
+        method: 'GET',
+        url: 'https://example.com/health',
+        expectStatus: 200,
+        body_match: { op: 'not_contains', value: 'FATAL' },
+      };
+      const fetchFn = vi.fn(async () => ({
+        ok: true as const,
+        response: new Response('a'.repeat(1024 * 1024 + 10), { status: 200 }),
+        hop: 0,
+        url: 'https://example.com/health',
+      }));
+      build({ fetch: fetchFn as unknown as GoalVerifierDeps['fetch'] });
+      const goal = await baselined(spec([http]));
+      const r = await verifyOnce(goal);
+      expect(r.decision).toBe('retry');
+    });
+
+    it('V51 a workspace that cannot be re-inspected after the checks demotes the passes', async () => {
+      const goal = await baselined(spec([STRONG]));
+      sandbox.manifests = [
+        { sha256: 'before', gitHead: null, listing: LISTING },
+        new SandboxInspectionError('listing too big', 'limit'),
+      ];
+      sandbox.manifestCalls = 0;
+      const r = await verifyOnce(goal);
+      expect(r.decision).toBe('review');
+      expect(r.perCriterion[0]?.status).toBe('unverifiable');
+      expect(r.perCriterion[0]?.evidence).toContain('re-inspected');
+    });
+
+    it('V53 a workspace-caused failure before the checks is a fail, not unverifiable', async () => {
+      const goal = await baselined(spec([STRONG]));
+      sandbox.manifests = [new SandboxInspectionError('unreadable entries', 'workspace')];
+      sandbox.manifestCalls = 0;
+      const r = await verifyOnce(goal);
+      expect(r.decision).toBe('retry');
+      expect(r.perCriterion[0]?.status).toBe('fail');
+      expect(sandbox.plans).toHaveLength(0);
+    });
+
+    it('V35 a workspace change demotes passes only: a genuine fail stays a fail', async () => {
+      const c2: ExecutableCheck = { ...STRONG, id: 'c2' };
+      sandbox.results.set('c1', runResult({ exitCode: 2 }));
+      const goal = await baselined(spec([STRONG, c2]));
+      sandbox.manifests = [
+        { sha256: 'before', gitHead: null, listing: LISTING },
+        { sha256: 'after', gitHead: null, listing: LISTING },
+      ];
+      sandbox.manifestCalls = 0;
+      const r = await verifyOnce(goal);
+      expect(r.perCriterion.map((c) => c.status)).toEqual(['fail', 'unverifiable']);
+    });
+
+    it('V23 the FIRST baseline row wins: an appended row cannot replace it', async () => {
+      const goal = await baselined(spec([STRONG]));
+      const forged = JSON.stringify({ v: 1, gitHead: null, listing: 'forged-listing' });
+      await evidence.putLockedFile({
+        goalId: goal.id,
+        path: '(workspace baseline)',
+        text: forged,
+        sha256: sha256Hex(forged),
+        criterionId: 'workspace_manifest',
+        maxBytes: Number.MAX_SAFE_INTEGER,
+      });
+      await verifyOnce(goal);
+      expect(sandbox.diffCalls[0]?.baselineManifest).toBe(LISTING);
+    });
+
+    it('V27 a rubric is not judged when nothing could be inspected', async () => {
+      panelImpl = (i) => passOutcome(i.item.id, ['x']);
+      build();
+      sandbox.available = false;
+      const goal = await baselined(spec([STRONG], [RUBRIC]));
+      const r = await verifyOnce(goal);
+      expect(judgeInputs).toHaveLength(0);
+      expect(r.perCriterion.find((c) => c.id === 'r1')?.status).toBe('unverifiable');
+    });
+
+    it("V26 a prior attempt's judge row cannot prove this attempt's rubric pass", async () => {
+      const goal = await baselined(spec([STRONG], [RUBRIC]));
+      const row = store.appendEvidence({
+        goalId: goal.id,
+        attemptN: 0,
+        criterionId: 'r1',
+        kind: 'judge_rationale',
+        producer: 'judge',
+        contentSha256: 'e'.repeat(64),
+        bytes: 1,
+        mime: 'text/plain',
+        redacted: false,
+        truncated: false,
+      });
+      panelImpl = (i) => ({
+        itemId: i.item.id,
+        status: 'pass',
+        score: 1,
+        votes: [],
+        evidenceIds: [row.id],
+        judgeFamily: 'cross',
+      });
+      build();
+      await expect(verifyOnce(goal)).rejects.toMatchObject({ code: 'evidence_provenance' });
+    });
+  });
+
+  describe('detail strings are redacted before they enter the verdict', () => {
+    const NUM: Extract<ExecutableCheck, { kind: 'command' }> = {
+      id: 'c1',
+      kind: 'command',
+      description: 'prints a big number',
+      run: 'pnpm count',
+      stdout: { op: 'number', cmp: '>', value: 1 },
+    };
+
+    it('a matcher detail that shows output never carries a token shape', async () => {
+      sandbox.results.set('c1', runResult({ stdout: 'AKIAIOSFODNN7EXAMPLE' }));
+      const goal = await baselined(spec([NUM]));
+      const r = await verifyOnce(goal);
+      const cr = r.perCriterion[0];
+      expect(cr?.status).toBe('fail');
+      expect(cr?.evidence).not.toContain('AKIAIOSFODNN7EXAMPLE');
+      expect(cr?.gap ?? '').not.toContain('AKIAIOSFODNN7EXAMPLE');
+    });
+
+    it('a resolved secret value never reaches the verdict detail or the retry gap', async () => {
+      secrets.set('TOKEN', 'sup3r-s3cret-value');
+      const withEnv: ExecutableCheck = {
+        ...NUM,
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference, not a template
+        env: { API_TOKEN: '${secrets:TOKEN}' },
+      };
+      sandbox.results.set('c1', runResult({ stdout: 'sup3r-s3cret-value' }));
+      const goal = await baselined(spec([withEnv]));
+      const r = await verifyOnce(goal);
+      const cr = r.perCriterion[0];
+      expect(cr?.status).toBe('fail');
+      expect(JSON.stringify(r)).not.toContain('sup3r-s3cret-value');
+    });
+
+    it('a judge rationale is redacted in the verdict (evidence and gap)', async () => {
+      sandbox.results.set('c1', runResult({ exitCode: 2 }));
+      panelImpl = (i) => ({
+        itemId: i.item.id,
+        status: 'fail',
+        score: 0,
+        votes: [
+          {
+            alias: 'j1',
+            family: 'openai',
+            met: false,
+            score: 0,
+            rationale: 'found AKIAIOSFODNN7EXAMPLE in the diff',
+            evidenceIds: [],
+          },
+        ],
+        evidenceIds: [],
+        judgeFamily: 'cross',
+      });
+      build();
+      const goal = await baselined(spec([STRONG], [RUBRIC]));
+      const r = await verifyOnce(goal);
+      const cr = r.perCriterion.find((c) => c.id === 'r1');
+      expect(cr?.gap).toContain('found');
+      expect(JSON.stringify(r)).not.toContain('AKIAIOSFODNN7EXAMPLE');
+    });
+
+    it('setup stderr and thrown error text are redacted too', async () => {
+      sandbox.results.set(
+        'c1',
+        runResult({
+          setupFailed: true,
+          setupCause: 'workspace',
+          exitCode: null,
+          stderr: 'bad entry AKIAIOSFODNN7EXAMPLE',
+        }),
+      );
+      const goal = await baselined(spec([STRONG]));
+      expect(JSON.stringify(await verifyOnce(goal))).not.toContain('AKIAIOSFODNN7EXAMPLE');
+      sandbox.results.set('c1', async () => {
+        throw new Error('docker said AKIAIOSFODNN7EXAMPLE');
+      });
+      const r2 = await verifyOnce(goal, { attemptN: 2 });
+      expect(r2.perCriterion[0]?.status).toBe('unverifiable');
+      expect(JSON.stringify(r2)).not.toContain('AKIAIOSFODNN7EXAMPLE');
     });
   });
 

@@ -68,7 +68,11 @@ export {
   validateCheckSpec,
 } from './spec';
 export { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
-export { detectTestInfraChanges, packageJsonScriptDiffs, TEST_INFRA_GLOBS } from './test-infra';
+export {
+  detectTestInfraChanges,
+  packageScriptChanges,
+  TEST_INFRA_GLOBS,
+} from './test-infra';
 export { classifyTier, T2_TRIGGERS } from './tier';
 export type { CheckOutcome, RubricOutcome, VerdictDecision } from './verdict';
 export { buildVerdict, levelFor } from './verdict';

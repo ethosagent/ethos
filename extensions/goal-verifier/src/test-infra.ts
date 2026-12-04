@@ -16,10 +16,18 @@ export const TEST_INFRA_GLOBS: readonly string[] = [
   '**/package.json',
   '**/go.mod',
   '**/*_test.go',
+  // Installer and tool configuration that can redirect or replace the test runner (P22).
+  '**/.npmrc',
+  '**/.yarnrc',
+  '**/.yarnrc.yml',
+  '**/.pnpmfile.cjs',
+  '**/pnpm-workspace.yaml',
+  '**/.gitattributes',
 ];
 
 const GO_TEST_GLOB = '**/*_test.go';
-const TEST_KEY = /test/i;
+/** Installed dependencies are code the check runs: any path with this segment is test infrastructure (P22). */
+const NODE_MODULES = 'node_modules';
 
 interface PathKey {
   /** Canonical path in original case; what reasons print. */
@@ -117,14 +125,20 @@ export function globMatches(glob: string, path: string): boolean {
 }
 
 /**
- * Limitations: changedPaths are expected from git (NFC on macOS); Windows
+ * A worker that changes installed dependencies (any `node_modules` path) or installer configuration
+ * (`.npmrc`, `.yarnrc*`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`, `.gitattributes`) fails with
+ * `test_infra_changed`: a patched test runner could forge a passing report. A check that needs new
+ * dependencies must install them in its own `run` command. Pinned by verifier.test.ts "E4".
+ *
+ * Limitations: changedPaths come from the content-hash listing (P20, NFC on macOS); Windows
  * trailing-dot/space names and 8.3 short names are not detected; toLowerCase
  * is not full Unicode case folding.
  */
 export function detectTestInfraChanges(i: {
   changedPaths: readonly string[];
   lockFiles: readonly string[];
-  packageJsonScriptDiffs: ReadonlyArray<{ path: string; keys: string[] }>;
+  /** Reasons from `packageScriptChanges`: the parsed package.json scripts compared with the baseline copy. */
+  packageScriptReasons?: readonly string[];
 }): string[] {
   const reasons = new Set<string>();
   const locked = new Set<string>();
@@ -148,81 +162,79 @@ export function detectTestInfraChanges(i: {
         reasons.add(`test infra changed: ${k.display} (${g.glob})`);
       }
     }
-  }
-  for (const d of i.packageJsonScriptDiffs) {
-    const k = toKey(d.path);
-    if (k === null) {
-      reasons.add(`non-canonical path: ${d.path}`);
-      continue;
-    }
-    const keys = [...new Set(d.keys.filter((x) => TEST_KEY.test(x)))].sort();
-    if (keys.length > 0) {
-      reasons.add(`package.json test script changed: ${k.display} (${keys.join(', ')})`);
+    if (k.segs.includes(NODE_MODULES)) {
+      reasons.add(`test infra changed: ${k.display} (${NODE_MODULES})`);
     }
   }
+  for (const r of i.packageScriptReasons ?? []) reasons.add(r);
   return [...reasons].sort();
 }
 
-const PACKAGE_JSON = /(^|\/)package\.json$/i;
-const KEY_LINE = /^[+-]\s*"([^"]+)"\s*:/;
+// ---- package.json scripts: parsed baseline vs parsed current, never diff text (decisions P22) ----
 
-/**
- * The `packageJsonScriptDiffs` input of `detectTestInfraChanges`, from what the sandbox hands the
- * verifier: the changed paths, the git diff text and the CURRENT content of each changed
- * package.json. There is no baseline copy of package.json, so it reads the diff:
- *  - a changed `"key":` line (added or removed) whose key mentions "test" counts when the key is
- *    a script of the current file, or was removed (a deleted `test` script);
- *  - a package.json with no block in the diff text (no git, or the text was cut) falls back to
- *    its current test scripts, fail-closed.
- * A dependency such as `"vitest": "^1"` is not a script, so adding one is not a script change.
- * Pinned by test-infra.test.ts "package.json script diffs".
- */
-export function packageJsonScriptDiffs(i: {
-  changedPaths: readonly string[];
-  diffText: string;
-  current: ReadonlyMap<string, string>;
-}): Array<{ path: string; keys: string[] }> {
-  const out: Array<{ path: string; keys: string[] }> = [];
-  for (const path of i.changedPaths) {
-    if (!PACKAGE_JSON.test(path)) continue;
-    const currentScripts = scriptKeys(i.current.get(path));
-    const block = diffBlock(i.diffText, path);
-    let keys: string[];
-    if (block === null) {
-      keys = currentScripts.filter((k) => TEST_KEY.test(k));
-    } else {
-      keys = [];
-      for (const line of block.split('\n')) {
-        if (line.startsWith('+++') || line.startsWith('---')) continue;
-        const m = KEY_LINE.exec(line);
-        const key = m?.[1];
-        if (key === undefined || !TEST_KEY.test(key)) continue;
-        if (line.startsWith('-') || currentScripts.includes(key)) keys.push(key);
-      }
-    }
-    if (keys.length > 0) out.push({ path, keys });
-  }
-  return out;
+/** Matches a package.json outside any node_modules (those are covered by the node_modules rule above). */
+export function isPackageJsonPath(path: string): boolean {
+  const k = toKey(path);
+  if (k === null) return false;
+  return k.segs[k.segs.length - 1] === 'package.json' && !k.segs.includes(NODE_MODULES);
 }
 
-function scriptKeys(text: string | undefined): string[] {
-  if (text === undefined) return [];
+/** `scripts` of one package.json, or 'unparsable' when the text is not JSON, not an object, or `scripts` is not an object. */
+export type PackageScripts = Record<string, unknown> | 'unparsable';
+
+export function parsePackageScripts(text: string): PackageScripts {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return [];
+    return 'unparsable';
   }
-  if (typeof parsed !== 'object' || parsed === null || !('scripts' in parsed)) return [];
-  const scripts = parsed.scripts;
-  return typeof scripts === 'object' && scripts !== null ? Object.keys(scripts) : [];
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return 'unparsable';
+  const scripts: unknown = 'scripts' in parsed ? parsed.scripts : undefined;
+  if (scripts === undefined) return {};
+  if (typeof scripts !== 'object' || scripts === null || Array.isArray(scripts))
+    return 'unparsable';
+  return { ...scripts };
 }
 
-/** The text of one file's section in a `git diff`, or null when it has none. */
-function diffBlock(diffText: string, path: string): string | null {
-  const head = `diff --git a/${path} b/${path}`;
-  const at = diffText.indexOf(head);
-  if (at === -1) return null;
-  const next = diffText.indexOf('\ndiff --git ', at + head.length);
-  return diffText.slice(at, next === -1 ? undefined : next);
+/** The baseline copy: every package.json (outside node_modules) at capture time, by path. A missing path had none. */
+export interface ScriptsSnapshot {
+  v: 1;
+  packages: Record<string, PackageScripts>;
+}
+
+const sortedEntries = (o: Record<string, unknown>): string =>
+  JSON.stringify(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
+/**
+ * Reasons for every package.json whose `scripts` differ from the baseline. `current` maps each path to
+ * its text, or to null when it is gone or could not be read. Fails closed: a parse failure on either
+ * side, or an unreadable file that existed at baseline, is a reason. An absent file counts as no
+ * scripts, so adding a package.json with scripts, or deleting one that had them, is a change.
+ * Adding a dependency leaves `scripts` unchanged and is not a reason.
+ * Pinned by test-infra.test.ts "package.json scripts" and verifier.test.ts E1-E4.
+ */
+export function packageScriptChanges(i: {
+  baseline: ScriptsSnapshot;
+  current: ReadonlyMap<string, string | null>;
+}): string[] {
+  const reasons: string[] = [];
+  const paths = new Set<string>([...Object.keys(i.baseline.packages), ...i.current.keys()]);
+  for (const path of paths) {
+    const k = toKey(path);
+    if (k === null) {
+      reasons.push(`non-canonical path: ${path}`);
+      continue;
+    }
+    const before = i.baseline.packages[path] ?? {};
+    const text = i.current.get(path);
+    const after: PackageScripts =
+      text === null || text === undefined ? {} : parsePackageScripts(text);
+    if (before === 'unparsable' || after === 'unparsable') {
+      reasons.push(`package.json unparsable: ${k.display}`);
+    } else if (sortedEntries(before) !== sortedEntries(after)) {
+      reasons.push(`package.json scripts changed: ${k.display}`);
+    }
+  }
+  return reasons;
 }
