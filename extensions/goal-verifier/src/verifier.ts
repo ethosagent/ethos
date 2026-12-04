@@ -99,11 +99,15 @@ import type {
 import { z } from 'zod';
 import { sha256Hex } from './canonical';
 import { SandboxInspectionError } from './docker-sandbox';
-import { type EvidenceStore, PACKAGE_SCRIPTS_BASELINE, WORKSPACE_BASELINE } from './evidence-store';
+import {
+  type EvidenceStore,
+  PACKAGE_MANIFESTS_BASELINE,
+  WORKSPACE_BASELINE,
+} from './evidence-store';
 import { runHttpCheck } from './http-check';
 import { type JUnitSummary, judgeTestReport, parseJUnit } from './junit';
 import { LockViolationError, verifyLock } from './lock';
-import { parseListing } from './manifest-listing';
+import { compareListings, parseListing } from './manifest-listing';
 import { evaluateMatcher } from './matcher';
 import type { JudgeInput, JudgePanel } from './panel';
 import { evaluateApproval } from './review-service';
@@ -117,6 +121,7 @@ import {
   type PackageSnapshot,
   packageManifestChanges,
   parsePackageManifest,
+  resolveLinkTarget,
 } from './test-infra';
 import { buildVerdict, type CheckOutcome, type RubricOutcome } from './verdict';
 
@@ -202,10 +207,8 @@ const BaselineSchema = z.object({
 
 const PackagesSchema = z.object({
   v: z.literal(2),
-  packages: z.record(
-    z.string(),
-    z.union([z.literal('unparsable'), z.record(z.string(), z.unknown())]),
-  ),
+  packages: z.record(z.string(), z.string()),
+  links: z.record(z.string(), z.string().nullable()).optional(),
 });
 
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
@@ -323,25 +326,35 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     // Every package.json (outside node_modules) as the runner read it, parsed now, compared at verify (P22, P27).
     // Written BEFORE the manifest row: the manifest row is the "captured" marker, so a crash between the two
     // leaves a goal whose capture is simply redone.
-    if (!baselineRow(goal.id, PACKAGE_SCRIPTS_BASELINE)) {
-      const paths = parseListing(m.listing)
-        .filter((e) => e.type === 'f' && isPackageJsonPath(e.path))
-        .map((e) => e.path);
-      const read = await readChunked(ws, paths, signal);
+    if (!baselineRow(goal.id, PACKAGE_MANIFESTS_BASELINE)) {
+      // A symlinked package.json is read through its target (the sandbox refuses to read a symlink itself);
+      // `links` remembers where, so an edit of the target at verify time is compared too.
+      const sources = new Map<string, string>();
+      const links: Record<string, string | null> = {};
+      for (const e of parseListing(m.listing)) {
+        if (!isPackageJsonPath(e.path)) continue;
+        if (e.type === 'f') sources.set(e.path, e.path);
+        else if (e.type === 'l') {
+          const target = resolveLinkTarget(e.path, e.digest);
+          links[e.path] = target;
+          if (target !== null) sources.set(e.path, target);
+        }
+      }
+      const read = await readChunked(ws, [...new Set(sources.values())], signal);
       const byPath = new Map(read.map((x) => [x.path, x]));
       const packages: Record<string, PackageManifest> = {};
-      for (const p of paths) {
-        const f = byPath.get(p);
+      for (const [p, from] of sources) {
+        const f = byPath.get(from);
         packages[p] =
           f !== undefined && 'content' in f ? parsePackageManifest(f.content) : 'unparsable';
       }
-      const manifests = JSON.stringify({ v: 2, packages });
+      const manifests = JSON.stringify({ v: 2, packages, links });
       await evidence.putLockedFile({
         goalId: goal.id,
         path: '(package.json manifests baseline)',
         text: manifests,
         sha256: sha256Hex(manifests),
-        criterionId: PACKAGE_SCRIPTS_BASELINE,
+        criterionId: PACKAGE_MANIFESTS_BASELINE,
         maxBytes: Number.MAX_SAFE_INTEGER,
       });
     }
@@ -381,7 +394,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
         gitHead: string | null;
         listing: string;
         /** Null when no package.json copy exists: verify then fails closed (test_infra_changed). */
-        scripts: PackageSnapshot | null;
+        manifests: PackageSnapshot | null;
       }
     | 'missing'
   > {
@@ -389,17 +402,17 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     if (!row) return 'missing';
     const parsed = BaselineSchema.safeParse(await readBaselineJson(row, 'workspace baseline'));
     if (!parsed.success) throw new LockViolationError('workspace baseline has the wrong shape');
-    const scriptsRow = baselineRow(goalId, PACKAGE_SCRIPTS_BASELINE);
-    let scripts: PackageSnapshot | null = null;
-    if (scriptsRow) {
+    const manifestsRow = baselineRow(goalId, PACKAGE_MANIFESTS_BASELINE);
+    let manifests: PackageSnapshot | null = null;
+    if (manifestsRow) {
       const s = PackagesSchema.safeParse(
-        await readBaselineJson(scriptsRow, 'package.json manifests baseline'),
+        await readBaselineJson(manifestsRow, 'package.json manifests baseline'),
       );
       if (!s.success)
         throw new LockViolationError('package.json manifests baseline has the wrong shape');
-      scripts = s.data;
+      manifests = s.data;
     }
-    return { gitHead: parsed.data.gitHead, listing: parsed.data.listing, scripts };
+    return { gitHead: parsed.data.gitHead, listing: parsed.data.listing, manifests };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -473,16 +486,18 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     if (lock.payload.goalTextSha256 !== sha256Hex(goal.goalText)) {
       throw new LockViolationError('goal text differs from the text the checks were locked for');
     }
+    // P24: the lock must record the sha256 of the baseline listing (wiring `buildLock` always writes one);
+    // anything else is a hand-written or damaged lock.
+    const lockedListingSha = lock.payload.baseline.manifestSha256;
+    if (!SHA256_HEX.test(lockedListingSha)) {
+      throw new LockViolationError('the lock records no sha256 for the workspace baseline listing');
+    }
     const lockedRows = store
       .listEvidence(goal.id)
       .filter((r) => r.kind === 'baseline' && r.criterionId === null && r.purgedAt === null);
     const baseline = await readBaseline(goal.id);
-    // P24: the stored listing must be the one the lock recorded. A placeholder that is not a sha256 hex
-    // string is "not recorded" (what review-service writes there is decided in D4).
-    const lockedListingSha = lock.payload.baseline.manifestSha256;
     if (
       baseline !== 'missing' &&
-      SHA256_HEX.test(lockedListingSha) &&
       sha256Hex(baseline.listing).toLowerCase() !== lockedListingSha.toLowerCase()
     ) {
       throw new LockViolationError('workspace baseline listing differs from the lock');
@@ -542,13 +557,16 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     }
 
     // 3. the checks, one at a time (they may share external state)
+    let afterListing: string | null = null;
     if (proceed) {
       for (const c of spec.checks) {
         results.set(c.id, await runCheck(ctx, c, ws, lockedRows));
       }
       // 2b. manifest after: a worker process still writing makes every result unreliable
       try {
-        const after = (await sandbox.manifest(ws, ctx.signal)).sha256;
+        const afterManifest = await sandbox.manifest(ws, ctx.signal);
+        afterListing = afterManifest.listing;
+        const after = afterManifest.sha256;
         if (beforeSha !== null && after !== beforeSha) {
           demote('unverifiable', 'workspace changed during verification');
         }
@@ -576,7 +594,22 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
             ctx.signal,
           );
           await put(ctx, 'diff', 'runner', null, d.text, 'text/x-diff');
-          infra = await testInfraReasons(ctx, ws, d.changedPaths, baseline.scripts);
+          // The diff takes a fresh listing after the checks ran. Everything the after-manifest showed as
+          // changed must still be listed, or a process that outlived the checks reverted the infra edits
+          // the checks ran against (decisions P25 amendment 3).
+          if (afterListing !== null) {
+            const listed = new Set(d.changedPaths);
+            const hidden = compareListings(baseline.listing, afterListing).filter(
+              (x) => !listed.has(x.path),
+            );
+            if (hidden.length > 0) {
+              demote(
+                'unverifiable',
+                `workspace changed during verification: ${hidden.length} change(s) seen after the checks are gone from the diff listing`,
+              );
+            }
+          }
+          infra = await testInfraReasons(ctx, ws, d.changedPaths, baseline.manifests);
           if (infra.length > 0) flags.push('test_infra_changed');
         } catch (err) {
           const cause = causeOf(err);
@@ -675,16 +708,31 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
   ): Promise<string[]> {
     if (snapshot === null) return ['package.json manifests baseline is missing'];
     const paths = [...new Set(changedPaths.filter(isPackageJsonPath))];
-    const current = new Map<string, string | null>();
     const reasons: string[] = [];
-    if (paths.length > 0) {
-      const byPath = new Map((await readChunked(ws, paths, ctx.signal)).map((x) => [x.path, x]));
-      for (const p of paths) {
-        const f = byPath.get(p);
-        if (f !== undefined && 'content' in f) current.set(p, f.content);
-        else if (f !== undefined && f.error === 'missing') current.set(p, null);
-        else reasons.push(`package.json could not be read: ${p}`);
+    // Symlinked package.json: an edit of the target changes the manifest the link stands for.
+    const changedKeys = new Set(
+      changedPaths.map((p) => resolveLinkTarget('package.json', p)?.toLowerCase()),
+    );
+    const viaLink = new Map<string, string>();
+    for (const [link, target] of Object.entries(snapshot.links ?? {})) {
+      if (target === null) {
+        reasons.push(`package.json symlink target cannot be followed: ${link}`);
+      } else if (!paths.includes(link) && changedKeys.has(target.toLowerCase())) {
+        viaLink.set(link, target);
       }
+    }
+    const toRead = [...new Set([...paths, ...viaLink.values()])];
+    const current = new Map<string, string | null>();
+    if (toRead.length > 0) {
+      const byPath = new Map((await readChunked(ws, toRead, ctx.signal)).map((x) => [x.path, x]));
+      const note = (name: string, from: string) => {
+        const f = byPath.get(from);
+        if (f !== undefined && 'content' in f) current.set(name, f.content);
+        else if (f !== undefined && f.error === 'missing') current.set(name, null);
+        else reasons.push(`package.json could not be read: ${name}`);
+      };
+      for (const p of paths) note(p, p);
+      for (const [link, target] of viaLink) note(link, target);
     }
     return [...reasons, ...packageManifestChanges({ baseline: snapshot, current })];
   }
@@ -1006,6 +1054,10 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
         // from exit codes and the tar entry type, never worker text: P26). workspace or no cause is the
         // check's own doing.
         if (r.junit === null) {
+          // A failing exit is a definite fail whatever the report says (P25 amendment 2); only a clean exit
+          // with a report we could not fetch is the verifier's own problem.
+          if (r.exitCode !== 0)
+            return failed(c, `exit code ${r.exitCode}; the junit report is missing`, rows);
           if (r.junitCause === 'infra' || r.junitCause === 'limit') {
             return unverifiable(c, `the junit report could not be read (${r.junitCause})`, ids);
           }

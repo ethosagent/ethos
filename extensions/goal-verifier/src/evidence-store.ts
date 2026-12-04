@@ -68,8 +68,8 @@ export const EVIDENCE_GOAL_CAP = 32 * 1024 * 1024;
 export const EVIDENCE_BASELINE_CAP = 256 * 1024 * 1024;
 /** `criterionId` of the `baseline` row holding the pre-work workspace listing (verifier.ts `captureBaseline`). */
 export const WORKSPACE_BASELINE = 'workspace_manifest';
-/** `criterionId` of the `baseline` row holding every package.json's parsed `scripts` at baseline time (P22). */
-export const PACKAGE_SCRIPTS_BASELINE = 'package_scripts';
+/** `criterionId` of the `baseline` row holding every package.json's parsed manifest, minus the metadata allowlist, at baseline time (P22, P27). */
+export const PACKAGE_MANIFESTS_BASELINE = 'package_manifests';
 
 /** `ContentStore` is frozen at four methods; deletion is the concrete `FsContentStore.remove` (cas-fs). */
 export type EvidenceBlobStore = ContentStore & { remove(hash: string): Promise<void> };

@@ -6,6 +6,7 @@ import {
   type PackageManifest,
   packageManifestChanges,
   parsePackageManifest,
+  resolveLinkTarget,
   TEST_INFRA_GLOBS,
   TEST_INFRA_SEGMENTS,
 } from '../test-infra';
@@ -59,8 +60,15 @@ describe('detectTestInfraChanges', () => {
     ]) {
       expect(TEST_INFRA_GLOBS).toContain(g);
     }
-    expect(TEST_INFRA_GLOBS).toHaveLength(43);
-    expect(TEST_INFRA_SEGMENTS).toEqual(['node_modules', '.yarn', 'vendor', 'site-packages']);
+    expect(TEST_INFRA_GLOBS).toHaveLength(48);
+    expect(TEST_INFRA_SEGMENTS).toEqual([
+      'node_modules',
+      '.yarn',
+      'vendor',
+      'site-packages',
+      'dist-packages',
+      '__pycache__',
+    ]);
   });
   it('R6 conftest added', () => {
     expect(detect(['tests/conftest.py'])).toEqual([
@@ -120,6 +128,12 @@ describe('detectTestInfraChanges', () => {
     ['pkg/evil.pth', '**/*.pth'],
     ['sitecustomize.py', '**/sitecustomize.py'],
     ['x/usercustomize.py', '**/usercustomize.py'],
+    ['requirements.txt', '**/requirements*.txt'],
+    ['api/requirements-dev.txt', '**/requirements*.txt'],
+    ['Pipfile', '**/Pipfile'],
+    ['.pnp.js', '**/.pnp.js'],
+    ['ava.config.mjs', '**/ava.config.*'],
+    ['.swcrc', '**/.swcrc'],
   ])('P27 %s matches %s', (path, glob) => {
     expect(TEST_INFRA_GLOBS).toContain(glob);
     expect(detect([path])).toEqual([`test infra changed: ${path} (${glob})`]);
@@ -129,6 +143,8 @@ describe('detectTestInfraChanges', () => {
     ['sub/.yarn/cache/x.zip', '.yarn'],
     ['vendor/github.com/a/b.go', 'vendor'],
     ['.venv/lib/python3.12/site-packages/pytest/__init__.py', 'site-packages'],
+    ['usr/lib/python3/dist-packages/x.py', 'dist-packages'],
+    ['tests/__pycache__/a.cpython-312.pyc', '__pycache__'],
   ])('P27 %s is flagged by the %s segment rule', (path, seg) => {
     expect(detect([path])).toEqual([`test infra changed: ${path} (${seg})`]);
   });
@@ -198,9 +214,20 @@ describe('.git paths in changedPaths', () => {
 describe('package.json whole manifest (P22, P27: parsed baseline vs parsed current)', () => {
   const pkg = (scripts: unknown, extra: Record<string, unknown> = {}) =>
     JSON.stringify({ name: 'x', scripts, ...extra });
-  const snap = (packages: Record<string, PackageManifest>) => ({ v: 2 as const, packages });
-  const changes = (base: Record<string, PackageManifest>, cur: Record<string, string | null>) =>
-    packageManifestChanges({ baseline: snap(base), current: new Map(Object.entries(cur)) });
+  /** Baselines are written as plain objects and stored the way capture stores them: parsed, canonical text. */
+  const snap = (packages: Record<string, Record<string, unknown> | 'unparsable'>) => ({
+    v: 2 as const,
+    packages: Object.fromEntries(
+      Object.entries(packages).map(([k, v]): [string, PackageManifest] => [
+        k,
+        v === 'unparsable' ? v : parsePackageManifest(JSON.stringify(v)),
+      ]),
+    ),
+  });
+  const changes = (
+    base: Record<string, Record<string, unknown> | 'unparsable'>,
+    cur: Record<string, string | null>,
+  ) => packageManifestChanges({ baseline: snap(base), current: new Map(Object.entries(cur)) });
 
   it('parsePackageManifest drops exactly the metadata allowlist', () => {
     const meta = {
@@ -215,14 +242,19 @@ describe('package.json whole manifest (P22, P27: parsed baseline vs parsed curre
       homepage: 'h',
       bugs: 'b',
       funding: 'f',
-      publishConfig: {},
       private: true,
     };
-    expect(parsePackageManifest(JSON.stringify(meta))).toEqual({});
-    expect(parsePackageManifest(pkg({ test: 'x' }, { version: '2' }))).toEqual({
-      scripts: { test: 'x' },
-    });
-    expect(parsePackageManifest('{"name":"x","type":"module"}')).toEqual({ type: 'module' });
+    expect(parsePackageManifest(JSON.stringify(meta))).toBe('{}');
+    expect(parsePackageManifest(pkg({ test: 'x' }, { version: '2' }))).toBe(
+      '{"scripts":{"test":"x"}}',
+    );
+    expect(parsePackageManifest('{"name":"x","type":"module"}')).toBe('{"type":"module"}');
+    // publishConfig.directory can redirect workspace links: not metadata
+    expect(parsePackageManifest('{"publishConfig":{"directory":"d"}}')).toBe(
+      '{"publishConfig":{"directory":"d"}}',
+    );
+    // a __proto__ key is an ordinary key
+    expect(parsePackageManifest('{"__proto__":{"a":1}}')).toBe('{"__proto__":{"a":1}}');
     expect(parsePackageManifest('{nope')).toBe('unparsable');
     expect(parsePackageManifest('[]')).toBe('unparsable');
     expect(parsePackageManifest('null')).toBe('unparsable');
@@ -286,6 +318,25 @@ describe('package.json whole manifest (P22, P27: parsed baseline vs parsed curre
     expect(
       changes({ 'package.json': 'unparsable' }, { 'package.json': pkg({ test: 'a' }) }),
     ).toEqual(['package.json unparsable: package.json']);
+  });
+  it('a __proto__ key in an unchanged manifest is not a change', () => {
+    expect(
+      packageManifestChanges({
+        baseline: {
+          v: 2,
+          packages: { 'package.json': parsePackageManifest('{"__proto__":{"a":1}}') },
+        },
+        current: new Map([['package.json', '{"__proto__": {"a": 1}}']]),
+      }),
+    ).toEqual([]);
+  });
+  it('resolveLinkTarget follows a relative target and refuses absolute or escaping ones', () => {
+    expect(resolveLinkTarget('package.json', 'shared/base.json')).toBe('shared/base.json');
+    expect(resolveLinkTarget('web/package.json', '../shared/base.json')).toBe('shared/base.json');
+    expect(resolveLinkTarget('web/package.json', 'base.json')).toBe('web/base.json');
+    expect(resolveLinkTarget('package.json', '/etc/x')).toBeNull();
+    expect(resolveLinkTarget('package.json', '../x')).toBeNull();
+    expect(resolveLinkTarget('package.json', '')).toBeNull();
   });
   it('a non-canonical path fails closed', () => {
     expect(changes({}, { '/abs/package.json': pkg({ test: 'x' }) })).toEqual([

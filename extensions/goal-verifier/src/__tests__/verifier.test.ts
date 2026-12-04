@@ -1114,7 +1114,7 @@ describe('createGoalVerifier', () => {
       const baselineReads = fake().readCalls.length;
       expect(baselineReads).toBeGreaterThanOrEqual(3);
       expect(fake().readCalls.every((c) => c.length <= 100)).toBe(true);
-      const snap = store.listEvidence(goal.id, { criterionId: 'package_scripts' })[0];
+      const snap = store.listEvidence(goal.id, { criterionId: 'package_manifests' })[0];
       if (!snap) throw new Error('no scripts row');
       const stored = await evidence.read(snap, { operator: true });
       if (!('text' in stored)) throw new Error('scripts row refused');
@@ -1172,12 +1172,12 @@ describe('createGoalVerifier', () => {
       ];
       fake().files.set('package.json', pkg({ test: 'vitest run' }));
       const goal = await baselined(spec([STRONG]));
-      const row = store.listEvidence(goal.id, { criterionId: 'package_scripts' })[0];
+      const row = store.listEvidence(goal.id, { criterionId: 'package_manifests' })[0];
       if (!row) throw new Error('no scripts row');
       const text = await evidence.read(row, { operator: true });
-      expect('text' in text && JSON.parse(text.text).packages['package.json']).toEqual({
-        scripts: { test: 'vitest run' },
-      });
+      expect('text' in text && JSON.parse(text.text).packages['package.json']).toBe(
+        '{"scripts":{"test":"vitest run"}}',
+      );
       fake().files.set('package.json', pkg({ test: 'node forge.js' }));
       sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
       expect((await flagged(goal)).flagged).toBe(true);
@@ -1196,7 +1196,7 @@ describe('createGoalVerifier', () => {
       fake().files.set('package.json', pkg({ test: 'vitest run' }));
       fake().fileErrors.set('package.json', 'no result');
       const goal = await baselined(spec([STRONG]));
-      const row = store.listEvidence(goal.id, { criterionId: 'package_scripts' })[0];
+      const row = store.listEvidence(goal.id, { criterionId: 'package_manifests' })[0];
       if (!row) throw new Error('no scripts row');
       const text = await evidence.read(row, { operator: true });
       expect('text' in text && JSON.parse(text.text).packages['package.json']).toBe('unparsable');
@@ -1223,7 +1223,7 @@ describe('createGoalVerifier', () => {
 
     it('the baseline copy is stored as a runner baseline row and a tampered copy is a lock violation', async () => {
       const goal = await baselinedWithPackages({ 'package.json': pkg({ test: 'vitest run' }) });
-      const row = store.listEvidence(goal.id, { criterionId: 'package_scripts' })[0];
+      const row = store.listEvidence(goal.id, { criterionId: 'package_manifests' })[0];
       expect(row?.kind).toBe('baseline');
       expect(row?.producer).toBe('runner');
       if (!row) throw new Error('no scripts row');
@@ -1241,7 +1241,7 @@ describe('createGoalVerifier', () => {
         path: '(package.json scripts baseline)',
         text: bad,
         sha256: sha256Hex(bad),
-        criterionId: 'package_scripts',
+        criterionId: 'package_manifests',
         maxBytes: Number.MAX_SAFE_INTEGER,
       });
       await verifier.captureBaseline(goal);
@@ -1562,6 +1562,238 @@ describe('createGoalVerifier', () => {
       });
       build();
       await expect(verifyOnce(goal)).rejects.toMatchObject({ code: 'evidence_provenance' });
+    });
+  });
+
+  describe('D3 fix round 3', () => {
+    const fake = () => sandbox as FakeSandbox;
+    const ent = (path: string, type = 'f', digest = 'd') => ({
+      path,
+      type,
+      mode: '644',
+      size: '1',
+      digest,
+    });
+    const pk = (scripts: unknown, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ scripts, ...extra });
+    const isFlagged = (r: { flags?: readonly string[] }) =>
+      (r.flags ?? []).includes('test_infra_changed');
+
+    // Item 1 (P25 amendment 2): a failing exit wins over any report cause.
+    it.each([
+      [1, 'limit'],
+      [1, 'infra'],
+      [2, 'limit'],
+      [137, 'infra'],
+    ] as const)(
+      'R3-1 exit %s with a null report and junitCause %s is a FAIL',
+      async (code, cause) => {
+        sandbox.results.set('t1', runResult({ junit: null, junitCause: cause, exitCode: code }));
+        const goal = await baselined(spec([TEST]));
+        const r = await verifyOnce(goal);
+        expect(r.perCriterion[0]?.status).toBe('fail');
+        expect(r.perCriterion[0]?.evidence).toContain(`exit code ${code}`);
+        expect(r.decision).toBe('retry');
+      },
+    );
+
+    // Item 2a: a package.json that is a symlink at baseline.
+    describe('symlinked package.json at baseline', () => {
+      const withLink = async (target: string) => {
+        sandbox.manifests = [
+          {
+            sha256: 'm1',
+            gitHead: null,
+            listing: serializeListing([ent('package.json', 'l', target), ent('shared/base.json')]),
+          },
+        ];
+        fake().files.set('shared/base.json', pk({ test: 'vitest run' }));
+        fake().fileErrors.set('package.json', 'symlink'); // the real readFiles refuses a symlink
+        return baselined(spec([STRONG]));
+      };
+      it('R3-2 editing the target is flagged', async () => {
+        const goal = await withLink('shared/base.json');
+        fake().files.set('shared/base.json', pk({ test: 'node forge.js' }));
+        sandbox.diffResult = { text: '', changedPaths: ['shared/base.json'], truncated: false };
+        const r = await verifyOnce(goal);
+        expect(isFlagged(r)).toBe(true);
+        expect(r.reviewReason).toContain('package.json changed: package.json');
+      });
+      it('R3-2 an unrelated edit, or a metadata-only target edit, is clean', async () => {
+        const goal = await withLink('shared/base.json');
+        fake().files.set('shared/base.json', pk({ test: 'vitest run' }, { version: '9' }));
+        sandbox.diffResult = {
+          text: '',
+          changedPaths: ['shared/base.json', 'src/a.ts'],
+          truncated: false,
+        };
+        const r = await verifyOnce(goal);
+        expect(isFlagged(r)).toBe(false);
+        expect(r.decision).toBe('converged');
+      });
+      it('R3-2 a relative target is resolved against the link directory', async () => {
+        sandbox.manifests = [
+          {
+            sha256: 'm1',
+            gitHead: null,
+            listing: serializeListing([
+              ent('web/package.json', 'l', '../shared/base.json'),
+              ent('shared/base.json'),
+            ]),
+          },
+        ];
+        fake().files.set('shared/base.json', pk({ test: 'a' }));
+        const goal = await baselined(spec([STRONG]));
+        fake().files.set('shared/base.json', pk({ test: 'b' }));
+        sandbox.diffResult = { text: '', changedPaths: ['shared/base.json'], truncated: false };
+        expect(isFlagged(await verifyOnce(goal))).toBe(true);
+      });
+      it.each([['/etc/shared.json'], ['../../outside.json']])(
+        'R3-2 a target that cannot be followed (%s) is flagged, fail closed',
+        async (target) => {
+          const goal = await withLink(target);
+          sandbox.diffResult = { text: '', changedPaths: ['src/a.ts'], truncated: false };
+          const r = await verifyOnce(goal);
+          expect(isFlagged(r)).toBe(true);
+          expect(r.reviewReason).toContain('symlink');
+        },
+      );
+      it('R3-2 retargeting the link itself is flagged', async () => {
+        const goal = await withLink('shared/base.json');
+        sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
+        expect(isFlagged(await verifyOnce(goal))).toBe(true);
+      });
+    });
+
+    // Item 2b: the diff listing must not hide what the checks ran against.
+    describe('diff listing stability', () => {
+      const CHANGED = serializeListing([ent('x', 'f', 'other-digest')]);
+      const moved = async (changedPaths: string[]) => {
+        sandbox.manifests = [
+          { sha256: 'm1', gitHead: null, listing: LISTING },
+          { sha256: 'm1', gitHead: null, listing: LISTING },
+          { sha256: 'm1', gitHead: null, listing: CHANGED },
+        ];
+        sandbox.diffResult = { text: '', changedPaths, truncated: false };
+        const goal = await baselined(spec([STRONG]));
+        return verifyOnce(goal);
+      };
+      it('R3-3 a change the after-manifest saw but the diff listing lost is unverifiable', async () => {
+        const r = await moved([]);
+        expect(r.decision).toBe('review');
+        expect(r.perCriterion[0]?.status).toBe('unverifiable');
+        expect(r.perCriterion[0]?.evidence).toContain('workspace changed');
+      });
+      it('R3-3 the diff listing agreeing with the after-manifest verifies', async () => {
+        const r = await moved(['x']);
+        expect(r.decision).toBe('converged');
+      });
+    });
+
+    // Item 4: publishConfig is no longer metadata.
+    it('R3-4 a publishConfig edit is flagged', async () => {
+      sandbox.manifests = [
+        { sha256: 'm1', gitHead: null, listing: serializeListing([ent('package.json')]) },
+      ];
+      fake().files.set('package.json', pk({}, { publishConfig: { directory: 'a' } }));
+      const goal = await baselined(spec([STRONG]));
+      fake().files.set('package.json', pk({}, { publishConfig: { directory: 'dist' } }));
+      sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
+      expect(isFlagged(await verifyOnce(goal))).toBe(true);
+    });
+
+    // Item 5: X13, more than 100 changed package.json at verify time are read in chunks.
+    it('R3-5 X13 120 changed package.json files are re-read in chunks of at most 100', async () => {
+      const paths = Array.from({ length: 120 }, (_v, n) => `p${n}/package.json`);
+      sandbox.manifests = [
+        { sha256: 'm1', gitHead: null, listing: serializeListing(paths.map((p) => ent(p))) },
+      ];
+      for (const p of paths) fake().files.set(p, pk({ test: 'a' }));
+      const goal = await baselined(spec([STRONG]));
+      const before = fake().readCalls.length;
+      for (const p of paths) fake().files.set(p, pk({ test: 'b' }));
+      sandbox.diffResult = { text: '', changedPaths: paths, truncated: false };
+      const r = await verifyOnce(goal);
+      expect(isFlagged(r)).toBe(true);
+      const verifyCalls = fake().readCalls.slice(before);
+      expect(verifyCalls.length).toBeGreaterThanOrEqual(2);
+      expect(verifyCalls.every((c) => c.length <= 100)).toBe(true);
+      expect(verifyCalls.flat()).toHaveLength(120);
+    });
+
+    // Item 6: __proto__ keys never false-flag.
+    it('R3-6 an unchanged manifest with a __proto__ key is not flagged', async () => {
+      sandbox.manifests = [
+        { sha256: 'm1', gitHead: null, listing: serializeListing([ent('package.json')]) },
+      ];
+      fake().files.set('package.json', '{"__proto__": {"a": 1}, "scripts": {"test": "x"}}');
+      const goal = await baselined(spec([STRONG]));
+      fake().files.set('package.json', '{"__proto__": {"a": 1},  "scripts": {"test": "x"}}');
+      sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
+      const r = await verifyOnce(goal);
+      expect(isFlagged(r)).toBe(false);
+      expect(r.decision).toBe('converged');
+    });
+
+    // Item 7 (folded in from D4): a lock without a real baseline sha is a lock violation.
+    it.each([['m'], [''], ['f'.repeat(63)]])(
+      'R3-7 a non-hex lock baseline sha (%j) is a lock violation',
+      async (sha) => {
+        const goal = await lockedGoal(spec([STRONG]), { manifestSha256: sha });
+        await verifier.captureBaseline(goal);
+        const r = await verifyOnce(goal);
+        expect(r.decision).toBe('review');
+        expect(r.flags).toContain('lock_violation');
+        expect(sandbox.plans).toHaveLength(0);
+      },
+    );
+
+    it('R3-7 a non-hex lock sha is a violation even with no baseline captured', async () => {
+      const goal = await lockedGoal(spec([STRONG]), { manifestSha256: 'm' });
+      const r = await verifyOnce(goal);
+      expect(r.flags).toContain('lock_violation');
+      expect(r.reviewReason).toContain('sha256');
+    });
+
+    // Item 5: X10 and X11, secrets reach the final pass.
+    describe('secret union across checks', () => {
+      const NUMC: ExecutableCheck = {
+        id: 'c3',
+        kind: 'command',
+        description: 'prints a big number',
+        run: 'pnpm count',
+        stdout: { op: 'number', cmp: '>', value: 1 },
+      };
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: secret references, not templates
+      const ref = (name: string): Record<string, `${'$'}{secrets:${string}}`> => ({
+        T: `${'$'}{secrets:${name}}`,
+      });
+      it('R3-5 X10 two refs that sanitise to one label both stay scrubbed', async () => {
+        secrets.set('a.b', 'AAAA-secret-1');
+        secrets.set('a/b', 'BBBB-secret-2');
+        const c1: ExecutableCheck = { ...STRONG, id: 'c1', env: ref('a.b') };
+        const c2: ExecutableCheck = { ...STRONG, id: 'c2', env: ref('a/b') };
+        sandbox.results.set('c3', runResult({ stdout: 'x AAAA-secret-1 y BBBB-secret-2' }));
+        const goal = await baselined(spec([c1, c2, NUMC]));
+        const r = await verifyOnce(goal);
+        expect(r.perCriterion.find((c) => c.id === 'c3')?.status).toBe('fail');
+        const text = JSON.stringify(r);
+        expect(text).not.toContain('AAAA-secret-1');
+        expect(text).not.toContain('BBBB-secret-2');
+      });
+      it('R3-5 X11 a secret resolved by a check that then throws is still scrubbed', async () => {
+        secrets.set('TOKEN', 'sup3r-thrown-value');
+        const c1: ExecutableCheck = { ...STRONG, id: 'c1', env: ref('TOKEN') };
+        sandbox.results.set('c1', async () => {
+          throw new Error('docker went away');
+        });
+        sandbox.results.set('c3', runResult({ stdout: 'leak sup3r-thrown-value' }));
+        const goal = await baselined(spec([c1, NUMC]));
+        const r = await verifyOnce(goal);
+        expect(r.perCriterion.find((c) => c.id === 'c1')?.status).toBe('unverifiable');
+        expect(r.perCriterion.find((c) => c.id === 'c3')?.status).toBe('fail');
+        expect(JSON.stringify(r)).not.toContain('sup3r-thrown-value');
+      });
     });
   });
 

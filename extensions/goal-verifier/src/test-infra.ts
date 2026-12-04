@@ -49,18 +49,27 @@ export const TEST_INFRA_GLOBS: readonly string[] = [
   '**/*.pth',
   '**/sitecustomize.py',
   '**/usercustomize.py',
+  // Python requirement files and Pipfile (a pip install in `run` follows them like a lockfile), Yarn 2 PnP,
+  // ava and swc configuration the locked test loads.
+  '**/requirements*.txt',
+  '**/Pipfile',
+  '**/.pnp.js',
+  '**/ava.config.*',
+  '**/.swcrc',
 ];
 
 /**
  * Directory names that make everything under them test infrastructure, at any depth: installed
- * dependencies, the Yarn releases (the binary `yarn test` runs), a vendored Go module tree and a
- * Python environment (P22, P27).
+ * dependencies, the Yarn releases (the binary `yarn test` runs), a vendored Go module tree, Python
+ * environments and compiled bytecode (an unchecked-hash .pyc replaces the module it caches) (P22, P27).
  */
 export const TEST_INFRA_SEGMENTS: readonly string[] = [
   'node_modules',
   '.yarn',
   'vendor',
   'site-packages',
+  'dist-packages',
+  '__pycache__',
 ];
 
 const GO_TEST_GLOB = '**/*_test.go';
@@ -231,7 +240,10 @@ export function isPackageJsonPath(path: string): boolean {
 /**
  * Keys that do not change what a package runs. Everything else (scripts, jest, mocha, babel, config,
  * workspaces, any dependency field including `file:`/`link:`, overrides, resolutions, pnpm,
- * packageManager, type, exports, imports, bin, main) is compared (P27).
+ * packageManager, type, exports, imports, bin, main, publishConfig) is compared (P27).
+ * LIMITATION (no enforcer): `name` and `version` decide workspace linking (npm, yarn berry, pnpm
+ * `link-workspace-packages`), so an edit of them followed by an install inside `run` can redirect a
+ * dependency to another workspace package. They stay allowlisted because a version bump is routine.
  */
 const METADATA_KEYS: ReadonlySet<string> = new Set([
   'name',
@@ -245,28 +257,56 @@ const METADATA_KEYS: ReadonlySet<string> = new Set([
   'homepage',
   'bugs',
   'funding',
-  'publishConfig',
   'private',
 ]);
 
-/** One package.json minus the metadata allowlist, or 'unparsable' when the text is not a JSON object. */
-export type PackageManifest = Record<string, unknown> | 'unparsable';
+/**
+ * One package.json minus the metadata allowlist as key-sorted canonical JSON text (always starts with `{`),
+ * or 'unparsable' when the text is not a JSON object. Text, not an object, so a `__proto__` key survives
+ * the stored round trip and compares like any other key.
+ */
+export type PackageManifest = string;
+
+const UNPARSABLE = 'unparsable';
+const EMPTY_MANIFEST = '{}';
 
 export function parsePackageManifest(text: string): PackageManifest {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return 'unparsable';
+    return UNPARSABLE;
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return 'unparsable';
-  return Object.fromEntries(Object.entries(parsed).filter(([key]) => !METADATA_KEYS.has(key)));
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return UNPARSABLE;
+  return canonicalJson(
+    Object.fromEntries(Object.entries(parsed).filter(([key]) => !METADATA_KEYS.has(key))),
+  );
 }
 
 /** The baseline copy: every package.json (outside node_modules) at capture time, by path. A missing path had none. */
 export interface PackageSnapshot {
   v: 2;
   packages: Record<string, PackageManifest>;
+  /**
+   * package.json paths that were symlinks at capture, by the path their manifest was read from (the
+   * resolved target, see `resolveLinkTarget`), or null when the target cannot be followed. `packages`
+   * holds the target's manifest under the link path.
+   */
+  links?: Record<string, string | null>;
+}
+
+/**
+ * Where a symlink at `linkPath` with the listing digest `target` (the link's target string) points,
+ * as a canonical workspace-relative path; null for an absolute target, one that escapes the workspace
+ * or an empty one. Single-hop: a target that is itself a symlink is refused by `readFiles` and fails closed.
+ */
+export function resolveLinkTarget(linkPath: string, target: string): string | null {
+  if (target === '') return null;
+  const dir = linkPath.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
+  const k = toKey(
+    target.startsWith('/') ? target : [dir, target].filter((x) => x !== '').join('/'),
+  );
+  return k === null ? null : k.display;
 }
 
 /** JSON with object keys sorted at every depth, so key order is never a difference. */
@@ -298,11 +338,13 @@ export function packageManifestChanges(i: {
       reasons.push(`non-canonical path: ${path}`);
       continue;
     }
-    const before = i.baseline.packages[path] ?? {};
-    const after: PackageManifest = text === null ? {} : parsePackageManifest(text);
-    if (before === 'unparsable' || after === 'unparsable') {
+    const before = Object.hasOwn(i.baseline.packages, path)
+      ? (i.baseline.packages[path] as PackageManifest)
+      : EMPTY_MANIFEST;
+    const after: PackageManifest = text === null ? EMPTY_MANIFEST : parsePackageManifest(text);
+    if (before === UNPARSABLE || after === UNPARSABLE) {
       reasons.push(`package.json unparsable: ${k.display}`);
-    } else if (canonicalJson(before) !== canonicalJson(after)) {
+    } else if (before !== after) {
       reasons.push(`package.json changed: ${k.display}`);
     }
   }
