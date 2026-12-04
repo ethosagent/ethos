@@ -438,6 +438,12 @@ function analyzeSuite(run: AnalysisRunRow, suiteId: string, deps: AnalyzeDeps): 
     seed,
   );
 
+  // R17: only the scheduled runs (D11) are compared and alerted on; an ad hoc
+  // cli/api run (say, with --model) is scored but never writes an alert.
+  if (run.trigger !== 'nightly' && run.trigger !== 'weekly') {
+    return { suiteId, status: 'valid', scores, flaky, statusChanges, paired: null, alert: null };
+  }
+
   // D11: the baseline is the last valid weekly run of this suite before this one.
   const baseline =
     index >= 0
@@ -492,8 +498,9 @@ function analyzeSuite(run: AnalysisRunRow, suiteId: string, deps: AnalyzeDeps): 
 /**
  * Analyze a finished run, suite by suite (R11): an invalid suite gets no
  * status change and no alert. A weekly run updates task statuses (D10);
- * every valid suite with a weekly baseline is compared to it (D11) and an
- * alert row is written when the rule fires. Idempotent: the alert id is
+ * every valid suite of a nightly or weekly run (never cli/api, R17) with a
+ * weekly baseline is compared to it (D11) and an alert row is written when
+ * the rule fires. Idempotent: the alert id is
  * `<runId>--<suiteId>` and statuses are written only on a transition.
  * A run without per-suite verdicts in `summary_json` yields no suite.
  */

@@ -42,8 +42,11 @@ export interface SampleInput extends SampleSizeInput {
 }
 
 export interface SampleResult {
-  /** The per-personality sample size actually used (D11). */
-  size: number;
+  /**
+   * Per personality, the sample size actually used (D11): sized against its
+   * share of `budgetUsdLeft`, proportional to its eligible task count (R19).
+   */
+  sizeByPersonality: Record<string, number>;
   /** Sampled task ids, sorted. */
   taskIds: string[];
   byPersonality: Record<string, string[]>;
@@ -117,10 +120,11 @@ function allocate(
 /**
  * D11: a stratified random sample per personality, stratified by category and
  * proportional to it, over both splits, excluding retired and saturated
- * tasks. Deterministic in `seed`.
+ * tasks. Deterministic in `seed`. The run budget is split across the
+ * personalities by eligible task count before each is sized (R19), so the
+ * whole sample plans at most `budgetUsdLeft`.
  */
 export function sampleTasks(input: SampleInput): SampleResult {
-  const size = sampleSize(input);
   const eligible = input.tasks.filter((t) => {
     const status = input.statusOf(t.id);
     return status === undefined || !EXCLUDED.has(status);
@@ -136,11 +140,17 @@ export function sampleTasks(input: SampleInput): SampleResult {
   }
 
   const byPersonality: Record<string, string[]> = {};
+  const sizeByPersonality: Record<string, number> = {};
   const taskIds: string[] = [];
   const personalities = [...byPersonalityCategory.keys()].sort(codeUnitCompare);
   for (const personality of personalities) {
     const categories = byPersonalityCategory.get(personality) ?? new Map<string, string[]>();
     const available = [...categories.values()].reduce((sum, ids) => sum + ids.length, 0);
+    const size = sampleSize({
+      ...input,
+      budgetUsdLeft: (input.budgetUsdLeft * available) / eligible.length,
+    });
+    sizeByPersonality[personality] = Math.min(size, available);
     const sizes = new Map([...categories].map(([c, ids]) => [c, ids.length] as const));
     const seats = allocate(Math.min(size, available), sizes, `${input.seed}\0${personality}`);
     const picked: string[] = [];
@@ -166,5 +176,5 @@ export function sampleTasks(input: SampleInput): SampleResult {
     sentinels.sort(codeUnitCompare);
   }
 
-  return { size, taskIds, byPersonality, sentinels };
+  return { sizeByPersonality, taskIds, byPersonality, sentinels };
 }

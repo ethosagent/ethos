@@ -84,7 +84,7 @@ describe('nightlySeed', () => {
 describe('sampleTasks — stratification (D11)', () => {
   it('allocates proportionally to category size', () => {
     const result = sampleTasks(input());
-    expect(result.size).toBe(8);
+    expect(result.sizeByPersonality).toEqual({ engineer: 8 });
     expect(countBy(result.taskIds, categoryOfId)).toEqual({ a: 4, b: 2, c: 2 });
   });
 
@@ -108,8 +108,58 @@ describe('sampleTasks — stratification (D11)', () => {
 
   it('caps the sample by the budget', () => {
     const result = sampleTasks(input({ budgetUsdLeft: 3, p90CostPerTask: 1 }));
-    expect(result.size).toBe(3);
+    expect(result.sizeByPersonality).toEqual({ engineer: 3 });
     expect(result.taskIds).toHaveLength(3);
+  });
+});
+
+describe('sampleTasks — budget split across personalities (R19)', () => {
+  const cases: Array<{
+    name: string;
+    counts: [number, number, number];
+    budget: number;
+    want: Record<string, number>;
+  }> = [
+    {
+      name: 'equal banks share the budget equally',
+      counts: [10, 10, 10],
+      budget: 9,
+      want: { p0: 3, p1: 3, p2: 3 },
+    },
+    {
+      name: 'shares follow eligible task counts',
+      counts: [10, 5, 5],
+      budget: 8,
+      want: { p0: 4, p1: 2, p2: 2 },
+    },
+    { name: 'floors each share', counts: [4, 4, 4], budget: 10, want: { p0: 3, p1: 3, p2: 3 } },
+  ];
+  for (const c of cases) {
+    it(c.name, () => {
+      const tasks = c.counts.flatMap((n, i) => bank(`p${i}`, { a: n }));
+      const p90 = 1;
+      const result = sampleTasks(
+        input({ tasks, samplePerPersonality: 40, budgetUsdLeft: c.budget, p90CostPerTask: p90 }),
+      );
+      expect(result.sizeByPersonality).toEqual(c.want);
+      expect(countBy(result.taskIds, personalityOfId)).toEqual(c.want);
+      // The planned cost of the whole sample stays within the run budget.
+      expect(result.taskIds.length * p90).toBeLessThanOrEqual(c.budget);
+    });
+  }
+
+  it('excluded tasks do not earn a personality budget', () => {
+    const tasks = [...bank('p0', { a: 4 }), ...bank('p1', { a: 4 })];
+    const result = sampleTasks(
+      input({
+        tasks,
+        statusOf: (id) => (id.startsWith('p1/') ? 'saturated' : undefined),
+        samplePerPersonality: 40,
+        budgetUsdLeft: 4,
+        p90CostPerTask: 1,
+      }),
+    );
+    expect(result.sizeByPersonality).toEqual({ p0: 4 });
   });
 });
 

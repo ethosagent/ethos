@@ -413,6 +413,22 @@ describe('analyzeRun — regression alert (D11)', () => {
     expect(suite?.alert).toMatchObject({ severity: 'hard', baselineRunId: 'w1' });
   });
 
+  for (const trigger of ['cli', 'api'] as const) {
+    it(`an ad hoc ${trigger} run writes no alert, even at a ≥ 10-point drop (R17)`, () => {
+      const store = new FakeStore();
+      store.addRun('base', { startedAt: 1, suites: { [SUITE]: { tasks: tasks(10, 0) } } });
+      store.addRun('adhoc', {
+        trigger,
+        startedAt: 2,
+        suites: { [SUITE]: { tasks: tasks(10, 5), fp: fp({ model: 'model-b' }) } },
+      });
+      const suite = analyzeRun('adhoc', deps(store)).suites[0];
+      expect(suite?.alert).toBeNull();
+      expect(suite?.paired).toBeNull();
+      expect(store.alertRows).toEqual([]);
+    });
+  }
+
   it('no baseline, no alert', () => {
     const store = new FakeStore();
     store.addRun('night', {

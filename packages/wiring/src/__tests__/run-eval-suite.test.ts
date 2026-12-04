@@ -455,6 +455,52 @@ describe('runEvalSuite — nightly sample (D11, plan 02 F1)', () => {
   });
 });
 
+describe('runEvalSuite — flaky tasks leave the headline (D10, R14)', () => {
+  function seedStatus(taskId: string, status: 'flaky' | 'retired'): void {
+    const store = openStore();
+    try {
+      // Statuses are analyzeRun's to write; seeding the table directly stands in for it.
+      store.db
+        .prepare(
+          'INSERT INTO eval_task_status (task_id, status, reason, since, updated_at) VALUES (?, ?, ?, 0, 0)',
+        )
+        .run(taskId, status, 'seeded');
+    } finally {
+      store.close();
+    }
+  }
+
+  it('excludes a flaky task from pass@1 and lists it in its own column', async () => {
+    seedStatus('engineer/demo/t1', 'flaky');
+    const summary = await runEvalSuiteWith(config, spec({ split: 'all' }), env());
+    const [train, heldout, all] = summary.perSuite;
+    // t1 (the failing train task) is flaky: the headline is t0 alone for train.
+    expect(train).toMatchObject({
+      tasks: 1,
+      pass1: 1,
+      flakyTasks: 1,
+      flakyTaskIds: ['engineer/demo/t1'],
+    });
+    expect(heldout).toMatchObject({ tasks: 1, pass1: 1, flakyTasks: 0, flakyTaskIds: [] });
+    expect(all).toMatchObject({ tasks: 2, pass1: 1, flakyTaskIds: ['engineer/demo/t1'] });
+    const store = openStore();
+    try {
+      expect(JSON.parse(store.run(summary.runId)?.summaryJson ?? '{}').perSuite[0]).toMatchObject({
+        flakyTasks: 1,
+        flakyTaskIds: ['engineer/demo/t1'],
+      });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('excludes a retired task from the headline without listing it as flaky', async () => {
+    seedStatus('engineer/demo/t1', 'retired');
+    const summary = await runEvalSuiteWith(config, spec(), env());
+    expect(summary.perSuite[0]).toMatchObject({ tasks: 1, pass1: 1, flakyTasks: 0 });
+  });
+});
+
 describe('runEvalSuite — analyzeRun after the run (plan 02 F1)', () => {
   it('writes a regression alert against the last valid weekly run', async () => {
     const weekly = await runEvalSuiteWith(

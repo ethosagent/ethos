@@ -159,6 +159,8 @@ function attemptIdOf(runId: string, taskId: string, attempt: number): string {
  * D9 per suite: the spec's split, or train, held-out and combined for `all`.
  * Each entry carries its suite's own key and validity (R11), so another
  * suite's infra errors or version change never touch this suite's history.
+ * D10 (R14): flaky and retired tasks are left out of the headline; flaky ones
+ * are listed in `flakyTasks`/`flakyTaskIds`. Validity still counts every attempt.
  */
 function perSuiteScores(input: {
   suites: readonly ResolvedSuite[];
@@ -168,7 +170,32 @@ function perSuiteScores(input: {
   seed: string;
   runStatus: RunStatus;
   fingerprint: RunFingerprint;
+  statusOf: (taskId: string) => string | undefined;
 }): SuiteScore[] {
+  const statuses = new Map<string, string | undefined>();
+  const statusOf = (taskId: string) => {
+    if (!statuses.has(taskId)) statuses.set(taskId, input.statusOf(taskId));
+    return statuses.get(taskId);
+  };
+  const score = (
+    suiteId: string,
+    split: EvalSplit | 'all',
+    rows: ReturnType<SQLiteEvalStore['attempts']>,
+    meta: Pick<SuiteScore, 'fingerprintKey' | 'status'>,
+  ): SuiteScore => {
+    const flakyTaskIds = [
+      ...new Set(rows.filter((r) => statusOf(r.taskId) === 'flaky').map((r) => r.taskId)),
+    ].sort();
+    const headline = rows.filter((r) => {
+      const status = statusOf(r.taskId);
+      return status !== 'flaky' && status !== 'retired';
+    });
+    return {
+      ...scoreSuite(suiteId, split, headline, input.seed, meta),
+      flakyTasks: flakyTaskIds.length,
+      flakyTaskIds,
+    };
+  };
   const scores: SuiteScore[] = [];
   for (const suite of input.suites) {
     const own = input.rows.filter((r) => r.suiteId === suite.id);
@@ -181,22 +208,21 @@ function perSuiteScores(input: {
       }),
     };
     if (input.split !== 'all') {
-      scores.push(scoreSuite(suite.id, input.split, own, input.seed, meta));
+      scores.push(score(suite.id, input.split, own, meta));
       continue;
     }
     for (const part of ['train', 'heldout'] satisfies EvalSplit[]) {
       if (!suite.tasks.some((t) => t.split === part)) continue;
       scores.push(
-        scoreSuite(
+        score(
           suite.id,
           part,
           own.filter((r) => r.split === part),
-          input.seed,
           meta,
         ),
       );
     }
-    scores.push(scoreSuite(suite.id, 'all', own, input.seed, meta));
+    scores.push(score(suite.id, 'all', own, meta));
   }
   return scores;
 }
@@ -415,7 +441,7 @@ export async function runEvalSuiteWith(
         ),
         // D11: recently regressed tasks left out of the sample, shown unscored.
         ...(drawn !== undefined
-          ? { sampleSize: drawn.sample.size, sentinelTaskIds: drawn.sample.sentinels }
+          ? { sampleSizes: drawn.sample.sizeByPersonality, sentinelTaskIds: drawn.sample.sentinels }
           : {}),
       }),
       fingerprintJson: canonicalJson(fingerprint),
@@ -455,6 +481,7 @@ export async function runEvalSuiteWith(
             seed: runSeed,
             runStatus: fin.status,
             fingerprint,
+            statusOf: (taskId) => store.taskStatus(taskId)?.status,
           }),
           spentUsd: fin.spentUsd,
           infraErrorRate: fin.infraErrorRate,

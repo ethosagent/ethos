@@ -37,6 +37,12 @@ export interface SuiteScore {
   latencyP90Ms: number;
   /** Median of input + output tokens per attempt. */
   tokensMedian: number;
+  /**
+   * D10 (R14): flaky tasks of this split, left out of `tasks`/`pass1`/`ci95`
+   * and reported here instead. Set by `runEvalSuite` from `eval_task_status`.
+   */
+  flakyTasks?: number;
+  flakyTaskIds?: string[];
 }
 
 export interface ScoredAttempt {
