@@ -30,7 +30,6 @@ import {
   WEBHOOK_MODELLED_FIELDS,
 } from './config/constants';
 import { readDesktop, setDesktop } from './config/desktop';
-import { readEvolution, setEvolution } from './config/evolution';
 import {
   readExecutionDocker,
   readExecutionSsh,
@@ -40,6 +39,7 @@ import {
   setExecutionTrust,
 } from './config/execution';
 import type { ConfigGetResult } from './config/get-result';
+import { readSettingsBlocks, setSettingsBlocks } from './config/goal-verifier';
 import {
   auxTimeoutSeconds,
   parseAuxModel,
@@ -400,7 +400,7 @@ export class ConfigService {
         keep: passNumOrNull(p, 'backup.keep'),
         dir: passStr(p, 'backup.dir'),
       },
-      evolution: readEvolution(p),
+      ...readSettingsBlocks(p),
       nightlyPass: {
         enabled: passBool(p, 'nightlyPass.enabled', false),
         cron: p['nightlyPass.cron'] || '0 3 * * *',
@@ -754,7 +754,7 @@ export class ConfigService {
       set('backup.keep', patch.backup.keep);
       set('backup.dir', patch.backup.dir);
     }
-    if (patch.evolution) setEvolution(set, setList, patch.evolution);
+    setSettingsBlocks(set, setList, patch, passthroughPatch);
     if (patch.nightlyPass) {
       set('nightlyPass.enabled', patch.nightlyPass.enabled);
       set('nightlyPass.cron', patch.nightlyPass.cron);

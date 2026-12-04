@@ -36,6 +36,7 @@ export function reviewFace(goals: GoalsBackend | undefined): GoalReviewWebServic
   if (!review || !verification || !saveDraft) return undefined;
   const dockerAvailable = full ? goals.dockerAvailable : async () => false;
   const evidence = full ? composed.evidence : history?.evidence;
+  const pruneRun = evidence?.prune?.bind(evidence);
   if (!dockerAvailable) return undefined;
   return new GoalReviewWebService({
     store: {
@@ -49,6 +50,7 @@ export function reviewFace(goals: GoalsBackend | undefined): GoalReviewWebServic
     },
     review,
     ...(evidence ? { evidence } : {}),
+    ...(pruneRun ? { prune: { goals: () => store.list(), run: pruneRun } } : {}),
     dockerAvailable,
     configuredDrivers: () => composed?.configuredDrivers() ?? new Set<string>(),
   });

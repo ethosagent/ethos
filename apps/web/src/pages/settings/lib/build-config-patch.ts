@@ -30,6 +30,7 @@ import { buildEvolutionPatch } from './evolution-form';
 import { auxPatchFromForm, type FormShape } from './form-shape';
 import type { ChannelToolsetRow, QuickCommandRow, RetentionRow } from './rows';
 import { buildSandboxPatch } from './sandbox';
+import { buildGoalVerifierPatch } from './verifier-form';
 import { type VoiceBotRow, voiceBotsPatchFromRows } from './voice-bots';
 import {
   audioFormatOrNull,
@@ -470,6 +471,7 @@ export function buildConfigPatch(
       dir: strOrNull(values.backup.dir),
     },
     evolution: buildEvolutionPatch(values.evolution),
+    goalVerifier: buildGoalVerifierPatch(values.goalVerifier),
     nightlyPass: {
       enabled: values.nightlyPass.enabled,
       cron: strOrNull(values.nightlyPass.cron),

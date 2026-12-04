@@ -3,6 +3,7 @@
 // `@ethosagent/wiring`; nothing here adds behaviour.
 export type {
   ApproveDraftInput,
+  EvidencePruneResult,
   ReviewErrorCode,
   ReviewView,
   VerifierMetrics,
@@ -20,6 +21,7 @@ export {
   readReview,
   sha256Hex,
   T2_TRIGGERS,
+  terminalGoals,
   validateCheckSpec,
 } from '@ethosagent/goal-verifier';
 export { createGoalHistory, type GoalHistory } from './goal-history';

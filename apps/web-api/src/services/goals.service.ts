@@ -9,8 +9,10 @@ import {
   RETURNED_DIRECT_TOOL_RESULT,
   type SessionStore,
 } from '@ethosagent/types';
+import type { GoalVerifierStatus } from '@ethosagent/web-contracts';
 import type { VerifierMetrics } from '@ethosagent/wiring';
-import type { EvidenceReader, GoalReviewPort } from './goal-review.service';
+import type { EvidenceFace, GoalReviewPort } from './goal-review.service';
+import { readVerifierStatus } from './goal-verifier-status';
 
 /** Structural twin of `AskResult` (extensions/goal-runner/src/ask.ts), so web-api never names the runner. */
 export type GoalAskResult =
@@ -64,7 +66,16 @@ export interface GoalsBackend {
   verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'> &
     Partial<Pick<GoalVerificationStore, 'saveDraft'>>;
   dockerAvailable?: () => Promise<boolean>;
-  composed?: { configuredDrivers(): ReadonlySet<string>; evidence?: EvidenceReader };
+  composed?: {
+    configuredDrivers(): ReadonlySet<string>;
+    evidence?: EvidenceFace;
+    /** The rest of wiring's `GoalVerification` that `goals.verifierStatus` reads. */
+    mode?: 'off' | 'optional' | 'required';
+    finishOnly?: boolean;
+    diskCapNote?(): Promise<string | null>;
+    judgeSlots?: readonly { alias: string; family: string; role: 'cross' | 'same' }[];
+    settings?: { judge: { sameFamily: 'review' | 'allow' } };
+  };
   /** Read-only verification metrics for a window in epoch ms; wiring `LoopGoals.metrics` (composed in every mode). */
   metrics?: (window: { since: number; until: number }) => Promise<VerifierMetrics>;
   /** Mode off, nothing waiting: the review face of past goals (evidence, reopen); wiring `LoopGoals.history` (P29). */
@@ -72,7 +83,7 @@ export interface GoalsBackend {
     verification: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'> &
       Partial<Pick<GoalVerificationStore, 'saveDraft'>>;
     review: GoalReviewPort<'web' | 'cli'>;
-    evidence: EvidenceReader;
+    evidence: EvidenceFace;
   };
 }
 
@@ -179,6 +190,11 @@ export class GoalsService {
     // The same backend `ask` resolves, so the state and the refusal follow one rule.
     const ask = (await this.backendOf(id))?.executor.askState?.(id) ?? null;
     return { goal, events, attempts, ask };
+  }
+
+  /** What is in force right now: docker, the disk-cap note, the judge panel (the main loop's). Read-only. */
+  verifierStatus(): Promise<GoalVerifierStatus> {
+    return readVerifierStatus(this.goals);
   }
 
   /** The last `sinceDays` (default 30) of verification metrics, ending now. */

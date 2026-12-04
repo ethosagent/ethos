@@ -8,6 +8,7 @@
 import { type ConfigGetData, type ConfigUpdatePatch, strOrNull } from './config-types';
 import type { EvolutionFormValues } from './evolution-form';
 import type { SandboxFormValues } from './sandbox';
+import type { GoalVerifierFormValues } from './verifier-form';
 import type { VoiceTelephonyFormValues } from './voice-telephony';
 
 export interface AuxModelFormShape {
@@ -171,6 +172,8 @@ export interface FormShape extends VoiceTelephonyFormValues {
   nightlyPass: { enabled: boolean; cron: string };
   /** `evolution.*` except `personalities` (the editor switch writes that); see `evolution-form.ts`. */
   evolution: EvolutionFormValues;
+  /** `goals.verifier.*` except `personalities` (the personality editor writes that); see `verifier-form.ts`. */
+  goalVerifier: GoalVerifierFormValues;
   weeklyDigest: { enabled: boolean; cron: string; recipients: string[] };
   modelCatalog: { enabled: boolean; url: string; ttlHours: number | null };
   logsRotation: { enabled: boolean; maxBytes: number | null; maxFiles: number | null };

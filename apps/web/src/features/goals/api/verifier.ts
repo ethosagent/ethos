@@ -72,3 +72,31 @@ export function useDecideReview(id: string) {
 export function useReopenGoal(id: string) {
   return useChecksMutation('Reopen failed', (reason: string) => rpc.goals.reopen({ id, reason }));
 }
+
+/** What the verifier has in force right now (docker, disk cap, judge panel); read-only. */
+export function useVerifierStatus() {
+  return useQuery({
+    queryKey: [...goalsKeys.all(), 'verifier-status'],
+    queryFn: () => rpc.goals.verifierStatus(),
+    // A server without a goal store answers with a refusal; do not ask four times.
+    retry: false,
+  });
+}
+
+/** `ethos goals evidence prune` for the web: a dry-run preview, then the real run. */
+export function usePruneEvidence() {
+  const queryClient = useQueryClient();
+  const { notification } = AntApp.useApp();
+  return useMutation({
+    mutationFn: (v: { olderThanDays: number; dryRun: boolean }) => rpc.goals.evidence.prune(v),
+    onSuccess: (_out, v) => {
+      if (!v.dryRun) void queryClient.invalidateQueries({ queryKey: goalsKeys.all() });
+    },
+    onError: (err) =>
+      notification.error({
+        message: 'Prune failed',
+        description: err instanceof Error ? err.message : String(err),
+        placement: 'topRight',
+      }),
+  });
+}

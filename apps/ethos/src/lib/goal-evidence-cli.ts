@@ -3,7 +3,6 @@ import {
   type EvidenceRow,
   type Goal,
   type GoalAttempt,
-  type GoalStatus,
   type Verdict,
 } from '@ethosagent/types';
 import { plain } from './goal-review-cli';
@@ -44,17 +43,7 @@ export interface EvidencePruneDeps {
   run(i: { goalIds: string[]; olderThanMs: number; dryRun: boolean }): Promise<EvidencePruneCounts>;
 }
 
-const TERMINAL: ReadonlySet<GoalStatus> = new Set([
-  'completed',
-  'exhausted',
-  'failed',
-  'cancelled',
-]);
-
-/** Goals whose evidence may be pruned: finished ones. A goal in review, approval or any run state is not. */
-export function terminalGoals(goals: readonly Goal[]): Goal[] {
-  return goals.filter((g) => TERMINAL.has(g.status));
-}
+export { terminalGoals } from '@ethosagent/wiring';
 
 /** The most evidence text one command prints; the rest is reported as cut. */
 export const EVIDENCE_PRINT_CAP = 64 * 1024;

@@ -50,6 +50,7 @@ import { sandboxFormFromConfig } from './lib/sandbox';
 import { type SectionRoute, shouldScrollToSection } from './lib/section-scroll';
 import { computeDirty, type DirtySnapshot } from './lib/settings-dirty';
 import { visibleCategories } from './lib/taxonomy';
+import { goalVerifierFormValues } from './lib/verifier-form';
 import { type VoiceBotRow, voiceBotRowsFromConfig } from './lib/voice-bots';
 import {
   CALL_ACCENT_CUSTOM,
@@ -229,6 +230,7 @@ export function SettingsShell() {
         },
         nightlyPass: { ...configQuery.data.nightlyPass },
         evolution: evolutionFormValues(configQuery.data.evolution),
+        goalVerifier: goalVerifierFormValues(configQuery.data.goalVerifier),
         weeklyDigest: { ...configQuery.data.weeklyDigest },
         modelCatalog: {
           enabled: configQuery.data.modelCatalog.enabled,

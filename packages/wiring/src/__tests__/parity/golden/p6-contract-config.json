@@ -1298,6 +1298,201 @@
             }
           ]
         },
+        "goalVerifier": {
+          "additionalProperties": false,
+          "properties": {
+            "autoApprove": {
+              "enum": [
+                "never",
+                "t0"
+              ],
+              "type": "string"
+            },
+            "channelApprovers": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "diskMb": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "evidenceRetentionDays": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "families": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "image": {
+              "type": "string"
+            },
+            "images": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "judge": {
+              "additionalProperties": false,
+              "properties": {
+                "models": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "sameFamily": {
+                  "enum": [
+                    "review",
+                    "allow"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "models",
+                "sameFamily"
+              ],
+              "type": "object"
+            },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "cpTimeoutSec": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "fileBytes": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "listingBytes": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "preludeTimeoutSec": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "utilityTimeoutSec": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "maxVerifySec": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "memoryMb": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "mode": {
+              "enum": [
+                "off",
+                "optional",
+                "required"
+              ],
+              "type": "string"
+            },
+            "personalities": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "skipOrigins": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "smallGoalUsd": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "mode",
+            "personalities",
+            "smallGoalUsd",
+            "skipOrigins",
+            "autoApprove",
+            "image",
+            "images",
+            "memoryMb",
+            "diskMb",
+            "maxVerifySec",
+            "judge",
+            "families",
+            "channelApprovers",
+            "evidenceRetentionDays",
+            "limits"
+          ],
+          "type": "object"
+        },
         "kanban": {
           "additionalProperties": false,
           "properties": {
@@ -3215,6 +3410,7 @@
         "backup",
         "nightlyPass",
         "evolution",
+        "goalVerifier",
         "weeklyDigest",
         "modelCatalog",
         "logsRotation",
@@ -4995,6 +5191,296 @@
               "type": "null"
             }
           ]
+        },
+        "goalVerifier": {
+          "additionalProperties": false,
+          "properties": {
+            "autoApprove": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "never",
+                    "t0"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "channelApprovers": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_-]*$",
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "diskMb": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "evidenceRetentionDays": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "families": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9][\\w.-]*$",
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "image": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "images": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]*$",
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "judge": {
+              "additionalProperties": false,
+              "properties": {
+                "models": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][\\w.-]*$",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sameFamily": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "review",
+                        "allow"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "cpTimeoutSec": {
+                  "anyOf": [
+                    {
+                      "maximum": 2147483,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "fileBytes": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "listingBytes": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "preludeTimeoutSec": {
+                  "anyOf": [
+                    {
+                      "maximum": 2147483,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "utilityTimeoutSec": {
+                  "anyOf": [
+                    {
+                      "maximum": 2147483,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "maxVerifySec": {
+              "anyOf": [
+                {
+                  "maximum": 86400,
+                  "minimum": 10,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "memoryMb": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 128,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mode": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "optional",
+                    "required"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "personalities": {
+              "anyOf": [
+                {
+                  "items": {
+                    "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "skipOrigins": {
+              "anyOf": [
+                {
+                  "items": {
+                    "pattern": "^[A-Za-z0-9][\\w.:-]*$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "smallGoalUsd": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
         },
         "kanban": {
           "properties": {

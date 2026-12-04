@@ -13,6 +13,7 @@ import {
   canonicalJson,
   checkStrength,
   describeCheck,
+  type EvidencePruneResult,
   evaluateApproval,
   type ReviewErrorCode,
   ReviewServiceError,
@@ -20,6 +21,7 @@ import {
   readReview,
   sha256Hex,
   T2_TRIGGERS,
+  terminalGoals,
   validateCheckSpec,
 } from '@ethosagent/wiring';
 
@@ -91,6 +93,18 @@ export interface EvidenceReader {
   ): Promise<{ text: string } | { refused: 'redacted' | 'purged' | 'missing' | 'hash_mismatch' }>;
 }
 
+/**
+ * The one deleter of evidence bytes and rows, `EvidenceStore.prune` (through `LockedEvidenceStore`), plus the goals
+ * to choose from. The web adds no second deleter: it picks the terminal goals and forwards the age.
+ */
+export interface EvidencePruner {
+  goals(): readonly Goal[];
+  run(i: { goalIds: string[]; olderThanMs: number; dryRun: boolean }): Promise<EvidencePruneResult>;
+}
+
+/** What the composition root hands the web as its evidence store: the one read, and the one pruner when present. */
+export type EvidenceFace = EvidenceReader & { prune?: EvidencePruner['run'] };
+
 /** A refusal with its wire status; `rpc/goals.ts` turns it into an `ORPCError` and nothing else. */
 export class GoalReviewApiError extends Error {
   constructor(
@@ -143,6 +157,8 @@ export interface GoalReviewWebDeps {
   review: GoalReviewPort;
   /** Evidence bytes; absent when the host composed no evidence store (reads answer 503). */
   evidence?: EvidenceReader;
+  /** Evidence pruning (`goals.evidence.prune`); absent when the host composed no evidence store (answers 503). */
+  prune?: EvidencePruner;
   /** Docker reachable now (`DockerBackend.isAvailable`). Without it, sandboxed checks are unverifiable. */
   dockerAvailable: () => Promise<boolean>;
   /** Ids of checks that already pass on the untouched workspace (the baseline run); none until D4 supplies it. */
@@ -395,6 +411,33 @@ export class GoalReviewWebService {
       redacted: row.redacted,
       truncated: row.truncated || cut,
     };
+  }
+
+  /**
+   * `ethos goals evidence prune` for the web: purge the evidence of TERMINAL goals older than `olderThanDays`
+   * (rows stay, lock payloads and baselines never go). `dryRun` counts only. The goals chosen are
+   * `terminalGoals` (the CLI's selector); what is removed is `EvidenceStore.prune`. Pinned by
+   * __tests__/goal-evidence-prune.test.ts.
+   */
+  async evidencePrune(i: {
+    olderThanDays: number;
+    dryRun: boolean;
+  }): Promise<EvidencePruneResult & { dryRun: boolean; goals: number; olderThanDays: number }> {
+    const { prune } = this.deps;
+    if (!prune) {
+      throw new GoalReviewApiError(
+        'SERVICE_UNAVAILABLE',
+        503,
+        'Evidence pruning is not available on this server.',
+      );
+    }
+    const goalIds = terminalGoals(prune.goals()).map((g) => g.id);
+    const counts = await prune.run({
+      goalIds,
+      olderThanMs: i.olderThanDays * 86_400_000,
+      dryRun: i.dryRun,
+    });
+    return { dryRun: i.dryRun, goals: goalIds.length, olderThanDays: i.olderThanDays, ...counts };
   }
 
   /**

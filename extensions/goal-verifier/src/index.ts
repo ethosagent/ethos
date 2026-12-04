@@ -75,6 +75,7 @@ export {
   validateCheckSpec,
 } from './spec';
 export { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
+export { terminalGoals } from './terminal-goals';
 export {
   detectTestInfraChanges,
   packageManifestChanges,

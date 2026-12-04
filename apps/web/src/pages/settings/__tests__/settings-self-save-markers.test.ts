@@ -17,6 +17,7 @@ import type { SettingsPaneContext } from '../pane-context';
 import { InitiativesSection } from '../panes/automation-initiatives';
 import { BackupPane } from '../panes/backup';
 import { ChatPane } from '../panes/chat';
+import { EvidencePrune } from '../panes/execution-verifier';
 import { GeneralPane } from '../panes/general';
 import { KeysPane } from '../panes/keys';
 import { MemoryPane } from '../panes/memory';
@@ -316,6 +317,7 @@ describe('SETTINGS_INDEX self-saving sections match what this test covers', () =
       'desktop/keychain-and-auth',
       'desktop/retention',
       'desktop/storage',
+      'execution/goal-verifier',
       'general/onboarding',
       // Derived, not listed: the Keys pane has one self-saving section per
       // canonical category.
@@ -339,6 +341,17 @@ describe('SETTINGS_INDEX self-saving sections match what this test covers', () =
 describe('every self-saving section renders SelfSaveMarker', () => {
   it('general/onboarding — the setup-wizard button', () => {
     expect(markup(GeneralPane)).toContain(MARKER_TEXT);
+  });
+
+  it('execution/goal-verifier — the evidence prune action', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(AntApp, null, createElement(EvidencePrune)),
+      ),
+    );
+    expect(html).toContain(MARKER_TEXT);
   });
 
   it('chat/display — the browser notifications switch', () => {

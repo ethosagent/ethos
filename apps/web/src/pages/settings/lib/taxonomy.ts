@@ -247,6 +247,9 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       section('desktop', 'desktop'),
       // Cloud sandbox providers and their policy (plan 08-sandbox-providers Task 0.10).
       section('sandbox', 'sandbox'),
+      // Verifier-first goals: how goal checks run and who judges them. Per-personality opt-in lives on the
+      // personality editor's Execution tab, not here.
+      section('goal-verifier', 'goal verification'),
     ],
   },
   {

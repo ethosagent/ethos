@@ -7148,6 +7148,78 @@
     },
     "route": {}
   },
+  "goals.evidence.prune": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dryRun": {
+          "type": "boolean"
+        },
+        "olderThanDays": {
+          "maximum": 36500,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "olderThanDays",
+        "dryRun"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "blobsRemoved": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "bytesFreed": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "goals": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "keptShared": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "olderThanDays": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "purged": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dryRun",
+        "goals",
+        "olderThanDays",
+        "purged",
+        "keptShared",
+        "blobsRemoved",
+        "bytesFreed"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
   "goals.get": {
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -9444,6 +9516,138 @@
       },
       "required": [
         "found"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "goals.verifierStatus": {
+    "input": null,
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "composed": {
+          "type": "boolean"
+        },
+        "diskCapNote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "docker": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finishOnly": {
+          "type": "boolean"
+        },
+        "judge": {
+          "additionalProperties": false,
+          "properties": {
+            "sameFamily": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "review",
+                    "allow"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "slots": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "alias": {
+                    "type": "string"
+                  },
+                  "family": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "enum": [
+                      "cross",
+                      "same"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "alias",
+                  "family",
+                  "role"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "warnings": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "sameFamily",
+            "slots",
+            "warnings"
+          ],
+          "type": "object"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "off",
+                "optional",
+                "required"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "composed",
+        "mode",
+        "finishOnly",
+        "docker",
+        "diskCapNote",
+        "judge"
       ],
       "type": "object"
     },

@@ -12,8 +12,11 @@ import {
   GoalCheckDraftSchema,
   GoalCheckLockSchema,
   GoalEventSchema,
+  GoalEvidencePruneInputSchema,
+  GoalEvidencePruneOutputSchema,
   GoalSchema,
   GoalStatusSchema,
+  GoalVerifierStatusSchema,
   VerdictSchema,
   VerifierMetricsSchema,
   VerifierSpecSchema,
@@ -555,9 +558,11 @@ export const goals = {
   evidence: {
     list: oc.input(GoalEvidenceListInput).output(GoalEvidenceListOutput),
     get: oc.input(GoalEvidenceGetInput).output(GoalEvidenceGetOutput),
+    prune: oc.input(GoalEvidencePruneInputSchema).output(GoalEvidencePruneOutputSchema),
   },
   reopen: oc.input(GoalReopenInput).output(GoalReopenOutput),
   metrics: oc.input(GoalMetricsInput).output(VerifierMetricsSchema),
+  verifierStatus: oc.output(GoalVerifierStatusSchema),
 };
 
 // ---------------------------------------------------------------------------

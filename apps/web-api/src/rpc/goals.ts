@@ -67,10 +67,14 @@ export const goalsRouter = {
     get: os.goals.evidence.get.handler(({ input, context }) =>
       review(context.goalReview, (s) => s.evidenceGet(input)),
     ),
+    prune: os.goals.evidence.prune.handler(({ input, context }) =>
+      review(context.goalReview, (s) => s.evidencePrune(input)),
+    ),
   },
   reopen: os.goals.reopen.handler(({ input, context }) =>
     review(context.goalReview, (s) => s.reopen(input)),
   ),
+  verifierStatus: os.goals.verifierStatus.handler(({ context }) => context.goals.verifierStatus()),
   metrics: os.goals.metrics.handler(({ input, context }) => context.goals.metrics(input.sinceDays)),
   review: {
     get: os.goals.review.get.handler(({ input, context }) =>

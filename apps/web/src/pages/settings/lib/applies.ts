@@ -277,6 +277,29 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   // live — talk-mode reads it from `config.get` per call (apps/web/src/pages/Chat.tsx)
   voiceSpeechMinMs: 'live',
   // live — talk-mode reads it from `config.get` per call (apps/web/src/pages/Chat.tsx)
+  // `goals.verifier.*`: the verifier (sandbox, judge panel, approvers) is composed once per loop when the server
+  // starts (`createGoalVerification`, packages/wiring/src/goal-verification.ts), so each key waits for a restart.
+  // `evidenceRetentionDays` alone is read again per use: the prune dialog takes its default from `config.get`
+  // and `ethos goals evidence prune` calls `resolveGoalVerifier` when the command starts.
+  'goalVerifier.mode': 'gateway-restart',
+  'goalVerifier.smallGoalUsd': 'gateway-restart',
+  'goalVerifier.skipOrigins': 'gateway-restart',
+  'goalVerifier.autoApprove': 'gateway-restart',
+  'goalVerifier.image': 'gateway-restart',
+  'goalVerifier.images': 'gateway-restart',
+  'goalVerifier.memoryMb': 'gateway-restart',
+  'goalVerifier.diskMb': 'gateway-restart',
+  'goalVerifier.maxVerifySec': 'gateway-restart',
+  'goalVerifier.judge.models': 'gateway-restart',
+  'goalVerifier.judge.sameFamily': 'gateway-restart',
+  'goalVerifier.families': 'gateway-restart',
+  'goalVerifier.channelApprovers': 'gateway-restart',
+  'goalVerifier.limits.listingBytes': 'gateway-restart',
+  'goalVerifier.limits.fileBytes': 'gateway-restart',
+  'goalVerifier.limits.utilityTimeoutSec': 'gateway-restart',
+  'goalVerifier.limits.preludeTimeoutSec': 'gateway-restart',
+  'goalVerifier.limits.cpTimeoutSec': 'gateway-restart',
+  'goalVerifier.evidenceRetentionDays': 'live',
   voiceSpeechThreshold: 'live',
   voiceSttCommand: 'gateway-restart',
   voiceSttTimeoutMs: 'gateway-restart',

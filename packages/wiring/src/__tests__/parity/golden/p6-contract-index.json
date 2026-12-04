@@ -186,6 +186,7 @@
     "goals.create",
     "goals.evidence.get",
     "goals.evidence.list",
+    "goals.evidence.prune",
     "goals.get",
     "goals.list",
     "goals.metrics",
@@ -195,7 +196,8 @@
     "goals.review.get",
     "goals.settings",
     "goals.steer",
-    "goals.toolResult"
+    "goals.toolResult",
+    "goals.verifierStatus"
   ],
   "initiatives": [
     "initiatives.activity",
