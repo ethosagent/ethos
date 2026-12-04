@@ -116,6 +116,74 @@ const rows: Array<[string, unknown, string | null]> = [
     null,
   ],
   ['sql with ok', spec([sqlCheck({ query: 'with a as (select 1) select * from a' })]), null],
+  [
+    'sql bypass dollar quote',
+    spec([sqlCheck({ query: "SELECT $$'$$; DROP TABLE t; -- '" })]),
+    'checks[0].query',
+  ],
+  [
+    'sql bypass E-string backslash',
+    spec([sqlCheck({ query: "SELECT E'a\\'' ; DROP TABLE t; -- '" })]),
+    'checks[0].query',
+  ],
+  [
+    'sql bypass backslash quote',
+    spec([sqlCheck({ query: "SELECT 'a\\'' ; DROP TABLE t; -- '" })]),
+    'checks[0].query',
+  ],
+  [
+    'sql bypass hash comment',
+    spec([sqlCheck({ query: "SELECT 1 # '\n; DROP TABLE t; -- '" })]),
+    'checks[0].query',
+  ],
+  [
+    'sql bypass dash comment',
+    spec([sqlCheck({ query: 'SELECT 1--1; DROP TABLE t' })]),
+    'checks[0].query',
+  ],
+  [
+    'sql bypass backtick',
+    spec([sqlCheck({ query: "SELECT `'` ; DROP TABLE t; -- '" })]),
+    'checks[0].query',
+  ],
+  [
+    'sql semicolon inside literal is refused',
+    spec([sqlCheck({ query: "SELECT 'a;b'" })]),
+    'checks[0].query',
+  ],
+  ['sql trailing semicolon and space ok', spec([sqlCheck({ query: 'SELECT 1 ;  \n' })]), null],
+  [
+    'env name LD_PRELOAD',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { LD_PRELOAD: '${secrets:A}' } },
+    ]),
+    'checks[0].env.LD_PRELOAD',
+  ],
+  [
+    'env name empty',
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { '': '${secrets:A}' } }]),
+    'checks[0].env.',
+  ],
+  [
+    'env name PATH',
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { PATH: '${secrets:A}' } }]),
+    'checks[0].env.PATH',
+  ],
+  [
+    'header name with CRLF',
+    spec([
+      {
+        id: 'h',
+        description: 'd',
+        kind: 'http',
+        method: 'GET',
+        url: 'https://x.com/',
+        expectStatus: 200,
+        headers: { 'X\r\nEvil': 'v' },
+      },
+    ]),
+    'checks[0].headers.X\r\nEvil',
+  ],
   ['sql driver not configured', spec([sqlCheck({ driver: 'mysql' })]), 'checks[0].driver'],
   ['sql dsn inline', spec([sqlCheck({ dsn: 'postgres://u:p@h/db' })]), 'checks[0].dsn'],
   [

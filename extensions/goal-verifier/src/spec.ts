@@ -156,60 +156,35 @@ function readTrim(value: string, trim: unknown, path: string, c: Collector): Mat
 }
 
 /**
- * Strips comments and checks the statement is single and starts with SELECT/WITH.
- * A quote-aware scanner, not a SQL parser (see README limitation).
+ * Conservative, dialect-free gate (not a SQL parser). Quoting is ignored on purpose:
+ * any `;` outside one optional trailing `;` is refused, as are characters that open
+ * quoting or comment forms differing between dialects (backslash, `#`, backtick,
+ * dollar quotes). Only leading comments are stripped before the SELECT/WITH check.
  */
 function sqlProblem(q: string): string | null {
-  let out = '';
-  let semis = 0;
-  let semiAtEnd = false;
-  let i = 0;
-  while (i < q.length) {
-    const ch = q[i] as string;
-    const next = q[i + 1];
-    if (ch === "'" || ch === '"') {
-      // doubled quote ('' or "") is an escape, so skip past pairs
-      let j = i + 1;
-      let closed = false;
-      while (j < q.length) {
-        if (q[j] === ch) {
-          if (q[j + 1] === ch) {
-            j += 2;
-            continue;
-          }
-          closed = true;
-          break;
-        }
-        j++;
-      }
-      if (!closed) return 'has an unterminated quote';
-      out += q.slice(i, j + 1);
-      i = j + 1;
-      semiAtEnd = false;
-    } else if (ch === '-' && next === '-') {
-      const nl = q.indexOf('\n', i);
-      out += ' ';
-      i = nl === -1 ? q.length : nl + 1;
-    } else if (ch === '/' && next === '*') {
-      const end = q.indexOf('*/', i + 2);
+  const body = q.replace(/;\s*$/, '');
+  if (body.includes(';')) return 'must be a single statement (no ";" except one trailing)';
+  if (/[\\#`]/.test(body)) return 'must not contain backslashes, "#" or backticks';
+  if (/\$[A-Za-z_]*\$/.test(body)) return 'must not use dollar-quoted strings';
+  let rest = body;
+  for (;;) {
+    rest = rest.trimStart();
+    if (rest.startsWith('--')) {
+      const nl = rest.indexOf('\n');
+      rest = nl === -1 ? '' : rest.slice(nl + 1);
+    } else if (rest.startsWith('/*')) {
+      const end = rest.indexOf('*/', 2);
       if (end === -1) return 'has an unterminated comment';
-      out += ' ';
-      i = end + 2;
-    } else {
-      if (ch === ';') {
-        semis++;
-        semiAtEnd = true;
-      } else if (!/\s/.test(ch)) {
-        semiAtEnd = false;
-      }
-      out += ch;
-      i++;
-    }
+      rest = rest.slice(end + 2);
+    } else break;
   }
-  if (semis > 1 || (semis === 1 && !semiAtEnd)) return 'must be a single statement';
-  if (!/^\s*(select|with)\b/i.test(out)) return 'must start with SELECT or WITH';
+  if (!/^(select|with)\b/i.test(rest)) return 'must start with SELECT or WITH';
   return null;
 }
+
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const ENV_DENY_RE = /^(LD_|DYLD_)|^(BASH_ENV|ENV|PATH|HOME|SHELL)$/;
+const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 function readBase(
   v: Obj,
@@ -349,7 +324,9 @@ function readCommand(v: Obj, path: string, c: Collector, id: string): CommandChe
     else {
       const env: Record<string, SecretRefString> = {};
       for (const [k, val] of Object.entries(v.env)) {
-        if (isSecretRef(val)) env[k] = val;
+        if (!ENV_NAME_RE.test(k) || ENV_DENY_RE.test(k)) {
+          c.add(`${path}.env.${k}`, 'is not an allowed environment variable name');
+        } else if (isSecretRef(val)) env[k] = val;
         else
           c.add(`${path}.env.${k}`, 'must be a ${secrets:NAME} reference, never an inline value');
       }
@@ -405,7 +382,9 @@ function readHttp(v: Obj, path: string, c: Collector, id: string): HttpCheck {
     else {
       const headers: Record<string, string | SecretRefString> = {};
       for (const [k, val] of Object.entries(v.headers)) {
-        if (!isStr(val)) c.add(`${path}.headers.${k}`, 'must be a string');
+        if (!HEADER_NAME_RE.test(k))
+          c.add(`${path}.headers.${k}`, 'is not a valid HTTP header name');
+        else if (!isStr(val)) c.add(`${path}.headers.${k}`, 'must be a string');
         else if (val.startsWith(SECRET_PREFIX) && !isSecretRef(val)) {
           c.add(
             `${path}.headers.${k}`,
