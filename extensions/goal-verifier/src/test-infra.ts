@@ -18,36 +18,42 @@ export const TEST_INFRA_GLOBS: readonly string[] = [
   '**/*_test.go',
 ];
 
-const PACKAGE_JSON_GLOB = '**/package.json';
 const GO_TEST_GLOB = '**/*_test.go';
 const TEST_KEY = /test/i;
 
-function normalizePath(p: string): string {
-  let out = p.replace(/\\/g, '/');
-  while (out.startsWith('./')) out = out.slice(2);
-  return out;
+interface PathKey {
+  /** Canonical path in original case; what reasons print. */
+  display: string;
+  /** NFC + lowercase; what every comparison reads. */
+  key: string;
+  segs: string[];
 }
 
 /**
- * Canonical relative path, or null when it cannot be made one. Converts `\` to
- * `/`, drops '' and `.` segments, resolves `..` against the previous segment.
- * A `..` escaping the root, or an absolute path (leading `/` or `X:`), is
- * non-canonical; detectTestInfraChanges reports it fail-closed as the reason
- * `non-canonical path: <original>`.
+ * The single path boundary: canonical relative path, or null when it cannot be
+ * made one. Converts `\` to `/`, drops '' and `.` segments, resolves `..`
+ * against the previous segment. A `..` escaping the root, or an absolute path
+ * (leading `/` or `X:`), is non-canonical; detectTestInfraChanges reports it
+ * fail-closed as the reason `non-canonical path: <original>`.
+ * The absolute check stays local: spec.ts relPathProblem also refuses empty
+ * paths, any `..` and glob characters, which would change accepted inputs.
  */
-function canonicalize(p: string): string | null {
-  const slashed = p.replace(/\\/g, '/');
+function toKey(raw: string): PathKey | null {
+  const slashed = raw.replace(/\\/g, '/');
   if (slashed.startsWith('/') || /^[A-Za-z]:/.test(slashed)) return null;
   const out: string[] = [];
   for (const seg of slashed.split('/')) {
     if (seg === '' || seg === '.') continue;
     if (seg === '..') {
-      if (out.pop() === undefined) return null;
-    } else {
-      out.push(seg);
+      if (!out.length) return null;
+      out.pop();
+      continue;
     }
+    out.push(seg);
   }
-  return out.join('/');
+  const display = out.join('/');
+  const key = display.normalize('NFC').toLowerCase();
+  return { display, key, segs: key.split('/') };
 }
 
 /** Single-segment wildcard match: `*` matches any run, never `/` (segments hold none). O(n*m) worst case. */
@@ -92,6 +98,13 @@ function matchSegments(
   return matchSegments(pat, pi + 1, segs, si + 1);
 }
 
+const COMPILED_GLOBS: ReadonlyArray<{ glob: string; pat: string[]; isGoTest: boolean }> =
+  TEST_INFRA_GLOBS.filter((g) => g !== '**/package.json').map((glob) => ({
+    glob,
+    pat: glob.toLowerCase().split('/'),
+    isGoTest: glob === GO_TEST_GLOB,
+  })); // package.json is flagged only through script diffs
+
 /**
  * Relative-glob match, case-insensitive (macOS and Windows filesystems are).
  * `**` as a whole segment spans zero or more segments; `*` stays inside one.
@@ -99,11 +112,15 @@ function matchSegments(
  * backtracking by the segment count, and every TEST_INFRA_GLOBS entry has one.
  */
 export function globMatches(glob: string, path: string): boolean {
-  const pat = glob.toLowerCase().split('/');
-  const segs = normalizePath(path).toLowerCase().split('/');
-  return matchSegments(pat, 0, segs, 0);
+  const k = toKey(path);
+  return k !== null && matchSegments(glob.toLowerCase().split('/'), 0, k.segs, 0);
 }
 
+/**
+ * Limitations: changedPaths are expected from git (NFC on macOS); Windows
+ * trailing-dot/space names and 8.3 short names are not detected; toLowerCase
+ * is not full Unicode case folding.
+ */
 export function detectTestInfraChanges(i: {
   changedPaths: readonly string[];
   lockFiles: readonly string[];
@@ -112,29 +129,35 @@ export function detectTestInfraChanges(i: {
   const reasons = new Set<string>();
   const locked = new Set<string>();
   for (const f of i.lockFiles) {
-    const c = canonicalize(f);
-    if (c !== null) locked.add(c.toLowerCase());
+    // Enforcer: spec.ts readPathList -> relPathProblem refuses absolute paths,
+    // `..`, backslash and NUL before lockFiles reach here; null is skipped.
+    const k = toKey(f);
+    if (k !== null) locked.add(k.key);
   }
   for (const raw of i.changedPaths) {
-    const path = canonicalize(raw);
-    if (path === null) {
+    const k = toKey(raw);
+    if (k === null) {
       reasons.add(`non-canonical path: ${raw}`);
       continue;
     }
-    const folded = path.toLowerCase();
-    if (locked.has(folded)) reasons.add(`locked file changed: ${path}`);
-    for (const glob of TEST_INFRA_GLOBS) {
-      if (glob === PACKAGE_JSON_GLOB) continue; // flagged only through script diffs
-      if (glob === GO_TEST_GLOB && locked.has(folded)) continue;
-      if (globMatches(glob, path)) reasons.add(`test infra changed: ${path} (${glob})`);
+    const isLocked = locked.has(k.key);
+    if (isLocked) reasons.add(`locked file changed: ${k.display}`);
+    for (const g of COMPILED_GLOBS) {
+      if (g.isGoTest && isLocked) continue;
+      if (matchSegments(g.pat, 0, k.segs, 0)) {
+        reasons.add(`test infra changed: ${k.display} (${g.glob})`);
+      }
     }
   }
   for (const d of i.packageJsonScriptDiffs) {
-    const keys = [...new Set(d.keys.filter((k) => TEST_KEY.test(k)))].sort();
+    const k = toKey(d.path);
+    if (k === null) {
+      reasons.add(`non-canonical path: ${d.path}`);
+      continue;
+    }
+    const keys = [...new Set(d.keys.filter((x) => TEST_KEY.test(x)))].sort();
     if (keys.length > 0) {
-      reasons.add(
-        `package.json test script changed: ${normalizePath(d.path)} (${keys.join(', ')})`,
-      );
+      reasons.add(`package.json test script changed: ${k.display} (${keys.join(', ')})`);
     }
   }
   return [...reasons].sort();

@@ -101,4 +101,14 @@ describe('detectTestInfraChanges', () => {
     expect(detect(['../x'])).toEqual(['non-canonical path: ../x']);
     expect(detect(['C:\\repo\\x'])).toEqual(['non-canonical path: C:\\repo\\x']);
   });
+  it('NFD changed path matches an NFC lock file', () => {
+    expect(detect(['tests/te\u0301st.py'], ['tests/t\u00e9st.py'])).toEqual([
+      'locked file changed: tests/te\u0301st.py',
+    ]);
+  });
+  it('non-canonical package.json diff path fails closed', () => {
+    expect(detect([], [], [{ path: '/abs/package.json', keys: ['test'] }])).toEqual([
+      'non-canonical path: /abs/package.json',
+    ]);
+  });
 });
