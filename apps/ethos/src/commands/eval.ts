@@ -10,6 +10,7 @@ import {
   checkSplitLock,
   type EscalationRecord,
   EvalRunner,
+  gateInfraSummary,
   type LoadedBank,
   loadSuite,
   mergeSplitLock,
@@ -701,7 +702,8 @@ export interface EvalValidateDeps {
  * Scan suite task.yaml ids against evals/splits.lock.json; optional lock
  * refresh; with `--docker`, the D4 validity gate (fixture must FAIL,
  * fixture + solution must PASS). Returns the D20 exit code: 0 ok, 1 lint or
- * gate failures, 2 when the only failures are infra (the host, not the bank).
+ * gate failures, 2 when the gate's infra rate is over `INFRA_INVALID_RATE`
+ * (`gateInfraSummary`: the host failed, not the bank).
  * Config errors throw an `EthosError` (`runEval` exits 2 for them).
  */
 export async function runEvalValidate(
@@ -812,14 +814,11 @@ async function validateRepo(opts: {
   const summary = { tasks: taskIds.length, suites: builtinSuiteIds.length };
   const gateFields = lint.gate !== undefined ? { docker: true, gate: lint.gate } : {};
   if (errors.length > 0) {
-    // The gate writes exactly one `infra` line per task that hit one, so when
-    // those are all the errors the bank itself is sound: D20 exit 2.
-    const infraTasks = (lint.gate ?? []).filter(
-      (g) => g.fixture === 'infra' || g.solution === 'infra',
-    ).length;
-    const infraOnly = splitErrors.length === 0 && lint.errors.length === infraTasks;
+    // D20 / R13: an infra rate over INFRA_INVALID_RATE means the host failed,
+    // not the bank (exit 2); at or below it, infra tasks are failures (exit 1).
+    const infraInvalid = lint.gate !== undefined && gateInfraSummary(lint.gate).invalid;
     let action: string;
-    if (infraOnly) {
+    if (infraInvalid) {
       action =
         'The checker sandbox failed, not the bank: start Docker, publish the eval images and pin their digests in suite.yaml, then re-run with --docker.';
     } else if (splitErrors.length > 0 && lint.errors.length > 0) {
@@ -844,7 +843,7 @@ async function validateRepo(opts: {
       const e = new EthosError({ code: 'INVALID_INPUT', cause: errors.join('\n'), action });
       process.stderr.write(`\n${formatError(e, { color: process.stderr.isTTY })}\n`);
     }
-    return infraOnly ? 2 : 1;
+    return infraInvalid ? 2 : 1;
   }
 
   if (json) {

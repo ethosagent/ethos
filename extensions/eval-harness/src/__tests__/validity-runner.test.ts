@@ -41,7 +41,11 @@ function fakeSandbox(
 ): {
   sandbox: {
     isAvailable(): boolean;
-    run(image: string, cmd: string[], o?: RunOptions): Promise<{
+    run(
+      image: string,
+      cmd: string[],
+      o?: RunOptions,
+    ): Promise<{
       stdout: string;
       stderr: string;
       exitCode: number;

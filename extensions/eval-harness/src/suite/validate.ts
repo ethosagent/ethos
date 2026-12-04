@@ -1,6 +1,7 @@
 import { runPool } from '@ethosagent/batch-runner';
 import type { Storage } from '@ethosagent/types';
 import { checkerRefs } from '../checkers/sandbox-run';
+import { INFRA_INVALID_RATE } from '../score';
 import type { LoadedBank, LoadedTask } from './loader';
 import type { EvalTask } from './schema';
 
@@ -174,6 +175,26 @@ async function lintCheckerLayout(
   }
 }
 
+export interface GateInfraSummary {
+  /** Tasks the gate graded in at least one mode (not skipped in both). */
+  graded: number;
+  /** Graded tasks with an infra result in either mode. */
+  infra: number;
+  /** D20: `infra / graded > INFRA_INVALID_RATE` (score.ts) — the host, not the bank, failed. */
+  invalid: boolean;
+}
+
+/** Classifies gate results by verdict; `ethos eval validate --docker` exits 2 when `invalid`. */
+export function gateInfraSummary(gate: readonly TaskGateResult[]): GateInfraSummary {
+  const graded = gate.filter((g) => g.fixture !== 'skipped' || g.solution !== 'skipped');
+  const infra = graded.filter((g) => g.fixture === 'infra' || g.solution === 'infra').length;
+  return {
+    graded: graded.length,
+    infra,
+    invalid: graded.length > 0 && infra / graded.length > INFRA_INVALID_RATE,
+  };
+}
+
 function verdictOf(result: CheckerRunResult): GateVerdict {
   if (result.skipped) return 'skipped';
   if (result.infra) return 'infra';
@@ -214,7 +235,9 @@ async function gateCheckerDocker(
       const errors: string[] = [];
       const infra = [
         ...(fixture.infra ? [`fixture: ${fixture.detail ?? 'checker sandbox unavailable'}`] : []),
-        ...(solution.infra ? [`solution: ${solution.detail ?? 'checker sandbox unavailable'}`] : []),
+        ...(solution.infra
+          ? [`solution: ${solution.detail ?? 'checker sandbox unavailable'}`]
+          : []),
       ];
       if (infra.length > 0) {
         errors.push(`task ${id}: infra — ${infra.join('; ')}`);

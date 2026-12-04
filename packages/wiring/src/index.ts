@@ -2389,12 +2389,6 @@ export {
   runEvalSuite,
 } from './eval-run';
 export {
-  type CreateValidityCheckerOptions,
-  createValidityCheckerRunner,
-  type ValidityChecker,
-  type ValidityCheckerSandbox,
-} from './eval-validate';
-export {
   type CreateEvalLoopOptions,
   createEvalLoop,
   type EvalHome,
@@ -2404,6 +2398,12 @@ export {
   snapshotPersonality,
   type TrainingAttemptReader,
 } from './eval-suite';
+export {
+  type CreateValidityCheckerOptions,
+  createValidityCheckerRunner,
+  type ValidityChecker,
+  type ValidityCheckerSandbox,
+} from './eval-validate';
 export { createOAuthService } from './oauth-factory';
 
 // ---------------------------------------------------------------------------

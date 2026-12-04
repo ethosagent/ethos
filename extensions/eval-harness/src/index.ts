@@ -138,7 +138,9 @@ export {
   type CheckerRunResult,
   DEFAULT_GATE_CONCURRENCY,
   EVAL_CANARY_LINE,
+  type GateInfraSummary,
   type GateVerdict,
+  gateInfraSummary,
   type TaskGateResult,
   validateSuite,
 } from './suite/validate';

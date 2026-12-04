@@ -1,8 +1,15 @@
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import { describe, expect, it } from 'vitest';
+import { INFRA_INVALID_RATE } from '../score';
 import type { LoadedBank, LoadedTask } from '../suite/loader';
 import type { EvalTask, SuiteManifest } from '../suite/schema';
-import { type CheckerRunner, EVAL_CANARY_LINE, validateSuite } from '../suite/validate';
+import {
+  type CheckerRunner,
+  EVAL_CANARY_LINE,
+  gateInfraSummary,
+  type TaskGateResult,
+  validateSuite,
+} from '../suite/validate';
 
 const DIGEST =
   'ghcr.io/ethos/eval@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
@@ -348,5 +355,43 @@ describe('validateSuite checker layout (plan D6)', () => {
       },
     );
     expect(noStorage.errors).toEqual([]);
+  });
+});
+
+describe('gateInfraSummary (D20, ruling R13)', () => {
+  function results(graded: number, infra: number, skipped = 0): TaskGateResult[] {
+    const out: TaskGateResult[] = [];
+    for (let i = 0; i < graded; i++) {
+      const isInfra = i < infra;
+      out.push({
+        taskId: `g${i}`,
+        fixture: isInfra ? 'infra' : 'fail',
+        solution: 'pass',
+        ok: !isInfra,
+      });
+    }
+    for (let i = 0; i < skipped; i++) {
+      out.push({ taskId: `s${i}`, fixture: 'skipped', solution: 'skipped', ok: true });
+    }
+    return out;
+  }
+
+  it('reuses the run-level 5% constant', () => {
+    expect(INFRA_INVALID_RATE).toBe(0.05);
+  });
+
+  it('is valid at or below the rate and invalid above it', () => {
+    expect(gateInfraSummary(results(100, 1))).toEqual({ graded: 100, infra: 1, invalid: false });
+    expect(gateInfraSummary(results(100, 5)).invalid).toBe(false);
+    expect(gateInfraSummary(results(100, 6)).invalid).toBe(true);
+    expect(gateInfraSummary(results(100, 10)).invalid).toBe(true);
+  });
+
+  it('leaves skipped (not workspace-graded) tasks out of the denominator', () => {
+    expect(gateInfraSummary(results(10, 1, 90))).toEqual({ graded: 10, infra: 1, invalid: true });
+  });
+
+  it('is valid when nothing was graded', () => {
+    expect(gateInfraSummary(results(0, 0, 5))).toEqual({ graded: 0, infra: 0, invalid: false });
   });
 });

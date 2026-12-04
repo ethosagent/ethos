@@ -62,19 +62,24 @@ async function put(rel: string, content: string): Promise<void> {
   await writeFile(join(repo, rel), content);
 }
 
-beforeEach(async () => {
-  repo = await mkdtemp(join(tmpdir(), 'ethos-eval-validate-docker-'));
+/** Writes `ids` as workspace-graded tasks and the lock for them. */
+async function seedBank(ids: readonly string[]): Promise<void> {
   const lock: Record<string, string> = {};
-  for (const id of IDS) lock[id] = splitOf(id);
+  for (const id of ids) lock[id] = splitOf(id);
   await put('evals/splits.lock.json', `${JSON.stringify(lock, null, 2)}\n`);
   await put('evals/suites/engineer/suite.yaml', SUITE_YAML);
-  for (const id of IDS) {
+  for (const id of ids) {
     const slug = id.split('/')[2] ?? '';
     await put(`evals/suites/engineer/tasks/${slug}/task.yaml`, taskYaml(id));
     await put(`evals/suites/engineer/tasks/${slug}/fixture/README.md`, 'x');
     await put(`evals/suites/engineer/tasks/${slug}/solution/lib/a.js`, 'y');
     await put(`evals/suites/engineer/tasks/${slug}/checker/run.sh`, 'test -f lib/a.js');
   }
+}
+
+beforeEach(async () => {
+  repo = await mkdtemp(join(tmpdir(), 'ethos-eval-validate-docker-'));
+  await seedBank(IDS);
   stdout = [];
   stderr = [];
   vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
@@ -98,11 +103,18 @@ const available = {
   run: async () => ({ stdout: '', stderr: '', exitCode: 0 }),
 };
 
-/** Fixture fails and solution passes, except `trivial` slugs whose fixture also passes. */
-function fakeRunner(opts: { trivial?: string[]; infra?: boolean } = {}): CheckerRunner {
+/**
+ * Fixture fails and solution passes, except `trivial` slugs whose fixture also
+ * passes; `infra` (all tasks) or `infraIds` (those tasks) hit a host failure.
+ */
+function fakeRunner(
+  opts: { trivial?: string[]; infra?: boolean; infraIds?: ReadonlySet<string> } = {},
+): CheckerRunner {
   return {
     async run(task, mode) {
-      if (opts.infra) return { pass: false, infra: true, detail: 'daemon down' };
+      if (opts.infra || opts.infraIds?.has(task.manifest.id)) {
+        return { pass: false, infra: true, detail: 'daemon down' };
+      }
       const trivial = (opts.trivial ?? []).some((s) => task.manifest.id.endsWith(s));
       return { pass: mode === 'solution' || trivial };
     },
@@ -143,7 +155,40 @@ describe('ethos eval validate --docker', () => {
     );
   });
 
-  it('exits 2 when the only failures are infra (a broken host, not a broken bank)', async () => {
+  describe('infra rate (D20, ruling R13: INFRA_INVALID_RATE = 5%)', () => {
+    const HUNDRED = Array.from(
+      { length: 100 },
+      (_, i) => `engineer/feature/t${String(i).padStart(3, '0')}`,
+    );
+
+    it('1 infra task of 100 graded (1%) counts as a failure: exit 1', async () => {
+      await rm(join(repo, 'evals'), { recursive: true, force: true });
+      await seedBank(HUNDRED);
+      const code = await runEvalValidate(['engineer', '--docker'], true, {
+        cwd: repo,
+        sandbox: available,
+        checker: fakeRunner({ infraIds: new Set(HUNDRED.slice(0, 1)) }),
+      });
+      expect(code).toBe(1);
+      const doc = JSON.parse(stdout.join('').trim());
+      expect(doc.errors).toEqual([
+        'task engineer/feature/t000: infra — fixture: daemon down; solution: daemon down',
+      ]);
+    });
+
+    it('10 infra tasks of 100 graded (10%) make the run invalid: exit 2', async () => {
+      await rm(join(repo, 'evals'), { recursive: true, force: true });
+      await seedBank(HUNDRED);
+      const code = await runEvalValidate(['engineer', '--docker'], true, {
+        cwd: repo,
+        sandbox: available,
+        checker: fakeRunner({ infraIds: new Set(HUNDRED.slice(0, 10)) }),
+      });
+      expect(code).toBe(2);
+    });
+  });
+
+  it('exits 2 when every graded task hits infra (a broken host, not a broken bank)', async () => {
     const code = await runEvalValidate(['engineer', '--docker'], false, {
       cwd: repo,
       sandbox: available,

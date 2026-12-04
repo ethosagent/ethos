@@ -25,9 +25,7 @@ const GATE_AGENT_MODEL = 'validity-gate';
  */
 export function workspaceGradedChecker(spec: CheckerSpec): CheckerSpec | null {
   if (spec.all !== undefined && spec.all.length > 0) {
-    const kept = spec.all
-      .map(workspaceGradedChecker)
-      .filter((c): c is CheckerSpec => c !== null);
+    const kept = spec.all.map(workspaceGradedChecker).filter((c): c is CheckerSpec => c !== null);
     return kept.length > 0 ? { ...spec, all: kept } : null;
   }
   return spec.kind !== undefined && WORKSPACE_KINDS.has(spec.kind) ? spec : null;
@@ -54,7 +52,9 @@ export interface RunnerBackedCheckerRunnerDeps {
  * digest required — `checkerRunOptions`, checkers/sandbox-run.ts). The
  * per-run directory is removed afterwards, pass or throw.
  */
-export function createRunnerBackedCheckerRunner(deps: RunnerBackedCheckerRunnerDeps): CheckerRunner {
+export function createRunnerBackedCheckerRunner(
+  deps: RunnerBackedCheckerRunnerDeps,
+): CheckerRunner {
   const check = deps.checker ?? runChecker;
   const signal = deps.signal ?? new AbortController().signal;
   return {
