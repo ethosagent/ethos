@@ -1,0 +1,113 @@
+---
+title: "Why does a goal only count as done when checks agreed beforehand pass?"
+description: "How verifier-first goals work: locked checks, a Docker sandbox, a cross-family judge, evidence, review, metrics and pruning, and where the guarantees stop."
+kind: explanation
+audience: user
+slug: verifier-first-goals
+updated: 2026-12-05
+---
+
+An agent that reports "done" has told you what it believes, not what is true. With verifier-first goals, a goal finishes only when checks that a person approved before the work started have passed in a sandbox the worker cannot reach. The worker's own summary is shown as a claim and never as proof.
+
+This page explains the design and its limits. The setting that turns it on is `goals.verifier.mode` (`off`, `optional` or `required`); `off` is the shipped default and keeps today's behaviour.
+
+## Context
+
+A goal is a long task Ethos runs in the background across several attempts. Before this feature, a goal ended when the worker's output satisfied its acceptance criteria as judged by an LLM from the same model family. That fails in two ways: the worker can write a convincing summary of work it did not finish, and a judge from the same family tends to rate the worker's output generously.
+
+Verifier-first goals move the decision to evidence a script produced. The planning turn drafts executable checks (`test`, `command`, `http`, `sql`, `file`) plus rubric items for what a script cannot check. A person approves them. Ethos hashes the approved spec and stores it once in a row the database refuses to change. After every attempt the goal runner, not the worker, runs the checks.
+
+## Discussion
+
+### The verification level says how much to trust "completed"
+
+Every goal that reaches a terminal state is stamped with one of five levels. A surface that shows a completed goal shows the level next to it.
+
+| Level | Meaning |
+|---|---|
+| `verified` | A locked spec with at least one strong check passed in the sandbox, a cross-family judge passed the rubric, and the worker ran in a sandboxed posture. |
+| `verified_host` | As `verified`, but the worker had a host shell (local posture) or the rubric was judged by the worker's own model family. The lock is tamper-evident, not tamper-proof. |
+| `human` | A person accepted the goal while it was in `needs_review`. |
+| `unverified` | Completed with no locked spec, or with a spec that has only weak checks: a small goal, `mode: off`, or null criteria. |
+| `legacy` | Judged by the older acceptance-criteria path. |
+
+A goal finished before the feature existed has no level and renders as "—", not as `unverified`. The mapping from sandbox posture and judge family to `verified` or `verified_host` is `levelFor` in `extensions/goal-verifier/src/verdict.ts`, pinned by `verdict.test.ts`. `human` is stamped by `extensions/goal-runner/src/review-decision.ts`, pinned by `review-decision.test.ts` ("accept completes the goal as human-verified"). `unverified` and `legacy` for a goal with no locked spec are stamped by `GoalRunner` in `extensions/goal-runner/src/index.ts`, pinned by `verification-level.test.ts`.
+
+### Checks have strength, and approval has tiers
+
+A `test` check that reads a JUnit report is strong. A check that only reads an exit code, or a `command` with no output matcher, is weak (`checkStrength` in `extensions/goal-verifier/src/spec.ts`, pinned by `spec.test.ts`). A spec with no strong check needs an explicit "acknowledge weak" from the approver, and its goal completes `unverified`.
+
+The approval tier is the highest tier over the checks (`classifyTier`, `extensions/goal-verifier/src/tier.ts`, pinned by `tier.test.ts`).
+
+| Tier | Contains | Who may approve |
+|---|---|---|
+| T0 | `test`, `command` and `file` checks with no network, no secrets, timeout of 300 s or less | The goal's creator, or an approver |
+| T1 | Any `http` check, or a `command` with `network: egress` | The goal's creator, or an approver |
+| T2 | Any `sql` check, a `${secrets:NAME}` reference, `allowPrivateNetwork`, or a timeout over 300 s | An operator only: the web admin session or the local CLI |
+
+`GoalReviewService.approveDraft` refuses a T2 spec from a non-operator, and `evaluateApproval` decides who may approve (`extensions/goal-verifier/src/review-service.ts`; pinned by "R5 T2 never from channel" and "decides who may approve, from the draft alone"). A channel button is honoured only from a user id listed in `goals.verifier.channelApprovers.<platform>`, pinned by "R5 channel approver binding". Approval binds the exact revision and hash shown to the approver, so a newer draft cannot be approved by an old card (pinned by "R4 stale approval refused"). By default every agent-drafted spec needs a person. `goals.verifier.autoApprove: t0` lets a strong T0 agent draft lock without one.
+
+Approval waits on the goal row (`awaiting_approval`), so it survives restarts and can wait days. Approving only records the decision. A long-lived host (`ethos serve` or `ethos gateway start`) starts the goal on its next sweep (`startGoalResumeSweep`, `packages/wiring/src/goal-resume-sweep.ts`, pinned by `goal-resume-sweep.test.ts`).
+
+### The lock cannot be edited, and a mismatch stops the goal
+
+The approved spec, the goal text, the locked test files, the sandbox image, the baseline and the judge panel are hashed into one payload. The row is written by `SQLiteGoalStore.lockChecks`, which refuses a second write, and SQLite triggers `goal_check_locks_no_update` and `goal_check_locks_no_delete` abort any raw `UPDATE` or `DELETE` (`extensions/goal-store/src/index.ts`; pinned by `verification-store.test.ts`, "R1 lock is write-once"). `verifyLock` in `extensions/goal-verifier/src/lock.ts` recomputes the hash before verification and throws on a mismatch (pinned by `lock.test.ts`, "R2 ..." cases).
+
+### Checks run in a fresh container the worker cannot reach
+
+`DockerCheckSandbox` (`extensions/goal-verifier/src/docker-sandbox.ts`) runs each check in its own container with all capabilities dropped and no Docker socket. The container sees a copy of the workspace with the locked test files restored over it. The runner, not the check, reads the output and applies the matcher; a script cannot print "PASS". `http` checks run on the host through the network-safe fetch, and `sql` checks run read-only in a driver image. Behaviour is pinned by `docker-args.test.ts` and, with Docker available, `docker-sandbox.it.test.ts`.
+
+Editing the test setup does not slip through. If an attempt changes a locked file, a test config, a lockfile or a package manifest outside a metadata allowlist, the attempt gets the flag `test_infra_changed` and goes to review instead of completing (`test-infra.ts`, pinned by `test-infra.test.ts` and `verifier.test.ts`).
+
+### A judge from another model family reviews the rubric
+
+Rubric items go to a panel with a required judge from a different model family than the worker (`pickCrossFamilyJudge`, `extensions/goal-verifier/src/family.ts`; the panel is fixed in the lock). When the two judges disagree the item is `contested` and never auto-passes (`createJudgePanel`, `panel.ts`; pinned by `panel.test.ts`, "R11 disagreement -> contested"). With one provider configured, rubric items go to a person unless `goals.verifier.judge.sameFamily: allow` (pinned by "R10 single provider goes to review").
+
+### needs_review, evidence and reopen
+
+A goal parks in `needs_review` when judges disagree, a judge is unavailable, a check could not run for a reason that is not the worker's fault, test infrastructure changed, or a lock mismatched. A person accepts, rejects or retries it from the web, `ethos goals review <id>`, or a slash command. One service, `GoalReviewService` and `decideReview`, sits behind all three (`extensions/goal-verifier/src/review-decide.ts`; pinned by `review-decide.test.ts` and `review-service.test.ts`).
+
+Every criterion result links to evidence rows: check output, the JUnit report, the diff, an HTTP or SQL result, judge rationale and human decisions. The web evidence page and `ethos goals evidence <id> [<evidence id or sha256 prefix>]` show them, with worker-produced rows labelled "claimed by the agent". A criterion backed only by worker evidence is not a pass (`buildVerdict`, `verdict.ts`, pinned by `verdict.test.ts`). Bytes are redacted for secrets and PII before storage (`EvidenceStore.put`, pinned by `evidence-store.test.ts`) and live under `~/.ethos/goals/evidence/`, apart from `~/.ethos/cas`, so `ethos cas gc` never touches them. Evidence and reopen keep working when the mode is later set to `off`.
+
+If a completed goal turns out not to be done, `ethos goals reopen <id> --reason <text>` records it. The goal stays `completed`, and the false-done metric counts it. A goal can be reopened once (`reopen` in `review-service.ts`, pinned by "a second reopen is refused").
+
+### Metrics show whether it works
+
+`ethos goals metrics [--since <days>]` and the web strip report the false-done rate (reopens over completed goals), the share of eligible goals with an executable check, review and approval minutes, the contested rate and the test-infra rate. `computeVerifierMetrics` (`extensions/goal-verifier/src/metrics.ts`) only reads the store; `metrics.test.ts` pins it.
+
+### Pruning evidence is a manual, bounded step
+
+```
+ethos goals evidence prune [--older-than <days>] [--dry-run]
+```
+
+The command never runs automatically, like `ethos cas gc`. It selects terminal goals only (completed, exhausted, failed, cancelled; `terminalGoals` in `apps/ethos/src/lib/goal-evidence-cli.ts`, pinned by `goals-evidence-prune.test.ts`). The age defaults to `goals.verifier.evidenceRetentionDays` (180). `EvidenceStore.prune` marks rows purged but keeps the row, its hash and the verdict. It deletes a blob only when no other live row references the hash, and it never touches a lock payload or a baseline row (`extensions/goal-verifier/src/evidence-store.ts`; pinned by `evidence-store.test.ts`, "prune keeps lock payload and shared blobs" and "dryRun reports the counts and changes nothing"). A purged row reads as gone (HTTP 410 from `goal-review.service.ts` in the web API, `NOT_FOUND` from `readEvidenceText` in the CLI) while its metadata stays visible. `--dry-run` prints the counts and changes nothing.
+
+Prune takes one lock across processes (`LockedEvidenceStore`, `packages/wiring/src/goal-evidence-lock.ts`, pinned by `goal-evidence-lock.test.ts`). Rows are marked purged before bytes are removed, so a disk failure can leave orphan bytes but never a live row without bytes.
+
+## Trade-offs
+
+The feature costs setup and Docker. In `optional` mode a goal skips it (`needsApproval` in `extensions/goal-verifier/src/verifier.ts`) when the creator passes `verify: false`, when it has one attempt and a budget at or below `goals.verifier.smallGoalUsd`, or when its origin is in `goals.verifier.skipOrigins`. Skipped goals complete `unverified`, and every surface says so.
+
+### Limitations
+
+Each item has no enforcer in code; treat the guarantees above as no stronger than these allow.
+
+- **Local posture.** A worker with a host shell can stop Ethos, edit `goals.db` and recompute the lock hash. That is why such goals max out at `verified_host`. A fix needs signing by a separate process.
+- **In-process forgery.** The locked test imports worker source, so worker code can write the JUnit report itself. A check proves the tests the approver saw passed in a clean sandbox, not that the worker's code is honest.
+- **Dependency changes.** A goal whose worker adds or bumps a dependency fails `test_infra_changed`. Approve such a goal with a check that does not depend on the change, or run it unverified.
+- **Indirect scripts.** A script that `run` calls (`./test.sh`, a Makefile) is not watched. Lock what `run` executes.
+- **Docker.** Without Docker, executable checks are unverifiable and the goal goes to review. No CI job runs the Docker integration tests. Docker Desktop's storage driver cannot cap disk, so set `diskMb` to 0 there and a check can fill the container layer until its timeout.
+- **SQL drivers.** The MySQL and ClickHouse invocations are pinned only by tests of the generated command, never against a real server.
+- **Which host starts a goal.** With `ethos serve` and the gateway both running on one state directory, whichever sweeps first starts it. `ethos boot` runs no sweep for its bot loops, and `ethos goals` reads only `gateway.lock`, so its "no host running" note can be wrong while only `ethos serve` is up.
+- **Lost reviewer note.** A note typed with a retry decision is held in memory until the retry starts; a host crash in between loses it.
+- **Evidence at rest.** Only literal secret values and known token patterns are scrubbed. Locked test files are stored raw so the lock can hash them.
+- **Pruning.** `ethos goals evidence prune` has no web control yet, and the one-process-at-a-time lock is an advisory file lock.
+
+## See also
+
+- [Ask a running goal](../how-to/ask-a-running-goal.md)
+- [Learning inbox](learning-inbox.md)
+- [Secrets architecture](secrets-architecture.md)
+- [`extensions/goal-verifier` README](../../../../extensions/goal-verifier/README.md)
+- [`extensions/goal-runner` README](../../../../extensions/goal-runner/README.md)

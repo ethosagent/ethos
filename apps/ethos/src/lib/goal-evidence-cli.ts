@@ -3,6 +3,7 @@ import {
   type EvidenceRow,
   type Goal,
   type GoalAttempt,
+  type GoalStatus,
   type Verdict,
 } from '@ethosagent/types';
 import { plain } from './goal-review-cli';
@@ -19,9 +20,41 @@ import { plain } from './goal-review-cli';
 //       `readEvidenceText`; pinned by the three refusal tests there.
 //   - printed bytes are capped and carry no terminal control characters ... `readEvidenceText` / `plain`;
 //       pinned by "caps the text" and "strips terminal control characters".
+//   - prune touches terminal goals only ........................................ `terminalGoals`
+//       (completed | exhausted | failed | cancelled); pinned by "prunes terminal goals only" in
+//       __tests__/goals-evidence-prune.test.ts. Which rows and blobs go (never a lock payload or baseline,
+//       never a blob another live row names) is `EvidenceStore.prune`; pinned by evidence-store.test.ts.
 //
 // Limitation (no enforcer): `operator: true` is right only because `ethos goals` is an operator-local
-// command (same as `approveShownDraft`); never wire this into a channel path. Pruning is not here (F3).
+// command (same as `approveShownDraft`); never wire this into a channel path.
+
+/** What `EvidenceStore.prune` returns (structural: apps do not import goal-verifier). */
+export interface EvidencePruneCounts {
+  purged: number;
+  keptShared: number;
+  blobsRemoved: number;
+  bytesFreed: number;
+}
+
+/** `ethos goals evidence prune`: the retention default, the goals to choose from, and the one pruner. */
+export interface EvidencePruneDeps {
+  /** `goals.verifier.evidenceRetentionDays`. */
+  retentionDays: number;
+  goals: () => readonly Goal[];
+  run(i: { goalIds: string[]; olderThanMs: number; dryRun: boolean }): Promise<EvidencePruneCounts>;
+}
+
+const TERMINAL: ReadonlySet<GoalStatus> = new Set([
+  'completed',
+  'exhausted',
+  'failed',
+  'cancelled',
+]);
+
+/** Goals whose evidence may be pruned: finished ones. A goal in review, approval or any run state is not. */
+export function terminalGoals(goals: readonly Goal[]): Goal[] {
+  return goals.filter((g) => TERMINAL.has(g.status));
+}
 
 /** The most evidence text one command prints; the rest is reported as cut. */
 export const EVIDENCE_PRINT_CAP = 64 * 1024;

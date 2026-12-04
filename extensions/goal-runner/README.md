@@ -32,6 +32,10 @@ Consumes `GoalStore`, `HookRegistry`, `SteerSink`, `Verdict` and the goal payloa
 
 Pinned by tests: runs are drained before a failure is recorded (`src/__tests__/turn-tail.test.ts`); a second runner's `recoverOrphans` leaves a goal another runner is executing, and exactly one of two runners resumes a goal (`src/__tests__/lease.test.ts`); a cancelled run unwinding after a resume fails every lease check (`src/__tests__/cancel-lease.test.ts`); two consecutive non-improvements end a goal early, and a substring-fallback verdict never counts as a plateau (`src/__tests__/plateau.test.ts`); attempts launched from inside a tainted context see no link (`src/__tests__/taint-isolation.test.ts`).
 
+## Verifier port
+
+With `goals.verifier.mode` other than `off`, `judgeAttempt` calls a `GoalVerifierPort` (`src/verifier-port.ts`) instead of the legacy `judge()`. The port is structural: this package never imports `@ethosagent/goal-verifier`; `packages/wiring/src/goal-verification.ts` supplies the implementation. The runner is the single owner of the verification verdict and of `verification_level`, stamped at the terminal transition only: `unverified` or `legacy` for a goal with no locked spec (pinned by `src/__tests__/verification-level.test.ts`), `human` when a person accepts a goal in `needs_review` (`src/review-decision.ts`, pinned by `src/__tests__/review-decision.test.ts`). A goal parks in `awaiting_approval` or `needs_review` and fires the void hook `goal_awaiting_human`; an approved goal is started by `GoalRunner.resumeApproved` from a host sweep, never by the approval surface (pinned by `src/__tests__/resume-approved.test.ts`). Limitation (no enforcer): a reviewer note passed with a retry decision is queued in memory (`[REVIEWER NOTE]` in `src/index.ts`) and is lost if the host crashes before the retry starts. The user-facing explanation is `docs/content/using/explanation/verifier-first-goals.md`.
+
 ## Testing
 
 ```

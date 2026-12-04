@@ -100,6 +100,14 @@ export interface EvidencePutInput {
   secretValues?: ReadonlyMap<string, string>;
 }
 
+/** What `prune` did (or, with `dryRun`, would do): rows marked, blobs kept for another live row, blobs deleted. */
+export interface EvidencePruneResult {
+  purged: number;
+  keptShared: number;
+  blobsRemoved: number;
+  bytesFreed: number;
+}
+
 export type EvidenceReadResult =
   | { text: string }
   | { refused: 'redacted' | 'purged' | 'missing' | 'hash_mismatch' };
@@ -341,7 +349,9 @@ export class EvidenceStore {
   async prune(i: {
     goalIds: readonly string[];
     olderThanMs: number;
-  }): Promise<{ purged: number; keptShared: number }> {
+    /** Count only: no row is marked, no blob removed (the same counts a real run then returns). */
+    dryRun?: boolean;
+  }): Promise<EvidencePruneResult> {
     // Exclusive slot: queue behind earlier prunes, block new puts, wait for in-flight puts to drain.
     const prev = this.pruneTail;
     let release = () => {};
@@ -369,28 +379,36 @@ export class EvidenceStore {
       // Referenced = every non-purged row of every goal that is not itself about to be purged.
       const referenced = new Set(live.map((r) => r.contentSha256));
       // Rows first: a failed remove then leaves orphan bytes, never a live row without bytes.
-      if (victims.length > 0) {
+      if (victims.length > 0 && !i.dryRun) {
         this.deps.rows.markEvidencePurged(
           victims.map((r) => r.id),
           at,
         );
       }
       let keptShared = 0;
+      let blobsRemoved = 0;
+      let bytesFreed = 0;
       let removeError: unknown = null;
+      const sizeOf = new Map(victims.map((r) => [r.contentSha256, r.bytes]));
       for (const hash of new Set(victims.map((r) => r.contentSha256))) {
         if (referenced.has(hash)) {
           keptShared++;
           continue;
         }
-        try {
-          await this.deps.cas.remove(hash);
-        } catch (err) {
-          removeError ??= err;
+        if (!i.dryRun) {
+          try {
+            await this.deps.cas.remove(hash);
+          } catch (err) {
+            removeError ??= err;
+            continue;
+          }
         }
+        blobsRemoved++;
+        bytesFreed += sizeOf.get(hash) ?? 0;
       }
       if (removeError !== null) throw removeError;
 
-      return { purged: victims.length, keptShared };
+      return { purged: victims.length, keptShared, blobsRemoved, bytesFreed };
     } finally {
       this.pruning = false;
       for (const w of this.gateWaiters.splice(0)) w();

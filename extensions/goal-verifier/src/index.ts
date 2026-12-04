@@ -13,6 +13,7 @@ export {
 } from './docker-sandbox';
 export type {
   EvidenceBlobStore,
+  EvidencePruneResult,
   EvidencePutInput,
   EvidenceReadResult,
   EvidenceStoreDeps,

@@ -314,6 +314,7 @@ const sidebars: SidebarsConfig = {
               ['/evolution-and-gating'],
             ),
             'using/explanation/learning-inbox',
+            'using/explanation/verifier-first-goals',
             splitDoc(
               'using/explanation/memory-model',
               'Why MEMORY.md and USER.md, not a vector store?',

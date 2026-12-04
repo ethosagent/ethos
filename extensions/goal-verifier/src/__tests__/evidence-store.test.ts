@@ -207,7 +207,7 @@ describe('EvidenceStore.prune', () => {
 
     const res = await store.prune({ goalIds: ['g1'], olderThanMs: 5_000 });
 
-    expect(res).toEqual({ purged: 2, keptShared: 1 });
+    expect(res).toMatchObject({ purged: 2, keptShared: 1 });
     const byId = new Map(rows.all.map((r) => [r.id, r]));
     expect(byId.get(lock.id)?.purgedAt).toBeNull();
     expect(byId.get(baseline.id)?.purgedAt).toBeNull();
@@ -235,7 +235,7 @@ describe('EvidenceStore.prune', () => {
     const other = await store.put({ ...base, goalId: 'g2', text: 'same' });
     t = 10_000;
     const res = await store.prune({ goalIds: ['g1'], olderThanMs: 1 });
-    expect(res).toEqual({ purged: 1, keptShared: 1 });
+    expect(res).toMatchObject({ purged: 1, keptShared: 1 });
     expect(cas.blobs.has(other.contentSha256)).toBe(true);
     expect(await store.read(other, { operator: true })).toEqual({ text: 'same' });
   });

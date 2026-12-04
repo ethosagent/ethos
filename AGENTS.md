@@ -31,6 +31,7 @@ Layer names are archcheck's.
 - `extensions/platform-*` + `extensions/gateway` channel adapters; gateway owns dedup, ledger, spool
 - SQLite stores: `session-sqlite`, `job-store`, `delivery-ledger`, `inbound-spool`, `notify-queue`
 - `extensions/personalities` registry + built-ins
+- `extensions/goal-*` goals; `goal-verifier`: locked checks, Docker sandbox, evidence
 - `extensions/world-sqlite`, `world-service`, `tools-world` world graph, rules, tools
 - `apps/*` ethos (CLI), web-api, web, desktop, tui, mcp-server, acp-server → `app-entry`
 
@@ -61,7 +62,7 @@ What to do per `pnpm arch` exit code:
 - 3 — emitted output is stale. Run `pnpm arch:emit` and commit the regenerated ARCHITECTURE.md table and `.archcheck/generated/`.
 - 4 — a baselined violation was fixed. Run `pnpm arch:prune` and commit the smaller baseline.
 
-Protected paths — changes need the maintainer's approval, and the Claude guard hook (`scripts/guard-architecture.sh`) blocks agent edits to them: `architecture.config.ts`, `.archcheck/baseline.json`, `archcheck-fixtures/`, `packages/types/src/__tests__/archcheck.test.ts`, `packages/types/src/__tests__/archcheck-fixtures.test.ts`, `scripts/check-archcheck-baseline.mjs`, `scripts/guard-architecture.sh`, `.claude/settings.json` (the hook's own registration). The hook also refuses `baseline --write`, `--no-verify`, `LEFTHOOK=0`, `SKIP_PUSH_HOOK=1` and `Architecture-Approved-By` in shell commands — that trailer is the maintainer's to add, not an agent's.
+Protected paths — changes need the maintainer's approval, and the Claude guard hook (`scripts/guard-architecture.sh`) blocks agent edits to them: `architecture.config.ts`, `.archcheck/baseline.json`, `archcheck-fixtures/`, `packages/types/src/__tests__/archcheck.test.ts`, `packages/types/src/__tests__/archcheck-fixtures.test.ts`, `scripts/check-archcheck-baseline.mjs`, `scripts/guard-architecture.sh`, `.claude/settings.json`. The hook also refuses `baseline --write`, `--no-verify`, `LEFTHOOK=0`, `SKIP_PUSH_HOOK=1` and `Architecture-Approved-By` in shell commands — that trailer is the maintainer's to add, not an agent's.
 
 ## Non-negotiables
 
@@ -90,7 +91,7 @@ Protected paths — changes need the maintainer's approval, and the Claude guard
 ## Gotchas
 
 - Node 24 before any `pnpm`; vitest is 5.0.1, not 4.
-- Claude Code reads CLAUDE.md, not AGENTS.md, when both exist; here CLAUDE.md is a symlink to AGENTS.md, so edit AGENTS.md and keep the link.
+- CLAUDE.md is a symlink to AGENTS.md (Claude Code reads CLAUDE.md); edit AGENTS.md, keep the link.
 - SQLite: STRICT tables, `rowid` is not in `SELECT *`, tie-break on `rowid`.
 - `getMessages({ limit })` returns the newest N.
 - A blocked `before_tool_call` must skip execution yet still persist a `tool_result`.

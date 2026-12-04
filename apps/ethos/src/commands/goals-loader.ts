@@ -1,5 +1,6 @@
-import type { EthosConfig } from '@ethosagent/config';
+import { type EthosConfig, resolveGoalVerifier } from '@ethosagent/config';
 import type { GoalStore, GoalVerificationStore } from '@ethosagent/types';
+import type { EvidencePruneCounts } from '../lib/goal-evidence-cli';
 import type { GatableLoop } from '../lib/non-interactive-approval';
 import type { ReleasableRuntime } from '../lib/release-command-runtime';
 import type { GoalsCommandDeps } from './goals';
@@ -15,6 +16,10 @@ import type { GoalsCommandDeps } from './goals';
 //       returns null -> `runGoals` throws NOT_CONFIGURED; pinned by __tests__/goals-loader.test.ts "returns null ...".
 //   - mode off keeps evidence and reopen of past goals (P29) ... `history`; pinned by "mode off: past goals keep
 //       evidence and reopen" in __tests__/goals-history-command.test.ts.
+//   - `evidence prune` runs the evidence owner wiring composed ... `EvidenceStore.prune` through `LockedEvidenceStore`
+//       (cross-process lock) from the same `evidence` the byte reads use; the default age is
+//       `resolveGoalVerifier(config).evidenceRetentionDays`; pinned by "evidence prune uses ..." in
+//       __tests__/goals-loader.test.ts.
 //   - the loop is gated non-interactively .......... `gate` (`gateNonInteractiveLoop`): the one-shot command has
 //       no prompt to answer a flagged tool call; pinned by "gates the loop non-interactively".
 //   - the loop it built is released exactly once ... `cleanup` -> `releaseCommandRuntime` (drain, then dispose);
@@ -31,21 +36,31 @@ import type { GoalsCommandDeps } from './goals';
 //     so the "no host running" note can be wrong while only `ethos serve` is up. The goal is still resumed there.
 //   - `alreadyPassing` is not supplied: nothing runs the checks before attempt 1.
 
+/** The evidence owner as wiring composes it: bytes for `evidence <id> <sha>`, and `EvidenceStore.prune`. */
+type LoopEvidence = GoalsCommandDeps['evidence'] & {
+  prune?(i: {
+    goalIds: readonly string[];
+    olderThanMs: number;
+    dryRun?: boolean;
+  }): Promise<EvidencePruneCounts>;
+};
+
 type GoalsLoop = GatableLoop &
   ReleasableRuntime & {
     goals: {
-      store: Pick<GoalStore, 'get' | 'getAttempts' | 'getEvents'>;
+      store: Pick<GoalStore, 'get' | 'getAttempts' | 'getEvents'> &
+        Partial<Pick<GoalStore, 'list'>>;
       /** Composed in every mode (wiring `LoopGoals.metrics`). */
       metrics?: GoalsCommandDeps['metrics'];
       review?: GoalsCommandDeps['review'];
       dockerAvailable?: GoalsCommandDeps['dockerAvailable'];
       verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'>;
-      composed?: { evidence: GoalsCommandDeps['evidence'] };
+      composed?: { evidence: LoopEvidence };
       /** Mode off, nothing waiting: evidence and reopen of past goals (P29). */
       history?: {
         review: GoalsCommandDeps['review'];
         verification: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'>;
-        evidence: GoalsCommandDeps['evidence'];
+        evidence: LoopEvidence;
       };
     };
   };
@@ -82,6 +97,8 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
       const dockerAvailable = full ? runtime.goals.dockerAvailable : async () => false;
       const evidence = full ? runtime.goals.composed?.evidence : history?.evidence;
       if (!review || !verification || !dockerAvailable) return null;
+      const pruner = evidence?.prune?.bind(evidence);
+      const list = store.list?.bind(store);
       return {
         store: {
           get: (id) => store.get(id),
@@ -94,6 +111,15 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
         review,
         ...(runtime.goals.metrics ? { metrics: runtime.goals.metrics } : {}),
         ...(evidence ? { evidence } : {}),
+        ...(pruner && list
+          ? {
+              evidencePrune: {
+                retentionDays: resolveGoalVerifier(config).evidenceRetentionDays,
+                goals: () => list(),
+                run: (i) => pruner(i),
+              },
+            }
+          : {}),
         dockerAvailable,
         ...(d.hostRunning ? { hostRunning: d.hostRunning } : {}),
         out: d.out,

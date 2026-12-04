@@ -13,10 +13,12 @@ import {
 } from '../lib/goal-checks';
 import {
   type EvidenceBytesReader,
+  type EvidencePruneDeps,
   evidenceView,
   findEvidenceRow,
   formatEvidence,
   readEvidenceText,
+  terminalGoals,
 } from '../lib/goal-evidence-cli';
 import { formatMetrics } from '../lib/goal-metrics-cli';
 import {
@@ -33,6 +35,7 @@ import {
 // ethos goals review <id> [accept|reject|retry] [--note <text>]
 // ethos goals reopen <id> --reason <text>
 // ethos goals evidence <id> [<evidence id | sha256 prefix>]
+// ethos goals evidence prune [--older-than <days>] [--dry-run]
 // ethos goals metrics [--since <days, default 30>]               (all take --json)
 //
 // Exit codes: 0 ok, 1 usage or not found, 2 conflict (the checks moved: stale), 3 forbidden (tier),
@@ -40,7 +43,7 @@ import {
 // __tests__/goals-command.test.ts "approve exit codes". The decision is `GoalReviewService`, injected.
 
 const USAGE =
-  'Usage: ethos goals (checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>] | reopen <id> --reason <text> | evidence <id> [<evidence id or sha256 prefix>] | metrics [--since <days>])';
+  'Usage: ethos goals (checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>] | reopen <id> --reason <text> | evidence <id> [<evidence id or sha256 prefix>] | evidence prune [--older-than <days>] [--dry-run] | metrics [--since <days>])';
 
 const usageError = (cause: string): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE });
@@ -52,6 +55,8 @@ export interface GoalsCommandDeps {
   dockerAvailable: () => Promise<boolean>;
   /** Evidence bytes (`EvidenceStore.read`); absent: `evidence <id> <sha>` says it is not available. */
   evidence?: EvidenceBytesReader;
+  /** `evidence prune`; absent: it is NOT_CONFIGURED (a host with no evidence store has nothing to prune). */
+  evidencePrune?: EvidencePruneDeps;
   /** Verification metrics for a window in epoch ms (`LoopGoals.metrics`); absent: `metrics` is NOT_CONFIGURED. */
   metrics?: (window: { since: number; until: number }) => Promise<VerifierMetrics>;
   /** Ids of checks that already pass on the untouched workspace; D4 supplies it. */
@@ -178,6 +183,61 @@ async function runEvidence(
   return 0;
 }
 
+/**
+ * `evidence prune [--older-than <days>] [--dry-run]`: purge the evidence of finished goals past retention. Never
+ * automatic: an operator runs it (like `ethos cas gc`). The default age is `goals.verifier.evidenceRetentionDays`.
+ */
+async function runEvidencePrune(
+  rest: readonly string[],
+  json: boolean,
+  d: GoalsCommandDeps,
+): Promise<number> {
+  const unknown = rest.filter(
+    (t, i) => t !== '--dry-run' && t !== '--older-than' && rest[i - 1] !== '--older-than',
+  );
+  if (unknown.length > 0) {
+    throw usageError(
+      `evidence prune takes only --older-than <days> and --dry-run, not "${unknown[0]}"`,
+    );
+  }
+  const dryRun = rest.includes('--dry-run');
+  const given = flagValue(rest, '--older-than');
+  const days = given === undefined ? undefined : Number(given);
+  if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 36_500)) {
+    throw usageError('--older-than must be a whole number of days from 1 to 36500');
+  }
+  const prune = d.evidencePrune;
+  if (!prune) {
+    throw new EthosError({
+      code: 'NOT_CONFIGURED',
+      cause: 'Evidence pruning is not available: this host composed no evidence store.',
+      action: 'Run `ethos goals evidence prune` from a host with goals enabled.',
+    });
+  }
+  const olderThanDays = days ?? prune.retentionDays;
+  const goalIds = terminalGoals(prune.goals()).map((g) => g.id);
+  const r = await prune.run({ goalIds, olderThanMs: olderThanDays * 86_400_000, dryRun });
+  if (json) {
+    d.out(JSON.stringify({ ok: true, dryRun, goals: goalIds.length, olderThanDays, ...r }));
+    return 0;
+  }
+  const rows = (n: number) => `${n} evidence row${n === 1 ? '' : 's'}`;
+  const scope = `${goalIds.length} terminal goal${goalIds.length === 1 ? '' : 's'}, evidence older than ${olderThanDays} days`;
+  if (dryRun) {
+    d.out(`Dry run: nothing was changed. Across ${scope}, it would purge ${rows(r.purged)}.`);
+    d.out(
+      `  ${r.blobsRemoved} blobs would be deleted (${r.bytesFreed} bytes); ${r.keptShared} kept: still referenced by another live row.`,
+    );
+  } else {
+    d.out(`Pruned ${scope}: ${rows(r.purged)} purged.`);
+    d.out(
+      `  ${r.blobsRemoved} blobs deleted (${r.bytesFreed} bytes freed); ${r.keptShared} kept: still referenced by another live row.`,
+    );
+    d.out('  Rows, hashes and verdicts stay; lock payloads and baselines are never pruned.');
+  }
+  return 0;
+}
+
 /** `metrics [--since <days>]`: the same aggregates as the web strip (`goals.metrics`). */
 async function runMetrics(
   rest: readonly string[],
@@ -215,6 +275,8 @@ export async function runGoalsCommand(
     throw usageError(`unknown subcommand "${sub}"`);
   }
   if (sub === 'metrics') return await runMetrics(args.slice(1), json, d);
+  if (sub === 'evidence' && goalId === 'prune')
+    return await runEvidencePrune(args.slice(2), json, d);
   if (!goalId || goalId.startsWith('--')) throw usageError('missing goal id');
   const rest = args.slice(2);
   try {

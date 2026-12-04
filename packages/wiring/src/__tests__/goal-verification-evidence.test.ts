@@ -68,7 +68,7 @@ describe('one review service, one evidence store', () => {
     const ra = await put(a.id);
     await put(b.id);
     const r = await v.evidence.prune({ goalIds: [a.id], olderThanMs: 0 });
-    expect(r).toEqual({ purged: 1, keptShared: 1 });
+    expect(r).toMatchObject({ purged: 1, keptShared: 1 });
     const blob = blobPath(ra.contentSha256);
     expect(await storage.exists(blob)).toBe(true);
   });

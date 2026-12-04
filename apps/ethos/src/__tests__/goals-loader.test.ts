@@ -76,6 +76,40 @@ describe('createGoalsLoader', () => {
     expect(d?.evidence).toBe(evidence);
   });
 
+  it('evidence prune uses the composed evidence owner and goals.verifier.evidenceRetentionDays', async () => {
+    const counts = { purged: 1, keptShared: 0, blobsRemoved: 1, bytesFreed: 4 };
+    const prune = vi.fn(async () => counts);
+    const evidence = { read: vi.fn(), prune };
+    const rt = fakeRuntime({
+      review: { approveDraft: vi.fn() },
+      dockerAvailable: async () => true,
+      verification: { latestDraft: () => draft, getLock: () => lock, listEvidence: () => [] },
+      composed: { evidence },
+    });
+    rt.goals.store = { ...rt.goals.store, list: () => [goal] } as never;
+    const withDays = {
+      ...config,
+      goals: { verifier: { evidenceRetentionDays: 30 } },
+    } as unknown as EthosConfig;
+    const d = await createGoalsLoader({ ...deps(rt), loadConfig: async () => withDays }).load();
+    expect(d?.evidencePrune?.retentionDays).toBe(30);
+    expect(d?.evidencePrune?.goals()).toEqual([goal]);
+    const input = { goalIds: ['g1'], olderThanMs: 5, dryRun: true };
+    expect(await d?.evidencePrune?.run(input)).toBe(counts);
+    expect(prune).toHaveBeenCalledWith(input);
+  });
+
+  it('no evidence pruner composed: evidencePrune is absent', async () => {
+    const rt = fakeRuntime({
+      review: { approveDraft: vi.fn() },
+      dockerAvailable: async () => true,
+      verification: { latestDraft: () => draft, getLock: () => lock, listEvidence: () => [] },
+      composed: { evidence: { read: vi.fn() } },
+    });
+    const d = await createGoalsLoader(deps(rt)).load();
+    expect(d && 'evidencePrune' in d).toBe(false);
+  });
+
   it('gates the loop non-interactively: nobody can answer a prompt in a one-shot command', async () => {
     const rt = fakeRuntime({});
     const d = deps(rt);
