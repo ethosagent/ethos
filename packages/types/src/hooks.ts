@@ -2,6 +2,7 @@ import type { BackgroundJob } from './background-job';
 import type {
   BeforeGoalCompletePayload,
   BeforeGoalCompleteResult,
+  GoalAwaitingHumanPayload,
   GoalCompletedPayload,
   GoalExhaustedPayload,
   GoalFailedPayload,
@@ -444,6 +445,7 @@ export interface VoidHooks {
   goal_failed: GoalFailedPayload;
   goal_exhausted: GoalExhaustedPayload;
   goal_needs_clarification: GoalNeedsClarificationPayload;
+  goal_awaiting_human: GoalAwaitingHumanPayload;
   ticket_claimed: TicketClaimedPayload;
   ticket_blocked: TicketBlockedPayload;
   ticket_completed: TicketCompletedPayload;

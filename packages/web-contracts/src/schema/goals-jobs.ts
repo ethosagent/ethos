@@ -15,6 +15,8 @@ export const GoalStatusSchema = z.enum([
   'failed',
   'cancelled',
   'interrupted',
+  'awaiting_approval',
+  'needs_review',
 ]);
 export type GoalStatusWire = z.infer<typeof GoalStatusSchema>;
 
@@ -61,6 +63,14 @@ export const GoalEventTypeSchema = z.enum([
   'complete_rejected',
   'error',
   'done',
+  'checks_drafted',
+  'checks_locked',
+  'verify_start',
+  'verify_done',
+  'review_requested',
+  'review_decided',
+  'lock_violation',
+  'review_started',
 ]);
 
 export const GoalEventSchema = z.object({
