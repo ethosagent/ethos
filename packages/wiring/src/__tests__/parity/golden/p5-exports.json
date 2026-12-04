@@ -1796,6 +1796,19 @@
       "SQLiteGoalStore": "value"
     }
   },
+  "@ethosagent/goal-verifier": {
+    "entry": "extensions/goal-verifier/src/index.ts",
+    "exports": {
+      "DEFAULT_TIMEOUT_SEC": "value",
+      "MAX_CHECKS": "value",
+      "MAX_RUBRIC": "value",
+      "MAX_TIMEOUT_SEC": "value",
+      "SpecIssue": "type",
+      "checkStrength": "value",
+      "normalizeSpec": "value",
+      "validateCheckSpec": "value"
+    }
+  },
   "@ethosagent/harness-evolution": {
     "entry": "extensions/harness-evolution/src/index.ts",
     "exports": {

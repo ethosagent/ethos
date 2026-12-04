@@ -1,0 +1,10 @@
+export type { SpecIssue } from './spec';
+export {
+  checkStrength,
+  DEFAULT_TIMEOUT_SEC,
+  MAX_CHECKS,
+  MAX_RUBRIC,
+  MAX_TIMEOUT_SEC,
+  normalizeSpec,
+  validateCheckSpec,
+} from './spec';

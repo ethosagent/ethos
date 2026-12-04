@@ -16,7 +16,7 @@ This page is the list. It has three parts: the **tiers** (which code is held to 
 ## Discussion
 ### The three tiers {#tiers}
 
-Tiers are assigned **per workspace package**, committed and dated in [`.architecture-state.yaml`](https://github.com/ethosagent/ethos/blob/main/.architecture-state.yaml) at the repo root. That file is authoritative for any individual package; the roster below names the members so you can read the shape without opening it. 171 packages: 11 at Tier 0, 39 at Tier 1, 121 at Tier 2.
+Tiers are assigned **per workspace package**, committed and dated in [`.architecture-state.yaml`](https://github.com/ethosagent/ethos/blob/main/.architecture-state.yaml) at the repo root. That file is authoritative for any individual package; the roster below names the members so you can read the shape without opening it. 172 packages: 11 at Tier 0, 39 at Tier 1, 122 at Tier 2.
 
 The assignment is committed **before** any report arrives. A tier decided in the same week a report lands against that module is evidence of nothing, and a reporter reading `git log` can say so with a timestamp.
 
@@ -42,7 +42,7 @@ The per-file lists for core and wiring are in the sidecar under `kernel_paths`. 
 | Read-only exploration | `initiative-runner`: the read-only shell for initiative runs (tool classes first; capability audit and per-call gate to follow). It sits between an autonomous run and the owner's tools and data |
 | World access | `world-service`: per-world grants, personality mounts and the audience rule (`resolveAccess`, `extensions/world-service/src/access.ts`; pinned by `world-access.test.ts`) |
 
-**Tier 2 — extensions, not owned.** The remaining 121 packages. Best-effort. A bug is a bug, not a CVE. They inherit exactly what the kernel enforces and nothing more.
+**Tier 2 — extensions, not owned.** The remaining 122 packages. Best-effort. A bug is a bug, not a CVE. They inherit exactly what the kernel enforces and nothing more.
 
 > **The way to make a Tier 2 extension safe is not to review it harder. It is to make the kernel enforce the property.**
 

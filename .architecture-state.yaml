@@ -203,7 +203,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 171 packages: 11 at Tier 0, 39 at Tier 1, 121 at Tier 2.
+# apps/ carries a tier. 172 packages: 11 at Tier 0, 39 at Tier 1, 122 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -782,6 +782,11 @@ tiers:
     package: "@ethosagent/goal-store"
     tier: 2
     assigned: 2026-08-12
+
+  extensions/goal-verifier:
+    package: "@ethosagent/goal-verifier"
+    tier: 2
+    assigned: 2026-12-04
 
   # Same standing as the other SQLite stores (goal-store, job-store): it
   # stores workspace rows and makes no enforcement decision; the lifecycle

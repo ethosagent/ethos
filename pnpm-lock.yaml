@@ -1612,6 +1612,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/types
 
+  extensions/goal-verifier:
+    dependencies:
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+
   extensions/harness-evolution:
     dependencies:
       '@ethosagent/personalities':

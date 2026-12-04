@@ -1,0 +1,657 @@
+import type {
+  CheckStrength,
+  CommandCheck,
+  ExecutableCheck,
+  FileCheck,
+  HttpCheck,
+  Matcher,
+  RubricItem,
+  SecretRefString,
+  SqlCheck,
+  TestCheck,
+  VerifierSpec,
+} from '@ethosagent/types';
+
+export interface SpecIssue {
+  path: string;
+  message: string;
+}
+
+export const MAX_CHECKS = 20;
+export const MAX_RUBRIC = 10;
+export const MAX_TIMEOUT_SEC = 600;
+export const DEFAULT_TIMEOUT_SEC = 120;
+const DEFAULT_THRESHOLD = 0.8;
+const MAX_DESCRIPTION = 300;
+const MAX_REGEX_PATTERN = 200;
+const MAX_FILE_BYTES = 1024 * 1024;
+const ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+const SECRET_REF_RE = /^\$\{secrets:[A-Za-z0-9_./-]+\}$/;
+const SECRET_PREFIX = '${secrets:';
+const GLOB_CHARS_RE = /[*?[\]{}!]/;
+const SQL_DRIVERS = ['postgres', 'sqlite', 'clickhouse', 'mysql'] as const;
+const RUBRIC_EVIDENCE = ['diff', 'check_results', 'worker_summary'] as const;
+
+type Obj = Record<string, unknown>;
+
+function isObj(x: unknown): x is Obj {
+  return typeof x === 'object' && x !== null && !Array.isArray(x);
+}
+function isStr(x: unknown): x is string {
+  return typeof x === 'string';
+}
+function isSecretRef(x: unknown): x is SecretRefString {
+  return isStr(x) && SECRET_REF_RE.test(x);
+}
+function oneOf<T extends string>(x: unknown, set: readonly T[]): x is T {
+  return isStr(x) && (set as readonly string[]).includes(x);
+}
+
+class Collector {
+  readonly issues: SpecIssue[] = [];
+  add(path: string, message: string): void {
+    this.issues.push({ path, message });
+  }
+}
+
+/** Repo-relative, forward-slash, no `..`, no absolute path, no glob characters. */
+function relPathProblem(p: string): string | null {
+  if (p.length === 0) return 'must not be empty';
+  if (p.startsWith('/') || p.startsWith('\\') || /^[A-Za-z]:/.test(p))
+    return 'must be repo-relative, not absolute';
+  if (p.includes('\0') || p.includes('\\')) return 'must not contain backslashes or NUL';
+  if (p.split('/').some((seg) => seg === '..')) return 'must not contain ".."';
+  if (GLOB_CHARS_RE.test(p)) return 'must not contain glob characters';
+  return null;
+}
+
+function readFinite(v: unknown, path: string, c: Collector): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v)) {
+    c.add(path, 'must be a finite number');
+    return null;
+  }
+  return v;
+}
+
+function readPath(v: unknown, path: string, c: Collector): string | null {
+  if (!isStr(v)) {
+    c.add(path, 'must be a string');
+    return null;
+  }
+  const problem = relPathProblem(v);
+  if (problem) {
+    c.add(path, problem);
+    return null;
+  }
+  return v;
+}
+
+function readMatcher(v: unknown, path: string, c: Collector): Matcher | null {
+  if (!isObj(v)) {
+    c.add(path, 'must be a matcher object');
+    return null;
+  }
+  switch (v.op) {
+    case 'equals': {
+      if (!isStr(v.value)) return (c.add(`${path}.value`, 'must be a string'), null);
+      return v.trim === undefined
+        ? { op: 'equals', value: v.value }
+        : readTrim(v.value, v.trim, path, c);
+    }
+    case 'contains':
+    case 'not_contains': {
+      if (!isStr(v.value)) return (c.add(`${path}.value`, 'must be a string'), null);
+      return { op: v.op, value: v.value };
+    }
+    case 'regex': {
+      if (!isStr(v.pattern)) return (c.add(`${path}.pattern`, 'must be a string'), null);
+      if (v.pattern.length > MAX_REGEX_PATTERN) {
+        return (c.add(`${path}.pattern`, `must be at most ${MAX_REGEX_PATTERN} chars`), null);
+      }
+      try {
+        new RegExp(v.pattern);
+      } catch {
+        return (c.add(`${path}.pattern`, 'does not compile as a regular expression'), null);
+      }
+      if (v.flags === undefined) return { op: 'regex', pattern: v.pattern };
+      if (v.flags === 'i' || v.flags === 'm' || v.flags === 'im') {
+        return { op: 'regex', pattern: v.pattern, flags: v.flags };
+      }
+      return (c.add(`${path}.flags`, 'must be "i", "m" or "im"'), null);
+    }
+    case 'json_equals': {
+      if (!isStr(v.path) || !v.path.startsWith('$')) {
+        return (c.add(`${path}.path`, 'must be a JSON path starting with "$"'), null);
+      }
+      const val = v.value;
+      if (val === null || isStr(val) || typeof val === 'boolean') {
+        return { op: 'json_equals', path: v.path, value: val };
+      }
+      if (typeof val === 'number' && Number.isFinite(val))
+        return { op: 'json_equals', path: v.path, value: val };
+      return (c.add(`${path}.value`, 'must be a string, finite number, boolean or null'), null);
+    }
+    case 'number': {
+      const cmps = ['==', '!=', '<', '<=', '>', '>='] as const;
+      if (!oneOf(v.cmp, cmps))
+        return (c.add(`${path}.cmp`, 'must be one of ==, !=, <, <=, >, >='), null);
+      const value = readFinite(v.value, `${path}.value`, c);
+      if (value === null) return null;
+      if (v.path === undefined) return { op: 'number', cmp: v.cmp, value };
+      if (!isStr(v.path)) return (c.add(`${path}.path`, 'must be a string'), null);
+      return { op: 'number', cmp: v.cmp, value, path: v.path };
+    }
+    default:
+      c.add(
+        `${path}.op`,
+        'must be one of equals, contains, not_contains, regex, json_equals, number',
+      );
+      return null;
+  }
+}
+
+function readTrim(value: string, trim: unknown, path: string, c: Collector): Matcher | null {
+  if (typeof trim !== 'boolean') return (c.add(`${path}.trim`, 'must be a boolean'), null);
+  return { op: 'equals', value, trim };
+}
+
+/**
+ * Strips comments and checks the statement is single and starts with SELECT/WITH.
+ * A quote-aware scanner, not a SQL parser (see README limitation).
+ */
+function sqlProblem(q: string): string | null {
+  let out = '';
+  let semis = 0;
+  let semiAtEnd = false;
+  let i = 0;
+  while (i < q.length) {
+    const ch = q[i] as string;
+    const next = q[i + 1];
+    if (ch === "'" || ch === '"') {
+      // doubled quote ('' or "") is an escape, so skip past pairs
+      let j = i + 1;
+      let closed = false;
+      while (j < q.length) {
+        if (q[j] === ch) {
+          if (q[j + 1] === ch) {
+            j += 2;
+            continue;
+          }
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      if (!closed) return 'has an unterminated quote';
+      out += q.slice(i, j + 1);
+      i = j + 1;
+      semiAtEnd = false;
+    } else if (ch === '-' && next === '-') {
+      const nl = q.indexOf('\n', i);
+      out += ' ';
+      i = nl === -1 ? q.length : nl + 1;
+    } else if (ch === '/' && next === '*') {
+      const end = q.indexOf('*/', i + 2);
+      if (end === -1) return 'has an unterminated comment';
+      out += ' ';
+      i = end + 2;
+    } else {
+      if (ch === ';') {
+        semis++;
+        semiAtEnd = true;
+      } else if (!/\s/.test(ch)) {
+        semiAtEnd = false;
+      }
+      out += ch;
+      i++;
+    }
+  }
+  if (semis > 1 || (semis === 1 && !semiAtEnd)) return 'must be a single statement';
+  if (!/^\s*(select|with)\b/i.test(out)) return 'must start with SELECT or WITH';
+  return null;
+}
+
+function readBase(
+  v: Obj,
+  path: string,
+  c: Collector,
+  defaultBaseline: 'fail_to_pass' | 'any',
+): { timeoutSec: number; baseline: 'fail_to_pass' | 'pass_to_pass' | 'any'; description: string } {
+  let description = '';
+  if (!isStr(v.description) || v.description.length === 0) {
+    c.add(`${path}.description`, 'must be a non-empty string');
+  } else if (v.description.length > MAX_DESCRIPTION) {
+    c.add(`${path}.description`, `must be at most ${MAX_DESCRIPTION} chars`);
+  } else {
+    description = v.description;
+  }
+  let timeoutSec = DEFAULT_TIMEOUT_SEC;
+  if (v.timeoutSec !== undefined) {
+    const t = readFinite(v.timeoutSec, `${path}.timeoutSec`, c);
+    if (t !== null) {
+      if (!Number.isInteger(t) || t < 1 || t > MAX_TIMEOUT_SEC) {
+        c.add(`${path}.timeoutSec`, `must be an integer between 1 and ${MAX_TIMEOUT_SEC}`);
+      } else {
+        timeoutSec = t;
+      }
+    }
+  }
+  let baseline = defaultBaseline as 'fail_to_pass' | 'pass_to_pass' | 'any';
+  if (v.baseline !== undefined) {
+    if (oneOf(v.baseline, ['fail_to_pass', 'pass_to_pass', 'any'] as const)) baseline = v.baseline;
+    else c.add(`${path}.baseline`, 'must be fail_to_pass, pass_to_pass or any');
+  }
+  return { timeoutSec, baseline, description };
+}
+
+function readRun(v: Obj, path: string, c: Collector): string {
+  if (!isStr(v.run) || v.run.trim().length === 0) {
+    c.add(`${path}.run`, 'must be a non-empty string');
+    return '';
+  }
+  return v.run;
+}
+
+function readPathList(v: unknown, path: string, c: Collector): string[] {
+  if (!Array.isArray(v)) {
+    c.add(path, 'must be an array of repo-relative paths');
+    return [];
+  }
+  const out: string[] = [];
+  v.forEach((p, i) => {
+    const ok = readPath(p, `${path}[${i}]`, c);
+    if (ok !== null) out.push(ok);
+  });
+  return out;
+}
+
+function readTest(v: Obj, path: string, c: Collector, id: string): TestCheck {
+  const base = readBase(v, path, c, 'fail_to_pass');
+  const run = readRun(v, path, c);
+  const lockFiles =
+    v.lockFiles === undefined ? [] : readPathList(v.lockFiles, `${path}.lockFiles`, c);
+  if (lockFiles.length === 0 && v.lockFiles !== undefined && Array.isArray(v.lockFiles)) {
+    c.add(`${path}.lockFiles`, 'must list at least one file');
+  } else if (v.lockFiles === undefined) {
+    c.add(`${path}.lockFiles`, 'is required and must list at least one file');
+  }
+  const report = v.report;
+  if (report !== 'junit' && report !== 'exit_code')
+    c.add(`${path}.report`, 'must be "junit" or "exit_code"');
+  const check: TestCheck = {
+    id,
+    kind: 'test',
+    ...base,
+    run,
+    lockFiles,
+    report: report === 'exit_code' ? 'exit_code' : 'junit',
+  };
+  if (check.report === 'junit') {
+    check.minPassed = 1;
+    if (v.minPassed !== undefined) {
+      const n = readFinite(v.minPassed, `${path}.minPassed`, c);
+      if (n !== null) {
+        if (!Number.isInteger(n) || n < 1) c.add(`${path}.minPassed`, 'must be an integer >= 1');
+        else check.minPassed = n;
+      }
+    }
+  } else if (v.minPassed !== undefined) {
+    c.add(`${path}.minPassed`, 'applies to junit reports only');
+  }
+  if (v.requiredTests !== undefined) {
+    if (check.report !== 'junit') c.add(`${path}.requiredTests`, 'applies to junit reports only');
+    else if (!Array.isArray(v.requiredTests) || !v.requiredTests.every(isStr)) {
+      c.add(`${path}.requiredTests`, 'must be an array of strings');
+    } else {
+      check.requiredTests = [...v.requiredTests];
+    }
+  }
+  return check;
+}
+
+function readCommand(v: Obj, path: string, c: Collector, id: string): CommandCheck {
+  const base = readBase(v, path, c, 'any');
+  const check: CommandCheck = {
+    id,
+    kind: 'command',
+    ...base,
+    run: readRun(v, path, c),
+    expectExit: 0,
+    network: 'none',
+    workspace: 'snapshot',
+  };
+  if (v.expectExit !== undefined) {
+    const n = readFinite(v.expectExit, `${path}.expectExit`, c);
+    if (n !== null) {
+      if (!Number.isInteger(n) || n < 0 || n > 255)
+        c.add(`${path}.expectExit`, 'must be an integer 0-255');
+      else check.expectExit = n;
+    }
+  }
+  if (v.stdout !== undefined) {
+    const m = readMatcher(v.stdout, `${path}.stdout`, c);
+    if (m) check.stdout = m;
+  }
+  if (v.stderr !== undefined) {
+    const m = readMatcher(v.stderr, `${path}.stderr`, c);
+    if (m) check.stderr = m;
+  }
+  if (v.network !== undefined) {
+    if (v.network === 'none' || v.network === 'egress') check.network = v.network;
+    else c.add(`${path}.network`, 'must be "none" or "egress"');
+  }
+  if (v.workspace !== undefined) {
+    if (v.workspace === 'snapshot' || v.workspace === 'readonly') check.workspace = v.workspace;
+    else c.add(`${path}.workspace`, 'must be "snapshot" or "readonly"');
+  }
+  if (v.env !== undefined) {
+    if (!isObj(v.env)) c.add(`${path}.env`, 'must be an object of secret references');
+    else {
+      const env: Record<string, SecretRefString> = {};
+      for (const [k, val] of Object.entries(v.env)) {
+        if (isSecretRef(val)) env[k] = val;
+        else
+          c.add(`${path}.env.${k}`, 'must be a ${secrets:NAME} reference, never an inline value');
+      }
+      check.env = env;
+    }
+  }
+  if (v.lockFiles !== undefined)
+    check.lockFiles = readPathList(v.lockFiles, `${path}.lockFiles`, c);
+  return check;
+}
+
+function readHttp(v: Obj, path: string, c: Collector, id: string): HttpCheck {
+  const base = readBase(v, path, c, 'any');
+  const method = v.method;
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'POST')
+    c.add(`${path}.method`, 'must be GET, HEAD or POST');
+  let url = '';
+  if (!isStr(v.url)) c.add(`${path}.url`, 'must be a string');
+  else {
+    try {
+      const u = new URL(v.url);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:')
+        c.add(`${path}.url`, 'must use http: or https:');
+      else if (u.username !== '' || u.password !== '')
+        c.add(`${path}.url`, 'must not contain userinfo');
+      else url = v.url;
+    } catch {
+      c.add(`${path}.url`, 'is not a valid URL');
+    }
+  }
+  const isStatus = (n: unknown): n is number =>
+    typeof n === 'number' && Number.isInteger(n) && n >= 100 && n <= 599;
+  let expectStatus: number | number[] = 200;
+  if (isStatus(v.expectStatus)) expectStatus = v.expectStatus;
+  else if (
+    Array.isArray(v.expectStatus) &&
+    v.expectStatus.length > 0 &&
+    v.expectStatus.every(isStatus)
+  ) {
+    expectStatus = [...v.expectStatus];
+  } else
+    c.add(`${path}.expectStatus`, 'must be an HTTP status (100-599) or a non-empty array of them');
+  const check: HttpCheck = {
+    id,
+    kind: 'http',
+    ...base,
+    method: method === 'HEAD' || method === 'POST' ? method : 'GET',
+    url,
+    expectStatus,
+  };
+  if (v.headers !== undefined) {
+    if (!isObj(v.headers)) c.add(`${path}.headers`, 'must be an object');
+    else {
+      const headers: Record<string, string | SecretRefString> = {};
+      for (const [k, val] of Object.entries(v.headers)) {
+        if (!isStr(val)) c.add(`${path}.headers.${k}`, 'must be a string');
+        else if (val.startsWith(SECRET_PREFIX) && !isSecretRef(val)) {
+          c.add(
+            `${path}.headers.${k}`,
+            'looks like a secret reference but is malformed; use ${secrets:NAME}',
+          );
+        } else headers[k] = val;
+      }
+      check.headers = headers;
+    }
+  }
+  if (v.body !== undefined) {
+    if (isStr(v.body)) check.body = v.body;
+    else c.add(`${path}.body`, 'must be a string');
+  }
+  if (v.body_match !== undefined) {
+    const m = readMatcher(v.body_match, `${path}.body_match`, c);
+    if (m) check.body_match = m;
+  }
+  if (v.allowPrivateNetwork !== undefined) {
+    if (typeof v.allowPrivateNetwork === 'boolean')
+      check.allowPrivateNetwork = v.allowPrivateNetwork;
+    else c.add(`${path}.allowPrivateNetwork`, 'must be a boolean');
+  }
+  return check;
+}
+
+function readSql(
+  v: Obj,
+  path: string,
+  c: Collector,
+  id: string,
+  drivers: ReadonlySet<string>,
+): SqlCheck {
+  const base = readBase(v, path, c, 'any');
+  let driver: SqlCheck['driver'] = 'postgres';
+  if (!oneOf(v.driver, SQL_DRIVERS))
+    c.add(`${path}.driver`, `must be one of ${SQL_DRIVERS.join(', ')}`);
+  else if (!drivers.has(v.driver))
+    c.add(`${path}.driver`, `"${v.driver}" is not a configured driver`);
+  else driver = v.driver;
+  let dsn: SecretRefString = '${secrets:INVALID}';
+  if (isSecretRef(v.dsn)) dsn = v.dsn;
+  else c.add(`${path}.dsn`, 'must be a ${secrets:NAME} reference, never an inline DSN');
+  let query = '';
+  if (!isStr(v.query)) c.add(`${path}.query`, 'must be a string');
+  else {
+    const problem = sqlProblem(v.query);
+    if (problem) c.add(`${path}.query`, problem);
+    else query = v.query;
+  }
+  const expect = readMatcher(v.expect, `${path}.expect`, c) ?? { op: 'contains', value: '' };
+  return { id, kind: 'sql', ...base, driver, dsn, query, expect };
+}
+
+function readFile(v: Obj, path: string, c: Collector, id: string): FileCheck {
+  const base = readBase(v, path, c, 'any');
+  const p = readPath(v.path, `${path}.path`, c) ?? '';
+  if (typeof v.exists !== 'boolean') c.add(`${path}.exists`, 'must be a boolean');
+  const check: FileCheck = { id, kind: 'file', ...base, path: p, exists: v.exists === true };
+  if (v.content !== undefined) {
+    const m = readMatcher(v.content, `${path}.content`, c);
+    if (m) check.content = m;
+  }
+  if (v.maxBytes !== undefined) {
+    const n = readFinite(v.maxBytes, `${path}.maxBytes`, c);
+    if (n !== null) {
+      if (!Number.isInteger(n) || n < 1 || n > MAX_FILE_BYTES) {
+        c.add(`${path}.maxBytes`, `must be an integer between 1 and ${MAX_FILE_BYTES}`);
+      } else check.maxBytes = n;
+    }
+  }
+  return check;
+}
+
+function readId(v: Obj, path: string, c: Collector, seen: Set<string>): string {
+  if (!isStr(v.id) || !ID_RE.test(v.id)) {
+    c.add(`${path}.id`, 'must match ^[a-z0-9][a-z0-9_-]{0,47}$');
+    return '';
+  }
+  if (seen.has(v.id)) c.add(`${path}.id`, `duplicate id "${v.id}"`);
+  seen.add(v.id);
+  return v.id;
+}
+
+function readCheck(
+  raw: unknown,
+  path: string,
+  c: Collector,
+  seen: Set<string>,
+  drivers: ReadonlySet<string>,
+): ExecutableCheck | null {
+  if (!isObj(raw)) return (c.add(path, 'must be an object'), null);
+  const id = readId(raw, path, c, seen);
+  switch (raw.kind) {
+    case 'test':
+      return readTest(raw, path, c, id);
+    case 'command':
+      return readCommand(raw, path, c, id);
+    case 'http':
+      return readHttp(raw, path, c, id);
+    case 'sql':
+      return readSql(raw, path, c, id, drivers);
+    case 'file':
+      return readFile(raw, path, c, id);
+    default:
+      c.add(`${path}.kind`, 'must be one of test, command, http, sql, file');
+      return null;
+  }
+}
+
+function readRubricItem(
+  raw: unknown,
+  path: string,
+  c: Collector,
+  seen: Set<string>,
+): RubricItem | null {
+  if (!isObj(raw)) return (c.add(path, 'must be an object'), null);
+  const id = readId(raw, path, c, seen);
+  let description = '';
+  if (!isStr(raw.description) || raw.description.length === 0)
+    c.add(`${path}.description`, 'must be a non-empty string');
+  else if (raw.description.length > MAX_DESCRIPTION) {
+    c.add(`${path}.description`, `must be at most ${MAX_DESCRIPTION} chars`);
+  } else description = raw.description;
+  let weight = 1;
+  const w = readFinite(raw.weight, `${path}.weight`, c);
+  if (w !== null) {
+    if (w <= 0) c.add(`${path}.weight`, 'must be greater than 0');
+    else weight = w;
+  }
+  const evidence: RubricItem['evidence'] = [];
+  if (!Array.isArray(raw.evidence) || raw.evidence.length === 0) {
+    c.add(`${path}.evidence`, 'must be a non-empty array');
+  } else {
+    raw.evidence.forEach((e, i) => {
+      if (oneOf(e, RUBRIC_EVIDENCE)) evidence.push(e);
+      else if (isStr(e) && e.startsWith('files:')) {
+        const problem = relPathProblem(e.slice('files:'.length));
+        if (problem) c.add(`${path}.evidence[${i}]`, `files: path ${problem}`);
+        else evidence.push(`files:${e.slice('files:'.length)}`);
+      } else
+        c.add(
+          `${path}.evidence[${i}]`,
+          'must be diff, check_results, worker_summary or files:<path>',
+        );
+    });
+  }
+  return { id, description, weight, evidence };
+}
+
+export function validateCheckSpec(
+  raw: unknown,
+  opts: { configuredDrivers: ReadonlySet<string> },
+): { ok: true; spec: VerifierSpec } | { ok: false; issues: SpecIssue[] } {
+  const c = new Collector();
+  if (!isObj(raw)) {
+    c.add('', 'spec must be an object');
+    return { ok: false, issues: c.issues };
+  }
+  if (raw.version !== undefined && raw.version !== 1) c.add('version', 'must be 1');
+  const checksRaw = raw.checks === undefined ? [] : raw.checks;
+  const rubricRaw = raw.rubric === undefined ? [] : raw.rubric;
+  const seen = new Set<string>();
+  const checks: ExecutableCheck[] = [];
+  const rubric: RubricItem[] = [];
+  if (!Array.isArray(checksRaw)) c.add('checks', 'must be an array');
+  else if (checksRaw.length > MAX_CHECKS) c.add('checks', `at most ${MAX_CHECKS} checks`);
+  else {
+    checksRaw.forEach((r, i) => {
+      const ck = readCheck(r, `checks[${i}]`, c, seen, opts.configuredDrivers);
+      if (ck) checks.push(ck);
+    });
+  }
+  if (!Array.isArray(rubricRaw)) c.add('rubric', 'must be an array');
+  else if (rubricRaw.length > MAX_RUBRIC) c.add('rubric', `at most ${MAX_RUBRIC} rubric items`);
+  else {
+    rubricRaw.forEach((r, i) => {
+      const it = readRubricItem(r, `rubric[${i}]`, c, seen);
+      if (it) rubric.push(it);
+    });
+  }
+  if (
+    Array.isArray(checksRaw) &&
+    Array.isArray(rubricRaw) &&
+    checksRaw.length + rubricRaw.length === 0
+  ) {
+    c.add('checks', 'needs at least one check or one rubric item');
+  }
+  let threshold = DEFAULT_THRESHOLD;
+  if (raw.threshold !== undefined) {
+    const t = readFinite(raw.threshold, 'threshold', c);
+    if (t !== null) {
+      if (t <= 0 || t > 1) c.add('threshold', 'must be greater than 0 and at most 1');
+      else threshold = t;
+    }
+  }
+  if (c.issues.length > 0) return { ok: false, issues: c.issues };
+  return { ok: true, spec: normalizeSpec({ version: 1, checks, rubric, threshold }) };
+}
+
+/** Fills defaults on an already-valid spec. Pure; returns a new object. Idempotent. */
+export function normalizeSpec(spec: VerifierSpec): VerifierSpec {
+  return {
+    version: 1,
+    threshold: spec.threshold ?? DEFAULT_THRESHOLD,
+    rubric: spec.rubric.map((r) => ({ ...r, evidence: [...r.evidence] })),
+    checks: spec.checks.map(normalizeCheck),
+  };
+}
+
+function normalizeCheck(c: ExecutableCheck): ExecutableCheck {
+  const timeoutSec = c.timeoutSec ?? DEFAULT_TIMEOUT_SEC;
+  switch (c.kind) {
+    case 'test':
+      return {
+        ...c,
+        timeoutSec,
+        baseline: c.baseline ?? 'fail_to_pass',
+        ...(c.report === 'junit' ? { minPassed: c.minPassed ?? 1 } : {}),
+      };
+    case 'command':
+      return {
+        ...c,
+        timeoutSec,
+        baseline: c.baseline ?? 'any',
+        expectExit: c.expectExit ?? 0,
+        network: c.network ?? 'none',
+        workspace: c.workspace ?? 'snapshot',
+      };
+    default:
+      return { ...c, timeoutSec, baseline: c.baseline ?? 'any' };
+  }
+}
+
+/** Strong checks can fail for the right reason; weak ones mostly prove the command exited. */
+export function checkStrength(c: ExecutableCheck): CheckStrength {
+  switch (c.kind) {
+    case 'test':
+      return c.report === 'junit' ? 'strong' : 'weak';
+    case 'command':
+      return c.stdout || c.stderr ? 'strong' : 'weak';
+    case 'file':
+      return c.content ? 'strong' : 'weak';
+    case 'http':
+      return c.expectStatus === undefined ? 'weak' : 'strong';
+    case 'sql':
+      return 'strong';
+  }
+}
