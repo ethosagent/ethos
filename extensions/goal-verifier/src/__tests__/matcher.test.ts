@@ -38,10 +38,33 @@ describe('evaluateMatcher', () => {
     expect(r.detail).toMatch(/compile/);
   });
 
-  it('evaluates on at most 1 MiB of text', () => {
-    const text = `${'a'.repeat(1024 * 1024)}needle`;
-    expect(ok({ op: 'contains', value: 'needle' }, text)).toBe(false);
-    expect(ok({ op: 'contains', value: 'a' }, text)).toBe(true);
+  it('oversized output fails every op closed (padding cannot forge not_contains)', () => {
+    const text = `${'x'.repeat(1024 * 1024)}ERROR`;
+    const ms: Matcher[] = [
+      { op: 'equals', value: 'x' },
+      { op: 'contains', value: 'x' },
+      { op: 'not_contains', value: 'ERROR' },
+      { op: 'regex', pattern: 'x' },
+      { op: 'json_equals', path: '$', value: 1 },
+      { op: 'number', cmp: '>=', value: 0 },
+    ];
+    for (const m of ms) {
+      const r = evaluateMatcher(m, text);
+      expect(r.ok).toBe(false);
+      expect(r.detail).toBe('output exceeds 1 MiB; cannot be evaluated');
+    }
+    expect(ok({ op: 'not_contains', value: 'ERROR' }, 'x'.repeat(1024 * 1024))).toBe(true);
+  });
+
+  it('truncated upstream stream fails every op closed', () => {
+    const r = evaluateMatcher({ op: 'not_contains', value: 'ERROR' }, 'short', { truncated: true });
+    expect(r).toEqual({ ok: false, detail: 'output exceeds 1 MiB; cannot be evaluated' });
+    expect(evaluateMatcher({ op: 'contains', value: 'sh' }, 'short', { truncated: true }).ok).toBe(
+      false,
+    );
+    expect(evaluateMatcher({ op: 'contains', value: 'sh' }, 'short', { truncated: false }).ok).toBe(
+      true,
+    );
   });
 
   it('json_equals reads $.data[0].id', () => {
@@ -85,6 +108,18 @@ describe('evaluateMatcher', () => {
     expect(ok({ op: 'number', cmp: '==', value: 0, path: '$rows' }, 'id\n')).toBe(true);
     expect(ok({ op: 'number', cmp: '==', value: 0, path: '$rows' }, '')).toBe(true);
     expect(ok({ op: 'number', cmp: '==', value: 1, path: '$rows' }, 'id\r\n1\r\n\r\n')).toBe(true);
+  });
+
+  it('number accepts only finite decimal numbers', () => {
+    expect(ok({ op: 'number', cmp: '>', value: 0 }, 'Infinity')).toBe(false);
+    expect(ok({ op: 'number', cmp: '==', value: 16 }, '0x10')).toBe(false);
+    expect(ok({ op: 'number', cmp: '==', value: 1 }, '0b1')).toBe(false);
+    expect(ok({ op: 'number', cmp: '==', value: 1000 }, '1e3')).toBe(true);
+    expect(ok({ op: 'number', cmp: '==', value: -1.5 }, ' -1.5 ')).toBe(true);
+    expect(ok({ op: 'number', cmp: '==', value: 0.5 }, '.5')).toBe(true);
+    expect(ok({ op: 'number', cmp: '>', value: 0, path: '$.a' }, '{"a":"Infinity"}')).toBe(false);
+    expect(ok({ op: 'number', cmp: '>', value: 0, path: '$.a' }, '{"a":"0x10"}')).toBe(false);
+    expect(ok({ op: 'number', cmp: '>', value: 0, path: '$.a' }, '{"a":1e999}')).toBe(false);
   });
 
   it('number: NaN, bad JSON and missing path fail clearly', () => {

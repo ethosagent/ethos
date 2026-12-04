@@ -68,9 +68,38 @@ describe('parseJUnit safety', () => {
     expect(s.cases[0]?.name).toBe('a&unknown;b');
   });
 
-  it('empty or non-xml input yields zero tests, not a throw', () => {
+  it('empty input yields zero tests; malformed markup is an error, not a throw', () => {
     expect(parsed('').tests).toBe(0);
-    expect(parsed('garbage <<<').tests).toBe(0);
+    expect(parsed('no markup at all').tests).toBe(0);
+    expect('error' in parseJUnit('garbage <<<')).toBe(true);
+  });
+
+  it('crafted unclosed openers finish in linear time', () => {
+    for (const xml of [
+      '<properties'.repeat(90000),
+      '<a'.repeat(250000),
+      '<!--'.repeat(200000),
+      '<![CDATA['.repeat(100000),
+      '<system-out>'.repeat(80000),
+    ]) {
+      const t0 = performance.now();
+      const r = parseJUnit(xml);
+      expect(performance.now() - t0).toBeLessThan(1000);
+      expect('error' in r || r.tests === 0).toBe(true);
+    }
+  });
+
+  it('unbalanced quote is an error, not a best-effort parse', () => {
+    const r = parseJUnit('<testcase name="a"><failure message="x/></testcase><testcase name="b"/>');
+    expect('error' in r).toBe(true);
+  });
+
+  it('comment/CDATA lookalikes never turn a failure into a pass', () => {
+    const r = parseJUnit(
+      '<!-- <![CDATA[ --><testcase name="real"><failure/></testcase><!-- ]]> -->',
+    );
+    if ('error' in r) return;
+    expect(r.cases).toEqual([{ name: 'real', classname: '', status: 'fail' }]);
   });
 });
 

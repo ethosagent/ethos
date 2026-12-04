@@ -3,6 +3,8 @@ import type { Matcher } from '@ethosagent/types';
 /** Matchers evaluate on at most this many characters of captured output. */
 export const MAX_MATCH_CHARS = 1024 * 1024;
 const MAX_REGEX_PATTERN = 200;
+/** Finite decimal literals only: no Infinity, hex, binary or empty string. */
+const DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
 const KEY = /^[\w$-]+/;
 
 export interface MatchResult {
@@ -102,19 +104,30 @@ function evalNumber(m: Extract<Matcher, { op: 'number' }>, text: string): MatchR
   } else {
     raw = text.trim();
   }
-  const isNumeric = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '');
-  const n = isNumeric ? Number(raw) : Number.NaN;
-  if (Number.isNaN(n)) return { ok: false, detail: `value ${show(raw)} is not a number` };
+  let n = Number.NaN;
+  if (typeof raw === 'number') n = raw;
+  else if (typeof raw === 'string' && DECIMAL.test(raw.trim())) n = Number(raw.trim());
+  if (!Number.isFinite(n)) return { ok: false, detail: `value ${show(raw)} is not a number` };
   const ok = compare(m.cmp, n, m.value);
   return { ok, detail: `${n} ${m.cmp} ${m.value} is ${ok}` };
 }
 
+export interface EvaluateOptions {
+  /** True when an upstream byte ceiling (`withByteCeiling`) cut the stream: the text is incomplete. */
+  truncated?: boolean;
+}
+
 /**
  * Evaluate a matcher on captured output. Runs in the runner, never in the sandbox
- * (decisions D1). Input is capped at 1 MiB; this function never throws.
+ * (decisions D1). Fails closed: text longer than 1 MiB, or text the caller reports as `truncated`,
+ * makes EVERY op return ok:false, because a prefix proves nothing (padding must not forge
+ * `not_contains`). Never throws.
  */
-export function evaluateMatcher(m: Matcher, text: string): MatchResult {
-  const t = text.length > MAX_MATCH_CHARS ? text.slice(0, MAX_MATCH_CHARS) : text;
+export function evaluateMatcher(m: Matcher, text: string, opts?: EvaluateOptions): MatchResult {
+  if (opts?.truncated || text.length > MAX_MATCH_CHARS) {
+    return { ok: false, detail: 'output exceeds 1 MiB; cannot be evaluated' };
+  }
+  const t = text;
   try {
     switch (m.op) {
       case 'equals': {
