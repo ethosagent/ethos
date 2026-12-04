@@ -1,3 +1,5 @@
+export { canonicalJson, sha256Hex } from './canonical';
+export { buildLockPayload, LockViolationError, verifyLock } from './lock';
 export type { SpecIssue } from './spec';
 export {
   checkStrength,
@@ -8,3 +10,4 @@ export {
   normalizeSpec,
   validateCheckSpec,
 } from './spec';
+export { classifyTier } from './tier';

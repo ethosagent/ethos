@@ -231,6 +231,42 @@ describe('SQLiteGoalStore — verification store', () => {
     expect(draft?.draftSha256).toBe(createHash('sha256').update(canonical).digest('hex'));
   });
 
+  it('draft hash matches goal-verifier canonicalJson (golden hash)', () => {
+    // Same literal and hex as the mirror test in
+    // extensions/goal-verifier/src/__tests__/canonical.test.ts (canonicalJson there
+    // mirrors stableStringify in ../index.ts). Includes an NFD string and nested arrays.
+    const golden: unknown = {
+      version: 1,
+      threshold: 0.8,
+      rubric: [
+        {
+          id: 'r1',
+          description: 'cafe\u0301 \u00e9 \u4e2d',
+          weight: 1.5,
+          evidence: ['diff', 'files:a/b'],
+        },
+      ],
+      checks: [
+        {
+          id: 'c1',
+          kind: 'http',
+          description: 'x',
+          method: 'GET',
+          url: 'https://e.com',
+          expectStatus: [200, 201],
+          timeoutSec: 30,
+          requiredNested: [[1, [2, 'e\u0301']], []],
+          skipped: undefined,
+        },
+      ],
+    };
+    const store = new SQLiteGoalStore(':memory:');
+    const g = newGoal(store, { verifierSpec: golden });
+    expect(store.latestDraft(g.id)?.draftSha256).toBe(
+      '044bb25f62fd19dc5a084b0897ceaa5476118a4cb07841ba5157e8174eda2e36',
+    );
+  });
+
   it('create with verifierSpec is atomic: a failing draft insert leaves no goal', () => {
     dir = mkdtempSync(join(tmpdir(), 'goal-store-create-'));
     const path = join(dir, 'goals.db');
