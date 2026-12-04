@@ -1,7 +1,8 @@
-import type { ExecutableCheck, VerifierSpec } from '@ethosagent/types';
+import type { ExecutableCheck, SecretRefString, VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { classifyTier } from '../tier';
 
+const ref = (name: string): SecretRefString => `\${secrets:${name}}`;
 const spec = (...checks: ExecutableCheck[]): VerifierSpec => ({
   version: 1,
   checks,
@@ -55,8 +56,8 @@ describe('classifyTier', () => {
   });
 
   it('any secret is T2: env, http header, sql dsn', () => {
-    expect(classifyTier(spec(cmd({ env: { TOKEN: '${secrets:TOKEN}' } })))).toBe('T2');
-    expect(classifyTier(spec(http({ headers: { Authorization: '${secrets:API}' } })))).toBe('T2');
+    expect(classifyTier(spec(cmd({ env: { TOKEN: ref('TOKEN') } })))).toBe('T2');
+    expect(classifyTier(spec(http({ headers: { Authorization: ref('API') } })))).toBe('T2');
     expect(
       classifyTier(
         spec({
@@ -64,7 +65,7 @@ describe('classifyTier', () => {
           description: 'd',
           kind: 'sql',
           driver: 'sqlite',
-          dsn: '${secrets:DSN}',
+          dsn: ref('DSN'),
           query: 'SELECT 1',
           expect: { op: 'equals', value: '1' },
         }),

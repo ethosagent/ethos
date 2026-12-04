@@ -40,10 +40,13 @@ function encode(v: unknown, stack: Set<object>): string {
   stack.add(v);
   try {
     if (Array.isArray(v)) {
-      const items = v.map((item, i) => {
+      const items: string[] = [];
+      // Index loop, not map(): map() skips holes in sparse arrays.
+      for (let i = 0; i < v.length; i++) {
+        const item: unknown = v[i];
         if (item === undefined) throw new Error(`canonicalJson: undefined array element at ${i}`);
-        return encode(item, stack);
-      });
+        items.push(encode(item, stack));
+      }
       return `[${items.join(',')}]`;
     }
     const entries = Object.entries(v as Record<string, unknown>)

@@ -14,7 +14,7 @@ function build(goalId = 'g1') {
   return buildLockPayload({
     goalId,
     goalTextSha256: 'a'.repeat(64),
-    spec,
+    spec: structuredClone(spec), // tests mutate the payload; never share the module literal
     lockedFiles: [],
     baseline: { gitHead: null, manifestSha256: 'b'.repeat(64) },
     sandbox: { image: 'img@sha256:x', imagesByDriver: {} },
@@ -83,6 +83,33 @@ describe('verifyLock', () => {
   it('throws when payload tier differs from the lock tier', () => {
     const lock: GoalCheckLock = { ...lockOf(), tier: 'T0' };
     expect(() => verifyLock(lock, lock.payloadSha256)).toThrow(/tier/);
+  });
+
+  it('an intact lock passes after a JSON round-trip (the store path), NFD included', () => {
+    const nfdSpec: VerifierSpec = {
+      ...spec,
+      rubric: [{ id: 'r1', description: 'cafe\u0301', weight: 1, evidence: ['diff'] }],
+    };
+    const { payload, sha256 } = buildLockPayload({ ...build().payload, spec: nfdSpec });
+    const lock: GoalCheckLock = {
+      goalId: 'g1',
+      payload: JSON.parse(JSON.stringify(payload)),
+      payloadSha256: sha256,
+      approvedBy: 'mitesh',
+      approvedVia: 'web',
+      tier: payload.tier,
+      approvedAt: 1,
+    };
+    expect(() => verifyLock(lock, sha256)).not.toThrow();
+  });
+
+  it('R2 flipping one char in the stringified payload JSON throws after re-parse', () => {
+    const base = lockOf();
+    const json = JSON.stringify(base.payload);
+    const flipped = json.replace('"run":"true"', '"run":"tru3"');
+    expect(flipped).not.toBe(json);
+    const lock: GoalCheckLock = { ...base, payload: JSON.parse(flipped) };
+    expect(() => verifyLock(lock, lock.payloadSha256)).toThrow(LockViolationError);
   });
 
   it('LockViolationError carries code and detail', () => {

@@ -60,6 +60,11 @@ describe('canonicalJson', () => {
     expect(() => canonicalJson([1, undefined])).toThrow(/undefined array element/);
   });
 
+  it('throws on array holes (sparse arrays)', () => {
+    // biome-ignore lint/suspicious/noSparseArray: the hole is the point of this test
+    expect(() => canonicalJson([1, , 3])).toThrow(/undefined array element/);
+  });
+
   it('throws on NaN, Infinity, BigInt, functions, symbols, undefined root', () => {
     expect(() => canonicalJson(Number.NaN)).toThrow(/non-finite/);
     expect(() => canonicalJson({ a: Number.POSITIVE_INFINITY })).toThrow(/non-finite/);
