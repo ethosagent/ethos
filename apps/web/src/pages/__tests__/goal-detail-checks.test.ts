@@ -35,6 +35,14 @@ vi.mock('react-router-dom', () => ({
 
 const checks = vi.fn();
 const mutation = () => ({ mutate: vi.fn(), isPending: false });
+const reopenMutate = vi.fn();
+// The goal the page loads; each case sets its status and events.
+const detail = {
+  status: 'awaiting_approval',
+  events: [] as unknown[],
+  attempts: [] as unknown[],
+};
+const evidenceRows = [{ id: 'e1', producer: 'runner' }];
 
 vi.mock('../../features/goals/api/queries', () => ({
   useGoalDetail: () => ({
@@ -44,14 +52,14 @@ vi.mock('../../features/goals/api/queries', () => ({
       goal: {
         id: 'g1',
         personalityId: 'p',
-        status: 'awaiting_approval',
+        status: detail.status,
         title: 't',
         outputMd: null,
         outputPartial: null,
         errorText: null,
       },
-      events: [],
-      attempts: [],
+      events: detail.events,
+      attempts: detail.attempts,
     },
   }),
 }));
@@ -67,12 +75,15 @@ vi.mock('../../features/goals/api/verifier', () => ({
   useRejectChecks: mutation,
   useDecideReview: mutation,
   useGoalReview: () => ({ data: undefined, isError: false }),
-  useReopenGoal: mutation,
+  useReopenGoal: () => ({ mutate: reopenMutate, isPending: false }),
 }));
-vi.mock('../../features/goals/api/evidence', () => ({
-  useGoalEvidence: () => ({ data: undefined }),
+// `wasReopened` stays real: the page must hide Reopen from the goal's own events.
+vi.mock('../../features/goals/api/evidence', async (orig) => ({
+  ...(await orig<typeof import('../../features/goals/api/evidence')>()),
+  useGoalEvidence: (_id: string, enabled: boolean) => ({
+    data: enabled ? { rows: evidenceRows } : undefined,
+  }),
   useEvidenceBlob: () => null,
-  wasReopened: () => false,
 }));
 vi.mock('../../features/sandboxes/api/queries', () => ({ useSandboxExists: () => false }));
 vi.mock('../../features/goals/components/GoalAskPanel', () => ({ GoalAskPanel: () => null }));
@@ -89,6 +100,10 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  detail.status = 'awaiting_approval';
+  detail.events = [];
+  detail.attempts = [];
+  reopenMutate.mockReset();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -113,5 +128,123 @@ describe('GoalDetail awaiting approval', () => {
     checks.mockReturnValue({ isError: false, error: null, data: { draft: null } });
     render();
     expect(unavailable()?.textContent).toContain('No drafted checks yet');
+  });
+});
+
+// The evidence page is mounted by GoalDetail itself; the hooks are stubbed, the page is real.
+describe('GoalDetail evidence page', () => {
+  const lock = {
+    goalId: 'g1',
+    payload: { spec: { version: 1, checks: [], rubric: [], threshold: 0.8 } },
+    payloadSha256: 'f00dfeed'.repeat(8),
+    approvedBy: 'web',
+    approvedVia: 'web',
+    tier: 'T1',
+    approvedAt: Date.UTC(2026, 11, 1),
+  };
+  const withLock = (facts: Record<string, string[]> = {}) =>
+    checks.mockReturnValue({ isError: false, error: null, data: { lock, draft: null, facts } });
+  const page = () => container.querySelector('[data-testid="evidence-page"]');
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
+  const reopenEvent = {
+    id: 9,
+    goalId: 'g1',
+    seq: 9,
+    eventType: 'review_decided',
+    payload: { kind: 'reopen' },
+    createdAt: 1,
+  };
+
+  it('a completed locked goal mounts the page, and Confirm reopen sends the reason', () => {
+    detail.status = 'completed';
+    withLock();
+    render();
+    expect(page()).not.toBeNull();
+    act(() => button('Reopen (not actually done)')?.click());
+    const input = container.querySelector<HTMLInputElement>('[data-testid="reopen-reason"]');
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      set?.call(input, 'tests were skipped');
+      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => button('Confirm reopen')?.click());
+    expect(reopenMutate).toHaveBeenCalledWith('tests were skipped');
+  });
+
+  it('a reopen event on the goal hides the button (P15)', () => {
+    detail.status = 'completed';
+    detail.events = [reopenEvent];
+    withLock();
+    render();
+    expect(page()).not.toBeNull();
+    expect(button('Reopen (not actually done)')).toBeUndefined();
+    expect(page()?.textContent).toContain('Reopened');
+  });
+
+  it('a needs_review goal mounts the page, so the first look records review_started', () => {
+    detail.status = 'needs_review';
+    withLock();
+    render();
+    expect(page()).not.toBeNull();
+    // Reopen is for a completed goal only.
+    expect(button('Reopen (not actually done)')).toBeUndefined();
+  });
+
+  it('a running goal, or one with no lock, mounts no page', () => {
+    detail.status = 'running';
+    withLock();
+    render();
+    expect(page()).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    detail.status = 'completed';
+    checks.mockReturnValue({ isError: false, error: null, data: { lock: null, draft: null } });
+    render();
+    expect(page()).toBeNull();
+  });
+
+  it('passes the describeCheck facts from goals.checks.get to the rows', () => {
+    detail.status = 'completed';
+    detail.attempts = [
+      {
+        id: 'a1',
+        goalId: 'g1',
+        n: 1,
+        verdict: {
+          score: 1,
+          flags: [],
+          perCriterion: [{ id: 'build', pass: true, evidence: 'exit 0', status: 'pass' }],
+        },
+      },
+    ];
+    withLock({ build: ['runs: pnpm test'] });
+    render();
+    expect(container.querySelector('[data-testid="criterion-build"]')?.textContent).toContain(
+      'runs: pnpm test',
+    );
+  });
+
+  it('a Judge Verdict line links to its criterion row on the page', () => {
+    detail.status = 'completed';
+    detail.attempts = [
+      {
+        id: 'a1',
+        goalId: 'g1',
+        n: 1,
+        verdict: {
+          score: 1,
+          flags: [],
+          perCriterion: [{ id: 'build', pass: true, evidence: 'exit 0', status: 'pass' }],
+        },
+      },
+    ];
+    withLock();
+    render();
+    const target = container.querySelector<HTMLElement>('[data-testid="criterion-build"]');
+    const scroll = vi.fn();
+    if (target) target.scrollIntoView = scroll;
+    act(() => container.querySelector<HTMLElement>('[data-testid="verdict-link-build"]')?.click());
+    expect(scroll).toHaveBeenCalled();
   });
 });

@@ -53,7 +53,7 @@ describe('createAgentLoop composes goal verification', () => {
   it('mode off: build-agent-loop passes no verifier', async () => {
     const result = await open();
     try {
-      const { executor, review, verification, dockerAvailable, composed } = result.goals;
+      const { executor, review, verification, dockerAvailable, composed, history } = result.goals;
       expect(Reflect.get(executor, 'verifier')).toBeUndefined();
       expect(Reflect.get(executor, 'verifierMode')).toBe('off');
       expect([review, verification, dockerAvailable, composed]).toEqual([
@@ -62,6 +62,9 @@ describe('createAgentLoop composes goal verification', () => {
         undefined,
         undefined,
       ]);
+      // P29: past goals keep their evidence and reopen; `history` is present exactly when nothing is composed.
+      expect(history?.verification).toBe(result.goals.store);
+      expect(typeof history?.review.reopen).toBe('function');
     } finally {
       await result.dispose();
     }
@@ -75,6 +78,7 @@ describe('createAgentLoop composes goal verification', () => {
       expect(Reflect.get(executor, 'verifierMode')).toBe('optional');
       // ONE review service: the one the hosts see is the one the verifier's autoLock delegates to.
       expect(review).toBe(composed?.review);
+      expect(result.goals.history).toBeUndefined();
       expect(verification).toBe(store);
       expect(typeof dockerAvailable).toBe('function');
       // `alreadyPassing` is left undefined on purpose; the surface has no such field.

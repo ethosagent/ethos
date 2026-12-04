@@ -9,6 +9,7 @@ import type { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { GoalReviewService } from '@ethosagent/goal-verifier';
 import type { GoalStore, GoalVerificationStore, SecretsResolver } from '@ethosagent/types';
 import type { BuildAgentLoopDeps } from './build-agent-loop';
+import { createGoalHistory, type GoalHistory } from './goal-history';
 import {
   createGoalVerification,
   type GoalVerification,
@@ -62,6 +63,11 @@ export interface LoopGoals {
   dockerAvailable?: () => Promise<boolean>;
   /** The whole composition: channel approvers, SQL drivers, the disk-cap note, the mode in force. */
   composed?: GoalVerification;
+  /**
+   * Present exactly when no verifier is composed (mode `off`, nothing waiting): the review face of past goals
+   * (evidence list, evidence read, reopen), kept so turning the verifier off does not hide history (P29).
+   */
+  history?: GoalHistory;
 }
 
 export interface LoopGoalVerificationInput {
@@ -139,7 +145,13 @@ export async function composeLoopGoalVerification(
             dockerAvailable: verification.dockerAvailable,
             composed: verification,
           }
-        : {}),
+        : {
+            history: createGoalHistory({
+              dataDir: wiringCtx.dataDir,
+              storage: wiringCtx.storage,
+              goalStore: i.goalStore,
+            }),
+          }),
     }),
   };
 }

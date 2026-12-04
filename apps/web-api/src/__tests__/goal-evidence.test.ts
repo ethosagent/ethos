@@ -6,6 +6,7 @@ import {
   type EvidenceReader,
   type GoalReviewPort,
   GoalReviewWebService,
+  REOPEN_REASON_CAP,
 } from '../services/goal-review.service';
 
 // The evidence page's two reads (`goals.evidence.list|get`) and `goals.reopen`.
@@ -173,5 +174,95 @@ describe('goals.reopen', () => {
       throw new ReviewServiceError('bad_state', 'goal g1 was already reopened');
     };
     await expect(svc.reopen({ id: 'g1', reason: 'x' })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('trims the reason and caps it at REOPEN_REASON_CAP', async () => {
+    const { svc, review } = setup();
+    await svc.reopen({ id: 'g1', reason: `  ${'y'.repeat(REOPEN_REASON_CAP + 50)}  ` });
+    expect(review.reopen).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'y'.repeat(REOPEN_REASON_CAP) }),
+    );
+  });
+
+  it('an empty or whitespace-only reason is a 422 and records nothing', async () => {
+    const { svc, review } = setup();
+    for (const reason of ['', '   \n\t']) {
+      await expect(svc.reopen({ id: 'g1', reason })).rejects.toMatchObject({
+        status: 422,
+        orpcCode: 'UNPROCESSABLE_CONTENT',
+      });
+    }
+    expect(review.reopen).not.toHaveBeenCalled();
+  });
+});
+
+describe('goals.reopen on the routed service', () => {
+  it('goes to the loop that owns the goal, and answers like the direct path', async () => {
+    const { svc, review } = setup();
+    const team: GoalReviewPort<'web' | 'cli'> = {
+      approveDraft: vi.fn(),
+      rejectDraft: vi.fn(),
+      decideReview: vi.fn(),
+      markReviewStarted: vi.fn(),
+      reopen: vi.fn(() => goal('completed')),
+    };
+    const routed = svc.routedBy(async (pid) => (pid === 'p' ? { review: team } : undefined));
+    await routed.reopen({ id: 'g1', reason: 'not done' });
+    expect(team.reopen).toHaveBeenCalledWith(expect.objectContaining({ goalId: 'g1' }));
+    expect(review.reopen).not.toHaveBeenCalled();
+    // The same refusal as the direct path: a ReviewServiceError becomes its wire status.
+    team.reopen = () => {
+      throw new ReviewServiceError('bad_state', 'goal g1 was already reopened');
+    };
+    await expect(routed.reopen({ id: 'g1', reason: 'x' })).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('goals.checks.get facts', () => {
+  const spec = (run: string) => ({
+    version: 1 as const,
+    checks: [
+      {
+        id: 'c1',
+        kind: 'command' as const,
+        description: 'd',
+        run,
+        stdout: { op: 'contains' as const, value: 'ok' },
+      },
+    ],
+    rubric: [],
+    threshold: 0.8,
+  });
+  const make = (lockSpec: ReturnType<typeof spec> | null, draftSpec: ReturnType<typeof spec>) =>
+    new GoalReviewWebService({
+      store: {
+        get: () => goal('completed'),
+        getAttempts: () => [],
+        getEvents: () => [],
+        listEvidence: () => [],
+        latestDraft: () => ({ spec: draftSpec, draftedBy: 'agent' }) as never,
+        getLock: () => (lockSpec ? ({ tier: 'T1', payload: { spec: lockSpec } } as never) : null),
+        saveDraft: vi.fn() as never,
+      },
+      review: {
+        approveDraft: vi.fn(),
+        rejectDraft: vi.fn(),
+        decideReview: vi.fn(),
+        markReviewStarted: vi.fn(),
+        reopen: vi.fn(),
+      },
+      dockerAvailable: async () => true,
+      configuredDrivers: () => new Set(),
+    });
+
+  it('describes the locked spec once locked, not a later draft', async () => {
+    const view = await make(spec('pnpm locked'), spec('pnpm drafted-later')).get('g1');
+    expect(view.facts.c1?.join(' ')).toContain('pnpm locked');
+    expect(view.facts.c1?.join(' ')).not.toContain('drafted-later');
+  });
+
+  it('describes the draft before a lock exists', async () => {
+    const view = await make(null, spec('pnpm drafted')).get('g1');
+    expect(view.facts.c1?.join(' ')).toContain('pnpm drafted');
   });
 });

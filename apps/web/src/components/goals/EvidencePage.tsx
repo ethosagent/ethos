@@ -3,7 +3,7 @@ import type {
   GoalAttemptWire,
   GoalCheckLockWire,
 } from '@ethosagent/web-contracts';
-import { Button } from 'antd';
+import { Button, Input } from 'antd';
 import { type CSSProperties, type ReactNode, useState } from 'react';
 import { type BlobState, EvidenceBlobPanel } from './EvidenceBlobPanel';
 import { VerificationBadge, type VerificationLevel } from './VerificationBadge';
@@ -34,8 +34,9 @@ export interface EvidencePageProps {
 }
 
 const MONO = "'Geist Mono', monospace";
+const NUM: CSSProperties = { fontVariantNumeric: 'tabular-nums' };
 const LABEL: CSSProperties = {
-  fontSize: 10,
+  fontSize: 11,
   fontWeight: 500,
   color: 'var(--text-tertiary)',
   textTransform: 'uppercase',
@@ -63,7 +64,7 @@ function Chip({ children, tone }: { children: ReactNode; tone: string }) {
       style={{
         display: 'inline-flex',
         padding: '1px 8px',
-        borderRadius: 9999,
+        borderRadius: 4,
         fontSize: 11,
         fontWeight: 500,
         color: tone,
@@ -74,6 +75,9 @@ function Chip({ children, tone }: { children: ReactNode; tone: string }) {
     </span>
   );
 }
+
+/** The DOM id of a criterion's row: the Judge Verdict box scrolls to it (`GoalDetail`). */
+export const criterionAnchor = (criterionId: string): string => `evidence-criterion-${criterionId}`;
 
 function statusOf(c: Criterion): string {
   return c.status ?? (c.pass ? 'pass' : 'fail');
@@ -126,9 +130,11 @@ function CriterionRow({
     (r) => r.producer !== 'worker' && (c.evidenceIds?.includes(r.id) || r.criterionId === c.id),
   );
   return (
-    <div data-testid={`criterion-${c.id}`} style={ROW}>
+    <div id={criterionAnchor(c.id)} data-testid={`criterion-${c.id}`} style={ROW}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <span style={{ fontFamily: MONO, fontSize: 13, color: 'var(--text-primary)' }}>{c.id}</span>
+        <span style={{ fontFamily: MONO, ...NUM, fontSize: 13, color: 'var(--text-primary)' }}>
+          {c.id}
+        </span>
         <Chip tone={STATUS_TONE[status] ?? 'var(--text-secondary)'}>{status}</Chip>
         {c.strength === 'weak' && <Chip tone="var(--warning)">weak</Chip>}
         {c.strength === 'strong' && (
@@ -139,7 +145,10 @@ function CriterionRow({
         )}
       </div>
       {facts.map((f) => (
-        <div key={f} style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-tertiary)' }}>
+        <div
+          key={f}
+          style={{ fontFamily: MONO, ...NUM, fontSize: 12, color: 'var(--text-tertiary)' }}
+        >
           {f}
         </div>
       ))}
@@ -195,7 +204,7 @@ export function EvidencePage(p: EvidencePageProps): ReactNode {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
         <span style={LABEL}>Evidence</span>
         <VerificationBadge level={p.goal.verificationLevel} />
-        <span style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-tertiary)' }}>
+        <span style={{ fontFamily: MONO, ...NUM, fontSize: 12, color: 'var(--text-tertiary)' }}>
           lock {p.lock.payloadSha256.slice(0, 8)}
         </span>
         <Button
@@ -245,6 +254,7 @@ export function EvidencePage(p: EvidencePageProps): ReactNode {
               padding: 0,
               cursor: a.verdict ? 'pointer' : 'default',
               fontFamily: MONO,
+              ...NUM,
               fontSize: 12,
               color: shown?.n === a.n ? 'var(--text-primary)' : 'var(--text-tertiary)',
             }}
@@ -290,22 +300,15 @@ export function EvidencePage(p: EvidencePageProps): ReactNode {
         )}
         {canReopen && reopening && (
           <>
-            <input
+            <Input
               data-testid="reopen-reason"
               aria-label="Why this goal was not done"
-              type="text"
+              size="small"
+              maxLength={2048}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="What was not done?"
-              style={{
-                flex: 1,
-                fontSize: 13,
-                padding: '4px 8px',
-                background: 'var(--bg-secondary)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border-subtle)',
-                borderRadius: 4,
-              }}
+              style={{ flex: 1, fontSize: 13 }}
             />
             <Button
               size="small"

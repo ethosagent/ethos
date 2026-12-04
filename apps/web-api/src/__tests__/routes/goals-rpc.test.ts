@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQLiteSessionStore } from '@ethosagent/session-sqlite';
 import { FsStorage } from '@ethosagent/storage-fs';
+import type { Goal } from '@ethosagent/types';
 import { ReviewServiceError } from '@ethosagent/wiring';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWebApi, WebTokenRepository } from '../../index';
 import { InMemoryGoalStore, recordingExecutor } from '../../services/__tests__/in-memory-goals';
+import type { EvidenceReader } from '../../services/goal-review.service';
 import type { GoalsBackend } from '../../services/goals.service';
 import {
   makeStubAgentLoop,
@@ -173,6 +175,9 @@ describe('goals RPC', () => {
           throw refusal;
         },
         markReviewStarted: () => {},
+        reopen: async () => {
+          throw refusal;
+        },
       },
       dockerAvailable: async () => true,
       composed: { configuredDrivers: () => new Set() },
@@ -232,6 +237,126 @@ describe('goals RPC', () => {
       expect(res.status).toBe(503);
       const body = (await res.json()) as { json: { code: string } };
       expect(body.json.code).toBe('NOT_CONFIGURED');
+    });
+  });
+
+  // `rpc/goals.ts` hands the wire input to the review service unchanged and maps its refusals.
+  describe('evidence.* and reopen over the wire', () => {
+    const evidenceRow = (goalId: string) => ({
+      id: 'e1',
+      goalId,
+      attemptN: 2,
+      criterionId: 'c1',
+      kind: 'check_stdout' as const,
+      producer: 'runner' as const,
+      contentSha256: 'a'.repeat(64),
+      bytes: 3,
+      mime: 'text/plain',
+      redacted: false,
+      truncated: false,
+      createdAt: 1,
+      purgedAt: null,
+    });
+    function backend(over: { read?: EvidenceReader['read'] } = {}) {
+      const store = new InMemoryGoalStore();
+      const goal = store.create({
+        userId: 'u',
+        personalityId: 'p',
+        origin: 'cli',
+        title: 't',
+        goalText: 'x',
+      });
+      store.updateStatus(goal.id, 'completed');
+      const listEvidence = vi.fn((goalId: string, _o?: { attemptN?: number }) => [
+        evidenceRow(goalId),
+      ]);
+      const reopen = vi.fn(() => store.get(goal.id) as Goal);
+      const read = vi.fn(over.read ?? (async () => ({ text: 'abc' })));
+      const goals: GoalsBackend = {
+        store,
+        executor: recordingExecutor({ canExecute: true }),
+        verification: {
+          latestDraft: () => null,
+          getLock: () => null,
+          listEvidence,
+          saveDraft: () => {
+            throw new Error('unused');
+          },
+        },
+        review: {
+          approveDraft: vi.fn(),
+          rejectDraft: vi.fn(),
+          decideReview: vi.fn(),
+          markReviewStarted: vi.fn(),
+          reopen,
+        },
+        dockerAvailable: async () => true,
+        composed: { configuredDrivers: () => new Set(), evidence: { read } },
+      };
+      return { goals, goalId: goal.id, listEvidence, reopen, read };
+    }
+
+    it('evidence/list passes the goal id and the attempt filter through', async () => {
+      const b = backend();
+      const call = await boot(b.goals);
+      const res = await call('evidence/list', { id: b.goalId, attemptN: 2 });
+      expect(res.status).toBe(200);
+      expect(b.listEvidence).toHaveBeenCalledWith(b.goalId, { attemptN: 2 });
+      const body = (await res.json()) as { json: { rows: Array<{ id: string }> } };
+      expect(body.json.rows.map((r) => r.id)).toEqual(['e1']);
+    });
+
+    it('evidence/get reads the row the client named, as the operator', async () => {
+      const b = backend();
+      const call = await boot(b.goals);
+      const res = await call('evidence/get', { id: b.goalId, evidenceId: 'e1' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        json: { mime: 'text/plain', text: 'abc', redacted: false, truncated: false },
+      });
+      expect(b.read).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }), {
+        operator: true,
+      });
+    });
+
+    it('a purged blob is 410 GONE over the wire', async () => {
+      const b = backend({ read: async () => ({ refused: 'purged' }) });
+      const call = await boot(b.goals);
+      const res = await call('evidence/get', { id: b.goalId, evidenceId: 'e1' });
+      expect(res.status).toBe(410);
+      expect(((await res.json()) as { json: { code: string } }).json.code).toBe('GONE');
+    });
+
+    it('reopen forwards the goal and the reason as the web actor', async () => {
+      const b = backend();
+      const call = await boot(b.goals);
+      const res = await call('reopen', { id: b.goalId, reason: 'tests were not run' });
+      expect(res.status).toBe(200);
+      expect(b.reopen).toHaveBeenCalledWith({
+        goalId: b.goalId,
+        reason: 'tests were not run',
+        actor: 'web',
+        via: 'web',
+      });
+    });
+
+    it('reopen of an already reopened goal is 409 CONFLICT with its reason', async () => {
+      const b = backend();
+      const goals: GoalsBackend = {
+        ...b.goals,
+        review: {
+          ...(b.goals.review as NonNullable<GoalsBackend['review']>),
+          reopen: () => {
+            throw new ReviewServiceError('bad_state', 'goal was already reopened');
+          },
+        },
+      };
+      const call = await boot(goals);
+      const res = await call('reopen', { id: b.goalId, reason: 'again' });
+      expect(res.status).toBe(409);
+      expect(
+        ((await res.json()) as { json: { data: { reason: string | null } } }).json.data.reason,
+      ).toBe('bad_state');
     });
   });
 });

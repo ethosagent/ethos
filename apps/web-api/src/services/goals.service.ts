@@ -64,6 +64,13 @@ export interface GoalsBackend {
     Partial<Pick<GoalVerificationStore, 'saveDraft'>>;
   dockerAvailable?: () => Promise<boolean>;
   composed?: { configuredDrivers(): ReadonlySet<string>; evidence?: EvidenceReader };
+  /** Mode off, nothing waiting: the review face of past goals (evidence, reopen); wiring `LoopGoals.history` (P29). */
+  history?: {
+    verification: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'> &
+      Partial<Pick<GoalVerificationStore, 'saveDraft'>>;
+    review: GoalReviewPort<'web' | 'cli'>;
+    evidence: EvidenceReader;
+  };
 }
 
 export interface GoalsServiceOptions {

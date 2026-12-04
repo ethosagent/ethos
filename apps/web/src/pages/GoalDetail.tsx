@@ -2,7 +2,7 @@ import { Button, Input, Spin, Tabs, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CheckApproval, ChecksUnavailable } from '../components/goals/CheckApproval';
-import { EvidencePage } from '../components/goals/EvidencePage';
+import { criterionAnchor, EvidencePage } from '../components/goals/EvidencePage';
 import { ExecutionGraph } from '../components/goals/ExecutionGraph';
 import { GoalChecks } from '../components/goals/GoalChecks';
 import { GoalOutputModal } from '../components/goals/GoalOutputModal';
@@ -131,6 +131,9 @@ export function GoalDetail() {
   const [blobId, setBlobId] = useState<string | null>(null);
   const blob = useEvidenceBlob(goalId, blobId);
   const reopen = useReopenGoal(goalId);
+  const scrollToCriterion = useCallback((criterionId: string) => {
+    document.getElementById(criterionAnchor(criterionId))?.scrollIntoView?.({ block: 'center' });
+  }, []);
   const reviewQuery = useGoalReview(goalId, needsReview);
   const decideReview = useDecideReview(goalId);
   const isActive = goal ? ACTIVE_STATUSES.has(goal.status) : false;
@@ -528,7 +531,12 @@ export function GoalDetail() {
               </div>
 
               {/* Right: verdict */}
-              {latestAttempt?.verdict && <JudgeVerdict verdict={latestAttempt.verdict} />}
+              {latestAttempt?.verdict && (
+                <JudgeVerdict
+                  verdict={latestAttempt.verdict}
+                  {...(showEvidence ? { onSelectCriterion: scrollToCriterion } : {})}
+                />
+              )}
             </div>
           </div>
         )}

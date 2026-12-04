@@ -10,6 +10,8 @@ export function useGoalChecks(id: string, enabled: boolean) {
     queryKey: [...goalsKeys.detail(id), 'checks'],
     queryFn: () => rpc.goals.checks.get({ id }),
     enabled: enabled && id.length > 0,
+    // An older server (or a verifier-less one) answers every goal with a refusal; do not ask four times.
+    retry: false,
   });
 }
 

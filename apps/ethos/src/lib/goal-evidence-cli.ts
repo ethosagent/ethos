@@ -72,8 +72,9 @@ export async function readEvidenceText(
   if (!reader) {
     throw new EthosError({
       code: 'NOT_CONFIGURED',
-      cause: 'Evidence bytes are not available on this host.',
-      action: 'Set goals.verifier.mode to optional or required in config.yaml, then retry.',
+      cause: 'Evidence bytes are not available on this host (no evidence store was composed).',
+      action:
+        'List the rows with `ethos goals evidence <goal id>`; the bytes need a host with a goal store.',
     });
   }
   const out = await reader.read(row, { operator: true });

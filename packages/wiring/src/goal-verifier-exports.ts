@@ -17,5 +17,6 @@ export {
   T2_TRIGGERS,
   validateCheckSpec,
 } from '@ethosagent/goal-verifier';
+export { createGoalHistory, type GoalHistory } from './goal-history';
 export { GOAL_RESUME_SWEEP_MS, startGoalResumeSweep } from './goal-resume-sweep';
 export type { GoalVerification } from './goal-verification';

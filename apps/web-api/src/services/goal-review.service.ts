@@ -77,6 +77,9 @@ export type ReviewOrpcCode =
   | 'GONE'
   | 'SERVICE_UNAVAILABLE';
 
+/** Longest reopen reason kept; longer ones are cut. */
+export const REOPEN_REASON_CAP = 2048;
+
 /** Most characters of one evidence blob sent to the browser; the blob itself is capped at 1 MiB at write. */
 export const EVIDENCE_WIRE_TEXT_CAP = 256 * 1024;
 
@@ -131,7 +134,7 @@ export interface GoalReviewPort<Via extends string = 'web'> {
   /** Records the first look at a review, once (`GoalReviewService.markReviewStarted`). */
   markReviewStarted(goalId: string, actor: string): void;
   /** A person says a completed goal was not done (`GoalReviewService.reopen`); once per goal. */
-  reopen?(i: { goalId: string; reason: string; actor: string; via: Via }): Goal | Promise<Goal>;
+  reopen(i: { goalId: string; reason: string; actor: string; via: Via }): Goal | Promise<Goal>;
 }
 
 export interface GoalReviewWebDeps {
@@ -196,13 +199,7 @@ export class GoalReviewWebService {
         rejectDraft: async (i) => (await owner(i.goalId)).rejectDraft(i),
         decideReview: async (i) => (await owner(i.goalId)).decideReview(i),
         markReviewStarted: (goalId, actor) => main.markReviewStarted(goalId, actor),
-        reopen: async (i) => {
-          const target = await owner(i.goalId);
-          if (!target.reopen) {
-            throw new ReviewServiceError('bad_state', 'reopen is not available here');
-          }
-          return target.reopen(i);
-        },
+        reopen: async (i) => (await owner(i.goalId)).reopen(i),
       },
     });
   }
@@ -229,6 +226,9 @@ export class GoalReviewWebService {
     this.goal(id);
     const draft = this.deps.store.latestDraft(id);
     const lock = this.deps.store.getLock(id);
+    // Facts describe the checks in force: the lock's spec once locked (the authority), the draft before.
+    const factSpec = lock?.payload.spec ?? draft?.spec;
+    const facts = Object.fromEntries((factSpec?.checks ?? []).map((c) => [c.id, describeCheck(c)]));
     if (!draft) {
       return {
         draft: null,
@@ -236,7 +236,7 @@ export class GoalReviewWebService {
         tier: lock?.tier ?? 'T0',
         strengths: {},
         warnings: [],
-        facts: {},
+        facts,
         t2Triggers: [...T2_TRIGGERS],
       };
     }
@@ -246,7 +246,6 @@ export class GoalReviewWebService {
       alreadyPassing: this.deps.alreadyPassing?.(id) ?? [],
     });
     const strengths = Object.fromEntries(draft.spec.checks.map((c) => [c.id, checkStrength(c)]));
-    const facts = Object.fromEntries(draft.spec.checks.map((c) => [c.id, describeCheck(c)]));
     const tier = lock?.tier ?? evaluateApproval(draft, 'never').tier;
     return { draft, lock, tier, strengths, warnings, facts, t2Triggers: [...T2_TRIGGERS] };
   }
@@ -398,18 +397,15 @@ export class GoalReviewWebService {
     };
   }
 
+  /**
+   * The reason is trimmed and capped at `REOPEN_REASON_CAP`; an empty one is a 422 (the review row would say
+   * nothing). Pinned by goal-evidence.test.ts "goals.reopen".
+   */
   async reopen(i: { id: string; reason: string }): Promise<{ goal: Goal }> {
-    const { review } = this.deps;
-    const reopen = review.reopen?.bind(review);
-    if (!reopen) {
-      throw new GoalReviewApiError(
-        'SERVICE_UNAVAILABLE',
-        503,
-        'Reopen is not available on this server.',
-      );
-    }
+    const reason = i.reason.trim().slice(0, REOPEN_REASON_CAP);
+    if (reason.length === 0) throw refusal('weak_spec', 'say why the goal was not done');
     const goal = await this.mapped(async () =>
-      reopen({ goalId: i.id, reason: i.reason, actor: WEB_ACTOR, via: 'web' }),
+      this.deps.review.reopen({ goalId: i.id, reason, actor: WEB_ACTOR, via: 'web' }),
     );
     return { goal };
   }

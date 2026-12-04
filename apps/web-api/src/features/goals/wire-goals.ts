@@ -19,16 +19,24 @@ import { type GoalsBackend, GoalsService } from '../../services/goals.service';
 
 /**
  * The web face of the ONE review service wiring composed on the loop (`LoopGoals`: `review`, `verification`,
- * `dockerAvailable`, `composed`). It builds no review service, store or sandbox. Undefined when wiring composed
- * none (mode off), so `goals.checks.*` keep answering NOT_CONFIGURED. `alreadyPassing` is not supplied: nothing
- * runs the checks before attempt 1 (packages/wiring/src/goal-verification.ts, limitations).
+ * `dockerAvailable`, `composed`). It builds no review service, store or sandbox. With the verifier off wiring
+ * composes `history` instead (P29): the face still serves evidence and reopen for past goals, and every
+ * decision is refused by that review service. Undefined only when the goal store itself is absent, so
+ * `goals.checks.*` answer NOT_CONFIGURED. `alreadyPassing` is not supplied: nothing runs the checks before
+ * attempt 1 (packages/wiring/src/goal-verification.ts, limitations).
  * Pinned by __tests__/wire-goals.test.ts "reviewFace".
  */
 export function reviewFace(goals: GoalsBackend | undefined): GoalReviewWebService | undefined {
   if (!goals) return undefined;
-  const { store, review, verification, dockerAvailable, composed } = goals;
+  const { store, composed, history } = goals;
+  const full = goals.review && goals.verification && goals.dockerAvailable && composed;
+  const review = full ? goals.review : history?.review;
+  const verification = full ? goals.verification : history?.verification;
   const saveDraft = verification?.saveDraft?.bind(verification);
-  if (!review || !verification || !saveDraft || !dockerAvailable || !composed) return undefined;
+  if (!review || !verification || !saveDraft) return undefined;
+  const dockerAvailable = full ? goals.dockerAvailable : async () => false;
+  const evidence = full ? composed.evidence : history?.evidence;
+  if (!dockerAvailable) return undefined;
   return new GoalReviewWebService({
     store: {
       get: (id) => store.get(id),
@@ -40,9 +48,9 @@ export function reviewFace(goals: GoalsBackend | undefined): GoalReviewWebServic
       saveDraft,
     },
     review,
-    ...(composed.evidence ? { evidence: composed.evidence } : {}),
+    ...(evidence ? { evidence } : {}),
     dockerAvailable,
-    configuredDrivers: composed.configuredDrivers,
+    configuredDrivers: () => composed?.configuredDrivers() ?? new Set<string>(),
   });
 }
 

@@ -28,6 +28,7 @@ function backend(store: InMemoryGoalStore, resumed: string[], approved: string[]
       rejectDraft: vi.fn(async () => ({}) as Goal),
       decideReview: vi.fn(async () => ({}) as Goal),
       markReviewStarted: vi.fn(),
+      reopen: vi.fn(async () => ({}) as Goal),
     },
   };
 }
@@ -158,6 +159,7 @@ describe('reviewFace', () => {
         rejectDraft: vi.fn(),
         decideReview: vi.fn(),
         markReviewStarted: vi.fn(),
+        reopen: vi.fn(),
       },
       dockerAvailable: async () => false,
       composed: { configuredDrivers: () => new Set(['postgres']) },
@@ -169,5 +171,92 @@ describe('reviewFace', () => {
     expect(approveDraft).toHaveBeenCalledWith(
       expect.objectContaining({ goalId: g.id, via: 'web', operator: true }),
     );
+  });
+
+  // The page's reads reach the browser only through this spread; a lost `composed.evidence` is a silent 503.
+  describe('evidence and reopen', () => {
+    const evRow = {
+      id: 'e1',
+      goalId: 'g1' as string,
+      attemptN: 1,
+      criterionId: 'c1',
+      kind: 'check_stdout',
+      producer: 'runner',
+      contentSha256: 'a'.repeat(64),
+      bytes: 2,
+      mime: 'text/plain',
+      redacted: false,
+      truncated: false,
+      createdAt: 1,
+      purgedAt: null,
+    } as const;
+    const verification = (rows: readonly (typeof evRow)[]) => ({
+      latestDraft: () => null,
+      getLock: () => null,
+      listEvidence: () => [...rows],
+      saveDraft: vi.fn() as never,
+    });
+    const review = (reopen: () => Goal) => ({
+      approveDraft: vi.fn(),
+      rejectDraft: vi.fn(),
+      decideReview: vi.fn(),
+      markReviewStarted: vi.fn(),
+      reopen,
+    });
+
+    it('reads evidence bytes through composed.evidence', async () => {
+      const store = new InMemoryGoalStore();
+      const g = store.create({
+        userId: 'u',
+        personalityId: 'p',
+        origin: 'cli',
+        title: 't',
+        goalText: 'x',
+      });
+      const read = vi.fn(async () => ({ text: 'from the reader' }));
+      const web = reviewFace({
+        store,
+        executor: recordingExecutor({ canExecute: true }),
+        verification: verification([{ ...evRow, goalId: g.id }]),
+        review: review(vi.fn()),
+        dockerAvailable: async () => true,
+        composed: { configuredDrivers: () => new Set(), evidence: { read } },
+      });
+      const out = await web?.evidenceGet({ id: g.id, evidenceId: 'e1' });
+      expect(out?.text).toBe('from the reader');
+      expect(read).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }), { operator: true });
+    });
+
+    it('P29: with the verifier off (history only) past evidence reads and reopen records', async () => {
+      const store = new InMemoryGoalStore();
+      const g = store.create({
+        userId: 'u',
+        personalityId: 'p',
+        origin: 'cli',
+        title: 't',
+        goalText: 'x',
+      });
+      const reopen = vi.fn(() => g);
+      const read = vi.fn(async () => ({ text: 'old verdict bytes' }));
+      const web = reviewFace({
+        store,
+        executor: recordingExecutor({ canExecute: true }),
+        // No `review`, `dockerAvailable` or `composed`: exactly what wiring hands out at mode off.
+        history: {
+          verification: verification([{ ...evRow, goalId: g.id }]),
+          review: review(reopen),
+          evidence: { read },
+        },
+      });
+      expect(web).toBeInstanceOf(GoalReviewWebService);
+      expect((await web?.evidenceList({ id: g.id }))?.rows).toHaveLength(1);
+      expect((await web?.evidenceGet({ id: g.id, evidenceId: 'e1' }))?.text).toBe(
+        'old verdict bytes',
+      );
+      await web?.reopen({ id: g.id, reason: 'not done' });
+      expect(reopen).toHaveBeenCalledWith(
+        expect.objectContaining({ goalId: g.id, reason: 'not done', via: 'web' }),
+      );
+    });
   });
 });

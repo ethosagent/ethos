@@ -11,8 +11,10 @@ import type { GoalsCommandDeps } from './goals';
 // packages/wiring/src/goal-verification.ts). It builds no review service, store or sandbox of its own.
 //
 // What this file guarantees, and what enforces it (rule 12):
-//   - mode off is "not enabled", not a crash ....... no `review` on the result -> `load` returns null ->
-//       `runGoals` throws NOT_CONFIGURED; pinned by __tests__/goals-loader.test.ts "returns null ...".
+//   - no goal store face is "not enabled", not a crash ... neither `review` nor `history` on the result -> `load`
+//       returns null -> `runGoals` throws NOT_CONFIGURED; pinned by __tests__/goals-loader.test.ts "returns null ...".
+//   - mode off keeps evidence and reopen of past goals (P29) ... `history`; pinned by "mode off: past goals keep
+//       evidence and reopen" in __tests__/goals-history-command.test.ts.
 //   - the loop is gated non-interactively .......... `gate` (`gateNonInteractiveLoop`): the one-shot command has
 //       no prompt to answer a flagged tool call; pinned by "gates the loop non-interactively".
 //   - the loop it built is released exactly once ... `cleanup` -> `releaseCommandRuntime` (drain, then dispose);
@@ -37,6 +39,12 @@ type GoalsLoop = GatableLoop &
       dockerAvailable?: GoalsCommandDeps['dockerAvailable'];
       verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'>;
       composed?: { evidence: GoalsCommandDeps['evidence'] };
+      /** Mode off, nothing waiting: evidence and reopen of past goals (P29). */
+      history?: {
+        review: GoalsCommandDeps['review'];
+        verification: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'>;
+        evidence: GoalsCommandDeps['evidence'];
+      };
     };
   };
 
@@ -62,7 +70,15 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
       const runtime = await d.createLoop(config);
       built = runtime;
       d.gate(runtime, config, '`ethos goals` has no prompt to answer it');
-      const { store, review, verification, dockerAvailable } = runtime.goals;
+      const { store, history } = runtime.goals;
+      // P29: past goals keep their evidence and reopen whatever the mode; the history face carries no verifier,
+      // so a decision on it is refused by its review service (packages/wiring/src/goal-history.ts).
+      const full =
+        runtime.goals.review && runtime.goals.verification && runtime.goals.dockerAvailable;
+      const review = full ? runtime.goals.review : history?.review;
+      const verification = full ? runtime.goals.verification : history?.verification;
+      const dockerAvailable = full ? runtime.goals.dockerAvailable : async () => false;
+      const evidence = full ? runtime.goals.composed?.evidence : history?.evidence;
       if (!review || !verification || !dockerAvailable) return null;
       return {
         store: {
@@ -74,7 +90,7 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
           getLock: (id) => verification.getLock(id),
         },
         review,
-        ...(runtime.goals.composed?.evidence ? { evidence: runtime.goals.composed.evidence } : {}),
+        ...(evidence ? { evidence } : {}),
         dockerAvailable,
         ...(d.hostRunning ? { hostRunning: d.hostRunning } : {}),
         out: d.out,

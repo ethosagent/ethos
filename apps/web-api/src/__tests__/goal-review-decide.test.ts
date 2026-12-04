@@ -33,6 +33,7 @@ function setup(goal: Goal | null = parked, over: Partial<GoalReviewPort> = {}) {
     rejectDraft: vi.fn(),
     decideReview: vi.fn(async () => ({ ...parked, status: 'completed' }) as Goal),
     markReviewStarted: vi.fn(),
+    reopen: vi.fn(),
     ...over,
   };
   const svc = new GoalReviewWebService({

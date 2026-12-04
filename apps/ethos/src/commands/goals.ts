@@ -269,8 +269,9 @@ export async function runGoals(
   if (!deps) {
     throw new EthosError({
       code: 'NOT_CONFIGURED',
-      cause: 'Goal check approval is not available: verifier-first goals are not enabled.',
-      action: 'Set goals.verifier.mode to optional or required in config.yaml, then retry.',
+      cause: 'Goal review is not available: this host composed no goal store.',
+      action:
+        'Run `ethos goals` from a host with goals enabled; approving new checks needs goals.verifier.mode set to optional or required.',
     });
   }
   const code = await runGoalsCommand(argv, deps);

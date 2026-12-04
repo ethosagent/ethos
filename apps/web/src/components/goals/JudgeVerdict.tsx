@@ -4,8 +4,11 @@ import type { ReactNode } from 'react';
 /** The score and per-criterion lines of an attempt's verdict (the right-hand box of a finished goal). */
 export function JudgeVerdict({
   verdict,
+  onSelectCriterion,
 }: {
   verdict: NonNullable<GoalAttemptWire['verdict']>;
+  /** Given when the evidence page is on screen: each line then links to its criterion's evidence. */
+  onSelectCriterion?(criterionId: string): void;
 }): ReactNode {
   return (
     <div style={{ width: 220, flexShrink: 0 }}>
@@ -63,7 +66,27 @@ export function JudgeVerdict({
               >
                 {ok ? '✓' : '✗'}
               </span>
-              <span style={{ color: 'var(--text-secondary)' }}>{c.evidence}</span>
+              {onSelectCriterion ? (
+                <button
+                  type="button"
+                  data-testid={`verdict-link-${c.id}`}
+                  onClick={() => onSelectCriterion(c.id)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    font: 'inherit',
+                    color: 'var(--text-secondary)',
+                    textDecoration: 'underline',
+                  }}
+                >
+                  {c.evidence}
+                </button>
+              ) : (
+                <span style={{ color: 'var(--text-secondary)' }}>{c.evidence}</span>
+              )}
             </div>
           );
         })}

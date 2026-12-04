@@ -73,6 +73,7 @@ function setup(opts?: {
     rejectDraft: vi.fn(async () => goal),
     decideReview: vi.fn(async () => goal),
     markReviewStarted: vi.fn(),
+    reopen: vi.fn(),
     ...opts?.review,
   };
   const svc = new GoalReviewWebService({
@@ -322,6 +323,7 @@ describe('GoalReviewWebService.routedBy (a goal is reviewed on its OWNING loop)'
     rejectDraft: vi.fn(async () => teamGoal),
     decideReview: vi.fn(async () => teamGoal),
     markReviewStarted: vi.fn(),
+    reopen: vi.fn(async () => teamGoal),
   });
 
   function routed() {
