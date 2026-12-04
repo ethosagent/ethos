@@ -18,20 +18,26 @@ export interface JudgeCandidate {
   modelId: string;
 }
 
-// Bedrock cross-region prefix, then Bedrock vendor prefix. Applied in that order.
-const BEDROCK_REGION = /^(?:us-gov|us|eu|apac|global)\./;
-const BEDROCK_VENDOR = /^(?:anthropic|meta|mistral|cohere)\./;
+const BEDROCK_VENDORS = 'anthropic|meta|mistral|cohere|openai|amazon|ai21|deepseek|qwen|writer';
+// Region/inference-profile prefix (`us.`, `eu.`, `apac.`, `jp.`, `us-gov.`, `global.`). Only
+// stripped when a vendor follows, so short ids such as `o1` or `gemma-3` are never touched.
+const BEDROCK_REGION = new RegExp(
+  `^(?:[a-z]{2,4}(?:-gov)?|global)\\.(?=(?:${BEDROCK_VENDORS})\\.)`,
+);
+const BEDROCK_VENDOR = new RegExp(`^(?:${BEDROCK_VENDORS})\\.`);
 
 /**
  * Lowercase and drop transport decoration so only the model name remains:
- * a Bedrock region/vendor prefix (`us.anthropic.`), then any route prefix
- * up to the last slash (`openai/`, `models/`, `meta-llama/`).
+ * a fine-tune wrapper (`ft:gpt-4o:org::id` -> `gpt-4o`), any ARN or route prefix up to
+ * the last slash (`openai/`, `models/`, `...:inference-profile/`), then a Bedrock
+ * region and vendor prefix (`us.anthropic.`).
  */
 function normalizeModelId(modelId: string): string {
   let id = modelId.trim().toLowerCase();
-  id = id.replace(BEDROCK_REGION, '').replace(BEDROCK_VENDOR, '');
+  if (id.startsWith('ft:')) id = id.slice(3).split(':')[0] ?? id;
   const slash = id.lastIndexOf('/');
-  return slash >= 0 ? id.slice(slash + 1) : id;
+  if (slash >= 0) id = id.slice(slash + 1);
+  return id.replace(BEDROCK_REGION, '').replace(BEDROCK_VENDOR, '');
 }
 
 // Order is irrelevant: the patterns are disjoint. `o\d` (not `o*`) keeps olmo/orca unknown.
@@ -72,7 +78,7 @@ export function modelFamily(
   alias?: string,
 ): ModelFamily {
   if (alias !== undefined && overrides && Object.hasOwn(overrides, alias)) {
-    const o = overrides[alias];
+    const o = overrides[alias]?.trim().toLowerCase();
     if (o) return o;
   }
   const id = normalizeModelId(modelId);
@@ -85,7 +91,7 @@ export function modelFamily(
 
 export type JudgePick =
   | { pick: JudgeCandidate & { family: ModelFamily } }
-  | { pick: null; reason: 'no_candidate' | 'all_same_family' | 'only_unknown' };
+  | { pick: null; reason: 'no_candidate' | 'all_same_family' | 'only_unknown' | 'worker_unknown' };
 
 /**
  * First candidate, in order, whose family is neither a worker family nor `unknown`.
@@ -99,6 +105,9 @@ export function pickCrossFamilyJudge(
   candidates: readonly JudgeCandidate[],
   overrides?: Readonly<Record<string, string>>,
 ): JudgePick {
+  // worker_unknown: the worker's model family could not be classified; set
+  // goals.verifier.families.<alias>. Without it no candidate can be proven cross-family.
+  if (workerFamilies.has('unknown')) return { pick: null, reason: 'worker_unknown' };
   if (candidates.length === 0) return { pick: null, reason: 'no_candidate' };
   let sawSameFamily = false;
   for (const c of candidates) {

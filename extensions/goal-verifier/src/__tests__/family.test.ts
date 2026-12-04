@@ -39,6 +39,18 @@ describe('modelFamily', () => {
     ['deepseek-v3', 'deepseek', 'deepseek'],
     ['command-r-plus', 'cohere', 'cohere'],
     ['CLAUDE-Sonnet-5', 'x', 'anthropic'],
+    ['jp.anthropic.claude-sonnet-4-5-20250929-v1:0', 'bedrock', 'anthropic'],
+    ['au.anthropic.claude-haiku-4-5', 'bedrock', 'anthropic'],
+    ['openai.gpt-oss-120b-1:0', 'bedrock', 'openai'],
+    [
+      'arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-sonnet-4-5-v1:0',
+      'bedrock',
+      'anthropic',
+    ],
+    ['ft:gpt-4o-mini:acme::abc', 'x', 'openai'],
+    ['o1', 'openai', 'openai'],
+    ['gemma-3', 'x', 'google'],
+    ['meta.llama3-70b-instruct-v1:0', 'bedrock', 'meta'],
   ];
 
   it.each(table)('%s on %s -> %s', (id, provider, expected) => {
@@ -110,6 +122,23 @@ describe('pickCrossFamilyJudge', () => {
       local: 'acme',
     });
     expect(r.pick?.family).toBe('acme');
+  });
+
+  it('override value is trimmed and lowercased', () => {
+    expect(
+      pickCrossFamilyJudge(workers('anthropic'), [cand('b', 'internal', 'ollama')], {
+        b: 'Anthropic',
+      }),
+    ).toEqual({ pick: null, reason: 'all_same_family' });
+    expect(modelFamily('internal', 'ollama', { b: ' Anthropic ' }, 'b')).toBe('anthropic');
+    expect(modelFamily('internal', 'ollama', { b: '   ' }, 'b')).toBe('unknown');
+  });
+
+  it('worker unknown never picks', () => {
+    expect(pickCrossFamilyJudge(workers('unknown'), [cand('a', 'claude-opus-5')])).toEqual({
+      pick: null,
+      reason: 'worker_unknown',
+    });
   });
 
   it('reports no_candidate for an empty list', () => {
