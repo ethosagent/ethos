@@ -3319,6 +3319,9 @@ importers:
       '@ethosagent/a2a':
         specifier: workspace:*
         version: link:../a2a
+      '@ethosagent/batch-runner':
+        specifier: workspace:*
+        version: link:../../extensions/batch-runner
       '@ethosagent/call-log':
         specifier: workspace:*
         version: link:../../extensions/call-log

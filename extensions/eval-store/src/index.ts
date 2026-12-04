@@ -77,6 +77,8 @@ export interface RunFinish {
   completedAttempts: number;
   infraErrorRate: number;
   finishedAt: number;
+  /** The run summary to store as `summary_json` (`runEvalSuite`'s `RunSummary`). Absent → counts only. */
+  summaryJson?: string;
 }
 
 export interface EvalRunRow {
@@ -141,6 +143,19 @@ export interface LatestRunOptions {
 export interface AttemptFilter {
   split?: EvalSplit;
   taskId?: string;
+}
+
+/**
+ * The read side of `evals.db` for every consumer (plan 02, "Interfaces offered
+ * to other plans"); writes stay with `SuiteRunner` and `analyzeRun`.
+ * `SQLiteEvalStore` implements it (pinned by `__tests__/score-reader.test.ts`).
+ */
+export interface EvalScoreReader {
+  latestRun(suiteId: string, opts?: LatestRunOptions): EvalRunRow | null;
+  run(runId: string): EvalRunRow | null;
+  attempts(runId: string, filter?: AttemptFilter): EvalAttemptRow[];
+  trend(suiteId: string, limit: number): TrendPoint[];
+  taskStatus(taskId: string): TaskStatusRow | null;
 }
 
 export interface SQLiteEvalStoreOptions {
@@ -228,7 +243,7 @@ type Stmt = ReturnType<Database.Database['prepare']>;
  * so a power cut cannot roll back spent attempts (plan D14; pinned by
  * `__tests__/durability.test.ts`).
  */
-export class SQLiteEvalStore {
+export class SQLiteEvalStore implements EvalScoreReader {
   readonly db: Database.Database;
   private readonly runMeta = new Map<string, RunStartMeta>();
 
@@ -380,10 +395,12 @@ export class SQLiteEvalStore {
   }
 
   finishRun(runId: string, fin: RunFinish): void {
-    const summary = JSON.stringify({
-      completedAttempts: fin.completedAttempts,
-      infraErrorRate: fin.infraErrorRate,
-    });
+    const summary =
+      fin.summaryJson ??
+      JSON.stringify({
+        completedAttempts: fin.completedAttempts,
+        infraErrorRate: fin.infraErrorRate,
+      });
     this.stmts.finishRun.run(
       fin.status,
       fin.spentUsd,

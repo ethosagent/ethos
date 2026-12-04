@@ -2386,9 +2386,12 @@ export {
   type CreateEvalLoopOptions,
   createEvalLoop,
   type EvalHome,
+  type EvalSuiteProgress,
   exportTrainingRecords,
   type PersonalitySnapshot,
   prepareEvalHome,
+  type RunEvalSuiteDeps,
+  runEvalSuite,
   snapshotPersonality,
   type TrainingAttemptReader,
 } from './eval-suite';

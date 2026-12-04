@@ -1,0 +1,145 @@
+// D9 — run scoring, pure. `publishableReport` (report.ts) and `runEvalSuite`
+// (wiring) share `pass1WithCi`. Pinned by `__tests__/score.test.ts`.
+
+import { clusteredBootstrap, passAtK, passHatK, percentile, wilson } from './stats';
+import type { EvalSplit } from './suite/split';
+import type { AttemptOutcome } from './suite-runner';
+
+/** Resamples of the task-clustered bootstrap (D9). */
+export const BOOTSTRAP_RESAMPLES = 10_000;
+
+export interface SuiteScore {
+  suiteId: string;
+  split: EvalSplit | 'all';
+  /** Tasks with at least one scored (non-`infra_error`) attempt. */
+  tasks: number;
+  /** Scored attempts; `infra_error` attempts are counted in the run's `infraErrorRate`. */
+  attempts: number;
+  pass1: number;
+  ci95: [number, number];
+  passAtK?: Record<number, number>;
+  passHatK?: Record<number, number>;
+  costMedianUsd: number;
+  /** Total cost of the scored attempts over the passing attempts; `null` with no pass. */
+  costPerPassUsd: number | null;
+  latencyP50Ms: number;
+  latencyP90Ms: number;
+  /** Median of input + output tokens per attempt. */
+  tokensMedian: number;
+}
+
+export interface ScoredAttempt {
+  taskId: string;
+  outcome: AttemptOutcome;
+  costUsd: number;
+  latencyMs: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+type TaskCell = { c: number; n: number };
+
+/** Per-task (passes, attempts), `infra_error` excluded (D10); `agent_error` counts as a fail. */
+function perTaskCells(attempts: ReadonlyArray<Pick<ScoredAttempt, 'taskId' | 'outcome'>>) {
+  const perTask = new Map<string, TaskCell>();
+  for (const a of attempts) {
+    if (a.outcome === 'infra_error') continue;
+    const cell = perTask.get(a.taskId) ?? { c: 0, n: 0 };
+    cell.n += 1;
+    if (a.outcome === 'pass') cell.c += 1;
+    perTask.set(a.taskId, cell);
+  }
+  return [...perTask.values()];
+}
+
+/**
+ * D9: pass@1 is the mean over tasks of per-task c/n, `infra_error` excluded.
+ * Wilson when every scored task has exactly one attempt, else the
+ * task-clustered bootstrap seeded by `seed`. NaN with no scored task.
+ */
+export function pass1WithCi(
+  attempts: ReadonlyArray<Pick<ScoredAttempt, 'taskId' | 'outcome'>>,
+  seed: string,
+): { pass1: number; ci95: [number, number] } {
+  const cells = perTaskCells(attempts);
+  if (cells.length === 0) {
+    return { pass1: Number.NaN, ci95: [Number.NaN, Number.NaN] };
+  }
+  const pass1 = cells.reduce((sum, t) => sum + t.c / t.n, 0) / cells.length;
+  if (cells.every((t) => t.n === 1)) {
+    const passes = cells.reduce((sum, t) => sum + t.c, 0);
+    return { pass1, ci95: wilson(passes, cells.length) };
+  }
+  return { pass1, ci95: clusteredBootstrap(cells, { resamples: BOOTSTRAP_RESAMPLES, seed }) };
+}
+
+/** Mean over tasks of `metric(n, c, k)` for k = 1..min n; undefined unless every task has 2+. */
+function perKMeans(
+  cells: readonly TaskCell[],
+  metric: (n: number, c: number, k: number) => number,
+): Record<number, number> | undefined {
+  const minN = Math.min(...cells.map((t) => t.n));
+  if (cells.length === 0 || minN < 2) return undefined;
+  const out: Record<number, number> = {};
+  for (let k = 1; k <= minN; k++) {
+    out[k] = cells.reduce((sum, t) => sum + metric(t.n, t.c, k), 0) / cells.length;
+  }
+  return out;
+}
+
+/**
+ * One suite × split score (D9). Percentiles are nearest-rank (`percentile`).
+ * With no scored attempt: `tasks: 0`, pass@1 0 and the widest interval
+ * `[0, 1]`, so the summary stays valid JSON (NaN would serialise to null).
+ */
+export function scoreSuite(
+  suiteId: string,
+  split: EvalSplit | 'all',
+  attempts: readonly ScoredAttempt[],
+  seed: string,
+): SuiteScore {
+  const scored = attempts.filter((a) => a.outcome !== 'infra_error');
+  const cells = perTaskCells(scored);
+  if (cells.length === 0) {
+    return {
+      suiteId,
+      split,
+      tasks: 0,
+      attempts: 0,
+      pass1: 0,
+      ci95: [0, 1],
+      costMedianUsd: 0,
+      costPerPassUsd: null,
+      latencyP50Ms: 0,
+      latencyP90Ms: 0,
+      tokensMedian: 0,
+    };
+  }
+  const { pass1, ci95 } = pass1WithCi(scored, seed);
+  const totalCost = scored.reduce((sum, a) => sum + a.costUsd, 0);
+  const passes = scored.filter((a) => a.outcome === 'pass').length;
+  const latencies = scored.map((a) => a.latencyMs);
+  const at = perKMeans(cells, passAtK);
+  const hat = perKMeans(cells, passHatK);
+  return {
+    suiteId,
+    split,
+    tasks: cells.length,
+    attempts: scored.length,
+    pass1,
+    ci95,
+    ...(at !== undefined ? { passAtK: at } : {}),
+    ...(hat !== undefined ? { passHatK: hat } : {}),
+    costMedianUsd: percentile(
+      scored.map((a) => a.costUsd),
+      50,
+    ),
+    costPerPassUsd: passes > 0 ? totalCost / passes : null,
+    latencyP50Ms: percentile(latencies, 50),
+    latencyP90Ms: percentile(latencies, 90),
+    tokensMedian: percentile(
+      scored.map((a) => a.inputTokens + a.outputTokens),
+      50,
+    ),
+  };
+}

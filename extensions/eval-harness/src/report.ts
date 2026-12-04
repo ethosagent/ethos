@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { clusteredBootstrap, wilson } from './stats';
+import { pass1WithCi } from './score';
 import type { AttemptOutcome } from './suite-runner';
 
 const nonEmpty = z.string().min(1);
@@ -89,8 +89,6 @@ function plannedTaskIds(run: PublishableRun, attempts: readonly PublishableAttem
   return new Set(attempts.map((a) => a.taskId));
 }
 
-const BOOTSTRAP_RESAMPLES = 10_000;
-
 function parsedSpec(run: PublishableRun): z.infer<typeof RunSpecSchema> | null {
   let parsed: unknown;
   try {
@@ -107,36 +105,12 @@ function bootstrapSeed(run: PublishableRun): string {
   return parsedSpec(run)?.runSeed ?? `${run.specJson}\0${run.fingerprintJson}`;
 }
 
-/**
- * D9: infra_error attempts leave the denominator; pass@1 is the mean over
- * tasks of per-task c/n. Wilson when every scored task has exactly one
- * attempt, else the task-clustered bootstrap seeded from the run.
- */
+/** D9 scoring is `pass1WithCi` (score.ts), seeded from the run. */
 function scoreAttempts(
   run: PublishableRun,
   attempts: readonly PublishableAttempt[],
 ): { pass1: number; ci95: [number, number] } {
-  const perTask = new Map<string, { c: number; n: number }>();
-  for (const a of attempts) {
-    if (a.outcome === 'infra_error') continue;
-    const cell = perTask.get(a.taskId) ?? { c: 0, n: 0 };
-    cell.n += 1;
-    if (a.outcome === 'pass') cell.c += 1;
-    perTask.set(a.taskId, cell);
-  }
-  const cells = [...perTask.values()];
-  if (cells.length === 0) {
-    return { pass1: Number.NaN, ci95: [Number.NaN, Number.NaN] };
-  }
-  const pass1 = cells.reduce((sum, t) => sum + t.c / t.n, 0) / cells.length;
-  if (cells.every((t) => t.n === 1)) {
-    const passes = cells.reduce((sum, t) => sum + t.c, 0);
-    return { pass1, ci95: wilson(passes, cells.length) };
-  }
-  return {
-    pass1,
-    ci95: clusteredBootstrap(cells, { resamples: BOOTSTRAP_RESAMPLES, seed: bootstrapSeed(run) }),
-  };
+  return pass1WithCi(attempts, bootstrapSeed(run));
 }
 
 function infraErrorRate(attempts: readonly PublishableAttempt[]): number {

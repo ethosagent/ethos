@@ -95,7 +95,8 @@ export interface RunFinish {
   finishedAt: number;
 }
 
-export interface RunSummary {
+/** What `SuiteRunner.run` returns; `runEvalSuite` turns it into a `RunSummary` (run-spec.ts). */
+export interface SuiteRunResult {
   runId: string;
   status: RunStatus;
   stopReason?: 'budget_stopped';
@@ -336,7 +337,7 @@ function toolCallsFromEvents(events: AgentEvent[]): Array<{ name: string; ok: bo
 export class SuiteRunner {
   constructor(private readonly deps: SuiteRunnerDeps) {}
 
-  async run(spec: ResolvedRunSpec, signal?: AbortSignal): Promise<RunSummary> {
+  async run(spec: ResolvedRunSpec, signal?: AbortSignal): Promise<SuiteRunResult> {
     const recorded = new Set<string>();
     if (this.deps.sink.existingAttempts) {
       for (const done of this.deps.sink.existingAttempts(spec.runId)) {
@@ -499,7 +500,7 @@ export class SuiteRunner {
       }
     }
 
-    const summary: RunSummary = {
+    const summary: SuiteRunResult = {
       runId: spec.runId,
       status,
       ...(budgetStopped && !callerAborted && workerError === undefined

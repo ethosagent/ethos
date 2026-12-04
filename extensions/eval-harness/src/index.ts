@@ -59,6 +59,14 @@ export {
   toolCalledScorer,
 } from './dry-run-plan';
 export {
+  canonicalJson,
+  type EvalFingerprint,
+  fingerprintKey,
+  type RunFingerprint,
+  SEED_POLICY,
+  taskSetHash,
+} from './fingerprint';
+export {
   learningTasks,
   type TrainingAttemptRow,
   trainingRows,
@@ -85,7 +93,9 @@ export {
   publishableReport,
   runIsValid,
 } from './report';
+export type { RunSpec, RunSummary } from './run-spec';
 export { EvalRunner, parseExpectedJsonl } from './runner';
+export { type ScoredAttempt, type SuiteScore, scoreSuite } from './score';
 export {
   containsScorer,
   exactMatchScorer,
@@ -93,6 +103,7 @@ export {
   regexScorer,
   type Scorer,
 } from './scorers';
+export { percentile } from './stats';
 export {
   type LoadError,
   type LoadedBank,
@@ -133,9 +144,9 @@ export {
   type ResolvedRunSpec,
   type RunFinish,
   type RunStatus,
-  type RunSummary,
   SuiteRunner,
   type SuiteRunnerDeps,
+  type SuiteRunResult,
 } from './suite-runner';
 export type {
   EvalExpected,
