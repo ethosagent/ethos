@@ -11,10 +11,14 @@
 //       needs acknowledge".
 //   - the lock is written once, and only for a goal still in the status the caller required ... `SQLiteGoalStore.
 //       lockChecks` (INSERT only; `requireStatus` checked in the same IMMEDIATE transaction). `approveDraft`
-//       passes 'awaiting_approval', `autoLock` passes 'planning'; pinned by "a cancel that lands after the
+//       passes 'awaiting_approval', `autoLock` passes 'running' (the status the runner holds while it plans); pinned by "a cancel that lands after the
 //       re-check is caught inside the lock transaction", "autoLock: a cancel that lands during buildLock
 //       writes no lock", "autoLock: an auto_t0 cancel during buildLock writes no lock", "two concurrent approvals"
 //       and packages/wiring/src/__tests__/goal-autolock-runner.test.ts (the real runner into the real service).
+//   - a channel deny always cancels the goal ..................... `decideApproval` calls `rejectDraft` with
+//       `runUnverified: false` whatever the note says (ruling P18: a free-text modal note is not an
+//       authorization signal; run unverified is an explicit web or CLI action); pinned by "P18: a channel
+//       deny always cancels, whatever the note says".
 //   - a goal is reopened once ........................................ `reopen` (ruling P15, `bad_state`); atomic across
 //       processes by the UNIQUE partial index `goal_reviews_one_reopen` in extensions/goal-store/src/index.ts;
 //       pinned by "a second reopen is refused" and "P15: the store refuses a second reopen row".
@@ -159,9 +163,14 @@ export function evaluateApproval(
 export const GOAL_CHECKS_CARD_PREFIX = 'goal-checks:';
 const CARD_PREFIX = GOAL_CHECKS_CARD_PREFIX;
 
-/** A deny note that asks to carry on without checks (`rejectDraft({ runUnverified: true })`); anything else cancels. */
-const RUN_UNVERIFIED_NOTE = /\brun unverified\b/i;
 const SHA_PREFIX_LEN = 12;
+
+/** SQLite's duplicate-reopen failure: the UNIQUE partial index `goal_reviews_one_reopen` (errcode 2067). Nothing else is a double reopen. */
+function isDuplicateReopen(err: unknown): boolean {
+  return (
+    err instanceof Error && /UNIQUE constraint failed: goal_reviews\.goal_id/.test(err.message)
+  );
+}
 
 function sameDraft(a: GoalCheckDraft, b: { rev: number; draftSha256: string }): boolean {
   return a.rev === b.rev && a.draftSha256 === b.draftSha256;
@@ -469,7 +478,7 @@ export class GoalReviewService {
         await this.rejectDraft({
           goalId: parsed.goalId,
           reason: event.note ?? 'rejected from a channel card',
-          runUnverified: RUN_UNVERIFIED_NOTE.test(event.note ?? ''),
+          runUnverified: false,
           actor: event.decidedBy,
           via: 'channel',
         });
@@ -525,7 +534,7 @@ export class GoalReviewService {
       });
     } catch (err) {
       // A concurrent reopen won the unique index `goal_reviews_one_reopen` after the check above.
-      if (err instanceof Error && /UNIQUE|constraint/i.test(err.message)) {
+      if (isDuplicateReopen(err)) {
         throw new ReviewServiceError('bad_state', `goal ${i.goalId} was already reopened`);
       }
       throw err;

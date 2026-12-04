@@ -215,6 +215,7 @@ export {
   INTERRUPTED_RETRY_NOTICE,
   LEARN_SHARED_ROOM_REPLY,
   PLATFORM_COMMANDS,
+  platformOfAdapterId,
   queuedTurnAck,
   transcriptTimestamp,
   VOICE_FAILURE_NOTICE,

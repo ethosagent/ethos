@@ -34,6 +34,7 @@ import type {
   UsageGate,
 } from '@ethosagent/types';
 
+export { platformOfAdapterId } from '@ethosagent/gateway';
 export * from './goal-verifier-exports';
 export * from './initiative-exports';
 export type { WiringContext } from './types';

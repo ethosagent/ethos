@@ -1753,6 +1753,11 @@ export interface GoalApprovalCards {
     chatId: string;
     tier: ApprovalTier;
   }): Promise<boolean>;
+  /**
+   * Extra lines for the text fallback of this goal (for example a weak-spec warning and the exact CLI
+   * command). Absent or undefined: the plain text only.
+   */
+  fallbackNote?(goalId: string): string | undefined;
 }
 
 /** What a channel gets when a goal waits on a human and no card was posted: the web path and the CLI. */
@@ -1781,6 +1786,7 @@ export function registerGoalNotifications(
   hooks: HookRegistry,
   send: (platform: string, chatId: string, text: string) => Promise<void>,
   cards?: GoalApprovalCards,
+  logger?: Logger,
 ): () => void {
   const cleanups: Array<() => void> = [];
 
@@ -1833,10 +1839,22 @@ export function registerGoalNotifications(
             chatId: origin.chatId,
             tier: payload.tier,
           })
-          .catch(() => false);
+          .catch((err) => {
+            logger?.error('goal approval card failed; sending text instead', {
+              goalId: payload.goalId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+            return false;
+          });
         if (posted) return;
       }
-      await send(origin.platform, origin.chatId, awaitingHumanText(payload));
+      const note =
+        payload.kind === 'approve_checks' ? cards?.fallbackNote?.(payload.goalId) : undefined;
+      await send(
+        origin.platform,
+        origin.chatId,
+        note ? `${awaitingHumanText(payload)}\n${note}` : awaitingHumanText(payload),
+      );
     }),
   );
 

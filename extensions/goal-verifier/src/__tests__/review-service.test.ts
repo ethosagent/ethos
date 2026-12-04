@@ -352,20 +352,15 @@ describe('GoalReviewService', () => {
     expect(reject).toHaveBeenCalledWith(goal.id, { runUnverified: false });
   });
 
-  it('deny note decides run unverified: only an explicit note keeps the goal running', async () => {
-    const { goal, draft } = goalWith(spec(STRONG));
-    const res = await service().decideApproval(
-      card(goal.id, draft, { decision: 'deny', note: 'please Run Unverified instead' }),
-    );
-    expect(res).toEqual({ ok: true });
-    expect(reject).toHaveBeenCalledWith(goal.id, { runUnverified: true });
-    expect(store.listReviews(goal.id).map((r) => r.kind)).toEqual(['reject_checks']);
-
-    const other = goalWith(spec(STRONG));
-    await service().decideApproval(
-      card(other.goal.id, other.draft, { decision: 'deny', note: 'wrong checks' }),
-    );
-    expect(reject).toHaveBeenLastCalledWith(other.goal.id, { runUnverified: false });
+  it('P18: a channel deny always cancels, whatever the note says', async () => {
+    for (const note of ['run unverified', 'do NOT run unverified', '']) {
+      reject.mockClear();
+      const { goal, draft } = goalWith(spec(STRONG));
+      const res = await service().decideApproval(card(goal.id, draft, { decision: 'deny', note }));
+      expect(res).toEqual({ ok: true });
+      expect(reject).toHaveBeenCalledWith(goal.id, { runUnverified: false });
+      expect(store.listReviews(goal.id).map((r) => r.kind)).toEqual(['reject_checks']);
+    }
   });
 
   it('R5 T2 never from channel', async () => {
@@ -738,6 +733,17 @@ describe('GoalReviewService', () => {
         expect.objectContaining({ code: 'bad_state' }),
       );
       expect(real(goal.id).filter((r) => r.kind === 'reopen')).toHaveLength(1);
+    });
+
+    it('only the duplicate-reopen UNIQUE failure becomes bad_state; any other store error is rethrown', () => {
+      const { goal } = goalWith(spec(STRONG), 'agent', 'running');
+      store.updateStatus(goal.id, 'completed', { completedAt: 1 });
+      vi.spyOn(store, 'recordReview').mockImplementationOnce(() => {
+        throw new Error('NOT NULL constraint failed: goal_reviews.note');
+      });
+      expect(() => service().reopen({ goalId: goal.id, reason: 'x', actor: 'U1' })).toThrowError(
+        'NOT NULL constraint failed',
+      );
     });
   });
 });
