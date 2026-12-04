@@ -70,6 +70,8 @@ const JSON_EXEMPT: Record<string, string> = {
   'listen-player': LISTEN_SPLIT,
   'mcp-export': 'internal library, no CLI output',
   'mcp-preset-args': 'internal library, no CLI output',
+  'goals-loader':
+    'internal loader of `ethos goals`, split out of goals.ts; --json is handled in goals.ts',
   'mcp-presets-check': 'internal library of `mcp presets --check`; --json is handled in mcp.ts',
   'registry-table': 'internal table renderer, no CLI output',
   'supervisor-lifecycle': 'internal library of the supervisor, no CLI output',

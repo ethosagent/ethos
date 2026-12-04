@@ -33,6 +33,7 @@ import {
   SYSTEM_DECIDER,
 } from '../approval-coordinator';
 import { formatChecks, type GoalChecksReader, warningProse } from '../lib/goal-checks';
+import { goalGoalsForLoop } from '../lib/goal-review-registry';
 import { createNoApprovalSurfaceGate } from '../unattended-approval-gate';
 import { getEthosObservability } from '../wiring';
 
@@ -67,8 +68,9 @@ function isApprovalCapable(
  * (pinned by extensions/goal-verifier/src/__tests__/review-service.test.ts R5 and R4).
  */
 export interface GoalCardReview {
+  /** `botKey` is the bot whose adapter received the click: the bot that posted the card (`createGoalApprovalCards`). */
   decideApproval(
-    event: ApprovalDecisionEvent & { platform: string },
+    event: ApprovalDecisionEvent & { platform: string; botKey: string },
   ): Promise<{ ok: true } | { ok: false; reason: string }>;
 }
 
@@ -135,6 +137,27 @@ export function createGoalApprovalCards(deps: {
       );
     },
   };
+}
+
+/** The cards for one bot's `registerGoalNotifications` (a loop with no `botKey` is the system loop: any adapter of the platform). */
+export function goalApprovalCardsFor(opts: {
+  loop: object;
+  botKey?: string;
+  adapters: PlatformAdapter[];
+}): GoalApprovalCards | undefined {
+  const goals = goalGoalsForLoop(opts.loop);
+  if (!goals?.composed || !goals.verification) return undefined;
+  const { store, verification, composed } = goals;
+  return createGoalApprovalCards({
+    adapters: opts.adapters,
+    ...(opts.botKey ? { botKey: opts.botKey } : {}),
+    store: {
+      get: (id) => store.get(id),
+      latestDraft: (id) => verification.latestDraft(id),
+      getLock: (id) => verification.getLock(id),
+    },
+    approversFor: composed.channelApprovers,
+  });
 }
 
 /** How long `wireApprovalFlow`'s shutdown waits for in-flight approval card
@@ -492,7 +515,11 @@ export function wireApprovalFlow(
       return;
     }
     try {
-      const result = await seams.goalReview.decideApproval({ ...event, platform });
+      const result = await seams.goalReview.decideApproval({
+        ...event,
+        platform,
+        botKey: adapter.botKey,
+      });
       if (!result.ok) {
         await tell(`Not applied: ${result.reason}`);
         return;

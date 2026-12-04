@@ -926,8 +926,25 @@ try {
 
     case 'goals': {
       const { runGoals } = await import('./commands/goals');
-      // Composed by wiring in Task D4; `null` until a host provides the review service.
-      await runGoals(args.slice(1), async () => null);
+      const { createGoalsLoader } = await import('./commands/goals-loader');
+      const { gateNonInteractiveLoop } = await import('./lib/non-interactive-approval');
+      const { releaseCommandRuntime } = await import('./lib/release-command-runtime');
+      const { createAgentLoop } = await import('./wiring');
+      // The review service is the one wiring composes on the loop (`createGoalVerification`); the loader
+      // builds that loop and returns it, and builds no service of its own.
+      const goalsLoader = createGoalsLoader({
+        loadConfig: loadRequiredConfig,
+        createLoop: (config) => createAgentLoop(config),
+        gate: gateNonInteractiveLoop,
+        release: releaseCommandRuntime,
+        out: (line) => console.log(line),
+        err: (line) => console.error(line),
+      });
+      try {
+        await runGoals(args.slice(1), goalsLoader.load);
+      } finally {
+        await goalsLoader.cleanup();
+      }
       break;
     }
 

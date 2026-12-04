@@ -46,6 +46,12 @@ export {
   resolveExperience,
 } from './builders/experience';
 export {
+  GOAL_VERIFIER_DEFAULTS,
+  type GoalVerifierConfig,
+  type GoalVerifierSettings,
+  resolveGoalVerifier,
+} from './builders/goal-verifier';
+export {
   LEARNING_REPLAY_DEFAULTS,
   type LearningReplaySettings,
   resolveLearningReplay,

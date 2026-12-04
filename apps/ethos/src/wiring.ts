@@ -41,6 +41,7 @@ import {
 } from '@ethosagent/wiring';
 import { cliToolsetsRefusal } from './cli-overrides';
 import { setObservabilityService } from './error-log';
+import { rememberLoopGoals } from './lib/goal-review-registry';
 import { logger } from './logger';
 import { getProcessPluginHostPool, resolvePluginHostChildEntry } from './plugin-host-pool';
 import { sandboxTransitionsSource, trackProcessSandbox } from './sandbox-suspend';
@@ -694,6 +695,8 @@ export async function createAgentLoop(
     ...(opts.outbox ? { outbox: opts.outbox } : {}),
     ...(opts.disablePostTurnLearning === true ? { disablePostTurnLearning: true } : {}),
   });
+  // The gateway finds this loop's composed goal verification again from the loop object (lib/goal-review-registry.ts).
+  rememberLoopGoals(result.loop, result.goals);
   // The suspend hook and the busy source see this loop's sandboxes until it is disposed.
   const release = trackProcessSandbox(result.sandbox);
   const dispose = result.dispose;

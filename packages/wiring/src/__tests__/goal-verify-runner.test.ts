@@ -28,6 +28,7 @@ const CHECK: ExecutableCheck = {
 };
 const SPEC: VerifierSpec = { version: 1, checks: [CHECK], rubric: [], threshold: 0.8 };
 const IMG = `img@sha256:${'b'.repeat(64)}`;
+const LISTING = ['a', 'f', '644', '1', 'd', ''].join('\0');
 
 class MemCas {
   readonly blobs = new Map<string, string>();
@@ -100,7 +101,7 @@ describe('GoalRunner + createGoalVerifier + EvidenceStore + SQLiteGoalStore', ()
       manifest: async () => ({
         sha256: 'm',
         gitHead: null,
-        listing: ['a', 'f', '644', '1', 'd', ''].join('\0'),
+        listing: LISTING,
       }),
       diff: async () => ({ text: 'changed a\n', changedPaths: ['a'], truncated: false }),
       readFiles: async (_ws, paths) => paths.map((path) => ({ path, error: 'missing' })),
@@ -131,7 +132,7 @@ describe('GoalRunner + createGoalVerifier + EvidenceStore + SQLiteGoalStore', ()
           goalTextSha256: sha256Hex(goal.goalText),
           spec: draft.spec,
           lockedFiles: [],
-          baseline: { gitHead: null, manifestSha256: 'm' },
+          baseline: { gitHead: null, manifestSha256: sha256Hex(LISTING) },
           sandbox: { image: IMG, imagesByDriver: {} },
           judge: { panel: [] },
         }),

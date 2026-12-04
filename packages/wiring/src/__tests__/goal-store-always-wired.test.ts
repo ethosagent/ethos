@@ -32,9 +32,19 @@ describe('goal store is always wired (toolset-independent)', () => {
   // own store or a loop-less runner to fill a gap.
   it('CreateAgentLoopResult.goals is a required store + executor pair', () => {
     const goalsIsRequired: Exact<
-      CreateAgentLoopResult['goals'],
+      Pick<CreateAgentLoopResult['goals'], 'store' | 'executor'>,
       { store: GoalStore; executor: GoalRunner }
     > = true;
     expect(goalsIsRequired).toBe(true);
+  });
+
+  // Verifier-first goals (task D4): the review/verification fields are OPTIONAL, because a deployment with
+  // `goals.verifier.mode: off` composes none, and a host must handle their absence (not assume them).
+  it('the verifier-first fields of goals are optional, so mode off is representable', () => {
+    type Goals = CreateAgentLoopResult['goals'];
+    const optional: [undefined] extends [Goals['review']] ? true : false = true;
+    const optionalVerification: [undefined] extends [Goals['verification']] ? true : false = true;
+    const optionalDocker: [undefined] extends [Goals['dockerAvailable']] ? true : false = true;
+    expect([optional, optionalVerification, optionalDocker]).toEqual([true, true, true]);
   });
 });

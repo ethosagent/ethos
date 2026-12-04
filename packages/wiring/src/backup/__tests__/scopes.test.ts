@@ -384,3 +384,41 @@ describe('backup scopes: enumeration', () => {
     expect(enumerateBackupEntries(join(dir, 'nope')).entries).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Verifier-first goals (plan 03-verifier-first-goals, task D4)
+// ---------------------------------------------------------------------------
+
+describe('backup scopes: goal evidence', () => {
+  it('goals/evidence is in the state scope', () => {
+    expect(classifyPath('goals/evidence/ab/cdef0123').scope).toBe('state');
+  });
+
+  it('only the evidence tree travels: staging copies, the evidence lock and transient output do not', () => {
+    expect(classifyPath('goals/staging/g1/work.tar').scope).toBeNull();
+    expect(classifyPath('goals/.evidence.lock').scope).toBeNull();
+    expect(classifyPath('goals/other/file').scope).toBeNull();
+  });
+
+  it('goals/evidence is in the state scope exactly once', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ethos-scopes-goals-'));
+    try {
+      const write = (rel: string) => {
+        const full = join(dir, rel);
+        mkdirSync(join(full, '..'), { recursive: true });
+        writeFileSync(full, 'x');
+      };
+      write('goals/evidence/ab/cdef');
+      write('goals/evidence/ff/0011');
+      write('goals/staging/g1/work.tar');
+      write('goals/.evidence.lock');
+      const state = enumerateBackupEntries(dir, ['state']).entries.map((e) => e.path);
+      expect(state).toEqual(['goals/evidence/ab/cdef', 'goals/evidence/ff/0011']);
+      for (const scope of ['identity', 'telemetry'] as const) {
+        expect(enumerateBackupEntries(dir, [scope]).entries).toEqual([]);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -2362,6 +2362,7 @@ export type { RouteModule } from './routes/route-module';
 export { setWhatsAppPairingCode, setWhatsAppQr } from './routes/setup-whatsapp';
 export type { AmendmentReader } from './services/amendments.service';
 export type { DangerPredicate, DangerReason } from './services/approval-hook';
+export { GoalReviewWebService } from './services/goal-review.service';
 export { IdempotencyStore } from './stores/idempotency-store';
 // The satellite lane, exported so a host that OWNS a satellite client can be
 // tested against the code that actually receives its frames rather than

@@ -11,6 +11,7 @@ import {
 } from '@ethosagent/core';
 import type { CronScheduler } from '@ethosagent/cron';
 import type { GoalRunner } from '@ethosagent/goal-runner';
+import type { GoalReviewService } from '@ethosagent/goal-verifier';
 import type { TrustPolicy } from '@ethosagent/kanban-store';
 import { AuthRotatingProvider } from '@ethosagent/llm-anthropic';
 import type { PluginLoader } from '@ethosagent/plugin-loader';
@@ -24,6 +25,7 @@ import type {
   ExecutionBackendRegistry,
   ExecutionPosture,
   GoalStore,
+  GoalVerificationStore,
   LLMProvider,
   Logger,
   ModelProfile,
@@ -33,8 +35,11 @@ import type {
   Storage,
   UsageGate,
 } from '@ethosagent/types';
+import type { GoalVerification } from './goal-verification';
+import { aliasLlmConfig } from './goal-verification-models';
 
 export { platformOfAdapterId } from '@ethosagent/gateway';
+export type { GoalVerification } from './goal-verification';
 export * from './goal-verifier-exports';
 export * from './initiative-exports';
 export type { WiringContext } from './types';
@@ -158,6 +163,11 @@ export interface WiringConfig {
   nodes?: { enabled?: boolean };
   /** World model (mapped from EthosConfig.world; plan world-model 4.6). Off unless `enabled`. */
   world?: EthosConfig['world'];
+  /**
+   * `EthosConfig.goals`, verbatim: the verifier-first block (`goals.verifier.*`). Read ONCE, by
+   * `createGoalVerification` (./goal-verification.ts); absent or mode `off` composes no verifier.
+   */
+  goals?: EthosConfig['goals'];
   provider: string;
   model: string;
   apiKey: string;
@@ -1765,7 +1775,22 @@ export interface CreateAgentLoopResult extends InitiativeResult {
    *  runner that executes goals from it, paired in buildAgentLoop. Hosts forward
    *  the pair to web-api's GoalsService as is, so no surface opens a second
    *  store or runs a loop-less runner. Borrowers do not dispose it. */
-  goals: { store: GoalStore; executor: GoalRunner };
+  goals: {
+    store: GoalStore;
+    executor: GoalRunner;
+    /**
+     * The verifier-first fields, all present or all absent: absent when `goals.verifier.mode` is `off` and no
+     * locked goal is waiting to finish, and hosts then offer no approval surface. `verification`, `review`
+     * and `dockerAvailable` are exactly the fields of `LoopGoals` (apps/ethos/src/lib/goal-slash.ts), so a
+     * host forwards the pair as is; `alreadyPassing` is deliberately never set (goal-verification.ts).
+     */
+    verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'saveDraft'>;
+    /** The ONE review service (every human decision on a goal's checks goes through it). */
+    review?: GoalReviewService;
+    dockerAvailable?: () => Promise<boolean>;
+    /** The whole composition: channel approvers, SQL drivers, the disk-cap note, the mode in force. */
+    composed?: GoalVerification;
+  };
   /** The host-side memory surfaces (editor, Timeline, restore, approve queue)
    *  for THIS loop's configured backend — built in buildAgentLoop from the same
    *  `config` its memory registry resolves, so a web edit lands where the agent
@@ -2032,11 +2057,30 @@ async function assembleAgentLoop(
     opts.observability,
   );
 
+  // A judge candidate is ONE `modelRegistry` alias, built as a single provider (no chain, no rotation, no
+  // main-model context window) on the same registry and plugin trust gate as `llm`.
+  const llmForAlias = (alias: string): Promise<LLMProvider> =>
+    createLLMFromRegistry(
+      infra.llmProviders,
+      {
+        ...config,
+        ...aliasLlmConfig(config, alias),
+        providers: undefined,
+        rotationKeys: undefined,
+        contextWindow: undefined,
+      },
+      log,
+      infra.activePerson.plugins,
+      { storage: wiringCtx.storage, dataDir: wiringCtx.dataDir },
+      opts.observability,
+    );
+
   // -------------------------------------------------------------------------
   // Final assembly: memory, vision, improvement fork, safety, AgentLoop.
   // -------------------------------------------------------------------------
 
   return buildAgentLoop(wiringCtx, config, opts, {
+    llmForAlias,
     infra,
     toolsResult,
     pluginsResult,

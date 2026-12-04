@@ -1,0 +1,123 @@
+// What `createAgentLoop` hands the goal runner and the hosts, with the verifier-first block in config.
+//
+// Drives the REAL composition root against a throwaway `~/.ethos` (same setup as
+// goal-check-judge-wiring.test.ts). Docker is never contacted: the check sandbox is built lazily
+// (goal-verification.ts `LazyDockerSandbox`), and no check runs here.
+//
+// `Reflect.get(executor, ...)` reads the runner's private `verifier` / `verifierMode` / `runPlan`:
+// they are the thing under test (what build-agent-loop passed in), and the runner exposes no getter.
+
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createAgentLoop, type WiringConfig } from '../index';
+
+const IMG = `img@sha256:${'b'.repeat(64)}`;
+let home: string;
+let dataDir: string;
+const prevEnv: Record<string, string | undefined> = {};
+
+beforeAll(() => {
+  home = mkdtempSync(join(tmpdir(), 'ethos-goal-verif-wiring-'));
+  dataDir = join(home, '.ethos');
+  mkdirSync(dataDir, { recursive: true });
+  for (const key of ['HOME', 'ETHOS_STATE_DIR'] as const) prevEnv[key] = process.env[key];
+  process.env.HOME = home;
+  process.env.ETHOS_STATE_DIR = dataDir;
+});
+afterAll(() => {
+  for (const [key, value] of Object.entries(prevEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  rmSync(home, { recursive: true, force: true });
+});
+afterEach(() => vi.restoreAllMocks());
+
+const base: WiringConfig = { provider: 'anthropic', model: 'claude-sonnet-4-5', apiKey: 'sk-test' };
+const open = (over: Partial<WiringConfig> = {}) =>
+  createAgentLoop(
+    { ...base, ...over },
+    { dataDir, workingDir: home, profile: 'web', disableDocker: true },
+  );
+
+type PlanRun = (
+  sessionKey: string,
+  message: string,
+  o: { personalityId?: string; origin?: string },
+) => AsyncIterable<unknown>;
+
+describe('createAgentLoop composes goal verification', () => {
+  it('mode off: build-agent-loop passes no verifier', async () => {
+    const result = await open();
+    try {
+      const { executor, review, verification, dockerAvailable, composed } = result.goals;
+      expect(Reflect.get(executor, 'verifier')).toBeUndefined();
+      expect(Reflect.get(executor, 'verifierMode')).toBe('off');
+      expect([review, verification, dockerAvailable, composed]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    } finally {
+      await result.dispose();
+    }
+  });
+
+  it('mode optional: the runner gets the composed verifier and the hosts get its review service', async () => {
+    const result = await open({ goals: { verifier: { mode: 'optional', image: IMG } } });
+    try {
+      const { executor, review, verification, dockerAvailable, composed, store } = result.goals;
+      expect(Reflect.get(executor, 'verifier')).toBe(composed?.verifier);
+      expect(Reflect.get(executor, 'verifierMode')).toBe('optional');
+      // ONE review service: the one the hosts see is the one the verifier's autoLock delegates to.
+      expect(review).toBe(composed?.review);
+      expect(verification).toBe(store);
+      expect(typeof dockerAvailable).toBe('function');
+      // `alreadyPassing` is left undefined on purpose; the surface has no such field.
+      expect('alreadyPassing' in result.goals).toBe(false);
+    } finally {
+      await result.dispose();
+    }
+  });
+
+  it('mode required without an image fails the boot with the key to set', async () => {
+    await expect(open({ goals: { verifier: { mode: 'required' } } })).rejects.toMatchObject({
+      code: 'CONFIG_INVALID',
+    });
+  });
+
+  it('the planning turn gets goal_propose_checks when the mode is not off, and only then', async () => {
+    const planToolset = async (goals: WiringConfig['goals']) => {
+      const result = await open(goals ? { goals } : {});
+      try {
+        const seen: Array<{ toolsetOverride?: string[] }> = [];
+        vi.spyOn(result.loop, 'run').mockImplementation(async function* (_m, o) {
+          seen.push({ ...(o?.toolsetOverride ? { toolsetOverride: [...o.toolsetOverride] } : {}) });
+          yield { type: 'done', text: 'PLAN', turnCount: 1 } as const;
+        });
+        const runPlan = Reflect.get(result.goals.executor, 'runPlan') as PlanRun;
+        const out: unknown[] = [];
+        for await (const e of runPlan('goal:g1:plan', 'plan it', { origin: 'cli' })) out.push(e);
+        return seen[0]?.toolsetOverride ?? [];
+      } finally {
+        await result.dispose();
+      }
+    };
+    expect(await planToolset({ verifier: { mode: 'optional', image: IMG } })).toContain(
+      'goal_propose_checks',
+    );
+    expect(await planToolset(undefined)).not.toContain('goal_propose_checks');
+  });
+
+  it('config is read once: the mode the runner holds is the mode the verifier was composed with', async () => {
+    const result = await open({ goals: { verifier: { mode: 'required', image: IMG } } });
+    try {
+      expect(Reflect.get(result.goals.executor, 'verifierMode')).toBe(result.goals.composed?.mode);
+    } finally {
+      await result.dispose();
+    }
+  });
+});

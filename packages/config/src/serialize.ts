@@ -2,6 +2,7 @@ import { SECRET_NAME_RE } from '@ethosagent/types';
 import { channelsToLines } from './builders/channels';
 import { backgroundToLines } from './builders/cron-background';
 import { experienceLines } from './builders/experience';
+import { goalVerifierLines } from './builders/goal-verifier';
 import type { BotBudgetConfig } from './builders/platforms';
 import { retentionToLines } from './builders/retention';
 import type { EthosConfig } from './config-types';
@@ -643,6 +644,7 @@ export function serializeConfigLines(config: EthosConfig): string[] {
     lines.push(`a2a.peering.allowPrivateUrls: ${config.a2a.peering.allowPrivateUrls}`);
   if (config.goals?.allowCheckCommands !== undefined)
     lines.push(`goals.allowCheckCommands: ${config.goals.allowCheckCommands}`);
+  if (config.goals?.verifier) lines.push(...goalVerifierLines(config.goals.verifier));
   // Written even when the list is empty — `""` is how "trust no org" survives
   // a round-trip, and dropping the line would silently restore the default.
   if (config.security?.trustedGitHubOrgs !== undefined)

@@ -11,6 +11,7 @@ import type {
 import type { ChannelsPlatformConfig } from './builders/channels';
 import type { BackgroundConfig, CronTopLevelConfig } from './builders/cron-background';
 import type { ExperienceConfig } from './builders/experience';
+import type { GoalVerifierConfig } from './builders/goal-verifier';
 import type {
   MemoryApprovalConfig,
   MemoryCaptureConfig,
@@ -1013,7 +1014,11 @@ export interface EthosConfig {
    * apps/web-api/src/services/goals.service.ts). Config key:
    * goals.allowCheckCommands
    */
-  goals?: { allowCheckCommands?: boolean };
+  goals?: {
+    allowCheckCommands?: boolean;
+    /** Verifier-first goals (`goals.verifier.*`); keys documented on `GoalVerifierConfig`. */
+    verifier?: GoalVerifierConfig;
+  };
   /**
    * Operator-controlled security settings.
    *
@@ -1508,4 +1513,5 @@ export interface EthosConfig {
 }
 
 export type { ExperienceConfig } from './builders/experience';
+export type { GoalVerifierConfig } from './builders/goal-verifier';
 export type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';

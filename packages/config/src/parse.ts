@@ -30,6 +30,7 @@ import {
   IDLE_WATCHER_LINE,
   resolvePauseLifecycleHttp,
 } from './builders/gateway';
+import { buildGoalsConfig } from './builders/goal-verifier';
 import { buildLearningReplayConfig } from './builders/learning';
 import {
   buildMemoryApprovalConfig,
@@ -977,6 +978,13 @@ export function parseConfigYaml(src: string): EthosConfig {
       kv['goals.allowCheckCommands'] = parseConfigScalar(gcc[1]);
       continue;
     }
+    // goals.verifier.<key>: <value>  (key may be dotted: images.<driver>, judge.models, limits.<name>).
+    // `(.*)`: an empty value is meaningful (`personalities:` = every personality).
+    const gvf = line.match(/^goals\.verifier\.([\w.-]+):\s*(.*)$/);
+    if (gvf) {
+      kv[`goals.verifier.${gvf[1]}`] = parseConfigScalar(gvf[2]);
+      continue;
+    }
     // security.trusted_github_orgs: <org,list>
     // `(.*)` — not `(.+)` — on purpose: an empty value is a meaningful
     // configuration ("trust no org"), distinct from the key being absent.
@@ -1757,10 +1765,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     admin:
       kv['admin.enabled'] !== undefined ? { enabled: kv['admin.enabled'] === 'true' } : undefined,
     a2a: buildA2aConfig(kv),
-    goals:
-      kv['goals.allowCheckCommands'] !== undefined
-        ? { allowCheckCommands: kv['goals.allowCheckCommands'] === 'true' }
-        : undefined,
+    goals: buildGoalsConfig(kv),
     // `!== undefined` — not truthiness: an empty value must survive as `[]`
     // (trust no org) instead of collapsing back to the shipped default.
     security:

@@ -262,12 +262,19 @@ describe('createGoalVerifier', () => {
     const text = opts.lockedText ?? LOCKED_TEXT;
     const sha = opts.lockedTextSha ?? sha256Hex(text);
     const needsFile = s.checks.some((c) => c.kind === 'test');
+    // The lock records the sha256 of the listing the baseline will capture: the sandbox's first manifest.
+    const firstManifest = sandbox.manifests[0];
+    const baselineListing =
+      firstManifest && !(firstManifest instanceof Error) ? firstManifest.listing : LISTING;
     const built = buildLockPayload({
       goalId: goal.id,
       goalTextSha256: sha256Hex(opts.goalText ?? goal.goalText),
       spec: s,
       lockedFiles: needsFile ? [{ path: 'a.test.ts', sha256: sha, bytes: text.length }] : [],
-      baseline: { gitHead: null, manifestSha256: opts.manifestSha256 ?? 'm' },
+      baseline: {
+        gitHead: null,
+        manifestSha256: opts.manifestSha256 ?? sha256Hex(baselineListing),
+      },
       sandbox: { image: opts.image ?? IMG, imagesByDriver: opts.imagesByDriver ?? {} },
       judge: { panel: [] },
     });

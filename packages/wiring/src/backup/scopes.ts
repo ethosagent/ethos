@@ -423,6 +423,13 @@ const RULES: readonly ScopeRule[] = [
   // because it is pending work, not who the agent is — a proposed change is not
   // part of the personality until it is promoted.
   { path: 'learning', kind: 'dir', scope: 'state' },
+  // Verifier-first goals' evidence bytes (`createGoalVerification`, ./goal-verification.ts, writes them
+  // through `FsContentStore` rooted at `goals/evidence`). The blobs are what a `lock_payload` or
+  // `baseline` evidence row in goals.db (state) names by hash, and the locked files a check runs
+  // against live ONLY there, so a restore that brought goals.db and left the blobs behind would turn every
+  // locked goal into a `lock_violation`. Only this subtree: `goals/staging` is a per-run scratch copy
+  // of the workspace and `goals/.evidence.lock` is a `*.lock`, both left out.
+  { path: 'goals/evidence', kind: 'dir', scope: 'state' },
   // Plugin pins: what npm installed under the `plugins/` prefix, not the tree.
   { path: 'plugins/package.json', kind: 'file', scope: 'state' },
   { path: 'plugins/package-lock.json', kind: 'file', scope: 'state' },

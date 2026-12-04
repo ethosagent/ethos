@@ -100,6 +100,7 @@ import { boundedShutdownStep } from '../lib/bounded-shutdown-step';
 import { DeferredToolRegistry } from '../lib/deferred-tool-registry';
 import { disposeBeforeExit } from '../lib/dispose-before-exit';
 import { closePluginHostsAndEvolution, evolutionHarnessFor } from '../lib/evolution-web';
+import { goalReviewWebFor } from '../lib/goal-review-web';
 import { scrubExpiredIncognito } from '../lib/incognito-retention';
 import { bumpKanbanHeartbeats, KanbanPollLoop, writeRunActivityComments } from '../lib/kanban-poll';
 import { createLateBoundGoals } from '../lib/late-goals';
@@ -2127,6 +2128,7 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     createTeamLoop,
     mainLoopTeam,
   } = opts;
+  const goalReview = goals ? goalReviewWebFor(goals) : undefined;
   return createWebApi({
     dataDir: dir,
     funnelTracker: getFunnelTracker(),
@@ -2335,6 +2337,9 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     ...(onMemoryCaptured ? { onMemoryCaptured } : {}),
     memoryNoticesEnabled: config.displayMemoryNotices !== false,
     ...(goals ? { goals } : {}),
+    // The web face of the ONE review service wiring composed on `goals`; absent with the verifier off,
+    // so `goals.checks.*` keep answering NOT_CONFIGURED (lib/goal-review-web.ts).
+    ...(goalReview ? { goalReview } : {}),
     ...(jobStore ? { jobStore } : {}),
     ...(jobRunners ? { jobRunners } : {}),
     ...(jobControl ? { jobControl } : {}),

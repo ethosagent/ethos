@@ -185,6 +185,12 @@ export const modelTestRateLimiter = new ModelTestRateLimiter();
 // Provider-entry resolution
 // ---------------------------------------------------------------------------
 
+/** The slice of `EthosConfig` that names provider entries (a `WiringConfig` has it too). */
+export type ProviderEntryConfig = Pick<
+  EthosConfig,
+  'providers' | 'provider' | 'apiKey' | 'model' | 'baseUrl' | 'apiVersion' | 'region' | 'awsProfile'
+>;
+
 /** One addressable provider entry: the key a registry alias names, and the entry itself. */
 export interface ProviderEntryRef {
   key: string;
@@ -199,7 +205,7 @@ export interface ProviderEntryRef {
  * deployment can name it from the registry, and without this it would have no
  * representable entry at all.
  */
-export function providerEntries(config: EthosConfig): ProviderEntryRef[] {
+export function providerEntries(config: ProviderEntryConfig): ProviderEntryRef[] {
   const chain = config.providers ?? [];
   if (chain.length > 0) {
     return chain.map((entry, index) => ({ key: deriveProviderKey(entry, index), entry }));
@@ -225,7 +231,7 @@ export function providerEntries(config: EthosConfig): ProviderEntryRef[] {
  * another entry's derived one (D24).
  */
 export function findProviderEntry(
-  config: EthosConfig,
+  config: ProviderEntryConfig,
   providerKey: string,
 ): ProviderEntryRef | null {
   const entries = providerEntries(config);
