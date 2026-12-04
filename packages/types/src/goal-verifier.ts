@@ -228,7 +228,11 @@ export interface GoalReviewRecord {
 export interface GoalVerificationStore {
   saveDraft(input: Omit<GoalCheckDraft, 'rev' | 'createdAt'>): GoalCheckDraft;
   latestDraft(goalId: string): GoalCheckDraft | null;
-  /** Write-once. */
+  /**
+   * Write-once. Enforced by `SQLiteGoalStore.lockChecks` (INSERT only; a second call throws
+   * `GoalAlreadyLockedError`) and the triggers `goal_check_locks_no_update` / `_no_delete`;
+   * pinned by test "R1 lock is write-once" (extensions/goal-store verification-store.test.ts).
+   */
   lockChecks(lock: Omit<GoalCheckLock, 'approvedAt'>): GoalCheckLock;
   getLock(goalId: string): GoalCheckLock | null;
   appendEvidence(row: Omit<EvidenceRow, 'id' | 'createdAt' | 'purgedAt'>): EvidenceRow;

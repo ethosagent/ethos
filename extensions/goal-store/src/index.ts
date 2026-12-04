@@ -1,16 +1,27 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from '@ethosagent/sqlite';
 import type {
+  ApprovalTier,
   CreateGoalInput,
+  EvidenceKind,
+  EvidenceRow,
   Goal,
   GoalAttempt,
+  GoalCheckDraft,
+  GoalCheckLock,
   GoalEvent,
   GoalEventType,
+  GoalReviewKind,
+  GoalReviewRecord,
+  GoalReviewVia,
   GoalStatus,
   GoalStore,
+  GoalVerificationStore,
+  LockPayload,
   VerificationLevel,
+  VerifierSpec,
 } from '@ethosagent/types';
 
 // ---------------------------------------------------------------------------
@@ -48,7 +59,8 @@ const SCHEMA = `
     plan_md             TEXT,
     lease_owner         TEXT,
     heartbeat_at        INTEGER,
-    verification_level  TEXT
+    verification_level  TEXT,
+    verify              INTEGER
   ) STRICT;
 
   CREATE TABLE IF NOT EXISTS goal_attempts (
@@ -79,6 +91,43 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS goal_events_goal ON goal_events(goal_id, seq);
   CREATE INDEX IF NOT EXISTS goal_attempts_goal ON goal_attempts(goal_id, n);
   CREATE INDEX IF NOT EXISTS goals_user_status ON goals(user_id, status);
+
+  CREATE TABLE IF NOT EXISTS goal_check_drafts (
+    goal_id TEXT NOT NULL REFERENCES goals(id), rev INTEGER NOT NULL,
+    spec_json TEXT NOT NULL, draft_sha256 TEXT NOT NULL,
+    drafted_by TEXT NOT NULL CHECK (drafted_by IN ('agent','creator','operator')),
+    notes TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (goal_id, rev)
+  ) STRICT;
+
+  CREATE TABLE IF NOT EXISTS goal_check_locks (
+    goal_id TEXT PRIMARY KEY REFERENCES goals(id),
+    payload_json TEXT NOT NULL, payload_sha256 TEXT NOT NULL,
+    approved_by TEXT NOT NULL,
+    approved_via TEXT NOT NULL CHECK (approved_via IN ('web','cli','channel','creator','auto_t0')),
+    tier TEXT NOT NULL CHECK (tier IN ('T0','T1','T2')), approved_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE TRIGGER IF NOT EXISTS goal_check_locks_no_update BEFORE UPDATE ON goal_check_locks
+    BEGIN SELECT RAISE(ABORT, 'goal check lock is immutable'); END;
+  CREATE TRIGGER IF NOT EXISTS goal_check_locks_no_delete BEFORE DELETE ON goal_check_locks
+    BEGIN SELECT RAISE(ABORT, 'goal check lock is immutable'); END;
+
+  CREATE TABLE IF NOT EXISTS goal_evidence (
+    id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id), attempt_n INTEGER, criterion_id TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('check_stdout','check_stderr','junit','diff','manifest','http_response',
+      'sql_result','judge_rationale','worker_summary','worker_artifact','screenshot','human_decision','lock_payload','baseline')),
+    producer TEXT NOT NULL CHECK (producer IN ('runner','judge','worker','human')),
+    content_sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, mime TEXT NOT NULL,
+    redacted INTEGER NOT NULL DEFAULT 0, truncated INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL, purged_at INTEGER
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS goal_evidence_goal ON goal_evidence(goal_id, attempt_n, created_at);
+  CREATE INDEX IF NOT EXISTS goal_evidence_hash ON goal_evidence(content_sha256);
+
+  CREATE TABLE IF NOT EXISTS goal_reviews (
+    id INTEGER PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id), attempt_n INTEGER,
+    kind TEXT NOT NULL CHECK (kind IN ('accept','reject','retry','approve_checks','reject_checks','reopen')),
+    note TEXT NOT NULL, decided_by TEXT NOT NULL, via TEXT NOT NULL, decided_at INTEGER NOT NULL
+  ) STRICT;
 `;
 
 // ---------------------------------------------------------------------------
@@ -114,6 +163,7 @@ interface GoalRow {
   max_identical_tool_calls: number | null;
   plan_md: string | null;
   verification_level: string | null;
+  verify: number | null;
 }
 
 interface GoalAttemptRow {
@@ -174,6 +224,94 @@ function rowToGoal(r: GoalRow): Goal {
     allowDangerousToolCalls: r.allow_dangerous_tool_calls === 1,
     maxRecoveryAttempts: r.max_recovery_attempts ?? undefined,
     verificationLevel: (r.verification_level as VerificationLevel | null) ?? null,
+    verify: r.verify === null || r.verify === undefined ? null : r.verify === 1,
+  };
+}
+
+interface DraftRow {
+  goal_id: string;
+  rev: number;
+  spec_json: string;
+  draft_sha256: string;
+  drafted_by: string;
+  notes: string | null;
+  created_at: number;
+}
+
+interface LockRow {
+  goal_id: string;
+  payload_json: string;
+  payload_sha256: string;
+  approved_by: string;
+  approved_via: string;
+  tier: string;
+  approved_at: number;
+}
+
+interface EvidenceDbRow {
+  id: string;
+  goal_id: string;
+  attempt_n: number | null;
+  criterion_id: string | null;
+  kind: string;
+  producer: string;
+  content_sha256: string;
+  bytes: number;
+  mime: string;
+  redacted: number;
+  truncated: number;
+  created_at: number;
+  purged_at: number | null;
+}
+
+interface ReviewRow {
+  kind: string;
+  note: string;
+  decided_by: string;
+  via: string;
+  attempt_n: number | null;
+  decided_at: number;
+}
+
+function rowToDraft(r: DraftRow): GoalCheckDraft {
+  return {
+    goalId: r.goal_id,
+    rev: r.rev,
+    spec: JSON.parse(r.spec_json) as VerifierSpec,
+    draftSha256: r.draft_sha256,
+    draftedBy: r.drafted_by as GoalCheckDraft['draftedBy'],
+    notes: r.notes,
+    createdAt: r.created_at,
+  };
+}
+
+function rowToLock(r: LockRow): GoalCheckLock {
+  return {
+    goalId: r.goal_id,
+    payload: JSON.parse(r.payload_json) as LockPayload,
+    payloadSha256: r.payload_sha256,
+    approvedBy: r.approved_by,
+    approvedVia: r.approved_via as GoalReviewVia,
+    tier: r.tier as ApprovalTier,
+    approvedAt: r.approved_at,
+  };
+}
+
+function rowToEvidence(r: EvidenceDbRow): EvidenceRow {
+  return {
+    id: r.id,
+    goalId: r.goal_id,
+    attemptN: r.attempt_n,
+    criterionId: r.criterion_id,
+    kind: r.kind as EvidenceKind,
+    producer: r.producer as EvidenceRow['producer'],
+    contentSha256: r.content_sha256,
+    bytes: r.bytes,
+    mime: r.mime,
+    redacted: r.redacted === 1,
+    truncated: r.truncated === 1,
+    createdAt: r.created_at,
+    purgedAt: r.purged_at,
   };
 }
 
@@ -221,6 +359,43 @@ function newAttemptId(): string {
   return `ga_${shortId()}`;
 }
 
+function newEvidenceId(): string {
+  return `ev_${shortId()}`;
+}
+
+/**
+ * Canonical JSON for hashing a creator-supplied spec: object keys sorted by
+ * UTF-16 code unit, no whitespace, strings and keys NFC-normalised,
+ * `undefined` keys dropped. goal-store must not depend on goal-verifier, so
+ * this is a private copy; `goal-verifier/src/canonical.ts` (Task B2) must
+ * produce identical output, pinned by a test in B2.
+ */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return typeof value === 'string'
+      ? JSON.stringify(value.normalize('NFC'))
+      : JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => (v === undefined ? 'null' : stableStringify(v))).join(',')}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) => [k.normalize('NFC'), v] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(',')}}`;
+}
+
+/** Thrown by `lockChecks` when the goal already has a lock row (locks are write-once). */
+export class GoalAlreadyLockedError extends Error {
+  constructor(readonly goalId: string) {
+    super(`goal ${goalId} already has locked checks`);
+    this.name = 'GoalAlreadyLockedError';
+  }
+}
+
+const TERMINAL_STATUSES = "('completed', 'exhausted', 'failed', 'cancelled')";
+
 // ---------------------------------------------------------------------------
 // Status writes
 // ---------------------------------------------------------------------------
@@ -260,7 +435,7 @@ function statusAssignments(
 // SQLiteGoalStore
 // ---------------------------------------------------------------------------
 
-export class SQLiteGoalStore implements GoalStore {
+export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
   private readonly db: Database.Database;
 
   constructor(dbPath: string) {
@@ -355,6 +530,10 @@ export class SQLiteGoalStore implements GoalStore {
     if (!cols.some((c) => c.name === 'verification_level')) {
       this.db.exec('ALTER TABLE goals ADD COLUMN verification_level TEXT');
     }
+    // The creator's verify flag (1 / 0); NULL = decide by the size threshold.
+    if (!cols.some((c) => c.name === 'verify')) {
+      this.db.exec('ALTER TABLE goals ADD COLUMN verify INTEGER');
+    }
 
     // 6 is the schema version. Re-stamping an interim 7 makes the file
     // openable by the shipped builds again; the columns stay (harmless to them).
@@ -376,8 +555,8 @@ export class SQLiteGoalStore implements GoalStore {
          (id, user_id, personality_id, origin, source_session, title, goal_text,
           acceptance_criteria, status, max_attempts, max_cost_usd, deadline,
           started_at, resume_count, max_tool_calls_per_turn, allow_dangerous_tool_calls, max_recovery_attempts,
-          max_identical_tool_calls)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          max_identical_tool_calls, verify)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -398,7 +577,18 @@ export class SQLiteGoalStore implements GoalStore {
         input.allowDangerousToolCalls ? 1 : 0,
         input.maxRecoveryAttempts ?? null,
         input.maxIdenticalToolCalls ?? null,
+        input.verify === undefined || input.verify === null ? null : input.verify ? 1 : 0,
       );
+
+    if (input.verifierSpec) {
+      this.saveDraft({
+        goalId: id,
+        spec: input.verifierSpec,
+        draftSha256: createHash('sha256').update(stableStringify(input.verifierSpec)).digest('hex'),
+        draftedBy: 'creator',
+        notes: null,
+      });
+    }
 
     const goal = this.get(id);
     if (!goal) throw new Error(`create: inserted goal ${id} not found`);
@@ -672,6 +862,193 @@ export class SQLiteGoalStore implements GoalStore {
       )
       .all(threshold, threshold) as Array<{ id: string }>;
     return rows.map((r) => r.id);
+  }
+
+  // -------------------------------------------------------------------------
+  // GoalVerificationStore — drafts, write-once locks, evidence, reviews.
+  // -------------------------------------------------------------------------
+
+  /** Next revision = max(rev) + 1, computed and inserted in one write transaction. */
+  saveDraft(input: Omit<GoalCheckDraft, 'rev' | 'createdAt'>): GoalCheckDraft {
+    const now = Date.now();
+    const tx = this.db.transaction((): number => {
+      const row = this.db
+        .prepare('SELECT COALESCE(MAX(rev), 0) AS max_rev FROM goal_check_drafts WHERE goal_id = ?')
+        .get(input.goalId) as { max_rev: number };
+      const rev = row.max_rev + 1;
+      this.db
+        .prepare(
+          `INSERT INTO goal_check_drafts
+           (goal_id, rev, spec_json, draft_sha256, drafted_by, notes, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          input.goalId,
+          rev,
+          JSON.stringify(input.spec),
+          input.draftSha256,
+          input.draftedBy,
+          input.notes,
+          now,
+        );
+      return rev;
+    });
+    const rev = tx.immediate();
+    return { ...input, rev, createdAt: now };
+  }
+
+  latestDraft(goalId: string): GoalCheckDraft | null {
+    const row = this.db
+      .prepare('SELECT * FROM goal_check_drafts WHERE goal_id = ? ORDER BY rev DESC LIMIT 1')
+      .get(goalId) as DraftRow | undefined;
+    return row ? rowToDraft(row) : null;
+  }
+
+  /**
+   * Write-once. INSERT-only inside BEGIN IMMEDIATE, with the `checks_locked`
+   * event appended (same seq logic as `appendEvent`) in the same transaction:
+   * any failure rolls back both. A second lock for the goal throws
+   * `GoalAlreadyLockedError`; the `goal_check_locks_no_update` / `_no_delete`
+   * triggers refuse raw UPDATE/DELETE. Pinned by verification-store.test.ts
+   * ("R1 lock is write-once", "lockChecks appends checks_locked in the same transaction").
+   */
+  lockChecks(lock: Omit<GoalCheckLock, 'approvedAt'>): GoalCheckLock {
+    const approvedAt = Date.now();
+    const tx = this.db.transaction(() => {
+      try {
+        this.db
+          .prepare(
+            `INSERT INTO goal_check_locks
+             (goal_id, payload_json, payload_sha256, approved_by, approved_via, tier, approved_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            lock.goalId,
+            JSON.stringify(lock.payload),
+            lock.payloadSha256,
+            lock.approvedBy,
+            lock.approvedVia,
+            lock.tier,
+            approvedAt,
+          );
+      } catch (err) {
+        if (
+          err instanceof Error &&
+          /UNIQUE constraint failed|PRIMARY KEY/i.test(err.message) &&
+          this.getLock(lock.goalId)
+        ) {
+          throw new GoalAlreadyLockedError(lock.goalId);
+        }
+        throw err;
+      }
+      this.appendEvent(lock.goalId, 'checks_locked', {
+        sha256: lock.payloadSha256,
+        approvedBy: lock.approvedBy,
+        via: lock.approvedVia,
+        tier: lock.tier,
+      });
+    });
+    tx.immediate();
+    return { ...lock, approvedAt };
+  }
+
+  getLock(goalId: string): GoalCheckLock | null {
+    const row = this.db.prepare('SELECT * FROM goal_check_locks WHERE goal_id = ?').get(goalId) as
+      | LockRow
+      | undefined;
+    return row ? rowToLock(row) : null;
+  }
+
+  /** Ids of goals that have a lock row; `nonTerminalOnly` drops completed/exhausted/failed/cancelled. */
+  listLockedGoalIds(opts?: { nonTerminalOnly?: boolean }): string[] {
+    const filter = opts?.nonTerminalOnly ? `AND g.status NOT IN ${TERMINAL_STATUSES}` : '';
+    const rows = this.db
+      .prepare(
+        `SELECT l.goal_id AS id FROM goal_check_locks l
+         JOIN goals g ON g.id = l.goal_id
+         WHERE 1 = 1 ${filter}
+         ORDER BY l.approved_at, l.rowid`,
+      )
+      .all() as Array<{ id: string }>;
+    return rows.map((r) => r.id);
+  }
+
+  /** Append-only: there is no update or delete path except `markEvidencePurged`. */
+  appendEvidence(row: Omit<EvidenceRow, 'id' | 'createdAt' | 'purgedAt'>): EvidenceRow {
+    const id = newEvidenceId();
+    const createdAt = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO goal_evidence
+         (id, goal_id, attempt_n, criterion_id, kind, producer, content_sha256, bytes, mime,
+          redacted, truncated, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        row.goalId,
+        row.attemptN,
+        row.criterionId,
+        row.kind,
+        row.producer,
+        row.contentSha256,
+        row.bytes,
+        row.mime,
+        row.redacted ? 1 : 0,
+        row.truncated ? 1 : 0,
+        createdAt,
+      );
+    return { ...row, id, createdAt, purgedAt: null };
+  }
+
+  listEvidence(goalId: string, opts?: { attemptN?: number; criterionId?: string }): EvidenceRow[] {
+    const conditions = ['goal_id = ?'];
+    const values: unknown[] = [goalId];
+    if (opts?.attemptN !== undefined) {
+      conditions.push('attempt_n = ?');
+      values.push(opts.attemptN);
+    }
+    if (opts?.criterionId !== undefined) {
+      conditions.push('criterion_id = ?');
+      values.push(opts.criterionId);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM goal_evidence WHERE ${conditions.join(' AND ')} ORDER BY created_at, rowid`,
+      )
+      .all(...values) as EvidenceDbRow[];
+    return rows.map(rowToEvidence);
+  }
+
+  markEvidencePurged(ids: readonly string[], at: number): void {
+    if (ids.length === 0) return;
+    const stmt = this.db.prepare('UPDATE goal_evidence SET purged_at = ? WHERE id = ?');
+    this.db.transaction(() => {
+      for (const id of ids) stmt.run(at, id);
+    })();
+  }
+
+  recordReview(goalId: string, attemptN: number | null, r: GoalReviewRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO goal_reviews (goal_id, attempt_n, kind, note, decided_by, via, decided_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(goalId, attemptN, r.kind, r.note, r.decidedBy, r.via, Date.now());
+  }
+
+  listReviews(goalId: string): Array<GoalReviewRecord & { attemptN: number | null; at: number }> {
+    const rows = this.db
+      .prepare('SELECT * FROM goal_reviews WHERE goal_id = ? ORDER BY decided_at, id')
+      .all(goalId) as ReviewRow[];
+    return rows.map((r) => ({
+      kind: r.kind as GoalReviewKind,
+      note: r.note,
+      decidedBy: r.decided_by,
+      via: r.via as GoalReviewVia,
+      attemptN: r.attempt_n,
+      at: r.decided_at,
+    }));
   }
 
   close(): void {
