@@ -343,4 +343,58 @@ describe('createJudgePanel', () => {
     expect(out.status).toBe('pass');
     expect(out.evidenceIds).toEqual(['ev-run']);
   });
+
+  it('byte-identical: ligatures, BOM, RTL mark, soft hyphen, ZWJ emoji reach the prompt', async () => {
+    const calls: Call[] = [];
+    const panel = createJudgePanel({
+      cross: slot('cross', fake(vote(true, 0.9), calls)),
+      same: slot('same', fake(vote(true, 0.9))),
+      sameFamilyPolicy: 'review',
+    });
+    const text = 'ﬁle ① ㎏ Ｈｅｌｌｏ \uFEFFbom \u200Frtl soft\u00ADhyphen 👨\u200D👩\u200D👧';
+    await run(panel, [{ ...runner, text }]);
+    expect(String(calls[0]?.messages[0]?.content)).toContain(text);
+  });
+
+  it('neutralised text never exceeds the cap', async () => {
+    const calls: Call[] = [];
+    const panel = createJudgePanel({
+      cross: slot('cross', fake(vote(true, 0.9), calls)),
+      same: slot('same', fake(vote(true, 0.9))),
+      sameFamilyPolicy: 'review',
+    });
+    await run(panel, [{ ...runner, text: '>'.repeat(60_000) }]);
+    expect(String(calls[0]?.messages[0]?.content).length).toBeLessThan(31_500);
+  });
+
+  it('score boundary: met at exactly 0.5 passes, 0.4999 is unverifiable', async () => {
+    const mk = (score: number) =>
+      createJudgePanel({
+        cross: slot('cross', fake(vote(true, score))),
+        same: slot('same', fake(vote(true, 0.9))),
+        sameFamilyPolicy: 'review',
+      });
+    expect((await run(mk(0.5))).status).toBe('pass');
+    expect((await run(mk(0.4999))).status).toBe('unverifiable');
+  });
+
+  it('a not-met vote citing only a worker id keeps its rationale and no evidence ids', async () => {
+    const llm = fake(
+      JSON.stringify({
+        met: false,
+        score: 0.1,
+        rationale: 'still broken',
+        evidence_ids: ['ev-wrk'],
+      }),
+    );
+    const panel = createJudgePanel({
+      cross: slot('cross', llm),
+      same: slot('same', fake(vote(false, 0.2))),
+      sameFamilyPolicy: 'review',
+    });
+    const out = await run(panel);
+    expect(out.votes[0]?.rationale).toBe('still broken');
+    expect(out.votes[0]?.evidenceIds).toEqual([]);
+    expect(out.status).toBe('fail');
+  });
 });

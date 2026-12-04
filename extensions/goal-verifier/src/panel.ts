@@ -83,14 +83,17 @@ const VoteSchema = z.object({
 
 /**
  * Fence markers must not survive inside untrusted text, or evidence/claim content could close a
- * fence and impersonate prompt structure. Any run of three or more `<` or `>` is replaced with
- * the visibly different single guillemets, so no `>>>` or `<<<` remains.
- * Pinned by panel.test.ts "fence-escape".
+ * fence and impersonate prompt structure. Only marker runs are rewritten, never the surrounding
+ * text (evidence such as a BOM, ligature or ZWJ emoji must reach the judge unchanged): a run of
+ * three or more `<`/`>` look-alikes (ASCII, fullwidth, small form), optionally interleaved with
+ * format characters (zero-width joiners), becomes the visibly different `‹‹‹` / `›››`. The
+ * replacement is never longer than the run, so the 30k cap in `tail` still holds.
+ * Pinned by panel.test.ts "fence-escape", "fullwidth and zero-width-split" and "byte-identical".
  */
 function neutralise(text: string): string {
-  // NFKC folds fullwidth `＞＞＞`; stripping format chars (zero-width joiners etc.) rejoins split runs.
-  const plain = text.normalize('NFKC').replace(/\p{Cf}/gu, '');
-  return plain.replace(/<{3,}/g, '‹‹‹').replace(/>{3,}/g, '›››');
+  return text
+    .replace(/(?:[<\uFF1C\uFE64]\p{Cf}*){3,}/gu, '\u2039\u2039\u2039')
+    .replace(/(?:[>\uFF1E\uFE65]\p{Cf}*){3,}/gu, '\u203A\u203A\u203A');
 }
 
 function tail(text: string): string {
@@ -261,8 +264,11 @@ const mean = (xs: number[]): number | null =>
  * separately and decides whether to append them, which `buildVerdict` requires for a rubric pass.
  *
  * D3 obligations: (1) append a `judge_rationale` row (producer 'judge') id to `evidenceIds`;
- * (2) when a vote's error is "aborted", check `signal.aborted` before parking the goal, to tell a
- * caller abort from a judge failure; (3) judge LLMs are metered in wiring, not here.
+ * (2) check `signal.aborted` on EVERY unverifiable outcome before parking the goal, to tell a
+ * caller abort from a judge failure (a provider may surface the abort as any error text);
+ * (3) judge LLMs are metered in wiring, not here;
+ * (4) evidence ids must be unique across producers, since citations are matched on id alone:
+ * `SQLiteGoalStore.appendEvidence` (`newEvidenceId` + `goal_evidence.id PRIMARY KEY`) enforces it.
  */
 export function createJudgePanel(i: {
   cross: JudgeSlot | null;
