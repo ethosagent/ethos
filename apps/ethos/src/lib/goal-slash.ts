@@ -187,6 +187,8 @@ export function runGoalsSlash(deps: Omit<GoalSlashDeps, 'personalityId'>): void 
           ? `${c.red}${g.status}${c.reset}`
           : `${c.dim}${g.status}${c.reset}`;
     const title = g.title.length > 50 ? `${g.title.slice(0, 50)}...` : g.title;
-    out(`  ${c.dim}${g.id.slice(0, 8)}${c.reset}  ${status}  ${title}\n`);
+    out(
+      `  ${c.dim}${g.id.slice(0, 8)}${c.reset}  ${status}  ${c.dim}${g.verificationLevel ?? '—'}${c.reset}  ${title}\n`,
+    );
   }
 }

@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ExecutionGraph } from '../components/goals/ExecutionGraph';
 import { GoalChecks } from '../components/goals/GoalChecks';
 import { GoalOutputModal } from '../components/goals/GoalOutputModal';
+import { VerificationBadge } from '../components/goals/VerificationBadge';
 import { useGoalCancel, useGoalResume, useGoalSteer } from '../features/goals/api/mutations';
 import { useGoalDetail } from '../features/goals/api/queries';
 import { GoalAskPanel } from '../features/goals/components/GoalAskPanel';
@@ -267,6 +268,7 @@ export function GoalDetail() {
             )}
             {cfg.label}
           </span>
+          {isTerminal && <VerificationBadge level={goal.verificationLevel} />}
 
           {/* Action buttons */}
           {isActive && (

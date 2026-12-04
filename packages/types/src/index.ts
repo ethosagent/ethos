@@ -25,6 +25,7 @@ export * from './errors';
 export * from './evaluator';
 export * from './execution';
 export * from './goal';
+export * from './goal-verifier';
 export * from './hooks';
 export * from './id-validation';
 export * from './initiative';

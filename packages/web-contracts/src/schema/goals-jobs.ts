@@ -101,6 +101,10 @@ export const GoalSchema = z.object({
   maxIdenticalToolCalls: z.number().int().min(1).nullable().optional(),
   allowDangerousToolCalls: z.boolean().nullable().optional(),
   maxRecoveryAttempts: z.number().int().min(0).nullable().optional(),
+  verificationLevel: z
+    .enum(['verified', 'verified_host', 'human', 'unverified', 'legacy'])
+    .nullable()
+    .optional(),
 });
 export type GoalWire = z.infer<typeof GoalSchema>;
 

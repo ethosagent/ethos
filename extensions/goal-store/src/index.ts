@@ -10,6 +10,7 @@ import type {
   GoalEventType,
   GoalStatus,
   GoalStore,
+  VerificationLevel,
 } from '@ethosagent/types';
 
 // ---------------------------------------------------------------------------
@@ -46,7 +47,8 @@ const SCHEMA = `
     max_identical_tool_calls INTEGER,
     plan_md             TEXT,
     lease_owner         TEXT,
-    heartbeat_at        INTEGER
+    heartbeat_at        INTEGER,
+    verification_level  TEXT
   ) STRICT;
 
   CREATE TABLE IF NOT EXISTS goal_attempts (
@@ -111,6 +113,7 @@ interface GoalRow {
   max_recovery_attempts: number | null;
   max_identical_tool_calls: number | null;
   plan_md: string | null;
+  verification_level: string | null;
 }
 
 interface GoalAttemptRow {
@@ -170,6 +173,7 @@ function rowToGoal(r: GoalRow): Goal {
     maxIdenticalToolCalls: r.max_identical_tool_calls ?? undefined,
     allowDangerousToolCalls: r.allow_dangerous_tool_calls === 1,
     maxRecoveryAttempts: r.max_recovery_attempts ?? undefined,
+    verificationLevel: (r.verification_level as VerificationLevel | null) ?? null,
   };
 }
 
@@ -240,6 +244,7 @@ function statusAssignments(
     ['tokenCount', 'token_count'],
     ['costUsd', 'cost_usd'],
     ['planMd', 'plan_md'],
+    ['verificationLevel', 'verification_level'],
   ] as const;
   for (const [key, column] of columns) {
     const value = extra?.[key];
@@ -345,6 +350,10 @@ export class SQLiteGoalStore implements GoalStore {
     }
     if (!cols.some((c) => c.name === 'heartbeat_at')) {
       this.db.exec('ALTER TABLE goals ADD COLUMN heartbeat_at INTEGER');
+    }
+    // The honest label on a terminal goal (`GoalRunner.judgeAttempt`); NULL on older rows.
+    if (!cols.some((c) => c.name === 'verification_level')) {
+      this.db.exec('ALTER TABLE goals ADD COLUMN verification_level TEXT');
     }
 
     // 6 is the schema version. Re-stamping an interim 7 makes the file

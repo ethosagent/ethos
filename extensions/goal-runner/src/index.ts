@@ -15,6 +15,7 @@ import type {
   Logger,
   SteerSink,
   Verdict,
+  VerificationLevel,
 } from '@ethosagent/types';
 import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
 import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
@@ -1359,9 +1360,17 @@ export class GoalRunner {
     });
 
     const attempts = this.store.getAttempts(goalId);
+    // Stamped on the completed and exhausted transitions only (single owner: here).
+    const level: VerificationLevel = goal.acceptanceCriteria === null ? 'unverified' : 'legacy';
 
     if (isConverged(verdict, spec.threshold)) {
-      if (this.setStatus(run, goalId, 'completed', { outputMd: output, completedAt: Date.now() })) {
+      if (
+        this.setStatus(run, goalId, 'completed', {
+          outputMd: output,
+          completedAt: Date.now(),
+          verificationLevel: level,
+        })
+      ) {
         this.store.appendEvent(goalId, 'done', {
           score: verdict.score,
           attemptN,
@@ -1372,14 +1381,24 @@ export class GoalRunner {
     }
 
     if (attemptN >= goal.maxAttempts) {
-      if (this.setStatus(run, goalId, 'exhausted', { outputPartial: output })) {
+      if (
+        this.setStatus(run, goalId, 'exhausted', {
+          outputPartial: output,
+          verificationLevel: level,
+        })
+      ) {
         this.fireGoalExhausted(goal, output, verdict);
       }
       return false;
     }
 
     if (isPlateau(attempts, attemptN, verdict)) {
-      if (this.setStatus(run, goalId, 'exhausted', { outputPartial: output })) {
+      if (
+        this.setStatus(run, goalId, 'exhausted', {
+          outputPartial: output,
+          verificationLevel: level,
+        })
+      ) {
         this.fireGoalExhausted(goal, output, verdict);
       }
       return false;

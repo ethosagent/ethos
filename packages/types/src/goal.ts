@@ -1,3 +1,5 @@
+import type { VerificationLevel } from './goal-verifier';
+
 // ---------------------------------------------------------------------------
 // Goal status
 // ---------------------------------------------------------------------------
@@ -128,6 +130,8 @@ export interface Goal {
   maxIdenticalToolCalls?: number;
   allowDangerousToolCalls?: boolean;
   maxRecoveryAttempts?: number;
+  /** How the terminal result was verified; null until a `completed`/`exhausted` transition stamps it. */
+  verificationLevel?: VerificationLevel | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -198,6 +202,7 @@ export interface GoalStore {
         | 'tokenCount'
         | 'costUsd'
         | 'planMd'
+        | 'verificationLevel'
       >
     >,
   ): void;

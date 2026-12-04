@@ -1,5 +1,6 @@
 import { Spin, Typography } from 'antd';
 import { useNavigate, useParams } from 'react-router-dom';
+import { VerificationBadge } from '../components/goals/VerificationBadge';
 import { useGoalsList } from '../features/goals/api/queries';
 import { filterGoalsByPersonality } from '../lib/workspaceScope';
 
@@ -27,6 +28,8 @@ const STATUS_CONFIG: Record<string, { color: string; label: string; icon: string
   },
   exhausted: { color: 'var(--warning)', label: 'Exhausted', icon: '✗' },
 };
+
+const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'interrupted', 'exhausted']);
 
 const ACTIVE_STATUSES = new Set([
   'planning',
@@ -156,7 +159,7 @@ export function Goals() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: '1fr 120px 110px 130px 80px 70px',
+              gridTemplateColumns: '1fr 120px 230px 130px 80px 70px',
               padding: '8px 16px',
               background: 'var(--bg-elevated)',
               borderBottom: '1px solid var(--border-subtle)',
@@ -189,7 +192,7 @@ export function Goals() {
                 onClick={() => navigate(`/p/${goal.personalityId}/goals/${goal.id}`)}
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: '1fr 120px 110px 130px 80px 70px',
+                  gridTemplateColumns: '1fr 120px 230px 130px 80px 70px',
                   padding: '10px 16px',
                   background: 'none',
                   border: 'none',
@@ -261,6 +264,11 @@ export function Goals() {
                     )}
                     {cfg.label}
                   </span>
+                  {TERMINAL_STATUSES.has(goal.status) && (
+                    <span style={{ marginLeft: 6 }}>
+                      <VerificationBadge level={goal.verificationLevel} />
+                    </span>
+                  )}
                 </span>
                 <span
                   style={{
