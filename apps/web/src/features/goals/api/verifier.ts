@@ -65,3 +65,8 @@ export function useDecideReview(id: string) {
       rpc.goals.review.decide({ id, kind: v.kind, note: v.note }),
   );
 }
+
+/** "Not actually done": the false-done signal on a completed goal (`goals.reopen`, once per goal). */
+export function useReopenGoal(id: string) {
+  return useChecksMutation('Reopen failed', (reason: string) => rpc.goals.reopen({ id, reason }));
+}

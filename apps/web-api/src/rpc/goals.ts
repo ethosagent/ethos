@@ -60,6 +60,17 @@ export const goalsRouter = {
       review(context.goalReview, (s) => s.reject(input)),
     ),
   },
+  evidence: {
+    list: os.goals.evidence.list.handler(({ input, context }) =>
+      review(context.goalReview, (s) => s.evidenceList(input)),
+    ),
+    get: os.goals.evidence.get.handler(({ input, context }) =>
+      review(context.goalReview, (s) => s.evidenceGet(input)),
+    ),
+  },
+  reopen: os.goals.reopen.handler(({ input, context }) =>
+    review(context.goalReview, (s) => s.reopen(input)),
+  ),
   review: {
     get: os.goals.review.get.handler(({ input, context }) =>
       review(context.goalReview, (s) => s.reviewGet(input.id)),

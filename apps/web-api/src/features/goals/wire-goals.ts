@@ -40,6 +40,7 @@ export function reviewFace(goals: GoalsBackend | undefined): GoalReviewWebServic
       saveDraft,
     },
     review,
+    ...(composed.evidence ? { evidence: composed.evidence } : {}),
     dockerAvailable,
     configuredDrivers: composed.configuredDrivers,
   });

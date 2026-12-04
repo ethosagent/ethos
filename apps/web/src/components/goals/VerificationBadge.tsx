@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
-type Level = 'verified' | 'verified_host' | 'human' | 'unverified' | 'legacy';
+export type VerificationLevel = 'verified' | 'verified_host' | 'human' | 'unverified' | 'legacy';
 
-const LABELS: Record<Level, string> = {
+const LABELS: Record<VerificationLevel, string> = {
   verified: 'verified',
   verified_host: 'verified (host)',
   human: 'human',
@@ -10,7 +10,7 @@ const LABELS: Record<Level, string> = {
   legacy: '—',
 };
 
-const TITLES: Record<Level, string> = {
+const TITLES: Record<VerificationLevel, string> = {
   verified: 'Checks were locked and run in a sandbox',
   verified_host: 'Checks were locked and run on the host',
   human: 'A person accepted the result',
@@ -18,7 +18,7 @@ const TITLES: Record<Level, string> = {
   legacy: 'Judged by an acceptance spec written before verification levels',
 };
 
-function toneFor(level: Level | null): string {
+function toneFor(level: VerificationLevel | null): string {
   if (level === 'unverified') return 'var(--warning)';
   if (level === 'verified' || level === 'verified_host' || level === 'human') {
     return 'var(--success)';
@@ -31,7 +31,11 @@ function toneFor(level: Level | null): string {
  * (warning tone); `legacy` and a missing level (a goal that is not terminal, or predates the
  * column) are a muted dash.
  */
-export function VerificationBadge({ level }: { level: Level | null | undefined }): ReactNode {
+export function VerificationBadge({
+  level,
+}: {
+  level: VerificationLevel | null | undefined;
+}): ReactNode {
   const resolved = level ?? null;
   const tone = toneFor(resolved);
   const muted = resolved === null || resolved === 'legacy';

@@ -9,7 +9,7 @@ import {
   RETURNED_DIRECT_TOOL_RESULT,
   type SessionStore,
 } from '@ethosagent/types';
-import type { GoalReviewPort } from './goal-review.service';
+import type { EvidenceReader, GoalReviewPort } from './goal-review.service';
 
 /** Structural twin of `AskResult` (extensions/goal-runner/src/ask.ts), so web-api never names the runner. */
 export type GoalAskResult =
@@ -63,7 +63,7 @@ export interface GoalsBackend {
   verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'> &
     Partial<Pick<GoalVerificationStore, 'saveDraft'>>;
   dockerAvailable?: () => Promise<boolean>;
-  composed?: { configuredDrivers(): ReadonlySet<string> };
+  composed?: { configuredDrivers(): ReadonlySet<string>; evidence?: EvidenceReader };
 }
 
 export interface GoalsServiceOptions {

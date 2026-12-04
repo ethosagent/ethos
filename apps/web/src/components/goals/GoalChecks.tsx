@@ -26,7 +26,14 @@ export function parseGoalChecks(acceptanceCriteria: unknown): GoalCheckView[] {
  * `command` shows it verbatim in mono — that command runs in the personality's
  * shell when the goal is judged, so the operator must be able to read exactly what it is.
  */
-export function GoalChecks({ acceptanceCriteria }: { acceptanceCriteria: unknown }): ReactNode {
+export function GoalChecks({
+  acceptanceCriteria,
+  lockSha256,
+}: {
+  acceptanceCriteria: unknown;
+  /** The lock's payload hash once the checks are approved; absent while they are still a draft or unlocked. */
+  lockSha256?: string | null | undefined;
+}): ReactNode {
   const checks = parseGoalChecks(acceptanceCriteria);
   if (checks.length === 0) return null;
   return (
@@ -42,6 +49,7 @@ export function GoalChecks({ acceptanceCriteria }: { acceptanceCriteria: unknown
         }}
       >
         Checks
+        {lockSha256 ? ` · locked ${lockSha256.slice(0, 8)}` : ''}
       </div>
       {checks.map((c) => (
         <div key={c.id} style={{ marginBottom: 6, fontSize: 13, lineHeight: 1.4 }}>

@@ -2,11 +2,14 @@ import { Button, Input, Spin, Tabs, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CheckApproval, ChecksUnavailable } from '../components/goals/CheckApproval';
+import { EvidencePage } from '../components/goals/EvidencePage';
 import { ExecutionGraph } from '../components/goals/ExecutionGraph';
 import { GoalChecks } from '../components/goals/GoalChecks';
 import { GoalOutputModal } from '../components/goals/GoalOutputModal';
+import { JudgeVerdict } from '../components/goals/JudgeVerdict';
 import { ReviewPanel } from '../components/goals/ReviewPanel';
 import { VerificationBadge } from '../components/goals/VerificationBadge';
+import { useEvidenceBlob, useGoalEvidence, wasReopened } from '../features/goals/api/evidence';
 import { useGoalCancel, useGoalResume, useGoalSteer } from '../features/goals/api/mutations';
 import { useGoalDetail } from '../features/goals/api/queries';
 import {
@@ -16,6 +19,7 @@ import {
   useGoalChecks,
   useGoalReview,
   useRejectChecks,
+  useReopenGoal,
 } from '../features/goals/api/verifier';
 import { GoalAskPanel } from '../features/goals/components/GoalAskPanel';
 import { GoalSpend } from '../features/goals/components/GoalSpend';
@@ -117,12 +121,19 @@ export function GoalDetail() {
   const attempts = data?.attempts ?? [];
 
   const awaitingApproval = goal?.status === 'awaiting_approval';
-  const checksQuery = useGoalChecks(goalId, awaitingApproval);
   const needsReview = goal?.status === 'needs_review';
+  const isTerminal = goal ? TERMINAL_STATUSES.has(goal.status) : false;
+  // The lock is read for the evidence page once the work is done or parked, and for the approval card before.
+  const checksQuery = useGoalChecks(goalId, awaitingApproval || needsReview || isTerminal);
+  const lock = checksQuery.data?.lock ?? null;
+  const showEvidence = lock !== null && (isTerminal || needsReview);
+  const evidenceQuery = useGoalEvidence(goalId, showEvidence);
+  const [blobId, setBlobId] = useState<string | null>(null);
+  const blob = useEvidenceBlob(goalId, blobId);
+  const reopen = useReopenGoal(goalId);
   const reviewQuery = useGoalReview(goalId, needsReview);
   const decideReview = useDecideReview(goalId);
   const isActive = goal ? ACTIVE_STATUSES.has(goal.status) : false;
-  const isTerminal = goal ? TERMINAL_STATUSES.has(goal.status) : false;
 
   const latestAttempt = useMemo(() => {
     if (attempts.length === 0) return null;
@@ -356,6 +367,21 @@ export function GoalDetail() {
             }
           />
         )}
+        {showEvidence && lock && (
+          <EvidencePage
+            goal={goal}
+            lock={lock}
+            facts={checksQuery.data?.facts ?? {}}
+            attempts={attempts}
+            evidence={evidenceQuery.data?.rows ?? []}
+            reopened={wasReopened(events)}
+            blob={blob}
+            busy={reopen.isPending}
+            onOpen={setBlobId}
+            onCloseBlob={() => setBlobId(null)}
+            onReopen={(reason) => reopen.mutate(reason)}
+          />
+        )}
         {awaitingApproval &&
           (checksQuery.isError || (checksQuery.data && !checksQuery.data.draft)) && (
             <ChecksUnavailable
@@ -502,82 +528,18 @@ export function GoalDetail() {
               </div>
 
               {/* Right: verdict */}
-              {latestAttempt?.verdict && (
-                <div style={{ width: 220, flexShrink: 0 }}>
-                  <div
-                    style={{
-                      padding: '12px 14px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border-subtle)',
-                      background: 'var(--bg-elevated)',
-                    }}
-                  >
-                    <div
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 500,
-                        color: 'var(--text-tertiary)',
-                        textTransform: 'uppercase' as const,
-                        letterSpacing: '0.08em',
-                        marginBottom: 8,
-                      }}
-                    >
-                      Judge Verdict
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 20,
-                        fontWeight: 600,
-                        color:
-                          latestAttempt.verdict.score >= 0.8 ? 'var(--success)' : 'var(--warning)',
-                        marginBottom: 10,
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {Math.round(latestAttempt.verdict.score * 100)}%
-                    </div>
-                    {latestAttempt.verdict.perCriterion.map((c) => (
-                      <div
-                        key={c.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: 6,
-                          marginBottom: 6,
-                          fontSize: 12,
-                          lineHeight: 1.4,
-                        }}
-                      >
-                        <span
-                          style={{
-                            color:
-                              c.pass || (c.score != null && c.score >= 0.8)
-                                ? 'var(--success)'
-                                : 'var(--error)',
-                            flexShrink: 0,
-                            marginTop: 1,
-                          }}
-                        >
-                          {c.pass || (c.score != null && c.score >= 0.8) ? '✓' : '✗'}
-                        </span>
-                        <span
-                          style={{
-                            color: 'var(--text-secondary)',
-                          }}
-                        >
-                          {c.evidence}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              {latestAttempt?.verdict && <JudgeVerdict verdict={latestAttempt.verdict} />}
             </div>
           </div>
         )}
 
         {/* ---- Acceptance checks (with any verify command) ---- */}
-        {!showSandbox && <GoalChecks acceptanceCriteria={goal.acceptanceCriteria} />}
+        {!showSandbox && (
+          <GoalChecks
+            acceptanceCriteria={goal.acceptanceCriteria}
+            lockSha256={lock?.payloadSha256}
+          />
+        )}
 
         {/* ---- Journey section ---- */}
         <div

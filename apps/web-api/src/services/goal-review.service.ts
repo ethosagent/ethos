@@ -1,5 +1,6 @@
 import type {
   ApprovalTier,
+  EvidenceRow,
   Goal,
   GoalCheckDraft,
   GoalCheckLock,
@@ -40,6 +41,11 @@ import {
 //   - `operator: true` is safe because no bearer key reaches `goals.*` (the namespace is not in
 //       `SCOPE_MAP`, so middleware/dual-auth.ts fails closed); pinned by dual-auth-scope.test.ts
 //       "goals.checks.approve is not reachable with any bearer key".
+//   - an evidence blob is read only through its goal's own row ........ `evidenceGet` (404 for another goal's id);
+//       purged -> 410, tampered -> 500, never served; text capped at `EVIDENCE_WIRE_TEXT_CAP`; pinned by
+//       __tests__/goal-evidence.test.ts.
+//   - the first look at a review is recorded ........................ `evidenceList` -> `markReviewStarted`;
+//       pinned by goal-evidence.test.ts "records review_started when the goal is in review".
 //   - an unknown review code is a 500, never a success ............... `refusal`; pinned by
 //       "a code the table does not know fails closed".
 //
@@ -66,7 +72,20 @@ export type ReviewOrpcCode =
   | 'FORBIDDEN'
   | 'UNPROCESSABLE_CONTENT'
   | 'NOT_FOUND'
-  | 'BAD_REQUEST';
+  | 'BAD_REQUEST'
+  | 'GONE'
+  | 'SERVICE_UNAVAILABLE';
+
+/** Most characters of one evidence blob sent to the browser; the blob itself is capped at 1 MiB at write. */
+export const EVIDENCE_WIRE_TEXT_CAP = 256 * 1024;
+
+/** The one read of evidence bytes: `EvidenceStore.read` (hash re-check, purge and redaction refusals). */
+export interface EvidenceReader {
+  read(
+    row: EvidenceRow,
+    opts: { operator: boolean },
+  ): Promise<{ text: string } | { refused: 'redacted' | 'purged' | 'missing' | 'hash_mismatch' }>;
+}
 
 /** A refusal with its wire status; `rpc/goals.ts` turns it into an `ORPCError` and nothing else. */
 export class GoalReviewApiError extends Error {
@@ -110,12 +129,16 @@ export interface GoalReviewPort<Via extends string = 'web'> {
   }): Promise<Goal>;
   /** Records the first look at a review, once (`GoalReviewService.markReviewStarted`). */
   markReviewStarted(goalId: string, actor: string): void;
+  /** A person says a completed goal was not done (`GoalReviewService.reopen`); once per goal. */
+  reopen?(i: { goalId: string; reason: string; actor: string; via: Via }): Goal | Promise<Goal>;
 }
 
 export interface GoalReviewWebDeps {
   store: Pick<GoalStore, 'get' | 'getAttempts' | 'getEvents'> &
     Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'saveDraft' | 'listEvidence'>;
   review: GoalReviewPort;
+  /** Evidence bytes; absent when the host composed no evidence store (reads answer 503). */
+  evidence?: EvidenceReader;
   /** Docker reachable now (`DockerBackend.isAvailable`). Without it, sandboxed checks are unverifiable. */
   dockerAvailable: () => Promise<boolean>;
   /** Ids of checks that already pass on the untouched workspace (the baseline run); none until D4 supplies it. */
@@ -172,6 +195,13 @@ export class GoalReviewWebService {
         rejectDraft: async (i) => (await owner(i.goalId)).rejectDraft(i),
         decideReview: async (i) => (await owner(i.goalId)).decideReview(i),
         markReviewStarted: (goalId, actor) => main.markReviewStarted(goalId, actor),
+        reopen: async (i) => {
+          const target = await owner(i.goalId);
+          if (!target.reopen) {
+            throw new ReviewServiceError('bad_state', 'reopen is not available here');
+          }
+          return target.reopen(i);
+        },
       },
     });
   }
@@ -306,6 +336,79 @@ export class GoalReviewWebService {
         actor: WEB_ACTOR,
         via: 'web',
       }),
+    );
+    return { goal };
+  }
+
+  /** The goal's evidence rows. Opening the page of a goal in review records `review_started` once. */
+  async evidenceList(i: { id: string; attemptN?: number }): Promise<{ rows: EvidenceRow[] }> {
+    const goal = this.goal(i.id);
+    const rows = this.deps.store.listEvidence(
+      i.id,
+      i.attemptN === undefined ? undefined : { attemptN: i.attemptN },
+    );
+    if (goal.status === 'needs_review') this.deps.review.markReviewStarted(i.id, WEB_ACTOR);
+    return { rows };
+  }
+
+  /**
+   * One blob of a goal's evidence, as text. The row is looked up in THIS goal's rows (an id of another goal
+   * is a 404) and the bytes come only from `EvidenceReader.read`; no path is ever taken from the request.
+   */
+  async evidenceGet(i: { id: string; evidenceId: string }): Promise<{
+    mime: string;
+    text: string;
+    redacted: boolean;
+    truncated: boolean;
+  }> {
+    this.goal(i.id);
+    const reader = this.deps.evidence;
+    if (!reader) {
+      throw new GoalReviewApiError(
+        'SERVICE_UNAVAILABLE',
+        503,
+        'Evidence is not available on this server.',
+      );
+    }
+    const row = this.deps.store.listEvidence(i.id).find((r) => r.id === i.evidenceId);
+    if (!row) throw refusal('not_found', `evidence ${i.evidenceId} not found for goal ${i.id}`);
+    const out = await reader.read(row, { operator: true });
+    if ('refused' in out) {
+      switch (out.refused) {
+        case 'purged':
+          throw new GoalReviewApiError('GONE', 410, 'This evidence was purged.');
+        case 'missing':
+          throw refusal('not_found', 'The evidence bytes are missing.');
+        default:
+          // `hash_mismatch` (tampered bytes) and `redacted` (cannot happen for an operator read): never served.
+          throw new GoalReviewApiError(
+            'INTERNAL_SERVER_ERROR',
+            500,
+            `The evidence could not be read safely (${out.refused}).`,
+          );
+      }
+    }
+    const cut = out.text.length > EVIDENCE_WIRE_TEXT_CAP;
+    return {
+      mime: row.mime,
+      text: cut ? out.text.slice(0, EVIDENCE_WIRE_TEXT_CAP) : out.text,
+      redacted: row.redacted,
+      truncated: row.truncated || cut,
+    };
+  }
+
+  async reopen(i: { id: string; reason: string }): Promise<{ goal: Goal }> {
+    const { review } = this.deps;
+    const reopen = review.reopen?.bind(review);
+    if (!reopen) {
+      throw new GoalReviewApiError(
+        'SERVICE_UNAVAILABLE',
+        503,
+        'Reopen is not available on this server.',
+      );
+    }
+    const goal = await this.mapped(async () =>
+      reopen({ goalId: i.id, reason: i.reason, actor: WEB_ACTOR, via: 'web' }),
     );
     return { goal };
   }

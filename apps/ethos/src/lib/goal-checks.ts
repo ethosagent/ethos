@@ -51,6 +51,8 @@ export interface GoalReviewCliPort {
   }): Promise<Goal>;
   /** Records the first look at a review, once. */
   markReviewStarted(goalId: string, actor: string): void;
+  /** A completed goal was not done (`GoalReviewService.reopen`); the web evidence page calls it, not the CLI. */
+  reopen?(i: { goalId: string; reason: string; actor: string; via: 'cli' }): Goal | Promise<Goal>;
 }
 
 export type GoalChecksReader = Pick<GoalStore, 'get'> &

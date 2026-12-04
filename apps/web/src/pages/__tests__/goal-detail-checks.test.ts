@@ -67,6 +67,12 @@ vi.mock('../../features/goals/api/verifier', () => ({
   useRejectChecks: mutation,
   useDecideReview: mutation,
   useGoalReview: () => ({ data: undefined, isError: false }),
+  useReopenGoal: mutation,
+}));
+vi.mock('../../features/goals/api/evidence', () => ({
+  useGoalEvidence: () => ({ data: undefined }),
+  useEvidenceBlob: () => null,
+  wasReopened: () => false,
 }));
 vi.mock('../../features/sandboxes/api/queries', () => ({ useSandboxExists: () => false }));
 vi.mock('../../features/goals/components/GoalAskPanel', () => ({ GoalAskPanel: () => null }));
