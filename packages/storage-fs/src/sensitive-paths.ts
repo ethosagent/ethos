@@ -323,6 +323,16 @@ const sqliteFiles = (name: string): string[] => [name, `${name}-wal`, `${name}-s
  * - `initiatives.db` — the initiative ledger (goals, budgets, decisions, spend);
  *   a write could mint budget or rewrite history, a read leaks the personality's
  *   private plans. Pinned by `state-dir-deny.test.ts`.
+ * - `goals.db`, `goals` — the goal store (spec locks, attempts, reviews) and
+ *   `goals/evidence/` (verifier evidence blobs). A turn that could write there
+ *   could rewrite a locked spec or forge evidence a verifier then trusts; READS
+ *   are denied too, since evidence holds the worker's raw command output. Every
+ *   legitimate reader and writer holds compose-time access: `SQLiteGoalStore`
+ *   (extensions/goal-store) opens `goals.db` through `@ethosagent/sqlite` on a
+ *   raw path (`packages/wiring/src/compose-tools.ts`), and `EvidenceStore`
+ *   (extensions/goal-verifier, lands in a later task) is the writer of
+ *   `goals/evidence/`. Pinned by `state-dir-deny.test.ts` ("R3 goals state is
+ *   turn-denied").
  * - `constitution.yaml`, `evolve-config.json`, `allowlist.json`,
  *   `approval-leases.json` — operator policy (verification round F1). The
  *   constitution bounds every personality's tools, budget and mounts;
@@ -378,6 +388,8 @@ const STATE_DIR_DENY_ENTRIES: ReadonlyArray<string> = [
   ...sqliteFiles('memory.db'),
   ...sqliteFiles('share-links.db'),
   ...sqliteFiles('initiatives.db'),
+  ...sqliteFiles('goals.db'),
+  'goals',
   'learning',
   'channels',
   'worlds',
