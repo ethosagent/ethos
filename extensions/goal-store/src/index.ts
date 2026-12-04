@@ -371,6 +371,9 @@ function newEvidenceId(): string {
  * produce identical output, pinned by a test in B2.
  */
 function stableStringify(value: unknown): string {
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new Error('stableStringify: non-finite number is not canonicalisable');
+  }
   if (value === null || typeof value !== 'object') {
     return typeof value === 'string'
       ? JSON.stringify(value.normalize('NFC'))
@@ -549,46 +552,55 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
       ? JSON.stringify(input.acceptanceCriteria)
       : null;
 
-    this.db
-      .prepare(
-        `INSERT INTO goals
+    // Hash first: a spec that cannot be canonicalised must fail before any write.
+    const draftSha256 = input.verifierSpec
+      ? createHash('sha256').update(stableStringify(input.verifierSpec)).digest('hex')
+      : null;
+
+    // One transaction: the goal row and its creator draft land together or not at all.
+    const insert = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO goals
          (id, user_id, personality_id, origin, source_session, title, goal_text,
           acceptance_criteria, status, max_attempts, max_cost_usd, deadline,
           started_at, resume_count, max_tool_calls_per_turn, allow_dangerous_tool_calls, max_recovery_attempts,
           max_identical_tool_calls, verify)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        input.userId,
-        input.personalityId,
-        input.origin,
-        input.sourceSession ?? null,
-        input.title,
-        input.goalText,
-        acceptanceCriteria,
-        'running',
-        input.maxAttempts ?? 3,
-        input.maxCostUsd ?? null,
-        input.deadline ?? null,
-        now,
-        0,
-        input.maxToolCallsPerTurn ?? null,
-        input.allowDangerousToolCalls ? 1 : 0,
-        input.maxRecoveryAttempts ?? null,
-        input.maxIdenticalToolCalls ?? null,
-        input.verify === undefined || input.verify === null ? null : input.verify ? 1 : 0,
-      );
+        )
+        .run(
+          id,
+          input.userId,
+          input.personalityId,
+          input.origin,
+          input.sourceSession ?? null,
+          input.title,
+          input.goalText,
+          acceptanceCriteria,
+          'running',
+          input.maxAttempts ?? 3,
+          input.maxCostUsd ?? null,
+          input.deadline ?? null,
+          now,
+          0,
+          input.maxToolCallsPerTurn ?? null,
+          input.allowDangerousToolCalls ? 1 : 0,
+          input.maxRecoveryAttempts ?? null,
+          input.maxIdenticalToolCalls ?? null,
+          input.verify === undefined || input.verify === null ? null : input.verify ? 1 : 0,
+        );
 
-    if (input.verifierSpec) {
-      this.saveDraft({
-        goalId: id,
-        spec: input.verifierSpec,
-        draftSha256: createHash('sha256').update(stableStringify(input.verifierSpec)).digest('hex'),
-        draftedBy: 'creator',
-        notes: null,
-      });
-    }
+      if (input.verifierSpec && draftSha256) {
+        this.saveDraft({
+          goalId: id,
+          spec: input.verifierSpec,
+          draftSha256,
+          draftedBy: 'creator',
+          notes: null,
+        });
+      }
+    });
+    insert.immediate();
 
     const goal = this.get(id);
     if (!goal) throw new Error(`create: inserted goal ${id} not found`);

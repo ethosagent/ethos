@@ -231,6 +231,30 @@ describe('SQLiteGoalStore — verification store', () => {
     expect(draft?.draftSha256).toBe(createHash('sha256').update(canonical).digest('hex'));
   });
 
+  it('create with verifierSpec is atomic: a failing draft insert leaves no goal', () => {
+    dir = mkdtempSync(join(tmpdir(), 'goal-store-create-'));
+    const path = join(dir, 'goals.db');
+    const store = new SQLiteGoalStore(path);
+    const raw = new Database(path);
+    raw.exec(`CREATE TRIGGER fail_draft BEFORE INSERT ON goal_check_drafts
+      BEGIN SELECT RAISE(ABORT, 'injected draft failure'); END;`);
+    expect(() => newGoal(store, { verifierSpec: spec })).toThrow(/injected draft failure/);
+    expect(store.list()).toEqual([]);
+    raw.close();
+    store.close();
+  });
+
+  it('create refuses a non-finite number in verifierSpec and writes nothing', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    expect(() => newGoal(store, { verifierSpec: { ...spec, threshold: Number.NaN } })).toThrow(
+      /non-finite/,
+    );
+    expect(() =>
+      newGoal(store, { verifierSpec: { ...spec, threshold: Number.POSITIVE_INFINITY } }),
+    ).toThrow(/non-finite/);
+    expect(store.list()).toEqual([]);
+  });
+
   it('listLockedGoalIds can restrict to non-terminal goals', () => {
     const store = new SQLiteGoalStore(':memory:');
     const live = newGoal(store);
