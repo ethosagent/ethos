@@ -409,16 +409,53 @@ describe('SQLiteGoalStore — approval park lease', () => {
     expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(true);
     expect(store.resumeAwaitingApproval(goal.id, 'runner-b:1')).toBe(false);
   });
+});
 
-  it('releaseGoal drops only the named owner lease', () => {
+describe('SQLiteGoalStore — atomic approval state', () => {
+  const lockOf = (goalId: string) => ({
+    goalId,
+    payload: { v: 1, goalId, tier: 'T0' } as never,
+    payloadSha256: 'a'.repeat(64),
+    approvedBy: 'u',
+    approvedVia: 'web' as const,
+    tier: 'T0' as const,
+  });
+
+  it('lockChecks with requireStatus refuses, and writes nothing, when the status moved', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.updateStatus(goal.id, 'cancelled');
+    expect(() => store.lockChecks(lockOf(goal.id), { requireStatus: 'awaiting_approval' })).toThrow(
+      /not awaiting_approval|status/,
+    );
+    expect(store.getLock(goal.id)).toBeNull();
+    expect(store.getEvents(goal.id).some((e) => e.eventType === 'checks_locked')).toBe(false);
+
+    store.updateStatus(goal.id, 'awaiting_approval');
+    expect(store.lockChecks(lockOf(goal.id), { requireStatus: 'awaiting_approval' }).goalId).toBe(
+      goal.id,
+    );
+  });
+
+  it('cancelAwaitingApproval cancels only a parked goal', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    expect(store.cancelAwaitingApproval(goal.id)).toBe(false);
+    expect(store.get(goal.id)?.status).toBe('running');
+    store.updateStatus(goal.id, 'awaiting_approval');
+    expect(store.cancelAwaitingApproval(goal.id)).toBe(true);
+    expect(store.get(goal.id)?.status).toBe('cancelled');
+    expect(store.cancelAwaitingApproval(goal.id)).toBe(false);
+  });
+
+  it('parkGoal sets awaiting_approval and drops the lease in one write', () => {
     const store = new SQLiteGoalStore(':memory:');
     const goal = makeGoal(store);
     store.claimGoal(goal.id, 'runner-a:1');
-
-    store.releaseGoal(goal.id, 'runner-b:1');
-    expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(true);
-
-    store.releaseGoal(goal.id, 'runner-a:1');
+    expect(store.parkGoal(goal.id, 'runner-b:1')).toBe(false);
+    expect(store.get(goal.id)?.status).toBe('running');
+    expect(store.parkGoal(goal.id, 'runner-a:1')).toBe(true);
+    expect(store.get(goal.id)?.status).toBe('awaiting_approval');
     expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(false);
   });
 });

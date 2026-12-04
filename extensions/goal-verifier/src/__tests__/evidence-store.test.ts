@@ -360,3 +360,69 @@ describe('EvidenceStore hardening', () => {
     expect(rows.all.find((r) => r.id === row.id)?.purgedAt).toBe(10_000);
   });
 });
+
+describe('EvidenceStore.putLockedFile', () => {
+  const lockedText = 'const KEY = "AKIAIOSFODNN7EXAMPLE";\nexpect(1).toBe(1);\n';
+  const lockedSha = sha256Hex(lockedText);
+
+  it('P12 stores the raw bytes unredacted, as a baseline row a non-operator cannot read', async () => {
+    const { store, cas } = setup();
+    const row = await store.putLockedFile({
+      goalId: 'g1',
+      path: 'tests/a.test.ts',
+      text: lockedText,
+      sha256: lockedSha,
+    });
+    expect(row).toMatchObject({
+      kind: 'baseline',
+      producer: 'runner',
+      redacted: true,
+      truncated: false,
+      contentSha256: lockedSha,
+    });
+    expect(cas.blobs.get(lockedSha)).toBe(lockedText);
+    expect(await store.read(row, { operator: false })).toEqual({ refused: 'redacted' });
+    expect(await store.read(row, { operator: true })).toEqual({ text: lockedText });
+  });
+
+  it('refuses bytes that do not hash to the lock sha', async () => {
+    const { store, cas } = setup();
+    await expect(
+      store.putLockedFile({ goalId: 'g1', path: 'a', text: 'other', sha256: lockedSha }),
+    ).rejects.toMatchObject({ code: 'locked_file_hash_mismatch' });
+    expect(cas.blobs.size).toBe(0);
+  });
+
+  it('refuses a file over the blob cap instead of truncating it', async () => {
+    const { store } = setup();
+    const big = 'x'.repeat(EVIDENCE_BLOB_CAP + 1);
+    await expect(
+      store.putLockedFile({ goalId: 'g1', path: 'a', text: big, sha256: sha256Hex(big) }),
+    ).rejects.toMatchObject({ code: 'locked_file_too_large' });
+  });
+
+  it('refuses, never stubs, once the goal cap is reached; parallel puts reserve atomically', async () => {
+    const { store } = setup();
+    const chunk = 'y'.repeat(EVIDENCE_BLOB_CAP - 10);
+    const texts = Array.from({ length: 40 }, (_, i) => `${i}${chunk}`);
+    const results = await Promise.allSettled(
+      texts.map((text, i) =>
+        store.putLockedFile({ goalId: 'g1', path: `f${i}`, text, sha256: sha256Hex(text) }),
+      ),
+    );
+    const ok = results.filter((r) => r.status === 'fulfilled').length;
+    const refused = results.filter(
+      (r) => r.status === 'rejected' && r.reason?.code === 'goal_cap_reached',
+    ).length;
+    expect(ok).toBe(Math.floor(EVIDENCE_GOAL_CAP / (EVIDENCE_BLOB_CAP - 9)));
+    expect(ok + refused).toBe(40);
+  });
+
+  it('prune never removes a locked file', async () => {
+    const { store, cas, setNow } = setup();
+    await store.putLockedFile({ goalId: 'g1', path: 'a', text: lockedText, sha256: lockedSha });
+    setNow(10_000_000);
+    await store.prune({ goalIds: ['g1'], olderThanMs: 1 });
+    expect(cas.blobs.has(lockedSha)).toBe(true);
+  });
+});

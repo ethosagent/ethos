@@ -30,7 +30,12 @@ const GOOD = {
   threshold: 0.8,
 };
 
-function setup(mode: GoalVerifierMode = 'optional', status = 'planning', locked = false) {
+function setup(
+  mode: GoalVerifierMode = 'optional',
+  status = 'planning',
+  locked = false,
+  creatorDraft = false,
+) {
   const drafts: GoalCheckDraft[] = [];
   const saveDraft = (input: Omit<GoalCheckDraft, 'rev' | 'createdAt'>): GoalCheckDraft => {
     const d: GoalCheckDraft = { ...input, rev: drafts.length + 1, createdAt: 1 };
@@ -40,6 +45,10 @@ function setup(mode: GoalVerifierMode = 'optional', status = 'planning', locked 
   const verification = {
     saveDraft,
     getLock: () => (locked ? ({ goalId: 'g1' } as unknown) : null),
+    latestDraft: () =>
+      creatorDraft
+        ? ({ goalId: 'g1', rev: 1, draftedBy: 'creator' } as unknown)
+        : (drafts[drafts.length - 1] ?? null),
   } as unknown as GoalVerificationStore;
   const goals = {
     get: (id: string) => (id === 'g1' ? { id, status } : null),
@@ -201,6 +210,21 @@ describe('goal_propose_checks', () => {
     expect(res).toMatchObject({ ok: false, code: 'not_available' });
     if (!res.ok) expect(res.error).toContain('checks already locked');
     expect(drafts).toHaveLength(0);
+  });
+
+  it('refuses when the creator supplied the checks, so their draft stays the latest', async () => {
+    const { tool, drafts } = setup('optional', 'planning', false, true);
+    const res = await tool.execute(GOOD, ctx('goal:g1:plan'));
+    expect(res).toMatchObject({ ok: false, code: 'not_available' });
+    if (!res.ok) expect(res.error).toContain('creator supplied the checks');
+    expect(drafts).toHaveLength(0);
+  });
+
+  it('an agent draft does not stop a later agent draft', async () => {
+    const { tool, drafts } = setup();
+    expect((await tool.execute(GOOD, ctx('goal:g1:plan'))).ok).toBe(true);
+    expect((await tool.execute(GOOD, ctx('goal:g1:plan'))).ok).toBe(true);
+    expect(drafts).toHaveLength(2);
   });
 
   it('required mode: a rubric-only draft warns it cannot auto-complete', async () => {

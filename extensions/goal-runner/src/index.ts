@@ -4,6 +4,7 @@ import { withUsageScope } from '@ethosagent/core';
 import type {
   AcceptanceSpec,
   AgentEvent,
+  ApprovalTier,
   Goal,
   GoalAwaitingHumanPayload,
   GoalCompletedPayload,
@@ -158,8 +159,11 @@ export interface LeasedGoalStore extends GoalStore {
   /** Atomically move an `awaiting_approval` goal to `running` under the lease `owner`.
    *  False when the goal is in any other status (so a second approval resumes nothing). */
   resumeAwaitingApproval(goalId: string, owner: string): boolean;
-  /** Drop `owner`'s lease: the run parked the goal on a person and is no longer executing it. */
-  releaseGoal(goalId: string, owner: string): void;
+  /** The run `owner` parks its goal on a person: `awaiting_approval` and the lease dropped in ONE
+   *  write. False when the goal was cancelled or another run holds it. */
+  parkGoal(goalId: string, owner: string): boolean;
+  /** Cancel a goal only while it is `awaiting_approval`; false for any other status. */
+  cancelAwaitingApproval(goalId: string): boolean;
   /** Refresh `owner`'s heartbeat. False — and nothing written — when the goal was
    *  cancelled (by anyone) or another run holds its lease: the run must stop. */
   heartbeatGoal(goalId: string, owner: string): boolean;
@@ -574,7 +578,12 @@ export class GoalRunner {
       if (!planned) return;
       // Reload so the plan just persisted flows into the attempt prompt.
       const withPlan = this.store.get(goal.id) ?? goal;
-      if (this.verifier && this.parkIfApprovalOwed(withPlan, controller, this.verifier)) return;
+      if (this.verifier) {
+        const next = await this.afterPlan(withPlan, controller, this.verifier);
+        if (next === 'stop') return;
+        await this.runAttemptLoop(next, controller, 1, this.renderGoalPrompt(next));
+        return;
+      }
       await this.runAttemptLoop(withPlan, controller, 1, this.renderGoalPrompt(withPlan));
       return;
     }
@@ -582,48 +591,64 @@ export class GoalRunner {
   }
 
   /**
-   * Verifier-first goals: after a successful plan, ask the port whether the drafted checks need a
-   * person's approval. True means the goal was parked in `awaiting_approval` (or the run ended
-   * because it was stopped) and the caller must not start attempt 1. A skip is recorded as
-   * `checks_drafted { skipped }`, except `mode_off`, which records nothing so a goal with the
-   * verifier off keeps today's exact event sequence.
+   * Verifier-first goals: after a successful plan, act on the port's decision. Returns the goal to run
+   * attempt 1 for, or 'stop' when the goal was parked (or the run ended). A skip is recorded as
+   * `checks_drafted { skipped }`; a skip with no reason records nothing, so a goal with the verifier
+   * off keeps today's exact event sequence. An `auto_approve` locks and baselines without ever
+   * entering `awaiting_approval`; if the lock is refused or throws, the goal parks for a person.
    */
-  private parkIfApprovalOwed(
+  private async afterPlan(
     goal: Goal,
     controller: RunController,
     verifier: GoalVerifierPort,
-  ): boolean {
+  ): Promise<Goal | 'stop'> {
     const decision = verifier.needsApproval(goal);
-    if (!decision.park) {
-      if (decision.skipReason && decision.skipReason !== 'mode_off') {
-        this.store.appendEvent(goal.id, 'checks_drafted', { skipped: decision.skipReason });
+    if (decision.outcome === 'skip') {
+      if (decision.reason) {
+        this.store.appendEvent(goal.id, 'checks_drafted', { skipped: decision.reason });
       }
-      return false;
+      return goal;
     }
-    if (this.setStatus(controller, goal.id, 'awaiting_approval')) {
+    if (decision.outcome === 'auto_approve') {
+      let locked = false;
+      try {
+        locked = await verifier.autoLock(goal);
+      } catch (err) {
+        this.store.appendEvent(goal.id, 'error', {
+          error: err instanceof Error ? err.message : String(err),
+          code: 'auto_approve_failed',
+        });
+      }
+      if (locked) {
+        if (!(await this.captureBaseline(goal, controller, verifier))) return 'stop';
+        return this.store.get(goal.id) ?? goal;
+      }
+      this.parkGoal(goal, controller, {});
+      return 'stop';
+    }
+    this.parkGoal(goal, controller, decision);
+    return 'stop';
+  }
+
+  /** Park the goal on a person: one store write for status + lease, then the hook, once. */
+  private parkGoal(
+    goal: Goal,
+    controller: RunController,
+    info: { tier?: ApprovalTier; reason?: string },
+  ): void {
+    if (this.store.parkGoal(goal.id, controller.lease)) {
+      this.ws.statusWritten(goal.id, 'awaiting_approval', undefined, this.shuttingDown);
       this.store.appendEvent(goal.id, 'checks_drafted', {
         awaiting: true,
-        ...(decision.tier ? { tier: decision.tier } : {}),
+        ...(info.tier ? { tier: info.tier } : {}),
       });
-      // The run ends here: nothing executes the goal until a person approves, and a lease with no
-      // heartbeat behind it would only look like an orphan.
-      this.store.releaseGoal(goal.id, controller.lease);
-      const reason = decision.reason ?? 'Drafted checks need approval before the goal runs';
-      if (this.hooks) {
-        const payload: GoalAwaitingHumanPayload = {
-          goalId: goal.id,
-          title: goal.title,
-          origin: goal.origin,
-          personalityId: goal.personalityId,
-          kind: 'approve_checks',
-          reason,
-          ...(decision.tier ? { tier: decision.tier } : {}),
-        };
-        void this.hooks.fireVoid('goal_awaiting_human', payload);
-      }
+      this.fireGoalAwaitingHuman(goal, {
+        kind: 'approve_checks',
+        reason: info.reason ?? 'Drafted checks need approval before the goal runs',
+        ...(info.tier ? { tier: info.tier } : {}),
+      });
     }
     this.release(goal.id, controller);
-    return true;
   }
 
   /**
@@ -649,22 +674,43 @@ export class GoalRunner {
     return true;
   }
 
-  private async baselineThenRun(goal: Goal, controller: RunController): Promise<void> {
-    if (this.verifier) {
-      try {
-        await this.verifier.captureBaseline(goal);
-      } catch (err) {
-        if (this.endIfStopped(goal.id, controller)) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        this.store.appendEvent(goal.id, 'error', { error: msg, code: 'baseline_failed' });
-        const errorText = `Baseline capture failed: ${msg}`;
-        if (this.setStatus(controller, goal.id, 'failed', { errorText })) {
-          this.fireGoalFailed(goal, errorText, '');
-        }
-        this.release(goal.id, controller);
-        return;
+  /**
+   * The only way a parked goal is rejected. `runUnverified` resumes it with no lock; otherwise it is
+   * cancelled. Both are conditional on the goal still being `awaiting_approval`, so false means
+   * nothing changed (it was approved, cancelled or already resumed by someone else).
+   */
+  async rejectAwaitingApproval(goalId: string, opts: { runUnverified: boolean }): Promise<boolean> {
+    if (opts.runUnverified) return this.resumeAfterApproval(goalId);
+    if (!this.store.cancelAwaitingApproval(goalId)) return false;
+    this.ws.parked(goalId, 'cancelled');
+    return true;
+  }
+
+  /** Capture the baseline once; false when it failed and the goal was finalized (or stopped). */
+  private async captureBaseline(
+    goal: Goal,
+    controller: RunController,
+    verifier: GoalVerifierPort | undefined,
+  ): Promise<boolean> {
+    if (!verifier) return true;
+    try {
+      await verifier.captureBaseline(goal);
+      return true;
+    } catch (err) {
+      if (this.endIfStopped(goal.id, controller)) return false;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.store.appendEvent(goal.id, 'error', { error: msg, code: 'baseline_failed' });
+      const errorText = `Baseline capture failed: ${msg}`;
+      if (this.setStatus(controller, goal.id, 'failed', { errorText })) {
+        this.fireGoalFailed(goal, errorText, '');
       }
+      this.release(goal.id, controller);
+      return false;
     }
+  }
+
+  private async baselineThenRun(goal: Goal, controller: RunController): Promise<void> {
+    if (!(await this.captureBaseline(goal, controller, this.verifier))) return;
     if (this.stoppedByShutdown(controller)) {
       this.interruptForShutdown(goal.id, controller, '');
       return;
@@ -823,8 +869,8 @@ export class GoalRunner {
       base += `\n\n## Plan\n${goal.planMd}`;
     }
     // Last, after the static prefix. The lock is write-once, so this text is fixed for the goal.
-    const approved = this.verifier?.approvedCheckDescriptions?.(goal);
-    if (approved && approved.length > 0) {
+    const approved = this.verifier?.approvedCheckDescriptions(goal) ?? [];
+    if (approved.length > 0) {
       base += `\n\n## Verified checks\n${approved.map((d) => `- ${d}`).join('\n')}\n${VERIFIED_CHECKS_NOTE}`;
     }
     return base;
@@ -1667,6 +1713,21 @@ export class GoalRunner {
     });
     if (verdict.handled) return { rejected: true, reason: verdict.reason };
     return { rejected: false };
+  }
+
+  private fireGoalAwaitingHuman(
+    goal: Goal,
+    info: Pick<GoalAwaitingHumanPayload, 'kind' | 'reason' | 'tier'>,
+  ): void {
+    if (!this.hooks) return;
+    const payload: GoalAwaitingHumanPayload = {
+      goalId: goal.id,
+      title: goal.title,
+      origin: goal.origin,
+      personalityId: goal.personalityId,
+      ...info,
+    };
+    void this.hooks.fireVoid('goal_awaiting_human', payload);
   }
 
   private fireGoalNeedsClarification(goalId: string, reason: string): void {

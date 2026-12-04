@@ -9,22 +9,30 @@
 //   - T2 specs need an operator ................................. `approveDraft`; pinned by the R5 T2 test.
 //   - a weak spec needs an explicit acknowledgement ............. `approveDraft`; pinned by "weak spec
 //       needs acknowledge".
-//   - approval acts on a goal that is still parked .............. `approveDraft` / `rejectDraft` check
-//       `awaiting_approval`, and the resume itself is the atomic claim
-//       `LeasedGoalStore.resumeAwaitingApproval`; a reject that raced an approve cannot lock a goal
-//       that already runs (the status is re-read right before `lockChecks`).
-//   - the lock is written once ................................... `SQLiteGoalStore.lockChecks`.
-//   - an auto-approval says it weakened approval ................. `autoApprove` writes the review
-//       note and a `review_decided` event; pinned by "autoApprove t0 records auto_t0 and an audit note".
+//   - the lock is written once, and only for a still-parked goal . `SQLiteGoalStore.lockChecks` (INSERT only,
+//       `requireStatus: 'awaiting_approval'` checked in the same IMMEDIATE transaction); pinned by "a cancel
+//       that lands after the re-check is caught inside the lock transaction" and "two concurrent approvals".
+//   - the built lock is the draft the approver saw, hash-true ..... `lockDraft` (`lock_mismatch`): the payload hash,
+//       the payload spec hash vs `draftSha256`, and `built.files` vs `payload.lockedFiles` (path and sha256);
+//       pinned by the "lock integrity" tests.
+//   - locked-file bytes are the raw bytes the lock hashed ......... `EvidenceStore.putLockedFile` (called only after
+//       every re-check passed, so a refused approval stores nothing); pinned there and by "approves the shown draft".
+//   - a half-finished approval can be finished .................... `approveDraft` on a goal that already has a lock
+//       only resumes it; pinned by "a failed resume leaves the lock; approving again resumes".
+//   - the run is never started from a stale view .................. only `GoalRunner.rejectAwaitingApproval` /
+//       `resumeAfterApproval` (each one conditional UPDATE) change a parked goal's status.
+//   - every approval is audited before the goal runs ............ `lockDraft` writes the review row and a
+//       `review_decided` event (an auto_t0 one says it weakened approval); pinned by "approves the shown draft"
+//       and "autoApprove t0 records auto_t0 and an audit note".
+//   - auto_t0 approves only a strong T0 agent draft ................ `evaluateApproval`; pinned by "auto_t0 never
+//       approves T1, T2 or a weak draft".
 //
 // Limitations (no enforcer; do not read the guarantees above as stronger):
-//   - Across processes the status re-check before `lockChecks` and `lockChecks` itself are two
-//     statements, not one transaction. The window is closed in-process (both run in one tick) but not
-//     against a second process rejecting at that exact moment.
-//   - Locked-file bytes go through `EvidenceStore.put`, which redacts secrets. A file that contains
-//     a secret-shaped string is stored altered, so its CAS hash differs from `lockedFiles[].sha256`
-//     and staging (D3) will report a lock violation for it. Binary files are refused by `put`.
-//   - `decideReview` (needs_review) and `reopen` land with the review flow (Task E2); they are not here.
+//   - Locked files are put into the CAS before `lockChecks`; a crash in between leaves `baseline` rows for
+//     a goal with no lock (harmless: `prune` keeps them, the next approval stores the same content-addressed blobs).
+//   - A card id carries 12 hex chars of the draft hash; the full hash is compared only for web/CLI approvals.
+//   - `decideReview` (needs_review) lands with the review flow (Task E2); it is not here.
+
 import type {
   ApprovalDecisionEvent,
   ApprovalTier,
@@ -32,17 +40,26 @@ import type {
   GoalCheckDraft,
   GoalCheckLock,
   GoalReviewVia,
+  GoalStatus,
   GoalStore,
   GoalVerificationStore,
   LockPayload,
 } from '@ethosagent/types';
+import { canonicalJson, sha256Hex } from './canonical';
 import type { EvidenceStore } from './evidence-store';
 import { checkStrength } from './spec';
 import { classifyTier } from './tier';
 
-export type ReviewErrorCode = 'conflict' | 'weak_spec' | 'forbidden' | 'not_found' | 'bad_state';
+export type ReviewErrorCode =
+  | 'conflict'
+  | 'weak_spec'
+  | 'forbidden'
+  | 'not_found'
+  | 'bad_state'
+  | 'lock_mismatch'
+  | 'resume_failed';
 
-/** Base of the typed refusals below; carries a stable `code` for the surfaces to map to a status. */
+/** Every refusal of this service. Surfaces map `code` to a status (web 409/403/422, CLI exit code). */
 export class ReviewServiceError extends Error {
   constructor(
     readonly code: ReviewErrorCode,
@@ -53,44 +70,30 @@ export class ReviewServiceError extends Error {
   }
 }
 
-/** The approver saw a draft that is no longer the latest (R4). */
-export class ConflictError extends ReviewServiceError {
-  constructor(message: string) {
-    super('conflict', message);
-    this.name = 'ConflictError';
-  }
-}
-
-/** A spec with no strong check was approved without the acknowledgement. */
-export class WeakSpecError extends ReviewServiceError {
-  constructor(message = 'the spec has no strong check; acknowledge the weak spec to approve it') {
-    super('weak_spec', message);
-    this.name = 'WeakSpecError';
-  }
-}
-
-/** The actor may not approve this draft (tier or channel binding). */
-export class ForbiddenError extends ReviewServiceError {
-  constructor(message: string) {
-    super('forbidden', message);
-    this.name = 'ForbiddenError';
-  }
-}
-
 export interface BuiltLock {
   payload: LockPayload;
   sha256: string;
   /**
-   * The bytes of each locked file, read from the workspace through the sandbox's `readFiles`.
-   * Each one is put into the evidence CAS (kind `baseline`) so prune can never delete it.
+   * The bytes of each locked file, read from the workspace through the sandbox's `readFiles`. They
+   * must be exactly `payload.lockedFiles`: same paths, each hashing to its `sha256`.
    */
-  files?: ReadonlyArray<{ path: string; text: string }>;
+  files: ReadonlyArray<{ path: string; text: string }>;
 }
 
+/** The store as this service needs it: `lockChecks` takes the status it requires, atomically. */
+export type ReviewStore = GoalStore &
+  Omit<GoalVerificationStore, 'lockChecks'> & {
+    lockChecks(
+      lock: Omit<GoalCheckLock, 'approvedAt'>,
+      opts?: { requireStatus?: GoalStatus },
+    ): GoalCheckLock;
+  };
+
 export interface GoalReviewServiceDeps {
-  store: GoalStore & GoalVerificationStore;
+  store: ReviewStore;
   runner: {
     resumeAfterApproval(id: string): Promise<boolean>;
+    rejectAwaitingApproval(id: string, opts: { runUnverified: boolean }): Promise<boolean>;
     resume(id: string): Promise<boolean>;
     steer(id: string, m: string): boolean;
   };
@@ -98,9 +101,6 @@ export interface GoalReviewServiceDeps {
   buildLock: (goal: Goal, draft: GoalCheckDraft) => Promise<BuiltLock>;
   channelApprovers: (platform: string) => ReadonlySet<string>;
   autoApprove: 'never' | 't0';
-  now?: () => number;
-  /** Receives a failure of the fire-and-forget resume that `rejectDraft` starts. */
-  onError?: (err: unknown) => void;
 }
 
 export interface ApproveDraftInput {
@@ -114,18 +114,52 @@ export interface ApproveDraftInput {
   platform?: string;
 }
 
-const CARD_PREFIX = 'goal-checks:';
+export interface ApprovalEvaluation {
+  tier: ApprovalTier;
+  /** At least one strong check. */
+  strong: boolean;
+  /**
+   * Who must approve: `creator` (its author, T0/T1), `auto` (nobody: `autoApprove: 't0'` on a strong
+   * T0 agent draft) or `person`.
+   */
+  needs: 'person' | 'auto' | 'creator';
+}
 
-function hasStrongCheck(draft: GoalCheckDraft): boolean {
-  return draft.spec.checks.some((c) => checkStrength(c) === 'strong');
+/**
+ * The one place that decides who may approve a draft. Pure; `needsApproval`, `autoLock` and
+ * `approveDraft` all read it. Pinned by "evaluateApproval decides who may approve" and the autoLock tests.
+ */
+export function evaluateApproval(
+  draft: Pick<GoalCheckDraft, 'spec' | 'draftedBy'>,
+  autoApprove: 'never' | 't0',
+): ApprovalEvaluation {
+  const tier = classifyTier(draft.spec);
+  const strong = draft.spec.checks.some((c) => checkStrength(c) === 'strong');
+  if (draft.draftedBy === 'creator' && tier !== 'T2') return { tier, strong, needs: 'creator' };
+  if (autoApprove === 't0' && draft.draftedBy === 'agent' && tier === 'T0' && strong) {
+    return { tier, strong, needs: 'auto' };
+  }
+  return { tier, strong, needs: 'person' };
+}
+
+const CARD_PREFIX = 'goal-checks:';
+const SHA_PREFIX_LEN = 12;
+
+function sameDraft(a: GoalCheckDraft, b: { rev: number; draftSha256: string }): boolean {
+  return a.rev === b.rev && a.draftSha256 === b.draftSha256;
+}
+
+interface LockMeta {
+  actor: string;
+  via: GoalReviewVia;
+  note: string;
+  /** Status the goal must still have when the lock is written; undefined for an unparked auto-lock. */
+  requireStatus?: GoalStatus;
+  autoApprove?: 't0';
 }
 
 export class GoalReviewService {
   constructor(private readonly deps: GoalReviewServiceDeps) {}
-
-  private now(): number {
-    return (this.deps.now ?? Date.now)();
-  }
 
   private parked(goalId: string): Goal {
     const goal = this.deps.store.get(goalId);
@@ -147,161 +181,245 @@ export class GoalReviewService {
 
   /** Approve the drafted checks the approver saw, lock them, and resume the goal. */
   async approveDraft(i: ApproveDraftInput): Promise<GoalCheckLock> {
-    return this.approve(i, { note: '' });
-  }
-
-  private async approve(
-    i: Omit<ApproveDraftInput, 'via'> & { via: GoalReviewVia },
-    opts: { note: string },
-  ): Promise<GoalCheckLock> {
-    const { store } = this.deps;
     const goal = this.parked(i.goalId);
     const draft = this.latestDraft(i.goalId);
     // R4: the approver approves the draft they were shown, nothing newer.
-    if (draft.rev !== i.rev || draft.draftSha256 !== i.draftSha256) {
-      throw new ConflictError(
+    if (!sameDraft(draft, i)) {
+      throw new ReviewServiceError(
+        'conflict',
         `draft changed: latest is rev ${draft.rev}, the approval was for rev ${i.rev}`,
       );
     }
-    const tier: ApprovalTier = classifyTier(draft.spec);
+    const evaluation = evaluateApproval(draft, this.deps.autoApprove);
+    this.checkActor(i, evaluation);
 
+    // A previous approval locked the goal but could not resume it: finish that, never lock twice.
+    const existing = this.deps.store.getLock(goal.id);
+    const lock =
+      existing ??
+      (await this.lockDraft(goal, draft, evaluation, {
+        actor: i.actor,
+        via: i.via,
+        note: '',
+        requireStatus: 'awaiting_approval',
+      }));
+    if (existing && sha256Hex(canonicalJson(existing.payload.spec)) !== draft.draftSha256) {
+      throw new ReviewServiceError(
+        'lock_mismatch',
+        'the existing lock is not for the latest draft',
+      );
+    }
+    if (!(await this.deps.runner.resumeAfterApproval(goal.id))) {
+      throw new ReviewServiceError(
+        'resume_failed',
+        'the checks are locked but the goal could not be resumed; approve again to retry',
+      );
+    }
+    return lock;
+  }
+
+  private checkActor(i: ApproveDraftInput, evaluation: ApprovalEvaluation): void {
     if (i.via === 'channel') {
       // R5: a card is never enough for T2, whoever clicks it.
-      if (tier === 'T2') {
-        throw new ForbiddenError('T2 checks cannot be approved from a channel; use the web or CLI');
+      if (evaluation.tier === 'T2') {
+        throw new ReviewServiceError(
+          'forbidden',
+          'T2 checks cannot be approved from a channel; use the web or CLI',
+        );
       }
       const approvers = i.platform ? this.deps.channelApprovers(i.platform) : new Set<string>();
       if (!approvers.has(i.actor)) {
-        throw new ForbiddenError(
+        throw new ReviewServiceError(
+          'forbidden',
           `${i.actor} is not a configured approver${i.platform ? ` on ${i.platform}` : ''}`,
         );
       }
     }
-    if (tier === 'T2' && !i.operator) {
-      throw new ForbiddenError('T2 checks need an operator to approve them');
+    if (evaluation.tier === 'T2' && !i.operator) {
+      throw new ReviewServiceError('forbidden', 'T2 checks need an operator to approve them');
     }
-    if (!hasStrongCheck(draft) && !i.acknowledgeWeak) throw new WeakSpecError();
-
-    const built = await this.deps.buildLock(goal, draft);
-    if (built.payload.tier !== tier || built.payload.goalId !== goal.id) {
-      throw new ConflictError('the built lock does not match the draft');
+    if (!evaluation.strong && !i.acknowledgeWeak) {
+      throw new ReviewServiceError(
+        'weak_spec',
+        'the spec has no strong check; acknowledge the weak spec to approve it',
+      );
     }
-    for (const file of built.files ?? []) {
-      await this.deps.evidence.put({
-        goalId: goal.id,
-        attemptN: null,
-        criterionId: null,
-        kind: 'baseline',
-        producer: 'runner',
-        mime: 'text/plain',
-        text: file.text,
-      });
-    }
-
-    // Building the lock awaited the workspace: the draft may have moved, or the goal been rejected.
-    const after = this.latestDraft(i.goalId);
-    if (after.rev !== draft.rev || after.draftSha256 !== draft.draftSha256) {
-      throw new ConflictError(`draft changed while locking: latest is now rev ${after.rev}`);
-    }
-    this.parked(i.goalId);
-
-    const lock = store.lockChecks({
-      goalId: goal.id,
-      payload: built.payload,
-      payloadSha256: built.sha256,
-      approvedBy: i.actor,
-      approvedVia: i.via,
-      tier,
-    });
-    store.recordReview(goal.id, null, {
-      kind: 'approve_checks',
-      note: opts.note,
-      decidedBy: i.actor,
-      via: i.via,
-    });
-    await this.deps.runner.resumeAfterApproval(goal.id);
-    return lock;
   }
 
   /**
-   * Approve without a human click, where the rules allow it: a creator-authored draft (T0 or T1)
-   * is approved by its author (`via: 'creator'`); an agent draft is approved only under
-   * `autoApprove: 't0'`, only at T0 and only when it has a strong check. Returns null when the
-   * goal must wait for a person. T2 never auto-approves.
+   * Build, verify and write the lock, then audit it. Order matters: everything that can refuse runs
+   * before the first byte is stored, and the review row and `review_decided` event exist before the
+   * goal runs.
    */
-  async autoApprove(goalId: string): Promise<GoalCheckLock | null> {
-    const goal = this.deps.store.get(goalId);
-    if (goal?.status !== 'awaiting_approval') return null;
-    const draft = this.deps.store.latestDraft(goalId);
-    if (!draft) return null;
-    const tier = classifyTier(draft.spec);
-    if (tier === 'T2') return null;
+  private async lockDraft(
+    goal: Goal,
+    draft: GoalCheckDraft,
+    evaluation: ApprovalEvaluation,
+    meta: LockMeta,
+  ): Promise<GoalCheckLock> {
+    const { store, evidence } = this.deps;
+    const built = await this.deps.buildLock(goal, draft);
+    this.verifyBuilt(built, goal, draft, evaluation);
 
-    if (draft.draftedBy === 'creator') {
-      // The author wrote these checks and asked for them: authoring is the acknowledgement.
-      return this.approve(
-        {
-          goalId,
-          rev: draft.rev,
-          draftSha256: draft.draftSha256,
-          actor: goal.userId,
-          via: 'creator',
-          operator: false,
-          acknowledgeWeak: true,
-        },
-        { note: 'creator-authored checks, approved at creation' },
+    // Building the lock awaited the workspace: the draft may have moved, or the goal been rejected.
+    const after = this.latestDraft(goal.id);
+    if (!sameDraft(after, draft)) {
+      throw new ReviewServiceError(
+        'conflict',
+        `draft changed while locking: latest is now rev ${after.rev}`,
       );
     }
-    if (this.deps.autoApprove === 't0' && tier === 'T0' && hasStrongCheck(draft)) {
-      const note =
-        'auto-approved: goals.verifier.autoApprove=t0 weakened approval for this goal; no person reviewed the drafted checks';
-      const lock = await this.approve(
+    if (meta.requireStatus) {
+      const status = store.get(goal.id)?.status;
+      if (status !== meta.requireStatus) {
+        throw new ReviewServiceError(
+          'bad_state',
+          `goal ${goal.id} is ${status}, not ${meta.requireStatus}`,
+        );
+      }
+    }
+
+    await Promise.all(
+      built.payload.lockedFiles.map((f, n) =>
+        evidence.putLockedFile({
+          goalId: goal.id,
+          path: f.path,
+          text: built.files[n]?.text ?? '',
+          sha256: f.sha256,
+        }),
+      ),
+    );
+
+    let lock: GoalCheckLock;
+    try {
+      lock = store.lockChecks(
         {
-          goalId,
-          rev: draft.rev,
-          draftSha256: draft.draftSha256,
-          actor: 'auto_t0',
-          via: 'auto_t0',
-          operator: false,
-          acknowledgeWeak: false,
+          goalId: goal.id,
+          payload: built.payload,
+          payloadSha256: built.sha256,
+          approvedBy: meta.actor,
+          approvedVia: meta.via,
+          tier: evaluation.tier,
         },
-        { note },
+        meta.requireStatus ? { requireStatus: meta.requireStatus } : undefined,
       );
-      this.deps.store.appendEvent(goalId, 'review_decided', {
-        kind: 'approve_checks',
+    } catch (err) {
+      if (err instanceof Error && err.name === 'GoalAlreadyLockedError') {
+        throw new ReviewServiceError('conflict', 'the checks were locked by another approval');
+      }
+      if (err instanceof Error && 'code' in err && err.code === 'goal_status_changed') {
+        throw new ReviewServiceError('bad_state', err.message);
+      }
+      throw err;
+    }
+    store.recordReview(goal.id, null, {
+      kind: 'approve_checks',
+      note: meta.note,
+      decidedBy: meta.actor,
+      via: meta.via,
+    });
+    store.appendEvent(goal.id, 'review_decided', {
+      kind: 'approve_checks',
+      via: meta.via,
+      actor: meta.actor,
+      tier: evaluation.tier,
+      ...(meta.autoApprove ? { autoApprove: meta.autoApprove } : {}),
+      ...(meta.note ? { note: meta.note } : {}),
+    });
+    return lock;
+  }
+
+  /** The lock is only as good as what built it: refuse any payload that is not the draft the approver saw. */
+  private verifyBuilt(
+    built: BuiltLock,
+    goal: Goal,
+    draft: GoalCheckDraft,
+    evaluation: ApprovalEvaluation,
+  ): void {
+    const refuse = (why: string): never => {
+      throw new ReviewServiceError('lock_mismatch', `the built lock is not valid: ${why}`);
+    };
+    const { payload } = built;
+    if (payload.goalId !== goal.id) refuse('it is for another goal');
+    if (payload.tier !== evaluation.tier) refuse('its tier differs from the draft');
+    if (sha256Hex(canonicalJson(payload)) !== built.sha256) refuse('its hash does not match');
+    if (sha256Hex(canonicalJson(payload.spec)) !== draft.draftSha256) {
+      refuse('its spec is not the approved draft');
+    }
+    const want = payload.lockedFiles;
+    if (
+      built.files.length !== want.length ||
+      want.some(
+        (f, n) =>
+          built.files[n]?.path !== f.path || sha256Hex(built.files[n]?.text ?? '') !== f.sha256,
+      )
+    ) {
+      refuse('its files are not payload.lockedFiles (path and sha256)');
+    }
+  }
+
+  /**
+   * Lock the latest draft without a human step, where `evaluateApproval` allows it: a creator-authored
+   * draft (T0/T1, `via: 'creator'`) or a strong T0 agent draft under `autoApprove: 't0'`. The goal is
+   * never parked and not resumed here; the runner carries on to attempt 1. False when a person must
+   * decide; errors propagate (the runner then parks the goal).
+   */
+  async autoLock(goalId: string): Promise<boolean> {
+    const { store } = this.deps;
+    const goal = store.get(goalId);
+    const draft = store.latestDraft(goalId);
+    if (!goal || !draft) return false;
+    if (store.getLock(goalId)) return true;
+    const evaluation = evaluateApproval(draft, this.deps.autoApprove);
+    if (evaluation.needs === 'person') return false;
+
+    if (evaluation.needs === 'creator') {
+      // The author wrote these checks and asked for them: authoring is the acknowledgement.
+      await this.lockDraft(goal, draft, evaluation, {
+        actor: goal.userId,
+        via: 'creator',
+        note: `creator-authored checks, approved at creation${
+          evaluation.strong ? '' : '; weak spec auto-acknowledged by authoring'
+        }`,
+      });
+    } else {
+      await this.lockDraft(goal, draft, evaluation, {
+        actor: 'auto_t0',
         via: 'auto_t0',
         autoApprove: 't0',
-        note,
+        note: 'auto-approved: goals.verifier.autoApprove=t0 weakened approval for this goal; no person reviewed the drafted checks',
       });
-      return lock;
     }
-    return null;
+    return true;
   }
 
   /**
    * Reject the drafted checks. `runUnverified` resumes the goal without a lock (it completes
-   * `unverified`); otherwise the goal is cancelled.
+   * `unverified`); otherwise the goal is cancelled. The runner does either, conditional on the goal
+   * still being parked; nothing is recorded when it was not.
    */
-  rejectDraft(i: {
+  async rejectDraft(i: {
     goalId: string;
     reason: string;
     runUnverified: boolean;
     actor: string;
     via: 'web' | 'cli' | 'channel';
-  }): Goal {
+  }): Promise<Goal> {
     const { store, runner } = this.deps;
     this.parked(i.goalId);
+    // A locked goal was approved: running it "unverified" would contradict its own lock.
+    if (i.runUnverified && store.getLock(i.goalId)) {
+      throw new ReviewServiceError('bad_state', 'the checks are already locked; approve to resume');
+    }
+    if (!(await runner.rejectAwaitingApproval(i.goalId, { runUnverified: i.runUnverified }))) {
+      throw new ReviewServiceError('bad_state', `goal ${i.goalId} is no longer awaiting approval`);
+    }
     store.recordReview(i.goalId, null, {
       kind: 'reject_checks',
       note: i.reason,
       decidedBy: i.actor,
       via: i.via,
     });
-    if (i.runUnverified) {
-      runner.resumeAfterApproval(i.goalId).catch((err: unknown) => this.deps.onError?.(err));
-    } else {
-      store.updateStatus(i.goalId, 'cancelled', { completedAt: this.now() });
-    }
     const goal = store.get(i.goalId);
     if (!goal) throw new ReviewServiceError('not_found', `goal ${i.goalId} not found`);
     return goal;
@@ -319,13 +437,16 @@ export class GoalReviewService {
     try {
       const draft = this.latestDraft(parsed.goalId);
       if (draft.rev !== parsed.rev || !draft.draftSha256.startsWith(parsed.sha12)) {
-        throw new ConflictError('these checks changed since the card was posted');
+        throw new ReviewServiceError('conflict', 'these checks changed since the card was posted');
       }
       if (event.decision === 'deny') {
         if (!this.deps.channelApprovers(event.platform).has(event.decidedBy)) {
-          throw new ForbiddenError(`${event.decidedBy} is not a configured approver`);
+          throw new ReviewServiceError(
+            'forbidden',
+            `${event.decidedBy} is not a configured approver`,
+          );
         }
-        this.rejectDraft({
+        await this.rejectDraft({
           goalId: parsed.goalId,
           reason: event.note ?? 'rejected from a channel card',
           runUnverified: false,
@@ -350,11 +471,46 @@ export class GoalReviewService {
       throw err;
     }
   }
+
+  /**
+   * A person says a completed goal was not actually done (the false-done signal). Records the
+   * `reopen` review and a `review_decided` event; the goal stays `completed`, because the false-done
+   * rate is reopen events over completed goals. Only a completed goal can be reopened.
+   */
+  reopen(i: {
+    goalId: string;
+    reason: string;
+    actor: string;
+    via?: 'web' | 'cli' | 'channel';
+  }): Goal {
+    const { store } = this.deps;
+    const goal = store.get(i.goalId);
+    if (!goal) throw new ReviewServiceError('not_found', `goal ${i.goalId} not found`);
+    if (goal.status !== 'completed') {
+      throw new ReviewServiceError(
+        'bad_state',
+        `goal ${i.goalId} is ${goal.status}, not completed`,
+      );
+    }
+    store.recordReview(i.goalId, null, {
+      kind: 'reopen',
+      note: i.reason,
+      decidedBy: i.actor,
+      via: i.via ?? 'web',
+    });
+    store.appendEvent(i.goalId, 'review_decided', {
+      kind: 'reopen',
+      actor: i.actor,
+      reason: i.reason,
+      verificationLevel: goal.verificationLevel ?? null,
+    });
+    return goal;
+  }
 }
 
 /** The card id a channel adapter posts: `goal-checks:<goalId>:<rev>:<sha12>`. */
 export function goalChecksCardId(goalId: string, draft: GoalCheckDraft): string {
-  return `${CARD_PREFIX}${goalId}:${draft.rev}:${draft.draftSha256.slice(0, 12)}`;
+  return `${CARD_PREFIX}${goalId}:${draft.rev}:${draft.draftSha256.slice(0, SHA_PREFIX_LEN)}`;
 }
 
 function parseCardId(id: string): { goalId: string; rev: number; sha12: string } | null {
@@ -363,6 +519,6 @@ function parseCardId(id: string): { goalId: string; rev: number; sha12: string }
   if (parts.length !== 3) return null;
   const [goalId, revText, sha12] = parts;
   const rev = Number(revText);
-  if (!goalId || !sha12 || !Number.isInteger(rev) || rev < 1) return null;
+  if (!goalId || sha12?.length !== SHA_PREFIX_LEN || !Number.isInteger(rev) || rev < 1) return null;
   return { goalId, rev, sha12 };
 }

@@ -7,21 +7,22 @@
 
 import type { ApprovalTier, Goal, Verdict, VerificationLevel } from '@ethosagent/types';
 
-export type GoalVerifierSkipReason = 'small' | 'creator' | 'origin' | 'mode_off';
+/** Why a goal skipped the approval step; recorded as `checks_drafted { skipped }`. */
+export type GoalVerifierSkipReason = 'small' | 'creator' | 'origin';
 
-export interface GoalApprovalDecision {
-  /** True: park the goal in `awaiting_approval` after planning. */
-  park: boolean;
-  /**
-   * Why no approval step is owed. `mode_off` records nothing (today's behaviour); every other
-   * reason is written as `checks_drafted { skipped }` so the metric denominator stays clean.
-   */
-  skipReason?: GoalVerifierSkipReason;
-  /** Risk tier of the latest draft, when one exists; carried on `goal_awaiting_human`. */
-  tier?: ApprovalTier;
-  /** Human-readable reason for the park; carried on `goal_awaiting_human`. */
-  reason?: string;
-}
+/**
+ * What the runner does after a successful planning turn.
+ * - `park`: the drafted checks need a person; the goal parks in `awaiting_approval`.
+ * - `skip`: nothing is owed. With a `reason` it is recorded as `checks_drafted { skipped }`; with none
+ *   (verifier mode off, or the goal already has a lock) nothing is recorded, so a mode-off goal keeps
+ *   today's exact event sequence.
+ * - `auto_approve`: the runner calls `autoLock` and goes straight to attempt 1. The goal never enters
+ *   `awaiting_approval` and no human card is raised; if `autoLock` says no (or throws) the goal parks.
+ */
+export type GoalApprovalDecision =
+  | { outcome: 'park'; tier?: ApprovalTier; reason?: string }
+  | { outcome: 'skip'; reason?: GoalVerifierSkipReason }
+  | { outcome: 'auto_approve'; via: 'creator' | 'auto_t0' };
 
 export interface GoalVerifyInput {
   goal: Goal;
@@ -39,11 +40,15 @@ export type GoalVerifyResult = Verdict & {
 
 export interface GoalVerifierPort {
   /**
-   * Decide, after a successful planning turn, whether the goal parks for approval. MUST answer
-   * `park: false` for a goal that already has a lock (a restart that re-enters planning must not
-   * re-park an approved goal).
+   * Decide what happens after a successful planning turn. MUST answer `skip` (no reason) for a goal
+   * that already has a lock: a restart that re-enters planning must not re-park an approved goal.
    */
   needsApproval(goal: Goal): GoalApprovalDecision;
+  /**
+   * Lock the latest draft for an `auto_approve` decision, without a human step. False when it may not
+   * (the draft changed, the rules no longer allow it); the runner then parks the goal for a person.
+   */
+  autoLock(goal: Goal): Promise<boolean>;
   /** Verify one attempt against the lock. Called by `GoalRunner.judgeAttempt` (a later task). */
   verify(i: GoalVerifyInput): Promise<GoalVerifyResult>;
   /**
@@ -52,8 +57,8 @@ export interface GoalVerifierPort {
    */
   captureBaseline(goal: Goal): Promise<void>;
   /**
-   * The descriptions of the locked checks, or null when the goal has no lock. Write-once, so the
+   * The descriptions of the locked checks, `[]` when the goal has no lock. Write-once, so the
    * rendered goal prompt stays static for the goal's life (static-first prompt rule).
    */
-  approvedCheckDescriptions?(goal: Goal): readonly string[] | null;
+  approvedCheckDescriptions(goal: Goal): readonly string[];
 }

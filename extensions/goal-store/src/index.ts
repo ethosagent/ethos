@@ -397,6 +397,19 @@ export class GoalAlreadyLockedError extends Error {
   }
 }
 
+/** Thrown by `lockChecks({ requireStatus })` when the goal is no longer in that status. */
+export class GoalStatusChangedError extends Error {
+  readonly code = 'goal_status_changed';
+  constructor(
+    readonly goalId: string,
+    readonly expected: GoalStatus,
+    readonly actual: GoalStatus | null,
+  ) {
+    super(`goal ${goalId} is ${actual ?? 'missing'}, not ${expected}`);
+    this.name = 'GoalStatusChangedError';
+  }
+}
+
 const TERMINAL_STATUSES = "('completed', 'exhausted', 'failed', 'cancelled')";
 
 // ---------------------------------------------------------------------------
@@ -803,42 +816,62 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
    * __tests__/lease.test.ts ("resumeGoal").
    */
   resumeGoal(goalId: string, owner: string): boolean {
+    return this.resumeFrom(goalId, owner, ['failed', 'cancelled', 'interrupted'], true);
+  }
+
+  /**
+   * Resume a goal parked in `awaiting_approval` for the run `owner`, atomically: `running`, lease
+   * taken, in ONE conditional UPDATE. A second call (or any other status) gets false, so approval
+   * resumes a goal at most once. Deliberately NOT part of `resumeGoal`: the generic `resume` must
+   * never be able to run a goal that still awaits approval. Pinned by goal-runner
+   * __tests__/approval-park.test.ts.
+   */
+  resumeAwaitingApproval(goalId: string, owner: string): boolean {
+    return this.resumeFrom(goalId, owner, ['awaiting_approval'], false);
+  }
+
+  private resumeFrom(
+    goalId: string,
+    owner: string,
+    from: readonly GoalStatus[],
+    bumpResume: boolean,
+  ): boolean {
+    const marks = from.map(() => '?').join(', ');
     const result = this.db
       .prepare(
         `UPDATE goals
-         SET status = 'running', resume_count = resume_count + 1,
+         SET status = 'running', ${bumpResume ? 'resume_count = resume_count + 1,' : ''}
              lease_owner = ?, heartbeat_at = ?
-         WHERE id = ? AND status IN ('failed', 'cancelled', 'interrupted')`,
+         WHERE id = ? AND status IN (${marks})`,
       )
-      .run(owner, Date.now(), goalId);
+      .run(owner, Date.now(), goalId, ...from);
     return result.changes === 1;
   }
 
   /**
-   * Resume a goal parked in `awaiting_approval` for the run `owner`, atomically:
-   * `running`, resume count unchanged, lease taken, in ONE conditional UPDATE.
-   * A second call (or a goal in any other status) gets false, so approval
-   * resumes a goal at most once. Deliberately NOT part of `resumeGoal`: the
-   * generic `resume` must never be able to run a goal that still awaits
-   * approval. Pinned by goal-runner __tests__/approval-park.test.ts.
+   * The run `owner` parks its goal on a person: `awaiting_approval` and the lease dropped in ONE
+   * UPDATE, so no heartbeat-less lease is ever visible. Refused (false) once the goal is cancelled
+   * or another run holds it.
    */
-  resumeAwaitingApproval(goalId: string, owner: string): boolean {
+  parkGoal(goalId: string, owner: string): boolean {
     const result = this.db
       .prepare(
-        `UPDATE goals SET status = 'running', lease_owner = ?, heartbeat_at = ?
-         WHERE id = ? AND status = 'awaiting_approval'`,
+        `UPDATE goals SET status = 'awaiting_approval', lease_owner = NULL, heartbeat_at = NULL
+         WHERE id = ? AND status != 'cancelled' AND lease_owner = ?`,
       )
-      .run(owner, Date.now(), goalId);
+      .run(goalId, owner);
     return result.changes === 1;
   }
 
-  /** Drop `owner`'s lease (a run parking the goal on a person). No-op for any other holder. */
-  releaseGoal(goalId: string, owner: string): void {
-    this.db
+  /** Cancel a goal ONLY while it is parked in `awaiting_approval`; false for any other status. */
+  cancelAwaitingApproval(goalId: string): boolean {
+    const result = this.db
       .prepare(
-        'UPDATE goals SET lease_owner = NULL, heartbeat_at = NULL WHERE id = ? AND lease_owner = ?',
+        `UPDATE goals SET status = 'cancelled', completed_at = ?
+         WHERE id = ? AND status = 'awaiting_approval'`,
       )
-      .run(goalId, owner);
+      .run(Date.now(), goalId);
+    return result.changes === 1;
   }
 
   /**
@@ -951,9 +984,21 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
    * triggers refuse raw UPDATE/DELETE. Pinned by verification-store.test.ts
    * ("R1 lock is write-once", "lockChecks appends checks_locked in the same transaction").
    */
-  lockChecks(lock: Omit<GoalCheckLock, 'approvedAt'>): GoalCheckLock {
+  lockChecks(
+    lock: Omit<GoalCheckLock, 'approvedAt'>,
+    opts?: { requireStatus?: GoalStatus },
+  ): GoalCheckLock {
     const approvedAt = Date.now();
     const tx = this.db.transaction(() => {
+      if (opts?.requireStatus) {
+        // Same IMMEDIATE transaction as the INSERT: a reject or cancel cannot land in between.
+        const row = this.db.prepare('SELECT status FROM goals WHERE id = ?').get(lock.goalId) as
+          | { status: GoalStatus }
+          | undefined;
+        if (row?.status !== opts.requireStatus) {
+          throw new GoalStatusChangedError(lock.goalId, opts.requireStatus, row?.status ?? null);
+        }
+      }
       try {
         this.db
           .prepare(

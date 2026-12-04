@@ -1799,16 +1799,17 @@
     "entry": "extensions/goal-store/src/index.ts",
     "exports": {
       "GoalAlreadyLockedError": "value",
+      "GoalStatusChangedError": "value",
       "SQLiteGoalStore": "value"
     }
   },
   "@ethosagent/goal-verifier": {
     "entry": "extensions/goal-verifier/src/index.ts",
     "exports": {
+      "ApprovalEvaluation": "type",
       "ApproveDraftInput": "type",
       "BuiltLock": "type",
       "CheckOutcome": "type",
-      "ConflictError": "value",
       "DEFAULT_TIMEOUT_SEC": "value",
       "EVIDENCE_BLOB_CAP": "value",
       "EVIDENCE_GOAL_CAP": "value",
@@ -1818,7 +1819,6 @@
       "EvidenceStore": "value",
       "EvidenceStoreDeps": "type",
       "EvidenceStoreError": "value",
-      "ForbiddenError": "value",
       "GoalReviewService": "value",
       "GoalReviewServiceDeps": "type",
       "JUnitSummary": "type",
@@ -1835,11 +1835,11 @@
       "ModelFamily": "type",
       "ReviewErrorCode": "type",
       "ReviewServiceError": "value",
+      "ReviewStore": "type",
       "RubricOutcome": "type",
       "SpecIssue": "type",
       "TEST_INFRA_GLOBS": "value",
       "VerdictDecision": "type",
-      "WeakSpecError": "value",
       "buildLockPayload": "value",
       "buildVerdict": "value",
       "canonicalJson": "value",
@@ -1847,6 +1847,7 @@
       "classifyTier": "value",
       "createJudgePanel": "value",
       "detectTestInfraChanges": "value",
+      "evaluateApproval": "value",
       "evaluateMatcher": "value",
       "goalChecksCardId": "value",
       "jsonPathGet": "value",

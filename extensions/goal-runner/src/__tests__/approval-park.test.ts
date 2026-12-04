@@ -22,6 +22,8 @@ function port(
   const captureBaseline = vi.fn(async (_goal: Goal) => {});
   return {
     needsApproval: () => decision,
+    autoLock: async () => false,
+    approvedCheckDescriptions: () => [],
     verify: async () => {
       throw new Error('verify is not part of C2');
     },
@@ -72,17 +74,18 @@ describe('GoalRunner approval park', () => {
     hooks.registerVoid('goal_awaiting_human', async (p) => {
       fired.push(p);
     });
-    const release = vi.spyOn(store, 'releaseGoal');
+    const parkGoal = vi.spyOn(store, 'parkGoal');
     const goal = make();
-    const r = runner(port({ park: true, tier: 'T1', reason: 'approve the drafted checks' }));
+    const r = runner(port({ outcome: 'park', tier: 'T1', reason: 'approve the drafted checks' }));
 
     await r.startGoal(goal.id);
     await waitFor(() => store.get(goal.id)?.status === 'awaiting_approval', 'awaiting_approval');
     await r.whenIdle();
 
     expect(attempts).toHaveLength(0);
-    expect(release).toHaveBeenCalledTimes(1);
-    expect(release.mock.calls[0]?.[0]).toBe(goal.id);
+    // Status and lease change in one write: no window with a lease and no heartbeat.
+    expect(parkGoal).toHaveBeenCalledTimes(1);
+    expect(parkGoal.mock.calls[0]?.[0]).toBe(goal.id);
     expect(fired).toHaveLength(1);
     expect(fired[0]).toMatchObject({
       goalId: goal.id,
@@ -98,7 +101,7 @@ describe('GoalRunner approval park', () => {
   });
 
   it('resumeAfterApproval starts attempt 1 with baseline captured once', async () => {
-    const p = port({ park: true });
+    const p = port({ outcome: 'park' });
     const goal = make();
     const r = runner(p);
     await r.startGoal(goal.id);
@@ -124,7 +127,7 @@ describe('GoalRunner approval park', () => {
 
   it('small goal skips with checks_drafted{skipped:small}', async () => {
     const goal = make();
-    const r = runner(port({ park: false, skipReason: 'small' }));
+    const r = runner(port({ outcome: 'skip', reason: 'small' }));
     await r.startGoal(goal.id);
     await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
 
@@ -134,7 +137,7 @@ describe('GoalRunner approval park', () => {
   });
 
   it('reject with runUnverified completes unverified', async () => {
-    const p = port({ park: true });
+    const p = port({ outcome: 'park' });
     const goal = make();
     const r = runner(p);
     await r.startGoal(goal.id);
@@ -161,7 +164,7 @@ describe('GoalRunner approval park', () => {
     await waitFor(() => store.get(plain.id)?.status === 'completed', 'plain completed');
 
     const off = make();
-    const r2 = runner(port({ park: false, skipReason: 'mode_off' }));
+    const r2 = runner(port({ outcome: 'skip' }));
     await r2.startGoal(off.id);
     await waitFor(() => store.get(off.id)?.status === 'completed', 'off completed');
 
@@ -171,8 +174,8 @@ describe('GoalRunner approval park', () => {
 
   it('renders the approved checks into the attempt prompt, static for the goal', async () => {
     const p = port(
-      { park: true },
-      { approvedCheckDescriptions: (g) => (g.planMd ? ['unit tests pass', 'file exists'] : null) },
+      { outcome: 'park' },
+      { approvedCheckDescriptions: (g) => (g.planMd ? ['unit tests pass', 'file exists'] : []) },
     );
     const goal = make();
     const r = runner(p);
@@ -190,5 +193,74 @@ describe('GoalRunner approval park', () => {
     // Appended after the existing prefix (goal text, then plan), never before it.
     expect(msg.startsWith('Goal: Do the thing')).toBe(true);
     expect(msg.indexOf('## Plan')).toBeLessThan(msg.indexOf('- unit tests pass'));
+  });
+
+  it('auto_approve locks and runs attempt 1 without ever parking or raising a human card', async () => {
+    const fired: string[] = [];
+    hooks.registerVoid('goal_awaiting_human', async (p) => {
+      fired.push(p.goalId);
+    });
+    const seen: string[] = [];
+    const orig = store.updateRunStatus.bind(store);
+    vi.spyOn(store, 'updateRunStatus').mockImplementation((id, owner, status, extra) => {
+      seen.push(status);
+      return orig(id, owner, status, extra);
+    });
+    const autoLock = vi.fn(async (_g: Goal) => true);
+    const p = port({ outcome: 'auto_approve', via: 'creator' }, { autoLock });
+    const goal = make();
+    const r = runner(p);
+    await r.startGoal(goal.id);
+    await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
+
+    expect(autoLock).toHaveBeenCalledTimes(1);
+    expect(p.captureBaseline).toHaveBeenCalledTimes(1);
+    expect(attempts).toHaveLength(1);
+    expect(seen).not.toContain('awaiting_approval');
+    expect(fired).toEqual([]);
+  });
+
+  it('auto_approve falls back to a human park when the lock is refused or throws', async () => {
+    for (const autoLock of [
+      async () => false,
+      async () => {
+        throw new Error('boom');
+      },
+    ]) {
+      const goal = make();
+      const r = runner(port({ outcome: 'auto_approve', via: 'auto_t0' }, { autoLock }));
+      await r.startGoal(goal.id);
+      await waitFor(() => store.get(goal.id)?.status === 'awaiting_approval', 'awaiting_approval');
+      await r.whenIdle();
+    }
+    expect(attempts).toHaveLength(0);
+  });
+
+  it('a cancel of a parked goal goes only through rejectAwaitingApproval, and only when parked', async () => {
+    const goal = make();
+    const r = runner(port({ outcome: 'park' }));
+    // Not parked yet (status running): nothing is cancelled.
+    expect(await r.rejectAwaitingApproval(goal.id, { runUnverified: false })).toBe(false);
+    expect(store.get(goal.id)?.status).toBe('running');
+
+    await r.startGoal(goal.id);
+    await waitFor(() => store.get(goal.id)?.status === 'awaiting_approval', 'awaiting_approval');
+    await r.whenIdle();
+    expect(await r.rejectAwaitingApproval(goal.id, { runUnverified: false })).toBe(true);
+    expect(store.get(goal.id)?.status).toBe('cancelled');
+    expect(await r.rejectAwaitingApproval(goal.id, { runUnverified: false })).toBe(false);
+    expect(attempts).toHaveLength(0);
+  });
+
+  it('rejectAwaitingApproval with runUnverified resumes once', async () => {
+    const goal = make();
+    const r = runner(port({ outcome: 'park' }));
+    await r.startGoal(goal.id);
+    await waitFor(() => store.get(goal.id)?.status === 'awaiting_approval', 'awaiting_approval');
+    await r.whenIdle();
+    expect(await r.rejectAwaitingApproval(goal.id, { runUnverified: true })).toBe(true);
+    expect(await r.rejectAwaitingApproval(goal.id, { runUnverified: true })).toBe(false);
+    await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
+    expect(attempts).toHaveLength(1);
   });
 });

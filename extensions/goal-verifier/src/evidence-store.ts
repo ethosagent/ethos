@@ -25,10 +25,18 @@
 //       `allGoalIds()`; pinned by "prune keeps lock payload and shared blobs", "shared empty-stdout blob
 //       outside goalIds survives and stays readable", "never deletes a hash referenced only by a baseline
 //       row" and the boundary test "pins the boundary".
+//   - a locked file is stored as the raw bytes the lock hashed ... `putLockedFile` (no scrub, redact or truncate;
+//       refuses a hash mismatch, a file over EVIDENCE_BLOB_CAP and a full goal cap; the row is `redacted: true`
+//       so a non-operator read is refused); pinned by "P12 stores the raw bytes unredacted...", "refuses bytes
+//       that do not hash to the lock sha", "refuses a file over the blob cap", "refuses, never stubs...". This
+//       is the ONE exception to the redaction guarantees above: a locked file is a fixture the lock hashes, and
+//       redacting it would make staging report a false `lock_violation` on every goal.
 //   - base64 payloads are refused ......................... `put` (mime containing ';base64') until plan item
 //       #8 (screenshots) lands; pinned by "refuses base64 mime until screenshots land".
 //
 // Limitations (no enforcer; do not read the guarantees above as stronger):
+//   - Raw locked files can contain fixture secrets; they land unredacted in ~/.ethos/goals/evidence, which is
+//     inside the state backup scope. Reads are operator-only, but the bytes at rest are not scrubbed.
 //   - Only the literal resolved value is scrubbed. An encoded form (URL-encoded, base64) or a decoded DSN
 //     whose password contains '@' is not matched by the exact-value pass.
 //   - Pattern redaction is regex-limited. Keys glued to a preceding token character (`xAKIA...`, or JSON
@@ -93,7 +101,12 @@ const SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 export class EvidenceStoreError extends Error {
   constructor(
-    readonly code: 'bad_secret_name' | 'base64_unsupported',
+    readonly code:
+      | 'bad_secret_name'
+      | 'base64_unsupported'
+      | 'locked_file_hash_mismatch'
+      | 'locked_file_too_large'
+      | 'goal_cap_reached',
     detail: string,
   ) {
     super(`${code}: ${detail}`);
@@ -203,6 +216,66 @@ export class EvidenceStore {
           mime: i.mime,
           redacted,
           truncated,
+        });
+      } finally {
+        const left = (this.reserved.get(i.goalId) ?? 0) - size;
+        if (left > 0) this.reserved.set(i.goalId, left);
+        else this.reserved.delete(i.goalId);
+      }
+    } finally {
+      this.exitPut();
+    }
+  }
+
+  /**
+   * Store one locked file's raw bytes as a `baseline` row (the lock's own evidence; `prune` never touches it).
+   * Unlike `put` nothing is scrubbed, redacted or truncated: the lock hashed these exact bytes. It takes the
+   * same in-process gate and goal-cap reservation as `put`, and refuses (never stubs) at the caps.
+   */
+  async putLockedFile(i: {
+    goalId: string;
+    path: string;
+    text: string;
+    sha256: string;
+  }): Promise<EvidenceRow> {
+    const size = Buffer.byteLength(i.text, 'utf-8');
+    if (size > EVIDENCE_BLOB_CAP) {
+      throw new EvidenceStoreError(
+        'locked_file_too_large',
+        `${i.path} is ${size} bytes, over the ${EVIDENCE_BLOB_CAP} byte cap`,
+      );
+    }
+    if (this.deps.cas.hash(i.text) !== i.sha256) {
+      throw new EvidenceStoreError('locked_file_hash_mismatch', `${i.path} differs from the lock`);
+    }
+    await this.enterPut();
+    try {
+      if (
+        this.liveBytes(i.goalId) + (this.reserved.get(i.goalId) ?? 0) + size >
+        EVIDENCE_GOAL_CAP
+      ) {
+        throw new EvidenceStoreError('goal_cap_reached', `no room for ${i.path}`);
+      }
+      this.reserved.set(i.goalId, (this.reserved.get(i.goalId) ?? 0) + size);
+      try {
+        const contentSha256 = await this.deps.cas.put(i.text);
+        if (contentSha256 !== i.sha256) {
+          throw new EvidenceStoreError(
+            'locked_file_hash_mismatch',
+            `${i.path} stored under another hash`,
+          );
+        }
+        return this.deps.rows.appendEvidence({
+          goalId: i.goalId,
+          attemptN: null,
+          criterionId: null,
+          kind: 'baseline',
+          producer: 'runner',
+          contentSha256,
+          bytes: size,
+          mime: 'text/plain',
+          redacted: true,
+          truncated: false,
         });
       } finally {
         const left = (this.reserved.get(i.goalId) ?? 0) - size;

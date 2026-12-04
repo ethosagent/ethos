@@ -345,7 +345,7 @@ export type GoalVerifierMode = 'off' | 'optional' | 'required';
 
 export interface ProposeChecksDeps {
   /** Draft rows (`SQLiteGoalStore` implements it). */
-  verification: Pick<GoalVerificationStore, 'saveDraft' | 'getLock'>;
+  verification: Pick<GoalVerificationStore, 'saveDraft' | 'getLock' | 'latestDraft'>;
   goals: Pick<GoalStore, 'get'>;
   /** Read per call, so a config reload takes effect. No `process.env` in tools. */
   mode: () => GoalVerifierMode;
@@ -440,6 +440,10 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
         // Defence in depth: SQLiteGoalStore.lockChecks is the write-once owner.
         if (deps.verification.getLock(goalId) !== null) {
           return errorResult('checks already locked for this goal', 'not_available');
+        }
+        // The creator's own checks stay the latest draft: an agent draft would displace them.
+        if (deps.verification.latestDraft(goalId)?.draftedBy === 'creator') {
+          return errorResult('the creator supplied the checks for this goal', 'not_available');
         }
         const checked = validateCheckSpec(
           {
