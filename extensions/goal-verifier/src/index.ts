@@ -72,8 +72,9 @@ export {
 export { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
 export {
   detectTestInfraChanges,
-  packageScriptChanges,
+  packageManifestChanges,
   TEST_INFRA_GLOBS,
+  TEST_INFRA_SEGMENTS,
 } from './test-infra';
 export { classifyTier, T2_TRIGGERS } from './tier';
 export type { CheckOutcome, RubricOutcome, VerdictDecision } from './verdict';

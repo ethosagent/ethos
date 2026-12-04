@@ -23,10 +23,47 @@ export const TEST_INFRA_GLOBS: readonly string[] = [
   '**/.pnpmfile.cjs',
   '**/pnpm-workspace.yaml',
   '**/.gitattributes',
+  // Runner and transform configuration the locked test loads (P27).
+  '**/vite.config.*',
+  '**/vitest.setup.*',
+  '**/setupTests.*',
+  '**/babel.config.*',
+  '**/.babelrc*',
+  // Lockfiles: an install in `run` follows a worker-edited lockfile or `file:` spec (P27).
+  '**/pnpm-lock.yaml',
+  '**/package-lock.json',
+  '**/npm-shrinkwrap.json',
+  '**/yarn.lock',
+  '**/bun.lockb',
+  '**/bun.lock',
+  '**/poetry.lock',
+  '**/Pipfile.lock',
+  '**/uv.lock',
+  '**/go.sum',
+  '**/Cargo.lock',
+  // Yarn PnP, Go workspaces, Python start-up hooks (P27).
+  '**/.pnp.cjs',
+  '**/.pnp.loader.mjs',
+  '**/go.work',
+  '**/go.work.sum',
+  '**/*.pth',
+  '**/sitecustomize.py',
+  '**/usercustomize.py',
+];
+
+/**
+ * Directory names that make everything under them test infrastructure, at any depth: installed
+ * dependencies, the Yarn releases (the binary `yarn test` runs), a vendored Go module tree and a
+ * Python environment (P22, P27).
+ */
+export const TEST_INFRA_SEGMENTS: readonly string[] = [
+  'node_modules',
+  '.yarn',
+  'vendor',
+  'site-packages',
 ];
 
 const GO_TEST_GLOB = '**/*_test.go';
-/** Installed dependencies are code the check runs: any path with this segment is test infrastructure (P22). */
 const NODE_MODULES = 'node_modules';
 
 interface PathKey {
@@ -111,7 +148,7 @@ const COMPILED_GLOBS: ReadonlyArray<{ glob: string; pat: string[]; isGoTest: boo
     glob,
     pat: glob.toLowerCase().split('/'),
     isGoTest: glob === GO_TEST_GLOB,
-  })); // package.json is flagged only through script diffs
+  })); // package.json is flagged only through its parsed manifest
 
 /**
  * Relative-glob match, case-insensitive (macOS and Windows filesystems are).
@@ -125,20 +162,32 @@ export function globMatches(glob: string, path: string): boolean {
 }
 
 /**
- * A worker that changes installed dependencies (any `node_modules` path) or installer configuration
- * (`.npmrc`, `.yarnrc*`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`, `.gitattributes`) fails with
- * `test_infra_changed`: a patched test runner could forge a passing report. A check that needs new
- * dependencies must install them in its own `run` command. Pinned by verifier.test.ts "E4".
+ * A worker that changes installed dependencies, installer configuration, lockfiles, runner or
+ * transform configuration (TEST_INFRA_GLOBS, TEST_INFRA_SEGMENTS) or any non-metadata key of a
+ * package.json fails with `test_infra_changed`: a patched test runner could forge a passing report.
+ * Pinned by test-infra.test.ts "P27 ..." and verifier.test.ts "E4", "P27 ...".
  *
- * Limitations: changedPaths come from the content-hash listing (P20, NFC on macOS); Windows
+ * Consequence (P27): a goal whose worker adds or bumps a dependency fails `test_infra_changed`. An
+ * operator approves such a goal with a check that does not depend on worker-changed dependencies,
+ * or runs it unverified.
+ *
+ * Limitations (no enforcer; the check author must lock what `run` executes):
+ *   - scripts called indirectly by `run` (`node scripts/run-tests.js`, `./test.sh`), Makefile,
+ *     justfile, Taskfile, noxfile, and setup or config files with a custom name;
+ *   - tsconfig `paths`, `.env`, `.nvmrc`, `.tool-versions`, bunfig.toml, deno.json;
+ *   - other ecosystems (Rust `.cargo/config.toml` and build.rs, Ruby, Gradle, Maven);
+ *   - in-process forgery: the locked test imports worker source, so worker code inside the test
+ *     process can write `/out/junit.xml` itself. No glob closes it: an executable check proves
+ *     "the tests the approver saw passed in a clean sandbox", not that the worker's code is honest.
+ *   - changedPaths come from the content-hash listing (P20, NFC on macOS); Windows
  * trailing-dot/space names and 8.3 short names are not detected; toLowerCase
  * is not full Unicode case folding.
  */
 export function detectTestInfraChanges(i: {
   changedPaths: readonly string[];
   lockFiles: readonly string[];
-  /** Reasons from `packageScriptChanges`: the parsed package.json scripts compared with the baseline copy. */
-  packageScriptReasons?: readonly string[];
+  /** Reasons from `packageManifestChanges`: each re-read package.json compared with its baseline copy. */
+  packageReasons?: readonly string[];
 }): string[] {
   const reasons = new Set<string>();
   const locked = new Set<string>();
@@ -162,15 +211,15 @@ export function detectTestInfraChanges(i: {
         reasons.add(`test infra changed: ${k.display} (${g.glob})`);
       }
     }
-    if (k.segs.includes(NODE_MODULES)) {
-      reasons.add(`test infra changed: ${k.display} (${NODE_MODULES})`);
+    for (const seg of TEST_INFRA_SEGMENTS) {
+      if (k.segs.includes(seg)) reasons.add(`test infra changed: ${k.display} (${seg})`);
     }
   }
-  for (const r of i.packageScriptReasons ?? []) reasons.add(r);
+  for (const r of i.packageReasons ?? []) reasons.add(r);
   return [...reasons].sort();
 }
 
-// ---- package.json scripts: parsed baseline vs parsed current, never diff text (decisions P22) ----
+// ---- package.json: the whole parsed manifest, never diff text (decisions P22, P27) ----
 
 /** Matches a package.json outside any node_modules (those are covered by the node_modules rule above). */
 export function isPackageJsonPath(path: string): boolean {
@@ -179,10 +228,31 @@ export function isPackageJsonPath(path: string): boolean {
   return k.segs[k.segs.length - 1] === 'package.json' && !k.segs.includes(NODE_MODULES);
 }
 
-/** `scripts` of one package.json, or 'unparsable' when the text is not JSON, not an object, or `scripts` is not an object. */
-export type PackageScripts = Record<string, unknown> | 'unparsable';
+/**
+ * Keys that do not change what a package runs. Everything else (scripts, jest, mocha, babel, config,
+ * workspaces, any dependency field including `file:`/`link:`, overrides, resolutions, pnpm,
+ * packageManager, type, exports, imports, bin, main) is compared (P27).
+ */
+const METADATA_KEYS: ReadonlySet<string> = new Set([
+  'name',
+  'version',
+  'description',
+  'author',
+  'contributors',
+  'license',
+  'keywords',
+  'repository',
+  'homepage',
+  'bugs',
+  'funding',
+  'publishConfig',
+  'private',
+]);
 
-export function parsePackageScripts(text: string): PackageScripts {
+/** One package.json minus the metadata allowlist, or 'unparsable' when the text is not a JSON object. */
+export type PackageManifest = Record<string, unknown> | 'unparsable';
+
+export function parsePackageManifest(text: string): PackageManifest {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -190,50 +260,50 @@ export function parsePackageScripts(text: string): PackageScripts {
     return 'unparsable';
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return 'unparsable';
-  const scripts: unknown = 'scripts' in parsed ? parsed.scripts : undefined;
-  if (scripts === undefined) return {};
-  if (typeof scripts !== 'object' || scripts === null || Array.isArray(scripts))
-    return 'unparsable';
-  return { ...scripts };
+  return Object.fromEntries(Object.entries(parsed).filter(([key]) => !METADATA_KEYS.has(key)));
 }
 
 /** The baseline copy: every package.json (outside node_modules) at capture time, by path. A missing path had none. */
-export interface ScriptsSnapshot {
-  v: 1;
-  packages: Record<string, PackageScripts>;
+export interface PackageSnapshot {
+  v: 2;
+  packages: Record<string, PackageManifest>;
 }
 
-const sortedEntries = (o: Record<string, unknown>): string =>
-  JSON.stringify(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+/** JSON with object keys sorted at every depth, so key order is never a difference. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (typeof value === 'object' && value !== null) {
+    const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
 
 /**
- * Reasons for every package.json whose `scripts` differ from the baseline. `current` maps each path to
- * its text, or to null when it is gone or could not be read. Fails closed: a parse failure on either
- * side, or an unreadable file that existed at baseline, is a reason. An absent file counts as no
- * scripts, so adding a package.json with scripts, or deleting one that had them, is a change.
- * Adding a dependency leaves `scripts` unchanged and is not a reason.
- * Pinned by test-infra.test.ts "package.json scripts" and verifier.test.ts E1-E4.
+ * Reasons for every re-read package.json whose manifest differs from the baseline. `current` maps each
+ * RE-READ path to its text, or to null when it is gone or could not be read; a baseline path that is not
+ * in `current` was proven unchanged by the content-hash listing and is not compared. Fails closed: a
+ * parse failure on either side is a reason. An absent file counts as an empty manifest, so adding a
+ * package.json with non-metadata keys, or deleting one that had them, is a change.
+ * Pinned by test-infra.test.ts "package.json whole manifest" and verifier.test.ts E1-E4, "P27 ...".
  */
-export function packageScriptChanges(i: {
-  baseline: ScriptsSnapshot;
+export function packageManifestChanges(i: {
+  baseline: PackageSnapshot;
   current: ReadonlyMap<string, string | null>;
 }): string[] {
   const reasons: string[] = [];
-  const paths = new Set<string>([...Object.keys(i.baseline.packages), ...i.current.keys()]);
-  for (const path of paths) {
+  for (const [path, text] of i.current) {
     const k = toKey(path);
     if (k === null) {
       reasons.push(`non-canonical path: ${path}`);
       continue;
     }
     const before = i.baseline.packages[path] ?? {};
-    const text = i.current.get(path);
-    const after: PackageScripts =
-      text === null || text === undefined ? {} : parsePackageScripts(text);
+    const after: PackageManifest = text === null ? {} : parsePackageManifest(text);
     if (before === 'unparsable' || after === 'unparsable') {
       reasons.push(`package.json unparsable: ${k.display}`);
-    } else if (sortedEntries(before) !== sortedEntries(after)) {
-      reasons.push(`package.json scripts changed: ${k.display}`);
+    } else if (canonicalJson(before) !== canonicalJson(after)) {
+      reasons.push(`package.json changed: ${k.display}`);
     }
   }
   return reasons;

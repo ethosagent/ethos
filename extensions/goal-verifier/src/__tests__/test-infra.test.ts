@@ -3,17 +3,15 @@ import {
   detectTestInfraChanges,
   globMatches,
   isPackageJsonPath,
-  type PackageScripts,
-  packageScriptChanges,
-  parsePackageScripts,
+  type PackageManifest,
+  packageManifestChanges,
+  parsePackageManifest,
   TEST_INFRA_GLOBS,
+  TEST_INFRA_SEGMENTS,
 } from '../test-infra';
 
-const detect = (
-  changedPaths: string[],
-  lockFiles: string[] = [],
-  packageScriptReasons: string[] = [],
-) => detectTestInfraChanges({ changedPaths, lockFiles, packageScriptReasons });
+const detect = (changedPaths: string[], lockFiles: string[] = [], packageReasons: string[] = []) =>
+  detectTestInfraChanges({ changedPaths, lockFiles, packageReasons });
 
 describe('globMatches', () => {
   it('**/conftest.py matches at the root and nested', () => {
@@ -61,7 +59,8 @@ describe('detectTestInfraChanges', () => {
     ]) {
       expect(TEST_INFRA_GLOBS).toContain(g);
     }
-    expect(TEST_INFRA_GLOBS).toHaveLength(20);
+    expect(TEST_INFRA_GLOBS).toHaveLength(43);
+    expect(TEST_INFRA_SEGMENTS).toEqual(['node_modules', '.yarn', 'vendor', 'site-packages']);
   });
   it('R6 conftest added', () => {
     expect(detect(['tests/conftest.py'])).toEqual([
@@ -92,6 +91,51 @@ describe('detectTestInfraChanges', () => {
       'test infra changed: .gitattributes (**/.gitattributes)',
     ]);
     expect(detect(['src/node_modules_helper.ts'])).toEqual([]);
+  });
+  // P27: one pin per new glob family.
+  it.each([
+    ['vite.config.ts', '**/vite.config.*'],
+    ['web/vite.config.mjs', '**/vite.config.*'],
+    ['vitest.setup.ts', '**/vitest.setup.*'],
+    ['setupTests.ts', '**/setupTests.*'],
+    ['jest.setup.js', '**/jest.setup.*'],
+    ['babel.config.cjs', '**/babel.config.*'],
+    ['.babelrc', '**/.babelrc*'],
+    ['.babelrc.json', '**/.babelrc*'],
+    ['pnpm-lock.yaml', '**/pnpm-lock.yaml'],
+    ['a/package-lock.json', '**/package-lock.json'],
+    ['npm-shrinkwrap.json', '**/npm-shrinkwrap.json'],
+    ['yarn.lock', '**/yarn.lock'],
+    ['bun.lockb', '**/bun.lockb'],
+    ['bun.lock', '**/bun.lock'],
+    ['poetry.lock', '**/poetry.lock'],
+    ['Pipfile.lock', '**/Pipfile.lock'],
+    ['uv.lock', '**/uv.lock'],
+    ['go.sum', '**/go.sum'],
+    ['Cargo.lock', '**/Cargo.lock'],
+    ['.pnp.cjs', '**/.pnp.cjs'],
+    ['.pnp.loader.mjs', '**/.pnp.loader.mjs'],
+    ['go.work', '**/go.work'],
+    ['go.work.sum', '**/go.work.sum'],
+    ['pkg/evil.pth', '**/*.pth'],
+    ['sitecustomize.py', '**/sitecustomize.py'],
+    ['x/usercustomize.py', '**/usercustomize.py'],
+  ])('P27 %s matches %s', (path, glob) => {
+    expect(TEST_INFRA_GLOBS).toContain(glob);
+    expect(detect([path])).toEqual([`test infra changed: ${path} (${glob})`]);
+  });
+  it.each([
+    ['.yarn/releases/yarn-4.cjs', '.yarn'],
+    ['sub/.yarn/cache/x.zip', '.yarn'],
+    ['vendor/github.com/a/b.go', 'vendor'],
+    ['.venv/lib/python3.12/site-packages/pytest/__init__.py', 'site-packages'],
+  ])('P27 %s is flagged by the %s segment rule', (path, seg) => {
+    expect(detect([path])).toEqual([`test infra changed: ${path} (${seg})`]);
+  });
+  it('P27 near-misses stay clean', () => {
+    expect(
+      detect(['src/vendored.ts', 'docs/yarn.lock.md', 'src/go.sum.ts', 'a/setupTestsHelper.ts']),
+    ).toEqual([]);
   });
   it('src file edits are clean', () => {
     expect(detect(['src/x.ts', './README.md'])).toEqual([]);
@@ -151,57 +195,94 @@ describe('.git paths in changedPaths', () => {
   });
 });
 
-describe('package.json scripts (P22: parsed baseline vs parsed current)', () => {
+describe('package.json whole manifest (P22, P27: parsed baseline vs parsed current)', () => {
   const pkg = (scripts: unknown, extra: Record<string, unknown> = {}) =>
     JSON.stringify({ name: 'x', scripts, ...extra });
-  const snap = (packages: Record<string, PackageScripts>) => ({ v: 1 as const, packages });
-  const changes = (base: Record<string, PackageScripts>, cur: Record<string, string | null>) =>
-    packageScriptChanges({ baseline: snap(base), current: new Map(Object.entries(cur)) });
+  const snap = (packages: Record<string, PackageManifest>) => ({ v: 2 as const, packages });
+  const changes = (base: Record<string, PackageManifest>, cur: Record<string, string | null>) =>
+    packageManifestChanges({ baseline: snap(base), current: new Map(Object.entries(cur)) });
 
-  it('parsePackageScripts', () => {
-    expect(parsePackageScripts(pkg({ test: 'x' }))).toEqual({ test: 'x' });
-    expect(parsePackageScripts('{"name":"x"}')).toEqual({});
-    expect(parsePackageScripts('{nope')).toBe('unparsable');
-    expect(parsePackageScripts('[]')).toBe('unparsable');
-    expect(parsePackageScripts('{"scripts":"x"}')).toBe('unparsable');
+  it('parsePackageManifest drops exactly the metadata allowlist', () => {
+    const meta = {
+      name: 'a',
+      version: '1',
+      description: 'd',
+      author: 'x',
+      contributors: [],
+      license: 'MIT',
+      keywords: [],
+      repository: 'r',
+      homepage: 'h',
+      bugs: 'b',
+      funding: 'f',
+      publishConfig: {},
+      private: true,
+    };
+    expect(parsePackageManifest(JSON.stringify(meta))).toEqual({});
+    expect(parsePackageManifest(pkg({ test: 'x' }, { version: '2' }))).toEqual({
+      scripts: { test: 'x' },
+    });
+    expect(parsePackageManifest('{"name":"x","type":"module"}')).toEqual({ type: 'module' });
+    expect(parsePackageManifest('{nope')).toBe('unparsable');
+    expect(parsePackageManifest('[]')).toBe('unparsable');
+    expect(parsePackageManifest('null')).toBe('unparsable');
   });
-  it('an identical scripts object is clean, whatever else changed', () => {
+  it('key order, at any depth, and metadata are not a change', () => {
     expect(
       changes(
-        { 'package.json': { test: 'vitest run', build: 'tsc' } },
         {
-          'package.json': pkg(
-            { build: 'tsc', test: 'vitest run' },
-            { devDependencies: { a: '1' } },
-          ),
+          'package.json': {
+            scripts: { test: 'vitest run', build: 'tsc' },
+            devDependencies: { a: '1', b: '2' },
+          },
+        },
+        {
+          'package.json': JSON.stringify({
+            version: '9',
+            devDependencies: { b: '2', a: '1' },
+            scripts: { build: 'tsc', test: 'vitest run' },
+          }),
         },
       ),
     ).toEqual([]);
   });
   it.each([
-    ['a changed test script', { test: 'vitest run' }, { test: 'node forge.js' }],
-    ['an inline one-line scripts object', { test: 'a' }, { test: 'b' }],
-    ['an added script', { test: 'a' }, { test: 'a', pretest: 'x' }],
-    ['a non-test script', { build: 'tsc' }, { build: 'true' }],
-    ['a removed script', { test: 'a' }, {}],
+    [
+      'a changed test script',
+      { scripts: { test: 'vitest run' } },
+      { scripts: { test: 'node forge.js' } },
+    ],
+    ['an added script', { scripts: { test: 'a' } }, { scripts: { test: 'a', pretest: 'x' } }],
+    ['a removed script', { scripts: { test: 'a' } }, {}],
+    ['a jest key', {}, { jest: { reporters: ['x'] } }],
+    ['a dependency version', { dependencies: { a: '1' } }, { dependencies: { a: 'file:./x' } }],
+    ['a nested value', { pnpm: { overrides: { a: '1' } } }, { pnpm: { overrides: { a: '2' } } }],
+    ['an array element', { workspaces: ['a'] }, { workspaces: ['a', 'b'] }],
+    ['a type change', { main: 'a' }, { main: 'b' }],
   ])('%s is reported', (_n, before, after) => {
-    expect(changes({ 'package.json': before }, { 'package.json': pkg(after) })).toEqual([
-      'package.json scripts changed: package.json',
-    ]);
+    expect(
+      changes(
+        { 'package.json': before },
+        { 'package.json': JSON.stringify({ name: 'x', ...after }) },
+      ),
+    ).toEqual(['package.json changed: package.json']);
   });
-  it('a new package.json with scripts, or a deleted one that had them, is a change', () => {
+  it('a new package.json with non-metadata keys, or a deleted one that had them, is a change', () => {
     expect(changes({}, { 'web/package.json': pkg({ test: 'x' }) })).toEqual([
-      'package.json scripts changed: web/package.json',
+      'package.json changed: web/package.json',
     ]);
-    expect(changes({ 'web/package.json': { test: 'x' } }, { 'web/package.json': null })).toEqual([
-      'package.json scripts changed: web/package.json',
-    ]);
-    expect(changes({}, { 'web/package.json': pkg({}) })).toEqual([]);
+    expect(
+      changes({ 'web/package.json': { scripts: { test: 'x' } } }, { 'web/package.json': null }),
+    ).toEqual(['package.json changed: web/package.json']);
+    expect(changes({}, { 'web/package.json': '{"name":"w","version":"1"}' })).toEqual([]);
+  });
+  it('only the paths in `current` are compared: a baseline path nobody re-read is unchanged', () => {
+    expect(changes({ 'a/package.json': { scripts: { test: 'x' } } }, {})).toEqual([]);
   });
   it('a parse failure on either side fails closed', () => {
-    expect(changes({ 'package.json': { test: 'a' } }, { 'package.json': '{nope' })).toEqual([
-      'package.json unparsable: package.json',
-    ]);
+    expect(
+      changes({ 'package.json': { scripts: { test: 'a' } } }, { 'package.json': '{nope' }),
+    ).toEqual(['package.json unparsable: package.json']);
     expect(
       changes({ 'package.json': 'unparsable' }, { 'package.json': pkg({ test: 'a' }) }),
     ).toEqual(['package.json unparsable: package.json']);

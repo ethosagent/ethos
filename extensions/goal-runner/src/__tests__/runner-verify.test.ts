@@ -326,6 +326,41 @@ describe('GoalRunner.judgeAttempt with a locked goal', () => {
     expect(captured).toEqual([goal.id]);
   });
 
+  it('N16 with no planning callback a locked goal still re-captures before attempt 1, and a failed capture ends it', async () => {
+    const goal = lockedGoal();
+    const order: string[] = [];
+    const r = runner({
+      verifier: {
+        ...port(),
+        captureBaseline: async () => {
+          order.push('capture');
+        },
+      },
+      runAttempt: async function* (): AsyncGenerator<AgentEvent> {
+        order.push('attempt');
+        yield { type: 'done', text: 'out', turnCount: 1 };
+      },
+    });
+    await r.startGoal(goal.id);
+    await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
+    expect(order[0]).toBe('capture');
+    expect(order).toContain('attempt');
+
+    const g2 = lockedGoal();
+    const attemptsBefore = attempts.length;
+    const r2 = runner({
+      verifier: {
+        ...port(),
+        captureBaseline: async () => {
+          throw new Error('disk full');
+        },
+      },
+    });
+    await r2.startGoal(g2.id);
+    await waitFor(() => store.get(g2.id)?.status === 'failed', 'failed');
+    expect(attempts.length).toBe(attemptsBefore);
+  });
+
   it('a failed re-capture ends the goal instead of verifying without a baseline', async () => {
     const goal = lockedGoal();
     const r = runner({

@@ -36,16 +36,18 @@
 //   - a truncated stream never satisfies a matcher ................................... `evaluateMatcher(..., {truncated})`
 //       at all five sites; pinned by "truncated stdout fails not_contains", "V7", "V8", "V9", "V42".
 //   - a failed or unreadable query / file never passes ................................ pinned by "V46", "V40", "V41".
-//   - a `test` check whose report is missing or does not parse FAILS (P25) ............. `mapRun` (a setup failure with
-//       cause infra|limit returned earlier and stays unverifiable); pinned by "P25 ..." cases.
+//   - a `test` check whose report is missing or does not parse FAILS (P25) ............. `mapRun`; a missing report whose
+//       `CheckRunResult.junitCause` is infra|limit (a failed or over-cap `docker cp`, our own result, P26) stays
+//       unverifiable, workspace or no cause fails; pinned by "P25 ..." and "I-C ..." cases.
 //   - worker-added or changed test infrastructure parks the attempt ................... `detectTestInfraChanges` ->
 //       flag `test_infra_changed` -> `buildVerdict` review; .git paths do not trip it. Pinned by "R6 conftest added...",
 //       "R6 locked test edited parks for review", "git noise is not test_infra_changed".
-//   - package.json `scripts` are compared as parsed objects against the baseline copy, never from diff text (P22)
-//       ........ `captureBaseline` stores the parsed scripts of every package.json (criterion `PACKAGE_SCRIPTS_BASELINE`),
-//       `packageScriptReasons` re-reads and compares them; a parse failure, unreadable file or missing copy fails closed.
-//       Pinned by "E1", "E2", "E3", "E4", "a baseline with no scripts copy is flagged, never trusted", "a package.json
-//       that cannot be read at verify is flagged...", and test-infra.test.ts "package.json scripts (P22 ...)".
+//   - the WHOLE parsed package.json, minus a metadata allowlist, is compared against the baseline copy, never diff text
+//       (P22, P27) ........ `captureBaseline` stores every package.json (criterion `PACKAGE_SCRIPTS_BASELINE`, read in chunks of
+//       100), `packageReasons` re-reads the ones whose content-hash listing entry changed and compares with
+//       `packageManifestChanges`; a parse failure, unreadable file or missing copy fails closed. Globs and segment rules
+//       (lockfiles, setup and config files, PnP, vendor, site-packages) are `detectTestInfraChanges`. Pinned by "E1".."E4",
+//       "P27 ...", "I-A ...", "a baseline with no scripts copy is flagged...", and test-infra.test.ts "P27 ...".
 //   - a worker-only claim is never proof ............................................. `buildVerdict` gets ONLY the rows
 //       this call created (`ctx.rows`), so the "evidence scoped to this goal and attempt" obligation of
 //       buildVerdict is enforced here; pinned by "evidence map holds only this attempt..." and "V26 a prior attempt's
@@ -53,8 +55,8 @@
 //   - a rubric `pass` has a judge row, and nothing is judged without inspection ....... `judgeItem` appends the persisted
 //       `judge_rationale` row id; pinned by "converged with a panel cites a persisted judge row", "V27".
 //   - detail and gap strings never carry a resolved secret or a token shape ............ `runCheck` (exact values of the
-//       check's secrets) and the final pass of `verifyLocked` (`EvidenceStore.redactText`); pinned by the "detail strings
-//       are redacted before they enter the verdict" cases.
+//       check's secrets) and the final pass of `verifyLocked` (`EvidenceStore.redactText` with the resolved secrets of ALL
+//       checks, `ctx.secrets`); pinned by the "detail strings are redacted before they enter the verdict" cases.
 //   - the wall clock is bounded ....................................................... `maxVerifySec` timer chained to the
 //       run's signal; pinned by "maxVerifySec exhaustion makes the remaining checks unverifiable".
 //   - a caller abort is never a verdict ............................................... `verify` throws `VerifyAbortedError`
@@ -64,8 +66,14 @@
 //   - The baseline listing is stored raw (path, mode, size and digest of every path, `.git` included) as ONE blob
 //     under the baseline ceiling (`baselineCapBytes`, default 256 MiB, apart from the 32 MiB goal budget). A larger
 //     tree makes `captureBaseline` throw and the runner fails the goal ("Baseline capture failed").
-//   - A worker that changes installed dependencies (`node_modules`) or installer config fails `test_infra_changed`;
-//     a check that needs new dependencies must install them in its own `run` command (test-infra.ts header).
+//   - A worker that changes dependencies, lockfiles, installer or runner config, or any non-metadata package.json key
+//     fails `test_infra_changed` (P27): a goal that adds a dependency cannot verify. Approve it with a check that does
+//     not depend on worker-changed dependencies, or run it unverified.
+//   - Not detected (check authors must lock what `run` executes): scripts called indirectly by `run`, Makefile, justfile,
+//     custom-named setup files, tsconfig paths, other ecosystems (test-infra.ts header).
+//   - In-process forgery: the locked test imports worker source, so worker code inside the test process can write
+//     `/out/junit.xml` itself (docker-sandbox.ts `readJUnit`). No glob closes it. An executable check proves "the tests
+//     the approver saw passed in a clean sandbox", not that the worker's code is honest; `verified` means no more.
 //   - `lock.payload.baseline.manifestSha256` is checked only when it is a sha256 hex string; what the lock builder
 //     writes there is decided in D4 (the baseline is captured after the lock, so it may stay a placeholder).
 //   - A locked file is stored as UTF-8 text, so a non-UTF-8 fixture does not round-trip byte-exact: see the
@@ -105,10 +113,10 @@ import { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
 import {
   detectTestInfraChanges,
   isPackageJsonPath,
-  type PackageScripts,
-  packageScriptChanges,
-  parsePackageScripts,
-  type ScriptsSnapshot,
+  type PackageManifest,
+  type PackageSnapshot,
+  packageManifestChanges,
+  parsePackageManifest,
 } from './test-infra';
 import { buildVerdict, type CheckOutcome, type RubricOutcome } from './verdict';
 
@@ -192,8 +200,8 @@ const BaselineSchema = z.object({
   listing: z.string(),
 });
 
-const ScriptsSchema = z.object({
-  v: z.literal(1),
+const PackagesSchema = z.object({
+  v: z.literal(2),
   packages: z.record(
     z.string(),
     z.union([z.literal('unparsable'), z.record(z.string(), z.unknown())]),
@@ -201,6 +209,8 @@ const ScriptsSchema = z.object({
 });
 
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
+/** The sandbox answers at most this many paths per `readFiles` call (docker-sandbox.ts MAX_READ_PATHS). */
+const READ_CHUNK = 100;
 
 type Cause = 'workspace' | 'limit' | 'infra';
 
@@ -211,6 +221,8 @@ interface Ctx {
   signal: AbortSignal;
   /** Rows THIS call created, the only evidence `buildVerdict` sees. */
   rows: Map<string, EvidenceRow>;
+  /** Every resolved secret of every check this call ran, under a unique label: the final redaction pass scrubs them all. */
+  secrets: Map<string, string>;
   expired: () => boolean;
 }
 
@@ -233,6 +245,19 @@ const errText = (err: unknown): string => (err instanceof Error ? err.message : 
 
 export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
   const { store, sandbox, evidence } = deps;
+
+  /** `sandbox.readFiles` in chunks the sandbox accepts; results come back in request order. */
+  async function readChunked(
+    ws: string,
+    paths: readonly string[],
+    signal: AbortSignal,
+  ): Promise<Awaited<ReturnType<CheckSandbox['readFiles']>>> {
+    const out: Awaited<ReturnType<CheckSandbox['readFiles']>> = [];
+    for (let at = 0; at < paths.length; at += READ_CHUNK) {
+      out.push(...(await sandbox.readFiles(ws, paths.slice(at, at + READ_CHUNK), signal)));
+    }
+    return out;
+  }
 
   const lockedEventSha = (goalId: string): string | null => {
     const first = store.getEvents(goalId).find((e) => e.eventType === 'checks_locked');
@@ -295,26 +320,27 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     const ws = deps.workspaceFor(goal.personalityId);
     const m = await sandbox.manifest(ws, signal);
 
-    // Every package.json (outside node_modules) as the runner read it, parsed now, compared at verify (P22).
+    // Every package.json (outside node_modules) as the runner read it, parsed now, compared at verify (P22, P27).
     // Written BEFORE the manifest row: the manifest row is the "captured" marker, so a crash between the two
     // leaves a goal whose capture is simply redone.
     if (!baselineRow(goal.id, PACKAGE_SCRIPTS_BASELINE)) {
       const paths = parseListing(m.listing)
         .filter((e) => e.type === 'f' && isPackageJsonPath(e.path))
         .map((e) => e.path);
-      const read = paths.length > 0 ? await sandbox.readFiles(ws, paths, signal) : [];
-      const packages: Record<string, PackageScripts> = {};
+      const read = await readChunked(ws, paths, signal);
+      const byPath = new Map(read.map((x) => [x.path, x]));
+      const packages: Record<string, PackageManifest> = {};
       for (const p of paths) {
-        const f = read.find((x) => x.path === p);
+        const f = byPath.get(p);
         packages[p] =
-          f !== undefined && 'content' in f ? parsePackageScripts(f.content) : 'unparsable';
+          f !== undefined && 'content' in f ? parsePackageManifest(f.content) : 'unparsable';
       }
-      const scripts = JSON.stringify({ v: 1, packages });
+      const manifests = JSON.stringify({ v: 2, packages });
       await evidence.putLockedFile({
         goalId: goal.id,
-        path: '(package.json scripts baseline)',
-        text: scripts,
-        sha256: sha256Hex(scripts),
+        path: '(package.json manifests baseline)',
+        text: manifests,
+        sha256: sha256Hex(manifests),
         criterionId: PACKAGE_SCRIPTS_BASELINE,
         maxBytes: Number.MAX_SAFE_INTEGER,
       });
@@ -354,8 +380,8 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     | {
         gitHead: string | null;
         listing: string;
-        /** Null when no scripts copy exists: verify then fails closed (test_infra_changed). */
-        scripts: ScriptsSnapshot | null;
+        /** Null when no package.json copy exists: verify then fails closed (test_infra_changed). */
+        scripts: PackageSnapshot | null;
       }
     | 'missing'
   > {
@@ -364,13 +390,13 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     const parsed = BaselineSchema.safeParse(await readBaselineJson(row, 'workspace baseline'));
     if (!parsed.success) throw new LockViolationError('workspace baseline has the wrong shape');
     const scriptsRow = baselineRow(goalId, PACKAGE_SCRIPTS_BASELINE);
-    let scripts: ScriptsSnapshot | null = null;
+    let scripts: PackageSnapshot | null = null;
     if (scriptsRow) {
-      const s = ScriptsSchema.safeParse(
-        await readBaselineJson(scriptsRow, 'package.json scripts baseline'),
+      const s = PackagesSchema.safeParse(
+        await readBaselineJson(scriptsRow, 'package.json manifests baseline'),
       );
       if (!s.success)
-        throw new LockViolationError('package.json scripts baseline has the wrong shape');
+        throw new LockViolationError('package.json manifests baseline has the wrong shape');
       scripts = s.data;
     }
     return { gitHead: parsed.data.gitHead, listing: parsed.data.listing, scripts };
@@ -402,6 +428,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       lock,
       signal: ctl.signal,
       rows: new Map(),
+      secrets: new Map(),
       expired: () => expired,
     };
     try {
@@ -600,7 +627,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       verdict.reviewReason === 'test_infra_changed'
         ? `test_infra_changed: ${infra.join('; ').slice(0, 400)}`
         : verdict.reviewReason;
-    const redact = (t: string) => evidence.redactText(t);
+    const redact = (t: string) => evidence.redactText(t, ctx.secrets);
     return {
       ...verdict,
       perCriterion: verdict.perCriterion.map((cr) => {
@@ -624,42 +651,42 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     ctx: Ctx,
     ws: string,
     changedPaths: readonly string[],
-    snapshot: ScriptsSnapshot | null,
+    snapshot: PackageSnapshot | null,
   ): Promise<string[]> {
     return detectTestInfraChanges({
       changedPaths,
       lockFiles: ctx.lock.payload.lockedFiles.map((f) => f.path),
-      packageScriptReasons: await packageScriptReasons(ctx, ws, changedPaths, snapshot),
+      packageReasons: await packageReasons(ctx, ws, changedPaths, snapshot),
     });
   }
 
   /**
-   * P22: every package.json the baseline listed, plus any changed one, is re-read and its parsed `scripts`
-   * compared with the baseline copy. The diff text is never consulted. A missing baseline copy or an
-   * unreadable file fails closed. Pinned by verifier.test.ts E1-E4 and "a baseline with no scripts copy".
+   * P22, P27: each package.json whose listing entry changed (added, edited or deleted: the content-hash
+   * listing of P20 proves every other one byte-identical to the baseline) is re-read and its parsed
+   * manifest, minus the metadata allowlist, compared with the baseline copy. The diff text is never
+   * consulted. A missing baseline copy or an unreadable file fails closed.
+   * Pinned by verifier.test.ts E1-E4, "P27 ...", "I-A ..." and "a baseline with no scripts copy".
    */
-  async function packageScriptReasons(
+  async function packageReasons(
     ctx: Ctx,
     ws: string,
     changedPaths: readonly string[],
-    snapshot: ScriptsSnapshot | null,
+    snapshot: PackageSnapshot | null,
   ): Promise<string[]> {
-    if (snapshot === null) return ['package.json scripts baseline is missing'];
-    const paths = [
-      ...new Set([...Object.keys(snapshot.packages), ...changedPaths.filter(isPackageJsonPath)]),
-    ];
+    if (snapshot === null) return ['package.json manifests baseline is missing'];
+    const paths = [...new Set(changedPaths.filter(isPackageJsonPath))];
     const current = new Map<string, string | null>();
     const reasons: string[] = [];
     if (paths.length > 0) {
-      const read = await sandbox.readFiles(ws, paths, ctx.signal);
+      const byPath = new Map((await readChunked(ws, paths, ctx.signal)).map((x) => [x.path, x]));
       for (const p of paths) {
-        const f = read.find((x) => x.path === p);
+        const f = byPath.get(p);
         if (f !== undefined && 'content' in f) current.set(p, f.content);
         else if (f !== undefined && f.error === 'missing') current.set(p, null);
         else reasons.push(`package.json could not be read: ${p}`);
       }
     }
-    return [...reasons, ...packageScriptChanges({ baseline: snapshot, current })];
+    return [...reasons, ...packageManifestChanges({ baseline: snapshot, current })];
   }
 
   // -------------------------------------------------------------------------------------------
@@ -787,13 +814,28 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     lockedRows: readonly EvidenceRow[],
   ): Promise<CheckResult> {
     const secretValues = new Map<string, string>();
+    // Every check's resolved secrets join the call-wide map, so the final pass scrubs check A's secret out of check B's text.
+    const keep = () => {
+      for (const [label, value] of secretValues) {
+        let name = label;
+        for (let n = 2; ctx.secrets.has(name) && ctx.secrets.get(name) !== value; n++) {
+          name = `${label.slice(0, 60)}_${n}`;
+        }
+        ctx.secrets.set(name, value);
+      }
+    };
     const clean = (r: CheckResult): CheckResult => ({
       outcome: { ...r.outcome, detail: evidence.redactText(r.outcome.detail, secretValues) },
       ...(r.gap === undefined ? {} : { gap: evidence.redactText(r.gap, secretValues) }),
     });
     if (ctx.signal.aborted) return clean(unverifiable(c, abortDetail(ctx)));
     try {
-      const result = await runCheckInner(ctx, c, ws, lockedRows, secretValues);
+      let result: CheckResult;
+      try {
+        result = await runCheckInner(ctx, c, ws, lockedRows, secretValues);
+      } finally {
+        keep();
+      }
       // An abort mid-check is not a judgement of the check.
       if (ctx.signal.aborted && result.outcome.status !== 'pass') {
         return clean(unverifiable(c, abortDetail(ctx), result.outcome.evidenceIds));
@@ -959,9 +1001,14 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       let summary: JUnitSummary | null = null;
       if (c.report === 'junit') {
         if (r.exitCode === null) return failed(c, 'the test process was killed', rows);
-        // P25: a worker must not dodge a fail by breaking the report. A setup failure (infra, limit) already
-        // returned above, so a missing or unparsable report here is the check's own doing.
+        // P25: a worker must not dodge a fail by breaking the report, so a missing report is a FAIL unless
+        // our own docker cp result says the verifier could not fetch it (junitCause infra|limit, decided
+        // from exit codes and the tar entry type, never worker text: P26). workspace or no cause is the
+        // check's own doing.
         if (r.junit === null) {
+          if (r.junitCause === 'infra' || r.junitCause === 'limit') {
+            return unverifiable(c, `the junit report could not be read (${r.junitCause})`, ids);
+          }
           return failed(c, 'the junit report is missing', rows);
         }
         const parsed = parseJUnit(r.junit);
