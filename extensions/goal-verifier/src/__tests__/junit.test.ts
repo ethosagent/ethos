@@ -70,7 +70,7 @@ describe('parseJUnit safety', () => {
 
   it('empty input yields zero tests; malformed markup is an error, not a throw', () => {
     expect(parsed('').tests).toBe(0);
-    expect(parsed('no markup at all').tests).toBe(0);
+    expect('error' in parseJUnit('no markup at all')).toBe(true);
     expect('error' in parseJUnit('garbage <<<')).toBe(true);
   });
 
@@ -97,50 +97,145 @@ describe('parseJUnit safety', () => {
     expect(judgeTestReport(check({ requiredTests: [name] }), r, 0).pass).toBe(false);
   }
 
-  it('CDATA, comment, PI or quoted attribute inside a skipped element cannot forge a pass', () => {
-    const forged = [
-      '<testsuite><testcase name="must_pass" classname="c"><system-out><![CDATA[</system-out></testcase>]]></system-out><failure message="boom"/></testcase></testsuite>',
-      '<testsuite><testcase name="must_pass" classname="c"><system-out><!-- </system-out></testcase> --></system-out><failure message="boom"/></testcase></testsuite>',
-      '<testsuite><testcase name="must_pass" classname="c"><properties><?x </properties></testcase> ?></properties><failure message="boom"/></testcase></testsuite>',
-      '<testsuite><testcase name="m"><properties><property value="</properties></testcase>"/></properties><failure/></testcase></testsuite>',
-      '<testsuite><testcase name="m"><properties><property value=\'</properties></testcase>\'/></properties><failure/></testcase></testsuite>',
+  function expectError(xml: string): void {
+    expect('error' in parseJUnit(xml)).toBe(true);
+  }
+
+  /** Ways to smuggle `hide` (text that would close the container or add a case) past a naive scanner. */
+  function escapes(c: string, hide: string): Array<[string, string]> {
+    return [
+      ['cdata', `<![CDATA[${hide}]]>`],
+      ['comment', `<!-- ${hide} -->`],
+      ['pi', `<?x ${hide} ?>`],
+      ['double quote', `<q v="${hide}"/>`],
+      ['single quote', `<q v='${hide}'/>`],
+      ['raw <', `<q v="<${hide}"/>`],
+      ['nested same-name', `<${c}></${c}>${hide}<${c}></${c}>`],
     ];
-    for (const xml of forged) {
-      expectNoForgedPass(xml, xml.includes('name="m"') ? 'm' : 'must_pass');
+  }
+
+  describe('forgery matrix', () => {
+    const cases: Array<[string, string, string]> = [];
+    for (const c of ['system-out', 'system-err', 'properties']) {
+      for (const [label, payload] of escapes(c, `</${c}></testcase>`)) {
+        cases.push([
+          `${c} / ${label}`,
+          `<testsuite><testcase name="m"><${c}>${payload}</${c}><failure/></testcase></testsuite>`,
+          'm',
+        ]);
+      }
+      cases.push([
+        `${c} / nested testcase`,
+        `<testsuite><testcase name="m"><${c}><testcase name="forged"/></${c}><failure/></testcase></testsuite>`,
+        'forged',
+      ]);
     }
-  });
-
-  it('raw < in an attribute value is an error', () => {
-    expect('error' in parseJUnit('<testcase name="a<b"/>')).toBe(true);
-    expect(
-      'error' in
-        parseJUnit('<testsuite><properties><property value="x<y"/></properties></testsuite>'),
-    ).toBe(true);
-  });
-
-  it('closing tag with junk before > is an error', () => {
-    expect('error' in parseJUnit('<testsuite><system-out>a</system-out junk></testsuite>')).toBe(
-      true,
-    );
-  });
-
-  it('suite-level CDATA/comment cannot add a forged passing case', () => {
-    for (const xml of [
-      '<testsuite><system-out><![CDATA[</system-out><testcase name="forged"/>]]></system-out></testsuite>',
-      '<testsuite><system-out><!-- </system-out><testcase name="forged"/> --></system-out></testsuite>',
-    ]) {
-      expectNoForgedPass(xml, 'forged');
+    for (const [label, payload] of escapes(
+      'properties',
+      '</properties><testcase name="forged"/>',
+    )) {
+      cases.push([
+        `suite-level properties / ${label}`,
+        `<testsuite><properties>${payload}</properties></testsuite>`,
+        'forged',
+      ]);
     }
+    cases.push([
+      'suite-level properties / nested testcase',
+      '<testsuite><properties><testcase name="forged"/></properties></testsuite>',
+      'forged',
+    ]);
+    it.each(cases)('%s never forges a pass', (_label, xml, name) => {
+      expectNoForgedPass(xml, name);
+    });
   });
 
-  it('</system-output> does not close system-out', () => {
-    const r = parsed(
-      '<testsuite><system-out>a</system-output><testcase name="x"/></system-out><testcase name="y"/></testsuite>',
+  it('regression A: nested same-name skipped element does not close early', () => {
+    const xml =
+      '<testsuite><testcase name="real"><system-out><system-out></system-out><testcase name="forged"/></system-out><failure/></testcase></testsuite>';
+    expectNoForgedPass(xml, 'real');
+    expectNoForgedPass(xml, 'forged');
+    expect(parsed(xml).cases).toEqual([{ name: 'real', classname: '', status: 'fail' }]);
+  });
+
+  it('regression B: a nested testcase cannot reset the outer one', () => {
+    expectError(
+      '<testsuite><testcase name="m"><testcase name="x"/><failure/></testcase></testsuite>',
     );
-    expect(r.cases.map((c) => c.name)).toEqual(['y']);
-    expect('error' in parseJUnit('<testsuite><system-out>a</system-output></testsuite>')).toBe(
-      true,
+  });
+
+  it('regression: quoted </properties> inside a child attribute', () => {
+    expectNoForgedPass(
+      '<testsuite><testcase name="m"><properties><property value="</properties></testcase>"/></properties><failure/></testcase></testsuite>',
+      'm',
     );
+  });
+
+  describe('well-formedness', () => {
+    it('mismatched close is an error', () => {
+      expectError('<testsuite><testcase name="a"></testsuite></testcase>');
+    });
+    it('</system-output> does not close system-out', () => {
+      expectError('<testsuite><system-out>a</system-output></system-out></testsuite>');
+    });
+    it('unclosed element at EOF is an error', () => {
+      expectError('<testsuite><testcase name="a"/>');
+    });
+    it('two roots are an error', () => {
+      expectError('<testsuite/><testsuite/>');
+    });
+    it('</name/> is an error', () => {
+      expectError('<testsuite><testcase name="a"></testcase/></testsuite>');
+    });
+    it('closing tag with junk before > is an error', () => {
+      expectError('<testsuite><system-out>a</system-out junk></testsuite>');
+    });
+    it('text outside the root is an error', () => {
+      expectError('<testsuite/>trailing');
+      expectError('<![CDATA[x]]><testsuite/>');
+    });
+    it('raw < in an attribute value is an error', () => {
+      expectError('<testcase name="a<b"/>');
+    });
+    it('namespaced <j:failure/> counts as a failure', () => {
+      const s = parsed('<testsuite><testcase name="a"><j:failure/></testcase></testsuite>');
+      expect(s.cases[0]?.status).toBe('fail');
+    });
+    it('a failure that is not a direct child of the testcase does not count', () => {
+      const s = parsed(
+        '<testsuite><testcase name="a"><wrap><failure/></wrap></testcase></testsuite>',
+      );
+      expect(s.cases[0]?.status).toBe('pass');
+    });
+  });
+
+  describe('real-world shapes', () => {
+    it('BOM and xml declaration', () => {
+      expect(parsed(`﻿${fixture('go.xml')}`).tests).toBe(3);
+    });
+    it('jest-junit', () => {
+      const s = parsed(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="jest tests" tests="2" failures="1" errors="0" time="1.2">\n  <testsuite name="a" errors="0" failures="1" skipped="0" timestamp="2026-12-04T10:00:00" time="0.9" tests="2">\n    <testcase classname="a works" name="a works" time="0.001">\n    </testcase>\n    <testcase classname="a fails" name="a fails" time="0.002">\n      <failure>Error: expected 1\n    at Object.&lt;anonymous&gt; (a.test.js:3:3)</failure>\n    </testcase>\n  </testsuite>\n</testsuites>',
+      );
+      expect(s).toMatchObject({ tests: 2, passed: 1, failed: 1 });
+    });
+    it('pytest with system-out and properties', () => {
+      expect(parsed(fixture('pytest.xml')).tests).toBe(3);
+    });
+  });
+
+  it('deep nesting and large floods stay linear', () => {
+    const floods = [
+      '<a>'.repeat(300000),
+      `<testsuite><system-out>${'<x>'.repeat(300000)}`,
+      `<testsuite><system-out>${'<x a="1" b="2"/>'.repeat(60000)}</system-out></testsuite>`,
+      `<testsuite>${'<testcase name="t"/>'.repeat(50000)}</testsuite>`,
+    ];
+    for (const xml of floods) {
+      const t0 = performance.now();
+      parseJUnit(xml);
+      expect(performance.now() - t0).toBeLessThan(1000);
+    }
   });
 
   it('duplicate attribute is an error', () => {

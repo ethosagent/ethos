@@ -29,143 +29,207 @@ function decode(s: string): string {
   );
 }
 
-const NAME_CHAR = /[\w:.-]/;
 const SKIPPED_ELEMENTS = new Set(['system-out', 'system-err', 'properties']);
 
-interface Tag {
-  closing: boolean;
+type TokenKind = 'open' | 'close' | 'selfclose' | 'cdata' | 'comment' | 'pi' | 'text';
+
+interface Token {
+  kind: TokenKind;
   name: string;
-  selfClosing: boolean;
-  attrs: Map<string, string>;
+  /** Null unless `collectAttrs` was requested for an open/selfclose tag. */
+  attrs: Map<string, string> | null;
+  /** Text tokens only: true when the text is all XML whitespace. */
+  blank: boolean;
   end: number;
 }
 
-/** Parse one tag starting at `<` (index `at`). Returns null when the markup is malformed. */
-function readTag(xml: string, at: number): Tag | null {
-  let i = at + 1;
-  const closing = xml[i] === '/';
-  if (closing) i++;
-  const nameStart = i;
-  while (i < xml.length && NAME_CHAR.test(xml[i] as string)) i++;
-  if (i === nameStart) return null;
-  const name = xml.slice(nameStart, i);
-  const attrs = new Map<string, string>();
-  for (;;) {
-    while (i < xml.length && /\s/.test(xml[i] as string)) i++;
-    const c = xml[i];
-    if (c === undefined) return null;
-    if (c === '>') return { closing, name, selfClosing: false, attrs, end: i + 1 };
-    if (c === '/') {
-      if (xml[i + 1] !== '>') return null;
-      return { closing, name, selfClosing: true, attrs, end: i + 2 };
-    }
-    if (closing) return null;
-    const keyStart = i;
-    while (i < xml.length && NAME_CHAR.test(xml[i] as string)) i++;
-    if (i === keyStart) return null;
-    const key = xml.slice(keyStart, i);
-    while (i < xml.length && /\s/.test(xml[i] as string)) i++;
-    if (xml[i] !== '=') return null;
-    i++;
-    while (i < xml.length && /\s/.test(xml[i] as string)) i++;
-    const q = xml[i];
-    if (q !== '"' && q !== "'") return null;
-    const close = xml.indexOf(q, i + 1);
-    if (close < 0) return null;
-    const value = xml.slice(i + 1, close);
-    if (value.includes('<')) return null;
-    if (attrs.has(key)) return null;
-    attrs.set(key, decode(value));
-    i = close + 1;
-  }
+function isSpace(c: number): boolean {
+  return c === 32 || c === 9 || c === 10 || c === 13;
+}
+
+/** [A-Za-z0-9_:.-] */
+function isNameCode(c: number): boolean {
+  return (
+    (c >= 97 && c <= 122) ||
+    (c >= 65 && c <= 90) ||
+    (c >= 48 && c <= 58) || // digits, ':'
+    c === 95 ||
+    c === 46 ||
+    c === 45
+  );
+}
+
+function tok(
+  kind: TokenKind,
+  end: number,
+  name = '',
+  attrs: Map<string, string> | null = null,
+): Token {
+  return { kind, name, attrs, blank: false, end };
 }
 
 /**
- * Tiny JUnit scanner: testcase elements with failure/error/skipped children. One forward pass
- * (every step advances past what it consumed, so cost is linear in the input). Malformed markup
- * returns `{ error }` rather than a best-effort parse. DTDs are refused outright and only the five
- * XML builtin entities are decoded, so external entity expansion (XXE) cannot occur. Comments, CDATA,
- * system-out/err and properties are skipped so their content can never forge a testcase.
+ * The only place markup is recognised. Reads one token at `pos`; null means malformed (unterminated
+ * construct, `<!` other than CDATA/comment, raw `<` or unterminated quote in an attribute, duplicate
+ * attribute, attribute without a value, junk in a closing tag). Every step advances, so a full walk
+ * is linear. With `collectAttrs` false the attribute syntax is still validated but nothing is decoded.
  */
-export function parseJUnit(xml: string): JUnitSummary | { error: string } {
-  if (Buffer.byteLength(xml, 'utf8') > MAX_XML_BYTES)
+function nextToken(xml: string, pos: number, collectAttrs: boolean): Token | null {
+  const len = xml.length;
+  if (xml.charCodeAt(pos) !== 60) {
+    const lt = xml.indexOf('<', pos);
+    const end = lt < 0 ? len : lt;
+    let blank = true;
+    for (let k = pos; k < end; k++) {
+      if (!isSpace(xml.charCodeAt(k))) {
+        blank = false;
+        break;
+      }
+    }
+    return { kind: 'text', name: '', attrs: null, blank, end };
+  }
+  const c1 = xml.charCodeAt(pos + 1);
+  if (c1 === 33) {
+    if (xml.startsWith('<![CDATA[', pos)) {
+      const e = xml.indexOf(']]>', pos + 9);
+      return e < 0 ? null : tok('cdata', e + 3);
+    }
+    if (xml.startsWith('<!--', pos)) {
+      const e = xml.indexOf('-->', pos + 4);
+      return e < 0 ? null : tok('comment', e + 3);
+    }
+    return null;
+  }
+  if (c1 === 63) {
+    const e = xml.indexOf('?>', pos + 2);
+    return e < 0 ? null : tok('pi', e + 2);
+  }
+  const closing = c1 === 47;
+  let i = pos + (closing ? 2 : 1);
+  const nameStart = i;
+  while (i < len && isNameCode(xml.charCodeAt(i))) i++;
+  if (i === nameStart) return null;
+  const name = xml.slice(nameStart, i);
+  const seen = new Set<string>();
+  const attrs = collectAttrs && !closing ? new Map<string, string>() : null;
+  for (;;) {
+    while (i < len && isSpace(xml.charCodeAt(i))) i++;
+    if (i >= len) return null;
+    const c = xml.charCodeAt(i);
+    if (c === 62) return tok(closing ? 'close' : 'open', i + 1, name, attrs);
+    if (closing) return null;
+    if (c === 47) return xml.charCodeAt(i + 1) === 62 ? tok('selfclose', i + 2, name, attrs) : null;
+    const keyStart = i;
+    while (i < len && isNameCode(xml.charCodeAt(i))) i++;
+    if (i === keyStart) return null;
+    const key = xml.slice(keyStart, i);
+    while (i < len && isSpace(xml.charCodeAt(i))) i++;
+    if (xml.charCodeAt(i) !== 61) return null;
+    i++;
+    while (i < len && isSpace(xml.charCodeAt(i))) i++;
+    const q = xml.charCodeAt(i);
+    if (q !== 34 && q !== 39) return null;
+    let j = i + 1;
+    while (j < len) {
+      const cj = xml.charCodeAt(j);
+      if (cj === q) break;
+      if (cj === 60) return null;
+      j++;
+    }
+    if (j >= len || seen.has(key)) return null;
+    seen.add(key);
+    attrs?.set(key, decode(xml.slice(i + 1, j)));
+    i = j + 1;
+  }
+}
+
+function localName(name: string): string {
+  return name.slice(name.lastIndexOf(':') + 1);
+}
+
+/**
+ * Well-formedness-checked JUnit reader. A single tokenizer feeds an element stack: closing tags must
+ * match, the document needs exactly one root, testcases cannot nest, and only direct children of a
+ * testcase count as failure/error/skipped. system-out/system-err/properties subtrees are skipped by
+ * depth, so nothing inside them (CDATA, comments, quoted `</x>`, nested elements) can reach the
+ * results. DTDs are refused and only the five XML builtin entities are decoded, so XXE cannot occur.
+ * Anything ill-formed returns `{ error }`; the walk is linear in the input.
+ */
+export function parseJUnit(input: string): JUnitSummary | { error: string } {
+  if (Buffer.byteLength(input, 'utf8') > MAX_XML_BYTES)
     return { error: 'junit xml larger than 1 MiB' };
-  if (/<!\s*(?:doctype|entity)/i.test(xml)) return { error: 'doctype not allowed' };
+  const xml = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
 
   const cases: JUnitSummary['cases'] = [];
+  const stack: string[] = [];
   let cur: { name: string; classname: string; status: CaseStatus } | null = null;
+  let skipBase = -1; // stack depth at which the skipped element was opened; -1 when not skipping
+  let rootSeen = false;
   let pos = 0;
 
-  for (;;) {
-    const lt = xml.indexOf('<', pos);
-    if (lt < 0) break;
-    const skipTo = (term: string, from: number): boolean => {
-      const e = xml.indexOf(term, from);
-      if (e < 0) return false;
-      pos = e + term.length;
-      return true;
-    };
-    /** Walk to the real `</name>`, parsing child tags (quotes honoured) and skipping CDATA/comments/PIs. */
-    const skipElement = (name: string): boolean => {
-      for (;;) {
-        const at = xml.indexOf('<', pos);
-        if (at < 0) return false;
-        if (xml.startsWith('<![CDATA[', at)) {
-          if (!skipTo(']]>', at + 9)) return false;
-        } else if (xml.startsWith('<!--', at)) {
-          if (!skipTo('-->', at + 4)) return false;
-        } else if (xml.startsWith('<?', at)) {
-          if (!skipTo('?>', at + 2)) return false;
-        } else {
-          const child = readTag(xml, at);
-          if (!child) return false;
-          pos = child.end;
-          if (child.closing && child.name === name) return true;
-        }
-      }
-    };
-    if (xml.startsWith('<![CDATA[', lt)) {
-      if (!skipTo(']]>', lt + 9)) return { error: 'unterminated CDATA section' };
+  while (pos < xml.length) {
+    const t = nextToken(xml, pos, skipBase < 0);
+    if (!t) {
+      const doctype =
+        xml.startsWith('<!', pos) &&
+        !xml.startsWith('<![CDATA[', pos) &&
+        !xml.startsWith('<!--', pos);
+      return { error: doctype ? 'doctype not allowed' : 'malformed xml' };
+    }
+    const at = pos;
+    pos = t.end;
+    const depth = stack.length;
+
+    if (t.kind === 'text' || t.kind === 'cdata') {
+      if (depth === 0 && !(t.kind === 'text' && t.blank))
+        return { error: 'content outside root element' };
       continue;
     }
-    if (xml.startsWith('<!--', lt)) {
-      if (!skipTo('-->', lt + 4)) return { error: 'unterminated comment' };
-      continue;
-    }
-    if (xml.startsWith('<?', lt)) {
-      if (!skipTo('?>', lt + 2)) return { error: 'unterminated processing instruction' };
-      continue;
-    }
-    const tag = readTag(xml, lt);
-    if (!tag) return { error: 'malformed xml' };
-    pos = tag.end;
-    if (SKIPPED_ELEMENTS.has(tag.name) && !tag.closing && !tag.selfClosing) {
-      if (!skipElement(tag.name)) return { error: `unterminated <${tag.name}>` };
-      continue;
-    }
-    if (tag.name === 'testcase') {
-      if (tag.closing) {
-        if (cur) cases.push(cur);
-        cur = null;
+    if (t.kind === 'comment' || t.kind === 'pi') continue;
+
+    if (t.kind === 'close') {
+      if (stack.pop() !== t.name) return { error: `mismatched closing tag </${t.name}> at ${at}` };
+      if (skipBase >= 0) {
+        if (stack.length === skipBase) skipBase = -1;
         continue;
       }
-      if (cur) cases.push(cur);
-      cur = {
-        name: tag.attrs.get('name') ?? '',
-        classname: tag.attrs.get('classname') ?? '',
-        status: 'pass',
-      };
-      if (tag.selfClosing) {
+      if (localName(t.name) === 'testcase' && cur) {
         cases.push(cur);
         cur = null;
       }
-    } else if (cur && !tag.closing) {
-      if (tag.name === 'failure') cur.status = 'fail';
-      else if (tag.name === 'error') cur.status = 'error';
-      else if (tag.name === 'skipped' && cur.status === 'pass') cur.status = 'skip';
+      continue;
+    }
+
+    // open or selfclose
+    if (depth === 0) {
+      if (rootSeen) return { error: 'multiple root elements' };
+      rootSeen = true;
+    }
+    if (skipBase >= 0) {
+      if (t.kind === 'open') stack.push(t.name);
+      continue;
+    }
+    const local = localName(t.name);
+    if (local === 'testcase') {
+      if (cur) return { error: 'nested testcase' };
+      const made = {
+        name: t.attrs?.get('name') ?? '',
+        classname: t.attrs?.get('classname') ?? '',
+        status: 'pass' as CaseStatus,
+      };
+      if (t.kind === 'selfclose') cases.push(made);
+      else cur = made;
+    } else if (cur && localName(stack[depth - 1] ?? '') === 'testcase') {
+      if (local === 'failure') cur.status = 'fail';
+      else if (local === 'error') cur.status = 'error';
+      else if (local === 'skipped' && cur.status === 'pass') cur.status = 'skip';
+    }
+    if (t.kind === 'open') {
+      if (SKIPPED_ELEMENTS.has(local)) skipBase = depth;
+      stack.push(t.name);
     }
   }
-  if (cur) cases.push(cur);
+  if (stack.length > 0) return { error: `unclosed element <${stack[stack.length - 1]}>` };
 
   const count = (s: CaseStatus) => cases.filter((c) => c.status === s).length;
   return {
