@@ -3,14 +3,25 @@
 
 import { clusteredBootstrap, passAtK, passHatK, percentile, wilson } from './stats';
 import type { EvalSplit } from './suite/split';
-import type { AttemptOutcome } from './suite-runner';
+import type { AttemptOutcome, RunStatus } from './suite-runner';
 
 /** Resamples of the task-clustered bootstrap (D9). */
 export const BOOTSTRAP_RESAMPLES = 10_000;
+/** D15: a budget-stopped run (or suite) counts only with ≥ 80% of its planned attempts. */
+export const COVERAGE_THRESHOLD = 0.8;
+/** D10: above 5% infra errors the run (or suite) is invalid. */
+export const INFRA_INVALID_RATE = 0.05;
+
+/** A suite's own validity inside a run (ruling R11): another suite cannot change it. */
+export type SuiteStatus = 'valid' | 'invalid';
 
 export interface SuiteScore {
   suiteId: string;
   split: EvalSplit | 'all';
+  /** `suiteFingerprintKey` of this suite's D13 fingerprint, not the run's key. */
+  fingerprintKey: string;
+  /** `suiteStatus` over this suite's attempts; trend and alerts read this, not the run status. */
+  status: SuiteStatus;
   /** Tasks with at least one scored (non-`infra_error`) attempt. */
   tasks: number;
   /** Scored attempts; `infra_error` attempts are counted in the run's `infraErrorRate`. */
@@ -73,6 +84,24 @@ export function pass1WithCi(
   return { pass1, ci95: clusteredBootstrap(cells, { resamples: BOOTSTRAP_RESAMPLES, seed }) };
 }
 
+/**
+ * R11: a suite is valid unless the run failed, it has no attempt, its own
+ * infra-error rate exceeds 5%, or it ran under 80% of its planned attempts.
+ * A run marked `invalid` by another suite's infra errors leaves it valid.
+ */
+export function suiteStatus(input: {
+  runStatus: RunStatus;
+  plannedAttempts: number;
+  attempts: ReadonlyArray<Pick<ScoredAttempt, 'outcome'>>;
+}): SuiteStatus {
+  const n = input.attempts.length;
+  if (input.runStatus === 'failed' || n === 0) return 'invalid';
+  const infra = input.attempts.filter((a) => a.outcome === 'infra_error').length;
+  if (infra / n > INFRA_INVALID_RATE) return 'invalid';
+  if (n < input.plannedAttempts * COVERAGE_THRESHOLD) return 'invalid';
+  return 'valid';
+}
+
 /** Mean over tasks of `metric(n, c, k)` for k = 1..min n; undefined unless every task has 2+. */
 function perKMeans(
   cells: readonly TaskCell[],
@@ -97,6 +126,7 @@ export function scoreSuite(
   split: EvalSplit | 'all',
   attempts: readonly ScoredAttempt[],
   seed: string,
+  meta: { fingerprintKey: string; status: SuiteStatus },
 ): SuiteScore {
   const scored = attempts.filter((a) => a.outcome !== 'infra_error');
   const cells = perTaskCells(scored);
@@ -104,6 +134,7 @@ export function scoreSuite(
     return {
       suiteId,
       split,
+      ...meta,
       tasks: 0,
       attempts: 0,
       pass1: 0,
@@ -124,6 +155,7 @@ export function scoreSuite(
   return {
     suiteId,
     split,
+    ...meta,
     tasks: cells.length,
     attempts: scored.length,
     pass1,

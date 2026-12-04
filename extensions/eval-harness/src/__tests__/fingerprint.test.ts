@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { canonicalJson, type EvalFingerprint, fingerprintKey, taskSetHash } from '../fingerprint';
+import {
+  canonicalJson,
+  type EvalFingerprint,
+  fingerprintKey,
+  suiteFingerprintKey,
+  taskSetHash,
+} from '../fingerprint';
 
 function fingerprint(overrides: Partial<EvalFingerprint> = {}): EvalFingerprint {
   return {
@@ -81,5 +87,19 @@ describe('taskSetHash', () => {
     const base = taskSetHash([t('a/b/c', 'x')]);
     expect(taskSetHash([t('a/b/c', 'x'), t('a/b/d', 'y')])).not.toBe(base);
     expect(taskSetHash([t('a/b/c', 'x2')])).not.toBe(base);
+  });
+});
+
+describe('suiteFingerprintKey (R11)', () => {
+  it('keys one suite of a run fingerprint, untouched by another suite', () => {
+    const a = fingerprint();
+    const run1 = { suites: { a, b: fingerprint({ personalityId: 'reviewer' }) } };
+    const run2 = {
+      suites: { a, b: fingerprint({ personalityId: 'reviewer', suiteVersion: '9' }) },
+    };
+    expect(suiteFingerprintKey(run1, 'a')).toBe(fingerprintKey(a));
+    expect(suiteFingerprintKey(run2, 'a')).toBe(suiteFingerprintKey(run1, 'a'));
+    expect(suiteFingerprintKey(run2, 'b')).not.toBe(suiteFingerprintKey(run1, 'b'));
+    expect(suiteFingerprintKey(run1, 'missing')).toBeNull();
   });
 });

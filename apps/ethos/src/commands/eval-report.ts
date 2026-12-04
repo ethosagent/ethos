@@ -31,21 +31,40 @@ function toPublishableRun(row: EvalRunRow): PublishableRun {
 }
 
 function toPublishableAttempts(rows: readonly EvalAttemptRow[]): PublishableAttempt[] {
-  return rows.map((row) => ({ taskId: row.taskId, outcome: row.outcome }));
+  return rows.map((row) => ({ suiteId: row.suiteId, taskId: row.taskId, outcome: row.outcome }));
 }
 
-export function parseEvalReportArgs(args: string[]): { runId: string; publishable: boolean } {
+const REPORT_USAGE = 'Usage: ethos eval report <runId> --publishable [--suite <id>] [--json]';
+
+export function parseEvalReportArgs(args: string[]): {
+  runId: string;
+  publishable: boolean;
+  suiteId?: string;
+} {
   let runId = '';
   let publishable = false;
-  for (const arg of args) {
+  let suiteId: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
     if (arg === '--publishable') {
       publishable = true;
+    } else if (arg === '--suite') {
+      const value = args[i + 1];
+      if (value === undefined || value.startsWith('-')) {
+        throw new EthosError({
+          code: 'INVALID_INPUT',
+          cause: '--suite requires a suite id',
+          action: REPORT_USAGE,
+        });
+      }
+      suiteId = value;
+      i += 1;
     } else if (arg === '--json') {
     } else if (arg.startsWith('-')) {
       throw new EthosError({
         code: 'INVALID_INPUT',
         cause: `Unknown option: ${arg}`,
-        action: 'Usage: ethos eval report <runId> --publishable [--json]',
+        action: REPORT_USAGE,
       });
     } else if (runId.length === 0) {
       runId = arg;
@@ -53,7 +72,7 @@ export function parseEvalReportArgs(args: string[]): { runId: string; publishabl
       throw new EthosError({
         code: 'INVALID_INPUT',
         cause: 'ethos eval report accepts only one run id',
-        action: 'Usage: ethos eval report <runId> --publishable [--json]',
+        action: REPORT_USAGE,
       });
     }
   }
@@ -61,7 +80,7 @@ export function parseEvalReportArgs(args: string[]): { runId: string; publishabl
     throw new EthosError({
       code: 'INVALID_INPUT',
       cause: 'ethos eval report requires a run id',
-      action: 'Usage: ethos eval report <runId> --publishable [--json]',
+      action: REPORT_USAGE,
     });
   }
   if (!publishable) {
@@ -71,7 +90,7 @@ export function parseEvalReportArgs(args: string[]): { runId: string; publishabl
       action: 'Pass --publishable to emit the D12 publish field set.',
     });
   }
-  return { runId, publishable };
+  return { runId, publishable, ...(suiteId !== undefined ? { suiteId } : {}) };
 }
 
 function runNotFound(runId: string): EthosError {
@@ -86,7 +105,7 @@ export async function runEvalReport(
   args: string[],
   opts: { json: boolean; reader?: EvalReportReader; dbPath?: string },
 ): Promise<void> {
-  const { runId } = parseEvalReportArgs(args);
+  const { runId, suiteId } = parseEvalReportArgs(args);
   const dbPath = opts.dbPath ?? evalsDbPath(ethosDir());
   // Opening SQLiteEvalStore creates the directory; a read must not.
   if (opts.reader === undefined && !existsSync(dbPath)) {
@@ -100,6 +119,7 @@ export async function runEvalReport(
     result = publishableReport(
       toPublishableRun(row),
       toPublishableAttempts(reader.attempts(runId)),
+      suiteId !== undefined ? { suiteId } : {},
     );
   } finally {
     if (opts.reader === undefined) reader.close?.();
@@ -120,6 +140,7 @@ export async function runEvalReport(
   const r = result.report;
   process.stdout.write(
     [
+      `suite: ${r.suiteId}`,
       `adapterVersion: ${r.adapterVersion}`,
       `datasetRevision: ${r.datasetRevision}`,
       `model: ${r.model}`,

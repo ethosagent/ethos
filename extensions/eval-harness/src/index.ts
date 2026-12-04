@@ -34,7 +34,7 @@ export {
   resolveRubricJudge,
   runChecker,
 } from './checkers';
-export { CHECKER_CPU_CAP, ceilingOf } from './checkers/sandbox-run';
+export { CHECKER_CPU_CAP, CHECKER_MEMORY_MB_CAP, ceilingOf } from './checkers/sandbox-run';
 export {
   type ApproverCase,
   type ApproverLabel,
@@ -64,6 +64,7 @@ export {
   fingerprintKey,
   type RunFingerprint,
   SEED_POLICY,
+  suiteFingerprintKey,
   taskSetHash,
 } from './fingerprint';
 export {
@@ -95,7 +96,13 @@ export {
 } from './report';
 export type { RunSpec, RunSummary } from './run-spec';
 export { EvalRunner, parseExpectedJsonl } from './runner';
-export { type ScoredAttempt, type SuiteScore, scoreSuite } from './score';
+export {
+  type ScoredAttempt,
+  type SuiteScore,
+  type SuiteStatus,
+  scoreSuite,
+  suiteStatus,
+} from './score';
 export {
   containsScorer,
   exactMatchScorer,

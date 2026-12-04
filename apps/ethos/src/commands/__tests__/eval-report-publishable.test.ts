@@ -5,23 +5,27 @@ import type { EvalAttemptRow, EvalRunRow } from '@ethosagent/eval-store';
 import { type AttemptRow, SQLiteEvalStore } from '@ethosagent/eval-store';
 import type { EthosError } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { type EvalReportReader, runEvalReport } from '../eval-report';
+import { type EvalReportReader, parseEvalReportArgs, runEvalReport } from '../eval-report';
 
 function fullFingerprint(): string {
   return JSON.stringify({
-    ethosVersion: '1.0.0-test',
-    provider: 'anthropic',
-    model: 'claude-test',
-    personalityId: 'engineer',
-    personalityHash: 'phash',
-    toolsetHash: 'thash',
-    suiteVersion: '2026-01',
-    taskSetHash: 'tshash',
-    temperature: 0,
-    seedPolicy: 'runSeed',
-    images: { 'eval-node24': 'docker.io/ethosagent/eval-node24@sha256:' + 'b'.repeat(64) },
-    adapterVersion: 'swebench-adapter@1',
-    datasetRevision: 'verified-500',
+    suites: {
+      engineer: {
+        ethosVersion: '1.0.0-test',
+        provider: 'anthropic',
+        model: 'claude-test',
+        personalityId: 'engineer',
+        personalityHash: 'phash',
+        toolsetHash: 'thash',
+        suiteVersion: '2026-01',
+        taskSetHash: 'tshash',
+        temperature: 0,
+        seedPolicy: 'runSeed',
+        images: { 'eval-node24': 'docker.io/ethosagent/eval-node24@sha256:' + 'b'.repeat(64) },
+        adapterVersion: 'swebench-adapter@1',
+        datasetRevision: 'verified-500',
+      },
+    },
   });
 }
 
@@ -115,6 +119,7 @@ describe('ethos eval report --publishable', () => {
       ok: true,
       mode: 'publishable',
       runId: 'run-pub',
+      suiteId: 'engineer',
       adapterVersion: 'swebench-adapter@1',
       datasetRevision: 'verified-500',
       model: 'claude-test',
@@ -147,5 +152,26 @@ describe('ethos eval report --publishable', () => {
       runEvalReport(['r', '--publishable', '--json'], { json: true, dbPath }),
     ).rejects.toMatchObject({ code: 'FILE_NOT_FOUND' } satisfies Partial<EthosError>);
     expect(existsSync(join(root, 'evals'))).toBe(false);
+  });
+});
+
+describe('ethos eval report --suite', () => {
+  it('parses the suite id', () => {
+    expect(parseEvalReportArgs(['run-pub', '--publishable', '--suite', 'engineer'])).toEqual({
+      runId: 'run-pub',
+      publishable: true,
+      suiteId: 'engineer',
+    });
+  });
+
+  it('refuses a suite the run did not cover', async () => {
+    const reader = new MemoryEvalReportReader();
+    try {
+      await expect(
+        runEvalReport(['run-pub', '--publishable', '--suite', 'nope'], { json: true, reader }),
+      ).rejects.toMatchObject({ cause: 'run has no suite "nope"' });
+    } finally {
+      reader.close();
+    }
   });
 });

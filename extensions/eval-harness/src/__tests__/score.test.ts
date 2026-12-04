@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { type ScoredAttempt, scoreSuite } from '../score';
+import { type ScoredAttempt, scoreSuite, suiteStatus } from '../score';
 import { clusteredBootstrap, passAtK, passHatK, wilson } from '../stats';
+
+const META = { fingerprintKey: 'fp-demo', status: 'valid' as const };
 
 function attempt(
   taskId: string,
@@ -26,10 +28,12 @@ describe('scoreSuite (D9), one attempt per task: Wilson', () => {
     // infra_error leaves the denominator and every per-attempt statistic (D10).
     attempt('d', 'infra_error', { costUsd: 9, latencyMs: 9000, inputTokens: 900 }),
   ];
-  const score = scoreSuite('demo', 'train', attempts, 'seed');
+  const score = scoreSuite('demo', 'train', attempts, 'seed', META);
 
   it('scores pass@1 as the mean over tasks of c/n, excluding infra_error', () => {
     expect(score.suiteId).toBe('demo');
+    expect(score.fingerprintKey).toBe('fp-demo');
+    expect(score.status).toBe('valid');
     expect(score.split).toBe('train');
     expect(score.tasks).toBe(3);
     expect(score.attempts).toBe(3);
@@ -54,7 +58,13 @@ describe('scoreSuite (D9), one attempt per task: Wilson', () => {
   });
 
   it('agent_error counts as a failure, not as infra', () => {
-    const s = scoreSuite('demo', 'train', [attempt('a', 'pass'), attempt('b', 'agent_error')], 's');
+    const s = scoreSuite(
+      'demo',
+      'train',
+      [attempt('a', 'pass'), attempt('b', 'agent_error')],
+      's',
+      META,
+    );
     expect(s.tasks).toBe(2);
     expect(s.pass1).toBe(0.5);
   });
@@ -69,8 +79,8 @@ describe('scoreSuite (D9), repeated attempts: task-clustered bootstrap', () => {
   ];
 
   it('uses the seeded clustered bootstrap, deterministically', () => {
-    const first = scoreSuite('demo', 'all', attempts, 'run-seed');
-    const second = scoreSuite('demo', 'all', attempts, 'run-seed');
+    const first = scoreSuite('demo', 'all', attempts, 'run-seed', META);
+    const second = scoreSuite('demo', 'all', attempts, 'run-seed', META);
     expect(first.pass1).toBe(0.75);
     expect(first.ci95).toEqual(
       clusteredBootstrap(
@@ -87,7 +97,7 @@ describe('scoreSuite (D9), repeated attempts: task-clustered bootstrap', () => {
   });
 
   it('reports pass@k and pass^k for every k every task reaches', () => {
-    const s = scoreSuite('demo', 'all', attempts, 'run-seed');
+    const s = scoreSuite('demo', 'all', attempts, 'run-seed', META);
     expect(s.passAtK).toEqual({
       1: (passAtK(2, 2, 1) + passAtK(2, 1, 1)) / 2,
       2: (passAtK(2, 2, 2) + passAtK(2, 1, 2)) / 2,
@@ -102,12 +112,53 @@ describe('scoreSuite (D9), repeated attempts: task-clustered bootstrap', () => {
 
 describe('scoreSuite with nothing scored', () => {
   it('reports zero tasks and the widest interval instead of NaN', () => {
-    const s = scoreSuite('demo', 'heldout', [attempt('a', 'infra_error')], 's');
+    const s = scoreSuite('demo', 'heldout', [attempt('a', 'infra_error')], 's', META);
     expect(s.tasks).toBe(0);
     expect(s.attempts).toBe(0);
     expect(s.pass1).toBe(0);
     expect(s.ci95).toEqual([0, 1]);
     expect(s.costPerPassUsd).toBeNull();
     expect(JSON.parse(JSON.stringify(s))).toEqual(s);
+  });
+});
+
+describe('suiteStatus (R11: validity per suite, not per run)', () => {
+  const ok = (n: number) => Array.from({ length: n }, () => ({ outcome: 'pass' as const }));
+
+  it('is valid inside a run another suite made invalid', () => {
+    expect(suiteStatus({ runStatus: 'invalid', plannedAttempts: 20, attempts: ok(20) })).toBe(
+      'valid',
+    );
+  });
+
+  it('is invalid above 5% infra errors in this suite', () => {
+    const attempts = [
+      ...ok(18),
+      { outcome: 'infra_error' as const },
+      { outcome: 'infra_error' as const },
+    ];
+    expect(suiteStatus({ runStatus: 'completed', plannedAttempts: 20, attempts })).toBe('invalid');
+    const one = [...ok(19), { outcome: 'infra_error' as const }];
+    expect(suiteStatus({ runStatus: 'completed', plannedAttempts: 20, attempts: one })).toBe(
+      'valid',
+    );
+  });
+
+  it("is invalid below 80% of this suite's planned attempts", () => {
+    expect(suiteStatus({ runStatus: 'budget_stopped', plannedAttempts: 10, attempts: ok(7) })).toBe(
+      'invalid',
+    );
+    expect(suiteStatus({ runStatus: 'budget_stopped', plannedAttempts: 10, attempts: ok(8) })).toBe(
+      'valid',
+    );
+  });
+
+  it('is invalid in a failed run or with no attempt', () => {
+    expect(suiteStatus({ runStatus: 'failed', plannedAttempts: 1, attempts: ok(1) })).toBe(
+      'invalid',
+    );
+    expect(suiteStatus({ runStatus: 'completed', plannedAttempts: 0, attempts: [] })).toBe(
+      'invalid',
+    );
   });
 });

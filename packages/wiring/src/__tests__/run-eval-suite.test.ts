@@ -7,7 +7,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEvent, AgentLoop, RunOptions } from '@ethosagent/core';
-import { type RunSpec, type RunSummary, type SuiteScore, splitOf } from '@ethosagent/eval-harness';
+import {
+  publishableReport,
+  type RunSpec,
+  type RunSummary,
+  type SuiteScore,
+  splitOf,
+} from '@ethosagent/eval-harness';
 import { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { EthosError } from '@ethosagent/types';
@@ -38,12 +44,12 @@ let dataDir: string;
 let suitesDir: string;
 let runCounter = 0;
 
-function taskYaml(personality: string, slug: string, prompt: string): string {
+function taskYaml(personality: string, category: string, slug: string, prompt: string): string {
   return [
     'schemaVersion: 1',
-    `id: ${personality}/demo/${slug}`,
+    `id: ${personality}/${category}/${slug}`,
     `personality: ${personality}`,
-    'category: demo',
+    `category: ${category}`,
     'difficulty: easy',
     'input:',
     `  prompt: "${prompt}"`,
@@ -52,7 +58,8 @@ function taskYaml(personality: string, slug: string, prompt: string): string {
     '  network: none',
     '  memoryMb: 512',
     '  cpu: 1',
-    '  timeoutSec: 60',
+    // Long enough that the fake-timer test (infra backoff) never trips it.
+    '  timeoutSec: 2000000',
     'checker:',
     '  kind: answer',
     `  run: '{"match":"contains","expected":"PASS"}'`,
@@ -65,7 +72,7 @@ function taskYaml(personality: string, slug: string, prompt: string): string {
   ].join('\n');
 }
 
-function writeSuite(dir: string, suiteId: string, personality: string): void {
+function writeSuite(dir: string, suiteId: string, personality: string, version = '3'): void {
   const suiteRoot = join(dir, suiteId);
   mkdirSync(suiteRoot, { recursive: true });
   writeFileSync(
@@ -73,8 +80,8 @@ function writeSuite(dir: string, suiteId: string, personality: string): void {
     [
       `id: ${suiteId}`,
       `personality: ${personality}`,
-      'version: "3"',
-      'categories: [demo]',
+      `version: "${version}"`,
+      `categories: [${suiteId}]`,
       'defaults:',
       '  timeoutSec: 60',
       `  image: ${IMAGE}`,
@@ -90,7 +97,7 @@ function writeSuite(dir: string, suiteId: string, personality: string): void {
     writeFileSync(join(taskDir, 'checker', 'check.sh'), 'exit 0\n');
     writeFileSync(
       join(taskDir, 'task.yaml'),
-      taskYaml(personality, t.slug, `${t.slug} ${t.verdict}`),
+      taskYaml(personality, suiteId, t.slug, `${t.slug} ${t.verdict}`),
     );
   }
 }
@@ -250,6 +257,126 @@ describe('runEvalSuite — summary (D9) and store rows', () => {
     expect(train?.attempts).toBe(4);
     expect(train?.pass1).toBe(0.5);
     expect(train?.passAtK).toEqual({ 1: 0.5, 2: 0.5 });
+  });
+});
+
+describe('runEvalSuite — run budget (D15) with no cost history', () => {
+  it('never spends past the run budget', async () => {
+    // Caps are $1 per attempt; an even budget share ($0.5/3) would admit all
+    // three attempts and spend $0.60. The per-attempt cap is the bound.
+    const summary = await runEvalSuiteWith(
+      config,
+      spec({ split: 'all', budgetUsd: 0.5, concurrency: 16 }),
+      env(),
+    );
+    expect(summary.spentUsd).toBeLessThanOrEqual(0.5);
+    expect(summary.status).toBe('invalid');
+  });
+});
+
+describe('runEvalSuite — per-suite validity and fingerprint (R11)', () => {
+  // Every attempt of suite `infra` is an infra_error, so the RUN is invalid
+  // (50% infra); suite `demo` must stay valid and keep its own key.
+  const infraChecker: EvalSuiteEnv['checker'] = async (_spec, ctx) => {
+    if (ctx.workspaceDir.includes('--infra--')) {
+      return { pass: false, score: 0, detail: 'docker down', graderCostUsd: 0, infra: true };
+    }
+    const pass = ctx.finalText.includes('PASS');
+    return { pass, score: pass ? 1 : 0, detail: 'stub', graderCostUsd: 0, infra: false };
+  };
+
+  async function runWithFakeBackoff(run: Promise<RunSummary>): Promise<RunSummary> {
+    let settled = false;
+    run.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    while (!settled) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return run;
+  }
+
+  it("suite B's infra failures do not invalidate suite A's latestRun or trend", async () => {
+    writeSuite(suitesDir, 'infra', 'engineer');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let summary: RunSummary;
+    try {
+      summary = await runWithFakeBackoff(
+        runEvalSuiteWith(
+          config,
+          spec({ suites: ['demo', 'infra'] }),
+          env({ checker: infraChecker }),
+        ),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(summary.status).toBe('invalid');
+    const bySuite = new Map(summary.perSuite.map((s) => [s.suiteId, s]));
+    expect(bySuite.get('demo')?.status).toBe('valid');
+    expect(bySuite.get('infra')?.status).toBe('invalid');
+
+    const store = openStore();
+    try {
+      expect(store.latestRun('demo', { status: 'valid' })?.runId).toBe(summary.runId);
+      expect(store.latestRun('infra', { status: 'valid' })).toBeNull();
+      expect(store.trend('demo', 10).map((p) => p.runId)).toEqual([summary.runId]);
+      expect(store.trend('infra', 10)).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("changing suite B's version leaves suite A's key alone", async () => {
+    writeSuite(suitesDir, 'other', 'engineer');
+    const first = await runEvalSuiteWith(config, spec({ suites: ['demo', 'other'] }), env());
+    writeSuite(suitesDir, 'other', 'engineer', '4');
+    const second = await runEvalSuiteWith(config, spec({ suites: ['demo', 'other'] }), env());
+    const key = (s: RunSummary, id: string) =>
+      s.perSuite.find((p) => p.suiteId === id)?.fingerprintKey;
+    expect(key(second, 'demo')).toBe(key(first, 'demo'));
+    expect(key(second, 'other')).not.toBe(key(first, 'other'));
+    expect(second.fingerprintKey).not.toBe(first.fingerprintKey);
+    const store = openStore();
+    try {
+      expect(store.latestRun('demo', { status: 'valid' })?.suiteFingerprintKey).toBe(
+        key(second, 'demo'),
+      );
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe('runEvalSuite — publishable report reads one suite (R12)', () => {
+  it("plans each suite's own tasks, then asks for the public adapter fields", async () => {
+    writeSuite(suitesDir, 'other', 'engineer');
+    const summary = await runEvalSuiteWith(config, spec({ suites: ['demo', 'other'] }), env());
+    const store = openStore();
+    try {
+      const run = store.run(summary.runId);
+      if (!run) throw new Error('run row missing');
+      const attempts = store.attempts(summary.runId);
+      const result = publishableReport(run, attempts, { suiteId: 'demo' });
+      // Planned tasks and infra pass for `demo` alone; a non-public suite has no adapterVersion.
+      expect(result).toMatchObject({
+        ok: false,
+        cause: 'run fingerprint is missing field "adapterVersion"',
+      });
+      expect(JSON.parse(run.specJson).suiteTaskIds).toEqual({
+        demo: ['engineer/demo/t0', 'engineer/demo/t1'],
+        // splitOf: only t1 of suite `other` is a train task.
+        other: ['engineer/other/t1'],
+      });
+    } finally {
+      store.close();
+    }
   });
 });
 

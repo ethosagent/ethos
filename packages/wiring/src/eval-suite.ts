@@ -9,6 +9,7 @@ import { ethosDir } from '@ethosagent/config';
 import {
   type AttemptOutcome,
   CHECKER_CPU_CAP,
+  CHECKER_MEMORY_MB_CAP,
   canonicalJson,
   ceilingOf,
   type EvalFingerprint,
@@ -22,6 +23,7 @@ import {
   type ResolvedAttempt,
   type RunFingerprint,
   type RunSpec,
+  type RunStatus,
   type RunSummary,
   runChecker,
   SEED_POLICY,
@@ -29,6 +31,8 @@ import {
   SuiteRunner,
   type SuiteScore,
   scoreSuite,
+  suiteFingerprintKey,
+  suiteStatus,
   type TrainingAttemptRow,
   taskSetHash,
   trainingRows,
@@ -244,18 +248,21 @@ export function exportTrainingRecords(
  * - `execution.allowLocalFallback` is forced `false`: an eval never runs exec
  *   tools un-sandboxed on the host (`resolveExecutionPosture` honours it).
  * - `execution.docker.image` is the task's digest-pinned `env.image`.
- * - `execution.docker.cpu` is the D10 ceiling of the task's `env.cpu`.
- * Pinned by `eval-home.test.ts` ('evalWiringConfig (D6 agent sandbox)').
+ * - `execution.docker.cpu` / `.memoryMb` are the D10 ceilings (3 × spec, host
+ *   capped) of the task's `env.cpu` / `env.memoryMb`; `createExecutionRouting`
+ *   (compose-tools.ts) forwards both to the docker `ExecutionBackendConfig`.
+ * Pinned by `eval-home.test.ts` ('evalWiringConfig (D6 agent sandbox)' and
+ * 'passes the task docker image into the loop').
  *
- * Limitation: the task's `env.memoryMb` and `env.network` are NOT applied to
- * the agent sandbox. `WiringConfig.execution.docker` has no memory field and
- * the container network comes only from the personality's `safety.network`
- * (`resolveNetworkMode`, extensions/execution-docker), so neither can be
- * narrowed from here without a WiringConfig/compose-tools change.
+ * Limitation: the task's `env.network` is NOT applied to the agent sandbox.
+ * The container network comes only from the personality's `safety.network`
+ * (`resolveNetworkMode`, extensions/execution-docker); no per-loop seam can
+ * narrow it without a compose-tools change.
  */
 export function evalWiringConfig(config: WiringConfig, task: LoadedTask): WiringConfig {
   const env = task.manifest.env;
   const cpu = ceilingOf(env.cpu, CHECKER_CPU_CAP);
+  const memoryMb = ceilingOf(env.memoryMb, CHECKER_MEMORY_MB_CAP);
   return {
     ...config,
     memory: 'markdown',
@@ -268,6 +275,7 @@ export function evalWiringConfig(config: WiringConfig, task: LoadedTask): Wiring
         ...config.execution?.docker,
         image: env.image,
         ...(cpu !== undefined ? { cpu } : {}),
+        ...(memoryMb !== undefined ? { memoryMb } : {}),
       },
     },
   };
@@ -414,18 +422,33 @@ function attemptIdOf(runId: string, taskId: string, attempt: number): string {
   return `${runId}--${taskId.split('/').join('--')}--${attempt}`;
 }
 
-/** D9 per suite: the spec's split, or train, held-out and combined for `all`. */
-function perSuiteScores(
-  suites: readonly ResolvedSuite[],
-  split: RunSpec['split'],
-  rows: ReturnType<SQLiteEvalStore['attempts']>,
-  seed: string,
-): SuiteScore[] {
+/**
+ * D9 per suite: the spec's split, or train, held-out and combined for `all`.
+ * Each entry carries its suite's own key and validity (R11), so another
+ * suite's infra errors or version change never touch this suite's history.
+ */
+function perSuiteScores(input: {
+  suites: readonly ResolvedSuite[];
+  split: RunSpec['split'];
+  attemptsPerTask: number;
+  rows: ReturnType<SQLiteEvalStore['attempts']>;
+  seed: string;
+  runStatus: RunStatus;
+  fingerprint: RunFingerprint;
+}): SuiteScore[] {
   const scores: SuiteScore[] = [];
-  for (const suite of suites) {
-    const own = rows.filter((r) => r.suiteId === suite.id);
-    if (split !== 'all') {
-      scores.push(scoreSuite(suite.id, split, own, seed));
+  for (const suite of input.suites) {
+    const own = input.rows.filter((r) => r.suiteId === suite.id);
+    const meta = {
+      fingerprintKey: suiteFingerprintKey(input.fingerprint, suite.id) ?? '',
+      status: suiteStatus({
+        runStatus: input.runStatus,
+        plannedAttempts: suite.tasks.length * input.attemptsPerTask,
+        attempts: own,
+      }),
+    };
+    if (input.split !== 'all') {
+      scores.push(scoreSuite(suite.id, input.split, own, input.seed, meta));
       continue;
     }
     for (const part of ['train', 'heldout'] satisfies EvalSplit[]) {
@@ -435,25 +458,22 @@ function perSuiteScores(
           suite.id,
           part,
           own.filter((r) => r.split === part),
-          seed,
+          input.seed,
+          meta,
         ),
       );
     }
-    scores.push(scoreSuite(suite.id, 'all', own, seed));
+    scores.push(scoreSuite(suite.id, 'all', own, input.seed, meta));
   }
   return scores;
 }
 
 /**
  * D15 projection input: p90 attempt cost of the suites' last valid runs, else
- * the smaller of the largest per-attempt cap and an even share of the budget.
+ * the largest per-attempt cap — the only bound an attempt is held to, so the
+ * run cannot overspend (pinned by 'never spends past the run budget').
  */
-function projectedAttemptCost(
-  store: SQLiteEvalStore,
-  suites: readonly ResolvedSuite[],
-  budgetUsd: number,
-  planned: number,
-): number {
+function projectedAttemptCost(store: SQLiteEvalStore, suites: readonly ResolvedSuite[]): number {
   const history: number[] = [];
   for (const suite of suites) {
     const last = store.latestRun(suite.id, { status: 'valid' });
@@ -463,11 +483,7 @@ function projectedAttemptCost(
     }
   }
   if (history.length > 0) return percentile(history, 90);
-  const maxCap = Math.max(
-    0,
-    ...suites.flatMap((s) => s.tasks.map((t) => t.manifest.budget.maxCostUsd)),
-  );
-  return Math.min(maxCap, budgetUsd / Math.max(1, planned));
+  return Math.max(0, ...suites.flatMap((s) => s.tasks.map((t) => t.manifest.budget.maxCostUsd)));
 }
 
 /**
@@ -587,6 +603,10 @@ export async function runEvalSuiteWith(
         ...spec,
         runSeed,
         taskIds: [...new Set(attempts.map((a) => a.task.manifest.id))],
+        // Planned tasks per suite, so `publishableReport` can judge one suite (R12).
+        suiteTaskIds: Object.fromEntries(
+          suites.map((suite) => [suite.id, suite.tasks.map((t) => t.manifest.id)]),
+        ),
       }),
       fingerprintJson: canonicalJson(fingerprint),
       fingerprintKey: runFingerprintKey,
@@ -617,7 +637,15 @@ export async function runEvalSuiteWith(
           runId: id,
           status: fin.status,
           fingerprintKey: runFingerprintKey,
-          perSuite: perSuiteScores(suites, spec.split, store.attempts(id), runSeed),
+          perSuite: perSuiteScores({
+            suites,
+            split: spec.split,
+            attemptsPerTask: spec.attempts,
+            rows: store.attempts(id),
+            seed: runSeed,
+            runStatus: fin.status,
+            fingerprint,
+          }),
           spentUsd: fin.spentUsd,
           infraErrorRate: fin.infraErrorRate,
         };
@@ -655,7 +683,7 @@ export async function runEvalSuiteWith(
         budgetUsd: spec.budgetUsd,
         concurrency: Math.max(1, Math.min(spec.concurrency, EVAL_SUITE_MAX_CONCURRENCY)),
         plannedAttempts: attempts.length,
-        p90CostPerTask: projectedAttemptCost(store, suites, spec.budgetUsd, attempts.length),
+        p90CostPerTask: projectedAttemptCost(store, suites),
         attempts,
         storage,
         runDir,

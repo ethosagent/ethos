@@ -95,6 +95,8 @@ export interface EvalRunRow {
   startedAt: number;
   finishedAt?: number;
   summaryJson?: string;
+  /** Set by `latestRun(suiteId)`: that suite's own fingerprint key from `summary_json` (R11). */
+  suiteFingerprintKey?: string;
 }
 
 export interface EvalAttemptRow {
@@ -125,6 +127,8 @@ export interface TrendPoint {
   startedAt: number;
   passRate: number;
   rowid: number;
+  /** The suite's own fingerprint key (R11); the run's key for a run without per-suite verdicts. */
+  fingerprintKey: string;
 }
 
 export interface TaskStatusRow {
@@ -236,6 +240,38 @@ function isValidCompletedRun(
   return false;
 }
 
+interface SuiteVerdict {
+  status: 'valid' | 'invalid';
+  fingerprintKey: string;
+}
+
+/**
+ * R11: a suite's validity and key inside a multi-suite run, read from the
+ * `perSuite` entries `runEvalSuite` writes to `summary_json`. `null` when the
+ * summary carries none for `suiteId` (older or foreign runs).
+ */
+function suiteVerdict(summaryJson: string | null, suiteId: string): SuiteVerdict | null {
+  if (summaryJson === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(summaryJson);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.perSuite)) return null;
+  let verdict: SuiteVerdict | null = null;
+  for (const entry of parsed.perSuite) {
+    if (!isRecord(entry) || entry.suiteId !== suiteId) continue;
+    const status = entry.status;
+    if ((status !== 'valid' && status !== 'invalid') || !isString(entry.fingerprintKey)) {
+      return null;
+    }
+    if (verdict !== null && verdict.status === 'invalid') continue;
+    verdict = { status, fingerprintKey: entry.fingerprintKey };
+  }
+  return verdict;
+}
+
 type Stmt = ReturnType<Database.Database['prepare']>;
 
 /**
@@ -314,23 +350,16 @@ export class SQLiteEvalStore implements EvalScoreReader {
           SELECT 1 FROM eval_attempts a
           WHERE a.run_id = r.run_id AND a.suite_id = ?
         )
-        AND r.status IN ('completed', 'budget_stopped')
+        AND r.status != 'running'
         ORDER BY r.started_at DESC, r.rowid DESC
       `),
       trendRuns: this.db.prepare(`
-        SELECT * FROM (
-          SELECT r.run_id, r.started_at, r.rowid AS rowid
-          FROM eval_runs r
-          WHERE r.status IN ('completed', 'budget_stopped')
-            AND EXISTS (
-              SELECT 1 FROM eval_attempts a WHERE a.run_id = r.run_id AND a.suite_id = ?
-            )
-            AND (
-              SELECT COUNT(*) FROM eval_attempts c WHERE c.run_id = r.run_id
-            ) * 5 >= r.planned_attempts * 4
-          ORDER BY r.started_at DESC, r.rowid DESC
-          LIMIT ?
-        ) ORDER BY started_at ASC, rowid ASC
+        SELECT r.*, r.rowid AS row_id FROM eval_runs r
+        WHERE r.status != 'running'
+          AND EXISTS (
+            SELECT 1 FROM eval_attempts a WHERE a.run_id = r.run_id AND a.suite_id = ?
+          )
+        ORDER BY r.started_at DESC, r.rowid DESC
       `),
       existingAttempts: this.db.prepare(
         'SELECT task_id, attempt FROM eval_attempts WHERE run_id = ? ORDER BY task_id ASC, attempt ASC, rowid ASC',
@@ -429,6 +458,25 @@ export class SQLiteEvalStore implements EvalScoreReader {
     return out;
   }
 
+  /**
+   * Validity is judged for `suiteId` (R11): from the run's per-suite verdict
+   * in `summary_json` when it has one, else the run-wide rule (completed or
+   * budget_stopped with ≥ 80% coverage).
+   */
+  private suiteRunValid(parsed: RunDbRow, suiteId: string): boolean {
+    const verdict = suiteVerdict(parsed.summary_json, suiteId);
+    if (verdict !== null) return verdict.status === 'valid';
+    const countRow = this.stmts.countAttempts.get(parsed.run_id);
+    const count = isRecord(countRow) && typeof countRow.count === 'number' ? countRow.count : 0;
+    return isValidCompletedRun(parsed.status, count, parsed.planned_attempts);
+  }
+
+  private suiteRunRow(parsed: RunDbRow, suiteId: string): EvalRunRow {
+    const verdict = suiteVerdict(parsed.summary_json, suiteId);
+    const row = toRunRow(parsed);
+    return verdict !== null ? { ...row, suiteFingerprintKey: verdict.fingerprintKey } : row;
+  }
+
   latestRun(suiteId: string, opts?: LatestRunOptions): EvalRunRow | null {
     if (opts?.status === 'valid') {
       const rows = this.stmts.latestRunCandidates.all(suiteId);
@@ -436,10 +484,8 @@ export class SQLiteEvalStore implements EvalScoreReader {
         const parsed = parseRunRow(raw);
         if (!parsed) continue;
         if (opts.trigger !== undefined && parsed.trigger !== opts.trigger) continue;
-        const countRow = this.stmts.countAttempts.get(parsed.run_id);
-        const count = isRecord(countRow) && typeof countRow.count === 'number' ? countRow.count : 0;
-        if (!isValidCompletedRun(parsed.status, count, parsed.planned_attempts)) continue;
-        return toRunRow(parsed);
+        if (!this.suiteRunValid(parsed, suiteId)) continue;
+        return this.suiteRunRow(parsed, suiteId);
       }
       return null;
     }
@@ -451,30 +497,33 @@ export class SQLiteEvalStore implements EvalScoreReader {
       )
       .get(suiteId);
     const parsed = parseRunRow(raw);
-    return parsed ? toRunRow(parsed) : null;
+    return parsed ? this.suiteRunRow(parsed, suiteId) : null;
   }
 
+  /** The last `limit` runs valid for `suiteId` (R11), oldest first, tie-broken on rowid. */
   trend(suiteId: string, limit: number): TrendPoint[] {
-    const rows = this.stmts.trendRuns.all(suiteId, limit);
-    const out: TrendPoint[] = [];
-    for (const raw of rows) {
-      if (!isRecord(raw)) continue;
-      if (!isString(raw.run_id) || !isInt(raw.started_at) || !isInt(raw.rowid)) continue;
-      const runId = raw.run_id;
-      const stats = this.stmts.trendStats.get(runId, suiteId);
+    const newestFirst: TrendPoint[] = [];
+    for (const raw of this.stmts.trendRuns.all(suiteId)) {
+      if (newestFirst.length >= limit) break;
+      const parsed = parseRunRow(raw);
+      if (!parsed || !isRecord(raw) || !isInt(raw.row_id)) continue;
+      if (!this.suiteRunValid(parsed, suiteId)) continue;
+      const stats = this.stmts.trendStats.get(parsed.run_id, suiteId);
       let passRate = 0;
       if (isRecord(stats) && typeof stats.total === 'number' && stats.total > 0) {
         const passes = typeof stats.passes === 'number' ? stats.passes : 0;
         passRate = passes / stats.total;
       }
-      out.push({
-        runId,
-        startedAt: raw.started_at,
+      newestFirst.push({
+        runId: parsed.run_id,
+        startedAt: parsed.started_at,
         passRate,
-        rowid: raw.rowid,
+        rowid: raw.row_id,
+        fingerprintKey:
+          suiteVerdict(parsed.summary_json, suiteId)?.fingerprintKey ?? parsed.fingerprint_key,
       });
     }
-    return out;
+    return newestFirst.reverse();
   }
 
   /** `(taskId, attempt)` pairs already recorded for a run, for resume. */

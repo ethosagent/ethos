@@ -793,7 +793,7 @@ export interface ExecutionRoutingInput {
    */
   allowLocalFallback?: boolean;
   /** `execution.docker.*` — container resource caps and the digest-pinned sandbox image. */
-  docker?: { cpu?: number; diskMb?: number; image?: string };
+  docker?: { cpu?: number; diskMb?: number; image?: string; memoryMb?: number };
   /** `execution.ssh.*` — the one remote target this deployment knows. */
   ssh?: NonNullable<ExecutionBackendConfig['ssh']>;
   /** Cloud sandboxes (plan 08, `composeSandbox`); absent → no personality routes to one. */
@@ -937,6 +937,7 @@ export async function createExecutionRouting(
       // Absent leaves the backend on its `--cpus 2` default with no disk quota.
       ...(input.docker?.cpu !== undefined ? { cpu: input.docker.cpu } : {}),
       ...(input.docker?.diskMb !== undefined ? { diskMb: input.docker.diskMb } : {}),
+      ...(input.docker?.memoryMb !== undefined ? { memoryMb: input.docker.memoryMb } : {}),
       // `execution.docker.image` is the runtime every docker exec runs in.
       // Absent → the backend refuses each exec with `MissingDockerImageError`
       // (extensions/execution-docker), which names the key to set.

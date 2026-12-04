@@ -27,9 +27,14 @@ const PublishableFingerprintSchema = z
 const RunSpecSchema = z
   .object({
     taskIds: z.array(nonEmpty).optional(),
+    /** Planned task ids per suite (`runEvalSuite`); wins over `taskIds` for one suite's report. */
+    suiteTaskIds: z.record(nonEmpty, z.array(nonEmpty)).optional(),
     runSeed: nonEmpty.optional(),
   })
   .passthrough();
+
+/** `RunFingerprint` (fingerprint.ts): one fingerprint per suite; each is checked on its own. */
+const RunFingerprintSchema = z.object({ suites: z.record(nonEmpty, z.unknown()) }).passthrough();
 
 export type PublishableRunStatus =
   | 'running'
@@ -46,11 +51,13 @@ export interface PublishableRun {
 }
 
 export interface PublishableAttempt {
+  suiteId: string;
   taskId: string;
   outcome: AttemptOutcome;
 }
 
 export interface PublishableReport {
+  suiteId: string;
   adapterVersion: string;
   datasetRevision: string;
   model: string;
@@ -79,10 +86,15 @@ export function runIsValid(run: PublishableRun, attemptCount: number): boolean {
   return attemptCountMeetsCoverage(attemptCount, run.plannedAttempts);
 }
 
-// Planned set: when `spec.taskIds` is present every listed id needs ≥1 attempt;
-// otherwise the set is the distinct task ids seen in attempts.
-function plannedTaskIds(run: PublishableRun, attempts: readonly PublishableAttempt[]): Set<string> {
-  const taskIds = parsedSpec(run)?.taskIds;
+// Planned set: the suite's `spec.suiteTaskIds[suiteId]`, else `spec.taskIds`;
+// every listed id needs ≥1 attempt. Neither present: the distinct task ids seen.
+function plannedTaskIds(
+  run: PublishableRun,
+  suiteId: string,
+  attempts: readonly PublishableAttempt[],
+): Set<string> {
+  const spec = parsedSpec(run);
+  const taskIds = spec?.suiteTaskIds?.[suiteId] ?? spec?.taskIds;
   if (taskIds !== undefined && taskIds.length > 0) {
     return new Set(taskIds);
   }
@@ -153,60 +165,79 @@ function fingerprintRefusal(
   };
 }
 
+function refused(cause: string, action: string): PublishableReportRefused {
+  return { ok: false, cause, action };
+}
+
+/**
+ * The D12 publish field set for ONE suite of a run (R12): the run must be
+ * valid as a whole, and the suite's own attempts, planned tasks, infra rate
+ * and fingerprint (`fingerprint.suites[suiteId]`) must pass. `opts.suiteId`
+ * may be omitted only when the run covers a single suite.
+ */
 export function publishableReport(
   run: PublishableRun,
-  attempts: readonly PublishableAttempt[],
+  allAttempts: readonly PublishableAttempt[],
+  opts: { suiteId?: string } = {},
 ): PublishableReportResult {
-  const attemptCount = attempts.length;
-  if (!runIsValid(run, attemptCount)) {
-    return {
-      ok: false,
-      cause: `run status is not valid (status=${run.status}, attempts=${attemptCount}/${run.plannedAttempts})`,
-      action:
-        'Complete the run with status completed or budget_stopped and at least 80% coverage before publishing.',
-    };
-  }
-
-  if (attemptCount === 0) {
-    return {
-      ok: false,
-      cause: 'run has no attempts',
-      action: 'Record at least one attempt before publishing.',
-    };
-  }
-
-  const planned = plannedTaskIds(run, attempts);
-  for (const taskId of planned) {
-    if (!attempts.some((a) => a.taskId === taskId)) {
-      return {
-        ok: false,
-        cause: `planned task "${taskId}" has no attempt`,
-        action: 'Finish every task in the planned set before publishing.',
-      };
-    }
-  }
-
-  const rate = infraErrorRate(attempts);
-  if (!Number.isFinite(rate) || rate > 0.05) {
-    return {
-      ok: false,
-      cause: `infra error rate ${Number.isFinite(rate) ? rate.toFixed(4) : 'n/a'} exceeds 0.05`,
-      action: 'Re-run with infra failures below 5% before publishing numbers.',
-    };
+  if (!runIsValid(run, allAttempts.length)) {
+    return refused(
+      `run status is not valid (status=${run.status}, attempts=${allAttempts.length}/${run.plannedAttempts})`,
+      'Complete the run with status completed or budget_stopped and at least 80% coverage before publishing.',
+    );
   }
 
   let fingerprintRaw: unknown;
   try {
     fingerprintRaw = JSON.parse(run.fingerprintJson);
   } catch {
-    return {
-      ok: false,
-      cause: 'run fingerprint is not valid JSON',
-      action: 'Re-run with a complete config fingerprint (D13).',
-    };
+    return refused(
+      'run fingerprint is not valid JSON',
+      'Re-run with a complete config fingerprint (D13).',
+    );
+  }
+  const runFingerprint = RunFingerprintSchema.safeParse(fingerprintRaw);
+  if (!runFingerprint.success) {
+    return refused(
+      'run fingerprint has no per-suite entries',
+      'Re-run through ethos eval suite run, which records one fingerprint per suite.',
+    );
+  }
+  const suiteIds = Object.keys(runFingerprint.data.suites).sort();
+  const suiteId = opts.suiteId ?? (suiteIds.length === 1 ? suiteIds[0] : undefined);
+  if (suiteId === undefined) {
+    return refused(
+      `run covers several suites (${suiteIds.join(', ')})`,
+      'Pass --suite <id> to publish one of them.',
+    );
+  }
+  if (!(suiteId in runFingerprint.data.suites)) {
+    return refused(`run has no suite "${suiteId}"`, `Pass one of: ${suiteIds.join(', ')}.`);
   }
 
-  const fingerprint = PublishableFingerprintSchema.safeParse(fingerprintRaw);
+  const attempts = allAttempts.filter((a) => a.suiteId === suiteId);
+  if (attempts.length === 0) {
+    return refused('run has no attempts', 'Record at least one attempt before publishing.');
+  }
+
+  for (const taskId of plannedTaskIds(run, suiteId, attempts)) {
+    if (!attempts.some((a) => a.taskId === taskId)) {
+      return refused(
+        `planned task "${taskId}" has no attempt`,
+        'Finish every task in the planned set before publishing.',
+      );
+    }
+  }
+
+  const rate = infraErrorRate(attempts);
+  if (!Number.isFinite(rate) || rate > 0.05) {
+    return refused(
+      `infra error rate ${Number.isFinite(rate) ? rate.toFixed(4) : 'n/a'} exceeds 0.05`,
+      'Re-run with infra failures below 5% before publishing numbers.',
+    );
+  }
+
+  const fingerprint = PublishableFingerprintSchema.safeParse(runFingerprint.data.suites[suiteId]);
   if (!fingerprint.success) {
     return fingerprintRefusal(fingerprint);
   }
@@ -216,12 +247,13 @@ export function publishableReport(
   return {
     ok: true,
     report: {
+      suiteId,
       adapterVersion: fingerprint.data.adapterVersion,
       datasetRevision: fingerprint.data.datasetRevision,
       model: fingerprint.data.model,
       provider: fingerprint.data.provider,
       ethosVersion: fingerprint.data.ethosVersion,
-      attempts: attemptCount,
+      attempts: attempts.length,
       pass1,
       ci95,
       infraErrorRate: rate,

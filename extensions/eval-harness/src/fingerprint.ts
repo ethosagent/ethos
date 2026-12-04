@@ -72,3 +72,9 @@ export function taskSetHash(
   }
   return digest.digest('hex');
 }
+
+/** Key of one suite's fingerprint inside a run (R11); `null` when the run did not cover it. */
+export function suiteFingerprintKey(run: RunFingerprint, suiteId: string): string | null {
+  const suite = run.suites[suiteId];
+  return suite === undefined ? null : fingerprintKey(suite);
+}

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { type PublishableAttempt, type PublishableRun, publishableReport } from '../report';
 import { clusteredBootstrap, wilson } from '../stats';
 
-function fullFingerprint(overrides: Record<string, unknown> = {}): string {
-  return JSON.stringify({
+function suiteFingerprint(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
     ethosVersion: '1.0.0-test',
     provider: 'anthropic',
     model: 'claude-test',
@@ -18,7 +18,18 @@ function fullFingerprint(overrides: Record<string, unknown> = {}): string {
     adapterVersion: 'swebench-adapter@1',
     datasetRevision: 'verified-500',
     ...overrides,
-  });
+  };
+}
+
+/** `runEvalSuite`'s stored shape: one D13 fingerprint per suite (R12). */
+function fullFingerprint(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({ suites: { engineer: suiteFingerprint(overrides) } });
+}
+
+function withoutField(field: string): string {
+  const fp = suiteFingerprint();
+  delete fp[field];
+  return JSON.stringify({ suites: { engineer: fp } });
 }
 
 function validRun(overrides: Partial<PublishableRun> = {}): PublishableRun {
@@ -31,8 +42,12 @@ function validRun(overrides: Partial<PublishableRun> = {}): PublishableRun {
   };
 }
 
-function attempt(taskId: string, outcome: PublishableAttempt['outcome']): PublishableAttempt {
-  return { taskId, outcome };
+function attempt(
+  taskId: string,
+  outcome: PublishableAttempt['outcome'],
+  suiteId = 'engineer',
+): PublishableAttempt {
+  return { suiteId, taskId, outcome };
 }
 
 describe('publishableReport', () => {
@@ -42,6 +57,7 @@ describe('publishableReport', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.report).toMatchObject({
+      suiteId: 'engineer',
       adapterVersion: 'swebench-adapter@1',
       datasetRevision: 'verified-500',
       model: 'claude-test',
@@ -113,9 +129,7 @@ describe('publishableReport', () => {
   });
 
   it('refuses when fingerprint is missing model', () => {
-    const fp = JSON.parse(fullFingerprint());
-    delete fp.model;
-    const result = publishableReport(validRun({ fingerprintJson: JSON.stringify(fp) }), [
+    const result = publishableReport(validRun({ fingerprintJson: withoutField('model') }), [
       attempt('engineer/a/one', 'pass'),
       attempt('engineer/a/two', 'pass'),
     ]);
@@ -126,12 +140,10 @@ describe('publishableReport', () => {
   });
 
   it('refuses when fingerprint is missing adapterVersion', () => {
-    const fp = JSON.parse(fullFingerprint());
-    delete fp.adapterVersion;
-    const result = publishableReport(validRun({ fingerprintJson: JSON.stringify(fp) }), [
-      attempt('engineer/a/one', 'pass'),
-      attempt('engineer/a/two', 'pass'),
-    ]);
+    const result = publishableReport(
+      validRun({ fingerprintJson: withoutField('adapterVersion') }),
+      [attempt('engineer/a/one', 'pass'), attempt('engineer/a/two', 'pass')],
+    );
     expect(result).toMatchObject({
       ok: false,
       cause: 'run fingerprint is missing field "adapterVersion"',
@@ -185,5 +197,66 @@ describe('publishableReport', () => {
     // Deterministic: the same run gives the same interval.
     const again = publishableReport(run, attempts);
     expect(again.ok && again.report.ci95).toEqual(result.report.ci95);
+  });
+
+  describe('per-suite fingerprint (R12)', () => {
+    const twoSuites = (): PublishableRun =>
+      validRun({
+        plannedAttempts: 3,
+        specJson: JSON.stringify({
+          taskIds: ['engineer/a/one', 'engineer/a/two', 'swe/x/one'],
+          suiteTaskIds: {
+            engineer: ['engineer/a/one', 'engineer/a/two'],
+            swebench: ['swe/x/one'],
+          },
+        }),
+        fingerprintJson: JSON.stringify({
+          suites: {
+            engineer: suiteFingerprint(),
+            swebench: suiteFingerprint({ model: 'swe-model' }),
+          },
+        }),
+      });
+    const attempts = [
+      attempt('engineer/a/one', 'pass'),
+      attempt('engineer/a/two', 'fail'),
+      attempt('swe/x/one', 'pass', 'swebench'),
+    ];
+
+    it('requires a suite id when the run covers several suites', () => {
+      expect(publishableReport(twoSuites(), attempts)).toMatchObject({
+        ok: false,
+        cause: 'run covers several suites (engineer, swebench)',
+      });
+    });
+
+    it('reports one suite: its fingerprint, its planned tasks and its attempts', () => {
+      const result = publishableReport(twoSuites(), attempts, { suiteId: 'swebench' });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.report).toMatchObject({
+        suiteId: 'swebench',
+        model: 'swe-model',
+        attempts: 1,
+        pass1: 1,
+      });
+    });
+
+    it('refuses a suite the run did not cover', () => {
+      expect(publishableReport(twoSuites(), attempts, { suiteId: 'nope' })).toMatchObject({
+        ok: false,
+        cause: 'run has no suite "nope"',
+      });
+    });
+
+    it('refuses a flat (pre-R12) fingerprint', () => {
+      const flat = validRun({ fingerprintJson: JSON.stringify(suiteFingerprint()) });
+      expect(
+        publishableReport(flat, [
+          attempt('engineer/a/one', 'pass'),
+          attempt('engineer/a/two', 'pass'),
+        ]),
+      ).toMatchObject({ ok: false, cause: 'run fingerprint has no per-suite entries' });
+    });
   });
 });

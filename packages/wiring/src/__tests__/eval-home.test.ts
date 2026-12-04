@@ -421,8 +421,9 @@ describe('createEvalLoop', () => {
           ? (backend as { constructedWith?: ExecutionBackendConfig }).constructedWith
           : undefined;
       expect(constructed?.images).toEqual({ default: TASK_IMAGE });
-      // D10 ceiling: 3 × the task's env.cpu (1).
+      // D10 ceiling: 3 × the task's env.cpu (1) and env.memoryMb (512).
       expect(constructed?.cpu).toBe(3);
+      expect(constructed?.memoryMb).toBe(1536);
     } finally {
       await runtime.dispose();
       await home.dispose();
@@ -487,13 +488,20 @@ describe('evalWiringConfig (D6 agent sandbox)', () => {
     expect(cfg.execution?.allowLocalFallback).toBe(false);
   });
 
-  it('runs the task image with the 3x cpu ceiling, capped', () => {
+  it('runs the task image with the 3x cpu and memory ceiling, capped', () => {
     const task = loadTask();
     expect(evalWiringConfig(operatorConfig(), task).execution?.docker).toMatchObject({
       image: TASK_IMAGE,
       cpu: 3,
+      memoryMb: 1536,
     });
-    const big = { ...task, manifest: { ...task.manifest, env: { ...task.manifest.env, cpu: 8 } } };
-    expect(evalWiringConfig(operatorConfig(), big).execution?.docker?.cpu).toBe(4);
+    const big = {
+      ...task,
+      manifest: { ...task.manifest, env: { ...task.manifest.env, cpu: 8, memoryMb: 4096 } },
+    };
+    expect(evalWiringConfig(operatorConfig(), big).execution?.docker).toMatchObject({
+      cpu: 4,
+      memoryMb: 8192,
+    });
   });
 });

@@ -7,6 +7,7 @@ import type { DryRunToolPlan, LLMProvider, ModelTierName, Storage } from '@ethos
 import { answerSuffix } from '@ethosagent/types';
 import type { CheckerContext, CheckerResult, CheckerSpec } from './checkers';
 import { collectDryRunPlan } from './dry-run-plan';
+import { COVERAGE_THRESHOLD, INFRA_INVALID_RATE } from './score';
 import type { LoadedTask } from './suite/loader';
 
 export type AttemptOutcome =
@@ -160,8 +161,6 @@ interface AttemptExecution {
 
 const INFRA_BACKOFF_MS = [5_000, 30_000] as const;
 const MAX_INFRA_RETRIES = 2;
-const COVERAGE_THRESHOLD = 0.8;
-const INFRA_INVALID_RATE = 0.05;
 
 /**
  * `error` event codes that are provider/stream/config failures, not the

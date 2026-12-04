@@ -4,6 +4,7 @@ exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1
 [
   "APPROVER_SEED_CASES",
   "CHECKER_CPU_CAP",
+  "CHECKER_MEMORY_MB_CAP",
   "DESKTOP_EXEC_ALLOWLIST",
   "DESKTOP_LAUNCH_ALLOWLIST",
   "EVAL_CANARY_LINE",
@@ -66,6 +67,8 @@ exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1
   "runIsValid",
   "scoreSuite",
   "splitOf",
+  "suiteFingerprintKey",
+  "suiteStatus",
   "summarizeEscalations",
   "summarizeRepairs",
   "swebenchPerInstanceLogDir",

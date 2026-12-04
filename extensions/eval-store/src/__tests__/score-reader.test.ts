@@ -77,3 +77,73 @@ describe('SQLiteEvalStore.finishRun summaryJson', () => {
     store.close();
   });
 });
+
+describe('per-suite validity and key from summary_json (R11)', () => {
+  function seed(store: SQLiteEvalStore, runId: string, startedAt: number): void {
+    store.startRun({
+      runId,
+      trigger: 'nightly',
+      plannedAttempts: 2,
+      budgetUsd: 1,
+      startedAt,
+      fingerprintKey: `run-key-${runId}`,
+    });
+    for (const [suiteId, outcome] of [
+      ['a', 'pass'],
+      ['b', 'infra_error'],
+    ] as const) {
+      store.recordAttempt({
+        attemptId: `${runId}-${suiteId}`,
+        runId,
+        suiteId,
+        taskId: `engineer/${suiteId}/t0`,
+        split: 'train',
+        attempt: 1,
+        outcome,
+        score: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+        graderCostUsd: 0,
+        latencyMs: 0,
+        toolCalls: 0,
+        infraRetries: 0,
+        escalations: 0,
+        seed: 1,
+        checkerDetail: '',
+        createdAt: startedAt,
+      });
+    }
+    store.finishRun(runId, {
+      status: 'invalid',
+      spentUsd: 0,
+      graderCostUsd: 0,
+      completedAttempts: 2,
+      infraErrorRate: 0.5,
+      finishedAt: startedAt + 1,
+      summaryJson: JSON.stringify({
+        runId,
+        perSuite: [
+          { suiteId: 'a', split: 'train', status: 'valid', fingerprintKey: 'key-a' },
+          { suiteId: 'b', split: 'train', status: 'invalid', fingerprintKey: 'key-b' },
+        ],
+      }),
+    });
+  }
+
+  it("judges latestRun and trend per suite, not by the run's status", () => {
+    const store = new SQLiteEvalStore(':memory:');
+    seed(store, 'r1', 1);
+    seed(store, 'r2', 2);
+    expect(store.latestRun('a', { status: 'valid' })?.runId).toBe('r2');
+    expect(store.latestRun('a', { status: 'valid' })?.suiteFingerprintKey).toBe('key-a');
+    expect(store.latestRun('b', { status: 'valid' })).toBeNull();
+    expect(store.trend('a', 1).map((p) => p.runId)).toEqual(['r2']);
+    expect(store.trend('a', 10).map((p) => [p.runId, p.fingerprintKey])).toEqual([
+      ['r1', 'key-a'],
+      ['r2', 'key-a'],
+    ]);
+    expect(store.trend('b', 10)).toEqual([]);
+    store.close();
+  });
+});
