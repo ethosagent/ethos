@@ -352,6 +352,22 @@ describe('GoalReviewService', () => {
     expect(reject).toHaveBeenCalledWith(goal.id, { runUnverified: false });
   });
 
+  it('deny note decides run unverified: only an explicit note keeps the goal running', async () => {
+    const { goal, draft } = goalWith(spec(STRONG));
+    const res = await service().decideApproval(
+      card(goal.id, draft, { decision: 'deny', note: 'please Run Unverified instead' }),
+    );
+    expect(res).toEqual({ ok: true });
+    expect(reject).toHaveBeenCalledWith(goal.id, { runUnverified: true });
+    expect(store.listReviews(goal.id).map((r) => r.kind)).toEqual(['reject_checks']);
+
+    const other = goalWith(spec(STRONG));
+    await service().decideApproval(
+      card(other.goal.id, other.draft, { decision: 'deny', note: 'wrong checks' }),
+    );
+    expect(reject).toHaveBeenLastCalledWith(other.goal.id, { runUnverified: false });
+  });
+
   it('R5 T2 never from channel', async () => {
     const { goal, draft } = goalWith(spec(STRONG, T2_CHECK));
     const svc = service();

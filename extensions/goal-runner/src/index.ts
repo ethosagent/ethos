@@ -1740,9 +1740,47 @@ export class GoalRunner {
 // Gateway subscriber — wires goal hooks to channel notifications
 // ---------------------------------------------------------------------------
 
+/**
+ * A channel approval card for a goal's drafted checks. Structural, like `GoalVerifierPort`: the
+ * gateway host builds it (`createGoalApprovalCards`, apps/ethos/src/commands/gateway-approval.ts),
+ * so goal-runner never imports an adapter or the review service.
+ */
+export interface GoalApprovalCards {
+  /** True when a card was posted; false (or a throw) sends the text fallback instead. */
+  postApprovalCard(input: {
+    goalId: string;
+    platform: string;
+    chatId: string;
+    tier: ApprovalTier;
+  }): Promise<boolean>;
+}
+
+/** What a channel gets when a goal waits on a human and no card was posted: the web path and the CLI. */
+function awaitingHumanText(p: GoalAwaitingHumanPayload): string {
+  const web = `Web: /goals/${p.goalId}`;
+  if (p.kind === 'review') {
+    return `Goal needs review: ${p.title}\n${p.reason}\n${web}`;
+  }
+  const privileged =
+    p.tier === 'T2'
+      ? '\nThese checks are privileged (T2): only an operator can approve them, in the web UI or the CLI.'
+      : '';
+  return (
+    `Goal waiting for approval of its checks: ${p.title}\n${p.reason}${privileged}\n${web}\n` +
+    `CLI: ethos goals checks ${p.goalId}, then ethos goals approve ${p.goalId} --rev N --sha <sha8> ` +
+    '(`checks` prints the exact line).'
+  );
+}
+
+/**
+ * Wire goal hooks to channel messages. `cards` (optional) posts an approval card for T0/T1 checks;
+ * T2, a platform with no card, a failed post and a goal with no `cards` all get `awaitingHumanText`,
+ * which carries no buttons. Pinned by apps/ethos/src/__tests__/gateway-goal-approval.test.ts.
+ */
 export function registerGoalNotifications(
   hooks: HookRegistry,
   send: (platform: string, chatId: string, text: string) => Promise<void>,
+  cards?: GoalApprovalCards,
 ): () => void {
   const cleanups: Array<() => void> = [];
 
@@ -1780,6 +1818,25 @@ export function registerGoalNotifications(
         origin.chatId,
         `Goal exhausted: ${payload.title}${score}\nBest attempt delivered but did not meet acceptance criteria.`,
       );
+    }),
+  );
+
+  cleanups.push(
+    hooks.registerVoid('goal_awaiting_human', async (payload) => {
+      const origin = parseChannelOrigin(payload.origin);
+      if (!origin) return;
+      if (cards && payload.kind === 'approve_checks' && payload.tier && payload.tier !== 'T2') {
+        const posted = await cards
+          .postApprovalCard({
+            goalId: payload.goalId,
+            platform: origin.platform,
+            chatId: origin.chatId,
+            tier: payload.tier,
+          })
+          .catch(() => false);
+        if (posted) return;
+      }
+      await send(origin.platform, origin.chatId, awaitingHumanText(payload));
     }),
   );
 

@@ -148,7 +148,12 @@ export function evaluateApproval(
   return { tier, strong, needs: 'person' };
 }
 
-const CARD_PREFIX = 'goal-checks:';
+/** Every goal-checks card id starts with this; the gateway routes on it so such ids never reach the tool-approval coordinator. */
+export const GOAL_CHECKS_CARD_PREFIX = 'goal-checks:';
+const CARD_PREFIX = GOAL_CHECKS_CARD_PREFIX;
+
+/** A deny note that asks to carry on without checks (`rejectDraft({ runUnverified: true })`); anything else cancels. */
+const RUN_UNVERIFIED_NOTE = /\brun unverified\b/i;
 const SHA_PREFIX_LEN = 12;
 
 function sameDraft(a: GoalCheckDraft, b: { rev: number; draftSha256: string }): boolean {
@@ -457,7 +462,7 @@ export class GoalReviewService {
         await this.rejectDraft({
           goalId: parsed.goalId,
           reason: event.note ?? 'rejected from a channel card',
-          runUnverified: false,
+          runUnverified: RUN_UNVERIFIED_NOTE.test(event.note ?? ''),
           actor: event.decidedBy,
           via: 'channel',
         });

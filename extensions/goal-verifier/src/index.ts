@@ -30,6 +30,7 @@ export type {
 } from './review-service';
 export {
   evaluateApproval,
+  GOAL_CHECKS_CARD_PREFIX,
   GoalReviewService,
   goalChecksCardId,
   ReviewServiceError,

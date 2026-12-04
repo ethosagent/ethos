@@ -7,6 +7,8 @@ export {
   checkStrength,
   classifyTier,
   evaluateApproval,
+  GOAL_CHECKS_CARD_PREFIX,
+  goalChecksCardId,
   ReviewServiceError,
   sha256Hex,
   validateCheckSpec,

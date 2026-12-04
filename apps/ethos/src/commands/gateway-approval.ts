@@ -4,7 +4,9 @@
 // `wireApprovalFlow`; `ethos boot` calls it through that re-export.
 
 import type { Gateway, GatewayBotConfig } from '@ethosagent/gateway';
+import type { GoalApprovalCards } from '@ethosagent/goal-runner';
 import type {
+  ApprovalDecisionEvent,
   ExecutionPosture,
   LLMProvider,
   PersonalityRegistry,
@@ -12,7 +14,10 @@ import type {
 } from '@ethosagent/types';
 import {
   APPROVAL_SURFACE_ALWAYS_ASK,
+  classifyTier,
   createApprovalDangerPredicate,
+  GOAL_CHECKS_CARD_PREFIX,
+  goalChecksCardId,
   hardlineReason,
   markHostApprovalGate,
   notPermittedRefusal,
@@ -24,6 +29,7 @@ import {
   createSlackApprovalHook,
   SYSTEM_DECIDER,
 } from '../approval-coordinator';
+import { formatChecks, type GoalChecksReader } from '../lib/goal-checks';
 import { createNoApprovalSurfaceGate } from '../unattended-approval-gate';
 import { getEthosObservability } from '../wiring';
 
@@ -50,6 +56,61 @@ function isApprovalCapable(
     typeof a.updateApprovalCard === 'function' &&
     typeof a.onApprovalDecision === 'function'
   );
+}
+
+/** The platform an adapter serves: its id is `<platform>` or `<platform>:<botKey>`. */
+function platformOf(adapter: PlatformAdapter): string {
+  return adapter.id.split(':')[0] ?? adapter.id;
+}
+
+/**
+ * The part of `GoalReviewService` a card click needs. A click on a `goal-checks:` card goes here and
+ * nowhere else; the approver binding, the T2 refusal and the stale-draft check are the service's
+ * (pinned by extensions/goal-verifier/src/__tests__/review-service.test.ts R5 and R4).
+ */
+export interface GoalCardReview {
+  decideApproval(
+    event: ApprovalDecisionEvent & { platform: string },
+  ): Promise<{ ok: true } | { ok: false; reason: string }>;
+}
+
+const GOAL_CARD_TOOL_NAME = 'goal checks';
+
+/**
+ * Posts the approval card for a goal's drafted checks (`registerGoalNotifications`' `cards`). One per
+ * bot loop: pass that bot's `botKey` so the card leaves through the bot that owns the goal. It posts
+ * only when the checks are T0/T1 (read from the draft itself, not the caller), an approval-capable
+ * adapter serves the platform, and at least one channel approver is configured; otherwise it returns
+ * false and the caller sends the text with the web and CLI paths. Card text names who can approve.
+ */
+export function createGoalApprovalCards(deps: {
+  adapters: PlatformAdapter[];
+  botKey?: string;
+  store: GoalChecksReader;
+  approversFor: (platform: string) => ReadonlySet<string>;
+}): GoalApprovalCards {
+  return {
+    async postApprovalCard({ goalId, platform, chatId }) {
+      const adapter = deps.adapters
+        .filter(isApprovalCapable)
+        .find((a) => platformOf(a) === platform && (!deps.botKey || a.botKey === deps.botKey));
+      const goal = deps.store.get(goalId);
+      const draft = deps.store.latestDraft(goalId);
+      if (!adapter || !goal || !draft || classifyTier(draft.spec) === 'T2') return false;
+      const approvers = [...deps.approversFor(platform)];
+      if (approvers.length === 0) return false;
+      const result = await adapter.postApprovalCard({
+        chatId,
+        approvalId: goalChecksCardId(goalId, draft),
+        toolName: GOAL_CARD_TOOL_NAME,
+        reason:
+          `Only ${approvers.join(', ')} can approve or deny these checks from here. ` +
+          `Anyone else: ethos goals checks ${goalId}, or the web UI.`,
+        args: formatChecks(goal, draft, []).join('\n'),
+      });
+      return !('error' in result);
+    },
+  };
 }
 
 /** How long `wireApprovalFlow`'s shutdown waits for in-flight approval card
@@ -129,6 +190,9 @@ export function wireApprovalFlow(
     executionPostureFor: (personalityId: string | undefined) => ExecutionPosture | undefined;
     /** `CreateAgentLoopResult.usageMeter` of that same build — meters the smart reviewer. */
     usageMeter: Pick<import('@ethosagent/wiring').UsageMeter, 'meter'>;
+    /** `GoalReviewService`, composed by wiring. Absent → a goal-checks card click is answered with
+     *  the web/CLI path; it is never handed to the tool-approval coordinator either way. */
+    goalReview?: GoalCardReview;
   },
 ): { shutdown: () => Promise<void>; pendingCount: () => number } {
   const approvalAdapters = adapters.filter(isApprovalCapable);
@@ -384,11 +448,58 @@ export function wireApprovalFlow(
     updateCard(card, decision, decidedBy);
   });
 
+  // A goal-checks card click → `GoalReviewService.decideApproval`. A decision updates the card in
+  // place; a refusal (not an approver, stale checks, T2) leaves the card as it is and says why in
+  // the chat, so a stray click never looks like it did something.
+  const decideGoalCard = async (
+    adapter: PlatformAdapter & ApprovalCapableAdapter,
+    event: ApprovalDecisionEvent,
+  ): Promise<void> => {
+    const platform = platformOf(adapter);
+    const tell = (text: string) =>
+      gateway.sendTo(platform, event.channelId, text).catch((err) => {
+        console.error('[gateway] failed to answer a goal-checks card click:', err);
+      });
+    if (!seams.goalReview) {
+      await tell(
+        'Goal check approval is not available from here. Use the web UI or `ethos goals checks <id>`.',
+      );
+      return;
+    }
+    try {
+      const result = await seams.goalReview.decideApproval({ ...event, platform });
+      if (!result.ok) {
+        await tell(`Not applied: ${result.reason}`);
+        return;
+      }
+      updateCard(
+        {
+          adapter,
+          chatId: event.channelId,
+          messageTs: event.messageTs,
+          toolName: GOAL_CARD_TOOL_NAME,
+        },
+        event.decision,
+        event.decidedBy,
+      );
+    } catch (err) {
+      console.error('[gateway] goal-checks card decision failed:', err);
+      await tell('Could not apply that decision; try the web UI or `ethos goals checks <id>`.');
+    }
+  };
+
   // Button click → resolve the approval through the coordinator. The card
   // update is handled by the `onResolved` handler above, so a click and a
   // timeout converge on the same render path.
   for (const adapter of approvalAdapters) {
     adapter.onApprovalDecision((event) => {
+      // Goal-check cards are durable approvals on the goal row, not tool calls: they must never
+      // reach the coordinator (it times out after minutes and forgets on restart). Pinned by
+      // apps/ethos/src/__tests__/gateway-goal-approval.test.ts "goal-checks ids never reach the coordinator".
+      if (event.approvalId.startsWith(GOAL_CHECKS_CARD_PREFIX)) {
+        void decideGoalCard(adapter, event);
+        return;
+      }
       if (event.decision === 'allow') {
         void coordinator.approve(event.approvalId, event.decidedBy);
       } else {
