@@ -85,6 +85,57 @@ describe('createAgentLoop composes goal verification', () => {
     }
   });
 
+  it('F2: verify spend is read from the real usage ledger, goal_judge rows of this store only, inside the window', async () => {
+    for (const over of [{}, { goals: { verifier: { mode: 'optional' as const, image: IMG } } }]) {
+      const result = await open(over);
+      try {
+        const goal = result.goals.store.create({
+          userId: 'u',
+          personalityId: 'p',
+          origin: 'cli',
+          title: 't',
+          goalText: 'g',
+        });
+        const row = (
+          kind: 'goal_judge' | 'memory_capture',
+          sourceRef: string,
+          cost: number,
+          ts: string,
+        ) =>
+          result.usageMeter.recordExternal({
+            kind,
+            sourceRef,
+            provider: 'anthropic',
+            model: 'm',
+            inputTokens: 1,
+            outputTokens: 1,
+            cacheReadTokens: 0,
+            cacheCreationTokens: 0,
+            estimatedCostUsd: cost,
+            outcome: 'ok',
+            ts,
+          });
+        // Both loops of this test share one data dir, so the second starts from the first's spend.
+        const t = Date.now();
+        const before = (await result.goals.metrics({ since: t - 60_000, until: t + 60_000 }))
+          .verifySpendUsd;
+        const inside = new Date(Date.now() - 1000).toISOString();
+        row('goal_judge', goal.id, 0.25, inside);
+        row('goal_judge', goal.id, 0.5, inside);
+        row('memory_capture', goal.id, 9, inside);
+        row('goal_judge', 'g_not_in_this_store', 7, inside);
+        row('goal_judge', goal.id, 11, new Date(Date.now() - 3_600_000).toISOString());
+        const now = Date.now();
+        const m = await result.goals.metrics({ since: now - 60_000, until: now + 60_000 });
+        expect(m.verifySpendUsd - before).toBeCloseTo(0.75);
+        const later = await result.goals.metrics({ since: now + 1000, until: now + 2000 });
+        expect(later.verifySpendUsd).toBe(0);
+      } finally {
+        await result.dispose();
+      }
+    }
+  });
+
   it('mode optional: the runner gets the composed verifier and the hosts get its review service', async () => {
     const result = await open({ goals: { verifier: { mode: 'optional', image: IMG } } });
     try {

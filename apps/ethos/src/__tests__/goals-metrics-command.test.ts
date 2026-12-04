@@ -91,8 +91,54 @@ describe('ethos goals metrics', () => {
     });
   });
 
-  it('formatMetrics matches the web strip numbers (one formatter of rates)', () => {
-    expect(formatMetrics(METRICS).join('\n')).toContain('Contested: 10.0%');
+  it('prints every field on its own line, in the wording of the web strip (pinned on both sides)', () => {
+    const distinct: VerifierMetrics = {
+      ...METRICS,
+      completed: 40,
+      completedByLevel: {
+        verified: 12,
+        verified_host: 3,
+        human: 5,
+        unverified: 8,
+        legacy: 0,
+        pre_verifier: 12,
+      },
+      falseDone: 6,
+      falseDoneRate: 0.15,
+      falseDoneRateByLevel: { verified: 0.25, human: 0.2 },
+      goalsWithExecutableCheck: 21,
+      eligibleGoals: 33,
+      executableCheckShare: 0.7,
+      reviewMinutes: { count: 7, p50: 3.5, p90: 12 },
+      approvalMinutes: { count: 1, p50: 2, p90: 2 },
+      contestedRate: 0.07,
+      weakSpecShare: 0.31,
+      testInfraFlagRate: 0.12,
+      lockViolations: 9,
+      verifySpendUsd: 4.56,
+    };
+    expect(formatMetrics(distinct).slice(1)).toEqual([
+      'Completed: 40 (verified 12, verified_host 3, human 5, unverified 8, pre_verifier 12)',
+      'False done: 6 of 40 (15.0%); by level: verified 25.0%, human 20.0%',
+      'Goals with an executable check: 21 of 33 (70.0%)',
+      'Review minutes: p50 3.5, p90 12 (7 reviews)',
+      'Approval minutes: p50 2, p90 2 (1 approval)',
+      'Contested: 7.0%',
+      'Weak specs: 31.0%',
+      'Test-infra flagged: 12.0%',
+      'Lock violations: 9',
+      'Verify spend: $4.56',
+    ]);
+  });
+
+  it('accepts the whole --since range 1..3650 and nothing past it', async () => {
+    const metrics = vi.fn<MetricsFn>(async () => METRICS);
+    const { d } = deps(metrics);
+    expect(await runGoalsCommand(['metrics', '--since', '3650'], d)).toBe(0);
+    expect(await runGoalsCommand(['metrics', '--since', '1'], d)).toBe(0);
+    await expect(runGoalsCommand(['metrics', '--since', '3651'], d)).rejects.toBeInstanceOf(
+      EthosError,
+    );
   });
 
   it('the loader hands the runtime metrics to the command, mode off included (P29)', async () => {

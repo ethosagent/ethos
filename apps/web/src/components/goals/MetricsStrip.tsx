@@ -1,6 +1,7 @@
 import type { VerifierMetricsWire } from '@ethosagent/web-contracts';
 import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
+import { goalsKeys } from '../../features/goals/api/keys';
 import { rpc } from '../../rpc';
 
 // Task F2: verification health for the Goals page. The numbers are `VerifierMetrics`
@@ -13,9 +14,9 @@ const WINDOW_DAYS = 30;
 const pct = (r: number): string => `${(r * 100).toFixed(1)}%`;
 const round = (n: number): string => String(Math.round(n * 10) / 10);
 
-function minutes(m: VerifierMetricsWire['reviewMinutes']): string {
+function minutes(m: VerifierMetricsWire['reviewMinutes'], unit: string): string {
   if (m.count === 0 || m.p50 === null || m.p90 === null) return 'none';
-  return `p50 ${round(m.p50)}, p90 ${round(m.p90)} (${m.count})`;
+  return `p50 ${round(m.p50)}, p90 ${round(m.p90)} (${m.count} ${unit}${m.count === 1 ? '' : 's'})`;
 }
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }): ReactNode {
@@ -51,6 +52,10 @@ export function MetricsStrip({ metrics: m }: { metrics: VerifierMetricsWire }): 
   const byLevel = Object.entries(m.falseDoneRateByLevel)
     .map(([level, r]) => `${level} ${pct(r)}`)
     .join(', ');
+  const levels = Object.entries(m.completedByLevel)
+    .filter(([, n]) => n > 0)
+    .map(([level, n]) => `${level} ${n}`)
+    .join(', ');
   return (
     <section
       aria-label="Verification metrics"
@@ -66,6 +71,7 @@ export function MetricsStrip({ metrics: m }: { metrics: VerifierMetricsWire }): 
         background: 'var(--bg-elevated)',
       }}
     >
+      <Stat label="Completed" value={`${m.completed}${levels ? ` (${levels})` : ''}`} />
       <Stat
         label="False done"
         value={`${m.falseDone} of ${m.completed} (${pct(m.falseDoneRate)})`}
@@ -73,12 +79,12 @@ export function MetricsStrip({ metrics: m }: { metrics: VerifierMetricsWire }): 
       />
       {byLevel && <Stat label="By level" value={byLevel} />}
       <Stat
-        label="Executable check"
+        label="Goals with an executable check"
         value={`${m.goalsWithExecutableCheck} of ${m.eligibleGoals} (${pct(m.executableCheckShare)})`}
         hint="Eligible goals with at least one executable check"
       />
-      <Stat label="Review minutes" value={minutes(m.reviewMinutes)} />
-      <Stat label="Approval minutes" value={minutes(m.approvalMinutes)} />
+      <Stat label="Review minutes" value={minutes(m.reviewMinutes, 'review')} />
+      <Stat label="Approval minutes" value={minutes(m.approvalMinutes, 'approval')} />
       <Stat label="Contested" value={pct(m.contestedRate)} />
       <Stat label="Weak specs" value={pct(m.weakSpecShare)} />
       <Stat label="Test-infra flagged" value={pct(m.testInfraFlagRate)} />
@@ -94,8 +100,10 @@ export function MetricsStrip({ metrics: m }: { metrics: VerifierMetricsWire }): 
 /** The strip with its own data; nothing while loading, and nothing when the server has no metrics. */
 export function GoalMetricsStrip(): ReactNode {
   const q = useQuery({
-    queryKey: ['goals', 'metrics', WINDOW_DAYS],
+    queryKey: goalsKeys.metrics(WINDOW_DAYS),
     queryFn: () => rpc.goals.metrics({ sinceDays: WINDOW_DAYS }),
+    // A 30-day aggregate: a minute of staleness is fine, a refetch on every window focus is not.
+    staleTime: 60_000,
     retry: false,
   });
   if (!q.data) return null;

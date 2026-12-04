@@ -2,16 +2,23 @@
 // verifier-first goals do what they promise (false "done" rate, check coverage, review time, spend).
 //
 // What this guarantees, and what enforces it (rule 12):
-//   - it writes nothing .................................... it calls only `list`, `getEvents`, `getAttempts`, `getLock`
-//       and `listReviews`; pinned by __tests__/metrics.test.ts (the store is a real SQLiteGoalStore).
-//   - the false-done rate cannot be biased by the verifier mode ... reopen rows are read from `goal_reviews` for every
-//       completed goal, whatever its level (ruling P29); pinned by "false-done is reopens over completed ...".
+//   - it writes nothing .................................... the store port below has two read methods only;
+//       pinned by __tests__/metrics.test.ts "reads through the two read-only store methods and writes nothing".
+//   - the false-done rate cannot be biased by the verifier mode ... reopen rows are read for every completed
+//       goal, whatever its level (ruling P29); metrics.test.ts "false-done is reopens over completed,
+//       overall and per level" (every level counted) and packages/wiring/src/__tests__/goal-verification-wiring.test.ts
+//       "F2" (composed in every mode).
 //   - the share denominator leaves skipped goals out ........ `isEligible`; pinned by "executable-check share ...".
+//   - the window is applied in SQL, so a goal that finished long before it is never read and no goal is dropped
+//       by a cap; pinned by extensions/goal-store/src/__tests__/metrics-store.test.ts (what is read) and
+//       "no goal drops out of the aggregate ..." (no cap).
+//   - every filter is inclusive at both ends of `[since, until]`; pinned by the "window" cases in metrics.test.ts.
 //
 // Definitions (all windows are `[since, until]` in epoch ms):
 //   - completed:   goals with status `completed` and `completedAt` in the window; level = `verificationLevel`, an
 //                  unstamped goal is `pre_verifier`.
-//   - falseDone:   of those goals, the ones with a `reopen` review row (one per goal, ruling P15), however late.
+//   - falseDone:   of those goals, the ones with a `reopen` review row (one per goal, ruling P15), however late
+//                  (so the rate of a past window rises as later reopens land).
 //   - eligible:    goals STARTED in the window that went through check drafting: locked, or `checks_drafted` without
 //                  a `skipped` reason. A goal the verifier never saw (mode off) is not eligible.
 //   - review min:  `review_started` -> the next accept/reject/retry `review_decided`, decided in the window.
@@ -19,20 +26,44 @@
 //   - contested / test-infra rate: attempts finished in the window that carry a lock hash (verified attempts) whose
 //                  verdict has a `contested` criterion / the `test_infra_changed` flag.
 //   - weak spec:   locks approved in the window whose spec has no strong check.
+//   - spend:       `goal_judge` usage rows in the window that name a goal of this store. That kind also meters the
+//                  legacy check judge, so "verify spend" includes it.
 //
-// Limitations (no enforcer): the aggregation is in TypeScript over the store's read methods, not one SQL query, so
-// it reads the events and attempts of every goal that overlaps the window (at most `MAX_GOALS` newest goals).
+// Limitations (no enforcer): a goal counts as alive in the window until its last event, lock or attempt, so a
+// failed goal that never logged anything after `startedAt` is treated as ending there. The metrics read the goals
+// store they are given (one `goals.db` per data dir); a team loop with its own data dir is not aggregated.
 
-import type {
-  GoalEvent,
-  GoalStore,
-  GoalVerificationStore,
-  VerificationLevel,
-} from '@ethosagent/types';
+import type { GoalEvent, VerificationLevel, VerifierSpec } from '@ethosagent/types';
 import { checkStrength } from './spec';
 
-/** Newest goals read per call; older goals fall out of the aggregate. */
-export const MAX_GOALS = 5000;
+/** What `computeVerifierMetrics` reads: the two bounded queries of `MetricsGoalStore` (@ethosagent/goal-store/metrics). */
+export interface MetricsSource {
+  metricsWindow(since: number, until: number): MetricsWindowData;
+  knownGoalIds(ids: Iterable<string>): Set<string>;
+}
+
+export interface MetricsWindowData {
+  goals: ReadonlyArray<{
+    id: string;
+    status: string;
+    startedAt: number;
+    completedAt: number | null;
+    verificationLevel: VerificationLevel | null;
+    reopened: boolean;
+  }>;
+  /** Verifier events of those goals, ordered by goal then seq. */
+  events: readonly GoalEvent[];
+  attempts: ReadonlyArray<{
+    goalId: string;
+    completedAt: number;
+    verdict: {
+      lockSha256?: string;
+      perCriterion: ReadonlyArray<{ status?: string }>;
+      flags?: readonly string[];
+    };
+  }>;
+  locks: ReadonlyArray<{ goalId: string; approvedAt: number; payload: { spec: VerifierSpec } }>;
+}
 
 const LEVELS: readonly VerificationLevel[] = [
   'verified',
@@ -88,16 +119,24 @@ function summarize(minutes: number[]): Percentiles {
 }
 
 export async function computeVerifierMetrics(i: {
-  store: GoalStore & GoalVerificationStore;
+  store: MetricsSource;
   usage: (from: number, to: number) => Promise<UsageRow[]>;
   since: number;
   until: number;
 }): Promise<VerifierMetrics> {
-  const { store, since, until } = i;
+  const { since, until } = i;
   const inWindow = (t: number | null | undefined): t is number =>
     typeof t === 'number' && t >= since && t <= until;
 
-  const goals = store.list({ limit: MAX_GOALS });
+  const data = i.store.metricsWindow(since, until);
+  const eventsOf = new Map<string, GoalEvent[]>();
+  for (const e of data.events) {
+    const list = eventsOf.get(e.goalId);
+    if (list) list.push(e);
+    else eventsOf.set(e.goalId, [e]);
+  }
+  const lockOf = new Map(data.locks.map((l) => [l.goalId, l]));
+
   const completedByLevel: VerifierMetrics['completedByLevel'] = {
     verified: 0,
     verified_host: 0,
@@ -120,23 +159,21 @@ export async function computeVerifierMetrics(i: {
   const review: number[] = [];
   const approval: number[] = [];
 
-  for (const g of goals) {
-    const overlaps = g.startedAt <= until && (g.completedAt === null || g.completedAt >= since);
-    if (!overlaps) continue;
-    const events = store.getEvents(g.id);
+  for (const g of data.goals) {
+    const events = eventsOf.get(g.id) ?? [];
 
     if (g.status === 'completed' && inWindow(g.completedAt)) {
       const level = g.verificationLevel ?? 'pre_verifier';
       completed++;
       completedByLevel[level]++;
-      if (store.listReviews(g.id).some((r) => r.kind === 'reopen')) {
+      if (g.reopened) {
         falseDone++;
         reopenedByLevel[level] = (reopenedByLevel[level] ?? 0) + 1;
       }
     }
 
-    const lock = store.getLock(g.id);
-    if (inWindow(g.startedAt) && isEligible(events, lock !== null)) {
+    const lock = lockOf.get(g.id);
+    if (inWindow(g.startedAt) && isEligible(events, lock !== undefined)) {
       eligible++;
       if (lock && lock.payload.spec.checks.length > 0) withExecutable++;
     }
@@ -149,20 +186,20 @@ export async function computeVerifierMetrics(i: {
     lockViolations += events.filter(
       (e) => e.eventType === 'lock_violation' && inWindow(e.createdAt),
     ).length;
-
-    for (const a of store.getAttempts(g.id)) {
-      const v = a.verdict;
-      if (!v || v.lockSha256 === undefined || !inWindow(a.completedAt)) continue;
-      verifiedAttempts++;
-      if (v.perCriterion.some((c) => c.status === 'contested')) contested++;
-      if (v.flags?.includes('test_infra_changed')) testInfra++;
-    }
   }
 
-  const goalIds = new Set(goals.map((g) => g.id));
-  const spend = (await i.usage(since, until))
-    .filter((r) => r.kind === 'goal_judge' && goalIds.has(r.sourceRef))
-    .reduce((sum, r) => sum + r.costUsd, 0);
+  // `data.attempts` are already the ones finished in the window (the store's query, pinned by metrics-store.test.ts).
+  for (const a of data.attempts) {
+    const v = a.verdict;
+    if (v.lockSha256 === undefined) continue;
+    verifiedAttempts++;
+    if (v.perCriterion.some((c) => c.status === 'contested')) contested++;
+    if (v.flags?.includes('test_infra_changed')) testInfra++;
+  }
+
+  const rows = (await i.usage(since, until)).filter((r) => r.kind === 'goal_judge');
+  const known = i.store.knownGoalIds(rows.map((r) => r.sourceRef));
+  const spend = rows.filter((r) => known.has(r.sourceRef)).reduce((sum, r) => sum + r.costUsd, 0);
 
   const falseDoneRateByLevel: VerifierMetrics['falseDoneRateByLevel'] = {};
   for (const level of LEVELS) {

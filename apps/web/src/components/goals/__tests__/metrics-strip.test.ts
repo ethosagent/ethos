@@ -62,7 +62,7 @@ describe('MetricsStrip', () => {
     expect(text()).toContain('1 of 4 (25.0%)');
     expect(text()).toContain('verified 50.0%');
     expect(text()).toContain('3 of 4 (75.0%)');
-    expect(text()).toContain('p50 2, p90 10');
+    expect(text()).toContain('p50 2, p90 10 (2 reviews)');
     expect(text()).toContain('$1.50');
   });
 
@@ -96,5 +96,89 @@ describe('GoalMetricsStrip', () => {
     await vi.waitFor(() => expect(metricsCall).toHaveBeenCalled());
     await act(async () => {});
     expect(text()).toBe('');
+  });
+});
+
+// Every field carries its own value, so a field wired to the wrong stat shows up as a wrong number.
+const DISTINCT: VerifierMetricsWire = {
+  window: { since: '2026-03-01T00:00:00.000Z', until: '2026-03-31T00:00:00.000Z' },
+  completed: 40,
+  completedByLevel: {
+    verified: 12,
+    verified_host: 3,
+    human: 5,
+    unverified: 8,
+    legacy: 0,
+    pre_verifier: 12,
+  },
+  falseDone: 6,
+  falseDoneRate: 0.15,
+  falseDoneRateByLevel: { verified: 0.25, human: 0.2 },
+  goalsWithExecutableCheck: 21,
+  eligibleGoals: 33,
+  executableCheckShare: 0.7,
+  reviewMinutes: { count: 7, p50: 3.5, p90: 12 },
+  approvalMinutes: { count: 1, p50: 2, p90: 2 },
+  contestedRate: 0.07,
+  weakSpecShare: 0.31,
+  testInfraFlagRate: 0.12,
+  lockViolations: 9,
+  verifySpendUsd: 4.56,
+};
+
+/** The value shown under `label`. */
+function statValue(label: string): string | null {
+  for (const el of container.querySelectorAll('div')) {
+    if (el.childElementCount === 0 && el.textContent === label) {
+      return el.nextElementSibling?.textContent ?? null;
+    }
+  }
+  return null;
+}
+
+describe('MetricsStrip fields', () => {
+  it('shows every field under its own label, in the wording of `ethos goals metrics`', () => {
+    act(() => root.render(createElement(MetricsStrip, { metrics: DISTINCT })));
+    expect(statValue('Completed')).toBe(
+      '40 (verified 12, verified_host 3, human 5, unverified 8, pre_verifier 12)',
+    );
+    expect(statValue('False done')).toBe('6 of 40 (15.0%)');
+    expect(statValue('By level')).toBe('verified 25.0%, human 20.0%');
+    expect(statValue('Goals with an executable check')).toBe('21 of 33 (70.0%)');
+    expect(statValue('Review minutes')).toBe('p50 3.5, p90 12 (7 reviews)');
+    expect(statValue('Approval minutes')).toBe('p50 2, p90 2 (1 approval)');
+    expect(statValue('Contested')).toBe('7.0%');
+    expect(statValue('Weak specs')).toBe('31.0%');
+    expect(statValue('Test-infra flagged')).toBe('12.0%');
+    expect(statValue('Lock violations')).toBe('9');
+    expect(statValue('Verify spend')).toBe('$4.56');
+  });
+
+  it('is hidden only when BOTH counts are zero', () => {
+    for (const [completed, eligibleGoals, shown] of [
+      [0, 0, false],
+      [0, 3, true],
+      [3, 0, true],
+    ] as const) {
+      act(() =>
+        root.render(
+          createElement(MetricsStrip, { metrics: { ...DISTINCT, completed, eligibleGoals } }),
+        ),
+      );
+      expect(text() !== '').toBe(shown);
+    }
+  });
+});
+
+describe('GoalMetricsStrip caching', () => {
+  it('does not refetch on every window focus: the answer stays fresh for a minute', async () => {
+    metricsCall.mockResolvedValue(M);
+    const client = new QueryClient();
+    await act(async () =>
+      root.render(createElement(QueryClientProvider, { client }, createElement(GoalMetricsStrip))),
+    );
+    await vi.waitFor(() => expect(text()).toContain('1 of 4 (25.0%)'));
+    const query = client.getQueryCache().find({ queryKey: ['goals', 'metrics', 30] });
+    expect(query?.observers[0]?.options.staleTime).toBe(60_000);
   });
 });

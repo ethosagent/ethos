@@ -144,4 +144,21 @@ describe('SQLiteUsageLedger', () => {
       { sourceRef: 'g1', costUsd: 0.25, kind: 'goal_judge' },
     ]);
   });
+  it('rowsByKind: both ends are inclusive to the millisecond', () => {
+    const at = (ms: number) => new Date(ms).toISOString();
+    const from = Date.parse('2026-10-19T10:00:00.000Z');
+    const to = from + 5000;
+    for (const [ref, ms] of [
+      ['before', from - 1],
+      ['lower', from],
+      ['upper', to],
+      ['after', to + 1],
+    ] as const) {
+      ledger.record(row({ kind: 'goal_judge', sourceRef: ref, ts: at(ms) }));
+    }
+    expect(ledger.rowsByKind('goal_judge', from, to).map((r) => r.sourceRef)).toEqual([
+      'lower',
+      'upper',
+    ]);
+  });
 });

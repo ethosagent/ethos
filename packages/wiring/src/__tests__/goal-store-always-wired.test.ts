@@ -1,5 +1,5 @@
 import type { GoalRunner } from '@ethosagent/goal-runner';
-import type { SQLiteGoalStore } from '@ethosagent/goal-store';
+import type { MetricsGoalStore } from '@ethosagent/goal-store/metrics';
 import type { GoalStore } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import type { ComposeToolsResult } from '../compose-tools';
@@ -23,7 +23,7 @@ type Exact<T, Expected> = [T] extends [Expected] ? ([Expected] extends [T] ? tru
 
 describe('goal store is always wired (toolset-independent)', () => {
   it('ComposeToolsResult.goalStore is required (not gated by toolset)', () => {
-    const goalStoreIsRequired: Exact<ComposeToolsResult['goalStore'], SQLiteGoalStore> = true;
+    const goalStoreIsRequired: Exact<ComposeToolsResult['goalStore'], MetricsGoalStore> = true;
     expect(goalStoreIsRequired).toBe(true);
   });
 
