@@ -58,6 +58,6 @@ export {
 } from './spec';
 export { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
 export { detectTestInfraChanges, TEST_INFRA_GLOBS } from './test-infra';
-export { classifyTier } from './tier';
+export { classifyTier, T2_TRIGGERS } from './tier';
 export type { CheckOutcome, RubricOutcome, VerdictDecision } from './verdict';
 export { buildVerdict, levelFor } from './verdict';

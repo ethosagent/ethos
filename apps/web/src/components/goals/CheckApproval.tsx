@@ -19,6 +19,8 @@ export interface CheckApprovalProps {
   strengths: Readonly<Record<string, 'strong' | 'weak'>>;
   /** `describeCheck` lines per check id, from the server (`goals.checks.get`); rendered as given. */
   facts: Readonly<Record<string, readonly string[]>>;
+  /** What makes a check T2, from the server (`goals.checks.get`); the T2 tooltip lists them. */
+  t2Triggers: readonly string[];
   busy: boolean;
   onApprove(a: { rev: number; draftSha256: string; acknowledgeWeak: boolean }): void;
   onEdit(spec: VerifierSpecWire): void;
@@ -27,11 +29,15 @@ export interface CheckApprovalProps {
 
 const MONO = "'Geist Mono', monospace";
 
-const TIER_TITLE: Record<CheckApprovalProps['tier'], string> = {
+const TIER_TITLE: Record<'T0' | 'T1', string> = {
   T0: 'T0: read-only checks in the sandbox',
   T1: 'T1: a check reaches the network or runs a command',
-  T2: 'T2: a check reads private data (SQL or private network); only an operator may approve',
 };
+
+function tierTitle(tier: CheckApprovalProps['tier'], t2Triggers: readonly string[]): string {
+  if (tier !== 'T2') return TIER_TITLE[tier];
+  return `T2: only an operator may approve. A check is T2 for: ${t2Triggers.join('; ')}.`;
+}
 
 function warningText(w: string): string {
   if (w === 'docker_unavailable') {
@@ -176,7 +182,7 @@ function CheckApprovalCard(p: CheckApprovalProps): ReactNode {
     <div data-testid="check-approval" style={{ padding: '16px 32px 0 32px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
         <span style={LABEL}>Checks to approve</span>
-        <span title={TIER_TITLE[p.tier]}>
+        <span title={tierTitle(p.tier, p.t2Triggers)}>
           <Chip testId="check-tier" tone={p.tier === 'T2' ? 'var(--warning)' : 'var(--info)'}>
             {p.tier}
           </Chip>

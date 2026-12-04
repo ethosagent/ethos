@@ -109,6 +109,7 @@ function render(over: Partial<CheckApprovalProps> = {}) {
       health: 'weak',
     },
     facts,
+    t2Triggers: ['a SQL check', 'a timeout over 300 s'],
     busy: false,
     onApprove: vi.fn(),
     onEdit: vi.fn(),
@@ -229,6 +230,16 @@ describe('CheckApproval', () => {
     });
     click(button('Run unverified'));
     expect(props.onReject).toHaveBeenLastCalledWith({ runUnverified: true, reason: 'too weak' });
+  });
+
+  it('the T2 tooltip lists every trigger the server sent', () => {
+    render({ tier: 'T2', t2Triggers: ['a SQL check', 'a secret in env', 'a timeout over 300 s'] });
+    const title = byId('check-tier')?.parentElement?.getAttribute('title') ?? '';
+    for (const t of ['a SQL check', 'a secret in env', 'a timeout over 300 s']) {
+      expect(title).toContain(t);
+    }
+    render({ tier: 'T1' });
+    expect(byId('check-tier')?.parentElement?.getAttribute('title')).not.toContain('SQL');
   });
 
   it('shows the tier chip for each tier with its own tone', () => {

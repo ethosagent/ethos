@@ -115,6 +115,27 @@ describe('describeCheck shows the rest of what runs', () => {
   });
 });
 
+describe('describeCheck lines that are not T2 triggers', () => {
+  it('minPassed, maxBytes and a short timeout are shown', () => {
+    const t: ExecutableCheck = {
+      id: 't',
+      description: 'd',
+      kind: 'test',
+      run: 'pnpm test',
+      lockFiles: ['x.test.ts'],
+      report: 'junit',
+      minPassed: 3,
+    };
+    expect(text(t)).toContain('min passed: 3');
+    const f: ExecutableCheck = {
+      ...(file as Extract<ExecutableCheck, { kind: 'file' }>),
+      maxBytes: 2048,
+    };
+    expect(text(f)).toContain('max bytes: 2048');
+    expect(text(cmd({ timeoutSec: 60 }))).toContain('timeout 60s');
+  });
+});
+
 describe('approvalWarnings', () => {
   const strong: ExecutableCheck = cmd({ stdout: { op: 'contains', value: 'ok' } });
 

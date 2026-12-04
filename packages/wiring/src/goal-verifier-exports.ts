@@ -13,5 +13,6 @@ export {
   goalChecksCardId,
   ReviewServiceError,
   sha256Hex,
+  T2_TRIGGERS,
   validateCheckSpec,
 } from '@ethosagent/goal-verifier';

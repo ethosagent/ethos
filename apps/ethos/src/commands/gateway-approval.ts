@@ -522,6 +522,9 @@ export function wireApprovalFlow(
       // reach the coordinator (it times out after minutes and forgets on restart). Pinned by
       // apps/ethos/src/__tests__/gateway-goal-approval.test.ts "goal-checks ids never reach the coordinator".
       if (event.approvalId.startsWith(GOAL_CHECKS_CARD_PREFIX)) {
+        // Limitation (no enforcer): this decision is not in `shutdown`'s drain (that waits only on card
+        // posts and updates). A decision in flight when the process stops may be cut off before the
+        // service applies it; the draft then stays parked and can be decided again from the web UI or the CLI.
         void decideGoalCard(adapter, event);
         return;
       }

@@ -165,7 +165,7 @@ const CARD_PREFIX = GOAL_CHECKS_CARD_PREFIX;
 
 const SHA_PREFIX_LEN = 12;
 
-/** SQLite's duplicate-reopen failure: the UNIQUE partial index `goal_reviews_one_reopen` (errcode 2067). Nothing else is a double reopen. */
+/** SQLite's duplicate-reopen failure: the UNIQUE partial index `goal_reviews_one_reopen`, recognised by its message `UNIQUE constraint failed: goal_reviews.goal_id` (the errcode is not checked). It is the only UNIQUE index on `goal_reviews`, so nothing else matches. */
 function isDuplicateReopen(err: unknown): boolean {
   return (
     err instanceof Error && /UNIQUE constraint failed: goal_reviews\.goal_id/.test(err.message)
@@ -477,7 +477,7 @@ export class GoalReviewService {
         }
         await this.rejectDraft({
           goalId: parsed.goalId,
-          reason: event.note ?? 'rejected from a channel card',
+          reason: event.note?.trim() || `denied in ${event.platform} by ${event.decidedBy}`,
           runUnverified: false,
           actor: event.decidedBy,
           via: 'channel',

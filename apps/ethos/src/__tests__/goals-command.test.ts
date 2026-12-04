@@ -368,6 +368,24 @@ describe('ethos goals approve exit codes', () => {
       expect(s.approveDraft).not.toHaveBeenCalled();
     });
 
+    it('a 12-character prefix that matches 8 and differs after is a conflict', async () => {
+      const s = setup();
+      const f = full();
+      const forged = `${f.slice(0, 8)}${f.slice(8, 12) === 'ffff' ? '0000' : 'ffff'}`;
+      expect(
+        await runGoalsCommand(['approve', 'g_01', '--rev', '2', '--sha', forged], s.deps),
+      ).toBe(2);
+      expect(s.approveDraft).not.toHaveBeenCalled();
+    });
+
+    it('--rev 0 is a usage error, not a conflict', async () => {
+      const s = setup();
+      await expect(
+        runGoalsCommand(['approve', 'g_01', '--rev', '0', '--sha', full().slice(0, 8)], s.deps),
+      ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      expect(s.approveDraft).not.toHaveBeenCalled();
+    });
+
     it('a substring from the middle of the hash is not a prefix', async () => {
       const s = setup();
       expect(

@@ -16,6 +16,7 @@ import {
   type ReviewErrorCode,
   ReviewServiceError,
   sha256Hex,
+  T2_TRIGGERS,
   validateCheckSpec,
 } from '@ethosagent/wiring';
 
@@ -121,6 +122,8 @@ export interface ChecksView {
   warnings: string[];
   /** `describeCheck` lines of each check in `draft`, by id: what the card shows the approver. */
   facts: Record<string, string[]>;
+  /** `T2_TRIGGERS`: what makes a check T2, for the tier tooltip. */
+  t2Triggers: string[];
 }
 
 /** A review refusal as its wire error, read from `REVIEW_ERROR_HTTP`; a code the table lacks is a 500. */
@@ -164,6 +167,7 @@ export class GoalReviewWebService {
         strengths: {},
         warnings: [],
         facts: {},
+        t2Triggers: [...T2_TRIGGERS],
       };
     }
     const warnings = approvalWarnings({
@@ -174,7 +178,7 @@ export class GoalReviewWebService {
     const strengths = Object.fromEntries(draft.spec.checks.map((c) => [c.id, checkStrength(c)]));
     const facts = Object.fromEntries(draft.spec.checks.map((c) => [c.id, describeCheck(c)]));
     const tier = lock?.tier ?? evaluateApproval(draft, 'never').tier;
-    return { draft, lock, tier, strengths, warnings, facts };
+    return { draft, lock, tier, strengths, warnings, facts, t2Triggers: [...T2_TRIGGERS] };
   }
 
   async approve(i: {

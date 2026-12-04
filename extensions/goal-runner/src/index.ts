@@ -1761,7 +1761,7 @@ export interface GoalApprovalCards {
 }
 
 /** What a channel gets when a goal waits on a human and no card was posted: the web path and the CLI. */
-function awaitingHumanText(p: GoalAwaitingHumanPayload): string {
+function awaitingHumanText(p: GoalAwaitingHumanPayload, note?: string): string {
   const web = `Web: /goals/${p.goalId}`;
   if (p.kind === 'review') {
     return `Goal needs review: ${p.title}\n${p.reason}\n${web}`;
@@ -1770,9 +1770,12 @@ function awaitingHumanText(p: GoalAwaitingHumanPayload): string {
     p.tier === 'T2'
       ? '\nThese checks are privileged (T2): only an operator can approve them, in the web UI or the CLI.'
       : '';
+  const head = `Goal waiting for approval of its checks: ${p.title}\n${p.reason}${privileged}\n${web}\n`;
+  // With a note, the note carries the one approve command that will work (a weak draft refuses the
+  // placeholder one), so the placeholder is left out.
+  if (note) return `${head}CLI: ethos goals checks ${p.goalId}\n${note}`;
   return (
-    `Goal waiting for approval of its checks: ${p.title}\n${p.reason}${privileged}\n${web}\n` +
-    `CLI: ethos goals checks ${p.goalId}, then ethos goals approve ${p.goalId} --rev N --sha <sha8> ` +
+    `${head}CLI: ethos goals checks ${p.goalId}, then ethos goals approve ${p.goalId} --rev N --sha <sha8> ` +
     '(`checks` prints the exact line).'
   );
 }
@@ -1831,30 +1834,33 @@ export function registerGoalNotifications(
     hooks.registerVoid('goal_awaiting_human', async (payload) => {
       const origin = parseChannelOrigin(payload.origin);
       if (!origin) return;
-      if (cards && payload.kind === 'approve_checks' && payload.tier && payload.tier !== 'T2') {
-        const posted = await cards
-          .postApprovalCard({
-            goalId: payload.goalId,
-            platform: origin.platform,
-            chatId: origin.chatId,
-            tier: payload.tier,
-          })
-          .catch((err) => {
-            logger?.error('goal approval card failed; sending text instead', {
+      const failed = (what: string, err: unknown) =>
+        logger?.error(`${what}; sending plain text instead`, {
+          goalId: payload.goalId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      let note: string | undefined;
+      if (payload.kind === 'approve_checks') {
+        if (cards && payload.tier && payload.tier !== 'T2') {
+          try {
+            const posted = await cards.postApprovalCard({
               goalId: payload.goalId,
-              error: err instanceof Error ? err.message : String(err),
+              platform: origin.platform,
+              chatId: origin.chatId,
+              tier: payload.tier,
             });
-            return false;
-          });
-        if (posted) return;
+            if (posted) return;
+          } catch (err) {
+            failed('goal approval card failed', err);
+          }
+        }
+        try {
+          note = cards?.fallbackNote?.(payload.goalId);
+        } catch (err) {
+          failed('goal approval note failed', err);
+        }
       }
-      const note =
-        payload.kind === 'approve_checks' ? cards?.fallbackNote?.(payload.goalId) : undefined;
-      await send(
-        origin.platform,
-        origin.chatId,
-        note ? `${awaitingHumanText(payload)}\n${note}` : awaitingHumanText(payload),
-      );
+      await send(origin.platform, origin.chatId, awaitingHumanText(payload, note));
     }),
   );
 

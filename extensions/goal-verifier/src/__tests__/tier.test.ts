@@ -1,6 +1,6 @@
 import type { ExecutableCheck, SecretRefString, VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { classifyTier } from '../tier';
+import { classifyTier, T2_TRIGGERS } from '../tier';
 
 const ref = (name: string): SecretRefString => `\${secrets:${name}}`;
 const spec = (...checks: ExecutableCheck[]): VerifierSpec => ({
@@ -88,5 +88,20 @@ describe('classifyTier', () => {
   it('tier is the max over checks', () => {
     expect(classifyTier(spec(file, cmd({ network: 'egress' }), file))).toBe('T1');
     expect(classifyTier(spec(http(), file, { ...file, id: 'g', timeoutSec: 600 }))).toBe('T2');
+  });
+});
+
+describe('T2_TRIGGERS', () => {
+  it('lists exactly the four things classifyTier escalates to T2, timeout bound included', () => {
+    expect(T2_TRIGGERS).toHaveLength(4);
+    const joined = T2_TRIGGERS.join('\n');
+    expect(joined).toMatch(/secret/i);
+    expect(joined).toMatch(/SQL/);
+    expect(joined).toMatch(/private network/i);
+    expect(joined).toContain('300');
+    // each one really is T2, and the bound is exclusive
+    expect(classifyTier(spec(cmd({ timeoutSec: 301 })))).toBe('T2');
+    expect(classifyTier(spec(cmd({ timeoutSec: 300 })))).toBe('T0');
+    expect(classifyTier(spec(http({ allowPrivateNetwork: true })))).toBe('T2');
   });
 });

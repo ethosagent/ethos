@@ -7,6 +7,14 @@ import type {
 
 const T2_TIMEOUT_SEC = 300;
 
+/** What `classifyTier` escalates to T2, in words, for the approval surfaces (web tooltip, via `checks.get`). Keep in step with `checkTier`; pinned by tier.test.ts "T2_TRIGGERS". */
+export const T2_TRIGGERS: readonly string[] = [
+  'an SQL check',
+  'a secret reference (${secrets:NAME}) in a command env or an http header',
+  'an http check that allows the private network',
+  `a timeout over ${T2_TIMEOUT_SEC} s`,
+];
+
 function isSecretRef(s: string): s is SecretRefString {
   return s.includes('${secrets:');
 }

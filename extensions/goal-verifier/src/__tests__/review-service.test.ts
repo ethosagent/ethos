@@ -363,6 +363,22 @@ describe('GoalReviewService', () => {
     }
   });
 
+  it('a channel deny with an empty note records "denied in <platform> by <actor>"', async () => {
+    for (const note of ['', '   ', undefined]) {
+      const { goal, draft } = goalWith(spec(STRONG));
+      await service().decideApproval(
+        card(goal.id, draft, { decision: 'deny', ...(note === undefined ? {} : { note }) }),
+      );
+      const row = store.listReviews(goal.id).find((r) => r.kind === 'reject_checks');
+      expect(row?.note).toMatch(/^denied in slack by /);
+    }
+    const { goal, draft } = goalWith(spec(STRONG));
+    await service().decideApproval(card(goal.id, draft, { decision: 'deny', note: 'too risky' }));
+    expect(store.listReviews(goal.id).find((r) => r.kind === 'reject_checks')?.note).toBe(
+      'too risky',
+    );
+  });
+
   it('R5 T2 never from channel', async () => {
     const { goal, draft } = goalWith(spec(STRONG, T2_CHECK));
     const svc = service();

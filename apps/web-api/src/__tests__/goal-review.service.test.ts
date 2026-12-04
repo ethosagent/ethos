@@ -247,6 +247,12 @@ describe('GoalReviewWebService.get warnings', () => {
     });
   });
 
+  it('puts the T2 trigger list on the wire, with and without a draft', async () => {
+    const { T2_TRIGGERS } = await import('@ethosagent/wiring');
+    expect((await setup().svc.get('g1')).t2Triggers).toEqual([...T2_TRIGGERS]);
+    expect((await setup({ draft: null }).svc.get('g1')).t2Triggers).toEqual([...T2_TRIGGERS]);
+  });
+
   it('an unknown goal is a 404', async () => {
     const { svc } = setup();
     await expect(svc.get('nope')).rejects.toMatchObject({ status: 404 });

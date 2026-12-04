@@ -6211,6 +6211,12 @@
           },
           "type": "object"
         },
+        "t2Triggers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "tier": {
           "enum": [
             "T0",
@@ -6232,6 +6238,7 @@
         "tier",
         "warnings",
         "facts",
+        "t2Triggers",
         "strengths"
       ],
       "type": "object"

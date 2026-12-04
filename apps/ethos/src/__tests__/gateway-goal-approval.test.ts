@@ -397,6 +397,69 @@ describe('goal_awaiting_human on a channel', () => {
     );
   });
 
+  it('I3f: a strong draft whose card cannot post gets plain text with no weak warning or --ack-weak', async () => {
+    const hooks = new DefaultHookRegistry();
+    const send = vi.fn(async (_p: string, _c: string, _t: string) => {});
+    const strong = draftOf(spec(STRONG));
+    const cards = createGoalApprovalCards({
+      adapters: [],
+      store: { get: () => goal, latestDraft: () => strong, getLock: () => null },
+      approversFor: () => new Set(['U1']),
+    });
+    registerGoalNotifications(hooks, send, cards);
+    await fire(hooks);
+    const text = String(send.mock.calls[0]?.[2]);
+    expect(text).not.toContain('no strong check');
+    expect(text).not.toContain('--ack-weak');
+  });
+
+  it('a weak-spec text shows only the --ack-weak approve command, not the placeholder one', async () => {
+    const hooks = new DefaultHookRegistry();
+    const send = vi.fn(async (_p: string, _c: string, _t: string) => {});
+    const weak = draftOf(spec({ ...STRONG, id: 'w1', stdout: undefined }));
+    const cards = createGoalApprovalCards({
+      adapters: [],
+      store: { get: () => goal, latestDraft: () => weak, getLock: () => null },
+      approversFor: () => new Set(['U1']),
+    });
+    registerGoalNotifications(hooks, send, cards);
+    await fire(hooks);
+    const text = String(send.mock.calls[0]?.[2]);
+    expect(text).not.toContain('--rev N');
+    expect(text.match(/ethos goals approve/g)).toHaveLength(1);
+    expect(text).toContain('--ack-weak');
+  });
+
+  it('a fallbackNote that throws is logged and the plain text still goes out', async () => {
+    const hooks = new DefaultHookRegistry();
+    const send = vi.fn(async (_p: string, _c: string, _t: string) => {});
+    const error = vi.fn();
+    const logger = {
+      error,
+      debug() {},
+      info() {},
+      warn() {},
+      child() {
+        return logger;
+      },
+    };
+    registerGoalNotifications(
+      hooks,
+      send,
+      {
+        postApprovalCard: async () => false,
+        fallbackNote: () => {
+          throw new Error('store down');
+        },
+      },
+      logger,
+    );
+    await fire(hooks);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(String(send.mock.calls[0]?.[2])).toContain('Goal waiting for approval');
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('note'), expect.anything());
+  });
+
   it('A4: no configured approver means text, no card', async () => {
     const a = cardAdapter();
     const cards = createGoalApprovalCards({

@@ -326,6 +326,7 @@ export function GoalDetail() {
             warnings={checksQuery.data.warnings}
             strengths={checksQuery.data.strengths}
             facts={checksQuery.data.facts}
+            t2Triggers={checksQuery.data.t2Triggers}
             busy={approveChecks.isPending || editChecks.isPending || rejectChecks.isPending}
             onApprove={(a) => approveChecks.mutate(a)}
             onEdit={(spec) => editChecks.mutate(spec)}

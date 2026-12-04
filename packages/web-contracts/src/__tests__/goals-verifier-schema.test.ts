@@ -103,6 +103,20 @@ describe('published JSON Schema keeps the tight patterns', () => {
     expect(json).not.toContain('[\\\\s\\\\S]{0,}');
   });
 
+  it('the secret-reference refine rejects names with `}` or whitespace, or no name, at runtime', () => {
+    const withDsn = (dsn: string) =>
+      VerifierSpecSchema.safeParse({
+        ...baseSpec,
+        checks: [{ ...baseSpec.checks[0], dsn }],
+      }).success;
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: secret references
+    expect(withDsn('${secrets:PG_DSN}')).toBe(true);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: secret references
+    for (const bad of ['${secrets:a b}', '${secrets:}', '${secrets:a}b}', '${secrets:a\n}']) {
+      expect(withDsn(bad)).toBe(false);
+    }
+  });
+
   it('rubric file evidence must start with files:', () => {
     expect(json).toContain('"pattern":"^files:"');
   });

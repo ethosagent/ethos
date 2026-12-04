@@ -471,6 +471,8 @@ const GoalChecksGetOutput = z.object({
   warnings: z.array(z.string()),
   /** `describeCheck` lines of each check in the latest draft, keyed by check id. */
   facts: z.record(z.string(), z.array(z.string())),
+  /** What makes a check T2 (`T2_TRIGGERS`, goal-verifier), for the tier tooltip. */
+  t2Triggers: z.array(z.string()),
   /** Per-check strength of the latest draft (`checkStrength`, goal-verifier), keyed by check id. */
   strengths: z.record(z.string(), z.enum(['strong', 'weak'])),
 });
