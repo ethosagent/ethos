@@ -6,6 +6,7 @@ import {
   EVIDENCE_GOAL_CAP,
   type EvidenceBlobStore,
   EvidenceStore,
+  EvidenceStoreError,
 } from '../evidence-store';
 
 class MemCas implements EvidenceBlobStore {
@@ -58,7 +59,12 @@ function setup() {
   let t = 1_000;
   const cas = new MemCas();
   const rows = memRows(() => t);
-  const store = new EvidenceStore({ cas, rows, now: () => t });
+  const store = new EvidenceStore({
+    cas,
+    rows,
+    now: () => t,
+    allGoalIds: () => [...new Set(rows.all.map((r) => r.goalId))],
+  });
   return { cas, rows, store, setNow: (n: number) => (t = n) };
 }
 
@@ -214,7 +220,7 @@ describe('EvidenceStore.prune', () => {
     });
   });
 
-  it('keeps a blob a goal outside goalIds still references', async () => {
+  it('shared empty-stdout blob outside goalIds survives and stays readable', async () => {
     let t = 1_000;
     const cas = new MemCas();
     const rows = memRows(() => t);
@@ -222,7 +228,7 @@ describe('EvidenceStore.prune', () => {
       cas,
       rows,
       now: () => t,
-      liveGoalIds: () => ['g1', 'g2'],
+      allGoalIds: () => ['g1', 'g2'],
     });
     await store.put({ ...base, text: 'same' });
     const other = await store.put({ ...base, goalId: 'g2', text: 'same' });
@@ -230,5 +236,83 @@ describe('EvidenceStore.prune', () => {
     const res = await store.prune({ goalIds: ['g1'], olderThanMs: 1 });
     expect(res).toEqual({ purged: 1, keptShared: 1 });
     expect(cas.blobs.has(other.contentSha256)).toBe(true);
+    expect(await store.read(other, { operator: true })).toEqual({ text: 'same' });
+  });
+
+  it('never deletes a hash referenced only by a baseline row of the pruned goal', async () => {
+    const { store, cas, rows, setNow } = setup();
+    const locked = await store.put({
+      ...base,
+      kind: 'baseline',
+      attemptN: null,
+      criterionId: null,
+      text: 'locked-file-bytes',
+    });
+    const dup = await store.put({ ...base, text: 'locked-file-bytes' });
+    setNow(10_000);
+    await store.prune({ goalIds: ['g1'], olderThanMs: 1 });
+    expect(rows.all.find((r) => r.id === dup.id)?.purgedAt).toBe(10_000);
+    expect(cas.blobs.has(locked.contentSha256)).toBe(true);
+  });
+
+  it('pins the boundary: createdAt <= cutoff is purged, one newer is kept', async () => {
+    const { store, rows, setNow } = setup();
+    const a = await store.put({ ...base, text: 'a' });
+    const b = await store.put({ ...base, text: 'b' });
+    const rb = rows.all.find((r) => r.id === b.id);
+    if (rb) rb.createdAt = 6_001;
+    const ra = rows.all.find((r) => r.id === a.id);
+    if (ra) ra.createdAt = 6_000;
+    setNow(10_000);
+    await store.prune({ goalIds: ['g1'], olderThanMs: 4_000 });
+    expect(ra?.purgedAt).toBe(10_000);
+    expect(rb?.purgedAt).toBeNull();
+  });
+});
+
+describe('EvidenceStore hardening', () => {
+  it('overlapping secret values leave no tail', async () => {
+    const { store, cas } = setup();
+    const row = await store.put({
+      ...base,
+      text: 'out AAABBBCCC end',
+      secretValues: new Map([
+        ['X', 'AAABBB'],
+        ['Y', 'BBBCCC'],
+      ]),
+    });
+    const stored = cas.blobs.get(row.contentSha256) ?? '';
+    expect(stored).not.toContain('CCC');
+    expect(stored).not.toContain('AAA');
+    expect(stored).not.toContain('BBB');
+  });
+
+  it('refuses a secret name outside the identifier shape', async () => {
+    const { store } = setup();
+    await expect(
+      store.put({ ...base, text: 'x', secretValues: new Map([['bad name]', 'v']]) }),
+    ).rejects.toBeInstanceOf(EvidenceStoreError);
+  });
+
+  it('refuses base64 mime until screenshots land', async () => {
+    const { store } = setup();
+    await expect(
+      store.put({ ...base, mime: 'image/png;base64', text: 'AAAA' }),
+    ).rejects.toMatchObject({
+      code: 'base64_unsupported',
+    });
+  });
+
+  it('parallel puts at the goal cap never exceed it', async () => {
+    const { store, rows } = setup();
+    const per = EVIDENCE_BLOB_CAP - 100;
+    const fill = Math.floor(EVIDENCE_GOAL_CAP / per) - 2;
+    for (let i = 0; i < fill; i++) await store.put({ ...base, text: `${i}:`.padEnd(per, 'y') });
+    await Promise.all(
+      Array.from({ length: 8 }, (_, i) => store.put({ ...base, text: `p${i}:`.padEnd(per, 'q') })),
+    );
+    const total = rows.all.reduce((n, r) => n + r.bytes, 0);
+    expect(total).toBeLessThanOrEqual(EVIDENCE_GOAL_CAP);
+    expect(rows.all.filter((r) => r.bytes < 500).length).toBeGreaterThan(0);
   });
 });

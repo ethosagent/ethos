@@ -59,7 +59,8 @@ export class FsContentStore implements ContentStore {
   // --- gc surface -----------------------------------------------------------------------------
   // Deliberately on the class, NOT on the frozen `ContentStore` interface (no delete there). The
   // `<2hex>/<62hex>` layout lives only in this file, so a layout change cannot strand gc.
-  // The only caller of `remove` is `collectBlobs` (packages/wiring/src/harness-gc.ts).
+  // Callers of `remove`: `collectBlobs` (packages/wiring/src/harness-gc.ts) and
+  // `EvidenceStore.prune` (extensions/goal-verifier/src/evidence-store.ts).
 
   /** Every well-formed blob hash on disk, sorted. Files not shaped like a blob are ignored. */
   async listHashes(): Promise<string[]> {

@@ -5,7 +5,12 @@ export type {
   EvidenceReadResult,
   EvidenceStoreDeps,
 } from './evidence-store';
-export { EVIDENCE_BLOB_CAP, EVIDENCE_GOAL_CAP, EvidenceStore } from './evidence-store';
+export {
+  EVIDENCE_BLOB_CAP,
+  EVIDENCE_GOAL_CAP,
+  EvidenceStore,
+  EvidenceStoreError,
+} from './evidence-store';
 export type { JudgeCandidate, JudgePick, ModelFamily } from './family';
 export { modelFamily, pickCrossFamilyJudge } from './family';
 export type { JUnitSummary } from './junit';
