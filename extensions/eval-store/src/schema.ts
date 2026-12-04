@@ -25,6 +25,7 @@ export const SCHEMA = `
     suite_id TEXT NOT NULL,
     task_id TEXT NOT NULL,
     split TEXT NOT NULL CHECK (split IN ('train','heldout')),
+    source TEXT CHECK (source IN ('authored','templated','mined','public')),
     attempt INTEGER NOT NULL,
     outcome TEXT NOT NULL CHECK (outcome IN ('pass','fail','timeout','budget_exceeded','infra_error','agent_error')),
     score REAL NOT NULL,

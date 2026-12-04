@@ -216,7 +216,7 @@ async function dirHasEntries(storage: Storage, dir: string): Promise<boolean> {
 export async function loadSuite(
   src: SuiteSource,
   suiteId: string,
-  opts?: { split?: EvalSplit | 'all' },
+  opts: { split: EvalSplit | 'all' },
 ): Promise<LoadedBank> {
   const errors: LoadError[] = [];
   const suiteRoot = joinPath(src.root, suiteId);
@@ -249,7 +249,7 @@ export async function loadSuite(
   const tasksRoot = joinPath(suiteRoot, 'tasks');
   const taskDirs = (await src.storage.list(tasksRoot)).filter((name) => !name.startsWith('.'));
   const loadedTasks: LoadedTask[] = [];
-  const splitFilter = opts?.split ?? 'all';
+  const splitFilter = opts.split;
 
   for (const taskSlug of taskDirs) {
     const taskDir = joinPath(tasksRoot, taskSlug);

@@ -1,10 +1,14 @@
-import type { ExecResult } from '@ethosagent/sandbox-docker';
-import type { LLMProvider } from '@ethosagent/types';
+import type { DockerSandbox, ExecResult } from '@ethosagent/sandbox-docker';
+import type { CompletionChunk, LLMProvider } from '@ethosagent/types';
 import { describe, expect, it, vi } from 'vitest';
 import { type CheckerContext, resolveRubricJudge, runChecker } from '../checkers';
 import { probeArgv } from '../checkers/files';
 import {
+  CHECKER_CPU_CAP,
+  CHECKER_MEMORY_MB_CAP,
+  checkerRunOptions,
   classifySandboxOutcome,
+  containerCommandLine,
   isCheckerCommandTimeout,
   isDaemonInfraFailure,
 } from '../checkers/sandbox-run';
@@ -112,14 +116,28 @@ describe('rubric checker', () => {
     }
   });
 
+  it('a rubric checker with no judge configured is infra, not a scored fail', async () => {
+    const r = await runChecker({ kind: 'rubric', run: 'good' }, baseCtx());
+    expect(r.pass).toBe(false);
+    expect(r.infra).toBe(true);
+  });
+
+  it('same-model refusal stays a non-infra result', () => {
+    const judge = { model: 'same', name: 'j', complete: vi.fn() };
+    const refused = resolveRubricJudge(baseCtx({ judge: judge as never, agentModel: 'same' }));
+    expect('pass' in refused && refused.infra).toBe(false);
+  });
+
   it('records graderCostUsd from judge usage chunks', async () => {
-    async function* complete() {
-      yield { type: 'text_delta' as const, text: '1' };
+    async function* complete(): AsyncGenerator<CompletionChunk> {
+      yield { type: 'text_delta', text: '1' };
       yield {
-        type: 'usage' as const,
+        type: 'usage',
         usage: {
           inputTokens: 1,
           outputTokens: 1,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
           estimatedCostUsd: 0.042,
         },
       };
@@ -131,6 +149,7 @@ describe('rubric checker', () => {
       supportsCaching: false,
       supportsThinking: false,
       complete,
+      countTokens: async () => 0,
     };
     const r = await runChecker(
       { kind: 'rubric', run: 'mentions the fix' },
@@ -169,7 +188,11 @@ describe('files checker', () => {
 
   for (const { line, verb } of verbCases) {
     it(`files ${verb} invokes the sandbox with a probe command`, async () => {
-      const run = vi.fn(async (): Promise<ExecResult> => ({ stdout: '', stderr: '', exitCode: 0 }));
+      const run = vi.fn<DockerSandbox['run']>(async () => ({
+        stdout: '',
+        stderr: '',
+        exitCode: 0,
+      }));
       await runChecker({ kind: 'files', run: line }, baseCtx({ sandbox: stubSandbox(run) }));
       expect(run).toHaveBeenCalledOnce();
       const cmd = run.mock.calls[0]?.[1] ?? [];
@@ -198,14 +221,54 @@ describe('state checker', () => {
   it('json keeps semicolons in the path as argv, not shell', async () => {
     const run = vi.fn(async (_image: string, cmd: string[]): Promise<ExecResult> => {
       expect(cmd).toEqual(['cat', '/workspace/ok.json;']);
-      return { stdout: 'payload', stderr: '', exitCode: 0 };
+      return { stdout: '"payload"', stderr: '', exitCode: 0 };
     });
     const r = await runChecker(
-      { kind: 'state', run: 'json:ok.json;\npayload' },
+      { kind: 'state', run: 'json:ok.json;\n"payload"' },
       baseCtx({ sandbox: stubSandbox(run) }),
     );
     expect(r.pass).toBe(true);
     expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('json compares parsed values: key order and whitespace do not matter', async () => {
+    const run = vi.fn(
+      async (): Promise<ExecResult> => ({
+        stdout: '{\n  "b": [1, 2],\n  "a": {"y": null, "x": true}\n}\n',
+        stderr: '',
+        exitCode: 0,
+      }),
+    );
+    const r = await runChecker(
+      { kind: 'state', run: 'json:state.json\n{"a":{"x":true,"y":null},"b":[1,2]}' },
+      baseCtx({ sandbox: stubSandbox(run) }),
+    );
+    expect(r.pass).toBe(true);
+  });
+
+  it('json fails (not infra) when values differ or array order differs', async () => {
+    const run = vi.fn(
+      async (): Promise<ExecResult> => ({ stdout: '{"b":[2,1]}', stderr: '', exitCode: 0 }),
+    );
+    const r = await runChecker(
+      { kind: 'state', run: 'json:state.json\n{"b":[1,2]}' },
+      baseCtx({ sandbox: stubSandbox(run) }),
+    );
+    expect(r.pass).toBe(false);
+    expect(r.infra).toBe(false);
+  });
+
+  it('json fails (not infra) when the actual file is not valid JSON', async () => {
+    const run = vi.fn(
+      async (): Promise<ExecResult> => ({ stdout: '{"ok":tru', stderr: '', exitCode: 0 }),
+    );
+    const r = await runChecker(
+      { kind: 'state', run: 'json:state.json\n{"ok":true}' },
+      baseCtx({ sandbox: stubSandbox(run) }),
+    );
+    expect(r.pass).toBe(false);
+    expect(r.infra).toBe(false);
+    expect(r.detail).toContain('not valid JSON');
   });
 
   it('sqlite requires expected output and compares stdout', async () => {
@@ -262,6 +325,45 @@ describe('sandbox infra classification', () => {
   it('marks pull and daemon errors as infra', () => {
     expect(isDaemonInfraFailure('Error response from daemon: pull access denied')).toBe(true);
     expect(isDaemonInfraFailure('failed to pull image xyz')).toBe(true);
+  });
+});
+
+describe('checker sandbox resources (D10 ceiling)', () => {
+  it('passes 3x the task memoryMb and cpu to the checker container', () => {
+    const opts = checkerRunOptions(baseCtx({ memoryMb: 512, cpu: 1 }), 1000);
+    expect(opts.memoryMb).toBe(1536);
+    expect(opts.cpu).toBe(3);
+  });
+
+  it('caps the ceiling at the host caps', () => {
+    const opts = checkerRunOptions(baseCtx({ memoryMb: 8192, cpu: 4 }), 1000);
+    expect(opts.memoryMb).toBe(CHECKER_MEMORY_MB_CAP);
+    expect(opts.cpu).toBe(CHECKER_CPU_CAP);
+  });
+
+  it('reaches sandbox.run from a command checker', async () => {
+    const run = vi.fn<DockerSandbox['run']>(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+    await runChecker(
+      { kind: 'command', run: 'true' },
+      baseCtx({ memoryMb: 256, cpu: 0.5, sandbox: stubSandbox(run) }),
+    );
+    const opts = run.mock.calls[0]?.[2];
+    expect(opts).toMatchObject({ memoryMb: 768, cpu: 1.5 });
+  });
+});
+
+describe('containerCommandLine', () => {
+  it('rewrites a bare leading checker/ token', () => {
+    expect(containerCommandLine('checker/run.sh')).toBe('/checker/run.sh');
+    expect(containerCommandLine('sh checker/run.sh arg')).toBe('sh /checker/run.sh arg');
+  });
+
+  it('leaves my-checker/x untouched', () => {
+    expect(containerCommandLine('sh my-checker/x')).toBe('sh my-checker/x');
+  });
+
+  it('leaves an absolute /checker/a untouched', () => {
+    expect(containerCommandLine('sh /checker/a')).toBe('sh /checker/a');
   });
 });
 
@@ -338,11 +440,17 @@ describe('checker.all', () => {
   });
 
   it('sums graderCostUsd from rubric children', async () => {
-    async function* complete() {
-      yield { type: 'text_delta' as const, text: '1' };
+    async function* complete(): AsyncGenerator<CompletionChunk> {
+      yield { type: 'text_delta', text: '1' };
       yield {
-        type: 'usage' as const,
-        usage: { inputTokens: 1, outputTokens: 1, estimatedCostUsd: 0.01 },
+        type: 'usage',
+        usage: {
+          inputTokens: 1,
+          outputTokens: 1,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          estimatedCostUsd: 0.01,
+        },
       };
     }
     const judge: LLMProvider = {
@@ -352,6 +460,7 @@ describe('checker.all', () => {
       supportsCaching: false,
       supportsThinking: false,
       complete,
+      countTokens: async () => 0,
     };
     const r = await runChecker(
       {

@@ -1,3 +1,4 @@
+import { InMemoryStorage } from '@ethosagent/storage-fs';
 import { describe, expect, it } from 'vitest';
 import type { LoadedBank, LoadedTask } from '../suite/loader';
 import type { EvalTask, SuiteManifest } from '../suite/schema';
@@ -200,5 +201,88 @@ describe('validateSuite', () => {
     ];
     const result = await validateSuite(bank(tasks), { builtin: false });
     expect(result.errors.some((e) => e.includes('rubricReason'))).toBe(false);
+  });
+});
+
+describe('validateSuite checker layout (plan D6)', () => {
+  async function taskDir(files: string[]): Promise<InMemoryStorage> {
+    const storage = new InMemoryStorage();
+    for (const rel of files) {
+      const path = `/bank/tasks/t/${rel}`;
+      await storage.mkdir(path.slice(0, path.lastIndexOf('/')));
+      await storage.write(path, 'x');
+    }
+    return storage;
+  }
+
+  function task(checker: EvalTask['checker']): LoadedTask {
+    const t = loadedTask('engineer/bugfix/t', checker);
+    t.dir = '/bank/tasks/t';
+    return t;
+  }
+
+  it('passes when every checker/<path> in the run line exists under the task-root checker/', async () => {
+    const storage = await taskDir(['checker/run.sh', 'checker/lint.js', 'fixture/lib/a.js']);
+    const result = await validateSuite(
+      bank([task({ kind: 'command', run: 'node checker/lint.js && sh checker/run.sh' })]),
+      { builtin: false, storage },
+    );
+    expect(result.errors).toEqual([]);
+  });
+
+  it('fails when the run line names a checker file the task-root checker/ lacks', async () => {
+    const storage = await taskDir(['fixture/checker/run.sh', 'fixture/lib/a.js']);
+    const result = await validateSuite(
+      bank([task({ kind: 'command', run: 'sh checker/run.sh' })]),
+      {
+        builtin: false,
+        storage,
+      },
+    );
+    expect(result.errors.some((e) => e.includes('references checker/run.sh'))).toBe(true);
+  });
+
+  it('flags a command-checker task whose fixture/ ships a checker/ directory', async () => {
+    const storage = await taskDir(['checker/run.sh', 'fixture/checker/run.sh']);
+    const result = await validateSuite(
+      bank([task({ kind: 'command', run: 'sh checker/run.sh' })]),
+      {
+        builtin: false,
+        storage,
+      },
+    );
+    expect(result.errors.some((e) => e.includes('fixture/checker/ is visible'))).toBe(true);
+  });
+
+  it('checks command checkers nested under checker.all', async () => {
+    const storage = await taskDir(['fixture/lib/a.js']);
+    const result = await validateSuite(
+      bank([
+        task({
+          all: [
+            { kind: 'answer', run: '{}' },
+            { kind: 'command', run: 'python3 checker/grade.py' },
+          ],
+        }),
+      ]),
+      { builtin: false, storage },
+    );
+    expect(result.errors.some((e) => e.includes('references checker/grade.py'))).toBe(true);
+  });
+
+  it('ignores a checker/ path that is not a bare token, and skips the lint without storage', async () => {
+    const storage = await taskDir(['fixture/lib/a.js']);
+    const nonToken = await validateSuite(
+      bank([task({ kind: 'command', run: 'test -f /workspace/checker/out.txt' })]),
+      { builtin: false, storage },
+    );
+    expect(nonToken.errors).toEqual([]);
+    const noStorage = await validateSuite(
+      bank([task({ kind: 'command', run: 'sh checker/run.sh' })]),
+      {
+        builtin: false,
+      },
+    );
+    expect(noStorage.errors).toEqual([]);
   });
 });

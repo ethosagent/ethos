@@ -348,3 +348,92 @@ describe('SQLiteEvalStore — path helper', () => {
     expect(evalsDbPath('/home/.ethos')).toBe('/home/.ethos/evals/evals.db');
   });
 });
+
+function finishOk(
+  store: SQLiteEvalStore,
+  runId: string,
+  status: 'completed' | 'failed' | 'invalid' = 'completed',
+): void {
+  store.finishRun(runId, {
+    status,
+    spentUsd: 0,
+    graderCostUsd: 0,
+    completedAttempts: 1,
+    infraErrorRate: 0,
+    finishedAt: 9999,
+  });
+}
+
+describe('SQLiteEvalStore — trend validity and window', () => {
+  it('returns only valid completed runs, newest N in ascending order', () => {
+    const store = memoryStore();
+    for (let i = 1; i <= 4; i++) {
+      const runId = `ok-${i}`;
+      seedRun(store, runId, 1, { startedAt: i * 100 });
+      store.recordAttempt(attemptRow({ runId, attemptId: `${runId}-a`, taskId: `t-${i}` }));
+      finishOk(store, runId);
+    }
+    seedRun(store, 'bad-failed', 1, { startedAt: 450 });
+    store.recordAttempt(attemptRow({ runId: 'bad-failed', attemptId: 'bf-a', taskId: 'tf' }));
+    finishOk(store, 'bad-failed', 'failed');
+    seedRun(store, 'bad-running', 1, { startedAt: 460 });
+    store.recordAttempt(attemptRow({ runId: 'bad-running', attemptId: 'br-a', taskId: 'tr' }));
+    seedRun(store, 'bad-invalid', 1, { startedAt: 470 });
+    store.recordAttempt(attemptRow({ runId: 'bad-invalid', attemptId: 'bi-a', taskId: 'ti' }));
+    finishOk(store, 'bad-invalid', 'invalid');
+
+    expect(store.trend('engineer', 10).map((p) => p.runId)).toEqual([
+      'ok-1',
+      'ok-2',
+      'ok-3',
+      'ok-4',
+    ]);
+    expect(store.trend('engineer', 2).map((p) => p.runId)).toEqual(['ok-3', 'ok-4']);
+    store.close();
+  });
+
+  it('excludes infra_error attempts from the pass-rate denominator', () => {
+    const store = memoryStore();
+    seedRun(store, 'r', 3, { startedAt: 1 });
+    store.recordAttempt(attemptRow({ runId: 'r', attemptId: 'a1', taskId: 't1' }));
+    store.recordAttempt(
+      attemptRow({ runId: 'r', attemptId: 'a2', taskId: 't2', outcome: 'fail', score: 0 }),
+    );
+    store.recordAttempt(
+      attemptRow({ runId: 'r', attemptId: 'a3', taskId: 't3', outcome: 'infra_error', score: 0 }),
+    );
+    finishOk(store, 'r');
+    expect(store.trend('engineer', 5)[0]?.passRate).toBe(0.5);
+    store.close();
+  });
+});
+
+describe('SQLiteEvalStore — attempt source', () => {
+  it('persists and returns the task source kind', () => {
+    const store = memoryStore();
+    seedRun(store);
+    store.recordAttempt(attemptRow({ source: 'mined' }));
+    store.recordAttempt(attemptRow({ attemptId: 'att-2', taskId: 'other' }));
+    const rows = store.attempts('run-1');
+    expect(rows[0]?.source).toBe('mined');
+    expect(rows[1]?.source).toBeUndefined();
+    store.close();
+  });
+});
+
+describe('SQLiteEvalStore — existingAttempts', () => {
+  it('lists recorded (taskId, attempt) pairs deterministically', () => {
+    const store = memoryStore();
+    seedRun(store);
+    store.recordAttempt(attemptRow({ attemptId: 'x1', taskId: 'b', attempt: 2 }));
+    store.recordAttempt(attemptRow({ attemptId: 'x2', taskId: 'a', attempt: 1 }));
+    store.recordAttempt(attemptRow({ attemptId: 'x3', taskId: 'b', attempt: 1 }));
+    expect(store.existingAttempts('run-1')).toEqual([
+      { taskId: 'a', attempt: 1 },
+      { taskId: 'b', attempt: 1 },
+      { taskId: 'b', attempt: 2 },
+    ]);
+    expect(store.existingAttempts('nope')).toEqual([]);
+    store.close();
+  });
+});

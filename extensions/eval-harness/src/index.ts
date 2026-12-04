@@ -1,10 +1,13 @@
-export type {
-  AttemptArtefact,
-  PublicGradeExecResult,
-  PublicGradeSandbox,
-  PublicSuiteAdapter,
-} from './adapters/types';
 export {
+  buildSwebenchPrediction,
+  checkerResultsFromRunReport,
+  type ExtractSwebenchWorkspaceOpts,
+  extractSwebenchWorkspaceFromImage,
+  formatPredictionsJsonl,
+  type GradeSwebenchOpts,
+  gradeSwebenchWithExec,
+  materializeSwebenchVerified,
+  parseSwebenchRunReport,
   SWEBENCH_ADAPTER_ID,
   SWEBENCH_CONTAINER_WORKDIR,
   SWEBENCH_HARNESS_COMMIT,
@@ -12,21 +15,18 @@ export {
   SWEBENCH_NO_RESULTS_DETAIL,
   SWEBENCH_RUN_EVALUATION_LOG_DIR,
   SWEBENCH_VERIFIED_DATASET,
-  buildSwebenchPrediction,
-  checkerResultsFromRunReport,
-  extractSwebenchWorkspaceFromImage,
-  formatPredictionsJsonl,
-  gradeSwebenchWithExec,
-  materializeSwebenchVerified,
-  parseSwebenchRunReport,
-  swebenchPerInstanceLogDir,
-  swebenchVerifiedAdapter,
-  type ExtractSwebenchWorkspaceOpts,
-  type GradeSwebenchOpts,
   type SwebenchGradeExec,
   type SwebenchPrediction,
   type SwebenchRunReport,
+  swebenchPerInstanceLogDir,
+  swebenchVerifiedAdapter,
 } from './adapters/swebench';
+export type {
+  AttemptArtefact,
+  PublicGradeExecResult,
+  PublicGradeSandbox,
+  PublicSuiteAdapter,
+} from './adapters/types';
 export {
   type CheckerContext,
   type CheckerResult,
@@ -34,6 +34,7 @@ export {
   resolveRubricJudge,
   runChecker,
 } from './checkers';
+export { CHECKER_CPU_CAP, ceilingOf } from './checkers/sandbox-run';
 export {
   type ApproverCase,
   type ApproverLabel,
@@ -73,8 +74,6 @@ export {
   summarizeRepairs,
 } from './local-report';
 export {
-  publishableReport,
-  runIsValid,
   type PublishableAttempt,
   type PublishableReport,
   type PublishableReportOk,
@@ -82,6 +81,8 @@ export {
   type PublishableReportResult,
   type PublishableRun,
   type PublishableRunStatus,
+  publishableReport,
+  runIsValid,
 } from './report';
 export { EvalRunner, parseExpectedJsonl } from './runner';
 export {

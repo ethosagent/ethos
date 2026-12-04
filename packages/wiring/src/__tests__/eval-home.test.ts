@@ -14,7 +14,12 @@ import type { LoadedTask } from '@ethosagent/eval-harness';
 import { FsStorage } from '@ethosagent/storage-fs';
 import type { AgentEvent, ExecutionBackendConfig, Logger } from '@ethosagent/types';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createEvalLoop, prepareEvalHome, snapshotPersonality } from '../eval-suite';
+import {
+  createEvalLoop,
+  evalWiringConfig,
+  prepareEvalHome,
+  snapshotPersonality,
+} from '../eval-suite';
 import { createAgentLoop, type WiringConfig as LoopConfig } from '../index';
 
 vi.mock('@ethosagent/execution-docker', async (importOriginal) => {
@@ -416,6 +421,8 @@ describe('createEvalLoop', () => {
           ? (backend as { constructedWith?: ExecutionBackendConfig }).constructedWith
           : undefined;
       expect(constructed?.images).toEqual({ default: TASK_IMAGE });
+      // D10 ceiling: 3 × the task's env.cpu (1).
+      expect(constructed?.cpu).toBe(3);
     } finally {
       await runtime.dispose();
       await home.dispose();
@@ -468,5 +475,25 @@ describe('createEvalLoop', () => {
       await runtime.dispose();
       await home.dispose();
     }
+  });
+});
+
+describe('evalWiringConfig (D6 agent sandbox)', () => {
+  it('forces allowLocalFallback false even when the operator opted in', () => {
+    const cfg = evalWiringConfig(
+      { ...operatorConfig(), execution: { allowLocalFallback: true, docker: { image: IMAGE } } },
+      loadTask(),
+    );
+    expect(cfg.execution?.allowLocalFallback).toBe(false);
+  });
+
+  it('runs the task image with the 3x cpu ceiling, capped', () => {
+    const task = loadTask();
+    expect(evalWiringConfig(operatorConfig(), task).execution?.docker).toMatchObject({
+      image: TASK_IMAGE,
+      cpu: 3,
+    });
+    const big = { ...task, manifest: { ...task.manifest, env: { ...task.manifest.env, cpu: 8 } } };
+    expect(evalWiringConfig(operatorConfig(), big).execution?.docker?.cpu).toBe(4);
   });
 });

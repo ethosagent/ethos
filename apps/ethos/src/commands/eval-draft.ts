@@ -1,23 +1,24 @@
 import { access, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ethosDir } from '@ethosagent/config';
-import { EVAL_CANARY_LINE, parseEvalTaskDocument } from '@ethosagent/eval-harness';
-import { redactPii, redactString } from '@ethosagent/safety-redact';
-import { SQLiteSessionStore } from '@ethosagent/session-sqlite';
 import type { SessionStore, StoredMessage } from '@ethosagent/types';
 import { EthosError } from '@ethosagent/types';
+import {
+  createSessionStore,
+  EVAL_CANARY_LINE,
+  parseEvalTaskDocument,
+  redactPii,
+  redactString,
+  turnWasShared,
+} from '@ethosagent/wiring';
 import { stringify as stringifyYaml } from 'yaml';
-import { findEvalRepoRoot } from './eval-repo-root';
+import { findEvalRepoRoot } from '../lib/eval-repo-root';
 
 const EVAL_NODE24_FF =
   'ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
 
 export function sessionIdToDraftSlug(sessionId: string): string {
   return sessionId.toLowerCase().replace(/[^a-z0-9-]/g, '-');
-}
-
-function isSharedRoom(sessionMetadata: Record<string, unknown> | undefined): boolean {
-  return sessionMetadata?.roomAudience === 'shared';
 }
 
 function sortMessagesChronological(messages: StoredMessage[]): StoredMessage[] {
@@ -106,7 +107,7 @@ export async function draftEvalFromSession(
     });
   }
 
-  if (isSharedRoom(session.metadata)) {
+  if (turnWasShared(session)) {
     throw new EthosError({
       code: 'INVALID_INPUT',
       cause: 'session is a shared room; drafts are private sessions only',
@@ -209,8 +210,7 @@ export async function runEvalDraft(args: string[], opts: RunEvalDraftOpts = {}):
   const repoRoot = opts.outDir ? undefined : await findEvalRepoRoot(opts.cwd ?? process.cwd());
   const outDir = opts.outDir ?? join(repoRoot ?? '', 'evals', 'drafts');
 
-  const dbPath = join(ethosDir(), 'sessions.db');
-  const sessionStore = new SQLiteSessionStore(dbPath);
+  const sessionStore = createSessionStore({ dataDir: ethosDir() });
   try {
     await draftEvalFromSession(sessionStore, { personality, sessionId, outDir });
   } finally {

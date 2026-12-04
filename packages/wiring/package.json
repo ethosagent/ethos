@@ -65,6 +65,7 @@
     "@ethosagent/decision-typesafe": "workspace:*",
     "@ethosagent/document-extractors": "workspace:*",
     "@ethosagent/eval-harness": "workspace:*",
+    "@ethosagent/eval-store": "workspace:*",
     "@ethosagent/execution-coding-agents": "workspace:*",
     "@ethosagent/execution-docker": "workspace:*",
     "@ethosagent/execution-pi": "workspace:*",

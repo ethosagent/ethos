@@ -3,7 +3,13 @@
 
 import { createHash } from 'node:crypto';
 import { dirname, join, relative } from 'node:path';
-import { type LoadedTask, type TrainingAttemptRow, trainingRows } from '@ethosagent/eval-harness';
+import {
+  CHECKER_CPU_CAP,
+  ceilingOf,
+  type LoadedTask,
+  type TrainingAttemptRow,
+  trainingRows,
+} from '@ethosagent/eval-harness';
 import type { Logger, Storage } from '@ethosagent/types';
 import { type CreateAgentLoopResult, createAgentLoop, type WiringConfig } from './index';
 
@@ -186,12 +192,46 @@ export interface TrainingAttemptReader {
   attempts(runId: string): TrainingAttemptRow[];
 }
 
-/** Returns train, non-public attempt rows; throws on held-out or public (D8.1). */
+/** Train, non-public attempt rows only; held-out rows are dropped, public or unknown-split rows throw (D8.3, `trainingRows`). */
 export function exportTrainingRecords(
   runId: string,
   reader: TrainingAttemptReader,
 ): TrainingAttemptRow[] {
   return trainingRows(reader.attempts(runId));
+}
+
+/**
+ * The operator's `WiringConfig` narrowed for one eval attempt (D6 agent sandbox).
+ * - `execution.allowLocalFallback` is forced `false`: an eval never runs exec
+ *   tools un-sandboxed on the host (`resolveExecutionPosture` honours it).
+ * - `execution.docker.image` is the task's digest-pinned `env.image`.
+ * - `execution.docker.cpu` is the D10 ceiling of the task's `env.cpu`.
+ * Pinned by `eval-home.test.ts` ('evalWiringConfig (D6 agent sandbox)').
+ *
+ * Limitation: the task's `env.memoryMb` and `env.network` are NOT applied to
+ * the agent sandbox. `WiringConfig.execution.docker` has no memory field and
+ * the container network comes only from the personality's `safety.network`
+ * (`resolveNetworkMode`, extensions/execution-docker), so neither can be
+ * narrowed from here without a WiringConfig/compose-tools change.
+ */
+export function evalWiringConfig(config: WiringConfig, task: LoadedTask): WiringConfig {
+  const env = task.manifest.env;
+  const cpu = ceilingOf(env.cpu, CHECKER_CPU_CAP);
+  return {
+    ...config,
+    memory: 'markdown',
+    memoryVault: undefined,
+    personality: task.manifest.personality,
+    execution: {
+      ...config.execution,
+      allowLocalFallback: false,
+      docker: {
+        ...config.execution?.docker,
+        image: env.image,
+        ...(cpu !== undefined ? { cpu } : {}),
+      },
+    },
+  };
 }
 
 export async function createEvalLoop(
@@ -208,19 +248,7 @@ export async function createEvalLoop(
     home.memoryFingerprint = `memory:${forced}`;
   }
 
-  const evalConfig: WiringConfig = {
-    ...config,
-    memory: forced,
-    memoryVault: undefined,
-    personality: task.manifest.personality,
-    execution: {
-      ...config.execution,
-      docker: {
-        ...config.execution?.docker,
-        image: task.manifest.env.image,
-      },
-    },
-  };
+  const evalConfig = evalWiringConfig(config, task);
 
   const result = await createAgentLoop(evalConfig, {
     dataDir: home.root,

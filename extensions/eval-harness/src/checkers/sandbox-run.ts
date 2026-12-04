@@ -1,7 +1,19 @@
 import type { RunOptions } from '@ethosagent/sandbox-docker';
 import type { CheckerContext } from './types';
 
+/** D10: checker containers get `ceiling = 3 × task spec`, capped by these host limits. */
+export const CHECKER_RESOURCE_MULTIPLIER = 3;
+export const CHECKER_MEMORY_MB_CAP = 8192;
+export const CHECKER_CPU_CAP = 4;
+
+export function ceilingOf(spec: number | undefined, cap: number): number | undefined {
+  if (spec === undefined || !Number.isFinite(spec) || spec <= 0) return undefined;
+  return Math.min(spec * CHECKER_RESOURCE_MULTIPLIER, cap);
+}
+
 export function checkerRunOptions(ctx: CheckerContext, timeoutMs: number): RunOptions {
+  const memoryMb = ceilingOf(ctx.memoryMb, CHECKER_MEMORY_MB_CAP);
+  const cpu = ceilingOf(ctx.cpu, CHECKER_CPU_CAP);
   return {
     mounts: [
       { hostPath: ctx.workspaceDir, containerPath: '/workspace', mode: 'ro' },
@@ -12,11 +24,23 @@ export function checkerRunOptions(ctx: CheckerContext, timeoutMs: number): RunOp
     requireDigest: true,
     timeoutMs,
     signal: ctx.signal,
+    ...(memoryMb !== undefined ? { memoryMb } : {}),
+    ...(cpu !== undefined ? { cpu } : {}),
   };
 }
 
+/** The one `checker/` token rule: a bare token at line start or after whitespace. Group 1 is the lead. */
+const CHECKER_TOKEN = String.raw`(^|\s)checker\/`;
+
+/** Rewrites only a bare `checker/` token (see `CHECKER_TOKEN`) to `/checker/`. */
 export function containerCommandLine(run: string): string {
-  return run.replace(/\bchecker\//g, '/checker/');
+  return run.replace(new RegExp(CHECKER_TOKEN, 'g'), '$1/checker/');
+}
+
+/** The `<path>` of every `checker/<path>` token in a run line, matched exactly as `containerCommandLine` rewrites. */
+export function checkerRefs(run: string): string[] {
+  const refs = new RegExp(`${CHECKER_TOKEN}([^\\s'";&|()<>]+)`, 'g');
+  return [...run.matchAll(refs)].map((m) => m[2] ?? '');
 }
 
 const CHECKER_COMMAND_TIMEOUT = /^Docker command timed out after /i;

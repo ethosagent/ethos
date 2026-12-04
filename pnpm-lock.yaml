@@ -3046,6 +3046,9 @@ importers:
       '@ethosagent/eval-harness':
         specifier: workspace:*
         version: link:../../extensions/eval-harness
+      '@ethosagent/eval-store':
+        specifier: workspace:*
+        version: link:../../extensions/eval-store
       '@ethosagent/execution-coding-agents':
         specifier: workspace:*
         version: link:../../extensions/execution-coding-agents

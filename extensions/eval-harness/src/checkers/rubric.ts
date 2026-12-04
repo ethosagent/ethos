@@ -12,7 +12,11 @@ export function resolveRubricJudge(
   ctx: CheckerContext,
 ): CheckerResult | { judge: NonNullable<CheckerContext['judge']> } {
   if (ctx.judge === undefined) {
-    return failResult('rubric checker requires a judge provider');
+    // A missing judge is a configuration problem, not the agent's failure:
+    // infra keeps it out of the scored denominator (D10).
+    return failResult('rubric checker requires a judge provider (none configured)', {
+      infra: true,
+    });
   }
   if (ctx.judge.model === ctx.agentModel) {
     return failResult('judge must differ from the agent model', { score: 0, infra: false });

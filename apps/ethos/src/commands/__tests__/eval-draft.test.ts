@@ -90,6 +90,31 @@ describe('draftEvalFromSession', () => {
     await expect(access(join(outDir, sessionIdToDraftSlug(id)))).rejects.toThrow();
   });
 
+  it('refuses an incognito session', async () => {
+    const store = memorySessionStore();
+    const id = 'incog';
+    store.sessions.set(id, baseSession(id, { metadata: { incognito: true } }));
+    const outDir = await tempOutDir();
+    await expect(
+      draftEvalFromSession(store, { personality: 'muse', sessionId: id, outDir }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(access(join(outDir, sessionIdToDraftSlug(id)))).rejects.toThrow();
+  });
+
+  it('refuses an unstamped group session by key shape', async () => {
+    const store = memorySessionStore();
+    const id = 'group';
+    store.sessions.set(
+      id,
+      baseSession(id, { key: 'telegram:botkey:-100123', platform: 'telegram' }),
+    );
+    const outDir = await tempOutDir();
+    await expect(
+      draftEvalFromSession(store, { personality: 'muse', sessionId: id, outDir }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(access(join(outDir, sessionIdToDraftSlug(id)))).rejects.toThrow();
+  });
+
   it('redacts email and fake OpenAI keys from the written yaml', async () => {
     const store = memorySessionStore();
     const id = 'email-key-session';

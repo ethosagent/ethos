@@ -43,17 +43,22 @@ export interface TrainingAttemptRow {
   source: string;
 }
 
-/** Refuse held-out or public rows before training export (D8.1). */
+/**
+ * Train rows only (D8.3). Held-out rows are dropped, never exported; a public
+ * row or a split that is neither `train` nor `heldout` throws (fail closed).
+ * Pinned by `public-adapter.test.ts` and wiring's `eval-training-export.test.ts`.
+ */
 export function trainingRows(rows: TrainingAttemptRow[]): TrainingAttemptRow[] {
   const out: TrainingAttemptRow[] = [];
   for (const row of rows) {
     if (row.source === 'public') {
       throw new Error(`training export refuses public attempt: ${row.taskId}`);
     }
+    if (row.split === 'heldout') {
+      continue;
+    }
     if (row.split !== 'train') {
-      throw new Error(
-        `training export refuses held-out attempt: ${row.taskId} (split=${row.split})`,
-      );
+      throw new Error(`training export refuses unknown split: ${row.taskId} (split=${row.split})`);
     }
     out.push(row);
   }

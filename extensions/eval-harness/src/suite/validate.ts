@@ -1,3 +1,5 @@
+import type { Storage } from '@ethosagent/types';
+import { checkerRefs } from '../checkers/sandbox-run';
 import type { LoadedBank, LoadedTask } from './loader';
 import type { EvalTask } from './schema';
 
@@ -100,6 +102,55 @@ function lintTodoChecker(task: LoadedTask, errors: string[]): void {
   }
 }
 
+function commandRuns(node: CheckerShape): string[] {
+  const own = node.kind === 'command' && node.run !== undefined ? [node.run] : [];
+  return [...own, ...(node.all ?? []).flatMap(commandRuns)];
+}
+
+function joinTaskPath(...parts: string[]): string {
+  return parts.filter((p) => p.length > 0).join('/');
+}
+
+/**
+ * Plan D6: the grader lives in the task-root `checker/`, mounted at /checker
+ * only after the agent is done. A run line naming a file that is not there
+ * would grade against nothing (or against an agent-written file), and a
+ * `fixture/checker/` is copied into the workspace where the agent can read and
+ * rewrite it.
+ */
+async function lintCheckerLayout(
+  task: LoadedTask,
+  storage: Storage,
+  errors: string[],
+): Promise<void> {
+  const runs = commandRuns(task.manifest.checker);
+  if (runs.length === 0) return;
+  const id = task.manifest.id;
+  if (await storage.exists(joinTaskPath(task.dir, 'fixture', 'checker'))) {
+    errors.push(
+      `task ${id}: fixture/checker/ is visible to and editable by the agent; move the grader to the task-root checker/`,
+    );
+  }
+  const seen = new Set<string>();
+  for (const run of runs) {
+    // `checkerRefs` (checkers/sandbox-run.ts) shares its token rule with the
+    // runner's `containerCommandLine`, so lint and rewrite cannot diverge.
+    for (const rel of checkerRefs(run)) {
+      if (rel.length === 0 || seen.has(rel)) continue;
+      seen.add(rel);
+      if (rel.split('/').includes('..')) {
+        errors.push(`task ${id}: checker reference checker/${rel} escapes checker/`);
+        continue;
+      }
+      if (!(await storage.exists(joinTaskPath(task.dir, 'checker', rel)))) {
+        errors.push(
+          `task ${id}: command checker references checker/${rel}, which is missing from the task-root checker/`,
+        );
+      }
+    }
+  }
+}
+
 async function gateCheckerDocker(
   tasks: LoadedTask[],
   checker: CheckerRunner,
@@ -119,7 +170,13 @@ async function gateCheckerDocker(
 
 export async function validateSuite(
   bank: LoadedBank,
-  opts: { builtin: boolean; checker?: CheckerRunner; docker?: boolean },
+  opts: {
+    builtin: boolean;
+    checker?: CheckerRunner;
+    docker?: boolean;
+    /** Reads task dirs for the checker-layout lint; without it that lint is skipped. */
+    storage?: Storage;
+  },
 ): Promise<{ ok: boolean; errors: string[] }> {
   const errors: string[] = [];
 
@@ -138,6 +195,9 @@ export async function validateSuite(
       lintRubricReason(task, errors);
       lintAuthoredSolution(task, errors);
       lintTodoChecker(task, errors);
+      if (opts.storage !== undefined) {
+        await lintCheckerLayout(task, opts.storage, errors);
+      }
       if (opts.builtin) {
         lintCanary(task, errors);
       }

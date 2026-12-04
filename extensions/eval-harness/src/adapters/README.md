@@ -78,7 +78,7 @@ Predictions input (JSONL, one object per line; written to `--predictions_path` b
 
 ### Harness failure → `infra: true`
 
-If the aggregate results JSON **cannot be read** from the path the caller supplies, every instance in that batch is marked `CheckerResult.infra: true` with detail `swebench harness failed without results file`. A non-zero harness exit with a readable, parseable aggregate is graded normally. Individual ids in `infra_failure_ids` are marked `infra: true` when a results file is present.
+If the aggregate results JSON **cannot be read** from the path the caller supplies, every instance in that batch is marked `CheckerResult.infra: true` with detail `swebench harness failed without results file`. A non-zero harness exit marks every instance in the batch `infra: true` (detail `swebench harness exited <code>`) even when a report is readable, because a partial report is not trusted. An instance absent from every id list of the report is `infra: true` (detail `not in run report`). Individual ids in `infra_failure_ids` are marked `infra: true` when a results file is present. Enforced by `gradeSwebenchWithExec` and `checkerResultsFromRunReport` (adapters/swebench.ts), pinned by `swebench-adapter.test.ts`.
 
 ## τ²-bench (Task E4 spike)
 

@@ -1,11 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Storage } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import {
-  SWEBENCH_CONTAINER_WORKDIR,
-  SWEBENCH_NO_RESULTS_DETAIL,
-  SWEBENCH_RUN_EVALUATION_LOG_DIR,
   buildSwebenchPrediction,
   checkerResultsFromRunReport,
   extractSwebenchWorkspaceFromImage,
@@ -13,10 +9,14 @@ import {
   gradeSwebenchWithExec,
   materializeSwebenchVerified,
   parseSwebenchRunReport,
+  SWEBENCH_CONTAINER_WORKDIR,
+  SWEBENCH_NO_RESULTS_DETAIL,
+  SWEBENCH_RUN_EVALUATION_LOG_DIR,
   swebenchPerInstanceLogDir,
   swebenchVerifiedAdapter,
 } from '../adapters/swebench';
 import type { AttemptArtefact } from '../adapters/types';
+import { StubStorage } from './stub-storage';
 
 const FIXTURE_IMAGE =
   'ghcr.io/swebbench/sweb.eval.x86_64.sympy__sympy-20590@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
@@ -30,59 +30,23 @@ index 111..222 100644
 +new
 `;
 
-class MapStorage implements Storage {
+class MapStorage extends StubStorage {
   private readonly files = new Map<string, string>();
 
   seed(path: string, content: string): void {
     this.files.set(path, content);
   }
 
-  mkdir(): Promise<void> {
-    return Promise.resolve();
+  override async read(path: string): Promise<string | null> {
+    return this.files.get(path) ?? null;
   }
 
-  read(path: string): Promise<string | null> {
-    return Promise.resolve(this.files.get(path) ?? null);
+  override async exists(path: string): Promise<boolean> {
+    return this.files.has(path);
   }
 
-  readBytes(): Promise<Uint8Array | null> {
-    return Promise.resolve(null);
-  }
-
-  exists(path: string): Promise<boolean> {
-    return Promise.resolve(this.files.has(path));
-  }
-
-  mtime(): Promise<number | null> {
-    return Promise.resolve(1);
-  }
-
-  list(): Promise<string[]> {
-    return Promise.resolve([]);
-  }
-
-  write(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  writeBytes(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  remove(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  rename(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  copy(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  listDir(): Promise<never[]> {
-    return Promise.resolve([]);
+  override async mtime(): Promise<number | null> {
+    return 1;
   }
 }
 
@@ -212,7 +176,7 @@ describe('swebenchVerifiedAdapter', () => {
     expect(row?.detail).toBe(SWEBENCH_NO_RESULTS_DETAIL);
   });
 
-  it('non-zero harness exit with v5 aggregate still grades (not infra)', async () => {
+  it('non-zero harness exit marks every instance infra even with a readable report', async () => {
     const raw = await readFile(join(__dirname, 'fixtures', 'swebench', 'run-report.json'), 'utf8');
     const attempts: AttemptArtefact[] = [
       {
@@ -243,10 +207,27 @@ describe('swebenchVerifiedAdapter', () => {
       attempts,
     });
 
+    for (const id of ['sympy__sympy-20590', 'django__django-11299']) {
+      expect(results.get(id)?.pass).toBe(false);
+      expect(results.get(id)?.infra).toBe(true);
+      expect(results.get(id)?.detail).toContain('exited 2');
+    }
+  });
+
+  it('an instance missing from the run report is infra, not an agent fail', async () => {
+    const raw = await readFile(join(__dirname, 'fixtures', 'swebench', 'run-report.json'), 'utf8');
+    const report = parseSwebenchRunReport(raw);
+    expect(report).not.toBeNull();
+    if (report === null) return;
+
+    const results = checkerResultsFromRunReport(report, [
+      'sympy__sympy-20590',
+      'astropy__astropy-12907',
+    ]);
     expect(results.get('sympy__sympy-20590')?.pass).toBe(true);
-    expect(results.get('sympy__sympy-20590')?.infra).toBe(false);
-    expect(results.get('django__django-11299')?.pass).toBe(false);
-    expect(results.get('django__django-11299')?.infra).toBe(false);
+    expect(results.get('astropy__astropy-12907')?.pass).toBe(false);
+    expect(results.get('astropy__astropy-12907')?.infra).toBe(true);
+    expect(results.get('astropy__astropy-12907')?.detail).toBe('not in run report');
   });
 
   it('extractSwebenchWorkspaceFromImage runs docker create then docker cp', async () => {
@@ -279,9 +260,7 @@ describe('swebenchVerifiedAdapter', () => {
   });
 
   it('swebenchPerInstanceLogDir uses logs/run_evaluation', () => {
-    expect(
-      swebenchPerInstanceLogDir('run-42', 'org/model', 'sympy__sympy-20590'),
-    ).toBe(
+    expect(swebenchPerInstanceLogDir('run-42', 'org/model', 'sympy__sympy-20590')).toBe(
       `${SWEBENCH_RUN_EVALUATION_LOG_DIR}/run-42/org__model/sympy__sympy-20590`,
     );
   });

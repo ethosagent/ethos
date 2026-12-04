@@ -5,11 +5,12 @@ import type { CheckerContext } from '../checkers';
 import type { LoadedTask } from '../suite/loader';
 import type { EvalTask } from '../suite/schema';
 import { type EvalResultSink, type ResolvedRunSpec, SuiteRunner } from '../suite-runner';
+import { StubStorage } from './stub-storage';
 
 const DIGEST =
   'ghcr.io/ethos/eval@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
 
-class TrackStorage {
+class TrackStorage extends StubStorage {
   paths = new Set<string>();
   files = new Map<string, string>();
 
@@ -18,8 +19,7 @@ class TrackStorage {
     this.paths.add(path);
   }
 
-  async mkdir(): Promise<void> {}
-  async exists(path: string): Promise<boolean> {
+  override async exists(path: string): Promise<boolean> {
     if (this.files.has(path) || this.paths.has(path)) return true;
     const prefix = `${path}/`;
     for (const file of this.files.keys()) {
@@ -28,7 +28,7 @@ class TrackStorage {
     return false;
   }
 
-  async listEntries(dir: string): Promise<Array<{ name: string; isDir: boolean }>> {
+  override async listEntries(dir: string): Promise<Array<{ name: string; isDir: boolean }>> {
     const prefix = `${dir}/`;
     const children = new Map<string, boolean>();
     for (const file of this.files.keys()) {
@@ -41,30 +41,20 @@ class TrackStorage {
     return [...children.entries()].map(([name, isDir]) => ({ name, isDir }));
   }
 
-  async read(path: string): Promise<string | null> {
+  override async read(path: string): Promise<string | null> {
     return this.files.get(path) ?? null;
   }
 
-  async readBytes(path: string): Promise<Uint8Array | null> {
+  override async readBytes(path: string): Promise<Uint8Array | null> {
     const text = this.files.get(path);
     if (text === undefined) return null;
     return new TextEncoder().encode(text);
   }
 
-  async write(path: string, content: string | Uint8Array): Promise<void> {
+  override async write(path: string, content: string | Uint8Array): Promise<void> {
     const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
     this.files.set(path, text);
     this.paths.add(path);
-  }
-
-  async append(): Promise<void> {}
-  async remove(): Promise<void> {}
-  async list(): Promise<string[]> {
-    return [];
-  }
-
-  async mtime(): Promise<number | null> {
-    return null;
   }
 }
 
@@ -143,7 +133,7 @@ describe('SuiteRunner attempt isolation', () => {
       agentModel: 'm',
       sandbox: {
         run: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
-        isAvailable: async () => true,
+        isAvailable: () => true,
       },
     };
 
@@ -227,7 +217,7 @@ describe('SuiteRunner attempt isolation', () => {
       agentModel: 'm',
       sandbox: {
         run: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
-        isAvailable: async () => true,
+        isAvailable: () => true,
       },
     };
 

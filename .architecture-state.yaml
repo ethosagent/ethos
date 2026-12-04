@@ -199,7 +199,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 159 packages: 11 at Tier 0, 32 at Tier 1, 116 at Tier 2.
+# apps/ carries a tier. 160 packages: 11 at Tier 0, 32 at Tier 1, 117 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -665,6 +665,17 @@ tiers:
     package: "@ethosagent/eval-harness"
     tier: 2
     assigned: 2026-08-12
+
+  # Single-owner STRICT SQLite store for eval run history (runs, attempts,
+  # task status, alerts) at ~/.ethos/evals/evals.db. It makes no enforcement
+  # decision of its own: the held-out rule is enforced in eval-harness
+  # learning-export.ts (learningTasks / trainingRows) and isolation by
+  # wiring's eval homes. Same standing as the other SQLite stores (job-store,
+  # channel-transcript-sqlite).
+  extensions/eval-store:
+    package: "@ethosagent/eval-store"
+    tier: 2
+    assigned: 2026-12-04
 
   # Reads only the already-redacted observability.db (extensions/observability-sqlite,
   # Tier 1 — that store is the redaction boundary) and ships it to an operator-configured

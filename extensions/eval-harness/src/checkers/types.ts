@@ -14,6 +14,10 @@ export interface CheckerContext {
   agentModel: string;
   image: string;
   signal: AbortSignal;
+  /** The task's declared `env.memoryMb`; the checker sandbox applies the D10 ceiling. */
+  memoryMb?: number;
+  /** The task's declared `env.cpu`; the checker sandbox applies the D10 ceiling. */
+  cpu?: number;
 }
 
 export interface CheckerResult {

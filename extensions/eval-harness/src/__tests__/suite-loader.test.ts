@@ -161,7 +161,9 @@ describe('loadSuite', () => {
       'suites/demo/tasks/bridge-task/task.yaml',
       taskYaml('bridge', 'engineer/bugfix/bridge-task'),
     );
-    const bank = await loadSuite({ kind: 'dir', root: 'suites', storage }, 'demo');
+    const bank = await loadSuite({ kind: 'dir', root: 'suites', storage }, 'demo', {
+      split: 'all',
+    });
     expect(bank.suites[0]?.tasks.length).toBe(0);
     expect(bank.errors.some((e) => e.path === 'env.network')).toBe(true);
     expect(bank.errors.some((e) => e.file.endsWith('task.yaml'))).toBe(true);
@@ -177,7 +179,9 @@ describe('loadSuite', () => {
         'personality: mismatch',
       ),
     );
-    const bank = await loadSuite({ kind: 'dir', root: 'suites', storage }, 'demo');
+    const bank = await loadSuite({ kind: 'dir', root: 'suites', storage }, 'demo', {
+      split: 'all',
+    });
     expect(bank.errors.length).toBeGreaterThan(0);
     const err = bank.errors.find((e) => e.file.includes('task.yaml'));
     expect(err?.file).toContain('task.yaml');

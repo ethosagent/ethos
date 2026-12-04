@@ -1,17 +1,15 @@
+import { existsSync } from 'node:fs';
 import { ethosDir } from '@ethosagent/config';
+import type { PublishableAttempt, PublishableRun } from '@ethosagent/eval-harness';
 import type { EvalAttemptRow, EvalRunRow } from '@ethosagent/eval-store';
-import { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
-import {
-  publishableReport,
-  type PublishableAttempt,
-  type PublishableRun,
-} from '@ethosagent/eval-harness';
 import { EthosError } from '@ethosagent/types';
+import { evalsDbPath, publishableReport, SQLiteEvalStore } from '@ethosagent/wiring';
 import { writeJson } from '../json-output';
 
 export interface EvalReportReader {
   run(runId: string): EvalRunRow | null;
   attempts(runId: string): EvalAttemptRow[];
+  close?(): void;
 }
 
 export function sqliteEvalReportReader(dbPath = evalsDbPath(ethosDir())): EvalReportReader {
@@ -19,6 +17,7 @@ export function sqliteEvalReportReader(dbPath = evalsDbPath(ethosDir())): EvalRe
   return {
     run: (runId) => store.run(runId),
     attempts: (runId) => store.attempts(runId),
+    close: () => store.close(),
   };
 }
 
@@ -42,7 +41,6 @@ export function parseEvalReportArgs(args: string[]): { runId: string; publishabl
     if (arg === '--publishable') {
       publishable = true;
     } else if (arg === '--json') {
-      continue;
     } else if (arg.startsWith('-')) {
       throw new EthosError({
         code: 'INVALID_INPUT',
@@ -76,22 +74,36 @@ export function parseEvalReportArgs(args: string[]): { runId: string; publishabl
   return { runId, publishable };
 }
 
+function runNotFound(runId: string): EthosError {
+  return new EthosError({
+    code: 'FILE_NOT_FOUND',
+    cause: `No eval run "${runId}" in the eval store`,
+    action: 'Pass a run id from ethos eval suite run or check ~/.ethos/evals/evals.db.',
+  });
+}
+
 export async function runEvalReport(
   args: string[],
-  opts: { json: boolean; reader?: EvalReportReader },
+  opts: { json: boolean; reader?: EvalReportReader; dbPath?: string },
 ): Promise<void> {
   const { runId } = parseEvalReportArgs(args);
-  const reader = opts.reader ?? sqliteEvalReportReader();
-  const row = reader.run(runId);
-  if (row === null) {
-    throw new EthosError({
-      code: 'FILE_NOT_FOUND',
-      cause: `No eval run "${runId}" in the eval store`,
-      action: 'Pass a run id from ethos eval suite run or check ~/.ethos/evals/evals.db.',
-    });
+  const dbPath = opts.dbPath ?? evalsDbPath(ethosDir());
+  // Opening SQLiteEvalStore creates the directory; a read must not.
+  if (opts.reader === undefined && !existsSync(dbPath)) {
+    throw runNotFound(runId);
   }
-
-  const result = publishableReport(toPublishableRun(row), toPublishableAttempts(reader.attempts(runId)));
+  const reader = opts.reader ?? sqliteEvalReportReader(dbPath);
+  let result: ReturnType<typeof publishableReport>;
+  try {
+    const row = reader.run(runId);
+    if (row === null) throw runNotFound(runId);
+    result = publishableReport(
+      toPublishableRun(row),
+      toPublishableAttempts(reader.attempts(runId)),
+    );
+  } finally {
+    if (opts.reader === undefined) reader.close?.();
+  }
   if (!result.ok) {
     throw new EthosError({
       code: 'INVALID_INPUT',

@@ -59,9 +59,7 @@ export type SwebenchPrediction = {
   model_patch: string;
 };
 
-export type SwebenchGradeExec = (
-  args: string[],
-) => Promise<{ exitCode: number; stdout: string }>;
+export type SwebenchGradeExec = (args: string[]) => Promise<{ exitCode: number; stdout: string }>;
 
 export type SwebenchRunReport = z.infer<typeof RunReportSchema>;
 
@@ -160,13 +158,17 @@ export function checkerResultsFromRunReport(
       score: 0,
       detail: 'not in run report',
       graderCostUsd: 0,
-      infra: false,
+      // The harness never graded it: a harness gap, not the agent's fail.
+      infra: true,
     });
   }
   return out;
 }
 
-function infraFailureForAll(instanceIds: readonly string[], detail: string): Map<string, CheckerResult> {
+function infraFailureForAll(
+  instanceIds: readonly string[],
+  detail: string,
+): Map<string, CheckerResult> {
   const out = new Map<string, CheckerResult>();
   for (const id of instanceIds) {
     out.set(id, {
@@ -180,7 +182,10 @@ function infraFailureForAll(instanceIds: readonly string[], detail: string): Map
   return out;
 }
 
-function gradedFailureForAll(instanceIds: readonly string[], detail: string): Map<string, CheckerResult> {
+function gradedFailureForAll(
+  instanceIds: readonly string[],
+  detail: string,
+): Map<string, CheckerResult> {
   const out = new Map<string, CheckerResult>();
   for (const id of instanceIds) {
     out.set(id, {
@@ -228,13 +233,7 @@ export type ExtractSwebenchWorkspaceOpts = {
 export async function extractSwebenchWorkspaceFromImage(
   opts: ExtractSwebenchWorkspaceOpts,
 ): Promise<{ createExitCode: number; cpExitCode: number; containerIdStdout: string }> {
-  const create = await opts.exec([
-    'docker',
-    'create',
-    '--name',
-    opts.containerName,
-    opts.image,
-  ]);
+  const create = await opts.exec(['docker', 'create', '--name', opts.containerName, opts.image]);
   const containerRef = create.stdout.trim().length > 0 ? create.stdout.trim() : opts.containerName;
   const cp = await opts.exec([
     'docker',
@@ -249,7 +248,9 @@ export async function extractSwebenchWorkspaceFromImage(
   };
 }
 
-export async function gradeSwebenchWithExec(opts: GradeSwebenchOpts): Promise<Map<string, CheckerResult>> {
+export async function gradeSwebenchWithExec(
+  opts: GradeSwebenchOpts,
+): Promise<Map<string, CheckerResult>> {
   const instanceIds = opts.attempts
     .map((a) => instanceIdFromTaskId(a.taskId))
     .filter((id): id is string => id !== null);
@@ -275,10 +276,15 @@ export async function gradeSwebenchWithExec(opts: GradeSwebenchOpts): Promise<Ma
     String(opts.maxWorkers),
   ];
 
-  await opts.exec(['python', ...args]);
+  const harness = await opts.exec(['python', ...args]);
   const raw = await opts.readResults();
   if (raw === null || raw.trim().length === 0) {
     return infraFailureForAll(instanceIds, SWEBENCH_NO_RESULTS_DETAIL);
+  }
+  // A harness that exited non-zero may have written a partial report; none of
+  // its verdicts are trusted, so the whole batch is infra (retried, unscored).
+  if (harness.exitCode !== 0) {
+    return infraFailureForAll(instanceIds, `swebench harness exited ${harness.exitCode}`);
   }
 
   const report = parseSwebenchRunReport(raw);
@@ -306,7 +312,9 @@ function buildSuiteManifest(revision: string): SuiteManifest {
   };
 }
 
-function buildTaskManifest(instance: z.infer<typeof SwebenchInstanceSchema>): z.infer<typeof EvalTaskSchema> | null {
+function buildTaskManifest(
+  instance: z.infer<typeof SwebenchInstanceSchema>,
+): z.infer<typeof EvalTaskSchema> | null {
   const id = taskIdForInstance(instance.instance_id);
   const candidate = {
     schemaVersion: 1 as const,

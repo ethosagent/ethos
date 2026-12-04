@@ -4,6 +4,7 @@ import Database, { migrate } from '@ethosagent/sqlite';
 import {
   type AttemptDbRow,
   type AttemptOutcome,
+  type AttemptSource,
   type EvalRunStatus,
   type EvalSplit,
   type EvalTaskStatus,
@@ -18,6 +19,7 @@ import { EVAL_STORE_MIGRATIONS, EVAL_STORE_SCHEMA_VERSION, SCHEMA } from './sche
 
 export type {
   AttemptOutcome,
+  AttemptSource,
   EvalRunStatus,
   EvalSplit,
   EvalTaskStatus,
@@ -47,6 +49,8 @@ export interface AttemptRow {
   suiteId: string;
   taskId: string;
   split: EvalSplit;
+  /** Task source kind (`task.manifest.source.kind`); the runner must populate `source`. */
+  source?: AttemptSource;
   attempt: number;
   outcome: AttemptOutcome;
   score: number;
@@ -97,6 +101,7 @@ export interface EvalAttemptRow {
   suiteId: string;
   taskId: string;
   split: EvalSplit;
+  source?: AttemptSource;
   attempt: number;
   outcome: AttemptOutcome;
   score: number;
@@ -172,6 +177,7 @@ function toAttemptRow(db: AttemptDbRow): EvalAttemptRow {
     suiteId: db.suite_id,
     taskId: db.task_id,
     split: db.split,
+    ...(db.source !== null ? { source: db.source } : {}),
     attempt: db.attempt,
     outcome: db.outcome,
     score: db.score,
@@ -234,6 +240,8 @@ export class SQLiteEvalStore {
     runById: Stmt;
     countAttempts: Stmt;
     trendRuns: Stmt;
+    existingAttempts: Stmt;
+    trendStats: Stmt;
     taskStatus: Stmt;
     latestRunCandidates: Stmt;
   };
@@ -271,11 +279,11 @@ export class SQLiteEvalStore {
       `),
       insertAttemptIgnore: this.db.prepare(`
         INSERT OR IGNORE INTO eval_attempts (
-          attempt_id, run_id, suite_id, task_id, split, attempt, outcome, score,
+          attempt_id, run_id, suite_id, task_id, split, source, attempt, outcome, score,
           input_tokens, output_tokens, cost_usd, latency_ms, tool_calls, infra_retries,
           escalations, seed, checker_detail, artefact_path, created_at
         ) VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
       `),
       attemptsForRun: this.db.prepare(
@@ -295,12 +303,30 @@ export class SQLiteEvalStore {
         ORDER BY r.started_at DESC, r.rowid DESC
       `),
       trendRuns: this.db.prepare(`
-        SELECT DISTINCT r.run_id, r.started_at, r.rowid, r.planned_attempts, r.status
-        FROM eval_runs r
-        INNER JOIN eval_attempts a ON a.run_id = r.run_id AND a.suite_id = ?
-        ORDER BY r.started_at ASC, r.rowid ASC
-        LIMIT ?
+        SELECT * FROM (
+          SELECT r.run_id, r.started_at, r.rowid AS rowid
+          FROM eval_runs r
+          WHERE r.status IN ('completed', 'budget_stopped')
+            AND EXISTS (
+              SELECT 1 FROM eval_attempts a WHERE a.run_id = r.run_id AND a.suite_id = ?
+            )
+            AND (
+              SELECT COUNT(*) FROM eval_attempts c WHERE c.run_id = r.run_id
+            ) * 5 >= r.planned_attempts * 4
+          ORDER BY r.started_at DESC, r.rowid DESC
+          LIMIT ?
+        ) ORDER BY started_at ASC, rowid ASC
       `),
+      existingAttempts: this.db.prepare(
+        'SELECT task_id, attempt FROM eval_attempts WHERE run_id = ? ORDER BY task_id ASC, attempt ASC, rowid ASC',
+      ),
+      trendStats: this.db.prepare(
+        `SELECT
+           SUM(CASE WHEN outcome = 'pass' THEN 1 ELSE 0 END) AS passes,
+           COUNT(*) AS total
+         FROM eval_attempts
+         WHERE run_id = ? AND suite_id = ? AND outcome != 'infra_error'`,
+      ),
       taskStatus: this.db.prepare('SELECT * FROM eval_task_status WHERE task_id = ?'),
     };
   }
@@ -335,6 +361,7 @@ export class SQLiteEvalStore {
       row.suiteId,
       row.taskId,
       row.split,
+      row.source ?? null,
       row.attempt,
       row.outcome,
       row.score,
@@ -393,8 +420,7 @@ export class SQLiteEvalStore {
         if (!parsed) continue;
         if (opts.trigger !== undefined && parsed.trigger !== opts.trigger) continue;
         const countRow = this.stmts.countAttempts.get(parsed.run_id);
-        const count =
-          isRecord(countRow) && typeof countRow.count === 'number' ? countRow.count : 0;
+        const count = isRecord(countRow) && typeof countRow.count === 'number' ? countRow.count : 0;
         if (!isValidCompletedRun(parsed.status, count, parsed.planned_attempts)) continue;
         return toRunRow(parsed);
       }
@@ -418,13 +444,7 @@ export class SQLiteEvalStore {
       if (!isRecord(raw)) continue;
       if (!isString(raw.run_id) || !isInt(raw.started_at) || !isInt(raw.rowid)) continue;
       const runId = raw.run_id;
-      const passStmt = this.db.prepare(
-        `SELECT
-           SUM(CASE WHEN outcome = 'pass' THEN 1 ELSE 0 END) AS passes,
-           COUNT(*) AS total
-         FROM eval_attempts WHERE run_id = ? AND suite_id = ?`,
-      );
-      const stats = passStmt.get(runId, suiteId);
+      const stats = this.stmts.trendStats.get(runId, suiteId);
       let passRate = 0;
       if (isRecord(stats) && typeof stats.total === 'number' && stats.total > 0) {
         const passes = typeof stats.passes === 'number' ? stats.passes : 0;
@@ -436,6 +456,16 @@ export class SQLiteEvalStore {
         passRate,
         rowid: raw.rowid,
       });
+    }
+    return out;
+  }
+
+  /** `(taskId, attempt)` pairs already recorded for a run, for resume. */
+  existingAttempts(runId: string): Array<{ taskId: string; attempt: number }> {
+    const out: Array<{ taskId: string; attempt: number }> = [];
+    for (const raw of this.stmts.existingAttempts.all(runId)) {
+      if (!isRecord(raw) || !isString(raw.task_id) || !isInt(raw.attempt)) continue;
+      out.push({ taskId: raw.task_id, attempt: raw.attempt });
     }
     return out;
   }

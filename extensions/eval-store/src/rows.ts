@@ -1,6 +1,7 @@
 export type EvalTrigger = 'cli' | 'nightly' | 'weekly' | 'api';
 export type EvalRunStatus = 'running' | 'completed' | 'budget_stopped' | 'invalid' | 'failed';
 export type EvalSplit = 'train' | 'heldout';
+export type AttemptSource = 'authored' | 'templated' | 'mined' | 'public';
 export type AttemptOutcome =
   | 'pass'
   | 'fail'
@@ -32,6 +33,7 @@ export interface AttemptDbRow {
   suite_id: string;
   task_id: string;
   split: EvalSplit;
+  source: AttemptSource | null;
   attempt: number;
   outcome: AttemptOutcome;
   score: number;
@@ -80,6 +82,7 @@ const RUN_STATUSES = new Set<EvalRunStatus>([
   'invalid',
   'failed',
 ]);
+const SOURCES = new Set<AttemptSource>(['authored', 'templated', 'mined', 'public']);
 const SPLITS = new Set<EvalSplit>(['train', 'heldout']);
 const OUTCOMES = new Set<AttemptOutcome>([
   'pass',
@@ -166,6 +169,13 @@ export function parseAttemptRow(row: unknown): AttemptDbRow | null {
   ) {
     return null;
   }
+  const source = row.source;
+  if (
+    source !== null &&
+    source !== undefined &&
+    (!isString(source) || !SOURCES.has(source as AttemptSource))
+  )
+    return null;
   const escalations = optionalInt(row.escalations);
   if (row.escalations !== null && row.escalations !== undefined && escalations === null)
     return null;
@@ -178,6 +188,7 @@ export function parseAttemptRow(row: unknown): AttemptDbRow | null {
     suite_id: row.suite_id,
     task_id: row.task_id,
     split: split as EvalSplit,
+    source: isString(source) ? (source as AttemptSource) : null,
     attempt: row.attempt,
     outcome: outcome as AttemptOutcome,
     score: row.score,

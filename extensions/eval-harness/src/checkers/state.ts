@@ -20,6 +20,28 @@ function safeWorkspaceRel(path: string): string | null {
   return norm;
 }
 
+function parseJson(raw: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(raw) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** Structural equality over parsed JSON: object key order is ignored, array order is not. */
+function jsonEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, i) => jsonEqual(item, b[i]));
+  }
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  const aEntries = Object.entries(a);
+  const bMap = new Map<string, unknown>(Object.entries(b));
+  if (aEntries.length !== bMap.size) return false;
+  return aEntries.every(([key, value]) => bMap.has(key) && jsonEqual(value, bMap.get(key)));
+}
+
 type ParsedState =
   | { kind: 'json'; path: string; expected: string }
   | { kind: 'sqlite'; dbPath: string; query: string; expected: string };
@@ -87,7 +109,15 @@ export async function runStateChecker(
     if (result.exitCode !== 0) {
       return failResult(`json state missing or unreadable: ${parsed.path}`);
     }
-    if (result.stdout !== parsed.expected) {
+    const expected = parseJson(parsed.expected);
+    if (!expected.ok) {
+      return failResult(`json: expected content is not valid JSON for ${parsed.path}`);
+    }
+    const actual = parseJson(result.stdout);
+    if (!actual.ok) {
+      return failResult(`json state is not valid JSON: ${parsed.path}`);
+    }
+    if (!jsonEqual(actual.value, expected.value)) {
       return failResult(`json state mismatch for ${parsed.path}`);
     }
     return passResult(1, `json state matched ${parsed.path}`);

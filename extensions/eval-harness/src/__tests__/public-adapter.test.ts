@@ -5,6 +5,7 @@ import { learningTasks, trainingRows } from '../learning-export';
 import type { LoadedBank, LoadedTask } from '../suite/loader';
 import type { EvalTask, SuiteManifest } from '../suite/schema';
 import { splitOf } from '../suite/split';
+import { StubStorage } from './stub-storage';
 
 const DIGEST = `ghcr.io/ethos/eval@sha256:${'b'.repeat(64)}`;
 
@@ -99,7 +100,7 @@ describe('PublicSuiteAdapter / learningTasks', () => {
         bankWith(loadedTask(publicManifest, 'train')),
     };
 
-    const bank = await adapter.materialize({} as Storage, '/cache');
+    const bank = await adapter.materialize(new StubStorage(), '/cache', {});
     expect(learningTasks(bank, 'engineer')).toEqual([]);
   });
 
@@ -134,15 +135,23 @@ describe('trainingRows / exportTrainingRecords', () => {
       /public/,
     );
 
-    expect(() => trainingRows([{ taskId: 'b', split: 'heldout', source: 'bank' }])).toThrow(
-      /held-out/,
+    expect(() => trainingRows([{ taskId: 'h', split: 'heldout', source: 'public' }])).toThrow(
+      /public/,
     );
 
     expect(() => trainingRows([{ taskId: 'c', split: 'unknown', source: 'bank' }])).toThrow(
-      /held-out/,
+      /unknown split/,
     );
 
     const kept = trainingRows([{ taskId: 'ok', split: 'train', source: 'bank' }]);
     expect(kept).toEqual([{ taskId: 'ok', split: 'train', source: 'bank' }]);
+  });
+
+  it('drops held-out rows from a mixed run and keeps train rows (D8.3)', () => {
+    const kept = trainingRows([
+      { taskId: 'tr', split: 'train', source: 'bank' },
+      { taskId: 'ho', split: 'heldout', source: 'bank' },
+    ]);
+    expect(kept).toEqual([{ taskId: 'tr', split: 'train', source: 'bank' }]);
   });
 });

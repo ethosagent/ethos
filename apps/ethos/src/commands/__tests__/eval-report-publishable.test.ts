@@ -1,6 +1,9 @@
+import { existsSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { EvalAttemptRow, EvalRunRow } from '@ethosagent/eval-store';
 import { type AttemptRow, SQLiteEvalStore } from '@ethosagent/eval-store';
-import { EthosError } from '@ethosagent/types';
+import type { EthosError } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { type EvalReportReader, runEvalReport } from '../eval-report';
 
@@ -135,5 +138,14 @@ describe('ethos eval report --publishable', () => {
     } finally {
       reader.close();
     }
+  });
+
+  it('reports run-not-found without creating the evals dir when evals.db is absent', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'eval-report-'));
+    const dbPath = join(root, 'evals', 'evals.db');
+    await expect(
+      runEvalReport(['r', '--publishable', '--json'], { json: true, dbPath }),
+    ).rejects.toMatchObject({ code: 'FILE_NOT_FOUND' } satisfies Partial<EthosError>);
+    expect(existsSync(join(root, 'evals'))).toBe(false);
   });
 });

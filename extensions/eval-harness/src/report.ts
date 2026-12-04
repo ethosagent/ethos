@@ -1,6 +1,6 @@
 import { z } from 'zod';
+import { clusteredBootstrap, wilson } from './stats';
 import type { AttemptOutcome } from './suite-runner';
-import { wilson } from './stats';
 
 const nonEmpty = z.string().min(1);
 
@@ -27,6 +27,7 @@ const PublishableFingerprintSchema = z
 const RunSpecSchema = z
   .object({
     taskIds: z.array(nonEmpty).optional(),
+    runSeed: nonEmpty.optional(),
   })
   .passthrough();
 
@@ -81,17 +82,61 @@ export function runIsValid(run: PublishableRun, attemptCount: number): boolean {
 // Planned set: when `spec.taskIds` is present every listed id needs ≥1 attempt;
 // otherwise the set is the distinct task ids seen in attempts.
 function plannedTaskIds(run: PublishableRun, attempts: readonly PublishableAttempt[]): Set<string> {
+  const taskIds = parsedSpec(run)?.taskIds;
+  if (taskIds !== undefined && taskIds.length > 0) {
+    return new Set(taskIds);
+  }
+  return new Set(attempts.map((a) => a.taskId));
+}
+
+const BOOTSTRAP_RESAMPLES = 10_000;
+
+function parsedSpec(run: PublishableRun): z.infer<typeof RunSpecSchema> | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(run.specJson);
   } catch {
-    return new Set(attempts.map((a) => a.taskId));
+    return null;
   }
   const spec = RunSpecSchema.safeParse(parsed);
-  if (spec.success && spec.data.taskIds !== undefined && spec.data.taskIds.length > 0) {
-    return new Set(spec.data.taskIds);
+  return spec.success ? spec.data : null;
+}
+
+/** Bootstrap seed: the run's `runSeed` when the spec carries one, else the run's own spec + fingerprint text. */
+function bootstrapSeed(run: PublishableRun): string {
+  return parsedSpec(run)?.runSeed ?? `${run.specJson}\0${run.fingerprintJson}`;
+}
+
+/**
+ * D9: infra_error attempts leave the denominator; pass@1 is the mean over
+ * tasks of per-task c/n. Wilson when every scored task has exactly one
+ * attempt, else the task-clustered bootstrap seeded from the run.
+ */
+function scoreAttempts(
+  run: PublishableRun,
+  attempts: readonly PublishableAttempt[],
+): { pass1: number; ci95: [number, number] } {
+  const perTask = new Map<string, { c: number; n: number }>();
+  for (const a of attempts) {
+    if (a.outcome === 'infra_error') continue;
+    const cell = perTask.get(a.taskId) ?? { c: 0, n: 0 };
+    cell.n += 1;
+    if (a.outcome === 'pass') cell.c += 1;
+    perTask.set(a.taskId, cell);
   }
-  return new Set(attempts.map((a) => a.taskId));
+  const cells = [...perTask.values()];
+  if (cells.length === 0) {
+    return { pass1: Number.NaN, ci95: [Number.NaN, Number.NaN] };
+  }
+  const pass1 = cells.reduce((sum, t) => sum + t.c / t.n, 0) / cells.length;
+  if (cells.every((t) => t.n === 1)) {
+    const passes = cells.reduce((sum, t) => sum + t.c, 0);
+    return { pass1, ci95: wilson(passes, cells.length) };
+  }
+  return {
+    pass1,
+    ci95: clusteredBootstrap(cells, { resamples: BOOTSTRAP_RESAMPLES, seed: bootstrapSeed(run) }),
+  };
 }
 
 function infraErrorRate(attempts: readonly PublishableAttempt[]): number {
@@ -126,8 +171,7 @@ function fingerprintRefusal(
     };
   }
   const first = parsed.error.issues[0];
-  const path =
-    first && first.path.length > 0 ? String(first.path[0]) : 'fingerprint';
+  const path = first && first.path.length > 0 ? String(first.path[0]) : 'fingerprint';
   return {
     ok: false,
     cause: `run fingerprint is missing or invalid field "${path}"`,
@@ -193,9 +237,7 @@ export function publishableReport(
     return fingerprintRefusal(fingerprint);
   }
 
-  const passes = attempts.filter((a) => a.outcome === 'pass').length;
-  const pass1 = passes / attemptCount;
-  const ci95 = wilson(passes, attemptCount);
+  const { pass1, ci95 } = scoreAttempts(run, attempts);
 
   return {
     ok: true,

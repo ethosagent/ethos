@@ -2487,7 +2487,15 @@ export { resolveActiveLlmName, resolveCharacterSheetRouting } from './tier-diagn
 // OAuth service factory
 // ---------------------------------------------------------------------------
 
-export { createOAuthService } from './oauth-factory';
+// `ethos eval draft|report` reach the harness and the eval store through
+// wiring (ARCHITECTURE.md Law 5): values only — the apps import the row and
+// report types from the packages directly.
+export {
+  EVAL_CANARY_LINE,
+  parseEvalTaskDocument,
+  publishableReport,
+} from '@ethosagent/eval-harness';
+export { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 export {
   type CreateEvalLoopOptions,
   createEvalLoop,
@@ -2498,6 +2506,7 @@ export {
   snapshotPersonality,
   type TrainingAttemptReader,
 } from './eval-suite';
+export { createOAuthService } from './oauth-factory';
 
 // ---------------------------------------------------------------------------
 // Security kernel — passthrough for apps (ARCHITECTURE.md §II, §III Law 5)

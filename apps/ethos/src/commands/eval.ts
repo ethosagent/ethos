@@ -1,6 +1,6 @@
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { access, readdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { parseTasksJsonl } from '@ethosagent/batch-runner';
 import { type EthosConfig, ethosDir } from '@ethosagent/config';
 import {
@@ -25,16 +25,15 @@ import {
   SkillEvolver,
   skillEvolutionEvolveOptions,
 } from '@ethosagent/skill-evolver';
-import { FsStorage } from '@ethosagent/storage-fs';
 import { EthosError, type ModelTierName } from '@ethosagent/types';
-import { learningSubmitPort, type UsageMeter, withUsageMeter } from '@ethosagent/wiring';
+import { FsStorage, learningSubmitPort, type UsageMeter, withUsageMeter } from '@ethosagent/wiring';
 import { sayFor, writeJson, writeJsonError } from '../json-output';
+import { findEvalRepoRoot } from '../lib/eval-repo-root';
 import { gateNonInteractiveLoop } from '../lib/non-interactive-approval';
 import { releaseCommandRuntime } from '../lib/release-command-runtime';
 import { createAgentLoop, createLLM, getStorage } from '../wiring';
 import { runEvalDraft } from './eval-draft';
 import { runEvalReport } from './eval-report';
-import { findEvalRepoRoot } from './eval-repo-root';
 import { type EvolveReplayOutcome, replayEvolvedCandidates } from './evolve';
 
 /**
@@ -690,7 +689,9 @@ export async function runEvalValidate(args: string[], json: boolean): Promise<vo
   const storage = new FsStorage();
   const bank: LoadedBank = { suites: [], errors: [] };
   for (const suiteId of builtinSuiteIds) {
-    const loaded = await loadSuite({ kind: 'dir', root: suitesRoot, storage }, suiteId);
+    const loaded = await loadSuite({ kind: 'dir', root: suitesRoot, storage }, suiteId, {
+      split: 'all',
+    });
     bank.suites.push(...loaded.suites);
     bank.errors.push(...loaded.errors);
   }

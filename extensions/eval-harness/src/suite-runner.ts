@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { addUsage, type PoolOptions, type runPool } from '@ethosagent/batch-runner';
-import type { AgentEvent, AgentLoop } from '@ethosagent/core';
+import type { AgentEvent, AgentLoop, RunOptions } from '@ethosagent/core';
 import type { DockerSandbox } from '@ethosagent/sandbox-docker';
-import type { DryRunToolPlan, ModelTierName, Storage } from '@ethosagent/types';
+import type { DryRunToolPlan, LLMProvider, ModelTierName, Storage } from '@ethosagent/types';
 import { answerSuffix } from '@ethosagent/types';
 import type { CheckerContext, CheckerResult, CheckerSpec } from './checkers';
 import { collectDryRunPlan } from './dry-run-plan';
@@ -49,6 +49,8 @@ export interface ResolvedRunSpec {
   tierOverride?: ModelTierName;
   /** `'listed'` runs attempts in spec order; default shuffles via `runSeed`. */
   attemptOrder?: 'listed' | 'shuffled';
+  /** Rubric judge; must differ from `agentModel` (`resolveRubricJudge`). */
+  judge?: LLMProvider;
 }
 
 export interface NewRunRow {
@@ -65,6 +67,8 @@ export interface AttemptRow {
   suiteId: string;
   taskId: string;
   split: LoadedTask['split'];
+  /** `task.manifest.source.kind`; always set by `SuiteRunner`, optional for other producers. */
+  source?: LoadedTask['manifest']['source']['kind'];
   attempt: number;
   outcome: AttemptOutcome;
   score: number;
@@ -106,6 +110,12 @@ export interface EvalResultSink {
   startRun(row: NewRunRow): void;
   recordAttempt(row: AttemptRow): void;
   finishRun(runId: string, fin: RunFinish): void;
+  /**
+   * Resume (plan C5): the `(taskId, attempt)` pairs already recorded for
+   * `runId`. `SuiteRunner.run` skips them. Optional: a sink without it runs
+   * every attempt.
+   */
+  existingAttempts?(runId: string): Array<{ taskId: string; attempt: number }>;
 }
 
 export interface EvalHome {
@@ -143,12 +153,29 @@ export interface SuiteRunnerDeps {
 interface AttemptExecution {
   row: AttemptRow;
   disposeHome: () => Promise<void>;
+  /** The caller's signal aborted before a verdict: not recorded (a resume re-runs it). */
+  cancelled?: boolean;
 }
 
 const INFRA_BACKOFF_MS = [5_000, 30_000] as const;
 const MAX_INFRA_RETRIES = 2;
 const COVERAGE_THRESHOLD = 0.8;
 const INFRA_INVALID_RATE = 0.05;
+
+/**
+ * `error` event codes that are provider/stream/config failures, not the
+ * agent's: llm_error and streaming_timeout (stream-step.ts), model_unresolved
+ * (turn-setup.ts). They become `infra_error` and are retried (D10).
+ */
+const INFRA_ERROR_CODES: ReadonlySet<string> = new Set([
+  'llm_error',
+  'streaming_timeout',
+  'model_unresolved',
+]);
+
+function attemptKey(taskId: string, attempt: number): string {
+  return `${taskId}\0${attempt}`;
+}
 
 /** Preimage: `runSeed` NUL `taskId` NUL decimal `attempt` (see D6 / task C4). */
 export function attemptSeedUint32(runSeed: string, taskId: string, attempt: number): number {
@@ -228,12 +255,14 @@ interface TurnCollect {
   escalations: number;
   events: AgentEvent[];
   outcome?: AttemptOutcome;
+  /** Why `outcome` was set when no checker ran (provider error, setup failure). */
+  outcomeDetail?: string;
 }
 
 async function drainTurn(
   loop: AgentLoop,
   prompt: string,
-  runOpts: Parameters<AgentLoop['run']>[1],
+  runOpts: RunOptions,
   collect: TurnCollect,
   budget: LoadedTask['manifest']['budget'],
   attemptAbort: AbortController,
@@ -268,15 +297,24 @@ async function drainTurn(
         case 'tier_escalation':
           collect.escalations += 1;
           break;
+        case 'error':
+          if (INFRA_ERROR_CODES.has(event.code) && collect.outcome === undefined) {
+            collect.outcome = 'infra_error';
+            collect.outcomeDetail = `${event.code}: ${event.error}`;
+          }
+          break;
         default:
           break;
       }
     }
   } catch (err) {
-    if (isAbortError(err)) {
+    if (isAbortError(err) || runOpts.abortSignal?.aborted === true) {
       return;
     }
-    collect.outcome = 'agent_error';
+    // Keep an earlier verdict (budget_exceeded, infra_error).
+    if (collect.outcome === undefined) {
+      collect.outcome = 'agent_error';
+    }
     throw err;
   }
 }
@@ -299,6 +337,17 @@ export class SuiteRunner {
   constructor(private readonly deps: SuiteRunnerDeps) {}
 
   async run(spec: ResolvedRunSpec, signal?: AbortSignal): Promise<RunSummary> {
+    const recorded = new Set<string>();
+    if (this.deps.sink.existingAttempts) {
+      for (const done of this.deps.sink.existingAttempts(spec.runId)) {
+        recorded.add(attemptKey(done.taskId, done.attempt));
+      }
+    }
+    const pending = spec.attempts.filter(
+      (work) => !recorded.has(attemptKey(work.task.manifest.id, work.attempt)),
+    );
+    const resumedAttempts = spec.attempts.length - pending.length;
+
     const startedAt = this.deps.now();
     this.deps.sink.startRun({
       runId: spec.runId,
@@ -308,17 +357,26 @@ export class SuiteRunner {
       startedAt,
     });
 
+    // Limitation: a resumed run's spend and infra-error rate cover only the
+    // attempts run by this call; the port returns no outcome or cost for the
+    // rows already recorded.
     let spentUsd = 0;
     let graderCostUsd = 0;
-    let completedAttempts = 0;
+    let completedAttempts = resumedAttempts;
+    let ranAttempts = 0;
     let infraErrors = 0;
     let budgetStopped = false;
     let callerAborted = false;
     let inFlight = 0;
     let budgetGate = Promise.resolve();
     const runBudgetStop = new AbortController();
+    // A failed `recordAttempt` (dead store) stops new paid attempts.
+    const deadStoreStop = new AbortController();
     const callerSignal = signal ?? neverAbortedPool;
-    const poolSignal = mergeAbortSignals(signal, runBudgetStop.signal);
+    const poolSignal = AbortSignal.any([
+      mergeAbortSignals(signal, runBudgetStop.signal),
+      deadStoreStop.signal,
+    ]);
 
     const poolOpts: PoolOptions = {
       concurrency: spec.concurrency,
@@ -332,8 +390,13 @@ export class SuiteRunner {
     };
 
     let workerError: unknown;
+    const failStore = (recordErr: unknown): void => {
+      this.deps.onError?.(recordErr);
+      if (workerError === undefined) workerError = recordErr;
+      deadStoreStop.abort();
+    };
     await this.deps.pool(
-      spec.attempts,
+      pending,
       async (work, poolWorkerSignal) => {
         if (poolWorkerSignal.aborted) {
           if (callerSignal.aborted && !budgetStopped) callerAborted = true;
@@ -371,14 +434,18 @@ export class SuiteRunner {
           const result = await this.runAttemptWithRetries(spec, work, callerSignal, applyCost);
           if (result) {
             disposeHome = result.disposeHome;
+            if (result.cancelled) {
+              callerAborted = true;
+              return;
+            }
             try {
               this.deps.sink.recordAttempt(result.row);
             } catch (recordErr) {
-              this.deps.onError?.(recordErr);
-              workerError = recordErr;
+              failStore(recordErr);
               throw recordErr;
             }
             completedAttempts += 1;
+            ranAttempts += 1;
             if (result.row.outcome === 'infra_error') infraErrors += 1;
           }
         } catch (err) {
@@ -389,9 +456,9 @@ export class SuiteRunner {
             try {
               this.deps.sink.recordAttempt(row);
               completedAttempts += 1;
+              ranAttempts += 1;
             } catch (recordErr) {
-              this.deps.onError?.(recordErr);
-              workerError = recordErr;
+              failStore(recordErr);
               throw recordErr;
             }
           } else {
@@ -415,7 +482,7 @@ export class SuiteRunner {
       budgetStopped = true;
     }
 
-    const infraErrorRate = completedAttempts > 0 ? infraErrors / completedAttempts : 0;
+    const infraErrorRate = ranAttempts > 0 ? infraErrors / ranAttempts : 0;
     let status: RunStatus = workerError !== undefined ? 'failed' : 'completed';
     if (workerError === undefined) {
       if (callerAborted) {
@@ -470,6 +537,7 @@ export class SuiteRunner {
       suiteId: work.suiteId,
       taskId: task.manifest.id,
       split: task.split,
+      source: task.manifest.source.kind,
       attempt: work.attempt,
       outcome: 'agent_error',
       score: 0,
@@ -501,6 +569,9 @@ export class SuiteRunner {
       }
       const exec = await this.runAttemptOnce(spec, work, callerSignal);
       applyCost(exec.row);
+      if (exec.cancelled) {
+        return exec;
+      }
       const packaged = (): AttemptExecution => ({
         row: { ...exec.row, infraRetries },
         disposeHome: exec.disposeHome,
@@ -580,8 +651,17 @@ export class SuiteRunner {
 
     try {
       throwIfAborted(callerSignal);
-      home = await this.deps.prepareHome(work.attemptId, spec.personalitySnap, task);
-      loopHandle = await this.deps.createLoop(home, task);
+      try {
+        home = await this.deps.prepareHome(work.attemptId, spec.personalitySnap, task);
+        loopHandle = await this.deps.createLoop(home, task);
+      } catch (setupErr) {
+        // Docker down, image pull, Storage: the harness failed, not the agent.
+        if (!callerSignal.aborted) {
+          collect.outcome = 'infra_error';
+          collect.outcomeDetail = `setup failed: ${errorMessage(setupErr)}`;
+        }
+        throw setupErr;
+      }
 
       await drainTurn(
         loopHandle.loop,
@@ -617,7 +697,7 @@ export class SuiteRunner {
       }
     } catch (err) {
       this.deps.onError?.(err);
-      if (collect.outcome === undefined) {
+      if (collect.outcome === undefined && !(callerSignal.aborted && !timedOut)) {
         collect.outcome = isAbortError(err) ? 'timeout' : 'agent_error';
       }
     } finally {
@@ -635,6 +715,7 @@ export class SuiteRunner {
     const checkerMount = join(home?.root ?? join(spec.runDir, work.attemptId), 'checker');
     const workspace = home?.workspace ?? join(spec.runDir, work.attemptId, 'workspace');
     const checkerSrc = join(task.dir, 'checker');
+    let checkerRan = false;
 
     try {
       throwIfAborted(callerSignal);
@@ -654,7 +735,11 @@ export class SuiteRunner {
             agentModel: spec.agentModel,
             image: task.manifest.env.image,
             signal: attemptSignal,
+            memoryMb: task.manifest.env.memoryMb,
+            cpu: task.manifest.env.cpu,
+            ...(spec.judge !== undefined ? { judge: spec.judge } : {}),
           });
+          checkerRan = !callerSignal.aborted;
         } catch (err) {
           this.deps.onError?.(err);
           checkerResult = {
@@ -668,7 +753,7 @@ export class SuiteRunner {
       }
     } catch (err) {
       this.deps.onError?.(err);
-      if (collect.outcome === undefined) {
+      if (collect.outcome === undefined && !callerSignal.aborted) {
         collect.outcome = 'agent_error';
       }
       checkerResult = {
@@ -680,12 +765,10 @@ export class SuiteRunner {
       };
     }
 
+    const cancelled = collect.outcome === undefined && callerSignal.aborted && !checkerRan;
+
     let outcome: AttemptOutcome;
-    if (
-      collect.outcome === 'budget_exceeded' ||
-      collect.outcome === 'timeout' ||
-      collect.outcome === 'agent_error'
-    ) {
+    if (collect.outcome !== undefined && collect.outcome !== 'pass' && collect.outcome !== 'fail') {
       outcome = collect.outcome;
     } else if (checkerResult.infra) {
       outcome = 'infra_error';
@@ -703,6 +786,7 @@ export class SuiteRunner {
       suiteId: work.suiteId,
       taskId: task.manifest.id,
       split: task.split,
+      source: task.manifest.source.kind,
       attempt: work.attempt,
       outcome,
       score: checkerResult.score,
@@ -715,7 +799,7 @@ export class SuiteRunner {
       infraRetries: 0,
       escalations: collect.escalations,
       seed,
-      checkerDetail: checkerResult.detail,
+      checkerDetail: collect.outcomeDetail ?? checkerResult.detail,
       finalText: collect.text,
       createdAt: this.deps.now(),
     };
@@ -727,6 +811,10 @@ export class SuiteRunner {
       }
     };
 
-    return { row, disposeHome };
+    return cancelled ? { row, disposeHome, cancelled: true } : { row, disposeHome };
   }
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
