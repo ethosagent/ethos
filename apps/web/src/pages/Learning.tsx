@@ -16,6 +16,7 @@ import {
   formatStamp,
   formatUsd,
   groupCandidates,
+  kindFilterLabel,
   kindLabel,
   LEARNING_REJECTABLE,
   LEARNING_WAITING,
@@ -30,12 +31,13 @@ import {
   scorecardCaveats,
   splitCaveat,
   timelineText,
-  unifiedDiff,
   verdictPill,
 } from '../lib/learning';
 import { type LearningRefusal, learningRefusal } from '../lib/learning-refusal';
 import { sessionOpenPath } from '../lib/workspaceRoutes';
 import { rpc } from '../rpc';
+import { DiffView } from './learning/DiffView';
+import { VariantReview } from './learning/VariantReview';
 
 // The Learning inbox (plan `trust-before-reach.md` Part 4, L-T9), built to the
 // mockup the user signed off on. Every proposed change to a skill or an
@@ -64,7 +66,10 @@ export function Learning() {
   const [params, setParams] = useSearchParams();
   const personalityId = params.get('personality') ?? undefined;
   const kindParam = params.get('kind');
-  const kind = kindParam === 'skill' || kindParam === 'expression' ? kindParam : undefined;
+  const kind =
+    kindParam === 'skill' || kindParam === 'expression' || kindParam === 'variant'
+      ? kindParam
+      : undefined;
   const scope: LearningListScope = {
     ...(personalityId ? { personalityId } : {}),
     ...(kind ? { kind } : {}),
@@ -116,9 +121,7 @@ export function Learning() {
                 <span className="learning-mono">{personalityId}</span>
               </span>
             )}
-            {kind && (
-              <span className="learning-chip">{kind === 'skill' ? 'Skills' : 'Expression'}</span>
-            )}
+            {kind && <span className="learning-chip">{kindFilterLabel(kind)}</span>}
             <Button size="small" type="link" onClick={clearFilter}>
               Show all
             </Button>
@@ -381,11 +384,15 @@ function CandidateDetail({ candidateId }: { candidateId: string }) {
             <span className="learning-mono">{candidate.destination}</span> yet.
           </div>
         ) : null}
-        <DiffView
-          before={current.content}
-          after={candidate.content}
-          core={candidate.kind === 'expression' ? (current.core ?? '') : null}
-        />
+        {candidate.kind === 'variant' ? (
+          <VariantReview candidate={candidate} />
+        ) : (
+          <DiffView
+            before={current.content}
+            after={candidate.content}
+            core={candidate.kind === 'expression' ? (current.core ?? '') : null}
+          />
+        )}
       </section>
 
       {replay ? (
@@ -567,67 +574,6 @@ function CandidateDetail({ candidateId }: { candidateId: string }) {
           </div>
         )}
       </section>
-    </div>
-  );
-}
-
-function LockGlyph() {
-  return (
-    <svg
-      aria-hidden="true"
-      width={12}
-      height={12}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M3.5 7.5h9v6.5h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5" />
-    </svg>
-  );
-}
-
-function DiffView({
-  before,
-  after,
-  core,
-}: {
-  before: string | null;
-  after: string;
-  /** Expression only: the Core, shown greyed and locked above the diff. */
-  core: string | null;
-}) {
-  const lines = unifiedDiff(before, after);
-  return (
-    <div className="learning-diff" data-testid="learning-diff">
-      {core !== null && (
-        <>
-          <div className="learning-locked" data-testid="learning-locked">
-            <LockGlyph /> Core never changes here
-          </div>
-          {core.split('\n').map((text, i) => (
-            <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: Core lines have no id; order is fixed
-              key={`core:${i}`}
-              className="learning-diff-line learning-diff-core"
-            >
-              {`  ${text}`}
-            </div>
-          ))}
-        </>
-      )}
-      {lines.map((line, i) => (
-        <div
-          // biome-ignore lint/suspicious/noArrayIndexKey: diff lines have no id; order is fixed
-          key={i}
-          className={`learning-diff-line learning-diff-${line.kind}`}
-          data-kind={line.kind}
-        >
-          {`${line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '} ${line.text}`}
-        </div>
-      ))}
     </div>
   );
 }

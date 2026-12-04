@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/delivery-ledger",
+  "description": "A durable SQLite ledger of reply-delivery obligations, recorded between generating and sending a reply.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

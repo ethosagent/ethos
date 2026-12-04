@@ -130,3 +130,14 @@ function reportUnknownModel(model: string): void {
     // Fail-open, per the observability posture everywhere else in the tree.
   }
 }
+
+export {
+  COMPUTE_PRICING,
+  type ComputeRate,
+  type ComputeUsage,
+  estimateComputeCost,
+  findComputeRate,
+  resetUnknownComputeReports,
+  setUnknownComputeReporter,
+  type UnknownComputeReporter,
+} from './compute';

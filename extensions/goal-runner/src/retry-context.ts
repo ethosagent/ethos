@@ -82,3 +82,28 @@ export function buildRetryContext(opts: {
 
   return parts.join('\n');
 }
+
+/** A verdict settled by the no-judge substring fallback (`method: 'substring'`,
+ *  set in ./judge). Its score is 0 almost regardless of the work done, so it
+ *  says nothing about progress. */
+function usesSubstringFallback(verdict: Verdict): boolean {
+  return verdict.perCriterion.some((c) => c.method === 'substring');
+}
+
+/**
+ * Early exhaustion: two consecutive non-improvements. True when the two
+ * attempts BEFORE `attemptN` both have a verdict scoring ≥ `verdict` (this
+ * attempt's). `attempts` is read after this attempt's verdict was persisted, so
+ * it includes the current attempt — excluded here by `n`, never compared with
+ * itself. A substring-fallback verdict among the three never counts as a
+ * plateau. Pinned by __tests__/plateau.test.ts.
+ */
+export function isPlateau(attempts: GoalAttempt[], attemptN: number, verdict: Verdict): boolean {
+  if (usesSubstringFallback(verdict)) return false;
+  const prior = attempts.filter((a) => a.n < attemptN).slice(-2);
+  if (prior.length < 2) return false;
+  return prior.every(
+    (a) =>
+      a.verdict !== null && !usesSubstringFallback(a.verdict) && a.verdict.score >= verdict.score,
+  );
+}

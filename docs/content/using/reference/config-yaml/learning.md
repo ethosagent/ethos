@@ -85,6 +85,78 @@ Notes:
 - Each run drafts for the default `personality` in this file, and submits every draft to the learning inbox as a candidate. None goes live without a `pass` replay or a human approval; see [Why does a learned change need a replay before it goes live?](../../explanation/learning-inbox.md).
 - Per-personality skill evolution keys (`skill_evolution.enabled`, `promotion`, `scope` and the rest) live in the [personality config.yaml](../personality-yaml.md#skill-evolution), not here. The evolver cron does not read `skill_evolution.enabled`: that key gates the post-turn fork and the nightly skill drafter.
 
+## evolution.* {#evolution}
+
+Type: object · Default: off · Required: no
+
+Harness evolution: a search over a personality's own SOUL.md, toolset and config that scores each variant against frozen tasks. Opt-in. Absent keys take `EVOLUTION_DEFAULTS`, applied by `resolveEvolution` in [`packages/config/src/builders/evolution.ts`](https://github.com/ethosagent/ethos/blob/main/packages/config/src/builders/evolution.ts). Integers and numbers are validated as the whole string, so `5 runs` is a parse error.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `evolution.enabled` | boolean | `false` | Turns harness evolution on. While `false`, `ethos harness` commands refuse with `CONFIG_INVALID` (`evolutionGate`, `packages/wiring/src/harness.ts`). Must be the literal `true` or `false`. |
+| `evolution.personalities` | comma-separated ids | none | The personalities that take part. An id not listed is refused by `evolutionGate`. Built-in personalities are refused even when listed (`evolutionGate` with `personalityKind`, the registry's `builtin` flag that `requireMutable` also reads). |
+| `evolution.evalMode` | `dry` or `sandbox` | `dry` | How a variant is run. `dry` stubs tool execution. `sandbox` runs the built-in `terminal`, `run_code`, `run_tests` and `lint` in the personality's sandbox and stubs the rest; a run refuses unless that sandbox's attestation is strict (`applySandboxEval`, `packages/wiring/src/variant-sandbox.ts`). Only a backend that itself attests strict passes today. |
+| `evolution.mutatorModel` | string | blank | Model alias or role that proposes mutations. Blank uses the default model. |
+| `evolution.maxGenerations` | integer ≥ 1 | `5` | Generations one run searches. |
+| `evolution.childrenPerGeneration` | integer ≥ 1 | `2` | Variants proposed per generation. |
+| `evolution.smokeTasks` | integer ≥ 1 | `5` | Tasks a child must pass before it is scored on the full train set. |
+| `evolution.maxTrainTasks` | integer ≥ 1 | `40` | Train tasks used per scoring. |
+| `evolution.maxCostUsdPerGeneration` | number > 0 | `2` | USD spend cap per generation. |
+| `evolution.maxCostUsdPerRun` | number > 0 | `10` | USD spend cap per run. |
+| `evolution.patience` | integer ≥ 1 | `3` | Generations without improvement before the run stops. |
+| `evolution.heldout.perRun` | integer ≥ 1 | `2` | Contenders scored on the held-out set per run. |
+| `evolution.heldout.maxQueriesPerVersion` | integer ≥ 1 | `20` | Held-out queries allowed per suite version, so the held-out set is not worn out by repeated looks. |
+| `evolution.heldout.minDelta` | number 0 to 1 | `0.03` | Score a contender must beat the live version by on the held-out set. |
+| `evolution.heldout.minVerifiedShare` | number 0 to 1 | `0.7` | Share of held-out passes that must be verified. While held-out tasks have no verifier, no contender can win at the default; set `0` to allow unverified promotions (the inbox digest then says `unverified held-out`). Enforced by `wins` in `extensions/harness-evolution/src/heldout.ts`. |
+| `evolution.heldout.maxCostRatio` | number > 0 | `1.25` | Most the contender may cost per pass, as a multiple of the live version. |
+
+```yaml
+evolution.enabled: true
+evolution.personalities: coder, sage
+evolution.evalMode: dry
+evolution.maxGenerations: 5
+evolution.heldout.minDelta: 0.03
+```
+
+Notes:
+
+- **Nothing goes live from a search.** A variant can be sent to the learning inbox only with a recorded held-out win (`no_heldout_win` refusal in `submitContender`, `extensions/harness-evolution/src/promotion.ts`). It then needs a human to approve it with `ethos learning approve <id> --override "<reason>"`; the command is printed by `packages/wiring/src/harness.ts`. The walkthrough is [Evolve a personality](../../how-to/evolve-a-personality.md); the commands are in [CLI: ethos harness](../cli/harness.md).
+- Variants are scored in isolation. They are not written to the live personality directory.
+- These keys are operator settings in `config.yaml`. They are not fields of `PersonalityConfig`.
+- The search spends real model money. The two cost caps stop a generation or a run that crosses them.
+
+## experience.* {#experience}
+
+Type: object · Default: off · Required: no
+
+The experience flywheel: it reflects on past turns and keeps a per-personality playbook of lessons. Opt-in. Absent keys take `EXPERIENCE_DEFAULTS`, applied by `resolveExperience` in [`packages/config/src/builders/experience.ts`](https://github.com/ethosagent/ethos/blob/main/packages/config/src/builders/experience.ts). Integers and numbers are validated as the whole string, so `3 runs` is a parse error.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `experience.enabled` | boolean | `false` | Turns the flywheel on. Must be the literal `true` or `false`. |
+| `experience.personalities` | comma-separated ids | none | The personalities that take part. A personality not listed is skipped even when `enabled` is `true` (`experienceEnabledFor`). |
+| `experience.promotion` | `review` or `auto` | `review` | Whether a proposed lesson waits for a human (`review`) or may promote itself (`auto`). `auto` also needs `evolution_approval_mode` to allow it; either setting can hold a lesson back. |
+| `experience.maxReflectionsPerRun` | integer ≥ 1 | `3` | Reflections one nightly run may spend, shared across all listed personalities. |
+| `experience.reflectMaxTokens` | integer ≥ 1 | `400` | Output token cap for one reflection. |
+| `experience.playbookMaxChars` | integer ≥ 1 | `2000` | Size cap for a personality's playbook. |
+| `experience.minConfidence` | number 0 to 1 | `0.7` | Least confidence a labelled outcome needs to count. A value from 0 up to `0.7` is accepted but raised to `0.7`, the labeller's floor, and a config notice says so. A value above `1` is a parse error. |
+| `experience.model` | string | blank | Model alias for the reflector. Blank uses the nightly pass's model. |
+
+```yaml
+experience.enabled: true
+experience.personalities: coder, sage
+experience.promotion: review
+experience.maxReflectionsPerRun: 3
+experience.minConfidence: 0.8
+```
+
+Notes:
+
+- **Changes apply on the next gateway restart**, not on the next turn.
+- **A bad value fails closed.** An invalid `experience.*` value is a parse error, the same as `evolution.*` and `learningReplay.*`, so the config does not load until you fix it.
+- An unknown `experience.*` key is kept verbatim when the file is rewritten.
+- These keys are operator settings in `config.yaml`. They are not fields of `PersonalityConfig`.
+
 ## See also {#see-also}
 
 - [config.yaml reference](../config-yaml.md): the index of every section and its page.

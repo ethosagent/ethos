@@ -25,7 +25,7 @@ Headless Chromium tools for navigating, clicking, and typing on web pages, expos
 | `browse_url` | `browser` | Navigate to a URL and return the page's accessibility tree with `@e{n}` refs. |
 | `browser_click` | `browser` | Click an element by its `@e{n}` reference and return the updated tree. |
 | `browser_type` | `browser` | Type text (optionally pressing Enter) into an element by `@e{n}`. |
-| `browser_screenshot` | `browser` | Capture a base64 PNG screenshot of the current page. |
+| `browser_screenshot` | `browser` | Capture a JPEG screenshot of the current page, attached to the result as an image. |
 | `browser_computed_style` | `browser` | Load a URL and return `getComputedStyle` for the real rendered elements, one record per element. |
 | `browser_vision_click` | `browser` | Click an element described in natural language (a11y-first, vision fallback). |
 | `browser_vision_type` | `browser` | Type into an element described in natural language (a11y-first, vision fallback). |
@@ -69,7 +69,7 @@ The `strategy` field in every response tells you which path ran: `'a11y'` | `'vi
 
 Vision calls incur cost. The cost is reported as `cost_usd` on the `ToolResult` and aggregated into the session's running spend (visible via `/usage`).
 
-`browser_screenshot` returns `{ image_base64, dimensions, url }` — useful when you want to pass the current page state to a vision-capable model outside the browser tool loop.
+`browser_screenshot` returns `{ dimensions, url }` as text and attaches the JPEG as `ToolResult.images[0]`, so a vision-capable model sees the picture directly. The bytes are not stored in the session transcript.
 
 ## Files
 

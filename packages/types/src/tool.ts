@@ -21,6 +21,22 @@ export type ToolResult =
        * (plugin authors, SDK clients) would force a typed break.
        */
       structured?: Record<string, unknown>;
+      /**
+       * Pictures the model should see alongside this result (e.g. a desktop
+       * screenshot). `processTools` (packages/core/src/agent-loop/stages/
+       * tool-processing.ts) appends them as `image` blocks after every
+       * `tool_result` block of the batch, only when the turn's model can read
+       * images, and refuses any image over `VISION_IMAGE_MAX_BYTES` (decoded)
+       * with a text line. The bytes are never persisted in session rows; the
+       * tool puts a text marker in `value` for the stored transcript.
+       * Pinned by packages/core/src/__tests__/tool-result-images.test.ts.
+       */
+      images?: ReadonlyArray<{
+        mediaType: 'image/png' | 'image/jpeg';
+        /** base64 */
+        data: string;
+        filename?: string;
+      }>;
       cost_usd?: number;
     }
   | { ok: false; code: 'input_invalid'; error: string; field?: string }
@@ -412,6 +428,15 @@ export interface Tool<TArgs = unknown> {
    * memory files or the agent's own tool listing).
    */
   outputIsUntrusted?: boolean;
+  /**
+   * Declares that every call needs human approval. Enforced by
+   * `createDangerPredicate` (`requiresApproval` option,
+   * packages/wiring/src/danger-predicate.ts), pinned by
+   * danger-predicate-requires-approval.test.ts. The tool is treated like an
+   * `alwaysAsk` tool in every mode: prompted where an approver exists, refused
+   * on unattended surfaces unless the operator pre-authorized dangerous tools.
+   * AgentLoop's `tool_approval_required` event only announces the flag.
+   */
   requiresApproval?: boolean;
   returnDirect?: boolean;
   outputSchema?: Record<string, unknown>;

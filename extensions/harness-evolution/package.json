@@ -1,0 +1,23 @@
+{
+  "name": "@ethosagent/harness-evolution",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Archive of personality variants: content-addressed manifests over the mutable surface, the surface checker and the SQLite evolution archive (plan 05).",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts",
+      "production": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts",
+    "test": "cd ../.. && vitest run extensions/harness-evolution"
+  },
+  "dependencies": {
+    "@ethosagent/personalities": "workspace:*",
+    "@ethosagent/sqlite": "workspace:*",
+    "@ethosagent/types": "workspace:*"
+  }
+}

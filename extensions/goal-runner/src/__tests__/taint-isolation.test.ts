@@ -17,6 +17,7 @@ import {
   withRunTaint,
 } from '../../../../packages/core/src/scoped/run-taint';
 import { GoalRunner } from '../index';
+import { passJudge } from './helpers/judges';
 
 describe('V3-1 — GoalRunner launches runs outside the caller’s async context', () => {
   for (const via of ['startGoal', 'resume'] as const) {
@@ -25,6 +26,7 @@ describe('V3-1 — GoalRunner launches runs outside the caller’s async context
       const seen: Array<RunTaintLink | undefined> = [];
       const runner = new GoalRunner({
         store,
+        judgeCheck: passJudge,
         runAttempt: async function* (): AsyncGenerator<AgentEvent> {
           seen.push(activeRunTaint());
           yield { type: 'done', text: 'result', turnCount: 1 };

@@ -152,10 +152,8 @@ export const LOCAL_POSTURE_CONSEQUENTIAL_TOOLS: ReadonlyArray<string> = [
  * The two `skills_pending_*` entries promote or discard a proposed skill, and
  * the agent is also what
  * proposes skills: left ungated it can approve its own proposal into the live
- * library, which is a self-authorising write to the skill set. `requiresApproval:
- * true` on the tool does NOT achieve this — that flag is declarative only (see
- * `tool-processing.ts`, which emits `tool_approval_required` and then runs the
- * tool regardless). `alwaysAsk` is the mechanism that actually prompts.
+ * library, which is a self-authorising write to the skill set. `alwaysAsk`
+ * stays the by-name list; `Tool.requiresApproval` is the per-tool flag.
  *
  * Passed by every approval-surface entry point: `apps/ethos/src/commands/
  * serve.ts` and `apps/desktop/src/main/serve.ts` (web modal),
@@ -191,6 +189,13 @@ export interface CreateDangerPredicateOptions {
    * {@link APPROVAL_SURFACE_ALWAYS_ASK}.
    */
   alwaysAsk?: ReadonlyArray<string>;
+  /**
+   * Whether a registered tool declared `Tool.requiresApproval: true`. A tool
+   * that answers true is treated exactly like an `alwaysAsk` entry, in every
+   * mode (basis-existing-issues D2). Absent → no tool is flagged this way.
+   * See `Tool.requiresApproval` for the full contract.
+   */
+  requiresApproval?: (toolName: string) => boolean;
   /** Resolves the active personality config for a given session. The
    *  predicate uses it to read `safety.approvalMode`. Optional — when
    *  unset, every personality falls through to the legacy `manual`
@@ -250,6 +255,16 @@ export interface CreateDangerPredicateOptions {
    * caller from accidentally auto-approving dangerous tools.
    */
   allowAutoApproveDangerousTools?: boolean;
+  /**
+   * Per-call risk classifiers (the desktop risk classifier,
+   * `extensions/tools-desktop/src/risk.ts`, is the first). Consulted only for a
+   * call that is neither hardline nor flagged by name; the first non-null reason
+   * wins and then goes through the same `approvalMode` logic as a flagged tool.
+   * A classifier that throws yields the reason `risk classifier failed: …`, so an
+   * error never reads as "safe". Enforced in {@link createDangerPredicate}; pinned
+   * by `__tests__/danger-predicate.test.ts` ("riskClassifiers seam").
+   */
+  riskClassifiers?: ReadonlyArray<DangerPredicate>;
 }
 
 /**
@@ -427,8 +442,9 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
     // flag set: `smart` adds the built-in consequential-tool list on top of
     // `alwaysAsk`, `manual` / `off` see `alwaysAsk` alone; a host-local posture
     // adds the shell tools in every mode (`onHostShell`).
-    // Future: per-tool risk classifiers (sql_execute, kubectl, etc.)
-    // would also produce non-hardline reasons that route through here.
+    // Per-tool risk classifiers (`opts.riskClassifiers`, below) also produce
+    // non-hardline reasons that route through here; a future sql_execute or
+    // kubectl classifier plugs in the same way.
     const mode = safety?.approvalMode ?? 'manual';
     const flagged = mode === 'smart' ? smartAlwaysAsk : alwaysAsk;
     // An approval-required command (command substitution) is flagged in every
@@ -437,8 +453,23 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
     let dangerReason: string | null = null;
     if (commandReason) {
       dangerReason = `${payload.toolName} requires explicit approval (${commandReason})`;
-    } else if (flagged.has(payload.toolName) || onHostShell(payload, personality)) {
+    } else if (
+      flagged.has(payload.toolName) ||
+      opts.requiresApproval?.(payload.toolName) === true ||
+      onHostShell(payload, personality)
+    ) {
       dangerReason = `${payload.toolName} requires explicit approval`;
+    } else {
+      // Enforcer of per-call risk: `riskClassifiers` (see its docs). Sequential
+      // on purpose — the first non-null reason wins and later ones never run.
+      for (const classify of opts.riskClassifiers ?? []) {
+        try {
+          dangerReason = await classify(payload);
+        } catch (err) {
+          dangerReason = `risk classifier failed: ${err instanceof Error ? err.message : String(err)}`;
+        }
+        if (dangerReason) break;
+      }
     }
     if (!dangerReason) return null;
 

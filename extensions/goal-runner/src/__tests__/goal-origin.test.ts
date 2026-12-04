@@ -7,6 +7,9 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AgentEvent } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { GoalRunner } from '../index';
+import { passJudge } from './helpers/judges';
+
+/** Judges every goal met: these tests exercise run mechanics, not the judge. */
 
 async function waitFor(check: () => boolean, timeoutMs = 2000): Promise<void> {
   const start = Date.now();
@@ -35,6 +38,7 @@ describe('GoalRunner — goal origin reaches the turn callbacks', () => {
       goalText: 'Do the thing',
     });
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runPlan: (_k, _m, o) => {
         seen.push({ phase: 'plan', ...(o.origin !== undefined ? { origin: o.origin } : {}) });

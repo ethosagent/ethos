@@ -58,7 +58,7 @@ const DockerAbsentSchema = z.object({
   consentForbiddenReason: z.string().optional(),
 });
 const ExecutionPostureSchema = z.object({
-  backend: z.enum(['docker', 'local', 'ssh', 'none']),
+  backend: z.enum(['docker', 'local', 'ssh', 'sandbox', 'none']),
   /**
    * What the PERSONALITY required (`execution:` in its `config.yaml`), absent
    * when it required nothing. Carried BESIDE `backend` because `ExecutionPosture`
@@ -107,6 +107,8 @@ const ExecutionPostureSchema = z.object({
    * refuses. `message` is the refusal's own wording — render it verbatim.
    */
   dockerImageMissing: z.object({ message: z.string() }).optional(),
+  /** A configured cloud sandbox this personality is not routed to; render `message` verbatim. */
+  sandboxNotRouted: z.object({ message: z.string() }).optional(),
   /**
    * Why an `ssh` posture will not reach its target. `message` is the canonical
    * wording — render it verbatim rather than composing a second explanation of
@@ -116,6 +118,32 @@ const ExecutionPostureSchema = z.object({
     .object({
       reason: z.enum(['unconfigured', 'constitution-requires-sandbox']),
       message: z.string(),
+    })
+    .optional(),
+  /** The sandbox provider and pinned region of a `sandbox` posture (plan 08). */
+  sandboxProvider: z.string().optional(),
+  sandboxRegion: z.string().optional(),
+  /** Why a `sandbox` posture will not reach a workspace; render `message` verbatim. */
+  sandboxRefused: z
+    .object({
+      reason: z.enum([
+        'unconfigured',
+        'provider-unknown',
+        'credentials-missing',
+        'region-unsupported',
+        'untrusted-plugin',
+        'probe-failed',
+        'credential-proxy-unsupported',
+      ]),
+      message: z.string(),
+    })
+    .optional(),
+  /** Egress summary of a `sandbox` posture; `honoured: false` carries the reason. */
+  egress: z
+    .object({
+      mode: z.enum(['block', 'open', 'allowHosts', 'allowCidrs']),
+      honoured: z.boolean(),
+      reason: z.string().optional(),
     })
     .optional(),
 });

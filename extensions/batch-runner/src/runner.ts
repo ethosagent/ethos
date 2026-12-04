@@ -12,8 +12,7 @@ import type {
   BatchStats,
   BatchTask,
 } from './types';
-import { ATROPOS_SCHEMA_VERSION } from './types';
-import { addUsage } from './usage';
+import { ATROPOS_SCHEMA_VERSION, addUsage } from './types';
 
 export class BatchRunner {
   constructor(

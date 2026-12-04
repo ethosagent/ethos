@@ -3,6 +3,9 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AgentEvent, GoalStore } from '@ethosagent/types';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GoalRunner } from '../index';
+import { failJudge, passJudge } from './helpers/judges';
+
+/** Judges every goal met: these tests exercise run mechanics, not the judge. */
 
 /** Async generator yielding the given events in order. */
 function fakeGen(events: AgentEvent[]) {
@@ -46,6 +49,7 @@ describe('GoalRunner planning phase', () => {
     const goal = makeGoal(store);
     let attemptFirstMessage: string | undefined;
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runPlan: fakeGen([
         { type: 'text_delta', text: 'STEP 1: investigate. STEP 2: act.' },
@@ -107,7 +111,7 @@ describe('GoalRunner planning phase', () => {
     const runner = new GoalRunner({
       store,
       hooks,
-      judgeCheck: async () => ({ pass: false, evidence: 'no symbol count shown' }),
+      judgeCheck: failJudge('no symbol count shown'),
       runPlan: fakeGen([{ type: 'done', text: plan, turnCount: 1 }]),
       runAttempt: async function* (sk: string, firstMessage: string): AsyncGenerator<AgentEvent> {
         firstMessages.push(firstMessage);
@@ -140,6 +144,7 @@ describe('GoalRunner planning phase', () => {
     const goal = makeGoal(store);
     let attemptFirstMessage: string | undefined;
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runPlan: fakeGen([
         { type: 'text_delta', text: 'Let me think.' },
@@ -211,6 +216,7 @@ describe('GoalRunner planning phase', () => {
   it('(d) without runPlan: no planning, run_start once, attempt runs (behavior preserved)', async () => {
     const goal = makeGoal(store);
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: fakeGen([{ type: 'done', text: 'final output', turnCount: 1 }]),
     });
@@ -247,6 +253,7 @@ describe('GoalRunner planning phase', () => {
 
     let planCalled = false;
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       hooks: new DefaultHookRegistry(),
       runPlan: async function* (): AsyncGenerator<AgentEvent> {

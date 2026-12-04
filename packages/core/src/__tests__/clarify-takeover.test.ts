@@ -188,3 +188,27 @@ describe('clarifyPromptText — the channel text form', () => {
     );
   });
 });
+
+describe('clarifyPromptText — desktop_takeover (plan 08 Task 6.4)', () => {
+  it('names the desktop and where to take over, with the link when there is one', () => {
+    const text = clarifyPromptText(
+      makeRow({
+        kind: 'desktop_takeover',
+        question: 'Take over the desktop — sign in to the portal',
+        meta: { sessionId: 's1', handbackUrl: 'https://ethos.local/chat' },
+      }),
+    );
+    expect(text).toBe(
+      'Take over the desktop — sign in to the portal — the desktop is running on the machine running Ethos; open the web chat to take over the desktop: https://ethos.local/chat',
+    );
+  });
+
+  it('still points at the web chat when there is no reachable link', () => {
+    const text = clarifyPromptText(
+      makeRow({ kind: 'desktop_takeover', question: 'Take over the desktop — log in' }),
+    );
+    expect(text).toBe(
+      'Take over the desktop — log in — the desktop is running on the machine running Ethos; open the web chat to take over the desktop',
+    );
+  });
+});

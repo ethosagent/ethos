@@ -56,6 +56,9 @@ browser.commandTimeoutMs: 5000
 browser.proxy.server: http://proxy.example.com:3128
 browser.headed: auto
 callCapture.personalityId: assistant
+desktop.maxStepsPerRun: 60
+desktop.context.keepScreenshots: 2
+desktop.recording.frames: true
 channels.slack.allow_name_matching: false
 channels.slack.C0PARITY.prompt: "Parity room. Keep answers short."
 channels.slack.C0PARITY.skills: runbook, change-freeze
@@ -104,6 +107,12 @@ kanban.maxInProgressPerProfile: 2
 kanbanPoll.intervalMs: 7000
 learningReplay.enabled: true
 learningReplay.maxCases: 8
+evolution.enabled: true
+evolution.personalities: coder
+evolution.heldout.minDelta: 0.03
+experience.enabled: true
+experience.personalities: coder
+experience.promotion: review
 logs.level: warn
 logs.rotation.maxFiles: 3
 mcp.discoveryConcurrency: 8

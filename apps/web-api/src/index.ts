@@ -1,13 +1,9 @@
+import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { SessionStreamBuffer } from '@ethosagent/agent-bridge';
 import { AgentMesh, defaultRegistryPath } from '@ethosagent/agent-mesh';
 import { parseConfigYaml, resolveSecretRef, type VoiceBargeInTuning } from '@ethosagent/config';
-import {
-  type AgentLoop,
-  clarifyUnresolvedMessage,
-  privateChatSetFrom,
-  satelliteLaneKey,
-} from '@ethosagent/core';
+import { type AgentLoop, privateChatSetFrom, satelliteLaneKey } from '@ethosagent/core';
 import type { CronScheduler } from '@ethosagent/cron';
 import {
   DashboardRefreshScheduler,
@@ -48,11 +44,11 @@ import {
 } from '@ethosagent/wiring';
 import type { NodeHub } from '@ethosagent/wiring/nodes';
 import type { Hono } from 'hono';
-import {
-  createTakeoverSocket,
-  type TakeoverSessionRegistry,
-  type TakeoverSocket,
-} from './browser/takeover-socket';
+import { createTakeoverLane } from './browser/takeover-lane';
+import type { TakeoverSessionRegistry, TakeoverSocket } from './browser/takeover-socket';
+import { createDesktopLane } from './desktop/attach';
+import type { DesktopViewRegistry } from './desktop/registry';
+import type { DesktopVncSocket } from './desktop/vnc-socket';
 import { formatRunHandBack } from './features/chat/handback';
 import { resolveJobSessionId } from './features/chat/job-session';
 import { ChatRepository } from './features/chat/repository';
@@ -65,10 +61,13 @@ import { SessionsRepository } from './features/sessions/repository';
 import { SessionsService } from './features/sessions/service';
 import { buildShareFeature } from './features/share/wire';
 import { builtinRouteModules } from './lib/builtin-route-modules';
+import { buildEvolutionService } from './lib/evolution-service';
+import { buildExperienceService } from './lib/experience-service';
 import { buildInitiativesService } from './lib/initiatives-service';
 import { lateDelegate, lateFn } from './lib/late-slot';
 import { createPendingLoop } from './lib/pending-loop';
 import { buildPlatformServices } from './lib/platform-services';
+import { buildWorldsService } from './lib/worlds-service';
 import { AUTH_COOKIE } from './middleware/auth';
 import type { ApiKeyAdminStore } from './middleware/bearer-auth';
 import { createCookieVerifier } from './middleware/cookie-verifier';
@@ -101,7 +100,7 @@ import { ConfigService, readLegacyBrowserBargeInTuning } from './services/config
 import { CredentialsService } from './services/credentials.service';
 import { CronService } from './services/cron.service';
 import { createLiveDeliveryTargetWorld } from './services/cron-delivery-targets';
-import { DecisionsService } from './services/decisions.service';
+import { decisionsServiceFor } from './services/decisions.service';
 import { DeliveriesService } from './services/deliveries.service';
 import { DigestService } from './services/digest.service';
 import { createDiscoveredChatStore } from './services/discovered-chats';
@@ -125,6 +124,7 @@ import { PersonalitiesService } from './services/personalities.service';
 import { PluginsService } from './services/plugins.service';
 import { createLiveChannelSetupWorld } from './services/recipe-channel-setup';
 import { RecipesService } from './services/recipes.service';
+import { type SandboxRuntime, sandboxSurfaces } from './services/sandboxes.service';
 import { SkillsService } from './services/skills.service';
 import { SystemEventBus } from './services/system-event-bus';
 import { TasksService } from './services/tasks.service';
@@ -134,7 +134,7 @@ import { UsageService } from './services/usage.service';
 import { VoiceService } from './services/voice.service';
 import { VoiceLaneModeService } from './services/voice-lane-mode.service';
 import { WakeRoutesService } from './services/wake-routes.service';
-import { type WorldsRuntime, WorldsService } from './services/worlds.service';
+import type { WorldsRuntime } from './services/worlds.service';
 import { createBrowserVoiceSessionOpener } from './voice/browser-voice-session';
 import { withImplicitWakeRoutes } from './voice/implicit-wake-routes';
 import { createRealtimeControlDeps } from './voice/realtime-control-deps';
@@ -279,6 +279,14 @@ export interface CreateWebApiOptions {
    * chat card works either way.
    */
   browserTakeoverSessions?: TakeoverSessionRegistry;
+  /**
+   * Desktops (plan 08 computer use) owned by THIS process: the session manager's view registry,
+   * injected for the same reason as `browserTakeoverSessions`. A desktop started by `ethos
+   * gateway` lives in another process, and no socket here can reach it. Absent → `GET
+   * /desktop/vnc/ws` still mounts and refuses every lane with `session_unavailable` and a
+   * sentence, and `desktop.*` answers the same way.
+   */
+  desktopSessions?: DesktopViewRegistry;
   /** Set `secure` on the auth cookie. Off by default; flip on for non-loopback bind. */
   secureCookie?: boolean;
   /** Honor `X-Forwarded-For` for rate-limit bucketing. Only enable behind a
@@ -317,6 +325,8 @@ export interface CreateWebApiOptions {
    * answer `NOT_CONFIGURED`.
    */
   amendments?: AmendmentReader;
+  /** Composes a `Harness` for `evolution.*` (`ethos serve`); absent, those calls refuse `unavailable`. */
+  evolutionHarness?: import('./services/evolution.service').EvolutionHarnessFactory;
   /** The loop's initiative enablement cache; see lib/initiatives-service.ts. */
   initiativeEnablement?: Pick<import('@ethosagent/wiring').InitiativeEnablement, 'reload'>;
   /**
@@ -475,6 +485,8 @@ export interface CreateWebApiOptions {
    * which is the honest answer for a process that cannot reach one.
    */
   executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
+  /** The loop's live `SandboxRuntime`, borrowed, never disposed here (services/sandbox-runtime.ts). */
+  sandbox?: SandboxRuntime;
   /** Plugin loader for resolving plugin data-source paths (dashboard SQL queries). */
   pluginLoader?: import('@ethosagent/plugin-loader').PluginLoader;
   /** Path to the bundled system skills catalog directory. When set,
@@ -721,6 +733,12 @@ export interface CreateWebApiResult {
    * from the chat card only.
    */
   takeoverSocket: TakeoverSocket;
+  /**
+   * The desktop live-view lane (plan 08 Task 6.2). Boot code calls `desktopSocket.attach(server)` on
+   * the same listening server as the other lanes. Skipping the call leaves `GET /desktop/vnc/ws`
+   * unmounted: the desktop view cannot connect, the agent's own desktop keeps working.
+   */
+  desktopSocket: DesktopVncSocket;
   /** The laptop-node lane, when `nodes` was passed. Hosts call `nodeSocket?.attach(server)` beside the satellite lane. */
   nodeSocket?: NodeSocket;
   /**
@@ -798,6 +816,8 @@ export interface CreateWebApiResult {
       mcpManager?: import('@ethosagent/tools-mcp').McpManager;
       /** The loop's execution-backend registry — what Settings › Execution probes. */
       executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
+      /** The loop's live sandbox runtime, borrowed (`CreateWebApiOptions.sandbox`). */
+      sandbox?: SandboxRuntime;
       /** The loop's skills injector — backs `personalities.renderers`. */
       skillsInjector?: SkillsInjector;
       /** The loop's personality-registry reload, run before each turn. */
@@ -870,6 +890,9 @@ export function createWebApi(opts: CreateWebApiOptions): CreateWebApiResult {
   }
 }
 
+/** What `bindAgentLoop` installs beside the loop; the late-bound slots below are these fields. */
+type LoopExtras = NonNullable<Parameters<CreateWebApiResult['bindAgentLoop']>[1]>;
+
 function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): CreateWebApiResult {
   // Onboarding (no `agentLoop`): the real loop arrives through `bindAgentLoop`
   // (bottom); until then every service holds a stand-in that delegates to it.
@@ -883,13 +906,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
    * it per call. What canNOT be installed this way is listed on
    * `bindAgentLoop` — those need a restart, and the onboarding UI says so.
    */
-  const bound: {
-    mcpManager?: import('@ethosagent/tools-mcp').McpManager;
-    executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
-    skillsInjector?: SkillsInjector;
-    refreshPersonalities?: () => Promise<void>;
-    amendments?: AmendmentReader;
-  } = {};
+  const bound: Omit<LoopExtras, 'notificationRouter' | 'dangerPredicate'> = {};
   /** The loop's personality-registry refresh: the bound one, else the host's. */
   const refreshLoopPersonalities = lateFn(
     () => bound.refreshPersonalities ?? opts.refreshPersonalities,
@@ -931,6 +948,11 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // THE cookie check (session id OR raw token, D4). Shared by every HTTP auth
   // middleware and the three WebSocket lanes — no other site compares cookies.
   const verifyAuthCookie = createCookieVerifier({ tokens, sessions: webSessions });
+  // The upgrade-request credential check every WebSocket lane shares.
+  const authenticateCookie = async (req: IncomingMessage): Promise<boolean> => {
+    const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
+    return cookie ? verifyAuthCookie(cookie) : false;
+  };
   const sessionsRepo = new SessionsRepository(opts.sessionStore, opts.contextLog);
   const chatRepo = new ChatRepository(opts.sessionStore);
   const completionsRepo = new CompletionsRepository(opts.sessionStore);
@@ -996,14 +1018,10 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     ...(opts.contextAnatomyFn ? { contextAnatomy: opts.contextAnatomyFn } : {}),
   });
   const sharedMcpJsonStore = new McpJsonStore(storage);
-  // The learning review inbox (plan `trust-before-reach.md` Part 4, L-T8). One
-  // service for every human decision about a learned change: the `learning.*`
-  // RPCs AND the legacy procedures (`personalities.skillCandidate*`,
-  // `personalities.applyExpression`, `evolver.pending*`) decide through it, so
-  // the override rule and the `learning.*` audit rows have one owner
-  // (`LearningInbox`). The audit sink is the one outbox and tool approvals use:
-  // "what did a human let this agent do" is one question. The legacy queues are
-  // drained on first use, so a web-only deployment's inbox is not empty.
+  // The learning review inbox (plan `trust-before-reach.md` Part 4, L-T8): the one service every
+  // human decision about a learned change goes through (`learning.*` and the legacy procedures),
+  // so the override rule and the audit rows have one owner (`LearningInbox`). Legacy queues
+  // are drained on first use.
   const learningService = new LearningService({
     inbox: createLearningInbox({
       storage,
@@ -1015,10 +1033,10 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       ...(opts.learningReplay ? { replay: opts.learningReplay } : {}),
     }),
   });
-  // Self-amendments, read-only (D30): resolved per call, so the reader an
-  // onboarding boot installs through `bindAgentLoop` is picked up.
+  // Self-amendments, read-only (D30): resolved per call, so `bindAgentLoop`'s reader is picked up.
   const amendmentsService = new AmendmentsService(() => bound.amendments ?? opts.amendments);
   const initiativesService = buildInitiativesService(opts, storage);
+  const evolutionService = buildEvolutionService(opts, storage, learningService);
   const readConfigYaml = async () => {
     const src = await storage.read(join(opts.dataDir, 'config.yaml'));
     return src === null ? null : parseConfigYaml(src);
@@ -1026,10 +1044,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // `gateway.private_chats` as it stands on disk, read per call: a cron job's
   // audience stamp at create, and which sessions an Expression draft may quote.
   const readPrivateChats = async () => {
-    const src = await storage.read(join(opts.dataDir, 'config.yaml'));
-    return src === null
-      ? undefined
-      : privateChatSetFrom(parseConfigYaml(src).gateway?.privateChats);
+    const config = await readConfigYaml();
+    return config === null ? undefined : privateChatSetFrom(config.gateway?.privateChats);
   };
   const personalitiesService = new PersonalitiesService({
     learning: learningService,
@@ -1091,9 +1107,9 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   const configService = new ConfigService({
     config: configRepo,
     secrets,
-    // Only used to refuse a `voice.bots[]` entry bound to a personality that
-    // does not exist — a phone number that rings through to nothing.
+    // Refuses a `voice.bots[]` entry bound to a personality that does not exist.
     personalities: personalitiesService,
+    sandboxRuntime: () => bound.sandbox ?? opts.sandbox,
     onUpdated: () => satelliteRegistry.refreshRoutes(),
   });
   const onboardingService = new OnboardingService({
@@ -1169,18 +1185,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     identityMap: opts.identityMap,
     pending: opts.memoryBundle.pending,
   });
-  // The owner's world-model surface. Cookie-only (SCOPE_MAP has no `worlds`); the actor is the
-  // same `web:<admin>` the share links record.
-  const worldsService = new WorldsService({
-    runtime: opts.worlds,
-    actor: share.actor,
-    publishWorld: (input) => share.service.publishWorld(input),
-    personalityIds: async () => (await opts.personalities.list()).map((p) => p.id),
-    memoryNotes: async (personalityId) => {
-      const files = await memoryService.list(personalityId).catch(() => ({ items: [] }));
-      return files.items.map((f) => ({ scope: `${personalityId}:${f.store}`, text: f.content }));
-    },
-  });
+  const worldsService = buildWorldsService(opts, share, memoryService);
+  const experienceService = buildExperienceService(opts, storage, disposers);
   // Ticket hooks attach to the main loop's registry when that loop is wired
   // (`wireMainLoop`) — during onboarding it does not exist yet.
   const kanbanService = new KanbanService({ mesh });
@@ -1206,7 +1212,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
             coordinator: t.coordinator,
           })),
         ...(opts.mainLoopTeam ? { mainLoopTeam: opts.mainLoopTeam } : {}),
-        onCreate: (_teamName, handle) => wireTurnLoop(handle.loop, handle.notificationRouter),
+        onCreate: (_teamName, handle) =>
+          wireTurnLoop(handle.loop, handle.notificationRouter, handle.dangerPredicate),
       })
     : undefined;
   if (teamLoops) disposers.push('team loops', () => teamLoops.disposeAll());
@@ -1285,24 +1292,21 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // Where Settings sets `providers/typesafe/apiKey`; it reads config.yaml with
   // the same `parseConfigYaml` reader the registry uses above, and writes
   // `decisions.provider` through `configRepo.transform`.
-  const decisionsService = new DecisionsService({
-    readConfig: readConfigYaml,
-    config: configRepo,
-    secrets,
-    // Each provider's `usedBy`: reloaded from disk first, so a personality
-    // edited in another process is counted without a restart.
-    listPersonalities: async () => {
-      await opts.personalities.loadFromDirectory(join(opts.dataDir, 'personalities'));
-      return opts.personalities.describeAll().map((d) => d.config);
-    },
+  const decisionsService = decisionsServiceFor({
+    ...{ readConfig: readConfigYaml, config: configRepo, secrets },
+    ...{ personalities: opts.personalities, dataDir: opts.dataDir },
+  });
+  const sandboxes = sandboxSurfaces({
+    ...{ runtime: () => bound.sandbox ?? opts.sandbox, storage, secrets },
+    ...{ env: process.env, dataDir: opts.dataDir, readConfig: readConfigYaml },
   });
   const executionService = new ExecutionService({
     config: configRepo,
     personalities: opts.personalities,
-    // Read per call by `ExecutionService`, so the getter IS the binding.
     get executionBackends() {
       return bound.executionBackends ?? opts.executionBackends;
     },
+    ...sandboxes.catalogOptions,
   });
   const toolSettingsService = new ToolSettingsService({
     config: configRepo,
@@ -1551,10 +1555,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
           },
         }
       : {}),
-    authenticate: async (req) => {
-      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
-      return cookie ? verifyAuthCookie(cookie) : false;
-    },
+    authenticate: authenticateCookie,
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
   // The wake-satellite lane (`GET /satellite/ws`). Same process, same cookie,
@@ -1615,10 +1616,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
           }
         : {}),
     }),
-    authenticate: async (req) => {
-      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
-      return cookie ? verifyAuthCookie(cookie) : false;
-    },
+    authenticate: authenticateCookie,
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
   const wakeRoutesService = new WakeRoutesService({
@@ -1954,13 +1952,14 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // Onboarding's danger check can only be built from the booted loop, so
   // `bindAgentLoop` may replace this before the main loop is wired.
   let dangerPredicate = opts.dangerPredicate;
-  const registerApprovalHook = (loop: AgentLoop): void => {
-    if (!dangerPredicate) return;
+  const registerApprovalHook = (loop: AgentLoop, loopPredicate?: DangerPredicate): void => {
+    const isDangerous = loopPredicate ?? dangerPredicate;
+    if (!isDangerous) return;
     const off = loop.hooks.registerModifying(
       'before_tool_call',
       createWebApprovalHook({
         approvals: approvalsService,
-        isDangerous: dangerPredicate,
+        isDangerous,
         // The web profile registers no terminal/process guard hook, so this is
         // what keeps a stored grant or lease from approving a hardline
         // command (openclaw-advisory-fixes Item 10).
@@ -1995,54 +1994,20 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       : undefined;
   if (nodeLane) disposers.push('node lane', () => nodeLane.close());
 
-  // The screencast takeover lane (B3). Same cookie, same Origin policy and the
-  // same upgrade router as the voice lane. Mounted unconditionally: a lane the
-  // registry cannot resolve refuses with a sentence naming the reason, and a
-  // path that simply 404s tells a viewer nothing about WHY it cannot drive the
-  // browser. Hand-back is `ClarifyBridge.respond` — the same call the chat
-  // card's button makes through `clarify.respond`, so the two ways out of a
-  // takeover converge on one resolution path rather than two teardowns.
-  const takeoverSocket = createTakeoverSocket({
+  // The screencast takeover lane (B3): same cookie, Origin policy and upgrade router as the voice lane.
+  const takeoverSocket = createTakeoverLane({
     ...(opts.browserTakeoverSessions ? { sessions: opts.browserTakeoverSessions } : {}),
-    // Not conditional on the bridge, because the lane's `handback` is not
-    // optional: `closed: handed_back` is only ever sent after this reports
-    // `resolved: true`, and a process that cannot resolve says so with
-    // `handback_failed` rather than reporting a hand-back nothing performed. A
-    // deployment with no `ClarifyBridge` has no clarify to park on either, so
-    // that branch is unreachable in practice — it exists so the impossible
-    // case is loud.
-    //
-    // The evidence is `ClarifyBridge.respond`'s own return value
-    // (`ClarifyRespondOutcome`), not an inference drawn around the call. This
-    // used to route through a `respondAndConfirm` helper that registered an
-    // `onResolved` listener and tested object identity against the response it
-    // had just passed in — which read a FIRST-WRITER-WINS discard as success,
-    // because the bridge notifies listeners with the caller's own object even
-    // when it throws that answer away. `resolved` now comes from the branch
-    // that made the decision.
-    handback: async (requestId: string) => {
-      // Read per call: during onboarding the bridge arrives with `bindAgentLoop`.
-      const clarifyBridge = agentLoop.clarifyBridge;
-      if (!clarifyBridge) {
-        return {
-          resolved: false as const,
-          reason: 'this Ethos process has no clarify bridge to resolve the takeover',
-        };
-      }
-      clarifyBridge.recordPresence('web');
-      const outcome = await clarifyBridge.respond({
-        requestId,
-        answer: 'handed back',
-        source: 'user',
-      });
-      return outcome.resolved
-        ? { resolved: true as const }
-        : { resolved: false as const, reason: clarifyUnresolvedMessage(outcome.reason) };
-    },
-    authenticate: async (req) => {
-      const cookie = readCookie(req.headers.cookie, AUTH_COOKIE);
-      return cookie ? verifyAuthCookie(cookie) : false;
-    },
+    // Read per call: during onboarding the bridge arrives with `bindAgentLoop`.
+    clarifyBridge: () => agentLoop.clarifyBridge,
+    authenticate: authenticateCookie,
+    ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
+  });
+
+  // The desktop live-view lane (plan 08 Task 6.2) and the `desktop.*` RPCs over it.
+  const { desktopSocket, desktopService } = createDesktopLane({
+    ...(opts.desktopSessions ? { registry: opts.desktopSessions } : {}),
+    sessionsService,
+    authenticate: authenticateCookie,
     ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
 
@@ -2143,21 +2108,18 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // approval hook. Called above for a ready main loop (a hoisted declaration),
   // from the team registry's `onCreate`, and from `bindAgentLoop`.
   //
-  // Not re-wired for team loops: `opts.dangerPredicate` learns each session's
-  // personality from `session_start` on the registries it was BUILT with (the
-  // main loop's), so on a team loop an unknown session falls back to the
-  // predicate's `manual` default — it asks, never applies another
-  // personality's `approvalMode: 'off'`. The realtime voice tier and the
-  // batch `voice.runTurn` RPC stay on the main loop (their tool registry and
-  // hooks are bound at construction).
+  // A team loop brings its own `dangerPredicate` (over its own registries); one
+  // without falls back to the main predicate, which asks (`manual`) for sessions
+  // it never saw. Realtime voice and `voice.runTurn` stay on the main loop.
   function wireTurnLoop(
     loop: AgentLoop,
     router: import('@ethosagent/types').NotificationRouter | undefined,
+    loopPredicate?: DangerPredicate,
   ): void {
     if (router) wireNotificationRouter(loop, router);
     trackSessionKeys(loop);
     if (loop.clarifyBridge) presentClarify(loop.clarifyBridge);
-    registerApprovalHook(loop);
+    registerApprovalHook(loop, loopPredicate);
   }
 
   const app = createRoutes({
@@ -2198,6 +2160,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       apiKeys: apiKeysService,
       shares: share.service,
       worlds: worldsService,
+      experience: experienceService,
       digest: digestService,
       documents: documentsService,
       modelRegistry: modelRegistryService,
@@ -2207,6 +2170,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       keys: keysService,
       backup: backupService,
       execution: executionService,
+      sandboxes: sandboxes.service,
+      desktop: desktopService,
       toolSettings: toolSettingsService,
       voice: voiceService,
       voiceLaneMode: voiceLaneModeService,
@@ -2218,6 +2183,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       learning: learningService,
       amendments: amendmentsService,
       initiatives: initiativesService,
+      evolution: evolutionService,
       calls: callsService,
       observedChats: observedChatsService,
       toolRegistry: opts.toolRegistry,
@@ -2250,6 +2216,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         documents: documentsService,
         backup: backupService,
         personalities: personalitiesService,
+        desktop: desktopService,
       }),
       ...share.routeModules,
     ],
@@ -2303,6 +2270,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     voiceSocket,
     satelliteSocket,
     takeoverSocket,
+    desktopSocket,
     ...(nodeLane ? { nodeSocket: nodeLane.socket } : {}),
     forceSettleApprovals: () => approvalsService.forceSettleAll(),
     closeChat: () => chatService.close(),
@@ -2323,12 +2291,14 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         if (extras.dangerPredicate) dangerPredicate = extras.dangerPredicate;
         if (extras.mcpManager) bound.mcpManager = extras.mcpManager;
         if (extras.executionBackends) bound.executionBackends = extras.executionBackends;
+        if (extras.sandbox) bound.sandbox = extras.sandbox;
         if (extras.skillsInjector) bound.skillsInjector = extras.skillsInjector;
         if (extras.refreshPersonalities) bound.refreshPersonalities = extras.refreshPersonalities;
         if (extras.amendments) bound.amendments = extras.amendments;
         releases.push('bound loop surfaces', () => {
           bound.mcpManager = undefined;
           bound.executionBackends = undefined;
+          bound.sandbox = undefined;
           bound.skillsInjector = undefined;
           bound.refreshPersonalities = undefined;
           bound.amendments = undefined;

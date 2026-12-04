@@ -107,7 +107,12 @@ export function activityToAttentionAction(
           kind: 'clarify',
           sessionId,
           personalityId,
-          detail: event.kind === 'browser_takeover' ? 'browser takeover' : 'question',
+          detail:
+            event.kind === 'browser_takeover'
+              ? 'browser takeover'
+              : event.kind === 'desktop_takeover'
+                ? 'desktop takeover'
+                : 'question',
         },
       };
     case 'clarify.resolved':

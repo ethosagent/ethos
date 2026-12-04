@@ -85,7 +85,11 @@ describe('initiative survey through the wiring factory (manual-run stand-in)', (
 
   it('survey reports tools, reads, proposals and cost for a product-manager initiative', async () => {
     const storage = new FsStorage();
-    const ledger = createLazyInitiativeStore({ storage, dataDir });
+    const ledger = createLazyInitiativeStore({
+      storage,
+      dataDir,
+      now: () => Date.parse('2026-11-28T10:00:00Z'),
+    });
     closers.push(ledger);
     const session = new SQLiteSessionStore(join(dataDir, 'sessions.db'));
     closers.push(session as unknown as { close(): void });

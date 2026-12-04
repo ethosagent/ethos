@@ -69,10 +69,14 @@
 //     only. An Expression change made outside it (`ethos personality revert`,
 //     a hand edit of the Expression region) is not visible here, and a rollback
 //     after one reverts over it.
+//   - Variant writes are per-file atomic, not cross-file atomic (`promote-variant.ts`).
 //   - An Expression promotion that crashes between `evolveExpression` and
 //     writing `promotion.json` leaves SOUL.md changed with no rollback record;
 //     the revision is still in the Learning Log and `.expression-history/`, and
-//     a retry sees the new bytes and marks the candidate `stale`.
+//     a retry sees the new bytes and marks the candidate `stale`. (A VARIANT's
+//     SOUL.md is recovered instead: `promoteVariant` compares Expression regions.)
+//   - `readPromotionRecord` returns null for a record that fails `parsePromotionRecord`
+//     (pinned by 'a corrupt variant record' in `__tests__/promote-variant.test.ts`).
 //
 // `liveSkillDir`, the scope lookup, `checkSkillFrontmatter`, `vetSkill` and the Expression
 // registry are injected rather than imported. This package sits below
@@ -84,13 +88,25 @@ import { basename, join } from 'node:path';
 import type { LearningLogEntry, Storage } from '@ethosagent/types';
 import { readTargetFile } from './import-legacy';
 import { candidateDir } from './paths';
+import { checkLessonRollback, promoteLesson, rollbackLesson } from './promote-lesson';
+import { checkVariantRollback, promoteVariant, rollbackVariant } from './promote-variant';
 import {
+  type PromotionRecord,
+  parsePromotionRecord,
+  promotionRecordPath,
+  refuse,
+  withReason,
+  writeRecord,
+} from './promotion-record';
+import {
+  assertNever,
   type LearningCandidate,
   listCandidates,
   readCandidate,
   sha256Hex,
   updateCandidate,
 } from './store';
+import type { VariantFileChange } from './variant-content';
 
 /** `skill_evolution.scope` on `PersonalityConfig`. */
 export type SkillScope = 'personality' | 'shared';
@@ -148,6 +164,29 @@ export interface PromoteDeps {
   ): Promise<void>;
   /** The `FilePersonalityRegistry`. */
   expressions: ExpressionRevisions;
+  /**
+   * Variant promotion ports (plan 05 D14); optional so a host without harness evolution wires none,
+   * and a `variant` candidate is then refused `not_promotable`. Bound in
+   * packages/wiring/src/harness-promote.ts.
+   *
+   * `checkVariant` re-runs the surface and loader checks against today's live files.
+   */
+  checkVariant?(input: {
+    personalityId: string;
+    variantId: string;
+    files: readonly VariantFileChange[];
+  }): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** `FilePersonalityRegistry.writeDefinitionBytes`, with its `DefinitionChangedError` as `ok: false`. */
+  definitionBytes?: {
+    write(
+      personalityId: string,
+      file: 'toolset.yaml' | 'config.yaml',
+      bytes: string,
+      opts: { expectedHash?: string },
+    ): Promise<{ ok: true } | { ok: false; reason: string }>;
+  };
+  /** The Expression region of a whole SOUL.md (`parseLivingSoul(md).expression`). */
+  soulExpression?(soulMarkdown: string): string;
   now?: () => number;
 }
 
@@ -158,26 +197,8 @@ export interface PromoteOptions {
   reason?: string;
 }
 
-/** What a promotion replaced, kept beside the candidate as `promotion.json`. */
-export type PromotionRecord =
-  | {
-      kind: 'skill';
-      destination: string;
-      /** `snapshot` → the replaced bytes are in `prior.md`; `absent` → it was a create. */
-      prior: 'snapshot' | 'absent';
-      /** sha256 of the bytes promotion wrote. Rollback refuses when the live file differs. */
-      promotedHash: string;
-      promotedAt: string;
-    }
-  | {
-      kind: 'expression';
-      destination: string;
-      /** The revision `evolveExpression` returned. */
-      revisionId: string;
-      /** The snapshot rollback reverts to. */
-      prevExpressionRef: string;
-      promotedAt: string;
-    };
+export type { PromotionRecord, VariantRecord, VariantRecordFile } from './promotion-record';
+export { promotionRecordPath } from './promotion-record';
 
 export type PromoteRefusal = 'not_found' | 'not_promotable' | 'invalid' | 'stale' | 'locked';
 
@@ -195,7 +216,8 @@ export type RollbackRefusal =
   | 'not_promoted'
   | 'no_record'
   | 'live_edited'
-  | 'not_latest';
+  | 'not_latest'
+  | 'not_promotable';
 
 export type RollbackCheck =
   | { ok: true; candidate: LearningCandidate; record: PromotionRecord }
@@ -229,10 +251,6 @@ export function priorSnapshotPath(dataDir: string, candidateId: string): string 
   return join(candidateDir(dataDir, candidateId), 'prior.md');
 }
 
-export function promotionRecordPath(dataDir: string, candidateId: string): string {
-  return join(candidateDir(dataDir, candidateId), 'promotion.json');
-}
-
 export async function readPromotionRecord(
   storage: Storage,
   dataDir: string,
@@ -241,9 +259,7 @@ export async function readPromotionRecord(
   const raw = await storage.read(promotionRecordPath(dataDir, candidateId));
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as PromotionRecord;
-    if (parsed.kind !== 'skill' && parsed.kind !== 'expression') return null;
-    return parsed;
+    return parsePromotionRecord(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -267,9 +283,28 @@ export async function promote(
       candidate,
     };
   }
-  return candidate.kind === 'skill'
-    ? promoteSkill(deps, candidate, opts)
-    : promoteExpression(deps, candidate, opts);
+  switch (candidate.kind) {
+    case 'skill':
+      return promoteSkill(deps, candidate, opts);
+    case 'expression':
+      return promoteExpression(deps, candidate, opts);
+    case 'variant':
+      return promoteVariant(
+        deps,
+        candidate,
+        opts,
+        await readPromotionRecord(deps.storage, deps.dataDir, candidate.id),
+      );
+    case 'lesson':
+      return promoteLesson(
+        deps,
+        candidate,
+        opts,
+        await readPromotionRecord(deps.storage, deps.dataDir, candidate.id),
+      );
+    default:
+      return assertNever(candidate.kind, 'candidate kind');
+  }
 }
 
 async function promoteSkill(
@@ -473,30 +508,64 @@ export async function checkRollback(
     };
   }
 
-  if (record.kind === 'skill') {
-    const live = await storage.read(record.destination);
-    if (live === null || sha256Hex(live) !== record.promotedHash) {
-      return {
-        ok: false,
-        code: 'live_edited',
-        reason: `${record.destination} has changed since it was promoted; rolling back would discard that edit`,
-        candidate,
-      };
+  switch (record.kind) {
+    case 'skill':
+      return checkSkillRollback(deps, candidate, record);
+    case 'expression':
+      return checkLatestExpression(deps, candidate, record);
+    case 'variant': {
+      // `not_latest` first: a later Expression promotion also changes SOUL.md, and that is the
+      // more useful explanation than `live_edited`.
+      if (record.soul) {
+        const latest = await checkLatestExpression(deps, candidate, record);
+        if (!latest.ok) return latest;
+      }
+      return checkVariantRollback(deps, candidate, record);
     }
-    if (
-      record.prior === 'snapshot' &&
-      !(await storage.exists(priorSnapshotPath(dataDir, candidateId)))
-    ) {
-      return {
-        ok: false,
-        code: 'no_record',
-        reason: 'The prior.md snapshot is missing',
-        candidate,
-      };
-    }
-    return { ok: true, candidate, record };
+    case 'lesson':
+      return checkLessonRollback(deps, candidate, record);
+    default:
+      return assertNever(record, 'promotion record');
   }
+}
 
+async function checkSkillRollback(
+  deps: PromoteDeps,
+  candidate: LearningCandidate,
+  record: Extract<PromotionRecord, { kind: 'skill' }>,
+): Promise<RollbackCheck> {
+  const { storage, dataDir } = deps;
+  const candidateId = candidate.id;
+  const live = await storage.read(record.destination);
+  if (live === null || sha256Hex(live) !== record.promotedHash) {
+    return {
+      ok: false,
+      code: 'live_edited',
+      reason: `${record.destination} has changed since it was promoted; rolling back would discard that edit`,
+      candidate,
+    };
+  }
+  if (
+    record.prior === 'snapshot' &&
+    !(await storage.exists(priorSnapshotPath(dataDir, candidateId)))
+  ) {
+    return {
+      ok: false,
+      code: 'no_record',
+      reason: 'The prior.md snapshot is missing',
+      candidate,
+    };
+  }
+  return { ok: true, candidate, record };
+}
+
+async function checkLatestExpression(
+  deps: PromoteDeps,
+  candidate: LearningCandidate,
+  record: PromotionRecord,
+): Promise<RollbackCheck> {
+  const { storage, dataDir } = deps;
+  const candidateId = candidate.id;
   const latest = await latestPromotedExpression(storage, dataDir, candidate.personalityId);
   if (latest !== candidateId) {
     return {
@@ -521,35 +590,45 @@ export async function rollback(
   const { record } = check;
 
   let summary: string;
-  if (record.kind === 'skill') {
-    if (record.prior === 'snapshot') {
-      const prior = await storage.read(priorSnapshotPath(dataDir, candidateId));
-      if (prior === null) {
-        return {
-          ok: false,
-          code: 'no_record',
-          reason: 'The prior.md snapshot is missing',
-          candidate: check.candidate,
-        };
+  switch (record.kind) {
+    case 'skill': {
+      if (record.prior === 'snapshot') {
+        const prior = await storage.read(priorSnapshotPath(dataDir, candidateId));
+        if (prior === null) {
+          return {
+            ok: false,
+            code: 'no_record',
+            reason: 'The prior.md snapshot is missing',
+            candidate: check.candidate,
+          };
+        }
+        await deps.rollbackSkill(record.destination, prior, {
+          actor: opts.actor ?? 'rollback',
+          candidateId,
+        });
+        summary = `restored prior bytes of ${record.destination}`;
+      } else {
+        await deps.rollbackSkill(record.destination, null, {
+          actor: opts.actor ?? 'rollback',
+          candidateId,
+        });
+        summary = `removed created ${record.destination}`;
       }
-      await deps.rollbackSkill(record.destination, prior, {
-        actor: opts.actor ?? 'rollback',
-        candidateId,
-      });
-      summary = `restored prior bytes of ${record.destination}`;
-    } else {
-      await deps.rollbackSkill(record.destination, null, {
-        actor: opts.actor ?? 'rollback',
-        candidateId,
-      });
-      summary = `removed created ${record.destination}`;
+      break;
     }
-  } else {
-    await deps.expressions.revertExpression(
-      check.candidate.personalityId,
-      record.prevExpressionRef,
-    );
-    summary = `reverted Expression to ${record.prevExpressionRef}`;
+    case 'expression':
+      await deps.expressions.revertExpression(
+        check.candidate.personalityId,
+        record.prevExpressionRef,
+      );
+      summary = `reverted Expression to ${record.prevExpressionRef}`;
+      break;
+    case 'variant':
+      return rollbackVariant(deps, check.candidate, record, opts);
+    case 'lesson':
+      return rollbackLesson(deps, check.candidate, record, opts);
+    default:
+      return assertNever(record, 'promotion record');
   }
 
   const candidate = await updateCandidate(
@@ -572,16 +651,20 @@ async function latestPromotedExpression(
   dataDir: string,
   personalityId: string,
 ): Promise<string | null> {
-  const promoted = await listCandidates(storage, dataDir, {
-    personalityId,
-    kind: 'expression',
-    status: 'promoted',
-  });
+  const promoted = await listCandidates(storage, dataDir, { personalityId, status: 'promoted' });
   let best: { id: string; rev: number; at: string } | null = null;
   for (const c of promoted) {
+    if (c.kind !== 'expression' && c.kind !== 'variant') continue;
     const record = await readPromotionRecord(storage, dataDir, c.id);
-    if (record?.kind !== 'expression') continue;
-    const rev = revisionNumber(record.revisionId);
+    // An Expression revision, or a variant that rewrote SOUL.md (`record.soul`).
+    const revisionId =
+      record?.kind === 'expression'
+        ? record.revisionId
+        : record?.kind === 'variant'
+          ? (record.soul?.revisionId ?? null)
+          : null;
+    if (record === null || revisionId === null) continue;
+    const rev = revisionNumber(revisionId);
     if (!best || rev > best.rev || (rev === best.rev && record.promotedAt > best.at)) {
       best = { id: c.id, rev, at: record.promotedAt };
     }
@@ -624,37 +707,4 @@ function refuseLocked(
     reason: `${id} is locked — unlock it on the Skills page or with \`ethos skills unlock ${id}${flag}\``,
     candidate,
   };
-}
-
-async function refuse(
-  deps: PromoteDeps,
-  candidate: LearningCandidate,
-  code: 'invalid' | 'stale',
-  reason: string,
-  opts: PromoteOptions,
-): Promise<PromoteResult> {
-  const updated = await updateCandidate(
-    deps.storage,
-    deps.dataDir,
-    candidate.id,
-    { status: code, actor: opts.actor, reason },
-    deps.now ?? Date.now,
-  );
-  return { ok: false, code, reason, candidate: updated };
-}
-
-async function writeRecord(
-  storage: Storage,
-  dataDir: string,
-  candidateId: string,
-  record: PromotionRecord,
-): Promise<void> {
-  await storage.writeAtomic(
-    promotionRecordPath(dataDir, candidateId),
-    `${JSON.stringify(record, null, 2)}\n`,
-  );
-}
-
-function withReason(summary: string, reason: string | undefined): string {
-  return reason ? `${summary} — ${reason}` : summary;
 }

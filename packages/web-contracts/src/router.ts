@@ -4,7 +4,10 @@ import { approvals, chat, clarify, onboarding, tools } from './routes/chat-tools
 import { config } from './routes/config';
 import { cron, debug, evolver, skills } from './routes/cron-skills';
 import { a2a, amendments, channels, deliveries, learning, outbox, usage } from './routes/delivery';
+import { desktop } from './routes/desktop';
 import { documents, recipes } from './routes/docs-recipes';
+import { evolution } from './routes/evolution';
+import { experience } from './routes/experience';
 import { constitution, initiatives } from './routes/initiatives';
 import { apiKeys, credentials, keys, namedSecrets, toolSettings } from './routes/keys';
 import { batch, evalNs, kanban, memory, mesh, teams } from './routes/memory-lab';
@@ -21,6 +24,7 @@ import {
 } from './routes/ops';
 import { personalities } from './routes/personalities';
 import { mcp, platforms, plugins } from './routes/platforms-plugins-mcp';
+import { sandboxes } from './routes/sandboxes';
 import { activity, sessions } from './routes/sessions-activity';
 import { shares } from './routes/shares';
 import { voice } from './routes/voice';
@@ -38,7 +42,30 @@ export type {
   BackupStoreRow,
   ExecutionProbeResult,
   ExecutionProbeState,
+  SandboxProviderEntry,
 } from './routes/backup-execution';
+export {
+  defaultSandboxProxyPrefix,
+  pluginFieldSpec,
+  SandboxActivityBufferLines,
+  SandboxBounds,
+  SandboxDomainRegex,
+  SandboxEnvNameRegex,
+  SandboxMaxCostUsd,
+  type SandboxProviderFieldKind,
+  type SandboxProviderFieldSpec,
+  SandboxProviderFields,
+  SandboxProxyDefaultHeader,
+  SandboxProxyMaxHosts,
+  SandboxProxyMaxPrefix,
+  SandboxProxyRefusedHeaders,
+  SandboxSeedDepth,
+  SandboxWorkloadKinds,
+  sandboxProviderFieldValueError,
+  sandboxProxyHeaderError,
+  sandboxProxyHostError,
+  sandboxProxyPrefixError,
+} from './routes/config-sandbox';
 export { type KeyBlobDetails, KeyBlobDetailsSchema } from './routes/keys';
 export {
   type DecisionProviderType,
@@ -98,6 +125,21 @@ export {
   type ModelRegistryWriteResult,
 } from './routes/models';
 export type { DockerAbsentWire, ExecutionPostureWire } from './routes/personalities';
+export {
+  SandboxPricingSchema,
+  SandboxProbeSchema,
+  type SandboxSettingField,
+  SandboxSettingFieldSchema,
+} from './routes/sandbox-provider-schemas';
+export {
+  type SandboxActivityEvent,
+  SandboxActivityEventSchema,
+  SandboxActivityKinds,
+  type SandboxesOutputs,
+  type SandboxInspectResult,
+  type SandboxListEntry,
+  type SandboxWorkspaceDetail,
+} from './routes/sandboxes';
 export type { ActivityHistoryItemWire, ContextAnatomyWire } from './routes/sessions-activity';
 export {
   type CallDetail,
@@ -154,6 +196,7 @@ export const contract = {
   models,
   modelRegistry,
   decisions,
+  desktop,
   dashboards,
   admin,
   context,
@@ -166,6 +209,7 @@ export const contract = {
   usage,
   outbox,
   learning,
+  experience,
   amendments,
   channels,
   a2a,
@@ -178,10 +222,12 @@ export const contract = {
   catalog,
   backup,
   execution,
+  sandboxes,
   shares,
   initiatives,
   constitution,
   worlds,
+  evolution,
 };
 
 export type Contract = typeof contract;

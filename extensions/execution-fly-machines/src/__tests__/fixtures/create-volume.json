@@ -1,0 +1,23 @@
+{
+  "_note": "Hand-written from docs.fly.io/machines/api and its OpenAPI spec; not captured from live traffic (live capture is Task 2.5 Step 4).",
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/ethos-sandboxes/volumes",
+    "body": {
+      "name": "<any>",
+      "size_gb": 5,
+      "require_unique_zone": false
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "vol_abc123",
+      "name": "ethos_x",
+      "state": "created",
+      "size_gb": 5,
+      "region": "iad",
+      "attached_machine_id": null
+    }
+  }
+}

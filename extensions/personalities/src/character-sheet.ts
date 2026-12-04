@@ -20,6 +20,7 @@ import {
   publishingLine,
   toolsetLines,
 } from './permission-surface';
+import { remotePostureLines } from './posture-remote-lines';
 import { normalizeWorkdir } from './workdirs';
 import { WORLD_GUARANTEE_ROWS } from './world-guarantees';
 
@@ -365,6 +366,7 @@ const POSTURE_LABEL: Record<ExecutionPosture['backend'], string> = {
   docker: 'docker (sandboxed)',
   local: 'local (un-sandboxed — runs in this process)',
   ssh: 'ssh (remote host)',
+  sandbox: 'sandbox (cloud workspace)',
   none: 'none (no execution backend)',
 };
 
@@ -456,32 +458,8 @@ function executionSection(config: PersonalityConfig, exec: CharacterSheetExecuti
     );
   }
 
-  // ssh relabel (A3) — remote-host trust, NOT mount-confinement.
-  if (posture.backend === 'ssh') {
-    lines.push('- Note (A3): ssh = remote-host trust — NOT mount-confined.');
-    if (posture.sshTarget) {
-      // Exactly what the operator configured — `formatSshTarget` prints no
-      // guessed user or port, so the sheet never shows a value they never set.
-      lines.push(`- ssh target: ${posture.sshTarget}`);
-      // D4 — the honest cost of remoting `terminal` while file tools stay local.
-      // Stated plainly: there is no remote path floor, so this is an
-      // unrestricted shell on another machine.
-      lines.push(
-        '- Note (D4): file tools operate on THIS host; terminal runs on the remote',
-        '  target with NO path floor — an unrestricted shell on another machine.',
-      );
-    } else if (!posture.sshRefused) {
-      // A target IS configured (an unconfigured one always carries a refusal)
-      // but this surface was not handed its address. Say that, rather than let
-      // the missing line read as "no target".
-      lines.push('- ssh target: (configured, but this surface was not given the address)');
-    }
-    // The refusal wording comes from the resolver, verbatim — one explanation,
-    // one source, so the sheet cannot drift from the reason exec tools refused.
-    if (posture.sshRefused) {
-      lines.push(`- ${posture.sshRefused.message}`);
-    }
-  }
+  lines.push(...remotePostureLines(posture));
+  if (posture.sandboxNotRouted) lines.push(`- Sandbox:    ${posture.sandboxNotRouted.message}`);
 
   // #7 macOS caveat — docker on macOS is best-effort, not a hard boundary.
   if (posture.backend === 'docker' && platform === 'darwin') {
@@ -829,6 +807,9 @@ function guaranteeRows(
         // reads as a machine the agent is running on.
         execution.posture.sshRefused
           ? `remote requirement unmet (${execution.posture.sshRefused.reason}) — exec tools unavailable`
+          : '',
+        execution.posture.sandboxRefused
+          ? `sandbox refused (${execution.posture.sandboxRefused.reason}) — exec tools unavailable`
           : '',
         execution.posture.hostFallback
           ? `host fallback: ${execution.posture.hostFallback.reason}`

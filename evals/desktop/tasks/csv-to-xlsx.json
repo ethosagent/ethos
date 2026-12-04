@@ -1,0 +1,34 @@
+{
+  "id": "csv-to-xlsx",
+  "instruction": "Open ~/Inbox/inventory.csv in the spreadsheet application (accept the default import settings) and save it as an Excel workbook at ~/Outbox/inventory.xlsx.",
+  "variant": "office",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/inventory.csv",
+      "dest": "Inbox/inventory.csv"
+    },
+    {
+      "type": "launch",
+      "argv": ["libreoffice", "--calc", "/home/ethos/Inbox/inventory.csv"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "xlsx_cell",
+      "path": "Outbox/inventory.xlsx",
+      "cell": "A4",
+      "equals": "washer"
+    },
+    {
+      "type": "xlsx_cell",
+      "path": "Outbox/inventory.xlsx",
+      "cell": "B4",
+      "equals": 42
+    }
+  ],
+  "maxSteps": 50,
+  "timeoutS": 900,
+  "tags": ["office", "calc"]
+}

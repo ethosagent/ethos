@@ -147,6 +147,9 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       // the kill switch. Per-personality settings live on the personality's
       // Initiatives tab.
       section('initiatives', 'initiatives'),
+      // Harness evolution: the search budget and held-out gate. Per-personality opt-in lives on the
+      // personality editor's Learning tab, not here.
+      section('evolution', 'Evolution'),
     ],
   },
   {
@@ -236,7 +239,15 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
     advanced: true,
     label: 'Execution',
     group: 'Machine',
-    sections: [section('status', 'status'), section('remote-target', 'remote target')],
+    sections: [
+      section('status', 'status'),
+      section('remote-target', 'remote target'),
+      // The computer-use desktop container (plan 08 §Config surfaces). Not the
+      // Desktop category below, which is the Ethos desktop shell.
+      section('desktop', 'desktop'),
+      // Cloud sandbox providers and their policy (plan 08-sandbox-providers Task 0.10).
+      section('sandbox', 'sandbox'),
+    ],
   },
   {
     // Local archives of `~/.ethos`, and the identity-only restore

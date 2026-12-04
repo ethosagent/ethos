@@ -28,7 +28,7 @@ contract. ARCHITECTURE.md §VI classifies "adding a new contract type" as a
 **Structural** amendment: it needs unanimous maintainer agreement, an RFC, a
 validator update in the same PR, and a migration note for non-compliant code.
 The plan behind it is `plan/phases/world-model.md` (Task 0.1). The companion
-decision record is [ADR 0012](../../../decisions/0012-world-graph-contract.md).
+decision record is [ADR 0012](https://github.com/ethosagent/ethos/blob/main/docs/decisions/0012-world-graph-contract.md).
 
 **Status: proposed.** No contract code merges until the maintainers approve
 this RFC unanimously. Task 1.1, which creates `packages/types/src/world-graph.ts`
@@ -198,7 +198,7 @@ backend declare what it lacks without a method change.
 
 ## See also
 
-- [ADR 0012: World graph contract](../../../decisions/0012-world-graph-contract.md):
+- [ADR 0012: World graph contract](https://github.com/ethosagent/ethos/blob/main/docs/decisions/0012-world-graph-contract.md):
   the decision record, with the deny-list and write-floor entries.
 - [Why is a decision provider a new contract type?](decision-provider-governance.md):
   the previous RFC for a new contract type, and this page's model.

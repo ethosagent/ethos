@@ -15,13 +15,13 @@ Most AIs try to be good at everything. Ethos gives you a team — each one reall
 
 You wouldn't hire one person to be your engineer and your researcher. Why pretend an AI can? Build your own personality with Ethos.
 
-Five ship by default — pick one, or build your own:
-
-- **engineer** — writes working code; tests what ships; refuses to pad.
-- **researcher** — finds primary sources; flags uncertainty; shows the reasoning.
-- **reviewer** — finds real problems; separates blocking from suggestion; does not soften.
-- **coach** — asks one question at a time; helps you think, not for you.
-- **operator** — dry-runs before destructive action; confirms; documents what happened.
+Six ship by default — pick one, or build your own:
+- **engineer** — terse, code-first; writes working code immediately and explains only what isn't obvious.
+- **researcher** — methodical; prioritises primary sources, flags uncertainty, shows its reasoning.
+- **reviewer** — critical and evidence-based; raises concerns directly and always explains why something is wrong.
+- **debug** — read-only session inspector; diagnoses tool failures, loops, and context issues.
+- **personality-architect** — designs focused specialist personalities for the framework.
+- **team-architect** — designs and scaffolds teams of specialist personalities with coordination.
 
 Each runs across CLI, Telegram, Discord, Slack, and Email — same identity, same memory, same boundary, every surface. Teams are the other half: named personalities that coordinate through *visible artifacts* — a kanban board, a shared topic file, an audit trail — not behind one chatbot voice. The user can see who decided what.
 

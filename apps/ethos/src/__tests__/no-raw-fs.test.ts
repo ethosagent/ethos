@@ -292,6 +292,18 @@
 //                                a silent loss of pinning from a warning line
 //                                after the command has already run remotely.
 //
+//   extensions/tools-desktop/    Container-side code bundled into the desktop image
+//   src/daemon/desktopd.ts       (plan 08, M1). desktopd runs ONLY inside the desktop
+//                                 container: it touches /home/ethos (Inbox, Outbox,
+//                                 the optional .rec recording dir) and tmpfs there,
+//                                 never `~/.ethos/` and never the host filesystem.
+//                                 Storage scopes to `~/.ethos/`, which does not exist
+//                                 in the container, and the daemon needs lstat to
+//                                 refuse symlinks and `..` in Outbox reads (D16),
+//                                 which Storage cannot express. Bytes cross to the
+//                                 host only over the desktopd channel and are
+//                                 written there through Storage.
+//
 // If you need to add a new exception, document WHY here and in CLAUDE.md before
 // adding it to ALLOWED_PATHS below. The default answer for code on the
 // personality boundary is "use Storage."
@@ -365,6 +377,7 @@ const ALLOWED_FILES = new Set([
   'extensions/platform-callcapture/src/notification.ts',
   'packages/a2a/src/sqlite-task-store.ts',
   'extensions/world-service/src/service-store.ts',
+  'extensions/tools-desktop/src/daemon/desktopd.ts',
 ]);
 
 // Matches any static or dynamic import of node:fs or node:fs/promises.

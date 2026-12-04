@@ -39,6 +39,7 @@ describe('one-shot commands release the loop they built (G4)', () => {
       'bench.ts',
       'chat.ts',
       'cron.ts',
+      'eval-desktop-rig.ts',
       'eval.ts',
       'index.ts',
       'initiatives.ts',

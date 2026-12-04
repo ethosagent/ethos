@@ -24,6 +24,9 @@ import type {
   PluginPageSpec,
   PluginRendererSpec,
   PostTurnEvaluator,
+  SandboxProviderFactory,
+  SandboxProviderOptions,
+  SandboxProviderRegistry,
   SecretsResolver,
   SlashCommandContext,
   Storage,
@@ -42,6 +45,11 @@ import { isValidSecretName } from '@ethosagent/types';
 import { pluginCredentialPrefix, pluginCredentialRef } from './credentials';
 import type { DiagnosticStore } from './diagnostic-store';
 import { PluginMonitorRunner } from './monitor-runner';
+import {
+  qualifyCanonicalPluginName,
+  qualifyPluginName,
+  registerSandboxProvider,
+} from './register-sandbox-provider';
 
 /**
  * Intersect a command's allowedTools with the personality toolset.
@@ -62,12 +70,9 @@ export function intersectToolGrants(
 // ---------------------------------------------------------------------------
 
 /**
- * @deprecated Nothing in the SDK needs `existsSync` any more. `hasSecret` used
- * to stat a credential file through it; credentials now live in the
- * `SecretsResolver` vault and `hasSecret` answers from a primed in-memory set
- * (see `PluginApiImpl.primeSecrets`). Kept because this package is published —
- * removing an exported interface is a break for anyone who imported it. Pass a
- * plain `Storage` instead; `PluginLoaderOptions.credentialStorage` accepts one.
+ * @deprecated Nothing in the SDK needs `existsSync` (credentials live in the vault and
+ * `hasSecret` answers from a primed set, `PluginApiImpl.primeSecrets`). Kept because this
+ * package is published; pass a plain `Storage` (`PluginLoaderOptions.credentialStorage`).
  */
 export interface CredentialStorage extends Storage {
   existsSync(path: string): boolean;
@@ -225,6 +230,13 @@ export interface EthosPluginApi {
    *  their `execution:` posture. HIGHEST-privilege class — runs model-directed
    *  code. Subject to trusted-plugin allowlist in the wiring layer. */
   registerExecutionBackend(name: string, factory: ExecutionBackendFactory): void;
+  /** Register a cloud sandbox provider as `<pluginId>/<name>`; `opts` declares its Settings
+   *  fields and compute rate (plan 08 Tasks 3.4, 3.6). Resolves only once trusted (S14). */
+  registerSandboxProvider(
+    name: string,
+    factory: SandboxProviderFactory,
+    opts?: SandboxProviderOptions,
+  ): void;
 
   /** Register a platform adapter factory. Teams opt in via `channels:` block
    *  in their manifest. */
@@ -355,21 +367,18 @@ export interface PluginRegistries {
    *  that don't expose a registry leave this undefined; calls to
    *  `registerContextEngine` then no-op with a clear error. */
   contextEngines?: ContextEngineRegistry;
-  /** LLM provider registry. Plugins contribute custom providers via
-   *  `registerLLMProvider`. Required in v2 hosts. */
+  /** LLM provider registry (`registerLLMProvider`). Required in v2 hosts. */
   llmProviders: LLMProviderRegistry;
-  /** Memory provider registry. Plugins contribute custom backends via
-   *  `registerMemoryProvider`. Required in v2 hosts. */
+  /** Memory provider registry (`registerMemoryProvider`). Required in v2 hosts. */
   memoryProviders: MemoryProviderRegistry;
   storageBackends?: StorageRegistry;
   executionBackends?: ExecutionBackendRegistry;
+  sandboxProviders?: SandboxProviderRegistry;
   /** Platform adapter registry. Maps adapter names to factories. */
   platformAdapters?: Map<string, PlatformAdapterFactory>;
-  /** Voice STT provider registry. Plugins contribute providers via
-   *  `registerSttProvider`. */
+  /** Voice STT provider registry (`registerSttProvider`). */
   sttProviders?: SttProviderRegistry;
-  /** Voice TTS provider registry. Plugins contribute providers via
-   *  `registerTtsProvider`. */
+  /** Voice TTS provider registry (`registerTtsProvider`). */
   ttsProviders?: TtsProviderRegistry;
   /** v2 — Tool invocation filters. Plugins register filters that can
    *  approve/deny/modify tool calls before execution. */
@@ -453,6 +462,7 @@ export class PluginApiImpl implements EthosPluginApi {
   private readonly registeredMemoryProviders: string[] = [];
   private readonly registeredStorageBackends: string[] = [];
   private readonly registeredExecutionBackends: string[] = [];
+  private readonly registeredSandboxProviders: string[] = [];
   private readonly registeredPlatformAdapters: string[] = [];
   private readonly registeredSttProviders: string[] = [];
   private readonly registeredTtsProviders: string[] = [];
@@ -495,6 +505,8 @@ export class PluginApiImpl implements EthosPluginApi {
     pluginId: string,
     registries: PluginRegistries,
     credentialOpts?: PluginCredentialOptions,
+    /** The plugin's package version, recorded with each sandbox provider it registers. */
+    private readonly pluginVersion?: string,
   ) {
     this.pluginId = pluginId;
     this.registries = registries;
@@ -544,25 +556,13 @@ export class PluginApiImpl implements EthosPluginApi {
   }
 
   registerLLMProvider(name: string, factory: LLMProviderFactory): void {
-    const qualifiedName = name.includes('/') ? name : `${this.pluginId}/${name}`;
-    if (name.includes('/') && !name.startsWith(`${this.pluginId}/`)) {
-      throw new Error(
-        `Plugin "${this.pluginId}" cannot register LLM provider "${name}": ` +
-          `namespaced names must start with the plugin id ("${this.pluginId}/").`,
-      );
-    }
+    const qualifiedName = qualifyPluginName(this.pluginId, 'LLM provider', name);
     this.registries.llmProviders.register(qualifiedName, factory);
     this.registeredLLMProviders.push(qualifiedName);
   }
 
   registerMemoryProvider(name: string, factory: MemoryProviderFactory): void {
-    const qualifiedName = name.includes('/') ? name : `${this.pluginId}/${name}`;
-    if (name.includes('/') && !name.startsWith(`${this.pluginId}/`)) {
-      throw new Error(
-        `Plugin "${this.pluginId}" cannot register memory provider "${name}": ` +
-          `namespaced names must start with the plugin id ("${this.pluginId}/").`,
-      );
-    }
+    const qualifiedName = qualifyPluginName(this.pluginId, 'memory provider', name);
     this.registries.memoryProviders.register(qualifiedName, factory);
     this.registeredMemoryProviders.push(qualifiedName);
   }
@@ -573,13 +573,7 @@ export class PluginApiImpl implements EthosPluginApi {
         `Plugin "${this.pluginId}" called registerPlatformAdapter but the host wiring did not expose an adapter registry.`,
       );
     }
-    const qualifiedName = name.includes('/') ? name : `${this.pluginId}/${name}`;
-    if (name.includes('/') && !name.startsWith(`${this.pluginId}/`)) {
-      throw new Error(
-        `Plugin "${this.pluginId}" cannot register platform adapter "${name}": ` +
-          `namespaced names must start with the plugin id ("${this.pluginId}/").`,
-      );
-    }
+    const qualifiedName = qualifyPluginName(this.pluginId, 'platform adapter', name);
     this.registries.platformAdapters.set(qualifiedName, factory);
     this.registeredPlatformAdapters.push(qualifiedName);
   }
@@ -590,13 +584,7 @@ export class PluginApiImpl implements EthosPluginApi {
         `Plugin "${this.pluginId}" called registerSttProvider but the host wiring did not expose an SttProviderRegistry.`,
       );
     }
-    const qualifiedName = name.includes('/') ? name : `${this.pluginId}/${name}`;
-    if (name.includes('/') && !name.startsWith(`${this.pluginId}/`)) {
-      throw new Error(
-        `Plugin "${this.pluginId}" cannot register STT provider "${name}": ` +
-          `namespaced names must start with the plugin id ("${this.pluginId}/").`,
-      );
-    }
+    const qualifiedName = qualifyPluginName(this.pluginId, 'STT provider', name);
     this.registries.sttProviders.register(qualifiedName, factory);
     this.registeredSttProviders.push(qualifiedName);
   }
@@ -607,13 +595,7 @@ export class PluginApiImpl implements EthosPluginApi {
         `Plugin "${this.pluginId}" called registerTtsProvider but the host wiring did not expose a TtsProviderRegistry.`,
       );
     }
-    const qualifiedName = name.includes('/') ? name : `${this.pluginId}/${name}`;
-    if (name.includes('/') && !name.startsWith(`${this.pluginId}/`)) {
-      throw new Error(
-        `Plugin "${this.pluginId}" cannot register TTS provider "${name}": ` +
-          `namespaced names must start with the plugin id ("${this.pluginId}/").`,
-      );
-    }
+    const qualifiedName = qualifyPluginName(this.pluginId, 'TTS provider', name);
     this.registries.ttsProviders.register(qualifiedName, factory);
     this.registeredTtsProviders.push(qualifiedName);
   }
@@ -624,13 +606,7 @@ export class PluginApiImpl implements EthosPluginApi {
         `Plugin "${this.pluginId}" called registerStorage but the host wiring did not expose a StorageRegistry.`,
       );
     }
-    const qualifiedName = name.includes('/') ? name : `${this.pluginId}/${name}`;
-    if (name.includes('/') && !name.startsWith(`${this.pluginId}/`)) {
-      throw new Error(
-        `Plugin "${this.pluginId}" cannot register storage backend "${name}": ` +
-          `namespaced names must start with the plugin id ("${this.pluginId}/").`,
-      );
-    }
+    const qualifiedName = qualifyPluginName(this.pluginId, 'storage backend', name);
     this.registries.storageBackends.register(qualifiedName, factory);
     this.registeredStorageBackends.push(qualifiedName);
   }
@@ -641,15 +617,15 @@ export class PluginApiImpl implements EthosPluginApi {
         `Plugin "${this.pluginId}" called registerExecutionBackend but the host wiring did not expose an ExecutionBackendRegistry.`,
       );
     }
-    const qualifiedName = name.includes('/') ? name : `${this.pluginId}/${name}`;
-    if (name.includes('/') && !name.startsWith(`${this.pluginId}/`)) {
-      throw new Error(
-        `Plugin "${this.pluginId}" cannot register execution backend "${name}": ` +
-          `namespaced names must start with the plugin id ("${this.pluginId}/").`,
-      );
-    }
+    const qualifiedName = qualifyCanonicalPluginName(this.pluginId, 'execution backend', name);
     this.registries.executionBackends.register(qualifiedName, factory);
     this.registeredExecutionBackends.push(qualifiedName);
+  }
+
+  registerSandboxProvider(name: string, f: SandboxProviderFactory, o?: SandboxProviderOptions) {
+    const at = { pluginId: this.pluginId, version: this.pluginVersion };
+    const qualified = registerSandboxProvider(at, this.registries.sandboxProviders, [name, f, o]);
+    this.registeredSandboxProviders.push(qualified);
   }
 
   registerDocumentExtractor(extractor: import('@ethosagent/types').DocumentExtractor): void {
@@ -1184,6 +1160,9 @@ export class PluginApiImpl implements EthosPluginApi {
     // Execution backends
     for (const name of this.registeredExecutionBackends) {
       this.registries.executionBackends?.unregister(name);
+    }
+    for (const name of this.registeredSandboxProviders) {
+      this.registries.sandboxProviders?.unregister(name);
     }
 
     // Platform adapters (bare Map)

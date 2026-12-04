@@ -2,9 +2,9 @@ import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { withUsageScope } from '@ethosagent/core';
 import type {
+  AcceptanceSpec,
   AgentEvent,
   Goal,
-  GoalAttempt,
   GoalCompletedPayload,
   GoalExhaustedPayload,
   GoalFailedPayload,
@@ -12,13 +12,17 @@ import type {
   GoalStatus,
   GoalStore,
   HookRegistry,
+  Logger,
   SteerSink,
   Verdict,
 } from '@ethosagent/types';
-import { answerSuffix } from '@ethosagent/types';
+import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
+import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
 import { type CheckJudge, type CommandResult, isConverged, judge } from './judge';
-import { buildRetryContext, classifyFailure, type RetryStrategy } from './retry-context';
+import { buildRetryContext, classifyFailure, isPlateau, type RetryStrategy } from './retry-context';
+import { GoalWorkspaceHooks, type GoalWorkspacePort } from './workspace-port';
 
+export * from './ask';
 export {
   type CheckJudge,
   type CheckJudgeInput,
@@ -30,6 +34,7 @@ export {
 } from './judge';
 export { createLLMCheckJudge, type LLMCheckJudgeOptions } from './llm-check-judge';
 export { buildRetryContext, classifyFailure, type RetryStrategy } from './retry-context';
+export * from './workspace-port';
 
 /** Consecutive same-tool failures before the run is treated as a compounding
  *  failure. Mirrors `compoundingErrorRule`'s default threshold in
@@ -89,31 +94,6 @@ const GOAL_PLANNING_DIRECTIVE =
   'phase is planning only. Produce a concise, actionable PLAN in markdown with ' +
   'numbered steps toward the goal, the key assumptions you are making, and the ' +
   'main risks. Output only the plan.';
-
-/** A verdict settled by the no-judge substring fallback (`method: 'substring'`,
- *  set in ./judge). Its score is 0 almost regardless of the work done, so it
- *  says nothing about progress. */
-function usesSubstringFallback(verdict: Verdict): boolean {
-  return verdict.perCriterion.some((c) => c.method === 'substring');
-}
-
-/**
- * Early exhaustion: two consecutive non-improvements. True when the two
- * attempts BEFORE `attemptN` both have a verdict scoring ≥ `verdict` (this
- * attempt's). `attempts` is read after this attempt's verdict was persisted, so
- * it includes the current attempt — excluded here by `n`, never compared with
- * itself. A substring-fallback verdict among the three never counts as a
- * plateau. Pinned by __tests__/plateau.test.ts.
- */
-function isPlateau(attempts: GoalAttempt[], attemptN: number, verdict: Verdict): boolean {
-  if (usesSubstringFallback(verdict)) return false;
-  const prior = attempts.filter((a) => a.n < attemptN).slice(-2);
-  if (prior.length < 2) return false;
-  return prior.every(
-    (a) =>
-      a.verdict !== null && !usesSubstringFallback(a.verdict) && a.verdict.score >= verdict.score,
-  );
-}
 
 /** Minimal in-memory SteerSink — an array-backed FIFO queue. */
 class ArraySteerSink implements SteerSink {
@@ -231,13 +211,22 @@ export interface GoalRunnerConfig {
    * refuses every command check (`NO_EXECUTOR_EVIDENCE` in ./judge).
    */
   execAcceptanceCheck?: AcceptanceCheckExecutor;
+  /** The goal's cloud workspace (plan 08 Task 0.12, ./workspace-port); absent → no calls. */
+  workspace?: GoalWorkspacePort;
+  logger?: Logger;
 }
 
 /** Runs one acceptance-check command on behalf of a goal's personality. */
 export type AcceptanceCheckExecutor = (
   command: string,
-  ctx: { personalityId: string },
+  ctx: { personalityId: string; goalId?: string },
 ) => Promise<CommandResult>;
+
+/** No criteria is judged as an empty spec: the implicit goal check, fail-closed
+ *  (judge.ts IMPLICIT_GOAL_CHECK; __tests__/null-criteria.test.ts). */
+function judgedSpec(goal: Goal): AcceptanceSpec {
+  return goal.acceptanceCriteria ?? { checks: [], rubric: [], threshold: 1 };
+}
 
 /**
  * One run's AbortController, carrying the lease that run holds in the store.
@@ -280,6 +269,7 @@ export class GoalRunner {
   private judgeCheck: CheckJudge | undefined;
   private sleep: (ms: number) => Promise<void>;
   private execAcceptanceCheck: AcceptanceCheckExecutor | undefined;
+  private readonly ws: GoalWorkspaceHooks;
 
   constructor(config: GoalRunnerConfig) {
     this.store = config.store;
@@ -293,6 +283,7 @@ export class GoalRunner {
     this.judgeCheck = config.judgeCheck;
     this.sleep = config.sleepFn ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.execAcceptanceCheck = config.execAcceptanceCheck;
+    this.ws = new GoalWorkspaceHooks(config.workspace, config.logger, this.store);
   }
 
   /**
@@ -317,6 +308,7 @@ export class GoalRunner {
   private claim(goalId: string, run: RunController): void {
     this.store.claimGoal(goalId, run.lease);
     this.ensureHeartbeat();
+    this.ws.prefetch(goalId, run.lease);
   }
 
   private ensureHeartbeat(): void {
@@ -355,7 +347,9 @@ export class GoalRunner {
     extra?: Parameters<GoalStore['updateStatus']>[2],
   ): boolean {
     const lease = run?.lease ?? this.activeRuns.get(goalId)?.lease ?? this.ownerId;
-    return this.store.updateRunStatus(goalId, lease, status, extra);
+    const ok = this.store.updateRunStatus(goalId, lease, status, extra);
+    if (ok) this.ws.statusWritten(goalId, status, extra?.errorText, this.shuttingDown);
+    return ok;
   }
 
   /** Forget `run`'s bookkeeping — only while it is still the goal's current
@@ -458,6 +452,7 @@ export class GoalRunner {
     // `activeRuns` too, or the await below would never resolve.
     for (const controller of this.liveRuns) controller.abort();
     await Promise.all([...this.runs]);
+    await this.ws.settle();
   }
 
   /**
@@ -615,7 +610,7 @@ export class GoalRunner {
               outputTokens: event.outputTokens,
               estimatedCostUsd: event.estimatedCostUsd,
             });
-            if (goal.maxCostUsd != null && costUsd > goal.maxCostUsd) {
+            if (this.ws.overBudget(goal, costUsd)) {
               controller.abort();
             }
             break;
@@ -933,7 +928,7 @@ export class GoalRunner {
                 outputTokens: event.outputTokens,
                 estimatedCostUsd: event.estimatedCostUsd,
               });
-              if (goal.maxCostUsd != null && costUsd > goal.maxCostUsd) {
+              if (this.ws.overBudget(goal, costUsd)) {
                 budgetCapped = true;
                 controller.abort();
               }
@@ -1084,7 +1079,7 @@ export class GoalRunner {
         });
         this.setStatus(controller, goal.id, 'interrupted', {
           outputPartial: accumulated || output,
-          errorText: `Budget limit reached ($${goal.maxCostUsd?.toFixed?.(2) ?? goal.maxCostUsd})`,
+          errorText: this.ws.budgetText(goal, costUsd),
         });
         cleanupInjector?.();
         this.release(goal.id, controller);
@@ -1210,7 +1205,7 @@ export class GoalRunner {
    */
   steer(goalId: string, message: string): boolean {
     const status = this.store.get(goalId)?.status;
-    if (status !== 'running' && status !== 'judging' && status !== 'retrying') return false;
+    if (!status || !GOAL_LIVE_STATUSES.includes(status)) return false;
 
     const formatted = `[USER STEER] ${message}`;
     const sink = this.activeSteerSinks.get(goalId);
@@ -1229,6 +1224,15 @@ export class GoalRunner {
     });
     return true;
   }
+
+  /** Ask a goal through `steer` (./ask); `answer` reads its reply, `askState` the latest question. */
+  ask(goalId: string, text: string): AskResult {
+    return askGoal((id, m) => this.steer(id, m), this.store, goalId, text);
+  }
+  answer(goalId: string, qid: string): string | null {
+    return findAnswer(this.store.getEvents(goalId), qid);
+  }
+  readonly askState = (goalId: string): AskState | null => goalAskState(this.store, goalId);
 
   /**
    * Cancel a goal that is planning, running, judging or retrying — whichever
@@ -1262,6 +1266,7 @@ export class GoalRunner {
     // Only persist a non-empty partial so cancelling early doesn't overwrite with ''.
     // Unconditional on purpose: anyone may cancel, whoever holds the lease.
     this.store.updateStatus(goalId, 'cancelled', outputPartial ? { outputPartial } : undefined);
+    this.ws.parked(goalId, 'cancelled');
     return true;
   }
 
@@ -1304,6 +1309,7 @@ export class GoalRunner {
     const n = latest.n;
     this.activeRuns.set(goalId, controller);
     this.ensureHeartbeat();
+    this.ws.prefetch(goalId, controller.lease);
     const resumeNote = `The goal run was interrupted: ${refreshed.errorText ?? before?.status ?? 'interrupted'}. Review prior progress and continue.`;
     this.track(
       this.detached(() => this.runAttemptLoop(refreshed, controller, n, resumeNote)),
@@ -1326,14 +1332,7 @@ export class GoalRunner {
     const goal = this.store.get(goalId);
     if (!goal) return false;
 
-    const spec = goal.acceptanceCriteria;
-    if (!spec) {
-      if (this.setStatus(run, goalId, 'completed', { outputMd: output, completedAt: Date.now() })) {
-        this.store.appendEvent(goalId, 'done', { attemptN });
-        this.fireGoalCompleted(goal, output, summary);
-      }
-      return true;
-    }
+    const spec = judgedSpec(goal);
 
     this.setStatus(run, goalId, 'judging');
     const exec = this.execAcceptanceCheck;
@@ -1346,7 +1345,7 @@ export class GoalRunner {
           { output, spec, goalText: goal.goalText },
           {
             ...(exec
-              ? { execCommand: (command) => exec(command, { personalityId: goal.personalityId }) }
+              ? { execCommand: (cmd) => exec(cmd, { personalityId: goal.personalityId, goalId }) }
               : {}),
             ...(this.judgeCheck ? { judgeCheck: this.judgeCheck } : {}),
           },
@@ -1402,7 +1401,7 @@ export class GoalRunner {
    * alone. Pinned by __tests__/lease.test.ts.
    */
   recoverOrphans(): void {
-    this.store.interruptStale(this.staleMs);
+    this.ws.interrupted(this.store.interruptStale(this.staleMs));
   }
 
   /**
@@ -1412,8 +1411,7 @@ export class GoalRunner {
     const goal = this.store.get(goalId);
     if (!goal) return null;
 
-    const spec = goal.acceptanceCriteria;
-    if (!spec) return null;
+    const spec = judgedSpec(goal);
 
     const attempts = this.store.getAttempts(goalId);
     const lastAttempt = attempts[attempts.length - 1];

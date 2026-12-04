@@ -59,3 +59,11 @@ export type {
   SkillStats,
   TaskSummary,
 } from './types';
+export {
+  createVariantMutator,
+  type ParsedMutation,
+  parseMutationReply,
+  type VariantMutatorOptions,
+  type VariantMutatorRefusal,
+  type VariantMutatorRefusalCode,
+} from './variant-mutator';

@@ -32,6 +32,7 @@ import type { LearningObservability } from './inbox';
 import { type PromoteDeps, type PromoteResult, promote, type SkillScope } from './promote';
 import { type ReplayCandidateDeps, type ReplayReport, replayCandidate } from './replay';
 import {
+  assertNever,
   type CandidateKind,
   type CandidateVerdict,
   type LearningCandidate,
@@ -75,17 +76,27 @@ export function explainAutoPromotion(
     mode: knobs.approvalMode === 'auto' ? 'auto' : 'review',
     knob: 'evolution_approval_mode',
   } as const;
-  if (kind === 'expression') {
-    return knobs.approvalMode === undefined ? { mode: 'review', knob: null } : byApprovalMode;
+  switch (kind) {
+    case 'variant':
+      // D13: no knob reaches a variant. Pinned by 'R5 variant always needs a human'.
+      return { mode: 'review', knob: null };
+    case 'lesson':
+      // No auto-promotion for lessons until B3/B4 define their gate: always a human.
+      return { mode: 'review', knob: null };
+    case 'expression':
+      return knobs.approvalMode === undefined ? { mode: 'review', knob: null } : byApprovalMode;
+    case 'skill':
+      if (knobs.promotion !== undefined) {
+        return { mode: knobs.promotion, knob: 'skill_evolution.promotion' };
+      }
+      if (knobs.approvalMode !== undefined) return byApprovalMode;
+      if (knobs.globalAutoApprove !== undefined) {
+        return { mode: knobs.globalAutoApprove ? 'auto' : 'review', knob: 'autoApprove' };
+      }
+      return { mode: 'review', knob: null };
+    default:
+      return assertNever(kind, 'candidate kind');
   }
-  if (knobs.promotion !== undefined) {
-    return { mode: knobs.promotion, knob: 'skill_evolution.promotion' };
-  }
-  if (knobs.approvalMode !== undefined) return byApprovalMode;
-  if (knobs.globalAutoApprove !== undefined) {
-    return { mode: knobs.globalAutoApprove ? 'auto' : 'review', knob: 'autoApprove' };
-  }
-  return { mode: 'review', knob: null };
 }
 
 /** `explainAutoPromotion`'s mode alone. */
@@ -102,7 +113,7 @@ export interface AutoPromotionDecision {
   reason: string | null;
 }
 
-/** The three conditions above. Pure. */
+/** The three conditions above, and never for a `variant` (D13). Pure. */
 export function autoPromotionDecision(input: {
   candidate: Pick<LearningCandidate, 'kind' | 'personalityId'>;
   verdict: CandidateVerdict | null;
@@ -110,13 +121,20 @@ export function autoPromotionDecision(input: {
   /** The personality's CURRENT `skill_evolution.scope`. Ignored for an Expression. */
   scope: SkillScope | undefined;
 }): AutoPromotionDecision {
+  if (input.candidate.kind === 'variant') {
+    return { promote: false, reason: 'variant: always needs a human' };
+  }
+  if (input.candidate.kind === 'lesson') {
+    return { promote: false, reason: 'lesson: always needs a human' };
+  }
   if (input.verdict !== 'pass') {
     return { promote: false, reason: `verdict ${input.verdict ?? 'not run'}; needs a human` };
   }
   if (input.mode !== 'auto') {
     return { promote: false, reason: 'approval mode is review; needs a human' };
   }
-  if (input.candidate.kind === 'skill' && input.scope !== 'personality') {
+  const kind: 'skill' | 'expression' = input.candidate.kind;
+  if (kind === 'skill' && input.scope !== 'personality') {
     return {
       promote: false,
       reason: `shared skill: tested on ${input.candidate.personalityId}, visible to every capability-matched personality; needs a human`,
@@ -194,10 +212,25 @@ function autoPromotionReason(
   knob: AutoPromotionKnob,
   scope: SkillScope | undefined,
 ): string {
-  const visibility =
-    candidate.kind === 'expression'
-      ? `an Expression, visible only to ${candidate.personalityId}`
-      : `skill_evolution.scope: ${scope ?? 'shared'}, visible only to ${candidate.personalityId}`;
+  let visibility: string;
+  switch (candidate.kind) {
+    case 'expression':
+      visibility = `an Expression, visible only to ${candidate.personalityId}`;
+      break;
+    case 'skill':
+      visibility = `skill_evolution.scope: ${scope ?? 'shared'}, visible only to ${candidate.personalityId}`;
+      break;
+    case 'variant':
+      // Unreachable: `autoPromotionDecision` never promotes a variant.
+      visibility = `a variant for ${candidate.personalityId}`;
+      break;
+    case 'lesson':
+      // Unreachable: `autoPromotionDecision` never promotes a lesson.
+      visibility = `a lesson for ${candidate.personalityId}`;
+      break;
+    default:
+      return assertNever(candidate.kind, 'candidate kind');
+  }
   return `${knob ?? 'no knob'} resolved auto; ${visibility}`;
 }
 
@@ -240,7 +273,7 @@ function recordAutoPromotion(
         replayRunId: report.runId,
         reason,
         knob: resolved.knob,
-        scope: candidate.kind === 'expression' ? null : (resolved.scope ?? null),
+        scope: candidate.kind === 'skill' ? (resolved.scope ?? null) : null,
       },
     });
   } catch {

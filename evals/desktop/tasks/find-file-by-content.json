@@ -1,0 +1,50 @@
+{
+  "id": "find-file-by-content",
+  "instruction": "One of the five memo files in ~/Inbox/search contains the code ZEBRA-7421. Find it and copy only that file, under the same name, into ~/Outbox.",
+  "variant": "base",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/search/memo-1.txt",
+      "dest": "Inbox/search/memo-1.txt"
+    },
+    {
+      "type": "put_file",
+      "src": "fixtures/search/memo-2.txt",
+      "dest": "Inbox/search/memo-2.txt"
+    },
+    {
+      "type": "put_file",
+      "src": "fixtures/search/memo-3.txt",
+      "dest": "Inbox/search/memo-3.txt"
+    },
+    {
+      "type": "put_file",
+      "src": "fixtures/search/memo-4.txt",
+      "dest": "Inbox/search/memo-4.txt"
+    },
+    {
+      "type": "put_file",
+      "src": "fixtures/search/memo-5.txt",
+      "dest": "Inbox/search/memo-5.txt"
+    },
+    {
+      "type": "launch",
+      "argv": ["pcmanfm", "/home/ethos/Inbox/search"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "exec_exit0",
+      "argv": ["grep", "-q", "ZEBRA-7421", "/home/ethos/Outbox/memo-3.txt"]
+    },
+    {
+      "type": "exec_exit0",
+      "argv": ["test", "!", "-e", "/home/ethos/Outbox/memo-1.txt"]
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 600,
+  "tags": ["text-files", "file-manager", "search"]
+}

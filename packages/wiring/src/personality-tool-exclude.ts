@@ -1,6 +1,7 @@
 import { decisionToolEnabled, type ResolvedDecisionsConfig } from '@ethosagent/config';
 import { INITIATIVE_CHAT_TOOLS } from '@ethosagent/initiative-runner';
 import { PROPOSE_SELF_AMENDMENT_TOOL } from '@ethosagent/tools-personality-design';
+import { SANDBOX_INSPECT_TOOL } from '@ethosagent/tools-sandbox';
 import { WORLD_TOOL_NAMES } from '@ethosagent/tools-world';
 import type { PersonalityConfig } from '@ethosagent/types';
 import type { InitiativeEnablement } from './initiatives';
@@ -22,6 +23,8 @@ const INITIATIVE_CHAT_RECALL_TOOLS = ['initiative_list', 'initiative_search', 'i
  *     prefix — would change the day the tool was registered. The execute-time
  *     gate is the same list (`executeParallel`'s `excludeTools`). Pinned by
  *     packages/wiring/src/__tests__/amendment-exclude.test.ts;
+ *   - plan 08 Task 1.5.2 — `sandbox_inspect` is visible only to a personality whose toolset lists
+ *     it. Pinned by packages/wiring/src/__tests__/sandbox-inspect.test.ts;
  *   - plan laptop-tool-node D18 — with `nodes.enabled`, the `node_*` tools are visible only to a
  *     personality whose toolset lists them (`opts.nodeTools`). Pinned by
  *     packages/wiring/src/__tests__/compose-tools-node.test.ts;
@@ -40,6 +43,7 @@ export function buildPersonalityToolExclude(
   return (person) => [
     ...(decisions && !decisionToolEnabled(person.decisions, decisions) ? ['decide'] : []),
     ...(person.toolset?.includes(PROPOSE_SELF_AMENDMENT_TOOL) ? [] : [PROPOSE_SELF_AMENDMENT_TOOL]),
+    ...(person.toolset?.includes(SANDBOX_INSPECT_TOOL) ? [] : [SANDBOX_INSPECT_TOOL]),
     ...(opts?.nodeTools ?? []).filter((n) => !person.toolset?.includes(n)),
     ...(opts?.initiatives && !opts.initiatives.isEnabled(person.id)
       ? [...INITIATIVE_CHAT_TOOLS, ...INITIATIVE_CHAT_RECALL_TOOLS]

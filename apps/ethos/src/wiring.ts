@@ -25,6 +25,7 @@ import type { LLMProvider, SecretsResolver, Storage, TeamManifest } from '@ethos
 import { RETENTION_DEFAULTS } from '@ethosagent/types';
 import {
   type CreateAgentLoopResult,
+  devSandboxProvidersFromEnv,
   EthosObservability,
   FunnelTracker,
   type InstallScanInput,
@@ -42,6 +43,7 @@ import { cliToolsetsRefusal } from './cli-overrides';
 import { setObservabilityService } from './error-log';
 import { logger } from './logger';
 import { getProcessPluginHostPool, resolvePluginHostChildEntry } from './plugin-host-pool';
+import { sandboxTransitionsSource, trackProcessSandbox } from './sandbox-suspend';
 import type { EthosLoopOptions } from './wiring-loop-options';
 
 // CLI-side adapter over @ethosagent/wiring. Resolves the rotation pool, data
@@ -464,6 +466,9 @@ export function buildServeBusySources(deps: {
     });
   }
 
+  // Plan 08: always registered; with no sandbox runtime it reports idle.
+  sources.push(sandboxTransitionsSource());
+
   const acpServer = deps.acpServer;
   if (acpServer) {
     sources.push({
@@ -541,7 +546,7 @@ export async function createLLM(
  * config a production loop is, or the baseline arm measures a different agent
  * from the one the candidate would change.
  */
-async function wiringConfigFor(
+export async function wiringConfigFor(
   config: EthosConfig &
     Pick<WiringConfig, 'teamName' | 'role' | 'coordinatorId' | 'postmortems' | 'trustPolicy'>,
 ): Promise<WiringConfig> {
@@ -570,6 +575,7 @@ async function wiringConfigFor(
     ...(config.web?.search_backend ? { webSearchBackend: config.web.search_backend } : {}),
     ...(config.web?.searxng?.url ? { searxngUrl: config.web.searxng.url } : {}),
     ...(config.browser ? { browser: config.browser } : {}),
+    ...(config.desktop ? { desktop: config.desktop } : {}),
     ...(config.postmortems !== undefined ? { postmortems: config.postmortems } : {}),
     ...(config.trustPolicy !== undefined ? { trustPolicy: config.trustPolicy } : {}),
     ...(config.background ? { background: config.background } : {}),
@@ -668,6 +674,8 @@ export async function createAgentLoop(
     ...(lentPluginHostPool ? { pluginHostPool: lentPluginHostPool } : {}),
     ...(pluginHostChildEntry ? { pluginHostChildEntry } : {}),
     workingDir: opts.workingDir ?? process.cwd(),
+    // Plan 08 S5: the dev-only `fake` sandbox provider, only under ETHOS_SANDBOX_FAKE=1.
+    devSandboxProviders: devSandboxProvidersFromEnv(process.env),
     profile: opts.profile ?? 'cli',
     logger,
     meshRegistryPath: opts.meshRegistryPath,
@@ -686,7 +694,13 @@ export async function createAgentLoop(
     ...(opts.outbox ? { outbox: opts.outbox } : {}),
     ...(opts.disablePostTurnLearning === true ? { disablePostTurnLearning: true } : {}),
   });
-
+  // The suspend hook and the busy source see this loop's sandboxes until it is disposed.
+  const release = trackProcessSandbox(result.sandbox);
+  const dispose = result.dispose;
+  result.dispose = async () => {
+    release();
+    await dispose();
+  };
   return result;
 }
 
@@ -920,6 +934,8 @@ export interface ActiveLoop {
   usageMeter: import('@ethosagent/wiring').CreateAgentLoopResult['usageMeter'];
   /** The loop's ONE world runtime services (`CreateAgentLoopResult.worlds`): absent unless `world.enabled`, and on a team loop. */
   worlds?: import('@ethosagent/wiring').CreateAgentLoopResult['worlds'];
+  /** The loop's desktop view registry (`CreateAgentLoopResult.desktopViews`): absent unless `desktop.enabled`, and on a team loop. */
+  desktopViews?: import('@ethosagent/wiring').CreateAgentLoopResult['desktopViews'];
 }
 
 export async function resolveActiveLoop(
@@ -982,6 +998,7 @@ export async function resolveActiveLoop(
     executionPostureFor: result.executionPostureFor,
     usageMeter: result.usageMeter,
     ...(result.worlds ? { worlds: result.worlds } : {}),
+    ...(result.desktopViews ? { desktopViews: result.desktopViews } : {}),
     ...(result.approverDecision ? { approverDecision: result.approverDecision } : {}),
   };
 }

@@ -152,6 +152,12 @@ export function createApprovalDangerPredicate(
   opts: CreateApprovalDangerPredicateOptions,
 ): DangerPredicate {
   const activeBySession = new Map<string, string>();
+  const riskClassifiers = opts.hooks.flatMap((h) => REGISTERED_RISK_CLASSIFIERS.get(h) ?? []);
+  const approvalLookups = opts.hooks.flatMap((h) => {
+    const lookup = REGISTERED_APPROVAL_LOOKUPS.get(h);
+    return lookup ? [lookup] : [];
+  });
+  const requiresApproval = (name: string): boolean => approvalLookups.some((has) => has(name));
 
   for (const hooks of opts.hooks) {
     hooks.registerVoid('session_start', async (payload) => {
@@ -178,6 +184,8 @@ export function createApprovalDangerPredicate(
   const predicate = withSpokenConfirmation(
     createDangerPredicate({
       ...(opts.alwaysAsk ? { alwaysAsk: opts.alwaysAsk } : {}),
+      requiresApproval,
+      ...(riskClassifiers.length > 0 ? { riskClassifiers } : {}),
       ...(opts.allowAutoApproveDangerousTools === true
         ? { allowAutoApproveDangerousTools: true }
         : {}),
@@ -261,4 +269,41 @@ export function firstRefusal(
     }
     return null;
   };
+}
+
+/**
+ * Per-call risk classifiers (plan 08 D13), keyed by the loop's hook registry. `composeAllTools`
+ * registers the desktop classifier on the registry of the loop it builds, and every approval surface
+ * (web, CLI, Slack, Telegram, unattended) builds its predicate over that same registry, so they all
+ * pick it up here without each host forwarding it. A WeakMap: it lives and dies with the registry.
+ * Pinned by packages/wiring/src/__tests__/approval-seams.test.ts.
+ */
+const REGISTERED_RISK_CLASSIFIERS = new WeakMap<HookRegistry, DangerPredicate[]>();
+
+export function registerRiskClassifiers(
+  hooks: HookRegistry,
+  classifiers: ReadonlyArray<DangerPredicate>,
+): void {
+  REGISTERED_RISK_CLASSIFIERS.set(hooks, [
+    ...(REGISTERED_RISK_CLASSIFIERS.get(hooks) ?? []),
+    ...classifiers,
+  ]);
+}
+
+/**
+ * `Tool.requiresApproval` lookups (basis-existing-issues D2), keyed by the
+ * loop's hook registry like {@link registerRiskClassifiers}. `buildInfrastructure`
+ * registers one over the loop's tool registry, so every approval surface that
+ * builds its predicate over that registry flags a `requiresApproval` tool
+ * without each host forwarding the registry. The lookup is live: a tool
+ * registered later (a plugin) is seen. Pinned by
+ * approval-seams.entry-points.test.ts.
+ */
+const REGISTERED_APPROVAL_LOOKUPS = new WeakMap<HookRegistry, (toolName: string) => boolean>();
+
+export function registerToolApprovalLookup(
+  hooks: HookRegistry,
+  requiresApproval: (toolName: string) => boolean,
+): void {
+  REGISTERED_APPROVAL_LOOKUPS.set(hooks, requiresApproval);
 }

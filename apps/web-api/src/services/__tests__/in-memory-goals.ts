@@ -123,6 +123,7 @@ export function recordingExecutor(opts: { canExecute: boolean }): GoalExecutor &
       started.push(goalId);
     },
     steer: () => true,
+    ask: () => ({ ok: true, qid: 'q_test' }),
     cancel: () => true,
     resume: async () => true,
   };

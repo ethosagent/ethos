@@ -1,0 +1,64 @@
+{
+  "_note": "Hand-written from docs.fly.io/machines/api and its OpenAPI spec; not captured from live traffic (live capture is Task 2.5 Step 4).",
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/ethos-sandboxes/machines",
+    "body": {
+      "name": "<any>",
+      "config": {
+        "image": "docker.io/library/ubuntu:24.04",
+        "guest": {
+          "cpu_kind": "shared",
+          "cpus": 1,
+          "memory_mb": 1024
+        },
+        "mounts": [
+          {
+            "volume": "vol_abc123",
+            "path": "/workspace"
+          }
+        ],
+        "metadata": {
+          "ethos.deployment": "d1",
+          "ethos.workspace": "w1"
+        },
+        "init": {
+          "exec": ["/bin/sleep", "inf"]
+        },
+        "restart": {
+          "policy": "no"
+        },
+        "auto_destroy": false
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "148e2e2c1c2358",
+      "name": "ethos-abc",
+      "state": "starting",
+      "region": "iad",
+      "instance_id": "01J0INSTANCE0000000000000A",
+      "created_at": "2026-11-29T10:00:00Z",
+      "config": {
+        "image": "docker.io/library/ubuntu:24.04",
+        "metadata": {
+          "ethos.deployment": "d1",
+          "ethos.workspace": "w1"
+        },
+        "guest": {
+          "cpu_kind": "shared",
+          "cpus": 1,
+          "memory_mb": 1024
+        },
+        "mounts": [
+          {
+            "volume": "vol_abc123",
+            "path": "/workspace"
+          }
+        ]
+      }
+    }
+  }
+}

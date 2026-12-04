@@ -29,6 +29,7 @@ import {
 import { routeTurnModel } from '../model-route';
 import { rejectCutOffToolCalls } from '../output-cap';
 import { isContextOverflowError } from '../overflow';
+import { hookMessages } from '../result-images';
 import type { TierEscalationRef } from '../tier-escalation';
 import { composeDefinitions, type ToolLoadingState } from '../tool-loading';
 import type { WatcherTap } from '../turn-context';
@@ -263,7 +264,7 @@ export async function* streamStep(
       turnNumber: ctx.turnCount,
       requestId,
       ...(includeContent
-        ? { system: ctx.systemPrompt, tools: toolDefs, messages: ctx.llmMessages }
+        ? { system: ctx.systemPrompt, tools: toolDefs, messages: hookMessages(ctx.llmMessages) }
         : {}),
     },
     ctx.allowedPlugins,
@@ -683,7 +684,7 @@ export async function* streamStep(
       finishReason: llmFinishReason,
       durationMs: llmDurationMs,
       ...(includeContent
-        ? { system: ctx.systemPrompt, tools: toolDefs, messages: ctx.llmMessages }
+        ? { system: ctx.systemPrompt, tools: toolDefs, messages: hookMessages(ctx.llmMessages) }
         : {}),
     },
     ctx.allowedPlugins,
@@ -714,7 +715,7 @@ export async function* streamStep(
         ? {
             system: ctx.systemPrompt,
             tools: toolDefs,
-            messages: ctx.llmMessages,
+            messages: hookMessages(ctx.llmMessages),
             responseText: chunkText,
           }
         : {}),

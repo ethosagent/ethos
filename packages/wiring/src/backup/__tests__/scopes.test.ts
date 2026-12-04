@@ -9,6 +9,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, relative } from 'node:path';
+import { EXPERIENCE_DB_RELATIVE } from '@ethosagent/experience';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   classifyPath,
@@ -108,10 +109,24 @@ describe('backup scopes: WAL store drift gate', () => {
     }
   });
 
-  it('resolves the 28 sites to 22 distinct database files', () => {
+  // The WAL_STORES row carries each database (via DATABASE_SCOPES); the live `-wal`/`-shm`
+  // sidecars are excluded by DB_SIDECAR.
+  it('classifies every WAL store database as its scope, sidecars never, each database once', () => {
+    const seen = new Set<string>();
+    for (const row of WAL_STORES) {
+      if (row.scope === null || seen.has(row.database)) continue;
+      seen.add(row.database);
+      expect(classifyPath(row.database).scope, row.database).toBe(row.scope);
+      expect(classifyPath(`${row.database}-wal`).scope, `${row.database}-wal`).toBeNull();
+      expect(classifyPath(`${row.database}-shm`).scope, `${row.database}-shm`).toBeNull();
+    }
+    expect(WAL_STORES.some((s) => s.database === EXPERIENCE_DB_RELATIVE)).toBe(true);
+  });
+
+  it('resolves the 32 sites to 25 distinct database files', () => {
     const files = new Set(WAL_STORES.map((s) => s.database));
-    expect(WAL_STORES.reduce((n, s) => n + s.sites, 0)).toBe(28);
-    expect(files.size).toBe(22);
+    expect(WAL_STORES.reduce((n, s) => n + s.sites, 0)).toBe(32);
+    expect(files.size).toBe(25);
   });
 });
 

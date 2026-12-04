@@ -5,6 +5,9 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AgentEvent, GoalStore } from '@ethosagent/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner } from '../index';
+import { passJudge } from './helpers/judges';
+
+/** Judges every goal met: these tests exercise run mechanics, not the judge. */
 
 // F05 follow-up — ownership lease. `buildAgentLoop` calls `recoverOrphans()`
 // on every loop it builds. Before the lease that interrupted every active goal
@@ -201,6 +204,7 @@ describe('GoalRunner — a heartbeat the store refuses', () => {
 
     let attempts = 0;
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store: flaky,
       heartbeatMs: 10,
       runAttempt: () =>

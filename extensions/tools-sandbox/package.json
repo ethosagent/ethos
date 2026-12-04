@@ -1,0 +1,21 @@
+{
+  "name": "@ethosagent/tools-sandbox",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "sandbox_inspect: a read-only peek at another sandbox workspace through a consumer-declared port (plan 08 Task 1.5.2).",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts",
+      "production": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts"
+  },
+  "dependencies": {
+    "@ethosagent/execution-sandbox": "workspace:*",
+    "@ethosagent/types": "workspace:*"
+  }
+}

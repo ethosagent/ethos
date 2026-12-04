@@ -71,3 +71,37 @@ describe('Gemini inline media parts', () => {
     expect(JSON.stringify(cap.body())).not.toContain('undefined');
   });
 });
+
+describe('Gemini part order with an image after tool results', () => {
+  it('keeps functionResponse parts before the inlineData part (plan 08 Task 2.4)', async () => {
+    const { buildGeminiBody } = await import('../transport');
+    const body = buildGeminiBody(
+      [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 'a', name: 'shot', input: {} },
+            { type: 'tool_use', id: 'b', name: 'click', input: {} },
+          ],
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'a', content: 'ra' },
+            { type: 'tool_result', tool_use_id: 'b', content: 'rb' },
+            { type: 'image', mediaType: 'image/png', data: 'AAAA' },
+          ],
+        },
+      ],
+      [],
+      {},
+    );
+    const contents = body.contents as Array<{ parts: Array<Record<string, unknown>> }>;
+    const parts = contents[1]?.parts ?? [];
+    expect(parts.map((p) => Object.keys(p)[0])).toEqual([
+      'functionResponse',
+      'functionResponse',
+      'inlineData',
+    ]);
+  });
+});

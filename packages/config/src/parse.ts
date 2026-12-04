@@ -13,8 +13,11 @@ import {
 import { buildBrowser, buildMcpConfig, buildToolLoop } from './builders/browser';
 import { buildChannels, createChannelsCollector } from './builders/channels';
 import { buildBackgroundConfig, buildCronConfig } from './builders/cron-background';
+import { buildDesktop, DESKTOP_LINE } from './builders/desktop';
 import { buildWeeklyDigest } from './builders/digest';
-import { buildExecutionConfig } from './builders/execution';
+import { buildEvolutionConfig } from './builders/evolution';
+import { buildExecutionConfig, takeExecutionLine } from './builders/execution';
+import { buildExperienceConfig, experienceNotices } from './builders/experience';
 import {
   buildChannelFilter,
   buildDiscordBackfill,
@@ -23,9 +26,9 @@ import {
   buildIdleWatcher,
   buildKanban,
   buildPauseClockCorrection,
-  buildPauseLifecycleHttp,
   buildRestartLoopGuard,
   IDLE_WATCHER_LINE,
+  resolvePauseLifecycleHttp,
 } from './builders/gateway';
 import { buildLearningReplayConfig } from './builders/learning';
 import {
@@ -43,6 +46,7 @@ import {
   buildWhatsApps,
 } from './builders/platforms';
 import { buildPersonalitiesConfig, buildRetentionConfig } from './builders/retention';
+import { buildSandbox } from './builders/sandbox';
 import { buildShareLinks, SHARE_LINKS_LINE } from './builders/share-links';
 import {
   buildBackupConfig,
@@ -221,6 +225,8 @@ export function parseConfigYaml(src: string): EthosConfig {
   const idleWatcherKv: Record<string, string> = keyUse.track('idleWatcher.', {});
   const shareLinksKv: Record<string, string> = keyUse.track('shareLinks.', {});
   const worldKv: Record<string, string> = keyUse.track('world.', {});
+  // desktop.<field>: <value> — computer-use desktop container (plan 08 Task 3.1).
+  const desktopKv: Record<string, string> = keyUse.track('desktop.', {});
   const nodesKv: Record<string, string> = keyUse.track('nodes.', {}); // laptop tool nodes (D18)
   // Resume-side clock correction — pauseClockCorrection.<field>: <value>.
   const pauseClockCorrectionKv: Record<string, string> = keyUse.track('pauseClockCorrection.', {});
@@ -1009,6 +1015,12 @@ export function parseConfigYaml(src: string): EthosConfig {
       kv[`learningReplay.${lrp[1]}`] = parseConfigScalar(lrp[2]);
       continue;
     }
+    // evolution.<field>, evolution.heldout.<field>, experience.<field>: <value>
+    const ev = line.match(/^(evolution|experience)\.(\w+(?:\.\w+)?):\s*(.+)$/);
+    if (ev) {
+      kv[`${ev[1]}.${ev[2]}`] = parseConfigScalar(ev[3]);
+      continue;
+    }
     // toolLoop.<field>: <value>  (hard caps and their soft-warn tiers)
     const tl = line.match(
       /^toolLoop\.(maxToolCallsWarnAt|maxIdenticalToolCallsWarnAt|maxToolCallsPerTurn|maxIdenticalToolCalls):\s*(.+)$/,
@@ -1054,6 +1066,8 @@ export function parseConfigYaml(src: string): EthosConfig {
     if (takeKvLine(line, SHARE_LINKS_LINE, shareLinksKv)) continue;
     // world.<field>: <value>  (world model; default OFF).
     if (takeKvLine(line, WORLD_LINE, worldKv)) continue;
+    // desktop.*: claimed here whole; buildDesktop refuses an unknown field as a parse error.
+    if (takeKvLine(line, DESKTOP_LINE, desktopKv)) continue;
     if (takeKvLine(line, /^nodes\.(enabled):\s*(.+)$/, nodesKv)) continue; // nodes.enabled (default OFF)
     // pauseClockCorrection.<field>: <value>  (resume clock correction; default OFF).
     const pcc = line.match(/^pauseClockCorrection\.(enabled|thresholdMs):\s*(.+)$/);
@@ -1073,34 +1087,15 @@ export function parseConfigYaml(src: string): EthosConfig {
       memoryCharLimitsKv[mcl[1]] = parseConfigScalar(mcl[2]);
       continue;
     }
-    // execution.docker.<cpu|diskMb|image>: <value>  (container caps + sandbox image).
-    const exd = line.match(/^execution\.docker\.(cpu|diskMb|image):\s*(.+)$/);
-    if (exd) {
-      executionDockerKv[exd[1]] = parseConfigScalar(exd[2]);
-      continue;
-    }
-    // execution.allowLocalFallback: <bool>  (S6 / D3 host-fallback opt-in).
-    const exl = line.match(/^execution\.allowLocalFallback:\s*(.+)$/);
-    if (exl) {
-      executionFlagsKv.allowLocalFallback = parseConfigScalar(exl[1]);
-      continue;
-    }
-    // execution.containerized: <bool>  (this deployment is itself the boundary).
-    const exc = line.match(/^execution\.containerized:\s*(.+)$/);
-    if (exc) {
-      executionFlagsKv.containerized = parseConfigScalar(exc[1]);
-      continue;
-    }
-    // execution.ssh.<field>: <value>  (the single remote execution target).
-    // The field list is an alternation, so an unrecognised `execution.ssh.*`
-    // key falls through to the generic `key: value` catch-all below and is
-    // then never read — dropped with a notice, not rejected, like every other
-    // stray key (`ConfigKeyUse.unclaimed`).
-    const exs = line.match(
-      /^execution\.ssh\.(host|user|port|identityFile|knownHostsFile|strictHostKeys|remoteWorkdir):\s*(.+)$/,
-    );
-    if (exs) {
-      executionSshKv[exs[1]] = parseConfigScalar(exs[2]);
+    // execution.docker.*, execution.ssh.* (the single remote target), execution.allowLocalFallback,
+    // execution.containerized, execution.remote and execution.sandbox.* (builders/execution.ts).
+    if (
+      takeExecutionLine(line, {
+        docker: executionDockerKv,
+        ssh: executionSshKv,
+        flags: executionFlagsKv,
+      })
+    ) {
       continue;
     }
     // browser.<field>: <value>  (Playwright budgets + launch posture). The
@@ -1314,8 +1309,10 @@ export function parseConfigYaml(src: string): EthosConfig {
     executionSshKv,
     executionFlagsKv.allowLocalFallback,
     executionFlagsKv.containerized,
+    executionFlagsKv.trustedExecutionPlugins,
   );
   const execution = executionResult.execution;
+  const sandboxResult = buildSandbox(executionFlagsKv);
   const restartLoopGuard = buildRestartLoopGuard(restartLoopGuardKv);
   const discordBackfill = buildDiscordBackfill(discordBackfillKv);
   const discordModeResult = buildDiscordDefaultMode(discordKv);
@@ -1338,22 +1335,7 @@ export function parseConfigYaml(src: string): EthosConfig {
   const world = buildWorld(worldKv, worldWarnings);
   const nodes = buildNodes(nodesKv);
   const pauseClockCorrection = buildPauseClockCorrection(pauseClockCorrectionKv);
-  // ETHOS_ORCHESTRATOR_URL / ETHOS_ORCHESTRATOR_TOKEN win over the yaml value,
-  // same precedence as ETHOS_PUBLIC_URL over webBaseUrl below.
-  const pauseLifecycleHttpBuilt = buildPauseLifecycleHttp(pauseLifecycleHttpKv);
-  const pauseLifecycleHttpUrl = process.env.ETHOS_ORCHESTRATOR_URL ?? pauseLifecycleHttpBuilt?.url;
-  const pauseLifecycleHttpToken =
-    process.env.ETHOS_ORCHESTRATOR_TOKEN ?? pauseLifecycleHttpBuilt?.token;
-  const pauseLifecycleHttp =
-    pauseLifecycleHttpBuilt ||
-    pauseLifecycleHttpUrl !== undefined ||
-    pauseLifecycleHttpToken !== undefined
-      ? {
-          ...pauseLifecycleHttpBuilt,
-          ...(pauseLifecycleHttpUrl !== undefined ? { url: pauseLifecycleHttpUrl } : {}),
-          ...(pauseLifecycleHttpToken !== undefined ? { token: pauseLifecycleHttpToken } : {}),
-        }
-      : undefined;
+  const pauseLifecycleHttp = resolvePauseLifecycleHttp(pauseLifecycleHttpKv);
   // ETHOS_CRON_FIRE_URL wins over the yaml value, same precedence as
   // ETHOS_ORCHESTRATOR_URL over the pauseLifecycle url above. Deliberately NOT
   // derived from ETHOS_PUBLIC_URL (N2): a public URL answers "what is this
@@ -1576,7 +1558,9 @@ export function parseConfigYaml(src: string): EthosConfig {
   // Warnings, never errors: a `decisions.*` line must not stop boot (plan R6).
   const decisionsWarnings: string[] = [];
   const decisions = buildDecisionsConfig(decisionsKv, decisionsWarnings);
+  const desktopResult = buildDesktop(desktopKv);
   const parseErrors = [
+    ...desktopResult.errors,
     ...toolLoadingResult.errors,
     ...groundingResult.errors,
     ...browserResult.errors,
@@ -1680,6 +1664,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     compaction,
     memoryCharLimits,
     execution,
+    executionSandbox: sandboxResult.sandbox,
     callCapture,
     activeContext,
     providers: providers.length > 0 ? providers : undefined,
@@ -1810,6 +1795,8 @@ export function parseConfigYaml(src: string): EthosConfig {
     weeklyDigest: buildWeeklyDigest(kv),
     channelDigest: buildChannelDigestConfig(kv),
     learningReplay: buildLearningReplayConfig(kv),
+    evolution: buildEvolutionConfig(kv),
+    experience: buildExperienceConfig(kv),
     toolLoop: buildToolLoop(toolLoopKv),
     mcp: mcpResult.mcp,
     kanban: buildKanban(kanbanKv),
@@ -1858,6 +1845,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     idleWatcher,
     shareLinks,
     world,
+    desktop: desktopResult.desktop,
     nodes,
     pauseClockCorrection,
     pauseLifecycle: pauseLifecycleHttp ? { http: pauseLifecycleHttp } : undefined,
@@ -1875,6 +1863,7 @@ export function parseConfigYaml(src: string): EthosConfig {
   parseWarningsByConfig.set(config, [
     ...cronDeprecations,
     ...executionResult.warnings,
+    ...sandboxResult.warnings,
     ...auxTimeoutWarnings,
     ...retentionWarnings,
     ...shareLinksWarnings,
@@ -1889,6 +1878,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     ...gatewayWarnings,
     ...channels.warnings,
     ...pluginIsolationResult.warnings,
+    ...experienceNotices(config.experience),
     ...keyUse.notices(),
   ]);
   return config;

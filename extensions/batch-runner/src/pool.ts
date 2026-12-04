@@ -10,7 +10,7 @@ export interface PoolOptions {
 
 const neverAborted = new AbortController().signal;
 
-function sha256CounterRng(seed: string): () => number {
+export function seededRng(seed: string): () => number {
   let counter = 0;
   return () => {
     const hash = createHash('sha256').update(seed).update('\0').update(String(counter++)).digest();
@@ -20,7 +20,7 @@ function sha256CounterRng(seed: string): () => number {
 
 function seededOrder<T>(items: readonly T[], seed: string): readonly T[] {
   const arr = [...items];
-  const rand = sha256CounterRng(seed);
+  const rand = seededRng(seed);
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
     const atI = arr[i];

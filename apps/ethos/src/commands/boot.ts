@@ -121,7 +121,7 @@ import { pruneExpiredSessions } from '../lib/session-retention';
 import { watcherWakeMessage } from '../lib/watcher-wake';
 import { emitReady } from '../logger';
 import { applyPauseCorrections, hasHeartbeatBump } from '../pause-corrections';
-import { createPauseLifecycle } from '../pause-lifecycle';
+import { createSandboxAwarePauseLifecycle } from '../pause-lifecycle';
 import { createPlatformWebhookServer } from '../platform-webhook-server';
 import { closeProcessPluginHostPool, openProcessPluginHostPool } from '../plugin-host-pool';
 import { installProcessGuards } from '../process-guards';
@@ -758,6 +758,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     initiativeEnablement: shared.initiativeRuntime.enablement,
     memoryBundle: shared.memoryBundle,
     ...(shared.worlds ? { worlds: shared.worlds } : {}),
+    ...(shared.desktopViews ? { desktopViews: shared.desktopViews } : {}),
     amendments: shared.amendments,
     jobStore: shared.jobStore,
     jobRunners: shared.jobRunners,
@@ -770,6 +771,8 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     // Settings › Execution probe — the SYSTEM loop's own registry, so the
     // instance it probes is the one that executes (`resolve()` memoises).
     executionBackends: shared.executionBackends,
+    // The SYSTEM loop's live sandbox runtime: web-api borrows it, never composes a second.
+    sandbox: shared.sandbox,
     skillsCatalogDir,
     sttProviders: shared.sttProviders,
     ttsProviders: shared.ttsProviders,
@@ -1293,7 +1296,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
   // ONE per process, shared with the idle watcher below (see `pause-lifecycle.ts`).
   // A `NoopPauseLifecycle` unless the operator enabled `pauseClockCorrection`,
   // in which case it is a started clock-drift detector.
-  const pauseLifecycle = createPauseLifecycle(cfg);
+  const pauseLifecycle = createSandboxAwarePauseLifecycle(cfg);
   const reconciliation = await runBootReconciliation({
     cronEngine: scheduler,
     ...(shared.backgroundExecutor ? { backgroundExecutor: shared.backgroundExecutor } : {}),
@@ -1665,6 +1668,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     created.satelliteSocket.attach(target);
     // Takeover + node lanes: same router, re-attached on a rebind like the two above.
     created.takeoverSocket.attach(target);
+    created.desktopSocket.attach(target);
     created.nodeSocket?.attach(target);
   };
   /** The address ASKED for. Not the same as the one landed on — the ladder may
@@ -1920,6 +1924,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
           created.voiceSocket.close(),
           created.satelliteSocket.close(),
           created.takeoverSocket.close(),
+          created.desktopSocket.close(),
         ]),
       );
       // The ACP listener. `serve.ts` never closes its own, but this profile

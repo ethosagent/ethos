@@ -99,6 +99,7 @@ import { processNodeHub } from '@ethosagent/wiring/nodes';
 import { boundedShutdownStep } from '../lib/bounded-shutdown-step';
 import { DeferredToolRegistry } from '../lib/deferred-tool-registry';
 import { disposeBeforeExit } from '../lib/dispose-before-exit';
+import { closePluginHostsAndEvolution, evolutionHarnessFor } from '../lib/evolution-web';
 import { scrubExpiredIncognito } from '../lib/incognito-retention';
 import { bumpKanbanHeartbeats, KanbanPollLoop, writeRunActivityComments } from '../lib/kanban-poll';
 import { createLateBoundGoals } from '../lib/late-goals';
@@ -109,8 +110,8 @@ import { resolveSkillsCatalogDir } from '../lib/resolve-skills-catalog-dir';
 import { callCaptureWake, runWatcherWakeTurn } from '../lib/watcher-wake';
 import { emitReady } from '../logger';
 import { applyPauseCorrections, hasHeartbeatBump } from '../pause-corrections';
-import { createPauseLifecycle } from '../pause-lifecycle';
-import { closeProcessPluginHostPool, openProcessPluginHostPool } from '../plugin-host-pool';
+import { createSandboxAwarePauseLifecycle } from '../pause-lifecycle';
+import { openProcessPluginHostPool } from '../plugin-host-pool';
 import { installProcessGuards } from '../process-guards';
 import { notifyReady, startWatchdog } from '../sd-notify';
 import { buildVersionInfo } from '../version-info';
@@ -148,6 +149,7 @@ import {
   resolveWebHost,
   resolveWebPort,
 } from './serve-helpers';
+import { attachWebLanes, closeWebLanes } from './serve-lanes';
 import {
   closeListener,
   formatNonLoopbackNotice,
@@ -157,6 +159,7 @@ import {
 } from './serve-listen';
 import {
   buildServeDangerPredicate,
+  buildTeamDangerPredicate,
   SERVE_LOOP_PROFILE,
   type ServeLoopFieldsInput,
   type ServeLoopOptions,
@@ -438,7 +441,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
                 await disposeRealLoop?.();
               },
             ],
-            ['plugin hosts', closeProcessPluginHostPool],
+            ['plugin hosts + evolution harness', closePluginHostsAndEvolution],
             // This process's own sessions.db handles, lent to the web API only.
             [
               'sessions.db',
@@ -528,6 +531,8 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // The loop's world runtime services (plan world-model 7.2). Set on the main-loop branch only: a
   // coordinator-mode team loop does not expose them, so `worlds.*` answers NOT_CONFIGURED there.
   let worlds: import('@ethosagent/wiring').CreateAgentLoopResult['worlds'];
+  // The loop's desktop view registry (plan 08 D18), on the same main-loop branch as `worlds`.
+  let desktopViews: import('@ethosagent/wiring').CreateAgentLoopResult['desktopViews'];
   // The loop's self-amendment service, read-only on the web (D30). Definite
   // assignment, like `memoryBundle`: every branch builds a loop that has one.
   let amendments: import('@ethosagent/wiring').CreateAgentLoopResult['amendments'];
@@ -546,10 +551,11 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // The loop's SkillsInjector — backs `personalities.renderers`. Undefined on
   // the team-coordinator path, where the RPC degrades to no renderers.
   let skillsInjector: import('@ethosagent/skills').SkillsInjector | undefined;
-  // The loop's execution-backend registry — backs the Settings Execution
-  // probe. Undefined on the team-coordinator path, where the probe degrades to
-  // `backend_unresolved` rather than testing a registry this process invented.
+  // The loop's execution-backend registry (the Settings Execution probe) and its live sandbox
+  // runtime (borrowed by web-api, never a second one). Undefined on the team-coordinator path,
+  // where the probe degrades to `backend_unresolved` rather than testing one this process invented.
   let executionBackends: import('@ethosagent/types').ExecutionBackendRegistry | undefined;
+  let sandbox: import('@ethosagent/wiring').SandboxRuntime | undefined;
   // Releases the main loop's runtime (F06) — `cleanup` calls it last, after the
   // web API that borrowed the loop has been disposed.
   let disposeLoop: (() => Promise<void>) | undefined;
@@ -850,7 +856,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     voiceStack = result.voiceStack;
     refreshLoopPersonalities = result.refreshPersonalities;
     skillsInjector = result.skillsInjector;
-    executionBackends = result.executionBackends;
+    ({ executionBackends, sandbox } = result);
     disposeLoop = result.dispose;
   } else if (teamFlag) {
     // Chat UX: `ethos serve --team <name>` → run as the team's coordinator.
@@ -918,6 +924,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     initiativeEnablement = result.initiativeRuntime.enablement;
     memoryBundle = result.memoryBundle;
     worlds = result.worlds;
+    desktopViews = result.desktopViews;
     amendments = result.amendments;
     jobStore = result.jobStore;
     backgroundExecutor = result.backgroundExecutor;
@@ -930,7 +937,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     voiceStack = result.voiceStack;
     refreshLoopPersonalities = result.refreshPersonalities;
     skillsInjector = result.skillsInjector;
-    executionBackends = result.executionBackends;
+    ({ executionBackends, sandbox } = result);
     disposeLoop = result.dispose;
   }
   let titleFn: ((systemPrompt: string, userMessage: string) => Promise<string>) | undefined;
@@ -1376,13 +1383,13 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // ONE loop per team, built as the coordinator. The role gate
   // (`createKanbanRoleGateHook`, extensions/tools-kanban/src/role-gate.ts)
   // resolves the caller PER TURN: the loop stamps the turn's personality on
-  // every `before_tool_call` payload, and `createTeamAgentLoop` hands the
-  // gate the manifest's coordinator id, so a turn is authorised as
-  // `coordinator` iff its personality is the coordinator, else `member`
-  // (plan §9). A member completing its own ticket from the web is therefore
-  // allowed, and a member's turn cannot reach coordinator-only tools. The
-  // coordinator prompt (`before_prompt_build`) keys on the turn's personality
-  // the same way, so member turns do not get it.
+  // every `before_tool_call` payload, and `createTeamAgentLoop` hands the gate
+  // the manifest's coordinator id, so a turn is authorised as `coordinator` iff
+  // its personality is the coordinator, else `member` (plan §9). A member
+  // completing its own ticket from the web is therefore allowed, and a member's
+  // turn cannot reach coordinator-only tools. The coordinator prompt
+  // (`before_prompt_build`) keys on the turn's personality the same way, so
+  // member turns do not get it.
   //
   // Not threaded (same as the `--team` coordinator path above): serve's cron
   // scheduler and watcher manager, so the agent-callable `cron`/`watcher_*`
@@ -1396,10 +1403,9 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
       loop: team.loop,
       refreshPersonalities: team.refreshPersonalities,
       notificationRouter: team.notificationRouter,
-      // A goal for one of this team's personalities runs on THIS pair, the same
-      // way its chat turns run on this loop (web-api `goalsForPersonality`).
+      dangerPredicate: buildTeamDangerPredicate(team, config),
+      // A goal for a team personality runs on THIS pair (web-api `goalsForPersonality`).
       goals: team.goals,
-      // `TeamLoopRegistry.disposeAll` (via the web API's `dispose`) calls it.
       dispose: team.dispose,
     };
   };
@@ -1433,6 +1439,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     memoryBundle,
     ...(initiativeEnablement ? { initiativeEnablement } : {}),
     ...(worlds ? { worlds } : {}),
+    ...(desktopViews ? { desktopViews } : {}),
     amendments,
     jobStore,
     jobRunners,
@@ -1443,6 +1450,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     refreshLoopPersonalities,
     skillsInjector,
     executionBackends,
+    sandbox,
     skillsCatalogDir,
     sttProviders,
     ttsProviders,
@@ -1477,19 +1485,8 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     WEB_PORT_FALLBACK_ATTEMPTS,
     webHost,
   );
-  // Talk-mode's persistent binary lane (`GET /voice/ws`). Same server, same
-  // auth cookie; unattached it simply 404s and the browser uses the batch RPCs.
   shareLinks.host.bind.port = port;
-  created.voiceSocket.attach(server);
-  // The wake-satellite lane (`GET /satellite/ws`). Shares the upgrade router
-  // with the voice lane above, so attach order does not matter and neither
-  // path can swallow the other's upgrade.
-  created.satelliteSocket.attach(server);
-  // The browser-takeover screencast lane (`GET /browser/takeover/ws`). Third
-  // path on the same upgrade router; unattached it never upgrades at all, so
-  // the takeover panel would sit on a socket that only ever errors.
-  created.takeoverSocket.attach(server);
-  created.nodeSocket?.attach(server);
+  attachWebLanes(created, server);
   console.log('');
   const displayHost = webHost === '0.0.0.0' ? 'localhost' : webHost;
   console.log(`ethos web UI listening on http://${displayHost}:${port}`);
@@ -1512,12 +1509,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // may have walked forward on EADDRINUSE.
   const exposureNotice = formatNonLoopbackNotice(webHost, port, config.webBaseUrl);
   if (exposureNotice) console.warn(exposureNotice);
-  webShutdown = () =>
-    Promise.all([
-      created.voiceSocket.close(),
-      created.satelliteSocket.close(),
-      created.takeoverSocket.close(),
-    ]).then(() => closeListener(server));
+  webShutdown = () => closeWebLanes(created).then(() => closeListener(server));
   // F06 — run by `cleanup` once the listener is down. It also takes down the
   // team loops the web API built.
   webDispose = () => created.dispose();
@@ -1534,7 +1526,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // ONE per process (see `pause-lifecycle.ts`): a `NoopPauseLifecycle` unless
   // the operator enabled `pauseClockCorrection`, in which case it is a started
   // clock-drift detector. Declared here so `cleanup` can stop its timer.
-  const pauseLifecycle = createPauseLifecycle(config);
+  const pauseLifecycle = createSandboxAwarePauseLifecycle(config);
 
   // Resume-boundary clock corrections (plan/phases/clock-tolerance-pass.md §3/§4).
   //
@@ -1616,7 +1608,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
         [
           ['web api', webDispose],
           ['agent loop', disposeLoop],
-          ['plugin hosts', closeProcessPluginHostPool],
+          ['plugin hosts + evolution harness', closePluginHostsAndEvolution],
           // This process's own sessions.db handles — last, once nothing that
           // borrowed them (the web API, the ACP server's loop) runs any more.
           [
@@ -2102,6 +2094,7 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     memoryBundle,
     initiativeEnablement,
     worlds,
+    desktopViews,
     amendments,
     jobStore,
     jobRunners,
@@ -2112,6 +2105,7 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     refreshLoopPersonalities,
     skillsInjector,
     executionBackends,
+    sandbox,
     skillsCatalogDir,
     sttProviders,
     ttsProviders,
@@ -2139,12 +2133,11 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     attachmentCache,
     sessionStore: session,
     contextLog,
-    // Drafting an Expression or a SOUL split is operator-initiated spend
-    // (background-usage-accounting §5.4): meter it on the build's meter.
+    // Drafting an Expression or a SOUL split is operator-initiated spend (§5.4): meter it.
+    evolutionHarness: evolutionHarnessFor(config),
     personalitiesLlm: async () =>
       opts.usageMeter.meter(await createLLM(config), 'personality_draft'),
-    // Per-team loops for web chat (D4): a team member's turn runs on its
-    // team's loop, built on demand through this factory.
+    // Per-team loops for web chat (D4): a member's turn runs on its team's loop, built on demand.
     ...(createTeamLoop ? { createTeamLoop } : {}),
     ...(mainLoopTeam ? { mainLoopTeam } : {}),
     // The loop's memory surfaces (F04): editor, Timeline, restore and approve
@@ -2154,6 +2147,10 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     ...(initiativeEnablement ? { initiativeEnablement } : {}),
     // The loop's ONE world runtime, borrowed (never a second); absent unless `world.enabled`.
     ...(worlds ? { worlds } : {}),
+    // The loop's desktop manager, borrowed (plan 08 D18): the live view and `desktop.*` ask the one
+    // lock owner, in THIS process. Absent unless `desktop.enabled`; every lane then refuses with a
+    // sentence. `ethos gateway` hosts no web API, so a desktop it owns stays `session_unavailable`.
+    ...(desktopViews ? { desktopSessions: desktopViews } : {}),
     // Self-amendments, read-only (D30): `amendments.list | get` only.
     amendments,
     identityMap,
@@ -2169,8 +2166,9 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     ...(skillsInjector ? { skillsInjector } : {}),
     // Settings › Execution — the probe reaches the loop's own backend instance
     // through this registry (`resolve()` memoises), so `Test connection` tests
-    // the object remote commands run on.
+    // the object remote commands run on; `sandbox` is the loop's live runtime, borrowed.
     ...(executionBackends ? { executionBackends } : {}),
+    ...(sandbox ? { sandbox } : {}),
     // Lane 6 (D5) — model-fit seam for the `personalities.characterSheet`
     // RPC: the SAME wiring assembler the CLI `personality show` calls, so the
     // two surfaces render one verdict. Cache-first probe (a web read is not a

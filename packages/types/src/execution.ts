@@ -1,6 +1,7 @@
 import type { Constitution } from './constitution';
 import type { PersonalityConfig } from './personality';
 import type { SandboxAttestation } from './sandbox';
+import type { ToolContext } from './tool';
 
 export type ExecChunk =
   | { stream: 'stdout' | 'stderr'; data: string }
@@ -78,6 +79,75 @@ export interface ExecOpts {
    * process when there is no workdir to apply.
    */
   shell?: boolean;
+  /**
+   * Which cloud workspace this command belongs to, from `deriveWorkspaceKey`
+   * (plan 07 D4, plan 08). Read only by `SandboxExecutionBackend`
+   * (`@ethosagent/execution-sandbox`, plan 08 Wave 0); `local`, `docker` and
+   * `ssh` ignore it. Optional, so a plugin backend that never reads it is
+   * unaffected.
+   */
+  workspaceKey?: string;
+}
+
+/**
+ * The workspace a tool call's commands run in (plan 07 D4). In order:
+ *   - `jobId` set → `job:<jobId>` (a background job gets its own box);
+ *   - `rootSessionKey ?? sessionKey` is `goal:<id>:<phase>` with no `:` in
+ *     `<id>` → `goal:<id>`, so the plan phase, every attempt and every child
+ *     a goal delegates to (`delegate_task`) share one box (goal ids are UUIDs,
+ *     so a key with more segments is not a goal key). Lifecycle steps on the
+ *     key are serialised (`KeyLanes.serial`,
+ *     `extensions/execution-sandbox/src/key-lanes.ts`), but concurrent
+ *     children's commands run concurrently in that one box and can overwrite
+ *     each other's files: a limitation, not a guarantee;
+ *   - `sessionKey` starts with `eval:` → kept as the eval runner wrote it;
+ *   - otherwise `session:<rootSessionKey ?? sessionKey>`.
+ * Pure. Pinned by `packages/types/src/__tests__/workspace-key.test.ts`.
+ */
+export function deriveWorkspaceKey(
+  ctx: Pick<ToolContext, 'sessionKey' | 'rootSessionKey' | 'jobId'>,
+): string {
+  if (ctx.jobId) return `job:${ctx.jobId}`;
+  const goal = /^goal:([^:]+):[^:]+$/.exec(ctx.rootSessionKey ?? ctx.sessionKey);
+  if (goal) return `goal:${goal[1]}`;
+  if (ctx.sessionKey.startsWith('eval:')) return ctx.sessionKey;
+  return `session:${ctx.rootSessionKey ?? ctx.sessionKey}`;
+}
+
+/** The workload a workspace key belongs to (plan 08 S8, `execution.sandbox.workloads`). */
+/** Every sandbox workload kind, in `execution.sandbox.workloads`' default order (plan 08 S8). */
+export const SANDBOX_WORKLOAD_KINDS = ['goals', 'evals', 'jobs', 'chat'] as const;
+
+export type SandboxWorkloadKind = (typeof SANDBOX_WORKLOAD_KINDS)[number];
+
+/**
+ * Map a workspace key's prefix to its workload kind; `null` for any other
+ * prefix, which callers refuse rather than guess. Pure. Pinned by
+ * `packages/types/src/__tests__/workload-kind.test.ts`.
+ */
+export function workloadKindOf(key: string): SandboxWorkloadKind | null {
+  if (key.startsWith('goal:')) return 'goals';
+  if (key.startsWith('eval:')) return 'evals';
+  if (key.startsWith('job:')) return 'jobs';
+  if (key.startsWith('session:')) return 'chat';
+  return null;
+}
+
+/**
+ * The eval runner's session (and sandbox workspace) key:
+ * `eval:[<runId>:][<personalityId>:]<taskId>`. The personality is part of the key because a
+ * session's personality is bound at creation; the run id comes first so each run of a case is
+ * its own workspace (plan 08 Task 1.5). Pure; pinned by
+ * `packages/types/src/__tests__/workload-kind.test.ts`.
+ */
+export function evalWorkspaceKey(parts: {
+  runId?: string;
+  personalityId?: string;
+  taskId: string;
+}): string {
+  const run = parts.runId ? `${parts.runId}:` : '';
+  const personality = parts.personalityId ? `${parts.personalityId}:` : '';
+  return `eval:${run}${personality}${parts.taskId}`;
 }
 
 export interface ExecSession {
@@ -112,9 +182,12 @@ export interface ExecutionPosture {
    * `local` — runs in the current process (containerized posture, or explicit
    *   un-sandboxed consent); the host/container is the boundary.
    * `ssh` — runs on a remote host; remote-host trust, NOT mount-confinement.
+   * `sandbox` — runs in a cloud workspace from a sandbox provider (plan 08);
+   *   containment is the provider's, not Ethos's. Produced by the sandbox arm
+   *   of `resolveExecutionPosture` (packages/wiring/src/resolve-execution-posture.ts).
    * `none` — chat-only personality; no execution backend at all.
    */
-  backend: 'docker' | 'local' | 'ssh' | 'none';
+  backend: 'docker' | 'local' | 'ssh' | 'sandbox' | 'none';
   /**
    * What the PERSONALITY required (`execution:` in its `config.yaml`), when it
    * required anything. A requirement is not a transport: `remote` says the work
@@ -188,6 +261,13 @@ export interface ExecutionPosture {
    */
   dockerImageMissing?: { message: string };
   /**
+   * A cloud sandbox is configured but this exec-bearing personality is not routed to it, and its
+   * resolved posture cannot run (`dockerImageMissing`, `dockerAbsent` or `sshRefused`).
+   * `message` names the `execution.sandbox.for.<id>` key that would route it. Display only: set
+   * by `buildExecutionPosture` from `sandboxNotRoutedHint` (packages/wiring/src/resolve-execution-posture.ts).
+   */
+  sandboxNotRouted?: { message: string };
+  /**
    * The deployment's remote execution target (`execution.ssh`), rendered as
    * `user@host:port`, when the posture is `ssh`. Display only — the resolver
    * never dials it. Absent when no `execution.ssh.host` is configured, or when
@@ -214,6 +294,47 @@ export interface ExecutionPosture {
     /** Human-readable refusal, rendered verbatim by the character sheet. */
     message: string;
   };
+  /** The sandbox provider a `sandbox` posture routes to (`e2b`, `<pluginId>/<name>`). */
+  sandboxProvider?: string;
+  /** The region a `sandbox` posture pins, when `execution.sandbox.region` is set. */
+  sandboxRegion?: string;
+  /**
+   * Why a `sandbox` posture will NOT reach a workspace. Present only when
+   * `backend` is `sandbox` and exec tools are refused (`not_available`).
+   * Produced by `sandboxRefusal` in packages/wiring/src/resolve-execution-posture.ts;
+   * pinned by packages/wiring/src/__tests__/sandbox-posture.test.ts.
+   *
+   *   - `unconfigured` — no provider is set for this personality.
+   *   - `provider-unknown` — the named provider is not registered.
+   *   - `credentials-missing` — the provider's credentials are not in the vault.
+   *   - `region-unsupported` — a region is set and the provider cannot pin one.
+   */
+  sandboxRefused?: {
+    reason:
+      | 'unconfigured'
+      | 'provider-unknown'
+      | 'credentials-missing'
+      | 'region-unsupported'
+      /** A `<pluginId>/<name>` provider whose plugin is not in `trustedPlugins` (plan 08 S14). */
+      | 'untrusted-plugin'
+      /** The startup capability probe could not run a box at all (plan 08 S13). */
+      | 'probe-failed'
+      /** A proxied `execution.sandbox.env` binding on a provider that cannot proxy (plan 08 Task 4.1). */
+      | 'credential-proxy-unsupported';
+    /** Human-readable refusal, rendered verbatim by the character sheet. */
+    message: string;
+  };
+  /**
+   * Egress summary for a `sandbox` posture: the mode the personality's
+   * `safety.network` maps to on this provider, and `honoured: false` with a
+   * reason when the provider cannot enforce it and the plan fell back to
+   * blocking (plan 07 D15, plan 08 S9). Display only.
+   */
+  egress?: {
+    mode: 'block' | 'open' | 'allowHosts' | 'allowCidrs';
+    honoured: boolean;
+    reason?: string;
+  };
 }
 
 /**
@@ -237,7 +358,11 @@ export interface DockerAbsentDecision {
 }
 
 export interface ExecutionBackend {
-  readonly name: string; // 'local' | 'docker' | 'ssh'
+  readonly name: string; // 'local' | 'docker' | 'ssh' | 'sandbox' (a sandbox may carry its provider's name)
+  /** True when the exec for this workspace key runs off this host (ssh, a cloud sandbox), so a
+   *  tool never sends it the host cwd. Absent → this host. Per exec: a routing wrapper answers
+   *  for the backend the key routes to (`createWorkloadRoutedBackend`, packages/wiring). */
+  isRemote?(workspaceKey: string | undefined): boolean;
   isAvailable(): Promise<boolean>;
   exec(cmd: string, opts: ExecOpts): AsyncIterable<ExecChunk>;
   spawnSession(personalityId: string): ExecSession;

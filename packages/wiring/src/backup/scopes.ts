@@ -76,9 +76,9 @@ export interface WalStoreRecord {
 }
 
 /**
- * Every WAL store in the repo. 28 pragma sites across 21 modules, resolving to
- * 22 distinct database files — `sessions.db` has FIVE tenants sharing one file
- * and `pairing.db` is opened from two commands.
+ * Every WAL store in the repo. The drift gate in
+ * `__tests__/scopes.test.ts` pins the site and database counts. `sessions.db` has
+ * FIVE tenants sharing one file and `pairing.db` is opened from two commands.
  *
  * Five, not four, and the difference is that tenants are not modules:
  * `extensions/session-sqlite/src/index.ts` holds two of them, which is what its
@@ -167,6 +167,14 @@ export const WAL_STORES: readonly WalStoreRecord[] = [
     reason: 'Fourth tenant of sessions.db — what context each turn was assembled from.',
   },
   {
+    source: 'extensions/session-sqlite/src/desktop-steps.ts',
+    sites: 1,
+    database: 'sessions.db',
+    scope: 'state',
+    reason:
+      "Tenant of sessions.db — the computer-use desktop's step rows (plan 08 D17). The PNG frames under `desktop/recordings/` match no RULES entry, so `classifyPath` leaves them out of every archive (they are kept 14 days).",
+  },
+  {
     source: 'extensions/session-sqlite/src/usage-ledger.ts',
     sites: 1,
     database: 'sessions.db',
@@ -244,6 +252,32 @@ export const WAL_STORES: readonly WalStoreRecord[] = [
     database: 'pairing.db',
     scope: 'state',
     reason: 'Same pairing.db as gateway.ts — one file, two composition roots.',
+  },
+  {
+    source: 'extensions/harness-evolution/src/store.ts',
+    sites: 1,
+    database: 'learning/evolution/archive.db',
+    scope: 'state',
+    reason:
+      'Paid evaluation results and the variant family tree (plan 05, synchronous = FULL). ' +
+      'Re-running the evaluations costs real money and the lineage cannot be rebuilt.',
+  },
+  {
+    source: 'extensions/experience/src/store.ts',
+    sites: 1,
+    database: 'learning/experience.db',
+    scope: 'state',
+    reason: 'Outcome labels, feedback and lesson counters; labels recompute nightly.',
+  },
+  {
+    source: 'extensions/sandbox-ledger/src/index.ts',
+    sites: 1,
+    database: 'sandboxes.db',
+    scope: null,
+    reason:
+      'Live leases on cloud sandbox boxes owned by THIS deployment (plan 08). Restoring the rows ' +
+      'elsewhere makes a second owner of the same remote boxes under the same deployment tag, and ' +
+      'its orphan reaper would destroy or hibernate workspaces the original is still using.',
   },
   {
     source: 'extensions/delivery-ledger/src/index.ts',

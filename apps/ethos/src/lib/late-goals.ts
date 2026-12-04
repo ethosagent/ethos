@@ -42,6 +42,9 @@ export function createLateBoundGoals(): {
         canExecute: () => pair?.executor.canExecute() ?? false,
         startGoal: (goalId) => bound().executor.startGoal(goalId),
         steer: (goalId, message) => pair?.executor.steer(goalId, message) ?? false,
+        ask: (goalId, text) =>
+          pair?.executor.ask?.(goalId, text) ?? { ok: false, reason: 'goal-not-running' },
+        answer: (goalId, qid) => pair?.executor.answer?.(goalId, qid) ?? null,
         cancel: (goalId) => pair?.executor.cancel(goalId) ?? false,
         resume: (goalId) => bound().executor.resume(goalId),
       },

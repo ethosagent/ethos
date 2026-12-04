@@ -1,4 +1,6 @@
 import type { EffectiveConfig } from '@ethosagent/config';
+import type { SandboxWorkloadKind } from '@ethosagent/types';
+import type { EvolutionConfigView } from '@ethosagent/web-contracts';
 import type {
   LogLevelValue,
   RetentionSubkey,
@@ -229,6 +231,8 @@ export interface ConfigGetResult {
     dir: string | null;
   };
   nightlyPass: { enabled: boolean; cron: string };
+  /** `evolution.*` resolved with `EVOLUTION_DEFAULTS` (plan 05 F4). */
+  evolution: EvolutionConfigView;
   weeklyDigest: { enabled: boolean; cron: string; recipients: string[] };
   modelCatalog: { enabled: boolean; url: string | null; ttlHours: number };
   logsRotation: { enabled: boolean; maxBytes: number | null; maxFiles: number | null };
@@ -259,6 +263,73 @@ export interface ConfigGetResult {
     knownHostsFile: string | null;
     strictHostKeys: 'accept-new' | 'yes' | null;
     remoteWorkdir: string | null;
+  };
+  /** `execution.trustedExecutionPlugins`; empty trusts no plugin execution backend. */
+  executionTrust: { trustedExecutionPlugins: string[] };
+  /**
+   * `execution.remote` + `execution.sandbox.*` (plan 08-sandbox-providers Task 0.10). Defaulted
+   * keys are resolved; `snapshotTtlHours`, `provider`, `maxCostUsd`, `region`, `template` are
+   * null when unset. `envPreviews` is a redacted preview per variable name, never a value.
+   */
+  executionSandbox: {
+    remote: 'ssh' | 'sandbox';
+    provider: string | null;
+    for: Record<string, string>;
+    idleMinutes: number;
+    backstopExtraMinutes: number;
+    retainHours: number;
+    snapshotTtlHours: number | null;
+    maxCostUsd: number | null;
+    egressAllow: string[];
+    region: string | null;
+    template: string | null;
+    cpu: number;
+    memoryMb: number;
+    envPreviews: Record<string, string | null>;
+    /** `execution.sandbox.proxy.<NAME>.*` (plan 08 Wave 4), resolved; names and hosts only. */
+    proxy: Record<
+      string,
+      { enabled: boolean; hosts: string[]; header: string; prefix: string; error: string | null }
+    >;
+    /** `execution.sandbox.providers.<name>.<field>`, non-secret fields raw (null = unset). */
+    providers: Record<string, Record<string, string | null>>;
+    /** The secret provider fields as redacted previews (null = unset); never the value. */
+    providerPreviews: Record<string, Record<string, string | null>>;
+    /** `execution.sandbox.workloads`, resolved (default all four kinds). */
+    workloads: SandboxWorkloadKind[];
+    /** Each loaded plugin provider's declared Settings fields (plan 08 Task 3.4). */
+    providerSettings: Record<string, import('@ethosagent/web-contracts').SandboxSettingField[]>;
+    /** `execution.sandbox.trustedPlugins` (plan 08 S14); empty trusts no plugin. */
+    trustedPlugins: string[];
+    /** `execution.sandbox.probe` (plan 08 S13), resolved (default false). */
+    probe: boolean;
+    /** `execution.sandbox.activity.*`, resolved (default 500 lines). */
+    activity: { bufferLines: number };
+    /** `execution.sandbox.seed.*`; `url` null = no seeding; the token only as a preview. */
+    seed: {
+      url: string | null;
+      ref: string;
+      depth: number;
+      tokenSecretPreview: string | null;
+      reuseSnapshot: boolean;
+    };
+  };
+  /** `desktop.*` resolved with `DESKTOP_DEFAULTS`; `image` null = unset. */
+  desktop: {
+    enabled: boolean;
+    native: 'auto' | 'off';
+    image: string | null;
+    variant: 'base' | 'office';
+    resolution: { width: number; height: number };
+    network: 'none' | 'proxy';
+    limits: { memoryMb: number; cpus: number; shmMb: number; pids: number };
+    idleTimeoutMin: number;
+    maxStepsPerRun: number;
+    maxRunMinutes: number;
+    settle: { pollMs: number; maxMs: number };
+    context: { keepScreenshots: number; ceiling: number };
+    takeover: { waitMs: number };
+    recording: { frames: boolean; video: boolean; retainDays: number };
   };
   /** `kanban.*` WIP caps; null = uncapped. */
   kanban: { maxInProgress: number | null; maxInProgressPerProfile: number | null };

@@ -1,0 +1,38 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { generateGuide } from '../generate-guide';
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function repo(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), 'guide-gen-'));
+  dirs.push(root);
+  for (const [rel, text] of Object.entries(files)) {
+    const full = join(root, rel);
+    mkdirSync(join(full, '..'), { recursive: true });
+    writeFileSync(full, text);
+  }
+  return root;
+}
+
+const base = {
+  'docs/content/using/tools.md': '---\ntitle: "Tools"\n---\nBody.\n',
+};
+
+describe('no skeleton mode', () => {
+  it('fails when docs/guide/ is absent', () => {
+    expect(() => generateGuide(repo(base))).toThrow(/docs\/guide\/tour\.yaml/);
+  });
+  it('fails when docs/guide/ exists but tour.yaml does not', () => {
+    const root = repo({
+      ...base,
+      'docs/guide/guide.config.yaml': 'root: { title: E, lead: L. }\nsections: []\n',
+    });
+    expect(() => generateGuide(root)).toThrow(/docs\/guide\/tour\.yaml/);
+  });
+});

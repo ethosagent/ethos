@@ -27,6 +27,7 @@ import { openAiRoutes } from './openai';
 import { openapiRoutes } from './openapi';
 import type { RouteModule } from './route-module';
 import { mcpRpcPath, rpcRoutes } from './rpc';
+import { sandboxSseRoutes } from './sandbox-sse';
 import { setupWhatsAppRoutes } from './setup-whatsapp';
 import { sseRoutes } from './sse';
 import { staticRoutes } from './static';
@@ -132,6 +133,7 @@ export interface ServiceContainer {
   apiKeys: import('../services/api-keys.service').ApiKeysService;
   shares: import('../features/share/service').ShareService;
   worlds: import('../services/worlds.service').WorldsService;
+  experience: import('../services/experience.service').ExperienceService;
   digest: import('../services/digest.service').DigestService;
   /** Browse / delete files under a personality's declared workdir. */
   documents: import('../services/documents.service').DocumentsService;
@@ -146,6 +148,9 @@ export interface ServiceContainer {
   /** Local `~/.ethos` archives: status, create, identity-only restore. */
   backup: import('../services/backup.service').BackupService;
   execution: import('../services/execution.service').ExecutionService;
+  sandboxes: import('../services/sandboxes.service').SandboxesService;
+  /** Live view and take-over of the computer-use desktop (plan 08 Task 6.3). */
+  desktop: import('../services/desktop.service').DesktopService;
   voice?: import('../services/voice.service').VoiceService;
   /** Durable per-conversation voice mode, shared with the gateway's lanes. */
   voiceLaneMode: import('../services/voice-lane-mode.service').VoiceLaneModeService;
@@ -161,6 +166,8 @@ export interface ServiceContainer {
   amendments: import('../services/amendments.service').AmendmentsService;
   /** Initiative engine: settings, constitution block, ledger reads, decisions. */
   initiatives: import('../services/initiatives.service').InitiativesService;
+  /** Harness evolution: `evolution.*`. */
+  evolution: import('../services/evolution.service').EvolutionService;
   /** Connected wake satellites + the pushed routing table. Absent when this
    *  deployment mounts no satellite lane. */
   satellites?: import('../voice/satellite-registry').SatelliteRegistry;
@@ -479,6 +486,8 @@ export function createRoutes(opts: CreateRoutesOptions): Hono {
   app.route('/sse', sseRoutes({ chat: opts.services.chat }));
   app.route('/sse', goalSseRoutes({ goals: opts.services.goals }));
   app.route('/sse', kanbanSseRoutes({ kanban: opts.services.kanban }));
+  // Plan 08 Task 1.5.4: one workspace's live activity (cookie-only: no SCOPE_MAP entry).
+  app.route('/sse', sandboxSseRoutes({ sandboxes: opts.services.sandboxes }));
   if (opts.services.systemBus) {
     app.route('/sse', systemSseRoutes({ systemBus: opts.services.systemBus }));
   }

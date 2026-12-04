@@ -1,4 +1,6 @@
+import { PLUGIN_PROVIDER_NAME_RE, pluginIdError, SANDBOX_SETTING_KEY } from '@ethosagent/types';
 import { z } from 'zod';
+import { EvolutionConfigPatchSchema } from '../schemas';
 import {
   AuxModelUpdateSchema,
   ConfigRecordKeySchema,
@@ -8,6 +10,18 @@ import {
   RetentionSubkeySchema,
   WebhookUpdateSchema,
 } from './_shared';
+import {
+  SandboxBounds as B,
+  SandboxActivityBufferLines,
+  SandboxEnvNameRegex,
+  SandboxMaxCostUsd,
+  SandboxProviderFields,
+  SandboxProxyMaxHosts,
+  SandboxProxyMaxPrefix,
+  SandboxSeedDepth,
+  SandboxWorkloadKinds,
+  sandboxProviderFieldValueError,
+} from './config-sandbox';
 import {
   VoiceBargeInTuningUpdateSchema,
   VoiceBotUpdateSchema,
@@ -19,6 +33,57 @@ import {
   VoiceTrunkCodecSchema,
   VoiceTrunkProviderSchema,
 } from './config-voice';
+
+// Mirrors of `sandboxHostError` in `@ethosagent/config` (web-contracts cannot import it; apps/web-api
+// calls the original as well). Provider names and plugin ids use the packages/types rule config
+// uses (`PLUGIN_PROVIDER_NAME_RE`, `pluginIdError`), so the two refuse alike with the same words.
+// The bounds and the env-name grammar come from ./config-sandbox.
+const SandboxProviderName = z.string().regex(PLUGIN_PROVIDER_NAME_RE);
+/** A canonical plugin id for a trust list; the message names the canonical form of a raw one. */
+const TrustedPluginId = z.string().superRefine((id, ctx) => {
+  const why = pluginIdError(id);
+  if (why) ctx.addIssue({ code: 'custom', message: why });
+});
+const SandboxHost = z
+  .string()
+  .max(253)
+  .regex(
+    /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/,
+  );
+const SandboxEnvName = z.string().regex(SandboxEnvNameRegex);
+// Unknown providers or fields are refused (the strictness a per-provider z.object had), and a
+// value must fit its field's kind (`sandboxProviderFieldValueError`, ./config-sandbox).
+function checkProviderFields(
+  providers: Record<string, Record<string, string | null>>,
+  ctx: z.RefinementCtx,
+): void {
+  for (const [name, fields] of Object.entries(providers)) {
+    // A plugin provider's fields are its own declaration: the key grammar is checked here, the
+    // value against the declared field server-side (apps/web-api `validateExecutionSandbox`).
+    if (name.includes('/')) {
+      if (!SandboxProviderName.safeParse(name).success) {
+        ctx.addIssue({ code: 'custom', path: [name], message: 'is not a provider name' });
+      }
+      for (const field of Object.keys(fields)) {
+        if (!SANDBOX_SETTING_KEY.test(field)) {
+          ctx.addIssue({ code: 'custom', path: [name, field], message: 'is not a setting key' });
+        }
+      }
+      continue;
+    }
+    for (const [field, value] of Object.entries(fields)) {
+      const spec = SandboxProviderFields[name]?.[field];
+      const path = [name, field];
+      if (!spec) ctx.addIssue({ code: 'custom', path, message: 'is not a provider setting' });
+      else if (value !== null && value !== '' && !spec.secret) {
+        const why = sandboxProviderFieldValueError(spec, value);
+        if (why) ctx.addIssue({ code: 'custom', path, message: why });
+      }
+    }
+  }
+}
+const bounded = (b: { min: number; max: number }) => z.number().int().min(b.min).max(b.max);
+const PersonalityIdKey = z.string().regex(/^[A-Za-z0-9][\w-]*$/);
 
 // For the Settings-page additions below, every scalar accepts `null` meaning
 // "delete the config.yaml key and fall back to the built-in default" —
@@ -375,6 +440,8 @@ export const ConfigUpdateInput = z.object({
       cron: z.string().min(1).nullable().optional(),
     })
     .optional(),
+  /** `evolution.*` (plan 05). Per-field merge; null clears one key so its default applies. */
+  evolution: EvolutionConfigPatchSchema.optional(),
   /** `weeklyDigest.*`. Per-field merge; null / empty array clears one key. */
   weeklyDigest: z
     .object({
@@ -455,11 +522,159 @@ export const ConfigUpdateInput = z.object({
       remoteWorkdir: z.string().nullable().optional(),
     })
     .optional(),
+  /**
+   * `execution.trustedExecutionPlugins`: the plugins whose `<pluginId>/<name>` execution backends
+   * may resolve (`guardedExecutionRegistry`, packages/wiring). The whole list; null or empty
+   * trusts none. Built-in backends are always allowed.
+   */
+  executionTrust: z
+    .object({ trustedExecutionPlugins: z.array(TrustedPluginId).max(50).nullable().optional() })
+    .strict()
+    .optional(),
   /** `kanban.*` WIP caps. Per-field merge; null clears one key (uncapped). */
   kanban: z
     .object({
       maxInProgress: z.number().int().min(1).nullable().optional(),
       maxInProgressPerProfile: z.number().int().min(1).nullable().optional(),
+    })
+    .optional(),
+  /**
+   * `desktop.*`. Per-field merge; null clears one key so its default applies
+   * again. Bounds mirror `buildDesktop` in `@ethosagent/config`, which treats a
+   * malformed value as a parse ERROR (fatal at gateway boot), so the server
+   * refuses here rather than writing a file the next start rejects.
+   */
+  desktop: z
+    .object({
+      enabled: z.boolean().nullable().optional(),
+      native: z.enum(['auto', 'off']).nullable().optional(),
+      /** Digest-pinned image ref; the server checks the pin grammar. */
+      image: z.string().nullable().optional(),
+      variant: z.enum(['base', 'office']).nullable().optional(),
+      resolution: z
+        .object({
+          width: z.number().int().min(640).max(1920).nullable().optional(),
+          height: z.number().int().min(480).max(1080).nullable().optional(),
+        })
+        .optional(),
+      network: z.enum(['none', 'proxy']).nullable().optional(),
+      limits: z
+        .object({
+          memoryMb: z.number().int().min(256).max(262_144).nullable().optional(),
+          cpus: z.number().min(0.25).max(128).nullable().optional(),
+          shmMb: z.number().int().min(64).max(65_536).nullable().optional(),
+          pids: z.number().int().min(32).max(65_536).nullable().optional(),
+        })
+        .optional(),
+      idleTimeoutMin: z.number().int().min(1).max(1440).nullable().optional(),
+      maxStepsPerRun: z.number().int().min(1).max(1000).nullable().optional(),
+      maxRunMinutes: z.number().int().min(1).max(1440).nullable().optional(),
+      settle: z
+        .object({
+          pollMs: z.number().int().min(20).max(1000).nullable().optional(),
+          maxMs: z.number().int().min(100).max(10_000).nullable().optional(),
+        })
+        .optional(),
+      context: z
+        .object({
+          keepScreenshots: z.number().int().min(1).max(50).nullable().optional(),
+          ceiling: z.number().int().min(2).max(100).nullable().optional(),
+        })
+        .optional(),
+      takeover: z
+        .object({ waitMs: z.number().int().min(1000).max(86_400_000).nullable().optional() })
+        .optional(),
+      recording: z
+        .object({
+          frames: z.boolean().nullable().optional(),
+          video: z.boolean().nullable().optional(),
+          retainDays: z.number().int().min(1).max(3650).nullable().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  /**
+   * `execution.remote` and `execution.sandbox.*`. Per-field merge; null clears one key so its
+   * default applies again. Bounds mirror `buildSandbox` / `SANDBOX_BOUNDS` in
+   * `@ethosagent/config`, which clamps rather than refuses, so the server refuses here instead
+   * of silently writing a value the next start would change. `env` is write-only: a value is
+   * vaulted at `execution/sandbox/env/<NAME>`, an empty string keeps the stored one, null
+   * removes the variable and its vault entry.
+   */
+  executionSandbox: z
+    .object({
+      remote: z.enum(['ssh', 'sandbox']).nullable().optional(),
+      provider: SandboxProviderName.nullable().optional(),
+      /** Per-personality provider; null removes that personality's override. */
+      for: z.record(PersonalityIdKey, SandboxProviderName.nullable()).optional(),
+      idleMinutes: bounded(B.idleMinutes).nullable().optional(),
+      backstopExtraMinutes: bounded(B.backstopExtraMinutes).nullable().optional(),
+      retainHours: bounded(B.retainHours).nullable().optional(),
+      snapshotTtlHours: bounded(B.snapshotTtlHours).nullable().optional(),
+      maxCostUsd: z.number().positive().max(SandboxMaxCostUsd).nullable().optional(),
+      /** The whole operator allowlist; null or empty removes the ceiling. */
+      egressAllow: z.array(SandboxHost).max(100).nullable().optional(),
+      region: z.string().nullable().optional(),
+      template: z.string().nullable().optional(),
+      cpu: bounded(B.cpu).nullable().optional(),
+      memoryMb: bounded(B.memoryMb).nullable().optional(),
+      env: z.record(SandboxEnvName, z.string().nullable()).optional(),
+      /**
+       * `execution.sandbox.proxy.<NAME>.*` (plan 08 Wave 4), per-field merge; null for a whole
+       * entry removes it, null for one field restores its default. Grammar is checked
+       * server-side (`sandboxProxy{Host,Header,Prefix}Error`, @ethosagent/config), and enabling is
+       * refused when the selected provider cannot proxy credentials.
+       */
+      proxy: z
+        .record(
+          SandboxEnvName,
+          z
+            .object({
+              enabled: z.boolean().nullable().optional(),
+              hosts: z.array(z.string().max(253)).max(SandboxProxyMaxHosts).nullable().optional(),
+              header: z.string().max(64).nullable().optional(),
+              prefix: z.string().max(SandboxProxyMaxPrefix).nullable().optional(),
+            })
+            .strict()
+            .nullable(),
+        )
+        .optional(),
+      /**
+       * `execution.sandbox.providers.<name>.<field>`, per-field merge; only the providers and
+       * fields `SandboxProviderFields` lists. A `secret` field is write-only like `env` (blank
+       * keeps, null clears it and its vault entry); a `host` field is a bare hostname.
+       */
+      providers: z
+        .record(z.string(), z.record(z.string(), z.string().nullable()))
+        .superRefine(checkProviderFields)
+        .optional(),
+      /** `execution.sandbox.workloads`; at least one kind; null restores the default (all four). */
+      workloads: z.array(z.enum(SandboxWorkloadKinds)).min(1).nullable().optional(),
+      /** `execution.sandbox.trustedPlugins` (S14), the whole list; null or empty trusts none. */
+      trustedPlugins: z.array(TrustedPluginId).max(50).nullable().optional(),
+      /** `execution.sandbox.probe` (S13); null restores the default (false). */
+      probe: z.boolean().nullable().optional(),
+      /** `execution.sandbox.activity.bufferLines` (plan 08 Task 1.5.1); null restores 500. */
+      activity: z
+        .object({ bufferLines: bounded(SandboxActivityBufferLines).nullable().optional() })
+        .strict()
+        .optional(),
+      /**
+       * `execution.sandbox.seed.*` (plan 08 Task 1.3), per-field merge. `tokenSecret` is
+       * write-only like `env` (vaulted at `execution/sandbox/git_token`): blank keeps, null
+       * clears it and its vault entry. URL and ref grammar are checked server-side
+       * (`sandboxSeedUrlError`, `sandboxSeedRefError` in @ethosagent/config).
+       */
+      seed: z
+        .object({
+          url: z.string().max(2048).nullable().optional(),
+          ref: z.string().max(200).nullable().optional(),
+          depth: bounded(SandboxSeedDepth).nullable().optional(),
+          tokenSecret: z.string().nullable().optional(),
+          reuseSnapshot: z.boolean().nullable().optional(),
+        })
+        .strict()
+        .optional(),
     })
     .optional(),
   /** `cron.maxParallelJobs`; null clears the cap. */

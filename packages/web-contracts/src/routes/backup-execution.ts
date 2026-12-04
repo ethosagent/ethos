@@ -1,5 +1,11 @@
 import { oc } from '@orpc/contract';
 import { z } from 'zod';
+import {
+  SandboxCapabilitiesSchema,
+  SandboxPricingSchema,
+  SandboxProbeSchema,
+  SandboxSettingFieldSchema,
+} from './sandbox-provider-schemas';
 
 // ---------------------------------------------------------------------------
 // Backup — local archives of `~/.ethos`, and the identity-only restore
@@ -297,7 +303,77 @@ const ExecutionProbeSshOutput = z.object({
 export type ExecutionProbeResult = z.infer<typeof ExecutionProbeSshOutput>;
 export type ExecutionProbeState = z.infer<typeof ExecutionProbeStateSchema>;
 
+// ---------------------------------------------------------------------------
+// Sandbox providers (plan 08-sandbox-providers Task 0.10)
+//
+// What Settings › Execution › Sandbox offers in its provider select, and what its controls
+// are disabled from. `capabilities` is `SandboxCapabilities` (packages/types) on the wire;
+// `apps/web-api/src/services/sandbox-providers.service.ts` assigns the type to this schema at
+// compile time, so a capability field added to the type fails the build until it is listed here.
+// ---------------------------------------------------------------------------
+
+const SandboxProviderEntrySchema = z.object({
+  name: z.string(),
+  /** `isAvailable()` at listing time: credentials present and the vendor reachable enough to try. */
+  available: z.boolean(),
+  capabilities: SandboxCapabilitiesSchema,
+  /** `builtin` ships with Ethos, `dev` is registered only by a dev flag, `plugin` is `<pluginId>/<name>`. */
+  source: z.enum(['builtin', 'dev', 'plugin']),
+  /**
+   * May be the active provider. False (Fly Machines until its live exec check): Settings lists it
+   * disabled, its keys stay editable, and `config.update` refuses it as `execution.sandbox.provider`
+   * or a `for.<id>` value.
+   */
+  offered: z.boolean(),
+  /** Has run against the real vendor at least once; false shows a "not live-verified" badge. */
+  liveVerified: z.boolean(),
+  /**
+   * Why the provider refused its saved `execution.sandbox.providers.<name>.*` keys (a bad
+   * hand-edited value). The entry is then unavailable, listed with its defaults' capabilities,
+   * and Settings shows the error beside the keys so it can be fixed.
+   */
+  configError: z.string().optional(),
+  /** Plan 08 Wave 3. What the adapter declares; `capabilities` is this after the stored probe. */
+  declared: SandboxCapabilitiesSchema,
+  /** Passes the plugin trust gate (`execution.sandbox.trustedPlugins`); true for every built-in. */
+  trusted: z.boolean(),
+  /** Whether the startup probe applies (every plugin; first-party under `probe: true`). */
+  probed: z.boolean(),
+  /** The stored probe for this provider's version; absent when none applies or ran yet. */
+  probe: SandboxProbeSchema.optional(),
+  /** The plugin's package version. */
+  version: z.string().optional(),
+  /** A plugin provider's declared Settings fields (`providerSettings`, Task 3.4). */
+  settings: z.array(SandboxSettingFieldSchema).optional(),
+  /** A plugin provider's declared compute rate (Task 3.6), shown as "plugin-declared". */
+  pricing: SandboxPricingSchema.optional(),
+  /** Saved plugin keys the plugin did not declare (an "unclaimed" notice each). */
+  unclaimedKeys: z.array(z.string()).optional(),
+  /** Saved plugin values its declared fields refused. */
+  settingErrors: z.array(z.string()).optional(),
+  /**
+   * Ledger metrics for this provider (plan 08 Task 1.6), the same numbers `ethos sandbox ls
+   * --json` and `ethos doctor` print: live workspaces, restore count and p50/p95 (ms, null with
+   * no restore), refused pauses, silent downgrades (a memory hibernate performed as filesystem,
+   * or a restore that lost processes) and seed snapshots the ledger still reuses.
+   */
+  metrics: z.object({
+    workspaces: z.number(),
+    restores: z.number(),
+    restoreP50Ms: z.number().nullable(),
+    restoreP95Ms: z.number().nullable(),
+    pauseRefusals: z.number(),
+    downgrades: z.number(),
+    seedSnapshots: z.number(),
+  }),
+});
+
+const SandboxProvidersOutput = z.array(SandboxProviderEntrySchema);
+
+export type SandboxProviderEntry = z.infer<typeof SandboxProviderEntrySchema>;
+
 /** @experimental */
 export const execution = {
   probeSsh: oc.output(ExecutionProbeSshOutput),
+  sandboxProviders: oc.output(SandboxProvidersOutput),
 };

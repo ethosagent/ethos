@@ -23,9 +23,12 @@ import {
 } from '../components/chat/PersonalityBar';
 import type { RunSurface } from '../components/chat/RunCard';
 import { StatusLine } from '../components/chat/StatusLine';
+import { DesktopChatStage } from '../components/desktop/DesktopChatStage';
+import { DesktopToggle } from '../components/desktop/DesktopToggle';
+import { useChatDesktop } from '../components/desktop/useChatDesktop';
 import { useConfig } from '../features/config/api/queries';
-import { useGoalCreate } from '../features/goals/api/mutations';
 import { useGoalDetection } from '../features/goals/useGoalDetection';
+import { useGoalIntakeActions } from '../features/goals/useGoalIntakeActions';
 import { usePersonalityGet } from '../features/personalities/api/queries';
 import { sessionKeys } from '../features/sessions/api/keys';
 import { useSessionRenameFromChat } from '../features/sessions/api/mutations';
@@ -139,7 +142,6 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
   const { notification } = AntApp.useApp();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const createGoal = useGoalCreate();
   const { openNewSessionModal } = useNewSessionModal();
 
   // Pre-fetch the session key from the URL param so we can thread it into
@@ -432,6 +434,7 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
 
   const { intakeOpen, setIntakeOpen, detectedMessage, restatedGoal, openIntake } =
     useGoalDetection();
+  const goalIntake = useGoalIntakeActions(personalityId, () => setIntakeOpen(false));
 
   const handleAttach = useCallback((files: File[]) => {
     const placeholders = files.map((file) => ({ file, preview: placeholderPreview(file) }));
@@ -527,42 +530,6 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
     setPendingAttachments([]);
   };
 
-  const handleGoalQuickStart = async (goalText: string) => {
-    setIntakeOpen(false);
-    const { goal } = await createGoal.mutateAsync({ personalityId, goalText });
-    navigate(`/goals/${goal.id}`);
-  };
-
-  const handleGoalConfiguredRun = async (config: {
-    goalText: string;
-    checks: Array<{ description: string; command?: string }>;
-    rubric: Array<{ description: string; weight: number }>;
-    boundaries: string;
-    costLimit: number;
-    trials: number;
-    maxToolCallsPerTurn: number;
-    maxIdenticalToolCalls: number;
-    maxRecoveryAttempts: number;
-    allowDangerousToolCalls: boolean;
-  }) => {
-    setIntakeOpen(false);
-    const goalText = config.boundaries.trim()
-      ? `${config.goalText}\n\nBoundaries: ${config.boundaries.trim()}`
-      : config.goalText;
-    const { goal } = await createGoal.mutateAsync({
-      personalityId,
-      goalText,
-      acceptanceCriteria: { checks: config.checks, rubric: config.rubric },
-      maxAttempts: config.trials,
-      maxCostUsd: config.costLimit,
-      maxToolCallsPerTurn: config.maxToolCallsPerTurn,
-      maxIdenticalToolCalls: config.maxIdenticalToolCalls,
-      maxRecoveryAttempts: config.maxRecoveryAttempts,
-      allowDangerousToolCalls: config.allowDangerousToolCalls,
-    });
-    navigate(`/goals/${goal.id}`);
-  };
-
   const handleGoalRunDirect = () => {
     // Open intake modal directly with current composer text, skipping detection
     const composerText = document.querySelector<HTMLTextAreaElement>('.composer-card textarea');
@@ -575,12 +542,13 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
   // the queue model means we don't have to special-case "second approval
   // arrived while the first modal was open."
   const pendingApproval = state.pendingApprovals[0];
-  // D3 — a `browser_takeover` is not a question and must not be drawn as one:
-  // it has its own panel below, the composer is locked while it is open, and
-  // it must never be routed to the voice ask path.
-  const pendingClarify = state.pendingClarifies.find(
-    (c) => (c.kind ?? 'question') !== 'browser_takeover',
-  );
+  // D3 — a takeover is not a question and must not be drawn as one: a
+  // `browser_takeover` has its own panel below, the composer is locked while it
+  // is open, and neither kind may be routed to the voice ask path. Only a
+  // `question` is a pendingClarify; a `desktop_takeover` (plan 08 Task 6.4)
+  // gets its own panel with an "Open desktop" action.
+  const pendingClarify = state.pendingClarifies.find((c) => (c.kind ?? 'question') === 'question');
+  const pendingDesktopTakeover = state.pendingClarifies.find((c) => c.kind === 'desktop_takeover');
   const pendingTakeover = state.pendingClarifies.find(
     (c) => (c.kind ?? 'question') === 'browser_takeover',
   );
@@ -822,6 +790,17 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
     [state.messages, voiceTier, voiceTranscript],
   );
 
+  // Plan 08 Task 6.5 — the desktop view (`useChatDesktop`).
+  const turns = useMemo(
+    () => [...messages, ...(state.currentTurn ? [state.currentTurn] : [])],
+    [messages, state.currentTurn],
+  );
+  const { hasDesktop, desktopOpen, setDesktopOpen } = useChatDesktop({
+    sessionId: currentSessionId,
+    turns,
+    takeoverPending: pendingDesktopTakeover !== undefined,
+  });
+
   // A real toggle: the composer glyph both starts the call and ends it. The
   // strip's hang-up button and Esc stay the primary way out — this is the
   // second affordance for the control that claims `aria-pressed`.
@@ -1012,6 +991,17 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
     );
   }
 
+  if (desktopOpen && currentSessionId) {
+    return (
+      <DesktopChatStage
+        sessionId={currentSessionId}
+        personalityId={personalityId}
+        pendingApproval={pendingApproval}
+        onBackToChat={() => setDesktopOpen(false)}
+      />
+    );
+  }
+
   if (stageVisible) {
     return (
       <ConfigProvider theme={personalityTheme(personalityId)}>
@@ -1077,6 +1067,7 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
             {/* Whether replies are SPOKEN in this conversation, and whether
                   the phone is up, are two different questions — so they are two
                   controls, side by side, not one overloaded affordance. */}
+            {hasDesktop ? <DesktopToggle onOpen={() => setDesktopOpen(true)} /> : null}
             <VoiceModeToggle sessionId={currentSessionId} />
             <TalkModeToggle
               canTalk={canTalk}
@@ -1127,14 +1118,21 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
         onClose={() => setIntakeOpen(false)}
         userMessage={detectedMessage}
         restatedGoal={restatedGoal}
-        onQuickStart={(g) => void handleGoalQuickStart(g)}
-        onConfiguredRun={(c) => void handleGoalConfiguredRun(c)}
+        onQuickStart={(g) => void goalIntake.quickStart(g)}
+        onConfiguredRun={(c) => void goalIntake.configuredRun(c)}
       />
       {pendingApproval ? (
         <ApprovalModal key={pendingApproval.approvalId} request={pendingApproval} />
       ) : null}
       {pendingClarify ? (
         <ClarifyCard key={pendingClarify.requestId} request={pendingClarify} />
+      ) : null}
+      {pendingDesktopTakeover ? (
+        <ClarifyCard
+          key={pendingDesktopTakeover.requestId}
+          request={pendingDesktopTakeover}
+          onOpenDesktop={() => setDesktopOpen(true)}
+        />
       ) : null}
       {takeoverRequest ? (
         <ClarifyCard

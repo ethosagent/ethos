@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { KanbanService } from '../services/kanban.service';
+import { readLastEventId } from './sse-cursor';
 
 export interface KanbanSseOptions {
   kanban: KanbanService;
@@ -27,8 +28,7 @@ export function kanbanSseRoutes(opts: KanbanSseOptions) {
 
   app.get('/kanban/:team', async (c) => {
     const team = c.req.param('team');
-    const lastIdHeader = c.req.header('Last-Event-ID');
-    const sinceId = parseLastEventId(lastIdHeader);
+    const sinceId = readLastEventId(c) ?? 0;
 
     return streamSSE(c, async (stream) => {
       let lastId = sinceId;
@@ -74,10 +74,4 @@ export function kanbanSseRoutes(opts: KanbanSseOptions) {
   });
 
   return app;
-}
-
-function parseLastEventId(raw: string | undefined): number {
-  if (!raw) return 0;
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 0 ? n : 0;
 }

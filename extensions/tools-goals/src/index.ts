@@ -226,7 +226,7 @@ interface StatusArgs {
  * readable from a shared turn. Pinned by
  * extensions/tools-goals/src/__tests__/goal-audience.test.ts.
  */
-function goalReadable(
+export function goalReadable(
   goal: Goal,
   personalityId: string,
   shared: boolean,

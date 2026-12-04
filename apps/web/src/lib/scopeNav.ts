@@ -120,6 +120,7 @@ const LIBRARY_PANE_LABELS: Record<string, string> = {
   kanban: 'Kanban',
   mesh: 'Mesh',
   activity: 'Activity',
+  sandboxes: 'Sandboxes',
   dashboards: 'Dashboards',
   batch: 'Batch',
   eval: 'Eval',

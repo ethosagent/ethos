@@ -165,9 +165,28 @@ export {
   LEARNING_DIR,
   learningDir,
   legacyImportMarkerPath,
+  playbookPath,
+  playbooksDir,
   replayRunIdFromFilename,
   replayRunPath,
 } from './paths';
+export {
+  type ApplyDeltaResult,
+  applyLessonDelta,
+  emptyPlaybook,
+  invertLessonDelta,
+  isValidLessonEntry,
+  LESSON_MAX_CHARS,
+  type LessonDelta,
+  type LessonScope,
+  lessonIdFor,
+  type Playbook,
+  PlaybookCorruptError,
+  type PlaybookEntry,
+  parseLessonDelta,
+  parsePlaybook,
+  serializePlaybook,
+} from './playbook';
 export {
   checkRollback,
   type ExpressionRevisions,
@@ -185,7 +204,10 @@ export {
   readPromotionRecord,
   rollback,
   type SkillScope,
+  type VariantRecord,
+  type VariantRecordFile,
 } from './promote';
+export { lessonPromotionBytes } from './promote-lesson';
 export {
   type AssertionResult,
   type CreateReplayArm,
@@ -213,6 +235,7 @@ export {
   selectReplayCases,
 } from './replay';
 export {
+  assertNever,
   type CandidateChange,
   type CandidateEvidence,
   type CandidateFilter,
@@ -233,6 +256,15 @@ export {
   updateCandidate,
   writeReplayRun,
 } from './store';
+export {
+  compareVariantRel,
+  parseVariantContent,
+  serializeVariantContent,
+  type VariantCandidateContent,
+  type VariantFileChange,
+  type VariantHeldout,
+  variantBaseHash,
+} from './variant-content';
 export {
   type ArmOutcome,
   type CaseRole,

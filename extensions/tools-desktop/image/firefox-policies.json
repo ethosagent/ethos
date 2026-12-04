@@ -1,0 +1,19 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DontCheckDefaultBrowser": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "Proxy": {
+      "Mode": "manual",
+      "HTTPProxy": "127.0.0.1:3128",
+      "SSLProxy": "127.0.0.1:3128",
+      "UseHTTPProxyForAllProtocols": true,
+      "Passthrough": "localhost,127.0.0.1",
+      "Locked": true
+    },
+    "PromptForDownloadLocation": false,
+    "DownloadDirectory": "/home/ethos/Outbox"
+  }
+}

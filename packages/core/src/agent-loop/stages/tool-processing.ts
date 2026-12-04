@@ -23,18 +23,17 @@ import type {
 import type { ContextStore } from '../../context-store';
 import { redactArgs } from '../../dry-run';
 import type { AgentLoopObservability } from '../../observability/agent-loop-observability';
-import { SimpleCompletionImpl } from '../../simple-completion';
 import { extractFilePath } from '../extract-file-path';
 import { capIngestedResult } from '../ingestion-cap';
 import { checkMcpEnabled, checkMcpRejectArgs } from '../mcp-policy';
 import { recordMemoryWriteIfApplicable } from '../memory-telemetry';
 import { handleUntrustedResult } from '../result-defense';
+import { hookResult, resultImageContent } from '../result-images';
 import { buildScopedStorage } from '../scoped-storage';
 import { recordSkillInvoked } from '../skill-telemetry';
 import { drainSteerEntries, persistSteer, type SteerVision, steerContentBlocks } from '../steer';
 import { recordEscalation, type TierEscalationRef } from '../tier-escalation';
 import { toolCostFields } from '../tool-cost';
-import { toolsetNarrowingOf } from '../toolset-narrowing';
 import type { WatcherTap } from '../turn-context';
 import { approverSinkOf, type TurnDecisions } from '../turn-decisions';
 import type { TurnUsageCharges } from '../usage-charges';
@@ -50,6 +49,7 @@ import { redactToolResultSecrets } from './result-redaction';
 import { persistReturnDirect } from './return-direct';
 import type { ScriptToolBridge } from './script-tool-bridge';
 import type { CompletedToolCall, UsageSink } from './stream-step';
+import { buildToolCtxBase } from './tool-context-base';
 import {
   emitToolRejection,
   rejectAbortedCall,
@@ -201,60 +201,7 @@ export async function* processTools(
     deps.sessionReadMtimes.set(ctx.sessionKey, sessionMtimes);
   }
 
-  const toolCtxBase = {
-    sessionId: ctx.sessionId,
-    sessionKey: ctx.sessionKey,
-    platform: deps.platform,
-    workingDir: ctx.workingDir,
-    agentId: ctx.opts.agentId,
-    rootSessionKey: ctx.opts.rootSessionKey ?? ctx.sessionKey,
-    // No `?? sessionKey` fallback (unlike rootSessionKey) — jobId must stay
-    // undefined for a foreground turn (D22).
-    ...(ctx.opts.jobId !== undefined ? { jobId: ctx.opts.jobId } : {}),
-    ...(ctx.opts.reviewOfJobId !== undefined ? { reviewOfJobId: ctx.opts.reviewOfJobId } : {}),
-    ...(ctx.opts.roomAudience !== undefined ? { roomAudience: ctx.opts.roomAudience } : {}),
-    ...(ctx.opts.initiator !== undefined ? { initiator: ctx.opts.initiator } : {}),
-    ...toolsetNarrowingOf(ctx.allowedTools, ctx.filterOpts.excludeTools),
-    origin: ctx.opts.origin,
-    ...(ctx.opts.a2aDelegation ? { a2aDelegation: ctx.opts.a2aDelegation } : {}),
-    personalityId: ctx.personality.id,
-    memoryScopeId: ctx.memScopeId,
-    ...(ctx.userScopeId ? { userScopeId: ctx.userScopeId } : {}),
-    ...(deps.teamId !== undefined && { teamId: deps.teamId }),
-    ...(ctx.opts.dryRun ? { dryRun: true as const } : {}),
-    currentTurn: ctx.turnCount,
-    messageCount: ctx.baseMessageCount + ctx.turnCount,
-    abortSignal: ctx.abortSignal,
-    emit: (event: {
-      type: 'progress';
-      toolName: string;
-      message: string;
-      percent?: number;
-      audience?: 'internal' | 'user' | 'dashboard';
-    }) => {
-      pushLiveEvent({
-        type: 'tool_progress',
-        toolName: event.toolName,
-        message: event.message,
-        ...(event.percent !== undefined && { percent: event.percent }),
-        audience: event.audience ?? 'internal',
-      });
-    },
-    resultBudgetChars: deps.resultBudgetChars,
-    readMtimes: sessionMtimes,
-    ...(scopedStorage ? { storage: scopedStorage } : {}),
-    ...(ctx.personality.safety?.network ? { networkPolicy: ctx.personality.safety.network } : {}),
-    ...ctx.contextStore.asContextMethods(),
-    llm: new SimpleCompletionImpl(
-      deps.llm,
-      ctx.effectiveModel,
-      ({ input, output }) => {
-        ctx.usageSink.llmInputTokens += input;
-        ctx.usageSink.llmOutputTokens += output;
-      },
-      ctx.providerEntry,
-    ),
-  };
+  const toolCtxBase = buildToolCtxBase(deps, ctx, pushLiveEvent, sessionMtimes, scopedStorage);
 
   // tools-as-code-api Lane B — attach the per-turn bridge to this batch's
   // ToolContext. `bind` reads the context lazily so the bridge sees the final
@@ -323,7 +270,9 @@ export async function* processTools(
     }
 
     // Ch.3d — step window + run-scoped refusals (`isDowngraded`, ./per-call-enforcement.ts).
-    if (isDowngraded(ctx.dgRemaining, ctx.dgEnabled, ctx.dgTools, tc.toolName, tc.args)) {
+    // `toolCtxBase` is the call a contained-exec (cloud sandbox) window exemption judges.
+    const call = { toolName: tc.toolName, args: tc.args, ctx: toolCtxBase };
+    if (isDowngraded(ctx.dgRemaining, ctx.dgEnabled, ctx.dgTools, call)) {
       deps.observability?.recordSafetyBlock({
         traceId: ctx.traceId,
         code: 'tool_downgraded_post_untrusted_read',
@@ -447,10 +396,8 @@ export async function* processTools(
       obsConfig: ctx.obsConfig,
     });
     spanIds.set(tc.toolCallId, spanId ?? '');
-    // v2: requiresApproval is ANNOUNCEMENT ONLY, NOT A GATE — this emits the
-    // event then runs the tool regardless, and nothing consumes it. The real
-    // gate is the `before_tool_call` approval hook, whose danger predicate flags
-    // tools BY NAME (`APPROVAL_SURFACE_ALWAYS_ASK`, packages/wiring). v2.2 scope.
+    // This event is an ANNOUNCEMENT, not the gate: core emits it and does not
+    // block. Gated by `Tool.requiresApproval` (see its JSDoc).
     const reqApprovalTool = deps.tools.get(tc.toolName);
     if (reqApprovalTool?.requiresApproval) {
       yield {
@@ -627,6 +574,8 @@ export async function* processTools(
 
   // Persist results + emit tool_end + build tool_result content blocks (original order)
   const toolResultContent: MessageContent[] = [...searchResults];
+  // D7 — the batch's `ToolResult.images`, appended after every tool_result.
+  const resultImageBlocks: MessageContent[] = [];
   // Ch.3d — set when any tool we ran this iteration was outputIsUntrusted.
   // Decremented at the *top* of the next iteration, so a downgraded tool in
   // the same iteration also catches against the counter we set below.
@@ -738,7 +687,7 @@ export async function* processTools(
           args: p.args,
           personalityId: ctx.personality.id,
           workingDir: ctx.workingDir,
-          result,
+          result: hookResult(result),
           durationMs,
         },
         ctx.allowedPlugins,
@@ -875,7 +824,16 @@ export async function* processTools(
       content: finalContent,
       is_error: !result.ok,
     });
+
+    if (result.ok && result.images) {
+      resultImageBlocks.push(
+        ...resultImageContent(result.images, ctx.steerVision?.images === true),
+      );
+    }
   }
+
+  // D7/D8 — in-run message only; the persisted rows above hold no bytes.
+  toolResultContent.push(...resultImageBlocks);
 
   yield* ctx.charges.drain(); // §5.2 — utility spend of the batch, its hooks and its classifier
 

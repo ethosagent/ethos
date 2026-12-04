@@ -58,3 +58,27 @@ export function takeKvLine(line: string, pattern: RegExp, kv: Record<string, str
   kv[m[1]] = parseConfigScalar(m[2]);
   return true;
 }
+
+/** A safe personality id: the shape `evolution.personalities` and `experience.personalities` accept. */
+export const SAFE_ID = /^[a-z0-9][a-z0-9_-]*$/i;
+
+export function bad(key: string, raw: string, expected: string): never {
+  throw new Error(`Invalid ${key} "${raw}". Expected ${expected}.`);
+}
+
+/** Whole-string validation (parseInt/parseFloat accept "8 cases"), the same rule as `learningReplay.*`. */
+export function int(kv: Record<string, string>, key: string, min: number): number | undefined {
+  const raw = kv[key];
+  if (raw === undefined) return undefined;
+  const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!(Number.isSafeInteger(n) && n >= min)) bad(key, raw, `an integer of ${min} or more`);
+  return n;
+}
+
+export function fraction(kv: Record<string, string>, key: string): number | undefined {
+  const raw = kv[key];
+  if (raw === undefined) return undefined;
+  const n = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!(Number.isFinite(n) && n >= 0 && n <= 1)) bad(key, raw, 'a number from 0 to 1');
+  return n;
+}

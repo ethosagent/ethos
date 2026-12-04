@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/web",
+  "description": "The web dashboard: a React app for chat, sessions, memory, kanban, personalities, sandboxes and settings, talking to web-api over RPC.",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -20,6 +21,7 @@
     "@ethosagent/voice-realtime-protocol": "workspace:*",
     "@ethosagent/voice-text": "workspace:*",
     "@ethosagent/web-contracts": "workspace:*",
+    "@novnc/novnc": "1.7.0",
     "@tanstack/react-query": "^5.103.2",
     "@types/react-grid-layout": "^2.1.0",
     "antd": "^6.5.0",

@@ -1,0 +1,435 @@
+{
+  "desktop.handback": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "viewerId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "viewerId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "lock": {
+          "additionalProperties": false,
+          "properties": {
+            "holder": {
+              "const": "agent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "holder"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "lock"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "desktop.status": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "frame": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "guarded": {
+          "type": "boolean"
+        },
+        "lock": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "holder": {
+                  "const": "agent",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "holder"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "holder": {
+                  "const": "idle",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "holder"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "holder": {
+                  "const": "human",
+                  "type": "string"
+                },
+                "since": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "holder",
+                "since"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "network": {
+          "enum": [
+            "none",
+            "proxy"
+          ],
+          "type": "string"
+        },
+        "run": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "maxSteps": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "runSeq": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "step": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "runSeq",
+                "step",
+                "maxSteps"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "screen": {
+          "additionalProperties": false,
+          "properties": {
+            "height": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "width": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        "state": {
+          "enum": [
+            "starting",
+            "running",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        "viewers": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "state",
+        "lock",
+        "screen",
+        "run",
+        "network",
+        "guarded",
+        "viewers",
+        "frame"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "desktop.steps": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "runSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "next": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steps": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "actor": {
+                "enum": [
+                  "agent",
+                  "human",
+                  "system"
+                ],
+                "type": "string"
+              },
+              "approval": {
+                "enum": [
+                  "none",
+                  "asked",
+                  "granted",
+                  "denied"
+                ],
+                "type": "string"
+              },
+              "effect": {
+                "enum": [
+                  "none",
+                  "navigate",
+                  "edit",
+                  "submit",
+                  "send",
+                  "pay",
+                  "delete",
+                  "install",
+                  "irreversible",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "frame": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "runSeq": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "step": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "ts": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "runSeq",
+              "step",
+              "ts",
+              "actor",
+              "tool",
+              "effect",
+              "approval",
+              "frame"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps",
+        "next"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "desktop.stop": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "stopped": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stopped"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "desktop.takeover": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "viewerId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "viewerId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "lock": {
+          "additionalProperties": false,
+          "properties": {
+            "holder": {
+              "const": "human",
+              "type": "string"
+            },
+            "since": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "viewerId": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "holder",
+            "viewerId",
+            "since"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "lock"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  }
+}

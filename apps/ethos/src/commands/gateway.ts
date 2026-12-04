@@ -167,10 +167,11 @@ import { callCaptureWake, watcherWakeMessage } from '../lib/watcher-wake';
 import { emitReady } from '../logger';
 import { migrateSessionKeysIfNeeded } from '../migrations/session-keys-multi-bot';
 import { applyPauseCorrections, hasHeartbeatBump } from '../pause-corrections';
-import { createPauseLifecycle } from '../pause-lifecycle';
+import { createSandboxAwarePauseLifecycle } from '../pause-lifecycle';
 import { createPlatformWebhookServer } from '../platform-webhook-server';
 import { closeProcessPluginHostPool, openProcessPluginHostPool } from '../plugin-host-pool';
 import { installProcessGuards } from '../process-guards';
+import { sandboxTransitionsSource } from '../sandbox-suspend';
 import { notifyReady, startWatchdog } from '../sd-notify';
 import { createSipInboundHandler } from '../sip-inbound-dispatch';
 import { createSipWebhookServer } from '../sip-webhook-server';
@@ -2186,7 +2187,7 @@ export async function runGatewayStart(opts: GatewayStartOptions = {}): Promise<v
   // ONE per process (see `pause-lifecycle.ts`): a `NoopPauseLifecycle` unless
   // the operator enabled `pauseClockCorrection`, in which case it is a started
   // clock-drift detector. Declared here so `shutdown` below can stop its timer.
-  const pauseLifecycle = createPauseLifecycle(config);
+  const pauseLifecycle = createSandboxAwarePauseLifecycle(config);
 
   // Resume-boundary clock corrections (plan/phases/clock-tolerance-pass.md §3/§4).
   //
@@ -2947,6 +2948,7 @@ export function buildGatewayBusySources(deps: {
       },
     });
   }
+  sources.push(sandboxTransitionsSource()); // plan 08: idle with no sandbox runtime
 
   return sources;
 }

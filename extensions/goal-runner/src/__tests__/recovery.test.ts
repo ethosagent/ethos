@@ -3,6 +3,9 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AgentEvent, GoalStore } from '@ethosagent/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner, type GoalRunnerConfig } from '../index';
+import { passJudge } from './helpers/judges';
+
+/** Judges every goal met: these tests exercise run mechanics, not the judge. */
 
 async function waitForStatus(
   store: GoalStore,
@@ -69,7 +72,7 @@ describe('GoalRunner — reflect-and-recover', () => {
       goalText: 'Do the thing',
     });
 
-    const runner = new GoalRunner({ store, hooks, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, hooks, runAttempt: fn });
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'completed');
 
@@ -102,7 +105,7 @@ describe('GoalRunner — reflect-and-recover', () => {
       maxRecoveryAttempts: 2,
     });
 
-    const runner = new GoalRunner({ store, hooks, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, hooks, runAttempt: fn });
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'failed');
 
@@ -136,7 +139,7 @@ describe('GoalRunner — reflect-and-recover', () => {
       allowDangerousToolCalls: true,
     });
 
-    const runner = new GoalRunner({ store, hooks, runAttempt: fn });
+    const runner = new GoalRunner({ store, judgeCheck: passJudge, hooks, runAttempt: fn });
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'completed');
 

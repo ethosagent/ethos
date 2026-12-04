@@ -1,6 +1,7 @@
 import { SECRET_NAME_RE } from '@ethosagent/types';
 import { channelsToLines } from './builders/channels';
 import { backgroundToLines } from './builders/cron-background';
+import { experienceLines } from './builders/experience';
 import type { BotBudgetConfig } from './builders/platforms';
 import { retentionToLines } from './builders/retention';
 import type { EthosConfig } from './config-types';
@@ -10,7 +11,14 @@ import { renderModelRegistry } from './model-registry-config';
 import { renderProviderChain } from './provider-chain';
 import { renderConfigLine } from './scalar';
 import { CURRENT_ETHOS_CONFIG_SCHEMA_VERSION } from './section-types';
-import { idleWatcherLines, shareLinksLines, worldLines } from './serialize-sections';
+import {
+  desktopLines,
+  executionLines,
+  idleWatcherLines,
+  sandboxLines,
+  shareLinksLines,
+  worldLines,
+} from './serialize-sections';
 import {
   REALTIME_ENTRY_FIELDS,
   STT_ENTRY_FIELDS,
@@ -49,33 +57,7 @@ export function serializeConfigLines(config: EthosConfig): string[] {
       lines.push(`memory.charLimits.user: ${config.memoryCharLimits.user}`);
     }
   }
-  if (config.execution?.allowLocalFallback === true) {
-    lines.push('execution.allowLocalFallback: true');
-  }
-  if (config.execution?.containerized === true) {
-    lines.push('execution.containerized: true');
-  }
-  if (config.execution?.docker) {
-    if (config.execution.docker.cpu !== undefined) {
-      lines.push(`execution.docker.cpu: ${config.execution.docker.cpu}`);
-    }
-    if (config.execution.docker.diskMb !== undefined) {
-      lines.push(`execution.docker.diskMb: ${config.execution.docker.diskMb}`);
-    }
-    if (config.execution.docker.image) {
-      lines.push(`execution.docker.image: ${config.execution.docker.image}`);
-    }
-  }
-  if (config.execution?.ssh) {
-    const ssh = config.execution.ssh;
-    lines.push(`execution.ssh.host: ${ssh.host}`);
-    if (ssh.user) lines.push(`execution.ssh.user: ${ssh.user}`);
-    if (ssh.port !== undefined) lines.push(`execution.ssh.port: ${ssh.port}`);
-    if (ssh.identityFile) lines.push(`execution.ssh.identityFile: ${ssh.identityFile}`);
-    if (ssh.knownHostsFile) lines.push(`execution.ssh.knownHostsFile: ${ssh.knownHostsFile}`);
-    if (ssh.strictHostKeys) lines.push(`execution.ssh.strictHostKeys: ${ssh.strictHostKeys}`);
-    if (ssh.remoteWorkdir) lines.push(`execution.ssh.remoteWorkdir: ${ssh.remoteWorkdir}`);
-  }
+  lines.push(...executionLines(config.execution), ...sandboxLines(config.executionSandbox));
   if (config.baseUrl) lines.push(`baseUrl: ${config.baseUrl}`);
   if (config.apiVersion) lines.push(`apiVersion: ${config.apiVersion}`);
   if (config.region) lines.push(`region: ${config.region}`);
@@ -746,6 +728,19 @@ export function serializeConfigLines(config: EthosConfig): string[] {
     if (lr.maxCandidatesPerRun !== undefined)
       lines.push(`learningReplay.maxCandidatesPerRun: ${lr.maxCandidatesPerRun}`);
   }
+  if (config.evolution) {
+    const ev = config.evolution;
+    const { heldout, personalities, ...scalars } = ev;
+    for (const [k, v] of Object.entries(scalars)) {
+      if (v !== undefined) lines.push(`evolution.${k}: ${v}`);
+    }
+    if (personalities !== undefined)
+      lines.push(`evolution.personalities: ${personalities.join(', ')}`);
+    for (const [k, v] of Object.entries(heldout ?? {})) {
+      if (v !== undefined) lines.push(`evolution.heldout.${k}: ${v}`);
+    }
+  }
+  if (config.experience) lines.push(...experienceLines(config.experience));
   if (config.toolLoop) {
     if (config.toolLoop.maxToolCallsWarnAt !== undefined)
       lines.push(`toolLoop.maxToolCallsWarnAt: ${config.toolLoop.maxToolCallsWarnAt}`);
@@ -887,6 +882,7 @@ export function serializeConfigLines(config: EthosConfig): string[] {
   lines.push(...idleWatcherLines(config.idleWatcher));
   lines.push(...shareLinksLines(config.shareLinks));
   lines.push(...worldLines(config.world));
+  lines.push(...desktopLines(config.desktop));
   if (config.nodes?.enabled !== undefined) lines.push(`nodes.enabled: ${config.nodes.enabled}`);
   if (config.pauseClockCorrection) {
     const pcc = config.pauseClockCorrection;

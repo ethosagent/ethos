@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/mcp-server",
+  "description": "The MCP server behind ethos mcp serve: an operator console, a single-personality ask tool, and install adapters for MCP clients.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

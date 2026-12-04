@@ -18,10 +18,13 @@ import type { CronService } from '../services/cron.service';
 import type { DashboardsService } from '../services/dashboards.service';
 import type { DecisionsService } from '../services/decisions.service';
 import type { DeliveriesService } from '../services/deliveries.service';
+import type { DesktopService } from '../services/desktop.service';
 import type { DigestService } from '../services/digest.service';
 import type { DocumentsService } from '../services/documents.service';
+import type { EvolutionService } from '../services/evolution.service';
 import type { EvolverService } from '../services/evolver.service';
 import type { ExecutionService } from '../services/execution.service';
+import type { ExperienceService } from '../services/experience.service';
 import type { GoalsService } from '../services/goals.service';
 import type { InitiativesService } from '../services/initiatives.service';
 import type { KanbanService } from '../services/kanban.service';
@@ -41,6 +44,7 @@ import type { PlatformsService } from '../services/platforms.service';
 import type { PluginLoader, PluginsService } from '../services/plugins.service';
 import type { RecipesService } from '../services/recipes.service';
 import type { RoomPolicyService } from '../services/room-policy.service';
+import type { SandboxesService } from '../services/sandboxes.service';
 import type { SkillsService } from '../services/skills.service';
 import type { TasksService } from '../services/tasks.service';
 import type { ToolSettingsService } from '../services/tool-settings.service';
@@ -87,6 +91,8 @@ export interface RpcContext {
   roomPolicies: RoomPolicyService;
   /** Initiative engine: settings.yaml, the constitution block, ledger reads and decisions. */
   initiatives: InitiativesService;
+  /** Harness evolution (plan 05 F2): the tree, metrics, send and restore. */
+  evolution: EvolutionService;
   lab: LabService;
   kanban: KanbanService;
   teams: import('../services/teams.service').TeamsService;
@@ -96,6 +102,7 @@ export interface RpcContext {
   shares: ShareService;
   /** The owner's world-model surface (plan world-model 7.2); cookie-only, answers NOT_CONFIGURED when `world.enabled` is off. */
   worlds: WorldsService;
+  experience: ExperienceService;
   digest: DigestService;
   /** Browse / delete files under a personality's declared workdir. */
   documents: DocumentsService;
@@ -119,10 +126,16 @@ export interface RpcContext {
   toolSettings: ToolSettingsService;
   /** Local `~/.ethos` archives: status, create, identity-only restore. */
   backup: BackupService;
+  /** Live view and take-over of the computer-use desktop (plan 08 Task 6.3). Not optional: with no
+   *  registry it answers `session_unavailable`, which is a state, not an absence. */
+  desktop: DesktopService;
   /** The remote execution target: uncached reachability, and whether the ssh
    *  backend resolves at all. Not optional — it answers `not_configured` on a
    *  deployment with no remote target, which is a state, not an absence. */
   execution: ExecutionService;
+  /** The operator's sandbox view (plan 08 Task 1.5.4). Not optional: with no borrowed runtime
+   *  `list`/`health` answer `live: false` and the rest `NOT_CONFIGURED`. */
+  sandboxes: SandboxesService;
   toolRegistry?: ToolRegistry;
   dashboards?: DashboardsService;
   pluginLoader?: PluginLoader;

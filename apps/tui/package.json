@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/tui",
+  "description": "The terminal UI, built on Ink: chat, slash commands, setup screens and live tool progress, all driven by the AgentBridge event stream.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

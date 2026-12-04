@@ -17,8 +17,8 @@
 // `noDockerSocket` — because ssh is remote-host trust, not confinement),
 // and `extensions/execution-local/src/index.ts:156`.
 //
-// What has NOT shipped is a consumer on the composition path. The only
-// non-test importer of `isStrictAttestation` is
+// The one composition-path consumer is `sandboxEvalRefusal` (packages/wiring/src/variant-sandbox.ts).
+// Otherwise the only non-test importer of `isStrictAttestation` is
 // `packages/core/src/execution/conformance.ts` — a backend-author validation
 // suite (exported from `packages/core/src/index.ts` as `runExecutionConformance`),
 // not something the wiring layer runs when it builds a loop. So the classifier-skip this was
@@ -30,9 +30,9 @@
 // `attest()`.
 //
 // Read that as: the attestations are honest and conformance-checked, but
-// nothing downstream of a running turn consults them. Do not write a comment
-// or a doc sentence that makes an attestation the CAUSE of a refusal until a
-// composition-path caller exists.
+// nothing downstream of an ordinary turn consults them. Do not write a comment
+// or a doc sentence that makes an attestation the CAUSE of a refusal outside
+// sandbox evaluation.
 
 export interface SandboxAttestation {
   /** Root filesystem is read-only (overlayfs / mount ro). */

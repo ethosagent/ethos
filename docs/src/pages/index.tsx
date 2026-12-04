@@ -217,6 +217,30 @@ function Roster(): ReactNode {
   );
 }
 
+function MapRow(): ReactNode {
+  return (
+    <section className={shared.block} id="map">
+      <div className={shared.wrap}>
+        <p className={shared.kicker}>The map</p>
+        <h2 className={shared.h2}>See the whole system at once.</h2>
+        <p className={shared.lead}>
+          Ethos in seven coloured sections, each idea explained in plain words with where it lives
+          in the code. The lines show how the sections lean on each other, and a short tour walks
+          you through them.
+        </p>
+        <div className={styles.mapRow}>
+          <Link className={clsx(shared.btn, shared.btnPop)} to="/guide">
+            Open the map
+          </Link>
+          <Link className={shared.btn} to="/guide#tour">
+            Take the tour
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function Duty(): ReactNode {
   return (
     <div className={styles.dutyBand}>
@@ -335,6 +359,7 @@ export default function Home(): ReactNode {
         <OrbitHero />
         <Ticker />
         <Roster />
+        <MapRow />
         <Duty />
         <Surfaces />
         <Cta />

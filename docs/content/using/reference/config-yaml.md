@@ -73,6 +73,8 @@ This is what `ethos setup` writes for a default Anthropic install. The key value
 | <a id="email-trusted-authserv-id"></a>[emailTrustedAuthservId](config-yaml/email-and-web.md#email-trusted-authserv-id) | [config.yaml: email and web server keys](config-yaml/email-and-web.md) |
 | <a id="web-server"></a>[web.host, web.port, web.corsOrigins](config-yaml/email-and-web.md#web-server) | [config.yaml: email and web server keys](config-yaml/email-and-web.md) |
 | <a id="execution-docker"></a>[execution.docker.\*](config-yaml/runtime-and-retention.md#execution-docker) | [config.yaml: execution, display, retention and notifications](config-yaml/runtime-and-retention.md) |
+| <a id="desktop"></a>[desktop.\*](config-yaml/desktop.md#desktop) | [config.yaml: desktop keys](config-yaml/desktop.md) |
+| <a id="execution-sandbox"></a>[execution.sandbox.\*](config-yaml/sandbox.md#execution-sandbox) | [config.yaml: cloud sandbox keys](config-yaml/sandbox.md) |
 | <a id="verbose"></a>[verbose](config-yaml/runtime-and-retention.md#verbose) | [config.yaml: execution, display, retention and notifications](config-yaml/runtime-and-retention.md) |
 | <a id="skin"></a>[skin](config-yaml/runtime-and-retention.md#skin) | [config.yaml: execution, display, retention and notifications](config-yaml/runtime-and-retention.md) |
 | <a id="retention"></a>[retention.*](config-yaml/runtime-and-retention.md#retention) | [config.yaml: execution, display, retention and notifications](config-yaml/runtime-and-retention.md) |
@@ -90,6 +92,7 @@ This is what `ethos setup` writes for a default Anthropic install. The key value
 | <a id="nightly-pass"></a>[nightlyPass.*](config-yaml/learning.md#nightly-pass) | [config.yaml: learning and evolver keys](config-yaml/learning.md) |
 | <a id="evolver-cron-enabled"></a>[evolver.cron_enabled](config-yaml/learning.md#evolver-cron-enabled) | [config.yaml: learning and evolver keys](config-yaml/learning.md) |
 | <a id="evolver-schedule"></a>[evolver.schedule](config-yaml/learning.md#evolver-schedule) | [config.yaml: learning and evolver keys](config-yaml/learning.md) |
+| <a id="evolution"></a>[evolution.*](config-yaml/learning.md#evolution) | [config.yaml: learning and evolver keys](config-yaml/learning.md) |
 | <a id="voice-tier"></a>[voice.tier](config-yaml/voice.md#voice-tier) | [config.yaml: voice keys](config-yaml/voice.md) |
 | <a id="voice-realtime-providers"></a>[voice.realtime.providers.\<name\>.\*](config-yaml/voice.md#voice-realtime-providers) | [config.yaml: voice keys](config-yaml/voice.md) |
 | <a id="voice-realtime-default"></a>[voice.realtime.default](config-yaml/voice.md#voice-realtime-default) | [config.yaml: voice keys](config-yaml/voice.md) |

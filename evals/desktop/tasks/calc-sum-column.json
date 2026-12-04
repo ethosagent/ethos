@@ -1,0 +1,28 @@
+{
+  "id": "calc-sum-column",
+  "instruction": "~/Inbox/sales.xlsx is open in the spreadsheet. Put the total of column B (B2 to B12) into cell B13 and save the workbook as ~/Outbox/sales.xlsx in Excel format.",
+  "variant": "office",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/sales.xlsx",
+      "dest": "Inbox/sales.xlsx"
+    },
+    {
+      "type": "launch",
+      "argv": ["libreoffice", "--calc", "/home/ethos/Inbox/sales.xlsx"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "xlsx_cell",
+      "path": "Outbox/sales.xlsx",
+      "cell": "B13",
+      "equals": 47210
+    }
+  ],
+  "maxSteps": 50,
+  "timeoutS": 900,
+  "tags": ["office", "calc"]
+}

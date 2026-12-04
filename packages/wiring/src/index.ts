@@ -6,18 +6,13 @@ import {
   DefaultLLMProviderRegistry,
   type DefaultToolRegistry,
   markServerCompaction,
-  pressureGateTokens,
   type SummarizerFn,
   tagProviderEntry,
 } from '@ethosagent/core';
 import type { CronScheduler } from '@ethosagent/cron';
 import type { GoalRunner } from '@ethosagent/goal-runner';
 import type { TrustPolicy } from '@ethosagent/kanban-store';
-import {
-  AuthRotatingProvider,
-  anthropicContextTokens,
-  DEFAULT_MAX_OUTPUT_TOKENS,
-} from '@ethosagent/llm-anthropic';
+import { AuthRotatingProvider } from '@ethosagent/llm-anthropic';
 import type { PluginLoader } from '@ethosagent/plugin-loader';
 import { SQLiteSessionStore } from '@ethosagent/session-sqlite';
 import type { TeamRole } from '@ethosagent/tools-kanban';
@@ -42,6 +37,12 @@ import type {
 export * from './initiative-exports';
 export type { WiringContext } from './types';
 
+import {
+  anthropicContextWindowFor,
+  anthropicOutputCapFor,
+  anthropicPoolWindow,
+  serverCompactionFor,
+} from './anthropic-caps';
 import { buildAgentLoop, type JobAffinityOptions } from './build-agent-loop';
 import { buildWiringContext } from './build-context';
 import { buildInfrastructure } from './build-infrastructure';
@@ -63,8 +64,8 @@ import {
   lookupProfile,
   mergeModelProfile,
   PROVIDER_WINDOW_DEFAULTS,
-  resolveCompactionGate,
 } from './model-catalog';
+import { nativeToolsetsConfig } from './native-toolsets';
 import type { EthosObservability } from './observability/ethos-observability';
 import { isProviderAllowed } from './provider-allowed';
 import { registerBuiltinProviders } from './register-builtin-providers';
@@ -77,6 +78,7 @@ import {
 } from './summarizer-prompt';
 import type { WiringContext } from './types';
 import { createUsageMeter, type UsageMeter } from './usage-meter';
+import type { ExecRouted } from './variant-sandbox';
 
 // ---------------------------------------------------------------------------
 // Messaging gateway — send function type re-exported for callers
@@ -187,22 +189,24 @@ export interface WiringConfig {
    * Execution-backend resource caps (mapped from `EthosConfig.execution`).
    * Forwarded to `ExecutionBackendConfig` when the docker backend is resolved.
    *
-   * `ssh` is the deployment's single remote execution target, and `host`'s
-   * presence is the switch: no `host`, no remote posture. It is the CONTRACT's
-   * own shape, not a copy: the compose path forwards this object straight to
-   * `ExecutionBackendConfig.ssh` when it resolves the ssh backend, so a field
-   * this type dropped would be a field the operator set and the backend never
-   * saw — a configured `remoteWorkdir` or `identityFile` silently ignored.
+   * `ssh` is the deployment's single remote execution target, and `host`'s presence is the
+   * switch: no `host`, no remote posture. It is the CONTRACT's own shape, not a copy: the
+   * compose path forwards this object straight to `ExecutionBackendConfig.ssh` when it resolves
+   * the ssh backend, so a field this type dropped would be one the backend never saw.
    */
   execution?: {
     /** `execution.allowLocalFallback` — see `ResolveExecutionPostureInput` (S6 / D3). */
     allowLocalFallback?: boolean;
     /** `execution.containerized` — `detectContainerized`'s explicit config signal. */
     containerized?: boolean;
+    /** `execution.trustedExecutionPlugins` — `guardedExecutionRegistry` (execution-trust-gate.ts). */
+    trustedExecutionPlugins?: string[];
     /** `image` — the digest-pinned sandbox image (`execution.docker.image`). */
     docker?: { cpu?: number; diskMb?: number; image?: string };
     ssh?: NonNullable<ExecutionBackendConfig['ssh']>;
   };
+  /** `execution.sandbox.*` + `execution.remote` (plan 08); env values stay `${secrets:}` refs. */
+  executionSandbox?: import('@ethosagent/config').SandboxConfig;
   /**
    * Board work-in-progress caps (mapped from `EthosConfig.kanban`). Forwarded
    * to `KanbanStore`, which refuses a claim past the cap. Absent = uncapped.
@@ -245,6 +249,8 @@ export interface WiringConfig {
    * takeover text names the web chat without a link, as before.
    */
   webBaseUrl?: string;
+  /** `EthosConfig.desktop`, verbatim (plan 08). Absent or `enabled: false` registers no `desktop_*` tool. */
+  desktop?: import('@ethosagent/config').EthosConfig['desktop'];
   /**
    * Playwright timeout budgets for the browser toolset (mapped from
    * `EthosConfig.browser`). Forwarded to `createBrowserTools`; absent = the
@@ -524,6 +530,8 @@ export interface WiringConfig {
    * macro-loop is configured, capture never inline-consolidates.
    */
   nightlyPass?: { enabled?: boolean; cron?: string };
+  /** `experience.*` (mapped from `EthosConfig.experience`); read through `resolveExperience`. */
+  experience?: EthosConfig['experience'];
   /** Per-surface capture-notice opt-in (§3.3), mapped from display.memory_notices. */
   displayMemoryNotices?: boolean;
   /**
@@ -627,6 +635,8 @@ export interface CreateAgentLoopOptions extends JobAffinityOptions {
   dataDir: string;
   /** Working directory tools see. Defaults to `process.cwd()`. */
   workingDir?: string;
+  /** Dev-only sandbox providers the host was booted to register (`devSandboxProvidersFromEnv`). */
+  devSandboxProviders?: readonly string[];
   /**
    * Override for where personality built-ins load from — forwarded to
    * `WiringContext.builtinPersonalitiesDir` (see `types.ts` for the full
@@ -702,8 +712,11 @@ export interface CreateAgentLoopOptions extends JobAffinityOptions {
    * `Storage` does not police a raw path. What keeps a replay from PUBLISHING
    * is `RunOptions.dryRun` (X-D6), which is the runner's job to pass, not this
    * option's. Pinned by `./__tests__/replay-isolation.test.ts`.
+   *
+   * `sandboxStorage` (plan 05 H1): the sandbox runtime's own Storage, write-scoped to its
+   * bookkeeping (`sandboxBookkeepingStorage`, `./learning-replay.ts`). Absent → `storage`.
    */
-  replay?: { storage: Storage; session: SessionStore };
+  replay?: { storage: Storage; session: SessionStore; sandboxStorage?: Storage };
   /** Optional log sink for non-fatal warnings (e.g. Docker missing, skill
    *  skipped). Defaults to a no-op so the package stays headless. */
   logger?: Logger;
@@ -1216,114 +1229,6 @@ export async function createLLM(
 }
 
 /**
- * Item 7 (D32) — the server-compaction setting for one provider entry, or
- * `undefined` when it compacts locally. Honoured only for `anthropic`: any
- * other provider with the flag gets a warning and local compaction. The
- * trigger defaults to the local gate's own threshold for the model
- * (`pressureGateTokens` over the provider's reported window, with the resolved
- * `compaction.pressure` and `compaction.maxContextTokens`), so the switch
- * changes WHO compacts, not WHEN. `windowTokens` is the window the provider
- * reports (the resolved `contextWindow`-config-or-catalog window); absent →
- * `anthropicContextTokens`, the 200K fallback.
- */
-function serverCompactionFor(
-  cfg: {
-    provider: string;
-    model: string;
-    serverCompaction?: boolean;
-    serverCompactionTriggerTokens?: number;
-  },
-  config: WiringConfig,
-  log: Logger,
-  windowTokens: number | undefined,
-): ServerCompactionSetting | undefined {
-  if (cfg.serverCompaction !== true) return undefined;
-  if (cfg.provider !== 'anthropic') {
-    log.warn(
-      `providers: serverCompaction is honoured only on an anthropic entry; the "${cfg.provider}" ` +
-        'entry compacts locally.',
-    );
-    return undefined;
-  }
-  const profile = mergeModelProfile(
-    lookupProfile(cfg.provider, cfg.model),
-    config.models?.[`${cfg.provider}/${cfg.model}`],
-  );
-  const triggerTokens =
-    cfg.serverCompactionTriggerTokens ??
-    pressureGateTokens(
-      windowTokens ?? anthropicContextTokens(cfg.model),
-      resolveCompactionGate(profile, config.compaction)?.pressure,
-      config.compaction?.maxContextTokens,
-      profile?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-    );
-  return { triggerTokens, triggerCapFor: anthropicTriggerCapFor(config) };
-}
-
-/** What `serverCompactionFor` hands the provider: the trigger for the entry's
- *  own model, and the bound a `modelOverride` to another model clamps it to. */
-interface ServerCompactionSetting {
-  triggerTokens: number;
-  triggerCapFor: (model: string) => number;
-}
-
-/**
- * V5-6 — the most a server-compaction trigger may be for a `modelOverride`:
- * the local gate's threshold for THAT model (`pressureGateTokens` over its
- * catalog window, its resolved pressure, the global ceiling and its output
- * cap — the reserve `evaluateGate` takes). `AnthropicProvider.triggerFor`
- * sends `min(trigger, cap)`, so an explicit trigger that already fits the
- * override is kept and only a larger one is lowered. Pinned by
- * __tests__/anthropic-context-window-catalog.test.ts.
- */
-function anthropicTriggerCapFor(config: WiringConfig): (model: string) => number {
-  return (model) => {
-    const profile = mergeModelProfile(
-      lookupProfile('anthropic', model),
-      config.models?.[`anthropic/${model}`],
-    );
-    return pressureGateTokens(
-      anthropicContextWindowFor(model) ?? anthropicContextTokens(model),
-      resolveCompactionGate(profile, config.compaction)?.pressure,
-      config.compaction?.maxContextTokens,
-      profile?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-    );
-  };
-}
-
-/**
- * The output cap `AnthropicProvider` sends for a `CompletionOptions.modelOverride`
- * naming another Claude model: the same catalog-then-config merge the entry's
- * own `maxOutputTokens` gets, keyed on the overriding model. Without it an
- * override inherited the configured model's cap (Opus 128000 → Haiku 4.5,
- * whose cap is 64000). Pinned by __tests__/anthropic-output-cap-catalog.test.ts.
- */
-function anthropicOutputCapFor(config: WiringConfig): (model: string) => number | undefined {
-  return (model) =>
-    mergeModelProfile(lookupProfile('anthropic', model), config.models?.[`anthropic/${model}`])
-      ?.maxOutputTokens;
-}
-
-/**
- * The context window `AnthropicProvider` scales the server-compaction trigger
- * by for a `CompletionOptions.modelOverride` naming another Claude model: the
- * model catalog's window for it. Pinned by
- * __tests__/anthropic-context-window-catalog.test.ts.
- */
-function anthropicContextWindowFor(model: string): number | undefined {
-  return lookupContextWindow('anthropic', model);
-}
-
-/**
- * The window the rotation pool reports: the same `contextWindow` config >
- * catalog precedence `resolveOne` applies through `resolveContextWindow`
- * (hosted Anthropic is never probed). Absent → the provider's 200K fallback.
- */
-function anthropicPoolWindow(config: WiringConfig): number | undefined {
-  return config.contextWindow ?? lookupContextWindow('anthropic', config.model);
-}
-
-/**
  * Registry-aware LLM creation — used internally by `createAgentLoop` after
  * plugins have loaded. Falls through to the registry for each provider name,
  * so plugin-contributed providers participate in chained failover.
@@ -1450,6 +1355,8 @@ async function createLLMFromRegistry(
         ...(profile?.maxOutputTokens !== undefined
           ? { maxOutputTokens: profile.maxOutputTokens }
           : {}),
+        // Plan 08 Task 7.1 — only when `desktop.native: auto`, only for Anthropic.
+        ...nativeToolsetsConfig(cfg.provider, config.desktop),
         ...(cfg.provider === 'anthropic'
           ? {
               maxOutputTokensFor: anthropicOutputCapFor(config),
@@ -1772,6 +1679,9 @@ export interface CreateAgentLoopResult extends InitiativeResult {
    * shell tools under a host-local posture (S6 / D1(a)).
    */
   executionPostureFor: (personalityId: string | undefined) => ExecutionPosture | undefined;
+  /** The exec route a personality's terminal/code tools resolve in THIS build, and exactly those
+   *  tools; sandbox evaluation gates both (`applySandboxEval`, variant-sandbox.ts). */
+  execRouted: ExecRouted;
   /** The McpManager instance from tool composition. Pass to createWebApi so
    *  re-auth via the web UI hits the live manager and updates the tool registry. */
   mcpManager: McpManager;
@@ -1784,6 +1694,8 @@ export interface CreateAgentLoopResult extends InitiativeResult {
    * built for the occasion. Without it the probe answers `backend_unresolved`.
    */
   executionBackends: ExecutionBackendRegistry;
+  /** Cloud sandboxes (plan 08): managers, ledger rows, the busy flag. Disposed with the loop. */
+  sandbox: import('./compose-sandbox').SandboxRuntime;
   /** The SkillsInjector from tool composition — the single eligibility decision
    *  ("which skills does personality P see"). Pass to createWebApi so read-only
    *  surfaces derive from THIS instance rather than building a second injector
@@ -1864,6 +1776,8 @@ export interface CreateAgentLoopResult extends InitiativeResult {
    * `world.enabled`.
    */
   worlds?: Pick<import('./worlds').WorldRuntime, 'service' | 'schema' | 'configService'>;
+  /** The desktop manager's view registry (plan 08 D18), borrowed by web-api; `dispose()` closes it. */
+  desktopViews?: import('@ethosagent/tools-desktop').DesktopViewRegistry;
   /** Durable background-job store — present only when the background subsystem is
    *  enabled for this loop. Shared with the gateway/Tasks surface. */
   jobStore?: import('@ethosagent/types').JobStore;
@@ -2068,6 +1982,7 @@ async function assembleAgentLoop(
     memoryProviders: infra.memoryProviders,
     storageBackends: infra.storageBackends,
     executionBackends: infra.executionBackends,
+    sandboxProviders: infra.sandboxProviders,
     sttProviders: infra.sttProviders,
     ttsProviders: infra.ttsProviders,
     activePerson: infra.activePerson,
@@ -2093,11 +2008,11 @@ async function assembleAgentLoop(
     ...(opts.cliSubcommandRegistry ? { cliSubcommandRegistry: opts.cliSubcommandRegistry } : {}),
     disposers,
   });
+  // Plugin sandbox providers exist only now: build, trust-check and probe the configured ones.
+  await infra.sandboxRuntime.primeConfigured();
 
-  // -------------------------------------------------------------------------
   // Resolve LLM AFTER plugin loading so plugin-contributed providers are
   // available for config-level selection.
-  // -------------------------------------------------------------------------
 
   const llm = await createLLMFromRegistry(
     infra.llmProviders,
@@ -2350,6 +2265,8 @@ export {
   type TestDecisionProviderOptions,
   testDecisionProvider,
 } from './decision-test';
+// Desktop re-exports (plan 08 Tasks 5.3, 8.2) live in ./desktop-exports.
+export * from './desktop-exports';
 export type { ModelSource, ModelTarget, ResolveModelInput } from './model-resolver';
 // Re-export the resolver so callers don't need a separate import.
 export { resolveModelTarget } from './model-resolver';
@@ -2449,38 +2366,7 @@ export {
   EthosObservability,
   type EthosTraceKind,
 } from './observability/ethos-observability';
-export {
-  FUNNEL_STATE_FILE,
-  type FunnelObservability,
-  type FunnelState,
-  FunnelTracker,
-  type FunnelTrackerOptions,
-  type FunnelWizardPath,
-  type KeylessPath,
-  mergeFunnelState,
-  readFunnelState,
-} from './observability/funnel';
-export {
-  type InstallScanEvent,
-  type InstallScanInput,
-  type InstallScanVerdict,
-  installScanEvent,
-} from './observability/install-scan';
-export { resolveExecutionBackendName } from './resolve-execution-backend';
-export {
-  type BuildExecutionPostureInput,
-  buildExecutionPosture,
-  type ContainerizedDetection,
-  type ContainerizedDetectionInput,
-  type ContainerizedSignal,
-  constitutionForbidsLocal,
-  detectContainerized,
-  formatSshTarget,
-  hasExecTool,
-  isExecTool,
-  type ResolveExecutionPostureInput,
-  resolveExecutionPosture,
-} from './resolve-execution-posture';
+export * from './posture-exports';
 export { resolveActiveLlmName, resolveCharacterSheetRouting } from './tier-diagnostics';
 
 // ---------------------------------------------------------------------------
@@ -2527,11 +2413,7 @@ export * from './security-kernel';
 // one implementation.
 
 export * from './backup';
-
-// ---------------------------------------------------------------------------
-// Scheduled backup + system cron job reconciliation (plan agent-state-backup, T4)
-// ---------------------------------------------------------------------------
-
+// Scheduled backup + system cron job reconciliation (plan agent-state-backup, T4).
 export * from './backup-schedule';
 // The approval outbox's app-layer seam. `apps/ethos` builds one of these and
 // passes it as `CreateAgentLoopOptions.outbox`; `createOutboxGate` combines it
@@ -2539,17 +2421,18 @@ export * from './backup-schedule';
 // publishing tools see. `createOutboundPolicyGate` is its policy half alone —
 // what an app root hands a `WatcherManager` at construction.
 export { createOutboundPolicyGate, createOutboxGate, type OutboxWiring } from './compose-tools';
+export * from './evolution';
+export * from './experience'; // experience flywheel: store opener and `recordSessionFeedback` (plan A5)
 // Gateway singleton lock (reach-and-containment §2.7): `ethos gateway start|status`.
 export * from './gateway-lock';
+export * from './harness';
+export * from './harness-inbox';
+export * from './harness-promote';
 // `/mcp login` seam for the gateway (plan mcp-device-code-login §8.2).
-export {
-  type CreateMcpLoginPortOptions,
-  createMcpLoginPort,
-  type McpLoginPortHandle,
-  type McpLoginSettlement,
-  type McpLoginStart,
-} from './mcp-login';
+export * from './mcp-login';
 export * from './room-policy'; // per-room prompts and policy; also the `@ethosagent/wiring/room-policy` subpath
+// Cloud sandboxes (plan 08): composition, policy, catalog, workload routing.
+export * from './sandbox-exports';
 export * from './share'; // share-links store + redacted snapshot builder (plan share-links)
 export * from './system-jobs';
 export * as worldOwner from './world-owner'; // owner-surface codecs and access (plan world-model 7.2)

@@ -17,10 +17,32 @@ import {
   type ToolDefinitionLite,
   type ToolOrder,
 } from '@ethosagent/types';
+import {
+  type NativePlan,
+  type NativeToolsetConfig,
+  nativeBlocks,
+  parseNativeToolsets,
+  planNativeToolset,
+} from './computer-toolset';
+import { normalizeClaudeModelId } from './model-id';
 import { modelRejectionMessage } from './model-rejection';
+import {
+  IN_STREAM_MAX_ATTEMPTS,
+  inStreamErrorType,
+  inStreamRetryDelayMs,
+  isTransientStreamError,
+  sleepUnlessAborted,
+} from './stream-retry';
 import { reduceToolSchemas } from './tool-schema';
 import { type AnthropicStreamParams, streamAnthropicMessages } from './transport';
 
+export {
+  COMPUTER_TOOLSET_MODELS,
+  COMPUTER_TOOLSET_TYPE,
+  type NativeMember,
+  type NativeToolsetConfig,
+  supportsComputerToolset,
+} from './computer-toolset';
 export { modelRejectionMessage } from './model-rejection';
 export { attributeToolSchemaBytes, reduceToolSchemas } from './tool-schema';
 export { streamAnthropicMessages } from './transport';
@@ -81,6 +103,10 @@ export interface AnthropicProviderConfig {
    *  the trigger may be for a `modelOverride` to another model (wiring: that
    *  model's own gate threshold); see `triggerFor`. Absent → never sent. */
   serverCompaction?: ServerCompactionConfig;
+  /** Plan 08 Task 7.1 — native provider toolsets (wiring, only when `desktop.native: auto`).
+   *  On a model `supportsComputerToolset` accepts, with a mapped tool in `tools`, the request
+   *  carries the toolset entry instead of those tools' schemas. Absent → generic schemas only. */
+  nativeToolsets?: readonly NativeToolsetConfig[];
 }
 
 export interface ServerCompactionConfig {
@@ -90,59 +116,6 @@ export interface ServerCompactionConfig {
 
 /** Output cap when neither the call nor the model profile names one. */
 export const DEFAULT_MAX_OUTPUT_TOKENS = 8096;
-
-/**
- * UBP-037 — bounded retry of an in-stream overloaded/rate-limit error. The SDK
- * retries a 429/529 HTTP response itself, but an SSE `error` event after HTTP
- * 200 reaches us as an `APIError` with no status that no SDK retry sees. Up to
- * 3 attempts, 500ms then 1500ms (+ up to 25% jitter) — the same shape as the
- * chain's pinned retry (`PINNED_MAX_ATTEMPTS`, packages/core/src/providers/
- * chained-provider.ts). Only while nothing has been yielded (a second stream
- * after a chunk would splice two answers), never after an abort, and not on a
- * chain hop (`maxRetries: 0`), where the chain's failover is the retry policy.
- */
-const IN_STREAM_MAX_ATTEMPTS = 3;
-const IN_STREAM_BASE_DELAY_MS = 500;
-const IN_STREAM_BACKOFF_FACTOR = 3;
-const IN_STREAM_JITTER_RATIO = 0.25;
-
-/** An SSE `error` event the SDK raised mid-stream: status-less, typed by body. */
-function inStreamErrorType(err: unknown): string | undefined {
-  if (!(err instanceof Anthropic.APIError) || err.status !== undefined) return undefined;
-  if (err.type) return err.type;
-  if (/overloaded_error/.test(err.message)) return 'overloaded_error';
-  if (/rate_limit_error/.test(err.message)) return 'rate_limit_error';
-  return undefined;
-}
-
-function isTransientStreamError(err: unknown): boolean {
-  const type = inStreamErrorType(err);
-  return type === 'overloaded_error' || type === 'rate_limit_error';
-}
-
-function inStreamRetryDelayMs(retry: number): number {
-  const base = IN_STREAM_BASE_DELAY_MS * IN_STREAM_BACKOFF_FACTOR ** (retry - 1);
-  return base + Math.random() * base * IN_STREAM_JITTER_RATIO;
-}
-
-/** Resolves after `ms`, or rejects the moment `signal` fires. */
-function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason ?? new Error('aborted'));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason ?? new Error('aborted'));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
 
 /**
  * The smallest trigger the provider sends. The figure comes from Anthropic's
@@ -309,29 +282,6 @@ const UNKNOWN_MODEL: AnthropicModelCapabilities = {
   // Unknown ids keep the pre-table behaviour (top_p forwarded as given).
   samplingAllowed: true,
 };
-
-/**
- * The table key for any form a Claude id takes in this repo: dated snapshots
- * (`claude-sonnet-4-5-20250929`), `-latest`, Bedrock (`us.anthropic.…-v1:0`,
- * `global.anthropic.…-v1`), Vertex (`…@20250805`), OpenRouter's dotted
- * versions (`anthropic/claude-opus-4.8`, same rewrite as `normalizeClaudeVersion`
- * in packages/pricing/src/table.ts) and a `[1m]` context suffix. Matched
- * EXACTLY after that, never by substring, so `claude-opus-4` cannot swallow
- * `claude-opus-4-8`.
- */
-function normalizeClaudeModelId(model: string): string | null {
-  const lower = model.toLowerCase();
-  const at = lower.indexOf('claude-');
-  if (at < 0) return null;
-  return lower
-    .slice(at)
-    .replace(/(\d)\.(\d)/g, '$1-$2')
-    .replace(/\[[^\]]*\]$/, '')
-    .replace(/@.*$/, '')
-    .replace(/-v\d+(?::\d+)?$/, '')
-    .replace(/-latest$/, '')
-    .replace(/-\d{8}$/, '');
-}
 
 export function anthropicModelCapabilities(model: string): AnthropicModelCapabilities {
   const id = normalizeClaudeModelId(model);
@@ -504,8 +454,10 @@ function isCompactionRejection(err: unknown): boolean {
 // provider does.
 export function toAnthropicMessages(
   messages: Message[],
-  opts?: { compactionBlocks?: boolean },
+  opts?: { compactionBlocks?: boolean; native?: NativePlan },
 ): Anthropic.MessageParam[] {
+  // `tool_use` ids replayed as toolset members, so the `tool_result` that answers them is too.
+  const nativeIds = new Set<string>();
   return messages.map((msg) => {
     if (typeof msg.content === 'string') {
       const envelope = opts?.compactionBlocks ? decodeCompactionEnvelope(msg.content) : null;
@@ -522,7 +474,9 @@ export function toAnthropicMessages(
       }
       return { role: msg.role, content: msg.content };
     }
-    const blocks = msg.content.map(toAnthropicBlock);
+    const blocks = opts?.native
+      ? nativeBlocks(opts.native, { ...msg, content: msg.content }, nativeIds, toAnthropicBlock)
+      : msg.content.map(toAnthropicBlock);
     return { role: msg.role, content: blocks };
   });
 }
@@ -651,6 +605,7 @@ export class AnthropicProvider implements LLMProvider {
   /** UBP-037 — 1 on a chain hop (`maxRetries: 0`). */
   private readonly inStreamAttempts: number;
   private readonly serverCompaction: ServerCompactionConfig | undefined;
+  private readonly nativeToolsets: readonly NativeToolsetConfig[] | undefined;
 
   constructor(config: AnthropicProviderConfig) {
     this.model = config.model;
@@ -685,6 +640,7 @@ export class AnthropicProvider implements LLMProvider {
     this.supportsThinking = anthropicModelCapabilities(config.model).mode !== 'none';
     this.toolOrder = config.toolOrder ?? 'stable';
     this.serverCompaction = config.serverCompaction;
+    this.nativeToolsets = config.nativeToolsets;
     this.maxOutputTokens = config.maxOutputTokens;
     this.maxOutputTokensFor = config.maxOutputTokensFor;
     this.inStreamAttempts = config.maxRetries === 0 ? 1 : IN_STREAM_MAX_ATTEMPTS;
@@ -759,7 +715,10 @@ export class AnthropicProvider implements LLMProvider {
     // breakpoints are dropped when that moved indices.
     const buildMessages = (compactionBlocks: boolean): Anthropic.MessageParam[] => {
       const source = compactionBlocks ? messages : flattenCompactionEnvelopes(messages);
-      const out = toAnthropicMessages(source, { compactionBlocks });
+      const out = toAnthropicMessages(source, {
+        compactionBlocks,
+        ...(native ? { native } : {}),
+      });
       // F2 — message-history cache breakpoints. The system prompt, when cached,
       // consumes one of Anthropic's 4 `cache_control` slots; the rest are
       // available for message-level breakpoints.
@@ -770,20 +729,27 @@ export class AnthropicProvider implements LLMProvider {
       return out;
     };
 
+    // Plan 08 Task 7.1 — on a supported model the desktop schemas give way to the toolset entry.
+    const effectiveModel = options.modelOverride ?? this.model;
+    const native = planNativeToolset(this.nativeToolsets, effectiveModel, tools);
+
     // Lane 2a — deterministic ASCII-stable tool ordering at the serialization
     // boundary. Tool definitions ship ahead of the messages and are part of
     // the cacheable prefix; registration order is not stable across restarts.
     // The ordering is a caching device, NOT a priority signal.
-    const orderedTools = orderToolDefinitions(tools, this.toolOrder);
+    const orderedTools = orderToolDefinitions(native ? native.tools : tools, this.toolOrder);
 
     // Phase 5 — trim the fixed tool-schema cost at the serialization boundary:
     // strip unused `$defs` and normalize description whitespace. Safe/lossless
     // by default; `requestTokens.tools` below then reflects the reduced size.
-    const anthropicTools: Anthropic.Tool[] = reduceToolSchemas(orderedTools).map((t) => ({
-      name: t.name,
-      description: t.description,
-      input_schema: t.parameters as Anthropic.Tool['input_schema'],
-    }));
+    const anthropicTools: AnthropicStreamParams['tools'] = [
+      ...reduceToolSchemas(orderedTools).map((t) => ({
+        name: t.name,
+        description: t.description,
+        input_schema: t.parameters as Anthropic.Tool['input_schema'],
+      })),
+      ...(native ? [native.entry] : []),
+    ];
 
     // Per-slice token computation (P1 observability) — best-effort, never blocks the call.
     let requestTokens: { system: number; tools: number; messages: number } | undefined;
@@ -800,7 +766,6 @@ export class AnthropicProvider implements LLMProvider {
       // Best-effort: if token counting fails, requestTokens stays undefined.
     }
 
-    const effectiveModel = options.modelOverride ?? this.model;
     // The profile cap is per model: an override to another model takes that
     // model's cap (or the default), never the configured model's. Pinned by
     // __tests__/output-cap-and-stream-retry.test.ts ('max_tokens follows …').
@@ -847,7 +812,12 @@ export class AnthropicProvider implements LLMProvider {
 
     try {
       if (!this.serverCompaction) {
-        yield* streamAnthropicMessages(this.client, buildParams(false), options.abortSignal);
+        yield* streamAnthropicMessages(
+          this.client,
+          buildParams(false),
+          options.abortSignal,
+          native?.map,
+        );
         return;
       }
       let yielded = false;
@@ -856,6 +826,7 @@ export class AnthropicProvider implements LLMProvider {
           this.client,
           buildParams(true),
           options.abortSignal,
+          native?.map,
         )) {
           yielded = true;
           yield chunk;
@@ -873,6 +844,7 @@ export class AnthropicProvider implements LLMProvider {
           this.client,
           buildParams(false),
           options.abortSignal,
+          native?.map,
         )) {
           if (!warned) {
             warned = true;
@@ -929,6 +901,8 @@ export class AuthRotatingProvider implements LLMProvider {
       toolOrder?: ToolOrder;
       requestTimeoutMs?: number;
       serverCompaction?: ServerCompactionConfig;
+      /** Native provider toolsets, for every pooled key (plan 08 Task 7.1). */
+      nativeToolsets?: readonly NativeToolsetConfig[];
       /** UBP-033 — the model profile's output cap, for every pooled key. */
       maxOutputTokens?: number;
       /** Per-model cap for a `modelOverride`, for every pooled key. */
@@ -953,6 +927,7 @@ export class AuthRotatingProvider implements LLMProvider {
             ? { requestTimeoutMs: opts.requestTimeoutMs }
             : {}),
           ...(opts?.serverCompaction ? { serverCompaction: opts.serverCompaction } : {}),
+          ...(opts?.nativeToolsets ? { nativeToolsets: opts.nativeToolsets } : {}),
           ...(opts?.maxOutputTokens !== undefined ? { maxOutputTokens: opts.maxOutputTokens } : {}),
           ...(opts?.maxOutputTokensFor ? { maxOutputTokensFor: opts.maxOutputTokensFor } : {}),
           ...(opts?.maxContextTokens !== undefined
@@ -1070,6 +1045,7 @@ export const anthropicFactory: LLMProviderFactory = async ({ config: cfg, secret
   const capFor = numberResolver(cfg.maxOutputTokensFor);
   const windowFor = numberResolver(cfg.maxContextTokensFor);
   const triggerCapFor = numberResolver(cfg.serverCompactionTriggerCapFor);
+  const nativeToolsets = parseNativeToolsets(cfg.nativeToolsets);
   return new AnthropicProvider({
     apiKey,
     model: cfg.model as string,
@@ -1096,6 +1072,8 @@ export const anthropicFactory: LLMProviderFactory = async ({ config: cfg, secret
     ...(cfg.toolOrder === 'insertion' || cfg.toolOrder === 'stable'
       ? { toolOrder: cfg.toolOrder }
       : {}),
+    // Plan 08 Task 7.1 — set by wiring only when `desktop.native: auto`.
+    ...(nativeToolsets ? { nativeToolsets } : {}),
     // Item 7 — `providers.<n>.serverCompaction`; wiring always resolves the
     // trigger (`createLLMFromRegistry`), so a flag without one is not sent.
     ...(cfg.serverCompaction === true && typeof cfg.serverCompactionTriggerTokens === 'number'

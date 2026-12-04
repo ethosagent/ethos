@@ -40,7 +40,7 @@ import type {
 } from '@ethosagent/types';
 import { isValidSecretName } from '@ethosagent/types';
 import type { PluginActivationRequest, PluginActivator } from './activator-types';
-import { derivePluginId, isGrantRevoked, readGrants } from './grants';
+import { derivePluginId, isGrantRevoked, packagePluginId, readGrants } from './grants';
 import { readPluginPermissions } from './install-record';
 import type { PluginIsolationDecision, PluginIsolationModeName } from './isolation-policy';
 import {
@@ -146,6 +146,7 @@ export {
   verifyIntegrity,
   writeLockfile,
 } from './lockfile';
+export { scanInstalledPlugins } from './scan-installed';
 export type {
   FetchTarballIntegrityInput,
   InstallPackedTarballInput,
@@ -192,6 +193,8 @@ export interface PluginScanFindingRecord extends ScanFinding {
 export interface InstalledPluginManifest {
   /** The plugin's id — `ethos.id` if declared, else `name`. */
   id: string;
+  /** The id `PluginLoader` activates it under (`packagePluginId`, or its directory name). */
+  loaderId?: string;
   name: string;
   version: string;
   description: string | null;
@@ -665,7 +668,7 @@ export class PluginLoader {
         // source has nothing to load either way.
         if (opts.workspace) {
           if (!isEthos && !isOpenClaw && typeof ethosNm?.skills_dir !== 'string') continue;
-          const wsId = (ethosNm?.id as string | undefined) ?? name.replace(/^@[^/]+\//, '');
+          const wsId = packagePluginId(name, ethosNm?.id as string | undefined);
           const gateCwd = opts.cwd ?? process.cwd();
           if (!(await this.workspaceGate(wsId, join(nmDir, name), gateCwd))) continue;
           if (this.workspaceSkillsDirEscapes(wsId, join(nmDir, name), ethosNm?.skills_dir))
@@ -709,8 +712,7 @@ export class PluginLoader {
             ?.pluginContractMajor;
           const reject = rejectionForDeclaredMajor(declared, name);
           if (reject) {
-            const declaredId = ethosNm?.id as string | undefined;
-            const rejectedId = declaredId ?? name.replace(/^@[^/]+\//, '');
+            const rejectedId = packagePluginId(name, ethosNm?.id as string | undefined);
             this.logger.warn(`[plugin-loader] ${reject}`, {
               component: 'plugin-loader',
               pluginId: rejectedId,
@@ -751,8 +753,7 @@ export class PluginLoader {
         // Use ethos.id if declared, otherwise strip @scope/ so the plugin ID
         // matches what users write in personality config.yaml (e.g. `tools-nse-market-data`
         // not `@ethosagent/tools-nse-market-data`).
-        const declaredId = ethosNm?.id as string | undefined;
-        const pluginId = declaredId ?? name.replace(/^@[^/]+\//, '');
+        const pluginId = packagePluginId(name, ethosNm?.id as string | undefined);
         const loaded = await this.activateOrHost({
           id: pluginId,
           dir: join(nmDir, name),
@@ -1393,11 +1394,10 @@ export class PluginLoader {
 
   /** Build the api object handed to one plugin. */
   private makeApi(id: string): PluginApiImpl {
-    return new PluginApiImpl(id, this.registries, {
-      secrets: this.secrets,
-      storage: this.credentialStorage,
-      basePath: join(this.dataDir, 'plugins', id),
-    });
+    const opts = { secrets: this.secrets, storage: this.credentialStorage };
+    const basePath = join(this.dataDir, 'plugins', id);
+    const version = this.manifests.get(id)?.version;
+    return new PluginApiImpl(id, this.registries, { ...opts, basePath }, version);
   }
 
   /**
@@ -1751,139 +1751,6 @@ async function collectFindings(
       }
     }
   }
-}
-
-// ---------------------------------------------------------------------------
-// Installed plugin manifest discovery
-// ---------------------------------------------------------------------------
-
-/**
- * Read installed plugin manifests without activating them. Surfaces
- * what the web Plugins tab shows: name + version + path, no live
- * registry side effects. Discovery order matches `loadAll`:
- * user → project → (npm scan, deferred for now).
- *
- * Returns sorted by name for deterministic UI rendering.
- */
-export async function scanInstalledPlugins(opts: {
-  userDir: string;
-  workingDir?: string;
-  storage: Storage;
-}): Promise<InstalledPluginManifest[]> {
-  const storage = opts.storage;
-  const out: InstalledPluginManifest[] = [];
-  out.push(...(await scanManifestsIn(storage, join(opts.userDir, 'plugins'), 'user')));
-  if (opts.workingDir) {
-    out.push(
-      ...(await scanManifestsIn(storage, join(opts.workingDir, '.ethos', 'plugins'), 'project')),
-    );
-  }
-  out.sort((a, b) => a.name.localeCompare(b.name));
-  return out;
-}
-
-async function scanManifestsIn(
-  storage: Storage,
-  dir: string,
-  source: 'user' | 'project',
-): Promise<InstalledPluginManifest[]> {
-  const entries = await storage.listEntries(dir);
-  const out: InstalledPluginManifest[] = [];
-  for (const entry of entries) {
-    if (!entry.isDir) continue;
-    // npm-installed plugins live under node_modules/<pkg>/ — `ethos plugin
-    // install` runs `npm install --prefix <dir>`, so manual drops and
-    // npm installs both need to surface here.
-    if (entry.name === 'node_modules') {
-      out.push(...(await scanNodeModules(storage, join(dir, 'node_modules'), source)));
-      continue;
-    }
-    const pluginDir = join(dir, entry.name);
-    const manifest = await readManifest(storage, pluginDir);
-    if (!manifest) continue;
-    out.push(toInstalledPluginManifest(manifest, source, pluginDir));
-  }
-  return out;
-}
-
-async function scanNodeModules(
-  storage: Storage,
-  nmDir: string,
-  source: 'user' | 'project',
-): Promise<InstalledPluginManifest[]> {
-  const entries = await storage.listEntries(nmDir);
-  const out: InstalledPluginManifest[] = [];
-  for (const entry of entries) {
-    if (!entry.isDir) continue;
-    if (entry.name.startsWith('.')) continue; // skip .package-lock.json etc.
-    if (entry.name.startsWith('@')) {
-      // scoped: walk one level deeper (@scope/<pkg>/)
-      const scoped = await storage.listEntries(join(nmDir, entry.name));
-      for (const s of scoped) {
-        if (!s.isDir) continue;
-        const pluginDir = join(nmDir, entry.name, s.name);
-        const manifest = await readManifest(storage, pluginDir);
-        if (!manifest) continue;
-        out.push(toInstalledPluginManifest(manifest, source, pluginDir));
-      }
-      continue;
-    }
-    const pluginDir = join(nmDir, entry.name);
-    const manifest = await readManifest(storage, pluginDir);
-    if (!manifest) continue;
-    out.push(toInstalledPluginManifest(manifest, source, pluginDir));
-  }
-  return out;
-}
-
-interface PluginRawManifest extends EthosPluginPackageJson {
-  openclaw?: Record<string, unknown>;
-}
-
-function toInstalledPluginManifest(
-  manifest: PluginRawManifest,
-  source: 'user' | 'project',
-  pluginDir: string,
-): InstalledPluginManifest {
-  const dialect: 'ethos' | 'openclaw' =
-    isOpenClawPackageJson(manifest) && !manifest.ethos ? 'openclaw' : 'ethos';
-  const id =
-    dialect === 'ethos'
-      ? (manifest.ethos?.id ?? manifest.name)
-      : (((manifest.openclaw?.channel as Record<string, unknown> | undefined)?.id as
-          | string
-          | undefined) ?? manifest.name);
-  return {
-    id,
-    name: manifest.name,
-    version: manifest.version,
-    description: manifest.description ?? null,
-    source,
-    path: pluginDir,
-    pluginContractMajor: manifest.ethos?.pluginContractMajor ?? null,
-    dialect,
-    hasHomePanel: manifest.ethos?.hasHomePanel ?? false,
-    credentials: manifest.ethos?.credentials ?? [],
-    dataSources: [],
-    hasWidgets: false,
-  };
-}
-
-async function readManifest(
-  storage: Storage,
-  pluginDir: string,
-): Promise<PluginRawManifest | null> {
-  const raw = await storage.read(join(pluginDir, 'package.json'));
-  if (raw === null) return null;
-  let parsed: PluginRawManifest;
-  try {
-    parsed = JSON.parse(raw) as PluginRawManifest;
-  } catch {
-    return null;
-  }
-  // Accept any package with an ethos field, or OpenClaw plugins (openclaw block present)
-  if (!parsed.ethos && !isOpenClawPackageJson(parsed)) return null;
-  return parsed;
 }
 
 function isPluginModule(mod: unknown): mod is EthosPlugin {

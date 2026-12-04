@@ -314,6 +314,7 @@ export function createChildRegistries(opts: ChildRegistryOptions): ChildRegistri
     memoryProviders: unsupported('registerMemoryProvider'),
     storageBackends: unsupported('registerStorage'),
     executionBackends: unsupported('registerExecutionBackend'),
+    sandboxProviders: unsupported('registerSandboxProvider'),
     platformAdapters: unsupported('registerPlatformAdapter'),
     sttProviders: unsupported('registerSttProvider'),
     ttsProviders: unsupported('registerTtsProvider'),

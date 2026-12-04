@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { access, readdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parseTasksJsonl } from '@ethosagent/batch-runner';
 import { type EthosConfig, ethosDir } from '@ethosagent/config';
 import {
@@ -18,6 +19,7 @@ import {
   summarizeRepairs,
   validateSuite,
 } from '@ethosagent/eval-harness';
+import { ConsoleLogger } from '@ethosagent/logger';
 import { SQLiteObservabilityStore } from '@ethosagent/observability-sqlite';
 import {
   type EvolveResult,
@@ -26,12 +28,20 @@ import {
   skillEvolutionEvolveOptions,
 } from '@ethosagent/skill-evolver';
 import { EthosError, type ModelTierName } from '@ethosagent/types';
-import { FsStorage, learningSubmitPort, type UsageMeter, withUsageMeter } from '@ethosagent/wiring';
+import {
+  evalCaseEndRelease,
+  FsStorage,
+  learningSubmitPort,
+  type UsageMeter,
+  withUsageMeter,
+} from '@ethosagent/wiring';
 import { sayFor, writeJson, writeJsonError } from '../json-output';
 import { findEvalRepoRoot } from '../lib/eval-repo-root';
 import { gateNonInteractiveLoop } from '../lib/non-interactive-approval';
 import { releaseCommandRuntime } from '../lib/release-command-runtime';
 import { createAgentLoop, createLLM, getStorage } from '../wiring';
+import { parseDesktopEvalArgs, runDesktopEvalCommand } from './eval-desktop';
+import { makeDesktopEvalRig } from './eval-desktop-rig';
 import { runEvalDraft } from './eval-draft';
 import { runEvalReport } from './eval-report';
 import { type EvolveReplayOutcome, replayEvolvedCandidates } from './evolve';
@@ -174,11 +184,16 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     return;
   }
 
+  if (sub === 'desktop') {
+    await runEvalDesktop(rest, config);
+    return;
+  }
+
   if (sub !== 'run') {
     if (json) {
       writeJsonError(
         'INVALID_INPUT',
-        'Usage: ethos eval run <tasks.jsonl> --expected <expected.jsonl> [options] [--json]\n       ethos eval local [--model <id>] [--dataset evals/local] [--json]',
+        'Usage: ethos eval run <tasks.jsonl> --expected <expected.jsonl> [options] [--json]\n       ethos eval local [--model <id>] [--dataset evals/local] [--json]\n       ethos eval desktop [--tasks evals/desktop/tasks] [--concurrency 2] [--json]',
       );
     }
     console.log(
@@ -190,6 +205,9 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     console.log('       ethos eval draft <personality> --from-session <id> [--json]');
     console.log('       ethos eval suite run <suite> [--json]');
     console.log('       ethos eval validate [<suite…|all>] [--write-lock] [--docker] [--json]');
+    console.log(
+      '       ethos eval desktop [--tasks evals/desktop/tasks] [--concurrency 2] [--json]',
+    );
     console.log('');
     console.log('Options (run):');
     console.log('  --expected, -e   Path to expected outputs JSONL (required)');
@@ -206,6 +224,15 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     console.log(
       '  --tier           Force every task onto one tier, e.g. deep (the always-deep arm)',
     );
+    console.log('');
+    console.log(
+      'Options (desktop): needs Docker and the eval image (ethos desktop build-image --variant eval)',
+    );
+    console.log('  --tasks          Task directory (default: evals/desktop/tasks)');
+    console.log('  --concurrency -c Concurrent containers (default: 2, about 2 GB RAM each)');
+    console.log('  --image          Digest-pinned eval image ref (default: desktop.image)');
+    console.log('  --personality    Personality whose toolset lists the desktop_* tools');
+    console.log('  --only           Comma-separated task ids');
     return;
   }
 
@@ -293,6 +320,10 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     outputPath,
     defaultScorer: scorer,
     storage: getStorage(),
+    // Plan 08 Task 1.5: one workspace per run and case, destroyed eagerly at case end (retention
+    // after its last exec is the fallback when a release is refused).
+    runId: randomUUID(),
+    onCaseEnd: evalCaseEndRelease(runtime.sandbox, new ConsoleLogger()),
   });
 
   const start = Date.now();
@@ -334,6 +365,19 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
   if (evolve) await runEvolveAfter(config, outputPath, autoApprove, tasks, expectedMap);
 
   if (stats.failed > 0) process.exit(1);
+}
+
+/** `ethos eval desktop` (plan 08 Tasks 8.3, 8.5): the command core is ./eval-desktop, the container rig ./eval-desktop-rig. */
+async function runEvalDesktop(args: string[], config: EthosConfig): Promise<void> {
+  const options = parseDesktopEvalArgs(args);
+  const { exitCode } = await runDesktopEvalCommand({
+    options: { ...options, tasksDir: resolve(options.tasksDir) },
+    storage: getStorage(),
+    outputPath: join(ethosDir(), 'eval-desktop.metrics.jsonl'),
+    makeRig: (o, readFixture) => makeDesktopEvalRig(o, config, readFixture),
+    out: { say: sayFor(options.json), json: writeJson },
+  });
+  if (exitCode !== 0) process.exit(exitCode);
 }
 
 /**
@@ -909,6 +953,8 @@ export async function runEvalLocal(args: string[], config: EthosConfig): Promise
     defaultScorer: 'contains',
     storage: getStorage(),
     ...(opts.tier ? { tierOverride: opts.tier } : {}),
+    runId: randomUUID(),
+    onCaseEnd: evalCaseEndRelease(localRuntime.sandbox, new ConsoleLogger()),
   });
 
   const runStart = Date.now();

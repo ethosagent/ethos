@@ -1,4 +1,88 @@
 {
+  "goals.ask": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "question": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "question"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "const": true,
+              "type": "boolean"
+            },
+            "qid": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "qid"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "const": false,
+              "type": "boolean"
+            },
+            "reason": {
+              "const": "goal-not-running",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "const": false,
+              "type": "boolean"
+            },
+            "qid": {
+              "type": "string"
+            },
+            "reason": {
+              "const": "question-pending",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "reason",
+            "qid"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "route": {}
+  },
   "goals.cancel": {
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -412,6 +496,47 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "ask": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "answer": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "canAsk": {
+                  "type": "boolean"
+                },
+                "pending": {
+                  "type": "boolean"
+                },
+                "qid": {
+                  "type": "string"
+                },
+                "question": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "qid",
+                "answer",
+                "pending",
+                "canAsk"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "attempts": {
           "items": {
             "additionalProperties": false,

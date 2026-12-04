@@ -4,6 +4,7 @@ import { categoryOf } from '../local-report';
 import {
   type EvalTask,
   EvalTaskSchema,
+  type LoadIssue,
   parseEvalTaskDocument,
   parseSuiteManifestDocument,
   type SuiteManifest,
@@ -36,18 +37,10 @@ function joinPath(...parts: string[]): string {
   return parts.filter((p) => p.length > 0).join('/');
 }
 
-function formatZodPath(path: PropertyKey[]): string {
-  if (path.length === 0) return '(root)';
-  return path.map((p) => String(p)).join('.');
-}
-
-function issueToLoadError(
-  file: string,
-  issues: { message: string; path: PropertyKey[] }[],
-): LoadError[] {
+function issueToLoadError(file: string, issues: readonly LoadIssue[]): LoadError[] {
   return issues.map((issue) => ({
     file,
-    path: formatZodPath(issue.path),
+    path: issue.path.map(String).join('.') || '(root)',
     message: issue.message,
   }));
 }
@@ -141,31 +134,25 @@ function legacyTaskManifest(
 
 /** Build the in-repo `evals/local` bank from JSONL file contents (answer checkers). */
 export function legacyJsonlSuite(tasksJsonl: string, expectedJsonl: string): LoadedBank {
-  const errors: LoadError[] = [];
   const { rows: tasks, errors: taskErrors } = parseJsonlLines(
     LegacyTaskLineSchema,
     tasksJsonl,
     (n) => `tasks.jsonl:${n}`,
   );
-  errors.push(...taskErrors);
   const { rows: expectedRows, errors: expErrors } = parseJsonlLines(
     LegacyExpectedLineSchema,
     expectedJsonl,
     (n) => `expected.jsonl:${n}`,
   );
-  errors.push(...expErrors);
+  const errors = [...taskErrors, ...expErrors];
 
   const expectedById = new Map(expectedRows.map((e) => [e.id, e]));
-  const categories = new Set<string>();
-  for (const task of tasks) {
-    categories.add(categoryOf(task.id));
-  }
 
   const manifest: SuiteManifest = {
     id: 'local',
     personality: 'local',
     version: '1',
-    categories: [...categories].sort((a, b) => a.localeCompare(b)),
+    categories: [...new Set(tasks.map((t) => categoryOf(t.id)))].sort((a, b) => a.localeCompare(b)),
     network: 'none',
     defaults: {
       timeoutSec: 600,

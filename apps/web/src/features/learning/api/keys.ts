@@ -7,7 +7,7 @@
 
 export interface LearningListScope {
   personalityId?: string;
-  kind?: 'skill' | 'expression';
+  kind?: 'skill' | 'expression' | 'variant' | 'lesson';
 }
 
 export const learningKeys = {

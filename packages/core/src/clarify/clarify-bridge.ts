@@ -180,7 +180,7 @@ export class ClarifyBridge {
    * question still persists with no `meta` key at all.
    */
   private metaFor(input: ClarifyRequestInput): ClarifyMeta | undefined {
-    if (input.kind !== 'browser_takeover') return input.meta;
+    if (input.kind !== 'browser_takeover' && input.kind !== 'desktop_takeover') return input.meta;
     const handbackUrl = input.meta?.handbackUrl ?? this.handbackUrl;
     if (handbackUrl === undefined) return input.meta;
     return { ...input.meta, handbackUrl };

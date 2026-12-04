@@ -33,6 +33,7 @@ import { rpc } from '../../rpc';
 import { CategoryRail } from './CategoryRail';
 import { buildConfigPatch, type SettingsRows } from './lib/build-config-patch';
 import type { ConfigUpdatePatch } from './lib/config-types';
+import { evolutionFormValues } from './lib/evolution-form';
 import { auxFormFromConfig, type FormShape } from './lib/form-shape';
 import { modelRegistryKeys } from './lib/model-registry';
 import { parseSettingsPath } from './lib/parse-settings-path';
@@ -45,6 +46,7 @@ import {
   type RetentionRow,
   retentionRowsFromConfig,
 } from './lib/rows';
+import { sandboxFormFromConfig } from './lib/sandbox';
 import { type SectionRoute, shouldScrollToSection } from './lib/section-scroll';
 import { computeDirty, type DirtySnapshot } from './lib/settings-dirty';
 import { visibleCategories } from './lib/taxonomy';
@@ -226,6 +228,7 @@ export function SettingsShell() {
           dir: configQuery.data.backup.dir ?? '',
         },
         nightlyPass: { ...configQuery.data.nightlyPass },
+        evolution: evolutionFormValues(configQuery.data.evolution),
         weeklyDigest: { ...configQuery.data.weeklyDigest },
         modelCatalog: {
           enabled: configQuery.data.modelCatalog.enabled,
@@ -246,6 +249,18 @@ export function SettingsShell() {
           knownHostsFile: configQuery.data.executionSsh.knownHostsFile ?? '',
           strictHostKeys: configQuery.data.executionSsh.strictHostKeys ?? '',
           remoteWorkdir: configQuery.data.executionSsh.remoteWorkdir ?? '',
+        },
+        executionTrust: { ...configQuery.data.executionTrust },
+        executionSandbox: sandboxFormFromConfig(configQuery.data.executionSandbox),
+        desktop: {
+          ...configQuery.data.desktop,
+          image: configQuery.data.desktop.image ?? '',
+          resolution: { ...configQuery.data.desktop.resolution },
+          limits: { ...configQuery.data.desktop.limits },
+          settle: { ...configQuery.data.desktop.settle },
+          context: { ...configQuery.data.desktop.context },
+          takeover: { ...configQuery.data.desktop.takeover },
+          recording: { ...configQuery.data.desktop.recording },
         },
         toolLoop: { ...configQuery.data.toolLoop },
         browser: { ...configQuery.data.browser },

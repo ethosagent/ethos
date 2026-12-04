@@ -3,6 +3,7 @@ import { deriveBotKey as deriveBotKeyFromSeed } from '@ethosagent/core';
 import type { SecretsResolver, Storage } from '@ethosagent/types';
 import { rejectUnsafeIdent } from './bots';
 import type { BotBinding, SlackAppConfig, TelegramBotConfig } from './builders/platforms';
+import { isSandboxProviderSecret } from './builders/sandbox';
 import type { WebhookHookConfig } from './builders/webhooks';
 import type { EthosConfig } from './config-types';
 import { unexpressibleLines, weaveComments } from './io';
@@ -31,7 +32,19 @@ export {
   backgroundDefaults,
   type CronTopLevelConfig,
 } from './builders/cron-background';
+export { DESKTOP_DEFAULTS, resolveDesktop } from './builders/desktop';
+export {
+  EVOLUTION_DEFAULTS,
+  type EvolutionSettings,
+  resolveEvolution,
+} from './builders/evolution';
 export { dockerImageRefError } from './builders/execution';
+export {
+  EXPERIENCE_DEFAULTS,
+  type ExperienceSettings,
+  experienceEnabledFor,
+  resolveExperience,
+} from './builders/experience';
 export {
   LEARNING_REPLAY_DEFAULTS,
   type LearningReplaySettings,
@@ -51,6 +64,57 @@ export type {
   TelegramBotConfig,
   WhatsAppConfig,
 } from './builders/platforms';
+export {
+  buildSandbox,
+  isSandboxConfigKey,
+  isSandboxProviderSecret,
+  resolveSandbox,
+  SANDBOX_ACTIVITY_BUFFER_LINES,
+  SANDBOX_BOUNDS,
+  SANDBOX_DEFAULTS,
+  SANDBOX_ENV_NAME,
+  SANDBOX_MAX_COST_USD,
+  SANDBOX_PROVIDER_FIELDS,
+  SANDBOX_REMOTES,
+  SANDBOX_SEED_DEPTH,
+  SANDBOX_SEED_TOKEN_REF,
+  SANDBOX_WORKLOADS,
+  type SandboxProviderField,
+  type SandboxProviderFieldKind,
+  sandboxDomainError,
+  sandboxEnvNameError,
+  sandboxHostError,
+  sandboxProviderFactoryConfig,
+  sandboxProviderFieldError,
+  sandboxProviderNameError,
+  sandboxRegionError,
+  sandboxSecretRefError,
+  sandboxSeedRefError,
+  sandboxSeedUrlError,
+  sandboxTemplateError,
+} from './builders/sandbox';
+export {
+  isPluginSettingKey,
+  type PluginSandboxProviderConfig,
+  parseTrustedPluginIds,
+  pluginSandboxProviderConfig,
+  pluginSandboxSecretRef,
+  pluginSettingValueError,
+  SANDBOX_PLUGIN_STRING_MAX,
+  sandboxPluginOf,
+} from './builders/sandbox-plugin';
+export {
+  defaultSandboxProxyPrefix,
+  resolveSandboxProxy,
+  SANDBOX_PROXY_DEFAULT_HEADER,
+  SANDBOX_PROXY_FIELDS,
+  SANDBOX_PROXY_MAX_HOSTS,
+  SANDBOX_PROXY_MAX_PREFIX,
+  SANDBOX_PROXY_REFUSED_HEADERS,
+  sandboxProxyHeaderError,
+  sandboxProxyHostError,
+  sandboxProxyPrefixError,
+} from './builders/sandbox-proxy';
 export { type ResolvedShareLinks, resolveShareLinks } from './builders/share-links';
 export {
   PLUGIN_ISOLATION_DEFAULTS,
@@ -59,6 +123,7 @@ export {
   TOOL_LOADING_MODES,
   type ToolLoadingMode,
 } from './builders/tools';
+export { splitList } from './builders/utils';
 export {
   WEBHOOK_HMAC_ALGORITHMS,
   type WebhookDeliveryTargetConfig,
@@ -175,6 +240,7 @@ export {
   externalizeProviderChain,
   externalizeSecret,
   isProviderChainSecretRef,
+  isSecretRef,
   resolveSecretRef,
   type SecretRefContext,
   secretRefForConfigKey,
@@ -190,8 +256,15 @@ export {
   type AwsSecretsConfig,
   CURRENT_ETHOS_CONFIG_SCHEMA_VERSION,
   DEFAULT_PERSONALITY_ID,
+  type DesktopConfig,
   type ModelCatalogConfig,
   type QuickCommandConfig,
+  type ResolvedDesktopConfig,
+  type ResolvedSandboxConfig,
+  type ResolvedSandboxProxy,
+  type ResolvedSandboxSeed,
+  type SandboxConfig,
+  type SandboxProxyConfig,
   type TelemetryConfig,
   type TelemetryExportConfig,
   type TelemetryLangfuseExportConfig,
@@ -559,6 +632,36 @@ async function externalizeConfigSecrets(
         token: await externalizeSecret(http.token, ref('pauseLifecycle.http.token'), secrets),
       },
     };
+  }
+  if (r.executionSandbox?.env) {
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries(r.executionSandbox.env)) {
+      env[name] = await externalizeSecret(value, ref(`execution.sandbox.env.${name}`), secrets);
+    }
+    r.executionSandbox = { ...r.executionSandbox, env };
+  }
+  const seedToken = r.executionSandbox?.seed?.git?.tokenSecret;
+  if (r.executionSandbox?.seed?.git && seedToken !== undefined) {
+    const key = 'execution.sandbox.seed.git.tokenSecret';
+    const git = {
+      ...r.executionSandbox.seed.git,
+      tokenSecret: await externalizeSecret(seedToken, ref(key), secrets),
+    };
+    r.executionSandbox = { ...r.executionSandbox, seed: { ...r.executionSandbox.seed, git } };
+  }
+  if (r.executionSandbox?.providers) {
+    const providers: Record<string, Record<string, string>> = {};
+    for (const [name, fields] of Object.entries(r.executionSandbox.providers)) {
+      const out: Record<string, string> = {};
+      for (const [field, value] of Object.entries(fields)) {
+        const key = `execution.sandbox.providers.${name}.${field}`;
+        out[field] = isSandboxProviderSecret(name, field)
+          ? await externalizeSecret(value, ref(key), secrets)
+          : value;
+      }
+      providers[name] = out;
+    }
+    r.executionSandbox = { ...r.executionSandbox, providers };
   }
   if (r.browser?.proxy?.password) {
     const proxy = r.browser.proxy;

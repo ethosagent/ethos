@@ -1,11 +1,15 @@
-import { Button, Input, Spin, Typography } from 'antd';
+import { Button, Input, Spin, Tabs, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ExecutionGraph } from '../components/goals/ExecutionGraph';
 import { GoalChecks } from '../components/goals/GoalChecks';
 import { GoalOutputModal } from '../components/goals/GoalOutputModal';
 import { useGoalCancel, useGoalResume, useGoalSteer } from '../features/goals/api/mutations';
 import { useGoalDetail } from '../features/goals/api/queries';
+import { GoalAskPanel } from '../features/goals/components/GoalAskPanel';
+import { GoalSpend } from '../features/goals/components/GoalSpend';
+import { useSandboxExists } from '../features/sandboxes/api/queries';
+import { ActivityPanel } from '../features/sandboxes/components/ActivityPanel';
 
 // --- Status config --------------------------------------------------------
 
@@ -81,6 +85,10 @@ export function GoalDetail() {
   const [steerText, setSteerText] = useState('');
   const [journeyOpen, setJourneyOpen] = useState(true);
   const [outputModalOpen, setOutputModalOpen] = useState(false);
+  const [tab, setTab] = useState('goal');
+  // The Sandbox tab exists only while the goal has a workspace.
+  const hasSandbox = useSandboxExists(`goal:${goalId}`, goalId.length > 0);
+  const showSandbox = tab === 'sandbox' && hasSandbox;
 
   const handleSteer = useCallback(() => {
     if (!steerText.trim()) return;
@@ -295,8 +303,33 @@ export function GoalDetail() {
           flexDirection: 'column',
         }}
       >
+        {hasSandbox && (
+          <Tabs
+            size="small"
+            activeKey={showSandbox ? 'sandbox' : 'goal'}
+            onChange={setTab}
+            items={[
+              { key: 'goal', label: 'Goal' },
+              { key: 'sandbox', label: 'Sandbox' },
+            ]}
+            style={{ padding: '0 32px' }}
+          />
+        )}
+        {showSandbox && (
+          <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <Link
+              to={`/sandboxes/${encodeURIComponent(`goal:${goalId}`)}`}
+              style={{ fontSize: 12, color: 'var(--text-tertiary)' }}
+            >
+              Open in Sandboxes
+            </Link>
+            <ActivityPanel sandboxKey={`goal:${goalId}`} />
+            <GoalAskPanel goalId={goalId} />
+          </div>
+        )}
+
         {/* ---- Output section (visible when terminal) ---- */}
-        {isTerminal && (
+        {isTerminal && !showSandbox && (
           <div style={{ padding: '24px 32px' }}>
             <div
               style={{
@@ -479,7 +512,7 @@ export function GoalDetail() {
         )}
 
         {/* ---- Acceptance checks (with any verify command) ---- */}
-        <GoalChecks acceptanceCriteria={goal.acceptanceCriteria} />
+        {!showSandbox && <GoalChecks acceptanceCriteria={goal.acceptanceCriteria} />}
 
         {/* ---- Journey section ---- */}
         <div
@@ -487,7 +520,7 @@ export function GoalDetail() {
             padding: '0 32px 32px 32px',
             flex: 1,
             minHeight: 0,
-            display: 'flex',
+            display: showSandbox ? 'none' : 'flex',
             flexDirection: 'column',
           }}
         >
@@ -578,6 +611,12 @@ export function GoalDetail() {
               Steer
             </Button>
           </div>
+          {/* Ask works for any running goal (`goals.ask`); the Sandbox tab carries its own box. */}
+          {!showSandbox && (
+            <div style={{ marginTop: 8 }}>
+              <GoalAskPanel goalId={goalId} />
+            </div>
+          )}
         </div>
       )}
 
@@ -601,7 +640,7 @@ export function GoalDetail() {
         <span>·</span>
         <span>{formatTokens(goal.tokenCount)} tokens</span>
         <span>·</span>
-        <span>{goal.costUsd != null ? `$${goal.costUsd.toFixed(2)}` : '$0.00'}</span>
+        <GoalSpend costUsd={goal.costUsd} events={events} />
         <span>·</span>
         <span>{formatDuration(goal.startedAt, goal.completedAt)} elapsed</span>
       </div>

@@ -1,4 +1,4 @@
-import type { PersonalityConfig } from '@ethosagent/types';
+import type { ExecutionPosture, PersonalityConfig } from '@ethosagent/types';
 import {
   type ContainerizedDetectionInput,
   resolveExecutionPosture,
@@ -23,6 +23,6 @@ export function resolveExecutionBackendName(
   personality: PersonalityConfig,
   sshConfigured: boolean,
   containerized?: ContainerizedDetectionInput,
-): 'docker' | 'local' | 'ssh' | 'none' {
+): ExecutionPosture['backend'] {
   return resolveExecutionPosture({ personality, sshConfigured, containerized }).backend;
 }

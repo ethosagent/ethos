@@ -50,6 +50,7 @@ import {
 } from '@ethosagent/wiring';
 import type { ApiKeyRecord } from '../middleware/bearer-auth';
 import type { ConfigRepository } from '../repositories/config.repository';
+import { sandboxRoutingOf } from './config/sandbox';
 import { toDecisionSiteView } from './decisions.service';
 import {
   type LearningRefusalCode,
@@ -445,8 +446,7 @@ export class PersonalitiesService {
     const sshPort =
       sshPortRaw !== undefined && /^\d+$/.test(sshPortRaw) ? Number(sshPortRaw) : undefined;
 
-    // `execution.docker.image`, through the config owner's own check so this
-    // surface drops exactly the unpinned values the compose path drops.
+    // `execution.docker.image` via the config owner's check: drops what the compose path drops.
     const { dockerImageRefError } = await import('@ethosagent/config');
     const rawImage = passthrough['execution.docker.image'];
     const dockerImage =
@@ -481,6 +481,7 @@ export class PersonalitiesService {
           }
         : {}),
       dockerImage,
+      sandbox: sandboxRoutingOf(passthrough), // only for the sandboxNotRouted hint
     });
     return {
       markdown: renderCharacterSheet(

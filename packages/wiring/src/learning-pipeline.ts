@@ -36,6 +36,7 @@ import { KanbanStore } from '@ethosagent/kanban-store';
 import {
   type AutoPromotionKnobs,
   AWAITING_DECISION,
+  assertNever,
   CASE_CONTEXT_MESSAGES,
   type CaptureCasesResult,
   captureCases,
@@ -91,6 +92,7 @@ import {
   type StoredMessage,
   type TurnAudience,
 } from '@ethosagent/types';
+import { type VariantPromoteContext, variantPromotePorts } from './harness-promote';
 import type { WiringConfig } from './index';
 import { createReplayLoop, REPLAY_RUN_OPTIONS, shadowForCandidate } from './learning-replay';
 import { EthosObservability } from './observability/ethos-observability';
@@ -192,11 +194,22 @@ export async function listPendingExpressionCandidates(
  * A HUMAN approval (`ethos personality evolve`'s `y`, the web apply). Refusals
  * (`stale`, `invalid`) are returned, not thrown — `promote()`'s contract.
  */
-export function promoteLearningCandidate(
+export async function promoteLearningCandidate(
   ctx: PromoteContext,
   candidateId: string,
   opts: PromoteOptions,
 ): Promise<PromoteResult> {
+  // A variant needs the inbox's `approve` (held-out evidence and the override rule); this direct
+  // path skips both. Pinned by 'promoteLearningCandidate refuses a variant' in harness-promote.test.ts.
+  const candidate = await readCandidate(ctx.storage, ctx.dataDir, candidateId);
+  if (candidate?.kind === 'variant') {
+    return {
+      ok: false,
+      code: 'not_promotable',
+      reason: 'A variant candidate is approved through the learning inbox, not promoted directly',
+      candidate,
+    };
+  }
   return promote(learningPromoteDeps(ctx), candidateId, opts);
 }
 
@@ -216,6 +229,8 @@ export function rejectLearningCandidate(
 type PromoteContext = LearningContext & {
   personalities: PersonalityLookup;
   expressions: ExpressionRevisions;
+  /** Replaces the variant loader/constitution check (tests); see `variantPromotePorts`. */
+  variantChecks?: VariantPromoteContext['variantChecks'];
   /** `recordSkillScan` receives the `install.scan` row for each skill vetted. */
   observability?: LearningObservability;
 };
@@ -257,6 +272,8 @@ export function learningPromoteDeps(ctx: PromoteContext): PromoteDeps {
     // The one writer of live skill bytes and the one lock check (SkillHistory).
     ...skillHistoryPromotePorts(new SkillHistory({ storage: ctx.storage, dataDir: ctx.dataDir })),
     expressions: ctx.expressions,
+    // `variant` candidates (plan 05 D14): surface re-check, definition writer, SOUL extractor.
+    ...variantPromotePorts(ctx),
   };
 }
 
@@ -359,12 +376,13 @@ export function createLearningReplayer(
             ...(opts.workingDir ? { workingDir: opts.workingDir } : {}),
             shadow,
             session,
+            forcedRunOptions: REPLAY_RUN_OPTIONS,
           }),
         newSession: () => new InMemorySessionStore(),
         grader: opts.grader,
         runOptions: REPLAY_RUN_OPTIONS,
         settings: opts.settings,
-        shadowFor: (candidate) => shadowForCandidate(candidate, { storage }),
+        shadowFor: (candidate) => shadowForCandidate(candidate, { storage, dataDir }),
         actor: opts.actor ?? 'replay',
         regressionTopUp,
         promote: learningPromoteDeps({ ...opts, observability }),
@@ -473,10 +491,25 @@ export function createLearningInbox(opts: LearningInboxOptions): LearningInbox {
             : await opts.defaultPersonalityId(),
       }),
     current: async (candidate) => {
-      const live = await opts.storage.read(candidate.destination);
-      if (candidate.kind !== 'expression' || live === null) return { content: live, core: null };
-      const soul = parseLivingSoul(live);
-      return { content: soul.expression, core: soul.core };
+      switch (candidate.kind) {
+        case 'lesson':
+          // The destination is the playbook file; its delta has no single-file diff to show.
+          return { content: await opts.storage.read(candidate.destination), core: null };
+        case 'variant':
+          // The destination is the personality directory: no single live file to diff against.
+          return { content: null, core: null };
+        case 'skill': {
+          return { content: await opts.storage.read(candidate.destination), core: null };
+        }
+        case 'expression': {
+          const live = await opts.storage.read(candidate.destination);
+          if (live === null) return { content: null, core: null };
+          const soul = parseLivingSoul(live);
+          return { content: soul.expression, core: soul.core };
+        }
+        default:
+          return assertNever(candidate.kind, 'candidate kind');
+      }
     },
   });
 }

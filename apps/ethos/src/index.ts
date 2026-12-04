@@ -82,7 +82,7 @@ const ETHOS_VERSION =
   typeof __ETHOS_VERSION__ === 'string' ? __ETHOS_VERSION__ : (process.env.ETHOS_VERSION ?? 'dev');
 
 const USAGE =
-  'Usage: ethos [-z <prompt> | setup | chat | sessions | serve | boot | dashboard | status | run-all | set | team | mesh | a2a | process | logs | gateway | listen | cron | personality | models | migrate | memory | acp | batch | bench | eval | evolve | learn | learning | outbox | channels | nightly | digest | plugin | skills | commands | keys | secrets | fallback | slack | api-key | node | claw | doctor | upgrade | mcp | catalog | backup | import | trace | audit | security | errors | perf | tail | retention | cas | why | data | support | archive | systemd-unit | usage | world | initiatives] [--version | --help]';
+  'Usage: ethos [-z <prompt> | setup | chat | sessions | serve | boot | dashboard | status | run-all | set | team | mesh | a2a | process | logs | gateway | listen | cron | personality | models | migrate | memory | acp | batch | bench | eval | evolve | harness | learn | learning | outbox | channels | nightly | digest | plugin | skills | commands | keys | secrets | fallback | slack | api-key | node | claw | doctor | upgrade | mcp | catalog | backup | import | trace | audit | security | errors | perf | tail | retention | cas | why | data | support | archive | systemd-unit | usage | world | initiatives] [--version | --help]';
 
 // Declared here, not beside getBootCliRegistry() below, because dispatch runs at
 // module top level: the `default` branch calls getBootCliRegistry() while a `let`
@@ -573,111 +573,11 @@ try {
     }
 
     case 'memory': {
-      const sub = args[1] ?? 'show';
-      const jsonMode = args.includes('--json');
-
-      if (sub === 'history') {
-        const { runMemoryHistory } = await import('./commands/memory-history');
-        await runMemoryHistory(args.slice(2));
-        break;
-      }
-
-      if (sub === 'restore') {
-        const { runMemoryRestore } = await import('./commands/memory-restore');
-        await runMemoryRestore(args.slice(2));
-        break;
-      }
-
-      if (sub === 'pending') {
-        const { runMemoryPending } = await import('./commands/memory-pending');
-        await runMemoryPending(args.slice(2));
-        break;
-      }
-
-      if (sub === 'supersede') {
-        const { runMemorySupersede } = await import('./commands/memory-supersede');
-        await runMemorySupersede(args.slice(2));
-        break;
-      }
-
-      if (sub === 'retract') {
-        const { runMemoryRetract } = await import('./commands/memory-retract');
-        await runMemoryRetract(args.slice(2));
-        break;
-      }
-
-      const config = await readConfig(getStorage(), await getSecretsResolver());
-
-      if (config?.memory === 'vector') {
-        const { VectorMemoryProvider } = await import('@ethosagent/memory-vector');
-        const { ethosDir: getDir } = await import('@ethosagent/config');
-        const mem = new VectorMemoryProvider({ dir: getDir(), storage: getStorage() });
-
-        if (sub === 'show' || sub === '') {
-          const records = mem.showRecent(20);
-          if (jsonMode) {
-            writeJson(
-              records.map((r) => ({
-                scopeId: r.scopeId,
-                key: r.key,
-                createdAt: r.createdAt.toISOString(),
-                content: r.content,
-              })),
-            );
-            mem.close();
-            break;
-          }
-          if (records.length === 0) {
-            console.log('No memory yet.');
-          } else {
-            for (const r of records) {
-              console.log(`[${r.scopeId}/${r.key}] ${r.createdAt.toISOString().slice(0, 16)}`);
-              console.log(r.content);
-              console.log();
-            }
-          }
-        } else if (sub === 'add') {
-          const text = args.slice(2).join(' ');
-          if (!text) {
-            console.error('Usage: ethos memory add "<text>"');
-            process.exit(1);
-          }
-          const n = await mem.add(text, 'memory');
-          console.log(`Added ${n} chunk${n === 1 ? '' : 's'} to vector memory.`);
-        } else if (sub === 'export') {
-          const { join: pathJoin } = await import('node:path');
-          const outPath = args[2] ?? pathJoin(getDir(), `memory-export-${Date.now()}.md`);
-          const n = await mem.exportAll(outPath);
-          if (n === 0) {
-            console.log('Memory is empty - nothing to export.');
-          } else {
-            console.log(`Exported ${n} chunk${n === 1 ? '' : 's'} to ${outPath}`);
-          }
-        } else if (sub === 'clear') {
-          const readline = await import('node:readline');
-          const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-          await new Promise<void>((resolve) => {
-            rl.question('Clear all vector memory? This cannot be undone. [y/N] ', (answer) => {
-              rl.close();
-              if (answer.toLowerCase() === 'y') {
-                mem.clear();
-                console.log('Vector memory cleared.');
-              } else {
-                console.log('Cancelled.');
-              }
-              resolve();
-            });
-          });
-        } else {
-          console.log('Usage: ethos memory [show | add "<text>" | export [path] | clear]');
-        }
-        mem.close();
-      } else {
-        // Markdown at ~/.ethos, or the vault under `memory: vault` — the files
-        // the agent reads (commands/memory-file.ts).
-        const { runMemoryFileCommand } = await import('./commands/memory-file');
-        await runMemoryFileCommand(sub, args, config, jsonMode);
-      }
+      await (await import('./commands/memory')).runMemory(
+        args,
+        async (dir, storage) =>
+          new (await import('@ethosagent/memory-vector')).VectorMemoryProvider({ dir, storage }),
+      );
       break;
     }
 
@@ -775,10 +675,9 @@ try {
       await runBatch(args.slice(1), await loadRequiredConfig());
       break;
 
-    case 'bench': {
+    case 'bench':
       await runBench(args.slice(1));
       break;
-    }
 
     case 'eval':
       await runEval(args.slice(1), await loadRequiredConfig());
@@ -788,10 +687,16 @@ try {
       await runEvolve(args.slice(1), await loadRequiredConfig());
       break;
 
-    case 'learn': {
+    case 'harness':
+      await (await import('./commands/harness')).runHarness(
+        args.slice(1),
+        await loadRequiredConfig(),
+      );
+      break;
+
+    case 'learn':
       await runLearn(args.slice(1));
       break;
-    }
 
     case 'learning':
       await runLearning(args.slice(1), await loadRequiredConfig());
@@ -801,10 +706,17 @@ try {
       await (await import('./commands/world')).runWorld(args.slice(1));
       break;
 
-    case 'outbox': {
+    case 'sandbox': // lazy: operator commands for cloud sandbox workspaces (plan 08)
+      await (await import('./commands/sandbox')).runSandbox(args.slice(1));
+      break;
+
+    case 'desktop': // lazy: operator commands for the desktop container
+      await (await import('./commands/desktop')).runDesktop(args.slice(1));
+      break;
+
+    case 'outbox':
       await runOutbox(args.slice(1));
       break;
-    }
 
     case 'channels': // lazy: pulls in the gateway (daemon-free-smoke.test.ts)
       await (await import('./commands/channels')).runChannels(
@@ -814,10 +726,9 @@ try {
       );
       break;
 
-    case 'plugin': {
+    case 'plugin':
       await runPlugin(args.slice(1));
       break;
-    }
 
     case 'skills': {
       await runSkills(args.slice(1));
@@ -960,20 +871,17 @@ try {
       break;
     }
 
-    case 'errors': {
+    case 'errors':
       await runErrors(args.slice(1));
       break;
-    }
 
-    case 'perf': {
+    case 'perf':
       await runPerf(args.slice(1));
       break;
-    }
 
-    case 'tail': {
+    case 'tail':
       await runTail(args.slice(1));
       break;
-    }
 
     case 'retention': {
       await runRetention(args[1] ?? 'show', args.slice(2));
@@ -985,10 +893,9 @@ try {
       break;
     }
 
-    case 'why': {
+    case 'why':
       await runWhy(args.slice(1));
       break;
-    }
 
     case 'data': {
       await runData(args[1] ?? 'stats', args.slice(2));
@@ -1387,8 +1294,8 @@ async function runPersonalityShow(argv: string[]): Promise<void> {
       : {}),
     sshConfigured: sshCfg?.host !== undefined,
     ...(sshCfg ? { sshTarget: formatSshTarget(sshCfg) } : {}),
-    // Already validated by the config owner — an unpinned value was dropped.
-    dockerImage: cfg?.execution?.docker?.image,
+    dockerImage: cfg?.execution?.docker?.image, // validated: an unpinned value was dropped
+    ...(cfg?.executionSandbox ? { sandbox: cfg.executionSandbox } : {}), // sandboxNotRouted
   });
 
   // Which model this personality's turns ACTUALLY send. Declared and executed

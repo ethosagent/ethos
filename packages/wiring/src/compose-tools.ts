@@ -69,6 +69,7 @@ import { compose as composePersonalityDesign } from '@ethosagent/tools-personali
 import { createProcessGuardHook, isAlive } from '@ethosagent/tools-process';
 import { compose as composeProcess } from '@ethosagent/tools-process/compose';
 import { createRedditSearchTool, createRedditThreadTool } from '@ethosagent/tools-reddit';
+import { createSandboxInspectTool } from '@ethosagent/tools-sandbox';
 import { createGscQueriesTool, createGscSitesTool } from '@ethosagent/tools-search-console';
 import { compose as composeSkillsTools } from '@ethosagent/tools-skills/compose';
 import {
@@ -114,10 +115,13 @@ import type {
 } from '@ethosagent/types';
 import { WorldCaptureRouter } from '@ethosagent/world-service';
 import { createAmendmentIntake } from './amendments';
+import { registerRiskClassifiers } from './approval-seams';
 import type { InfrastructureResult } from './build-infrastructure';
+import { composeDesktop } from './compose-desktop';
 import { composeInitiativeChat } from './compose-initiatives';
 import { hasHostApprovalGate, TERMINAL_CHECKED_TOOLS } from './danger-predicate';
 import type { DisposerStack } from './disposer-stack';
+import { resolveExecRefusal, withSandboxRoutingHint } from './exec-refusal';
 import { ensureFsReachDirs } from './fs-reach-dirs';
 import { goalRoomAudience } from './goal-audience';
 import {
@@ -144,15 +148,21 @@ import {
   constitutionForbidsLocal,
   formatSshTarget,
   hasExecTool,
-  LOCAL_FALLBACK_REFUSAL,
   resolveExecutionPosture,
 } from './resolve-execution-posture';
+import { createSandboxInspectPort } from './sandbox-inspect';
+import { sandboxNoteInjector } from './sandbox-prompt-note';
+import { sandboxRouteBackend } from './sandbox-workload-router';
 import { applySkillPassthrough, deriveSkillPassthrough } from './skill-passthrough';
 import type { WiringContext } from './types';
+import { scanUiTemplates } from './ui-templates';
 import type { UsageMeter } from './usage-meter';
+import { createExecRouted, type ExecRouted } from './variant-sandbox';
 import { resolveSipTrunkClient } from './voice-stack';
 import { worldBuildBindings } from './world-build-bindings';
 import { createWorldRuntime, type WorldRuntime } from './worlds';
+
+export { resolveExecRefusal } from './exec-refusal';
 
 // ---------------------------------------------------------------------------
 // WEB_PROMPT — kept here since platformPrompts is also assembled here
@@ -439,56 +449,6 @@ export function createPersonalityDirResolver(
 }
 
 /**
- * Scan a personality's `ui/` folder once, at composition time, for the Canvas
- * template catalog the UI-guidance injector advertises. Per-turn listing is
- * forbidden here: the injector's content must stay byte-identical across turns
- * or it breaks the static prompt prefix.
- *
- * Descriptions are best-effort — the first HTML comment, else the `<title>`.
- * Any failure (missing folder, unreadable file) yields no catalog rather than
- * failing composition.
- */
-async function scanUiTemplates(
-  storage: Storage,
-  personalityDir: string,
-): Promise<Array<{ name: string; description?: string }>> {
-  const dir = join(personalityDir, 'ui');
-  try {
-    const entries = await storage.listEntries(dir);
-    const files = entries
-      .filter((e) => !e.isDir && e.name.endsWith('.html'))
-      .map((e) => e.name)
-      .sort(); // deterministic order — the prompt prefix depends on it
-    const catalog: Array<{ name: string; description?: string }> = [];
-    for (const file of files) {
-      const name = file.slice(0, -'.html'.length);
-      let description: string | undefined;
-      try {
-        const html = await storage.read(join(dir, file));
-        description = html ? templateDescription(html) : undefined;
-      } catch {
-        description = undefined;
-      }
-      catalog.push(description ? { name, description } : { name });
-    }
-    return catalog;
-  } catch {
-    return [];
-  }
-}
-
-/** First HTML comment, else `<title>`; single line, trimmed, capped. */
-function templateDescription(html: string): string | undefined {
-  const comment = /<!--([\s\S]*?)-->/.exec(html)?.[1];
-  const title = /<title>([\s\S]*?)<\/title>/i.exec(html)?.[1];
-  for (const candidate of [comment, title]) {
-    const line = candidate?.trim().split('\n')[0]?.trim();
-    if (line) return line.slice(0, 160);
-  }
-  return undefined;
-}
-
-/**
  * ContextInjector that tells the agent about its personality asset folder —
  * the directory render tools reach through the `files://` URI scheme. The
  * advertised path is the one `createAssetDirResolver` yields, so the prompt
@@ -708,10 +668,14 @@ export interface ComposeToolsResult {
   worldCapture?: RouteFactFn;
   /** The ONE world runtime's owner-surface services (plan world-model 7.2); present only when `world.enabled`. */
   worlds?: Pick<WorldRuntime, 'service' | 'schema' | 'configService'>;
+  /** `desktop.context.*` when the desktop is enabled; becomes `AgentLoopConfig.options.runImageWindow`. */
+  runImageWindow?: { keep: number; ceiling: number };
+  /** The desktop manager's view registry for web-api (plan 08 D18); present only when `desktop.enabled`. */
+  desktopViews?: import('@ethosagent/tools-desktop').DesktopViewRegistry;
   /** `ExecutionRouting.resolvePosture` — surfaced as `CreateAgentLoopResult.executionPostureFor`. */
   executionPostureFor: ExecutionRouting['resolvePosture'];
-  /** `ExecutionRouting.exec` — the route a goal's command acceptance checks run on (S1). */
-  executionRouteFor: ExecutionRouting['exec'];
+  /** `routing.exec` and the tools built on it; `.route` is what goal acceptance checks run on (S1). */
+  execRouted: ExecRouted;
 }
 
 /**
@@ -779,62 +743,7 @@ export async function resolveSshExecutionBackend(input: {
   }
 }
 
-/**
- * The refusal a `none` posture speaks with. Its own sentence, in the dialect the
- * other postures already use (`process tools are not routed over ssh in v1`, the
- * resolver's `sshRefused.message`) — never the tools' built-in Docker sentence,
- * which would blame a missing sandbox for a personality that declared it does
- * not run commands at all.
- */
-const POSTURE_NONE_REFUSAL =
-  'execution posture "none": this personality has no execution backend and does not run commands';
-
-/**
- * What a personality's posture says about running commands on THIS host, and —
- * when the posture has its own words for a refusal — what to say. Exported so
- * the decision is testable on its own: `composeAllTools` needs a whole
- * `InfrastructureResult` to call, and this is the gate that decides whether a
- * shell opens.
- *
- * Three postures refuse:
- *   - `none` — the personality declares that it does not run commands at all.
- *     `execution: none` is loadable from a personality's `config.yaml` and
- *     documented as "execution refused", so falling through to the host
- *     `ScopedProcess` would make the field grant precisely what it denies. Every
- *     other reader of the posture already treats `none` as refusal
- *     (`createCheckRunExec` returns no route; the character sheet's G-EXEC row
- *     reads `n/a`) — this gate was the one that disagreed. It refuses
- *     unconditionally: no backend is ever resolved at this posture, so there is
- *     no wiring for a `backendWired` argument to excuse.
- *   - `docker` with no backend (disableDocker / daemon down) AND a constitution
- *     that forbids the `local` host fallback — the resolver leaves the posture
- *     `docker` with a `dockerAbsent` hard-fail.
- *   - `ssh` with no backend — the personality required `execution: remote` and
- *     this deployment could not honour it, either because nothing is configured
- *     or because the constitution forbids the un-sandboxed remote-host trust
- *     ssh provides. A `remote` requirement never resolves to the host, whatever
- *     the constitution permits, so an `ssh` posture arriving here unwired means
- *     refusal, never silent host.
- *
- * `message: undefined` means the posture has no wording of its own and the
- * tools’ built-in Docker sentence is the right one. The ssh refusals carry the
- * resolver’s own explanation (`sshRefused.message`), because the Docker sentence
- * names Docker, which under an ssh posture is simply false.
- */
-export function resolveExecRefusal(
-  posture: ExecutionPosture,
-  backendWired: boolean,
-): { forbidden: boolean; message?: string } {
-  if (posture.backend === 'none') return { forbidden: true, message: POSTURE_NONE_REFUSAL };
-  const forbidden = (posture.backend === 'docker' || posture.backend === 'ssh') && !backendWired;
-  // D3 — a refused docker→local downgrade names the key that would allow it.
-  const message =
-    posture.sshRefused?.message ??
-    (posture.dockerAbsent?.consentForbiddenReason === LOCAL_FALLBACK_REFUSAL
-      ? LOCAL_FALLBACK_REFUSAL
-      : undefined);
-  return message !== undefined ? { forbidden, message } : { forbidden };
-}
+// `resolveExecRefusal` lives in ./exec-refusal (re-exported above).
 
 /**
  * Per-turn execution routing — the resolution every execution-bearing tool
@@ -887,6 +796,8 @@ export interface ExecutionRoutingInput {
   docker?: { cpu?: number; diskMb?: number; image?: string };
   /** `execution.ssh.*` — the one remote target this deployment knows. */
   ssh?: NonNullable<ExecutionBackendConfig['ssh']>;
+  /** Cloud sandboxes (plan 08, `composeSandbox`); absent → no personality routes to one. */
+  sandbox?: import('./compose-sandbox').SandboxRuntime;
   /**
    * Containerized-detection signals. Defaults to probing `process.env` plus the
    * real `/.dockerenv` and `/proc/1/cgroup`, which is what every deployment
@@ -969,6 +880,8 @@ const UNKNOWN_PERSONALITY_REFUSAL =
  * refusal, whatever the constitution says.
  */
 const processSshUnsupported = 'process tools are not routed over ssh in v1';
+/** D17 (plan 07) — same reason, for a cloud sandbox. */
+const processSandboxUnsupported = 'process tools are not routed to a cloud sandbox in v1';
 
 export async function createExecutionRouting(
   input: ExecutionRoutingInput,
@@ -984,9 +897,11 @@ export async function createExecutionRouting(
   //   - posture `local`/`none`           → host ScopedProcess (honest);
   //   - posture `docker` + NO backend    → host execution FORBIDDEN: exec tools
   //     become `not_available` rather than silently running on the host.
-  const postureFor = (person: PersonalityConfig): ExecutionPosture =>
+  await input.sandbox?.primeConfigured();
+  const postureFor = (person: PersonalityConfig, ignoreSandbox = false): ExecutionPosture =>
     resolveExecutionPosture({
       personality: person,
+      ...(input.sandbox && !ignoreSandbox ? { sandbox: input.sandbox.postureInput() } : {}),
       ...(constitution ? { constitution } : {}),
       containerized: {
         ...(input.containerized ?? { env: process.env }),
@@ -1002,6 +917,8 @@ export async function createExecutionRouting(
       // remote target.
       sshConfigured: input.ssh?.host !== undefined,
       ...(input.ssh ? { sshTarget: formatSshTarget(input.ssh) } : {}),
+      // The backend refuses every exec without an image; the posture says so (`withSandboxRoutingHint`).
+      ...(input.docker?.image ? {} : { dockerImageMissing: true }),
     });
 
   // The registry already memoises by backend name; this map additionally
@@ -1036,7 +953,14 @@ export async function createExecutionRouting(
     });
   }
 
-  async function buildBackendFor(p: ExecutionPosture): Promise<ExecutionBackend | undefined> {
+  async function buildBackendFor(
+    p: ExecutionPosture,
+    person: PersonalityConfig,
+  ): Promise<ExecutionBackend | undefined> {
+    if (p.backend === 'sandbox') {
+      const normal = () => buildBackendFor(postureFor(person, true), person);
+      return sandboxRouteBackend(input.sandbox, p, normal, backendCache);
+    }
     if (p.backend === 'docker') {
       if (input.disableDocker || p.dockerAbsent) return undefined;
       const cached = backendCache.get('docker');
@@ -1083,26 +1007,26 @@ export async function createExecutionRouting(
     return built;
   }
 
-  // The deployment default is resolved HERE, eagerly: it is what
-  // `run_code.isAvailable()` and the `check: run` probe read, and resolving it
-  // at boot keeps an unreachable target or an unbuildable daemon a loud startup
-  // failure rather than a mid-turn surprise.
+  // The deployment default is resolved HERE, eagerly: it is what `run_code.isAvailable()` and the
+  // `check: run` probe read, and resolving it at boot keeps an unreachable target or an
+  // unbuildable daemon a loud startup failure rather than a mid-turn surprise.
   const posture = postureFor(activePerson);
-  const backend = await buildBackendFor(posture);
+  const backend = await buildBackendFor(posture, activePerson);
+  // A sandbox posture is re-resolved per turn: plugin providers register after this boot pass.
+  const activePosture = () => (posture.backend === 'sandbox' ? postureFor(activePerson) : posture);
 
   async function resolveTurn(
     personalityId: string | undefined,
   ): Promise<TurnExecution | undefined> {
-    // No turn personality at all (a directly driven tool) → the deployment
-    // default, which is exactly what this process was composed for.
+    // No turn personality (a directly driven tool) → the deployment default this process built.
     const person = personalityId === undefined ? activePerson : personalities.get(personalityId);
     if (!person) return undefined;
-    if (person.id === activePerson.id) {
+    if (person.id === activePerson.id && posture.backend !== 'sandbox') {
       return { person, posture, ...(backend !== undefined ? { backend } : {}) };
     }
     const turnPosture = postureFor(person);
     try {
-      const turnBackend = await buildBackendFor(turnPosture);
+      const turnBackend = await buildBackendFor(turnPosture, person);
       return {
         person,
         posture: turnPosture,
@@ -1140,14 +1064,23 @@ export async function createExecutionRouting(
           hostExecForbiddenMessage: processSshUnsupported,
         };
       }
+      if (kind === 'process' && turn.posture.backend === 'sandbox') {
+        return {
+          personality: turn.person,
+          hostExecForbidden: true,
+          hostExecForbiddenMessage: processSandboxUnsupported,
+        };
+      }
       const turnRefusal = resolveExecRefusal(turn.posture, turn.backend !== undefined);
       const message = turn.buildError ?? turnRefusal.message;
-      return {
+      // A configured sandbox this personality is not routed to is named in the refusal.
+      const route = {
         ...(turn.backend !== undefined ? { backend: turn.backend } : {}),
         personality: turn.person,
         hostExecForbidden: turnRefusal.forbidden,
         ...(message !== undefined ? { hostExecForbiddenMessage: message } : {}),
       };
+      return withSandboxRoutingHint(route, turn.posture);
     };
   }
 
@@ -1159,10 +1092,10 @@ export async function createExecutionRouting(
     resolveTurn,
     resolveDockerBackend,
     resolvePosture: (personalityId) => {
-      if (personalityId === undefined) return posture;
+      if (personalityId === undefined) return activePosture();
       const person = personalities.get(personalityId);
       if (!person) return undefined;
-      return person.id === activePerson.id ? posture : postureFor(person);
+      return person.id === activePerson.id ? activePosture() : postureFor(person);
     },
     dispose: () => {
       // Memoised: a host that calls it twice disposes nothing twice.
@@ -1381,6 +1314,7 @@ export async function composeAllTools(
     activePerson,
     ...(infra.constitution ? { constitution: infra.constitution } : {}),
     registry: infra.executionBackends,
+    sandbox: infra.sandboxRuntime,
     secrets: config.secretsResolver ?? NOOP_SECRETS,
     logger: log,
     substitutionVars: { ethosHome: dataDir, cwd: wiringCtx.workingDir },
@@ -1393,7 +1327,7 @@ export async function composeAllTools(
   disposers.push('execution routing', () => routing.dispose());
   const posture = routing.posture;
   const executionBackend = routing.backend;
-  const execRoute = routing.exec;
+  const execRouted = createExecRouted(routing.exec);
   const processRoute = routing.process;
 
   // Whether host execution is forbidden for the DEPLOYMENT DEFAULT. Read by the
@@ -1516,7 +1450,7 @@ export async function composeAllTools(
   tools.register(createRedditWebSearchTool(siteSearchToolOptions));
   tools.register(createRedditSearchTool());
   tools.register(createRedditThreadTool());
-  for (const tool of createTerminalTools({ route: execRoute })) tools.register(tool);
+  execRouted.register(tools, createTerminalTools({ route: execRouted.route }));
   if (config.nodes?.enabled === true) registerNodeTools(tools, processNodeHub(log)); // D18
   const assetDirFor = createAssetDirResolver((id) => personalities.get(id), {
     ethosHome: dataDir,
@@ -1669,6 +1603,19 @@ export async function composeAllTools(
     ))
       tools.register(tool);
   }
+  // `sandbox_inspect` (plan 08 Task 1.5.2): visible only to a personality whose toolset lists it
+  // (`buildPersonalityToolExclude`); who may read which workspace is sandbox-inspect.ts.
+  const inspectPrivateChats = privateChatSetFrom(config.privateChats);
+  tools.register(
+    createSandboxInspectTool(
+      createSandboxInspectPort({
+        runtime: infra.sandboxRuntime,
+        goals: goalStore,
+        originAudience: (origin) => goalRoomAudience(origin, inspectPrivateChats),
+        secrets: config.secretsResolver ?? NOOP_SECRETS,
+      }),
+    ),
+  );
 
   // Initiative engine, chat side (see `composeInitiativeChat`).
   const { initiativeLedger, initiativeEnablement, initiativeIndexInjector } =
@@ -1696,19 +1643,18 @@ export async function composeAllTools(
 
   // Vision tools are registered after plugin loading (they need `llm`).
 
-  // Code tools (run_code/run_tests/lint) are registered unconditionally and
-  // route through the SAME resolved posture as terminal/process (F1): docker →
-  // backend, local/none → host ScopedProcess, docker-without-backend → refuse.
-  // run_code self-gates on `backend !== undefined` via its `isAvailable()`.
-  for (const tool of composeCode(wiringCtx, {
-    route: execRoute,
+  // Code tools (run_code/run_tests/lint) are registered unconditionally and route through the SAME
+  // resolved posture as terminal/process (F1): docker → backend, local/none → host ScopedProcess,
+  // docker-without-backend → refuse. run_code self-gates on `backend !== undefined` (`isAvailable()`).
+  const codeTools = composeCode(wiringCtx, {
+    route: execRouted.route,
     // `run_code.isAvailable()` is sync and has no turn context, so it answers
     // the process-level question — whether this deployment wired a code
     // execution backend at all — exactly as it did before. `execute()` gives
     // the per-turn truth.
     backendWired: executionBackend !== undefined,
-  }).tools)
-    tools.register(tool);
+  }).tools;
+  execRouted.register(tools, codeTools);
 
   if (!opts.disableDocker) {
     for (const tool of composeBrowser(wiringCtx, {
@@ -1742,6 +1688,28 @@ export async function composeAllTools(
         : {}),
     }).tools)
       tools.register(tool);
+  }
+
+  // Desktop computer use (plan 08 Task 3.4): nothing is built or registered unless
+  // `desktop.enabled`. A personality still sees the tools only when its toolset.yaml lists them.
+  const desktop = composeDesktop({
+    desktop: config.desktop,
+    dataDir,
+    storage: wiringCtx.storage,
+    hooks,
+    personalities,
+    activePersonalityId: activePerson.id,
+    disposers,
+    log,
+    dockerAvailable: !opts.disableDocker && infra.sandbox.isAvailable(),
+    // What makes `desktop_request_takeover` registrable, as it does for the browser takeover.
+    clarifyBridge,
+  });
+  if (desktop) {
+    for (const tool of desktop.tools) tools.register(tool);
+    // Every approval surface builds its predicate over this loop's hook registry
+    // (`createApprovalDangerPredicate`), which reads the classifier from here.
+    registerRiskClassifiers(hooks, [desktop.riskClassifier]);
   }
 
   // Messaging tools — gatewaySendRef is a mutable object so the closure always
@@ -2241,6 +2209,9 @@ export async function composeAllTools(
     );
   }
 
+  // The cloud sandbox twin (plan 08 Wave 1): exec tools in the sandbox, file tools on host.
+  if (infra.sandboxRuntime) injectors.push(sandboxNoteInjector(routing, infra.sandboxRuntime));
+
   // -------------------------------------------------------------------------
   // Personality files injector
   // -------------------------------------------------------------------------
@@ -2324,6 +2295,9 @@ export async function composeAllTools(
     ...(worldCapture ? { worldCapture } : {}),
     ...(worlds ? { worlds } : {}),
     executionPostureFor: routing.resolvePosture,
-    executionRouteFor: routing.exec,
+    execRouted,
+    ...(desktop
+      ? { runImageWindow: desktop.runImageWindow, desktopViews: desktop.viewRegistry }
+      : {}),
   };
 }

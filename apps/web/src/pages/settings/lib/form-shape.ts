@@ -6,6 +6,8 @@
 // mint a second instance for these fields.
 
 import { type ConfigGetData, type ConfigUpdatePatch, strOrNull } from './config-types';
+import type { EvolutionFormValues } from './evolution-form';
+import type { SandboxFormValues } from './sandbox';
 import type { VoiceTelephonyFormValues } from './voice-telephony';
 
 export interface AuxModelFormShape {
@@ -167,6 +169,8 @@ export interface FormShape extends VoiceTelephonyFormValues {
    *  default applies; `dir` blank = `<ethosDir>/backups`, computed in code. */
   backup: { enabled: boolean; cron: string; scope: string[]; keep: number | null; dir: string };
   nightlyPass: { enabled: boolean; cron: string };
+  /** `evolution.*` except `personalities` (the editor switch writes that); see `evolution-form.ts`. */
+  evolution: EvolutionFormValues;
   weeklyDigest: { enabled: boolean; cron: string; recipients: string[] };
   modelCatalog: { enabled: boolean; url: string; ttlHours: number | null };
   logsRotation: { enabled: boolean; maxBytes: number | null; maxFiles: number | null };
@@ -190,6 +194,36 @@ export interface FormShape extends VoiceTelephonyFormValues {
     knownHostsFile: string;
     strictHostKeys: string;
     remoteWorkdir: string;
+  };
+  /** `execution.trustedExecutionPlugins`: canonical plugin ids (plan 08 FIX B). */
+  executionTrust: { trustedExecutionPlugins: string[] };
+  /** `execution.remote` + `execution.sandbox.*` (plan 08-sandbox-providers Task 0.10). */
+  executionSandbox: SandboxFormValues;
+  /**
+   * `desktop.*` — the computer-use desktop (plan 08 §Config surfaces). Numbers
+   * are nullable so a cleared field saves `null`, which deletes the key and lets
+   * its default apply again. `image` blank = unset.
+   */
+  desktop: {
+    enabled: boolean;
+    native: 'auto' | 'off';
+    image: string;
+    variant: 'base' | 'office';
+    resolution: { width: number | null; height: number | null };
+    network: 'none' | 'proxy';
+    limits: {
+      memoryMb: number | null;
+      cpus: number | null;
+      shmMb: number | null;
+      pids: number | null;
+    };
+    idleTimeoutMin: number | null;
+    maxStepsPerRun: number | null;
+    maxRunMinutes: number | null;
+    settle: { pollMs: number | null; maxMs: number | null };
+    context: { keepScreenshots: number | null; ceiling: number | null };
+    takeover: { waitMs: number | null };
+    recording: { frames: boolean; video: boolean; retainDays: number | null };
   };
   /** `toolLoop.*` — soft-warn tiers; null = no warn tier. */
   toolLoop: { maxToolCallsWarnAt: number | null; maxIdenticalToolCallsWarnAt: number | null };

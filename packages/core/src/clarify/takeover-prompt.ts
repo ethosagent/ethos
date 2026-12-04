@@ -21,7 +21,15 @@ import type { PendingClarify } from '@ethosagent/types';
 export function clarifyPromptText(row: PendingClarify): string {
   // Absent `kind` means `question` (rows written before D3, and every ordinary
   // clarify since).
-  if ((row.kind ?? 'question') !== 'browser_takeover') return row.question;
+  const kind = row.kind ?? 'question';
+  if (kind === 'question') return row.question;
+
+  if (kind === 'desktop_takeover') {
+    const open = row.meta?.handbackUrl
+      ? `open the web chat to take over the desktop: ${row.meta.handbackUrl}`
+      : 'open the web chat to take over the desktop';
+    return `${row.question} — the desktop is running on the machine running Ethos; ${open}`;
+  }
 
   const host = hostOf(row.meta?.url);
   const where = host ? ` at ${host}` : '';

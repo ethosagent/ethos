@@ -94,6 +94,40 @@ describe('isClarifyAnswerableOn', () => {
   });
 });
 
+describe('isClarifyAnswerableOn — desktop_takeover (plan 08 Task 6.4)', () => {
+  it('is false on every channel surface and true where the desktop can be handed back', () => {
+    for (const surface of CHANNELS) {
+      expect(isClarifyAnswerableOn({ kind: 'desktop_takeover' }, surface)).toBe(false);
+    }
+    for (const surface of HANDBACK) {
+      expect(isClarifyAnswerableOn({ kind: 'desktop_takeover' }, surface)).toBe(true);
+    }
+  });
+
+  it('ClarifyBridge.respond refuses a channel answer to a desktop takeover and leaves the row open', async () => {
+    const h = makeHarness('telegram');
+    let requestId = '';
+    void h.bridge
+      .request({
+        question: 'Take over the desktop — sign in to the bank',
+        timeoutMs: 900_000,
+        answerableBy: 'anyone',
+        sessionId: 's1',
+        surfaceType: 'telegram',
+        kind: 'desktop_takeover',
+        onRequestId: (id) => {
+          requestId = id;
+        },
+      })
+      .catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 0));
+    const outcome = await h.bridge.respond({ requestId, answer: 'ok', source: 'user' });
+    expect(outcome).toEqual({ resolved: false, reason: 'not_answerable' });
+    expect((await h.store.get(requestId))?.answer).toBeUndefined();
+    await h.bridge.respond({ requestId, answer: '', source: 'cancel' });
+  });
+});
+
 describe('ClarifyBridge.respond — a takeover cannot be answered from a channel', () => {
   for (const surface of CHANNELS) {
     it(`refuses a 'user' answer to a takeover routed to ${surface}`, async () => {

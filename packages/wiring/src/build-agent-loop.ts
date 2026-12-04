@@ -109,6 +109,8 @@ import { NODE_TOOL_NAMES } from './nodes';
 import { buildPersonalityToolExclude } from './personality-tool-exclude';
 import { projectContextFor, resolveTurnWorkdir } from './project-context-floor';
 import { registerAcpJobRunners } from './register-acp-job-runners';
+import { createSandboxGoalPort } from './sandbox-goal-port';
+import { containedInSandbox } from './sandbox-workload-router';
 import { createSmallWindowResolver } from './small-window-resolver';
 import {
   createToolLoadingResolver,
@@ -765,6 +767,7 @@ export async function buildAgentLoop(
     shortPatternCheck: shortPatternCheckFn,
     c2PatternCheck: c2PatternCheckFn,
     resolveDowngradedTools: resolveDowngradedToolsFn,
+    containedExecWindowExempt,
   } = await import('@ethosagent/safety-injection');
   const {
     redactPii: redactPiiFn,
@@ -783,6 +786,10 @@ export async function buildAgentLoop(
       shortPatternCheck: shortPatternCheckFn,
       c2PatternCheck: c2PatternCheckFn,
       resolveDowngradedTools: resolveDowngradedToolsFn,
+      // A cloud-sandbox exec is not paused by the post-read window (sandbox-downgrade.test.ts).
+      downgradeWindowExempt: containedExecWindowExempt(
+        containedInSandbox(toolsResult.executionPostureFor, infra.sandboxRuntime),
+      ),
       classifier: injectionClassifier,
     },
     redaction: {
@@ -1341,6 +1348,7 @@ export async function buildAgentLoop(
     options: {
       platform: profile,
       workingDir,
+      ...(toolsResult.runImageWindow ? { runImageWindow: toolsResult.runImageWindow } : {}),
       // Lane 1(c) — only passed when scaling engaged; at the ceiling the loop
       // default (80k) applies and the config is byte-identical to today.
       ...(resultBudgetChars < RESULT_BUDGET_CEILING_CHARS ? { resultBudgetChars } : {}),
@@ -1677,6 +1685,9 @@ export async function buildAgentLoop(
   const goalRunner = new GoalRunner({
     store: goalStore,
     hooks,
+    // Plan 08 Task 0.12: the goal's cloud workspace follows the goal (sandbox-goal-port.ts).
+    workspace: createSandboxGoalPort(infra.sandboxRuntime),
+    logger: log,
     // Command-less acceptance checks are judged by the deployment's LLM,
     // fail-closed and time-bounded (createLLMCheckJudge). Not a Jev site yet:
     // goal-judge is deferred in plan/phases/decision-provider-jev.md §16.
@@ -1687,7 +1698,7 @@ export async function buildAgentLoop(
     // raw host shell (`createAcceptanceCheckExecutor`).
     execAcceptanceCheck: createAcceptanceCheckExecutor({
       personalities,
-      route: toolsResult.executionRouteFor,
+      route: toolsResult.execRouted.route,
       postureFor: toolsResult.executionPostureFor,
       hostBackend: () =>
         infra.executionBackends.resolve('local', {
@@ -1743,6 +1754,8 @@ export async function buildAgentLoop(
   // interrupts only goals whose runner stopped heartbeating, so building this
   // loop beside another live runner on the same goals.db leaves its goals alone.
   goalRunner.recoverOrphans();
+  // Then the sandbox orphan sweep, non-blocking (each configured provider's reapers start).
+  void infra.sandboxRuntime.startConfigured().catch((e: unknown) => log.warn(String(e)));
   // Registered after the goal store (compose-tools), so it runs BEFORE goals.db
   // closes: in-flight goal runs are aborted and awaited, ending `interrupted`.
   disposers.push('goal runner', () => goalRunner.shutdown());
@@ -2000,6 +2013,7 @@ export async function buildAgentLoop(
     // built — which is the point: a Settings probe against a second registry
     // would answer about an object nothing runs on.
     executionBackends: infra.executionBackends,
+    sandbox: infra.sandboxRuntime,
     skillsInjector,
     setMessagingSend: (fn) => {
       ref.fn = fn;
@@ -2010,6 +2024,7 @@ export async function buildAgentLoop(
     ...(onMemoryCapturedFn ? { onMemoryCaptured: onMemoryCapturedFn } : {}),
     ...(approverDecision ? { approverDecision } : {}),
     executionPostureFor: toolsResult.executionPostureFor,
+    execRouted: toolsResult.execRouted,
     ...(runCallCaptureFn ? { runCallCapture: runCallCaptureFn } : {}),
     notificationRouter,
     pluginLoader,
@@ -2017,6 +2032,7 @@ export async function buildAgentLoop(
     goals: { store: goalStore, executor: goalRunner },
     memoryBundle,
     ...(toolsResult.worlds ? { worlds: toolsResult.worlds } : {}),
+    ...(toolsResult.desktopViews ? { desktopViews: toolsResult.desktopViews } : {}),
     ...(jobStore ? { jobStore } : {}),
     ...(backgroundExecutor ? { backgroundExecutor } : {}),
     ...(jobControl ? { jobControl } : {}),

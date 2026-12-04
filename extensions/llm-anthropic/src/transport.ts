@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { estimateCost } from '@ethosagent/pricing';
 import type { CompletionChunk } from '@ethosagent/types';
+import { mapInbound, type NativePlan, type NativeToolsetEntry } from './computer-toolset';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -11,7 +12,8 @@ export interface AnthropicStreamParams {
   messages: Anthropic.MessageParam[];
   system?: Anthropic.TextBlockParam[];
   max_tokens: number;
-  tools?: Anthropic.Tool[];
+  /** Generic tool schemas, plus the native toolset entry on a supported model (plan 08 Task 7.1). */
+  tools?: Array<Anthropic.Tool | NativeToolsetEntry>;
   thinking?: Anthropic.ThinkingConfigParam;
   /** Presence §4 — adaptive-thinking effort (`anthropicModelCapabilities`). */
   output_config?: { effort: 'low' | 'medium' | 'high' };
@@ -77,6 +79,8 @@ export async function* streamAnthropicMessages(
   client: Anthropic,
   params: AnthropicStreamParams,
   abortSignal?: AbortSignal,
+  /** Plan 08 Task 7.1 — the member map of a native request. Without it a toolset `tool_use` is not translated. */
+  native?: NativePlan['map'],
 ): AsyncGenerator<CompletionChunk> {
   const { requestTokens, ...rest } = params;
 
@@ -98,6 +102,9 @@ export async function* streamAnthropicMessages(
   let cacheCreationTokens = 0;
   let currentToolId: string | null = null;
   let currentBlockType: string | null = null;
+  // Plan 08 Task 7.1 — a toolset member call is held until its input is complete, because the
+  // generic tool name and args come from the map (`mapInbound`), not from the streamed JSON.
+  let nativeCall: { id: string; member: string; json: string } | null = null;
   // Item 7 — the compaction block being streamed. The SDK's own accumulator
   // (`BetaMessageStream`, `compaction_delta`) appends `content` and REPLACES
   // `encrypted_content`; this mirrors it.
@@ -128,7 +135,13 @@ export async function* streamAnthropicMessages(
         case 'content_block_start': {
           const { content_block } = event;
           currentBlockType = content_block.type;
-          if (content_block.type === 'tool_use') {
+          const toolset =
+            'toolset_name' in content_block && typeof content_block.toolset_name === 'string'
+              ? content_block.toolset_name
+              : undefined;
+          if (content_block.type === 'tool_use' && native && toolset !== undefined) {
+            nativeCall = { id: content_block.id, member: content_block.name, json: '' };
+          } else if (content_block.type === 'tool_use') {
             currentToolId = content_block.id;
             yield {
               type: 'tool_use_start',
@@ -148,6 +161,8 @@ export async function* streamAnthropicMessages(
           const { delta } = event;
           if (delta.type === 'text_delta') {
             yield { type: 'text_delta', text: delta.text };
+          } else if (delta.type === 'input_json_delta' && nativeCall) {
+            nativeCall.json += delta.partial_json;
           } else if (delta.type === 'input_json_delta' && currentToolId) {
             yield {
               type: 'tool_use_delta',
@@ -167,7 +182,11 @@ export async function* streamAnthropicMessages(
         }
 
         case 'content_block_stop':
-          if (currentBlockType === 'tool_use' && currentToolId) {
+          if (currentBlockType === 'tool_use' && nativeCall && native) {
+            const call = nativeCall;
+            nativeCall = null;
+            yield* nativeToolUseChunks(native, call);
+          } else if (currentBlockType === 'tool_use' && currentToolId) {
             yield { type: 'tool_use_end', toolCallId: currentToolId, inputJson: '' };
             currentToolId = null;
           } else if (currentBlockType === 'compaction' && compaction) {
@@ -224,4 +243,34 @@ export async function* streamAnthropicMessages(
   } finally {
     stream.abort();
   }
+}
+
+/** One held member call as `tool_use_*` chunks for the generic tool. Input the model sent that is not an object passes through unmapped, for the loop to reject. */
+function* nativeToolUseChunks(
+  native: NativePlan['map'],
+  call: { id: string; member: string; json: string },
+): Generator<CompletionChunk> {
+  let input: unknown = {};
+  let raw = call.json;
+  if (raw.trim() !== '') {
+    try {
+      input = JSON.parse(raw);
+    } catch {
+      input = undefined;
+    }
+  } else {
+    raw = '{}';
+  }
+  const mapped =
+    typeof input === 'object' && input !== null && !Array.isArray(input)
+      ? mapInbound(native, call.member, Object.fromEntries(Object.entries(input)))
+      : null;
+  const toolName = mapped?.toolName ?? native[call.member]?.tool ?? call.member;
+  yield { type: 'tool_use_start', toolCallId: call.id, toolName };
+  yield {
+    type: 'tool_use_delta',
+    toolCallId: call.id,
+    partialJson: mapped ? JSON.stringify(mapped.args) : raw,
+  };
+  yield { type: 'tool_use_end', toolCallId: call.id, inputJson: '' };
 }

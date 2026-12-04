@@ -265,7 +265,8 @@ export class ScriptToolBridge {
     // ./tool-processing.ts) and against the same run state, so a script cannot
     // persist text the model read from an untrusted source.
     const dg = d.downgrade;
-    if (isDowngraded(dg.state, dg.enabled, dg.tools, name)) {
+    // No args (a scheduler refuses fail-closed); the call's ctx for a contained-exec exemption.
+    if (isDowngraded(dg.state, dg.enabled, dg.tools, { toolName: name, ctx: getCtx() })) {
       d.observability?.recordSafetyBlock({
         traceId: d.traceId,
         code: 'tool_downgraded_post_untrusted_read',

@@ -31,6 +31,7 @@ export const SERVE_SOURCE_FILES = [
   'serve-acp.ts',
   'serve-web-api.ts',
   'serve-util.ts',
+  'serve-lanes.ts',
   '_shared.ts',
 ] as const;
 

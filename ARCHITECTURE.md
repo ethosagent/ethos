@@ -225,6 +225,7 @@ The patterns are operational guidance, not validator-enforced categories. A new 
 - Patterns A-D (wrapper, safety decoration, content bundle, protocol bridge): [ADR 0005](docs/decisions/0005-extension-patterns.md).
 - "LLM Provider Authoring" (thin adapter over a transport): [ADR 0006](docs/decisions/0006-llm-provider-authoring.md).
 - "Decision Provider Authoring" (typed answers, errors as data): [ADR 0007](docs/decisions/0007-decision-provider-authoring.md).
+- "Sandbox Provider Authoring": [ADR 0013](docs/decisions/0013-sandbox-provider-contract.md).
 - Task guides: `docs/content/building/`.
 
 ------------------------------------------------------------------------
@@ -366,10 +367,10 @@ treated as a §IX failure.
 
 A frozen schema is a contract whose surface is governed beyond ordinary
 type changes. Every frozen schema has a canonical contract module, a
-mechanical drift gate (a counter, a constant, or an enumeration test), a
+mechanical drift gate, a
 named owner, and a bump procedure.
 
-The personality schema is the worked example. [Personality governance](docs/content/building/explanation/personality-governance.md) applies this section to `PersonalityConfig` (the personality-alignment phase removed `skin`, `busyInputMode`, `verbosity`, `metadata` by this procedure). [AgentCard governance](docs/content/building/explanation/agent-card-governance.md) explains why the A2A signed card (verified once out of band) needed the same treatment (a2a-spec-compat phase, D14). [Decision provider governance](docs/content/building/explanation/decision-provider-governance.md) is the RFC that added the Decision provider contract (decision-provider-jev, M0).
+The personality schema is the worked example. [Personality governance](docs/content/building/explanation/personality-governance.md) applies this section to `PersonalityConfig`. [AgentCard governance](docs/content/building/explanation/agent-card-governance.md) explains why the A2A signed card needed the same treatment. [Decision provider governance](docs/content/building/explanation/decision-provider-governance.md) is the RFC that added the Decision provider contract.
 
 ### Roster
 
@@ -385,10 +386,11 @@ The personality schema is the worked example. [Personality governance](docs/cont
 | Tool contract | Any two repository maintainers | A change that affects already-shipped tool packages | Shape test |
 | Context engine contract | Any two repository maintainers | Adding, removing, or renaming a method on `ContextEngine` | Method-count test (`context-engine-method-count`) |
 | Content-addressed store (ContentStore) | Any two repository maintainers | Adding, removing, or renaming a method on ContentStore | Method-count test |
-| AgentCard (A2A signed card) | Any two repository maintainers | Adding, removing, or renaming a top-level field on `AgentCard` (`packages/types/src/a2a.ts`) | Field-count + field-name test (`agent-card-field-count`) |
+| AgentCard (A2A signed card) | Any two repository maintainers | Adding, removing, or renaming a top-level field on `AgentCard` | Field-count + field-name test (`agent-card-field-count`) |
 | Pause lifecycle contract | Any two repository maintainers | Adding, removing, or renaming a method on `PauseLifecycle` | Method-count test (`pause-lifecycle-method-count`) |
-| Decision provider contract | Any two repository maintainers | Adding, removing, or renaming a method on `DecisionProvider` (`packages/types/src/decision.ts`) | Method-count test (`decision-provider-method-count`) |
-| World graph contract (proposed, O-8) | Any two repository maintainers | Adding, removing, or renaming a method on `WorldGraphProvider` (`packages/types/src/world-graph.ts`) | Method-count test (`world-graph-method-count`) |
+| Decision provider contract | Any two repository maintainers | Adding, removing, or renaming a method on `DecisionProvider` | Method-count test (`decision-provider-method-count`) |
+| Sandbox provider contract | Any two repository maintainers + plugin platform maintainers | A method on `SandboxProvider` or field on `SandboxCapabilities` changes | Method-count test (`sandbox-provider-method-count`) |
+| World graph contract (proposed, O-8) | Any two repository maintainers | Adding, removing, or renaming a method on `WorldGraphProvider` | Method-count test (`world-graph-method-count`) |
 
 ### Bump obligations
 
@@ -678,6 +680,44 @@ frozen_schemas:
     drift_gate: method_count_test
     frozen_method_count: 1
     frozen_methods: [decide]
+
+  # §VI Structural amendment (plan 08-sandbox-providers S2, ADR 0013),
+  # approved by the maintainer 2026-11-29. Plugin authors implement this
+  # contract, so a required-method change is also a plugin-contract break. The
+  # gate is packages/types/src/__tests__/sandbox-provider-method-count.test.ts.
+  sandbox_provider:
+    owner_class: any_two_maintainers_plus_plugin_platform_maintainers
+    drift_gate: method_count_test
+    frozen_method_count: 10
+    frozen_methods: [isAvailable, create, exec, hibernate, restore, destroy, status, list, readFile, writeFile]
+    optional_methods: [exposePort, fork, touch, snapshot, bindCredentialProxy, deleteSnapshot]
+    frozen_capability_fields: [provider, hibernate, resumeIdentity, snapshotTtlMs, snapshot, egress, egressLive, stdin, ports, fork, gpu, regions, selfHosted, maxSessionMs, idleBackstop, credentialProxy]
+    optional_capability_fields: [egressDeny]
+    optional_method_addition: substantive
+    required_method_addition: substantive_plus_plugin_contract_major
+    # §VI Substantive amendment (plan 08 Task 3.4, PENDING MAINTAINER APPROVAL): plugin
+    # providers declare Settings fields and an optional compute rate. Adds the companion
+    # types SandboxProviderSettingField, SandboxProviderPricing, SandboxProviderOptions and
+    # SandboxProviderRegistration, an optional third argument to
+    # SandboxProviderRegistry.register and an optional describe(); registerSandboxProvider
+    # takes the same options (additive, PLUGIN_CONTRACT_MAJOR stays 4). No SandboxProvider
+    # method or SandboxCapabilities field changes. Values live at
+    # execution.sandbox.providers.<pluginId>/<name>.<key>; a secret field is
+    # ${secrets:execution/<pluginId>/<name>/<key>}. Shape checked by
+    # sandboxProviderOptionsError (packages/types/src/sandbox-provider-options.ts); gate as
+    # above. RFC: docs/content/building/explanation/sandbox-provider-governance.md.
+    setting_field_fields: [key, label, kind, options, min, max, help]
+    setting_field_kinds: [string, number, boolean, select, secret]
+    # §VI Substantive amendment (plan 08 Task 4.1, PENDING MAINTAINER APPROVAL): optional
+    # bindCredentialProxy(h, egress, rules) and companion CredentialProxyRule; posture reason
+    # credential-proxy-unsupported. PLUGIN_CONTRACT_MAJOR stays 4. RFC: sandbox-credential-proxy-governance.md.
+    credential_proxy_rule_fields: [name, hosts, header, value]
+    # §VI Substantive amendment (sandbox closeout T1, PENDING MAINTAINER APPROVAL): optional
+    # deleteSnapshot(snapshotRef), idempotent and offered only with capabilities.snapshot; the first
+    # optional SandboxCapabilities field, egressDeny ('none' | 'cidr' | 'domain' | 'cidr+domain'),
+    # which reads as egress when absent; and the optional SandboxSpec.archiveAfterMs (not
+    # count-gated). frozen_method_count (10) and frozen_capability_fields (16) are unchanged;
+    # PLUGIN_CONTRACT_MAJOR stays 4. RFC: sandbox-closeout-governance.md.
 
   agent_card:
     owner_class: any_two_maintainers

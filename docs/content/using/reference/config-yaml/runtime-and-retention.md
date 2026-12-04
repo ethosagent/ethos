@@ -3,7 +3,7 @@ title: "config.yaml: execution, display, retention and notifications"
 description: "config.yaml execution, display, retention and notification keys."
 kind: reference
 audience: user
-updated: 2026-11-03
+updated: 2026-11-28
 ---
 
 ## Synopsis {#synopsis}
@@ -182,3 +182,4 @@ Notes:
 ## See also {#see-also}
 
 - [config.yaml reference](../config-yaml.md): the index of every section and its page.
+- [config.yaml: desktop keys](desktop.md): the `desktop.*` computer-use keys.

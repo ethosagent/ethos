@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DOWNGRADE_REJECTION_MESSAGE, resolveDowngradedTools } from '../downgrade';
+import {
+  CONTAINED_EXEC_TOOLS,
+  containedExecWindowExempt,
+  DOWNGRADE_REJECTION_MESSAGE,
+  resolveDowngradedTools,
+} from '../downgrade';
 
 describe('resolveDowngradedTools', () => {
   it('returns the default set for `auto`', () => {
@@ -94,5 +99,31 @@ describe('DOWNGRADE_REJECTION_MESSAGE', () => {
   // must be told how it CAN report being blocked.
   it('points a tainted worker at kanban_update_status to report a blocked ticket', () => {
     expect(DOWNGRADE_REJECTION_MESSAGE).toMatch(/kanban_update_status with status "blocked"/);
+  });
+});
+
+// A cloud sandbox exists to run untrusted commands, so a contained exec is not
+// paused by the post-read window. Only the in-box exec tools are eligible: the
+// file tools stay on the host and the process tools are not routed to a box.
+describe('containedExecWindowExempt', () => {
+  const call = (toolName: string) => ({ toolName, sessionKey: 'cli:s1', personalityId: 'eng' });
+
+  it('lifts the window only for terminal, run_code and run_tests on a contained call', () => {
+    const exempt = containedExecWindowExempt(() => true);
+    expect([...CONTAINED_EXEC_TOOLS].sort()).toEqual(['run_code', 'run_tests', 'terminal']);
+    for (const name of CONTAINED_EXEC_TOOLS) expect(exempt(call(name))).toBe(true);
+    for (const name of ['write_file', 'patch_file', 'process_start', 'memory_write', 'browse_url'])
+      expect(exempt(call(name))).toBe(false);
+  });
+
+  it('is false when the call is not contained, and never asks for a tool outside the list', () => {
+    const asked: string[] = [];
+    const exempt = containedExecWindowExempt((c) => {
+      asked.push(c.toolName);
+      return false;
+    });
+    expect(exempt(call('terminal'))).toBe(false);
+    expect(exempt(call('write_file'))).toBe(false);
+    expect(asked).toEqual(['terminal']);
   });
 });

@@ -98,13 +98,38 @@
               ],
               "type": "object"
             },
+            "files": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "write",
+                      "remove"
+                    ],
+                    "type": "string"
+                  },
+                  "rel": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "rel",
+                  "action"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "id": {
               "type": "string"
             },
             "kind": {
               "enum": [
                 "skill",
-                "expression"
+                "expression",
+                "variant",
+                "lesson"
               ],
               "type": "string"
             },
@@ -124,7 +149,8 @@
                 "eval",
                 "web",
                 "cli",
-                "legacy"
+                "legacy",
+                "evolution"
               ],
               "type": "string"
             },
@@ -155,6 +181,74 @@
             "updatedAt": {
               "type": "string"
             },
+            "variant": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "baseVariantId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "heldout": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "contender": {
+                              "type": "number"
+                            },
+                            "costPerPass": {
+                              "type": "number"
+                            },
+                            "live": {
+                              "type": "number"
+                            },
+                            "n": {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "verifiedShare": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "contender",
+                            "live",
+                            "n",
+                            "verifiedShare",
+                            "costPerPass"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "variantId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "variantId",
+                    "baseVariantId",
+                    "heldout"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "verdict": {
               "anyOf": [
                 {
@@ -182,6 +276,8 @@
             "baseHash",
             "evidence",
             "targetCaseIds",
+            "files",
+            "variant",
             "status",
             "verdict",
             "submittedAt",
@@ -279,13 +375,38 @@
               ],
               "type": "object"
             },
+            "files": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "write",
+                      "remove"
+                    ],
+                    "type": "string"
+                  },
+                  "rel": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "rel",
+                  "action"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "id": {
               "type": "string"
             },
             "kind": {
               "enum": [
                 "skill",
-                "expression"
+                "expression",
+                "variant",
+                "lesson"
               ],
               "type": "string"
             },
@@ -305,7 +426,8 @@
                 "eval",
                 "web",
                 "cli",
-                "legacy"
+                "legacy",
+                "evolution"
               ],
               "type": "string"
             },
@@ -336,6 +458,74 @@
             "updatedAt": {
               "type": "string"
             },
+            "variant": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "baseVariantId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "heldout": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "contender": {
+                              "type": "number"
+                            },
+                            "costPerPass": {
+                              "type": "number"
+                            },
+                            "live": {
+                              "type": "number"
+                            },
+                            "n": {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "verifiedShare": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "contender",
+                            "live",
+                            "n",
+                            "verifiedShare",
+                            "costPerPass"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "variantId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "variantId",
+                    "baseVariantId",
+                    "heldout"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "verdict": {
               "anyOf": [
                 {
@@ -363,6 +553,8 @@
             "baseHash",
             "evidence",
             "targetCaseIds",
+            "files",
+            "variant",
             "status",
             "verdict",
             "submittedAt",
@@ -1056,7 +1248,9 @@
         "kind": {
           "enum": [
             "skill",
-            "expression"
+            "expression",
+            "variant",
+            "lesson"
           ],
           "type": "string"
         },
@@ -1157,13 +1351,38 @@
                 ],
                 "type": "object"
               },
+              "files": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "write",
+                        "remove"
+                      ],
+                      "type": "string"
+                    },
+                    "rel": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "rel",
+                    "action"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "id": {
                 "type": "string"
               },
               "kind": {
                 "enum": [
                   "skill",
-                  "expression"
+                  "expression",
+                  "variant",
+                  "lesson"
                 ],
                 "type": "string"
               },
@@ -1183,7 +1402,8 @@
                   "eval",
                   "web",
                   "cli",
-                  "legacy"
+                  "legacy",
+                  "evolution"
                 ],
                 "type": "string"
               },
@@ -1214,6 +1434,74 @@
               "updatedAt": {
                 "type": "string"
               },
+              "variant": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "baseVariantId": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "heldout": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "contender": {
+                                "type": "number"
+                              },
+                              "costPerPass": {
+                                "type": "number"
+                              },
+                              "live": {
+                                "type": "number"
+                              },
+                              "n": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "verifiedShare": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "contender",
+                              "live",
+                              "n",
+                              "verifiedShare",
+                              "costPerPass"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "variantId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "variantId",
+                      "baseVariantId",
+                      "heldout"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "verdict": {
                 "anyOf": [
                   {
@@ -1241,6 +1529,8 @@
               "baseHash",
               "evidence",
               "targetCaseIds",
+              "files",
+              "variant",
               "status",
               "verdict",
               "submittedAt",
@@ -1349,13 +1639,38 @@
               ],
               "type": "object"
             },
+            "files": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "write",
+                      "remove"
+                    ],
+                    "type": "string"
+                  },
+                  "rel": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "rel",
+                  "action"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "id": {
               "type": "string"
             },
             "kind": {
               "enum": [
                 "skill",
-                "expression"
+                "expression",
+                "variant",
+                "lesson"
               ],
               "type": "string"
             },
@@ -1375,7 +1690,8 @@
                 "eval",
                 "web",
                 "cli",
-                "legacy"
+                "legacy",
+                "evolution"
               ],
               "type": "string"
             },
@@ -1406,6 +1722,74 @@
             "updatedAt": {
               "type": "string"
             },
+            "variant": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "baseVariantId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "heldout": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "contender": {
+                              "type": "number"
+                            },
+                            "costPerPass": {
+                              "type": "number"
+                            },
+                            "live": {
+                              "type": "number"
+                            },
+                            "n": {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "verifiedShare": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "contender",
+                            "live",
+                            "n",
+                            "verifiedShare",
+                            "costPerPass"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "variantId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "variantId",
+                    "baseVariantId",
+                    "heldout"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "verdict": {
               "anyOf": [
                 {
@@ -1433,6 +1817,8 @@
             "baseHash",
             "evidence",
             "targetCaseIds",
+            "files",
+            "variant",
             "status",
             "verdict",
             "submittedAt",
@@ -1530,13 +1916,38 @@
               ],
               "type": "object"
             },
+            "files": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "write",
+                      "remove"
+                    ],
+                    "type": "string"
+                  },
+                  "rel": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "rel",
+                  "action"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "id": {
               "type": "string"
             },
             "kind": {
               "enum": [
                 "skill",
-                "expression"
+                "expression",
+                "variant",
+                "lesson"
               ],
               "type": "string"
             },
@@ -1556,7 +1967,8 @@
                 "eval",
                 "web",
                 "cli",
-                "legacy"
+                "legacy",
+                "evolution"
               ],
               "type": "string"
             },
@@ -1587,6 +1999,74 @@
             "updatedAt": {
               "type": "string"
             },
+            "variant": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "baseVariantId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "heldout": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "contender": {
+                              "type": "number"
+                            },
+                            "costPerPass": {
+                              "type": "number"
+                            },
+                            "live": {
+                              "type": "number"
+                            },
+                            "n": {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "verifiedShare": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "contender",
+                            "live",
+                            "n",
+                            "verifiedShare",
+                            "costPerPass"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "variantId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "variantId",
+                    "baseVariantId",
+                    "heldout"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "verdict": {
               "anyOf": [
                 {
@@ -1614,6 +2094,8 @@
             "baseHash",
             "evidence",
             "targetCaseIds",
+            "files",
+            "variant",
             "status",
             "verdict",
             "submittedAt",
@@ -2228,13 +2710,38 @@
               ],
               "type": "object"
             },
+            "files": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "write",
+                      "remove"
+                    ],
+                    "type": "string"
+                  },
+                  "rel": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "rel",
+                  "action"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "id": {
               "type": "string"
             },
             "kind": {
               "enum": [
                 "skill",
-                "expression"
+                "expression",
+                "variant",
+                "lesson"
               ],
               "type": "string"
             },
@@ -2254,7 +2761,8 @@
                 "eval",
                 "web",
                 "cli",
-                "legacy"
+                "legacy",
+                "evolution"
               ],
               "type": "string"
             },
@@ -2285,6 +2793,74 @@
             "updatedAt": {
               "type": "string"
             },
+            "variant": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "baseVariantId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "heldout": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "contender": {
+                              "type": "number"
+                            },
+                            "costPerPass": {
+                              "type": "number"
+                            },
+                            "live": {
+                              "type": "number"
+                            },
+                            "n": {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "verifiedShare": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "contender",
+                            "live",
+                            "n",
+                            "verifiedShare",
+                            "costPerPass"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "variantId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "variantId",
+                    "baseVariantId",
+                    "heldout"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "verdict": {
               "anyOf": [
                 {
@@ -2312,6 +2888,8 @@
             "baseHash",
             "evidence",
             "targetCaseIds",
+            "files",
+            "variant",
             "status",
             "verdict",
             "submittedAt",

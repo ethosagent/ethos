@@ -7,9 +7,7 @@ slug: card-catalog
 updated: 2026-11-28
 ---
 
-A card is a typed, versioned block of structured output that the web and desktop surfaces render natively, and that Telegram draws as a formatted chat message. Nine kinds exist. Eight are produced by the `emit_card` [tool](../../getting-started/glossary.md#tool) (a function the model can call); the ninth, `canvas`, is produced only by `render_ui`.
-
-Payloads are data-shaped, never presentation-shaped. The model describes what the data *is* — a series, a set of rows, one record — and the client decides how it looks. No colors, no HTML, no chart specs, no URLs travel in a payload.
+A card is a typed, versioned block of structured output that the web and desktop surfaces render natively, and that Telegram draws as a formatted chat message. Nine kinds exist. Eight are produced by the `emit_card` [tool](../../getting-started/glossary.md#tool) (a function the model can call); the ninth, `canvas`, is produced only by `render_ui`. Payloads are data-shaped, never presentation-shaped. The model describes what the data *is* — a series, a set of rows, one record — and the client decides how it looks. No colors, no HTML, no chart specs, no URLs travel in a payload.
 
 ## Source {#source}
 
@@ -46,9 +44,7 @@ A [personality](../../getting-started/glossary.md#personality) (a directory of f
 4. Match the kind to the shape of the data: a series → `metric_chart`; rows → `data_table`; one record → `detail`; a set of like things → `item_list`.
 5. Reach for `render_ui` only for shapes the eight card kinds cannot express.
 
-The injector also lists the personality's own Canvas templates, scanned once at composition time from `<personality-dir>/ui/*.html`.
-
-On a Telegram turn the injector omits rule 5 and the template list, says that charts and wide tables arrive as text summaries, and asks the model to name the options in prose too. The text is built once per surface, so the prompt prefix stays byte-stable.
+The injector also lists the personality's own Canvas templates, scanned once at composition time from `<personality-dir>/ui/*.html`. On a Telegram turn the injector omits rule 5 and the template list, says that charts and wide tables arrive as text summaries, and asks the model to name the options in prose too. The text is built once per surface, so the prompt prefix stays byte-stable.
 
 ## text {#text}
 
@@ -148,14 +144,12 @@ For a measured quantity over an ordered axis — time, buckets, categories. Up t
 | `suggestedViz` | enum | no | `line` (default client choice for ordered x), `bar`, `area`, `scatter`. Advisory only — the client decides the final form. |
 | `xLabel` | string | no | Max 60 chars. |
 | `yLabel` | string | no | Max 60 chars. Include the unit here. |
-| `series` | array | yes | 1–4 entries of `{ name, points }`. `name` 1–60 chars. |
-| `series[].points` | array | yes | 1–200 ordered `{ x, y }`. `x` is a category label or a numeric/ISO-date position; `y` is a number. |
+| `series` | array | yes | 1–4 entries of `{ name, points }`. `name` 1–60 chars. More than four is rejected at the tool, not truncated — split the answer. |
+| `series[].points` | array | yes | 1–200 ordered `{ x, y }`. `x` is a category label or a numeric/ISO-date position; `y` is a number. More than 200 points is rejected, not truncated. |
 
 ```json
 { "kind": "metric_chart", "payload": { "yLabel": "Net flow (Cr)", "series": [{ "name": "FII", "points": [{ "x": "2026-08-08", "y": -1240 }, { "x": "2026-08-11", "y": 380 }] }] } }
 ```
-
-Series beyond four, or points beyond 200, are rejected at the tool rather than truncated — split the answer instead.
 
 ## recommend_actions {#recommend-actions}
 
@@ -187,8 +181,6 @@ The ninth kind, and the only one `emit_card` cannot produce. `render_ui` emits i
 { "template": "sector-flow", "libraries": ["echarts@1"], "data": { "buckets": ["Mon"], "sectors": ["Banks"], "cells": [{ "sector": "Banks", "bucket": "Mon", "value": 412 }] } }
 ```
 
-See [Author a Canvas template](../how-to/author-a-canvas-template.md) for the full template contract.
-
 ## Refusals {#refusals}
 
 | `ToolResult.code` | When |
@@ -199,7 +191,7 @@ See [Author a Canvas template](../how-to/author-a-canvas-template.md) for the fu
 
 ## See also {#see-also}
 
-- [Author a Canvas template](../how-to/author-a-canvas-template.md) — the `ui/*.html` contract, end to end.
+- [Author a Canvas template](../how-to/author-a-canvas-template.md) — the full `ui/*.html` template contract, end to end.
 - [Tool interface](./tool-interface.md) — the `Tool` and `ToolResult` shapes these tools implement.
 - [Interactive charts in chat](../../using/how-to/interactive-charts-in-chat.md) — the fenced-chart path, which predates cards and still works.
 - [The audience boundary](../explanation/audience-boundary.md) — why surfaces differ in what they show.

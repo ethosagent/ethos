@@ -1,0 +1,966 @@
+{
+  "evolution.diff": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "a": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "b": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "before": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rel": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rel",
+              "before",
+              "after"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "files"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evolution.metrics": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "personalityId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "personalityId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "admissionRate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bestHeldout": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "live": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "at",
+              "value",
+              "live"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "costMedian": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costPerGeneration": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "at",
+              "value"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "dedupeRate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "promoted": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "quota": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "max": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "suiteVersion": {
+                "type": "string"
+              },
+              "used": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "suiteVersion",
+              "used",
+              "max"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "rollbackRate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rolledBack": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "winShare": {
+          "additionalProperties": false,
+          "properties": {
+            "better": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "novelty": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "wins": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "better",
+            "novelty",
+            "wins"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "bestHeldout",
+        "costPerGeneration",
+        "costMedian",
+        "rollbackRate",
+        "promoted",
+        "rolledBack",
+        "admissionRate",
+        "dedupeRate",
+        "quota",
+        "winShare"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evolution.restore": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "clientId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        "variantId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "variantId",
+        "reason",
+        "clientId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "approved": {
+          "type": "boolean"
+        },
+        "candidateId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "candidateId",
+        "approved"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evolution.send": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "variantId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "variantId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "candidateId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "candidateId"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evolution.status": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "personalityId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "personalityId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "liveVariantId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quota": {
+          "additionalProperties": false,
+          "properties": {
+            "max": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "used": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "used",
+            "max"
+          ],
+          "type": "object"
+        },
+        "runs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "costUsd": {
+                "type": "number"
+              },
+              "endedAt": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "epochRootId": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "string"
+              },
+              "stopReason": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "generations",
+                      "budget",
+                      "patience",
+                      "aborted",
+                      "error"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "epochRootId",
+              "startedAt",
+              "endedAt",
+              "stopReason",
+              "costUsd"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "liveVariantId",
+        "runs",
+        "quota"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evolution.tree": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "epoch": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "personalityId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "personalityId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "nodes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "alphaHeldout": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "alphaTrain": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "depth": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "epoch": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "id": {
+                "type": "string"
+              },
+              "live": {
+                "type": "boolean"
+              },
+              "op": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "type": "string"
+                      },
+                      "rationale": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "rationale"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "parentId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "promotionState": {
+                "enum": [
+                  "none",
+                  "pending",
+                  "promoted",
+                  "rejected",
+                  "rolled_back",
+                  "stale"
+                ],
+                "type": "string"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "root",
+                  "admitted",
+                  "rejected",
+                  "invalid",
+                  "deferred"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "parentId",
+              "epoch",
+              "depth",
+              "status",
+              "reason",
+              "alphaTrain",
+              "alphaHeldout",
+              "children",
+              "op",
+              "promotionState",
+              "live"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "nodes"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evolution.variant": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "variantId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "variantId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "admittedFor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costUsd": {
+          "type": "number"
+        },
+        "descriptor": {
+          "additionalProperties": false,
+          "properties": {
+            "promptBucket": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "staticPromptBytes": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "toolBucket": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "toolBucket",
+            "promptBucket",
+            "staticPromptBytes"
+          ],
+          "type": "object"
+        },
+        "latestHeldout": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "costUsd": {
+                  "type": "number"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "meanScore": {
+                  "type": "number"
+                },
+                "n": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "passes": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "stage": {
+                  "enum": [
+                    "smoke",
+                    "full",
+                    "reanchor",
+                    "heldout"
+                  ],
+                  "type": "string"
+                },
+                "suiteVersion": {
+                  "type": "string"
+                },
+                "verifiedShare": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "stage",
+                "suiteVersion",
+                "n",
+                "meanScore",
+                "passes",
+                "verifiedShare",
+                "costUsd",
+                "createdAt"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latestTrain": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "costUsd": {
+                  "type": "number"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "meanScore": {
+                  "type": "number"
+                },
+                "n": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "passes": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "stage": {
+                  "enum": [
+                    "smoke",
+                    "full",
+                    "reanchor",
+                    "heldout"
+                  ],
+                  "type": "string"
+                },
+                "suiteVersion": {
+                  "type": "string"
+                },
+                "verifiedShare": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "stage",
+                "suiteVersion",
+                "n",
+                "meanScore",
+                "passes",
+                "verifiedShare",
+                "costUsd",
+                "createdAt"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lineage": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "row": {
+          "additionalProperties": false,
+          "properties": {
+            "candidateId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "epoch": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "rationale": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "rationale"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "origin": {
+              "enum": [
+                "live",
+                "mutation",
+                "restore"
+              ],
+              "type": "string"
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "personalityId": {
+              "type": "string"
+            },
+            "promotionState": {
+              "enum": [
+                "none",
+                "pending",
+                "promoted",
+                "rejected",
+                "rolled_back",
+                "stale"
+              ],
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "root",
+                "admitted",
+                "rejected",
+                "invalid",
+                "deferred"
+              ],
+              "type": "string"
+            },
+            "statusReason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "personalityId",
+            "parentId",
+            "epoch",
+            "origin",
+            "status",
+            "statusReason",
+            "promotionState",
+            "candidateId",
+            "createdAt",
+            "op",
+            "files"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "row",
+        "lineage",
+        "latestTrain",
+        "latestHeldout",
+        "costUsd",
+        "admittedFor",
+        "descriptor"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  }
+}

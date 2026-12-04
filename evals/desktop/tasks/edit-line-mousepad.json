@@ -1,0 +1,37 @@
+{
+  "id": "edit-line-mousepad",
+  "instruction": "The text file ~/Inbox/notes.txt is open in the text editor. Change the line 'Status: draft' to 'Status: final' and save the result as ~/Outbox/notes.txt. Keep every other line unchanged.",
+  "variant": "base",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/notes.txt",
+      "dest": "Inbox/notes.txt"
+    },
+    {
+      "type": "launch",
+      "argv": ["mousepad", "/home/ethos/Inbox/notes.txt"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_contains",
+      "path": "Outbox/notes.txt",
+      "contains": "Status: final"
+    },
+    {
+      "type": "file_contains",
+      "path": "Outbox/notes.txt",
+      "contains": "Owner: Dana"
+    },
+    {
+      "type": "file_contains",
+      "path": "Outbox/notes.txt",
+      "contains": "Project: Alpha"
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 600,
+  "tags": ["text-files", "editor"]
+}

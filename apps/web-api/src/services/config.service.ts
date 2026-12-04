@@ -19,7 +19,6 @@ import {
   type RetentionSubkey,
   SECRETS_REF_RE,
   SETTINGS_PATCH_KEYS,
-  SSH_STRICT_HOST_KEYS,
   TELEPHONY_PATCH_KEYS,
   TRUNK_PATCH_KEYS,
   VOICE_BARGE_IN_SURFACES,
@@ -30,6 +29,16 @@ import {
   type VoiceBargeInSurface,
   WEBHOOK_MODELLED_FIELDS,
 } from './config/constants';
+import { readDesktop, setDesktop } from './config/desktop';
+import { readEvolution, setEvolution } from './config/evolution';
+import {
+  readExecutionDocker,
+  readExecutionSsh,
+  readExecutionTrust,
+  setExecutionDocker,
+  setExecutionSsh,
+  setExecutionTrust,
+} from './config/execution';
 import type { ConfigGetResult } from './config/get-result';
 import {
   auxTimeoutSeconds,
@@ -55,7 +64,6 @@ import {
   passBoundedInt,
   passNum,
   passNumOrNull,
-  passPositiveNum,
   passStr,
   pickEnum,
   pickEnumOrNull,
@@ -74,13 +82,15 @@ import {
   topLevelChainSecretRefs,
 } from './config/providers';
 import { redactKey } from './config/redact';
+import { readExecutionSandbox, setExecutionSandbox } from './config/sandbox';
+import { isDroppableSecretKey } from './config/secret-keys';
 import type { AuxModelUpdateInput } from './config/types';
 import type {
   ConfigServiceOptions,
   ConfigUpdateInput,
   ConfigUpdateResult,
 } from './config/update-input';
-import { invalidValue, validateSettingsPatch } from './config/validate';
+import { invalidValue, validateDesktopEffective, validateSettingsPatch } from './config/validate';
 import {
   readLegacyBrowserBargeInTuning,
   readVoiceTuning,
@@ -390,6 +400,7 @@ export class ConfigService {
         keep: passNumOrNull(p, 'backup.keep'),
         dir: passStr(p, 'backup.dir'),
       },
+      evolution: readEvolution(p),
       nightlyPass: {
         enabled: passBool(p, 'nightlyPass.enabled', false),
         cron: p['nightlyPass.cron'] || '0 3 * * *',
@@ -419,34 +430,21 @@ export class ConfigService {
       pluginsAutoInstall:
         p['plugins.auto_install'] === undefined ? null : p['plugins.auto_install'] === 'true',
       webBaseUrl: passStr(p, 'webBaseUrl'),
-      // Defaults below mirror the `build*` helpers in packages/config — web-api
-      // parses the same file through its own reader and shares no code with them.
+      // Defaults mirror packages/config's `build*` helpers (web-api reads the file itself).
       retentionVacuumAfterPrune: passBool(p, 'retention.vacuumAfterPrune', false),
-      // Bounds below are the ones `validateSettingsPatch` enforces on the write
-      // path. An on-disk value outside them is one `@ethosagent/config` drops on
-      // load, so reporting it here would show a number the runtime is not using.
+      // Bounds are `validateSettingsPatch`'s: a value outside them is one
+      // `@ethosagent/config` drops on load, so the runtime is not using it.
       retentionMinVacuumIntervalDays: passBoundedInt(p, 'retention.minVacuumIntervalDays', 0),
       logsLevel: pickEnum(p['logs.level'], LOG_LEVELS, 'debug'),
       memoryCharLimits: {
         memory: passBoundedInt(p, 'memory.charLimits.memory', 1) ?? 524_288,
         user: passBoundedInt(p, 'memory.charLimits.user', 1) ?? 524_288,
       },
-      executionDocker: {
-        cpu: passPositiveNum(p, 'execution.docker.cpu') ?? 2,
-        diskMb: passBoundedInt(p, 'execution.docker.diskMb', 1),
-      },
-      executionSsh: {
-        // RAW. No defaults anywhere in this block: a defaulted `user` or `port`
-        // would render a target string the operator never wrote, and the pane
-        // shows that string as the thing it just probed.
-        host: passStr(p, 'execution.ssh.host'),
-        user: passStr(p, 'execution.ssh.user'),
-        port: passBoundedInt(p, 'execution.ssh.port', 1, 65535),
-        identityFile: passStr(p, 'execution.ssh.identityFile'),
-        knownHostsFile: passStr(p, 'execution.ssh.knownHostsFile'),
-        strictHostKeys: pickEnumOrNull(p['execution.ssh.strictHostKeys'], SSH_STRICT_HOST_KEYS),
-        remoteWorkdir: passStr(p, 'execution.ssh.remoteWorkdir'),
-      },
+      executionDocker: readExecutionDocker(p),
+      executionSsh: readExecutionSsh(p),
+      executionTrust: readExecutionTrust(p),
+      executionSandbox: await readExecutionSandbox(p, (v) => this.keyPreview(v), this.opts),
+      desktop: readDesktop(p),
       kanban: {
         maxInProgress: passBoundedInt(p, 'kanban.maxInProgress', 1),
         maxInProgressPerProfile: passBoundedInt(p, 'kanban.maxInProgressPerProfile', 1),
@@ -579,11 +577,9 @@ export class ConfigService {
     if (cleaned.apiKey !== undefined && cleaned.apiKey === '') delete cleaned.apiKey;
     delete cleaned.providersVersion;
 
-    // A `providers` list is checked FIRST, before any write below — a stale or
-    // malformed one must leave the file and the vault exactly as they were.
-    // The same version is re-checked inside the repository's write lock
-    // (`ConfigRepository.update`), which closes the window between this read
-    // and that write.
+    // A `providers` list is checked FIRST, before any write below — a stale or malformed one
+    // must leave the file and the vault as they were. The version is re-checked inside the
+    // repository's write lock (`ConfigRepository.update`), closing the window to that write.
     const before = await this.opts.config.read();
     if (patch.providers !== undefined) {
       assertProviderRows(patch.providers, patch.providersVersion);
@@ -655,12 +651,10 @@ export class ConfigService {
       delete cleaned[spec.field];
     }
 
-    // Settings-page passthrough groups. Bounds are validated (mirroring
-    // packages/config's parse validation) so a direct — non-RPC — caller
-    // can't persist values the CLI loader would reject or drop.
+    // Settings-page passthrough groups: bounds validated like packages/config's parse, so a
+    // direct caller can't persist what the loader rejects. Scalars: undefined = unchanged;
+    // null or '' = delete the key (default applies again); else stringify and set.
     validateSettingsPatch(patch);
-    // Scalars: undefined = leave unchanged; null (or '') = delete the key so
-    // the built-in default applies again; anything else = stringify and set.
     const deleteKeys: string[] = [];
     const set = (key: string, v: string | number | boolean | null | undefined): void => {
       if (v === undefined) return;
@@ -760,6 +754,7 @@ export class ConfigService {
       set('backup.keep', patch.backup.keep);
       set('backup.dir', patch.backup.dir);
     }
+    if (patch.evolution) setEvolution(set, setList, patch.evolution);
     if (patch.nightlyPass) {
       set('nightlyPass.enabled', patch.nightlyPass.enabled);
       set('nightlyPass.cron', patch.nightlyPass.cron);
@@ -788,18 +783,12 @@ export class ConfigService {
       set('memory.charLimits.memory', patch.memoryCharLimits.memory);
       set('memory.charLimits.user', patch.memoryCharLimits.user);
     }
-    if (patch.executionDocker) {
-      set('execution.docker.cpu', patch.executionDocker.cpu);
-      set('execution.docker.diskMb', patch.executionDocker.diskMb);
-    }
-    if (patch.executionSsh) {
-      set('execution.ssh.host', patch.executionSsh.host);
-      set('execution.ssh.user', patch.executionSsh.user);
-      set('execution.ssh.port', patch.executionSsh.port);
-      set('execution.ssh.identityFile', patch.executionSsh.identityFile);
-      set('execution.ssh.knownHostsFile', patch.executionSsh.knownHostsFile);
-      set('execution.ssh.strictHostKeys', patch.executionSsh.strictHostKeys);
-      set('execution.ssh.remoteWorkdir', patch.executionSsh.remoteWorkdir);
+    if (patch.executionDocker) setExecutionDocker(set, patch.executionDocker);
+    if (patch.executionSsh) setExecutionSsh(set, patch.executionSsh);
+    if (patch.executionTrust) setExecutionTrust(setList, patch.executionTrust);
+    if (patch.desktop) setDesktop(set, patch.desktop);
+    if (patch.executionSandbox) {
+      await setExecutionSandbox(set, setList, deleteKeys, patch.executionSandbox, this.opts);
     }
     if (patch.kanban) {
       set('kanban.maxInProgress', patch.kanban.maxInProgress);
@@ -890,8 +879,11 @@ export class ConfigService {
       patch.browser?.proxyServer !== undefined ||
       patch.browser?.proxyUsername !== undefined ||
       patch.browser?.proxyPassword !== undefined;
+    // A removed sandbox env variable or provider key needs its stored reference to clean up.
+    const sb = patch.executionSandbox;
+    const touchesSandboxSecret = !!(sb?.env || sb?.providers || sb?.seed);
     const currentPassthrough =
-      replacesRecords || touchesTelephony || touchesBrowserProxy
+      replacesRecords || touchesTelephony || touchesBrowserProxy || touchesSandboxSecret
         ? ((await this.opts.config.read())?.passthrough ?? {})
         : {};
     const deletePrefix = (prefix: string): void => {
@@ -1278,6 +1270,9 @@ export class ConfigService {
     // A key both deleted (prefix replacement) and re-set in the same patch
     // must survive — the delete pass runs first, so drop it from the list.
     const finalDeletes = [...new Set(deleteKeys)].filter((k) => !(k in passthroughPatch));
+    if (patch.desktop) {
+      validateDesktopEffective(before?.passthrough ?? {}, passthroughPatch, finalDeletes);
+    }
     // `webhooks.<id>.secret` and the roster `apiKey`s are all externalized, and
     // the config key is the only thing pointing at the vault entry. Dropping the
     // key alone leaves the material behind forever, so parse the ref that was
@@ -1293,21 +1288,7 @@ export class ConfigService {
         .filter((ref): ref is string => ref !== null),
     );
     const droppedSecretRefs = finalDeletes
-      .filter(
-        (k) =>
-          /^webhooks\.[^.]+\.secret$/.test(k) ||
-          /^voice\.(?:(?:tts|stt|realtime)\.)?providers\.[^.]+\.apiKey$/.test(k) ||
-          // Telephony credentials. Reachable from the UI for the first time in
-          // this phase, and both are cleared by dropping their whole block
-          // (`voiceTrunkProvider: null`, `voiceLivekitUrl: null`), which deletes
-          // the only config key pointing at the vault entry.
-          /^voice\.trunk\.(?:password|webhookSecret)$/.test(k) ||
-          /^voice\.livekit\.(?:apiKey|apiSecret)$/.test(k) ||
-          // Same shape: cleared by dropping the whole block
-          // (`browser.proxyServer: null`), which deletes the only config key
-          // pointing at the vault entry.
-          k === 'browser.proxy.password',
-      )
+      .filter(isDroppableSecretKey)
       .map((k) => secretRefFromValue(currentPassthrough[k] ?? ''))
       .filter((ref): ref is string => ref !== null && !survivingRefs.has(ref));
     if (finalDeletes.length > 0) {

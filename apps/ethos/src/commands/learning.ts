@@ -17,6 +17,7 @@
 // chat and names `ethos learning approve <id>` — this is that command.
 
 import type { EthosConfig } from '@ethosagent/config';
+import { EthosError } from '@ethosagent/types';
 import {
   AWAITING_DECISION,
   type LearningCandidate,
@@ -179,7 +180,7 @@ async function show(id: string, inbox: LearningInbox, io: LearningCliIo, json: b
 
   io.out('');
   io.out(
-    `${c.bold}Proposed ${x.kind === 'expression' ? 'Expression' : 'skill file'}${c.reset}  ${c.dim}${d.current.content === null ? 'nothing is live at the destination' : 'replaces what is live at the destination'}${c.reset}`,
+    `${c.bold}Proposed ${proposedLabel(x.kind)}${c.reset}  ${c.dim}${d.current.content === null ? 'nothing is live at the destination' : 'replaces what is live at the destination'}${c.reset}`,
   );
   for (const line of x.content.replace(/\n$/, '').split('\n')) io.out(`  ${line}`);
 
@@ -382,9 +383,42 @@ function summaryLine(r: ReplayReport): string {
   ].join(' · ');
 }
 
+function assertNever(value: never): never {
+  throw new EthosError({
+    code: 'INVALID_INPUT',
+    cause: `Unhandled learning candidate kind: ${String(value)}`,
+    action: 'Update `kindLabel` and `proposedLabel` in apps/ethos/src/commands/learning.ts.',
+  });
+}
+
+function proposedLabel(kind: LearningCandidate['kind']): string {
+  switch (kind) {
+    case 'expression':
+      return 'Expression';
+    case 'variant':
+      return 'variant (files as JSON)';
+    case 'lesson':
+      return 'lesson (playbook delta as JSON)';
+    case 'skill':
+      return 'skill file';
+    default:
+      return assertNever(kind);
+  }
+}
+
 function kindLabel(x: Pick<LearningCandidate, 'kind' | 'op'>): string {
-  if (x.kind === 'expression') return 'Expression';
-  return x.op === 'rewrite' ? 'Skill rewrite' : 'New skill';
+  switch (x.kind) {
+    case 'expression':
+      return 'Expression';
+    case 'variant':
+      return 'Variant';
+    case 'lesson':
+      return 'Lesson';
+    case 'skill':
+      return x.op === 'rewrite' ? 'Skill rewrite' : 'New skill';
+    default:
+      return assertNever(x.kind);
+  }
 }
 
 function score(value: number | undefined): string {

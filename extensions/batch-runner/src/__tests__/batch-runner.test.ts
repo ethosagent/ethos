@@ -153,6 +153,34 @@ describe('BatchRunner.run', () => {
     expect(assistant?.usage?.input_tokens).toBe(10);
   });
 
+  it('sums usage across multiple usage events', async () => {
+    const loop = makeLoop([
+      [
+        { type: 'usage', inputTokens: 100, outputTokens: 10, estimatedCostUsd: 0.01 },
+        { type: 'usage', inputTokens: 200, outputTokens: 20, estimatedCostUsd: 0.02 },
+        { type: 'done', text: 'ok', turnCount: 1 },
+      ],
+    ]);
+    const task = tasks[0];
+    if (!task) throw new Error('fixture missing');
+    await makeRunner(loop).run([task]);
+
+    const assistant = (await readOutput(testDir)).find((r) => r.role === 'assistant');
+    expect(assistant?.usage?.input_tokens).toBe(300);
+    expect(assistant?.usage?.output_tokens).toBe(30);
+    expect(assistant?.usage?.estimated_cost_usd).toBeCloseTo(0.03, 10);
+  });
+
+  it('leaves usage null when no usage event arrived', async () => {
+    const loop = makeLoop([[{ type: 'done', text: 'ok', turnCount: 1 }]]);
+    const task = tasks[0];
+    if (!task) throw new Error('fixture missing');
+    await makeRunner(loop).run([task]);
+
+    const assistant = (await readOutput(testDir)).find((r) => r.role === 'assistant');
+    expect(assistant?.usage).toBeNull();
+  });
+
   it('captures tool_calls and tool_results', async () => {
     const toolEvents: AgentEvent[] = [
       { type: 'tool_start', toolCallId: 'c1', toolName: 'read_file', args: { path: '/tmp/x' } },

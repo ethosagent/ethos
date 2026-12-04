@@ -8,6 +8,7 @@ export const goalsRouter = {
   steer: os.goals.steer.handler(({ input, context }) =>
     context.goals.steer(input.id, input.message),
   ),
+  ask: os.goals.ask.handler(({ input, context }) => context.goals.ask(input.id, input.question)),
   cancel: os.goals.cancel.handler(({ input, context }) => context.goals.cancel(input.id)),
   resume: os.goals.resume.handler(({ input, context }) => context.goals.resume(input.id)),
   create: os.goals.create.handler(({ input, context }) => context.goals.create(input)),

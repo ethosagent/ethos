@@ -141,6 +141,7 @@ const sidebars: SidebarsConfig = {
             'using/how-to/use-team-memory',
             'using/how-to/group-chat-memory',
             'using/how-to/incognito-sessions',
+            'using/how-to/ask-a-running-goal',
             'using/how-to/share-a-session',
             'using/how-to/watch-and-compact-context',
             'using/how-to/get-to-know-new-users',
@@ -157,6 +158,7 @@ const sidebars: SidebarsConfig = {
           items: [
             'using/how-to/use-skills',
             'using/how-to/review-and-lock-skills',
+            'using/how-to/evolve-a-personality',
             splitDoc('using/how-to/manage-skill-evolution', 'Manage skill evolution', [
               '/reject-rollback-archive',
             ]),
@@ -172,6 +174,8 @@ const sidebars: SidebarsConfig = {
             ]),
             'using/how-to/loop-over-tools-in-code',
             'using/how-to/run-tools-over-ssh',
+            'using/how-to/give-an-agent-a-desktop',
+            'using/how-to/sandboxes',
           ],
         },
         {
@@ -253,6 +257,7 @@ const sidebars: SidebarsConfig = {
               '/gateway-and-serve',
               '/evolve-and-learn',
               '/skills-history',
+              '/harness',
               '/operations',
               '/diagnostics',
               '/maintenance',
@@ -269,6 +274,7 @@ const sidebars: SidebarsConfig = {
               '/bot-settings',
               '/email-and-web',
               '/runtime-and-retention',
+              '/desktop',
               '/operations',
               '/learning',
               '/voice',
@@ -380,6 +386,7 @@ const sidebars: SidebarsConfig = {
             'building/how-to/register-plugin-commands',
             'building/how-to/register-plugin-data-source',
             'building/how-to/write-an-llm-provider-plugin',
+            'building/how-to/add-a-sandbox-provider',
             splitDoc(
               'building/how-to/write-a-memory-backend-plugin',
               'Write a memory backend plugin',
@@ -432,6 +439,7 @@ const sidebars: SidebarsConfig = {
             'building/reference/hook-registry',
             'building/reference/tool-registry',
             'building/reference/storage-interface',
+            'building/reference/sandbox-config',
             splitDoc('building/reference/plugin-sdk', 'Plugin SDK reference', [
               '/helpers-and-testing',
             ]),
@@ -477,6 +485,9 @@ const sidebars: SidebarsConfig = {
             'building/explanation/personality-governance',
             'building/explanation/decision-provider-governance',
             'building/explanation/world-graph-governance',
+            'building/explanation/sandbox-provider-governance',
+            'building/explanation/sandbox-credential-proxy-governance',
+            'building/explanation/sandbox-closeout-governance',
             'building/explanation/tool-shape',
             'building/explanation/injection-at-construction',
             splitDoc(

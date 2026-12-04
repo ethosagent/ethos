@@ -9,9 +9,9 @@ import type { ClarifyBridge } from '@ethosagent/core';
 import { describe, expect, it } from 'vitest';
 import { createBrowserTools } from '../index';
 
-// Results built only from framework-authored JSON: a base64 image plus the
-// session URL (screenshot), and the takeover hand-back outcome.
-const FRAMEWORK_SHAPED = new Set(['browser_screenshot', 'browser_request_takeover']);
+// Results built only from framework-authored JSON: the takeover hand-back
+// outcome. browser_screenshot is NOT here: its image is page pixels the model reads.
+const FRAMEWORK_SHAPED = new Set(['browser_request_takeover']);
 
 describe('browser tools — untrusted output roster (S13)', () => {
   const bridge = {} as ClarifyBridge;

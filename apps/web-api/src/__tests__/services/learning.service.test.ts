@@ -13,6 +13,7 @@ import {
   submitCandidate,
   updateCandidate,
 } from '../../../../../extensions/learning-inbox/src/store';
+import { serializeVariantContent } from '../../../../../extensions/learning-inbox/src/variant-content';
 import type { ApprovalObservability } from '../../services/approvals.service';
 import { LearningService } from '../../services/learning.service';
 
@@ -212,5 +213,51 @@ describe('LearningService never shows a self-amendment as a candidate', () => {
     expect(await service.list({ personalityId: 'agent' })).toEqual(all);
     expect(await service.get(planted.record.id)).toMatchObject({ ok: false, code: 'not_found' });
     await expectAmendmentUntouched(storage, planted);
+  });
+});
+
+describe('LearningService variant candidates (plan 05 F3)', () => {
+  it('carries the file list and held-out win server-side; other kinds get none', async () => {
+    const variant = await submitCandidate(storage, DATA, {
+      kind: 'variant',
+      op: 'update',
+      personalityId: 'agent',
+      origin: 'evolution',
+      destination: join(DATA, 'personalities', 'agent'),
+      content: serializeVariantContent({
+        variantId: 'v1',
+        runId: null,
+        baseVariantId: 'base',
+        files: [
+          { rel: 'SOUL.md', action: 'write', content: 'x', baseHash: null },
+          { rel: 'skills/old.md', action: 'remove', baseHash: 'h' },
+        ],
+        heldout: { contender: 0.8, live: 0.5, n: 12, verifiedShare: 0.7, costPerPass: 0.02 },
+        op: null,
+      }),
+      evidence: { ref: 'evolution:r:v1', digest: 'd' },
+      actor: 'harness',
+    });
+    const skill = await submitSkill();
+    const { candidates } = await service.list();
+    const v = candidates.find((c) => c.id === variant.id);
+    expect(v?.files).toEqual([
+      { rel: 'SOUL.md', action: 'write' },
+      { rel: 'skills/old.md', action: 'remove' },
+    ]);
+    expect(v?.variant).toEqual({
+      variantId: 'v1',
+      baseVariantId: 'base',
+      heldout: { contender: 0.8, live: 0.5, n: 12, verifiedShare: 0.7, costPerPass: 0.02 },
+    });
+    const s = candidates.find((c) => c.id === skill.id);
+    expect(s?.files).toEqual([]);
+    expect(s?.variant).toBeNull();
+  });
+
+  it('unparseable variant content yields no files rather than throwing', async () => {
+    // `submitCandidate` refuses malformed variant content, so the view builder is exercised directly.
+    const { variantViewOf } = await import('@ethosagent/wiring');
+    expect(variantViewOf('not json')).toEqual({ files: [], variant: null });
   });
 });

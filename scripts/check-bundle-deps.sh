@@ -33,6 +33,13 @@ const ALLOWLIST = new Set([
   // optional peerDependency of design-tokens. The walk is package-granular so
   // it can't see that this one file is unreachable from the CLI entry.
   'antd',
+  // vitest: imported only by extensions/execution-sandbox/src/conformance.ts and
+  // ledger-port-suite.ts, both reachable solely through the './conformance' subpath
+  // (a test kit for provider authors, devDependency only). The CLI imports only
+  // './testing', which must not import vitest; verified by `grep 'from "vitest"'
+  // apps/ethos/dist` finding no import (the two string-literal hits are eval fixtures).
+  // The walk is package-granular so it can't see the kit is unreachable.
+  'vitest',
 ]);
 
 const builtins = new Set(builtinModules.flatMap((m) => [m, m.replace(/^node:/, '')]));

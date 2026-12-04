@@ -79,4 +79,38 @@ describe('ethos doctor — docker sandbox image', () => {
     expect(report.image).toBeUndefined();
     expect(report.missingMessage).toBeDefined();
   });
+
+  it('names the sandbox key when a provider is set but a docker personality is not routed', async () => {
+    const report = await checkDockerSandbox(
+      cfg('execution.sandbox.provider: fake'),
+      PEOPLE,
+      NOT_CONTAINERIZED,
+    );
+    expect(report.dockerPersonalities).toEqual(['coder', 'trader']);
+    const text = plain(dockerSandboxLines(report));
+    expect(text).toContain(
+      "⚠  A cloud sandbox provider is configured (execution.sandbox.provider: fake) but personality 'trader' is not routed to it; set execution.sandbox.for.trader: fake (Personalities → trader → Execution → Cloud sandbox provider, or Settings → Execution → Sandbox) and restart.",
+    );
+    expect(text).toContain("personality 'coder' is not routed to it");
+    expect(text).not.toContain("'chatty'");
+  });
+
+  it('reports a pinned personality as routed, not as docker, and drops its hint', async () => {
+    const report = await checkDockerSandbox(
+      cfg('execution.sandbox.provider: fake', 'execution.sandbox.for.trader: fake'),
+      PEOPLE,
+      NOT_CONTAINERIZED,
+    );
+    expect(report.dockerPersonalities).toEqual(['coder']);
+    expect(report.routed).toEqual(['trader → fake']);
+    const text = plain(dockerSandboxLines(report));
+    expect(text).toContain('sandbox for: trader → fake');
+    expect(text).not.toContain("personality 'trader' is not routed");
+  });
+
+  it('no hint when no sandbox is configured', async () => {
+    const report = await checkDockerSandbox(cfg(), PEOPLE, NOT_CONTAINERIZED);
+    expect(report.notRouted).toBeUndefined();
+    expect(report.routed).toBeUndefined();
+  });
 });

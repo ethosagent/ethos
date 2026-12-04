@@ -22,6 +22,7 @@ import {
 } from '@ethosagent/core';
 import { DockerExecutionBackend } from '@ethosagent/execution-docker';
 import { LocalExecutionBackend } from '@ethosagent/execution-local';
+import { DefaultSandboxProviderRegistry } from '@ethosagent/execution-sandbox';
 import { SshExecutionBackend } from '@ethosagent/execution-ssh';
 import {
   PROVIDER_CONTRACT_MAJOR as ANTHROPIC_CONTRACT,
@@ -74,6 +75,8 @@ import type {
   PersonalityConfig,
   PersonalityRegistry,
   RealtimeVoiceProviderRegistry,
+  SandboxProviderRegistry,
+  SecretsResolver,
   StorageRegistry,
   SttProviderRegistry,
   TtsProviderRegistry,
@@ -81,8 +84,15 @@ import type {
 } from '@ethosagent/types';
 import { SQLiteWorldGraphProvider, worldGraphDbPath } from '@ethosagent/world-sqlite';
 import { activateFirstPartyPlugins } from './activate-first-party';
+import { registerToolApprovalLookup } from './approval-seams';
 import { validateCallCaptureBinding } from './call-capture-binding';
+import {
+  composeSandbox,
+  registerBuiltinSandboxProviders,
+  type SandboxRuntime,
+} from './compose-sandbox';
 import type { DisposerStack } from './disposer-stack';
+import { guardedExecutionRegistry } from './execution-trust-gate';
 import type { CreateAgentLoopOptions, WiringConfig } from './index';
 import {
   buildVaultBackend,
@@ -90,13 +100,25 @@ import {
   composeGatedVectorMemory,
   privateMemoryExtraRoots,
 } from './memory-backend';
+import { sandboxLifecycleInput } from './observability/sandbox-lifecycle-event';
 import { registerRemainingBuiltinProviders } from './register-builtin-providers';
 import type { WiringContext } from './types';
 import { createBuiltinVoiceRegistries } from './voice-registries';
 
+const NO_SECRETS: SecretsResolver = {
+  get: async () => null,
+  set: async () => {},
+  delete: async () => {},
+  list: async () => [],
+};
+
 export interface InfrastructureResult {
   llmProviders: LLMProviderRegistry;
   executionBackends: ExecutionBackendRegistry;
+  /** Cloud sandbox providers (plan 08): built-ins, the dev `fake`, then plugins. */
+  sandboxProviders: SandboxProviderRegistry;
+  /** Ledger, managers, backends and reapers over `sandboxProviders` (`composeSandbox`). */
+  sandboxRuntime: SandboxRuntime;
   memoryProviders: MemoryProviderRegistry;
   worldProviders: WorldGraphProviderRegistry;
   storageBackends: StorageRegistry;
@@ -321,12 +343,41 @@ export async function buildInfrastructure(
   );
   registerRemainingBuiltinProviders(llmProviders);
 
-  // Execution backend registry — built-ins registered here.
-  // backends resolved on demand in Lane B/c
-  const executionBackends = new DefaultExecutionBackendRegistry();
+  // Execution backend registry — built-ins registered here; plugins register through the same
+  // view. Every resolve goes through the trust gate: a `<pluginId>/<name>` backend resolves only
+  // when `execution.trustedExecutionPlugins` lists its plugin (`guardedExecutionRegistry`).
+  const executionBackends = guardedExecutionRegistry(
+    new DefaultExecutionBackendRegistry(),
+    () => config.execution?.trustedExecutionPlugins,
+    log,
+  );
   executionBackends.register('local', (ctx) => new LocalExecutionBackend(ctx));
   executionBackends.register('docker', (ctx) => new DockerExecutionBackend(ctx));
   executionBackends.register('ssh', (ctx) => new SshExecutionBackend(ctx));
+  // Cloud sandbox providers (plan 08). The `fake` only under the dev flag (S5).
+  const sandboxProviders = new DefaultSandboxProviderRegistry();
+  const devProviders = opts.devSandboxProviders ?? [];
+  // A replay arm's overlay refuses every write; its runtime gets `replay.sandboxStorage` instead.
+  const storage = opts.replay?.sandboxStorage ?? wiringCtx.storage;
+  registerBuiltinSandboxProviders(sandboxProviders, { devProviders, storage, dataDir });
+  const sandboxRuntime = composeSandbox({
+    sandbox: config.executionSandbox,
+    registry: sandboxProviders,
+    dataDir,
+    storage,
+    secrets: config.secretsResolver ?? NO_SECRETS,
+    logger: log,
+    // Managers (and so reapers) are built lazily, on a sandbox posture's first exec. A replay arm
+    // is one-shot and starts none (a host process reaps the same `sandboxes.db`); same probe.
+    startReapers: !opts.replay,
+    probe: 'run',
+    // Every lifecycle kind (created, restored, hibernated, destroyed, lost, seed), metadata only,
+    // as a `sandbox.lifecycle` event (plan 08 Task 1.5.1; sandbox-lifecycle-event.ts).
+    onEvent: (key, entry) =>
+      opts.observability?.recordSandboxLifecycle(sandboxLifecycleInput(key, entry)),
+  });
+  // Pushed before the routing's own disposer, so it runs AFTER the backends hibernate.
+  disposers.push('sandbox runtime', () => sandboxRuntime.dispose());
   // Instances are NOT released here (F06 / G6): the execution routing
   // (`createExecutionRouting`, compose-tools.ts) is their single owner, because
   // a docker `SessionManager` wrapper disposes the registry instance it wraps
@@ -578,6 +629,9 @@ export async function buildInfrastructure(
   reducerRegistry.register(readFileReducer);
   reducerRegistry.register(kanbanListReducer);
   const tools = new DefaultToolRegistry(capabilityBackends, reducerRegistry);
+  // Gated by `Tool.requiresApproval` (see its JSDoc); every approval surface
+  // reads this lookup off the loop's hook registry.
+  registerToolApprovalLookup(hooks, (name) => tools.get(name)?.requiresApproval === true);
 
   // -------------------------------------------------------------------------
   // Clarify bridge
@@ -595,6 +649,8 @@ export async function buildInfrastructure(
   return {
     llmProviders,
     executionBackends,
+    sandboxProviders,
+    sandboxRuntime,
     memoryProviders,
     worldProviders,
     storageBackends,

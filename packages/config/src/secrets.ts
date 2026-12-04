@@ -170,6 +170,23 @@ const INDEXED_SECRET_REFS: ReadonlyArray<{
     ref: (m, ctx) => `rotation/${ctx.rotationKeyIds?.[Number(m[1])] ?? m[1]}`,
   },
   {
+    // O5 (plan 08-sandbox-providers): a sandbox env value is a credential, keyed by its NAME.
+    re: /^execution\.sandbox\.env\.([A-Z_][A-Z0-9_]*)$/,
+    ref: (m) => `execution/sandbox/env/${m[1]}`,
+  },
+  {
+    // Plan 08 Task 1.3: the git seed clone token (`SANDBOX_SEED_TOKEN_REF`, builders/sandbox.ts).
+    re: /^execution\.sandbox\.seed\.git\.tokenSecret$/,
+    ref: () => 'execution/sandbox/git_token',
+  },
+  {
+    // O5: a sandbox provider's credential lives at `execution/<provider>/<snake_case field>`.
+    // A plugin provider's (`<pluginId>/<name>`) secret fields are its own declaration, so they
+    // are not named here: `secretRefForConfigKey` returns null for them (above).
+    re: /^execution\.sandbox\.providers\.([a-z0-9-]+)\.(apiKey|token|tokenId|tokenSecret|accessKeyId|secretAccessKey|sessionToken|apiToken)$/,
+    ref: (m) => `execution/${m[1]}/${(m[2] ?? '').replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`,
+  },
+  {
     // Every OTLP collector header VALUE is a credential (otlp-export D7); the
     // header NAME keys the ref. Greedy `.+` so a header name containing a dot
     // survives intact rather than being split by the dot-to-slash catch-all.
@@ -197,6 +214,10 @@ export function secretRefForConfigKey(key: string, ctx: SecretRefContext = {}): 
   // `toolSettings.<id>.web_search.secret` is a secret NAME, not a value
   // (WebSearchToolSetting) — externalizing it would break the binding.
   if (key.startsWith('toolSettings.')) return null;
+  // A plugin sandbox provider's keys (plan 08 Task 3.4): only its declared fields know which one
+  // is a secret, so the writer that has the declaration vaults it and writes the reference
+  // (apps/web-api `setExecutionSandbox`); nothing here may vault a plain plugin field.
+  if (/^execution\.sandbox\.providers\.[a-z0-9-]+\/[a-z0-9-]+\./.test(key)) return null;
   if (key === 'apiKey') return `providers/${ctx.provider ?? 'default'}/apiKey`;
   const chain = key.match(/^providers\.(\d+)\.apiKey$/);
   if (chain?.[1] !== undefined) {
@@ -328,6 +349,13 @@ const SECRET_FIELD_NAMES = new Set([
  *  be a `${secrets:…}` reference (otlp-export D7). Path-keyed rather than
  *  leaf-keyed because the leaf is the operator's header name. */
 const OTLP_HEADER_FIELD_RE = /^telemetry\.export\.otlp\.headers\./;
+// Every sandbox env VALUE is a credential too (the leaf is the variable NAME, so the path marks
+// it), and so is the git seed token and every provider credential field (the `secret` fields of
+// `SANDBOX_PROVIDER_FIELDS`, builders/sandbox.ts; the two lists are pinned equal by
+// `__tests__/config-sandbox-providers.test.ts`), whose leaf (`tokenId`, `accessKeyId`, ...) is
+// not in SECRET_FIELD_NAMES.
+const SANDBOX_ENV_FIELD_RE =
+  /^executionSandbox\.(?:env\.|seed\.git\.tokenSecret$|providers\.[^.]+\.(?:apiKey|token|tokenId|tokenSecret|accessKeyId|secretAccessKey|sessionToken|apiToken)$)/;
 
 /**
  * Walk every string value in `config` (including nested objects and arrays)
@@ -360,7 +388,11 @@ export function validateNoPlaintextSecrets(config: object): void {
     // Every OTLP collector header value is a credential (otlp-export D7):
     // the leaf is the header NAME, so the path — not the field name — is
     // what marks it secret.
-    if (SECRET_FIELD_NAMES.has(leaf) || OTLP_HEADER_FIELD_RE.test(field)) {
+    if (
+      SECRET_FIELD_NAMES.has(leaf) ||
+      OTLP_HEADER_FIELD_RE.test(field) ||
+      SANDBOX_ENV_FIELD_RE.test(field)
+    ) {
       // Known secret field — entire value must be a secrets reference
       if (stripped.trim().length > 0) {
         // biome-ignore lint/suspicious/noTemplateCurlyInString: literal label, not a template

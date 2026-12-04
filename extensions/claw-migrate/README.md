@@ -62,7 +62,7 @@ if (await m.sourceExists()) {
 
 ## Gotchas
 
-- Built-in personality list is hardcoded (`researcher`, `engineer`, `reviewer`, `coach`, `operator`) — keep `BUILTIN_PERSONALITIES` in `src/index.ts:89` in sync with what `extensions/personalities/data/` ships.
+- Built-in personality list is hardcoded (`debug`, `engineer`, `personality-architect`, `researcher`, `reviewer`, `team-architect`) — `BUILTIN_PERSONALITIES` in `src/index.ts` is pinned to the non-archived dirs under `extensions/personalities/data/` by `src/__tests__/builtin-personalities.test.ts`.
 - `parseFlatYaml` only handles `key: value` lines with optional surrounding quotes. Nested YAML, lists, and multi-line strings are silently dropped — fine for OpenClaw config, not a general parser.
 - `--overwrite` is all-or-nothing per op; there is no per-file selection.
 - `AGENTS.md` lands in `workspace` (defaults to `process.cwd()`), not `~/.ethos/`. Run from the project root you want it in.

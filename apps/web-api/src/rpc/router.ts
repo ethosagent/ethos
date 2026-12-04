@@ -34,11 +34,14 @@ import { cronRouter } from './cron';
 import { dashboardsRouter } from './dashboards';
 import { decisionsRouter } from './decisions';
 import { deliveriesRouter } from './deliveries';
+import { desktopRouter } from './desktop';
 import { digestRouter } from './digest';
 import { documentsRouter } from './documents';
 import { evalRouter } from './eval';
+import { evolutionRouter } from './evolution';
 import { evolverRouter } from './evolver';
 import { executionRouter } from './execution';
+import { experienceRouter } from './experience';
 import { goalsRouter } from './goals';
 import { constitutionRouter, initiativesRouter } from './initiatives';
 import { kanbanRouter } from './kanban';
@@ -58,6 +61,7 @@ import { personalitiesMcpExportRouter } from './personalities-mcp-export';
 import { platformsRouter } from './platforms';
 import { pluginsRouter } from './plugins';
 import { recipesRouter } from './recipes';
+import { sandboxesRouter } from './sandboxes';
 import { sharesRouter } from './shares';
 import { skillsRouter } from './skills';
 import { slashCommandsRouter } from './slash-commands';
@@ -138,8 +142,10 @@ export const apiRouter = {
   usage: usageRouter,
   outbox: outboxRouter,
   learning: learningRouter,
+  experience: experienceRouter,
   amendments: amendmentsRouter,
   initiatives: initiativesRouter,
+  evolution: evolutionRouter,
   constitution: constitutionRouter,
   channels: channelsRouter,
   a2a: a2aRouter,
@@ -152,6 +158,8 @@ export const apiRouter = {
   catalog: catalogRouter,
   backup: backupRouter,
   execution: executionRouter,
+  sandboxes: sandboxesRouter,
+  desktop: desktopRouter,
   worlds: worldsRouter,
 };
 

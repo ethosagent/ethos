@@ -11,6 +11,8 @@ import {
   buildExecutionPosture,
   type ContainerizedDetectionInput,
   resolveCharacterSheetDecisions,
+  sandboxRoutedProvider,
+  toRoutingConfig,
 } from '@ethosagent/wiring';
 import { c } from './doctor-shared';
 
@@ -175,6 +177,10 @@ export interface DockerSandboxReport {
   dockerPersonalities: string[];
   /** The refusal those personalities' exec tools return — set only when there is no image AND at least one docker personality. */
   missingMessage?: string;
+  /** `id → provider` for each exec personality routed to a cloud sandbox (`sandboxRoutedProvider`); a routed one is not docker. */
+  routed?: string[];
+  /** `sandboxNotRouted` hints: a sandbox is configured, this personality is not in it, and it cannot run. */
+  notRouted?: string[];
 }
 
 export async function checkDockerSandbox(
@@ -190,8 +196,17 @@ export async function checkDockerSandbox(
       ? { ...containerized, containerizedConfig: true }
       : containerized;
   const ids: string[] = [];
+  const routed: string[] = [];
+  const notRouted: string[] = [];
+  const sandbox = toRoutingConfig(config?.executionSandbox);
   let missingMessage: string | undefined;
   for (const p of personalities) {
+    // The compose path's route (`sandboxProviderFor`): a routed personality runs in the box.
+    const route = sandboxRoutedProvider(p, sandbox);
+    if (route) {
+      routed.push(`${p.id} → ${route.provider ?? 'no provider set (exec refused)'}`);
+      continue;
+    }
     let posture: Awaited<ReturnType<typeof buildExecutionPosture>>;
     try {
       posture = await buildExecutionPosture({
@@ -200,12 +215,14 @@ export async function checkDockerSandbox(
         ...(detect ? { containerized: detect } : {}),
         sshConfigured: config?.execution?.ssh?.host !== undefined,
         dockerImage: image,
+        ...(sandbox ? { sandbox } : {}),
       });
     } catch {
       // A personality whose mounts cannot be derived is reported by the
       // character sheet; it costs this row, never the doctor run.
       continue;
     }
+    if (posture.sandboxNotRouted) notRouted.push(posture.sandboxNotRouted.message);
     if (posture.backend !== 'docker') continue;
     ids.push(p.id);
     missingMessage ??= posture.dockerImageMissing?.message;
@@ -215,16 +232,24 @@ export async function checkDockerSandbox(
     ...(image ? { image } : {}),
     dockerPersonalities: ids,
     ...(missingMessage ? { missingMessage } : {}),
+    ...(routed.length > 0 ? { routed: routed.sort() } : {}),
+    ...(notRouted.length > 0 ? { notRouted } : {}),
   };
 }
 
 /** The Config-section lines for {@link checkDockerSandbox}; empty when nothing runs in docker. */
 export function dockerSandboxLines(report: DockerSandboxReport): string[] {
-  if (report.dockerPersonalities.length === 0) return [];
+  const routing = [
+    ...(report.routed ?? []).map((r) => `     sandbox for: ${r}`),
+    ...(report.notRouted ?? []).map((h) => `  ${c.yellow}⚠${c.reset}  ${h}`),
+  ];
+  if (report.dockerPersonalities.length === 0) return routing;
   const who = report.dockerPersonalities.join(', ');
-  if (report.image) return [`     docker:      ${report.image} ${c.dim}(${who})${c.reset}`];
+  if (report.image)
+    return [`     docker:      ${report.image} ${c.dim}(${who})${c.reset}`, ...routing];
   return [
     `  ${c.yellow}⚠${c.reset}  docker posture, no image configured → exec tools will fail for: ${who}`,
     `     ${c.dim}${report.missingMessage ?? ''}${c.reset}`,
+    ...routing,
   ];
 }

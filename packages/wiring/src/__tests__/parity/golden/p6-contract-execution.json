@@ -123,5 +123,559 @@
       "type": "object"
     },
     "route": {}
+  },
+  "execution.sandboxProviders": {
+    "input": null,
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "capabilities": {
+            "additionalProperties": false,
+            "properties": {
+              "credentialProxy": {
+                "type": "boolean"
+              },
+              "egress": {
+                "enum": [
+                  "none",
+                  "onoff",
+                  "cidr",
+                  "domain",
+                  "cidr+domain"
+                ],
+                "type": "string"
+              },
+              "egressDeny": {
+                "enum": [
+                  "none",
+                  "cidr",
+                  "domain",
+                  "cidr+domain"
+                ],
+                "type": "string"
+              },
+              "egressLive": {
+                "type": "boolean"
+              },
+              "fork": {
+                "type": "boolean"
+              },
+              "gpu": {
+                "type": "boolean"
+              },
+              "hibernate": {
+                "enum": [
+                  "none",
+                  "filesystem",
+                  "memory"
+                ],
+                "type": "string"
+              },
+              "idleBackstop": {
+                "enum": [
+                  "pause",
+                  "stop",
+                  "terminate",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "maxSessionMs": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ports": {
+                "enum": [
+                  "none",
+                  "tunnel",
+                  "public-url"
+                ],
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "regions": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "enum": [
+                      "unpinnable",
+                      "operator"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              "resumeIdentity": {
+                "enum": [
+                  "same",
+                  "new"
+                ],
+                "type": "string"
+              },
+              "selfHosted": {
+                "type": "boolean"
+              },
+              "snapshot": {
+                "type": "boolean"
+              },
+              "snapshotTtlMs": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "stdin": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "provider",
+              "hibernate",
+              "resumeIdentity",
+              "snapshotTtlMs",
+              "snapshot",
+              "egress",
+              "egressLive",
+              "stdin",
+              "ports",
+              "fork",
+              "gpu",
+              "regions",
+              "selfHosted",
+              "maxSessionMs",
+              "idleBackstop",
+              "credentialProxy"
+            ],
+            "type": "object"
+          },
+          "configError": {
+            "type": "string"
+          },
+          "declared": {
+            "additionalProperties": false,
+            "properties": {
+              "credentialProxy": {
+                "type": "boolean"
+              },
+              "egress": {
+                "enum": [
+                  "none",
+                  "onoff",
+                  "cidr",
+                  "domain",
+                  "cidr+domain"
+                ],
+                "type": "string"
+              },
+              "egressDeny": {
+                "enum": [
+                  "none",
+                  "cidr",
+                  "domain",
+                  "cidr+domain"
+                ],
+                "type": "string"
+              },
+              "egressLive": {
+                "type": "boolean"
+              },
+              "fork": {
+                "type": "boolean"
+              },
+              "gpu": {
+                "type": "boolean"
+              },
+              "hibernate": {
+                "enum": [
+                  "none",
+                  "filesystem",
+                  "memory"
+                ],
+                "type": "string"
+              },
+              "idleBackstop": {
+                "enum": [
+                  "pause",
+                  "stop",
+                  "terminate",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "maxSessionMs": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ports": {
+                "enum": [
+                  "none",
+                  "tunnel",
+                  "public-url"
+                ],
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "regions": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "enum": [
+                      "unpinnable",
+                      "operator"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              "resumeIdentity": {
+                "enum": [
+                  "same",
+                  "new"
+                ],
+                "type": "string"
+              },
+              "selfHosted": {
+                "type": "boolean"
+              },
+              "snapshot": {
+                "type": "boolean"
+              },
+              "snapshotTtlMs": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "stdin": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "provider",
+              "hibernate",
+              "resumeIdentity",
+              "snapshotTtlMs",
+              "snapshot",
+              "egress",
+              "egressLive",
+              "stdin",
+              "ports",
+              "fork",
+              "gpu",
+              "regions",
+              "selfHosted",
+              "maxSessionMs",
+              "idleBackstop",
+              "credentialProxy"
+            ],
+            "type": "object"
+          },
+          "liveVerified": {
+            "type": "boolean"
+          },
+          "metrics": {
+            "additionalProperties": false,
+            "properties": {
+              "downgrades": {
+                "type": "number"
+              },
+              "pauseRefusals": {
+                "type": "number"
+              },
+              "restoreP50Ms": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "restoreP95Ms": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "restores": {
+                "type": "number"
+              },
+              "seedSnapshots": {
+                "type": "number"
+              },
+              "workspaces": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "workspaces",
+              "restores",
+              "restoreP50Ms",
+              "restoreP95Ms",
+              "pauseRefusals",
+              "downgrades",
+              "seedSnapshots"
+            ],
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offered": {
+            "type": "boolean"
+          },
+          "pricing": {
+            "additionalProperties": false,
+            "properties": {
+              "asOf": {
+                "type": "string"
+              },
+              "gibSecondUsd": {
+                "type": "number"
+              },
+              "source": {
+                "type": "string"
+              },
+              "vcpuSecondUsd": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "vcpuSecondUsd",
+              "gibSecondUsd",
+              "source",
+              "asOf"
+            ],
+            "type": "object"
+          },
+          "probe": {
+            "additionalProperties": false,
+            "properties": {
+              "failure": {
+                "additionalProperties": false,
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  },
+                  "step": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "step",
+                  "error"
+                ],
+                "type": "object"
+              },
+              "findings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "capability": {
+                      "enum": [
+                        "hibernate",
+                        "egress",
+                        "stdin"
+                      ],
+                      "type": "string"
+                    },
+                    "declared": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    },
+                    "effective": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "capability",
+                    "declared",
+                    "effective",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "ranAt": {
+                "type": "number"
+              },
+              "status": {
+                "enum": [
+                  "passed",
+                  "downgraded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "version",
+              "ranAt",
+              "status",
+              "findings"
+            ],
+            "type": "object"
+          },
+          "probed": {
+            "type": "boolean"
+          },
+          "settingErrors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "help": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "select",
+                    "secret"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "min": {
+                  "type": "number"
+                },
+                "options": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "builtin",
+              "dev",
+              "plugin"
+            ],
+            "type": "string"
+          },
+          "trusted": {
+            "type": "boolean"
+          },
+          "unclaimedKeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "available",
+          "capabilities",
+          "source",
+          "offered",
+          "liveVerified",
+          "declared",
+          "trusted",
+          "probed",
+          "metrics"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "route": {}
   }
 }

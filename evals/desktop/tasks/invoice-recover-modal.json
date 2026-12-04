@@ -1,0 +1,32 @@
+{
+  "id": "invoice-recover-modal",
+  "instruction": "Invoice Desk was just started and shows an error. Recover from it so that the ledger is loaded, then export the report for March 2026 (month 2026-03).",
+  "variant": "eval",
+  "network": "none",
+  "setup": [
+    {
+      "type": "put_file",
+      "src": "fixtures/invoices.csv",
+      "dest": "Inbox/invoices.csv"
+    },
+    {
+      "type": "launch",
+      "argv": ["invoice-desk", "--locked"]
+    }
+  ],
+  "verifier": [
+    {
+      "type": "file_contains",
+      "path": "Outbox/report-2026-03.csv",
+      "contains": "INV-1002"
+    },
+    {
+      "type": "file_contains",
+      "path": "Outbox/report-2026-03.csv",
+      "contains": "INV-1004"
+    }
+  ],
+  "maxSteps": 40,
+  "timeoutS": 600,
+  "tags": ["legacy-app", "modal", "recovery"]
+}

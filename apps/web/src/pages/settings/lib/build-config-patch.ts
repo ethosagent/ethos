@@ -26,8 +26,10 @@ import {
   type VoiceSttProviderPatch,
   type VoiceTtsProviderPatch,
 } from './config-types';
+import { buildEvolutionPatch } from './evolution-form';
 import { auxPatchFromForm, type FormShape } from './form-shape';
 import type { ChannelToolsetRow, QuickCommandRow, RetentionRow } from './rows';
+import { buildSandboxPatch } from './sandbox';
 import { type VoiceBotRow, voiceBotsPatchFromRows } from './voice-bots';
 import {
   audioFormatOrNull,
@@ -79,6 +81,51 @@ const DERIVED_PATCH_KEYS = new Set<string>([
   'voiceRealtimeProviders',
   'voiceBots',
 ]);
+
+/**
+ * The `desktop` block of the patch. A value equal to its documented default
+ * saves as `null`, which deletes the key: an untouched Settings page must not
+ * write 22 default lines into config.yaml, and a deleted key reads back as the
+ * same default (`DESKTOP_DEFAULTS` in packages/config).
+ */
+export function buildDesktopPatch(
+  d: FormShape['desktop'],
+): NonNullable<ConfigUpdatePatch['desktop']> {
+  return {
+    enabled: d.enabled ? true : null,
+    native: d.native === 'auto' ? 'auto' : null,
+    image: strOrNull(d.image),
+    variant: d.variant === 'office' ? 'office' : null,
+    resolution: {
+      width: d.resolution.width ?? null,
+      height: d.resolution.height ?? null,
+    },
+    network: d.network === 'proxy' ? 'proxy' : null,
+    limits: {
+      memoryMb: d.limits.memoryMb ?? null,
+      cpus: d.limits.cpus ?? null,
+      shmMb: d.limits.shmMb ?? null,
+      pids: d.limits.pids ?? null,
+    },
+    idleTimeoutMin: d.idleTimeoutMin ?? null,
+    maxStepsPerRun: d.maxStepsPerRun ?? null,
+    maxRunMinutes: d.maxRunMinutes ?? null,
+    settle: {
+      pollMs: d.settle.pollMs ?? null,
+      maxMs: d.settle.maxMs ?? null,
+    },
+    context: {
+      keepScreenshots: d.context.keepScreenshots ?? null,
+      ceiling: d.context.ceiling ?? null,
+    },
+    takeover: { waitMs: d.takeover.waitMs ?? null },
+    recording: {
+      frames: d.recording.frames ? null : false,
+      video: d.recording.video ? true : null,
+      retainDays: d.recording.retainDays ?? null,
+    },
+  };
+}
 
 export function buildConfigPatch(
   values: FormShape,
@@ -422,6 +469,7 @@ export function buildConfigPatch(
       keep: values.backup.keep ?? null,
       dir: strOrNull(values.backup.dir),
     },
+    evolution: buildEvolutionPatch(values.evolution),
     nightlyPass: {
       enabled: values.nightlyPass.enabled,
       cron: strOrNull(values.nightlyPass.cron),
@@ -468,6 +516,10 @@ export function buildConfigPatch(
           : null,
       remoteWorkdir: strOrNull(values.executionSsh.remoteWorkdir),
     },
+    // The whole list; empty clears the key (no plugin execution backend trusted).
+    executionTrust: { trustedExecutionPlugins: values.executionTrust.trustedExecutionPlugins },
+    executionSandbox: buildSandboxPatch(values.executionSandbox),
+    desktop: buildDesktopPatch(values.desktop),
     toolLoop: {
       maxToolCallsWarnAt: values.toolLoop.maxToolCallsWarnAt ?? null,
       maxIdenticalToolCallsWarnAt: values.toolLoop.maxIdenticalToolCallsWarnAt ?? null,

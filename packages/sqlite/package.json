@@ -1,5 +1,6 @@
 {
   "name": "@ethosagent/sqlite",
+  "description": "The one SQLite entry for every Ethos store: loads node:sqlite and adds a forward-only user_version migration harness with a downgrade guard.",
   "version": "0.0.0",
   "private": true,
   "type": "module",

@@ -372,6 +372,20 @@ const GoalGetOutput = z.object({
   goal: GoalSchema,
   events: z.array(GoalEventSchema),
   attempts: z.array(GoalAttemptSchema),
+  /**
+   * The goal's latest question (`askState`, extensions/goal-runner/src/ask.ts): `pending` blocks a
+   * new ask, `canAsk` is the server's whole rule. Null when no question was asked.
+   */
+  ask: z
+    .object({
+      qid: z.string(),
+      question: z.string().optional(),
+      answer: z.string().nullable(),
+      pending: z.boolean(),
+      canAsk: z.boolean(),
+    })
+    .nullable()
+    .optional(),
 });
 
 const GoalListInput = z.object({
@@ -382,6 +396,15 @@ const GoalListOutput = z.object({ goals: z.array(GoalSchema) });
 
 const GoalSteerInput = z.object({ id: z.string().min(1), message: z.string().min(1) });
 const GoalSteerOutput = z.object({ ok: z.boolean() });
+
+// Ask a running goal a question (`askGoal`, extensions/goal-runner/src/ask.ts).
+// `question-pending`: the goal already has an unanswered question (carries its id).
+const GoalAskInput = z.object({ id: z.string().min(1), question: z.string().min(1) });
+const GoalAskOutput = z.union([
+  z.object({ ok: z.literal(true), qid: z.string() }),
+  z.object({ ok: z.literal(false), reason: z.literal('goal-not-running') }),
+  z.object({ ok: z.literal(false), reason: z.literal('question-pending'), qid: z.string() }),
+]);
 
 const GoalCancelInput = z.object({ id: z.string().min(1) });
 const GoalCancelOutput = z.object({ ok: z.boolean() });
@@ -434,6 +457,7 @@ export const goals = {
   get: oc.input(GoalGetInput).output(GoalGetOutput),
   list: oc.input(GoalListInput).output(GoalListOutput),
   steer: oc.input(GoalSteerInput).output(GoalSteerOutput),
+  ask: oc.input(GoalAskInput).output(GoalAskOutput),
   cancel: oc.input(GoalCancelInput).output(GoalCancelOutput),
   resume: oc.input(GoalResumeInput).output(GoalResumeOutput),
   create: oc.input(GoalCreateInput).output(GoalCreateOutput),

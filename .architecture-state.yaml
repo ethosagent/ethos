@@ -83,7 +83,7 @@ register_anchors:
     - { path: packages/safety/network/src/safe-fetch.ts, line: 100, contains: "redirect: 'manual'" }
     - { path: packages/safety/network/src/safe-fetch.ts, line: 154, contains: "async function pinnedFetch" }
     - { path: packages/safety/network/src/scheme.ts, line: 21, contains: "parsed.protocol !== 'https:'" }
-    - { path: packages/safety/network/src/safe-fetch.ts, line: 378, contains: "function stripAuthHeaders" }
+    - { path: packages/safety/network/src/safe-fetch.ts, line: 363, contains: "function stripAuthHeaders" }
     - { path: packages/safety/network/src/safe-fetch.ts, line: 11, contains: "DNS rebinding — connection pinning on the default path" }
     - { path: packages/core/src/scoped/scoped-fetch.ts, line: 57, contains: "!this.isHostAllowed(parsed.hostname)" }
     - { path: packages/core/src/url-validator.ts, line: 135, contains: "export function validateUrl" }
@@ -91,10 +91,10 @@ register_anchors:
   G-INJ:
     - { path: packages/safety/injection/src/wrap.ts, line: 35, contains: "export function wrapUntrusted" }
     - { path: packages/safety/injection/src/classifier.ts, line: 60, contains: "export function createLLMClassifier" }
-    - { path: packages/safety/injection/src/downgrade.ts, line: 34, contains: "export function resolveDowngradedTools" }
+    - { path: packages/safety/injection/src/downgrade.ts, line: 36, contains: "export function resolveDowngradedTools" }
     - { path: packages/core/src/agent-loop/stages/context-assembly.ts, line: 444, contains: "deps.safety.injection.prelude" }
-    - { path: packages/core/src/agent-loop.ts, line: 760, contains: "= resolveRunDowngrade(" }
-    - { path: packages/core/src/agent-loop/stages/tool-processing.ts, line: 821, contains: "handleUntrustedResult(" }
+    - { path: packages/core/src/agent-loop.ts, line: 758, contains: "= resolveRunDowngrade(" }
+    - { path: packages/core/src/agent-loop/stages/tool-processing.ts, line: 770, contains: "handleUntrustedResult(" }
     - { path: packages/core/src/agent-loop/result-defense.ts, line: 31, contains: "export async function handleUntrustedResult" }
     - { path: packages/wiring/src/decision-injection-classifier.ts, line: 89, contains: "export function createDecisionInjectionClassifier" }
     - { path: packages/wiring/src/decision-site.ts, line: 214, contains: "export function meetsThreshold" }
@@ -114,33 +114,37 @@ register_anchors:
     - { path: packages/safety/redact/src/index.ts, line: 259, contains: "export function detectSecrets" }
     - { path: packages/safety/redact/src/index.ts, line: 271, contains: "export function redactString" }
     - { path: packages/safety/redact/src/index.ts, line: 288, contains: "export function redactJson" }
-    - { path: extensions/observability-sqlite/src/store.ts, line: 206, contains: "redactJson(trace.attrs)" }
+    - { path: extensions/observability-sqlite/src/store.ts, line: 206, contains: "redactJson(trace.attrs, extraRedactPatterns)" }
     - { path: extensions/observability-sqlite/src/store.ts, line: 344, contains: "redactJson(span.attrs, extraRedactPatterns)" }
     - { path: extensions/observability-sqlite/src/store.ts, line: 397, contains: "redactJson(attrs, extraRedactPatterns)" }
     - { path: extensions/observability-sqlite/src/store.ts, line: 527, contains: "redactJson(event.details, extraRedactPatterns)" }
     - { path: packages/surface-kit/src/approval-args.ts, line: 42, contains: "export function formatApprovalArgs" }
 
   G-APP:
-    - { path: packages/wiring/src/danger-predicate.ts, line: 451, contains: "mode === 'smart' && opts.smartApprove" }
-    - { path: packages/wiring/src/danger-predicate.ts, line: 405, contains: "SMART_MODE_CONSEQUENTIAL_TOOLS" }
+    - { path: packages/wiring/src/danger-predicate.ts, line: 482, contains: "mode === 'smart' && opts.smartApprove" }
+    - { path: packages/wiring/src/danger-predicate.ts, line: 420, contains: "SMART_MODE_CONSEQUENTIAL_TOOLS" }
     - { path: packages/wiring/src/smart-approver.ts, line: 311, contains: "reviewer gave no usable verdict" }
     - { path: packages/wiring/src/smart-approver.ts, line: 319, contains: "reviewer error (fail-closed)" }
     - { path: packages/wiring/src/smart-approver.ts, line: 150, contains: "export function approverVerdictFrom" }
-    - { path: packages/core/src/agent-loop/stages/per-call-enforcement.ts, line: 86, contains: "export async function enforceBeforeToolCall" }
-    - { path: packages/core/src/agent-loop/stages/per-call-enforcement.ts, line: 90, contains: "const denied = checkDenyRules(" }
+    - { path: packages/core/src/agent-loop/stages/per-call-enforcement.ts, line: 87, contains: "export async function enforceBeforeToolCall" }
+    - { path: packages/core/src/agent-loop/stages/per-call-enforcement.ts, line: 91, contains: "const denied = checkDenyRules(" }
     - { path: packages/core/src/hook-registry.ts, line: 94, contains: "async fireModifying" }
     - { path: packages/wiring/src/approval-seams.ts, line: 151, contains: "export function createApprovalDangerPredicate" }
     - { path: packages/core/src/agent-loop/approval-posture.ts, line: 38, contains: "export function createApprovalPostureGuard" }
 
   G-EXEC:
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 267, contains: "export function resolveExecutionPosture" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 324, contains: "const dockerUnbuildable" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 365, contains: "posture.hostFallback = { reason: 'docker-disabled' }" }
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 445, contains: "dockerAvailable === false && !posture.dockerAbsent" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 378, contains: "export function resolveExecutionPosture" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 438, contains: "const dockerUnbuildable" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 499, contains: "posture.hostFallback = { reason: 'docker-disabled' }" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 579, contains: "dockerAvailable === false && !posture.dockerAbsent" }
     # The `execution: remote` requirement this deployment cannot meet. Refused
     # without consulting the constitution — a permitting one is permission to
     # run on THIS host, which is the one place the personality ruled out.
-    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 422, contains: "if (sshUnconfigured) {" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 556, contains: "if (sshUnconfigured) {" }
+    # Plan 08: a sandbox posture runs in the provider's box or is refused. The
+    # arm sets no hostFallback, mounts or ssh target; `sandboxRefusal` names why.
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 476, contains: "if (sandboxRoute && input.sandbox) {" }
+    - { path: packages/wiring/src/resolve-execution-posture.ts, line: 230, contains: "function sandboxRefusal(" }
 
   G-WATCH:
     - { path: packages/safety/watcher/src/rules.ts, line: 20, contains: "export function rateLimitRule" }
@@ -149,7 +153,7 @@ register_anchors:
     - { path: packages/safety/watcher/src/rules.ts, line: 193, contains: "export function isExfilShapedTool" }
     - { path: packages/safety/watcher/src/rules.ts, line: 202, contains: "export function suspiciousSequenceRule" }
     - { path: packages/safety/watcher/src/rules.ts, line: 246, contains: "export function defaultRules" }
-    - { path: packages/wiring/src/build-agent-loop.ts, line: 634, contains: "defaultRules: watcherDefaultRules" }
+    - { path: packages/wiring/src/build-agent-loop.ts, line: 636, contains: "defaultRules: watcherDefaultRules" }
 
   G-CHAN:
     - { path: packages/safety/channel/src/channel-filter.ts, line: 136, contains: "export function checkMessage" }
@@ -158,7 +162,7 @@ register_anchors:
     - { path: packages/safety/channel/src/channel-filter.ts, line: 33, contains: "contextVisibility?:" }
 
   G-AUDIT:
-    - { path: extensions/observability-sqlite/src/store.ts, line: 206, contains: "redactJson(trace.attrs)" }
+    - { path: extensions/observability-sqlite/src/store.ts, line: 206, contains: "redactJson(trace.attrs, extraRedactPatterns)" }
 
   # plan personality-memory-boundary-and-self-amendment, D19. The context-assembly
   # prefetch gate, the capability-resolver deny and `ScopedFsImpl.checkReach`'s
@@ -199,7 +203,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 160 packages: 11 at Tier 0, 32 at Tier 1, 117 at Tier 2.
+# apps/ carries a tier. 172 packages: 11 at Tier 0, 39 at Tier 1, 122 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -407,6 +411,89 @@ tiers:
     package: "@ethosagent/execution-ssh"
     tier: 1
     assigned: 2026-09-05
+
+  # Tier 1 for the same reason execution-ssh is: it sits ON a trust boundary,
+  # the containment boundary for every cloud workspace (plan 08). It owns the
+  # one lifecycle manager that calls a sandbox provider (single owner, pinned
+  # by src/__tests__/single-owner.test.ts), the egress plan that fails safe
+  # (`egressPlan`, src/egress.ts), the per-exec secret scrub (`scrubInjected`,
+  # src/secret-scrub.ts) and the snapshot-mode rule that keeps secrets out of
+  # memory snapshots (`chooseSnapshotMode`, src/snapshot-mode.ts). The box's
+  # isolation itself is the provider's, not Ethos's. Proposed tier, pending
+  # the maintainer's confirmation (plan 08 §Protected paths, Task 0.4).
+  extensions/execution-sandbox:
+    package: "@ethosagent/execution-sandbox"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like the other execution backends: it carries a vault credential
+  # (the E2B API key, read from `execution/e2b/api_key` and passed to the SDK
+  # explicitly, src/client.ts) and maps the egress plan onto E2B's network
+  # options (`networkFor`, src/map.ts; an allowlist is allowOut + deny-all).
+  # Its `list` re-filters by tag so the orphan reaper never sees another
+  # deployment's box (src/index.ts). The box's isolation is E2B's. Proposed
+  # tier, pending the maintainer's confirmation (plan 08 Task 1.1).
+  extensions/execution-e2b:
+    package: "@ethosagent/execution-e2b"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Modal token
+  # pair (`execution/modal/token_id`, `token_secret`) and maps the egress plan
+  # onto Modal's allowlists (`networkFor`, src/map.ts; `open` is the IPv4
+  # space minus the metadata floor). Its `list` re-filters by tag so the
+  # orphan reaper never sees another deployment's box. The box's isolation is
+  # the provider's. Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-modal:
+    package: "@ethosagent/execution-modal"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Daytona API key
+  # (`execution/daytona/api_key`) and maps the egress plan onto Daytona's CIDR
+  # allow list (`networkFor`, src/map.ts; the metadata floor is subtracted,
+  # `subtractV4` in execution-sandbox). Its `list` re-filters by tag so the
+  # orphan reaper never sees another deployment's box. The box's isolation is
+  # the provider's. Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-daytona:
+    package: "@ethosagent/execution-daytona"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Vercel token
+  # (`execution/vercel/token`) and maps the egress plan onto Vercel's network
+  # policy (`networkPolicyFor`, src/map.ts; the metadata floor is always in
+  # `subnets.deny`). Its `list` re-filters by tag so the orphan reaper never
+  # sees another deployment's box. The box's isolation is the provider's.
+  # Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-vercel:
+    package: "@ethosagent/execution-vercel"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the AWS keys
+  # (`execution/agentcore/*`, passed as explicit credentials so the host chain
+  # never applies, src/client.ts) and refuses every plan a PUBLIC or VPC
+  # interpreter cannot enforce unless `acceptUnfilteredEgress` is set
+  # (`checkEgress`, src/map.ts). Its `list` re-filters by tag so the orphan
+  # reaper never sees another deployment's box. The box's isolation is the
+  # provider's. Proposed tier, pending the maintainer's confirmation.
+  extensions/execution-agentcore:
+    package: "@ethosagent/execution-agentcore"
+    tier: 1
+    assigned: 2026-11-29
+
+  # Tier 1 like execution-e2b (plan 08 Wave 2): it carries the Fly API token
+  # (`execution/fly-machines/api_token`) over an injected fetch and refuses
+  # every plan, block included, unless `acceptUnfilteredEgress` is set,
+  # because Fly filters no egress (`assertEgress`, src/map.ts). Its `list`
+  # re-filters by tag so the orphan reaper never sees another deployment's
+  # box. The box's isolation is the provider's. Proposed tier, pending the
+  # maintainer's confirmation.
+  extensions/execution-fly-machines:
+    package: "@ethosagent/execution-fly-machines"
+    tier: 1
+    assigned: 2026-11-29
 
   # Tier 1: sits on a trust boundary. The laptop runs what a remote server
   # asks, and NodeGuard (src/node-guard.ts) is its admission check — tool,
@@ -707,6 +794,29 @@ tiers:
     tier: 2
     assigned: 2026-08-12
 
+  # Same standing as the other SQLite stores (goal-store, job-store): it
+  # stores workspace rows and makes no enforcement decision; the lifecycle
+  # manager in execution-sandbox (Tier 1) decides what is written. Proposed
+  # tier, pending the maintainer's confirmation (plan 08 Task 0.6).
+  extensions/sandbox-ledger:
+    package: "@ethosagent/sandbox-ledger"
+    tier: 2
+    assigned: 2026-11-29
+
+  extensions/experience:
+    package: "@ethosagent/experience"
+    tier: 2
+    assigned: 2026-11-27
+
+  # Stores evaluation results and variant manifests; it decides nothing at
+  # enforcement time. Live personality files change only through the learning
+  # inbox's promote() (plan 05 D6). Proposed tier, pending the maintainer's
+  # confirmation.
+  extensions/harness-evolution:
+    package: "@ethosagent/harness-evolution"
+    tier: 2
+    assigned: 2026-12-01
+
   extensions/idle-watcher:
     package: "@ethosagent/idle-watcher"
     tier: 2
@@ -939,6 +1049,11 @@ tiers:
     tier: 2
     assigned: 2026-08-12
 
+  extensions/tools-desktop:
+    package: "@ethosagent/tools-desktop"
+    tier: 2
+    assigned: 2026-11-28
+
   # Phase 4 integration (plan/phases/call-capture-extension.md): wires the
   # Phase 1-3 platform-callcapture capture pipeline into memory via
   # `runCallCapture()`. Deliberately NOT registered by any wiring path — it is
@@ -980,6 +1095,16 @@ tiers:
     package: "@ethosagent/tools-goals"
     tier: 2
     assigned: 2026-08-12
+
+  # Tier 2: `sandbox_inspect` reads another workspace through the lifecycle
+  # manager's read lease and cannot change one (no op writes; argv is a fixed
+  # template, src/argv.ts). Its permission checks live in wiring
+  # (packages/wiring/src/sandbox-inspect.ts). Proposed tier, pending the
+  # maintainer's confirmation (plan 08 Task 1.5.2).
+  extensions/tools-sandbox:
+    package: "@ethosagent/tools-sandbox"
+    tier: 2
+    assigned: 2026-11-29
 
   extensions/tools-initiatives:
     package: "@ethosagent/tools-initiatives"

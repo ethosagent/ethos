@@ -10,6 +10,7 @@ import type {
 } from '@ethosagent/types';
 import type { ChannelsPlatformConfig } from './builders/channels';
 import type { BackgroundConfig, CronTopLevelConfig } from './builders/cron-background';
+import type { ExperienceConfig } from './builders/experience';
 import type {
   MemoryApprovalConfig,
   MemoryCaptureConfig,
@@ -24,6 +25,7 @@ import type {
 } from './builders/platforms';
 import type { PluginIsolationConfig, ToolLoadingMode } from './builders/tools';
 import type { WebhookHookConfig } from './builders/webhooks';
+import type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';
 import type { DecisionsConfig } from './decisions';
 import type { ActiveContext, ToolSettingsMap } from './keys';
 import type { NotificationsConfig } from './notifications';
@@ -86,11 +88,9 @@ export interface EthosConfig {
    * `docker.image` is the ONE image every docker-posture exec tool runs in
    * (`terminal`, `run_code`, `run_tests`, `lint`, `process_*`), threaded into
    * `ExecutionBackendConfig.images.default` by `createExecutionRouting`
-   * (packages/wiring/src/compose-tools.ts). It must be digest-pinned —
-   * `<repo>@sha256:<64 hex>`, checked by {@link dockerImageRefError}; an
-   * unpinned value is a parse WARNING and is dropped, never a boot failure,
-   * so the backend then refuses with `MissingDockerImageError`
-   * (extensions/execution-docker) instead of running an unpinned image:
+   * (packages/wiring/src/compose-tools.ts). It must be digest-pinned, checked by
+   * {@link dockerImageRefError}; an unpinned value is a parse WARNING and is dropped,
+   * so the backend refuses with `MissingDockerImageError` (extensions/execution-docker):
    *   execution.docker.image: node@sha256:<digest>
    *
    * `ssh` — the ONE remote target this deployment executes on. There is no
@@ -128,6 +128,8 @@ export interface EthosConfig {
   execution?: {
     allowLocalFallback?: boolean;
     containerized?: boolean;
+    /** `execution.trustedExecutionPlugins`: canonical ids whose plugin backends may resolve. */
+    trustedExecutionPlugins?: string[];
     docker?: { cpu?: number; diskMb?: number; image?: string };
     ssh?: {
       /** Hostname or IP of the remote target. Non-empty; its presence is the switch. */
@@ -1137,46 +1139,12 @@ export interface EthosConfig {
      */
     costWarnUsdPerLane?: number;
   };
-  /**
-   * Replay-gated learning (plan `trust-before-reach.md` L-D8). Operator
-   * settings, not identity: `PersonalityConfig` is deliberately untouched,
-   * because two deployments of the same personality can reasonably disagree
-   * about how much a nightly replay may spend.
-   *
-   * Every field is optional and absent means "the default". The defaults are
-   * `LEARNING_REPLAY_DEFAULTS`; read the block through `resolveLearningReplay`
-   * rather than spelling `?? 8` at each use, so the four numbers have one
-   * owner. Config keys:
-   *   learningReplay.enabled: true
-   *   learningReplay.maxCases: 8
-   *   learningReplay.maxCostUsd: 0.50
-   *   learningReplay.maxCandidatesPerRun: 5
-   */
-  learningReplay?: {
-    /**
-     * `false` stops replay running at all: the nightly `replay` step is a
-     * no-op and candidates wait for a human. It does NOT re-open the ungated
-     * auto-apply paths replay replaced (L-D1) — a candidate with no verdict is
-     * never auto-promoted.
-     */
-    enabled?: boolean;
-    /**
-     * Cases replayed per candidate, at most 3 of them target cases (L-D6).
-     * The floor of 3 is the verdict rule's, not this key's: below 3 no run can
-     * reach verdict `pass`, so a smaller value is refused here rather than
-     * quietly making every candidate `incomplete`.
-     */
-    maxCases?: number;
-    /**
-     * USD ceiling for one candidate's replay, summed from the replay loops'
-     * `usage` events (L-D7). Exceeding it stops the run with verdict
-     * `incomplete`, so the gate fails closed. Grader calls are not counted in
-     * dollars (`llmJudgeScorer` reports no usage); they are bounded by count.
-     */
-    maxCostUsd?: number;
-    /** Candidates one nightly `replay` step may run (L-D9). */
-    maxCandidatesPerRun?: number;
-  };
+  /** Replay-gated learning (L-D8); keys documented on `LearningReplayConfig`. */
+  learningReplay?: LearningReplayConfig;
+  /** Harness evolution (plan 05); keys documented on `EvolutionConfig`. */
+  evolution?: EvolutionConfig;
+  /** Experience flywheel (plan experience-flywheel A6); keys documented on `ExperienceConfig`. */
+  experience?: ExperienceConfig;
   /**
    * Kanban poll loop: periodically checks the board for tasks assigned to
    * this agent's personalityId with status=ready, and enqueues a stimulus.
@@ -1474,12 +1442,11 @@ export interface EthosConfig {
    *   idleWatcher.wakePathConfirmed: false
    */
   idleWatcher?: IdleWatcherConfig;
+  desktop?: import('./section-types').DesktopConfig; // computer-use container (plan 08 3.1); read via resolveDesktop
+  executionSandbox?: import('./section-types').SandboxConfig; // execution.sandbox.* + execution.remote; read via resolveSandbox
   world?: import('./section-types').WorldConfig; // plan world-model 4.6; read via resolveWorld
   shareLinks?: import('./section-types').ShareLinksConfig; // plan share-links D11; read via resolveShareLinks
-  /**
-   * Laptop tool nodes (plan laptop-tool-node D18). Off unless enabled.
-   * Config format: nodes.enabled: true
-   */
+  /** Laptop tool nodes (plan laptop-tool-node D18); off unless `nodes.enabled: true`. */
   nodes?: NodesConfig;
   /**
    * Pause-clock correction (plan/phases/clock-tolerance-pass.md §7) — the
@@ -1539,3 +1506,6 @@ export interface EthosConfig {
    */
   telemetry?: TelemetryConfig;
 }
+
+export type { ExperienceConfig } from './builders/experience';
+export type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';

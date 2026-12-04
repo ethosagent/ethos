@@ -234,3 +234,41 @@ describe('edgeState', () => {
     expect(edgeState(posture({ backend: 'docker' })).kind).toBe('none');
   });
 });
+
+describe('sandbox posture (plan 08 Task 0.2)', () => {
+  it('labels a sandbox posture with its provider and region', () => {
+    expect(postureBadge(posture({ backend: 'sandbox', sandboxProvider: 'fake' }))).toEqual({
+      icon: '▣',
+      label: 'Cloud sandbox · fake',
+      variant: 'success',
+    });
+    expect(
+      postureBadge(posture({ backend: 'sandbox', sandboxProvider: 'e2b', sandboxRegion: 'eu' }))
+        .label,
+    ).toBe('Cloud sandbox · e2b · eu');
+  });
+
+  it('a refused sandbox is an error badge and the why is the refusal, verbatim', () => {
+    const p = posture({
+      backend: 'sandbox',
+      sandboxRefused: { reason: 'unconfigured', message: 'No sandbox provider is configured.' },
+    });
+    expect(postureBadge(p)).toMatchObject({ label: 'Cloud sandbox refused', variant: 'error' });
+    expect(postureWhy(p)).toBe('No sandbox provider is configured.');
+  });
+
+  it('the why names the provider and says containment is the provider’s', () => {
+    expect(postureWhy(posture({ backend: 'sandbox', sandboxProvider: 'fake' }))).toBe(
+      'Execution tools run in a cloud sandbox from fake. Its isolation is the provider’s, not this host’s.',
+    );
+  });
+
+  it('keeps a default for a backend this build does not know', () => {
+    // A newer server may report a backend this page predates.
+    const unknown = { ...posture(), backend: 'future' } as unknown as ExecutionPostureWire;
+    expect(postureBadge(unknown).label).toBe('Unknown execution backend');
+    expect(postureWhy(unknown)).toBe(
+      'This server reported an execution backend this page does not know.',
+    );
+  });
+});

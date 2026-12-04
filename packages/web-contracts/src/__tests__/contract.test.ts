@@ -239,13 +239,7 @@ describe('SSE event union', () => {
   });
 
   it('rejects a halt missing its message', () => {
-    expect(() =>
-      SseEventSchema.parse({
-        type: 'halt',
-        kind: 'budget',
-        rule: 'tool-budget',
-      }),
-    ).toThrow();
+    expect(() => SseEventSchema.parse({ type: 'halt', kind: 'budget', rule: 'x' })).toThrow();
   });
 
   it('rejects a tool_progress with audience outside the enum', () => {
@@ -331,11 +325,14 @@ describe('contract router', () => {
       'debug',
       'decisions',
       'deliveries',
+      'desktop',
       'digest',
       'documents',
       'eval',
+      'evolution',
       'evolver',
       'execution',
+      'experience',
       'files',
       'goals',
       'initiatives',
@@ -355,6 +352,7 @@ describe('contract router', () => {
       'platforms',
       'plugins',
       'recipes',
+      'sandboxes',
       'sessions',
       'shares',
       'skills',

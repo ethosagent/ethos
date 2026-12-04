@@ -1,0 +1,22 @@
+{
+  "name": "@ethosagent/sandbox-ledger",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SQLite ledger for cloud sandbox workspaces (sandboxes.db): one lease-fenced row per workspace key, running intervals, events and seed snapshots (plan 08).",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts",
+      "production": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts"
+  },
+  "dependencies": {
+    "@ethosagent/execution-sandbox": "workspace:*",
+    "@ethosagent/sqlite": "workspace:*",
+    "@ethosagent/types": "workspace:*"
+  }
+}

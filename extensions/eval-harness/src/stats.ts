@@ -1,11 +1,12 @@
-import { createHash } from 'node:crypto';
+import { seededRng } from '@ethosagent/batch-runner';
+
+export { seededRng };
 
 const DEFAULT_WILSON_Z = 1.96;
 const PAIRED_BOOTSTRAP_RESAMPLES = 10_000;
 
+/** C(choose,k)/C(from,k); callers guarantee 0 < k <= choose and k <= from. */
 function combRatio(choose: number, from: number, k: number): number {
-  if (k < 0 || k === 0) return k === 0 ? 1 : 0;
-  if (k > from || choose < 0) return 0;
   let ratio = 1;
   for (let i = 0; i < k; i++) {
     ratio *= (choose - i) / (from - i);
@@ -50,12 +51,10 @@ export function passHatK(n: number, c: number, k: number): number {
   return combRatio(c, n, k);
 }
 
-export function seededRng(seed: string): () => number {
-  let counter = 0;
-  return () => {
-    const hash = createHash('sha256').update(seed).update('\0').update(String(counter++)).digest();
-    return hash.readUInt32BE(0) / 0x1_0000_0000;
-  };
+function nearestRank(sorted: readonly number[], p: number): number {
+  const rank = Math.ceil((p / 100) * sorted.length);
+  const index = Math.min(sorted.length - 1, Math.max(0, rank - 1));
+  return sorted[index] ?? Number.NaN;
 }
 
 /** Nearest-rank percentile; p is on the 0–100 scale (e.g. 2.5, 97.5, 50). */
@@ -63,10 +62,31 @@ export function percentile(values: readonly number[], p: number): number {
   if (values.length === 0) {
     return Number.NaN;
   }
-  const sorted = [...values].sort((a, b) => a - b);
-  const rank = Math.ceil((p / 100) * sorted.length);
-  const index = Math.min(sorted.length - 1, Math.max(0, rank - 1));
-  return sorted[index] ?? Number.NaN;
+  return nearestRank(
+    [...values].sort((a, b) => a - b),
+    p,
+  );
+}
+
+/** 95% percentile-bootstrap CI of the mean of `values`; one RNG draw per element per resample. */
+function bootstrapMeanCi(
+  values: readonly number[],
+  resamples: number,
+  seed: string,
+): [number, number] {
+  const rand = seededRng(seed);
+  const m = values.length;
+  const samples: number[] = [];
+  for (let r = 0; r < resamples; r++) {
+    let sum = 0;
+    for (let i = 0; i < m; i++) {
+      const j = Math.floor(rand() * m);
+      sum += values[j] ?? 0;
+    }
+    samples.push(sum / m);
+  }
+  samples.sort((a, b) => a - b);
+  return [nearestRank(samples, 2.5), nearestRank(samples, 97.5)];
 }
 
 export function clusteredBootstrap(
@@ -77,18 +97,7 @@ export function clusteredBootstrap(
     return [Number.NaN, Number.NaN];
   }
   const rates = perTask.map((t) => (t.n === 0 ? 0 : t.c / t.n));
-  const rand = seededRng(opts.seed);
-  const m = perTask.length;
-  const samples: number[] = [];
-  for (let r = 0; r < opts.resamples; r++) {
-    let sum = 0;
-    for (let i = 0; i < m; i++) {
-      const j = Math.floor(rand() * m);
-      sum += rates[j] ?? 0;
-    }
-    samples.push(sum / m);
-  }
-  return [percentile(samples, 2.5), percentile(samples, 97.5)];
+  return bootstrapMeanCi(rates, opts.resamples, opts.seed);
 }
 
 export function pairedDiff(
@@ -96,41 +105,16 @@ export function pairedDiff(
   b: Map<string, number>,
   seed: string,
 ): { tasks: number; delta: number; ci95: [number, number] } {
-  const shared: string[] = [];
-  for (const id of a.keys()) {
-    if (b.has(id)) {
-      shared.push(id);
-    }
-  }
-  const tasks = shared.length;
+  const diffs = [...a.keys()]
+    .filter((id) => b.has(id))
+    .map((id) => (b.get(id) ?? 0) - (a.get(id) ?? 0));
+  const tasks = diffs.length;
   if (tasks === 0) {
     return { tasks: 0, delta: 0, ci95: [0, 0] };
   }
-
-  const diffs: number[] = [];
-  for (const id of shared) {
-    diffs.push((b.get(id) ?? 0) - (a.get(id) ?? 0));
-  }
-  const delta = diffs.reduce((acc, d) => acc + d, 0) / tasks;
-
   if (diffs.every((d) => d === 0)) {
     return { tasks, delta: 0, ci95: [0, 0] };
   }
-
-  const rand = seededRng(seed);
-  const bootstrap: number[] = [];
-  for (let r = 0; r < PAIRED_BOOTSTRAP_RESAMPLES; r++) {
-    let sum = 0;
-    for (let i = 0; i < tasks; i++) {
-      const j = Math.floor(rand() * tasks);
-      sum += diffs[j] ?? 0;
-    }
-    bootstrap.push(sum / tasks);
-  }
-
-  return {
-    tasks,
-    delta,
-    ci95: [percentile(bootstrap, 2.5), percentile(bootstrap, 97.5)],
-  };
+  const delta = diffs.reduce((acc, d) => acc + d, 0) / tasks;
+  return { tasks, delta, ci95: bootstrapMeanCi(diffs, PAIRED_BOOTSTRAP_RESAMPLES, seed) };
 }

@@ -9,6 +9,7 @@ Worked plugin packages you can copy, modify, or learn from. Each subdirectory is
 | [`memory-logger/`](./memory-logger/) | A void hook that logs every memory write |
 | [`personality/`](./personality/) | Shipping a personality as an npm package (not a directory drop-in) |
 | [`safety-adapter/`](./safety-adapter/) | A `before_tool_call` modifying hook that blocks risky args |
+| [`sandbox-provider/`](./sandbox-provider/) | A sandbox provider plugin with declared settings, pricing, a local fake server and the contract kit |
 
 For a top-down walkthrough of building your first tool, see [docs/tutorial/write-your-first-tool](https://ethosagent.ai/docs/tutorial/write-your-first-tool).
 

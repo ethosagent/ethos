@@ -76,6 +76,7 @@
                     "docker",
                     "local",
                     "ssh",
+                    "sandbox",
                     "none"
                   ],
                   "type": "string"
@@ -120,6 +121,31 @@
                   },
                   "required": [
                     "message"
+                  ],
+                  "type": "object"
+                },
+                "egress": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "honoured": {
+                      "type": "boolean"
+                    },
+                    "mode": {
+                      "enum": [
+                        "block",
+                        "open",
+                        "allowHosts",
+                        "allowCidrs"
+                      ],
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "honoured"
                   ],
                   "type": "object"
                 },
@@ -182,6 +208,49 @@
                     "remote",
                     "none"
                   ],
+                  "type": "string"
+                },
+                "sandboxNotRouted": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "sandboxProvider": {
+                  "type": "string"
+                },
+                "sandboxRefused": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "unconfigured",
+                        "provider-unknown",
+                        "credentials-missing",
+                        "region-unsupported",
+                        "untrusted-plugin",
+                        "probe-failed",
+                        "credential-proxy-unsupported"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "sandboxRegion": {
                   "type": "string"
                 },
                 "scratchPaths": {

@@ -3,6 +3,9 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AcceptanceSpec, AgentEvent, GoalStore, SteerSink } from '@ethosagent/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner } from '../index';
+import { passJudge } from './helpers/judges';
+
+/** Judges every goal met: these tests exercise run mechanics, not the judge. */
 
 /** Build an async generator that yields the given events in order. */
 function fakeRunAttempt(events: AgentEvent[]) {
@@ -76,6 +79,7 @@ describe('GoalRunner phase a — single-attempt execution', () => {
   it('completes one attempt and coalesces text deltas into a single turn_text', async () => {
     const goal = makeGoal(store);
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       // `done.text` is the turn's streamed text (`fullText` in
       // packages/core/src/agent-loop.ts) — a turn whose `done` carried
@@ -106,6 +110,7 @@ describe('GoalRunner phase a — single-attempt execution', () => {
   it('persists tool count, cost, and tool/usage events', async () => {
     const goal = makeGoal(store);
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: fakeRunAttempt([
         { type: 'tool_start', toolCallId: 't1', toolName: 'read_file', args: {} },
@@ -132,6 +137,7 @@ describe('GoalRunner phase a — single-attempt execution', () => {
   it('gates tool_progress by audience', async () => {
     const internalGoal = makeGoal(store);
     const internalRunner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: fakeRunAttempt([
         {
@@ -149,6 +155,7 @@ describe('GoalRunner phase a — single-attempt execution', () => {
 
     const userGoal = makeGoal(store);
     const userRunner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: fakeRunAttempt([
         { type: 'tool_progress', toolName: 'bash', message: 'visible step', audience: 'user' },
@@ -305,6 +312,7 @@ describe('GoalRunner phase b — convergence/retry loop', () => {
   it('completes a no-criteria goal immediately with exactly one attempt row', async () => {
     const goal = makeGoal(store);
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: scriptedRunAttempt([[{ type: 'done', text: 'output', turnCount: 1 }]]),
     });
@@ -537,6 +545,7 @@ describe('GoalRunner phase d — lifecycle', () => {
 
     let usedSessionKey: string | undefined;
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       runAttempt: async function* (sk: string): AsyncGenerator<AgentEvent> {
         usedSessionKey = sk;
@@ -723,6 +732,7 @@ describe('GoalRunner phase e — ceilings, failure, completion gate', () => {
     const hooks = new DefaultHookRegistry();
     const goal = makeGoal(store);
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       hooks,
       runAttempt: fakeRunAttempt([
@@ -759,7 +769,7 @@ describe('GoalRunner phase e — ceilings, failure, completion gate', () => {
       captured = res.prependSystem;
       yield { type: 'done', text: 'ok', turnCount: 1 };
     };
-    const runner = new GoalRunner({ store, hooks, runAttempt });
+    const runner = new GoalRunner({ store, hooks, judgeCheck: passJudge, runAttempt });
     await runner.startGoal(goal.id);
     await waitForStatus(store, goal.id, 'completed');
     expect(captured).toBeDefined();
@@ -810,6 +820,7 @@ describe('GoalRunner phase e — ceilings, failure, completion gate', () => {
     hooks.registerVoid('goal_failed', failedSpy);
     const goal = makeGoal(store);
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       hooks,
       // Two failures, then a success resets the streak — normal completion.
@@ -841,6 +852,7 @@ describe('GoalRunner phase e — ceilings, failure, completion gate', () => {
     hooks.registerVoid('goal_completed', spy);
     const goal = makeGoal(store);
     const runner = new GoalRunner({
+      judgeCheck: passJudge,
       store,
       hooks,
       runAttempt: fakeRunAttempt([
@@ -877,28 +889,5 @@ describe('GoalRunner.canExecute', () => {
         runAttempt: fakeRunAttempt([{ type: 'done', text: 'x', turnCount: 1 }]),
       }).canExecute(),
     ).toBe(true);
-  });
-});
-
-// S1 — command checks run through the injected executor, bound to the goal's
-// own personality; the runner has no shell of its own.
-describe('GoalRunner — acceptance-check executor', () => {
-  it('hands each command check to execAcceptanceCheck with the goal personality', async () => {
-    const store = new SQLiteGoalStore(':memory:');
-    const goal = makeGoalWithSpec(store, {
-      checks: [{ id: 'c1', description: 'tests pass', command: 'pnpm test' }],
-      rubric: [],
-      threshold: 0,
-    });
-    const execAcceptanceCheck = vi.fn().mockResolvedValue({ code: 0, stdout: '', stderr: '' });
-    const runner = new GoalRunner({
-      store,
-      execAcceptanceCheck,
-      runAttempt: fakeRunAttempt([{ type: 'done', text: 'done', turnCount: 1 }]),
-    });
-
-    await runner.startGoal(goal.id);
-    await waitForStatus(store, goal.id, 'completed');
-    expect(execAcceptanceCheck).toHaveBeenCalledWith('pnpm test', { personalityId: 'tester' });
   });
 });

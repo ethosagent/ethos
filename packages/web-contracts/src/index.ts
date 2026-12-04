@@ -1,6 +1,7 @@
 export * from './browser-takeover-socket';
 export * from './cards';
 export * from './desktop-bridge';
+export * from './desktop-socket';
 export * from './events';
 export * from './frame-codec';
 export * from './marks';

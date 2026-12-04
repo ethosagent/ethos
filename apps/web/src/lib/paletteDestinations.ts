@@ -237,6 +237,13 @@ export function libraryPageEntries(adminEnabled: boolean): PaletteEntry[] {
       path: '/activity',
       keywords: ['stream', 'events', 'log'],
     },
+    {
+      id: 'page:/sandboxes',
+      group: 'Pages',
+      label: 'Sandboxes',
+      path: '/sandboxes',
+      keywords: ['sandbox', 'workspace', 'e2b', 'box', 'activity'],
+    },
   ];
   if (adminEnabled) {
     entries.push({

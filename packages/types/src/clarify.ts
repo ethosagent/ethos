@@ -30,13 +30,15 @@ export type ClarifyResponseSource = 'user' | 'timeout-default' | 'timeout-no-def
  * only shape: a free-form or multiple-choice question answered in the prompt
  * itself. `browser_takeover` asks the user to drive the agent's own browser
  * for a moment and hand it back, which surfaces draw as a panel rather than a
- * question box.
+ * question box. `desktop_takeover` (plan 08 Task 6.4) is the same ask for the
+ * agent's desktop: the person opens the live view, presses Take over, does the
+ * step and hands back.
  *
  * The field is optional everywhere it appears, and absent means `question` —
  * rows persisted before this existed carry no `kind` and must keep working.
  * Read it as `row.kind ?? 'question'`, never as `row.kind === 'question'`.
  */
-export type ClarifyKind = 'question' | 'browser_takeover';
+export type ClarifyKind = 'question' | 'browser_takeover' | 'desktop_takeover';
 
 /**
  * Kind-specific detail carried alongside a clarify. Every field is optional and
@@ -47,7 +49,7 @@ export type ClarifyKind = 'question' | 'browser_takeover';
 export interface ClarifyMeta {
   /** `browser_takeover` — the page the user is being handed control of. */
   url?: string;
-  /** `browser_takeover` — the browser session holding the takeover lock. */
+  /** `browser_takeover` / `desktop_takeover` — the session holding the takeover lock. */
   sessionId?: string;
   /**
    * `browser_takeover` — deep link to the web chat where the hand-back button

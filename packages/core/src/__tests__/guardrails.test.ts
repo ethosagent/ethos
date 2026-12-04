@@ -273,10 +273,18 @@ describe('Orchestrator guardrails', () => {
     // ../providers/metered-provider.ts.
     // Bumped 1128 -> 1130 (incognito-sessions D5): the `RunOptions.incognito`
     // field and its one-line doc. The logic lives in stages/turn-setup.ts.
+    // Bumped 1130 -> 1139 (desktop-computer-use D9): the `runImageWindow` field
+    // and its doc, the `ageRunImages` call with its in-place splice, and the
+    // import. The aging itself lives in agent-loop/vision-aging.ts.
+    // Bumped 1139 -> 1142 (desktop-computer-use Task 3.4): the `options.runImageWindow`
+    // config default, its private field and constructor assignment. Wiring passes
+    // `desktop.context.*` through it; the aging itself is agent-loop/vision-aging.ts.
     // Bumped 1130 -> 1133 (think-deeper-tier-switch P3): the per-session
     // escalation Map, its reset beside `sessionCosts`, the ref's type import and
     // the deps pass-through. The logic lives in agent-loop/tier-escalation.ts.
-    expect(lineCount).toBeLessThanOrEqual(1133);
+    // Bumped 1142 -> 1147 (merge of main and desktop-computer-use): both sides'
+    // additions above, measured at 1147.
+    expect(lineCount).toBeLessThanOrEqual(1147);
   });
 
   it('no stage file exceeds 700 lines', () => {
@@ -417,11 +425,17 @@ describe('Orchestrator guardrails', () => {
       // and on the return-direct exit (two lines and a blank). One ctx field
       // (`TurnSetup.charges`), one type import. The logic lives in
       // agent-loop/usage-charges.ts.
+      // Bumped 882 -> 894 (desktop-computer-use D7): tool-processing.ts
+      // collects each result's `images` and appends them after the batch's
+      // tool_result blocks. The gate, size cap and block building live in
+      // agent-loop/result-images.ts.
       // Bumped 882 -> 903 (think-deeper-tier-switch P2/P3): the over-cap guard
       // call, the escalation setter call and the `sessionEscalations` dep, with
       // their imports. The logic lives in agent-loop/tier-escalation.ts and
       // stages/tool-rejection.ts.
-      if (lineCount > 903) {
+      // Bumped 903 -> 915 (merge of main and desktop-computer-use): both sides'
+      // additions above, measured at 915.
+      if (lineCount > 915) {
         violations.push(`${file}: ${lineCount} lines`);
       }
     }

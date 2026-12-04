@@ -12,6 +12,8 @@
 // re-reads; no config.yaml key currently qualifies — the per-turn hot-reload
 // seams cover personality FILES, not this file.
 
+import { sandboxProviderFieldRefs } from './sandbox-providers';
+
 export type SettingApplies = 'live' | 'next-turn' | 'gateway-restart';
 
 /** Glyph + word per applies value (§6.5) — never colour alone. The one owner:
@@ -75,6 +77,28 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   'discordMissedMessageBackfill.enabled': 'gateway-restart',
   'discordMissedMessageBackfill.limit': 'gateway-restart',
   'discordMissedMessageBackfill.windowSeconds': 'gateway-restart',
+  'desktop.enabled': 'gateway-restart',
+  'desktop.native': 'gateway-restart',
+  'desktop.image': 'gateway-restart',
+  'desktop.variant': 'gateway-restart',
+  'desktop.resolution.width': 'gateway-restart',
+  'desktop.resolution.height': 'gateway-restart',
+  'desktop.network': 'gateway-restart',
+  'desktop.limits.memoryMb': 'gateway-restart',
+  'desktop.limits.cpus': 'gateway-restart',
+  'desktop.limits.shmMb': 'gateway-restart',
+  'desktop.limits.pids': 'gateway-restart',
+  'desktop.idleTimeoutMin': 'gateway-restart',
+  'desktop.maxStepsPerRun': 'gateway-restart',
+  'desktop.maxRunMinutes': 'gateway-restart',
+  'desktop.settle.pollMs': 'gateway-restart',
+  'desktop.settle.maxMs': 'gateway-restart',
+  'desktop.context.keepScreenshots': 'gateway-restart',
+  'desktop.context.ceiling': 'gateway-restart',
+  'desktop.takeover.waitMs': 'gateway-restart',
+  'desktop.recording.frames': 'gateway-restart',
+  'desktop.recording.video': 'gateway-restart',
+  'desktop.recording.retainDays': 'gateway-restart',
   displayBellOnComplete: 'gateway-restart',
   displayBusyInputMode: 'gateway-restart',
   displayResumeHint: 'gateway-restart',
@@ -83,6 +107,47 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   displayVerbosity: 'gateway-restart',
   'executionDocker.cpu': 'gateway-restart',
   'executionDocker.diskMb': 'gateway-restart',
+  // live — policy keys (S15): read through `createSandboxPolicySource`
+  // (packages/wiring/src/sandbox-policy.ts), which re-reads config.yaml by mtime at the start of
+  // each 60 s idle tick (compose-sandbox.ts) and at every goal end (sandbox-goal-port.ts); pinned
+  // by sandbox-policy.test.ts. snapshotTtlHours is read the same way; it caps seed snapshots
+  // (plan 08 S11). Routing keys below apply at gateway restart: the execution posture is
+  // computed when the agent loop is built.
+  'executionSandbox.activity.bufferLines': 'live',
+  'executionSandbox.backstopExtraMinutes': 'live',
+  'executionSandbox.cpu': 'gateway-restart',
+  'executionSandbox.egressAllow': 'gateway-restart',
+  'executionSandbox.env.<NAME>': 'gateway-restart',
+  'executionSandbox.for.<id>': 'gateway-restart',
+  // The credential-proxy decorator and the backend's proxied set are built with the manager.
+  'executionSandbox.proxy.<NAME>.enabled': 'gateway-restart',
+  'executionSandbox.proxy.<NAME>.header': 'gateway-restart',
+  'executionSandbox.proxy.<NAME>.hosts': 'gateway-restart',
+  'executionSandbox.proxy.<NAME>.prefix': 'gateway-restart',
+  'executionSandbox.idleMinutes': 'live',
+  'executionSandbox.maxCostUsd': 'live',
+  'executionSandbox.memoryMb': 'gateway-restart',
+  'executionSandbox.provider': 'gateway-restart',
+  // Every `executionSandbox.providers.<name>.<field>`: a provider is built once per process with
+  // its key and endpoint (compose-sandbox.ts).
+  ...Object.fromEntries(
+    sandboxProviderFieldRefs().map((f) => [f.formName, 'gateway-restart' as const]),
+  ),
+  'executionSandbox.probe': 'gateway-restart',
+  'executionSandbox.providers.<pluginId>/<name>.<key>': 'gateway-restart',
+  'executionSandbox.region': 'gateway-restart',
+  'executionSandbox.remote': 'gateway-restart',
+  'executionSandbox.retainHours': 'live',
+  // The seed engine and the workload router are built with the manager (compose-sandbox.ts).
+  'executionSandbox.seed.depth': 'gateway-restart',
+  'executionSandbox.seed.ref': 'gateway-restart',
+  'executionSandbox.seed.reuseSnapshot': 'gateway-restart',
+  'executionSandbox.seed.tokenSecret': 'gateway-restart',
+  'executionSandbox.seed.url': 'gateway-restart',
+  'executionSandbox.snapshotTtlHours': 'live',
+  'executionSandbox.trustedPlugins': 'gateway-restart',
+  'executionSandbox.template': 'gateway-restart',
+  'executionSandbox.workloads': 'gateway-restart',
   'executionSsh.host': 'gateway-restart',
   'executionSsh.identityFile': 'gateway-restart',
   'executionSsh.knownHostsFile': 'gateway-restart',
@@ -90,6 +155,8 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   'executionSsh.remoteWorkdir': 'gateway-restart',
   'executionSsh.strictHostKeys': 'gateway-restart',
   'executionSsh.user': 'gateway-restart',
+  // The execution-backend registry's trust list is read when the loop is built (FIX B).
+  'executionTrust.trustedExecutionPlugins': 'gateway-restart',
   gatewayMaxInboundMediaBytes: 'gateway-restart',
   'kanban.maxInProgress': 'gateway-restart',
   'kanban.maxInProgressPerProfile': 'gateway-restart',
@@ -127,6 +194,25 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   'modelCatalog.enabled': 'gateway-restart',
   'modelCatalog.ttlHours': 'gateway-restart',
   'modelCatalog.url': 'gateway-restart',
+  // 'live' = no restart: the value is re-read at the next call or run, not by an in-flight one (the enum
+  // has no "next run" level; this is the closest). Read paths: `ethos serve` re-reads config.yaml on every
+  // `evolution.*` RPC (`readSettings`, apps/web-api/src/lib/evolution-service.ts) and `ethos harness`
+  // calls `resolveEvolution` when the command starts (`runHarness`, apps/ethos/src/commands/harness.ts).
+  'evolution.enabled': 'live',
+  'evolution.evalMode': 'live',
+  'evolution.mutatorModel': 'live',
+  'evolution.maxGenerations': 'live',
+  'evolution.childrenPerGeneration': 'live',
+  'evolution.smokeTasks': 'live',
+  'evolution.maxTrainTasks': 'live',
+  'evolution.maxCostUsdPerGeneration': 'live',
+  'evolution.maxCostUsdPerRun': 'live',
+  'evolution.patience': 'live',
+  'evolution.heldout.perRun': 'live',
+  'evolution.heldout.maxQueriesPerVersion': 'live',
+  'evolution.heldout.minDelta': 'live',
+  'evolution.heldout.minVerifiedShare': 'live',
+  'evolution.heldout.maxCostRatio': 'live',
   name: 'gateway-restart',
   'nightlyPass.cron': 'gateway-restart',
   'nightlyPass.enabled': 'gateway-restart',

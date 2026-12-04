@@ -1,0 +1,17 @@
+{
+  "_note": "Hand-written from docs.fly.io/machines/api and its OpenAPI spec; not captured from live traffic (live capture is Task 2.5 Step 4).",
+  "request": {
+    "method": "GET",
+    "path": "/v1/apps/ethos-sandboxes/machines/148e2e2c1c2358/wait",
+    "query": {
+      "state": "started",
+      "timeout": "60"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  }
+}

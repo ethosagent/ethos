@@ -1,6 +1,6 @@
 # @ethosagent/batch-runner
 
-Run an `AgentLoop` against many tasks in parallel with bounded concurrency, atomic checkpointing, and JSONL output in the Atropos schema.
+Run an `AgentLoop` against many tasks in parallel with bounded concurrency, atomic checkpointing, and JSONL output in an Ethos record schema named after Atropos (`AtroposRecord`, `src/types.ts`). It is not Atropos `ScoredDataGroup` format: `turn` is always 0 and tool results keep only `{name, ok}`.
 
 ## Why this exists
 

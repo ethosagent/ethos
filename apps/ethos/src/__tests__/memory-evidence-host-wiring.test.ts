@@ -33,6 +33,7 @@ vi.mock('@ethosagent/wiring', () => ({
   setSessionRowIssueSink: vi.fn(),
   createAgentLoop: packageCreateAgentLoop,
   createLLM: vi.fn(),
+  devSandboxProvidersFromEnv: () => [],
 }));
 
 let savedStateDir: string | undefined;

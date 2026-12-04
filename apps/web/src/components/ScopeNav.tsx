@@ -483,6 +483,7 @@ export function ScopeNav({ needsYouCount = 0 }: { needsYouCount?: number }) {
           <div className="sidebar-nav">
             <NavRow path="/activity" glyph="activity" label="Activity" pathname={pathname} exact />
             <NavRow path="/mesh" glyph="mesh" label="Mesh" pathname={pathname} exact />
+            <NavRow path="/sandboxes" glyph="mcp" label="Sandboxes" pathname={pathname} />
           </div>
           <button
             type="button"

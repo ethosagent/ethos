@@ -12,6 +12,7 @@ import type { EthosConfig } from '@ethosagent/config';
 import { ClockDriftPauseLifecycle } from '@ethosagent/pause-clock';
 import { HttpPauseLifecycle } from '@ethosagent/pause-http';
 import { NoopPauseLifecycle, type PauseLifecycle } from '@ethosagent/types';
+import { HibernateBeforeSuspendPauseLifecycle } from './sandbox-suspend';
 
 /**
  * The detector owns a timer; the no-op does not. `stop()` is therefore
@@ -64,6 +65,15 @@ class ObservableNoopPauseLifecycle extends NoopPauseLifecycle {
  * STARTED: it has to be sampling the wall clock from boot for a later jump to
  * be attributable to a pause.
  */
+/**
+ * What serve, gateway and boot run with: {@link createPauseLifecycle}'s choice,
+ * decorated so every cloud sandbox box is hibernated before the host is told it
+ * may suspend (plan 08 Task 0.13, ./sandbox-suspend.ts).
+ */
+export function createSandboxAwarePauseLifecycle(config: EthosConfig): ManagedPauseLifecycle {
+  return new HibernateBeforeSuspendPauseLifecycle(createPauseLifecycle(config));
+}
+
 export function createPauseLifecycle(config: EthosConfig): ManagedPauseLifecycle {
   const http = config.pauseLifecycle?.http;
   if (http) {

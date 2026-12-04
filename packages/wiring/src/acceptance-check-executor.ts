@@ -53,7 +53,7 @@ function refused(reason: string): Error {
 export function createAcceptanceCheckExecutor(
   deps: AcceptanceCheckExecutorDeps,
 ): AcceptanceCheckExecutor {
-  return async (command, { personalityId }) => {
+  return async (command, { personalityId, goalId }) => {
     const person = deps.personalities.get(personalityId);
     if (!person) throw refused(`personality "${personalityId}" is not in the registry`);
     // An absent toolset means every tool — the registry's own reading
@@ -98,6 +98,8 @@ export function createAcceptanceCheckExecutor(
       env: {},
       personality: route.personality ?? person,
       sessionId: `goal-judge:${personalityId}`,
+      // The goal's own cloud workspace, so a check sees the files its attempts wrote.
+      ...(goalId !== undefined ? { workspaceKey: `goal:${goalId}` } : {}),
     })) {
       if (chunk.stream === 'exit') code = chunk.code;
       else if (chunk.stream === 'stdout') stdout += chunk.data;

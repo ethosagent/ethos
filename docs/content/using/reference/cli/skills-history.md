@@ -1,6 +1,6 @@
 ---
 title: "CLI: skill history and lock commands"
-description: "ethos skills history, diff, restore, lock and unlock: a version timeline and a per-skill lock for flat skill files."
+description: "The ethos skills history, diff, restore and lock commands: a version timeline, and a per-skill lock you can set and clear, for flat skill files."
 kind: reference
 audience: user
 updated: 2026-11-28
