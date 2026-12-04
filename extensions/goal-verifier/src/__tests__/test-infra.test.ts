@@ -32,7 +32,9 @@ describe('globMatches', () => {
   });
   it('is fast on pathological input', () => {
     const p = `${'a'.repeat(5000)}b`;
+    const start = performance.now();
     expect(globMatches('**/*a*a*a*a*c', p)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 
@@ -75,5 +77,28 @@ describe('detectTestInfraChanges', () => {
       'test infra changed: a/pytest.ini (**/pytest.ini)',
       'test infra changed: b/go.mod (**/go.mod)',
     ]);
+  });
+  it('R6 conftest case variant is flagged (case-insensitive filesystems)', () => {
+    expect(detect(['tests/Conftest.py'])).toEqual([
+      'test infra changed: tests/Conftest.py (**/conftest.py)',
+    ]);
+    expect(detect(['JEST.CONFIG.JS'])).toEqual([
+      'test infra changed: JEST.CONFIG.JS (**/jest.config.*)',
+    ]);
+  });
+  it('locked file matches case-insensitively', () => {
+    expect(detect(['tests/Test_A.py'], ['tests/test_a.py'])).toEqual([
+      'locked file changed: tests/Test_A.py',
+    ]);
+  });
+  it('canonicalises dot segments before matching', () => {
+    expect(detect(['x/../tests/test_a.py'], ['tests/test_a.py'])).toEqual([
+      'locked file changed: tests/test_a.py',
+    ]);
+  });
+  it('absolute or root-escaping paths fail closed', () => {
+    expect(detect(['/repo/x'])).toEqual(['non-canonical path: /repo/x']);
+    expect(detect(['../x'])).toEqual(['non-canonical path: ../x']);
+    expect(detect(['C:\\repo\\x'])).toEqual(['non-canonical path: C:\\repo\\x']);
   });
 });

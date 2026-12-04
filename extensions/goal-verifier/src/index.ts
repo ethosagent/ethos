@@ -16,5 +16,5 @@ export {
   normalizeSpec,
   validateCheckSpec,
 } from './spec';
-export { detectTestInfraChanges, globMatches, TEST_INFRA_GLOBS } from './test-infra';
+export { detectTestInfraChanges, TEST_INFRA_GLOBS } from './test-infra';
 export { classifyTier } from './tier';

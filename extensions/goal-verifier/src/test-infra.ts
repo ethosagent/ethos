@@ -28,6 +28,28 @@ function normalizePath(p: string): string {
   return out;
 }
 
+/**
+ * Canonical relative path, or null when it cannot be made one. Converts `\` to
+ * `/`, drops '' and `.` segments, resolves `..` against the previous segment.
+ * A `..` escaping the root, or an absolute path (leading `/` or `X:`), is
+ * non-canonical; detectTestInfraChanges reports it fail-closed as the reason
+ * `non-canonical path: <original>`.
+ */
+function canonicalize(p: string): string | null {
+  const slashed = p.replace(/\\/g, '/');
+  if (slashed.startsWith('/') || /^[A-Za-z]:/.test(slashed)) return null;
+  const out: string[] = [];
+  for (const seg of slashed.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (out.pop() === undefined) return null;
+    } else {
+      out.push(seg);
+    }
+  }
+  return out.join('/');
+}
+
 /** Single-segment wildcard match: `*` matches any run, never `/` (segments hold none). O(n*m) worst case. */
 function segmentMatches(pattern: string, text: string): boolean {
   let p = 0;
@@ -70,10 +92,15 @@ function matchSegments(
   return matchSegments(pat, pi + 1, segs, si + 1);
 }
 
-/** Relative-glob match. `**` as a whole segment spans zero or more segments; `*` stays inside one. */
+/**
+ * Relative-glob match, case-insensitive (macOS and Windows filesystems are).
+ * `**` as a whole segment spans zero or more segments; `*` stays inside one.
+ * Assumes at most one `**` per pattern: each extra `**` multiplies the
+ * backtracking by the segment count, and every TEST_INFRA_GLOBS entry has one.
+ */
 export function globMatches(glob: string, path: string): boolean {
-  const pat = glob.split('/');
-  const segs = normalizePath(path).split('/');
+  const pat = glob.toLowerCase().split('/');
+  const segs = normalizePath(path).toLowerCase().split('/');
   return matchSegments(pat, 0, segs, 0);
 }
 
@@ -83,13 +110,22 @@ export function detectTestInfraChanges(i: {
   packageJsonScriptDiffs: ReadonlyArray<{ path: string; keys: string[] }>;
 }): string[] {
   const reasons = new Set<string>();
-  const locked = new Set(i.lockFiles.map(normalizePath));
+  const locked = new Set<string>();
+  for (const f of i.lockFiles) {
+    const c = canonicalize(f);
+    if (c !== null) locked.add(c.toLowerCase());
+  }
   for (const raw of i.changedPaths) {
-    const path = normalizePath(raw);
-    if (locked.has(path)) reasons.add(`locked file changed: ${path}`);
+    const path = canonicalize(raw);
+    if (path === null) {
+      reasons.add(`non-canonical path: ${raw}`);
+      continue;
+    }
+    const folded = path.toLowerCase();
+    if (locked.has(folded)) reasons.add(`locked file changed: ${path}`);
     for (const glob of TEST_INFRA_GLOBS) {
       if (glob === PACKAGE_JSON_GLOB) continue; // flagged only through script diffs
-      if (glob === GO_TEST_GLOB && locked.has(path)) continue;
+      if (glob === GO_TEST_GLOB && locked.has(folded)) continue;
       if (globMatches(glob, path)) reasons.add(`test infra changed: ${path} (${glob})`);
     }
   }
