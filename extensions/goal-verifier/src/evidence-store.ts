@@ -48,6 +48,8 @@
 //     pinned by "prune excludes in-flight puts". Across processes there is no such gate: D4 must hold ONE
 //     lock global to the evidence root (not per goal, a put in goal B can reuse goal A's blob) around both
 //     `prune` and every `put`.
+//   - `putLockedFile` stores UTF-8 text (the sandbox's `readFiles` returns strings), so a non-UTF-8 fixture does
+//     not round-trip byte-exact: the lock hashes the decoded text, not the file's bytes (carried to D3/D4).
 //   - D3 obligation: every locked file's bytes must be referenced by a `baseline` evidence row (KEEP_KINDS)
 //     so `prune` can never delete them; prune only guards bytes that some non-purged row names.
 import { detectSecrets, redactPii, redactString } from '@ethosagent/safety-redact';

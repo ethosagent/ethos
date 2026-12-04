@@ -362,6 +362,27 @@ describe('EvidenceStore hardening', () => {
 });
 
 describe('EvidenceStore.putLockedFile', () => {
+  it('N2d: prune waits for an in-flight putLockedFile (the in-process gate)', async () => {
+    const cas = new MemCas();
+    const rows = memRows(() => 10_000);
+    const store = new EvidenceStore({ cas, rows, allGoalIds: () => ['g1'], now: () => 10_000 });
+    const text = 'locked fixture\n';
+    const origPut = cas.put.bind(cas);
+    cas.put = async (c: string) => {
+      await new Promise((r) => setTimeout(r, 20));
+      return origPut(c);
+    };
+    const order: string[] = [];
+    const put = store
+      .putLockedFile({ goalId: 'g1', path: 'a', text, sha256: sha256Hex(text) })
+      .then(() => order.push('put'));
+    await new Promise((r) => setTimeout(r, 5));
+    const prune = store.prune({ goalIds: ['g1'], olderThanMs: 1 }).then(() => order.push('prune'));
+    await Promise.all([put, prune]);
+    expect(order).toEqual(['put', 'prune']);
+    expect(cas.blobs.has(sha256Hex(text))).toBe(true);
+  });
+
   const lockedText = 'const KEY = "AKIAIOSFODNN7EXAMPLE";\nexpect(1).toBe(1);\n';
   const lockedSha = sha256Hex(lockedText);
 

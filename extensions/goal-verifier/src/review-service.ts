@@ -9,9 +9,13 @@
 //   - T2 specs need an operator ................................. `approveDraft`; pinned by the R5 T2 test.
 //   - a weak spec needs an explicit acknowledgement ............. `approveDraft`; pinned by "weak spec
 //       needs acknowledge".
-//   - the lock is written once, and only for a still-parked goal . `SQLiteGoalStore.lockChecks` (INSERT only,
-//       `requireStatus: 'awaiting_approval'` checked in the same IMMEDIATE transaction); pinned by "a cancel
-//       that lands after the re-check is caught inside the lock transaction" and "two concurrent approvals".
+//   - the lock is written once, and only for a goal still in the status the caller required ... `SQLiteGoalStore.
+//       lockChecks` (INSERT only; `requireStatus` checked in the same IMMEDIATE transaction). `approveDraft`
+//       passes 'awaiting_approval', `autoLock` passes 'planning'; pinned by "a cancel that lands after the
+//       re-check is caught inside the lock transaction", "autoLock: a cancel that lands during buildLock
+//       writes no lock" and "two concurrent approvals".
+//   - a goal is reopened once ........................................ `reopen` (ruling P15, `bad_state` when a
+//       'reopen' review exists); pinned by "a second reopen is refused".
 //   - the built lock is the draft the approver saw, hash-true ..... `lockDraft` (`lock_mismatch`): the payload hash,
 //       the payload spec hash vs `draftSha256`, and `built.files` vs `payload.lockedFiles` (path and sha256);
 //       pinned by the "lock integrity" tests.
@@ -28,8 +32,10 @@
 //       approves T1, T2 or a weak draft".
 //
 // Limitations (no enforcer; do not read the guarantees above as stronger):
-//   - Locked files are put into the CAS before `lockChecks`; a crash in between leaves `baseline` rows for
-//     a goal with no lock (harmless: `prune` keeps them, the next approval stores the same content-addressed blobs).
+//   - Locked files are put into the CAS before `lockChecks`. A crash, a losing concurrent approval, or a
+//     `lockChecks` status refusal (`GoalStatusChangedError`) each leave content-addressed `baseline` rows for
+//     a goal with no lock. Harmless: nothing reads them without a lock, a later approval re-stores the same
+//     blobs, and `prune` reclaims them once the goal is outside its keep set.
 //   - A card id carries 12 hex chars of the draft hash; the full hash is compared only for web/CLI approvals.
 //   - `decideReview` (needs_review) lands with the review flow (Task E2); it is not here.
 
@@ -153,7 +159,7 @@ interface LockMeta {
   actor: string;
   via: GoalReviewVia;
   note: string;
-  /** Status the goal must still have when the lock is written; undefined for an unparked auto-lock. */
+  /** Status the goal must still have when the lock is written: 'awaiting_approval' (parked) or 'planning' (autoLock). */
   requireStatus?: GoalStatus;
   autoApprove?: 't0';
 }
@@ -378,6 +384,7 @@ export class GoalReviewService {
       await this.lockDraft(goal, draft, evaluation, {
         actor: goal.userId,
         via: 'creator',
+        requireStatus: 'planning',
         note: `creator-authored checks, approved at creation${
           evaluation.strong ? '' : '; weak spec auto-acknowledged by authoring'
         }`,
@@ -386,6 +393,7 @@ export class GoalReviewService {
       await this.lockDraft(goal, draft, evaluation, {
         actor: 'auto_t0',
         via: 'auto_t0',
+        requireStatus: 'planning',
         autoApprove: 't0',
         note: 'auto-approved: goals.verifier.autoApprove=t0 weakened approval for this goal; no person reviewed the drafted checks',
       });
@@ -491,6 +499,10 @@ export class GoalReviewService {
         'bad_state',
         `goal ${i.goalId} is ${goal.status}, not completed`,
       );
+    }
+    // P15: once per goal, so the false-done rate (reopen events over completed goals) counts a goal once.
+    if (store.listReviews(i.goalId).some((r) => r.kind === 'reopen')) {
+      throw new ReviewServiceError('bad_state', `goal ${i.goalId} was already reopened`);
     }
     store.recordReview(i.goalId, null, {
       kind: 'reopen',

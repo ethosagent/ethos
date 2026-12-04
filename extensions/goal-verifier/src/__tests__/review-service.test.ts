@@ -172,7 +172,7 @@ describe('GoalReviewService', () => {
   function goalWith(
     s: VerifierSpec,
     by: GoalCheckDraft['draftedBy'] = 'agent',
-    status: 'awaiting_approval' | 'running' = 'awaiting_approval',
+    status: 'awaiting_approval' | 'planning' | 'running' = 'awaiting_approval',
   ) {
     const goal = store.create({
       userId: 'owner',
@@ -255,6 +255,23 @@ describe('GoalReviewService', () => {
     await expect(
       service().approveDraft(approve(goal.id, draftOf(goal.id), { draftSha256: '0'.repeat(64) })),
     ).rejects.toMatchObject({ code: 'conflict' });
+    expect(store.getLock(goal.id)).toBeNull();
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it('M3: the same sha at an older rev is refused (conflict)', async () => {
+    const { goal, draft } = goalWith(spec(STRONG));
+    store.saveDraft({
+      goalId: goal.id,
+      spec: spec(STRONG),
+      draftSha256: draft.draftSha256,
+      draftedBy: 'agent',
+      notes: null,
+    });
+    expect(draftOf(goal.id).rev).toBe(draft.rev + 1);
+    await expect(service().approveDraft(approve(goal.id, draft))).rejects.toMatchObject({
+      code: 'conflict',
+    });
     expect(store.getLock(goal.id)).toBeNull();
     expect(resume).not.toHaveBeenCalled();
   });
@@ -365,7 +382,7 @@ describe('GoalReviewService', () => {
 
   describe('autoLock (no park, no resume)', () => {
     it('creator-authored T0 spec is approved at create', async () => {
-      const { goal } = goalWith(spec(STRONG), 'creator', 'running');
+      const { goal } = goalWith(spec(STRONG), 'creator', 'planning');
       expect(await service().autoLock(goal.id)).toBe(true);
 
       const lock = store.getLock(goal.id);
@@ -373,12 +390,12 @@ describe('GoalReviewService', () => {
       expect(store.listReviews(goal.id).map((r) => `${r.kind}:${r.via}`)).toEqual([
         'approve_checks:creator',
       ]);
-      expect(store.get(goal.id)?.status).toBe('running');
+      expect(store.get(goal.id)?.status).toBe('planning');
       expect(resume).not.toHaveBeenCalled();
     });
 
     it('a creator weak spec is approved with the acknowledgement recorded', async () => {
-      const { goal } = goalWith(spec(WEAK), 'creator', 'running');
+      const { goal } = goalWith(spec(WEAK), 'creator', 'planning');
       expect(await service().autoLock(goal.id)).toBe(true);
       expect(store.listReviews(goal.id)[0]?.note).toContain(
         'weak spec auto-acknowledged by authoring',
@@ -386,15 +403,15 @@ describe('GoalReviewService', () => {
     });
 
     it('creator T1 is approved; creator T2 is left for an operator', async () => {
-      const t1 = goalWith(spec(T1_CHECK), 'creator', 'running');
+      const t1 = goalWith(spec(T1_CHECK), 'creator', 'planning');
       expect(await service().autoLock(t1.goal.id)).toBe(true);
-      const t2 = goalWith(spec(T2_CHECK), 'creator', 'running');
+      const t2 = goalWith(spec(T2_CHECK), 'creator', 'planning');
       expect(await service('t0').autoLock(t2.goal.id)).toBe(false);
       expect(store.getLock(t2.goal.id)).toBeNull();
     });
 
     it('autoApprove t0 records auto_t0 and an audit note', async () => {
-      const { goal } = goalWith(spec(STRONG), 'agent', 'running');
+      const { goal } = goalWith(spec(STRONG), 'agent', 'planning');
       expect(await service('never').autoLock(goal.id)).toBe(false);
       expect(store.getLock(goal.id)).toBeNull();
 
@@ -410,10 +427,31 @@ describe('GoalReviewService', () => {
     it('auto_t0 never approves T1, T2 or a weak draft', async () => {
       const svc = service('t0');
       for (const s of [spec(T1_CHECK), spec(STRONG, T2_CHECK), spec(WEAK)]) {
-        const { goal } = goalWith(s, 'agent', 'running');
+        const { goal } = goalWith(s, 'agent', 'planning');
         expect(await svc.autoLock(goal.id)).toBe(false);
         expect(store.getLock(goal.id)).toBeNull();
       }
+    });
+
+    it('autoLock: a cancel that lands during buildLock writes no lock', async () => {
+      const { goal } = goalWith(spec(STRONG), 'creator', 'planning');
+      duringBuild = (g) => store.updateStatus(g.id, 'cancelled');
+      await expect(service().autoLock(goal.id)).rejects.toMatchObject({ code: 'bad_state' });
+      expect(store.getLock(goal.id)).toBeNull();
+      expect(store.get(goal.id)?.status).toBe('cancelled');
+      expect(store.listReviews(goal.id)).toEqual([]);
+    });
+
+    it('autoLock: a cancel that lands after the re-check is refused inside the lock transaction', async () => {
+      const { goal } = goalWith(spec(STRONG), 'creator', 'planning');
+      const real = store.lockChecks.bind(store);
+      vi.spyOn(store, 'lockChecks').mockImplementation((lock, opts) => {
+        store.updateStatus(goal.id, 'cancelled');
+        return real(lock, opts);
+      });
+      await expect(service().autoLock(goal.id)).rejects.toMatchObject({ code: 'bad_state' });
+      expect(store.getLock(goal.id)).toBeNull();
+      expect(store.get(goal.id)?.status).toBe('cancelled');
     });
   });
 
@@ -515,6 +553,30 @@ describe('GoalReviewService', () => {
       expect(store.getLock(goal.id)).toBeNull();
     });
 
+    it('N9d/N9e: refuses a built lock for another tier or another goal', async () => {
+      const { goal, draft } = goalWith(spec(STRONG));
+      built = (g, d) => {
+        const b = goodBuild(g, d);
+        const payload = { ...b.payload, tier: 'T1' as const };
+        return { ...b, payload, sha256: sha256Hex(canonicalJson(payload)) };
+      };
+      await expect(service().approveDraft(approve(goal.id, draft))).rejects.toMatchObject({
+        code: 'lock_mismatch',
+        message: expect.stringContaining('tier'),
+      });
+      built = (g, d) => {
+        const b = goodBuild(g, d);
+        const payload = { ...b.payload, goalId: 'other-goal' };
+        return { ...b, payload, sha256: sha256Hex(canonicalJson(payload)) };
+      };
+      await expect(service().approveDraft(approve(goal.id, draft))).rejects.toMatchObject({
+        code: 'lock_mismatch',
+        message: expect.stringContaining('another goal'),
+      });
+      expect(store.getLock(goal.id)).toBeNull();
+      expect(store.listEvidence(goal.id)).toEqual([]);
+    });
+
     it('a reject or newer draft that lands while the lock is built wins, and stores no bytes', async () => {
       const a = goalWith(spec(STRONG));
       duringBuild = (g) => store.updateStatus(g.id, 'running');
@@ -606,6 +668,32 @@ describe('GoalReviewService', () => {
         expect.objectContaining({ code: 'bad_state' }),
       );
       expect(store.listReviews(goal.id)).toEqual([]);
+    });
+
+    it('N8b: refuses exhausted, failed and cancelled goals, recording nothing', () => {
+      for (const status of ['exhausted', 'failed', 'cancelled'] as const) {
+        const { goal } = goalWith(spec(STRONG), 'agent', 'running');
+        store.updateStatus(goal.id, status);
+        expect(() => service().reopen({ goalId: goal.id, reason: 'x', actor: 'U1' })).toThrowError(
+          expect.objectContaining({ code: 'bad_state' }),
+        );
+        expect(store.listReviews(goal.id)).toEqual([]);
+        expect(store.getEvents(goal.id).some((e) => e.eventType === 'review_decided')).toBe(false);
+      }
+    });
+
+    it('P15: a second reopen is refused; one review_decided reopen event', () => {
+      const { goal } = goalWith(spec(STRONG), 'agent', 'running');
+      store.updateStatus(goal.id, 'completed', { completedAt: 1 });
+      const svc = service();
+      svc.reopen({ goalId: goal.id, reason: 'first', actor: 'U1' });
+      expect(() => svc.reopen({ goalId: goal.id, reason: 'second', actor: 'U2' })).toThrowError(
+        expect.objectContaining({ code: 'bad_state' }),
+      );
+      expect(store.listReviews(goal.id).filter((r) => r.kind === 'reopen')).toHaveLength(1);
+      const events = store.getEvents(goal.id).filter((e) => e.eventType === 'review_decided');
+      expect(events).toHaveLength(1);
+      expect(events[0]?.payload).toMatchObject({ kind: 'reopen', actor: 'U1' });
     });
   });
 });

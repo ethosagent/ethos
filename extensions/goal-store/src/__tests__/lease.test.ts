@@ -458,4 +458,14 @@ describe('SQLiteGoalStore — atomic approval state', () => {
     expect(store.get(goal.id)?.status).toBe('awaiting_approval');
     expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(false);
   });
+
+  it('N13: parkGoal never resurrects a goal cancelled while planning', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.claimGoal(goal.id, 'runner-a:1');
+    store.updateStatus(goal.id, 'planning');
+    store.updateStatus(goal.id, 'cancelled');
+    expect(store.parkGoal(goal.id, 'runner-a:1')).toBe(false);
+    expect(store.get(goal.id)?.status).toBe('cancelled');
+  });
 });
