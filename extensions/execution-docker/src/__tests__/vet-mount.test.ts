@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenMountError, vetBindMountSource } from '../index';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'vet-mount-')));
@@ -56,5 +56,45 @@ describe('vetBindMountSource', () => {
 
   it('still accepts a sibling of the socket directory', () => {
     expect(() => vetBindMountSource(join(root, 'ws'), { ethosHome: home })).not.toThrow();
+  });
+
+  describe('other docker sockets (Docker Desktop, rootless, DOCKER_HOST)', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('refuses ~/.docker/run and its ancestors, and accepts a sibling', () => {
+      const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), 'vet-home-')));
+      mkdirSync(join(fakeHome, '.docker', 'run'), { recursive: true });
+      mkdirSync(join(fakeHome, 'proj'));
+      vi.stubEnv('HOME', fakeHome);
+      for (const p of [join(fakeHome, '.docker', 'run'), join(fakeHome, '.docker'), fakeHome]) {
+        expect(() => vetBindMountSource(p, { ethosHome: home, denyEthosHome: false })).toThrow(
+          ForbiddenMountError,
+        );
+      }
+      expect(() =>
+        vetBindMountSource(join(fakeHome, 'proj'), { ethosHome: home, denyEthosHome: false }),
+      ).not.toThrow();
+    });
+
+    it("refuses the directory of DOCKER_HOST's unix socket, through a symlink too", () => {
+      const sockRoot = realpathSync(mkdtempSync(join(tmpdir(), 'vet-sock-')));
+      mkdirSync(join(sockRoot, 'rootless'));
+      mkdirSync(join(sockRoot, 'other'));
+      vi.stubEnv('DOCKER_HOST', `unix://${join(sockRoot, 'rootless', 'docker.sock')}`);
+      symlinkSync(join(sockRoot, 'rootless'), join(sockRoot, 'link'));
+      for (const p of [join(sockRoot, 'rootless'), join(sockRoot, 'link'), sockRoot]) {
+        expect(() => vetBindMountSource(p, { ethosHome: home, denyEthosHome: false })).toThrow(
+          ForbiddenMountError,
+        );
+      }
+      expect(() =>
+        vetBindMountSource(join(sockRoot, 'other'), { ethosHome: home, denyEthosHome: false }),
+      ).not.toThrow();
+    });
+
+    it('a tcp or malformed DOCKER_HOST adds no forbidden path', () => {
+      vi.stubEnv('DOCKER_HOST', 'tcp://127.0.0.1:2375');
+      expect(() => vetBindMountSource(join(root, 'ws'), { ethosHome: home })).not.toThrow();
+    });
   });
 });

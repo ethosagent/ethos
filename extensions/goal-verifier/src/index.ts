@@ -8,6 +8,7 @@ export {
   checkContainerName,
   DockerCheckSandbox,
   OUT_DIR,
+  SandboxInspectionError,
   WORK_DIR,
 } from './docker-sandbox';
 export type {
@@ -55,6 +56,7 @@ export type {
   CheckRunPlan,
   CheckRunResult,
   CheckSandbox,
+  SetupCause,
   WorkspaceManifest,
 } from './sandbox';
 export type { SpecIssue } from './spec';

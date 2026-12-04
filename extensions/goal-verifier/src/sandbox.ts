@@ -23,8 +23,13 @@ export interface CheckRunPlan {
  * - 'workspace': the worker's tree caused it (unreadable entries, a directory or symlink at a
  *   locked path, a tree that keeps changing). Decided by the prelude exec's own exit code
  *   (docker-sandbox.ts PRELUDE_* constants). D3 maps it to a check FAIL naming the cause.
- * - 'limit': a size, count or time limit was exceeded (prelude timeout, no space left, listing
- *   output ceiling). D3 maps it to unverifiable; the operator raises the limits.
+ * - 'limit': a size, count or time limit was exceeded (prelude or inspection timeout, the
+ *   prelude's own disk-full probe, listing output ceiling). D3 maps it to unverifiable.
+ *   LIMITATION (no enforcer): a worker can force 'limit' with a merely huge tree (millions of
+ *   files, or many files each under `limits.fileBytes`); raising the limits does not cure that,
+ *   so repeated 'limit' on one goal needs a human, not just a bigger limit. A single file over
+ *   `limits.fileBytes` is 'workspace', not 'limit' (docker-sandbox.it.test.ts, sparse 64 GiB case).
+ *   No cause reads stderr or file names (P26): `causeForPrelude` in docker-sandbox.ts.
  * - 'infra': docker create/start/exec/cp failed, or the request itself was refused (env name,
  *   workspace vetting, staging). D3 maps it to unverifiable.
  */
@@ -50,6 +55,15 @@ export interface CheckRunResult {
   /** Raw `/out/junit.xml` (<= 1 MiB, read as a single regular file out of `docker cp`) or null. Never parsed here; parseJUnit's `{error}` must map to unverifiable. */
   junit: string | null;
   durationMs: number;
+  /**
+   * Why `junit` is null although the caller asked for it and the check ran to completion (P25, P26):
+   * 'workspace' = the check left nothing, or a symlink/FIFO/directory, at `/out/junit.xml`; 'limit'
+   * = the report is over the 1 MiB cap; 'infra' = `docker cp` timed out or failed on a regular
+   * file. Decided from our own `docker cp` result, the tar entry type and an exit-code probe in
+   * the container, never from text the worker wrote. null when junit was returned, not wanted, or
+   * the check timed out (it is not read then).
+   */
+  junitCause: SetupCause | null;
   /** Best-effort `docker inspect` of the running container; null when it was gone before the first poll. */
   attestation: SandboxAttestation | null;
 }

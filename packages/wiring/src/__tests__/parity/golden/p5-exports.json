@@ -1859,6 +1859,8 @@
       "ReviewStore": "type",
       "RubricOutcome": "type",
       "SQL_DSN_ENV": "value",
+      "SandboxInspectionError": "value",
+      "SetupCause": "type",
       "SpecIssue": "type",
       "T2_TRIGGERS": "value",
       "TEST_INFRA_GLOBS": "value",

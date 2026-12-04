@@ -1,12 +1,17 @@
 import { InvalidImageRefError } from '@ethosagent/execution-docker';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   assertEnvNames,
   buildCheckCreateArgs,
   buildUtilityArgs,
+  causeForPrelude,
   checkContainerName,
+  cliEnv,
   DockerCheckSandbox,
   gitDisplayScript,
+  PRELUDE_NOSPACE,
+  SNAPSHOT_PRELUDE,
+  setupExecArgs,
 } from '../docker-sandbox';
 import type { CheckRunPlan } from '../sandbox';
 
@@ -225,5 +230,100 @@ describe('assertEnvNames (M2: names that steer the docker CLI, Go runtime or bas
   });
   it('ordinary names are fine', () => {
     expect(() => assertEnvNames(['ETHOS_CHECK_DSN', 'API_KEY'])).not.toThrow();
+  });
+});
+
+describe('DockerCheckSandbox limits are validated at construction', () => {
+  const base = {
+    storage: {} as never,
+    stagingRoot: '/tmp/s',
+    memoryMb: 256,
+    diskMb: 0,
+    uid: 1000,
+    gid: 1000,
+    logger: {} as never,
+    image: IMAGE,
+  };
+  const keys = [
+    'listingBytes',
+    'fileBytes',
+    'preludeTimeoutMs',
+    'cpTimeoutMs',
+    'utilityTimeoutMs',
+  ] as const;
+  it.each(keys)('%s rejects zero, negative, fractional and non-finite values', (k) => {
+    for (const v of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => new DockerCheckSandbox({ ...base, limits: { [k]: v } })).toThrow(new RegExp(k));
+    }
+  });
+  it.each(['preludeTimeoutMs', 'cpTimeoutMs', 'utilityTimeoutMs'] as const)(
+    '%s above 2^31-1 ms (Node would clamp it to 1 ms) is refused',
+    (k) => {
+      expect(() => new DockerCheckSandbox({ ...base, limits: { [k]: 2 ** 31 } })).toThrow(
+        new RegExp(k),
+      );
+      expect(() => new DockerCheckSandbox({ ...base, limits: { [k]: 2 ** 31 - 1 } })).not.toThrow();
+    },
+  );
+  it('ordinary limits are accepted', () => {
+    expect(
+      () =>
+        new DockerCheckSandbox({
+          ...base,
+          limits: { listingBytes: 1024, fileBytes: 1024, preludeTimeoutMs: 5000 },
+        }),
+    ).not.toThrow();
+  });
+});
+
+describe('causeForPrelude (P26: only the exit code and the timeout decide)', () => {
+  const pre = (exitCode: number | null, timedOut = false) => ({ exitCode, timedOut });
+  it('maps our own exit codes', () => {
+    expect(causeForPrelude(pre(96))).toBe('workspace');
+    expect(causeForPrelude(pre(95))).toBe('workspace');
+    expect(causeForPrelude(pre(PRELUDE_NOSPACE))).toBe('limit');
+    expect(causeForPrelude(pre(null, true))).toBe('limit');
+    expect(causeForPrelude(pre(137, true))).toBe('limit');
+  });
+  it('docker or shell failures are infra', () => {
+    for (const c of [1, 2, 125, 126, 127, 137, null]) expect(causeForPrelude(pre(c))).toBe('infra');
+  });
+});
+
+describe('the prelude script', () => {
+  it('probes the container layer on a failure and has no stderr-reading branch', () => {
+    expect(SNAPSHOT_PRELUDE).toContain(`exit ${PRELUDE_NOSPACE}`);
+    expect(SNAPSHOT_PRELUDE).toContain('/out/.ethos-space-probe');
+    expect(SNAPSHOT_PRELUDE).not.toContain('No space left');
+  });
+});
+
+describe('setupExecArgs (the prelude and root mkdir run under env -i)', () => {
+  it('clears the environment the check declared, keeping only PATH', () => {
+    const args = setupExecArgs('c1', 'echo hi', false);
+    expect(args.slice(0, 2)).toEqual(['exec', 'c1']);
+    expect(args.slice(2, 6)).toEqual(['env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'bash']);
+    expect(args.slice(-2)).toEqual(['-c', 'echo hi']);
+    const root = setupExecArgs('c1', 'echo hi', true);
+    expect(root.slice(0, 4)).toEqual(['exec', '-u', '0:0', 'c1']);
+    expect(root.slice(4, 6)).toEqual(['env', '-i']);
+  });
+});
+
+describe('cliEnv (M6c: only the docker CLI base env of the host reaches docker)', () => {
+  it('forwards PATH, HOME, DOCKER_* and XDG_RUNTIME_DIR, nothing else of the host env', () => {
+    vi.stubEnv('ETHOS_LEAK_PROBE', 'secret');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'secret');
+    vi.stubEnv('DOCKER_HOST', 'unix:///x.sock');
+    try {
+      const env = cliEnv({ API_KEY: 'v' });
+      expect(env.ETHOS_LEAK_PROBE).toBeUndefined();
+      expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+      expect(env.DOCKER_HOST).toBe('unix:///x.sock');
+      expect(env.PATH).toBe(process.env.PATH);
+      expect(env.API_KEY).toBe('v');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

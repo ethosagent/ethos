@@ -11,7 +11,13 @@ import { FsStorage } from '@ethosagent/storage-fs';
 import type { Logger } from '@ethosagent/types';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../canonical';
-import { DockerCheckSandbox } from '../docker-sandbox';
+import {
+  causeForPrelude,
+  DockerCheckSandbox,
+  PRELUDE_NOSPACE,
+  SandboxInspectionError,
+  SNAPSHOT_PRELUDE,
+} from '../docker-sandbox';
 import { parseJUnit } from '../junit';
 import type { CheckRunPlan } from '../sandbox';
 
@@ -423,6 +429,42 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       expect(r.junit).toBeNull();
     });
 
+    it('P25: junitCause says why junit is null (limit, workspace) and is null when returned', async () => {
+      const ws = await workspace({ 'a.txt': 'x' });
+      const xml = '<testsuite tests="1"><testcase name="a" classname="b"/></testsuite>';
+      const ok = await sandbox.run(
+        plan(ws, { run: `printf '%s' '${xml}' > /out/junit.xml`, wantJUnit: true }),
+        signal,
+      );
+      expect(ok).toMatchObject({ junit: xml, junitCause: null });
+      const notWanted = await sandbox.run(plan(ws, { run: 'true', wantJUnit: false }), signal);
+      expect(notWanted.junitCause).toBeNull();
+      const big = await sandbox.run(
+        plan(ws, {
+          run: 'head -c 2097152 /dev/zero | tr "\\0" a > /out/junit.xml',
+          wantJUnit: true,
+        }),
+        signal,
+      );
+      expect(big).toMatchObject({ junit: null, junitCause: 'limit' });
+      const link = await sandbox.run(
+        plan(ws, { run: 'echo data > /tmp/x; ln -s /tmp/x /out/junit.xml', wantJUnit: true }),
+        signal,
+      );
+      expect(link).toMatchObject({ junit: null, junitCause: 'workspace' });
+      const missing = await sandbox.run(plan(ws, { run: 'true', wantJUnit: true }), signal);
+      expect(missing).toMatchObject({ junit: null, junitCause: 'workspace' });
+    });
+
+    it('P25: a directory at the junit path is workspace, not infra', async () => {
+      const ws = await workspace({ 'a.txt': 'x' });
+      const r = await sandbox.run(
+        plan(ws, { run: 'mkdir -p /out/junit.xml/x', wantJUnit: true }),
+        signal,
+      );
+      expect(r).toMatchObject({ junit: null, junitCause: 'workspace' });
+    });
+
     it('a FIFO or directory at the junit path is bounded and yields null', async () => {
       const ws = await workspace({});
       const a = await within(
@@ -458,6 +500,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
         signal,
       );
       expect(big.junit).toBeNull();
+      expect(big.junitCause).toBe('limit');
       const ok = await sandbox.run(
         plan(ws, {
           run: 'head -c 1048576 /dev/zero | tr "\\0" a > /out/junit.xml',
@@ -663,6 +706,92 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       }
     });
 
+    // P26: no cause decision reads text the worker can influence. These names put the old ENOSPC
+    // sentence into cp/find diagnostics; the cause must still come from the prelude's exit code.
+    const ENOSPC_NAME = 'No space left on device';
+
+    it('P26: an unreadable file or directory named like ENOSPC is still cause workspace', async () => {
+      const f = await workspace({ [ENOSPC_NAME]: 'x', 'a.txt': 'y' });
+      await sh(f, `chmod 000 '${ENOSPC_NAME}'`);
+      const rf = await sandbox.run(plan(f, { run: 'echo ran' }), signal);
+      await sh(f, `chmod 644 '${ENOSPC_NAME}'`);
+      expect(rf).toMatchObject({ setupFailed: true, setupCause: 'workspace' });
+      const d = await workspace({ [`${ENOSPC_NAME}/f.txt`]: 'y' });
+      await sh(d, `chmod 000 '${ENOSPC_NAME}'`);
+      const rd = await sandbox.run(plan(d, { run: 'echo ran' }), signal);
+      await sh(d, `chmod 755 '${ENOSPC_NAME}'`);
+      expect(rd).toMatchObject({ setupFailed: true, setupCause: 'workspace' });
+    });
+
+    it('P26: a locked path blocked by an ENOSPC-named file, and a newline variant, are cause workspace', async () => {
+      const ws = await workspace({ [ENOSPC_NAME]: 'x' });
+      const blocked = await sandbox.run(
+        plan(ws, { lockedFiles: [{ path: `${ENOSPC_NAME}/check.sh`, content: 'exit 1\n' }] }),
+        signal,
+      );
+      expect(blocked).toMatchObject({ setupFailed: true, setupCause: 'workspace' });
+      const nl = await workspace({ 'a.txt': 'y' });
+      await sh(nl, `f=$'x\\n${ENOSPC_NAME}'; touch "$f"; chmod 000 "$f"`);
+      const r = await sandbox.run(plan(nl, { run: 'echo ran' }), signal);
+      await sh(nl, 'chmod 644 x*');
+      expect(r).toMatchObject({ setupFailed: true, setupCause: 'workspace' });
+    });
+
+    describe('the prelude decides disk-full itself (exit 94)', () => {
+      // The real prelude script in a container whose /work and /out are tiny tmpfs mounts.
+      async function runPrelude(
+        src: string,
+        mounts: { work: string; out: string },
+      ): Promise<number> {
+        const empty = join(root, `locked-${++seq}`);
+        await storage.mkdir(empty);
+        return new Promise((resolve) => {
+          const c = spawn(
+            'docker',
+            [
+              'run',
+              '--rm',
+              '--pull=never',
+              '--network',
+              'none',
+              '--user',
+              `${info.uid}:${info.gid}`,
+              '-v',
+              `${src}:/src:ro`,
+              '-v',
+              `${empty}:/locked:ro`,
+              '--tmpfs',
+              `/work:rw,mode=1777,size=${mounts.work}`,
+              '--tmpfs',
+              `/out:rw,mode=1777,size=${mounts.out}`,
+              '--tmpfs',
+              '/tmp:rw,mode=1777,size=1m',
+              image,
+              'bash',
+              '-c',
+              SNAPSHOT_PRELUDE,
+            ],
+            { stdio: 'ignore' },
+          );
+          c.on('close', (code) => resolve(code ?? -1));
+          c.on('error', () => resolve(-1));
+        });
+      }
+
+      it('a copy that fills the disk and fails the probe exits 94, mapped to cause limit', async () => {
+        const ws = await workspace({ 'a.txt': 'x' });
+        await sh(ws, 'head -c 300000 /dev/zero > big.bin');
+        expect(await runPrelude(ws, { work: '64k', out: '4k' })).toBe(PRELUDE_NOSPACE);
+        expect(causeForPrelude({ exitCode: PRELUDE_NOSPACE, timedOut: false })).toBe('limit');
+      });
+
+      it('the same failure with room for the probe is a tree problem (96), not a limit', async () => {
+        const ws = await workspace({ 'a.txt': 'x' });
+        await sh(ws, 'head -c 300000 /dev/zero > big.bin');
+        expect(await runPrelude(ws, { work: '64k', out: '1m' })).toBe(96);
+      });
+    });
+
     it('docker create failing, a refused env name and a vetted-away workspace are cause infra', async () => {
       const ws = await workspace({});
       const bad = await sandbox.run(
@@ -808,6 +937,86 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       await sh(ws, 'chmod 644 a.txt');
       expect(err).toBeInstanceOf(Error);
       expect((err as { setupCause?: string }).setupCause).toBe('workspace');
+    });
+
+    const causeOf = (e: unknown): string | undefined => (e as { setupCause?: string }).setupCause;
+    const fail = (p: Promise<unknown>) =>
+      p.then(
+        () => null,
+        (e: unknown) => e,
+      );
+    const make = (limits: Record<string, number>) =>
+      new DockerCheckSandbox({
+        storage,
+        stagingRoot,
+        memoryMb: 256,
+        diskMb: 0,
+        uid: info.uid,
+        gid: info.gid,
+        logger,
+        image,
+        ethosHome,
+        limits,
+      });
+
+    it('a worker that empties its workspace gets every baseline path reported as deleted (P5)', async () => {
+      const ws = await workspace({ 'a.txt': 'x', 'd/b.txt': 'y' });
+      const base = await sandbox.manifest(ws, signal);
+      await sh(ws, 'rm -rf ./* ./.[!.]*');
+      const d = await sandbox.diff(
+        { workspaceHostPath: ws, gitHead: null, baselineManifest: base.listing },
+        signal,
+      );
+      expect(d.changedPaths).toEqual(['a.txt', 'd', 'd/b.txt']);
+      expect(d.text).toContain('D a.txt');
+    });
+
+    it('an empty baseline workspace is refused with cause infra (our own data)', async () => {
+      const ws = await workspace({});
+      expect(causeOf(await fail(sandbox.manifest(ws, signal)))).toBe('infra');
+    });
+
+    it('a malformed baseline throws SandboxInspectionError with cause infra', async () => {
+      const ws = await workspace({ 'a.txt': 'x' });
+      const err = await fail(
+        sandbox.diff({ workspaceHostPath: ws, gitHead: null, baselineManifest: 'garbage' }, signal),
+      );
+      expect(err).toBeInstanceOf(SandboxInspectionError);
+      expect(causeOf(err)).toBe('infra');
+    });
+
+    it('a sparse 64 GiB file is a workspace failure at listing time, not a time limit', async () => {
+      const ws = await workspace({ 'a.txt': 'x' });
+      await sh(ws, 'dd if=/dev/null of=huge.bin bs=1 count=0 seek=68719476736 2>/dev/null');
+      const t0 = Date.now();
+      const err = await fail(sandbox.manifest(ws, signal));
+      expect(causeOf(err)).toBe('workspace');
+      expect(Date.now() - t0).toBeLessThan(60_000);
+      const base = await workspace({ 'a.txt': 'x' });
+      const m = await sandbox.manifest(base, signal);
+      await sh(base, 'dd if=/dev/null of=huge.bin bs=1 count=0 seek=68719476736 2>/dev/null');
+      const d = await fail(
+        sandbox.diff(
+          { workspaceHostPath: base, gitHead: null, baselineManifest: m.listing },
+          signal,
+        ),
+      );
+      expect(causeOf(d)).toBe('workspace');
+    });
+
+    it('limits.fileBytes sets the per-file bound', async () => {
+      const ws = await workspace({ 'small.txt': '12345' });
+      expect(await make({ fileBytes: 1000 }).manifest(ws, signal)).toBeTruthy();
+      expect(causeOf(await fail(make({ fileBytes: 4 }).manifest(ws, signal)))).toBe('workspace');
+    });
+
+    it('an inspection container that exceeds its time limit is cause limit', async () => {
+      const ws = await workspace({ 'a.txt': 'x' });
+      expect(causeOf(await fail(make({ utilityTimeoutMs: 1 }).manifest(ws, signal)))).toBe('limit');
+    });
+
+    it('an inspection of a vetted-away workspace is cause infra', async () => {
+      expect(causeOf(await fail(sandbox.manifest(ethosHome, signal)))).toBe('infra');
     });
 
     it('diff with an empty baseline listing throws instead of reporting no changes', async () => {

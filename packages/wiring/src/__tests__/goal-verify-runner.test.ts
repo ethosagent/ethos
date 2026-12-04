@@ -70,6 +70,7 @@ const result = (over: Partial<CheckRunResult>): CheckRunResult => ({
   stdoutTruncated: false,
   stderrTruncated: false,
   junit: null,
+  junitCause: null,
   durationMs: 1,
   attestation: null,
   ...over,

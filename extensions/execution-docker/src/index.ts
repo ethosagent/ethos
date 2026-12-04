@@ -283,6 +283,20 @@ function hostPathExists(hostPath: string): boolean {
 }
 
 /**
+ * Every docker socket path a source must not contain: the fixed forbidden ones, Docker Desktop's
+ * `~/.docker/run/docker.sock`, and the unix socket named by the host's `DOCKER_HOST` (rootless,
+ * colima). LIMITATION: a daemon reached through a docker CONTEXT (`docker context use`) rather
+ * than `DOCKER_HOST`, or a socket at another path, is not known here.
+ */
+function dockerSocketPaths(): string[] {
+  const socks: string[] = FORBIDDEN_MOUNT_ROOTS.filter((r) => r.endsWith('.sock'));
+  socks.push(join(homedir(), '.docker', 'run', 'docker.sock'));
+  const host = process.env.DOCKER_HOST;
+  if (host?.startsWith('unix:///')) socks.push(resolvePath(host.slice('unix://'.length)));
+  return socks;
+}
+
+/**
  * Vet ONE bind-mount source for a caller that is not a personality backend (the goal-verifier
  * check sandbox). The same checks `mountsFor` applies (F5): the lexical path AND its realpath
  * against the forbidden roots, unmappable macOS aliases (`/.vol`, `/.resolve`, `/.nofollow`).
@@ -309,7 +323,7 @@ export function vetBindMountSource(
   // A source that CONTAINS the docker socket (its directory, `/var`, `/run`) hands the container
   // the socket on a ro bind that still accepts connect(). Compared in every spelling of both sides.
   const sources = [...new Set([lexical, real])].map(foldForDeny);
-  for (const sock of FORBIDDEN_MOUNT_ROOTS.filter((r) => r.endsWith('.sock'))) {
+  for (const sock of dockerSocketPaths()) {
     const sockSpellings = [
       ...new Set([
         sock,
