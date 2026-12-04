@@ -1,12 +1,6 @@
 import type { EvidenceRow, ExecutableCheck, VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import {
-  buildVerdict,
-  type CheckOutcome,
-  EvidenceProvenanceError,
-  levelFor,
-  type RubricOutcome,
-} from '../verdict';
+import { buildVerdict, type CheckOutcome, levelFor, type RubricOutcome } from '../verdict';
 
 const strongCmd: ExecutableCheck = {
   id: 'c1',
@@ -90,12 +84,12 @@ const build = (i: {
 describe('R7 worker-only evidence is not proof', () => {
   it('a check pass on worker rows throws', () => {
     expect(() => build({ checks: [check({ evidenceIds: ['w'] })] })).toThrow(
-      EvidenceProvenanceError,
+      expect.objectContaining({ code: 'evidence_provenance' }),
     );
   });
   it('a check pass on human rows throws', () => {
     expect(() => build({ checks: [check({ evidenceIds: ['h'] })] })).toThrow(
-      EvidenceProvenanceError,
+      expect.objectContaining({ code: 'evidence_provenance' }),
     );
   });
   it('a rubric pass on worker-only evidence throws', () => {
@@ -104,11 +98,11 @@ describe('R7 worker-only evidence is not proof', () => {
         spec: rubricSpec(),
         rubric: [rub({ itemId: 'r1', evidenceIds: ['w'] }), rub({ itemId: 'r2' })],
       }),
-    ).toThrow(EvidenceProvenanceError);
+    ).toThrow(expect.objectContaining({ code: 'evidence_provenance' }));
   });
   it('unknown evidence ids are no proof', () => {
     expect(() => build({ checks: [check({ evidenceIds: ['nope'] })] })).toThrow(
-      EvidenceProvenanceError,
+      expect.objectContaining({ code: 'evidence_provenance' }),
     );
   });
   it('one runner row alongside worker rows is proof', () => {
@@ -272,18 +266,24 @@ describe('coverage', () => {
     expect(v.reviewReason).toBe('missing outcome r2');
   });
   it('an unknown rubric id throws', () => {
-    expect(() => build({ rubric: [rub({ itemId: 'zzz' })] })).toThrow();
+    expect(() => build({ rubric: [rub({ itemId: 'zzz' })] })).toThrow(
+      expect.objectContaining({ code: 'outcome_coverage' }),
+    );
   });
   it('an unknown check id throws', () => {
-    expect(() => build({ checks: [check(), check({ checkId: 'zzz' })] })).toThrow();
+    expect(() => build({ checks: [check(), check({ checkId: 'zzz' })] })).toThrow(
+      expect.objectContaining({ code: 'outcome_coverage' }),
+    );
   });
   it('a duplicate check outcome throws', () => {
-    expect(() => build({ checks: [check(), check()] })).toThrow();
+    expect(() => build({ checks: [check(), check()] })).toThrow(
+      expect.objectContaining({ code: 'outcome_coverage' }),
+    );
   });
   it('a duplicate rubric outcome throws', () => {
     expect(() =>
       build({ spec: rubricSpec(), rubric: [...bothRubric, rub({ itemId: 'r1' })] }),
-    ).toThrow();
+    ).toThrow(expect.objectContaining({ code: 'outcome_coverage' }));
   });
 });
 
@@ -319,5 +319,49 @@ describe('levels', () => {
   });
   it('a non-converged verdict is not stamped', () => {
     expect(build({ checks: [check({ status: 'fail' })] }).verification).toBeUndefined();
+  });
+});
+
+describe('fix round 2', () => {
+  it('a NaN threshold retries', () => {
+    expect(build({ spec: rubricSpec(Number.NaN), rubric: bothRubric }).decision).toBe('retry');
+  });
+  it('an infinite rubric weight retries', () => {
+    const s = rubricSpec();
+    s.rubric[0] = {
+      id: 'r1',
+      description: 'a',
+      weight: Number.POSITIVE_INFINITY,
+      evidence: ['diff'],
+    };
+    expect(build({ spec: s, rubric: bothRubric }).decision).toBe('retry');
+  });
+  it('a pass with a negative score goes to review', () => {
+    const v = build({
+      spec: rubricSpec(),
+      rubric: [rub({ itemId: 'r1', score: -0.5 }), rub({ itemId: 'r2' })],
+    });
+    expect(v.decision).toBe('review');
+    expect(v.reviewReason).toBe('unverifiable rubric item r1');
+  });
+  it('a host worker stamps verified_host on a converged verdict', () => {
+    expect(build({ workerSandboxed: false }).verification).toBe('verified_host');
+  });
+  it('a check pass citing only a judge row throws', () => {
+    expect(() => build({ checks: [check({ evidenceIds: ['e2'] })] })).toThrow(
+      expect.objectContaining({ code: 'evidence_provenance' }),
+    );
+  });
+  it('a rubric pass citing only a runner row throws', () => {
+    expect(() =>
+      build({
+        spec: rubricSpec(),
+        rubric: [rub({ itemId: 'r1', evidenceIds: ['e1'] }), rub({ itemId: 'r2' })],
+      }),
+    ).toThrow(expect.objectContaining({ code: 'evidence_provenance' }));
+  });
+  it('check strength comes from the locked spec, not the outcome claim', () => {
+    const v = build({ spec: spec({ checks: [weakCmd] }), checks: [check({ strength: 'strong' })] });
+    expect(v.perCriterion[0]?.strength).toBe('weak');
   });
 });

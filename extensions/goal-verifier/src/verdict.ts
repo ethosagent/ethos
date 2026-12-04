@@ -50,14 +50,18 @@ export class OutcomeCoverageError extends Error {
 /** Flags that always send the verdict to a human (rule 1). */
 const TAMPER_FLAGS = ['lock_violation', 'test_infra_changed'] as const;
 
-/** Only the runner and the judge produce proof; `worker` and `human` rows are claims or decisions. */
-const PROOF_PRODUCERS: ReadonlySet<EvidenceRow['producer']> = new Set(['runner', 'judge']);
+/**
+ * Only the producer that settles the criterion is proof: the runner for a check, the judge for a
+ * rubric item. `worker` and `human` rows are claims or decisions.
+ */
+const PROOF_PRODUCER = { check: 'runner', rubric: 'judge' } as const;
 
 /**
- * R7: a `pass` must cite at least one runner- or judge-produced row. Unknown ids are no proof.
+ * R7: a check `pass` must cite a runner row, a rubric `pass` a judge row. Unknown ids are no proof.
  * Pinned by verdict.test.ts "R7 worker-only evidence is not proof".
  */
 function assertProvenance(
+  kind: keyof typeof PROOF_PRODUCER,
   id: string,
   status: string,
   evidenceIds: readonly string[],
@@ -66,7 +70,7 @@ function assertProvenance(
   if (status !== 'pass') return;
   const proven = evidenceIds.some((e) => {
     const row = rows.get(e);
-    return row !== undefined && PROOF_PRODUCERS.has(row.producer);
+    return row?.producer === PROOF_PRODUCER[kind];
   });
   if (!proven) throw new EvidenceProvenanceError(id);
 }
@@ -91,6 +95,11 @@ function matchOutcomes<T>(
 const validScore = (s: number | null): boolean =>
   s === null || (Number.isFinite(s) && s >= 0 && s <= 1);
 
+/**
+ * Limitation (no enforcer yet): `evidence` must be scoped to this goal and attempt. This function
+ * only checks the producer of the rows it is given; the D3 caller (GoalRunner.judgeAttempt) must
+ * build the map from that attempt's rows. Until D3 lands nothing enforces it.
+ */
 export function buildVerdict(i: {
   spec: VerifierSpec;
   checks: CheckOutcome[];
@@ -100,8 +109,10 @@ export function buildVerdict(i: {
   evidence: ReadonlyMap<string, EvidenceRow>;
   workerSandboxed: boolean;
 }): Verdict & { decision: VerdictDecision; reviewReason?: string } {
-  for (const c of i.checks) assertProvenance(c.checkId, c.status, c.evidenceIds, i.evidence);
-  for (const r of i.rubric) assertProvenance(r.itemId, r.status, r.evidenceIds, i.evidence);
+  for (const c of i.checks)
+    assertProvenance('check', c.checkId, c.status, c.evidenceIds, i.evidence);
+  for (const r of i.rubric)
+    assertProvenance('rubric', r.itemId, r.status, r.evidenceIds, i.evidence);
 
   const checkMatch = matchOutcomes(
     i.spec.checks.map((c) => c.id),
@@ -113,7 +124,6 @@ export function buildVerdict(i: {
     i.rubric,
     (r) => r.itemId,
   );
-  const missing = [...checkMatch.missing, ...rubricMatch.missing];
 
   // A missing outcome is unverifiable; a non-finite or out-of-range score makes its item unverifiable.
   const checks: CheckOutcome[] = i.spec.checks.map(
@@ -146,16 +156,16 @@ export function buildVerdict(i: {
   const weakSpec = !i.spec.checks.some((c) => checkStrength(c) === 'strong');
   if (weakSpec && !flags.includes('weak_spec')) flags.push('weak_spec');
 
-  const weights = new Map(i.spec.rubric.map((r) => [r.id, r.weight]));
   let totalWeight = 0;
   let weighted = 0;
-  for (const r of rubric) {
-    const w = weights.get(r.itemId) ?? 0;
-    totalWeight += w;
-    weighted += w * (r.status === 'pass' ? (r.score ?? 1) : 0);
-  }
+  i.spec.rubric.forEach((item, n) => {
+    const r = rubric[n];
+    totalWeight += item.weight;
+    weighted += item.weight * (r?.status === 'pass' ? (r.score ?? 1) : 0);
+  });
   const score = rubric.length === 0 ? 1 : totalWeight > 0 ? weighted / totalWeight : 0;
 
+  const strengthById = new Map(i.spec.checks.map((c) => [c.id, checkStrength(c)]));
   const perCriterion: CriterionResult[] = [
     ...checks.map(
       (c): CriterionResult => ({
@@ -165,7 +175,7 @@ export function buildVerdict(i: {
         method: 'sandbox',
         evidenceIds: c.evidenceIds,
         status: c.status,
-        strength: c.strength,
+        strength: strengthById.get(c.checkId),
       }),
     ),
     ...rubric.map(
@@ -203,10 +213,8 @@ export function buildVerdict(i: {
   const tampered = TAMPER_FLAGS.find((f) => flags.includes(f));
   if (tampered) return out('review', tampered);
 
-  const missingId = missing[0];
-  if (missingId !== undefined && checkMatch.missing.includes(missingId)) {
-    return out('review', `missing outcome ${missingId}`);
-  }
+  const missingCheck = checkMatch.missing[0];
+  if (missingCheck !== undefined) return out('review', `missing outcome ${missingCheck}`);
   const unverifiableCheck = checks.find((c) => c.status === 'unverifiable');
   if (unverifiableCheck) return out('review', `unverifiable check ${unverifiableCheck.checkId}`);
 
