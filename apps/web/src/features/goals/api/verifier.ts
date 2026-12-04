@@ -44,7 +44,7 @@ export function useEditChecks(id: string) {
 }
 
 export function useRejectChecks(id: string) {
-  return useChecksMutation('Reject failed', (v: { runUnverified: boolean }) =>
-    rpc.goals.checks.reject({ id, reason: '', runUnverified: v.runUnverified }),
+  return useChecksMutation('Reject failed', (v: { runUnverified: boolean; reason: string }) =>
+    rpc.goals.checks.reject({ id, reason: v.reason, runUnverified: v.runUnverified }),
   );
 }

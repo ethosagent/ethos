@@ -13,7 +13,7 @@ import {
 } from '../lib/goal-checks';
 
 // ethos goals checks <id>
-// ethos goals approve <id> --sha <prefix> [--rev <n>] [--ack-weak]
+// ethos goals approve <id> --rev <n> --sha <prefix, >= 8 hex> [--ack-weak]
 // ethos goals reject <id> [--unverified] [--reason <text>]     (all take --json)
 //
 // Exit codes: 0 ok, 1 usage or not found, 2 conflict (the checks moved: stale), 3 forbidden (tier),
@@ -21,7 +21,7 @@ import {
 // __tests__/goals-command.test.ts "approve exit codes". The decision is `GoalReviewService`, injected.
 
 const USAGE =
-  'Usage: ethos goals (checks <id> | approve <id> --sha <prefix> [--rev <n>] [--ack-weak] | reject <id> [--unverified] [--reason <text>])';
+  'Usage: ethos goals (checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>])';
 
 const usageError = (cause: string): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE });
@@ -31,6 +31,8 @@ export interface GoalsCommandDeps {
   review: GoalReviewCliPort;
   /** Docker reachable now (`DockerBackend.isAvailable`). */
   dockerAvailable: () => Promise<boolean>;
+  /** Ids of checks that already pass on the untouched workspace; D4 supplies it. */
+  alreadyPassing?: (goalId: string) => readonly string[];
   out: (line: string) => void;
   err: (line: string) => void;
 }
@@ -59,7 +61,7 @@ export async function runGoalsCommand(
   try {
     if (sub === 'checks') {
       const { goal, draft } = readDraft(d.store, goalId);
-      const warnings = await checkWarnings(draft, d.dockerAvailable);
+      const warnings = await checkWarnings(draft, d);
       if (json) {
         d.out(
           JSON.stringify({ ok: true, goal: { id: goal.id, status: goal.status }, draft, warnings }),
@@ -67,7 +69,9 @@ export async function runGoalsCommand(
         return 0;
       }
       for (const l of formatChecks(goal, draft, warnings)) d.out(l);
-      d.out(`Approve with: ethos goals approve ${goalId} --sha ${draft.draftSha256.slice(0, 8)}`);
+      d.out(
+        `Approve with: ethos goals approve ${goalId} --rev ${draft.rev} --sha ${draft.draftSha256.slice(0, 8)}`,
+      );
       return 0;
     }
     if (sub === 'approve') {
@@ -75,12 +79,15 @@ export async function runGoalsCommand(
       if (!shaPrefix)
         throw usageError('approve needs --sha <prefix> (the sha `ethos goals checks` shows)');
       const revText = flagValue(rest, '--rev');
-      const rev = revText === undefined ? undefined : Number(revText);
-      if (rev !== undefined && !Number.isInteger(rev)) throw usageError('--rev must be an integer');
+      if (revText === undefined) {
+        throw usageError('approve needs --rev <n> (the draft rev `ethos goals checks` shows)');
+      }
+      const rev = Number(revText);
+      if (!Number.isInteger(rev) || rev < 1) throw usageError('--rev must be a positive integer');
       const lock = await approveShownDraft(d, {
         goalId,
         shaPrefix,
-        ...(rev !== undefined ? { rev } : {}),
+        rev,
         acknowledgeWeak: rest.includes('--ack-weak'),
       });
       d.out(json ? JSON.stringify({ ok: true, lock }) : lockedLine(lock));

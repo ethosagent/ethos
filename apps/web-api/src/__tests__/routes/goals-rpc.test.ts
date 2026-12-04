@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQLiteSessionStore } from '@ethosagent/session-sqlite';
 import { FsStorage } from '@ethosagent/storage-fs';
+import { ReviewServiceError } from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createWebApi, WebTokenRepository } from '../../index';
 import { InMemoryGoalStore, recordingExecutor } from '../../services/__tests__/in-memory-goals';
+import { GoalReviewWebService } from '../../services/goal-review.service';
 import type { GoalsBackend } from '../../services/goals.service';
 import {
   makeStubAgentLoop,
@@ -32,7 +34,7 @@ describe('goals RPC', () => {
     await rm(dataDir, { recursive: true, force: true });
   });
 
-  async function boot(goals?: GoalsBackend) {
+  async function boot(goals?: GoalsBackend, goalReview?: GoalReviewWebService) {
     const { app } = createWebApi({
       dataDir,
       sessionStore: sessions,
@@ -41,6 +43,7 @@ describe('goals RPC', () => {
       personalities: makeStubPersonalityRegistry(),
       chatDefaults: { model: 'claude-test', provider: 'anthropic' },
       ...(goals ? { goals } : {}),
+      ...(goalReview ? { goalReview } : {}),
     });
     const token = await new WebTokenRepository({ dataDir, storage: new FsStorage() }).getOrCreate();
     const exchange = await app.request(`/auth/exchange?t=${token}`, {
@@ -143,5 +146,64 @@ describe('goals RPC', () => {
     });
 
     expect((await call('ask', { id: goal.id, question: '' })).status).toBe(400);
+  });
+
+  // `rpc/goals.ts` is the one place a review refusal becomes an ORPCError: the code, the status and
+  // the machine-readable reason all reach the client.
+  describe('checks.* refusals over the wire', () => {
+    const review = (refusal: ReviewServiceError) =>
+      new GoalReviewWebService({
+        store: {
+          get: () => null,
+          latestDraft: () => null,
+          getLock: () => null,
+          saveDraft: () => {
+            throw new Error('unused');
+          },
+        },
+        review: {
+          approveDraft: async () => {
+            throw refusal;
+          },
+          rejectDraft: async () => {
+            throw refusal;
+          },
+        },
+        dockerAvailable: async () => true,
+        configuredDrivers: () => new Set(),
+      });
+    const sha = 'a'.repeat(64);
+
+    it.each([
+      ['weak_spec', 422, 'UNPROCESSABLE_CONTENT'],
+      ['forbidden', 403, 'FORBIDDEN'],
+      ['conflict', 409, 'CONFLICT'],
+    ] as const)('approve %s is %i %s with its reason', async (code, status, orpc) => {
+      const call = await boot(undefined, review(new ReviewServiceError(code, `refused ${code}`)));
+      const res = await call('checks/approve', { id: 'g1', rev: 1, draftSha256: sha });
+      expect(res.status).toBe(status);
+      const body = (await res.json()) as {
+        json: { code: string; message: string; data: { reason: string | null } };
+      };
+      expect(body.json.code).toBe(orpc);
+      expect(body.json.message).toBe(`refused ${code}`);
+      expect(body.json.data.reason).toBe(code);
+    });
+
+    it('a goal that does not exist is 404 NOT_FOUND', async () => {
+      const call = await boot(undefined, review(new ReviewServiceError('conflict', 'x')));
+      const res = await call('checks/get', { id: 'nope' });
+      expect(res.status).toBe(404);
+      const body = (await res.json()) as { json: { code: string } };
+      expect(body.json.code).toBe('NOT_FOUND');
+    });
+
+    it('is 503 NOT_CONFIGURED when the host composed no review service', async () => {
+      const call = await boot();
+      const res = await call('checks/get', { id: 'g1' });
+      expect(res.status).toBe(503);
+      const body = (await res.json()) as { json: { code: string } };
+      expect(body.json.code).toBe('NOT_CONFIGURED');
+    });
   });
 });

@@ -8,6 +8,7 @@ import {
 import { ReviewServiceError } from '@ethosagent/wiring';
 import {
   approveShownDraft,
+  checkWarnings,
   formatChecks,
   type GoalReviewCliPort,
   lockedLine,
@@ -39,6 +40,10 @@ export interface LoopGoals {
   verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock'>;
   /** The one `GoalReviewService`, composed by wiring (Task D4). Absent: `/goal approve` says so. */
   review?: GoalReviewCliPort;
+  /** Docker reachable now. Absent: `/goal checks` cannot warn that sandboxed checks are unverifiable. */
+  dockerAvailable?: () => Promise<boolean>;
+  /** Ids of checks that already pass on the untouched workspace; D4 supplies it. */
+  alreadyPassing?: (goalId: string) => readonly string[];
 }
 
 export interface GoalSlashDeps {
@@ -103,14 +108,19 @@ async function runGoalAsk(arg: string, deps: GoalSlashDeps): Promise<void> {
   out(`${c.yellow}No answer yet; \`/goal status\` to check later${c.reset}\n`);
 }
 
-/** `/goal checks <id>` and `/goal approve <id> <sha8>`: the chat face of `ethos goals`. */
+const APPROVE_USAGE = '/goal approve <id> <rev> <sha8>';
+
+/** `/goal checks <id>` and `/goal approve <id> <rev> <sha8>`: the chat face of `ethos goals`. */
 async function runGoalChecksSlash(sub: 'checks' | 'approve', parts: string[], deps: GoalSlashDeps) {
   const { goals, out, c } = deps;
   const goalId = parts[1];
-  const sha = parts[2];
-  if (!goalId || (sub === 'approve' && !sha)) {
+  const rev = Number(parts[2]);
+  const sha = parts[3];
+  const approveArgsOk =
+    Number.isInteger(rev) && rev >= 1 && sha !== undefined && /^[0-9a-f]{8,64}$/i.test(sha);
+  if (!goalId || (sub === 'approve' && !approveArgsOk)) {
     out(
-      `${c.yellow}Usage: /goal ${sub === 'checks' ? 'checks <id>' : 'approve <id> <sha8>'}${c.reset}\n`,
+      `${c.yellow}Usage: /goal ${sub === 'checks' ? 'checks <id>' : APPROVE_USAGE.slice(6)} (the sha is at least 8 hex characters)${c.reset}\n`,
     );
     return;
   }
@@ -127,22 +137,26 @@ async function runGoalChecksSlash(sub: 'checks' | 'approve', parts: string[], de
   try {
     if (sub === 'checks') {
       const { goal, draft } = readDraft(reader, goalId);
-      for (const l of formatChecks(goal, draft, [])) out(`${l}\n`);
+      const warnings = await checkWarnings(draft, {
+        dockerAvailable: goals.dockerAvailable ?? (async () => true),
+        ...(goals.alreadyPassing ? { alreadyPassing: goals.alreadyPassing } : {}),
+      });
+      for (const l of formatChecks(goal, draft, warnings)) out(`${l}\n`);
       out(
-        `${c.dim}Approve with: /goal approve ${goalId} ${draft.draftSha256.slice(0, 8)}${c.reset}\n`,
+        `${c.dim}Approve with: /goal approve ${goalId} ${draft.rev} ${draft.draftSha256.slice(0, 8)}${c.reset}\n`,
       );
       return;
     }
     if (!goals.review || !sha) return;
     const lock = await approveShownDraft(
       { store: reader, review: goals.review },
-      { goalId, shaPrefix: sha, acknowledgeWeak: false },
+      { goalId, shaPrefix: sha, rev, acknowledgeWeak: false },
     );
     out(`${c.green}${lockedLine(lock)}${c.reset}\n`);
   } catch (err) {
     if (!(err instanceof ReviewServiceError)) throw err;
     out(
-      `${c.yellow}${err.message}${err.code === 'weak_spec' ? ' (use `ethos goals approve <id> --sha <prefix> --ack-weak`)' : ''}${c.reset}\n`,
+      `${c.yellow}${err.message}${err.code === 'weak_spec' ? ' (use `ethos goals approve <id> --rev <n> --sha <prefix> --ack-weak`)' : ''}${c.reset}\n`,
     );
   }
 }
@@ -152,7 +166,10 @@ export const GOAL_EXECUTION_UNAVAILABLE =
   'Goal execution is not available in this session — nothing would run the goal.';
 
 /**
- * `/goal <text>` and `/goal cancel|resume|steer|ask <id> [message]`. Create and
+ * `/goal <text>` and `/goal cancel|resume|steer|ask|checks|approve <id> [message]`. Those six are
+ * reserved first words (limitation, nothing escapes them: there is no `/goal new` and no quoting), so
+ * goal text that begins with one of them cannot be created from chat; start it with another word, or
+ * create it on the web or `ethos goals`. Create and
  * resume check `canExecute()` first and refuse without touching the store, so
  * a goal is never left `running` with nothing executing it — the same rule as
  * apps/web-api `GoalsService.requireExecution`. Pinned by
@@ -162,7 +179,7 @@ export async function runGoalSlash(arg: string, deps: GoalSlashDeps): Promise<vo
   const { goals, out, c } = deps;
   if (!arg) {
     out(
-      `${c.dim}Usage: /goal [--quick] <description> | /goal cancel|resume|steer|ask|checks <id> [message] | /goal approve <id> <sha8>${c.reset}\n`,
+      `${c.dim}Usage: /goal [--quick] <description> | /goal cancel|resume|steer|ask|checks <id> [message] | /goal approve <id> <rev> <sha8>${c.reset}\n`,
     );
     return;
   }
@@ -225,8 +242,8 @@ export async function runGoalSlash(arg: string, deps: GoalSlashDeps): Promise<vo
     return;
   }
   // `--quick`: skip verification for this goal (`CreateGoalInput.verify: false`).
-  const quick = /^--quick\s+/.test(arg);
-  const text = quick ? arg.replace(/^--quick\s+/, '').trim() : arg;
+  const quick = /^--quick(?:\s+|$)/.test(arg);
+  const text = quick ? arg.replace(/^--quick(?:\s+|$)/, '').trim() : arg;
   if (!text) {
     out(`${c.yellow}Usage: /goal --quick <description>${c.reset}\n`);
     return;

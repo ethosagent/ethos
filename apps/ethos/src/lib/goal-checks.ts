@@ -1,16 +1,16 @@
 import {
   EthosError,
-  type ExecutableCheck,
   type Goal,
   type GoalCheckDraft,
   type GoalCheckLock,
   type GoalStore,
   type GoalVerificationStore,
-  type Matcher,
 } from '@ethosagent/types';
 import {
+  approvalWarnings,
   checkStrength,
   classifyTier,
+  describeCheck,
   type ReviewErrorCode,
   ReviewServiceError,
 } from '@ethosagent/wiring';
@@ -18,6 +18,10 @@ import {
 // What `ethos goals` and `/goal checks|approve` share: reading a goal's drafted checks, binding an
 // approval to the sha the person typed, and the exit code of each refusal. The decision itself is
 // `GoalReviewService` (extensions/goal-verifier), injected; nothing here locks or runs anything.
+//
+// Limitation (no enforcer): `approveShownDraft` always sends `operator: true`. That is right only
+// because `ethos goals` and `/goal approve` (runGoalSlash, called from chat.ts and tui-capabilities.ts)
+// are operator-local surfaces. `LoopGoals.review` must never be wired into a channel path (Task D4).
 
 /** The two review-service calls the CLI makes; `GoalReviewService` satisfies it structurally. */
 export interface GoalReviewCliPort {
@@ -59,89 +63,61 @@ export function goalChecksExitCode(code: ReviewErrorCode): number {
       return 4;
     case 'not_found':
       return 1;
-  }
-}
-
-export function describeMatcher(m: Matcher): string {
-  switch (m.op) {
-    case 'equals':
-      return `equals ${JSON.stringify(m.value)}${m.trim ? ' (trimmed)' : ''}`;
-    case 'contains':
-      return `contains ${JSON.stringify(m.value)}`;
-    case 'not_contains':
-      return `does not contain ${JSON.stringify(m.value)}`;
-    case 'regex':
-      return `matches /${m.pattern}/${m.flags ?? ''}`;
-    case 'json_equals':
-      return `${m.path} == ${JSON.stringify(m.value)}`;
-    case 'number':
-      return `number${m.path ? ` at ${m.path}` : ''} ${m.cmp} ${m.value}`;
-  }
-}
-
-function detailLines(c: ExecutableCheck): string[] {
-  switch (c.kind) {
-    case 'test':
-      return [c.run, `locks: ${c.lockFiles.join(', ') || 'none'}   report: ${c.report}`];
-    case 'command':
-      return [
-        c.run,
-        [
-          `exit ${c.expectExit ?? 0}`,
-          ...(c.stdout ? [`stdout ${describeMatcher(c.stdout)}`] : []),
-          ...(c.stderr ? [`stderr ${describeMatcher(c.stderr)}`] : []),
-          ...(c.network === 'egress' ? ['network: egress'] : []),
-        ].join('   '),
-      ];
-    case 'http':
-      return [
-        `${c.method} ${c.url}`,
-        `expect status ${[c.expectStatus].flat().join(' or ')}${c.body_match ? `   body ${describeMatcher(c.body_match)}` : ''}`,
-      ];
-    case 'sql':
-      return [`${c.driver}  ${c.query}`, `expect: ${describeMatcher(c.expect)}   dsn: ${c.dsn}`];
-    case 'file':
-      return [`${c.path} ${c.exists ? 'exists' : 'does not exist'}`];
+    default:
+      // A code added to goal-verifier without a case here must not become exit 0. Pinned by
+      // __tests__/goals-command.test.ts "an unknown review code is an error, never exit 0".
+      throw new EthosError({
+        code: 'INTERNAL',
+        cause: `unmapped review refusal "${String(code)}"`,
+        action: 'Add it to goalChecksExitCode (apps/ethos/src/lib/goal-checks.ts).',
+      });
   }
 }
 
 const GUTTER = ' '.repeat(29);
 
-/**
- * Warnings shown before approval. The same codes the web card shows (`GoalReviewWebService.get`,
- * apps/web-api): `weak_spec`, `docker_unavailable`.
- */
+/** A warning code (`approvalWarnings`, extensions/goal-verifier) as the sentence the person reads. */
+export function warningProse(code: string): string {
+  if (code === 'weak_spec') {
+    return 'This spec has no strong check; approving it needs --ack-weak (a weak check mostly proves a command exited).';
+  }
+  if (code === 'docker_unavailable') {
+    return 'Docker is not available: sandboxed checks cannot be verified, so this goal will end in needs review.';
+  }
+  if (code.startsWith('already_passing:')) {
+    return `Check ${code.slice('already_passing:'.length)} already passes before any work is done, so it cannot show the goal was achieved.`;
+  }
+  return code;
+}
+
+/** Warning codes for a draft: `approvalWarnings` with this surface's docker probe. */
 export async function checkWarnings(
   draft: GoalCheckDraft,
-  dockerAvailable: () => Promise<boolean>,
+  d: {
+    dockerAvailable: () => Promise<boolean>;
+    alreadyPassing?: (goalId: string) => readonly string[];
+  },
 ): Promise<string[]> {
-  const out: string[] = [];
-  if (!draft.spec.checks.some((c) => checkStrength(c) === 'strong')) {
-    out.push(
-      'This spec has no strong check; approving it needs --ack-weak (a weak check mostly proves a command exited).',
-    );
-  }
-  if (draft.spec.checks.some((c) => c.kind !== 'http') && !(await dockerAvailable())) {
-    out.push(
-      'Docker is not available: sandboxed checks cannot be verified, so this goal will end in needs review.',
-    );
-  }
-  return out;
+  return approvalWarnings({
+    draft,
+    dockerAvailable: await d.dockerAvailable(),
+    alreadyPassing: d.alreadyPassing?.(draft.goalId) ?? [],
+  });
 }
 
 export function formatChecks(
   goal: Goal,
   draft: GoalCheckDraft,
-  warnings: readonly string[],
+  warningCodes: readonly string[],
 ): string[] {
   const tier = classifyTier(draft.spec);
   const sha = draft.draftSha256;
   const lines = [
     `Goal ${goal.id}  "${goal.title}"   status: ${goal.status}   tier: ${tier}   draft rev ${draft.rev}  sha ${sha.slice(0, 4)}…${sha.slice(-2)}`,
-    ...warnings.map((w) => `  ! ${w}`),
+    ...warningCodes.map((w) => `  ! ${warningProse(w)}`),
   ];
   draft.spec.checks.forEach((c, i) => {
-    const [first = '', ...rest] = detailLines(c);
+    const [first = '', ...rest] = describeCheck(c);
     lines.push(`  ${i + 1} ${c.id.padEnd(16)} ${c.kind.padEnd(7)} ${first}`);
     for (const l of rest) lines.push(`${GUTTER}${l}`);
     lines.push(
@@ -169,26 +145,31 @@ export function readDraft(
   return { goal, draft };
 }
 
-const SHA_PREFIX = /^[0-9a-f]{4,64}$/;
+const SHA_PREFIX = /^[0-9a-f]{8,64}$/;
 
 /**
- * Approve the draft whose hash starts with `shaPrefix` (and whose rev is `rev`, when given). A prefix
- * that does not match the latest draft is `conflict`: the approver saw something that has since changed.
- * The review service then compares the FULL hash again (`GoalReviewService.approveDraft`).
+ * Approve the latest draft, but only if the person names it: `rev` must be the latest rev and
+ * `shaPrefix` (at least 8 hex characters, any case) must be a prefix of that draft's FULL hash.
+ * Either mismatch is `conflict`: the approver saw something that has since changed. Enforced here
+ * and pinned by __tests__/goals-command.test.ts "binds to the shown rev and hash". Past this point the
+ * service receives the store's own rev and full hash, so `GoalReviewService.approveDraft`'s comparison
+ * is against the store, not against what the person typed; this function is the only binding on CLI
+ * and slash. (The web card sends the full hash it displayed, which the service does compare.)
  */
 export async function approveShownDraft(
   d: { store: GoalChecksReader; review: GoalReviewCliPort },
-  i: { goalId: string; shaPrefix: string; rev?: number; acknowledgeWeak: boolean },
+  i: { goalId: string; shaPrefix: string; rev: number; acknowledgeWeak: boolean },
 ): Promise<GoalCheckLock> {
-  if (!SHA_PREFIX.test(i.shaPrefix)) {
+  const prefix = i.shaPrefix.toLowerCase();
+  if (!SHA_PREFIX.test(prefix)) {
     throw new EthosError({
       code: 'INVALID_INPUT',
       cause: `"${i.shaPrefix}" is not a draft hash prefix`,
-      action: 'Pass at least 4 hex characters of the sha shown by `ethos goals checks <id>`.',
+      action: 'Pass at least 8 hex characters of the sha shown by `ethos goals checks <id>`.',
     });
   }
   const { draft } = readDraft(d.store, i.goalId);
-  if ((i.rev !== undefined && i.rev !== draft.rev) || !draft.draftSha256.startsWith(i.shaPrefix)) {
+  if (i.rev !== draft.rev || !draft.draftSha256.startsWith(prefix)) {
     throw new ReviewServiceError(
       'conflict',
       `the checks changed: latest is rev ${draft.rev} sha ${draft.draftSha256.slice(0, 8)}; review them again with \`ethos goals checks ${i.goalId}\``,

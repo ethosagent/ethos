@@ -1,4 +1,5 @@
 export { canonicalJson, sha256Hex } from './canonical';
+export { approvalWarnings, describeCheck } from './describe';
 export type {
   EvidenceBlobStore,
   EvidencePutInput,

@@ -467,8 +467,10 @@ const GoalChecksGetOutput = z.object({
   draft: GoalCheckDraftSchema.nullable(),
   lock: GoalCheckLockSchema.nullable(),
   tier: ApprovalTierSchema,
-  /** `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`. */
+  /** `approvalWarnings` codes: `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`. */
   warnings: z.array(z.string()),
+  /** `describeCheck` lines of each check in the latest draft, keyed by check id. */
+  facts: z.record(z.string(), z.array(z.string())),
   /** Per-check strength of the latest draft (`checkStrength`, goal-verifier), keyed by check id. */
   strengths: z.record(z.string(), z.enum(['strong', 'weak'])),
 });

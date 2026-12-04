@@ -132,6 +132,33 @@ describe('GoalReviewWebService error mapping', () => {
     );
   });
 
+  it('a code the table does not know fails closed as a 500, never a success', async () => {
+    const { svc } = setup({
+      review: {
+        approveDraft: async () => {
+          throw new ReviewServiceError('brand_new_code' as never, 'x');
+        },
+      },
+    });
+    const err = await svc
+      .approve({ id: 'g1', rev: 1, draftSha256: draftOf(spec(STRONG)).draftSha256 })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GoalReviewApiError);
+    expect(err).toMatchObject({ status: 500, orpcCode: 'INTERNAL_SERVER_ERROR' });
+  });
+
+  it('the not-found and edit-refusal paths read the same table', async () => {
+    const { svc } = setup({ status: 'running' });
+    await expect(svc.get('nope')).rejects.toMatchObject({
+      status: REVIEW_ERROR_HTTP.not_found.status,
+      orpcCode: REVIEW_ERROR_HTTP.not_found.orpcCode,
+    });
+    await expect(svc.edit({ id: 'g1', spec: spec(STRONG) })).rejects.toMatchObject({
+      status: REVIEW_ERROR_HTTP.bad_state.status,
+      orpcCode: REVIEW_ERROR_HTTP.bad_state.orpcCode,
+    });
+  });
+
   it('an unexpected error is not swallowed', async () => {
     const { svc } = setup({
       review: {
@@ -177,6 +204,25 @@ describe('GoalReviewWebService.get warnings', () => {
     expect(out.warnings).toEqual(['weak_spec', 'docker_unavailable', 'already_passing:w1']);
   });
 
+  it('returns the renderer lines of every check, secret references unresolved', async () => {
+    const t2: ExecutableCheck = {
+      id: 'x1',
+      kind: 'command',
+      description: 'd',
+      run: 'node check.js',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference
+      env: { TOKEN: '${secrets:PROD_TOKEN}' },
+      timeoutSec: 900,
+    };
+    const { svc } = setup({ draft: draftOf(spec(t2, HTTP)) });
+    const { facts } = await svc.get('g1');
+    expect(facts.x1).toContain('node check.js');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference
+    expect(facts.x1).toContain('env TOKEN=${secrets:PROD_TOKEN}');
+    expect(facts.x1).toContain('timeout 900s');
+    expect(facts.h1?.[0]).toBe('GET https://example.com/health');
+  });
+
   it('is quiet for a strong spec with docker', async () => {
     const { svc } = setup();
     expect((await svc.get('g1')).warnings).toEqual([]);
@@ -196,6 +242,7 @@ describe('GoalReviewWebService.get warnings', () => {
       lock: null,
       tier: 'T0',
       strengths: {},
+      facts: {},
       warnings: [],
     });
   });

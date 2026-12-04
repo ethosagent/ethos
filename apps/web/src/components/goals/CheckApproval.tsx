@@ -8,10 +8,8 @@ import { type CSSProperties, type ReactNode, useState } from 'react';
 
 // The approval screen for a goal's drafted checks. Stacked rows, not Card primitives (DESIGN.md
 // "Cards earn existence"): a hairline between rows, mono for anything the runner will execute.
-// It is presentational; `GoalDetail` supplies the data and the mutations.
-
-type ExecutableCheckWire = VerifierSpecWire['checks'][number];
-type MatcherWire = Extract<ExecutableCheckWire, { kind: 'sql' }>['expect'];
+// It is presentational; `GoalDetail` supplies the data and the mutations. What each check says comes
+// from the server (`describeCheck`, goal-verifier), so the card cannot show less than the CLI does.
 
 export interface CheckApprovalProps {
   draft: GoalCheckDraftWire;
@@ -19,10 +17,12 @@ export interface CheckApprovalProps {
   /** `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`. */
   warnings: readonly string[];
   strengths: Readonly<Record<string, 'strong' | 'weak'>>;
+  /** `describeCheck` lines per check id, from the server (`goals.checks.get`); rendered as given. */
+  facts: Readonly<Record<string, readonly string[]>>;
   busy: boolean;
   onApprove(a: { rev: number; draftSha256: string; acknowledgeWeak: boolean }): void;
   onEdit(spec: VerifierSpecWire): void;
-  onReject(a: { runUnverified: boolean }): void;
+  onReject(a: { runUnverified: boolean; reason: string }): void;
 }
 
 const MONO = "'Geist Mono', monospace";
@@ -32,59 +32,6 @@ const TIER_TITLE: Record<CheckApprovalProps['tier'], string> = {
   T1: 'T1: a check reaches the network or runs a command',
   T2: 'T2: a check reads private data (SQL or private network); only an operator may approve',
 };
-
-export function describeMatcher(m: MatcherWire): string {
-  switch (m.op) {
-    case 'equals':
-      return `equals ${JSON.stringify(m.value)}${m.trim ? ' (trimmed)' : ''}`;
-    case 'contains':
-      return `contains ${JSON.stringify(m.value)}`;
-    case 'not_contains':
-      return `does not contain ${JSON.stringify(m.value)}`;
-    case 'regex':
-      return `matches /${m.pattern}/${m.flags ?? ''}`;
-    case 'json_equals':
-      return `${m.path} == ${JSON.stringify(m.value)}`;
-    case 'number':
-      return `number${m.path ? ` at ${m.path}` : ''} ${m.cmp} ${m.value}`;
-  }
-}
-
-/** The exact thing the runner will execute or call, one line per fact. */
-export function checkLines(c: ExecutableCheckWire): string[] {
-  switch (c.kind) {
-    case 'test':
-      return [
-        c.run,
-        `locks: ${c.lockFiles.join(', ') || 'none'}   report: ${c.report}`,
-        ...(c.requiredTests?.length ? [`requires: ${c.requiredTests.join(', ')}`] : []),
-      ];
-    case 'command': {
-      const facts = [
-        `exit ${c.expectExit ?? 0}`,
-        ...(c.stdout ? [`stdout ${describeMatcher(c.stdout)}`] : []),
-        ...(c.stderr ? [`stderr ${describeMatcher(c.stderr)}`] : []),
-        ...(c.network === 'egress' ? ['network: egress'] : []),
-        ...(c.workspace === 'readonly' ? ['workspace: readonly'] : []),
-      ];
-      return [c.run, facts.join('   ')];
-    }
-    case 'http':
-      return [
-        `${c.method} ${c.url}`,
-        `expect status ${[c.expectStatus].flat().join(' or ')}${
-          c.body_match ? `   body ${describeMatcher(c.body_match)}` : ''
-        }${c.allowPrivateNetwork ? '   private network allowed' : ''}`,
-      ];
-    case 'sql':
-      return [`${c.driver}  ${c.query}`, `expect: ${describeMatcher(c.expect)}   dsn: ${c.dsn}`];
-    case 'file':
-      return [
-        `${c.path} ${c.exists ? 'exists' : 'does not exist'}`,
-        ...(c.content ? [`content ${describeMatcher(c.content)}`] : []),
-      ];
-  }
-}
 
 function warningText(w: string): string {
   if (w === 'docker_unavailable') {
@@ -173,8 +120,33 @@ function Row({
   );
 }
 
+/**
+ * Keyed by the draft's hash: a new revision remounts the card, so an acknowledgement ticked, an
+ * editor opened or a cancel prompt for one rev never carries over to the next. Pinned by
+ * __tests__/check-approval.test.ts "a new revision resets the acknowledgement and the editor".
+ */
 export function CheckApproval(p: CheckApprovalProps): ReactNode {
+  return <CheckApprovalCard key={p.draft.draftSha256} {...p} />;
+}
+
+/** Shown in place of the card when an awaiting goal's checks cannot be read or no draft exists. */
+export function ChecksUnavailable({ message }: { message: string | null }): ReactNode {
+  return (
+    <div
+      data-testid="checks-unavailable"
+      style={{ padding: '16px 32px 0 32px', fontSize: 13, color: 'var(--text-secondary)' }}
+    >
+      {message
+        ? `The drafted checks could not be loaded: ${message}`
+        : 'No drafted checks yet. They appear here when the agent proposes them.'}
+    </div>
+  );
+}
+
+function CheckApprovalCard(p: CheckApprovalProps): ReactNode {
   const { draft, warnings } = p;
+  const [reason, setReason] = useState('');
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [ack, setAck] = useState(false);
   const [editing, setEditing] = useState(false);
   const [json, setJson] = useState(() => JSON.stringify(draft.spec, null, 2));
@@ -267,7 +239,7 @@ export function CheckApproval(p: CheckApprovalProps): ReactNode {
                 tag={String(i + 1)}
                 title={c.id}
                 description={c.description}
-                lines={checkLines(c)}
+                lines={[...(p.facts[c.id] ?? [])]}
                 chips={
                   <>
                     <Chip tone="var(--text-secondary)">{c.kind}</Chip>
@@ -279,13 +251,6 @@ export function CheckApproval(p: CheckApprovalProps): ReactNode {
                     </Chip>
                     {c.baseline && c.baseline !== 'any' && (
                       <Chip tone="var(--text-secondary)">{c.baseline}</Chip>
-                    )}
-                    {c.timeoutSec !== undefined && (
-                      <span
-                        style={{ fontFamily: MONO, fontSize: 11, color: 'var(--text-tertiary)' }}
-                      >
-                        {c.timeoutSec}s
-                      </span>
                     )}
                   </>
                 }
@@ -326,6 +291,27 @@ export function CheckApproval(p: CheckApprovalProps): ReactNode {
       )}
 
       {!editing && (
+        <input
+          data-testid="reject-reason"
+          aria-label="Reason for rejecting the checks"
+          type="text"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="Reason for rejecting (optional)"
+          style={{
+            width: '100%',
+            marginTop: 8,
+            fontSize: 13,
+            padding: '4px 8px',
+            background: 'var(--bg-secondary)',
+            color: 'var(--text-primary)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 4,
+          }}
+        />
+      )}
+
+      {!editing && (
         <div style={{ display: 'flex', gap: 8, padding: '12px 0', flexWrap: 'wrap' }}>
           <Button
             size="small"
@@ -347,18 +333,30 @@ export function CheckApproval(p: CheckApprovalProps): ReactNode {
           <Button
             size="small"
             disabled={p.busy}
-            onClick={() => p.onReject({ runUnverified: true })}
+            onClick={() => p.onReject({ runUnverified: true, reason })}
           >
             Run unverified
           </Button>
-          <Button
-            size="small"
-            danger
-            disabled={p.busy}
-            onClick={() => p.onReject({ runUnverified: false })}
-          >
-            Cancel goal
-          </Button>
+          {confirmCancel ? (
+            <>
+              <Button
+                size="small"
+                danger
+                type="primary"
+                disabled={p.busy}
+                onClick={() => p.onReject({ runUnverified: false, reason })}
+              >
+                Yes, cancel goal
+              </Button>
+              <Button size="small" onClick={() => setConfirmCancel(false)}>
+                Keep goal
+              </Button>
+            </>
+          ) : (
+            <Button size="small" danger disabled={p.busy} onClick={() => setConfirmCancel(true)}>
+              Cancel goal
+            </Button>
+          )}
         </div>
       )}
     </div>

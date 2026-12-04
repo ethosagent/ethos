@@ -8,8 +8,10 @@ import type {
   VerifierSpec,
 } from '@ethosagent/types';
 import {
+  approvalWarnings,
   canonicalJson,
   checkStrength,
+  describeCheck,
   evaluateApproval,
   type ReviewErrorCode,
   ReviewServiceError,
@@ -32,10 +34,14 @@ import {
 //   - an edit cannot reach a parked-and-locked or running goal .......... `edit` checks status and lock
 //       first; pinned by "refuses once the goal is not parked, and once it is locked".
 //
+//   - `operator: true` is safe because no bearer key reaches `goals.*` (the namespace is not in
+//       `SCOPE_MAP`, so middleware/dual-auth.ts fails closed); pinned by dual-auth-scope.test.ts
+//       "goals.checks.approve is not reachable with any bearer key".
+//   - an unknown review code is a 500, never a success ............... `refusal`; pinned by
+//       "a code the table does not know fails closed".
+//
 // Limitations (no enforcer):
-//   - `operator: true` is hard-coded because the goals namespace is not in `SCOPE_MAP`
-//     (middleware/dual-auth.ts), so a bearer key is refused as an experimental namespace; no
-//     goals-specific test pins that.
+//   - `get`'s `alreadyPassing` is empty until D4 supplies it.
 
 /** Wire status for each review-service refusal. The single place a `ReviewErrorCode` becomes HTTP. */
 export const REVIEW_ERROR_HTTP: Record<
@@ -52,6 +58,7 @@ export const REVIEW_ERROR_HTTP: Record<
 };
 
 export type ReviewOrpcCode =
+  | 'INTERNAL_SERVER_ERROR'
   | 'CONFLICT'
   | 'FORBIDDEN'
   | 'UNPROCESSABLE_CONTENT'
@@ -110,8 +117,16 @@ export interface ChecksView {
   tier: ApprovalTier;
   /** Strength of each check in `draft`, by id. */
   strengths: Record<string, 'strong' | 'weak'>;
-  /** `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`. */
+  /** `approvalWarnings` codes: `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`. */
   warnings: string[];
+  /** `describeCheck` lines of each check in `draft`, by id: what the card shows the approver. */
+  facts: Record<string, string[]>;
+}
+
+/** A review refusal as its wire error, read from `REVIEW_ERROR_HTTP`; a code the table lacks is a 500. */
+function refusal(code: ReviewErrorCode, message: string): GoalReviewApiError {
+  const http = REVIEW_ERROR_HTTP[code] ?? { orpcCode: 'INTERNAL_SERVER_ERROR', status: 500 };
+  return new GoalReviewApiError(http.orpcCode, http.status, message, code);
 }
 
 const WEB_ACTOR = 'web';
@@ -121,7 +136,7 @@ export class GoalReviewWebService {
 
   private goal(id: string): Goal {
     const goal = this.deps.store.get(id);
-    if (!goal) throw new GoalReviewApiError('NOT_FOUND', 404, `goal ${id} not found`, 'not_found');
+    if (!goal) throw refusal('not_found', `goal ${id} not found`);
     return goal;
   }
 
@@ -131,8 +146,7 @@ export class GoalReviewWebService {
       return await run();
     } catch (err) {
       if (err instanceof ReviewServiceError) {
-        const http = REVIEW_ERROR_HTTP[err.code];
-        throw new GoalReviewApiError(http.orpcCode, http.status, err.message, err.code);
+        throw refusal(err.code, err.message);
       }
       throw err;
     }
@@ -142,19 +156,25 @@ export class GoalReviewWebService {
     this.goal(id);
     const draft = this.deps.store.latestDraft(id);
     const lock = this.deps.store.getLock(id);
-    if (!draft) return { draft: null, lock, tier: lock?.tier ?? 'T0', strengths: {}, warnings: [] };
-    const evaluation = evaluateApproval(draft, 'never');
-    const warnings: string[] = [];
-    if (!evaluation.strong) warnings.push('weak_spec');
-    // Every kind but `http` runs in a container (`http` runs on the host through `safeFetch`).
-    if (draft.spec.checks.some((c) => c.kind !== 'http') && !(await this.deps.dockerAvailable())) {
-      warnings.push('docker_unavailable');
+    if (!draft) {
+      return {
+        draft: null,
+        lock,
+        tier: lock?.tier ?? 'T0',
+        strengths: {},
+        warnings: [],
+        facts: {},
+      };
     }
-    for (const checkId of this.deps.alreadyPassing?.(id) ?? []) {
-      warnings.push(`already_passing:${checkId}`);
-    }
+    const warnings = approvalWarnings({
+      draft,
+      dockerAvailable: await this.deps.dockerAvailable(),
+      alreadyPassing: this.deps.alreadyPassing?.(id) ?? [],
+    });
     const strengths = Object.fromEntries(draft.spec.checks.map((c) => [c.id, checkStrength(c)]));
-    return { draft, lock, tier: lock?.tier ?? evaluation.tier, strengths, warnings };
+    const facts = Object.fromEntries(draft.spec.checks.map((c) => [c.id, describeCheck(c)]));
+    const tier = lock?.tier ?? evaluateApproval(draft, 'never').tier;
+    return { draft, lock, tier, strengths, warnings, facts };
   }
 
   async approve(i: {
@@ -182,11 +202,9 @@ export class GoalReviewWebService {
     const { store } = this.deps;
     const goal = this.goal(i.id);
     if (goal.status !== 'awaiting_approval' || store.getLock(i.id)) {
-      throw new GoalReviewApiError(
-        'CONFLICT',
-        409,
-        `goal ${i.id} is ${goal.status}${store.getLock(i.id) ? ' and its checks are locked' : ''}; its checks can no longer be edited`,
+      throw refusal(
         'bad_state',
+        `goal ${i.id} is ${goal.status}${store.getLock(i.id) ? ' and its checks are locked' : ''}; its checks can no longer be edited`,
       );
     }
     const checked = validateCheckSpec(i.spec, { configuredDrivers: this.deps.configuredDrivers() });

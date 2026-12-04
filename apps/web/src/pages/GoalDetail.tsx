@@ -1,7 +1,7 @@
 import { Button, Input, Spin, Tabs, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { CheckApproval } from '../components/goals/CheckApproval';
+import { CheckApproval, ChecksUnavailable } from '../components/goals/CheckApproval';
 import { ExecutionGraph } from '../components/goals/ExecutionGraph';
 import { GoalChecks } from '../components/goals/GoalChecks';
 import { GoalOutputModal } from '../components/goals/GoalOutputModal';
@@ -325,12 +325,25 @@ export function GoalDetail() {
             tier={checksQuery.data.tier}
             warnings={checksQuery.data.warnings}
             strengths={checksQuery.data.strengths}
+            facts={checksQuery.data.facts}
             busy={approveChecks.isPending || editChecks.isPending || rejectChecks.isPending}
             onApprove={(a) => approveChecks.mutate(a)}
             onEdit={(spec) => editChecks.mutate(spec)}
             onReject={(a) => rejectChecks.mutate(a)}
           />
         )}
+        {awaitingApproval &&
+          (checksQuery.isError || (checksQuery.data && !checksQuery.data.draft)) && (
+            <ChecksUnavailable
+              message={
+                checksQuery.isError
+                  ? checksQuery.error instanceof Error
+                    ? checksQuery.error.message
+                    : String(checksQuery.error)
+                  : null
+              }
+            />
+          )}
         {hasSandbox && (
           <Tabs
             size="small"

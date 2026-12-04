@@ -7,8 +7,8 @@ import {
   type VerifierSpec,
 } from '@ethosagent/types';
 import { canonicalJson, ReviewServiceError, sha256Hex } from '@ethosagent/wiring';
-import { describe, expect, it, vi } from 'vitest';
-import { type GoalsCommandDeps, runGoalsCommand } from '../commands/goals';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type GoalsCommandDeps, runGoals, runGoalsCommand } from '../commands/goals';
 import { goalChecksExitCode } from '../lib/goal-checks';
 
 const TEST_CHECK: ExecutableCheck = {
@@ -75,6 +75,7 @@ function setup(opts?: {
   approve?: () => Promise<GoalCheckLock>;
   reject?: () => Promise<Goal>;
   docker?: boolean;
+  alreadyPassing?: readonly string[];
 }) {
   const draft =
     opts?.draft === undefined ? draftOf(spec(TEST_CHECK, SQL_CHECK, FILE_CHECK)) : opts.draft;
@@ -98,6 +99,7 @@ function setup(opts?: {
     },
     review: { approveDraft, rejectDraft },
     dockerAvailable: async () => opts?.docker ?? true,
+    ...(opts?.alreadyPassing ? { alreadyPassing: () => opts.alreadyPassing ?? [] } : {}),
     out: (l) => lines.push(l),
     err: (l) => errs.push(l),
   };
@@ -126,6 +128,115 @@ describe('ethos goals checks', () => {
     expect(text).toMatch(/rollback-file[\s\S]*weak/);
   });
 
+  // One test per T2 trigger (classifyTier): the approver must see it in the CLI output.
+  describe('shows every field that makes a check T2', () => {
+    const render = async (c: ExecutableCheck) => {
+      const s = setup({ draft: draftOf(spec(c)) });
+      await runGoalsCommand(['checks', 'g_01'], s.deps);
+      return s.lines.join('\n');
+    };
+
+    it('command env secret reference', async () => {
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference
+      const t = await render({
+        id: 'c',
+        kind: 'command',
+        description: 'd',
+        run: 'node x.js',
+        env: { TOKEN: '${secrets:PROD_TOKEN}' },
+      });
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference
+      expect(t).toContain('env TOKEN=${secrets:PROD_TOKEN}');
+    });
+
+    it('http headers, body and private network', async () => {
+      const t = await render({
+        id: 'h',
+        kind: 'http',
+        description: 'd',
+        method: 'POST',
+        url: 'http://10.0.0.5/x',
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference
+        headers: { Authorization: '${secrets:API}' },
+        body: '{"a":1}',
+        expectStatus: 200,
+        allowPrivateNetwork: true,
+      });
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference
+      expect(t).toContain('header Authorization: ${secrets:API}');
+      expect(t).toContain('body {"a":1}');
+      expect(t).toContain('private network allowed');
+    });
+
+    it('timeout and read-only workspace', async () => {
+      const t = await render({
+        id: 'c',
+        kind: 'command',
+        description: 'd',
+        run: 'x',
+        timeoutSec: 900,
+        workspace: 'readonly',
+      });
+      expect(t).toContain('timeout 900s');
+      expect(t).toContain('workspace: readonly');
+    });
+
+    it('required tests and file content', async () => {
+      const t1 = await render({
+        ...TEST_CHECK,
+        requiredTests: ['adds the column'],
+      } as ExecutableCheck);
+      expect(t1).toContain('requires: adds the column');
+      const t2 = await render({
+        ...FILE_CHECK,
+        content: { op: 'contains', value: 'DROP' },
+      } as ExecutableCheck);
+      expect(t2).toContain('content contains "DROP"');
+    });
+  });
+
+  describe('warnings', () => {
+    it('a spec with no strong check warns and says --ack-weak is needed', async () => {
+      const { deps, lines } = setup({ draft: draftOf(spec(FILE_CHECK)) });
+      await runGoalsCommand(['checks', 'g_01'], deps);
+      expect(lines.join('\n')).toContain('--ack-weak');
+    });
+
+    it('a strong spec does not warn about weakness', async () => {
+      const { deps, lines } = setup();
+      await runGoalsCommand(['checks', 'g_01'], deps);
+      expect(lines.join('\n')).not.toContain('--ack-weak');
+    });
+
+    it('an http-only spec does not warn about docker', async () => {
+      const http: ExecutableCheck = {
+        id: 'h',
+        kind: 'http',
+        description: 'd',
+        method: 'GET',
+        url: 'https://x.test/h',
+        expectStatus: 200,
+        body_match: { op: 'contains', value: 'ok' },
+      };
+      const { deps, lines } = setup({ draft: draftOf(spec(http)), docker: false });
+      await runGoalsCommand(['checks', 'g_01'], deps);
+      expect(lines.join('\n')).not.toContain('Docker');
+    });
+
+    it('a check that already passes is named', async () => {
+      const { deps, lines } = setup({ alreadyPassing: ['rollback-file'] });
+      await runGoalsCommand(['checks', 'g_01'], deps);
+      expect(lines.join('\n')).toMatch(/rollback-file.*already passes/);
+    });
+
+    it('--json carries warning codes, not prose', async () => {
+      const { deps, lines } = setup({ docker: false, alreadyPassing: ['rollback-file'] });
+      await runGoalsCommand(['checks', 'g_01', '--json'], deps);
+      const out = JSON.parse(lines[0] ?? '{}') as { warnings: string[] };
+      expect(out.warnings).toEqual(['docker_unavailable', 'already_passing:rollback-file']);
+    });
+  });
+
   it('warns up front when docker is unavailable', async () => {
     const { deps, lines } = setup({ docker: false });
     await runGoalsCommand(['checks', 'g_01'], deps);
@@ -149,7 +260,7 @@ describe('ethos goals checks', () => {
 describe('ethos goals approve exit codes', () => {
   const approve = (extra: string[] = [], over?: Parameters<typeof setup>[0]) => {
     const s = setup(over);
-    const sha = (s.draft?.draftSha256 ?? '').slice(0, 4);
+    const sha = (s.draft?.draftSha256 ?? '').slice(0, 8);
     return {
       ...s,
       run: () => runGoalsCommand(['approve', 'g_01', '--rev', '2', '--sha', sha, ...extra], s.deps),
@@ -205,9 +316,9 @@ describe('ethos goals approve exit codes', () => {
 
   it('a stale sha or rev is exit 2 and the service is never asked', async () => {
     const s = setup();
-    expect(await runGoalsCommand(['approve', 'g_01', '--rev', '2', '--sha', 'dead'], s.deps)).toBe(
-      2,
-    );
+    expect(
+      await runGoalsCommand(['approve', 'g_01', '--rev', '2', '--sha', 'deadbeef'], s.deps),
+    ).toBe(2);
     expect(
       await runGoalsCommand(
         ['approve', 'g_01', '--rev', '1', '--sha', (s.draft?.draftSha256 ?? '').slice(0, 8)],
@@ -226,6 +337,91 @@ describe('ethos goals approve exit codes', () => {
     await expect(runGoalsCommand(['approve', 'g_01', '--sha', 'ab'], s.deps)).rejects.toMatchObject(
       { code: 'INVALID_INPUT' },
     );
+  });
+
+  // P16: approval binds to rev AND at least 8 hex of the full hash (goal-checks.ts approveShownDraft).
+  describe('binds to the shown rev and hash', () => {
+    const full = () => setup().draft?.draftSha256 ?? '';
+
+    it('--rev is required', async () => {
+      const s = setup();
+      await expect(
+        runGoalsCommand(['approve', 'g_01', '--sha', full().slice(0, 8)], s.deps),
+      ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      expect(s.approveDraft).not.toHaveBeenCalled();
+    });
+
+    it('a prefix shorter than 8 is refused even when it matches', async () => {
+      const s = setup();
+      await expect(
+        runGoalsCommand(['approve', 'g_01', '--rev', '2', '--sha', full().slice(0, 7)], s.deps),
+      ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      expect(s.approveDraft).not.toHaveBeenCalled();
+    });
+
+    it('4 matching characters followed by different ones is a conflict', async () => {
+      const s = setup();
+      const forged = `${full().slice(0, 4)}${full().slice(4, 8) === 'ffff' ? '0000' : 'ffff'}`;
+      expect(
+        await runGoalsCommand(['approve', 'g_01', '--rev', '2', '--sha', forged], s.deps),
+      ).toBe(2);
+      expect(s.approveDraft).not.toHaveBeenCalled();
+    });
+
+    it('a substring from the middle of the hash is not a prefix', async () => {
+      const s = setup();
+      expect(
+        await runGoalsCommand(
+          ['approve', 'g_01', '--rev', '2', '--sha', full().slice(2, 10)],
+          s.deps,
+        ),
+      ).toBe(2);
+      expect(s.approveDraft).not.toHaveBeenCalled();
+    });
+
+    it('an uppercase prefix is accepted', async () => {
+      const s = setup();
+      expect(
+        await runGoalsCommand(
+          ['approve', 'g_01', '--rev', '2', '--sha', full().slice(0, 12).toUpperCase()],
+          s.deps,
+        ),
+      ).toBe(0);
+      expect(s.approveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({ rev: 2, draftSha256: full() }),
+      );
+    });
+
+    it('the printed hint carries --rev and an 8-character sha', async () => {
+      const s = setup();
+      await runGoalsCommand(['checks', 'g_01'], s.deps);
+      expect(s.lines.join('\n')).toContain(
+        `ethos goals approve g_01 --rev 2 --sha ${full().slice(0, 8)}`,
+      );
+    });
+  });
+});
+
+describe('exit codes fail closed', () => {
+  afterEach(() => {
+    process.exitCode = undefined;
+  });
+
+  it('an unknown review code is an error, never exit 0', () => {
+    expect(() => goalChecksExitCode('brand_new_code' as never)).toThrow(EthosError);
+  });
+
+  it('runGoals sets the process exit code of a refusal', async () => {
+    const s = setup({
+      approve: async () => {
+        throw new ReviewServiceError('forbidden', 'T2 needs an operator');
+      },
+    });
+    await runGoals(
+      ['approve', 'g_01', '--rev', '2', '--sha', (s.draft?.draftSha256 ?? '').slice(0, 8)],
+      async () => s.deps,
+    );
+    expect(process.exitCode).toBe(3);
   });
 });
 

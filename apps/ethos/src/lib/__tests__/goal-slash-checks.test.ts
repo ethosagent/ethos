@@ -67,10 +67,51 @@ describe('/goal --quick, checks and approve', () => {
     await runGoalSlash(`checks ${goal.id}`, { goals, personalityId: 'p', out, c });
     expect(printed).toContain('pnpm build');
     expect(printed).toContain('strong');
-    expect(printed).toContain('/goal approve');
+    expect(printed).toContain(
+      `/goal approve ${goal.id} 1 ${sha256Hex(canonicalJson(spec)).slice(0, 8)}`,
+    );
   });
 
-  it('approve binds to the sha8 and reports a refusal in words', async () => {
+  it('checks shows the same warnings as the CLI', async () => {
+    const goal = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'g',
+    });
+    const weak: VerifierSpec = {
+      ...spec,
+      checks: [{ id: 'f', kind: 'file', description: 'd', path: 'a', exists: true }],
+    };
+    store.saveDraft({
+      goalId: goal.id,
+      spec: weak,
+      draftSha256: sha256Hex(canonicalJson(weak)),
+      draftedBy: 'agent',
+      notes: null,
+    });
+    const goals: LoopGoals = {
+      store,
+      executor: executor(),
+      verification: store,
+      dockerAvailable: async () => false,
+      alreadyPassing: () => ['f'],
+    };
+    await runGoalSlash(`checks ${goal.id}`, { goals, personalityId: 'p', out, c });
+    expect(printed).toContain('no strong check');
+    expect(printed).toContain('Docker is not available');
+    expect(printed).toContain('already passes');
+  });
+
+  it('bare --quick is a usage error and creates no goal', async () => {
+    const goals: LoopGoals = { store, executor: executor() };
+    await runGoalSlash('--quick', { goals, personalityId: 'p', out, c });
+    expect(printed).toContain('Usage: /goal --quick');
+    expect(store.list({ limit: 5 })).toHaveLength(0);
+  });
+
+  it('approve binds to the rev and sha8 and reports a refusal in words', async () => {
     const goal = store.create({
       userId: 'u',
       personalityId: 'p',
@@ -94,7 +135,7 @@ describe('/goal --quick, checks and approve', () => {
       verification: store,
       review: { approveDraft, rejectDraft: vi.fn() },
     };
-    await runGoalSlash(`approve ${goal.id} ${d.draftSha256.slice(0, 8)}`, {
+    await runGoalSlash(`approve ${goal.id} 1 ${d.draftSha256.slice(0, 8)}`, {
       goals,
       personalityId: 'p',
       out,
@@ -113,7 +154,7 @@ describe('/goal --quick, checks and approve', () => {
 
     printed = '';
     approveDraft.mockRejectedValueOnce(new ReviewServiceError('weak_spec', 'no strong check'));
-    await runGoalSlash(`approve ${goal.id} ${d.draftSha256.slice(0, 8)}`, {
+    await runGoalSlash(`approve ${goal.id} 1 ${d.draftSha256.slice(0, 8)}`, {
       goals,
       personalityId: 'p',
       out,
@@ -123,13 +164,36 @@ describe('/goal --quick, checks and approve', () => {
     expect(printed).toContain('ethos goals approve');
 
     printed = '';
-    await runGoalSlash(`approve ${goal.id} deadbeef`, { goals, personalityId: 'p', out, c });
+    await runGoalSlash(`approve ${goal.id} 1 deadbeef`, { goals, personalityId: 'p', out, c });
     expect(printed).toContain('changed');
+
+    // rev is part of the binding: the right sha with a stale rev is refused.
+    printed = '';
+    approveDraft.mockClear();
+    await runGoalSlash(`approve ${goal.id} 7 ${d.draftSha256.slice(0, 8)}`, {
+      goals,
+      personalityId: 'p',
+      out,
+      c,
+    });
+    expect(printed).toContain('changed');
+    expect(approveDraft).not.toHaveBeenCalled();
+
+    // a prefix under 8 characters is refused, even when it matches.
+    printed = '';
+    await runGoalSlash(`approve ${goal.id} 1 ${d.draftSha256.slice(0, 4)}`, {
+      goals,
+      personalityId: 'p',
+      out,
+      c,
+    });
+    expect(printed).toContain('Usage');
+    expect(approveDraft).not.toHaveBeenCalled();
   });
 
   it('approve says so when approval is not available in this session', async () => {
     const goals: LoopGoals = { store, executor: executor() };
-    await runGoalSlash('approve g1 abcd1234', { goals, personalityId: 'p', out, c });
+    await runGoalSlash('approve g1 1 abcd1234', { goals, personalityId: 'p', out, c });
     expect(printed).toContain('not available');
   });
 });

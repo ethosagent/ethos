@@ -7,7 +7,7 @@ import type { GoalCheckDraftWire } from '@ethosagent/web-contracts';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CheckApproval, type CheckApprovalProps } from '../CheckApproval';
+import { CheckApproval, type CheckApprovalProps, ChecksUnavailable } from '../CheckApproval';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -82,6 +82,21 @@ const draft: GoalCheckDraftWire = {
   },
 };
 
+// The server's `describeCheck` lines (goals.checks.get `facts`); the card renders them verbatim.
+const facts: Record<string, string[]> = {
+  'migration-test': [
+    'pnpm vitest run src/db/users.migration.test.ts',
+    'locks: src/db/users.migration.test.ts   report: junit',
+  ],
+  'column-exists': [
+    "postgres  SELECT count(*) FROM information_schema.columns WHERE column_name='email_verified'",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference, not a template
+    'expect: number == 1   dsn: ${secrets:STAGING_DSN}',
+  ],
+  'rollback-file': ['migrations/down.sql exists'],
+  health: ['GET https://staging.example.com/health', 'expect status 200'],
+};
+
 function render(over: Partial<CheckApprovalProps> = {}) {
   const props: CheckApprovalProps = {
     draft,
@@ -93,6 +108,7 @@ function render(over: Partial<CheckApprovalProps> = {}) {
       'rollback-file': 'weak',
       health: 'weak',
     },
+    facts,
     busy: false,
     onApprove: vi.fn(),
     onEdit: vi.fn(),
@@ -186,9 +202,98 @@ describe('CheckApproval', () => {
   it('offers run unverified and cancel as the two ways to reject', () => {
     const props = render();
     click(button('Run unverified'));
-    expect(props.onReject).toHaveBeenLastCalledWith({ runUnverified: true });
+    expect(props.onReject).toHaveBeenLastCalledWith({ runUnverified: true, reason: '' });
     click(button('Cancel goal'));
-    expect(props.onReject).toHaveBeenLastCalledWith({ runUnverified: false });
+    // Cancelling is terminal: the first click only asks.
+    expect(props.onReject).toHaveBeenCalledTimes(1);
+    click(button('Yes, cancel goal'));
+    expect(props.onReject).toHaveBeenLastCalledWith({ runUnverified: false, reason: '' });
+  });
+
+  it('keeping the goal after the cancel prompt rejects nothing', () => {
+    const props = render();
+    click(button('Cancel goal'));
+    click(button('Keep goal'));
+    expect(props.onReject).not.toHaveBeenCalled();
+    expect(text()).not.toContain('Yes, cancel goal');
+  });
+
+  it('sends the reason typed for a rejection (CLI --reason parity)', () => {
+    const props = render();
+    const input = container.querySelector<HTMLInputElement>('input[data-testid="reject-reason"]');
+    if (!input) throw new Error('no reason field');
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      set?.call(input, 'too weak');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    click(button('Run unverified'));
+    expect(props.onReject).toHaveBeenLastCalledWith({ runUnverified: true, reason: 'too weak' });
+  });
+
+  it('shows the tier chip for each tier with its own tone', () => {
+    for (const [tier, tone] of [
+      ['T0', 'var(--info)'],
+      ['T1', 'var(--info)'],
+      ['T2', 'var(--warning)'],
+    ] as const) {
+      render({ tier });
+      const chip = byId('check-tier');
+      expect(chip?.textContent).toBe(tier);
+      expect(chip?.style.color).toBe(tone);
+    }
+  });
+
+  it('shows the server facts: private network, timeout, env and headers', () => {
+    render({
+      facts: {
+        ...facts,
+        health: [
+          'GET https://10.0.0.5/health',
+          'expect status 200',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference, not a template
+          'header Authorization: ${secrets:API}',
+          'private network allowed',
+          'timeout 900s',
+        ],
+      },
+    });
+    expect(text()).toContain('private network allowed');
+    expect(text()).toContain('timeout 900s');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference, not a template
+    expect(text()).toContain('header Authorization: ${secrets:API}');
+  });
+
+  it('a new revision resets the acknowledgement and the editor', () => {
+    render({ warnings: ['weak_spec'] });
+    const box = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (!box) throw new Error('no acknowledge checkbox');
+    click(box);
+    expect(button('Approve').disabled).toBe(false);
+    const props = render({
+      warnings: ['weak_spec'],
+      draft: { ...draft, rev: 3, draftSha256: 'cd'.repeat(32) },
+    });
+    expect(button('Approve').disabled).toBe(true);
+    expect(props.onApprove).not.toHaveBeenCalled();
+
+    click(button('Edit JSON'));
+    expect(container.querySelector('textarea')).not.toBeNull();
+    render({ draft: { ...draft, rev: 4, draftSha256: 'ef'.repeat(32) } });
+    expect(container.querySelector('textarea')).toBeNull();
+  });
+
+  it('the load-failure notice says why there is no card', () => {
+    act(() =>
+      root.render(
+        createElement(ChecksUnavailable, {
+          message: 'Goal check approval is not available on this server.',
+        }),
+      ),
+    );
+    expect(byId('checks-unavailable')?.textContent).toContain('not available on this server');
+    act(() => root.render(createElement(ChecksUnavailable, { message: null })));
+    expect(byId('checks-unavailable')?.textContent).toContain('No drafted checks');
   });
 
   it('Edit JSON shows the spec and refuses text that is not a valid spec', () => {

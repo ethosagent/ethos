@@ -39,7 +39,11 @@
 //     concurrent approval leaves duplicate rows of the same content on a goal the winner locked. `baseline` is
 //     in `KEEP_KINDS` (evidence-store.ts), so `prune` never reclaims these rows. They do not inflate the goal
 //     cap: `liveBytes` (evidence-store.ts) counts each content hash once. Nothing reads them without a lock.
-//   - A card id carries 12 hex chars of the draft hash; the full hash is compared only for web/CLI approvals.
+//   - A card id carries 12 hex chars of the draft hash. The full hash is compared against what the
+//     approver was shown only for the web (the card sends the whole hash). CLI and slash bind to the rev
+//     and an 8+ hex prefix in `approveShownDraft` (apps/ethos/src/lib/goal-checks.ts; pinned by
+//     goals-command.test.ts "binds to the shown rev and hash") and then hand this service the store's own
+//     rev and hash, so `approveDraft`'s comparison there is the store against itself.
 //   - `decideReview` (needs_review) lands with the review flow (Task E2); it is not here.
 
 import type {

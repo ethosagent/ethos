@@ -1,5 +1,6 @@
 import { KNOWN_GOAL_STATUSES, type VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { goals } from '../routes/ops';
 import {
   GoalCheckDraftSchema,
@@ -89,5 +90,20 @@ describe('VerifierSpecWire is a VerifierSpec', () => {
     expect(GoalCheckDraftSchema.safeParse(draft).success).toBe(true);
     expect(GoalCheckDraftSchema.safeParse({ ...draft, rev: 0 }).success).toBe(false);
     expect(GoalCheckDraftSchema.safeParse({ ...draft, draftSha256: 'xyz' }).success).toBe(false);
+  });
+});
+
+describe('published JSON Schema keeps the tight patterns', () => {
+  // The template literals give the wire spec its type; `.meta({ pattern })` keeps the published schema
+  // as strict as the runtime check (goals-jobs.ts SecretRefSchema, RubricItemSchema).
+  const json = JSON.stringify(z.toJSONSchema(VerifierSpecSchema, { io: 'input' }));
+
+  it('secret references forbid `}` and whitespace in the name', () => {
+    expect(json).toContain('"pattern":"^\\\\$\\\\{secrets:[^}\\\\s]+\\\\}$"');
+    expect(json).not.toContain('[\\\\s\\\\S]{0,}');
+  });
+
+  it('rubric file evidence must start with files:', () => {
+    expect(json).toContain('"pattern":"^files:"');
   });
 });

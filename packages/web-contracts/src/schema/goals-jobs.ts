@@ -40,7 +40,10 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 const SecretRefSchema = z
   .templateLiteral(['${secrets:', z.string(), '}'])
   // biome-ignore lint/suspicious/noTemplateCurlyInString: the message names the literal syntax
-  .refine((v) => /^\$\{secrets:[^}\s]+\}$/.test(v), 'must be a ${secrets:NAME} reference');
+  .refine((v) => /^\$\{secrets:[^}\s]+\}$/.test(v), 'must be a ${secrets:NAME} reference')
+  // The template literal types the value as `${secrets:${string}}` (so the wire spec stays assignable
+  // to the domain type without `as`); `.meta` restores the tight JSON Schema `pattern` it would drop.
+  .meta({ pattern: '^\\$\\{secrets:[^}\\s]+\\}$' });
 
 export const MatcherSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('equals'), value: z.string(), trim: z.boolean().optional() }),
@@ -129,7 +132,7 @@ export const RubricItemSchema = z.object({
   evidence: z.array(
     z.union([
       z.enum(['diff', 'check_results', 'worker_summary']),
-      z.templateLiteral(['files:', z.string()]),
+      z.templateLiteral(['files:', z.string()]).meta({ pattern: '^files:' }),
     ]),
   ),
 });

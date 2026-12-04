@@ -3,9 +3,11 @@
 // `@ethosagent/wiring`; nothing here adds behaviour.
 export type { ApproveDraftInput, ReviewErrorCode } from '@ethosagent/goal-verifier';
 export {
+  approvalWarnings,
   canonicalJson,
   checkStrength,
   classifyTier,
+  describeCheck,
   evaluateApproval,
   GOAL_CHECKS_CARD_PREFIX,
   goalChecksCardId,

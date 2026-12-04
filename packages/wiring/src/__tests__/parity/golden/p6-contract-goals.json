@@ -355,7 +355,7 @@
                               },
                               "env": {
                                 "additionalProperties": {
-                                  "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
+                                  "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
                                   "type": "string"
                                 },
                                 "propertyNames": {
@@ -953,7 +953,7 @@
                                 "type": "string"
                               },
                               "dsn": {
-                                "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
+                                "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
                                 "type": "string"
                               },
                               "expect": {
@@ -1345,7 +1345,7 @@
                                   "type": "string"
                                 },
                                 {
-                                  "pattern": "^files:[\\s\\S]{0,}$",
+                                  "pattern": "^files:",
                                   "type": "string"
                                 }
                               ]
@@ -1529,7 +1529,7 @@
                       },
                       "env": {
                         "additionalProperties": {
-                          "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
+                          "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
                           "type": "string"
                         },
                         "propertyNames": {
@@ -2107,7 +2107,7 @@
                         "type": "string"
                       },
                       "dsn": {
-                        "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
+                        "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
                         "type": "string"
                       },
                       "expect": {
@@ -2485,7 +2485,7 @@
                           "type": "string"
                         },
                         {
-                          "pattern": "^files:[\\s\\S]{0,}$",
+                          "pattern": "^files:",
                           "type": "string"
                         }
                       ]
@@ -2655,7 +2655,7 @@
                           },
                           "env": {
                             "additionalProperties": {
-                              "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
+                              "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
                               "type": "string"
                             },
                             "propertyNames": {
@@ -3253,7 +3253,7 @@
                             "type": "string"
                           },
                           "dsn": {
-                            "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
+                            "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
                             "type": "string"
                           },
                           "expect": {
@@ -3645,7 +3645,7 @@
                               "type": "string"
                             },
                             {
-                              "pattern": "^files:[\\s\\S]{0,}$",
+                              "pattern": "^files:",
                               "type": "string"
                             }
                           ]
@@ -3844,7 +3844,7 @@
                               },
                               "env": {
                                 "additionalProperties": {
-                                  "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
+                                  "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
                                   "type": "string"
                                 },
                                 "propertyNames": {
@@ -4442,7 +4442,7 @@
                                 "type": "string"
                               },
                               "dsn": {
-                                "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
+                                "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
                                 "type": "string"
                               },
                               "expect": {
@@ -4834,7 +4834,7 @@
                                   "type": "string"
                                 },
                                 {
-                                  "pattern": "^files:[\\s\\S]{0,}$",
+                                  "pattern": "^files:",
                                   "type": "string"
                                 }
                               ]
@@ -4890,6 +4890,18 @@
               "type": "null"
             }
           ]
+        },
+        "facts": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "lock": {
           "anyOf": [
@@ -5102,7 +5114,7 @@
                                   },
                                   "env": {
                                     "additionalProperties": {
-                                      "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
+                                      "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
                                       "type": "string"
                                     },
                                     "propertyNames": {
@@ -5700,7 +5712,7 @@
                                     "type": "string"
                                   },
                                   "dsn": {
-                                    "pattern": "^\\$\\{secrets:[\\s\\S]{0,}\\}$",
+                                    "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
                                     "type": "string"
                                   },
                                   "expect": {
@@ -6092,7 +6104,7 @@
                                       "type": "string"
                                     },
                                     {
-                                      "pattern": "^files:[\\s\\S]{0,}$",
+                                      "pattern": "^files:",
                                       "type": "string"
                                     }
                                   ]
@@ -6219,6 +6231,7 @@
         "lock",
         "tier",
         "warnings",
+        "facts",
         "strengths"
       ],
       "type": "object"
