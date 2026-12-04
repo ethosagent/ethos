@@ -89,6 +89,45 @@ describe('parseJUnit safety', () => {
     }
   });
 
+  it('CDATA or comment inside a skipped element cannot forge a pass', () => {
+    const forged = [
+      '<testsuite><testcase name="must_pass" classname="c"><system-out><![CDATA[</system-out></testcase>]]></system-out><failure message="boom"/></testcase></testsuite>',
+      '<testsuite><testcase name="must_pass" classname="c"><system-out><!-- </system-out></testcase> --></system-out><failure message="boom"/></testcase></testsuite>',
+      '<testsuite><testcase name="must_pass" classname="c"><properties><?x </properties></testcase> ?></properties><failure message="boom"/></testcase></testsuite>',
+    ];
+    for (const xml of forged) {
+      const r = parseJUnit(xml);
+      if ('error' in r) continue;
+      expect(r.cases).toEqual([{ name: 'must_pass', classname: 'c', status: 'fail' }]);
+      expect(judgeTestReport(check({ requiredTests: ['must_pass'] }), r, 0).pass).toBe(false);
+    }
+  });
+
+  it('suite-level CDATA/comment cannot add a forged passing case', () => {
+    for (const xml of [
+      '<testsuite><system-out><![CDATA[</system-out><testcase name="forged"/>]]></system-out></testsuite>',
+      '<testsuite><system-out><!-- </system-out><testcase name="forged"/> --></system-out></testsuite>',
+    ]) {
+      const r = parseJUnit(xml);
+      if ('error' in r) continue;
+      expect(r.tests).toBe(0);
+    }
+  });
+
+  it('</system-output> does not close system-out', () => {
+    const r = parsed(
+      '<testsuite><system-out>a</system-output><testcase name="x"/></system-out><testcase name="y"/></testsuite>',
+    );
+    expect(r.cases.map((c) => c.name)).toEqual(['y']);
+    expect('error' in parseJUnit('<testsuite><system-out>a</system-output></testsuite>')).toBe(
+      true,
+    );
+  });
+
+  it('duplicate attribute is an error', () => {
+    expect('error' in parseJUnit('<testcase name="r" name="other"/>')).toBe(true);
+  });
+
   it('unbalanced quote is an error, not a best-effort parse', () => {
     const r = parseJUnit('<testcase name="a"><failure message="x/></testcase><testcase name="b"/>');
     expect('error' in r).toBe(true);

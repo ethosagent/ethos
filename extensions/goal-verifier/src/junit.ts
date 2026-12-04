@@ -36,7 +36,7 @@ interface Tag {
   closing: boolean;
   name: string;
   selfClosing: boolean;
-  attrs: Record<string, string>;
+  attrs: Map<string, string>;
   end: number;
 }
 
@@ -49,7 +49,7 @@ function readTag(xml: string, at: number): Tag | null {
   while (i < xml.length && NAME_CHAR.test(xml[i] as string)) i++;
   if (i === nameStart) return null;
   const name = xml.slice(nameStart, i);
-  const attrs: Record<string, string> = {};
+  const attrs = new Map<string, string>();
   for (;;) {
     while (i < xml.length && /\s/.test(xml[i] as string)) i++;
     const c = xml[i];
@@ -72,7 +72,8 @@ function readTag(xml: string, at: number): Tag | null {
     if (q !== '"' && q !== "'") return null;
     const close = xml.indexOf(q, i + 1);
     if (close < 0) return null;
-    attrs[key] = decode(xml.slice(i + 1, close));
+    if (attrs.has(key)) return null;
+    attrs.set(key, decode(xml.slice(i + 1, close)));
     i = close + 1;
   }
 }
@@ -102,6 +103,28 @@ export function parseJUnit(xml: string): JUnitSummary | { error: string } {
       pos = e + term.length;
       return true;
     };
+    /** Walk to the real `</name>`, stepping over CDATA/comments/PIs so their text cannot close it. */
+    const skipElement = (name: string): boolean => {
+      const close = `</${name}`;
+      for (;;) {
+        const at = xml.indexOf('<', pos);
+        if (at < 0) return false;
+        if (xml.startsWith('<![CDATA[', at)) {
+          if (!skipTo(']]>', at + 9)) return false;
+        } else if (xml.startsWith('<!--', at)) {
+          if (!skipTo('-->', at + 4)) return false;
+        } else if (xml.startsWith('<?', at)) {
+          if (!skipTo('?>', at + 2)) return false;
+        } else if (xml.startsWith(close, at) && /[\s>]/.test(xml[at + close.length] ?? '')) {
+          const gt = xml.indexOf('>', at + close.length);
+          if (gt < 0) return false;
+          pos = gt + 1;
+          return true;
+        } else {
+          pos = at + 1;
+        }
+      }
+    };
     if (xml.startsWith('<![CDATA[', lt)) {
       if (!skipTo(']]>', lt + 9)) return { error: 'unterminated CDATA section' };
       continue;
@@ -118,10 +141,7 @@ export function parseJUnit(xml: string): JUnitSummary | { error: string } {
     if (!tag) return { error: 'malformed xml' };
     pos = tag.end;
     if (SKIPPED_ELEMENTS.has(tag.name) && !tag.closing && !tag.selfClosing) {
-      if (!skipTo(`</${tag.name}`, pos)) return { error: `unterminated <${tag.name}>` };
-      const gt = xml.indexOf('>', pos);
-      if (gt < 0) return { error: `unterminated <${tag.name}>` };
-      pos = gt + 1;
+      if (!skipElement(tag.name)) return { error: `unterminated <${tag.name}>` };
       continue;
     }
     if (tag.name === 'testcase') {
@@ -131,7 +151,11 @@ export function parseJUnit(xml: string): JUnitSummary | { error: string } {
         continue;
       }
       if (cur) cases.push(cur);
-      cur = { name: tag.attrs.name ?? '', classname: tag.attrs.classname ?? '', status: 'pass' };
+      cur = {
+        name: tag.attrs.get('name') ?? '',
+        classname: tag.attrs.get('classname') ?? '',
+        status: 'pass',
+      };
       if (tag.selfClosing) {
         cases.push(cur);
         cur = null;
