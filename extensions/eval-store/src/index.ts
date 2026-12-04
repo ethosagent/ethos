@@ -235,9 +235,8 @@ function isValidCompletedRun(
   attemptCount: number,
   planned: number,
 ): boolean {
-  if (status === 'completed') return attemptCountMeetsCoverage(attemptCount, planned);
-  if (status === 'budget_stopped') return attemptCountMeetsCoverage(attemptCount, planned);
-  return false;
+  if (status !== 'completed' && status !== 'budget_stopped') return false;
+  return attemptCountMeetsCoverage(attemptCount, planned);
 }
 
 interface SuiteVerdict {

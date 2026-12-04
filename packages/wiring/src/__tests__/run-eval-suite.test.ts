@@ -18,7 +18,7 @@ import { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { EthosError } from '@ethosagent/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type EvalSuiteEnv, runEvalSuiteWith } from '../eval-suite';
+import { type EvalSuiteEnv, runEvalSuiteWith } from '../eval-run';
 import type { WiringConfig } from '../index';
 
 /** Wilson 95% closed form (D9), independent of the harness implementation. */

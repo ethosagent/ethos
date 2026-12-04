@@ -211,7 +211,7 @@ export function publishableReport(
       'Pass --suite <id> to publish one of them.',
     );
   }
-  if (!(suiteId in runFingerprint.data.suites)) {
+  if (!Object.hasOwn(runFingerprint.data.suites, suiteId)) {
     return refused(`run has no suite "${suiteId}"`, `Pass one of: ${suiteIds.join(', ')}.`);
   }
 

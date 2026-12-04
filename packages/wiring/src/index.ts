@@ -2384,15 +2384,17 @@ export {
 } from '@ethosagent/eval-harness';
 export { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 export {
+  type EvalSuiteProgress,
+  type RunEvalSuiteDeps,
+  runEvalSuite,
+} from './eval-run';
+export {
   type CreateEvalLoopOptions,
   createEvalLoop,
   type EvalHome,
-  type EvalSuiteProgress,
   exportTrainingRecords,
   type PersonalitySnapshot,
   prepareEvalHome,
-  type RunEvalSuiteDeps,
-  runEvalSuite,
   snapshotPersonality,
   type TrainingAttemptReader,
 } from './eval-suite';
