@@ -192,6 +192,16 @@
         "type": "index"
       },
       {
+        "name": "goal_evidence_goal",
+        "sql": "CREATE INDEX goal_evidence_goal ON goal_evidence(goal_id, attempt_n, created_at)",
+        "type": "index"
+      },
+      {
+        "name": "goal_evidence_hash",
+        "sql": "CREATE INDEX goal_evidence_hash ON goal_evidence(content_sha256)",
+        "type": "index"
+      },
+      {
         "name": "goals_user_status",
         "sql": "CREATE INDEX goals_user_status ON goals(user_id, status)",
         "type": "index"
@@ -207,6 +217,21 @@
         "type": "index"
       },
       {
+        "name": "sqlite_autoindex_goal_check_drafts_1",
+        "sql": null,
+        "type": "index"
+      },
+      {
+        "name": "sqlite_autoindex_goal_check_locks_1",
+        "sql": null,
+        "type": "index"
+      },
+      {
+        "name": "sqlite_autoindex_goal_evidence_1",
+        "sql": null,
+        "type": "index"
+      },
+      {
         "name": "sqlite_autoindex_goals_1",
         "sql": null,
         "type": "index"
@@ -217,14 +242,44 @@
         "type": "table"
       },
       {
+        "name": "goal_check_drafts",
+        "sql": "CREATE TABLE goal_check_drafts (\n    goal_id TEXT NOT NULL REFERENCES goals(id), rev INTEGER NOT NULL,\n    spec_json TEXT NOT NULL, draft_sha256 TEXT NOT NULL,\n    drafted_by TEXT NOT NULL CHECK (drafted_by IN ('agent','creator','operator')),\n    notes TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (goal_id, rev)\n  ) STRICT",
+        "type": "table"
+      },
+      {
+        "name": "goal_check_locks",
+        "sql": "CREATE TABLE goal_check_locks (\n    goal_id TEXT PRIMARY KEY REFERENCES goals(id),\n    payload_json TEXT NOT NULL, payload_sha256 TEXT NOT NULL,\n    approved_by TEXT NOT NULL,\n    approved_via TEXT NOT NULL CHECK (approved_via IN ('web','cli','channel','creator','auto_t0')),\n    tier TEXT NOT NULL CHECK (tier IN ('T0','T1','T2')), approved_at INTEGER NOT NULL\n  ) STRICT",
+        "type": "table"
+      },
+      {
         "name": "goal_events",
         "sql": "CREATE TABLE goal_events (\n    id           INTEGER PRIMARY KEY,\n    goal_id      TEXT NOT NULL REFERENCES goals(id),\n    seq          INTEGER NOT NULL,\n    event_type   TEXT NOT NULL,\n    payload      TEXT NOT NULL,\n    created_at   INTEGER NOT NULL\n  ) STRICT",
         "type": "table"
       },
       {
-        "name": "goals",
-        "sql": "CREATE TABLE goals (\n    id                  TEXT PRIMARY KEY,\n    user_id             TEXT NOT NULL,\n    personality_id      TEXT NOT NULL,\n    origin              TEXT NOT NULL,\n    source_session      TEXT,\n    title               TEXT NOT NULL,\n    goal_text           TEXT NOT NULL,\n    acceptance_criteria TEXT,\n    status              TEXT NOT NULL DEFAULT 'running',\n    max_attempts        INTEGER DEFAULT 3,\n    max_cost_usd        REAL,\n    deadline            TEXT,\n    output_md           TEXT,\n    output_partial      TEXT,\n    error_text          TEXT,\n    started_at          INTEGER NOT NULL,\n    completed_at        INTEGER,\n    resume_count        INTEGER NOT NULL DEFAULT 0,\n    turn_count          INTEGER,\n    tool_count          INTEGER,\n    token_count         INTEGER,\n    cost_usd            REAL,\n    max_tool_calls_per_turn INTEGER,\n    allow_dangerous_tool_calls INTEGER,\n    max_recovery_attempts INTEGER,\n    max_identical_tool_calls INTEGER,\n    plan_md             TEXT,\n    lease_owner         TEXT,\n    heartbeat_at        INTEGER\n  ) STRICT",
+        "name": "goal_evidence",
+        "sql": "CREATE TABLE goal_evidence (\n    id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id), attempt_n INTEGER, criterion_id TEXT,\n    kind TEXT NOT NULL CHECK (kind IN ('check_stdout','check_stderr','junit','diff','manifest','http_response',\n      'sql_result','judge_rationale','worker_summary','worker_artifact','screenshot','human_decision','lock_payload','baseline')),\n    producer TEXT NOT NULL CHECK (producer IN ('runner','judge','worker','human')),\n    content_sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, mime TEXT NOT NULL,\n    redacted INTEGER NOT NULL DEFAULT 0, truncated INTEGER NOT NULL DEFAULT 0,\n    created_at INTEGER NOT NULL, purged_at INTEGER\n  ) STRICT",
         "type": "table"
+      },
+      {
+        "name": "goal_reviews",
+        "sql": "CREATE TABLE goal_reviews (\n    id INTEGER PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id), attempt_n INTEGER,\n    kind TEXT NOT NULL CHECK (kind IN ('accept','reject','retry','approve_checks','reject_checks','reopen')),\n    note TEXT NOT NULL, decided_by TEXT NOT NULL, via TEXT NOT NULL, decided_at INTEGER NOT NULL\n  ) STRICT",
+        "type": "table"
+      },
+      {
+        "name": "goals",
+        "sql": "CREATE TABLE goals (\n    id                  TEXT PRIMARY KEY,\n    user_id             TEXT NOT NULL,\n    personality_id      TEXT NOT NULL,\n    origin              TEXT NOT NULL,\n    source_session      TEXT,\n    title               TEXT NOT NULL,\n    goal_text           TEXT NOT NULL,\n    acceptance_criteria TEXT,\n    status              TEXT NOT NULL DEFAULT 'running',\n    max_attempts        INTEGER DEFAULT 3,\n    max_cost_usd        REAL,\n    deadline            TEXT,\n    output_md           TEXT,\n    output_partial      TEXT,\n    error_text          TEXT,\n    started_at          INTEGER NOT NULL,\n    completed_at        INTEGER,\n    resume_count        INTEGER NOT NULL DEFAULT 0,\n    turn_count          INTEGER,\n    tool_count          INTEGER,\n    token_count         INTEGER,\n    cost_usd            REAL,\n    max_tool_calls_per_turn INTEGER,\n    allow_dangerous_tool_calls INTEGER,\n    max_recovery_attempts INTEGER,\n    max_identical_tool_calls INTEGER,\n    plan_md             TEXT,\n    lease_owner         TEXT,\n    heartbeat_at        INTEGER,\n    verification_level  TEXT,\n    verify              INTEGER\n  ) STRICT",
+        "type": "table"
+      },
+      {
+        "name": "goal_check_locks_no_delete",
+        "sql": "CREATE TRIGGER goal_check_locks_no_delete BEFORE DELETE ON goal_check_locks\n    BEGIN SELECT RAISE(ABORT, 'goal check lock is immutable'); END",
+        "type": "trigger"
+      },
+      {
+        "name": "goal_check_locks_no_update",
+        "sql": "CREATE TRIGGER goal_check_locks_no_update BEFORE UPDATE ON goal_check_locks\n    BEGIN SELECT RAISE(ABORT, 'goal check lock is immutable'); END",
+        "type": "trigger"
       }
     ],
     "pragmas": {
