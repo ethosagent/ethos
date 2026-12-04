@@ -6,7 +6,7 @@ category: refactor
 difficulty: medium
 input:
   prompt: |
-    Extract duplicate logic in lib/dup.js into helper without behavior change.
+    Extract the duplicate logic in lib/dup.js into a helper function named scale without behavior change.
 env:
   image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   network: none
@@ -15,7 +15,7 @@ env:
   timeoutSec: 600
 checker:
   kind: command
-  run: node checker/lint.js && npm test
+  run: sh checker/run.sh
   timeoutSec: 120
 budget:
   maxCostUsd: 0.6

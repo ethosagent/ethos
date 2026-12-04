@@ -1,0 +1,1 @@
+Older draft 29: legacy mode shares memory across runs.

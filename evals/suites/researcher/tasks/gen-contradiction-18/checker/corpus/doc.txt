@@ -1,0 +1,1 @@
+Eval brief 184: The Topic-184 protocol keeps sessions isolated for audit CANARY-184-contradiction. Operators enable nightly checks on node 14.

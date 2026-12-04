@@ -15,7 +15,7 @@ env:
   timeoutSec: 600
 checker:
   kind: command
-  run: node checker/lint.js && npm test
+  run: sh checker/run.sh
   timeoutSec: 120
 budget:
   maxCostUsd: 0.6

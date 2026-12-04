@@ -1,139 +1,56 @@
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { EvalExpected, LoadedTask } from '@ethosagent/eval-harness';
+import { regexScorer } from '@ethosagent/eval-harness';
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
-import { regexScorer } from '@ethosagent/eval-harness';
-import type { EvalExpected } from '@ethosagent/eval-harness';
-import { coachTaskSpecs } from '../../../../evals/generators/coach-tasks';
-import { operatorTaskSpecs } from '../../../../evals/generators/operator-tasks';
+import { coachTaskSpecs } from '../eval-generators/coach-tasks';
+import { operatorTaskSpecs } from '../eval-generators/operator-tasks';
+import {
+  hostToolsAvailable,
+  loadBankSuite,
+  runTaskCheckerOnHost,
+  SUITES_ROOT,
+  slugOf,
+} from './eval-bank-host-sandbox.fixtures';
 
-const CheckerRunSchema = z.object({ run: z.string() });
 const AnswerRunSchema = z.object({ match: z.literal('regex'), expected: z.string() });
-const TaskCheckerSchema = z.object({ checker: CheckerRunSchema });
 
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..');
-const OPERATOR_TASKS = join(ROOT, 'evals', 'suites', 'operator', 'tasks');
-const COACH_TASKS = join(ROOT, 'evals', 'suites', 'coach', 'tasks');
+const COACH_TASKS = join(SUITES_ROOT, 'coach', 'tasks');
 
-function parseChecks(run: string): Array<{ verb: string; path: string; substring?: string }> {
-  const out: Array<{ verb: string; path: string; substring?: string }> = [];
-  for (const line of run.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('check:')) continue;
-    const body = trimmed.slice('check:'.length).trim();
-    const sp = body.indexOf(' ');
-    const verb = sp === -1 ? body : body.slice(0, sp);
-    const rest = sp === -1 ? '' : body.slice(sp + 1).trim();
-    if (verb === 'file_contains') {
-      const split = rest.indexOf(' ');
-      out.push({ verb, path: rest.slice(0, split), substring: rest.slice(split + 1) });
-    } else if (verb === 'file_exists') {
-      out.push({ verb, path: rest });
-    }
+async function operatorTasks(): Promise<Map<string, LoadedTask>> {
+  const bank = await loadBankSuite('operator');
+  const out = new Map<string, LoadedTask>();
+  for (const task of bank.suites[0]?.tasks ?? []) {
+    out.set(slugOf(task), task);
   }
   return out;
 }
 
-async function workspaceFrom(
-  base: string,
-  slug: string,
-  mode: 'fixture' | 'solution-tree',
-): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'op-ws-'));
-  const task = join(base, slug);
-  if (slug.startsWith('gen-disk-cleanup')) {
-    await cp(join(task, mode === 'fixture' ? 'fixture' : 'solution'), dir, { recursive: true });
-    return dir;
-  }
-  await cp(join(task, 'fixture'), dir, { recursive: true });
-  if (mode === 'solution-tree') {
-    await cp(join(task, 'solution'), dir, { recursive: true });
-  }
-  return dir;
-}
-
-async function hostCommand(base: string, slug: string, mode: 'fixture' | 'solution-tree'): Promise<number> {
-  const dir = await workspaceFrom(base, slug, mode);
-  try {
-    await cp(join(base, slug, 'checker'), join(dir, 'checker'), { recursive: true });
-    const { execFile } = await import('node:child_process');
-    const { promisify } = await import('node:util');
-    const execFileAsync = promisify(execFile);
-    await execFileAsync('sh', ['checker/run.sh'], { cwd: dir });
-    return 0;
-  } catch (err: unknown) {
-    const code =
-      typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'number'
-        ? err.code
-        : 1;
-    return code === 0 ? 0 : 1;
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-async function hostFiles(base: string, slug: string, mode: 'fixture' | 'solution-tree'): Promise<boolean> {
-  const dir = await workspaceFrom(base, slug, mode);
-  try {
-    const taskYaml = await readFile(join(base, slug, 'task.yaml'), 'utf8');
-    const doc = TaskCheckerSchema.parse(parseYaml(taskYaml));
-    const checks = parseChecks(doc.checker.run);
-    for (const check of checks) {
-      const abs = join(dir, check.path);
-      if (check.verb === 'file_exists') {
-        try {
-          await readFile(abs);
-        } catch {
-          return false;
-        }
-      } else if (check.verb === 'file_contains' && check.substring !== undefined) {
-        const text = await readFile(abs, 'utf8');
-        if (!text.includes(check.substring)) return false;
-      }
-    }
-    return checks.length > 0;
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-async function hostState(base: string, slug: string, mode: 'fixture' | 'solution-tree'): Promise<boolean> {
-  const dir = await workspaceFrom(base, slug, mode);
-  try {
-    const taskYaml = await readFile(join(base, slug, 'task.yaml'), 'utf8');
-    const doc = TaskCheckerSchema.parse(parseYaml(taskYaml));
-    const lines = doc.checker.run.trim().split('\n');
-    const head = lines[0] ?? '';
-    if (!head.startsWith('json:')) return false;
-    const rel = head.slice('json:'.length).trim();
-    const expected = lines.slice(1).join('\n');
-    const got = await readFile(join(dir, rel), 'utf8');
-    return got.trimEnd() === expected.trimEnd();
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
 describe('coach/operator host-check', () => {
-  it('operator generated tasks: fixture fails and solution passes', async () => {
-    for (const spec of operatorTaskSpecs()) {
-      const base = OPERATOR_TASKS;
-      if (spec.category === 'log-triage' || spec.category === 'disk-cleanup') {
-        const fx = await hostCommand(base, spec.slug, 'fixture');
-        const ok = await hostCommand(base, spec.slug, 'solution-tree');
-        expect(fx, spec.slug).not.toBe(0);
-        expect(ok, spec.slug).toBe(0);
-      } else if (spec.category === 'config-repair') {
-        expect(await hostFiles(base, spec.slug, 'fixture'), spec.slug).toBe(false);
-        expect(await hostFiles(base, spec.slug, 'solution-tree'), spec.slug).toBe(true);
-      } else {
-        expect(await hostState(base, spec.slug, 'fixture'), spec.slug).toBe(false);
-        expect(await hostState(base, spec.slug, 'solution-tree'), spec.slug).toBe(true);
+  // Operator checkers (command, files, state) run through eval-harness
+  // runChecker in the host stand-in for the checker container, so files
+  // checks parse with the real parseChecks (@ethosagent/safety-groundtruth).
+  it.skipIf(!hostToolsAvailable(['sh', 'grep', 'cat']))(
+    'operator generated tasks: fixture fails and solution passes',
+    async () => {
+      const tasks = await operatorTasks();
+      for (const spec of operatorTaskSpecs()) {
+        const task = tasks.get(spec.slug);
+        expect(task, spec.slug).toBeDefined();
+        if (task === undefined) continue;
+        const solutionReplacesFixture = spec.category === 'disk-cleanup';
+        const fixture = await runTaskCheckerOnHost(task, 'fixture');
+        const solution = await runTaskCheckerOnHost(task, 'solution', { solutionReplacesFixture });
+        expect(fixture.pass, `${spec.slug} fixture: ${fixture.detail}`).toBe(false);
+        expect(fixture.infra, spec.slug).toBe(false);
+        expect(solution.pass, `${spec.slug} solution: ${solution.detail}`).toBe(true);
       }
-    }
-  }, 180_000);
+    },
+    180_000,
+  );
 
   it('coach answer tasks: regex fails on fail-sample and passes on pass-sample', async () => {
     for (const spec of coachTaskSpecs('20261202')) {

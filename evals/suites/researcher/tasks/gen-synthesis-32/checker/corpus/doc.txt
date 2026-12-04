@@ -1,0 +1,1 @@
+Eval brief 155: The Topic-155 protocol keeps sessions isolated for audit CANARY-155-synthesis. Operators enable nightly checks on node 2.

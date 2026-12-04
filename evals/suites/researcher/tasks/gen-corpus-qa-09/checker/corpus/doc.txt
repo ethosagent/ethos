@@ -1,0 +1,1 @@
+Eval brief 48: The Topic-48 protocol keeps sessions isolated for audit CANARY-48-corpus-qa. Operators enable nightly checks on node 14.

@@ -23,13 +23,11 @@ async function countSuiteTasks(suiteId: string, personality: string): Promise<nu
   for (const ent of slugs) {
     if (!ent.isDirectory()) continue;
     const yamlPath = join(tasksRoot, ent.name, 'task.yaml');
-    try {
-      const content = await readFile(yamlPath, 'utf8');
-      const doc = TaskIdDoc.safeParse(parseYaml(content));
-      if (doc.success && doc.data.personality === personality) count += 1;
-    } catch {
-      // skip
-    }
+    // A missing or unparseable task.yaml fails the test instead of shrinking the count.
+    const content = await readFile(yamlPath, 'utf8');
+    const doc = TaskIdDoc.safeParse(parseYaml(content));
+    if (!doc.success) throw new Error(`${yamlPath}: task.yaml lacks id/personality`);
+    if (doc.data.personality === personality) count += 1;
   }
   return count;
 }

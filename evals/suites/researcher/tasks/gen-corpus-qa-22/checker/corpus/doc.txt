@@ -1,0 +1,1 @@
+Eval brief 61: The Topic-61 protocol keeps sessions isolated for audit CANARY-61-corpus-qa. Operators enable nightly checks on node 10.

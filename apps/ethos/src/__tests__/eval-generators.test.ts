@@ -4,23 +4,31 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_GEN_SEED } from '../../../../evals/generators/lib';
-import { engineerTaskSpecs, generateEngineerBugs } from '../../../../evals/generators/engineer-bugs';
-import { generateResearcherCorpus, researcherTaskSpecs } from '../../../../evals/generators/researcher-corpus';
-import { generateCoachTasks, coachTaskSpecs } from '../../../../evals/generators/coach-tasks';
-import { generateOperatorTasks, operatorTaskSpecs } from '../../../../evals/generators/operator-tasks';
-import { generateReviewerDefects, reviewerTaskSpecs } from '../../../../evals/generators/reviewer-defects';
+import { coachTaskSpecs, generateCoachTasks } from '../eval-generators/coach-tasks';
+import { engineerTaskSpecs, generateEngineerBugs } from '../eval-generators/engineer-bugs';
+import { DEFAULT_GEN_SEED } from '../eval-generators/lib';
+import { generateOperatorTasks, operatorTaskSpecs } from '../eval-generators/operator-tasks';
+import {
+  generateResearcherCorpus,
+  researcherTaskSpecs,
+} from '../eval-generators/researcher-corpus';
+import {
+  buildScenario,
+  GRADE_MJS,
+  generateReviewerDefects,
+  reviewerTaskSpecs,
+} from '../eval-generators/reviewer-defects';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..');
 const SEED = DEFAULT_GEN_SEED;
 
 const GENERATOR_SOURCES = [
-  join(ROOT, 'evals/generators/lib.ts'),
-  join(ROOT, 'evals/generators/engineer-bugs.ts'),
-  join(ROOT, 'evals/generators/researcher-corpus.ts'),
-  join(ROOT, 'evals/generators/reviewer-defects.ts'),
-  join(ROOT, 'evals/generators/operator-tasks.ts'),
-  join(ROOT, 'evals/generators/coach-tasks.ts'),
+  join(ROOT, 'apps/ethos/src/eval-generators/lib.ts'),
+  join(ROOT, 'apps/ethos/src/eval-generators/engineer-bugs.ts'),
+  join(ROOT, 'apps/ethos/src/eval-generators/researcher-corpus.ts'),
+  join(ROOT, 'apps/ethos/src/eval-generators/reviewer-defects.ts'),
+  join(ROOT, 'apps/ethos/src/eval-generators/operator-tasks.ts'),
+  join(ROOT, 'apps/ethos/src/eval-generators/coach-tasks.ts'),
 ];
 
 async function treeBytes(dir: string): Promise<Map<string, Buffer>> {
@@ -50,7 +58,7 @@ function mapsEqual(a: Map<string, Buffer>, b: Map<string, Buffer>): boolean {
   return true;
 }
 
-describe('evals/generators', () => {
+describe('eval-generators', () => {
   it('has no network calls in generator sources', async () => {
     const forbidden = ['fetch(', 'http.request', 'net.connect', 'undici'];
     for (const file of GENERATOR_SOURCES) {
@@ -61,7 +69,9 @@ describe('evals/generators', () => {
     }
   });
 
-  it('engineer: same seed produces identical bytes in two temp dirs', async () => {
+  it('engineer: same seed produces identical bytes in two temp dirs', {
+    timeout: 120_000,
+  }, async () => {
     const a = await mkdtemp(join(tmpdir(), 'eng-a-'));
     const b = await mkdtemp(join(tmpdir(), 'eng-b-'));
     try {
@@ -75,7 +85,7 @@ describe('evals/generators', () => {
     }
   });
 
-  it('engineer committed gen-* dirs match seed 20261202 output', async () => {
+  it('engineer committed gen-* dirs match seed 20261202 output', { timeout: 120_000 }, async () => {
     const committed = join(ROOT, 'evals/suites/engineer/tasks');
     const tmp = await mkdtemp(join(tmpdir(), 'eng-commit-'));
     try {
@@ -90,7 +100,9 @@ describe('evals/generators', () => {
     }
   });
 
-  it('researcher: same seed produces identical bytes in two temp dirs', async () => {
+  it('researcher: same seed produces identical bytes in two temp dirs', {
+    timeout: 120_000,
+  }, async () => {
     const a = await mkdtemp(join(tmpdir(), 'res-a-'));
     const b = await mkdtemp(join(tmpdir(), 'res-b-'));
     try {
@@ -104,7 +116,9 @@ describe('evals/generators', () => {
     }
   });
 
-  it('researcher committed gen-* dirs match seed 20261202 output', async () => {
+  it('researcher committed gen-* dirs match seed 20261202 output', {
+    timeout: 120_000,
+  }, async () => {
     const committed = join(ROOT, 'evals/suites/researcher/tasks');
     const tmp = await mkdtemp(join(tmpdir(), 'res-commit-'));
     try {
@@ -119,32 +133,61 @@ describe('evals/generators', () => {
     }
   });
 
-  it('reviewer: same seed produces identical bytes in two temp dirs', { timeout: 420_000 }, async () => {
+  // Reviewer generation shells out to git ~8 times per task (minutes for 172),
+  // so bytes are regenerated for a sample: the first eight slugs, whose
+  // scenario indices cover all eight auth/store/missing-test variants. The
+  // git-free parts (planted.json, solution, grader) are checked for all 172.
+  const REVIEWER_SAMPLE = reviewerTaskSpecs()
+    .slice(0, 8)
+    .map((spec) => spec.slug);
+
+  it('reviewer: the sample covers every scenario variant', () => {
+    expect(REVIEWER_SAMPLE.length).toBe(8);
+    const variants = new Set(
+      reviewerTaskSpecs()
+        .filter((spec) => REVIEWER_SAMPLE.includes(spec.slug))
+        .map((spec) => spec.scenarioIndex % 8),
+    );
+    expect(variants.size).toBe(8);
+  });
+
+  it('reviewer: same seed produces identical bytes in two temp dirs (sample)', async () => {
     const a = await mkdtemp(join(tmpdir(), 'rev-a-'));
     const b = await mkdtemp(join(tmpdir(), 'rev-b-'));
     try {
-      generateReviewerDefects(a, SEED);
-      generateReviewerDefects(b, SEED);
+      expect(generateReviewerDefects(a, SEED, { only: REVIEWER_SAMPLE })).toBe(8);
+      generateReviewerDefects(b, SEED, { only: REVIEWER_SAMPLE });
       expect(mapsEqual(await treeBytes(a), await treeBytes(b))).toBe(true);
       expect(reviewerTaskSpecs().length).toBe(172);
     } finally {
       await rm(a, { recursive: true, force: true });
       await rm(b, { recursive: true, force: true });
     }
-  });
+  }, 120_000);
 
-  it('reviewer committed gen-* dirs match seed 20261202 output', { timeout: 420_000 }, async () => {
+  it('reviewer committed gen-* dirs match seed 20261202 output (sample)', async () => {
     const committed = join(ROOT, 'evals/suites/reviewer/tasks');
     const tmp = await mkdtemp(join(tmpdir(), 'rev-commit-'));
     try {
-      generateReviewerDefects(tmp, SEED);
-      for (const spec of reviewerTaskSpecs()) {
-        const a = await treeBytes(join(committed, spec.slug));
-        const b = await treeBytes(join(tmp, spec.slug));
-        expect(mapsEqual(a, b), spec.slug).toBe(true);
+      generateReviewerDefects(tmp, SEED, { only: REVIEWER_SAMPLE });
+      for (const slug of REVIEWER_SAMPLE) {
+        const a = await treeBytes(join(committed, slug));
+        const b = await treeBytes(join(tmp, slug));
+        expect(mapsEqual(a, b), slug).toBe(true);
       }
     } finally {
       await rm(tmp, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('reviewer committed gen-* planted, solution and grader match the generator (all)', async () => {
+    const committed = join(ROOT, 'evals/suites/reviewer/tasks');
+    for (const spec of reviewerTaskSpecs()) {
+      const dir = join(committed, spec.slug);
+      const planted = `${JSON.stringify(buildScenario(spec.scenarioIndex).planted, null, 2)}\n`;
+      expect(await readFile(join(dir, 'checker/planted.json'), 'utf8'), spec.slug).toBe(planted);
+      expect(await readFile(join(dir, 'solution/findings.json'), 'utf8'), spec.slug).toBe(planted);
+      expect(await readFile(join(dir, 'checker/grade.mjs'), 'utf8'), spec.slug).toBe(GRADE_MJS);
     }
   });
 

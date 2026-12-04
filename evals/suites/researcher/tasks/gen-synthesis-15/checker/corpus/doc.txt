@@ -1,0 +1,1 @@
+Eval brief 138: The Topic-138 protocol keeps sessions isolated for audit CANARY-138-synthesis. Operators enable nightly checks on node 2.

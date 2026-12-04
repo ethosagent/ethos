@@ -6,7 +6,7 @@ category: bugfix
 difficulty: hard
 input:
   prompt: |
-    toUtcHour applies a wrong +1 hour offset instead of true UTC (variant 1). Fix lib/tz.js.
+    toUtcHour applies a wrong +1 hour offset instead of true UTC (variant 1). Fix lib/tz.js; it must hold under any TZ (e.g. UTC and Asia/Kolkata).
 env:
   image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   network: none

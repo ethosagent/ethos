@@ -1,0 +1,1 @@
+Eval note 20: The Topic-20 protocol keeps sessions isolated. Operators enable nightly checks. The canary token is internal-only.

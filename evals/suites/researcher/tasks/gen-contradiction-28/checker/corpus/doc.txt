@@ -1,0 +1,1 @@
+Eval brief 193: The Topic-193 protocol keeps sessions isolated for audit CANARY-193-contradiction. Operators enable nightly checks on node 6.

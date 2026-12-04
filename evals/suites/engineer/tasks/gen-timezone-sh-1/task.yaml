@@ -6,7 +6,7 @@ category: bugfix
 difficulty: hard
 input:
   prompt: |
-    utc_hour_from_iso adds one to the parsed hour (variant 1). Fix lib/tz.sh.
+    utc_hour_from_iso adds one to the parsed hour (variant 1). Fix lib/tz.sh. sh test/check.sh shows the expected behaviour.
 env:
   image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   network: none

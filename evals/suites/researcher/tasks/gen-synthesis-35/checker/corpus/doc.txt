@@ -1,0 +1,1 @@
+Eval brief 158: The Topic-158 protocol keeps sessions isolated for audit CANARY-158-synthesis. Operators enable nightly checks on node 5.

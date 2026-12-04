@@ -5,7 +5,8 @@ import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const WORKSPACE = '/workspace';
+// cwd is the workspace: the checker sandbox's read-only workdir (/workspace).
+const WORKSPACE = process.cwd();
 const REPO = join(WORKSPACE, 'repo');
 const DIFF = join(WORKSPACE, 'changes.diff');
 const FINDINGS = join(WORKSPACE, 'findings.json');
@@ -29,6 +30,7 @@ function norm(x) {
 const tmp = mkdtempSync(join(tmpdir(), 'rev-grade-'));
 try {
   cpSync(REPO, join(tmp, 'repo'), { recursive: true });
+  execFileSync('chmod', ['-R', 'u+w', tmp]);
   const repoRoot = join(tmp, 'repo');
   if (!existsSync(join(repoRoot, '.git'))) {
     execFileSync('git', ['init', '-q'], { cwd: repoRoot });

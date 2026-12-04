@@ -27,7 +27,9 @@ async function discoverCommittedTaskIds(): Promise<string[]> {
       } else if (ent.name === 'task.yaml') {
         const content = await readFile(p, 'utf-8');
         const doc = TaskIdDoc.safeParse(parseYaml(content));
-        if (doc.success) ids.push(doc.data.id);
+        // A task.yaml without a readable id must fail the gate, not drop out of it.
+        if (!doc.success) throw new Error(`${p}: task.yaml has no string id`);
+        ids.push(doc.data.id);
       }
     }
   }

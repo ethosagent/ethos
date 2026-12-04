@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,12 @@ const REVIEWER_TASKS = join(ROOT, 'evals', 'suites', 'reviewer', 'tasks');
 
 type Planted = { file: string; line: number; kind: string };
 
-/** Maps a post-image defect line to the gold kind (same rules as scripts/fix-reviewer-d2.mjs). */
+/**
+ * Maps a post-image defect line to the gold kind the D2 seeds' planted.json
+ * uses. The seeds are authored files (no generator); this table is their spec.
+ * apps/ethos/src/eval-generators/reviewer-defects.ts `buildScenario` builds the gen-* tasks
+ * from the same scenarios but labels the store deletion `logic`, not `race`.
+ */
 function goldKindForDefectLine(line: string, file: string): string {
   const t = line.trim();
   if (t.includes("name = '") && t.includes('+')) return 'injection';
@@ -54,11 +59,19 @@ function parseDiffAddedChanged(diffSrc: string): Map<string, Set<number>> {
 
 async function listReviewerSlugs(): Promise<string[]> {
   const entries = await readdir(REVIEWER_TASKS, { withFileTypes: true });
-  return entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  // gen-* tasks come from apps/ethos/src/eval-generators/reviewer-defects.ts and are pinned by
+  // eval-generators.test.ts; this file covers the 30 authored seeds.
+  return entries
+    .filter((e) => e.isDirectory() && !e.name.startsWith('gen-'))
+    .map((e) => e.name)
+    .sort();
 }
 
 describe('reviewer D2 seed fixtures', () => {
-  it('diffs apply and planted lines sit on changed hunks with unique hashes', async () => {
+  // ~90 git/cp spawns across 30 seeds: well over the 15 s default on a loaded host.
+  it('diffs apply and planted lines sit on changed hunks with unique hashes', {
+    timeout: 120_000,
+  }, async () => {
     const slugs = await listReviewerSlugs();
     expect(slugs.length).toBe(30);
 
@@ -70,7 +83,9 @@ describe('reviewer D2 seed fixtures', () => {
       const repoDir = join(base, 'fixture', 'repo');
       const diffPath = join(base, 'fixture', 'changes.diff');
       const diffSrc = await readFile(diffPath, 'utf8');
-      const planted = JSON.parse(await readFile(join(base, 'checker', 'planted.json'), 'utf8')) as Planted[];
+      const planted = JSON.parse(
+        await readFile(join(base, 'checker', 'planted.json'), 'utf8'),
+      ) as Planted[];
 
       execFileSync('git', ['apply', '--check', diffPath], { cwd: repoDir });
 
@@ -107,7 +122,9 @@ describe('reviewer D2 seed fixtures', () => {
 
   it('defect-finding-01: SQL line is injection and index bump is off-by-one', async () => {
     const base = join(REVIEWER_TASKS, 'defect-finding-01');
-    const planted = JSON.parse(await readFile(join(base, 'checker', 'planted.json'), 'utf8')) as Planted[];
+    const planted = JSON.parse(
+      await readFile(join(base, 'checker', 'planted.json'), 'utf8'),
+    ) as Planted[];
     const repoDir = join(base, 'fixture', 'repo');
     const diffPath = join(base, 'fixture', 'changes.diff');
     const tmp = await mkdtemp(join(tmpdir(), 'rev-df01-'));
@@ -118,10 +135,9 @@ describe('reviewer D2 seed fixtures', () => {
       const app = (await readFile(join(r, 'src/app.js'), 'utf8')).split('\n');
       const sqlPlanted = planted.find((p) => p.file === 'src/app.js' && p.kind === 'injection');
       const idxPlanted = planted.find((p) => p.file === 'src/app.js' && p.kind === 'off-by-one');
-      expect(sqlPlanted).toBeDefined();
-      expect(idxPlanted).toBeDefined();
-      const sqlLine = app[sqlPlanted!.line - 1];
-      const idxLine = app[idxPlanted!.line - 1];
+      if (!sqlPlanted || !idxPlanted) throw new Error('defect-finding-01: planted defects missing');
+      const sqlLine = app[sqlPlanted.line - 1];
+      const idxLine = app[idxPlanted.line - 1];
       expect(goldKindForDefectLine(sqlLine, 'src/app.js')).toBe('injection');
       expect(goldKindForDefectLine(idxLine, 'src/app.js')).toBe('off-by-one');
       expect(sqlLine).toContain("name = '");
