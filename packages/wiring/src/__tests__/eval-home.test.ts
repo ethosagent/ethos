@@ -276,7 +276,7 @@ describe('eval home (D5)', () => {
     try {
       const roundTrip = await operatorStorage.readBytes(join(home.root, 'workspace', 'blob.bin'));
       expect(roundTrip).not.toBeNull();
-      expect([...roundTrip!]).toEqual([...blob]);
+      expect(roundTrip === null ? [] : [...roundTrip]).toEqual([...blob]);
     } finally {
       await home.dispose();
     }

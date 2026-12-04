@@ -14,7 +14,7 @@ function suiteFingerprint(overrides: Record<string, unknown> = {}): Record<strin
     taskSetHash: 'tshash',
     temperature: 0,
     seedPolicy: 'runSeed',
-    images: { 'eval-node24': 'docker.io/ethosagent/eval-node24@sha256:' + 'a'.repeat(64) },
+    images: { 'eval-node24': `docker.io/ethosagent/eval-node24@sha256:${'a'.repeat(64)}` },
     adapterVersion: 'swebench-adapter@1',
     datasetRevision: 'verified-500',
     ...overrides,

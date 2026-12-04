@@ -1,47 +1,17 @@
 // D5 — per-attempt eval home and loop assembly (`createEvalLoop`), pinned by
-// `__tests__/eval-home.test.ts`; and the suite run composition
-// (`runEvalSuite`), pinned by `__tests__/run-eval-suite.test.ts`.
+// `__tests__/eval-home.test.ts`. The suite run composition lives in `./eval-run`.
 
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { dirname, join, relative } from 'node:path';
-import { runPool } from '@ethosagent/batch-runner';
-import { ethosDir } from '@ethosagent/config';
 import {
-  type AttemptOutcome,
   CHECKER_CPU_CAP,
   CHECKER_MEMORY_MB_CAP,
-  canonicalJson,
   ceilingOf,
-  type EvalFingerprint,
-  type EvalLoopHandle,
-  type EvalResultSink,
-  type EvalSplit,
-  fingerprintKey,
   type LoadedTask,
-  loadSuite,
-  percentile,
-  type ResolvedAttempt,
-  type RunFingerprint,
-  type RunSpec,
-  type RunStatus,
-  type RunSummary,
-  runChecker,
-  SEED_POLICY,
-  type SuiteManifest,
-  SuiteRunner,
-  type SuiteScore,
-  scoreSuite,
-  suiteFingerprintKey,
-  suiteStatus,
   type TrainingAttemptRow,
-  taskSetHash,
   trainingRows,
 } from '@ethosagent/eval-harness';
-import { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
-import { createPersonalityRegistry } from '@ethosagent/personalities';
-import { DockerSandbox } from '@ethosagent/sandbox-docker';
-import { FsStorage } from '@ethosagent/storage-fs';
-import { EthosError, type Logger, type ModelTierName, type Storage } from '@ethosagent/types';
+import type { Logger, Storage } from '@ethosagent/types';
 import { type CreateAgentLoopResult, createAgentLoop, type WiringConfig } from './index';
 
 const SNAPSHOT_FILES = new Set(['SOUL.md', 'toolset.yaml', 'config.yaml']);
