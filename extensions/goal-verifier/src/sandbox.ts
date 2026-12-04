@@ -22,14 +22,18 @@ export interface CheckRunResult {
   /** null when the process was killed (timeout, byte ceiling) or never started. */
   exitCode: number | null;
   timedOut: boolean;
-  /** Prelude failed, workspace unstable twice, docker refused to start, or staging failed: the check never ran. */
+  /**
+   * The check never ran: docker create/start failed (decided by the docker CLI's exit code), the
+   * prelude exec exited non-zero or twice reported an unstable workspace, or staging failed. A
+   * check's own output or exit code (97, 98, 125, a fake marker) can never set this.
+   */
   setupFailed: boolean;
   stdout: string;
   stderr: string;
   /** Set on BOTH streams when the 1 MiB ceiling killed the container: either stream may be incomplete. */
   stdoutTruncated: boolean;
   stderrTruncated: boolean;
-  /** Raw `/out/junit.xml` (<= 1 MiB) or null. Never parsed here; parseJUnit's `{error}` must map to unverifiable. */
+  /** Raw `/out/junit.xml` (<= 1 MiB, read as a single regular file out of `docker cp`) or null. Never parsed here; parseJUnit's `{error}` must map to unverifiable. */
   junit: string | null;
   durationMs: number;
   /** Best-effort `docker inspect` of the running container; null when it was gone before the first poll. */
@@ -39,7 +43,11 @@ export interface CheckRunResult {
 export interface WorkspaceManifest {
   sha256: string;
   gitHead: string | null;
-  /** `path|size|mtime` lines, sorted. The `baselineManifest` argument of `diff` for non-git workspaces. */
+  /**
+   * NUL-separated `path type mode size sha256` records of EVERY path under the workspace (`.git`
+   * included), sorted; a symlink's digest is its target string. The `baselineManifest` argument
+   * of `diff`: it must be stored tamper-proof by the caller. Format: manifest-listing.ts.
+   */
   listing: string;
 }
 

@@ -4,6 +4,7 @@ import { DEFAULT_TIMEOUT_SEC } from './spec';
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SECRET_RE = /^\$\{secrets:([A-Za-z0-9_./-]+)\}$/;
+const SECRET_OPEN = ['$', '{secrets:'].join('');
 
 export interface HttpCheckDeps {
   fetch: typeof safeFetch;
@@ -30,6 +31,8 @@ const fail = (error: string): HttpCheckResult => ({
  * checks, connection pinning), never inside a container. Private targets need
  * `allowPrivateNetwork`; cloud metadata is refused regardless. Matching is the caller's job.
  * Never throws: every failure is `{ status: null, error }`.
+ * A request that carries a secret reference never follows redirects (a 3xx surfaces as an error
+ * result), so a secret header cannot be forwarded cross-origin.
  * Limits: header CRLF is not checked here (fetch rejects it); a secret that resolves to the
  * check's own output is not redacted here (EvidenceStore redacts exact secret values on write).
  */
@@ -39,6 +42,13 @@ export async function runHttpCheck(
   signal: AbortSignal,
 ): Promise<HttpCheckResult> {
   const headers: Record<string, string> = {};
+  // Any secret reference (header, body or URL) means a redirect could carry it to another origin
+  // (safeFetch strips only authorization/cookie headers), so no redirect is followed at all:
+  // `maxRedirects: 1` is one hop, i.e. the request itself. Pinned by http-check.test.ts.
+  const carriesSecret =
+    c.url.includes(SECRET_OPEN) ||
+    (c.body?.includes(SECRET_OPEN) ?? false) ||
+    Object.values(c.headers ?? {}).some((v) => v.includes(SECRET_OPEN));
   for (const [k, v] of Object.entries(c.headers ?? {})) {
     const m = SECRET_RE.exec(v);
     if (!m) {
@@ -63,6 +73,7 @@ export async function runHttpCheck(
   try {
     const r = await deps.fetch(c.url, {
       policy: { allow_private_urls: c.allowPrivateNetwork === true },
+      ...(carriesSecret ? { maxRedirects: 1 } : {}),
       init: {
         method: c.method,
         headers,
@@ -70,7 +81,13 @@ export async function runHttpCheck(
         signal: merged,
       },
     });
-    if (!r.ok) return fail(r.reason);
+    if (!r.ok) {
+      return fail(
+        carriesSecret && /redirect hops/.test(r.reason)
+          ? 'the server answered with a redirect, which is not followed when the request carries a secret'
+          : r.reason,
+      );
+    }
     const { body, truncated } = await readCapped(r.response, merged);
     return { status: r.response.status, body, truncated };
   } catch (err) {

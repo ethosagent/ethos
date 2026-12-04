@@ -44,6 +44,15 @@ describe('compileSqlCheck', () => {
     expect(c.run).toContain(`-e 'SET SESSION TRANSACTION READ ONLY; SELECT count(*) FROM users'`);
   });
 
+  it('mysql reads the DSN as a quoted option file, never word-split or in argv', () => {
+    const c = compileSqlCheck(sql({ driver: 'mysql' }), IMAGE);
+    expect(c.run).toContain(
+      `--defaults-extra-file=<(printf '[client]\\n%s\\n' "$ETHOS_CHECK_DSN")`,
+    );
+    expect(c.run).not.toMatch(/\$ETHOS_CHECK_DSN(?!")/);
+    expect(c.run).not.toMatch(/--password|-p\S/);
+  });
+
   it('never feeds the query on stdin', () => {
     for (const driver of ['postgres', 'sqlite', 'clickhouse', 'mysql'] as const) {
       const run = compileSqlCheck(sql({ driver }), IMAGE).run;

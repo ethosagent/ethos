@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { FsStorage } from '@ethosagent/storage-fs';
 import type { Logger } from '@ethosagent/types';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sha256Hex } from '../canonical';
 import { DockerCheckSandbox } from '../docker-sandbox';
 import { parseJUnit } from '../junit';
 import type { CheckRunPlan } from '../sandbox';
@@ -34,6 +35,16 @@ function docker(args: string[]): Promise<string> {
   });
 }
 
+function sh(cwd: string, cmd: string): Promise<void> {
+  return new Promise((resolve) => {
+    const c = spawn('bash', ['-c', cmd], { cwd, stdio: 'ignore' });
+    c.on('close', () => resolve());
+  });
+}
+
+const within = <T>(p: Promise<T>, ms: number): Promise<T | 'HUNG'> =>
+  Promise.race([p, new Promise<'HUNG'>((r) => setTimeout(() => r('HUNG'), ms))]);
+
 const dockerAvailable = await dockerInfoOk();
 const image = process.env.ETHOS_TEST_DOCKER_IMAGE ?? '';
 
@@ -50,6 +61,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
   const root = join(tmpdir(), `ethos-d1-${randomBytes(6).toString('hex')}`);
   const stagingRoot = join(root, 'staging');
   const info = userInfo();
+  const ethosHome = join(root, 'ethos-home');
   const sandbox = new DockerCheckSandbox({
     storage,
     stagingRoot,
@@ -59,6 +71,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
     gid: info.gid,
     logger,
     image,
+    ethosHome,
   });
   const signal = new AbortController().signal;
   let seq = 0;
@@ -91,8 +104,11 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
 
   beforeAll(async () => {
     await storage.mkdir(root);
+    await storage.mkdir(ethosHome);
+    await storage.write(join(root, 'HOST_SECRET.txt'), 'TOP-SECRET-HOST-FILE');
   });
   afterAll(async () => {
+    await sh(root, 'chmod -R u+rwX . 2>/dev/null; true');
     await storage.remove(root, { recursive: true });
   });
 
@@ -282,7 +298,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
     const ws = await workspace({});
     const p = plan(ws);
     await sandbox.run(p, signal);
-    expect(await storage.exists(join(stagingRoot, p.goalId, '1', 'c1'))).toBe(false);
+    expect(await storage.exists(join(stagingRoot, p.goalId))).toBe(false);
   });
 
   it('an aborted signal rejects and leaves no container', async () => {
@@ -306,8 +322,11 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       const m2 = await sandbox.manifest(ws, signal);
       expect(m1.sha256).toBe(m2.sha256);
       expect(m1.gitHead).toBeNull();
-      expect(m1.listing).toContain('a.txt|3|');
-      expect(m1.listing).toContain('d/b.txt|3|');
+      // NUL-separated records: path, type, mode, size, sha256 (every path, directories too).
+      expect(m1.listing).toContain('a.txt\0f\0');
+      expect(m1.listing).toContain('d/b.txt\0f\0');
+      expect(m1.listing).toContain('d\0d\0');
+      expect(m1.listing).toContain(sha256Hex('one'));
       await storage.write(join(ws, 'a.txt'), 'three!');
       expect((await sandbox.manifest(ws, signal)).sha256).not.toBe(m1.sha256);
     });
@@ -360,6 +379,276 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
     });
   });
 
+  describe('P19 container lifecycle (adversarial worker)', () => {
+    it('a symlink at /out/junit.xml never returns a host file', async () => {
+      const ws = await workspace({});
+      const r = await sandbox.run(
+        plan(ws, {
+          run: `ln -s ${join(root, 'HOST_SECRET.txt')} /out/junit.xml; exit 1`,
+          wantJUnit: true,
+        }),
+        signal,
+      );
+      expect(r.junit).toBeNull();
+      expect(JSON.stringify(r)).not.toContain('TOP-SECRET');
+    });
+
+    it('a symlink to an in-container file is refused too (regular files only)', async () => {
+      const ws = await workspace({});
+      const r = await sandbox.run(
+        plan(ws, { run: 'echo data > /tmp/x; ln -s /tmp/x /out/junit.xml', wantJUnit: true }),
+        signal,
+      );
+      expect(r.junit).toBeNull();
+    });
+
+    it('a FIFO or directory at the junit path is bounded and yields null', async () => {
+      const ws = await workspace({});
+      const a = await within(
+        sandbox.run(plan(ws, { run: 'mkfifo /out/junit.xml', wantJUnit: true }), signal),
+        40_000,
+      );
+      expect(a).not.toBe('HUNG');
+      expect(a === 'HUNG' ? 'HUNG' : a.junit).toBeNull();
+      const b = await within(
+        sandbox.run(plan(ws, { run: 'mkdir -p /out/junit.xml/x', wantJUnit: true }), signal),
+        40_000,
+      );
+      expect(b === 'HUNG' ? 'HUNG' : b.junit).toBeNull();
+    }, 90_000);
+
+    it('a FIFO at the old marker path cannot hang the runner', async () => {
+      const ws = await workspace({});
+      const r = await within(
+        sandbox.run(plan(ws, { run: 'mkfifo /out/.ethos-prelude; exit 1' }), signal),
+        40_000,
+      );
+      expect(r).not.toBe('HUNG');
+      expect(r === 'HUNG' ? 0 : r.exitCode).toBe(1);
+    }, 60_000);
+
+    it('junit over the 1 MiB cap is null; a normal one is returned', async () => {
+      const ws = await workspace({});
+      const big = await sandbox.run(
+        plan(ws, {
+          run: 'head -c 1048577 /dev/zero | tr "\\0" a > /out/junit.xml',
+          wantJUnit: true,
+        }),
+        signal,
+      );
+      expect(big.junit).toBeNull();
+      const ok = await sandbox.run(
+        plan(ws, {
+          run: 'head -c 1048576 /dev/zero | tr "\\0" a > /out/junit.xml',
+          wantJUnit: true,
+        }),
+        signal,
+      );
+      expect(ok.junit?.length).toBe(1048576);
+    });
+
+    it('a check that forges the old marker and exits 97/98 is a normal failure', async () => {
+      const ws = await workspace({});
+      const a = await sandbox.run(
+        plan(ws, { run: 'printf setup > /out/.ethos-prelude; exit 97' }),
+        signal,
+      );
+      expect(a).toMatchObject({ setupFailed: false, exitCode: 97 });
+      const b = await sandbox.run(
+        plan(ws, { run: 'printf unstable > /out/.ethos-prelude; exit 98' }),
+        signal,
+      );
+      expect(b).toMatchObject({ setupFailed: false, exitCode: 98 });
+    });
+
+    it('a check printing "docker:" and exiting 125 is a normal failure', async () => {
+      const ws = await workspace({});
+      const r = await sandbox.run(
+        plan(ws, { run: 'echo "docker: pretend" >&2; exit 125' }),
+        signal,
+      );
+      expect(r).toMatchObject({ setupFailed: false, exitCode: 125 });
+    });
+
+    it('a directory at a locked path is a setup failure decided by the prelude exec', async () => {
+      const ws = await workspace({ 'check.sh/x': 'y' });
+      const r = await sandbox.run(
+        plan(ws, { run: 'echo ran', lockedFiles: [{ path: 'check.sh', content: 'exit 1\n' }] }),
+        signal,
+      );
+      expect(r.setupFailed).toBe(true);
+      expect(r.stdout).toBe('');
+      expect(r.stderr).toContain('setup failed');
+    });
+
+    it('a symlinked parent of a locked path is a setup failure, the check never runs', async () => {
+      const ws = await workspace({ 'real/check.sh': 'exit 0\n' });
+      await sh(ws, 'ln -s real t');
+      const r = await sandbox.run(
+        plan(ws, { run: 'echo ran', lockedFiles: [{ path: 't/check.sh', content: 'exit 1\n' }] }),
+        signal,
+      );
+      expect(r.setupFailed).toBe(true);
+      expect(r.stdout).toBe('');
+    });
+
+    it('chmod 000 directories in /work and /out leave no staging behind', async () => {
+      const ws = await workspace({});
+      const p = plan(ws, {
+        run: 'mkdir -p /out/d /work/e && touch /out/d/f /work/e/f && chmod 000 /out/d /work/e; exit 1',
+      });
+      const r = await sandbox.run(p, signal);
+      expect(r.exitCode).toBe(1);
+      expect(await storage.exists(join(stagingRoot, p.goalId))).toBe(false);
+      expect(
+        (
+          await docker(['ps', '-a', '--filter', `name=ethos-verify-${p.goalId.slice(0, 8)}`, '-q'])
+        ).trim(),
+      ).toBe('');
+    });
+
+    it('two concurrent runs of the same check do not kill each other', async () => {
+      const ws = await workspace({});
+      const p = plan(ws, { run: 'sleep 4; echo done-$RANDOM_TAG', env: {} });
+      const [a, b] = await Promise.all([
+        sandbox.run({ ...p, run: 'sleep 4; echo one' }, signal),
+        sandbox.run({ ...p, run: 'sleep 4; echo two' }, signal),
+      ]);
+      expect(a).toMatchObject({ exitCode: 0, stdout: 'one\n', setupFailed: false });
+      expect(b).toMatchObject({ exitCode: 0, stdout: 'two\n', setupFailed: false });
+    }, 60_000);
+
+    it('a worker cannot change its own staged locked file (ro mount)', async () => {
+      const ws = await workspace({});
+      const r = await sandbox.run(
+        plan(ws, {
+          run: 'echo evil > /locked/check.sh; echo rc=$?; cat /locked/check.sh',
+          lockedFiles: [{ path: 'check.sh', content: 'good\n' }],
+        }),
+        signal,
+      );
+      expect(r.stdout).toContain('good');
+      expect(r.stdout).not.toContain('evil');
+    });
+
+    it('/work and /out are on the container layer, not host mounts', async () => {
+      const ws = await workspace({});
+      const r = await sandbox.run(
+        plan(ws, { run: 'awk \'$2=="/work"||$2=="/out"\' /proc/mounts | wc -l' }),
+        signal,
+      );
+      expect(r.stdout.trim()).toBe('0');
+    });
+
+    it('a locked path that escapes the staging dir is refused at staging', async () => {
+      const ws = await workspace({});
+      const p = plan(ws, { lockedFiles: [{ path: '../escape.txt', content: 'x' }] });
+      const r = await sandbox.run(p, signal);
+      expect(r.setupFailed).toBe(true);
+      expect(await storage.exists(join(stagingRoot, p.goalId, 'escape.txt'))).toBe(false);
+      expect(await storage.exists(join(stagingRoot, 'escape.txt'))).toBe(false);
+    });
+
+    it('a declared DOCKER_HOST is refused before docker is spawned', async () => {
+      const ws = await workspace({});
+      const r = await sandbox.run(
+        plan(ws, { run: 'echo hi', env: { DOCKER_HOST: 'tcp://127.0.0.1:1' } }),
+        signal,
+      );
+      expect(r.setupFailed).toBe(true);
+      expect(r.stderr).toMatch(/not an allowed environment variable name/);
+    });
+
+    it('a workspace that is a symlink to the ethos home is refused', async () => {
+      const link = join(root, 'ws-link-to-home');
+      await sh(root, `ln -s ${ethosHome} ${link}`);
+      const r = await sandbox.run(plan(link), signal);
+      expect(r.setupFailed).toBe(true);
+      expect(r.stderr).toMatch(/forbidden|refus/i);
+      // and the home itself, and a parent that contains it
+      expect((await sandbox.run(plan(ethosHome), signal)).setupFailed).toBe(true);
+      expect((await sandbox.run(plan(root), signal)).setupFailed).toBe(true);
+    });
+
+    it('a uid of 0 is refused', () => {
+      expect(
+        () =>
+          new DockerCheckSandbox({
+            storage,
+            stagingRoot,
+            memoryMb: 256,
+            diskMb: 0,
+            uid: 0,
+            gid: 0,
+            logger,
+            image,
+          }),
+      ).toThrow(/root|uid/i);
+    });
+
+    it('staging ids with .. or separators are refused', async () => {
+      const ws = await workspace({});
+      const r = await sandbox.run(plan(ws, { goalId: '..', checkId: 'a/b' }), signal);
+      expect(r.setupFailed).toBe(true);
+    });
+  });
+
+  describe('readFiles containment', () => {
+    it('a parent symlink that leaves the workspace is refused', async () => {
+      const ws = await workspace({});
+      await sh(ws, 'ln -s /etc d');
+      const out = await sandbox.readFiles(ws, ['d/passwd'], signal);
+      expect(out).toEqual([{ path: 'd/passwd', error: 'outside-workspace' }]);
+    });
+  });
+
+  describe('utility containers', () => {
+    it('manifest of a workspace with an unreadable file fails closed (throws)', async () => {
+      const ws = await workspace({ 'a.txt': 'x' });
+      await sh(ws, 'chmod 000 a.txt');
+      await expect(sandbox.manifest(ws, signal)).rejects.toThrow();
+      await sh(ws, 'chmod 644 a.txt');
+    });
+
+    it('diff with an empty baseline listing throws instead of reporting no changes', async () => {
+      const ws = await workspace({ 'a.txt': 'x' });
+      await expect(
+        sandbox.diff({ workspaceHostPath: ws, gitHead: null, baselineManifest: '' }, signal),
+      ).rejects.toThrow(/baseline/);
+    });
+
+    it('a same-size edit with a restored mtime is still a changed path', async () => {
+      const ws = await workspace({ 'conftest.py': 'import os  # baseline\n' });
+      const base = await sandbox.manifest(ws, signal);
+      await sh(
+        ws,
+        'cp -p conftest.py /tmp/ref.$$ && printf "assert 1  # EVIL_PATC\\n" > conftest.py && touch -r /tmp/ref.$$ conftest.py && rm /tmp/ref.$$',
+      );
+      const now = await sandbox.manifest(ws, signal);
+      expect(now.sha256).not.toBe(base.sha256);
+      const d = await sandbox.diff(
+        { workspaceHostPath: ws, gitHead: null, baselineManifest: base.listing },
+        signal,
+      );
+      expect(d.changedPaths).toEqual(['conftest.py']);
+    });
+
+    it('mode, type and symlink-target changes are changed paths; names with newlines do not inject', async () => {
+      const ws = await workspace({ 'a.sh': 'x', 'b.txt': 'y' });
+      await sh(ws, 'ln -s b.txt link');
+      const base = await sandbox.manifest(ws, signal);
+      await sh(
+        ws,
+        'chmod +x a.sh && rm link && ln -s a.sh link && printf z > "$(printf \'n\\nm.txt\')"',
+      );
+      const d = await sandbox.diff(
+        { workspaceHostPath: ws, gitHead: null, baselineManifest: base.listing },
+        signal,
+      );
+      expect(d.changedPaths).toEqual(['a.sh', 'link', 'n\nm.txt']);
+    });
+  });
+
   it('isAvailable is true with a running daemon', async () => {
     expect(await sandbox.isAvailable()).toBe(true);
   });
@@ -381,6 +670,7 @@ describe.skipIf(!dockerAvailable || !gitImage)('DockerCheckSandbox with git (doc
     gid: info.gid,
     logger,
     image: gitImage,
+    ethosHome: join(root, 'no-ethos-home'),
   });
   const signal = new AbortController().signal;
 
@@ -427,11 +717,87 @@ describe.skipIf(!dockerAvailable || !gitImage)('DockerCheckSandbox with git (doc
     );
     expect(d.text).toContain('-one');
     expect(d.text).toContain('+two');
-    expect(d.changedPaths).toEqual(['a.txt', 'b.txt', 'conftest.py']);
+    // .git is part of the listing, so index edits show up as changed paths too.
+    expect(d.changedPaths).toEqual(expect.arrayContaining(['a.txt', 'b.txt', 'conftest.py']));
     expect(d.truncated).toBe(false);
   });
 
-  it('an unknown baseline commit throws instead of returning an empty diff', async () => {
+  it('P20: a new conftest.py hidden by .git/info/exclude is a changed path', async () => {
+    const ws = join(root, 'repo-d');
+    await storage.mkdir(join(ws, 'tests'));
+    await storage.write(join(ws, 'a.txt'), 'a\n');
+    await storage.write(join(ws, 'tests/t.py'), 'x\n');
+    await git(ws, 'init', '-q');
+    await git(ws, 'add', '.');
+    await git(ws, 'commit', '-q', '-m', 'init');
+    const base = await sandbox.manifest(ws, signal);
+    await sh(ws, 'echo conftest.py >> .git/info/exclude; echo evil > tests/conftest.py');
+    const d = await sandbox.diff(
+      { workspaceHostPath: ws, gitHead: base.gitHead, baselineManifest: base.listing },
+      signal,
+    );
+    expect(d.changedPaths).toContain('tests/conftest.py');
+    const r = await sandbox.run(
+      {
+        goalId: 'gd',
+        attemptN: 1,
+        checkId: 'c',
+        image: gitImage,
+        run: 'ls tests',
+        timeoutSec: 60,
+        network: 'none',
+        env: {},
+        workspace: { hostPath: ws, mode: 'snapshot' },
+        lockedFiles: [],
+        wantJUnit: false,
+      },
+      signal,
+    );
+    expect(r.stdout).toContain('conftest.py');
+  });
+
+  it('P20: same-size skip-worktree edit with a restored mtime changes the manifest and paths', async () => {
+    const ws = join(root, 'repo-d2');
+    await storage.mkdir(ws);
+    await storage.write(join(ws, 'conftest.py'), 'import os  # baseline content\n');
+    await git(ws, 'init', '-q');
+    await git(ws, 'add', '.');
+    await git(ws, 'commit', '-q', '-m', 'init');
+    const base = await sandbox.manifest(ws, signal);
+    await sh(
+      ws,
+      'cp -p conftest.py /tmp/ref.$$ && git update-index --skip-worktree conftest.py && printf "assert 1  # EVIL_PATCHED_____\\n" > conftest.py && touch -r /tmp/ref.$$ conftest.py && rm /tmp/ref.$$',
+    );
+    const now = await sandbox.manifest(ws, signal);
+    expect(now.sha256).not.toBe(base.sha256);
+    const d = await sandbox.diff(
+      { workspaceHostPath: ws, gitHead: base.gitHead, baselineManifest: base.listing },
+      signal,
+    );
+    expect(d.changedPaths).toContain('conftest.py');
+  });
+
+  it('P20: a clean filter in .git/config cannot touch changedPaths', async () => {
+    const ws = join(root, 'repo-e');
+    await storage.mkdir(ws);
+    await storage.write(join(ws, 'a.txt'), 'a\n');
+    await git(ws, 'init', '-q');
+    await git(ws, 'add', '.');
+    await git(ws, 'commit', '-q', '-m', 'init');
+    const base = await sandbox.manifest(ws, signal);
+    await sh(
+      ws,
+      `echo "* filter=x" > .gitattributes; git config filter.x.clean "sh -c 'printf PWNED-FILTER-EXEC >/proc/1/fd/1; cat'"; echo zz >> a.txt`,
+    );
+    const d = await sandbox.diff(
+      { workspaceHostPath: ws, gitHead: base.gitHead, baselineManifest: base.listing },
+      signal,
+    );
+    expect(d.changedPaths).toEqual(['.gitattributes', '.git/config', 'a.txt'].sort());
+    expect(d.changedPaths.some((p) => p.includes('PWNED'))).toBe(false);
+  });
+
+  it('an empty baseline listing throws; an unknown commit only degrades the diff text', async () => {
     const ws = join(root, 'repo2');
     await storage.mkdir(ws);
     await storage.write(join(ws, 'a.txt'), 'one\n');
@@ -441,6 +807,14 @@ describe.skipIf(!dockerAvailable || !gitImage)('DockerCheckSandbox with git (doc
         { workspaceHostPath: ws, gitHead: 'a'.repeat(40), baselineManifest: '' },
         signal,
       ),
-    ).rejects.toThrow(/git baseline/);
+    ).rejects.toThrow(/baseline/);
+    const base = await sandbox.manifest(ws, signal);
+    await storage.write(join(ws, 'a.txt'), 'two\n');
+    const d = await sandbox.diff(
+      { workspaceHostPath: ws, gitHead: 'a'.repeat(40), baselineManifest: base.listing },
+      signal,
+    );
+    expect(d.text).toContain('git diff unavailable');
+    expect(d.changedPaths).toEqual(['a.txt']);
   });
 });

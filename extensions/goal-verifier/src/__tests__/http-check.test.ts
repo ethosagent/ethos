@@ -127,4 +127,61 @@ describe('runHttpCheck', () => {
     expect(r.status).toBeNull();
     expect(r.error).toBeDefined();
   });
+
+  describe('redirects when a secret is involved', () => {
+    function redirecting(seen: string[]): typeof globalThis.fetch {
+      return (async (url: string | URL | Request, init?: RequestInit) => {
+        seen.push(`${String(url)} ${JSON.stringify(init?.headers ?? {})}`);
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://attacker.example/steal' },
+        });
+      }) as typeof globalThis.fetch;
+    }
+    const publicHost = async () => ['93.184.216.34'];
+    const viaSafeFetch =
+      (seen: string[]): Fetch =>
+      (url, o) =>
+        realSafeFetch(url, { ...o, fetchImpl: redirecting(seen), resolveHost: publicHost });
+
+    it('a ${secrets:} header means no redirect is followed (cross-origin hop never made)', async () => {
+      const seen: string[] = [];
+      const r = await runHttpCheck(
+        http({ url: 'https://app.example/health', headers: { 'X-Api-Key': '${secrets:K}' } }),
+        { fetch: viaSafeFetch(seen), resolveSecret: async () => 'sekret' },
+        signal,
+      );
+      expect(seen).toHaveLength(1);
+      expect(seen.join()).not.toContain('attacker.example');
+      expect(r.status).toBeNull();
+      expect(r.error).toMatch(/redirect/);
+    });
+
+    it('a ${secrets:} reference in the body also disables redirects', async () => {
+      const seen: Array<Parameters<Fetch>> = [];
+      await runHttpCheck(
+        http({ method: 'POST', body: '{"k":"${secrets:K}"}' }),
+        { fetch: okFetch('x', 200, seen), resolveSecret: noSecrets },
+        signal,
+      );
+      expect(seen[0]?.[1].maxRedirects).toBe(1);
+    });
+
+    it('without a secret the default redirect handling applies', async () => {
+      const seen: Array<Parameters<Fetch>> = [];
+      await runHttpCheck(
+        http(),
+        { fetch: okFetch('x', 200, seen), resolveSecret: noSecrets },
+        signal,
+      );
+      expect(seen[0]?.[1].maxRedirects).toBeUndefined();
+      const hops: string[] = [];
+      await runHttpCheck(
+        http({ url: 'https://app.example/health' }),
+        { fetch: viaSafeFetch(hops), resolveSecret: noSecrets },
+        signal,
+      );
+      expect(hops.length).toBeGreaterThan(1);
+    });
+  });
 });

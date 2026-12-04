@@ -16,9 +16,11 @@ function shq(s: string): string {
  * Read-only is enforced by the client (PGOPTIONS default_transaction_read_only, sqlite -readonly,
  * clickhouse --readonly=1, mysql SET SESSION TRANSACTION READ ONLY), which is what guards the
  * shapes the text gate cannot see (WITH ... DELETE, SELECT ... INTO, side-effect functions).
- * mysql takes no DSN: `$ETHOS_CHECK_DSN` is word-split into mysql client options
- * (e.g. `--host=db --user=ro --password=...`). clickhouse takes it as a connection string.
- * The caller adds `ETHOS_CHECK_DSN` to env.
+ * mysql: the DSN is a my.cnf `[client]` body (lines such as `host=db`, `user=ro`,
+ * `password=...`) handed to `--defaults-extra-file` through process substitution, so it is never
+ * word-split or glob-expanded and the password never appears in argv (pinned by
+ * sql-check.test.ts). clickhouse takes it as a connection string. The caller adds
+ * `ETHOS_CHECK_DSN` to env.
  */
 export function compileSqlCheck(
   c: SqlCheck,
@@ -48,7 +50,7 @@ export function compileSqlCheck(
         image,
         env: {},
         network: 'bridge',
-        run: `mysql --batch $${SQL_DSN_ENV} -e ${shq(`SET SESSION TRANSACTION READ ONLY; ${c.query.replace(/;\s*$/, '').trim()}`)}`,
+        run: `mysql --defaults-extra-file=<(printf '[client]\\n%s\\n' ${dsn}) --batch -e ${shq(`SET SESSION TRANSACTION READ ONLY; ${c.query.replace(/;\s*$/, '').trim()}`)}`,
       };
   }
 }

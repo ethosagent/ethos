@@ -1,81 +1,84 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import {
   attestationFromInspect,
   buildDockerArgs,
+  buildKeepAliveArgs,
   ExecAbortedError,
   ExecTimeoutError,
   ForbiddenMountError,
-  isForbiddenMount,
   scratchTmpfsFor,
   streamChild,
+  vetBindMountSource,
   withByteCeiling,
 } from '@ethosagent/execution-docker';
 import type { Logger, MountSpec, SandboxAttestation, Storage } from '@ethosagent/types';
 import { sha256Hex } from './canonical';
+import {
+  compareListings,
+  type ListingChange,
+  type ManifestEntry,
+  serializeListing,
+} from './manifest-listing';
 import type { CheckRunPlan, CheckRunResult, CheckSandbox, WorkspaceManifest } from './sandbox';
+import { CHECK_ENV_DENY_RE, ENV_NAME_RE } from './spec';
+import { readSingleRegularFile, tarReadLimit } from './tar';
 
 /** Per-container stdout+stderr ceiling (decisions D1: captured bytes are capped at 1 MiB). */
 const OUTPUT_CEILING = 1024 * 1024;
 const JUNIT_MAX_BYTES = 1024 * 1024;
 const DIFF_TEXT_CAP = 256 * 1024;
 const UTILITY_TIMEOUT_MS = 120_000;
-const MANIFEST_CEILING = 8 * 1024 * 1024;
+const PRELUDE_TIMEOUT_MS = 300_000;
+const CLI_TIMEOUT_MS = 120_000;
+const INFO_TIMEOUT_MS = 10_000;
+const CP_TIMEOUT_MS = 30_000;
+const LISTING_CEILING = 64 * 1024 * 1024;
 const DIFF_CEILING = 16 * 1024 * 1024;
 const READ_FILES_CEILING = 32 * 1024 * 1024;
 const READ_FILE_MAX = 1024 * 1024;
 const MAX_READ_PATHS = 100;
-const PRELUDE_MARKER = '.ethos-prelude';
-const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const SUMMARY_MAX_PATHS = 200;
+/** Where the check runs and writes. On the container layer (never a host mount). */
+export const WORK_DIR = '/work';
+export const OUT_DIR = '/out';
 const GIT_SHA_RE = /^[0-9a-f]{40,64}$/;
+const ID_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+const DEFAULT_HOME = '/home/sandbox';
+/** Host env the docker CLI itself needs; nothing else of the runner's env reaches it. */
+const CLI_BASE_ENV_RE = /^(PATH|HOME|XDG_RUNTIME_DIR|DOCKER_[A-Z0-9_]+)$/;
 
 function shq(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
 /**
- * Sorted `path|size|mtime` listing of tracked and non-ignored files (git) or every file (no git).
- * GNU coreutils/findutils and sed -z are required in the image (debian, ubuntu, node images).
- * Errors (a tracked file deleted mid-listing) are swallowed on purpose: the before/after hash
- * comparison, not this function, decides stability.
+ * Prelude, run by `docker exec` BEFORE the check exists in the container (decisions P19). The
+ * host reads this exec's own exit code: 0 ok, 98 workspace changed while copying (R13), anything
+ * else setup failure. No marker file: the check has not run yet, so it cannot influence it.
+ * /src is hashed before and after the copy over EVERY path (find, size, mtime), git-independent.
+ * Top-level entries are copied one by one: `cp -a /src/. /work/` would try to set the attributes
+ * of the root-owned /work itself and fail for a non-root user.
  */
-const LISTING_FN = `ethos_listing() { ( cd "$1" || exit 0
-  if git -c safe.directory="$1" rev-parse --git-dir >/dev/null 2>&1; then
-    git -c safe.directory="$1" -c core.fsmonitor=false ls-files -z --cached --others --exclude-standard
-  else
-    find . -type f -not -path './.git/*' -print0 | sed -z 's|^\\./||'
-  fi | LC_ALL=C sort -z | xargs -0 -r stat -c '%n|%s|%y' 2>/dev/null ) || true; }`;
-
-/**
- * Fixed prelude (decisions D5). Runs in a subshell with output discarded; a failure writes the
- * reason to /out/.ethos-prelude and exits 97 (setup) or 98 (workspace changed while copying).
- * The marker, not the exit code alone, is what run() trusts, so a check that itself exits 97
- * is not mistaken for a setup failure.
- */
-const SNAPSHOT_PRELUDE = `(
-  set -euo pipefail
-  m1=$(ethos_listing /src | sha256sum)
-  cp -a /src/. /work/ || exit 97
-  cp -a --remove-destination /locked/. /work/ || exit 97
-  m2=$(ethos_listing /src | sha256sum)
-  [ "$m1" = "$m2" ] || exit 98
-) >/dev/null 2>&1
-rc=$?
-if [ "$rc" -ne 0 ]; then
-  if [ "$rc" -eq 98 ]; then printf unstable > /out/${PRELUDE_MARKER}; exit 98; fi
-  printf setup > /out/${PRELUDE_MARKER}; exit 97
-fi
-cd /work
-trap 'chmod -R u+rwX /work >/dev/null 2>&1 || true' EXIT
+const SNAPSHOT_PRELUDE = `set -u -o pipefail
+ethos_stat() { ( cd /src && find . -printf '%p|%y|%m|%s|%T@|%l\\n' | LC_ALL=C sort | sha256sum ); }
+m1=$(ethos_stat) || exit 97
+find /src -mindepth 1 -maxdepth 1 -exec cp -a -t ${WORK_DIR} -- {} + || exit 97
+find /locked -mindepth 1 -maxdepth 1 -exec cp -a --remove-destination -t ${WORK_DIR} -- {} + || exit 97
+m2=$(ethos_stat) || exit 97
+[ "$m1" = "$m2" ] || exit 98
+exit 0
 `;
-const READONLY_PRELUDE = 'cd /src\n';
+/** Run as uid 0 of the cap-dropped container: owner permission on / is enough for mkdir/chmod. */
+const MAKE_DIRS = `mkdir -m 1777 ${WORK_DIR} ${OUT_DIR}`;
 
 export function checkContainerName(
   plan: Pick<CheckRunPlan, 'goalId' | 'attemptN' | 'checkId'>,
+  suffix: string = randomBytes(5).toString('hex'),
 ): string {
   const safe = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, '_');
-  return `ethos-verify-${safe(plan.goalId).slice(0, 8)}-${plan.attemptN}-${safe(plan.checkId)}`;
+  return `ethos-verify-${safe(plan.goalId).slice(0, 8)}-${plan.attemptN}-${safe(plan.checkId)}-${suffix}`;
 }
 
 function relPathProblem(p: string): string | null {
@@ -88,11 +91,36 @@ function relPathProblem(p: string): string | null {
   return null;
 }
 
-function assertMountable(hostPath: string): void {
+function assertMountText(hostPath: string): void {
   if (!hostPath.startsWith('/') || /[:,\n\0]/.test(hostPath)) {
     throw new Error(`unsafe host path for a docker mount: ${JSON.stringify(hostPath)}`);
   }
-  if (isForbiddenMount(hostPath)) throw new ForbiddenMountError(hostPath);
+}
+
+/** Env names a check may declare. Enforced here and in spec.ts (same CHECK_ENV_DENY_RE). */
+export function assertEnvNames(names: readonly string[]): void {
+  for (const n of names) {
+    if (!ENV_NAME_RE.test(n) || CHECK_ENV_DENY_RE.test(n)) {
+      throw new Error(`${JSON.stringify(n)} is not an allowed environment variable name`);
+    }
+  }
+}
+
+/**
+ * The docker CLI process's environment: a minimal base from the host (PATH, HOME, DOCKER_*,
+ * XDG_RUNTIME_DIR) plus the declared check env. Declared names can never override base keys.
+ */
+function cliEnv(declared: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && CLI_BASE_ENV_RE.test(k)) env[k] = v;
+  }
+  for (const [k, v] of Object.entries(declared)) {
+    if (k in env)
+      throw new Error(`${JSON.stringify(k)} is not an allowed environment variable name`);
+    env[k] = v;
+  }
+  return env;
 }
 
 interface RunArgsInput {
@@ -105,17 +133,12 @@ interface RunArgsInput {
   diskMb: number;
   uid: number;
   gid: number;
-  /** Names only: the values travel through the docker CLI's own environment, never argv. */
-  passEnv?: readonly string[];
 }
 
+/** Pure: `docker run --rm` argv for a throwaway utility container. */
 function dockerRunArgs(i: RunArgsInput): string[] {
-  for (const m of i.mounts) assertMountable(m.hostPath);
-  const names = i.passEnv ?? [];
-  for (const n of names) {
-    if (!ENV_NAME_RE.test(n)) throw new Error(`invalid env name: ${JSON.stringify(n)}`);
-  }
-  const args = buildDockerArgs({
+  for (const m of i.mounts) assertMountText(m.hostPath);
+  return buildDockerArgs({
     image: i.image,
     cmd: i.script,
     containerName: i.containerName,
@@ -125,19 +148,41 @@ function dockerRunArgs(i: RunArgsInput): string[] {
     uid: i.uid,
     gid: i.gid,
     stdin: false,
-    env: { HOME: '/home/sandbox' },
+    env: { HOME: DEFAULT_HOME },
     mounts: i.mounts,
     tmpfs: scratchTmpfsFor(i.mounts),
   });
-  // buildDockerArgs ends with `-- <image> bash -lc <cmd>`; splice the pass-through names before `--`.
-  const sep = args.length - 5;
-  if (args[sep] !== '--') throw new Error('unexpected docker args shape');
-  const flags = names.flatMap((n) => ['-e', n]);
-  return [...args.slice(0, sep), ...flags, ...args.slice(sep)];
 }
 
-/** Pure: the `docker run` argv for one check. Exported for the args tests. */
-export function buildCheckArgs(i: {
+/** Pure: the utility container for manifest/diff/readFiles: no network, `/src` read-only, no secrets. */
+export function buildUtilityArgs(i: {
+  image: string;
+  script: string;
+  containerName: string;
+  workspaceHostPath: string;
+  memoryMb: number;
+  diskMb: number;
+  uid: number;
+  gid: number;
+}): string[] {
+  return dockerRunArgs({
+    image: i.image,
+    script: i.script,
+    containerName: i.containerName,
+    network: 'none',
+    mounts: [{ hostPath: i.workspaceHostPath, containerPath: '/src', mode: 'ro' }],
+    memoryMb: i.memoryMb,
+    diskMb: i.diskMb,
+    uid: i.uid,
+    gid: i.gid,
+  });
+}
+
+/**
+ * Pure: the `docker create` argv for one check container. PID 1 is an idle `sleep`; the prelude
+ * and the check are `docker exec`s. Secrets are `-e NAME` only (value in the CLI's env).
+ */
+export function buildCheckCreateArgs(i: {
   plan: CheckRunPlan;
   stagingDir: string;
   containerName: string;
@@ -151,29 +196,44 @@ export function buildCheckArgs(i: {
   if (!snapshot && plan.lockedFiles.length > 0) {
     throw new Error('locked files cannot be restored into a readonly workspace');
   }
+  assertEnvNames(Object.keys(plan.env));
   const mounts: MountSpec[] = [
     { hostPath: plan.workspace.hostPath, containerPath: '/src', mode: 'ro' },
   ];
   if (snapshot) {
-    mounts.push(
-      { hostPath: join(i.stagingDir, 'locked'), containerPath: '/locked', mode: 'ro' },
-      { hostPath: join(i.stagingDir, 'work'), containerPath: '/work', mode: 'rw' },
-    );
+    mounts.push({ hostPath: join(i.stagingDir, 'locked'), containerPath: '/locked', mode: 'ro' });
   }
-  mounts.push({ hostPath: join(i.stagingDir, 'out'), containerPath: '/out', mode: 'rw' });
-  const script = `${LISTING_FN}\n${snapshot ? SNAPSHOT_PRELUDE : READONLY_PRELUDE}${plan.run}`;
-  return dockerRunArgs({
+  for (const m of mounts) assertMountText(m.hostPath);
+  const keepAlive = buildKeepAliveArgs({
     image: plan.image,
-    script,
     containerName: i.containerName,
-    network: plan.network,
-    mounts,
     memoryMb: i.memoryMb,
-    diskMb: i.diskMb,
+    ...(i.diskMb > 0 ? { diskMb: i.diskMb } : {}),
+    networkMode: plan.network,
     uid: i.uid,
     gid: i.gid,
-    passEnv: Object.keys(plan.env),
+    mounts,
+    tmpfs: scratchTmpfsFor(mounts),
   });
+  const n = keepAlive.length;
+  if (
+    keepAlive[0] !== 'run' ||
+    keepAlive[1] !== '-d' ||
+    keepAlive[n - 4] !== '--' ||
+    keepAlive[n - 2] !== 'sleep'
+  ) {
+    throw new Error('unexpected docker args shape');
+  }
+  const flags = ['-e', `HOME=${DEFAULT_HOME}`, ...Object.keys(plan.env).flatMap((k) => ['-e', k])];
+  return [
+    'create',
+    ...keepAlive.slice(2, n - 4),
+    ...flags,
+    '--',
+    plan.image,
+    'sleep',
+    String(plan.timeoutSec + 120),
+  ];
 }
 
 interface Outcome {
@@ -183,7 +243,6 @@ interface Outcome {
   stdout: string;
   stderr: string;
   spawnError: string | null;
-  attestation: SandboxAttestation | null;
 }
 
 export interface DockerCheckSandboxDeps {
@@ -192,41 +251,79 @@ export interface DockerCheckSandboxDeps {
   memoryMb: number;
   /** `--storage-opt size=` in MB; 0 omits it (daemon without quota support, as execution-docker probes). */
   diskMb: number;
+  /** Non-root only: 0 and negative values are refused at construction. */
   uid: number;
   gid: number;
   logger: Logger;
-  /** Digest-pinned image for manifest/diff/readFiles (needs bash, GNU coreutils/findutils, sed; git optional). */
+  /** Digest-pinned image for manifest/diff/readFiles (needs bash, GNU coreutils/findutils; git for diff text). */
   image: string;
+  /** Ethos state dir a workspace may not be, contain or live in. Default `~/.ethos`. */
+  ethosHome?: string;
 }
 
 /**
- * Runs checks in fresh `--rm` containers built from execution-docker's own buildDockerArgs /
- * streamChild / withByteCeiling. The only process spawn in this package is `docker` (this file).
+ * Runs checks in a long-lived-for-one-check container (decisions P19): `docker create` (idle
+ * PID 1, hardened flags from execution-docker's buildKeepAliveArgs) -> `docker start` ->
+ * `docker exec` prelude (copies /src to /work, overlays /locked, R13 stability check; its exit
+ * code decides setup failure) -> `docker exec` check (its exit code is the result) ->
+ * `docker cp` the junit out as a tar stream -> `docker rm -f`. The only process spawn in this
+ * package is `docker` (this file).
  *
- * Deviation from decisions D5: `/work` is a host staging directory mounted rw (disk-backed,
- * removed in `finally` through Storage), because a non-root user cannot create `/work` on the
- * container's root filesystem and a tmpfs would cap the repo size by RAM.
+ * Guarantees, each with its enforcer (rule 12):
+ * - No host path the worker wrote is ever opened: /work and /out live on the container layer and
+ *   junit comes out through `readJUnit` + `readSingleRegularFile` (tar.ts: one regular file,
+ *   capped), pinned by the symlink/FIFO/oversize cases in docker-sandbox.it.test.ts.
+ * - A check cannot turn its own failure into setupFailed: setup is decided by the prelude exec's
+ *   exit code (`run`), and create/start by the docker CLI's exit code, never by stderr text or
+ *   exit 125 of the check; pinned by the "forges the old marker" and "exit 125" IT cases.
+ * - The only host files the container can see are the workspace (/src, ro, vetted by
+ *   `vetBindMountSource`: forbidden roots, aliases, realpath, ethos home) and the locked files
+ *   WE staged (/locked, ro, `stage`, unique per run, removed in `run`'s finally).
+ * - Env reaches the container by name (`-e NAME`), the docker CLI sees only a minimal base env
+ *   plus declared names, DOCKER_* and friends are refused (`assertEnvNames`, `cliEnv`).
+ * - changedPaths are git-independent (`manifest`/`diff` over a content-hash listing of every
+ *   path, manifest-listing.ts); git only renders display text (`gitDisplayScript`).
+ * - Concurrent runs of the same check do not collide: container names and staging dirs carry a
+ *   random suffix (`checkContainerName`, `newStagingDir`).
  *
- * Limits: /out and /work are host bind mounts that --storage-opt does not bound, so a check can
- * fill the host disk up to the timeout; secrets reach the container by `-e NAME` only, and
- * `docker inspect` on the host still shows them; a worker that controls the workspace's .git can
- * lie to git, which is why diff() also compares the manifest listing.
+ * Limitations (no enforcer, stated as such):
+ * - `--storage-opt size=` is passed when diskMb > 0 and only works on daemons that support it
+ *   (overlay2 on xfs with pquota, btrfs, zfs); elsewhere `docker create` fails and every run is
+ *   a setup failure, so the caller must pass 0 there (Docker Desktop's driver refuses it).
+ *   Without a quota a check can fill the container layer (the daemon's disk) until its timeout.
+ * - Secrets reach the container as env (`docker inspect` on the host shows them) and the worker's
+ *   own check code can read them; they are not hidden from the code under test.
+ * - A repo-local `.git/config` clean/smudge filter or `.gitattributes` can still execute inside
+ *   the display utility container (no network, /src ro, no secrets, output capped) and can only
+ *   affect the diff TEXT, never changedPaths.
+ * - A daemon that dies mid-check surfaces as the check's non-zero exit (fails closed), not as
+ *   setupFailed.
+ * - `readonly` workspaces run on the live /src with no R13 stability check (the check sees
+ *   whatever the worker is writing); only snapshot mode is stable.
+ * - Needs bash and GNU coreutils/findutils in the image (`find -printf`, `cp -a -t`,
+ *   `sha256sum -z`); alpine/busybox is unsupported.
  */
 export class DockerCheckSandbox implements CheckSandbox {
-  constructor(private readonly deps: DockerCheckSandboxDeps) {}
+  constructor(private readonly deps: DockerCheckSandboxDeps) {
+    if (!Number.isInteger(deps.uid) || deps.uid <= 0) {
+      throw new Error('DockerCheckSandbox refuses to run checks as root: uid must be > 0');
+    }
+    if (!Number.isInteger(deps.gid) || deps.gid <= 0) {
+      throw new Error('DockerCheckSandbox refuses to run checks as root: gid must be > 0');
+    }
+  }
 
-  isAvailable(): Promise<boolean> {
-    return new Promise((resolve) => {
-      const c = spawn('docker', ['info'], { stdio: 'ignore' });
-      c.on('close', (code) => resolve(code === 0));
-      c.on('error', () => resolve(false));
-    });
+  async isAvailable(): Promise<boolean> {
+    try {
+      const r = await this.cli(['info'], { timeoutMs: INFO_TIMEOUT_MS });
+      return r.exitCode === 0 && !r.timedOut;
+    } catch {
+      return false;
+    }
   }
 
   async run(plan: CheckRunPlan, signal: AbortSignal): Promise<CheckRunResult> {
     const t0 = Date.now();
-    const name = checkContainerName(plan);
-    const dir = this.stagingDir(plan);
     const fail = (stderr: string): CheckRunResult => ({
       exitCode: null,
       timedOut: false,
@@ -239,48 +336,80 @@ export class DockerCheckSandbox implements CheckSandbox {
       durationMs: Date.now() - t0,
       attestation: null,
     });
-    let args: string[];
+    const snapshot = plan.workspace.mode === 'snapshot';
+    let env: Record<string, string>;
     try {
-      args = buildCheckArgs({
-        plan,
-        stagingDir: dir,
-        containerName: name,
-        memoryMb: this.deps.memoryMb,
-        diskMb: this.deps.diskMb,
-        uid: this.deps.uid,
-        gid: this.deps.gid,
-      });
+      assertEnvNames(Object.keys(plan.env));
+      env = cliEnv(plan.env);
+      this.vetWorkspace(plan.workspace.hostPath);
+      if (!snapshot && plan.lockedFiles.length > 0) {
+        throw new Error('locked files cannot be restored into a readonly workspace');
+      }
+      for (const f of plan.lockedFiles) {
+        const problem = relPathProblem(f.path);
+        if (problem !== null) throw new Error(`locked file ${JSON.stringify(f.path)}: ${problem}`);
+      }
     } catch (err) {
       return fail(errMsg(err));
     }
-    try {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          await this.stage(plan, dir);
-        } catch (err) {
-          return fail(`staging failed: ${errMsg(err)}`);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let dir: string | null = null;
+      const name = checkContainerName(plan);
+      try {
+        dir = this.newStagingDir(plan);
+        const stagingDir = dir;
+        if (snapshot) {
+          vetBindMountSource(stagingDir, { denyEthosHome: false });
+          await this.stage(plan, stagingDir);
         }
-        const o = await this.exec(
-          args,
+        const args = buildCheckCreateArgs({
+          plan,
+          stagingDir,
+          containerName: name,
+          memoryMb: this.deps.memoryMb,
+          diskMb: this.deps.diskMb,
+          uid: this.deps.uid,
+          gid: this.deps.gid,
+        });
+        const created = await this.cli(args, { env, timeoutMs: CLI_TIMEOUT_MS, signal });
+        if (created.exitCode !== 0) {
+          return fail(`docker create failed: ${tail(created.stderr || created.spawnError || '')}`);
+        }
+        const started = await this.cli(['start', name], { timeoutMs: CLI_TIMEOUT_MS, signal });
+        if (started.exitCode !== 0) {
+          return fail(`docker start failed: ${tail(started.stderr || started.spawnError || '')}`);
+        }
+        const attestation = await this.attest(name);
+        if (snapshot) {
+          const mk = await this.cli(['exec', '-u', '0:0', name, 'bash', '-c', MAKE_DIRS], {
+            timeoutMs: CLI_TIMEOUT_MS,
+            signal,
+          });
+          if (mk.exitCode !== 0) return fail(`setup failed: ${tail(mk.stderr)}`);
+          const pre = await this.cli(['exec', name, 'bash', '-c', SNAPSHOT_PRELUDE], {
+            timeoutMs: PRELUDE_TIMEOUT_MS,
+            signal,
+          });
+          if (pre.exitCode === 98 && !pre.timedOut) {
+            if (attempt === 0) continue;
+            return fail('workspace changed during verification');
+          }
+          if (pre.exitCode !== 0 || pre.timedOut) {
+            return fail('setup failed: could not copy the workspace or restore the locked files');
+          }
+        }
+        const o = await this.streamDocker(
+          ['exec', '-w', snapshot ? WORK_DIR : '/src', name, 'bash', '-lc', plan.run],
           name,
           plan.timeoutSec * 1000,
           signal,
           OUTPUT_CEILING,
-          plan.env,
+          cliEnv(),
+          false,
         );
         if (o.spawnError !== null) return fail(o.spawnError);
-        if (o.exitCode === 125 && o.stderr.startsWith('docker:')) return fail(o.stderr.trim());
-        const marker = await this.storage.read(join(dir, 'out', PRELUDE_MARKER));
-        if (marker === 'unstable' && o.exitCode === 98) {
-          if (attempt === 0) {
-            await this.unstage(dir);
-            continue;
-          }
-          return fail('workspace changed during verification');
-        }
-        if (marker === 'setup' && o.exitCode === 97) {
-          return fail('setup failed: could not copy the workspace or restore the locked files');
-        }
+        const junit = plan.wantJUnit && !o.timedOut ? await this.readJUnit(name, signal) : null;
         return {
           exitCode: o.exitCode,
           timedOut: o.timedOut,
@@ -289,26 +418,28 @@ export class DockerCheckSandbox implements CheckSandbox {
           stderr: o.stderr,
           stdoutTruncated: o.truncated,
           stderrTruncated: o.truncated,
-          junit: plan.wantJUnit ? await this.readJUnit(dir) : null,
+          junit,
           durationMs: Date.now() - t0,
-          attestation: o.attestation,
+          attestation,
         };
+      } catch (err) {
+        if (err instanceof ExecAbortedError) throw err;
+        return fail(errMsg(err));
+      } finally {
+        await this.rmForce(name);
+        if (dir !== null) await this.unstage(dir);
       }
-      return fail('workspace changed during verification');
-    } finally {
-      await this.unstage(dir);
     }
+    return fail('workspace changed during verification');
   }
 
   async manifest(workspaceHostPath: string, signal: AbortSignal): Promise<WorkspaceManifest> {
-    const script = `${LISTING_FN}
-printf 'HEAD=%s\\n' "$(git -c safe.directory=/src -C /src rev-parse HEAD 2>/dev/null || true)"
-ethos_listing /src`;
-    const o = await this.utility(workspaceHostPath, script, signal, MANIFEST_CEILING);
-    const nl = o.stdout.indexOf('\n');
-    const head = o.stdout.slice(0, Math.max(nl, 0)).replace(/^HEAD=/, '');
-    const listing = nl < 0 ? '' : o.stdout.slice(nl + 1);
-    return { sha256: sha256Hex(listing), gitHead: GIT_SHA_RE.test(head) ? head : null, listing };
+    const { listing, head } = await this.listWorkspace(workspaceHostPath, signal, true);
+    return {
+      sha256: sha256Hex(listing),
+      gitHead: head !== null && GIT_SHA_RE.test(head) ? head : null,
+      listing,
+    };
   }
 
   async diff(
@@ -316,53 +447,31 @@ ethos_listing /src`;
     signal: AbortSignal,
   ): Promise<{ text: string; changedPaths: string[]; truncated: boolean }> {
     if (i.gitHead !== null && !GIT_SHA_RE.test(i.gitHead)) throw new Error('invalid git head');
-    const tok = `ETHOS-${randomBytes(12).toString('hex')}`;
-    const script = `${LISTING_FN}
-T=${tok}
-H=${shq(i.gitHead ?? '')}
-g() { git -c safe.directory=/src -c core.fsmonitor=false "$@"; }
-cd /src
-if [ -n "$H" ]; then
-  if ! g cat-file -e "$H^{commit}" 2>/dev/null; then printf '\\n%s\\n' "$T:gitfail"; exit 0; fi
-  printf '\\n%s\\n' "$T:names"
-  g diff --name-only -z --no-ext-diff "$H" -- || true
-  g ls-files -z --others --exclude-standard || true
-fi
-printf '\\n%s\\n' "$T:manifest"
-ethos_listing /src
-printf '\\n%s\\n' "$T:diff"
-if [ -n "$H" ]; then g diff --binary --no-ext-diff --no-textconv "$H" -- || true; fi`;
-    const o = await this.utility(i.workspaceHostPath, script, signal, DIFF_CEILING, true);
-    const sections = splitSections(o.stdout, tok);
-    if (sections.has('gitfail')) throw new Error('git baseline unavailable in the workspace');
-    const manifestNow = sections.get('manifest');
-    if (manifestNow === undefined) throw new Error('workspace listing exceeded the output ceiling');
-    const paths = new Set<string>();
-    const names = sections.get('names');
-    if (names !== undefined) {
-      for (const p of names.replace(/\n$/, '').split('\0')) if (p !== '') paths.add(p);
-    }
-    const byManifest = diffListings(i.baselineManifest, manifestNow);
-    if (i.baselineManifest !== '') for (const l of byManifest) paths.add(l.path);
-    const changedPaths = [...paths].sort();
-    let text: string;
+    // changedPaths come ONLY from comparing the two content-hash listings (throws on a missing baseline).
+    const { listing } = await this.listWorkspace(i.workspaceHostPath, signal, false);
+    const changes = compareListings(i.baselineManifest, listing);
+    const changedPaths = changes.map((c) => c.path);
+    let text = '';
+    let truncated = false;
     if (i.gitHead !== null) {
-      text = sections.get('diff') ?? '';
-      const untracked = (names ?? '')
-        .replace(/\n$/, '')
-        .split('\0')
-        .filter((p) => p !== '');
-      if (untracked.length > 0)
-        text += `\n# files listed by git (changed or untracked):\n${untracked.map((p) => `- ${p}`).join('\n')}\n`;
-    } else {
-      text = byManifest.map((l) => `${l.kind} ${l.path}`).join('\n');
+      // Display text only. Anything the worker's .git does here cannot reach changedPaths.
+      const o = await this.utility(
+        i.workspaceHostPath,
+        gitDisplayScript(i.gitHead),
+        signal,
+        DIFF_CEILING,
+        true,
+      );
+      text = o.stdout;
+      truncated = o.truncated;
     }
+    text += changeSummary(changes);
     const bytes = Buffer.from(text, 'utf-8');
     const over = bytes.byteLength > DIFF_TEXT_CAP;
     return {
       text: over ? bytes.subarray(0, DIFF_TEXT_CAP).toString('utf-8') : text,
       changedPaths,
-      truncated: over || o.truncated,
+      truncated: over || truncated,
     };
   }
 
@@ -425,27 +534,34 @@ done`;
     return this.deps.storage;
   }
 
-  private stagingDir(plan: CheckRunPlan): string {
-    const safe = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, '_');
+  private vetWorkspace(hostPath: string): void {
+    assertMountText(hostPath);
+    vetBindMountSource(hostPath, {
+      ...(this.deps.ethosHome !== undefined ? { ethosHome: this.deps.ethosHome } : {}),
+    });
+  }
+
+  /** Unique per run; ids that could leave `stagingRoot` are refused. */
+  private newStagingDir(plan: CheckRunPlan): string {
+    for (const id of [plan.goalId, plan.checkId]) {
+      if (!ID_RE.test(id) || id.includes('..')) {
+        throw new Error(`id ${JSON.stringify(id)} is not usable in a staging path`);
+      }
+    }
     return join(
       this.deps.stagingRoot,
-      safe(plan.goalId),
-      String(plan.attemptN),
-      safe(plan.checkId),
+      `${plan.goalId}-${plan.attemptN}-${plan.checkId}-${randomBytes(6).toString('hex')}`,
     );
   }
 
+  /** Stages ONLY the locked files we write; the worker sees them through a read-only mount. */
   private async stage(plan: CheckRunPlan, dir: string): Promise<void> {
-    await this.unstage(dir);
-    await this.storage.mkdir(join(dir, 'out'));
-    if (plan.workspace.mode !== 'snapshot') return;
-    await this.storage.mkdir(join(dir, 'work'));
     await this.storage.mkdir(join(dir, 'locked'));
     for (const f of plan.lockedFiles) {
       const problem = relPathProblem(f.path);
       if (problem !== null) throw new Error(`locked file ${JSON.stringify(f.path)}: ${problem}`);
       const abs = join(dir, 'locked', f.path);
-      await this.storage.mkdir(dirname(abs));
+      await this.storage.mkdir(join(abs, '..'));
       await this.storage.writeAtomic(abs, f.content);
     }
   }
@@ -461,19 +577,73 @@ done`;
     }
   }
 
-  private async readJUnit(dir: string): Promise<string | null> {
-    const path = join(dir, 'out', 'junit.xml');
-    try {
-      const entry = (await this.storage.listEntries(join(dir, 'out'))).find(
-        (e) => e.name === 'junit.xml',
-      );
-      if (!entry || entry.isDir) return null;
-      if (entry.size === undefined || entry.size > JUNIT_MAX_BYTES) return null;
-      return await this.storage.read(path);
-    } catch (err) {
-      this.deps.logger.warn('goal-verifier: could not read junit.xml', { error: errMsg(err) });
+  private async attest(name: string): Promise<SandboxAttestation | null> {
+    const raw = await this.inspect(name);
+    return raw === null ? null : attestationFromInspect(raw);
+  }
+
+  /**
+   * `docker cp <ctr>:/out/junit.xml -`, parsed by tar.ts: one regular file <= 1 MiB, else null.
+   * The daemon resolves the path inside the container; a planted symlink/FIFO/directory arrives
+   * as a refused tar entry. Bounded by a byte cap, CP_TIMEOUT_MS and the abort signal.
+   */
+  private async readJUnit(name: string, signal: AbortSignal): Promise<string | null> {
+    const limit = tarReadLimit(JUNIT_MAX_BYTES);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let over = false;
+    const child = spawn('docker', ['cp', `${name}:${OUT_DIR}/junit.xml`, '-'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: cliEnv(),
+    });
+    const code = await new Promise<number | null>((resolve) => {
+      const timer = setTimeout(() => child.kill('SIGKILL'), CP_TIMEOUT_MS);
+      const onAbort = () => child.kill('SIGKILL');
+      signal.addEventListener('abort', onAbort, { once: true });
+      child.stdout.on('data', (c: Buffer) => {
+        total += c.length;
+        if (total > limit) {
+          over = true;
+          child.kill('SIGKILL');
+          return;
+        }
+        chunks.push(c);
+      });
+      child.on('close', (c) => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        resolve(c);
+      });
+      child.on('error', () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        resolve(null);
+      });
+    });
+    if (signal.aborted) throw new ExecAbortedError();
+    if (code !== 0 || over) return null;
+    const r = readSingleRegularFile(Buffer.concat(chunks), 'junit.xml', JUNIT_MAX_BYTES);
+    if (!r.ok) {
+      this.deps.logger.debug('goal-verifier: junit.xml refused', { reason: r.reason });
       return null;
     }
+    return r.content.toString('utf-8');
+  }
+
+  /** The content-hash listing of every path under `/src` (`.git` included), via a utility container. */
+  private async listWorkspace(
+    workspaceHostPath: string,
+    signal: AbortSignal,
+    withHead: boolean,
+  ): Promise<{ listing: string; head: string | null }> {
+    const tok = `ETHOS-${randomBytes(12).toString('hex')}`;
+    const o = await this.utility(
+      workspaceHostPath,
+      listingScript(tok, withHead),
+      signal,
+      LISTING_CEILING,
+    );
+    return parseUtilityListing(o.stdout, tok, withHead);
   }
 
   /** One throwaway container over `/src` (ro), no network. Throws on anything but a clean exit. */
@@ -484,19 +654,27 @@ done`;
     ceiling: number,
     allowTruncated = false,
   ): Promise<Outcome> {
+    this.vetWorkspace(workspaceHostPath);
     const name = `ethos-verify-util-${randomBytes(6).toString('hex')}`;
-    const args = dockerRunArgs({
+    const args = buildUtilityArgs({
       image: this.deps.image,
       script,
       containerName: name,
-      network: 'none',
-      mounts: [{ hostPath: workspaceHostPath, containerPath: '/src', mode: 'ro' }],
+      workspaceHostPath,
       memoryMb: this.deps.memoryMb,
       diskMb: this.deps.diskMb,
       uid: this.deps.uid,
       gid: this.deps.gid,
     });
-    const o = await this.exec(args, name, UTILITY_TIMEOUT_MS, signal, ceiling, {});
+    const o = await this.streamDocker(
+      args,
+      name,
+      UTILITY_TIMEOUT_MS,
+      signal,
+      ceiling,
+      cliEnv(),
+      true,
+    );
     if (o.spawnError !== null) throw new Error(o.spawnError);
     if (o.timedOut) throw new Error('workspace inspection timed out');
     if (o.truncated && !allowTruncated) throw new Error('workspace inspection output too large');
@@ -507,20 +685,66 @@ done`;
     return o;
   }
 
+  /** A short docker CLI call with captured, capped output. Never throws except on abort. */
+  private cli(
+    args: string[],
+    o: { env?: Record<string, string>; timeoutMs: number; signal?: AbortSignal },
+  ): Promise<Outcome> {
+    return new Promise((resolve, reject) => {
+      const out: Outcome = {
+        exitCode: null,
+        timedOut: false,
+        truncated: false,
+        stdout: '',
+        stderr: '',
+        spawnError: null,
+      };
+      if (o.signal?.aborted) return reject(new ExecAbortedError());
+      const child = spawn('docker', args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: o.env ?? cliEnv(),
+      });
+      const cap = 64 * 1024;
+      child.stdout.on('data', (c: Buffer) => {
+        if (out.stdout.length < cap) out.stdout += c.toString('utf-8');
+      });
+      child.stderr.on('data', (c: Buffer) => {
+        if (out.stderr.length < cap) out.stderr += c.toString('utf-8');
+      });
+      const timer = setTimeout(() => {
+        out.timedOut = true;
+        child.kill('SIGKILL');
+      }, o.timeoutMs);
+      const onAbort = () => {
+        child.kill('SIGKILL');
+        clearTimeout(timer);
+        reject(new ExecAbortedError());
+      };
+      o.signal?.addEventListener('abort', onAbort, { once: true });
+      const done = () => {
+        clearTimeout(timer);
+        o.signal?.removeEventListener('abort', onAbort);
+      };
+      child.on('close', (code) => {
+        done();
+        out.exitCode = code;
+        resolve(out);
+      });
+      child.on('error', (err) => {
+        done();
+        out.spawnError = err.message;
+        resolve(out);
+      });
+    });
+  }
+
   /**
    * `docker rm -f`, then wait until the name is gone. A second concurrent `rm -f` (streamChild's
    * killContainer races this one) returns at once with "removal already in progress", so the
    * inspect loop is what makes "no container left" true when this resolves.
    */
   private async rmForce(name: string): Promise<void> {
-    await new Promise<void>((resolve) => {
-      const p = spawn('docker', ['rm', '-f', name], { stdio: 'ignore' });
-      p.on('close', () => resolve());
-      p.on('error', (err) => {
-        this.deps.logger.debug('goal-verifier: docker rm -f failed', { name, error: err.message });
-        resolve();
-      });
-    });
+    await this.cli(['rm', '-f', name], { timeoutMs: CLI_TIMEOUT_MS }).catch(() => null);
     for (let i = 0; i < 50; i++) {
       if ((await this.inspect(name)) === null) return;
       await new Promise((r) => setTimeout(r, 100));
@@ -528,34 +752,26 @@ done`;
     this.deps.logger.warn('goal-verifier: check container still present after rm -f', { name });
   }
 
-  private inspect(name: string): Promise<unknown> {
-    return new Promise((resolve) => {
-      const p = spawn('docker', ['inspect', name], { stdio: ['ignore', 'pipe', 'ignore'] });
-      let out = '';
-      p.stdout.on('data', (c: Buffer) => {
-        out += c.toString('utf-8');
-      });
-      p.on('close', (code) => {
-        if (code !== 0) return resolve(null);
-        try {
-          resolve(JSON.parse(out));
-        } catch {
-          resolve(null);
-        }
-      });
-      p.on('error', () => resolve(null));
-    });
+  private async inspect(name: string): Promise<unknown> {
+    const r = await this.cli(['inspect', name], { timeoutMs: INFO_TIMEOUT_MS }).catch(() => null);
+    if (r === null || r.exitCode !== 0) return null;
+    try {
+      return JSON.parse(r.stdout);
+    } catch {
+      return null;
+    }
   }
 
-  private async exec(
+  /** Streams one `docker run`/`docker exec` through streamChild + withByteCeiling. */
+  private async streamDocker(
     args: string[],
-    name: string,
+    containerName: string,
     timeoutMs: number,
     signal: AbortSignal,
     ceiling: number,
-    passEnv: Record<string, string>,
+    env: Record<string, string>,
+    removeAfter: boolean,
   ): Promise<Outcome> {
-    await this.rmForce(name);
     if (signal.aborted) throw new ExecAbortedError();
     const out: Outcome = {
       exitCode: null,
@@ -564,26 +780,11 @@ done`;
       stdout: '',
       stderr: '',
       spawnError: null,
-      attestation: null,
     };
-    const child = spawn('docker', args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      ...(Object.keys(passEnv).length > 0 ? { env: { ...process.env, ...passEnv } } : {}),
-    });
+    const child = spawn('docker', args, { stdio: ['pipe', 'pipe', 'pipe'], env });
     const kill = () => {
-      void this.rmForce(name);
+      void this.rmForce(containerName);
     };
-    let polling = true;
-    const poll = (async () => {
-      for (let i = 0; i < 40 && polling && out.attestation === null; i++) {
-        const raw = await this.inspect(name);
-        if (raw !== null) {
-          out.attestation = attestationFromInspect(raw);
-          return;
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-    })();
     try {
       const stream = withByteCeiling(
         streamChild(child, { timeoutMs, signal }, kill),
@@ -605,54 +806,109 @@ done`;
       else if (err instanceof ExecAbortedError) throw err;
       else out.spawnError = errMsg(err);
     } finally {
-      polling = false;
-      await poll;
-      await this.rmForce(name);
+      if (removeAfter) await this.rmForce(containerName);
     }
     return out;
   }
 }
 
 function errMsg(err: unknown): string {
+  if (err instanceof ForbiddenMountError) return `refusing to mount a forbidden path: ${err.path}`;
   return err instanceof Error ? err.message : String(err);
 }
 
-function splitSections(stdout: string, tok: string): Map<string, string> {
-  const re = new RegExp(`\\n${tok}:([a-z]+)\\n`, 'g');
-  const marks = [...stdout.matchAll(re)];
-  const sections = new Map<string, string>();
-  marks.forEach((m, idx) => {
-    const start = (m.index ?? 0) + m[0].length;
-    const end = marks[idx + 1]?.index ?? stdout.length;
-    sections.set(m[1] ?? '', stdout.slice(start, end));
-  });
-  return sections;
+function tail(s: string): string {
+  return s.trim().slice(-500);
 }
 
-function parseListing(text: string): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const line of text.split('\n')) {
-    const b = line.lastIndexOf('|');
-    const a = b < 0 ? -1 : line.lastIndexOf('|', b - 1);
-    if (a < 0) continue;
-    map.set(line.slice(0, a), line.slice(a + 1));
-  }
-  return map;
+/**
+ * Listing script. Emits NUL-separated 5-field records for every path (`find`), a random token
+ * record, then `sha256sum -z` output for the regular files. The token is generated per call
+ * and the container runs no worker code, so no file name can forge a section boundary.
+ */
+function listingScript(tok: string, withHead: boolean): string {
+  const head = withHead
+    ? `h=$(git -c safe.directory=/src -c core.fsmonitor=false -C /src rev-parse HEAD 2>/dev/null | head -n1 | tr -d '\\n\\0' || true)
+printf 'HEAD=%s\\0' "$h"
+`
+    : '';
+  return `set -o pipefail
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1
+${head}cd /src
+find . -mindepth 1 -printf '%y\\0%m\\0%s\\0%P\\0%l\\0'
+printf '%s\\0' ${tok}
+find . -type f -print0 | xargs -0 -r sha256sum -z --
+`;
 }
 
-/** A = added, D = removed, M = size or mtime changed. */
-function diffListings(
-  baseline: string,
-  now: string,
-): Array<{ kind: 'A' | 'D' | 'M'; path: string }> {
-  const before = parseListing(baseline);
-  const after = parseListing(now);
-  const out: Array<{ kind: 'A' | 'D' | 'M'; path: string }> = [];
-  for (const [p, v] of after) {
-    const old = before.get(p);
-    if (old === undefined) out.push({ kind: 'A', path: p });
-    else if (old !== v) out.push({ kind: 'M', path: p });
+function parseUtilityListing(
+  stdout: string,
+  tok: string,
+  withHead: boolean,
+): { listing: string; head: string | null } {
+  const parts = stdout.split('\0');
+  let i = 0;
+  let head: string | null = null;
+  if (withHead) {
+    const first = parts[0] ?? '';
+    if (!first.startsWith('HEAD=')) throw new Error('workspace listing is malformed');
+    head = first.slice(5) || null;
+    i = 1;
   }
-  for (const p of before.keys()) if (!after.has(p)) out.push({ kind: 'D', path: p });
-  return out.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+  const records: Array<{ type: string; mode: string; size: string; path: string; target: string }> =
+    [];
+  while (i + 5 <= parts.length && parts[i] !== tok) {
+    records.push({
+      type: parts[i] ?? '',
+      mode: parts[i + 1] ?? '',
+      size: parts[i + 2] ?? '',
+      path: parts[i + 3] ?? '',
+      target: parts[i + 4] ?? '',
+    });
+    i += 5;
+  }
+  if (parts[i] !== tok) throw new Error('workspace listing incomplete (output ceiling or failure)');
+  const hashes = new Map<string, string>();
+  for (const rec of parts.slice(i + 1)) {
+    if (rec === '') continue;
+    const hash = rec.slice(0, 64);
+    if (!/^[0-9a-f]{64}$/.test(hash) || rec.slice(64, 66) !== '  ') {
+      throw new Error('workspace listing is malformed (hash record)');
+    }
+    hashes.set(rec.slice(66).replace(/^\.\//, ''), hash);
+  }
+  const entries: ManifestEntry[] = [];
+  for (const r of records) {
+    if (r.path === '') throw new Error('workspace listing is malformed (empty path)');
+    let digest = '';
+    let size = '';
+    if (r.type === 'f') {
+      const h = hashes.get(r.path);
+      if (h === undefined)
+        throw new Error(`workspace listing missing a hash for ${JSON.stringify(r.path)}`);
+      digest = h;
+      size = r.size;
+    } else if (r.type === 'l') {
+      digest = r.target;
+    }
+    entries.push({ path: r.path, type: r.type, mode: r.mode, size, digest });
+  }
+  if (entries.length === 0) throw new Error('workspace is empty: nothing to list');
+  return { listing: serializeListing(entries), head };
+}
+
+/** The git diff text script (display only): worker-controlled config is neutralised where git allows. */
+export function gitDisplayScript(gitHead: string): string {
+  return `export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
+cd /src
+git -c safe.directory=/src -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null diff --binary --no-ext-diff --no-textconv ${shq(gitHead)} -- 2>/dev/null || printf '\\n# git diff unavailable (exit %s)\\n' "$?"
+exit 0`;
+}
+
+function changeSummary(changes: readonly ListingChange[]): string {
+  if (changes.length === 0) return '\n# changed paths (content hashes): none\n';
+  const shown = changes.slice(0, SUMMARY_MAX_PATHS).map((c) => `${c.kind} ${c.path}`);
+  const more =
+    changes.length > SUMMARY_MAX_PATHS ? `\n... ${changes.length - SUMMARY_MAX_PATHS} more` : '';
+  return `\n# changed paths (content hashes):\n${shown.join('\n')}${more}\n`;
 }

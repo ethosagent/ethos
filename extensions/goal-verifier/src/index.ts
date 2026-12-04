@@ -1,7 +1,15 @@
 export { canonicalJson, sha256Hex } from './canonical';
 export { approvalWarnings, describeCheck } from './describe';
 export type { DockerCheckSandboxDeps } from './docker-sandbox';
-export { buildCheckArgs, checkContainerName, DockerCheckSandbox } from './docker-sandbox';
+export {
+  assertEnvNames,
+  buildCheckCreateArgs,
+  buildUtilityArgs,
+  checkContainerName,
+  DockerCheckSandbox,
+  OUT_DIR,
+  WORK_DIR,
+} from './docker-sandbox';
 export type {
   EvidenceBlobStore,
   EvidencePutInput,
@@ -21,6 +29,8 @@ export { runHttpCheck } from './http-check';
 export type { JUnitSummary } from './junit';
 export { judgeTestReport, parseJUnit } from './junit';
 export { buildLockPayload, LockViolationError, verifyLock } from './lock';
+export type { ListingChange, ManifestEntry } from './manifest-listing';
+export { compareListings, parseListing, serializeListing } from './manifest-listing';
 export type { MatchResult } from './matcher';
 export { evaluateMatcher, jsonPathGet } from './matcher';
 export type { JudgeInput, JudgePanel, JudgeSlot } from './panel';

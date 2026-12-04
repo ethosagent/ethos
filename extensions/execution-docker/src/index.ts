@@ -283,6 +283,43 @@ function hostPathExists(hostPath: string): boolean {
 }
 
 /**
+ * Vet ONE bind-mount source for a caller that is not a personality backend (the goal-verifier
+ * check sandbox). The same checks `mountsFor` applies (F5): the lexical path AND its realpath
+ * against the forbidden roots, unmappable macOS aliases (`/.vol`, `/.resolve`, `/.nofollow`).
+ * With `denyEthosHome` (default true) the source is also refused when its realpath is, is inside,
+ * or CONTAINS a state dir (`ethosHome`, `~/.ethos`, `ETHOS_STATE_DIR`, each with its realpath):
+ * a container that sees a state dir reads `goals.db`, `keys.json` and the lock store.
+ * Throws {@link ForbiddenMountError}. Pinned by __tests__/vet-mount.test.ts.
+ */
+export function vetBindMountSource(
+  hostPath: string,
+  opts: { ethosHome?: string; denyEthosHome?: boolean } = {},
+): void {
+  const lexical = resolvePath(hostPath);
+  const real = realPathOrLexical(lexical);
+  if (
+    isForbiddenMount(lexical) ||
+    isForbiddenMount(real) ||
+    isUnmappablePathAlias(lexical) ||
+    isUnmappablePathAlias(real) ||
+    isMacNoFollowPath(lexical)
+  ) {
+    throw new ForbiddenMountError(hostPath);
+  }
+  if (opts.denyEthosHome === false) return;
+  const home = resolvePath(opts.ethosHome ?? join(homedir(), '.ethos'));
+  const homes = [
+    ...new Set([home, ...defaultEthosStateDirs()].flatMap((h) => [h, realPathOrLexical(h)])),
+  ];
+  const spellingsOfSource = [...new Set([lexical, real])].map(foldForDeny);
+  for (const h of homes.map(foldForDeny)) {
+    if (spellingsOfSource.some((s) => isUnderPath(s, h) || isUnderPath(h, s))) {
+      throw new ForbiddenMountError(hostPath);
+    }
+  }
+}
+
+/**
  * Whether bind-mount sources on this host resolve case-insensitively: macOS
  * and Windows by default (APFS/NTFS, as Docker Desktop shares them). Decided
  * by platform, not probed — a probe of one directory says nothing about the

@@ -190,6 +190,68 @@ const rows: Array<[string, unknown, string | null]> = [
     'checks[0].env.LD_PRELOAD',
   ],
   [
+    'env name DOCKER_HOST (steers the host docker CLI)',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { DOCKER_HOST: ref('A') } },
+    ]),
+    'checks[0].env.DOCKER_HOST',
+  ],
+  [
+    'env name DOCKER_CONTEXT (steers the host docker CLI)',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { DOCKER_CONTEXT: ref('A') } },
+    ]),
+    'checks[0].env.DOCKER_CONTEXT',
+  ],
+  [
+    'env name DOCKER_CONFIG (steers the host docker CLI)',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { DOCKER_CONFIG: ref('A') } },
+    ]),
+    'checks[0].env.DOCKER_CONFIG',
+  ],
+  [
+    'env name DOCKER_CERT_PATH (steers the host docker CLI)',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { DOCKER_CERT_PATH: ref('A') } },
+    ]),
+    'checks[0].env.DOCKER_CERT_PATH',
+  ],
+  [
+    'env name DOCKER_TLS_VERIFY (steers the host docker CLI)',
+    spec([
+      {
+        id: 'c',
+        description: 'd',
+        kind: 'command',
+        run: 'x',
+        env: { DOCKER_TLS_VERIFY: ref('A') },
+      },
+    ]),
+    'checks[0].env.DOCKER_TLS_VERIFY',
+  ],
+  [
+    'env name HTTPS_PROXY (steers the host docker CLI)',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { HTTPS_PROXY: ref('A') } },
+    ]),
+    'checks[0].env.HTTPS_PROXY',
+  ],
+  [
+    'env name XDG_RUNTIME_DIR (steers the host docker CLI)',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { XDG_RUNTIME_DIR: ref('A') } },
+    ]),
+    'checks[0].env.XDG_RUNTIME_DIR',
+  ],
+  [
+    'env name SSH_AUTH_SOCK (steers the host docker CLI)',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { SSH_AUTH_SOCK: ref('A') } },
+    ]),
+    'checks[0].env.SSH_AUTH_SOCK',
+  ],
+  [
     'env name empty',
     spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { '': ref('A') } }]),
     'checks[0].env.',

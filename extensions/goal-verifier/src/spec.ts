@@ -189,8 +189,17 @@ function sqlProblem(q: string): string | null {
   return null;
 }
 
-const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-const ENV_DENY_RE = /^(LD_|DYLD_)|^(BASH_ENV|ENV|PATH|HOME|SHELL)$/;
+export const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+/**
+ * Names a check may not declare. Beyond the dynamic-loader and shell hooks, every name the host
+ * docker CLI reads is denied (DOCKER_*, BUILDX_*, BUILDKIT_*, COMPOSE_*, proxies, XDG_*, SSH_*,
+ * USERPROFILE, TMPDIR): declared values are merged into the docker CLI's environment, where
+ * DOCKER_HOST would redirect the runner's daemon. The sandbox refuses these again before spawn
+ * (docker-sandbox.ts `assertEnvNames`); both use this one pattern.
+ */
+export const CHECK_ENV_DENY_RE =
+  /^(LD_|DYLD_|DOCKER_|BUILDX_|BUILDKIT_|COMPOSE_|XDG_|SSH_)|^(BASH_ENV|ENV|PATH|HOME|SHELL|USERPROFILE|TMPDIR|TMP|TEMP)$|^(HTTP|HTTPS|ALL|NO)_PROXY$/i;
+const ENV_DENY_RE = CHECK_ENV_DENY_RE;
 const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 function readBase(
