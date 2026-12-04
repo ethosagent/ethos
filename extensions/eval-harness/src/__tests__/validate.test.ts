@@ -161,6 +161,70 @@ describe('validateSuite', () => {
     expect(result.errors.some((e) => e.includes('broken checker'))).toBe(true);
   });
 
+  it('runs the gate with bounded concurrency and returns results in task-id order', async () => {
+    const ids = [
+      'engineer/bugfix/e',
+      'engineer/bugfix/a',
+      'engineer/bugfix/d',
+      'engineer/bugfix/b',
+    ];
+    const tasks = ids.map((id) => loadedTask(id, { kind: 'command', run: 'true' }));
+    let inFlight = 0;
+    let peak = 0;
+    const checker: CheckerRunner = {
+      async run(task, mode) {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        // Later ids finish first, so finish order differs from id order.
+        await new Promise((r) => setTimeout(r, task.manifest.id.endsWith('a') ? 15 : 1));
+        inFlight -= 1;
+        return { pass: mode === 'solution' || task.manifest.id.endsWith('d') };
+      },
+    };
+    const result = await validateSuite(bank(tasks), {
+      builtin: false,
+      docker: true,
+      checker,
+      concurrency: 2,
+    });
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(result.gate?.map((g) => g.taskId)).toEqual([...ids].sort());
+    expect(result.gate?.find((g) => g.taskId === 'engineer/bugfix/d')).toEqual({
+      taskId: 'engineer/bugfix/d',
+      fixture: 'pass',
+      solution: 'pass',
+      ok: false,
+    });
+    expect(result.errors).toEqual([
+      'task engineer/bugfix/d: checker trivially passable on untouched fixture',
+    ]);
+  });
+
+  it('treats a throwing checker runner as infra, not a gate verdict', async () => {
+    const tasks = [loadedTask('engineer/bugfix/x', { kind: 'command', run: 'true' })];
+    const checker: CheckerRunner = {
+      run() {
+        return Promise.reject(new Error('disk full'));
+      },
+    };
+    const result = await validateSuite(bank(tasks), { builtin: false, docker: true, checker });
+    expect(result.errors).toEqual([
+      'task engineer/bugfix/x: infra — fixture: disk full; solution: disk full',
+    ]);
+  });
+
+  it('does not fail a task whose modes were skipped', async () => {
+    const tasks = [loadedTask('engineer/bugfix/r', { kind: 'command', run: 'true' })];
+    const checker: CheckerRunner = {
+      run() {
+        return Promise.resolve({ pass: false, skipped: true });
+      },
+    };
+    const result = await validateSuite(bank(tasks), { builtin: false, docker: true, checker });
+    expect(result.ok).toBe(true);
+    expect(result.gate?.[0]).toMatchObject({ fixture: 'skipped', solution: 'skipped', ok: true });
+  });
+
   it('fails built-in suites when task.yaml lacks the canary line', async () => {
     const task = loadedTask('engineer/bugfix/c', { kind: 'command', run: 'true' });
     task.taskYaml = 'schemaVersion: 1\n';

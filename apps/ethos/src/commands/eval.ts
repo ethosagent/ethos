@@ -6,6 +6,7 @@ import { parseTasksJsonl } from '@ethosagent/batch-runner';
 import { type EthosConfig, ethosDir } from '@ethosagent/config';
 import {
   aggregateByCategory,
+  type CheckerRunner,
   checkSplitLock,
   type EscalationRecord,
   EvalRunner,
@@ -27,12 +28,15 @@ import {
   SkillEvolver,
   skillEvolutionEvolveOptions,
 } from '@ethosagent/skill-evolver';
-import { EthosError, type ModelTierName } from '@ethosagent/types';
+import { EthosError, formatError, type ModelTierName, toEthosError } from '@ethosagent/types';
 import {
+  createValidityCheckerRunner,
   evalCaseEndRelease,
   FsStorage,
   learningSubmitPort,
   type UsageMeter,
+  type ValidityChecker,
+  type ValidityCheckerSandbox,
   withUsageMeter,
 } from '@ethosagent/wiring';
 import { sayFor, writeJson, writeJsonError } from '../json-output';
@@ -170,7 +174,13 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
   }
 
   if (sub === 'validate') {
-    await runEvalValidate(rest, json);
+    let code: number;
+    try {
+      code = await runEvalValidate(rest, json);
+    } catch (err) {
+      exitValidateConfigError(err, json);
+    }
+    if (code !== 0) process.exit(code);
     return;
   }
 
@@ -670,19 +680,72 @@ export function prepareSplitLockWrite(
   return merged;
 }
 
-/** Scan suite task.yaml ids against evals/splits.lock.json; optional lock refresh. */
-export async function runEvalValidate(args: string[], json: boolean): Promise<void> {
+/** D20 exit code 2 for `validate`: a config error (bad args, unreadable lock, no Docker) is not a bank failure. */
+function exitValidateConfigError(err: unknown, json: boolean): never {
+  const e = toEthosError(err);
+  if (json) writeJsonError(e.code, e.cause, 2);
+  process.stderr.write(`\n${formatError(e, { color: process.stderr.isTTY })}\n`);
+  process.exit(2);
+}
+
+export interface EvalValidateDeps {
+  /** Where the walk up to `evals/splits.lock.json` starts; default `process.cwd()`. */
+  cwd?: string;
+  /** The `--docker` checker sandbox; default a `DockerSandbox` probed with `docker info`. */
+  sandbox?: ValidityCheckerSandbox;
+  /** Replaces the runner-backed D4 gate (tests). */
+  checker?: CheckerRunner;
+}
+
+/**
+ * Scan suite task.yaml ids against evals/splits.lock.json; optional lock
+ * refresh; with `--docker`, the D4 validity gate (fixture must FAIL,
+ * fixture + solution must PASS). Returns the D20 exit code: 0 ok, 1 lint or
+ * gate failures, 2 when the only failures are infra (the host, not the bank).
+ * Config errors throw an `EthosError` (`runEval` exits 2 for them).
+ */
+export async function runEvalValidate(
+  args: string[],
+  json: boolean,
+  deps: EvalValidateDeps = {},
+): Promise<number> {
   const { writeLock, docker, suiteIds } = parseValidateArgs(args.filter((a) => a !== '--json'));
 
-  if (docker) {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: 'checker runner is not wired',
-      action: 'omit --docker to run schema and lint only',
-    });
+  let gate: ValidityChecker | undefined;
+  if (docker && !writeLock) {
+    gate = await createValidityCheckerRunner(deps.sandbox ? { sandbox: deps.sandbox } : {});
+    if (!gate.sandbox.isAvailable()) {
+      await gate.dispose();
+      throw new EthosError({
+        code: 'INVALID_INPUT',
+        cause: 'Docker is not available',
+        action: 'start Docker or omit --docker',
+      });
+    }
   }
+  try {
+    return await validateRepo({
+      writeLock,
+      suiteIds,
+      json,
+      cwd: deps.cwd ?? process.cwd(),
+      checker: gate === undefined ? undefined : (deps.checker ?? gate.runner),
+    });
+  } finally {
+    await gate?.dispose();
+  }
+}
 
-  const repoRoot = await findEvalRepoRoot(process.cwd());
+async function validateRepo(opts: {
+  writeLock: boolean;
+  suiteIds: string[];
+  json: boolean;
+  cwd: string;
+  /** Set with `--docker`: the D4 gate runs through it. */
+  checker: CheckerRunner | undefined;
+}): Promise<number> {
+  const { writeLock, suiteIds, json, checker } = opts;
+  const repoRoot = await findEvalRepoRoot(opts.cwd);
   const lockPath = join(repoRoot, 'evals', 'splits.lock.json');
 
   let lockSrc: string;
@@ -720,10 +783,10 @@ export async function runEvalValidate(args: string[], json: boolean): Promise<vo
         tasks: taskIds.length,
         lockPath,
       });
-      return;
+      return 0;
     }
     console.log(`Updated ${lockPath} (${taskIds.length} suite task ids)`);
-    return;
+    return 0;
   }
 
   const splitErrors = checkSplitLock(taskIds, lock);
@@ -740,11 +803,26 @@ export async function runEvalValidate(args: string[], json: boolean): Promise<vo
     bank.errors.push(...loaded.errors);
   }
 
-  const lint = await validateSuite(bank, { builtin: true, docker: false });
+  const lint = await validateSuite(bank, {
+    builtin: true,
+    docker: checker !== undefined,
+    ...(checker !== undefined ? { checker } : {}),
+  });
   const errors = [...splitErrors, ...lint.errors];
+  const summary = { tasks: taskIds.length, suites: builtinSuiteIds.length };
+  const gateFields = lint.gate !== undefined ? { docker: true, gate: lint.gate } : {};
   if (errors.length > 0) {
+    // The gate writes exactly one `infra` line per task that hit one, so when
+    // those are all the errors the bank itself is sound: D20 exit 2.
+    const infraTasks = (lint.gate ?? []).filter(
+      (g) => g.fixture === 'infra' || g.solution === 'infra',
+    ).length;
+    const infraOnly = splitErrors.length === 0 && lint.errors.length === infraTasks;
     let action: string;
-    if (splitErrors.length > 0 && lint.errors.length > 0) {
+    if (infraOnly) {
+      action =
+        'The checker sandbox failed, not the bank: start Docker, publish the eval images and pin their digests in suite.yaml, then re-run with --docker.';
+    } else if (splitErrors.length > 0 && lint.errors.length > 0) {
       action =
         'Fix evals/splits.lock.json (see split errors above) and fix task.yaml / suite.yaml under evals/suites/.';
     } else if (splitErrors.length > 0) {
@@ -754,21 +832,35 @@ export async function runEvalValidate(args: string[], json: boolean): Promise<vo
       action =
         'Fix task.yaml, suite.yaml, and task directories under evals/suites/ per the cause lines above.';
     }
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: errors.join('\n'),
-      action,
-    });
+    if (json) {
+      writeJson({
+        ok: false,
+        mode: 'validate',
+        ...summary,
+        errors,
+        ...gateFields,
+      });
+    } else {
+      const e = new EthosError({ code: 'INVALID_INPUT', cause: errors.join('\n'), action });
+      process.stderr.write(`\n${formatError(e, { color: process.stderr.isTTY })}\n`);
+    }
+    return infraOnly ? 2 : 1;
   }
 
   if (json) {
     writeJson({
       ok: true,
       mode: 'validate',
-      tasks: taskIds.length,
-      suites: builtinSuiteIds.length,
+      ...summary,
+      ...gateFields,
     });
+  } else if (lint.gate !== undefined) {
+    const skipped = lint.gate.filter((g) => g.fixture === 'skipped').length;
+    console.log(
+      `Validity gate: ${lint.gate.length - skipped} tasks proved their checker (${skipped} not workspace-graded, skipped)`,
+    );
   }
+  return 0;
 }
 
 // ---------------------------------------------------------------------------

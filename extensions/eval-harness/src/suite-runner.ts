@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { addUsage, type PoolOptions, type runPool } from '@ethosagent/batch-runner';
 import type { AgentEvent, AgentLoop, RunOptions } from '@ethosagent/core';
 import type { DockerSandbox } from '@ethosagent/sandbox-docker';
 import type { DryRunToolPlan, LLMProvider, ModelTierName, Storage } from '@ethosagent/types';
 import { answerSuffix } from '@ethosagent/types';
 import type { CheckerContext, CheckerResult, CheckerSpec } from './checkers';
+import { taskCheckerContext } from './checkers/task-context';
+import { copyTree } from './copy-tree';
 import { collectDryRunPlan } from './dry-run-plan';
 import { COVERAGE_THRESHOLD, INFRA_INVALID_RATE } from './score';
 import type { LoadedTask } from './suite/loader';
@@ -194,24 +196,6 @@ function mergeAbortSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal {
   if (a) return a;
   if (b) return b;
   return new AbortController().signal;
-}
-
-async function copyTree(storage: Storage, srcDir: string, destDir: string): Promise<void> {
-  if (!(await storage.exists(srcDir))) return;
-  await storage.mkdir(destDir);
-  for (const entry of await storage.listEntries(srcDir)) {
-    const src = join(srcDir, entry.name);
-    const dest = join(destDir, entry.name);
-    if (entry.isDir) {
-      await copyTree(storage, src, dest);
-    } else {
-      const bytes = await storage.readBytes(src);
-      if (bytes !== null) {
-        await storage.mkdir(dirname(dest));
-        await storage.write(dest, bytes);
-      }
-    }
-  }
 }
 
 function isAbortError(err: unknown): boolean {
@@ -726,19 +710,19 @@ export class SuiteRunner {
       if (collect.outcome === undefined) {
         try {
           const toolCalls = toolCallsFromEvents(collect.events);
-          checkerResult = await this.deps.checker(task.manifest.checker, {
-            workspaceDir: workspace,
-            checkerDir: checkerMount,
-            finalText: collect.text,
-            toolCalls,
-            sandbox: spec.sandbox,
-            agentModel: spec.agentModel,
-            image: task.manifest.env.image,
-            signal: attemptSignal,
-            memoryMb: task.manifest.env.memoryMb,
-            cpu: task.manifest.env.cpu,
-            ...(spec.judge !== undefined ? { judge: spec.judge } : {}),
-          });
+          checkerResult = await this.deps.checker(
+            task.manifest.checker,
+            taskCheckerContext(task, {
+              workspaceDir: workspace,
+              checkerDir: checkerMount,
+              finalText: collect.text,
+              toolCalls,
+              sandbox: spec.sandbox,
+              agentModel: spec.agentModel,
+              signal: attemptSignal,
+              ...(spec.judge !== undefined ? { judge: spec.judge } : {}),
+            }),
+          );
           checkerRan = !callerSignal.aborted;
         } catch (err) {
           this.deps.onError?.(err);

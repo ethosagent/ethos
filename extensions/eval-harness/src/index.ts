@@ -135,9 +135,17 @@ export {
 } from './suite/split';
 export {
   type CheckerRunner,
+  type CheckerRunResult,
+  DEFAULT_GATE_CONCURRENCY,
   EVAL_CANARY_LINE,
+  type GateVerdict,
+  type TaskGateResult,
   validateSuite,
 } from './suite/validate';
+export {
+  createRunnerBackedCheckerRunner,
+  type RunnerBackedCheckerRunnerDeps,
+} from './suite/validity-runner';
 export {
   type AttemptOutcome,
   type AttemptRow,

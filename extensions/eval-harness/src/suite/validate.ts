@@ -1,3 +1,4 @@
+import { runPool } from '@ethosagent/batch-runner';
 import type { Storage } from '@ethosagent/types';
 import { checkerRefs } from '../checkers/sandbox-run';
 import type { LoadedBank, LoadedTask } from './loader';
@@ -9,8 +10,30 @@ const DEFAULT_EXECUTABLE_FLOOR = 0.8;
 
 type CheckerShape = EvalTask['checker'];
 
+/** Docker gate tasks graded at once when the caller names no `concurrency`. */
+export const DEFAULT_GATE_CONCURRENCY = 4;
+
+export interface CheckerRunResult {
+  pass: boolean;
+  /** The host failed (daemon down, image pull, placeholder digest): no verdict on the task. */
+  infra?: boolean;
+  /** The mode has nothing to grade (a transcript-graded checker, no `solution/`). */
+  skipped?: boolean;
+  detail?: string;
+}
+
 export interface CheckerRunner {
-  run(task: LoadedTask, mode: 'fixture' | 'solution'): Promise<{ pass: boolean }>;
+  run(task: LoadedTask, mode: 'fixture' | 'solution'): Promise<CheckerRunResult>;
+}
+
+export type GateVerdict = 'pass' | 'fail' | 'infra' | 'skipped';
+
+/** One task's D4 gate outcome; `ok` is false when it added an error line. */
+export interface TaskGateResult {
+  taskId: string;
+  fixture: GateVerdict;
+  solution: GateVerdict;
+  ok: boolean;
 }
 
 function checkerNodeRubricOnly(node: CheckerShape): boolean {
@@ -151,21 +174,70 @@ async function lintCheckerLayout(
   }
 }
 
+function verdictOf(result: CheckerRunResult): GateVerdict {
+  if (result.skipped) return 'skipped';
+  if (result.infra) return 'infra';
+  return result.pass ? 'pass' : 'fail';
+}
+
+async function gateRun(
+  checker: CheckerRunner,
+  task: LoadedTask,
+  mode: 'fixture' | 'solution',
+): Promise<CheckerRunResult> {
+  try {
+    return await checker.run(task, mode);
+  } catch (err) {
+    // A copy or sandbox throw is the host's failure, not the bank's.
+    return { pass: false, infra: true, detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * D4 (a)+(b) per task. An infra result gets its own `infra` line and is never
+ * read as "trivially passable" or "broken checker", so a broken host is not
+ * mistaken for a broken bank. Tasks run `concurrency` at a time; results and
+ * error lines come back in task-id order regardless of finish order.
+ */
 async function gateCheckerDocker(
   tasks: LoadedTask[],
   checker: CheckerRunner,
-  errors: string[],
-): Promise<void> {
-  for (const task of tasks) {
-    const fixture = await checker.run(task, 'fixture');
-    if (fixture.pass) {
-      errors.push(`task ${task.manifest.id}: checker trivially passable on untouched fixture`);
-    }
-    const solution = await checker.run(task, 'solution');
-    if (!solution.pass) {
-      errors.push(`task ${task.manifest.id}: broken checker — solution pass expected`);
-    }
-  }
+  concurrency: number,
+): Promise<Array<{ gate: TaskGateResult; errors: string[] }>> {
+  const slots = new Map<LoadedTask, { gate: TaskGateResult; errors: string[] }>();
+  await runPool(
+    tasks,
+    async (task) => {
+      const id = task.manifest.id;
+      const fixture = await gateRun(checker, task, 'fixture');
+      const solution = await gateRun(checker, task, 'solution');
+      const errors: string[] = [];
+      const infra = [
+        ...(fixture.infra ? [`fixture: ${fixture.detail ?? 'checker sandbox unavailable'}`] : []),
+        ...(solution.infra ? [`solution: ${solution.detail ?? 'checker sandbox unavailable'}`] : []),
+      ];
+      if (infra.length > 0) {
+        errors.push(`task ${id}: infra — ${infra.join('; ')}`);
+      }
+      if (!fixture.skipped && !fixture.infra && fixture.pass) {
+        errors.push(`task ${id}: checker trivially passable on untouched fixture`);
+      }
+      if (!solution.skipped && !solution.infra && !solution.pass) {
+        errors.push(`task ${id}: broken checker — solution pass expected`);
+      }
+      slots.set(task, {
+        gate: {
+          taskId: id,
+          fixture: verdictOf(fixture),
+          solution: verdictOf(solution),
+          ok: errors.length === 0,
+        },
+        errors,
+      });
+    },
+    { concurrency: Math.max(1, concurrency) },
+  );
+  return [...slots.values()].sort((a, b) => a.gate.taskId.localeCompare(b.gate.taskId));
 }
 
 export async function validateSuite(
@@ -176,9 +248,12 @@ export async function validateSuite(
     docker?: boolean;
     /** Reads task dirs for the checker-layout lint; without it that lint is skipped. */
     storage?: Storage;
+    /** Docker gate tasks in flight at once; default `DEFAULT_GATE_CONCURRENCY`. */
+    concurrency?: number;
   },
-): Promise<{ ok: boolean; errors: string[] }> {
+): Promise<{ ok: boolean; errors: string[]; gate?: TaskGateResult[] }> {
   const errors: string[] = [];
+  const gate: TaskGateResult[] = [];
 
   for (const err of bank.errors) {
     errors.push(`${err.file} (${err.path}): ${err.message}`);
@@ -203,9 +278,21 @@ export async function validateSuite(
       }
     }
     if (opts.docker && opts.checker) {
-      await gateCheckerDocker(suite.tasks, opts.checker, errors);
+      const results = await gateCheckerDocker(
+        suite.tasks,
+        opts.checker,
+        opts.concurrency ?? DEFAULT_GATE_CONCURRENCY,
+      );
+      for (const r of results) {
+        gate.push(r.gate);
+        errors.push(...r.errors);
+      }
     }
   }
 
-  return { ok: errors.length === 0, errors };
+  return {
+    ok: errors.length === 0,
+    errors,
+    ...(opts.docker && opts.checker ? { gate } : {}),
+  };
 }
