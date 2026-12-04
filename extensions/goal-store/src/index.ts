@@ -815,6 +815,33 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
   }
 
   /**
+   * Resume a goal parked in `awaiting_approval` for the run `owner`, atomically:
+   * `running`, resume count unchanged, lease taken, in ONE conditional UPDATE.
+   * A second call (or a goal in any other status) gets false, so approval
+   * resumes a goal at most once. Deliberately NOT part of `resumeGoal`: the
+   * generic `resume` must never be able to run a goal that still awaits
+   * approval. Pinned by goal-runner __tests__/approval-park.test.ts.
+   */
+  resumeAwaitingApproval(goalId: string, owner: string): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE goals SET status = 'running', lease_owner = ?, heartbeat_at = ?
+         WHERE id = ? AND status = 'awaiting_approval'`,
+      )
+      .run(owner, Date.now(), goalId);
+    return result.changes === 1;
+  }
+
+  /** Drop `owner`'s lease (a run parking the goal on a person). No-op for any other holder. */
+  releaseGoal(goalId: string, owner: string): void {
+    this.db
+      .prepare(
+        'UPDATE goals SET lease_owner = NULL, heartbeat_at = NULL WHERE id = ? AND lease_owner = ?',
+      )
+      .run(goalId, owner);
+  }
+
+  /**
    * Refresh `owner`'s lease, and report whether the run should go on: false when
    * the goal was `cancelled` (by anyone) or another run holds the lease now.
    * A beat from a run that does not hold the lease changes nothing — it

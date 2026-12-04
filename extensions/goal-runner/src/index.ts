@@ -5,6 +5,7 @@ import type {
   AcceptanceSpec,
   AgentEvent,
   Goal,
+  GoalAwaitingHumanPayload,
   GoalCompletedPayload,
   GoalExhaustedPayload,
   GoalFailedPayload,
@@ -21,6 +22,7 @@ import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
 import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
 import { type CheckJudge, type CommandResult, isConverged, judge } from './judge';
 import { buildRetryContext, classifyFailure, isPlateau, type RetryStrategy } from './retry-context';
+import type { GoalVerifierPort } from './verifier-port';
 import { GoalWorkspaceHooks, type GoalWorkspacePort } from './workspace-port';
 
 export * from './ask';
@@ -35,7 +37,11 @@ export {
 } from './judge';
 export { createLLMCheckJudge, type LLMCheckJudgeOptions } from './llm-check-judge';
 export { buildRetryContext, classifyFailure, type RetryStrategy } from './retry-context';
+export * from './verifier-port';
 export * from './workspace-port';
+
+const VERIFIED_CHECKS_NOTE =
+  'Checks are run by the goal runner in a separate sandbox after you call goal_complete; locked test files will be restored.';
 
 /** Consecutive same-tool failures before the run is treated as a compounding
  *  failure. Mirrors `compoundingErrorRule`'s default threshold in
@@ -149,6 +155,11 @@ export interface LeasedGoalStore extends GoalStore {
    *  `owner`: status `running`, resume count +1, lease taken. False when the goal
    *  was not resumable — e.g. another process resumed it first. */
   resumeGoal(goalId: string, owner: string): boolean;
+  /** Atomically move an `awaiting_approval` goal to `running` under the lease `owner`.
+   *  False when the goal is in any other status (so a second approval resumes nothing). */
+  resumeAwaitingApproval(goalId: string, owner: string): boolean;
+  /** Drop `owner`'s lease: the run parked the goal on a person and is no longer executing it. */
+  releaseGoal(goalId: string, owner: string): void;
   /** Refresh `owner`'s heartbeat. False — and nothing written — when the goal was
    *  cancelled (by anyone) or another run holds its lease: the run must stop. */
   heartbeatGoal(goalId: string, owner: string): boolean;
@@ -171,6 +182,8 @@ export interface GoalRunnerConfig {
   store: LeasedGoalStore;
   /** Verifier-first goals (`goals.verifier.mode`). Absent or `off`: the planning prompt is unchanged. */
   verifierMode?: GoalRunnerVerifierMode;
+  /** The verifier-first port (./verifier-port). Absent: no approval park, no check rendering. */
+  verifier?: GoalVerifierPort;
   /** This runner's id — the prefix of every run lease it takes. Defaults to a random UUID. */
   ownerId?: string;
   /** How often a live run's lease is refreshed. Default 30s. */
@@ -291,6 +304,7 @@ export class GoalRunner {
   private execAcceptanceCheck: AcceptanceCheckExecutor | undefined;
   private readonly ws: GoalWorkspaceHooks;
   private readonly verifierMode: GoalRunnerVerifierMode;
+  private readonly verifier: GoalVerifierPort | undefined;
 
   constructor(config: GoalRunnerConfig) {
     this.store = config.store;
@@ -302,6 +316,7 @@ export class GoalRunner {
     this.runAttempt = config.runAttempt;
     this.runPlan = config.runPlan;
     this.verifierMode = config.verifierMode ?? 'off';
+    this.verifier = config.verifier;
     this.judgeCheck = config.judgeCheck;
     this.sleep = config.sleepFn ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.execAcceptanceCheck = config.execAcceptanceCheck;
@@ -559,10 +574,103 @@ export class GoalRunner {
       if (!planned) return;
       // Reload so the plan just persisted flows into the attempt prompt.
       const withPlan = this.store.get(goal.id) ?? goal;
+      if (this.verifier && this.parkIfApprovalOwed(withPlan, controller, this.verifier)) return;
       await this.runAttemptLoop(withPlan, controller, 1, this.renderGoalPrompt(withPlan));
       return;
     }
     await this.runAttemptLoop(goal, controller, 1, this.renderGoalPrompt(goal));
+  }
+
+  /**
+   * Verifier-first goals: after a successful plan, ask the port whether the drafted checks need a
+   * person's approval. True means the goal was parked in `awaiting_approval` (or the run ended
+   * because it was stopped) and the caller must not start attempt 1. A skip is recorded as
+   * `checks_drafted { skipped }`, except `mode_off`, which records nothing so a goal with the
+   * verifier off keeps today's exact event sequence.
+   */
+  private parkIfApprovalOwed(
+    goal: Goal,
+    controller: RunController,
+    verifier: GoalVerifierPort,
+  ): boolean {
+    const decision = verifier.needsApproval(goal);
+    if (!decision.park) {
+      if (decision.skipReason && decision.skipReason !== 'mode_off') {
+        this.store.appendEvent(goal.id, 'checks_drafted', { skipped: decision.skipReason });
+      }
+      return false;
+    }
+    if (this.setStatus(controller, goal.id, 'awaiting_approval')) {
+      this.store.appendEvent(goal.id, 'checks_drafted', {
+        awaiting: true,
+        ...(decision.tier ? { tier: decision.tier } : {}),
+      });
+      // The run ends here: nothing executes the goal until a person approves, and a lease with no
+      // heartbeat behind it would only look like an orphan.
+      this.store.releaseGoal(goal.id, controller.lease);
+      const reason = decision.reason ?? 'Drafted checks need approval before the goal runs';
+      if (this.hooks) {
+        const payload: GoalAwaitingHumanPayload = {
+          goalId: goal.id,
+          title: goal.title,
+          origin: goal.origin,
+          personalityId: goal.personalityId,
+          kind: 'approve_checks',
+          reason,
+          ...(decision.tier ? { tier: decision.tier } : {}),
+        };
+        void this.hooks.fireVoid('goal_awaiting_human', payload);
+      }
+    }
+    this.release(goal.id, controller);
+    return true;
+  }
+
+  /**
+   * Resume a goal parked in `awaiting_approval` after its checks were approved (or rejected with
+   * "run unverified"). One conditional UPDATE claims it (`LeasedGoalStore.resumeAwaitingApproval`),
+   * so a second approval, or a goal in any other status, returns false and starts nothing. The
+   * baseline is captured once, after the claim and before attempt 1.
+   */
+  async resumeAfterApproval(goalId: string): Promise<boolean> {
+    if (this.shuttingDown || !this.runAttempt) return false;
+    const controller = this.newRun();
+    if (!this.store.resumeAwaitingApproval(goalId, controller.lease)) return false;
+    const goal = this.store.get(goalId);
+    if (!goal) return false;
+
+    this.activeRuns.set(goalId, controller);
+    this.ensureHeartbeat();
+    this.ws.prefetch(goalId, controller.lease);
+    this.track(
+      this.detached(() => this.baselineThenRun(goal, controller)),
+      controller,
+    );
+    return true;
+  }
+
+  private async baselineThenRun(goal: Goal, controller: RunController): Promise<void> {
+    if (this.verifier) {
+      try {
+        await this.verifier.captureBaseline(goal);
+      } catch (err) {
+        if (this.endIfStopped(goal.id, controller)) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        this.store.appendEvent(goal.id, 'error', { error: msg, code: 'baseline_failed' });
+        const errorText = `Baseline capture failed: ${msg}`;
+        if (this.setStatus(controller, goal.id, 'failed', { errorText })) {
+          this.fireGoalFailed(goal, errorText, '');
+        }
+        this.release(goal.id, controller);
+        return;
+      }
+    }
+    if (this.stoppedByShutdown(controller)) {
+      this.interruptForShutdown(goal.id, controller, '');
+      return;
+    }
+    const fresh = this.store.get(goal.id) ?? goal;
+    await this.runAttemptLoop(fresh, controller, 1, this.renderGoalPrompt(fresh));
   }
 
   /**
@@ -713,6 +821,11 @@ export class GoalRunner {
     }
     if (goal.planMd) {
       base += `\n\n## Plan\n${goal.planMd}`;
+    }
+    // Last, after the static prefix. The lock is write-once, so this text is fixed for the goal.
+    const approved = this.verifier?.approvedCheckDescriptions?.(goal);
+    if (approved && approved.length > 0) {
+      base += `\n\n## Verified checks\n${approved.map((d) => `- ${d}`).join('\n')}\n${VERIFIED_CHECKS_NOTE}`;
     }
     return base;
   }

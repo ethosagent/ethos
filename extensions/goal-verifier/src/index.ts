@@ -20,6 +20,20 @@ export type { MatchResult } from './matcher';
 export { evaluateMatcher, jsonPathGet } from './matcher';
 export type { JudgeInput, JudgePanel, JudgeSlot } from './panel';
 export { createJudgePanel } from './panel';
+export type {
+  ApproveDraftInput,
+  BuiltLock,
+  GoalReviewServiceDeps,
+  ReviewErrorCode,
+} from './review-service';
+export {
+  ConflictError,
+  ForbiddenError,
+  GoalReviewService,
+  goalChecksCardId,
+  ReviewServiceError,
+  WeakSpecError,
+} from './review-service';
 export type { SpecIssue } from './spec';
 export {
   checkStrength,

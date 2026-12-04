@@ -393,3 +393,32 @@ describe('SQLiteGoalStore — a peer process holding the write lock', () => {
     await holder.terminate();
   }, 30_000);
 });
+
+describe('SQLiteGoalStore — approval park lease', () => {
+  it('resumeAwaitingApproval claims only an awaiting_approval goal, once', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+
+    // Not parked: nothing to resume, and the generic resume never takes a parked goal.
+    expect(store.resumeAwaitingApproval(goal.id, 'runner-a:1')).toBe(false);
+    store.updateStatus(goal.id, 'awaiting_approval');
+    expect(store.resumeGoal(goal.id, 'runner-a:1')).toBe(false);
+
+    expect(store.resumeAwaitingApproval(goal.id, 'runner-a:1')).toBe(true);
+    expect(store.get(goal.id)?.status).toBe('running');
+    expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(true);
+    expect(store.resumeAwaitingApproval(goal.id, 'runner-b:1')).toBe(false);
+  });
+
+  it('releaseGoal drops only the named owner lease', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.claimGoal(goal.id, 'runner-a:1');
+
+    store.releaseGoal(goal.id, 'runner-b:1');
+    expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(true);
+
+    store.releaseGoal(goal.id, 'runner-a:1');
+    expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(false);
+  });
+});
