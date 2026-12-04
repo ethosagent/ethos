@@ -27,7 +27,8 @@ const MAX_REGEX_PATTERN = 200;
 const MAX_FILE_BYTES = 1024 * 1024;
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const SECRET_REF_RE = /^\$\{secrets:[A-Za-z0-9_./-]+\}$/;
-const SECRET_PREFIX = '${secrets:';
+const SECRET_OPEN = ['$', '{secrets:'].join('');
+const SECRET_PREFIX = SECRET_OPEN;
 const GLOB_CHARS_RE = /[*?[\]{}!]/;
 const SQL_DRIVERS = ['postgres', 'sqlite', 'clickhouse', 'mysql'] as const;
 const RUBRIC_EVIDENCE = ['diff', 'check_results', 'worker_summary'] as const;
@@ -51,6 +52,10 @@ class Collector {
   readonly issues: SpecIssue[] = [];
   add(path: string, message: string): void {
     this.issues.push({ path, message });
+  }
+  fail(path: string, message: string): null {
+    this.add(path, message);
+    return null;
   }
 }
 
@@ -93,35 +98,35 @@ function readMatcher(v: unknown, path: string, c: Collector): Matcher | null {
   }
   switch (v.op) {
     case 'equals': {
-      if (!isStr(v.value)) return (c.add(`${path}.value`, 'must be a string'), null);
+      if (!isStr(v.value)) return c.fail(`${path}.value`, 'must be a string');
       return v.trim === undefined
         ? { op: 'equals', value: v.value }
         : readTrim(v.value, v.trim, path, c);
     }
     case 'contains':
     case 'not_contains': {
-      if (!isStr(v.value)) return (c.add(`${path}.value`, 'must be a string'), null);
+      if (!isStr(v.value)) return c.fail(`${path}.value`, 'must be a string');
       return { op: v.op, value: v.value };
     }
     case 'regex': {
-      if (!isStr(v.pattern)) return (c.add(`${path}.pattern`, 'must be a string'), null);
+      if (!isStr(v.pattern)) return c.fail(`${path}.pattern`, 'must be a string');
       if (v.pattern.length > MAX_REGEX_PATTERN) {
-        return (c.add(`${path}.pattern`, `must be at most ${MAX_REGEX_PATTERN} chars`), null);
+        return c.fail(`${path}.pattern`, `must be at most ${MAX_REGEX_PATTERN} chars`);
       }
       try {
         new RegExp(v.pattern);
       } catch {
-        return (c.add(`${path}.pattern`, 'does not compile as a regular expression'), null);
+        return c.fail(`${path}.pattern`, 'does not compile as a regular expression');
       }
       if (v.flags === undefined) return { op: 'regex', pattern: v.pattern };
       if (v.flags === 'i' || v.flags === 'm' || v.flags === 'im') {
         return { op: 'regex', pattern: v.pattern, flags: v.flags };
       }
-      return (c.add(`${path}.flags`, 'must be "i", "m" or "im"'), null);
+      return c.fail(`${path}.flags`, 'must be "i", "m" or "im"');
     }
     case 'json_equals': {
       if (!isStr(v.path) || !v.path.startsWith('$')) {
-        return (c.add(`${path}.path`, 'must be a JSON path starting with "$"'), null);
+        return c.fail(`${path}.path`, 'must be a JSON path starting with "$"');
       }
       const val = v.value;
       if (val === null || isStr(val) || typeof val === 'boolean') {
@@ -129,16 +134,15 @@ function readMatcher(v: unknown, path: string, c: Collector): Matcher | null {
       }
       if (typeof val === 'number' && Number.isFinite(val))
         return { op: 'json_equals', path: v.path, value: val };
-      return (c.add(`${path}.value`, 'must be a string, finite number, boolean or null'), null);
+      return c.fail(`${path}.value`, 'must be a string, finite number, boolean or null');
     }
     case 'number': {
       const cmps = ['==', '!=', '<', '<=', '>', '>='] as const;
-      if (!oneOf(v.cmp, cmps))
-        return (c.add(`${path}.cmp`, 'must be one of ==, !=, <, <=, >, >='), null);
+      if (!oneOf(v.cmp, cmps)) return c.fail(`${path}.cmp`, 'must be one of ==, !=, <, <=, >, >=');
       const value = readFinite(v.value, `${path}.value`, c);
       if (value === null) return null;
       if (v.path === undefined) return { op: 'number', cmp: v.cmp, value };
-      if (!isStr(v.path)) return (c.add(`${path}.path`, 'must be a string'), null);
+      if (!isStr(v.path)) return c.fail(`${path}.path`, 'must be a string');
       return { op: 'number', cmp: v.cmp, value, path: v.path };
     }
     default:
@@ -151,7 +155,7 @@ function readMatcher(v: unknown, path: string, c: Collector): Matcher | null {
 }
 
 function readTrim(value: string, trim: unknown, path: string, c: Collector): Matcher | null {
-  if (typeof trim !== 'boolean') return (c.add(`${path}.trim`, 'must be a boolean'), null);
+  if (typeof trim !== 'boolean') return c.fail(`${path}.trim`, 'must be a boolean');
   return { op: 'equals', value, trim };
 }
 
@@ -159,23 +163,20 @@ function readTrim(value: string, trim: unknown, path: string, c: Collector): Mat
  * Conservative, dialect-free gate (not a SQL parser). Quoting is ignored on purpose:
  * any `;` outside one optional trailing `;` is refused, as are characters that open
  * quoting or comment forms differing between dialects (backslash, `#`, backtick,
- * dollar quotes). Only leading comments are stripped before the SELECT/WITH check.
+ * dollar quotes) and block comments (PostgreSQL nests them). Only leading `--` comments are stripped before the SELECT/WITH check.
  */
 function sqlProblem(q: string): string | null {
   const body = q.replace(/;\s*$/, '');
+  if (body.includes('/*')) return 'must not contain block comments';
   if (body.includes(';')) return 'must be a single statement (no ";" except one trailing)';
   if (/[\\#`]/.test(body)) return 'must not contain backslashes, "#" or backticks';
-  if (/\$[A-Za-z_]*\$/.test(body)) return 'must not use dollar-quoted strings';
+  if (/\$([A-Za-z_][A-Za-z0-9_]*)?\$/.test(body)) return 'must not use dollar-quoted strings';
   let rest = body;
   for (;;) {
     rest = rest.trimStart();
     if (rest.startsWith('--')) {
       const nl = rest.indexOf('\n');
       rest = nl === -1 ? '' : rest.slice(nl + 1);
-    } else if (rest.startsWith('/*')) {
-      const end = rest.indexOf('*/', 2);
-      if (end === -1) return 'has an unterminated comment';
-      rest = rest.slice(end + 2);
     } else break;
   }
   if (!/^(select|with)\b/i.test(rest)) return 'must start with SELECT or WITH';
@@ -328,7 +329,10 @@ function readCommand(v: Obj, path: string, c: Collector, id: string): CommandChe
           c.add(`${path}.env.${k}`, 'is not an allowed environment variable name');
         } else if (isSecretRef(val)) env[k] = val;
         else
-          c.add(`${path}.env.${k}`, 'must be a ${secrets:NAME} reference, never an inline value');
+          c.add(
+            `${path}.env.${k}`,
+            `must be a ${SECRET_OPEN}NAME} reference, never an inline value`,
+          );
       }
       check.env = env;
     }
@@ -388,7 +392,7 @@ function readHttp(v: Obj, path: string, c: Collector, id: string): HttpCheck {
         else if (val.startsWith(SECRET_PREFIX) && !isSecretRef(val)) {
           c.add(
             `${path}.headers.${k}`,
-            'looks like a secret reference but is malformed; use ${secrets:NAME}',
+            `looks like a secret reference but is malformed; use ${SECRET_OPEN}NAME}`,
           );
         } else headers[k] = val;
       }
@@ -425,9 +429,10 @@ function readSql(
   else if (!drivers.has(v.driver))
     c.add(`${path}.driver`, `"${v.driver}" is not a configured driver`);
   else driver = v.driver;
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: a literal secret-ref placeholder, not a template; discarded because an issue is recorded
   let dsn: SecretRefString = '${secrets:INVALID}';
   if (isSecretRef(v.dsn)) dsn = v.dsn;
-  else c.add(`${path}.dsn`, 'must be a ${secrets:NAME} reference, never an inline DSN');
+  else c.add(`${path}.dsn`, `must be a ${SECRET_OPEN}NAME} reference, never an inline DSN`);
   let query = '';
   if (!isStr(v.query)) c.add(`${path}.query`, 'must be a string');
   else {
@@ -476,7 +481,7 @@ function readCheck(
   seen: Set<string>,
   drivers: ReadonlySet<string>,
 ): ExecutableCheck | null {
-  if (!isObj(raw)) return (c.add(path, 'must be an object'), null);
+  if (!isObj(raw)) return c.fail(path, 'must be an object');
   const id = readId(raw, path, c, seen);
   switch (raw.kind) {
     case 'test':
@@ -501,7 +506,7 @@ function readRubricItem(
   c: Collector,
   seen: Set<string>,
 ): RubricItem | null {
-  if (!isObj(raw)) return (c.add(path, 'must be an object'), null);
+  if (!isObj(raw)) return c.fail(path, 'must be an object');
   const id = readId(raw, path, c, seen);
   let description = '';
   if (!isStr(raw.description) || raw.description.length === 0)

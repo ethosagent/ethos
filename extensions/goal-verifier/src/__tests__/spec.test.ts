@@ -2,6 +2,7 @@ import type { ExecutableCheck } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { checkStrength, normalizeSpec, validateCheckSpec } from '../spec';
 
+const ref = (name: string) => ['$', '{secrets:', name, '}'].join('');
 const drivers = new Set(['postgres', 'sqlite']);
 const run = (raw: unknown) => validateCheckSpec(raw, { configuredDrivers: drivers });
 
@@ -33,7 +34,7 @@ const sqlCheck = (over: Record<string, unknown> = {}) => ({
   description: 'row count',
   kind: 'sql',
   driver: 'postgres',
-  dsn: '${secrets:PG_DSN}',
+  dsn: ref('PG_DSN'),
   query: 'SELECT count(*) FROM users',
   expect: { op: 'equals', value: '1' },
   ...over,
@@ -94,9 +95,7 @@ const rows: Array<[string, unknown, string | null]> = [
   ],
   [
     'env secret ref ok',
-    spec([
-      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { DSN: '${secrets:A/b-1}' } },
-    ]),
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { DSN: ref('A/b-1') } }]),
     null,
   ],
   [
@@ -110,11 +109,7 @@ const rows: Array<[string, unknown, string | null]> = [
     'checks[0].query',
   ],
   ['sql not select', spec([sqlCheck({ query: 'DELETE FROM users' })]), 'checks[0].query'],
-  [
-    'sql leading comment then select ok',
-    spec([sqlCheck({ query: '/* hi */ -- x\n select 1;' })]),
-    null,
-  ],
+  ['sql leading comment then select ok', spec([sqlCheck({ query: '-- hi\n select 1;' })]), null],
   ['sql with ok', spec([sqlCheck({ query: 'with a as (select 1) select * from a' })]), null],
   [
     'sql bypass dollar quote',
@@ -154,19 +149,17 @@ const rows: Array<[string, unknown, string | null]> = [
   ['sql trailing semicolon and space ok', spec([sqlCheck({ query: 'SELECT 1 ;  \n' })]), null],
   [
     'env name LD_PRELOAD',
-    spec([
-      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { LD_PRELOAD: '${secrets:A}' } },
-    ]),
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { LD_PRELOAD: ref('A') } }]),
     'checks[0].env.LD_PRELOAD',
   ],
   [
     'env name empty',
-    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { '': '${secrets:A}' } }]),
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { '': ref('A') } }]),
     'checks[0].env.',
   ],
   [
     'env name PATH',
-    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { PATH: '${secrets:A}' } }]),
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { PATH: ref('A') } }]),
     'checks[0].env.PATH',
   ],
   [
@@ -184,6 +177,13 @@ const rows: Array<[string, unknown, string | null]> = [
     ]),
     'checks[0].headers.X\r\nEvil',
   ],
+  [
+    'sql nested block comment bypass',
+    spec([sqlCheck({ query: '/* /* */ SELECT 1 */ DELETE FROM t' })]),
+    'checks[0].query',
+  ],
+  ['sql block comment refused', spec([sqlCheck({ query: '/* c */ SELECT 1' })]), 'checks[0].query'],
+  ['sql dollar tag with digit', spec([sqlCheck({ query: 'SELECT $a1$x$a1$' })]), 'checks[0].query'],
   ['sql driver not configured', spec([sqlCheck({ driver: 'mysql' })]), 'checks[0].driver'],
   ['sql dsn inline', spec([sqlCheck({ dsn: 'postgres://u:p@h/db' })]), 'checks[0].dsn'],
   [
@@ -224,7 +224,7 @@ const rows: Array<[string, unknown, string | null]> = [
         method: 'GET',
         url: 'https://x.com/',
         expectStatus: [200, 204],
-        headers: { A: 'b', C: '${secrets:T}' },
+        headers: { A: 'b', C: ref('T') },
       },
     ]),
     null,
@@ -239,7 +239,7 @@ const rows: Array<[string, unknown, string | null]> = [
         method: 'GET',
         url: 'https://x.com/',
         expectStatus: 200,
-        headers: { A: '${secrets:bad name}' },
+        headers: { A: ref('bad name') },
       },
     ]),
     'checks[0].headers.A',
