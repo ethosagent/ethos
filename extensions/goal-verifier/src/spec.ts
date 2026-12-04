@@ -158,16 +158,30 @@ function readTrim(value: string, trim: unknown, path: string, c: Collector): Mat
   return { op: 'equals', value, trim };
 }
 
+/** C0 controls except TAB, LF and CR (CR has its own message). */
+function hasControlChar(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d) return true;
+  }
+  return false;
+}
+
 /**
  * Conservative, dialect-free gate (not a SQL parser). Quoting is ignored on purpose.
  * Refused anywhere: any comment syntax (`--`, `/*`; dialects disagree on where they end),
- * carriage returns, `;` except one trailing, backslash, `#`, backtick and dollar quotes.
- * The query must then start with SELECT or WITH.
+ * carriage returns, other control characters (NUL etc.), lines that are exactly `/` or `go`
+ * (statement terminators of sqlplus, sqlcmd and the sqlite3 shell when fed on stdin),
+ * `;` except one trailing, backslash, `#`, backtick and dollar quotes.
+ * The query must then start with SELECT or WITH. The sandbox also passes the query by argv, never stdin.
  */
 function sqlProblem(q: string): string | null {
   const body = q.replace(/;\s*$/, '');
   if (body.includes('--') || body.includes('/*')) return 'must not contain comments';
   if (body.includes('\r')) return 'must not contain carriage returns';
+  if (hasControlChar(body)) return 'must not contain control characters';
+  if (body.split('\n').some((l) => /^(\/|go)$/i.test(l.trim())))
+    return 'must not contain a line that is only "/" or "go"';
   if (body.includes(';')) return 'must be a single statement (no ";" except one trailing)';
   if (/[\\#`]/.test(body)) return 'must not contain backslashes, "#" or backticks';
   if (/\$([A-Za-z_][A-Za-z0-9_]*)?\$/.test(body)) return 'must not use dollar-quoted strings';

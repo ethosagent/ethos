@@ -125,6 +125,23 @@ const rows: Array<[string, unknown, string | null]> = [
     'checks[0].query',
   ],
   ['sql CRLF refused', spec([sqlCheck({ query: 'SELECT 1\r\n' })]), 'checks[0].query'],
+  ['sql control char refused', spec([sqlCheck({ query: 'SELECT 1\u0001' })]), 'checks[0].query'],
+  ['sql NUL refused', spec([sqlCheck({ query: 'SELECT 1\u0000, 2' })]), 'checks[0].query'],
+  [
+    'sql line terminator "/" refused (sqlplus/sqlite3 stdin)',
+    spec([sqlCheck({ query: 'SELECT 1\n/\n.shell id' })]),
+    'checks[0].query',
+  ],
+  [
+    'sql line terminator "go" refused',
+    spec([sqlCheck({ query: 'SELECT 1\n GO \nSELECT 2' })]),
+    'checks[0].query',
+  ],
+  [
+    'sql column named go on a longer line is fine',
+    spec([sqlCheck({ query: 'SELECT go\nFROM t' })]),
+    null,
+  ],
   [
     'sql multi-line with LF only ok',
     spec([sqlCheck({ query: 'SELECT a,\n  b\nFROM t\nWHERE a > 1;\n' })]),

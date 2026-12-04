@@ -14,11 +14,14 @@
     "build": "tsup src/index.ts --format esm --dts"
   },
   "dependencies": {
+    "@ethosagent/execution-docker": "workspace:*",
+    "@ethosagent/safety-network": "workspace:*",
     "@ethosagent/safety-redact": "workspace:*",
     "@ethosagent/types": "workspace:*",
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@ethosagent/goal-store": "workspace:*"
+    "@ethosagent/goal-store": "workspace:*",
+    "@ethosagent/storage-fs": "workspace:*"
   }
 }

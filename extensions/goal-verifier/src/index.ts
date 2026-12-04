@@ -1,5 +1,7 @@
 export { canonicalJson, sha256Hex } from './canonical';
 export { approvalWarnings, describeCheck } from './describe';
+export type { DockerCheckSandboxDeps } from './docker-sandbox';
+export { buildCheckArgs, checkContainerName, DockerCheckSandbox } from './docker-sandbox';
 export type {
   EvidenceBlobStore,
   EvidencePutInput,
@@ -14,6 +16,8 @@ export {
 } from './evidence-store';
 export type { JudgeCandidate, JudgePick, ModelFamily } from './family';
 export { modelFamily, pickCrossFamilyJudge } from './family';
+export type { HttpCheckDeps, HttpCheckResult } from './http-check';
+export { runHttpCheck } from './http-check';
 export type { JUnitSummary } from './junit';
 export { judgeTestReport, parseJUnit } from './junit';
 export { buildLockPayload, LockViolationError, verifyLock } from './lock';
@@ -36,6 +40,12 @@ export {
   goalChecksCardId,
   ReviewServiceError,
 } from './review-service';
+export type {
+  CheckRunPlan,
+  CheckRunResult,
+  CheckSandbox,
+  WorkspaceManifest,
+} from './sandbox';
 export type { SpecIssue } from './spec';
 export {
   checkStrength,
@@ -46,6 +56,7 @@ export {
   normalizeSpec,
   validateCheckSpec,
 } from './spec';
+export { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
 export { detectTestInfraChanges, TEST_INFRA_GLOBS } from './test-infra';
 export { classifyTier } from './tier';
 export type { CheckOutcome, RubricOutcome, VerdictDecision } from './verdict';

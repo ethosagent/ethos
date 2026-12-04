@@ -1614,6 +1614,12 @@ importers:
 
   extensions/goal-verifier:
     dependencies:
+      '@ethosagent/execution-docker':
+        specifier: workspace:*
+        version: link:../execution-docker
+      '@ethosagent/safety-network':
+        specifier: workspace:*
+        version: link:../../packages/safety/network
       '@ethosagent/safety-redact':
         specifier: workspace:*
         version: link:../../packages/safety/redact
@@ -1627,6 +1633,9 @@ importers:
       '@ethosagent/goal-store':
         specifier: workspace:*
         version: link:../goal-store
+      '@ethosagent/storage-fs':
+        specifier: workspace:*
+        version: link:../../packages/storage-fs
 
   extensions/harness-evolution:
     dependencies:
