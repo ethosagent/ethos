@@ -40,4 +40,21 @@ describe('vetBindMountSource', () => {
       ForbiddenMountError,
     );
   });
+
+  it('refuses a source that is or contains the docker socket directory (M1)', () => {
+    for (const p of ['/var/run', '/private/var/run', '/run', '/var', '/private/var']) {
+      expect(() => vetBindMountSource(p, { ethosHome: home })).toThrow(ForbiddenMountError);
+      expect(() => vetBindMountSource(p, { ethosHome: home, denyEthosHome: false })).toThrow(
+        ForbiddenMountError,
+      );
+    }
+    symlinkSync('/var/run', join(root, 'to-var-run'));
+    expect(() => vetBindMountSource(join(root, 'to-var-run'), { ethosHome: home })).toThrow(
+      ForbiddenMountError,
+    );
+  });
+
+  it('still accepts a sibling of the socket directory', () => {
+    expect(() => vetBindMountSource(join(root, 'ws'), { ethosHome: home })).not.toThrow();
+  });
 });

@@ -5,6 +5,7 @@ import {
   buildCheckCreateArgs,
   buildUtilityArgs,
   checkContainerName,
+  DockerCheckSandbox,
   gitDisplayScript,
 } from '../docker-sandbox';
 import type { CheckRunPlan } from '../sandbox';
@@ -172,5 +173,57 @@ describe('checkContainerName', () => {
 
   it('is unique per call so concurrent runs of one check never share a container', () => {
     expect(checkContainerName(plan())).not.toBe(checkContainerName(plan()));
+  });
+});
+
+describe('DockerCheckSandbox construction (M27: uid and gid are pinned separately)', () => {
+  const deps = (uid: number, gid: number) => ({
+    storage: {} as never,
+    stagingRoot: '/tmp/s',
+    memoryMb: 256,
+    diskMb: 0,
+    uid,
+    gid,
+    logger: {} as never,
+    image: IMAGE,
+  });
+  it('uid 0 with a non-zero gid is refused', () => {
+    expect(() => new DockerCheckSandbox(deps(0, 1000))).toThrow(/uid/);
+  });
+  it('gid 0 with a non-zero uid is refused', () => {
+    expect(() => new DockerCheckSandbox(deps(1000, 0))).toThrow(/gid/);
+  });
+  it('a negative or fractional id is refused', () => {
+    expect(() => new DockerCheckSandbox(deps(-1, 1000))).toThrow(/uid/);
+    expect(() => new DockerCheckSandbox(deps(1000, 1.5))).toThrow(/gid/);
+  });
+  it('non-root ids are accepted', () => {
+    expect(() => new DockerCheckSandbox(deps(1000, 1000))).not.toThrow();
+  });
+});
+
+describe('assertEnvNames (M2: names that steer the docker CLI, Go runtime or bash)', () => {
+  it.each([
+    'GODEBUG',
+    'GOTRACEBACK',
+    'SSL_CERT_FILE',
+    'SSL_CERT_DIR',
+    'SSL_CERT_ANYTHING',
+    'SHELLOPTS',
+    'BASHOPTS',
+    'PS4',
+    'POSIXLY_CORRECT',
+    'GCONV_PATH',
+    'GLOBIGNORE',
+    'LOCPATH',
+    'BASH_ENV',
+    'ENV',
+    'LD_PRELOAD',
+    'ld_library_path',
+  ])('%s is refused', (name) => {
+    expect(() => assertEnvNames([name])).toThrow(/not an allowed environment variable name/);
+  });
+  it('ordinary names are fine', () => {
+    expect(() => assertEnvNames(['ETHOS_CHECK_DSN', 'API_KEY'])).not.toThrow();
   });
 });

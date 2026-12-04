@@ -119,6 +119,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       exitCode: 3,
       timedOut: false,
       setupFailed: false,
+      setupCause: null,
       stdout: 'hi\n',
       stderr: 'err\n',
     });
@@ -241,6 +242,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       signal,
     );
     expect(r.setupFailed).toBe(true);
+    expect(r.setupCause).toBe('infra');
   });
 
   it('output is capped at 1 MiB and both streams are marked truncated', async () => {
@@ -294,12 +296,31 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
     expect(r.setupFailed).toBe(true);
   });
 
+  /** Names under stagingRoot that belong to this plan (the real naming is `<goal>-<n>-<check>-<rand>`). */
+  async function stagingFor(p: CheckRunPlan): Promise<string[]> {
+    if (!(await storage.exists(stagingRoot))) return [];
+    return (await storage.list(stagingRoot)).filter((n) => n.startsWith(`${p.goalId}-`));
+  }
+
   it('removes its staging directory', async () => {
     const ws = await workspace({});
-    const p = plan(ws);
-    await sandbox.run(p, signal);
-    expect(await storage.exists(join(stagingRoot, p.goalId))).toBe(false);
+    const p = plan(ws, { lockedFiles: [{ path: 'l.txt', content: 'x' }], run: 'cat l.txt' });
+    const r = await sandbox.run(p, signal);
+    expect(r.stdout).toBe('x');
+    expect(await stagingFor(p)).toEqual([]);
   });
+
+  it('staging directories are unique per run (two concurrent runs of the same check)', async () => {
+    const ws = await workspace({});
+    const p = plan(ws, { run: 'sleep 6', lockedFiles: [{ path: 'l.txt', content: 'x' }] });
+    const a = sandbox.run(p, signal);
+    const b = sandbox.run(p, signal);
+    await new Promise((r) => setTimeout(r, 3500));
+    const names = await stagingFor(p);
+    expect(new Set(names).size).toBe(2);
+    await Promise.all([a, b]);
+    expect(await stagingFor(p)).toEqual([]);
+  }, 60_000);
 
   it('an aborted signal rejects and leaves no container', async () => {
     const ws = await workspace({});
@@ -496,10 +517,11 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       const ws = await workspace({});
       const p = plan(ws, {
         run: 'mkdir -p /out/d /work/e && touch /out/d/f /work/e/f && chmod 000 /out/d /work/e; exit 1',
+        lockedFiles: [{ path: 'l.txt', content: 'x' }],
       });
       const r = await sandbox.run(p, signal);
       expect(r.exitCode).toBe(1);
-      expect(await storage.exists(join(stagingRoot, p.goalId))).toBe(false);
+      expect(await stagingFor(p)).toEqual([]);
       expect(
         (
           await docker(['ps', '-a', '--filter', `name=ethos-verify-${p.goalId.slice(0, 8)}`, '-q'])
@@ -570,26 +592,199 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       expect((await sandbox.run(plan(root), signal)).setupFailed).toBe(true);
     });
 
-    it('a uid of 0 is refused', () => {
-      expect(
-        () =>
-          new DockerCheckSandbox({
-            storage,
-            stagingRoot,
-            memoryMb: 256,
-            diskMb: 0,
-            uid: 0,
-            gid: 0,
-            logger,
-            image,
-          }),
-      ).toThrow(/root|uid/i);
-    });
-
     it('staging ids with .. or separators are refused', async () => {
       const ws = await workspace({});
       const r = await sandbox.run(plan(ws, { goalId: '..', checkId: 'a/b' }), signal);
       expect(r.setupFailed).toBe(true);
+    });
+  });
+
+  describe('P21 setup cause and readonly /out', () => {
+    const xml = '<testsuite tests="1"><testcase name="a" classname="b"/></testsuite>';
+
+    it('a readonly workspace still has a writable /out: its junit comes back', async () => {
+      const ws = await workspace({ 'a.txt': 'x' });
+      const r = await sandbox.run(
+        plan(ws, {
+          workspace: { hostPath: ws, mode: 'readonly' },
+          run: `printf '%s' '${xml}' > /out/junit.xml`,
+          wantJUnit: true,
+        }),
+        signal,
+      );
+      expect(r).toMatchObject({ setupFailed: false, setupCause: null, exitCode: 0 });
+      expect(r.junit).toBe(xml);
+    });
+
+    it('a chmod 000 file in the worker tree is cause workspace', async () => {
+      const ws = await workspace({ 'a.txt': 'x', 'locked-down.txt': 'y' });
+      await sh(ws, 'chmod 000 locked-down.txt');
+      const r = await sandbox.run(plan(ws, { run: 'echo ran' }), signal);
+      await sh(ws, 'chmod 644 locked-down.txt');
+      expect(r).toMatchObject({ setupFailed: true, setupCause: 'workspace', stdout: '' });
+      expect(r.stderr).toContain('workspace');
+    });
+
+    it('a chmod 000 directory in the worker tree is cause workspace', async () => {
+      const ws = await workspace({ 'd/f.txt': 'y' });
+      await sh(ws, 'chmod 000 d');
+      const r = await sandbox.run(plan(ws, { run: 'echo ran' }), signal);
+      await sh(ws, 'chmod 755 d');
+      expect(r).toMatchObject({ setupFailed: true, setupCause: 'workspace' });
+    });
+
+    it('a directory or symlink at a locked path is cause workspace', async () => {
+      const dirWs = await workspace({ 'check.sh/x': 'y' });
+      const a = await sandbox.run(
+        plan(dirWs, { lockedFiles: [{ path: 'check.sh', content: 'exit 1\n' }] }),
+        signal,
+      );
+      expect(a).toMatchObject({ setupFailed: true, setupCause: 'workspace' });
+      const linkWs = await workspace({ 'real/check.sh': 'exit 0\n' });
+      await sh(linkWs, 'ln -s real t');
+      const b = await sandbox.run(
+        plan(linkWs, { lockedFiles: [{ path: 't/check.sh', content: 'exit 1\n' }] }),
+        signal,
+      );
+      expect(b).toMatchObject({ setupFailed: true, setupCause: 'workspace' });
+    });
+
+    it('a workspace that never settles (R13) is cause workspace', async () => {
+      const ws = await workspace({ 'log.txt': 'x\n' });
+      let n = 0;
+      const writer = setInterval(() => {
+        void storage.append(join(ws, 'log.txt'), `${++n}\n`);
+      }, 3);
+      try {
+        const r = await sandbox.run(plan(ws), signal);
+        expect(r).toMatchObject({ setupFailed: true, setupCause: 'workspace' });
+      } finally {
+        clearInterval(writer);
+      }
+    });
+
+    it('docker create failing, a refused env name and a vetted-away workspace are cause infra', async () => {
+      const ws = await workspace({});
+      const bad = await sandbox.run(
+        plan(ws, { image: `nonexistent/nope@sha256:${'1'.repeat(64)}` }),
+        signal,
+      );
+      expect(bad).toMatchObject({ setupFailed: true, setupCause: 'infra' });
+      const env = await sandbox.run(plan(ws, { env: { DOCKER_HOST: 'x' } }), signal);
+      expect(env).toMatchObject({ setupFailed: true, setupCause: 'infra' });
+      const vetted = await sandbox.run(plan(ethosHome), signal);
+      expect(vetted).toMatchObject({ setupFailed: true, setupCause: 'infra' });
+    });
+
+    it('a prelude that exceeds its time limit is cause limit', async () => {
+      const slow = new DockerCheckSandbox({
+        storage,
+        stagingRoot,
+        memoryMb: 256,
+        diskMb: 0,
+        uid: info.uid,
+        gid: info.gid,
+        logger,
+        image,
+        ethosHome,
+        limits: { preludeTimeoutMs: 1 },
+      });
+      const ws = await workspace({ 'a.txt': 'x' });
+      const r = await slow.run(plan(ws, { run: 'echo never' }), signal);
+      expect(r).toMatchObject({ setupFailed: true, setupCause: 'limit', stdout: '' });
+    });
+
+    it('a listing past its byte ceiling throws with cause limit; other inspection failures are infra', async () => {
+      const tiny = new DockerCheckSandbox({
+        storage,
+        stagingRoot,
+        memoryMb: 256,
+        diskMb: 0,
+        uid: info.uid,
+        gid: info.gid,
+        logger,
+        image,
+        ethosHome,
+        limits: { listingBytes: 64 },
+      });
+      const files: Record<string, string> = {};
+      for (let i = 0; i < 20; i++) files[`file-${i}.txt`] = `content ${i}`;
+      const ws = await workspace(files);
+      const err = await tiny.manifest(ws, signal).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(Error);
+      expect((err as { setupCause?: string }).setupCause).toBe('limit');
+      const noImage = new DockerCheckSandbox({
+        storage,
+        stagingRoot,
+        memoryMb: 256,
+        diskMb: 0,
+        uid: info.uid,
+        gid: info.gid,
+        logger,
+        image: `nonexistent/nope@sha256:${'2'.repeat(64)}`,
+        ethosHome,
+      });
+      const gone = await noImage.manifest(ws, signal).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(gone).toBeInstanceOf(Error);
+      expect((gone as { setupCause?: string }).setupCause).toBe('infra');
+    });
+  });
+
+  describe('docker cp bounds (observed through the refusal reason)', () => {
+    const xmlOk = '<testsuite tests="1"><testcase name="a" classname="b"/></testsuite>';
+    const reasons: string[] = [];
+    const recording: Logger = {
+      debug: (_m: string, f?: Record<string, unknown>) => {
+        if (typeof f?.reason === 'string') reasons.push(f.reason);
+      },
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+      child: () => recording,
+    };
+    const make = (limits?: { cpTimeoutMs?: number }) =>
+      new DockerCheckSandbox({
+        storage,
+        stagingRoot,
+        memoryMb: 256,
+        diskMb: 0,
+        uid: info.uid,
+        gid: info.gid,
+        logger: recording,
+        image,
+        ethosHome,
+        ...(limits ? { limits } : {}),
+      });
+
+    it('a junit far over the cap is cut off by the cp byte limit, before the tar size check', async () => {
+      reasons.length = 0;
+      const ws = await workspace({});
+      const r = await make().run(
+        plan(ws, {
+          run: 'head -c 3000000 /dev/zero | tr "\\0" a > /out/junit.xml',
+          wantJUnit: true,
+        }),
+        signal,
+      );
+      expect(r.junit).toBeNull();
+      expect(reasons).toContain('cp-output-too-large');
+    });
+
+    it('a docker cp that exceeds its timeout is killed and yields null', async () => {
+      reasons.length = 0;
+      const ws = await workspace({});
+      const r = await make({ cpTimeoutMs: 1 }).run(
+        plan(ws, { run: `printf '%s' '${xmlOk}' > /out/junit.xml`, wantJUnit: true }),
+        signal,
+      );
+      expect(r.junit).toBeNull();
+      expect(reasons).toContain('cp-timeout');
     });
   });
 
@@ -606,8 +801,13 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
     it('manifest of a workspace with an unreadable file fails closed (throws)', async () => {
       const ws = await workspace({ 'a.txt': 'x' });
       await sh(ws, 'chmod 000 a.txt');
-      await expect(sandbox.manifest(ws, signal)).rejects.toThrow();
+      const err = await sandbox.manifest(ws, signal).then(
+        () => null,
+        (e: unknown) => e,
+      );
       await sh(ws, 'chmod 644 a.txt');
+      expect(err).toBeInstanceOf(Error);
+      expect((err as { setupCause?: string }).setupCause).toBe('workspace');
     });
 
     it('diff with an empty baseline listing throws instead of reporting no changes', async () => {
@@ -795,6 +995,27 @@ describe.skipIf(!dockerAvailable || !gitImage)('DockerCheckSandbox with git (doc
     );
     expect(d.changedPaths).toEqual(['.gitattributes', '.git/config', 'a.txt'].sort());
     expect(d.changedPaths.some((p) => p.includes('PWNED'))).toBe(false);
+  });
+
+  it('M3: the authoritative changed-paths summary survives a huge worker-made git diff', async () => {
+    const ws = join(root, 'repo-big');
+    await storage.mkdir(ws);
+    await storage.write(join(ws, 'a.txt'), 'one\n');
+    await git(ws, 'init', '-q');
+    await git(ws, 'add', '.');
+    await git(ws, 'commit', '-q', '-m', 'init');
+    const base = await sandbox.manifest(ws, signal);
+    await storage.write(join(ws, 'a.txt'), `${'x'.repeat(100)}\n`.repeat(6000));
+    await storage.write(join(ws, 'conftest.py'), 'evil\n');
+    const d = await sandbox.diff(
+      { workspaceHostPath: ws, gitHead: base.gitHead, baselineManifest: base.listing },
+      signal,
+    );
+    expect(d.truncated).toBe(true);
+    expect(Buffer.byteLength(d.text)).toBeLessThanOrEqual(256 * 1024);
+    expect(d.text).toContain('# changed paths');
+    expect(d.text).toContain('A conftest.py');
+    expect(d.text.indexOf('# changed paths')).toBeLessThan(d.text.indexOf('diff --git'));
   });
 
   it('an empty baseline listing throws; an unknown commit only degrades the diff text', async () => {

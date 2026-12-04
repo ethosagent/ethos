@@ -4,7 +4,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { dirname, join, resolve as resolvePath } from 'node:path';
+import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 // The fs_reach derivation is SHARED with the app-layer ScopedStorage scope
 // (packages/core/src/fs-reach.ts). Two copies would drift into silent data
 // loss: a write ScopedStorage permits but no mount backs is written into the
@@ -305,6 +305,21 @@ export function vetBindMountSource(
     isMacNoFollowPath(lexical)
   ) {
     throw new ForbiddenMountError(hostPath);
+  }
+  // A source that CONTAINS the docker socket (its directory, `/var`, `/run`) hands the container
+  // the socket on a ro bind that still accepts connect(). Compared in every spelling of both sides.
+  const sources = [...new Set([lexical, real])].map(foldForDeny);
+  for (const sock of FORBIDDEN_MOUNT_ROOTS.filter((r) => r.endsWith('.sock'))) {
+    const sockSpellings = [
+      ...new Set([
+        sock,
+        realPathOrLexical(sock),
+        join(realPathOrLexical(dirname(sock)), basename(sock)),
+      ]),
+    ].map(foldForDeny);
+    if (sources.some((s) => sockSpellings.some((k) => isUnderPath(k, s)))) {
+      throw new ForbiddenMountError(hostPath);
+    }
   }
   if (opts.denyEthosHome === false) return;
   const home = resolvePath(opts.ethosHome ?? join(homedir(), '.ethos'));

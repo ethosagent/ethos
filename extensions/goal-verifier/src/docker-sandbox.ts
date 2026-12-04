@@ -21,7 +21,13 @@ import {
   type ManifestEntry,
   serializeListing,
 } from './manifest-listing';
-import type { CheckRunPlan, CheckRunResult, CheckSandbox, WorkspaceManifest } from './sandbox';
+import type {
+  CheckRunPlan,
+  CheckRunResult,
+  CheckSandbox,
+  SetupCause,
+  WorkspaceManifest,
+} from './sandbox';
 import { CHECK_ENV_DENY_RE, ENV_NAME_RE } from './spec';
 import { readSingleRegularFile, tarReadLimit } from './tar';
 
@@ -54,24 +60,49 @@ function shq(s: string): string {
 }
 
 /**
- * Prelude, run by `docker exec` BEFORE the check exists in the container (decisions P19). The
- * host reads this exec's own exit code: 0 ok, 98 workspace changed while copying (R13), anything
- * else setup failure. No marker file: the check has not run yet, so it cannot influence it.
+ * Prelude exit codes. The host reads the prelude exec's OWN exit code (never a file the worker
+ * could write): 0 ok; 98 the workspace changed while copying (R13, one retry on a fresh
+ * container); 96 the worker's tree could not be listed or copied; 95 a locked file could not be
+ * restored over the copy. 96 and 95 are `setupCause: 'workspace'`; any other non-zero code is
+ * 'infra' (docker's own 125/126/127/137), a timeout or "No space left on device" is 'limit'.
+ */
+const PRELUDE_UNSTABLE = 98;
+const PRELUDE_TREE = 96;
+const PRELUDE_LOCKED = 95;
+
+/**
+ * Prelude, run by `docker exec` BEFORE the check exists in the container (decisions P19, P21).
+ * No marker file: the check has not run yet, so it cannot influence the exit code.
  * /src is hashed before and after the copy over EVERY path (find, size, mtime), git-independent.
  * Top-level entries are copied one by one: `cp -a /src/. /work/` would try to set the attributes
  * of the root-owned /work itself and fail for a non-root user.
  */
 const SNAPSHOT_PRELUDE = `set -u -o pipefail
 ethos_stat() { ( cd /src && find . -printf '%p|%y|%m|%s|%T@|%l\\n' | LC_ALL=C sort | sha256sum ); }
-m1=$(ethos_stat) || exit 97
-find /src -mindepth 1 -maxdepth 1 -exec cp -a -t ${WORK_DIR} -- {} + || exit 97
-find /locked -mindepth 1 -maxdepth 1 -exec cp -a --remove-destination -t ${WORK_DIR} -- {} + || exit 97
-m2=$(ethos_stat) || exit 97
-[ "$m1" = "$m2" ] || exit 98
+m1=$(ethos_stat) || exit ${PRELUDE_TREE}
+find /src -mindepth 1 -maxdepth 1 -exec cp -a -t ${WORK_DIR} -- {} + || exit ${PRELUDE_TREE}
+find /locked -mindepth 1 -maxdepth 1 -exec cp -a --remove-destination -t ${WORK_DIR} -- {} + || exit ${PRELUDE_LOCKED}
+m2=$(ethos_stat) || exit ${PRELUDE_TREE}
+[ "$m1" = "$m2" ] || exit ${PRELUDE_UNSTABLE}
 exit 0
 `;
-/** Run as uid 0 of the cap-dropped container: owner permission on / is enough for mkdir/chmod. */
-const MAKE_DIRS = `mkdir -m 1777 ${WORK_DIR} ${OUT_DIR}`;
+/**
+ * Run as uid 0 of the cap-dropped container: owner permission on / is enough for mkdir/chmod.
+ * /out exists in BOTH modes (a readonly `test` check still writes its junit report there).
+ */
+const MAKE_SNAPSHOT_DIRS = `mkdir -m 1777 ${WORK_DIR} ${OUT_DIR}`;
+const MAKE_READONLY_DIRS = `mkdir -m 1777 ${OUT_DIR}`;
+
+/** A workspace inspection (manifest, diff, readFiles) that could not complete; `setupCause` says why. */
+export class SandboxInspectionError extends Error {
+  constructor(
+    message: string,
+    readonly setupCause: SetupCause,
+  ) {
+    super(message);
+    this.name = 'SandboxInspectionError';
+  }
+}
 
 export function checkContainerName(
   plan: Pick<CheckRunPlan, 'goalId' | 'attemptN' | 'checkId'>,
@@ -259,6 +290,15 @@ export interface DockerCheckSandboxDeps {
   image: string;
   /** Ethos state dir a workspace may not be, contain or live in. Default `~/.ethos`. */
   ethosHome?: string;
+  /** Overrides of the built-in limits (D4 sizes them for real repositories). Exceeding one is `setupCause: 'limit'`. */
+  limits?: {
+    /** Max bytes of the workspace listing a utility container may print. Default 64 MiB. */
+    listingBytes?: number;
+    /** Time allowed for the prelude (copy of /src into /work). Default 300 s. */
+    preludeTimeoutMs?: number;
+    /** Time allowed for `docker cp` of the junit report. Default 30 s. */
+    cpTimeoutMs?: number;
+  };
 }
 
 /**
@@ -279,6 +319,12 @@ export interface DockerCheckSandboxDeps {
  * - The only host files the container can see are the workspace (/src, ro, vetted by
  *   `vetBindMountSource`: forbidden roots, aliases, realpath, ethos home) and the locked files
  *   WE staged (/locked, ro, `stage`, unique per run, removed in `run`'s finally).
+ * - setupFailed carries a cause (P21): 'workspace' only from the prelude exec's distinct exit codes
+ *   (PRELUDE_TREE/PRELUDE_LOCKED, R13 after the retry), 'limit' from a prelude timeout, ENOSPC or
+ *   a utility output ceiling, 'infra' for everything docker or the request itself did. D3 maps
+ *   workspace -> check FAIL, limit/infra -> unverifiable. Pinned by the "P21 setup cause" cases in
+ *   docker-sandbox.it.test.ts (chmod 000 file/dir, locked-path dir/symlink, R13, bad image, env
+ *   refusal, prelude timeout, listing ceiling) and by the readonly `/out` junit case.
  * - Env reaches the container by name (`-e NAME`), the docker CLI sees only a minimal base env
  *   plus declared names, DOCKER_* and friends are refused (`assertEnvNames`, `cliEnv`).
  * - changedPaths are git-independent (`manifest`/`diff` over a content-hash listing of every
@@ -324,10 +370,11 @@ export class DockerCheckSandbox implements CheckSandbox {
 
   async run(plan: CheckRunPlan, signal: AbortSignal): Promise<CheckRunResult> {
     const t0 = Date.now();
-    const fail = (stderr: string): CheckRunResult => ({
+    const fail = (stderr: string, setupCause: SetupCause): CheckRunResult => ({
       exitCode: null,
       timedOut: false,
       setupFailed: true,
+      setupCause,
       stdout: '',
       stderr,
       stdoutTruncated: false,
@@ -350,7 +397,7 @@ export class DockerCheckSandbox implements CheckSandbox {
         if (problem !== null) throw new Error(`locked file ${JSON.stringify(f.path)}: ${problem}`);
       }
     } catch (err) {
-      return fail(errMsg(err));
+      return fail(errMsg(err), 'infra');
     }
 
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -374,29 +421,50 @@ export class DockerCheckSandbox implements CheckSandbox {
         });
         const created = await this.cli(args, { env, timeoutMs: CLI_TIMEOUT_MS, signal });
         if (created.exitCode !== 0) {
-          return fail(`docker create failed: ${tail(created.stderr || created.spawnError || '')}`);
+          return fail(
+            `docker create failed: ${tail(created.stderr || created.spawnError || '')}`,
+            'infra',
+          );
         }
         const started = await this.cli(['start', name], { timeoutMs: CLI_TIMEOUT_MS, signal });
         if (started.exitCode !== 0) {
-          return fail(`docker start failed: ${tail(started.stderr || started.spawnError || '')}`);
+          return fail(
+            `docker start failed: ${tail(started.stderr || started.spawnError || '')}`,
+            'infra',
+          );
         }
         const attestation = await this.attest(name);
+        const mk = await this.cli(
+          [
+            'exec',
+            '-u',
+            '0:0',
+            name,
+            'bash',
+            '-c',
+            snapshot ? MAKE_SNAPSHOT_DIRS : MAKE_READONLY_DIRS,
+          ],
+          { timeoutMs: CLI_TIMEOUT_MS, signal },
+        );
+        if (mk.exitCode !== 0) return fail(`setup failed: ${tail(mk.stderr)}`, 'infra');
         if (snapshot) {
-          const mk = await this.cli(['exec', '-u', '0:0', name, 'bash', '-c', MAKE_DIRS], {
-            timeoutMs: CLI_TIMEOUT_MS,
-            signal,
-          });
-          if (mk.exitCode !== 0) return fail(`setup failed: ${tail(mk.stderr)}`);
           const pre = await this.cli(['exec', name, 'bash', '-c', SNAPSHOT_PRELUDE], {
-            timeoutMs: PRELUDE_TIMEOUT_MS,
+            timeoutMs: this.deps.limits?.preludeTimeoutMs ?? PRELUDE_TIMEOUT_MS,
             signal,
           });
-          if (pre.exitCode === 98 && !pre.timedOut) {
+          if (pre.exitCode === PRELUDE_UNSTABLE && !pre.timedOut) {
             if (attempt === 0) continue;
-            return fail('workspace changed during verification');
+            return fail('workspace changed during verification', 'workspace');
           }
           if (pre.exitCode !== 0 || pre.timedOut) {
-            return fail('setup failed: could not copy the workspace or restore the locked files');
+            return fail(
+              `setup failed: ${preludeProblem(pre)}`,
+              pre.timedOut || /No space left on device/.test(pre.stderr)
+                ? 'limit'
+                : pre.exitCode === PRELUDE_TREE || pre.exitCode === PRELUDE_LOCKED
+                  ? 'workspace'
+                  : 'infra',
+            );
           }
         }
         const o = await this.streamDocker(
@@ -408,12 +476,13 @@ export class DockerCheckSandbox implements CheckSandbox {
           cliEnv(),
           false,
         );
-        if (o.spawnError !== null) return fail(o.spawnError);
+        if (o.spawnError !== null) return fail(o.spawnError, 'infra');
         const junit = plan.wantJUnit && !o.timedOut ? await this.readJUnit(name, signal) : null;
         return {
           exitCode: o.exitCode,
           timedOut: o.timedOut,
           setupFailed: false,
+          setupCause: null,
           stdout: o.stdout,
           stderr: o.stderr,
           stdoutTruncated: o.truncated,
@@ -424,13 +493,13 @@ export class DockerCheckSandbox implements CheckSandbox {
         };
       } catch (err) {
         if (err instanceof ExecAbortedError) throw err;
-        return fail(errMsg(err));
+        return fail(errMsg(err), 'infra');
       } finally {
         await this.rmForce(name);
         if (dir !== null) await this.unstage(dir);
       }
     }
-    return fail('workspace changed during verification');
+    return fail('workspace changed during verification', 'workspace');
   }
 
   async manifest(workspaceHostPath: string, signal: AbortSignal): Promise<WorkspaceManifest> {
@@ -451,7 +520,9 @@ export class DockerCheckSandbox implements CheckSandbox {
     const { listing } = await this.listWorkspace(i.workspaceHostPath, signal, false);
     const changes = compareListings(i.baselineManifest, listing);
     const changedPaths = changes.map((c) => c.path);
-    let text = '';
+    // The authoritative summary goes FIRST: the worker influences how long the git text is, so
+    // the cap below can only cut that text, never this summary (pinned by the M3 IT case).
+    let text = changeSummary(changes);
     let truncated = false;
     if (i.gitHead !== null) {
       // Display text only. Anything the worker's .git does here cannot reach changedPaths.
@@ -462,10 +533,9 @@ export class DockerCheckSandbox implements CheckSandbox {
         DIFF_CEILING,
         true,
       );
-      text = o.stdout;
+      text += o.stdout;
       truncated = o.truncated;
     }
-    text += changeSummary(changes);
     const bytes = Buffer.from(text, 'utf-8');
     const over = bytes.byteLength > DIFF_TEXT_CAP;
     return {
@@ -592,12 +662,16 @@ done`;
     const chunks: Buffer[] = [];
     let total = 0;
     let over = false;
+    let timedOut = false;
     const child = spawn('docker', ['cp', `${name}:${OUT_DIR}/junit.xml`, '-'], {
       stdio: ['ignore', 'pipe', 'ignore'],
       env: cliEnv(),
     });
     const code = await new Promise<number | null>((resolve) => {
-      const timer = setTimeout(() => child.kill('SIGKILL'), CP_TIMEOUT_MS);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill('SIGKILL');
+      }, this.deps.limits?.cpTimeoutMs ?? CP_TIMEOUT_MS);
       const onAbort = () => child.kill('SIGKILL');
       signal.addEventListener('abort', onAbort, { once: true });
       child.stdout.on('data', (c: Buffer) => {
@@ -621,7 +695,13 @@ done`;
       });
     });
     if (signal.aborted) throw new ExecAbortedError();
-    if (code !== 0 || over) return null;
+    if (over || timedOut) {
+      this.deps.logger.debug('goal-verifier: junit.xml refused', {
+        reason: over ? 'cp-output-too-large' : 'cp-timeout',
+      });
+      return null;
+    }
+    if (code !== 0) return null;
     const r = readSingleRegularFile(Buffer.concat(chunks), 'junit.xml', JUNIT_MAX_BYTES);
     if (!r.ok) {
       this.deps.logger.debug('goal-verifier: junit.xml refused', { reason: r.reason });
@@ -641,7 +721,7 @@ done`;
       workspaceHostPath,
       listingScript(tok, withHead),
       signal,
-      LISTING_CEILING,
+      this.deps.limits?.listingBytes ?? LISTING_CEILING,
     );
     return parseUtilityListing(o.stdout, tok, withHead);
   }
@@ -654,7 +734,11 @@ done`;
     ceiling: number,
     allowTruncated = false,
   ): Promise<Outcome> {
-    this.vetWorkspace(workspaceHostPath);
+    try {
+      this.vetWorkspace(workspaceHostPath);
+    } catch (err) {
+      throw new SandboxInspectionError(errMsg(err), 'infra');
+    }
     const name = `ethos-verify-util-${randomBytes(6).toString('hex')}`;
     const args = buildUtilityArgs({
       image: this.deps.image,
@@ -675,13 +759,19 @@ done`;
       cliEnv(),
       true,
     );
-    if (o.spawnError !== null) throw new Error(o.spawnError);
-    if (o.timedOut) throw new Error('workspace inspection timed out');
-    if (o.truncated && !allowTruncated) throw new Error('workspace inspection output too large');
-    if (!o.truncated && o.exitCode !== 0)
-      throw new Error(
+    if (o.spawnError !== null) throw new SandboxInspectionError(o.spawnError, 'infra');
+    if (o.timedOut) throw new SandboxInspectionError('workspace inspection timed out', 'limit');
+    if (o.truncated && !allowTruncated) {
+      throw new SandboxInspectionError('workspace inspection output too large', 'limit');
+    }
+    if (!o.truncated && o.exitCode !== 0) {
+      throw new SandboxInspectionError(
         `workspace inspection failed (exit ${o.exitCode}): ${o.stderr.trim().slice(0, 500)}`,
+        o.exitCode === LISTING_FIND_FAILED || o.exitCode === LISTING_HASH_FAILED
+          ? 'workspace'
+          : 'infra',
       );
+    }
     return o;
   }
 
@@ -817,6 +907,14 @@ function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** What the operator sees when the prelude failed: the cause, never raw worker-controlled text beyond a tail. */
+function preludeProblem(pre: Outcome): string {
+  if (pre.timedOut) return 'the workspace copy exceeded its time limit';
+  if (pre.exitCode === PRELUDE_TREE) return 'the workspace could not be read or copied (workspace)';
+  if (pre.exitCode === PRELUDE_LOCKED) return 'a locked file could not be restored (workspace)';
+  return `could not copy the workspace or restore the locked files (exit ${pre.exitCode}): ${tail(pre.stderr)}`;
+}
+
 function tail(s: string): string {
   return s.trim().slice(-500);
 }
@@ -826,6 +924,10 @@ function tail(s: string): string {
  * record, then `sha256sum -z` output for the regular files. The token is generated per call
  * and the container runs no worker code, so no file name can forge a section boundary.
  */
+/** Exit codes of the listing script: the worker's tree could not be walked / hashed (cause 'workspace'). */
+const LISTING_FIND_FAILED = 92;
+const LISTING_HASH_FAILED = 93;
+
 function listingScript(tok: string, withHead: boolean): string {
   const head = withHead
     ? `h=$(git -c safe.directory=/src -c core.fsmonitor=false -C /src rev-parse HEAD 2>/dev/null | head -n1 | tr -d '\\n\\0' || true)
@@ -835,9 +937,9 @@ printf 'HEAD=%s\\0' "$h"
   return `set -o pipefail
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1
 ${head}cd /src
-find . -mindepth 1 -printf '%y\\0%m\\0%s\\0%P\\0%l\\0'
+find . -mindepth 1 -printf '%y\\0%m\\0%s\\0%P\\0%l\\0' || exit ${LISTING_FIND_FAILED}
 printf '%s\\0' ${tok}
-find . -type f -print0 | xargs -0 -r sha256sum -z --
+find . -type f -print0 | xargs -0 -r sha256sum -z -- || exit ${LISTING_HASH_FAILED}
 `;
 }
 

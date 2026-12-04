@@ -18,6 +18,18 @@ export interface CheckRunPlan {
   wantJUnit: boolean;
 }
 
+/**
+ * Why a check never ran (decisions P21), for the caller's verdict mapping:
+ * - 'workspace': the worker's tree caused it (unreadable entries, a directory or symlink at a
+ *   locked path, a tree that keeps changing). Decided by the prelude exec's own exit code
+ *   (docker-sandbox.ts PRELUDE_* constants). D3 maps it to a check FAIL naming the cause.
+ * - 'limit': a size, count or time limit was exceeded (prelude timeout, no space left, listing
+ *   output ceiling). D3 maps it to unverifiable; the operator raises the limits.
+ * - 'infra': docker create/start/exec/cp failed, or the request itself was refused (env name,
+ *   workspace vetting, staging). D3 maps it to unverifiable.
+ */
+export type SetupCause = 'infra' | 'workspace' | 'limit';
+
 export interface CheckRunResult {
   /** null when the process was killed (timeout, byte ceiling) or never started. */
   exitCode: number | null;
@@ -28,6 +40,8 @@ export interface CheckRunResult {
    * check's own output or exit code (97, 98, 125, a fake marker) can never set this.
    */
   setupFailed: boolean;
+  /** Why setup failed; null exactly when `setupFailed` is false. Pinned by the P21 cases in docker-sandbox.it.test.ts. */
+  setupCause: SetupCause | null;
   stdout: string;
   stderr: string;
   /** Set on BOTH streams when the 1 MiB ceiling killed the container: either stream may be incomplete. */

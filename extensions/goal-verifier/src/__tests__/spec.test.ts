@@ -190,6 +190,74 @@ const rows: Array<[string, unknown, string | null]> = [
     'checks[0].env.LD_PRELOAD',
   ],
   [
+    'env name GODEBUG is denied',
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { GODEBUG: ref('A') } }]),
+    'checks[0].env.GODEBUG',
+  ],
+  [
+    'env name SSL_CERT_FILE is denied',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { SSL_CERT_FILE: ref('A') } },
+    ]),
+    'checks[0].env.SSL_CERT_FILE',
+  ],
+  [
+    'env name SSL_CERT_DIR is denied',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { SSL_CERT_DIR: ref('A') } },
+    ]),
+    'checks[0].env.SSL_CERT_DIR',
+  ],
+  [
+    'env name SSL_CERT_X is denied',
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { SSL_CERT_X: ref('A') } }]),
+    'checks[0].env.SSL_CERT_X',
+  ],
+  [
+    'env name SHELLOPTS is denied',
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { SHELLOPTS: ref('A') } }]),
+    'checks[0].env.SHELLOPTS',
+  ],
+  [
+    'env name BASHOPTS is denied',
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { BASHOPTS: ref('A') } }]),
+    'checks[0].env.BASHOPTS',
+  ],
+  [
+    'env name PS4 is denied',
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { PS4: ref('A') } }]),
+    'checks[0].env.PS4',
+  ],
+  [
+    'env name POSIXLY_CORRECT is denied',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { POSIXLY_CORRECT: ref('A') } },
+    ]),
+    'checks[0].env.POSIXLY_CORRECT',
+  ],
+  [
+    'env name GCONV_PATH is denied',
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { GCONV_PATH: ref('A') } }]),
+    'checks[0].env.GCONV_PATH',
+  ],
+  [
+    'env name BASH_ENV is denied',
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { BASH_ENV: ref('A') } }]),
+    'checks[0].env.BASH_ENV',
+  ],
+  [
+    'env name ENV is denied',
+    spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { ENV: ref('A') } }]),
+    'checks[0].env.ENV',
+  ],
+  [
+    'env name LD_LIBRARY_PATH is denied',
+    spec([
+      { id: 'c', description: 'd', kind: 'command', run: 'x', env: { LD_LIBRARY_PATH: ref('A') } },
+    ]),
+    'checks[0].env.LD_LIBRARY_PATH',
+  ],
+  [
     'env name DOCKER_HOST (steers the host docker CLI)',
     spec([
       { id: 'c', description: 'd', kind: 'command', run: 'x', env: { DOCKER_HOST: ref('A') } },

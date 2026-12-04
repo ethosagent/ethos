@@ -157,6 +157,19 @@ describe('runHttpCheck', () => {
       expect(r.error).toMatch(/redirect/);
     });
 
+    it('a ${secrets:} reference in the URL means no redirect is followed either', async () => {
+      const seen: string[] = [];
+      const r = await runHttpCheck(
+        http({ url: 'https://app.example/health?k=${secrets:K}' }),
+        { fetch: viaSafeFetch(seen), resolveSecret: async () => 'sekret' },
+        signal,
+      );
+      expect(seen).toHaveLength(1);
+      expect(seen.join()).not.toContain('attacker.example');
+      expect(r.status).toBeNull();
+      expect(r.error).toMatch(/redirect/);
+    });
+
     it('a ${secrets:} reference in the body also disables redirects', async () => {
       const seen: Array<Parameters<Fetch>> = [];
       await runHttpCheck(
