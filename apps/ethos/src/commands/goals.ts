@@ -18,7 +18,6 @@ import {
   findEvidenceRow,
   formatEvidence,
   readEvidenceText,
-  terminalGoals,
 } from '../lib/goal-evidence-cli';
 import { formatMetrics } from '../lib/goal-metrics-cli';
 import {
@@ -215,23 +214,22 @@ async function runEvidencePrune(
     });
   }
   const olderThanDays = days ?? prune.retentionDays;
-  const goalIds = terminalGoals(prune.goals()).map((g) => g.id);
-  const r = await prune.run({ goalIds, olderThanMs: olderThanDays * 86_400_000, dryRun });
+  const r = await prune.run({ olderThanMs: olderThanDays * 86_400_000, dryRun });
   if (json) {
-    d.out(JSON.stringify({ ok: true, dryRun, goals: goalIds.length, olderThanDays, ...r }));
+    d.out(JSON.stringify({ ok: true, dryRun, olderThanDays, ...r }));
     return 0;
   }
   const rows = (n: number) => `${n} evidence row${n === 1 ? '' : 's'}`;
-  const scope = `${goalIds.length} terminal goal${goalIds.length === 1 ? '' : 's'}, evidence older than ${olderThanDays} days`;
+  const scope = `${r.goals} terminal goal${r.goals === 1 ? '' : 's'}, evidence older than ${olderThanDays} days`;
   if (dryRun) {
     d.out(`Dry run: nothing was changed. Across ${scope}, it would purge ${rows(r.purged)}.`);
     d.out(
-      `  ${r.blobsRemoved} blobs would be deleted (${r.bytesFreed} bytes); ${r.keptShared} kept: still referenced by another live row.`,
+      `  ${r.blobsRemoved} blobs would be deleted (${r.bytesFreed} bytes); ${r.keptShared} kept: still referenced by another live row (the purged rows stay unreadable; only the bytes are kept).`,
     );
   } else {
     d.out(`Pruned ${scope}: ${rows(r.purged)} purged.`);
     d.out(
-      `  ${r.blobsRemoved} blobs deleted (${r.bytesFreed} bytes freed); ${r.keptShared} kept: still referenced by another live row.`,
+      `  ${r.blobsRemoved} blobs deleted (${r.bytesFreed} bytes freed); ${r.keptShared} kept: still referenced by another live row (the purged rows stay unreadable; only the bytes are kept).`,
     );
     d.out('  Rows, hashes and verdicts stay; lock payloads and baselines are never pruned.');
   }

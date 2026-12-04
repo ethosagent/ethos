@@ -29,6 +29,7 @@ class MemCas implements EvidenceBlobStore {
 
 function setup() {
   let t = 1_000;
+  let terminal: string[] = ['g1'];
   const cas = new MemCas();
   const all: EvidenceRow[] = [];
   const rows: Pick<
@@ -45,13 +46,22 @@ function setup() {
       for (const r of all) if (ids.includes(r.id)) r.purgedAt = at;
     },
   };
-  const store = new EvidenceStore({ cas, rows, now: () => t, allGoalIds: () => ['g1'] });
+  const store = new EvidenceStore({
+    cas,
+    rows,
+    now: () => t,
+    allGoalIds: () => ['g1'],
+    terminalGoalIds: () => terminal,
+  });
   return {
     store,
     cas,
     all,
     setNow: (n: number) => {
       t = n;
+    },
+    setTerminal: (ids: string[]) => {
+      terminal = ids;
     },
   };
 }
@@ -72,7 +82,8 @@ describe('EvidenceStore.prune counts', () => {
     await store.put({ ...base, text: 'shared' });
     const lone = await store.put({ ...base, text: 'lone-bytes' });
     setNow(10_000);
-    expect(await store.prune({ goalIds: ['g1'], olderThanMs: 1 })).toEqual({
+    expect(await store.prune({ olderThanMs: 1 })).toEqual({
+      goals: 1,
       purged: 2,
       keptShared: 1,
       blobsRemoved: 1,
@@ -87,11 +98,44 @@ describe('EvidenceStore.prune counts', () => {
     const lone = await store.put({ ...base, text: 'lone-bytes' });
     await store.put({ ...base, kind: 'lock_payload', text: 'lock' });
     setNow(10_000);
-    const preview = await store.prune({ goalIds: ['g1'], olderThanMs: 1, dryRun: true });
-    expect(preview).toEqual({ purged: 1, keptShared: 0, blobsRemoved: 1, bytesFreed: 10 });
+    const preview = await store.prune({ olderThanMs: 1, dryRun: true });
+    expect(preview).toEqual({
+      goals: 1,
+      purged: 1,
+      keptShared: 0,
+      blobsRemoved: 1,
+      bytesFreed: 10,
+    });
     expect(all.every((r) => r.purgedAt === null)).toBe(true);
     expect(cas.blobs.has(lone.contentSha256)).toBe(true);
-    expect(await store.prune({ goalIds: ['g1'], olderThanMs: 1 })).toEqual(preview);
+    expect(await store.prune({ olderThanMs: 1 })).toEqual(preview);
     expect(cas.blobs.has(lone.contentSha256)).toBe(false);
+  });
+});
+
+describe('EvidenceStore.prune selects terminal goals itself', () => {
+  it('a goal that is not terminal when prune runs keeps its evidence; one that is terminal loses it', async () => {
+    const { store, all, setNow, setTerminal } = setup();
+    await store.put({ ...base, text: 'old-bytes' });
+    setNow(10_000);
+    setTerminal([]);
+    expect(await store.prune({ olderThanMs: 1 })).toMatchObject({ goals: 0, purged: 0 });
+    expect(all.every((r) => r.purgedAt === null)).toBe(true);
+    setTerminal(['g1']);
+    expect(await store.prune({ olderThanMs: 1 })).toMatchObject({ goals: 1, purged: 1 });
+  });
+
+  it('P8: a second prune finds nothing left to purge', async () => {
+    const { store, setNow } = setup();
+    await store.put({ ...base, text: 'old-bytes' });
+    setNow(10_000);
+    expect(await store.prune({ olderThanMs: 1 })).toMatchObject({ purged: 1, blobsRemoved: 1 });
+    expect(await store.prune({ olderThanMs: 1 })).toEqual({
+      goals: 1,
+      purged: 0,
+      keptShared: 0,
+      blobsRemoved: 0,
+      bytesFreed: 0,
+    });
   });
 });

@@ -17,6 +17,7 @@ import {
   type EvidenceStore,
   GoalReviewService,
   ReviewServiceError,
+  terminalGoals,
 } from '@ethosagent/goal-verifier';
 import type { Storage } from '@ethosagent/types';
 import { goalEvidenceLockPath, LockedEvidenceStore } from './goal-evidence-lock';
@@ -40,6 +41,7 @@ export function createGoalHistory(i: {
       cas: new FsContentStore(join(i.dataDir, 'goals', 'evidence'), i.storage),
       rows: i.goalStore,
       allGoalIds: () => i.goalStore.list().map((g) => g.id),
+      terminalGoalIds: () => terminalGoals(i.goalStore.list()).map((g) => g.id),
     },
     { path: goalEvidenceLockPath(i.dataDir) },
   );

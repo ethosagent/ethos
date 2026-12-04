@@ -23,7 +23,7 @@
 //       "read detects hash mismatch".
 //   - prune never removes a lock payload, a baseline or a still-referenced blob ... `prune` reads
 //       `allGoalIds()`; pinned by "prune keeps lock payload and shared blobs", "shared empty-stdout blob
-//       outside goalIds survives and stays readable", "never deletes a hash referenced only by a baseline
+//       outside the terminal set survives and stays readable", "never deletes a hash referenced only by a baseline
 //       row" and the boundary test "pins the boundary".
 //   - a locked file is stored as the raw bytes the lock hashed ... `putLockedFile` (no scrub, redact or truncate;
 //       refuses a hash mismatch, a file over EVIDENCE_BLOB_CAP and a full baseline cap (`baselineCapBytes`, outside
@@ -85,6 +85,8 @@ export interface EvidenceStoreDeps {
   now?: () => number;
   /** EVERY goal that has evidence, terminal included: the reference set `prune` checks blobs against. */
   allGoalIds: () => readonly string[] | Promise<readonly string[]>;
+  /** The finished goals (`terminalGoals`); `prune` reads it once it holds its exclusive slot, never before. */
+  terminalGoalIds: () => readonly string[] | Promise<readonly string[]>;
   /** Ceiling for one goal's `baseline` rows; they never count against EVIDENCE_GOAL_CAP. Default EVIDENCE_BASELINE_CAP. */
   baselineCapBytes?: number;
 }
@@ -102,6 +104,8 @@ export interface EvidencePutInput {
 
 /** What `prune` did (or, with `dryRun`, would do): rows marked, blobs kept for another live row, blobs deleted. */
 export interface EvidencePruneResult {
+  /** Terminal goals considered (read inside the lock). */
+  goals: number;
   purged: number;
   keptShared: number;
   blobsRemoved: number;
@@ -341,13 +345,16 @@ export class EvidenceStore {
   }
 
   /**
-   * Purge evidence older than `olderThanMs` for `goalIds` (the caller passes terminal goals only). Rows are
+   * Purge evidence older than `olderThanMs` for the terminal goals, which `prune` selects itself
+   * (`terminalGoalIds`) once it holds its exclusive slot (through `LockedEvidenceStore`, the cross-process
+   * lock too), so a goal resumed or finished while it waited is judged on its status at that moment; pinned
+   * by "prune picks the terminal goals after it gets the lock" (wiring goal-evidence-lock.test.ts) and
+   * "a goal that is not terminal when prune runs keeps its evidence" (evidence-prune.test.ts). Rows are
    * kept and marked purged; a blob is deleted only when no non-purged row still references its hash.
-   * A `goalIds` entry absent from `allGoalIds()` is skipped (fail-safe). Rows are marked purged before bytes
+   * A terminal id absent from `allGoalIds()` is skipped (fail-safe). Rows are marked purged before bytes
    * are removed; a remove failure is thrown after all rows are marked (orphan bytes only).
    */
   async prune(i: {
-    goalIds: readonly string[];
     olderThanMs: number;
     /** Count only: no row is marked, no blob removed (the same counts a real run then returns). */
     dryRun?: boolean;
@@ -365,7 +372,7 @@ export class EvidenceStore {
       this.drainWaiter = null;
       const at = this.now();
       const cutoff = at - i.olderThanMs;
-      const target = new Set(i.goalIds);
+      const target = new Set(await this.deps.terminalGoalIds());
       const victims: EvidenceRow[] = [];
       const live: EvidenceRow[] = [];
       for (const goalId of await this.deps.allGoalIds()) {
@@ -408,7 +415,7 @@ export class EvidenceStore {
       }
       if (removeError !== null) throw removeError;
 
-      return { purged: victims.length, keptShared, blobsRemoved, bytesFreed };
+      return { goals: target.size, purged: victims.length, keptShared, blobsRemoved, bytesFreed };
     } finally {
       this.pruning = false;
       for (const w of this.gateWaiters.splice(0)) w();

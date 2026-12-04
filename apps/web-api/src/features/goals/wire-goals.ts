@@ -50,7 +50,7 @@ export function reviewFace(goals: GoalsBackend | undefined): GoalReviewWebServic
     },
     review,
     ...(evidence ? { evidence } : {}),
-    ...(pruneRun ? { prune: { goals: () => store.list(), run: pruneRun } } : {}),
+    ...(pruneRun ? { prune: { run: pruneRun } } : {}),
     dockerAvailable,
     configuredDrivers: () => composed?.configuredDrivers() ?? new Set<string>(),
   });

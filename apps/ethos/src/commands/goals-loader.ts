@@ -38,11 +38,7 @@ import type { GoalsCommandDeps } from './goals';
 
 /** The evidence owner as wiring composes it: bytes for `evidence <id> <sha>`, and `EvidenceStore.prune`. */
 type LoopEvidence = GoalsCommandDeps['evidence'] & {
-  prune?(i: {
-    goalIds: readonly string[];
-    olderThanMs: number;
-    dryRun?: boolean;
-  }): Promise<EvidencePruneCounts>;
+  prune?(i: { olderThanMs: number; dryRun?: boolean }): Promise<EvidencePruneCounts>;
 };
 
 type GoalsLoop = GatableLoop &
@@ -98,7 +94,6 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
       const evidence = full ? runtime.goals.composed?.evidence : history?.evidence;
       if (!review || !verification || !dockerAvailable) return null;
       const pruner = evidence?.prune?.bind(evidence);
-      const list = store.list?.bind(store);
       return {
         store: {
           get: (id) => store.get(id),
@@ -111,11 +106,10 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
         review,
         ...(runtime.goals.metrics ? { metrics: runtime.goals.metrics } : {}),
         ...(evidence ? { evidence } : {}),
-        ...(pruner && list
+        ...(pruner
           ? {
               evidencePrune: {
                 retentionDays: resolveGoalVerifier(config).evidenceRetentionDays,
-                goals: () => list(),
                 run: (i) => pruner(i),
               },
             }

@@ -64,6 +64,7 @@ function setup(baselineCapBytes?: number) {
     rows,
     now: () => t,
     allGoalIds: () => [...new Set(rows.all.map((r) => r.goalId))],
+    terminalGoalIds: () => ['g1'],
     ...(baselineCapBytes === undefined ? {} : { baselineCapBytes }),
   });
   return { cas, rows, store, setNow: (n: number) => (t = n) };
@@ -205,7 +206,7 @@ describe('EvidenceStore.prune', () => {
     if (freshRow) freshRow.createdAt = 9_000;
     setNow(10_000);
 
-    const res = await store.prune({ goalIds: ['g1'], olderThanMs: 5_000 });
+    const res = await store.prune({ olderThanMs: 5_000 });
 
     expect(res).toMatchObject({ purged: 2, keptShared: 1 });
     const byId = new Map(rows.all.map((r) => [r.id, r]));
@@ -230,11 +231,12 @@ describe('EvidenceStore.prune', () => {
       rows,
       now: () => t,
       allGoalIds: () => ['g1', 'g2'],
+      terminalGoalIds: () => ['g1'],
     });
     await store.put({ ...base, text: 'same' });
     const other = await store.put({ ...base, goalId: 'g2', text: 'same' });
     t = 10_000;
-    const res = await store.prune({ goalIds: ['g1'], olderThanMs: 1 });
+    const res = await store.prune({ olderThanMs: 1 });
     expect(res).toMatchObject({ purged: 1, keptShared: 1 });
     expect(cas.blobs.has(other.contentSha256)).toBe(true);
     expect(await store.read(other, { operator: true })).toEqual({ text: 'same' });
@@ -251,7 +253,7 @@ describe('EvidenceStore.prune', () => {
     });
     const dup = await store.put({ ...base, text: 'locked-file-bytes' });
     setNow(10_000);
-    await store.prune({ goalIds: ['g1'], olderThanMs: 1 });
+    await store.prune({ olderThanMs: 1 });
     expect(rows.all.find((r) => r.id === dup.id)?.purgedAt).toBe(10_000);
     expect(cas.blobs.has(locked.contentSha256)).toBe(true);
   });
@@ -265,7 +267,7 @@ describe('EvidenceStore.prune', () => {
     const ra = rows.all.find((r) => r.id === a.id);
     if (ra) ra.createdAt = 6_000;
     setNow(10_000);
-    await store.prune({ goalIds: ['g1'], olderThanMs: 4_000 });
+    await store.prune({ olderThanMs: 4_000 });
     expect(ra?.purgedAt).toBe(10_000);
     expect(rb?.purgedAt).toBeNull();
   });
@@ -344,7 +346,7 @@ describe('EvidenceStore hardening', () => {
     setNow(10_000);
     const inflight = store.put({ ...base, goalId: 'g2', text: '' });
     await new Promise((r) => setTimeout(r, 5));
-    await store.prune({ goalIds: ['g1'], olderThanMs: 1 });
+    await store.prune({ olderThanMs: 1 });
     const row = await inflight;
     expect(rows.all.find((r) => r.id === row.id)?.purgedAt).toBeNull();
     expect(await store.read(row, { operator: true })).toEqual({ text: '' });
@@ -357,7 +359,7 @@ describe('EvidenceStore hardening', () => {
       throw new Error('disk gone');
     };
     setNow(10_000);
-    await expect(store.prune({ goalIds: ['g1'], olderThanMs: 1 })).rejects.toThrow('disk gone');
+    await expect(store.prune({ olderThanMs: 1 })).rejects.toThrow('disk gone');
     expect(rows.all.find((r) => r.id === row.id)?.purgedAt).toBe(10_000);
   });
 });
@@ -366,7 +368,13 @@ describe('EvidenceStore.putLockedFile', () => {
   it('N2d: prune waits for an in-flight putLockedFile (the in-process gate)', async () => {
     const cas = new MemCas();
     const rows = memRows(() => 10_000);
-    const store = new EvidenceStore({ cas, rows, allGoalIds: () => ['g1'], now: () => 10_000 });
+    const store = new EvidenceStore({
+      cas,
+      rows,
+      allGoalIds: () => ['g1'],
+      terminalGoalIds: () => ['g1'],
+      now: () => 10_000,
+    });
     const text = 'locked fixture\n';
     const origPut = cas.put.bind(cas);
     cas.put = async (c: string) => {
@@ -378,7 +386,7 @@ describe('EvidenceStore.putLockedFile', () => {
       .putLockedFile({ goalId: 'g1', path: 'a', text, sha256: sha256Hex(text) })
       .then(() => order.push('put'));
     await new Promise((r) => setTimeout(r, 5));
-    const prune = store.prune({ goalIds: ['g1'], olderThanMs: 1 }).then(() => order.push('prune'));
+    const prune = store.prune({ olderThanMs: 1 }).then(() => order.push('prune'));
     await Promise.all([put, prune]);
     expect(order).toEqual(['put', 'prune']);
     expect(cas.blobs.has(sha256Hex(text))).toBe(true);
@@ -400,7 +408,7 @@ describe('EvidenceStore.putLockedFile', () => {
     };
     const text = 'locked fixture\n';
     const order: string[] = [];
-    const prune = store.prune({ goalIds: ['g1'], olderThanMs: 1 }).then(() => order.push('prune'));
+    const prune = store.prune({ olderThanMs: 1 }).then(() => order.push('prune'));
     await new Promise((r) => setTimeout(r, 5));
     const put = store
       .putLockedFile({ goalId: 'g1', path: 'a', text, sha256: sha256Hex(text) })
@@ -535,7 +543,7 @@ describe('EvidenceStore.putLockedFile', () => {
     const { store, cas, setNow } = setup();
     await store.putLockedFile({ goalId: 'g1', path: 'a', text: lockedText, sha256: lockedSha });
     setNow(10_000_000);
-    await store.prune({ goalIds: ['g1'], olderThanMs: 1 });
+    await store.prune({ olderThanMs: 1 });
     expect(cas.blobs.has(lockedSha)).toBe(true);
   });
 });

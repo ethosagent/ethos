@@ -93,8 +93,7 @@ describe('createGoalsLoader', () => {
     } as unknown as EthosConfig;
     const d = await createGoalsLoader({ ...deps(rt), loadConfig: async () => withDays }).load();
     expect(d?.evidencePrune?.retentionDays).toBe(30);
-    expect(d?.evidencePrune?.goals()).toEqual([goal]);
-    const input = { goalIds: ['g1'], olderThanMs: 5, dryRun: true };
+    const input = { olderThanMs: 5, dryRun: true };
     expect(await d?.evidencePrune?.run(input)).toBe(counts);
     expect(prune).toHaveBeenCalledWith(input);
   });

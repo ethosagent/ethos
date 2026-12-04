@@ -5,7 +5,7 @@ import { InMemoryGoalStore, recordingExecutor } from '../services/__tests__/in-m
 // `goals.evidence.prune` reaches the loop's ONE evidence store through `reviewFace`, in both shapes wiring
 // hands out: the full composition (`composed.evidence`) and the verifier-off history (P29).
 
-const COUNTS = { purged: 1, keptShared: 0, blobsRemoved: 1, bytesFreed: 5 };
+const COUNTS = { goals: 1, purged: 1, keptShared: 0, blobsRemoved: 1, bytesFreed: 5 };
 const verification = {
   latestDraft: () => null,
   getLock: () => null,
@@ -41,8 +41,8 @@ function store() {
 }
 
 describe('reviewFace prune', () => {
-  it('composed: prunes the terminal goals through composed.evidence.prune', async () => {
-    const { s, done } = store();
+  it('composed: prunes through composed.evidence.prune, passing no goal ids', async () => {
+    const { s } = store();
     const prune = vi.fn(async () => COUNTS);
     const web = reviewFace({
       store: s,
@@ -56,12 +56,8 @@ describe('reviewFace prune', () => {
       },
     });
     const out = await web?.evidencePrune({ olderThanDays: 10, dryRun: true });
-    expect(prune).toHaveBeenCalledWith({
-      goalIds: [done.id],
-      olderThanMs: 10 * 86_400_000,
-      dryRun: true,
-    });
-    expect(out).toMatchObject({ goals: 1, ...COUNTS });
+    expect(prune).toHaveBeenCalledWith({ olderThanMs: 10 * 86_400_000, dryRun: true });
+    expect(out).toMatchObject(COUNTS);
   });
 
   it('P29: with the verifier off, history.evidence.prune still prunes', async () => {
@@ -73,7 +69,7 @@ describe('reviewFace prune', () => {
       history: { verification, review, evidence: { read: vi.fn(), prune } },
     });
     await web?.evidencePrune({ olderThanDays: 1, dryRun: false });
-    expect(prune).toHaveBeenCalledWith(expect.objectContaining({ dryRun: false }));
+    expect(prune).toHaveBeenCalledWith({ olderThanMs: 86_400_000, dryRun: false });
   });
 
   it('an evidence store without prune answers 503', async () => {

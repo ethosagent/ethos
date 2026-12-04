@@ -94,6 +94,7 @@ describe('GoalRunner + createGoalVerifier + EvidenceStore + SQLiteGoalStore', ()
       cas,
       rows: store,
       allGoalIds: () => store.list().map((g) => g.id),
+      terminalGoalIds: () => [],
     });
     let runs = 0;
     const sandbox: CheckSandbox = {

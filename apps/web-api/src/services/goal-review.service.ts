@@ -21,7 +21,6 @@ import {
   readReview,
   sha256Hex,
   T2_TRIGGERS,
-  terminalGoals,
   validateCheckSpec,
 } from '@ethosagent/wiring';
 
@@ -94,12 +93,12 @@ export interface EvidenceReader {
 }
 
 /**
- * The one deleter of evidence bytes and rows, `EvidenceStore.prune` (through `LockedEvidenceStore`), plus the goals
- * to choose from. The web adds no second deleter: it picks the terminal goals and forwards the age.
+ * The one deleter of evidence bytes and rows, `EvidenceStore.prune` (through `LockedEvidenceStore`). The web adds
+ * no second deleter and chooses no goals: it forwards the age, and prune selects the terminal goals itself once it
+ * holds the lock.
  */
 export interface EvidencePruner {
-  goals(): readonly Goal[];
-  run(i: { goalIds: string[]; olderThanMs: number; dryRun: boolean }): Promise<EvidencePruneResult>;
+  run(i: { olderThanMs: number; dryRun: boolean }): Promise<EvidencePruneResult>;
 }
 
 /** What the composition root hands the web as its evidence store: the one read, and the one pruner when present. */
@@ -415,9 +414,9 @@ export class GoalReviewWebService {
 
   /**
    * `ethos goals evidence prune` for the web: purge the evidence of TERMINAL goals older than `olderThanDays`
-   * (rows stay, lock payloads and baselines never go). `dryRun` counts only. The goals chosen are
-   * `terminalGoals` (the CLI's selector); what is removed is `EvidenceStore.prune`. Pinned by
-   * __tests__/goal-evidence-prune.test.ts.
+   * (rows stay, lock payloads and baselines never go). `dryRun` counts only. The terminal goals are chosen
+   * inside `EvidenceStore.prune`'s lock (`terminalGoalIds`), as for the CLI; this passes none. Pinned by
+   * __tests__/goal-evidence-prune.test.ts and wire-goals-prune.test.ts.
    */
   async evidencePrune(i: {
     olderThanDays: number;
@@ -431,13 +430,8 @@ export class GoalReviewWebService {
         'Evidence pruning is not available on this server.',
       );
     }
-    const goalIds = terminalGoals(prune.goals()).map((g) => g.id);
-    const counts = await prune.run({
-      goalIds,
-      olderThanMs: i.olderThanDays * 86_400_000,
-      dryRun: i.dryRun,
-    });
-    return { dryRun: i.dryRun, goals: goalIds.length, olderThanDays: i.olderThanDays, ...counts };
+    const counts = await prune.run({ olderThanMs: i.olderThanDays * 86_400_000, dryRun: i.dryRun });
+    return { dryRun: i.dryRun, olderThanDays: i.olderThanDays, ...counts };
   }
 
   /**

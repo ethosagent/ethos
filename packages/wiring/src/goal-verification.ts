@@ -66,6 +66,7 @@ import {
   pickCrossFamilyJudge,
   ReviewServiceError,
   sha256Hex,
+  terminalGoals,
 } from '@ethosagent/goal-verifier';
 import { safeFetch } from '@ethosagent/safety-network';
 import type {
@@ -329,6 +330,7 @@ export async function createGoalVerification(
       cas,
       rows: i.goalStore,
       allGoalIds: () => i.goalStore.list().map((g) => g.id),
+      terminalGoalIds: () => terminalGoals(i.goalStore.list()).map((g) => g.id),
     },
     {
       path: goalEvidenceLockPath(i.dataDir),

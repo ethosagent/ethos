@@ -66,6 +66,7 @@ describe('approval records, the host sweep resumes (P28)', () => {
         cas: memCas(),
         rows: store,
         allGoalIds: () => store.list().map((g) => g.id),
+        terminalGoalIds: () => [],
       }),
       buildLock: async (goal, draft) => ({
         ...buildLockPayload({

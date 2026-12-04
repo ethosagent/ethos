@@ -142,6 +142,7 @@ describe('GoalReviewService', () => {
       cas,
       rows: store,
       allGoalIds: () => store.list().map((g) => g.id),
+      terminalGoalIds: () => [],
     });
     // P28: no run on approval. `resumeAfterApproval` is a spy (a variable, so no excess-property error); tests assert it is never called.
     const runner = {

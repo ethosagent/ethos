@@ -49,6 +49,7 @@ describe('GoalReviewService.decideReview', () => {
       cas: new MemCas(),
       rows: store,
       allGoalIds: () => store.list().map((g) => g.id),
+      terminalGoalIds: () => [],
     });
     service = new GoalReviewService({
       store,
@@ -242,7 +243,12 @@ describe('GoalReviewService.markReviewStarted', () => {
         steer: vi.fn(),
         finishReview: vi.fn(),
       },
-      evidence: new EvidenceStore({ cas: new MemCas(), rows: store, allGoalIds: () => [] }),
+      evidence: new EvidenceStore({
+        cas: new MemCas(),
+        rows: store,
+        allGoalIds: () => [],
+        terminalGoalIds: () => [],
+      }),
       buildLock: vi.fn(),
       channelApprovers: () => new Set(),
       autoApprove: 'never',

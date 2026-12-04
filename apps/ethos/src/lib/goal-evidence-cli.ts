@@ -19,31 +19,32 @@ import { plain } from './goal-review-cli';
 //       `readEvidenceText`; pinned by the three refusal tests there.
 //   - printed bytes are capped and carry no terminal control characters ... `readEvidenceText` / `plain`;
 //       pinned by "caps the text" and "strips terminal control characters".
-//   - prune touches terminal goals only ........................................ `terminalGoals`
-//       (completed | exhausted | failed | cancelled); pinned by "prunes terminal goals only" in
-//       __tests__/goals-evidence-prune.test.ts. Which rows and blobs go (never a lock payload or baseline,
-//       never a blob another live row names) is `EvidenceStore.prune`; pinned by evidence-store.test.ts.
+//   - prune touches terminal goals only, chosen inside the lock ....... `EvidenceStore.prune` reads
+//       `terminalGoalIds` (`terminalGoals`: completed | exhausted | failed | cancelled) once it holds its slot;
+//       the command passes only an age and a mode, pinned by "hands the pruner an age and a mode and no goal
+//       list" in __tests__/goals-evidence-prune.test.ts and "prune picks the terminal goals after it gets the
+//       lock" in packages/wiring goal-evidence-lock.test.ts. Which rows and blobs go (never a lock payload or
+//       baseline, never a blob another live row names) is `EvidenceStore.prune`; pinned by evidence-store.test.ts.
 //
 // Limitation (no enforcer): `operator: true` is right only because `ethos goals` is an operator-local
 // command (same as `approveShownDraft`); never wire this into a channel path.
 
 /** What `EvidenceStore.prune` returns (structural: apps do not import goal-verifier). */
 export interface EvidencePruneCounts {
+  /** Terminal goals considered, read inside the lock. */
+  goals: number;
   purged: number;
   keptShared: number;
   blobsRemoved: number;
   bytesFreed: number;
 }
 
-/** `ethos goals evidence prune`: the retention default, the goals to choose from, and the one pruner. */
+/** `ethos goals evidence prune`: the retention default and the one pruner (it selects the goals itself). */
 export interface EvidencePruneDeps {
   /** `goals.verifier.evidenceRetentionDays`. */
   retentionDays: number;
-  goals: () => readonly Goal[];
-  run(i: { goalIds: string[]; olderThanMs: number; dryRun: boolean }): Promise<EvidencePruneCounts>;
+  run(i: { olderThanMs: number; dryRun: boolean }): Promise<EvidencePruneCounts>;
 }
-
-export { terminalGoals } from '@ethosagent/wiring';
 
 /** The most evidence text one command prints; the rest is reported as cut. */
 export const EVIDENCE_PRINT_CAP = 64 * 1024;
@@ -102,7 +103,9 @@ export async function readEvidenceText(
   const out = await reader.read(row, { operator: true });
   if ('refused' in out) {
     if (out.refused === 'purged') {
-      throw notFound(`evidence ${row.id} was purged (the bytes are gone, the row is kept)`);
+      throw notFound(
+        `evidence ${row.id} was purged (the row is kept, the content is no longer served)`,
+      );
     }
     if (out.refused === 'missing') throw notFound(`the bytes of evidence ${row.id} are missing`);
     throw new EthosError({

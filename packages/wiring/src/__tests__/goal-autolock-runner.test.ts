@@ -82,6 +82,7 @@ describe('GoalRunner -> GoalReviewService.autoLock through the port', () => {
         cas,
         rows: store,
         allGoalIds: () => store.list().map((g) => g.id),
+        terminalGoalIds: () => [],
       }),
       buildLock: async (goal: Goal, draft): Promise<BuiltLock> => ({
         ...buildLockPayload({

@@ -8,7 +8,7 @@ import { bad, SAFE_ID, splitList } from './utils';
  * `PersonalityConfig` field. Read through `resolveGoalVerifier` (`GOAL_VERIFIER_DEFAULTS` owns the
  * numbers). Config keys, all under `goals.verifier.`:
  *   mode: off | optional | required         (default off: today's behaviour)
- *   personalities: coder,engineer           (empty = every personality that holds `terminal`)
+ *   personalities: coder,engineer           (empty = every personality)
  *   smallGoalUsd: 0.50
  *   skipOrigins: cron,watcher
  *   autoApprove: never | t0

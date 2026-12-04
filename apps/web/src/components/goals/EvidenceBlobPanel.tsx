@@ -49,7 +49,7 @@ export function EvidenceBlobPanel({
       {blob.status === 'error' && (
         <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
           {blob.httpStatus === 410
-            ? 'This evidence was purged (ethos goals evidence prune). The row is kept; the bytes are gone.'
+            ? 'This evidence was purged (ethos goals evidence prune). The row is kept; its content is no longer served.'
             : blob.message}
         </div>
       )}

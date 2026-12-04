@@ -246,6 +246,7 @@ describe('createGoalVerifier', () => {
       cas,
       rows: store,
       allGoalIds: () => store.list().map((g) => g.id),
+      terminalGoalIds: () => [],
     });
     sandbox = new FakeSandbox();
     secrets = new Map();

@@ -2,6 +2,7 @@ import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AcceptanceSpec, AgentEvent } from '@ethosagent/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner } from '../index';
+import type { GoalVerifierPort } from '../verifier-port';
 
 function attempt(text: string) {
   return async function* (): AsyncGenerator<AgentEvent> {
@@ -81,5 +82,69 @@ describe('GoalRunner — verification level stamp', () => {
     expect(store.get(goal.id)?.verificationLevel).toBeNull();
     store.updateStatus(goal.id, 'failed', { errorText: 'x' });
     expect(store.get(goal.id)?.verificationLevel).toBeNull();
+  });
+
+  // P30: a goal the verifier skipped is `unverified` even with legacy criteria; mode off keeps `legacy`.
+  const SPEC: AcceptanceSpec = {
+    checks: [{ id: 'c1', description: 'the output mentions done', command: 'true' }],
+    rubric: [],
+    threshold: 0.8,
+  };
+  const skippingPort = (): GoalVerifierPort => ({
+    needsApproval: () => ({ outcome: 'skip', reason: 'small' }),
+    autoLock: async () => false,
+    approvedCheckDescriptions: () => [],
+    captureBaseline: async () => {},
+    verify: async () => {
+      throw new Error('verify must not run for a goal with no lock');
+    },
+  });
+
+  it('a skipped goal with legacy criteria completes unverified (verifier on)', async () => {
+    const goal = make(SPEC);
+    const runner = new GoalRunner({
+      store,
+      verifier: skippingPort(),
+      verifierMode: 'optional',
+      runAttempt: attempt('out'),
+      execAcceptanceCheck: async () => ({ code: 0, stdout: '', stderr: '' }),
+    });
+
+    await runner.startGoal(goal.id);
+    await waitForStatus(store, goal.id, 'completed');
+
+    expect(store.get(goal.id)?.verificationLevel).toBe('unverified');
+  });
+
+  it('a skipped goal with legacy criteria that exhausts is stamped unverified (verifier on)', async () => {
+    const goal = make(SPEC, 1);
+    const runner = new GoalRunner({
+      store,
+      verifier: skippingPort(),
+      verifierMode: 'optional',
+      runAttempt: attempt('out'),
+      execAcceptanceCheck: async () => ({ code: 1, stdout: '', stderr: '' }),
+    });
+
+    await runner.startGoal(goal.id);
+    await waitForStatus(store, goal.id, 'exhausted');
+
+    expect(store.get(goal.id)?.verificationLevel).toBe('unverified');
+  });
+
+  it('mode off with a finish-only verifier keeps legacy for a goal with criteria', async () => {
+    const goal = make(SPEC);
+    const runner = new GoalRunner({
+      store,
+      verifier: skippingPort(),
+      verifierMode: 'off',
+      runAttempt: attempt('out'),
+      execAcceptanceCheck: async () => ({ code: 0, stdout: '', stderr: '' }),
+    });
+
+    await runner.startGoal(goal.id);
+    await waitForStatus(store, goal.id, 'completed');
+
+    expect(store.get(goal.id)?.verificationLevel).toBe('legacy');
   });
 });

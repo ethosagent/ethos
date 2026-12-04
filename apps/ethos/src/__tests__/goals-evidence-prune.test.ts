@@ -1,4 +1,3 @@
-import type { Goal, GoalStatus } from '@ethosagent/types';
 import { describe, expect, it, vi } from 'vitest';
 import { type GoalsCommandDeps, runGoalsCommand } from '../commands/goals';
 
@@ -7,21 +6,11 @@ import { type GoalsCommandDeps, runGoalsCommand } from '../commands/goals';
 // hashes, lock payload and baseline); these tests pin what the COMMAND decides: which goals, which age, dry run.
 
 const DAY = 86_400_000;
-const goal = (id: string, status: GoalStatus) => ({ id, status }) as Goal;
-const GOALS = [
-  goal('g_done', 'completed'),
-  goal('g_ex', 'exhausted'),
-  goal('g_fail', 'failed'),
-  goal('g_can', 'cancelled'),
-  goal('g_run', 'running'),
-  goal('g_rev', 'needs_review'),
-  goal('g_appr', 'awaiting_approval'),
-  goal('g_int', 'interrupted'),
-];
 
 function setup(over: { retentionDays?: number | null } = {}) {
   const lines: string[] = [];
-  const run = vi.fn(async (_i: { goalIds: string[]; olderThanMs: number; dryRun: boolean }) => ({
+  const run = vi.fn(async (_i: { olderThanMs: number; dryRun: boolean }) => ({
+    goals: 4,
     purged: 5,
     keptShared: 2,
     blobsRemoved: 3,
@@ -33,7 +22,7 @@ function setup(over: { retentionDays?: number | null } = {}) {
     dockerAvailable: async () => true,
     ...(over.retentionDays === null
       ? {}
-      : { evidencePrune: { retentionDays: over.retentionDays ?? 180, goals: () => GOALS, run } }),
+      : { evidencePrune: { retentionDays: over.retentionDays ?? 180, run } }),
     out: (l: string) => lines.push(l),
     err: () => {},
   } satisfies GoalsCommandDeps;
@@ -41,13 +30,13 @@ function setup(over: { retentionDays?: number | null } = {}) {
 }
 
 describe('ethos goals evidence prune', () => {
-  it('prunes terminal goals only, older than the configured retention by default', async () => {
+  it('hands the pruner an age and a mode and no goal list: it selects terminal goals inside its lock', async () => {
     const { deps, lines, run } = setup();
     expect(await runGoalsCommand(['evidence', 'prune'], deps)).toBe(0);
     expect(run).toHaveBeenCalledTimes(1);
     const arg = run.mock.calls[0]?.[0];
     if (!arg) throw new Error('prune was not called');
-    expect([...arg.goalIds].sort()).toEqual(['g_can', 'g_done', 'g_ex', 'g_fail']);
+    expect(Object.keys(arg).sort()).toEqual(['dryRun', 'olderThanMs']);
     expect(arg.olderThanMs).toBe(180 * DAY);
     expect(arg.dryRun).toBe(false);
     const text = lines.join('\n');
@@ -56,6 +45,24 @@ describe('ethos goals evidence prune', () => {
     expect(text).toMatch(/5 evidence rows purged/);
     expect(text).toMatch(/3 blobs deleted/);
     expect(text).toMatch(/2 kept: still referenced/);
+    expect(text).toMatch(/purged rows stay unreadable/);
+  });
+
+  it('C6: the default age is the configured retention, whatever its value', async () => {
+    const { deps, run } = setup({ retentionDays: 45 });
+    await runGoalsCommand(['evidence', 'prune'], deps);
+    expect(run.mock.calls[0]?.[0].olderThanMs).toBe(45 * DAY);
+  });
+
+  it('C11: 36500 days is the upper bound', async () => {
+    const ok = setup();
+    await runGoalsCommand(['evidence', 'prune', '--older-than', '36500'], ok.deps);
+    expect(ok.run.mock.calls[0]?.[0].olderThanMs).toBe(36_500 * DAY);
+    const over = setup();
+    await expect(
+      runGoalsCommand(['evidence', 'prune', '--older-than', '36501'], over.deps),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(over.run).not.toHaveBeenCalled();
   });
 
   it('--older-than overrides the retention', async () => {

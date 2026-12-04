@@ -22,7 +22,7 @@ import type {
 } from '@ethosagent/types';
 import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
 import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
-import { type CheckJudge, type CommandResult, isConverged, judge } from './judge';
+import { type CheckJudge, type CommandResult, isConverged, judge, unlockedLevel } from './judge';
 import { buildRetryContext, classifyFailure, isPlateau, type RetryStrategy } from './retry-context';
 import {
   finishReview,
@@ -1690,7 +1690,7 @@ export class GoalRunner {
 
     const attempts = this.store.getAttempts(goalId);
     // Stamped on the completed and exhausted transitions only (single owner: here).
-    const level: VerificationLevel = goal.acceptanceCriteria === null ? 'unverified' : 'legacy';
+    const level = unlockedLevel(goal, this.verifier, this.verifierMode);
 
     if (isConverged(verdict, spec.threshold)) {
       if (needsLock) {
@@ -1748,8 +1748,8 @@ export class GoalRunner {
 
   /** The level an exhausted goal is stamped with: a lock never makes an exhausted goal "verified". */
   private exhaustedLevel(goal: Goal): VerificationLevel {
-    if (this.verifier && this.store.getLock?.(goal.id)) return 'unverified';
-    return goal.acceptanceCriteria === null ? 'unverified' : 'legacy';
+    const locked = this.verifier && this.store.getLock?.(goal.id);
+    return locked ? 'unverified' : unlockedLevel(goal, this.verifier, this.verifierMode);
   }
 
   /**
