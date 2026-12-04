@@ -254,6 +254,12 @@ export function buildSystemTaskHandlers(
       await runDigestOnce(config, { email: !!config.weeklyDigest?.recipients?.length });
       return { output: 'Weekly digest completed' };
     },
+    // Scheduled eval runs (plan 02 F2). The output is the run's markdown
+    // report, persisted to `cron/output/eval-*/<ts>.md`. The fingerprint
+    // carries this build's version (`buildVersionInfo`); there is no git sha
+    // source in this app, so `gitSha` stays unset.
+    'eval-nightly': async () => ({ output: await runScheduledEvalJob('nightly', config) }),
+    'eval-weekly': async () => ({ output: await runScheduledEvalJob('weekly', config) }),
     'skill-evolver': async () => {
       const { runEvolve } = await import('./commands/evolve');
       await runEvolve(['run', '--quiet'], config);
@@ -290,6 +296,35 @@ export function buildSystemTaskHandlers(
       return { output: summarizeScheduledBackup(result) };
     },
   };
+}
+
+/** `runScheduledEval` bound to the real runner and eval store. */
+async function runScheduledEvalJob(
+  kind: 'nightly' | 'weekly',
+  config: EthosConfig,
+): Promise<string> {
+  const [
+    { runScheduledEval },
+    { evalsDbPath, runEvalSuite, SQLiteEvalStore },
+    { buildVersionInfo },
+  ] = await Promise.all([
+    import('./lib/eval-cron'),
+    import('@ethosagent/wiring'),
+    import('./version-info'),
+  ]);
+  const wiringConfig = await wiringConfigFor(config);
+  return runScheduledEval(kind, config, {
+    run: (spec) => runEvalSuite(wiringConfig, spec, { ethosVersion: buildVersionInfo().version }),
+    alerts: (runId) => {
+      const store = new SQLiteEvalStore(evalsDbPath(ethosDir()));
+      try {
+        return store.alerts(runId);
+      } finally {
+        store.close();
+      }
+    },
+    now: () => new Date(),
+  });
 }
 
 /**

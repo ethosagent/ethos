@@ -20,6 +20,7 @@ const config: EthosConfig = {
   nightlyPass: { enabled: true },
   weeklyDigest: { enabled: true },
   evolverCronEnabled: true,
+  evalSuite: { nightly: { enabled: true }, weekly: { enabled: true } },
 };
 
 // `channel-digest` is contributed by the gateway/boot commands

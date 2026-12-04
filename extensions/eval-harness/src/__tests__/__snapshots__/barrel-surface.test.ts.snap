@@ -65,6 +65,7 @@ exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1
   "percentile",
   "publishableReport",
   "regexScorer",
+  "renderRunMarkdown",
   "resolveRubricJudge",
   "runChecker",
   "runDecisionCalibration",

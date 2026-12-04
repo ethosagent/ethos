@@ -156,6 +156,8 @@ export interface WiringConfig {
   nodes?: { enabled?: boolean };
   /** World model (mapped from EthosConfig.world; plan world-model 4.6). Off unless `enabled`. */
   world?: EthosConfig['world'];
+  /** Eval suite settings (plan 02 F2); `runEvalSuite` reads `maxConcurrency` from it. */
+  evalSuite?: EthosConfig['evalSuite'];
   provider: string;
   model: string;
   apiKey: string;
@@ -2381,6 +2383,9 @@ export {
   EVAL_CANARY_LINE,
   parseEvalTaskDocument,
   publishableReport,
+  type RunSpec,
+  type RunSummary,
+  renderRunMarkdown,
 } from '@ethosagent/eval-harness';
 export { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 export {
@@ -2388,6 +2393,12 @@ export {
   type RunEvalSuiteDeps,
   runEvalSuite,
 } from './eval-run';
+export {
+  evalSampleSeed,
+  nightlySpec,
+  nightlyYieldsToWeekly,
+  weeklySpec,
+} from './eval-schedule';
 export {
   type CreateEvalLoopOptions,
   createEvalLoop,

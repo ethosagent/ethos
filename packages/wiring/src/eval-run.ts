@@ -5,7 +5,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { runPool } from '@ethosagent/batch-runner';
-import { ethosDir } from '@ethosagent/config';
+import { ethosDir, resolveEvalSuite } from '@ethosagent/config';
 import {
   type AttemptOutcome,
   analyzeRun,
@@ -48,12 +48,6 @@ import {
   snapshotPersonality,
 } from './eval-suite';
 import type { WiringConfig } from './index';
-
-/**
- * Upper bound on a run's attempt concurrency (D15). Replaced by
- * `evalSuite.maxConcurrency` when the config block lands (plan 02, F2).
- */
-export const EVAL_SUITE_MAX_CONCURRENCY = 16;
 
 /** Built-in suites in the source tree (D2); absent in a bundled build, then user suites only. */
 const BUILTIN_SUITES_DIR = join(import.meta.dirname, '..', '..', '..', 'evals', 'suites');
@@ -518,7 +512,11 @@ export async function runEvalSuiteWith(
         runSeed,
         trigger: spec.trigger,
         budgetUsd: spec.budgetUsd,
-        concurrency: Math.max(1, Math.min(spec.concurrency, EVAL_SUITE_MAX_CONCURRENCY)),
+        // D19: capped by `evalSuite.maxConcurrency` (default 16, `EVAL_SUITE_DEFAULTS`).
+        concurrency: Math.max(
+          1,
+          Math.min(spec.concurrency, resolveEvalSuite(config).maxConcurrency),
+        ),
         plannedAttempts: attempts.length,
         p90CostPerTask: projectedAttemptCost(store, planned),
         attempts,

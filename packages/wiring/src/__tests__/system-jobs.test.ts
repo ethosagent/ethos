@@ -90,6 +90,60 @@ describe('systemJobSpecs', () => {
   });
 });
 
+describe('systemJobSpecs — eval suite (plan 02 F2)', () => {
+  const evalSpecs = (config: EthosConfig, surface: 'serve' | 'gateway' | 'boot') =>
+    systemJobSpecs(config, surface).filter((s) => s.id.startsWith('eval-'));
+
+  // Listed on every surface, disabled or not: a spec with `enabled: false` is
+  // REMOVED by `seedAllSystemJobs`, so omitting it on one surface would leave a
+  // job another surface seeded, and listing it disabled there would delete it.
+  it.each(['serve', 'gateway', 'boot'] as const)(
+    'lists eval-nightly and eval-weekly, disabled by default, on %s',
+    (surface) => {
+      expect(evalSpecs(makeConfig(), surface)).toEqual([
+        {
+          id: 'eval-nightly',
+          name: 'Eval Nightly',
+          schedule: '0 2 * * *',
+          systemTask: 'eval-nightly',
+          enabled: false,
+        },
+        {
+          id: 'eval-weekly',
+          name: 'Eval Weekly',
+          schedule: '0 2 * * 0',
+          systemTask: 'eval-weekly',
+          enabled: false,
+        },
+      ]);
+    },
+  );
+
+  it.each(['serve', 'gateway', 'boot'] as const)(
+    'takes enabled and cron from evalSuite.* on %s',
+    (surface) => {
+      const config = makeConfig({
+        evalSuite: {
+          nightly: { enabled: true, cron: '15 1 * * *' },
+          weekly: { enabled: true, cron: '0 4 * * 6' },
+        },
+      });
+      expect(evalSpecs(config, surface).map((s) => [s.id, s.schedule, s.enabled])).toEqual([
+        ['eval-nightly', '15 1 * * *', true],
+        ['eval-weekly', '0 4 * * 6', true],
+      ]);
+    },
+  );
+
+  it('enables one without the other', () => {
+    const config = makeConfig({ evalSuite: { weekly: { enabled: true } } });
+    expect(evalSpecs(config, 'serve').map((s) => [s.id, s.enabled])).toEqual([
+      ['eval-nightly', false],
+      ['eval-weekly', true],
+    ]);
+  });
+});
+
 describe('seedAllSystemJobs', () => {
   it('creates the jobs the config asks for and no others', async () => {
     const s = makeScheduler();
@@ -106,6 +160,8 @@ describe('seedAllSystemJobs', () => {
 
     const outcomes = await seedAllSystemJobs(s, config, 'serve');
     expect(outcomes.map((o) => o.action)).toEqual([
+      'unchanged',
+      'unchanged',
       'unchanged',
       'unchanged',
       'unchanged',
@@ -177,6 +233,7 @@ describe('seedAllSystemJobs', () => {
       nightlyPass: { enabled: true },
       weeklyDigest: { enabled: true },
       evolverCronEnabled: true,
+      evalSuite: { nightly: { enabled: true }, weekly: { enabled: true } },
     });
     // Exactly what serve/gateway/boot wrote before `seedAllSystemJobs` existed:
     // `seedSystemJob`, whose id is `slugify(name)`.
@@ -188,10 +245,12 @@ describe('seedAllSystemJobs', () => {
       });
     }
     const before = await jobIds(s);
-    expect(before.length).toBe(6);
+    expect(before.length).toBe(8);
 
     const outcomes = await seedAllSystemJobs(s, config, 'serve');
     expect(outcomes.map((o) => o.action)).toEqual([
+      'unchanged',
+      'unchanged',
       'unchanged',
       'unchanged',
       'unchanged',

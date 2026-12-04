@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { AnalysisAlertRow } from './analyze';
+import type { RunSummary } from './run-spec';
 import { pass1WithCi } from './score';
 import type { AttemptOutcome } from './suite-runner';
 
@@ -259,4 +261,96 @@ export function publishableReport(
       infraErrorRate: rate,
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Run report as markdown (plan 02 F2, R21)
+// ---------------------------------------------------------------------------
+
+/** `changedJson` as `analyzeRun` writes it (analyze.ts): read, never cast. */
+const AlertChangeSchema = z.object({
+  changed: z.array(z.string()),
+  from: z.record(z.string(), z.unknown()),
+  to: z.record(z.string(), z.unknown()),
+  categories: z.array(z.object({ category: z.string(), tasks: z.number(), delta: z.number() })),
+});
+
+function pct(x: number): string {
+  return Number.isFinite(x) ? `${(x * 100).toFixed(1)}%` : 'n/a';
+}
+
+/** A pass-rate difference in percentage points, signed. */
+function pts(x: number): string {
+  return `${x < 0 ? '' : '+'}${(x * 100).toFixed(1)}`;
+}
+
+function fieldValue(v: unknown): string {
+  return typeof v === 'string' || typeof v === 'number' ? String(v) : JSON.stringify(v ?? null);
+}
+
+function alertLines(alert: AnalysisAlertRow): string[] {
+  const lines = [
+    `- **${alert.severity.toUpperCase()}** ${alert.suiteId}: ${pts(alert.delta)} pts ` +
+      `(95% CI ${pts(alert.ciLow)} to ${pts(alert.ciHigh)}) vs ${alert.baselineRunId}`,
+  ];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(alert.changedJson);
+  } catch {
+    raw = undefined;
+  }
+  const change = AlertChangeSchema.safeParse(raw);
+  if (!change.success) {
+    lines.push('  - details unreadable');
+    return lines;
+  }
+  const { changed, from, to, categories } = change.data;
+  if (changed.length > 0) {
+    const fields = changed.map((f) => `${f} (${fieldValue(from[f])} → ${fieldValue(to[f])})`);
+    lines.push(`  - changed: ${fields.join(', ')}`);
+  }
+  if (categories.length > 0) {
+    const moved = categories.map((c) => `${c.category} ${pts(c.delta)} pts (${c.tasks} tasks)`);
+    lines.push(`  - moved most: ${moved.join(', ')}`);
+  }
+  return lines;
+}
+
+/**
+ * One finished run as markdown: the run's status, spend and infra rate, a row
+ * per suite score (pass@1 with its 95% CI, attempts / tasks, flaky tasks,
+ * status), then each alert with its delta, the fingerprint fields that changed
+ * and the categories that moved most. Pure. The scheduled `eval-nightly` /
+ * `eval-weekly` jobs write it as their cron output; `ethos eval` reuses it.
+ */
+export function renderRunMarkdown(
+  summary: RunSummary,
+  alerts: readonly AnalysisAlertRow[],
+): string {
+  const lines = [
+    `## Eval run ${summary.runId} (${summary.status})`,
+    '',
+    `Spent $${summary.spentUsd.toFixed(2)} · infra errors ${pct(summary.infraErrorRate)}`,
+    '',
+    '| Suite | Split | pass@1 | 95% CI | Attempts / tasks | Flaky | Status |',
+    '|---|---|---|---|---|---|---|',
+  ];
+  for (const s of summary.perSuite) {
+    const ci =
+      Number.isFinite(s.ci95[0]) && Number.isFinite(s.ci95[1])
+        ? `${(s.ci95[0] * 100).toFixed(1)}–${pct(s.ci95[1])}`
+        : 'n/a';
+    lines.push(
+      `| ${s.suiteId} | ${s.split} | ${pct(s.pass1)} | ${ci} | ${s.attempts} / ${s.tasks} | ` +
+        `${s.flakyTasks ?? 0} | ${s.status} |`,
+    );
+  }
+  lines.push('');
+  if (alerts.length === 0) {
+    lines.push('No regression alert.');
+  } else {
+    lines.push('### Alerts', '');
+    for (const alert of alerts) lines.push(...alertLines(alert));
+  }
+  return `${lines.join('\n')}\n`;
 }

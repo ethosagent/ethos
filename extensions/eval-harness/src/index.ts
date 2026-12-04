@@ -108,6 +108,7 @@ export {
   type PublishableRun,
   type PublishableRunStatus,
   publishableReport,
+  renderRunMarkdown,
   runIsValid,
 } from './report';
 export type { RunSpec, RunSummary } from './run-spec';

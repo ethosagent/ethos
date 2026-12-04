@@ -261,6 +261,31 @@ describe('runEvalSuite — summary (D9) and store rows', () => {
   });
 });
 
+describe('runEvalSuite — concurrency cap (D19, plan 02 F2)', () => {
+  it('holds attempts to evalSuite.maxConcurrency, whatever the spec asks', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    await runEvalSuiteWith(
+      { ...config, evalSuite: { maxConcurrency: 1 } },
+      spec({ split: 'all', concurrency: 16 }),
+      env({
+        createLoop: async () => {
+          inFlight += 1;
+          peak = Math.max(peak, inFlight);
+          await new Promise((r) => setTimeout(r, 5));
+          return {
+            loop: stubLoop(),
+            dispose: async () => {
+              inFlight -= 1;
+            },
+          };
+        },
+      }),
+    );
+    expect(peak).toBe(1);
+  });
+});
+
 describe('runEvalSuite — run budget (D15) with no cost history', () => {
   it('never spends past the run budget', async () => {
     // Caps are $1 per attempt; an even budget share ($0.5/3) would admit all
