@@ -1,5 +1,5 @@
-import type { GoalStatus, VerificationLevel } from '@ethosagent/types';
-import { SQLiteGoalStore } from './index';
+import type { GoalReviewRecord, GoalStatus, VerificationLevel } from '@ethosagent/types';
+import { SQLiteGoalStore, statusAssignments } from './index';
 
 // The two status writes a person's decision on a `needs_review` goal makes, kept out of index.ts (size
 // budget). Each is ONE conditional UPDATE on `status = 'needs_review'`, so of two concurrent decisions (web
@@ -22,35 +22,50 @@ export class ReviewGoalStore extends SQLiteGoalStore {
    * when the goal is in any other status (already decided, cancelled, or never parked).
    */
   leaveReview(goalId: string, to: LeaveStatus, extra: LeaveReviewExtra = {}): boolean {
-    const sets = ['status = ?', 'completed_at = ?', 'lease_owner = NULL', 'heartbeat_at = NULL'];
-    const values: unknown[] = [to, Date.now()];
-    const columns = [
-      ['outputMd', 'output_md'],
-      ['outputPartial', 'output_partial'],
-      ['errorText', 'error_text'],
-      ['verificationLevel', 'verification_level'],
-    ] as const;
-    for (const [key, column] of columns) {
-      const value = extra[key];
-      if (value !== undefined) {
-        sets.push(`${column} = ?`);
-        values.push(value);
-      }
-    }
+    const { sets, values } = statusAssignments(to, { ...extra, completedAt: Date.now() });
     const result = this.db
-      .prepare(`UPDATE goals SET ${sets.join(', ')} WHERE id = ? AND status = 'needs_review'`)
+      .prepare(
+        `UPDATE goals SET ${sets.join(', ')}, lease_owner = NULL, heartbeat_at = NULL
+         WHERE id = ? AND status = 'needs_review'`,
+      )
       .run(...values, goalId);
     return result.changes === 1;
   }
 
   /** `needs_review` -> `running` under the run `owner` (a retry), lease taken. False in any other status. */
   resumeFromReview(goalId: string, owner: string): boolean {
-    const result = this.db
-      .prepare(
-        `UPDATE goals SET status = 'running', lease_owner = ?, heartbeat_at = ?
-         WHERE id = ? AND status = 'needs_review'`,
-      )
-      .run(owner, Date.now(), goalId);
-    return result.changes === 1;
+    return this.resumeFrom(goalId, owner, ['needs_review'], false);
+  }
+
+  /**
+   * Record a person's retry of the attempt `attemptN`: the review row and the `review_decided` event, in ONE
+   * immediate transaction that first checks the goal is still `needs_review` and that no retry of this attempt
+   * is recorded yet. False writes nothing, so a retry racing an accept, or a second retry, leaves no
+   * contradictory record. Pinned by __tests__/review-store.test.ts.
+   */
+  recordRetry(
+    goalId: string,
+    attemptN: number | null,
+    record: GoalReviewRecord,
+    payload: Record<string, unknown>,
+  ): boolean {
+    return this.db
+      .transaction(() => {
+        const row = this.db.prepare('SELECT status FROM goals WHERE id = ?').get(goalId) as
+          | { status: string }
+          | undefined;
+        if (row?.status !== 'needs_review') return false;
+        const again = this.getEvents(goalId).some(
+          (e) =>
+            e.eventType === 'review_decided' &&
+            e.payload.kind === 'retry' &&
+            e.payload.attemptN === attemptN,
+        );
+        if (again) return false;
+        this.recordReview(goalId, attemptN, record);
+        this.appendEvent(goalId, 'review_decided', { ...payload, kind: 'retry', attemptN });
+        return true;
+      })
+      .immediate();
   }
 }

@@ -51,8 +51,8 @@ export interface GoalReviewCliPort {
   }): Promise<Goal>;
   /** Records the first look at a review, once. */
   markReviewStarted(goalId: string, actor: string): void;
-  /** A completed goal was not done (`GoalReviewService.reopen`); the web evidence page calls it, not the CLI. */
-  reopen?(i: { goalId: string; reason: string; actor: string; via: 'cli' }): Goal | Promise<Goal>;
+  /** A completed goal was not done (`GoalReviewService.reopen`); once per goal. The web evidence page and `ethos goals reopen` call it. */
+  reopen(i: { goalId: string; reason: string; actor: string; via: 'cli' }): Goal | Promise<Goal>;
 }
 
 export type GoalChecksReader = Pick<GoalStore, 'get'> &
@@ -74,6 +74,7 @@ export function goalChecksExitCode(code: ReviewErrorCode): number {
     case 'weak_spec':
       return 4;
     case 'not_found':
+    case 'unavailable':
       return 1;
     default:
       // A code added to goal-verifier without a case here must not become exit 0. Pinned by

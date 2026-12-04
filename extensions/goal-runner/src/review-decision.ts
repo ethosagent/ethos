@@ -12,9 +12,12 @@ import type { Goal, GoalStatus, GoalStore, Verdict, VerificationLevel } from '@e
 //       exhaust is never verified .... `finishReview`; pinned by review-decision.test.ts.
 //   - a retry is only ever recorded by surfaces, and started by the host sweep (P28) ... `pendingRetry`
 //       reads the `review_decided` event; pinned by "the sweep starts a recorded retry".
+//   - a recorded retry belongs to one attempt ... `pendingRetry` requires the event's `attemptN` to be the
+//       latest attempt's; pinned by "a retry recorded for an earlier attempt is not started".
 //
-// Limitation (no enforcer): a store without `ReviewTransitions` (a test fake) cannot decide a review; every
-// call answers null / false.
+//   - a store that cannot decide is not "already decided" ... `finishReview` answers 'unsupported' (not null) when
+//       the store lacks `ReviewTransitions`, so the service can report a configuration fault; pinned by
+//       "a store without the review transitions answers unsupported".
 
 export type ReviewDecisionKind = 'accept' | 'reject' | 'exhaust';
 
@@ -68,16 +71,20 @@ export interface ReviewHost {
 
 const DEFAULT_REJECT = 'Rejected in review';
 
-/** Apply accept / reject / exhaust. Returns the new status, or null when nothing changed. */
+/** The new status; null when the goal was not in review; 'unsupported' when the store cannot decide a review at all. */
+export type ReviewFinish = LeaveStatus | null | 'unsupported';
+
+/** Apply accept / reject / exhaust. */
 export function finishReview(
   host: ReviewHost,
   goalId: string,
   d: ReviewDecisionInput,
-): LeaveStatus | null {
+): ReviewFinish {
   const { store } = host;
   const transitions = reviewTransitions(store);
+  if (!transitions) return 'unsupported';
   const goal = store.get(goalId);
-  if (!transitions || !goal || goal.status !== 'needs_review') return null;
+  if (!goal || goal.status !== 'needs_review') return null;
   const attempts = store.getAttempts(goalId);
   const last = attempts.at(-1);
   const output = last?.outputMd ?? goal.outputPartial ?? '';
@@ -131,6 +138,9 @@ export function pendingRetry(store: GoalStore, goal: Goal): { note: string } | n
     .filter((e) => e.eventType === 'review_requested' || e.eventType === 'review_decided')
     .at(-1);
   if (last?.eventType !== 'review_decided' || last.payload.kind !== 'retry') return null;
+  // Bound to the attempt it was recorded for: a crash between parking a later attempt and its
+  // `review_requested` must not start a retry nobody chose for THIS review.
+  if (last.payload.attemptN !== (store.getAttempts(goal.id).at(-1)?.n ?? null)) return null;
   const note = last.payload.note;
   return { note: typeof note === 'string' ? note : '' };
 }

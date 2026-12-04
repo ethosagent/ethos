@@ -36,6 +36,7 @@ type GoalsLoop = GatableLoop &
       review?: GoalsCommandDeps['review'];
       dockerAvailable?: GoalsCommandDeps['dockerAvailable'];
       verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'>;
+      composed?: { evidence: GoalsCommandDeps['evidence'] };
     };
   };
 
@@ -73,6 +74,7 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
           getLock: (id) => verification.getLock(id),
         },
         review,
+        ...(runtime.goals.composed?.evidence ? { evidence: runtime.goals.composed.evidence } : {}),
         dockerAvailable,
         ...(d.hostRunning ? { hostRunning: d.hostRunning } : {}),
         out: d.out,

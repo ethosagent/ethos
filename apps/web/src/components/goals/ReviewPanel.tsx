@@ -15,6 +15,8 @@ type ReviewData = {
     perCriterion: Array<{ id: string; status?: string; pass?: boolean; evidence: string }>;
   } | null;
   evidence: Array<Pick<EvidenceRowWire, 'id' | 'kind' | 'producer' | 'bytes'>>;
+  /** A retry is recorded and waits for a host: no decision is offered again. */
+  pendingRetry: boolean;
 };
 
 export type ReviewDecisionKind = 'accept' | 'reject' | 'retry';
@@ -124,66 +126,81 @@ export function ReviewPanel(p: ReviewPanelProps): ReactNode {
         </div>
       )}
 
-      <input
-        data-testid="review-note"
-        aria-label="Note for this decision"
-        type="text"
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        placeholder="Note (optional). On Retry it leads the next attempt; on Reject it becomes the error."
-        style={{
-          width: '100%',
-          marginTop: 8,
-          fontSize: 13,
-          padding: '4px 8px',
-          background: 'var(--bg-secondary)',
-          color: 'var(--text-primary)',
-          border: '1px solid var(--border-subtle)',
-          borderRadius: 4,
-        }}
-      />
-      {noAttemptsLeft && (
+      {review.pendingRetry ? (
         <div
-          data-testid="review-no-attempts"
-          style={{ fontSize: 12, color: 'var(--warning)', marginTop: 4 }}
+          data-testid="review-retry-queued"
+          style={{ fontSize: 13, color: 'var(--text-secondary)', padding: '12px 0' }}
         >
-          No attempts left: Retry ends the goal as exhausted.
+          Retry recorded. The next attempt starts when an Ethos host picks it up.
         </div>
-      )}
+      ) : (
+        <>
+          <input
+            data-testid="review-note"
+            aria-label="Note for this decision"
+            type="text"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Note (optional). On Retry it leads the next attempt; on Reject it becomes the error."
+            style={{
+              width: '100%',
+              marginTop: 8,
+              fontSize: 13,
+              padding: '4px 8px',
+              background: 'var(--bg-secondary)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 4,
+            }}
+          />
+          {noAttemptsLeft && (
+            <div
+              data-testid="review-no-attempts"
+              style={{ fontSize: 12, color: 'var(--warning)', marginTop: 4 }}
+            >
+              No attempts left: Retry ends the goal as exhausted.
+            </div>
+          )}
 
-      <div style={{ display: 'flex', gap: 8, padding: '12px 0', flexWrap: 'wrap' }}>
-        <Button
-          size="small"
-          type="primary"
-          disabled={p.busy}
-          onClick={() => p.onDecide({ kind: 'accept', note })}
-        >
-          Accept
-        </Button>
-        <Button size="small" disabled={p.busy} onClick={() => p.onDecide({ kind: 'retry', note })}>
-          Retry
-        </Button>
-        {confirmReject ? (
-          <>
+          <div style={{ display: 'flex', gap: 8, padding: '12px 0', flexWrap: 'wrap' }}>
             <Button
               size="small"
-              danger
               type="primary"
               disabled={p.busy}
-              onClick={() => p.onDecide({ kind: 'reject', note })}
+              onClick={() => p.onDecide({ kind: 'accept', note })}
             >
-              Yes, reject goal
+              Accept
             </Button>
-            <Button size="small" onClick={() => setConfirmReject(false)}>
-              Keep goal
+            <Button
+              size="small"
+              disabled={p.busy}
+              onClick={() => p.onDecide({ kind: 'retry', note })}
+            >
+              Retry
             </Button>
-          </>
-        ) : (
-          <Button size="small" danger disabled={p.busy} onClick={() => setConfirmReject(true)}>
-            Reject
-          </Button>
-        )}
-      </div>
+            {confirmReject ? (
+              <>
+                <Button
+                  size="small"
+                  danger
+                  type="primary"
+                  disabled={p.busy}
+                  onClick={() => p.onDecide({ kind: 'reject', note })}
+                >
+                  Yes, reject goal
+                </Button>
+                <Button size="small" onClick={() => setConfirmReject(false)}>
+                  Keep goal
+                </Button>
+              </>
+            ) : (
+              <Button size="small" danger disabled={p.busy} onClick={() => setConfirmReject(true)}>
+                Reject
+              </Button>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }

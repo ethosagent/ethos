@@ -68,7 +68,12 @@ import type {
 } from '@ethosagent/types';
 import { canonicalJson, sha256Hex } from './canonical';
 import type { EvidenceStore } from './evidence-store';
-import { decideReview, markReviewStarted, type ReviewDecisionInput } from './review-decide';
+import {
+  decideReview,
+  markReviewStarted,
+  type ReviewDecisionInput,
+  type ReviewFinishResult,
+} from './review-decide';
 import { type ReviewErrorCode, ReviewServiceError } from './review-error';
 import { checkStrength } from './spec';
 import { classifyTier } from './tier';
@@ -102,7 +107,7 @@ export interface GoalReviewServiceDeps {
     finishReview(
       id: string,
       d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
-    ): GoalStatus | null;
+    ): ReviewFinishResult;
   };
   evidence: EvidenceStore;
   buildLock: (goal: Goal, draft: GoalCheckDraft) => Promise<BuiltLock>;

@@ -1810,7 +1810,8 @@
     "exports": {
       "GoalAlreadyLockedError": "value",
       "GoalStatusChangedError": "value",
-      "SQLiteGoalStore": "value"
+      "SQLiteGoalStore": "value",
+      "statusAssignments": "value"
     }
   },
   "@ethosagent/goal-verifier": {

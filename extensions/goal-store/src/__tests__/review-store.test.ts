@@ -29,6 +29,8 @@ describe('ReviewGoalStore.leaveReview', () => {
     expect(done?.verificationLevel).toBe('human');
     expect(done?.outputMd).toBe('out');
     expect(done?.completedAt).not.toBeNull();
+    // the lease is dropped: the run that parked the goal can no longer heartbeat it
+    expect(store.heartbeatGoal(goal.id, 'run-1')).toBe(false);
     // the second decision finds nothing to decide
     expect(store.leaveReview(goal.id, 'failed', { errorText: 'no' })).toBe(false);
     expect(store.get(goal.id)?.status).toBe('completed');
@@ -73,5 +75,28 @@ describe('ReviewGoalStore.resumeFromReview', () => {
     expect(store.heartbeatGoal(goal.id, 'run-2')).toBe(true);
     expect(store.resumeFromReview(goal.id, 'run-3')).toBe(false);
     expect(store.heartbeatGoal(goal.id, 'run-1')).toBe(false);
+  });
+});
+
+describe('ReviewGoalStore.recordRetry', () => {
+  const rec = { kind: 'retry', note: 'n', decidedBy: 'me', via: 'cli' } as const;
+
+  it('records the row and the event once per attempt', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = parked(store);
+    expect(store.recordRetry(goal.id, 1, rec, { note: 'n' })).toBe(true);
+    expect(store.recordRetry(goal.id, 1, rec, { note: 'again' })).toBe(false);
+    expect(store.listReviews(goal.id)).toHaveLength(1);
+    const events = store.getEvents(goal.id).filter((e) => e.eventType === 'review_decided');
+    expect(events.map((e) => e.payload)).toEqual([{ note: 'n', kind: 'retry', attemptN: 1 }]);
+  });
+
+  it('records nothing once the goal has left review', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = parked(store);
+    store.leaveReview(goal.id, 'completed');
+    expect(store.recordRetry(goal.id, 1, rec, {})).toBe(false);
+    expect(store.listReviews(goal.id)).toEqual([]);
+    expect(store.getEvents(goal.id).some((e) => e.eventType === 'review_decided')).toBe(false);
   });
 });

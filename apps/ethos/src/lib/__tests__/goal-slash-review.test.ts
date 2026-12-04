@@ -27,7 +27,13 @@ describe('/goal review', () => {
       resume: async () => true,
     },
     verification: store,
-    review: { approveDraft: vi.fn(), rejectDraft: vi.fn(), decideReview, markReviewStarted },
+    review: {
+      approveDraft: vi.fn(),
+      rejectDraft: vi.fn(),
+      decideReview,
+      markReviewStarted,
+      reopen: vi.fn(),
+    },
   });
   const run = (arg: string) => runGoalSlash(arg, { goals: goals(), personalityId: 'p', out, c });
 

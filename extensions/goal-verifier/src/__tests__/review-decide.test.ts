@@ -180,6 +180,53 @@ describe('GoalReviewService.decideReview', () => {
   it('an unknown goal is not_found', async () => {
     await expect(decide('missing', 'accept')).rejects.toMatchObject({ code: 'not_found' });
   });
+
+  it('a retry that raced an accept records nothing on the goal that ended', async () => {
+    const goal = parked(1, 3);
+    // the accept lands between the service's status read and its record
+    const decided = store.recordRetry.bind(store);
+    store.recordRetry = (...a) => {
+      store.leaveReview(goal.id, 'completed', { verificationLevel: 'human' });
+      return decided(...a);
+    };
+    await expect(decide(goal.id, 'retry', 'again')).rejects.toMatchObject({ code: 'bad_state' });
+    expect(status(goal.id)).toBe('completed');
+    expect(store.listReviews(goal.id)).toEqual([]);
+    expect(store.getEvents(goal.id).filter((e) => e.eventType === 'review_decided')).toEqual([]);
+  });
+
+  it('a second retry of the same attempt records nothing', async () => {
+    const goal = parked(1, 3);
+    await decide(goal.id, 'retry', 'once');
+    await expect(decide(goal.id, 'retry', 'twice')).rejects.toMatchObject({ code: 'bad_state' });
+    expect(store.listReviews(goal.id)).toHaveLength(1);
+    expect(store.getEvents(goal.id).filter((e) => e.eventType === 'review_decided')).toHaveLength(
+      1,
+    );
+  });
+
+  it('the retry event carries the attempt it was decided for', async () => {
+    const goal = parked(2, 3);
+    await decide(goal.id, 'retry', 'n');
+    const decided = store.getEvents(goal.id).filter((e) => e.eventType === 'review_decided');
+    expect(decided.at(-1)?.payload.attemptN).toBe(2);
+  });
+
+  it('the review view says a retry is queued, until the goal is parked again', async () => {
+    const goal = parked(1, 3);
+    expect(readReview(store, goal.id).pendingRetry).toBe(false);
+    await decide(goal.id, 'retry', 'n');
+    expect(readReview(store, goal.id).pendingRetry).toBe(true);
+    store.appendEvent(goal.id, 'review_requested', { reason: 'again', attemptN: 2 });
+    expect(readReview(store, goal.id).pendingRetry).toBe(false);
+  });
+
+  it('a runner that cannot decide is unavailable, not "no longer in review"', async () => {
+    const goal = parked();
+    finish.mockReturnValueOnce('unsupported');
+    await expect(decide(goal.id, 'accept')).rejects.toMatchObject({ code: 'unavailable' });
+    expect(store.listReviews(goal.id)).toEqual([]);
+  });
 });
 
 describe('GoalReviewService.markReviewStarted', () => {

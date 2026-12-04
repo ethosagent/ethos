@@ -1,6 +1,7 @@
 import type {
   EvidenceRow,
   Goal,
+  GoalReviewRecord,
   GoalStatus,
   GoalStore,
   GoalVerificationStore,
@@ -27,7 +28,10 @@ import { ReviewServiceError } from './review-error';
 // Limitation (no enforcer): the status write and the review row / event / evidence are separate writes; a
 // crash between them leaves a decided goal with no `review_decided` event.
 
-export type ReviewErrorCodeLike = 'bad_state' | 'not_found' | 'forbidden';
+export type ReviewErrorCodeLike = 'bad_state' | 'not_found' | 'forbidden' | 'unavailable';
+
+/** `GoalRunner.finishReview`: the new status, null when the goal was not in review, 'unsupported' when it cannot decide. */
+export type ReviewFinishResult = GoalStatus | null | 'unsupported';
 
 export interface ReviewDecisionInput {
   goalId: string;
@@ -38,15 +42,32 @@ export interface ReviewDecisionInput {
 }
 
 export interface ReviewDecideDeps {
-  store: GoalStore & Pick<GoalVerificationStore, 'recordReview'>;
+  store: GoalStore &
+    Pick<GoalVerificationStore, 'recordReview'> & {
+      /** `ReviewGoalStore.recordRetry`: the retry's row and event in one conditional transaction. Absent: the host cannot queue a retry. */
+      recordRetry?(
+        goalId: string,
+        attemptN: number | null,
+        record: GoalReviewRecord,
+        payload: Record<string, unknown>,
+      ): boolean;
+    };
   evidence: EvidenceStore;
   runner: {
     finishReview(
       id: string,
       d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
-    ): GoalStatus | null;
+    ): ReviewFinishResult;
   };
   fail(code: ReviewErrorCodeLike, message: string): Error;
+}
+
+/** A finish that did not apply is a refusal: lost the race (`bad_state`) or the host cannot decide (`unavailable`). */
+function finished(d: ReviewDecideDeps, goalId: string, result: ReviewFinishResult): void {
+  if (result === 'unsupported') {
+    throw d.fail('unavailable', `this host cannot decide a review of goal ${goalId}`);
+  }
+  if (result === null) throw d.fail('bad_state', `goal ${goalId} is no longer in review`);
 }
 
 export async function decideReview(d: ReviewDecideDeps, i: ReviewDecisionInput): Promise<Goal> {
@@ -61,31 +82,40 @@ export async function decideReview(d: ReviewDecideDeps, i: ReviewDecisionInput):
   if (i.kind === 'retry') {
     // Attempts left: only record; the host sweep starts attempt n+1. None left: the goal ends.
     if ((lastAttempt?.n ?? 0) >= goal.maxAttempts) {
-      if (!runner.finishReview(i.goalId, { kind: 'exhaust', note: i.note })) {
-        throw d.fail('bad_state', `goal ${i.goalId} is no longer in review`);
-      }
+      finished(d, i.goalId, runner.finishReview(i.goalId, { kind: 'exhaust', note: i.note }));
       outcome = 'exhausted';
     } else {
       outcome = 'retry_queued';
     }
-  } else if (!runner.finishReview(i.goalId, { kind: i.kind, note: i.note })) {
-    throw d.fail('bad_state', `goal ${i.goalId} is no longer in review`);
+  } else {
+    finished(d, i.goalId, runner.finishReview(i.goalId, { kind: i.kind, note: i.note }));
   }
 
   const attemptN = lastAttempt?.n ?? null;
-  store.recordReview(i.goalId, attemptN, {
-    kind: i.kind,
-    note: i.note,
-    decidedBy: i.actor,
-    via: i.via,
-  });
-  store.appendEvent(i.goalId, 'review_decided', {
+  const record = { kind: i.kind, note: i.note, decidedBy: i.actor, via: i.via } as const;
+  const payload = {
     kind: i.kind,
     via: i.via,
     actor: i.actor,
     outcome,
+    attemptN,
     ...(i.note ? { note: i.note } : {}),
-  });
+  };
+  if (outcome === 'retry_queued') {
+    // One conditional transaction: a retry that raced an accept, or repeats a queued one, records nothing.
+    if (!store.recordRetry) {
+      throw d.fail('unavailable', `this host cannot queue a retry of goal ${i.goalId}`);
+    }
+    if (!store.recordRetry(i.goalId, attemptN, record, payload)) {
+      throw d.fail(
+        'bad_state',
+        `goal ${i.goalId} is no longer in review, or a retry is already queued`,
+      );
+    }
+  } else {
+    store.recordReview(i.goalId, attemptN, record);
+    store.appendEvent(i.goalId, 'review_decided', payload);
+  }
   await d.evidence.put({
     goalId: i.goalId,
     attemptN,
@@ -122,6 +152,8 @@ export interface ReviewView {
   attemptN: number;
   verdict: Verdict | null;
   evidence: EvidenceRow[];
+  /** A retry of this attempt is recorded and waits for a host to start it: the surfaces show that, not the decision buttons. */
+  pendingRetry: boolean;
 }
 
 /** The review of a goal in `needs_review` (`not_found` / `bad_state` otherwise). Reads only; records nothing. */
@@ -135,15 +167,22 @@ export function readReview(
   if (goal.status !== 'needs_review') {
     throw new ReviewServiceError('bad_state', `goal ${goalId} is ${goal.status}, not needs_review`);
   }
-  const requested = store
-    .getEvents(goalId)
-    .filter((e) => e.eventType === 'review_requested')
+  const events = store.getEvents(goalId);
+  const requested = events.filter((e) => e.eventType === 'review_requested').at(-1);
+  // Same rule as `pendingRetry` (goal-runner review-decision.ts, which the sweep starts it by): the last request or
+  // decision is a retry recorded for the latest attempt.
+  const last = events
+    .filter((e) => e.eventType === 'review_requested' || e.eventType === 'review_decided')
     .at(-1);
   const attempts = store.getAttempts(goalId);
   const fromEvent = requested?.payload.attemptN;
   const attemptN = typeof fromEvent === 'number' ? fromEvent : (attempts.at(-1)?.n ?? 0);
   const reason = requested?.payload.reason;
   return {
+    pendingRetry:
+      last?.eventType === 'review_decided' &&
+      last.payload.kind === 'retry' &&
+      last.payload.attemptN === (attempts.at(-1)?.n ?? null),
     reason: typeof reason === 'string' ? reason : 'A person must decide this goal',
     attemptN,
     verdict: attempts.find((a) => a.n === attemptN)?.verdict ?? null,

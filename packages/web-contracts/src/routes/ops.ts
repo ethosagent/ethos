@@ -501,6 +501,8 @@ const GoalReviewGetOutput = z.object({
   attemptN: z.number().int(),
   verdict: VerdictSchema.nullable(),
   evidence: z.array(EvidenceRowSchema),
+  /** A retry is recorded and waits for a host to start it. */
+  pendingRetry: z.boolean(),
 });
 
 const GoalReviewDecideInput = z.object({

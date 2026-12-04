@@ -421,7 +421,7 @@ const TERMINAL_STATUSES = "('completed', 'exhausted', 'failed', 'cancelled')";
 type StatusExtra = Parameters<GoalStore['updateStatus']>[2];
 
 /** The SET list (and its values, in order) for a status write plus `extra`. */
-function statusAssignments(
+export function statusAssignments(
   status: GoalStatus,
   extra: StatusExtra,
 ): { sets: string[]; values: unknown[] } {
@@ -832,7 +832,7 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
     return this.resumeFrom(goalId, owner, ['awaiting_approval'], false);
   }
 
-  private resumeFrom(
+  protected resumeFrom(
     goalId: string,
     owner: string,
     from: readonly GoalStatus[],

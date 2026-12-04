@@ -18,6 +18,7 @@ function setup(opts?: {
     opts?.decide ?? (async () => ({ ...goal, status: 'completed' }) as Goal),
   );
   const markReviewStarted = vi.fn();
+  const reopen = vi.fn(async () => ({ ...parked, status: 'completed' }) as Goal);
   const lines: string[] = [];
   const errs: string[] = [];
   const deps: GoalsCommandDeps = {
@@ -49,13 +50,19 @@ function setup(opts?: {
       ],
       listEvidence: () => [{ id: 'ev_1', kind: 'judge_rationale', producer: 'judge', bytes: 12 }],
     } as never,
-    review: { approveDraft: vi.fn(), rejectDraft: vi.fn(), decideReview, markReviewStarted },
+    review: {
+      approveDraft: vi.fn(),
+      rejectDraft: vi.fn(),
+      decideReview,
+      markReviewStarted,
+      reopen,
+    },
     dockerAvailable: async () => true,
     ...(opts?.hostRunning === undefined ? {} : { hostRunning: () => opts.hostRunning === true }),
     out: (l) => lines.push(l),
     err: (l) => errs.push(l),
   };
-  return { deps, lines, errs, decideReview, markReviewStarted };
+  return { deps, lines, errs, decideReview, markReviewStarted, reopen };
 }
 
 describe('ethos goals review', () => {
@@ -141,5 +148,74 @@ describe('ethos goals review', () => {
     ).rejects.toMatchObject({
       code: 'INVALID_INPUT',
     });
+  });
+
+  it('a decision word after the flags, or a second word, is a usage error, never a silent view', async () => {
+    const { deps, decideReview, markReviewStarted } = setup();
+    for (const argv of [
+      ['review', 'g_01', '--note', 'n', 'accept'],
+      ['review', 'g_01', 'accept', 'reject'],
+      ['review', 'g_01', 'accept', 'extra'],
+    ]) {
+      await expect(runGoalsCommand(argv, deps)).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    }
+    expect(decideReview).not.toHaveBeenCalled();
+    expect(markReviewStarted).not.toHaveBeenCalled();
+    // a flag before nothing else still shows the review
+    expect(await runGoalsCommand(['review', 'g_01', '--note', 'n'], deps)).toBe(0);
+  });
+
+  it('a host that cannot decide a review exits 1, not the "moved" exit 2', async () => {
+    const { deps, errs } = setup({
+      decide: async () => {
+        throw new ReviewServiceError('unavailable', 'this host cannot decide a review');
+      },
+    });
+    expect(await runGoalsCommand(['review', 'g_01', 'accept'], deps)).toBe(1);
+    expect(errs.join('\n')).toContain('cannot decide');
+  });
+});
+
+describe('ethos goals reopen', () => {
+  it('reopens through the review service as the cli actor', async () => {
+    const { deps, lines, reopen } = setup({ status: 'completed' });
+    expect(await runGoalsCommand(['reopen', 'g_01', '--reason', 'tests were skipped'], deps)).toBe(
+      0,
+    );
+    expect(reopen).toHaveBeenCalledWith({
+      goalId: 'g_01',
+      reason: 'tests were skipped',
+      actor: 'cli',
+      via: 'cli',
+    });
+    expect(lines.join('\n')).toContain('Reopen recorded for goal g_01');
+  });
+
+  it('needs a reason', async () => {
+    const { deps, reopen } = setup({ status: 'completed' });
+    await expect(runGoalsCommand(['reopen', 'g_01'], deps)).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+    });
+    await expect(runGoalsCommand(['reopen', 'g_01', '--reason'], deps)).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+    });
+    expect(reopen).not.toHaveBeenCalled();
+  });
+
+  it('a goal that is not completed, or was already reopened, exits 2 with the reason', async () => {
+    const { deps, errs, reopen } = setup({ status: 'completed' });
+    reopen.mockRejectedValueOnce(
+      new ReviewServiceError('bad_state', 'goal g_01 was already reopened'),
+    );
+    expect(await runGoalsCommand(['reopen', 'g_01', '--reason', 'again'], deps)).toBe(2);
+    expect(errs.join('\n')).toContain('already reopened');
+  });
+
+  it('an unknown goal is NOT_FOUND', async () => {
+    const { deps, reopen } = setup({ status: 'completed' });
+    reopen.mockRejectedValueOnce(new ReviewServiceError('not_found', 'goal nope not found'));
+    await expect(runGoalsCommand(['reopen', 'nope', '--reason', 'x'], deps)).rejects.toBeInstanceOf(
+      EthosError,
+    );
   });
 });

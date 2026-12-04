@@ -12,6 +12,13 @@ import {
   readDraft,
 } from '../lib/goal-checks';
 import {
+  type EvidenceBytesReader,
+  evidenceView,
+  findEvidenceRow,
+  formatEvidence,
+  readEvidenceText,
+} from '../lib/goal-evidence-cli';
+import {
   formatReview,
   type GoalReviewReader,
   isReviewDecision,
@@ -22,14 +29,16 @@ import {
 // ethos goals checks <id>
 // ethos goals approve <id> --rev <n> --sha <prefix, >= 8 hex> [--ack-weak]
 // ethos goals reject <id> [--unverified] [--reason <text>]
-// ethos goals review <id> [accept|reject|retry] [--note <text>]   (all take --json)
+// ethos goals review <id> [accept|reject|retry] [--note <text>]
+// ethos goals reopen <id> --reason <text>
+// ethos goals evidence <id> [<evidence id | sha256 prefix>]       (all take --json)
 //
 // Exit codes: 0 ok, 1 usage or not found, 2 conflict (the checks moved: stale), 3 forbidden (tier),
 // 4 weak spec without --ack-weak. The mapping is `goalChecksExitCode` (lib/goal-checks.ts); pinned by
 // __tests__/goals-command.test.ts "approve exit codes". The decision is `GoalReviewService`, injected.
 
 const USAGE =
-  'Usage: ethos goals (checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>])';
+  'Usage: ethos goals (checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>] | reopen <id> --reason <text> | evidence <id> [<evidence id or sha256 prefix>])';
 
 const usageError = (cause: string): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE });
@@ -39,6 +48,8 @@ export interface GoalsCommandDeps {
   review: GoalReviewCliPort;
   /** Docker reachable now (`DockerBackend.isAvailable`). */
   dockerAvailable: () => Promise<boolean>;
+  /** Evidence bytes (`EvidenceStore.read`); absent: `evidence <id> <sha>` says it is not available. */
+  evidence?: EvidenceBytesReader;
   /** Ids of checks that already pass on the untouched workspace; D4 supplies it. */
   alreadyPassing?: (goalId: string) => readonly string[];
   /**
@@ -77,6 +88,14 @@ async function runReview(
   d: GoalsCommandDeps,
 ): Promise<number> {
   const word = rest[0]?.startsWith('--') ? undefined : rest[0];
+  // The decision word comes right after the id; one found anywhere else (`review g_1 --note n accept`) is an
+  // error, never a silent view. Pinned by goals-review-command.test.ts "a decision after the flags".
+  const stray = rest.filter((t, i) => !t.startsWith('--') && rest[i - 1] !== '--note');
+  if (stray.length > (word === undefined ? 0 : 1)) {
+    throw usageError(
+      `put the decision right after the goal id: review ${goalId} <decision> [--note <text>]`,
+    );
+  }
   if (word !== undefined && !isReviewDecision(word)) {
     throw usageError(`unknown decision "${word}"; use ${REVIEW_DECISIONS.join('|')}`);
   }
@@ -101,6 +120,60 @@ async function runReview(
   return 0;
 }
 
+/** `reopen <id> --reason <text>`: a completed goal was not done (once per goal; a refusal is exit 2). */
+async function runReopen(
+  goalId: string,
+  rest: readonly string[],
+  json: boolean,
+  d: GoalsCommandDeps,
+): Promise<number> {
+  const reason = flagValue(rest, '--reason');
+  if (!reason?.trim()) throw usageError('reopen needs --reason <text>');
+  const goal = await d.review.reopen({ goalId, reason, actor: 'cli', via: 'cli' });
+  d.out(
+    json
+      ? JSON.stringify({ ok: true, goal: { id: goal.id, status: goal.status } })
+      : `Reopen recorded for goal ${goal.id}: it stays ${goal.status} and counts as not done.`,
+  );
+  return 0;
+}
+
+/** `evidence <id>` lists what was checked; `evidence <id> <key>` prints one blob as text. */
+async function runEvidence(
+  goalId: string,
+  rest: readonly string[],
+  json: boolean,
+  d: GoalsCommandDeps,
+): Promise<number> {
+  const goal = d.store.get(goalId);
+  if (!goal) {
+    throw new EthosError({
+      code: 'NOT_FOUND',
+      cause: `goal ${goalId} not found`,
+      action: 'List goals with /goals in `ethos chat`, or check the id.',
+    });
+  }
+  if (rest.length > 1 || rest[0]?.startsWith('--')) {
+    throw usageError('evidence takes one optional <evidence id or sha256 prefix>');
+  }
+  const rows = d.store.listEvidence(goalId);
+  if (rest[0] === undefined) {
+    const view = evidenceView(d.store.getAttempts(goalId), rows);
+    if (json)
+      d.out(JSON.stringify({ ok: true, goal: { id: goal.id, status: goal.status }, ...view }));
+    else for (const l of formatEvidence(goal, view)) d.out(l);
+    return 0;
+  }
+  const row = findEvidenceRow(rows, goalId, rest[0]);
+  const { text, cut } = await readEvidenceText(d.evidence, row);
+  if (json) d.out(JSON.stringify({ ok: true, row, text, truncated: cut || row.truncated }));
+  else {
+    d.out(text);
+    if (cut || row.truncated) d.out('[truncated]');
+  }
+  return 0;
+}
+
 /** Run one subcommand and return its exit code. Bad input throws `EthosError`; a review refusal is an exit code. */
 export async function runGoalsCommand(
   argv: readonly string[],
@@ -109,13 +182,16 @@ export async function runGoalsCommand(
   const { json, args } = splitJson(argv);
   const [sub, goalId] = args;
   if (!sub) throw usageError('missing subcommand');
-  if (sub !== 'checks' && sub !== 'approve' && sub !== 'reject' && sub !== 'review') {
+  const SUBS = ['checks', 'approve', 'reject', 'review', 'reopen', 'evidence'];
+  if (!SUBS.includes(sub)) {
     throw usageError(`unknown subcommand "${sub}"`);
   }
   if (!goalId || goalId.startsWith('--')) throw usageError('missing goal id');
   const rest = args.slice(2);
   try {
     if (sub === 'review') return await runReview(goalId, rest, json, d);
+    if (sub === 'reopen') return await runReopen(goalId, rest, json, d);
+    if (sub === 'evidence') return await runEvidence(goalId, rest, json, d);
     if (sub === 'checks') {
       const { goal, draft } = readDraft(d.store, goalId);
       const warnings = await checkWarnings(draft, d);

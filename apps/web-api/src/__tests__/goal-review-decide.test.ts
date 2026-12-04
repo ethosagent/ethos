@@ -56,7 +56,13 @@ describe('GoalReviewWebService.reviewGet', () => {
   it('returns the reason, the attempt under review, its verdict and evidence, and marks the review started', async () => {
     const { svc, review, listEvidence } = setup();
     const view = await svc.reviewGet('g1');
-    expect(view).toEqual({ reason: 'judges disagree', attemptN: 2, verdict, evidence: rows });
+    expect(view).toEqual({
+      reason: 'judges disagree',
+      attemptN: 2,
+      verdict,
+      evidence: rows,
+      pendingRetry: false,
+    });
     expect(listEvidence).toHaveBeenCalledWith('g1', { attemptN: 2 });
     expect(review.markReviewStarted).toHaveBeenCalledWith('g1', 'web');
   });

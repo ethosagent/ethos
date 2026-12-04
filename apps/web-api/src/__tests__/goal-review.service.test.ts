@@ -131,9 +131,11 @@ describe('GoalReviewWebService error mapping', () => {
         'lock_mismatch',
         'not_found',
         'resume_failed',
+        'unavailable',
         'weak_spec',
       ].sort(),
     );
+    expect(REVIEW_ERROR_HTTP.unavailable).toEqual({ orpcCode: 'SERVICE_UNAVAILABLE', status: 503 });
   });
 
   it('a code the table does not know fails closed as a 500, never a success', async () => {
@@ -350,6 +352,13 @@ describe('GoalReviewWebService.routedBy (a goal is reviewed on its OWNING loop)'
     expect(team.rejectDraft).toHaveBeenCalledTimes(1);
     expect(main.approveDraft).not.toHaveBeenCalled();
     expect(main.rejectDraft).not.toHaveBeenCalled();
+  });
+
+  it('a review decision goes to the team loop that owns the goal', async () => {
+    const { svc, main, team } = routed();
+    await svc.decide({ id: 'g1', kind: 'accept', note: 'ok' });
+    expect(team.decideReview).toHaveBeenCalledTimes(1);
+    expect(main.decideReview).not.toHaveBeenCalled();
   });
 
   it('a goal no team owns stays on the main review service', async () => {

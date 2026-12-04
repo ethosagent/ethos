@@ -9179,6 +9179,9 @@
           },
           "type": "array"
         },
+        "pendingRetry": {
+          "type": "boolean"
+        },
         "reason": {
           "type": "string"
         },
@@ -9342,7 +9345,8 @@
         "reason",
         "attemptN",
         "verdict",
-        "evidence"
+        "evidence",
+        "pendingRetry"
       ],
       "type": "object"
     },

@@ -64,6 +64,18 @@ describe('createGoalsLoader', () => {
     expect(d && 'alreadyPassing' in d).toBe(false);
   });
 
+  it('hands the composed evidence store to the command, so `evidence <id> <sha>` can read bytes', async () => {
+    const evidence = { read: vi.fn() };
+    const rt = fakeRuntime({
+      review: { approveDraft: vi.fn() },
+      dockerAvailable: async () => true,
+      verification: { latestDraft: () => draft, getLock: () => lock, listEvidence: () => [] },
+      composed: { evidence },
+    });
+    const d = await createGoalsLoader(deps(rt)).load();
+    expect(d?.evidence).toBe(evidence);
+  });
+
   it('gates the loop non-interactively: nobody can answer a prompt in a one-shot command', async () => {
     const rt = fakeRuntime({});
     const d = deps(rt);

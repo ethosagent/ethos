@@ -106,6 +106,7 @@ function setup(opts?: {
       rejectDraft,
       decideReview: vi.fn(),
       markReviewStarted: vi.fn(),
+      reopen: vi.fn(),
     },
     dockerAvailable: async () => opts?.docker ?? true,
     ...(opts?.alreadyPassing ? { alreadyPassing: () => opts.alreadyPassing ?? [] } : {}),

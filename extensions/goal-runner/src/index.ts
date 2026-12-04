@@ -748,9 +748,9 @@ export class GoalRunner {
   /**
    * A person's accept / reject / exhaust of a `needs_review` goal: one conditional write (`ReviewGoalStore`),
    * then this runner's workspace hook and goal_* notification. The new status, or null when the goal was not in
-   * review (already decided, cancelled, or a store that cannot decide). Pinned by __tests__/review-decision.test.ts.
+   * review, or 'unsupported' for a store that cannot decide. Pinned by __tests__/review-decision.test.ts.
    */
-  finishReview(goalId: string, d: ReviewDecisionInput): GoalStatus | null {
+  finishReview(goalId: string, d: ReviewDecisionInput): ReturnType<typeof finishReview> {
     return finishReview(
       {
         store: this.store,

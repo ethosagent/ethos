@@ -33,6 +33,7 @@ const review: ReviewPanelProps['review'] = {
     ],
   },
   evidence: [{ id: 'ev_1', kind: 'judge_rationale', producer: 'judge', bytes: 120 }],
+  pendingRetry: false,
 };
 
 function render(over: Partial<ReviewPanelProps> = {}) {
@@ -132,5 +133,12 @@ describe('ReviewPanel', () => {
     render({ review: { ...review, verdict: null, evidence: [] } });
     expect(text()).toContain('Judges disagree on: readable');
     expect(byId('review-evidence')).toBeNull();
+  });
+
+  it('shows "retry recorded" and offers no decision once a retry is queued', () => {
+    render({ review: { ...review, pendingRetry: true } });
+    expect(byId('review-retry-queued')?.textContent).toContain('Retry recorded');
+    expect(container.querySelectorAll('button')).toHaveLength(0);
+    expect(byId('review-note')).toBeNull();
   });
 });

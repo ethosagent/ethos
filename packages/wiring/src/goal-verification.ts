@@ -93,7 +93,7 @@ export interface ReviewRunner {
   finishReview(
     id: string,
     d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
-  ): GoalStatus | null;
+  ): GoalStatus | null | 'unsupported';
 }
 
 export interface GoalVerificationInput {

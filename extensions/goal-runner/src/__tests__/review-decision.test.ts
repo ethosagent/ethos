@@ -2,10 +2,11 @@
 // accept / reject / exhaust are conditional transitions; a recorded retry is started by the host sweep
 // (`resumeApproved`, P28). The verifier is a fake port.
 import { DefaultHookRegistry } from '@ethosagent/core';
+import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import type { AgentEvent, Goal, LockPayload } from '@ethosagent/types';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { GoalRunner } from '../index';
+import { GoalRunner, type GoalRunnerConfig } from '../index';
 import type { GoalVerifierPort, GoalVerifyResult } from '../verifier-port';
 
 async function waitFor(cond: () => boolean, what: string): Promise<void> {
@@ -60,8 +61,9 @@ describe('GoalRunner review decisions', () => {
     captureBaseline: async () => {},
     verify: async () => verdicts.shift() ?? converged,
   };
-  const runner = () =>
+  const runner = (extra: Partial<GoalRunnerConfig> = {}) =>
     new GoalRunner({
+      ...extra,
       store,
       hooks,
       verifier: port,
@@ -152,7 +154,11 @@ describe('GoalRunner review decisions', () => {
   it('the sweep starts a recorded retry: the note leads attempt 2, which can then converge', async () => {
     const r = runner();
     const goal = await inReview(r);
-    store.appendEvent(goal.id, 'review_decided', { kind: 'retry', note: 'cover the edge case' });
+    store.appendEvent(goal.id, 'review_decided', {
+      kind: 'retry',
+      note: 'cover the edge case',
+      attemptN: 1,
+    });
     expect(await r.resumeApproved()).toEqual([goal.id]);
     await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
     expect(messages).toHaveLength(2);
@@ -165,7 +171,7 @@ describe('GoalRunner review decisions', () => {
   it('the sweep honours the owner filter, and ignores a retry the goal has since been re-parked after', async () => {
     const r = runner();
     const goal = await inReview(r);
-    store.appendEvent(goal.id, 'review_decided', { kind: 'retry', note: 'n' });
+    store.appendEvent(goal.id, 'review_decided', { kind: 'retry', note: 'n', attemptN: 1 });
     expect(await r.resumeApproved(() => false)).toEqual([]);
     expect(store.get(goal.id)?.status).toBe('needs_review');
     // a later review_requested supersedes the old decision
@@ -179,5 +185,85 @@ describe('GoalRunner review decisions', () => {
     const goal = await inReview(r);
     store.appendEvent(goal.id, 'review_decided', { kind: 'accept', note: '' });
     expect(await r.resumeApproved()).toEqual([]);
+  });
+
+  it('accept and reject end the goal in its workspace (the sandbox is released)', async () => {
+    const ended: Array<[string, string]> = [];
+    const workspace = {
+      prefetch: () => {},
+      parked: () => {},
+      interrupted: () => {},
+      ended: (id: string, status: string) => {
+        ended.push([id, status]);
+      },
+    };
+    const r = runner({ workspace });
+    const a = await inReview(r);
+    const b = await inReview(r);
+    r.finishReview(a.id, { kind: 'accept', note: '' });
+    r.finishReview(b.id, { kind: 'reject', note: 'no' });
+    expect(ended).toEqual(
+      expect.arrayContaining([
+        [a.id, 'completed'],
+        [b.id, 'failed'],
+      ]),
+    );
+  });
+
+  it('two hosts sweeping one recorded retry start it once, even when one lists it before the other starts it', async () => {
+    const one = runner();
+    const goal = await inReview(one);
+    store.appendEvent(goal.id, 'review_decided', { kind: 'retry', note: 'n', attemptN: 1 });
+    const two = runner();
+    // `two` has already listed the goal as in review when `one` claims it (owns() runs after the listing).
+    let first: Promise<string[]> | null = null;
+    const secondStarted = await two.resumeApproved(() => {
+      first = one.resumeApproved();
+      return true;
+    });
+    expect(secondStarted).toEqual([]);
+    expect(await first).toEqual([goal.id]);
+    await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
+    expect(messages).toHaveLength(2);
+  });
+
+  it('a retry recorded for an earlier attempt is not started', async () => {
+    const r = runner();
+    const goal = await inReview(r);
+    store.appendEvent(goal.id, 'review_decided', { kind: 'retry', note: 'old', attemptN: 0 });
+    expect(await r.resumeApproved()).toEqual([]);
+    expect(messages).toHaveLength(1);
+  });
+
+  it('a retry recorded when no attempt is left ends the goal exhausted', async () => {
+    const r = runner();
+    const goal = await inReview(r, 1);
+    store.appendEvent(goal.id, 'review_decided', { kind: 'retry', note: 'n', attemptN: 1 });
+    expect(await r.resumeApproved()).toEqual([goal.id]);
+    expect(store.get(goal.id)).toMatchObject({
+      status: 'exhausted',
+      verificationLevel: 'unverified',
+    });
+    expect(messages).toHaveLength(1);
+  });
+
+  it('a store without the review transitions answers unsupported, not null', async () => {
+    const plain = new SQLiteGoalStore(':memory:');
+    const goal = plain.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'g',
+    });
+    plain.claimGoal(goal.id, 'run-1');
+    plain.updateRunStatus(goal.id, 'run-1', 'needs_review');
+    const r = new GoalRunner({
+      store: plain,
+      hooks,
+      runAttempt: async function* (): AsyncGenerator<AgentEvent> {},
+    });
+    expect(r.finishReview(goal.id, { kind: 'accept', note: '' })).toBe('unsupported');
+    expect(plain.get(goal.id)?.status).toBe('needs_review');
   });
 });
