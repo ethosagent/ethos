@@ -1,5 +1,6 @@
 import { Spin, Typography } from 'antd';
 import { useNavigate, useParams } from 'react-router-dom';
+import { GoalMetricsStrip } from '../components/goals/MetricsStrip';
 import { VerificationBadge } from '../components/goals/VerificationBadge';
 import { useGoalsList } from '../features/goals/api/queries';
 import { filterGoalsByPersonality } from '../lib/workspaceScope';
@@ -137,6 +138,8 @@ export function Goals() {
           {allGoals.length} {allGoals.length === 1 ? 'goal' : 'goals'}
         </span>
       </header>
+
+      <GoalMetricsStrip />
 
       {sorted.length === 0 ? (
         <div

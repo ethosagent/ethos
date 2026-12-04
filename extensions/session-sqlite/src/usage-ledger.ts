@@ -133,6 +133,30 @@ export class SQLiteUsageLedger implements UsageRecorder {
     return { ...sums };
   }
 
+  /**
+   * Rows of one source kind with `ts` in `[fromMs, toMs]` that name a `source_ref` (a goal id for
+   * `goal_judge`). Read-only; ordered by ts then rowid. Used by the goal verification metrics.
+   */
+  rowsByKind(
+    kind: string,
+    fromMs: number,
+    toMs: number,
+  ): Array<{ sourceRef: string; costUsd: number; kind: string }> {
+    const rows = this.db
+      .prepare(
+        `SELECT source_ref AS sourceRef, estimated_cost_usd AS costUsd, source_kind AS kind
+         FROM usage_ledger
+         WHERE source_kind = ? AND source_ref IS NOT NULL AND ts >= ? AND ts <= ?
+         ORDER BY ts, rowid`,
+      )
+      .all(kind, new Date(fromMs).toISOString(), new Date(toMs).toISOString());
+    return rows.map((r) => ({
+      sourceRef: String(r.sourceRef),
+      costUsd: Number(r.costUsd),
+      kind: String(r.kind),
+    }));
+  }
+
   close(): void {
     this.db.close();
   }

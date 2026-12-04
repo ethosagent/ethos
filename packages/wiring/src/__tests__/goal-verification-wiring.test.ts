@@ -70,6 +70,21 @@ describe('createAgentLoop composes goal verification', () => {
     }
   });
 
+  it('F2: metrics are composed whatever the mode, and read the goal store', async () => {
+    for (const over of [{}, { goals: { verifier: { mode: 'optional' as const, image: IMG } } }]) {
+      const result = await open(over);
+      try {
+        const now = Date.now();
+        const m = await result.goals.metrics({ since: now - 60_000, until: now + 60_000 });
+        expect(m.completed).toBe(0);
+        expect(m.reviewMinutes).toEqual({ count: 0, p50: null, p90: null });
+        expect(m.verifySpendUsd).toBe(0);
+      } finally {
+        await result.dispose();
+      }
+    }
+  });
+
   it('mode optional: the runner gets the composed verifier and the hosts get its review service', async () => {
     const result = await open({ goals: { verifier: { mode: 'optional', image: IMG } } });
     try {

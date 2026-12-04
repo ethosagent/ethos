@@ -35,6 +35,8 @@ type GoalsLoop = GatableLoop &
   ReleasableRuntime & {
     goals: {
       store: Pick<GoalStore, 'get' | 'getAttempts' | 'getEvents'>;
+      /** Composed in every mode (wiring `LoopGoals.metrics`). */
+      metrics?: GoalsCommandDeps['metrics'];
       review?: GoalsCommandDeps['review'];
       dockerAvailable?: GoalsCommandDeps['dockerAvailable'];
       verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'>;
@@ -90,6 +92,7 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
           getLock: (id) => verification.getLock(id),
         },
         review,
+        ...(runtime.goals.metrics ? { metrics: runtime.goals.metrics } : {}),
         ...(evidence ? { evidence } : {}),
         dockerAvailable,
         ...(d.hostRunning ? { hostRunning: d.hostRunning } : {}),

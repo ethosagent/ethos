@@ -9,6 +9,7 @@ import {
   RETURNED_DIRECT_TOOL_RESULT,
   type SessionStore,
 } from '@ethosagent/types';
+import type { VerifierMetrics } from '@ethosagent/wiring';
 import type { EvidenceReader, GoalReviewPort } from './goal-review.service';
 
 /** Structural twin of `AskResult` (extensions/goal-runner/src/ask.ts), so web-api never names the runner. */
@@ -64,6 +65,8 @@ export interface GoalsBackend {
     Partial<Pick<GoalVerificationStore, 'saveDraft'>>;
   dockerAvailable?: () => Promise<boolean>;
   composed?: { configuredDrivers(): ReadonlySet<string>; evidence?: EvidenceReader };
+  /** Read-only verification metrics for a window in epoch ms; wiring `LoopGoals.metrics` (composed in every mode). */
+  metrics?: (window: { since: number; until: number }) => Promise<VerifierMetrics>;
   /** Mode off, nothing waiting: the review face of past goals (evidence, reopen); wiring `LoopGoals.history` (P29). */
   history?: {
     verification: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'> &
@@ -176,6 +179,20 @@ export class GoalsService {
     // The same backend `ask` resolves, so the state and the refusal follow one rule.
     const ask = (await this.backendOf(id))?.executor.askState?.(id) ?? null;
     return { goal, events, attempts, ask };
+  }
+
+  /** The last `sinceDays` (default 30) of verification metrics, ending now. */
+  async metrics(sinceDays = 30): Promise<VerifierMetrics> {
+    const metrics = this.goals?.metrics;
+    if (!metrics) {
+      throw new EthosError({
+        code: 'NOT_CONFIGURED',
+        cause: 'Goal metrics are not available on this server.',
+        action: 'Finish setup so the server runs an agent loop with a goal store.',
+      });
+    }
+    const until = Date.now();
+    return metrics({ since: until - sinceDays * 86_400_000, until });
   }
 
   async list(opts?: { status?: string; limit?: number }): Promise<{ goals: Goal[] }> {

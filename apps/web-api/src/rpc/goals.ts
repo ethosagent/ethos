@@ -71,6 +71,7 @@ export const goalsRouter = {
   reopen: os.goals.reopen.handler(({ input, context }) =>
     review(context.goalReview, (s) => s.reopen(input)),
   ),
+  metrics: os.goals.metrics.handler(({ input, context }) => context.goals.metrics(input.sinceDays)),
   review: {
     get: os.goals.review.get.handler(({ input, context }) =>
       review(context.goalReview, (s) => s.reviewGet(input.id)),

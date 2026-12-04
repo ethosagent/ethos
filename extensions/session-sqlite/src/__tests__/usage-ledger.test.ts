@@ -133,4 +133,15 @@ describe('SQLiteUsageLedger', () => {
       2,
     );
   });
+  it('rowsByKind: one kind, rows with ts in [from, to], cost as costUsd, sourceRef kept', () => {
+    ledger.record(row({ kind: 'goal_judge', sourceRef: 'g1', estimatedCostUsd: 0.25 }));
+    ledger.record(row({ kind: 'goal_judge', sourceRef: 'g2', ts: '2026-10-20T10:00:00.000Z' }));
+    ledger.record(row({ kind: 'memory_capture', sourceRef: 'g1' }));
+    ledger.record(row({ kind: 'goal_judge' }));
+    const from = Date.parse('2026-10-19T00:00:00.000Z');
+    const to = Date.parse('2026-10-19T23:59:59.000Z');
+    expect(ledger.rowsByKind('goal_judge', from, to)).toEqual([
+      { sourceRef: 'g1', costUsd: 0.25, kind: 'goal_judge' },
+    ]);
+  });
 });

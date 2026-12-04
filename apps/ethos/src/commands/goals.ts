@@ -1,5 +1,5 @@
 import { EthosError } from '@ethosagent/types';
-import { ReviewServiceError, readReview } from '@ethosagent/wiring';
+import { ReviewServiceError, readReview, type VerifierMetrics } from '@ethosagent/wiring';
 import { splitJson } from '../json-output';
 import {
   approveShownDraft,
@@ -18,6 +18,7 @@ import {
   formatEvidence,
   readEvidenceText,
 } from '../lib/goal-evidence-cli';
+import { formatMetrics } from '../lib/goal-metrics-cli';
 import {
   formatReview,
   type GoalReviewReader,
@@ -31,14 +32,15 @@ import {
 // ethos goals reject <id> [--unverified] [--reason <text>]
 // ethos goals review <id> [accept|reject|retry] [--note <text>]
 // ethos goals reopen <id> --reason <text>
-// ethos goals evidence <id> [<evidence id | sha256 prefix>]       (all take --json)
+// ethos goals evidence <id> [<evidence id | sha256 prefix>]
+// ethos goals metrics [--since <days, default 30>]               (all take --json)
 //
 // Exit codes: 0 ok, 1 usage or not found, 2 conflict (the checks moved: stale), 3 forbidden (tier),
 // 4 weak spec without --ack-weak. The mapping is `goalChecksExitCode` (lib/goal-checks.ts); pinned by
 // __tests__/goals-command.test.ts "approve exit codes". The decision is `GoalReviewService`, injected.
 
 const USAGE =
-  'Usage: ethos goals (checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>] | reopen <id> --reason <text> | evidence <id> [<evidence id or sha256 prefix>])';
+  'Usage: ethos goals (checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>] | reopen <id> --reason <text> | evidence <id> [<evidence id or sha256 prefix>] | metrics [--since <days>])';
 
 const usageError = (cause: string): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE });
@@ -50,6 +52,8 @@ export interface GoalsCommandDeps {
   dockerAvailable: () => Promise<boolean>;
   /** Evidence bytes (`EvidenceStore.read`); absent: `evidence <id> <sha>` says it is not available. */
   evidence?: EvidenceBytesReader;
+  /** Verification metrics for a window in epoch ms (`LoopGoals.metrics`); absent: `metrics` is NOT_CONFIGURED. */
+  metrics?: (window: { since: number; until: number }) => Promise<VerifierMetrics>;
   /** Ids of checks that already pass on the untouched workspace; D4 supplies it. */
   alreadyPassing?: (goalId: string) => readonly string[];
   /**
@@ -174,6 +178,30 @@ async function runEvidence(
   return 0;
 }
 
+/** `metrics [--since <days>]`: the same aggregates as the web strip (`goals.metrics`). */
+async function runMetrics(
+  rest: readonly string[],
+  json: boolean,
+  d: GoalsCommandDeps,
+): Promise<number> {
+  const days = Number(flagValue(rest, '--since') ?? '30');
+  if (!Number.isInteger(days) || days < 1 || days > 3650) {
+    throw usageError('--since must be a whole number of days from 1 to 3650');
+  }
+  if (!d.metrics) {
+    throw new EthosError({
+      code: 'NOT_CONFIGURED',
+      cause: 'Goal metrics are not available: this host composed no goal store.',
+      action: 'Run `ethos goals metrics` from a host with goals enabled.',
+    });
+  }
+  const until = Date.now();
+  const metrics = await d.metrics({ since: until - days * 86_400_000, until });
+  if (json) d.out(JSON.stringify({ ok: true, metrics }));
+  else for (const l of formatMetrics(metrics)) d.out(l);
+  return 0;
+}
+
 /** Run one subcommand and return its exit code. Bad input throws `EthosError`; a review refusal is an exit code. */
 export async function runGoalsCommand(
   argv: readonly string[],
@@ -182,10 +210,11 @@ export async function runGoalsCommand(
   const { json, args } = splitJson(argv);
   const [sub, goalId] = args;
   if (!sub) throw usageError('missing subcommand');
-  const SUBS = ['checks', 'approve', 'reject', 'review', 'reopen', 'evidence'];
+  const SUBS = ['checks', 'approve', 'reject', 'review', 'reopen', 'evidence', 'metrics'];
   if (!SUBS.includes(sub)) {
     throw usageError(`unknown subcommand "${sub}"`);
   }
+  if (sub === 'metrics') return await runMetrics(args.slice(1), json, d);
   if (!goalId || goalId.startsWith('--')) throw usageError('missing goal id');
   const rest = args.slice(2);
   try {

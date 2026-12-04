@@ -35,6 +35,8 @@ export type { ListingChange, ManifestEntry } from './manifest-listing';
 export { compareListings, parseListing, serializeListing } from './manifest-listing';
 export type { MatchResult } from './matcher';
 export { evaluateMatcher, jsonPathGet } from './matcher';
+export type { Percentiles, UsageRow, VerifierMetrics } from './metrics';
+export { computeVerifierMetrics, MAX_GOALS } from './metrics';
 export type { JudgeInput, JudgePanel, JudgeSlot } from './panel';
 export { createJudgePanel } from './panel';
 export type { ReviewView } from './review-decide';

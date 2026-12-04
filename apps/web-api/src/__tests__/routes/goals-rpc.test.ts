@@ -359,4 +359,61 @@ describe('goals RPC', () => {
       ).toBe('bad_state');
     });
   });
+
+  describe('metrics over the wire', () => {
+    const wire = {
+      window: { since: '2026-03-01T00:00:00.000Z', until: '2026-03-31T00:00:00.000Z' },
+      completed: 2,
+      completedByLevel: {
+        verified: 1,
+        verified_host: 0,
+        human: 0,
+        unverified: 0,
+        legacy: 0,
+        pre_verifier: 1,
+      },
+      falseDone: 0,
+      falseDoneRate: 0,
+      falseDoneRateByLevel: { verified: 0 },
+      goalsWithExecutableCheck: 1,
+      eligibleGoals: 2,
+      executableCheckShare: 0.5,
+      reviewMinutes: { count: 0, p50: null, p90: null },
+      approvalMinutes: { count: 1, p50: 4, p90: 4 },
+      contestedRate: 0,
+      weakSpecShare: 0,
+      testInfraFlagRate: 0,
+      lockViolations: 0,
+      verifySpendUsd: 0.5,
+    };
+
+    it('asks the backend for sinceDays (default 30) ending now and returns its answer', async () => {
+      const metrics = vi.fn(async () => wire);
+      const call = await boot({
+        store: new InMemoryGoalStore(),
+        executor: recordingExecutor({ canExecute: true }),
+        metrics,
+      });
+      const before = Date.now();
+      const res = await call('metrics', { sinceDays: 7 });
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { json: unknown }).json).toEqual(wire);
+      const arg = metrics.mock.calls[0] as unknown as [{ since: number; until: number }];
+      expect(arg[0].until).toBeGreaterThanOrEqual(before);
+      expect(arg[0].until - arg[0].since).toBe(7 * 86_400_000);
+      await call('metrics', {});
+      const dflt = metrics.mock.calls[1] as unknown as [{ since: number; until: number }];
+      expect(dflt[0].until - dflt[0].since).toBe(30 * 86_400_000);
+    });
+
+    it('is 503 NOT_CONFIGURED when the backend composes no metrics', async () => {
+      const call = await boot({
+        store: new InMemoryGoalStore(),
+        executor: recordingExecutor({ canExecute: true }),
+      });
+      const res = await call('metrics', {});
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as { json: { code: string } }).json.code).toBe('NOT_CONFIGURED');
+    });
+  });
 });

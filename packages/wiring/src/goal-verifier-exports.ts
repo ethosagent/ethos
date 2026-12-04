@@ -1,7 +1,12 @@
 // The approval-side surface of `@ethosagent/goal-verifier` that apps (web-api, ethos) use. Apps reach
 // extensions only through wiring (archcheck l5-apps-through-wiring), so they import these from
 // `@ethosagent/wiring`; nothing here adds behaviour.
-export type { ApproveDraftInput, ReviewErrorCode, ReviewView } from '@ethosagent/goal-verifier';
+export type {
+  ApproveDraftInput,
+  ReviewErrorCode,
+  ReviewView,
+  VerifierMetrics,
+} from '@ethosagent/goal-verifier';
 export {
   approvalWarnings,
   canonicalJson,

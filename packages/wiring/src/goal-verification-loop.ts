@@ -6,7 +6,11 @@
 import { resolveGoalVerifier } from '@ethosagent/config';
 import type { GoalRunner } from '@ethosagent/goal-runner';
 import type { SQLiteGoalStore } from '@ethosagent/goal-store';
-import type { GoalReviewService } from '@ethosagent/goal-verifier';
+import {
+  computeVerifierMetrics,
+  type GoalReviewService,
+  type VerifierMetrics,
+} from '@ethosagent/goal-verifier';
 import type { GoalStore, GoalVerificationStore, SecretsResolver } from '@ethosagent/types';
 import type { BuildAgentLoopDeps } from './build-agent-loop';
 import { createGoalHistory, type GoalHistory } from './goal-history';
@@ -68,6 +72,11 @@ export interface LoopGoals {
    * (evidence list, evidence read, reopen), kept so turning the verifier off does not hide history (P29).
    */
   history?: GoalHistory;
+  /**
+   * Read-only verification metrics for `[since, until]` (epoch ms). Composed whatever the verifier mode, because
+   * the false-done rate must stay readable for past goals (P29). Pinned by goal-verification-wiring.test.ts "F2".
+   */
+  metrics(window: { since: number; until: number }): Promise<VerifierMetrics>;
 }
 
 export interface LoopGoalVerificationInput {
@@ -138,6 +147,14 @@ export async function composeLoopGoalVerification(
     goalsResult: (executor) => ({
       store: i.goalStore,
       executor,
+      metrics: (w) =>
+        computeVerifierMetrics({
+          store: i.goalStore,
+          usage: async (from, to) =>
+            deps.infra.sessionCompose.usageLedger.rowsByKind('goal_judge', from, to),
+          since: w.since,
+          until: w.until,
+        }),
       ...(verification
         ? {
             verification: i.goalStore,
