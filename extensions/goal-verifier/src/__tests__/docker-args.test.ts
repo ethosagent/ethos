@@ -8,6 +8,9 @@ import {
   checkContainerName,
   cliEnv,
   DockerCheckSandbox,
+  FREEZE_SCRIPT,
+  FREEZE_UNSETTLED,
+  freezeExecArgs,
   gitDisplayScript,
   PRELUDE_NOSPACE,
   SNAPSHOT_PRELUDE,
@@ -250,6 +253,7 @@ describe('DockerCheckSandbox limits are validated at construction', () => {
     'preludeTimeoutMs',
     'cpTimeoutMs',
     'utilityTimeoutMs',
+    'junitBytes',
   ] as const;
   it.each(keys)('%s rejects zero, negative, fractional and non-finite values', (k) => {
     for (const v of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
@@ -263,6 +267,19 @@ describe('DockerCheckSandbox limits are validated at construction', () => {
         new RegExp(k),
       );
       expect(() => new DockerCheckSandbox({ ...base, limits: { [k]: 2 ** 31 - 1 } })).not.toThrow();
+    },
+  );
+  it.each(['listingBytes', 'fileBytes', 'junitBytes'] as const)(
+    '%s above Number.MAX_SAFE_INTEGER (find cannot parse 1e21) is refused (Q5)',
+    (k) => {
+      for (const v of [1e21, Number.MAX_SAFE_INTEGER + 2, 2 ** 60]) {
+        expect(() => new DockerCheckSandbox({ ...base, limits: { [k]: v } })).toThrow(
+          new RegExp(k),
+        );
+      }
+      expect(
+        () => new DockerCheckSandbox({ ...base, limits: { [k]: Number.MAX_SAFE_INTEGER } }),
+      ).not.toThrow();
     },
   );
   it('ordinary limits are accepted', () => {
@@ -325,5 +342,20 @@ describe('cliEnv (M6c: only the docker CLI base env of the host reaches docker)'
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe('the freeze exec (P19 amendment: stop every check process before outputs are read)', () => {
+  it('runs as the check uid under env -i, never root', () => {
+    const args = freezeExecArgs('c1', 1000, 2000);
+    expect(args.slice(0, 4)).toEqual(['exec', '-u', '1000:2000', 'c1']);
+    expect(args.slice(4, 8)).toEqual(['env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'bash']);
+    expect(args.slice(-2)).toEqual(['-c', FREEZE_SCRIPT]);
+  });
+  it('kills every process of the uid, waits until none is left, and reports exit 97 otherwise', () => {
+    expect(FREEZE_SCRIPT).toContain('kill -KILL -1');
+    expect(FREEZE_SCRIPT).toContain('/proc/');
+    expect(FREEZE_SCRIPT).toContain(`exit ${FREEZE_UNSETTLED}`);
+    expect(FREEZE_UNSETTLED).toBe(97);
   });
 });

@@ -44,6 +44,15 @@ describe('manifest listing', () => {
     ]);
   });
 
+  it('an EMPTY current listing is a real state: every baseline path is deleted (Q1)', () => {
+    const base = serializeListing([e('a'), e('d', { type: 'd' })]);
+    expect(compareListings(base, '')).toEqual([
+      { kind: 'D', path: 'a' },
+      { kind: 'D', path: 'd' },
+    ]);
+    expect(() => compareListings(base, 'garbage')).toThrow(/malformed/);
+  });
+
   it('an empty or malformed baseline throws, never "no changes"', () => {
     const now = serializeListing([e('a')]);
     expect(() => compareListings('', now)).toThrow(/baseline/);

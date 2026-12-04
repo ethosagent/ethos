@@ -79,6 +79,19 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
     image,
     ethosHome,
   });
+  /** junit cap of 1 MiB, so the oversize cases do not write 8 MiB reports. */
+  const smallJunit = new DockerCheckSandbox({
+    storage,
+    stagingRoot,
+    memoryMb: 256,
+    diskMb: 0,
+    uid: info.uid,
+    gid: info.gid,
+    logger,
+    image,
+    ethosHome,
+    limits: { junitBytes: 1024 * 1024 },
+  });
   const signal = new AbortController().signal;
   let seq = 0;
 
@@ -439,7 +452,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       expect(ok).toMatchObject({ junit: xml, junitCause: null });
       const notWanted = await sandbox.run(plan(ws, { run: 'true', wantJUnit: false }), signal);
       expect(notWanted.junitCause).toBeNull();
-      const big = await sandbox.run(
+      const big = await smallJunit.run(
         plan(ws, {
           run: 'head -c 2097152 /dev/zero | tr "\\0" a > /out/junit.xml',
           wantJUnit: true,
@@ -490,9 +503,9 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       expect(r === 'HUNG' ? 0 : r.exitCode).toBe(1);
     }, 60_000);
 
-    it('junit over the 1 MiB cap is null; a normal one is returned', async () => {
+    it('junit over the cap is null with cause limit; a normal one is returned (limits.junitBytes)', async () => {
       const ws = await workspace({});
-      const big = await sandbox.run(
+      const big = await smallJunit.run(
         plan(ws, {
           run: 'head -c 1048577 /dev/zero | tr "\\0" a > /out/junit.xml',
           wantJUnit: true,
@@ -501,7 +514,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       );
       expect(big.junit).toBeNull();
       expect(big.junitCause).toBe('limit');
-      const ok = await sandbox.run(
+      const ok = await smallJunit.run(
         plan(ws, {
           run: 'head -c 1048576 /dev/zero | tr "\\0" a > /out/junit.xml',
           wantJUnit: true,
@@ -509,6 +522,73 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
         signal,
       );
       expect(ok.junit?.length).toBe(1048576);
+    });
+
+    it('the default junit cap is 8 MiB: 8 MiB is returned, 8 MiB + 1 is limit', async () => {
+      const ws = await workspace({});
+      const ok = await sandbox.run(
+        plan(ws, {
+          run: 'head -c 8388608 /dev/zero | tr "\\0" a > /out/junit.xml',
+          wantJUnit: true,
+        }),
+        signal,
+      );
+      expect(ok.junit?.length).toBe(8388608);
+      const big = await sandbox.run(
+        plan(ws, {
+          run: 'head -c 8388609 /dev/zero | tr "\\0" a > /out/junit.xml',
+          wantJUnit: true,
+        }),
+        signal,
+      );
+      expect(big).toMatchObject({ junit: null, junitCause: 'limit' });
+    }, 120_000);
+
+    it('Q2d: a watcher that creates the report when a new exec appears never yields infra (4 of 4)', async () => {
+      const ws = await workspace({ 'a.txt': 'a' });
+      const watcher =
+        'P=$1; while [ -d /proc/$P ]; do :; done; set -- /proc/[0-9]*; n0=$#; while :; do set -- /proc/[0-9]*; if [ $# -gt $n0 ]; then printf "<x/>" > /out/junit.xml; exit; fi; done';
+      for (let k = 0; k < 4; k++) {
+        const r = await sandbox.run(
+          plan(ws, {
+            wantJUnit: true,
+            run: `setsid nohup bash -c '${watcher}' _ $$ </dev/null >/dev/null 2>&1 & sleep 0.3; exit 0`,
+          }),
+          signal,
+        );
+        // The watcher may win (it writes a regular report before the freeze lands: the cp then reads that
+        // one frozen file, which is just a worker-written report, P27) or lose (nothing left, workspace).
+        // What it can no longer do is make cp fail and the probe then see a file: infra.
+        expect(r.junitCause).not.toBe('infra');
+        expect(r.junit === '<x/>' || r.junitCause === 'workspace').toBe(true);
+      }
+    }, 120_000);
+
+    it('a blind toggler of the report is frozen with the rest: never infra', async () => {
+      const ws = await workspace({ 'a.txt': 'a' });
+      for (let k = 0; k < 6; k++) {
+        const r = await sandbox.run(
+          plan(ws, {
+            wantJUnit: true,
+            run: `setsid nohup bash -c 'while :; do printf "<x/>" > /out/j.tmp; mv -f /out/j.tmp /out/junit.xml; sleep 0.05; rm -f /out/junit.xml; sleep 0.05; done' </dev/null >/dev/null 2>&1 & exit 0`,
+          }),
+          signal,
+        );
+        expect(r.junitCause === 'workspace' || r.junit !== null).toBe(true);
+        expect(r.junitCause).not.toBe('infra');
+      }
+    }, 120_000);
+
+    it('a detached writer that outlives the check cannot touch the report after the freeze', async () => {
+      const ws = await workspace({ 'a.txt': 'a' });
+      const r = await sandbox.run(
+        plan(ws, {
+          wantJUnit: true,
+          run: `setsid nohup bash -c 'sleep 1; printf "<late/>" > /out/junit.xml' </dev/null >/dev/null 2>&1 & exit 0`,
+        }),
+        signal,
+      );
+      expect(r).toMatchObject({ junit: null, junitCause: 'workspace' });
     });
 
     it('a check that forges the old marker and exits 97/98 is a normal failure', async () => {
@@ -877,7 +957,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       error: () => {},
       child: () => recording,
     };
-    const make = (limits?: { cpTimeoutMs?: number }) =>
+    const make = (limits?: { cpTimeoutMs?: number; junitBytes?: number }) =>
       new DockerCheckSandbox({
         storage,
         stagingRoot,
@@ -894,7 +974,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
     it('a junit far over the cap is cut off by the cp byte limit, before the tar size check', async () => {
       reasons.length = 0;
       const ws = await workspace({});
-      const r = await make().run(
+      const r = await make({ junitBytes: 1024 * 1024 }).run(
         plan(ws, {
           run: 'head -c 3000000 /dev/zero | tr "\\0" a > /out/junit.xml',
           wantJUnit: true,
@@ -971,9 +1051,25 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
       expect(d.text).toContain('D a.txt');
     });
 
-    it('an empty baseline workspace is refused with cause infra (our own data)', async () => {
+    it('an empty workspace is a valid manifest (the sha of the empty listing), not an error (Q1)', async () => {
       const ws = await workspace({});
-      expect(causeOf(await fail(sandbox.manifest(ws, signal)))).toBe('infra');
+      const m = await sandbox.manifest(ws, signal);
+      expect(m.listing).toBe('');
+      expect(m.sha256).toBe(sha256Hex(''));
+    });
+
+    it('Q1: a worker that empties its live tree still gets a manifest, and diff reports everything deleted', async () => {
+      const ws = await workspace({ 'a.txt': 'x', 'd/b.txt': 'y' });
+      const base = await sandbox.manifest(ws, signal);
+      await sh(ws, 'rm -rf ./* ./.[!.]*');
+      const now = await sandbox.manifest(ws, signal);
+      expect(now.listing).toBe('');
+      expect(now.sha256).not.toBe(base.sha256);
+      const d = await sandbox.diff(
+        { workspaceHostPath: ws, gitHead: null, baselineManifest: base.listing },
+        signal,
+      );
+      expect(d.changedPaths).toEqual(['a.txt', 'd', 'd/b.txt']);
     });
 
     it('a malformed baseline throws SandboxInspectionError with cause infra', async () => {
@@ -1002,7 +1098,7 @@ describe.skipIf(!dockerAvailable || !image)('DockerCheckSandbox (docker-gated)',
         ),
       );
       expect(causeOf(d)).toBe('workspace');
-    });
+    }, 120_000);
 
     it('limits.fileBytes sets the per-file bound', async () => {
       const ws = await workspace({ 'small.txt': '12345' });

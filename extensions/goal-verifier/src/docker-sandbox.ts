@@ -19,7 +19,6 @@ import {
   compareListings,
   type ListingChange,
   type ManifestEntry,
-  parseListing,
   serializeListing,
 } from './manifest-listing';
 import type {
@@ -34,7 +33,8 @@ import { readSingleRegularFile, tarReadLimit } from './tar';
 
 /** Per-container stdout+stderr ceiling (decisions D1: captured bytes are capped at 1 MiB). */
 const OUTPUT_CEILING = 1024 * 1024;
-const JUNIT_MAX_BYTES = 1024 * 1024;
+/** Default cap of `/out/junit.xml` (`limits.junitBytes`); over it the cause is 'limit'. */
+const JUNIT_MAX_BYTES = 8 * 1024 * 1024;
 const DIFF_TEXT_CAP = 256 * 1024;
 const UTILITY_TIMEOUT_MS = 120_000;
 /** Apparent size (bytes) above which one file makes the listing fail with cause 'workspace'. */
@@ -124,6 +124,59 @@ export function setupExecArgs(name: string, script: string, asRoot: boolean): st
     'bash',
     '-c',
     script,
+  ];
+}
+/**
+ * Freeze (P19 amendment): run as the CHECK uid by `docker exec`, after the check exec returned and
+ * before any output read. `kill -KILL -1` signals every process of that uid except itself (and
+ * PID 1, which ignores signals from inside its namespace); the loop then scans /proc until no live
+ * (non-zombie) process of the uid remains, so nothing the check started can still write `/out`.
+ * Exit 0 settled; 97 still not settled after 50 rounds (a worker that keeps spawning). Builtins
+ * only, no stderr or file name is read. `docker pause` was rejected: cp works on a paused
+ * container but the exit-code probe (an exec) does not.
+ */
+export const FREEZE_UNSETTLED = 97;
+export const FREEZE_SCRIPT = `uid=$(id -u)
+i=0
+while [ "$i" -lt 50 ]; do
+  kill -KILL -1 2>/dev/null
+  left=0
+  for d in /proc/[0-9]*; do
+    p=\${d#/proc/}
+    [ "$p" = 1 ] && continue
+    [ "$p" = "$$" ] && continue
+    st=
+    ru=
+    { while IFS= read -r l; do
+      case "$l" in
+        State:*) st=\${l#State:} ;;
+        Uid:*) ru=\${l#Uid:} ;;
+      esac
+    done < "$d/status"; } 2>/dev/null
+    set -- $st
+    [ "\${1:-}" = Z ] && continue
+    set -- $ru
+    [ "\${1:-}" = "$uid" ] && left=1
+  done
+  [ "$left" = 0 ] && exit 0
+  sleep 0.05
+  i=$((i + 1))
+done
+exit ${FREEZE_UNSETTLED}
+`;
+/** `docker exec` argv of the freeze: the check's uid:gid (never root: root without CAP_KILL cannot signal it). */
+export function freezeExecArgs(name: string, uid: number, gid: number): string[] {
+  return [
+    'exec',
+    '-u',
+    `${uid}:${gid}`,
+    name,
+    'env',
+    '-i',
+    `PATH=${SETUP_PATH}`,
+    'bash',
+    '-c',
+    FREEZE_SCRIPT,
   ];
 }
 /**
@@ -340,8 +393,10 @@ export interface DockerCheckSandboxDeps {
     utilityTimeoutMs?: number;
     /** Time allowed for the prelude (copy of /src into /work). Default 300 s. */
     preludeTimeoutMs?: number;
-    /** Time allowed for `docker cp` of the junit report. Default 30 s. */
+    /** Time allowed for `docker cp` of the junit report and for the exit-code probe after a failed cp. Default 30 s. */
     cpTimeoutMs?: number;
+    /** Largest `/out/junit.xml` read back; a larger one is junitCause 'limit'. Default 8 MiB. */
+    junitBytes?: number;
   };
 }
 
@@ -349,10 +404,9 @@ function validateLimits(limits: NonNullable<DockerCheckSandboxDeps['limits']> | 
   for (const [k, v] of Object.entries(limits ?? {})) {
     if (v === undefined) continue;
     const timeout = k.endsWith('TimeoutMs');
-    if (!Number.isInteger(v) || v <= 0 || (timeout && v > MAX_TIMEOUT_MS)) {
-      throw new Error(
-        `DockerCheckSandbox limits.${k} must be a positive integer${timeout ? ` <= ${MAX_TIMEOUT_MS}` : ''}`,
-      );
+    const max = timeout ? MAX_TIMEOUT_MS : Number.MAX_SAFE_INTEGER;
+    if (!Number.isInteger(v) || v <= 0 || v > max) {
+      throw new Error(`DockerCheckSandbox limits.${k} must be a positive integer <= ${max}`);
     }
   }
 }
@@ -362,6 +416,7 @@ function validateLimits(limits: NonNullable<DockerCheckSandboxDeps['limits']> | 
  * PID 1, hardened flags from execution-docker's buildKeepAliveArgs) -> `docker start` ->
  * `docker exec` prelude (copies /src to /work, overlays /locked, R13 stability check; its exit
  * code decides setup failure) -> `docker exec` check (its exit code is the result) ->
+ * freeze (`docker exec` as the check uid: `kill -KILL -1` until /proc shows none left) ->
  * `docker cp` the junit out as a tar stream -> `docker rm -f`. The only process spawn in this
  * package is `docker` (this file).
  *
@@ -386,6 +441,11 @@ function validateLimits(limits: NonNullable<DockerCheckSandboxDeps['limits']> | 
  *   docker-args.test.ts (`causeForPrelude`).
  * - A file larger than `limits.fileBytes` (apparent size, sparse files included) makes the listing
  *   exit LISTING_TOO_LARGE -> 'workspace', so a 64 GiB sparse file is a fail, not a slow listing.
+ * - Outputs are read on a frozen container (P19 amendment): after the check exec returns, `freeze`
+ *   kills every process of the check uid (FREEZE_SCRIPT, verified against /proc) before `docker cp`
+ *   and the exit-code probe, so no detached child can steer `junitCause` between the two reads.
+ *   Pinned by the Q2d watcher and blind-toggler ITs (docker-sandbox.it.test.ts) and by the exec order
+ *   in docker-sandbox-fake.test.ts.
  * - Env reaches the container by name (`-e NAME`), the docker CLI sees only a minimal base env
  *   plus declared names, DOCKER_* and friends are refused (`assertEnvNames`, `cliEnv`).
  * - changedPaths are git-independent (`manifest`/`diff` over a content-hash listing of every
@@ -394,6 +454,12 @@ function validateLimits(limits: NonNullable<DockerCheckSandboxDeps['limits']> | 
  *   random suffix (`checkContainerName`, `newStagingDir`).
  *
  * Limitations (no enforcer, stated as such):
+ * - A worker can force junitCause 'limit' at will: write more than `limits.junitBytes` (default
+ *   8 MiB) to /out/junit.xml, keep spawning so the freeze cannot settle (exit 97), or kill the
+ *   freezer (137). D3 judges a non-zero exit first (P25 amendment 2), so 'limit' only turns an
+ *   exit-0 run into review (unverifiable), never into a pass. Raising `junitBytes` does not cure it.
+ * - `manifest()` accepts an empty tree; a goal locked on an EMPTY workspace never captures a baseline
+ *   (verifier.ts `captureBaseline` refuses it), so verifying it is unverifiable.
  * - A worker can still force cause 'limit' (unverifiable, never a pass) with a tree that is merely
  *   huge: millions of small files or many large files under `limits.fileBytes` exhaust the prelude,
  *   listing or disk limits. Raising `limits` does not cure it; D4 must treat repeated 'limit' on a
@@ -529,10 +595,13 @@ export class DockerCheckSandbox implements CheckSandbox {
           false,
         );
         if (o.spawnError !== null) return fail(o.spawnError, 'infra');
-        const j =
-          plan.wantJUnit && !o.timedOut
-            ? await this.readJUnit(name, signal)
-            : { junit: null, cause: null };
+        let j: { junit: string | null; cause: SetupCause | null } = { junit: null, cause: null };
+        if (plan.wantJUnit && !o.timedOut) {
+          // Every process the check started is stopped BEFORE any output read (P19 amendment), so the
+          // cp and the probe see one frozen state the worker can no longer steer.
+          const frozen = await this.freeze(name, signal);
+          j = frozen === null ? await this.readJUnit(name, signal) : { junit: null, cause: frozen };
+        }
         return {
           exitCode: o.exitCode,
           timedOut: o.timedOut,
@@ -560,10 +629,8 @@ export class DockerCheckSandbox implements CheckSandbox {
 
   async manifest(workspaceHostPath: string, signal: AbortSignal): Promise<WorkspaceManifest> {
     const { listing, head } = await this.listWorkspace(workspaceHostPath, signal, true);
-    // A baseline must exist to be compared with; an empty tree is our own data, not the worker's.
-    if (listing === '') {
-      throw new SandboxInspectionError('workspace is empty: nothing to list', 'infra');
-    }
+    // An empty tree is a valid manifest (sha of ''): the worker's live tree can be emptied (Q1). Only
+    // the baseline step refuses an empty baseline (verifier.ts captureBaseline).
     return {
       sha256: sha256Hex(listing),
       gitHead: head !== null && GIT_SHA_RE.test(head) ? head : null,
@@ -581,11 +648,8 @@ export class DockerCheckSandbox implements CheckSandbox {
     let changes: ListingChange[];
     try {
       // An EMPTY current tree is a real worker state (`rm -rf *`): every baseline path is deleted.
-      // Only an empty or malformed BASELINE throws (parseListing).
-      changes =
-        listing === ''
-          ? parseListing(i.baselineManifest).map((e) => ({ kind: 'D' as const, path: e.path }))
-          : compareListings(i.baselineManifest, listing);
+      // Only an empty or malformed BASELINE throws (compareListings).
+      changes = compareListings(i.baselineManifest, listing);
     } catch (err) {
       throw new SandboxInspectionError(errMsg(err), 'infra');
     }
@@ -723,7 +787,29 @@ done`;
   }
 
   /**
-   * `docker cp <ctr>:/out/junit.xml -`, parsed by tar.ts: one regular file <= 1 MiB, else null.
+   * Stops every process of the check uid (FREEZE_SCRIPT), up to 3 attempts. Returns null when
+   * settled, else the junit cause from our own exit codes only (P26): the script's 97 (the worker
+   * keeps spawning) or 137 (a worker process killed the freezer) is 'limit', anything else (docker
+   * failed, timed out) 'infra'. A worker can therefore force 'limit', never a pass (rule-12
+   * limitation in the class header).
+   */
+  private async freeze(name: string, signal: AbortSignal): Promise<SetupCause | null> {
+    let cause: SetupCause = 'infra';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await this.cli(freezeExecArgs(name, this.deps.uid, this.deps.gid), {
+        timeoutMs: CLI_TIMEOUT_MS,
+        signal,
+      });
+      if (!r.timedOut && r.spawnError === null && r.exitCode === 0) return null;
+      cause =
+        !r.timedOut && (r.exitCode === FREEZE_UNSETTLED || r.exitCode === 137) ? 'limit' : 'infra';
+    }
+    this.deps.logger.debug('goal-verifier: could not freeze the check processes', { cause });
+    return cause;
+  }
+
+  /**
+   * `docker cp <ctr>:/out/junit.xml -`, parsed by tar.ts: one regular file <= `limits.junitBytes`, else null.
    * The daemon resolves the path inside the container; a planted symlink/FIFO/directory arrives
    * as a refused tar entry. Bounded by a byte cap, CP_TIMEOUT_MS and the abort signal.
    */
@@ -732,7 +818,8 @@ done`;
     signal: AbortSignal,
   ): Promise<{ junit: string | null; cause: SetupCause | null }> {
     const none = (cause: SetupCause) => ({ junit: null, cause });
-    const limit = tarReadLimit(JUNIT_MAX_BYTES);
+    const maxBytes = this.deps.limits?.junitBytes ?? JUNIT_MAX_BYTES;
+    const limit = tarReadLimit(maxBytes);
     const chunks: Buffer[] = [];
     let total = 0;
     let over = false;
@@ -779,7 +866,7 @@ done`;
       });
       return none(await this.junitProblemCause(name, signal));
     }
-    const r = readSingleRegularFile(Buffer.concat(chunks), 'junit.xml', JUNIT_MAX_BYTES);
+    const r = readSingleRegularFile(Buffer.concat(chunks), 'junit.xml', maxBytes);
     if (!r.ok) {
       this.deps.logger.debug('goal-verifier: junit.xml refused', { reason: r.reason });
       // The tar entry type is the daemon's own report of what the check left at the path.
@@ -798,7 +885,7 @@ done`;
   private async junitProblemCause(name: string, signal: AbortSignal): Promise<SetupCause> {
     const probe = await this.cli(
       setupExecArgs(name, `[ -f ${OUT_DIR}/junit.xml ] && [ ! -L ${OUT_DIR}/junit.xml ]`, false),
-      { timeoutMs: CLI_TIMEOUT_MS, signal },
+      { timeoutMs: this.deps.limits?.cpTimeoutMs ?? CP_TIMEOUT_MS, signal },
     );
     if (probe.timedOut || probe.spawnError !== null) return 'infra';
     if (probe.exitCode === 1) return 'workspace';

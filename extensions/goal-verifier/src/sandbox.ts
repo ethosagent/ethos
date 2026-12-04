@@ -52,15 +52,17 @@ export interface CheckRunResult {
   /** Set on BOTH streams when the 1 MiB ceiling killed the container: either stream may be incomplete. */
   stdoutTruncated: boolean;
   stderrTruncated: boolean;
-  /** Raw `/out/junit.xml` (<= 1 MiB, read as a single regular file out of `docker cp`) or null. Never parsed here; parseJUnit's `{error}` must map to unverifiable. */
+  /** Raw `/out/junit.xml` (<= `limits.junitBytes`, default 8 MiB, read as a single regular file out of `docker cp`) or null. Never parsed here; parseJUnit's `{error}` must map to unverifiable. */
   junit: string | null;
   durationMs: number;
   /**
    * Why `junit` is null although the caller asked for it and the check ran to completion (P25, P26):
    * 'workspace' = the check left nothing, or a symlink/FIFO/directory, at `/out/junit.xml`; 'limit'
-   * = the report is over the 1 MiB cap; 'infra' = `docker cp` timed out or failed on a regular
-   * file. Decided from our own `docker cp` result, the tar entry type and an exit-code probe in
-   * the container, never from text the worker wrote. null when junit was returned, not wanted, or
+   * = the report is over `limits.junitBytes` (default 8 MiB), or the check processes could not be
+   * stopped before reading (worker-forcible: review, never a pass, rule-12 limitation in
+   * docker-sandbox.ts); 'infra' = `docker cp` timed out or failed on a regular file. Decided on a
+   * container whose check processes were stopped first, from our own `docker cp` result, the tar
+   * entry type and exit codes, never from text the worker wrote. null when junit was returned, not wanted, or
    * the check timed out (it is not read then).
    */
   junitCause: SetupCause | null;

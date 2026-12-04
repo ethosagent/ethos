@@ -12,7 +12,7 @@ import { sha256Hex } from '../canonical';
 import { SandboxInspectionError } from '../docker-sandbox';
 import { EvidenceStore } from '../evidence-store';
 import { buildLockPayload } from '../lock';
-import { serializeListing } from '../manifest-listing';
+import { parseListing, serializeListing } from '../manifest-listing';
 import type { JudgeInput, JudgePanel } from '../panel';
 import type { CheckRunPlan, CheckRunResult, CheckSandbox, WorkspaceManifest } from '../sandbox';
 import type { RubricOutcome } from '../verdict';
@@ -456,6 +456,28 @@ describe('createGoalVerifier', () => {
           gitHead: 'a'.repeat(40),
           baselineManifest: LISTING,
         });
+      });
+
+      it('an EMPTY workspace is refused at capture and stores no baseline (Q1: only the baseline refuses)', async () => {
+        sandbox.manifests = [{ sha256: sha256Hex(''), gitHead: null, listing: '' }];
+        const goal = await lockedGoal(spec([STRONG]));
+        await expect(verifier.captureBaseline(goal)).rejects.toThrow(/empty/);
+        expect(store.listEvidence(goal.id).filter((x) => x.kind === 'baseline')).toHaveLength(0);
+      });
+
+      it('a tree emptied before verify is judged on the checks, not demoted by the listing compare (Q1)', async () => {
+        const goal = await baselined(spec([STRONG]));
+        sandbox.manifests = [{ sha256: sha256Hex(''), gitHead: null, listing: '' }];
+        sandbox.manifestCalls = 0;
+        // What the real sandbox's diff reports for an emptied tree: every baseline path deleted.
+        sandbox.diffResult = {
+          text: 'D all\n',
+          changedPaths: parseListing(LISTING).map((e) => e.path),
+          truncated: false,
+        };
+        const r = await verifyOnce(goal);
+        expect(r.decision).toBe('converged');
+        expect(r.perCriterion.find((c) => c.id === 'c1')?.status).toBe('pass');
       });
 
       it('captureBaseline is a no-op for a goal with no lock', async () => {

@@ -65,7 +65,10 @@
 // Limitations (no enforcer):
 //   - The baseline listing is stored raw (path, mode, size and digest of every path, `.git` included) as ONE blob
 //     under the baseline ceiling (`baselineCapBytes`, default 256 MiB, apart from the 32 MiB goal budget). A larger
-//     tree makes `captureBaseline` throw and the runner fails the goal ("Baseline capture failed").
+//     tree makes `captureBaseline` throw and the runner fails the goal ("Baseline capture failed"). So does an EMPTY
+//     workspace at lock time: a goal locked on an empty workspace never captures a baseline (there is nothing to
+//     list), the runner fails it, and a verify without a baseline row is unverifiable. Pinned by "an EMPTY
+//     workspace is refused at capture".
 //   - A worker that changes dependencies, lockfiles, installer or runner config, or any non-metadata package.json key
 //     fails `test_infra_changed` (P27): a goal that adds a dependency cannot verify. Approve it with a check that does
 //     not depend on worker-changed dependencies, or run it unverified.
@@ -322,6 +325,9 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     const signal = new AbortController().signal;
     const ws = deps.workspaceFor(goal.personalityId);
     const m = await sandbox.manifest(ws, signal);
+    // manifest() accepts an empty tree (the worker's live tree can be emptied); a BASELINE cannot be empty,
+    // it is what every later listing is compared with (manifest-listing.ts parseListing).
+    if (m.listing === '') throw new Error('workspace is empty: no baseline can be captured');
 
     // Every package.json (outside node_modules) as the runner read it, parsed now, compared at verify (P22, P27).
     // Written BEFORE the manifest row: the manifest row is the "captured" marker, so a crash between the two

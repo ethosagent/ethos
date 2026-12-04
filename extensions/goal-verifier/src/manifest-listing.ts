@@ -49,10 +49,14 @@ export interface ListingChange {
   path: string;
 }
 
-/** Added, removed, or content/type/mode/size/target changed. Throws when `baseline` is empty. */
+/**
+ * Added, removed, or content/type/mode/size/target changed. Throws when `baseline` is empty or
+ * either side is malformed. An EMPTY `current` is a real worker state (`rm -rf *`): every baseline
+ * path is then deleted.
+ */
 export function compareListings(baseline: string, current: string): ListingChange[] {
   const before = new Map(parseListing(baseline).map((e) => [e.path, e]));
-  const after = new Map(parseListing(current).map((e) => [e.path, e]));
+  const after = new Map((current === '' ? [] : parseListing(current)).map((e) => [e.path, e]));
   const out: ListingChange[] = [];
   for (const [p, e] of after) {
     const old = before.get(p);
