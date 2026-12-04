@@ -72,8 +72,10 @@ function readTag(xml: string, at: number): Tag | null {
     if (q !== '"' && q !== "'") return null;
     const close = xml.indexOf(q, i + 1);
     if (close < 0) return null;
+    const value = xml.slice(i + 1, close);
+    if (value.includes('<')) return null;
     if (attrs.has(key)) return null;
-    attrs.set(key, decode(xml.slice(i + 1, close)));
+    attrs.set(key, decode(value));
     i = close + 1;
   }
 }
@@ -103,9 +105,8 @@ export function parseJUnit(xml: string): JUnitSummary | { error: string } {
       pos = e + term.length;
       return true;
     };
-    /** Walk to the real `</name>`, stepping over CDATA/comments/PIs so their text cannot close it. */
+    /** Walk to the real `</name>`, parsing child tags (quotes honoured) and skipping CDATA/comments/PIs. */
     const skipElement = (name: string): boolean => {
-      const close = `</${name}`;
       for (;;) {
         const at = xml.indexOf('<', pos);
         if (at < 0) return false;
@@ -115,13 +116,11 @@ export function parseJUnit(xml: string): JUnitSummary | { error: string } {
           if (!skipTo('-->', at + 4)) return false;
         } else if (xml.startsWith('<?', at)) {
           if (!skipTo('?>', at + 2)) return false;
-        } else if (xml.startsWith(close, at) && /[\s>]/.test(xml[at + close.length] ?? '')) {
-          const gt = xml.indexOf('>', at + close.length);
-          if (gt < 0) return false;
-          pos = gt + 1;
-          return true;
         } else {
-          pos = at + 1;
+          const child = readTag(xml, at);
+          if (!child) return false;
+          pos = child.end;
+          if (child.closing && child.name === name) return true;
         }
       }
     };

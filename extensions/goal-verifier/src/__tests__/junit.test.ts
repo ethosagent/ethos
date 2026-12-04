@@ -89,18 +89,39 @@ describe('parseJUnit safety', () => {
     }
   });
 
-  it('CDATA or comment inside a skipped element cannot forge a pass', () => {
+  /** The parse must be an error, or contain no passing case with this name; never a pass. */
+  function expectNoForgedPass(xml: string, name: string): void {
+    const r = parseJUnit(xml);
+    if ('error' in r) return;
+    expect(r.cases.filter((c) => c.name === name && c.status === 'pass')).toEqual([]);
+    expect(judgeTestReport(check({ requiredTests: [name] }), r, 0).pass).toBe(false);
+  }
+
+  it('CDATA, comment, PI or quoted attribute inside a skipped element cannot forge a pass', () => {
     const forged = [
       '<testsuite><testcase name="must_pass" classname="c"><system-out><![CDATA[</system-out></testcase>]]></system-out><failure message="boom"/></testcase></testsuite>',
       '<testsuite><testcase name="must_pass" classname="c"><system-out><!-- </system-out></testcase> --></system-out><failure message="boom"/></testcase></testsuite>',
       '<testsuite><testcase name="must_pass" classname="c"><properties><?x </properties></testcase> ?></properties><failure message="boom"/></testcase></testsuite>',
+      '<testsuite><testcase name="m"><properties><property value="</properties></testcase>"/></properties><failure/></testcase></testsuite>',
+      '<testsuite><testcase name="m"><properties><property value=\'</properties></testcase>\'/></properties><failure/></testcase></testsuite>',
     ];
     for (const xml of forged) {
-      const r = parseJUnit(xml);
-      if ('error' in r) continue;
-      expect(r.cases).toEqual([{ name: 'must_pass', classname: 'c', status: 'fail' }]);
-      expect(judgeTestReport(check({ requiredTests: ['must_pass'] }), r, 0).pass).toBe(false);
+      expectNoForgedPass(xml, xml.includes('name="m"') ? 'm' : 'must_pass');
     }
+  });
+
+  it('raw < in an attribute value is an error', () => {
+    expect('error' in parseJUnit('<testcase name="a<b"/>')).toBe(true);
+    expect(
+      'error' in
+        parseJUnit('<testsuite><properties><property value="x<y"/></properties></testsuite>'),
+    ).toBe(true);
+  });
+
+  it('closing tag with junk before > is an error', () => {
+    expect('error' in parseJUnit('<testsuite><system-out>a</system-out junk></testsuite>')).toBe(
+      true,
+    );
   });
 
   it('suite-level CDATA/comment cannot add a forged passing case', () => {
@@ -108,9 +129,7 @@ describe('parseJUnit safety', () => {
       '<testsuite><system-out><![CDATA[</system-out><testcase name="forged"/>]]></system-out></testsuite>',
       '<testsuite><system-out><!-- </system-out><testcase name="forged"/> --></system-out></testsuite>',
     ]) {
-      const r = parseJUnit(xml);
-      if ('error' in r) continue;
-      expect(r.tests).toBe(0);
+      expectNoForgedPass(xml, 'forged');
     }
   });
 
