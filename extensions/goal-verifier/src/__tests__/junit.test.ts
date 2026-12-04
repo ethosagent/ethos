@@ -69,7 +69,10 @@ describe('parseJUnit safety', () => {
   });
 
   it('empty input yields zero tests; malformed markup is an error, not a throw', () => {
-    expect(parsed('').tests).toBe(0);
+    expect('error' in parseJUnit('')).toBe(true);
+    expect('error' in parseJUnit('  \n ')).toBe(true);
+    expect('error' in parseJUnit('<!-- only a comment -->')).toBe(true);
+    expect('error' in parseJUnit('<?xml version="1.0"?>')).toBe(true);
     expect('error' in parseJUnit('no markup at all')).toBe(true);
     expect('error' in parseJUnit('garbage <<<')).toBe(true);
   });
@@ -130,21 +133,29 @@ describe('parseJUnit safety', () => {
         'forged',
       ]);
     }
-    for (const [label, payload] of escapes(
-      'properties',
-      '</properties><testcase name="forged"/>',
-    )) {
-      cases.push([
-        `suite-level properties / ${label}`,
-        `<testsuite><properties>${payload}</properties></testsuite>`,
-        'forged',
-      ]);
+    for (const c of ['properties', 'system-out', 'system-err']) {
+      for (const [label, payload] of escapes(c, `</${c}><testcase name="forged"/>`)) {
+        cases.push([
+          `suite-level ${c} / ${label}`,
+          `<testsuite><${c}>${payload}</${c}></testsuite>`,
+          'forged',
+        ]);
+      }
     }
     cases.push([
       'suite-level properties / nested testcase',
       '<testsuite><properties><testcase name="forged"/></properties></testsuite>',
       'forged',
     ]);
+    for (const [label, xml, name] of [...cases]) {
+      cases.push([
+        `testsuites / ${label}`,
+        xml
+          .replace('<testsuite>', '<testsuites><testsuite>')
+          .replace('</testsuite>', '</testsuite></testsuites>'),
+        name,
+      ]);
+    }
     it.each(cases)('%s never forges a pass', (_label, xml, name) => {
       expectNoForgedPass(xml, name);
     });
@@ -206,6 +217,59 @@ describe('parseJUnit safety', () => {
         '<testsuite><testcase name="a"><wrap><failure/></wrap></testcase></testsuite>',
       );
       expect(s.cases[0]?.status).toBe('pass');
+    });
+  });
+
+  describe('element names', () => {
+    const natural: Array<[string, (n: string) => string]> = [
+      ['testsuites', (n) => `<${n}><testsuite/></${n}>`],
+      ['testsuite', (n) => `<testsuite><${n}/></testsuite>`],
+      [
+        'testcase',
+        (n) => `<testsuite><${n} name="b"><failure/></${n}><testcase name="c"/></testsuite>`,
+      ],
+      ['failure', (n) => `<testsuite><testcase name="m"><${n}/></testcase></testsuite>`],
+      ['error', (n) => `<testsuite><testcase name="m"><${n}/></testcase></testsuite>`],
+      ['skipped', (n) => `<testsuite><testcase name="m"><${n}/></testcase></testsuite>`],
+      ['system-out', (n) => `<testsuite><${n}>x</${n}></testsuite>`],
+      ['system-err', (n) => `<testsuite><${n}>x</${n}></testsuite>`],
+      ['properties', (n) => `<testsuite><${n}/></testsuite>`],
+    ];
+    const variants = (n: string) => [
+      n.charAt(0).toUpperCase() + n.slice(1),
+      n.toUpperCase(),
+      n
+        .split('')
+        .map((ch, i) => (i % 2 ? ch : ch.toUpperCase()))
+        .join(''),
+    ];
+    const rows: Array<[string, string]> = [];
+    for (const [n, build] of natural) {
+      for (const v of variants(n)) rows.push([v, build(v)]);
+    }
+    it.each(rows)('case variant %s is an error', (_v, xml) => {
+      expectError(xml);
+    });
+
+    it.each([
+      ['<testsuite><testcase name="m"><failure:/></testcase></testsuite>'],
+      ['<testsuite><1/></testsuite>'],
+      ['<testsuite><:failure/></testsuite>'],
+      ['<testsuite><a:b:c/></testsuite>'],
+      ['<testsuite><-x/></testsuite>'],
+    ])('ill-formed name is an error: %s', (xml) => {
+      expectError(xml);
+    });
+
+    it('a prefixed local name in the wrong case is an error; correct case is fine', () => {
+      expectError('<testsuite><testcase name="m"><j:Failure/></testcase></testsuite>');
+      expect(parsed('<j:testsuite><j:testcase name="m"/></j:testsuite>').passed).toBe(1);
+    });
+
+    it('root must be testsuite or testsuites', () => {
+      expectError('<testcase name="x"/>');
+      expectError('<foo><testcase name="x"/></foo>');
+      expect(parsed('<testsuites/>').tests).toBe(0);
     });
   });
 
@@ -289,6 +353,11 @@ describe('judgeTestReport', () => {
     expect(
       judgeTestReport(check(), xml(`${pass('a')}<testcase name="b"><error/></testcase>`), 0).pass,
     ).toBe(false);
+  });
+
+  it('minPassed 0 cannot pass an empty report', () => {
+    const r = judgeTestReport(check({ minPassed: 0 }), parsed('<testsuite/>'), 0);
+    expect(r.pass).toBe(false);
   });
 
   it('minPassed is honoured', () => {

@@ -35,7 +35,10 @@ type TokenKind = 'open' | 'close' | 'selfclose' | 'cdata' | 'comment' | 'pi' | '
 
 interface Token {
   kind: TokenKind;
+  /** Raw element name as written (prefix included); used to match close tags. */
   name: string;
+  /** Element name without its namespace prefix; '' for non-element tokens. */
+  local: string;
   /** Null unless `collectAttrs` was requested for an open/selfclose tag. */
   attrs: Map<string, string> | null;
   /** Text tokens only: true when the text is all XML whitespace. */
@@ -59,22 +62,60 @@ function isNameCode(c: number): boolean {
   );
 }
 
+type TokenResult = Token | { error: string };
+
+const MALFORMED = { error: 'malformed xml' } as const;
+
 function tok(
   kind: TokenKind,
   end: number,
   name = '',
+  local = '',
   attrs: Map<string, string> | null = null,
 ): Token {
-  return { kind, name, attrs, blank: false, end };
+  return { kind, name, local, attrs, blank: false, end };
+}
+
+const JUNIT_NAMES = new Set([
+  'testsuites',
+  'testsuite',
+  'testcase',
+  'failure',
+  'error',
+  'skipped',
+  'system-out',
+  'system-err',
+  'properties',
+]);
+
+function isNameStart(c: number): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95;
 }
 
 /**
- * The only place markup is recognised. Reads one token at `pos`; null means malformed (unterminated
+ * Split an element name into its local part. Null when the name is ill-formed (must start with a
+ * letter or `_`, at most one `:` with non-empty prefix and local part) or when it is a case variant of
+ * a JUnit element (`Failure`, `TESTCASE`): XML is case-sensitive, so such a tag is not the JUnit one
+ * and must not be silently ignored.
+ */
+function elementName(raw: string): { local: string } | null {
+  const colon = raw.indexOf(':');
+  if (colon !== raw.lastIndexOf(':')) return null;
+  const local = colon < 0 ? raw : raw.slice(colon + 1);
+  if (colon === 0 || (colon > 0 && !isNameStart(raw.charCodeAt(0)))) return null;
+  if (local === '' || !isNameStart(local.charCodeAt(0))) return null;
+  if (!isNameStart(raw.charCodeAt(0))) return null;
+  if (JUNIT_NAMES.has(local.toLowerCase()) && !JUNIT_NAMES.has(local)) return null;
+  return { local };
+}
+
+/**
+ * The only place markup is recognised. Reads one token at `pos`; `{ error }` means ill-formed (DTD, unterminated
  * construct, `<!` other than CDATA/comment, raw `<` or unterminated quote in an attribute, duplicate
  * attribute, attribute without a value, junk in a closing tag). Every step advances, so a full walk
  * is linear. With `collectAttrs` false the attribute syntax is still validated but nothing is decoded.
  */
-function nextToken(xml: string, pos: number, collectAttrs: boolean): Token | null {
+function nextToken(xml: string, pos: number, collectAttrs: boolean): TokenResult {
   const len = xml.length;
   if (xml.charCodeAt(pos) !== 60) {
     const lt = xml.indexOf('<', pos);
@@ -86,65 +127,66 @@ function nextToken(xml: string, pos: number, collectAttrs: boolean): Token | nul
         break;
       }
     }
-    return { kind: 'text', name: '', attrs: null, blank, end };
+    return { kind: 'text', name: '', local: '', attrs: null, blank, end };
   }
   const c1 = xml.charCodeAt(pos + 1);
   if (c1 === 33) {
     if (xml.startsWith('<![CDATA[', pos)) {
       const e = xml.indexOf(']]>', pos + 9);
-      return e < 0 ? null : tok('cdata', e + 3);
+      return e < 0 ? MALFORMED : tok('cdata', e + 3);
     }
     if (xml.startsWith('<!--', pos)) {
       const e = xml.indexOf('-->', pos + 4);
-      return e < 0 ? null : tok('comment', e + 3);
+      return e < 0 ? MALFORMED : tok('comment', e + 3);
     }
-    return null;
+    return { error: 'doctype not allowed' };
   }
   if (c1 === 63) {
     const e = xml.indexOf('?>', pos + 2);
-    return e < 0 ? null : tok('pi', e + 2);
+    return e < 0 ? MALFORMED : tok('pi', e + 2);
   }
   const closing = c1 === 47;
   let i = pos + (closing ? 2 : 1);
   const nameStart = i;
   while (i < len && isNameCode(xml.charCodeAt(i))) i++;
-  if (i === nameStart) return null;
+  if (i === nameStart) return MALFORMED;
   const name = xml.slice(nameStart, i);
-  const seen = new Set<string>();
+  const en = elementName(name);
+  if (!en) return { error: `invalid element name <${name}>` };
+  const local = en.local;
   const attrs = collectAttrs && !closing ? new Map<string, string>() : null;
+  const seen = attrs ? null : new Set<string>();
   for (;;) {
     while (i < len && isSpace(xml.charCodeAt(i))) i++;
-    if (i >= len) return null;
+    if (i >= len) return MALFORMED;
     const c = xml.charCodeAt(i);
-    if (c === 62) return tok(closing ? 'close' : 'open', i + 1, name, attrs);
-    if (closing) return null;
-    if (c === 47) return xml.charCodeAt(i + 1) === 62 ? tok('selfclose', i + 2, name, attrs) : null;
+    if (c === 62) return tok(closing ? 'close' : 'open', i + 1, name, local, attrs);
+    if (closing) return MALFORMED;
+    if (c === 47) {
+      return xml.charCodeAt(i + 1) === 62 ? tok('selfclose', i + 2, name, local, attrs) : MALFORMED;
+    }
     const keyStart = i;
     while (i < len && isNameCode(xml.charCodeAt(i))) i++;
-    if (i === keyStart) return null;
+    if (i === keyStart) return MALFORMED;
     const key = xml.slice(keyStart, i);
     while (i < len && isSpace(xml.charCodeAt(i))) i++;
-    if (xml.charCodeAt(i) !== 61) return null;
+    if (xml.charCodeAt(i) !== 61) return MALFORMED;
     i++;
     while (i < len && isSpace(xml.charCodeAt(i))) i++;
     const q = xml.charCodeAt(i);
-    if (q !== 34 && q !== 39) return null;
+    if (q !== 34 && q !== 39) return MALFORMED;
     let j = i + 1;
     while (j < len) {
       const cj = xml.charCodeAt(j);
       if (cj === q) break;
-      if (cj === 60) return null;
+      if (cj === 60) return MALFORMED;
       j++;
     }
-    if (j >= len || seen.has(key)) return null;
-    seen.add(key);
+    if (j >= len || (attrs ? attrs.has(key) : seen?.has(key))) return MALFORMED;
+    seen?.add(key);
     attrs?.set(key, decode(xml.slice(i + 1, j)));
     i = j + 1;
   }
-}
-
-function localName(name: string): string {
-  return name.slice(name.lastIndexOf(':') + 1);
 }
 
 /**
@@ -161,7 +203,7 @@ export function parseJUnit(input: string): JUnitSummary | { error: string } {
   const xml = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
 
   const cases: JUnitSummary['cases'] = [];
-  const stack: string[] = [];
+  const stack: Array<{ name: string; local: string }> = [];
   let cur: { name: string; classname: string; status: CaseStatus } | null = null;
   let skipBase = -1; // stack depth at which the skipped element was opened; -1 when not skipping
   let rootSeen = false;
@@ -169,13 +211,7 @@ export function parseJUnit(input: string): JUnitSummary | { error: string } {
 
   while (pos < xml.length) {
     const t = nextToken(xml, pos, skipBase < 0);
-    if (!t) {
-      const doctype =
-        xml.startsWith('<!', pos) &&
-        !xml.startsWith('<![CDATA[', pos) &&
-        !xml.startsWith('<!--', pos);
-      return { error: doctype ? 'doctype not allowed' : 'malformed xml' };
-    }
+    if ('error' in t) return { error: t.error };
     const at = pos;
     pos = t.end;
     const depth = stack.length;
@@ -188,12 +224,13 @@ export function parseJUnit(input: string): JUnitSummary | { error: string } {
     if (t.kind === 'comment' || t.kind === 'pi') continue;
 
     if (t.kind === 'close') {
-      if (stack.pop() !== t.name) return { error: `mismatched closing tag </${t.name}> at ${at}` };
+      if (stack.pop()?.name !== t.name)
+        return { error: `mismatched closing tag </${t.name}> at ${at}` };
       if (skipBase >= 0) {
         if (stack.length === skipBase) skipBase = -1;
         continue;
       }
-      if (localName(t.name) === 'testcase' && cur) {
+      if (t.local === 'testcase' && cur) {
         cases.push(cur);
         cur = null;
       }
@@ -203,13 +240,16 @@ export function parseJUnit(input: string): JUnitSummary | { error: string } {
     // open or selfclose
     if (depth === 0) {
       if (rootSeen) return { error: 'multiple root elements' };
+      if (t.local !== 'testsuite' && t.local !== 'testsuites') {
+        return { error: 'root element must be testsuite or testsuites' };
+      }
       rootSeen = true;
     }
     if (skipBase >= 0) {
-      if (t.kind === 'open') stack.push(t.name);
+      if (t.kind === 'open') stack.push({ name: t.name, local: t.local });
       continue;
     }
-    const local = localName(t.name);
+    const local = t.local;
     if (local === 'testcase') {
       if (cur) return { error: 'nested testcase' };
       const made = {
@@ -219,17 +259,18 @@ export function parseJUnit(input: string): JUnitSummary | { error: string } {
       };
       if (t.kind === 'selfclose') cases.push(made);
       else cur = made;
-    } else if (cur && localName(stack[depth - 1] ?? '') === 'testcase') {
+    } else if (cur && stack[depth - 1]?.local === 'testcase') {
       if (local === 'failure') cur.status = 'fail';
       else if (local === 'error') cur.status = 'error';
       else if (local === 'skipped' && cur.status === 'pass') cur.status = 'skip';
     }
     if (t.kind === 'open') {
       if (SKIPPED_ELEMENTS.has(local)) skipBase = depth;
-      stack.push(t.name);
+      stack.push({ name: t.name, local: t.local });
     }
   }
-  if (stack.length > 0) return { error: `unclosed element <${stack[stack.length - 1]}>` };
+  if (stack.length > 0) return { error: `unclosed element <${stack[stack.length - 1]?.name}>` };
+  if (!rootSeen) return { error: 'no root element' };
 
   const count = (s: CaseStatus) => cases.filter((c) => c.status === s).length;
   return {
@@ -263,7 +304,7 @@ export function judgeTestReport(
   const fail = (detail: string) => ({ pass: false, detail, strength });
   if (exitCode !== 0) return fail(`exit code ${exitCode}`);
   if (!junit) return fail('junit report missing or unparseable (exit 0 alone is not evidence)');
-  const min = check.minPassed ?? 1;
+  const min = Math.max(1, check.minPassed ?? 1);
   if (junit.passed < min) return fail(`${junit.passed} passed, need at least ${min}`);
   if (junit.failed + junit.errored > 0) {
     return fail(`${junit.failed} failed and ${junit.errored} errored`);
