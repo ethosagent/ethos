@@ -1,0 +1,234 @@
+import type { EvidenceRow, GoalVerificationStore } from '@ethosagent/types';
+import { describe, expect, it } from 'vitest';
+import { sha256Hex } from '../canonical';
+import {
+  EVIDENCE_BLOB_CAP,
+  EVIDENCE_GOAL_CAP,
+  type EvidenceBlobStore,
+  EvidenceStore,
+} from '../evidence-store';
+
+class MemCas implements EvidenceBlobStore {
+  readonly blobs = new Map<string, string>();
+  async put(content: string): Promise<string> {
+    const h = this.hash(content);
+    this.blobs.set(h, content);
+    return h;
+  }
+  async get(hash: string): Promise<string | null> {
+    return this.blobs.get(hash) ?? null;
+  }
+  async has(hash: string): Promise<boolean> {
+    return this.blobs.has(hash);
+  }
+  hash(content: string): string {
+    return sha256Hex(content);
+  }
+  async remove(hash: string): Promise<void> {
+    this.blobs.delete(hash);
+  }
+}
+
+type Rows = Pick<GoalVerificationStore, 'appendEvidence' | 'listEvidence' | 'markEvidencePurged'>;
+
+function memRows(clock: () => number): Rows & { all: EvidenceRow[] } {
+  const all: EvidenceRow[] = [];
+  return {
+    all,
+    appendEvidence(row) {
+      const r: EvidenceRow = {
+        ...row,
+        id: `e${all.length + 1}`,
+        createdAt: clock(),
+        purgedAt: null,
+      };
+      all.push(r);
+      return r;
+    },
+    listEvidence(goalId) {
+      return all.filter((r) => r.goalId === goalId);
+    },
+    markEvidencePurged(ids, at) {
+      for (const r of all) if (ids.includes(r.id)) r.purgedAt = at;
+    },
+  };
+}
+
+function setup() {
+  let t = 1_000;
+  const cas = new MemCas();
+  const rows = memRows(() => t);
+  const store = new EvidenceStore({ cas, rows, now: () => t });
+  return { cas, rows, store, setNow: (n: number) => (t = n) };
+}
+
+const base = {
+  goalId: 'g1',
+  attemptN: 1,
+  criterionId: 'c1',
+  kind: 'check_stdout' as const,
+  producer: 'runner' as const,
+  mime: 'text/plain',
+};
+
+describe('EvidenceStore.put', () => {
+  it('R8 resolved secret scrubbed', async () => {
+    const { store, cas } = setup();
+    const dsn = 'postgres://u:p@h/db';
+    const row = await store.put({
+      ...base,
+      text: `connecting to ${dsn} ... ok; again ${dsn}`,
+      secretValues: new Map([['DB_URL', dsn]]),
+    });
+    const stored = cas.blobs.get(row.contentSha256) ?? '';
+    expect(stored).not.toContain(dsn);
+    expect(stored).not.toContain('u:p@h');
+    expect(stored).toContain('[REDACTED:secret:DB_URL]');
+    expect(row.redacted).toBe(false);
+  });
+
+  it('scrubs the longest secret first', async () => {
+    const { store, cas } = setup();
+    const row = await store.put({
+      ...base,
+      text: 'value=abcdefgh-LONG',
+      secretValues: new Map([
+        ['SHORT', 'abcdefgh'],
+        ['LONG', 'abcdefgh-LONG'],
+      ]),
+    });
+    expect(cas.blobs.get(row.contentSha256)).toBe('value=[REDACTED:secret:LONG]');
+  });
+
+  it('pattern-redacted sk-ant key', async () => {
+    const { store, cas } = setup();
+    const key = `sk-ant-${'a1B2c3D4'.repeat(12)}`;
+    const row = await store.put({ ...base, text: `key is ${key} done` });
+    const stored = cas.blobs.get(row.contentSha256) ?? '';
+    expect(stored).not.toContain(key);
+    expect(stored).toContain('[REDACTED:');
+    expect(row.redacted).toBe(false);
+  });
+
+  it('residual secret marks redacted and non-operator read refused', async () => {
+    const { store } = setup();
+    // The single-pass pattern sweep leaves the second key: its left boundary is the first key's tail.
+    const row = await store.put({ ...base, text: 'AKIAABCDEFGHIJKLMNOPAKIAABCDEFGHIJKLMNOP' });
+    expect(row.redacted).toBe(true);
+    expect(await store.read(row, { operator: false })).toEqual({ refused: 'redacted' });
+    const op = await store.read(row, { operator: true });
+    expect('text' in op).toBe(true);
+  });
+
+  it('cap truncates', async () => {
+    const { store, cas } = setup();
+    const row = await store.put({ ...base, text: 'x'.repeat(EVIDENCE_BLOB_CAP + 5000) });
+    expect(row.truncated).toBe(true);
+    expect(row.bytes).toBeLessThanOrEqual(EVIDENCE_BLOB_CAP);
+    const stored = cas.blobs.get(row.contentSha256) ?? '';
+    expect(Buffer.byteLength(stored)).toBe(row.bytes);
+    expect(stored).toContain('[truncated');
+  });
+
+  it('goal cap stubs', async () => {
+    const { store, cas, rows } = setup();
+    const per = EVIDENCE_BLOB_CAP - 100;
+    const n = Math.floor(EVIDENCE_GOAL_CAP / per);
+    for (let i = 0; i < n; i++) {
+      // distinct content per row so each counts toward the goal total
+      await store.put({ ...base, text: `${i}:`.padEnd(per, 'y') });
+    }
+    const over = await store.put({ ...base, text: 'z'.repeat(per) });
+    expect(over.truncated).toBe(true);
+    expect(over.bytes).toBeLessThan(500);
+    expect(cas.blobs.get(over.contentSha256)).toContain('per-goal cap');
+    expect(rows.all).toHaveLength(n + 1);
+    // another goal is unaffected
+    const other = await store.put({ ...base, goalId: 'g2', text: 'fine' });
+    expect(other.truncated).toBe(false);
+  });
+});
+
+describe('EvidenceStore.read', () => {
+  it('returns the stored text', async () => {
+    const { store } = setup();
+    const row = await store.put({ ...base, text: 'hello' });
+    expect(await store.read(row, { operator: false })).toEqual({ text: 'hello' });
+  });
+
+  it('read detects hash mismatch', async () => {
+    const { store, cas } = setup();
+    const row = await store.put({ ...base, text: 'hello' });
+    cas.blobs.set(row.contentSha256, 'tampered');
+    expect(await store.read(row, { operator: true })).toEqual({ refused: 'hash_mismatch' });
+  });
+
+  it('reports purged and missing', async () => {
+    const { store, cas } = setup();
+    const row = await store.put({ ...base, text: 'hello' });
+    cas.blobs.delete(row.contentSha256);
+    expect(await store.read(row, { operator: true })).toEqual({ refused: 'missing' });
+    expect(await store.read({ ...row, purgedAt: 5 }, { operator: true })).toEqual({
+      refused: 'purged',
+    });
+  });
+});
+
+describe('EvidenceStore.prune', () => {
+  it('prune keeps lock payload and shared blobs', async () => {
+    const { store, cas, rows, setNow } = setup();
+    const lock = await store.put({
+      ...base,
+      kind: 'lock_payload',
+      attemptN: null,
+      criterionId: null,
+      text: 'shared-bytes',
+    });
+    const baseline = await store.put({
+      ...base,
+      kind: 'baseline',
+      attemptN: null,
+      criterionId: null,
+      text: 'baseline-bytes',
+    });
+    const shared = await store.put({ ...base, text: 'shared-bytes' });
+    const lone = await store.put({ ...base, text: 'lone-bytes' });
+    const fresh = await store.put({ ...base, text: 'fresh-bytes' });
+    const freshRow = rows.all.find((r) => r.id === fresh.id);
+    if (freshRow) freshRow.createdAt = 9_000;
+    setNow(10_000);
+
+    const res = await store.prune({ goalIds: ['g1'], olderThanMs: 5_000 });
+
+    expect(res).toEqual({ purged: 2, keptShared: 1 });
+    const byId = new Map(rows.all.map((r) => [r.id, r]));
+    expect(byId.get(lock.id)?.purgedAt).toBeNull();
+    expect(byId.get(baseline.id)?.purgedAt).toBeNull();
+    expect(byId.get(fresh.id)?.purgedAt).toBeNull();
+    expect(byId.get(shared.id)?.purgedAt).toBe(10_000);
+    expect(byId.get(lone.id)?.purgedAt).toBe(10_000);
+    expect(cas.blobs.has(lock.contentSha256)).toBe(true); // shared with the lock row
+    expect(cas.blobs.has(lone.contentSha256)).toBe(false);
+    expect(await store.read(byId.get(lone.id) as EvidenceRow, { operator: true })).toEqual({
+      refused: 'purged',
+    });
+  });
+
+  it('keeps a blob a goal outside goalIds still references', async () => {
+    let t = 1_000;
+    const cas = new MemCas();
+    const rows = memRows(() => t);
+    const store = new EvidenceStore({
+      cas,
+      rows,
+      now: () => t,
+      liveGoalIds: () => ['g1', 'g2'],
+    });
+    await store.put({ ...base, text: 'same' });
+    const other = await store.put({ ...base, goalId: 'g2', text: 'same' });
+    t = 10_000;
+    const res = await store.prune({ goalIds: ['g1'], olderThanMs: 1 });
+    expect(res).toEqual({ purged: 1, keptShared: 1 });
+    expect(cas.blobs.has(other.contentSha256)).toBe(true);
+  });
+});
