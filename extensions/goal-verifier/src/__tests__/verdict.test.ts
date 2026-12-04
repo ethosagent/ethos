@@ -1,7 +1,6 @@
-import type { EvidenceRow, VerifierSpec } from '@ethosagent/types';
+import type { EvidenceRow, ExecutableCheck, VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import {
-  assertEvidenceProvenance,
   buildVerdict,
   type CheckOutcome,
   EvidenceProvenanceError,
@@ -9,23 +8,35 @@ import {
   type RubricOutcome,
 } from '../verdict';
 
+const strongCmd: ExecutableCheck = {
+  id: 'c1',
+  description: 'd',
+  kind: 'command',
+  run: 'true',
+  stdout: { op: 'contains', value: 'ok' },
+};
+const weakCmd: ExecutableCheck = { id: 'c1', description: 'd', kind: 'command', run: 'true' };
 const spec = (over: Partial<VerifierSpec> = {}): VerifierSpec => ({
   version: 1,
-  checks: [],
-  rubric: [
-    { id: 'r1', description: 'a', weight: 3, evidence: ['diff'] },
-    { id: 'r2', description: 'b', weight: 1, evidence: ['diff'] },
-  ],
+  checks: [strongCmd],
+  rubric: [],
   threshold: 0.8,
   ...over,
 });
+const rubricSpec = (threshold = 0.8): VerifierSpec =>
+  spec({
+    rubric: [
+      { id: 'r1', description: 'a', weight: 3, evidence: ['diff'] },
+      { id: 'r2', description: 'b', weight: 1, evidence: ['diff'] },
+    ],
+    threshold,
+  });
 const check = (over: Partial<CheckOutcome> = {}): CheckOutcome => ({
   checkId: 'c1',
   status: 'pass',
   strength: 'strong',
   detail: 'ok',
   evidenceIds: ['e1'],
-  producers: ['runner'],
   ...over,
 });
 const rub = (over: Partial<RubricOutcome> = {}): RubricOutcome => ({
@@ -52,11 +63,19 @@ const row = (id: string, producer: EvidenceRow['producer']): EvidenceRow => ({
   createdAt: 1,
   purgedAt: null,
 });
+const evidence = new Map([
+  ['e1', row('e1', 'runner')],
+  ['e2', row('e2', 'judge')],
+  ['w', row('w', 'worker')],
+  ['h', row('h', 'human')],
+]);
+const bothRubric = [rub({ itemId: 'r1' }), rub({ itemId: 'r2' })];
 const build = (i: {
   checks?: CheckOutcome[];
   rubric?: RubricOutcome[];
   flags?: string[];
   spec?: VerifierSpec;
+  workerSandboxed?: boolean;
 }) =>
   buildVerdict({
     spec: i.spec ?? spec(),
@@ -64,107 +83,241 @@ const build = (i: {
     rubric: i.rubric ?? [],
     flags: i.flags ?? [],
     lockSha256: 'abc',
+    evidence,
+    workerSandboxed: i.workerSandboxed ?? true,
   });
 
-describe('verdict', () => {
-  it('R7 worker-only evidence is not proof', () => {
-    const rows = new Map([
-      ['e1', row('e1', 'worker')],
-      ['e2', row('e2', 'human')],
-      ['e3', row('e3', 'runner')],
-    ]);
-    expect(() => assertEvidenceProvenance(check({ evidenceIds: ['e1'] }), rows)).toThrow(
+describe('R7 worker-only evidence is not proof', () => {
+  it('a check pass on worker rows throws', () => {
+    expect(() => build({ checks: [check({ evidenceIds: ['w'] })] })).toThrow(
       EvidenceProvenanceError,
     );
-    expect(() => assertEvidenceProvenance(rub({ evidenceIds: ['e2', 'missing'] }), rows)).toThrow(
+  });
+  it('a check pass on human rows throws', () => {
+    expect(() => build({ checks: [check({ evidenceIds: ['h'] })] })).toThrow(
       EvidenceProvenanceError,
     );
+  });
+  it('a rubric pass on worker-only evidence throws', () => {
     expect(() =>
-      assertEvidenceProvenance(check({ evidenceIds: ['e1', 'e3'] }), rows),
-    ).not.toThrow();
-    expect(() =>
-      assertEvidenceProvenance(check({ status: 'fail', evidenceIds: ['e1'] }), rows),
-    ).not.toThrow();
-    expect(() => build({ checks: [check({ producers: ['worker'] })] })).toThrow(
+      build({
+        spec: rubricSpec(),
+        rubric: [rub({ itemId: 'r1', evidenceIds: ['w'] }), rub({ itemId: 'r2' })],
+      }),
+    ).toThrow(EvidenceProvenanceError);
+  });
+  it('unknown evidence ids are no proof', () => {
+    expect(() => build({ checks: [check({ evidenceIds: ['nope'] })] })).toThrow(
       EvidenceProvenanceError,
     );
   });
-
-  it('R9 weak spec banner flag', () => {
-    expect(build({ checks: [check({ strength: 'weak' })] }).flags).toContain('weak_spec');
-    expect(build({ checks: [] }).flags).toContain('weak_spec');
-    expect(build({ checks: [check()] }).flags).not.toContain('weak_spec');
-    expect(build({ checks: [check({ strength: 'weak' })], flags: ['weak_spec'] }).flags).toEqual([
-      'weak_spec',
-    ]);
+  it('one runner row alongside worker rows is proof', () => {
+    expect(build({ checks: [check({ evidenceIds: ['w', 'e1'] })] }).decision).toBe('converged');
   });
-
-  it('rule 1: lock_violation or test_infra_changed goes to review, even with a failing check', () => {
-    for (const f of ['lock_violation', 'test_infra_changed']) {
-      const v = build({ checks: [check({ status: 'fail' })], flags: [f] });
-      expect(v.decision).toBe('review');
-      expect(v.reviewReason).toBe(f);
-    }
+  it('a failing check on worker rows does not throw', () => {
+    expect(build({ checks: [check({ status: 'fail', evidenceIds: ['w'] })] }).decision).toBe(
+      'retry',
+    );
   });
+});
 
-  it('rule 2: an unverifiable check goes to review, ahead of a failing check', () => {
+describe('R9 weak spec banner flag', () => {
+  it('flags a spec whose only check is weak', () => {
+    const v = build({ spec: spec({ checks: [weakCmd] }), checks: [check({ strength: 'weak' })] });
+    expect(v.flags).toContain('weak_spec');
+  });
+  it('flags a spec with no checks', () => {
+    expect(build({ spec: spec({ checks: [] }), checks: [] }).flags).toContain('weak_spec');
+  });
+  it('does not flag a spec with a strong check', () => {
+    expect(build({}).flags).not.toContain('weak_spec');
+  });
+  it('does not duplicate a flag the caller passed', () => {
+    const v = build({ spec: spec({ checks: [weakCmd] }), flags: ['weak_spec'] });
+    expect(v.flags).toEqual(['weak_spec']);
+  });
+  it('derives weakness from the locked spec, not the outcome claim', () => {
+    const v = build({ spec: spec({ checks: [weakCmd] }), checks: [check({ strength: 'strong' })] });
+    expect(v.flags).toContain('weak_spec');
+  });
+});
+
+describe('decision rules', () => {
+  it('rule 1: lock_violation goes to review', () => {
+    expect(build({ flags: ['lock_violation'] }).reviewReason).toBe('lock_violation');
+  });
+  it('rule 1: test_infra_changed goes to review ahead of a failing check', () => {
+    const v = build({ checks: [check({ status: 'fail' })], flags: ['test_infra_changed'] });
+    expect(v.decision).toBe('review');
+    expect(v.reviewReason).toBe('test_infra_changed');
+  });
+  it('rule 1 outranks rule 2', () => {
     const v = build({
-      checks: [
-        check({ status: 'unverifiable', producers: [] }),
-        check({ checkId: 'c2', status: 'fail' }),
-      ],
+      checks: [check({ status: 'unverifiable' })],
+      flags: ['lock_violation'],
+    });
+    expect(v.reviewReason).toBe('lock_violation');
+  });
+  it('rule 2: an unverifiable check goes to review, ahead of a failing check', () => {
+    const s = spec({ checks: [strongCmd, { ...strongCmd, id: 'c2' }] });
+    const v = build({
+      spec: s,
+      checks: [check({ status: 'unverifiable' }), check({ checkId: 'c2', status: 'fail' })],
     });
     expect(v.decision).toBe('review');
     expect(v.reviewReason).toContain('c1');
   });
-
   it('rule 3: a failing check retries, ahead of a contested rubric', () => {
     const v = build({
+      spec: rubricSpec(),
       checks: [check({ status: 'fail' })],
-      rubric: [rub({ status: 'contested', score: null })],
+      rubric: [rub({ itemId: 'r1', status: 'contested', score: null }), rub({ itemId: 'r2' })],
     });
     expect(v.decision).toBe('retry');
   });
-
-  it('rule 4: contested or unverifiable rubric goes to review', () => {
-    for (const status of ['contested', 'unverifiable'] as const) {
-      const v = build({ rubric: [rub({ status, score: null })] });
-      expect(v.decision).toBe('review');
-      expect(v.reviewReason).toContain('r1');
-    }
-  });
-
-  it('rule 5: weighted rubric score below threshold retries', () => {
+  it('rule 4: a contested rubric item goes to review', () => {
     const v = build({
+      spec: rubricSpec(),
+      rubric: [rub({ itemId: 'r1', status: 'contested', score: null }), rub({ itemId: 'r2' })],
+    });
+    expect(v.decision).toBe('review');
+    expect(v.reviewReason).toContain('r1');
+  });
+  it('rule 4: an unverifiable rubric item goes to review', () => {
+    const v = build({
+      spec: rubricSpec(),
+      rubric: [rub({ itemId: 'r1' }), rub({ itemId: 'r2', status: 'unverifiable', score: null })],
+    });
+    expect(v.decision).toBe('review');
+    expect(v.reviewReason).toContain('r2');
+  });
+  it('rule 5: weighted score below threshold retries', () => {
+    const v = build({
+      spec: rubricSpec(),
       rubric: [rub({ itemId: 'r1', score: 0.5, status: 'fail' }), rub({ itemId: 'r2', score: 1 })],
     });
-    expect(v.score).toBeCloseTo(0.625);
+    expect(v.score).toBeCloseTo(0.25);
     expect(v.decision).toBe('retry');
   });
-
-  it('rule 6: otherwise converged; score is the weighted rubric score, 1 without a rubric', () => {
-    const noRubric = build({});
-    expect(noRubric.decision).toBe('converged');
-    expect(noRubric.score).toBe(1);
+  it('rule 6: converged with score 1 when there is no rubric', () => {
+    const v = build({});
+    expect(v.decision).toBe('converged');
+    expect(v.score).toBe(1);
+    expect(v.lockSha256).toBe('abc');
+  });
+  it('rule 6: converged with the weighted rubric score', () => {
     const v = build({
+      spec: rubricSpec(),
       rubric: [rub({ itemId: 'r1', score: 1 }), rub({ itemId: 'r2', score: 0.6 })],
     });
     expect(v.score).toBeCloseTo(0.9);
     expect(v.decision).toBe('converged');
-    expect(v.lockSha256).toBe('abc');
     expect(v.perCriterion.map((c) => c.id)).toEqual(['c1', 'r1', 'r2']);
   });
+});
 
-  it('levels', () => {
-    const base = {
-      decision: 'converged' as const,
-      workerSandboxed: true,
-      anySameFamily: false,
-      anyWeakOnly: false,
-    };
+describe('score bounds', () => {
+  it('a score equal to the threshold converges', () => {
+    const v = build({
+      spec: rubricSpec(0.5),
+      rubric: [rub({ itemId: 'r1', score: 0.5 }), rub({ itemId: 'r2', score: 0.5 })],
+    });
+    expect(v.decision).toBe('converged');
+  });
+  it('a NaN score goes to review', () => {
+    const v = build({
+      spec: rubricSpec(),
+      rubric: [rub({ itemId: 'r1', score: Number.NaN }), rub({ itemId: 'r2' })],
+    });
+    expect(v.decision).toBe('review');
+  });
+  it('a score above 1 goes to review', () => {
+    const v = build({
+      spec: rubricSpec(),
+      rubric: [rub({ itemId: 'r1', score: 5 }), rub({ itemId: 'r2' })],
+    });
+    expect(v.decision).toBe('review');
+  });
+  it('a failing item contributes 0 whatever its score', () => {
+    const v = build({
+      spec: rubricSpec(),
+      rubric: [rub({ itemId: 'r1', status: 'fail', score: 0.9 }), rub({ itemId: 'r2', score: 1 })],
+    });
+    expect(v.score).toBeCloseTo(0.25);
+  });
+  it('a pass with a null score counts as 1', () => {
+    const v = build({
+      spec: rubricSpec(),
+      rubric: [rub({ itemId: 'r1', score: null }), rub({ itemId: 'r2' })],
+    });
+    expect(v.score).toBe(1);
+  });
+  it('zero total weight scores 0 and retries', () => {
+    const s = spec({ rubric: [{ id: 'r1', description: 'a', weight: 0, evidence: ['diff'] }] });
+    const v = build({ spec: s, rubric: [rub({ itemId: 'r1' })] });
+    expect(v.score).toBe(0);
+    expect(v.decision).toBe('retry');
+  });
+});
+
+describe('coverage', () => {
+  it('a missing check outcome goes to review', () => {
+    const v = build({ checks: [] });
+    expect(v.decision).toBe('review');
+    expect(v.reviewReason).toBe('missing outcome c1');
+  });
+  it('a missing rubric outcome goes to review', () => {
+    const v = build({ spec: rubricSpec(), rubric: [rub({ itemId: 'r1' })] });
+    expect(v.decision).toBe('review');
+    expect(v.reviewReason).toBe('missing outcome r2');
+  });
+  it('an unknown rubric id throws', () => {
+    expect(() => build({ rubric: [rub({ itemId: 'zzz' })] })).toThrow();
+  });
+  it('an unknown check id throws', () => {
+    expect(() => build({ checks: [check(), check({ checkId: 'zzz' })] })).toThrow();
+  });
+  it('a duplicate check outcome throws', () => {
+    expect(() => build({ checks: [check(), check()] })).toThrow();
+  });
+  it('a duplicate rubric outcome throws', () => {
+    expect(() =>
+      build({ spec: rubricSpec(), rubric: [...bothRubric, rub({ itemId: 'r1' })] }),
+    ).toThrow();
+  });
+});
+
+describe('levels', () => {
+  const base = { weakSpec: false, anySameFamily: false, workerSandboxed: true };
+  it('sandboxed, cross-family, strong is verified', () => {
     expect(levelFor(base)).toBe('verified');
+  });
+  it('a host worker is verified_host', () => {
     expect(levelFor({ ...base, workerSandboxed: false })).toBe('verified_host');
+  });
+  it('a same-family judge is verified_host', () => {
     expect(levelFor({ ...base, anySameFamily: true })).toBe('verified_host');
-    expect(levelFor({ ...base, anyWeakOnly: true })).toBe('unverified');
+  });
+  it('a weak spec is unverified', () => {
+    expect(levelFor({ ...base, weakSpec: true })).toBe('unverified');
+  });
+  it('a weak spec on a host worker is unverified', () => {
+    expect(levelFor({ ...base, weakSpec: true, workerSandboxed: false })).toBe('unverified');
+  });
+  it('a weak spec with a same-family judge is unverified', () => {
+    expect(levelFor({ ...base, weakSpec: true, anySameFamily: true })).toBe('unverified');
+  });
+  it('a converged verdict is stamped verified', () => {
+    expect(build({}).verification).toBe('verified');
+  });
+  it('a same-family rubric stamps verified_host', () => {
+    const v = build({
+      spec: rubricSpec(),
+      rubric: [rub({ itemId: 'r1', judgeFamily: 'same' }), rub({ itemId: 'r2' })],
+    });
+    expect(v.verification).toBe('verified_host');
+  });
+  it('a non-converged verdict is not stamped', () => {
+    expect(build({ checks: [check({ status: 'fail' })] }).verification).toBeUndefined();
   });
 });
