@@ -7,9 +7,13 @@
 //   - mode off builds nothing ................................................... `createGoalVerification` returns
 //       null; pinned by "mode off returns null" and, at the loop, "mode off: build-agent-loop passes no verifier".
 //   - the kill switch still finishes locked goals ............................... with mode off and a non-terminal
-//       locked goal in the store it returns a finish-only verifier (`needsApproval` -> skip, `verify` runs);
-//       pinned by "mode off with a non-terminal locked goal composes a finish-only verifier" and "mode off with
-//       only terminal locked goals builds nothing".
+//       locked goal OR a goal awaiting approval (P6 extended) it returns a finish-only verifier (`needsApproval` ->
+//       skip, so a NEW goal is never parked; `verify` runs); pinned by "finish-only" cases in
+//       goal-verification.test.ts (M3: a new goal is skipped) and "mode off with only terminal locked goals builds nothing".
+//   - approving starts no run (P28) ............................................. the review service has no resume;
+//       hosts run `GoalRunner.resumeApproved` (goal-resume-sweep.ts); pinned by goal-approval-sweep.test.ts.
+//   - a missing image degrades, it does not throw ............................... mode on without `image` composes an
+//       unavailable sandbox and warns naming `goals.verifier.image`; pinned by "no image degrades" in goal-verification.test.ts.
 //   - one review service ........................................................... the verifier's `autoLock` is
 //       `review.autoLock`; no second service is built. Pinned by "the verifier's autoLock is the review service's".
 //   - evidence bytes live under `<dataDir>/goals/evidence` through the compose-time Storage ... `FsContentStore`;
@@ -23,8 +27,7 @@
 //       `goals.verifier.judge.models`; pinned by "judge pick fixed from config aliases". With one provider and
 //       `sameFamily: review` the panel has no cross judge ("single provider + sameFamily review").
 //   - an image without a digest is a config error .................................. parse time (packages/config
-//       `buildGoalVerifierConfig`) and here when mode is not off and no image is set; pinned by
-//       "image without digest is a config error".
+//       `buildGoalVerifierConfig`); a MISSING image is the degrade above, not an error.
 //   - no check ever runs on a worker's own posture claim ........................... `workerSandboxed` is
 //       `posture.backend` docker or ssh; local, sandbox and none are unsandboxed.
 //
@@ -75,7 +78,6 @@ import type {
   SecretsResolver,
   Storage,
 } from '@ethosagent/types';
-import { EthosError } from '@ethosagent/types';
 import { goalEvidenceLockPath, LockedEvidenceStore } from './goal-evidence-lock';
 import { judgeCandidates, type ModelsConfig } from './goal-verification-models';
 import type { WiringConfig } from './index';
@@ -85,7 +87,6 @@ export type GoalVerificationConfig = Pick<WiringConfig, 'goals'> & ModelsConfig;
 
 /** The runner calls the review service makes; `GoalRunner` satisfies it, bound late (the runner needs this module's verifier first). */
 export interface ReviewRunner {
-  resumeAfterApproval(id: string): Promise<boolean>;
   rejectAwaitingApproval(id: string, opts: { runUnverified: boolean }): Promise<boolean>;
   resume(id: string): Promise<boolean>;
   steer(id: string, m: string): boolean;
@@ -166,6 +167,20 @@ function lockedLiveGoal(store: SQLiteGoalStore): Goal | undefined {
     for (const g of store.list({ status })) if (store.getLock(g.id)) return g;
   }
   return undefined;
+}
+
+/** A sandbox for a deployment with no usable image: nothing can run, and `isAvailable` says so (checks go to review). */
+function unavailableSandbox(why: string): CheckSandbox {
+  const refuse = (): never => {
+    throw new Error(why);
+  };
+  return {
+    isAvailable: async () => false,
+    manifest: async () => refuse(),
+    diff: async () => refuse(),
+    readFiles: async () => refuse(),
+    run: async () => refuse(),
+  };
 }
 
 export const workerSandboxed = (p: ExecutionPosture | undefined): boolean =>
@@ -272,29 +287,36 @@ export async function createGoalVerification(
 ): Promise<GoalVerification | null> {
   const settings = resolveGoalVerifier(i.config);
   const finishOnly = settings.mode === 'off';
-  if (finishOnly && !lockedLiveGoal(i.goalStore)) return null;
+  // The kill switch (P6, extended): with mode off the verifier stays composed, finish-only, while a locked goal
+  // is still running OR a goal is parked `awaiting_approval`, so those can still finish or be rejected / run
+  // unverified. A NEW goal is never parked in finish-only mode (`mode: 'off'` makes `needsApproval` skip).
+  const locked = finishOnly ? lockedLiveGoal(i.goalStore) : undefined;
+  const awaiting = finishOnly && i.goalStore.list({ status: 'awaiting_approval' }).length > 0;
+  if (finishOnly && !locked && !awaiting) return null;
 
   // The check sandbox's image: configured, else (kill switch only) the one a live locked goal recorded.
-  const locked = finishOnly ? lockedLiveGoal(i.goalStore) : undefined;
   const sandboxImage =
     settings.image ?? (locked ? i.goalStore.getLock(locked.id)?.payload.sandbox.image : undefined);
-  if (!sandboxImage && !i.sandbox) {
-    if (finishOnly) {
-      i.logger.warn(
-        'goal verifier: goals.verifier.mode is off, locked goals are still running, and no image is known to verify them; they will go to review.',
-      );
-      return null;
-    }
-    throw new EthosError({
-      code: 'CONFIG_INVALID',
-      cause: `goals.verifier.mode is ${settings.mode} but goals.verifier.image is not set.`,
-      action:
-        'Set goals.verifier.image: <image>@sha256:<64 hex digits> in ~/.ethos/config.yaml (needs bash, GNU coreutils, findutils, sed and git), or set goals.verifier.mode: off.',
-    });
+  let lazy: LazyDockerSandbox | null = null;
+  let sandbox: CheckSandbox;
+  if (i.sandbox) {
+    sandbox = i.sandbox;
+  } else if (sandboxImage) {
+    lazy = new LazyDockerSandbox(i, settings, sandboxImage);
+    sandbox = lazy;
+  } else {
+    // No image is a verifier problem, never a reason to refuse `createAgentLoop` (chat, cron, every command
+    // composes this): the sandbox is unavailable, so executable checks are unverifiable and approvals that
+    // need the workspace are refused with this message. Pinned by goal-verification-wiring.test.ts "mode on
+    // with no image does not break createAgentLoop" and goal-verification.test.ts "no image degrades".
+    const why = finishOnly
+      ? 'goals.verifier.mode is off and no image is known to verify the remaining goals'
+      : `goals.verifier.mode is ${settings.mode} but goals.verifier.image is not set`;
+    i.logger.warn(
+      `goal verifier: ${why}. Executable checks cannot run (they are unverifiable) until you set goals.verifier.image: <image>@sha256:<64 hex digits> in ~/.ethos/config.yaml (needs bash, GNU coreutils, findutils, sed and git).`,
+    );
+    sandbox = unavailableSandbox(`${why}; set goals.verifier.image`);
   }
-
-  const lazy = i.sandbox ? null : new LazyDockerSandbox(i, settings, sandboxImage ?? '');
-  const sandbox: CheckSandbox = i.sandbox ?? (lazy as LazyDockerSandbox);
 
   // ---- evidence ------------------------------------------------------------------------------
   const cas = new FsContentStore(join(i.dataDir, 'goals', 'evidence'), i.storage);
@@ -408,7 +430,6 @@ export async function createGoalVerification(
   const review = new GoalReviewService({
     store: i.goalStore,
     runner: {
-      resumeAfterApproval: (id) => i.runner().resumeAfterApproval(id),
       rejectAwaitingApproval: (id, o) => i.runner().rejectAwaitingApproval(id, o),
       resume: (id) => i.runner().resume(id),
       steer: (id, m) => i.runner().steer(id, m),

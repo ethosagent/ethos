@@ -27,8 +27,14 @@ describe('gateway wires goal approval cards', () => {
     );
   });
 
-  it('wireApprovalFlow receives a goalReview that routes by bot', () => {
-    expect(src).toMatch(/goalReview:\s*routeGoalCardReview\(bots\)/);
+  it('wireApprovalFlow receives a goalReview that routes by the goal owning loop', () => {
+    expect(src).toMatch(/goalReview:\s*routeGoalCardReview\(goalHost\)/);
+  });
+
+  it('the gateway host runs the approved-goal sweep over the loops it owns (P28)', () => {
+    expect(src).toMatch(
+      /startGoalResumeSweep\(\{\s*sweep: \(\) => resumeApprovedGoals\(goalHost\)/,
+    );
   });
 
   it('the channel path never uses the CLI/web review entry (approveDraft with operator: true)', () => {

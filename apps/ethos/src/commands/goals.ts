@@ -33,8 +33,21 @@ export interface GoalsCommandDeps {
   dockerAvailable: () => Promise<boolean>;
   /** Ids of checks that already pass on the untouched workspace; D4 supplies it. */
   alreadyPassing?: (goalId: string) => readonly string[];
+  /**
+   * Whether a long-lived Ethos host (`ethos gateway start` / `ethos boot`, which hold `gateway.lock`) is up to
+   * pick an approved goal up (P28: this command records the decision and starts nothing). Absent: say nothing.
+   */
+  hostRunning?: () => boolean;
   out: (line: string) => void;
   err: (line: string) => void;
+}
+
+/** Where an approved goal runs: the CLI never runs it (P28), a running host's sweep does. */
+function hostNote(d: GoalsCommandDeps): string {
+  if (!d.hostRunning) return '';
+  return d.hostRunning()
+    ? 'It will run on the running Ethos host.'
+    : 'No Ethos host is running: start `ethos serve` (or `ethos gateway start`) and the goal will start.';
 }
 
 function flagValue(args: readonly string[], flag: string): string | undefined {
@@ -90,7 +103,7 @@ export async function runGoalsCommand(
         rev,
         acknowledgeWeak: rest.includes('--ack-weak'),
       });
-      d.out(json ? JSON.stringify({ ok: true, lock }) : lockedLine(lock));
+      d.out(json ? JSON.stringify({ ok: true, lock }) : [lockedLine(lock), hostNote(d)].join('\n'));
       return 0;
     }
     const goal = await d.review.rejectDraft({
@@ -100,10 +113,11 @@ export async function runGoalsCommand(
       actor: 'cli',
       via: 'cli',
     });
+    const unverified = rest.includes('--unverified');
     d.out(
       json
         ? JSON.stringify({ ok: true, goal: { id: goal.id, status: goal.status } })
-        : `Checks rejected. Goal ${goal.id} is ${goal.status}.`,
+        : `Checks rejected. Goal ${goal.id} is ${goal.status}.${unverified ? `\n${hostNote(d)}` : ''}`,
     );
     return 0;
   } catch (err) {

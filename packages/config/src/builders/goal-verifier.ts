@@ -1,4 +1,5 @@
 import type { EthosConfig } from '../config-types';
+import { parseConfigScalar } from '../scalar';
 import { dockerImageRefError } from './execution';
 import { bad, SAFE_ID, splitList } from './utils';
 
@@ -271,6 +272,17 @@ const LIMIT_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /** `goals.*`: `allowCheckCommands` plus the verifier block; `undefined` when neither is written. */
+/**
+ * `goals.verifier.<key>: <value>` (key may be dotted: images.<driver>, judge.models, limits.<name>) into `kv`;
+ * false when `line` is not one. `(.*)`: an empty value is meaningful (`personalities:` = every personality).
+ */
+export function consumeGoalVerifierLine(line: string, kv: Record<string, string>): boolean {
+  const m = line.match(/^goals\.verifier\.([\w.-]+):\s*(.*)$/);
+  if (!m) return false;
+  kv[`goals.verifier.${m[1]}`] = parseConfigScalar(m[2] ?? '');
+  return true;
+}
+
 export function buildGoalsConfig(kv: Record<string, string>): EthosConfig['goals'] {
   const allow = kv['goals.allowCheckCommands'];
   const verifier = buildGoalVerifierConfig(kv);

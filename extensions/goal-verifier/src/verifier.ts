@@ -185,6 +185,8 @@ export interface GoalVerifierDeps {
    */
   images: { default: string; byDriver: Readonly<Record<string, string>> };
   maxVerifySec: number;
+  /** Cap on a parsed JUnit report; defaults to the sandbox's `limits.junitBytes` default (junit.ts). */
+  junitMaxBytes?: number;
   logger: Logger;
 }
 
@@ -1069,8 +1071,23 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
           }
           return failed(c, 'the junit report is missing', rows);
         }
-        const parsed = parseJUnit(r.junit);
+        const parsed = parseJUnit(r.junit, deps.junitMaxBytes);
         if ('error' in parsed) {
+          // The same size cap the sandbox applies (junitCause 'limit'): a clean exit is the verifier's own
+          // limit (unverifiable), a failing exit is still the check's own fail (P25 amendment 2).
+          if ('limit' in parsed && parsed.limit) {
+            return r.exitCode === 0
+              ? unverifiable(
+                  c,
+                  'the junit report could not be read (limit): over the size cap',
+                  ids,
+                )
+              : failed(
+                  c,
+                  `exit code ${r.exitCode}; the junit report is over the size cap (limit)`,
+                  rows,
+                );
+          }
           return failed(c, `the junit report does not parse: ${parsed.error}`, rows);
         }
         summary = parsed;

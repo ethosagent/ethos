@@ -616,6 +616,34 @@ describe('createGoalVerifier', () => {
         expect(r.decision).toBe('review');
       });
 
+      it('a 4 MiB junit report parses and passes (the sandbox cap is 8 MiB, not 1)', async () => {
+        const big = `<testsuite tests="1"><testcase name="a" classname="x"/><system-out>${'x'.repeat(4 * 1024 * 1024)}</system-out></testsuite>`;
+        sandbox.results.set('t1', runResult({ junit: big }));
+        const goal = await baselined(spec([TEST]));
+        const r = await verifyOnce(goal);
+        expect(r.perCriterion[0]?.status).toBe('pass');
+        expect(r.decision).toBe('converged');
+      });
+
+      it.each([
+        ['a clean exit', 0, 'unverifiable', 'review'],
+        ['a failing exit', 1, 'fail', 'retry'],
+      ] as const)(
+        'P25 amendment 2: a report over the size cap with %s is %s',
+        async (_n, exitCode, status, decision) => {
+          build({ junitMaxBytes: 64 });
+          sandbox.results.set(
+            't1',
+            runResult({ junit: `<testsuite>${' '.repeat(200)}</testsuite>`, exitCode }),
+          );
+          const goal = await baselined(spec([TEST]));
+          const r = await verifyOnce(goal);
+          expect(r.perCriterion[0]?.status).toBe(status);
+          expect(r.perCriterion[0]?.evidence).toContain('limit');
+          expect(r.decision).toBe(decision);
+        },
+      );
+
       it('a valid junit report passes and the locked file is staged from the lock', async () => {
         sandbox.results.set('t1', runResult({ junit: JUNIT_OK }));
         const goal = await baselined(spec([TEST]));

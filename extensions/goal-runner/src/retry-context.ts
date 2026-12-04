@@ -86,7 +86,12 @@ export function buildRetryContext(opts: {
 
   parts.push(`\n## Strategy: ${opts.strategy.toUpperCase()}`);
   if (opts.strategy === 'patch') {
-    parts.push('High score with local gaps. Revise the prior output to fix the gaps listed above.');
+    parts.push(
+      failing.length > 0
+        ? // The score can be 1.0 (an empty rubric) while the only executable check failed: never say it nearly passed.
+          'A locked check failed. Revise the prior output until every failing check above passes.'
+        : 'High score with local gaps. Revise the prior output to fix the gaps listed above.',
+    );
     const lastAttempt = opts.attempts[opts.attempts.length - 1];
     if (lastAttempt?.outputMd) {
       parts.push(`\n## Prior Output (revise this)\n${lastAttempt.outputMd}`);

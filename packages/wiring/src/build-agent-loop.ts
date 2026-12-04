@@ -2,11 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { FsContentStore } from '@ethosagent/cas-fs';
-import {
-  backgroundDefaults,
-  resolveDecisionsConfig,
-  resolveGoalVerifier,
-} from '@ethosagent/config';
+import { backgroundDefaults, resolveDecisionsConfig } from '@ethosagent/config';
 import {
   AgentLoop,
   ApproverDecisionSinks,
@@ -81,8 +77,7 @@ import { cwdReachWarning } from './cwd-reach-warning';
 import type { DisposerStack } from './disposer-stack';
 import { composeFirstContact } from './first-contact';
 import { goalRoomAudience, goalToolsetExclude } from './goal-audience';
-import { createGoalVerification } from './goal-verification';
-import { workerFamilies } from './goal-verification-models';
+import { composeLoopGoalVerification } from './goal-verification-loop';
 import type {
   CreateAgentLoopOptions,
   CreateAgentLoopResult,
@@ -159,10 +154,7 @@ export interface BuildAgentLoopDeps {
   disposers: DisposerStack;
   /** The build's usage meter (D4) — returned as `CreateAgentLoopResult.usageMeter`. */
   usageMeter: UsageMeter;
-  /**
-   * The provider a `modelRegistry` alias names, built on the same registry and trust gate as `llm`.
-   * Only the goal verifier's judge panel asks for one (`goals.verifier.judge.models`).
-   */
+  /** The provider a `modelRegistry` alias names (the goal judge panel's candidates). */
   llmForAlias: (alias: string) => Promise<LLMProvider>;
 }
 
@@ -295,8 +287,7 @@ export async function buildAgentLoop(
   deps: BuildAgentLoopDeps,
 ): Promise<CreateAgentLoopResult> {
   const { dataDir, log } = wiringCtx;
-  const { infra, toolsResult, pluginsResult, llm, profile, disposers, usageMeter, llmForAlias } =
-    deps;
+  const { infra, toolsResult, pluginsResult, llm, profile, disposers, usageMeter } = deps;
   const { memoryProviders, personalities, hooks, sessionCompose, tools } = infra;
   const { gatewaySendRef, goalStore, goalRunnerRef, injectors, mcpManager, skillsInjector } =
     toolsResult;
@@ -1676,63 +1667,16 @@ export async function buildAgentLoop(
   // user to answer them, so a call would hang the run forever. Stripped from the
   // goal session's effective toolset. Extend this set as new interactive tools land.
   const GOAL_EXCLUDED_TOOLS = new Set(['clarify']);
-  // Read-only planning toolset. The Tool contract carries no read-only/mutates
-  // signal (only `toolset` groups), so planning is gated by an explicit allowlist
-  // of known non-mutating tool names, intersected with the personality's toolset.
-  // This deliberately excludes goal_complete and every mutating/execution tool:
-  // the planning turn investigates and writes a plan, it must not change state.
-  // When the personality toolset can't be resolved the intersection is empty
-  // (planning still produces a plan from the goal text) — never the full toolset.
-  const GOAL_PROPOSE_CHECKS_TOOL = 'goal_propose_checks';
-  const GOAL_PLAN_READONLY_TOOLS = new Set([
-    'read_file',
-    'search_files',
-    'web_search',
-    'web_extract',
-    'memory_read',
-    'session_search',
-    'session_list_by_date',
-    'team_memory_read',
-    'team_memory_search',
-    // `goal_propose_checks` writes only its own goal's draft row; the goal comes
-    // from the session key (`goalIdFromPlanSession`, extensions/tools-goals), pinned by
-    // the test "propose_checks refuses outside a planning session". No workspace state changes.
-    GOAL_PROPOSE_CHECKS_TOOL,
-  ]);
-  // Verifier-first goals: composed ONCE here (./goal-verification.ts) and handed to the runner and, through
-  // `result.goals.verification`, to every host. `null` when `goals.verifier.mode` is off and no locked goal
-  // is waiting to finish: then the runner gets no verifier and no `verifierMode`, exactly as before.
-  // Pinned by goal-verification-wiring.test.ts "mode off: build-agent-loop passes no verifier".
-  const verifierFamilies = resolveGoalVerifier(config).families;
-  const familiesOf = (personalityId: string) =>
-    workerFamilies(config, personalities.get(personalityId), personalityId, verifierFamilies);
-  const verification = await createGoalVerification({
-    config,
-    dataDir,
-    storage: wiringCtx.storage,
-    goalStore,
-    usageMeter,
-    llmFor: llmForAlias,
-    mainLlm: llm,
-    workerModelFamilies: (id) => familiesOf(id).families,
-    unknownWorkerAliases: (id) => familiesOf(id).unknown,
-    primaryWorkerFamily: (id) => familiesOf(id).primary,
-    executionPostureFor: toolsResult.executionPostureFor,
-    workdirFor: (id) =>
-      resolveTurnWorkdir(personalities.get(id) ?? activePerson, { dataDir, cwd: workingDir }) ??
-      workingDir,
+  // Verifier-first goals, composed ONCE (./goal-verification-loop.ts); `null` verification leaves the runner as before.
+  const goalVerification = await composeLoopGoalVerification({
+    ...{ wiringCtx, config, deps, goalStore, activePerson },
     secrets: config.secretsResolver ?? NOOP_SECRETS,
-    logger: log,
     runner: () => goalRunner,
-    defaultPersonalityId: activePerson.id,
   });
-  // `goal_propose_checks` is what a planning turn drafts checks with; the personality's own toolset may not
-  // list it, so it is added whenever the verifier is on (not on the kill switch's finish-only verifier).
-  const draftsChecks = verification !== null && !verification.finishOnly;
   const goalRunner = new GoalRunner({
     store: goalStore,
     hooks,
-    ...(verification ? { verifier: verification.verifier, verifierMode: verification.mode } : {}),
+    ...goalVerification.forRunner,
     // Plan 08 Task 0.12: the goal's cloud workspace follows the goal (sandbox-goal-port.ts).
     workspace: createSandboxGoalPort(infra.sandboxRuntime),
     logger: log,
@@ -1782,10 +1726,7 @@ export async function buildAgentLoop(
     },
     runPlan: (sessionKey, firstMessage, o) => {
       const ptoolset = o.personalityId ? personalities.get(o.personalityId)?.toolset : undefined;
-      const readOnlyToolset = (ptoolset ?? []).filter((t) => GOAL_PLAN_READONLY_TOOLS.has(t));
-      if (draftsChecks && !readOnlyToolset.includes(GOAL_PROPOSE_CHECKS_TOOL)) {
-        readOnlyToolset.push(GOAL_PROPOSE_CHECKS_TOOL);
-      }
+      const readOnlyToolset = goalVerification.planToolset(ptoolset);
       const toolsetExclude = goalToolsetExclude(o.origin);
       return loop.run(firstMessage, {
         sessionKey,
@@ -2080,21 +2021,7 @@ export async function buildAgentLoop(
     notificationRouter,
     pluginLoader,
     // The runner above was built on THIS goalStore — the pair leaves together.
-    goals: {
-      store: goalStore,
-      executor: goalRunner,
-      // The shape `LoopGoals` (apps/ethos/src/lib/goal-slash.ts) reads, filled from the ONE composed
-      // verification so no host builds a second review service. `alreadyPassing` is left undefined on
-      // purpose: nothing runs the checks before attempt 1 (see the limitations in goal-verification.ts).
-      ...(verification
-        ? {
-            verification: goalStore,
-            review: verification.review,
-            dockerAvailable: verification.dockerAvailable,
-            composed: verification,
-          }
-        : {}),
-    },
+    goals: goalVerification.goalsResult(goalRunner),
     memoryBundle,
     ...(toolsResult.worlds ? { worlds: toolsResult.worlds } : {}),
     ...(toolsResult.desktopViews ? { desktopViews: toolsResult.desktopViews } : {}),

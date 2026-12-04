@@ -30,7 +30,7 @@ import {
   IDLE_WATCHER_LINE,
   resolvePauseLifecycleHttp,
 } from './builders/gateway';
-import { buildGoalsConfig } from './builders/goal-verifier';
+import { buildGoalsConfig, consumeGoalVerifierLine } from './builders/goal-verifier';
 import { buildLearningReplayConfig } from './builders/learning';
 import {
   buildMemoryApprovalConfig,
@@ -978,13 +978,8 @@ export function parseConfigYaml(src: string): EthosConfig {
       kv['goals.allowCheckCommands'] = parseConfigScalar(gcc[1]);
       continue;
     }
-    // goals.verifier.<key>: <value>  (key may be dotted: images.<driver>, judge.models, limits.<name>).
-    // `(.*)`: an empty value is meaningful (`personalities:` = every personality).
-    const gvf = line.match(/^goals\.verifier\.([\w.-]+):\s*(.*)$/);
-    if (gvf) {
-      kv[`goals.verifier.${gvf[1]}`] = parseConfigScalar(gvf[2]);
-      continue;
-    }
+    // goals.verifier.<key>: <value> (builders/goal-verifier.ts)
+    if (consumeGoalVerifierLine(line, kv)) continue;
     // security.trusted_github_orgs: <org,list>
     // `(.*)` — not `(.+)` — on purpose: an empty value is a meaningful
     // configuration ("trust no org"), distinct from the key being absent.

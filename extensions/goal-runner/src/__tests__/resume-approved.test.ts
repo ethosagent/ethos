@@ -1,0 +1,139 @@
+import { DefaultHookRegistry } from '@ethosagent/core';
+import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import type { AgentEvent, Goal } from '@ethosagent/types';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { GoalRunner } from '../index';
+import type { GoalVerifierPort } from '../verifier-port';
+import { passJudge } from './helpers/judges';
+
+async function waitFor(cond: () => boolean, what: string): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < 2000) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+const PAYLOAD = {
+  v: 1,
+  goalId: '',
+  goalTextSha256: 'a',
+  spec: { checks: [], rubric: [], threshold: 0.8 },
+  lockedFiles: [],
+  baseline: { gitHead: null, manifestSha256: 'b' },
+  sandbox: { image: 'img@sha256:x', imagesByDriver: {} },
+  judge: { panel: [] },
+} as never;
+
+// P28: approval surfaces only record the decision; a host's sweep (`resumeApproved`) is the one that
+// starts the run, and only for goals it owns.
+describe('GoalRunner.resumeApproved', () => {
+  let store: SQLiteGoalStore;
+  let attempts: string[];
+
+  beforeEach(() => {
+    store = new SQLiteGoalStore(':memory:');
+    attempts = [];
+  });
+
+  const verifier: GoalVerifierPort = {
+    needsApproval: () => ({ outcome: 'park' }),
+    autoLock: async () => false,
+    approvedCheckDescriptions: () => [],
+    captureBaseline: async () => {},
+    verify: async () => ({
+      score: 1,
+      perCriterion: [{ id: 'c1', pass: true, evidence: 'ok', method: 'sandbox', status: 'pass' }],
+      lockSha256: 's',
+      flags: [],
+      decision: 'converged',
+      verification: 'verified',
+      level: 'verified',
+    }),
+  };
+
+  const runner = () =>
+    new GoalRunner({
+      store,
+      hooks: new DefaultHookRegistry(),
+      judgeCheck: passJudge,
+      verifier,
+      runPlan: async function* (): AsyncGenerator<AgentEvent> {
+        yield { type: 'done', text: 'PLAN', turnCount: 1 };
+      },
+      runAttempt: async function* (sessionKey): AsyncGenerator<AgentEvent> {
+        attempts.push(sessionKey);
+        yield { type: 'done', text: 'out', turnCount: 1 };
+      },
+    });
+
+  const parked = async (r: GoalRunner, personalityId = 'p'): Promise<Goal> => {
+    const goal = store.create({
+      userId: 'u',
+      personalityId,
+      origin: 'cli',
+      title: 't',
+      goalText: 'x',
+    });
+    await r.startGoal(goal.id);
+    await waitFor(() => store.get(goal.id)?.status === 'awaiting_approval', 'awaiting_approval');
+    await r.whenIdle();
+    return goal;
+  };
+
+  const lock = (goal: Goal) =>
+    store.lockChecks({
+      goalId: goal.id,
+      payload: { ...(PAYLOAD as object), goalId: goal.id } as never,
+      payloadSha256: 's',
+      approvedBy: 'me',
+      approvedVia: 'cli',
+      tier: 'T0',
+    });
+
+  it('starts nothing for a goal nobody decided', async () => {
+    const r = runner();
+    const goal = await parked(r);
+    expect(await r.resumeApproved()).toEqual([]);
+    expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+    expect(attempts).toEqual([]);
+  });
+
+  it('resumes a goal whose checks were locked, once', async () => {
+    const r = runner();
+    const goal = await parked(r);
+    lock(goal);
+    // Recording the decision starts no run: the status stays parked until a host sweeps.
+    expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+    expect(await r.resumeApproved()).toEqual([goal.id]);
+    await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
+    expect(await r.resumeApproved()).toEqual([]);
+    expect(attempts).toHaveLength(1);
+  });
+
+  it('resumes a goal whose drafted checks were rejected with "run unverified"', async () => {
+    const r = runner();
+    const goal = await parked(r);
+    store.recordReview(goal.id, null, {
+      kind: 'reject_checks',
+      note: 'no thanks',
+      decidedBy: 'me',
+      via: 'cli',
+    });
+    expect(await r.resumeApproved()).toEqual([goal.id]);
+    await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
+    expect(store.get(goal.id)?.verificationLevel).toBe('unverified');
+  });
+
+  it('only resumes the goals this host owns', async () => {
+    const r = runner();
+    const mine = await parked(r, 'main');
+    const theirs = await parked(r, 'team');
+    lock(mine);
+    lock(theirs);
+    expect(await r.resumeApproved((g) => g.personalityId === 'main')).toEqual([mine.id]);
+    await r.whenIdle();
+    expect(store.get(theirs.id)?.status).toBe('awaiting_approval');
+  });
+});

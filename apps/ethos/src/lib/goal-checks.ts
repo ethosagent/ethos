@@ -188,5 +188,5 @@ export async function approveShownDraft(
 
 export function lockedLine(lock: GoalCheckLock): string {
   const h = lock.payloadSha256;
-  return `Locked ${h.slice(0, 4)}…${h.slice(-2)} (${lock.tier}, ${lock.approvedVia}). Goal running.`;
+  return `Locked ${h.slice(0, 4)}…${h.slice(-2)} (${lock.tier}, ${lock.approvedVia}). Approved: a running Ethos host starts the goal.`;
 }

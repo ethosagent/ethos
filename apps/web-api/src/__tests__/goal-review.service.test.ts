@@ -308,3 +308,57 @@ describe('GoalReviewWebService.reject', () => {
     });
   });
 });
+
+describe('GoalReviewWebService.routedBy (a goal is reviewed on its OWNING loop)', () => {
+  const teamGoal = { ...goal, personalityId: 'team-member' } as unknown as Goal;
+  const portOf = (): GoalReviewPort => ({
+    approveDraft: vi.fn(async () => ({ payloadSha256: 'p' }) as unknown as GoalCheckLock),
+    rejectDraft: vi.fn(async () => teamGoal),
+  });
+
+  function routed() {
+    const main = portOf();
+    const team = portOf();
+    const svc = new GoalReviewWebService({
+      store: {
+        get: (id) => (id === 'g1' ? teamGoal : null),
+        latestDraft: () => draftOf(spec(STRONG)),
+        getLock: () => null,
+        saveDraft: vi.fn() as never,
+      },
+      review: main,
+      dockerAvailable: async () => true,
+      configuredDrivers: () => new Set(),
+    }).routedBy(async (personalityId) =>
+      personalityId === 'team-member' ? { review: team } : undefined,
+    );
+    return { svc, main, team };
+  }
+
+  it('approve and reject go to the team loop that owns the goal, not the main one', async () => {
+    const { svc, main, team } = routed();
+    await svc.approve({ id: 'g1', rev: 1, draftSha256: 'x' });
+    await svc.reject({ id: 'g1', reason: 'no', runUnverified: false });
+    expect(team.approveDraft).toHaveBeenCalledTimes(1);
+    expect(team.rejectDraft).toHaveBeenCalledTimes(1);
+    expect(main.approveDraft).not.toHaveBeenCalled();
+    expect(main.rejectDraft).not.toHaveBeenCalled();
+  });
+
+  it('a goal no team owns stays on the main review service', async () => {
+    const main = portOf();
+    const svc = new GoalReviewWebService({
+      store: {
+        get: () => goal,
+        latestDraft: () => null,
+        getLock: () => null,
+        saveDraft: vi.fn() as never,
+      },
+      review: main,
+      dockerAvailable: async () => true,
+      configuredDrivers: () => new Set(),
+    }).routedBy(async () => undefined);
+    await svc.approve({ id: 'g1', rev: 1, draftSha256: 'x' });
+    expect(main.approveDraft).toHaveBeenCalledTimes(1);
+  });
+});

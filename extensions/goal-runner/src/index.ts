@@ -187,6 +187,8 @@ export interface LeasedGoalStore extends GoalStore {
    * without one: every goal then judges on the legacy path.
    */
   getLock?(goalId: string): GoalCheckLock | null;
+  /** The goal's review decisions, oldest first (`SQLiteGoalStore`); `resumeApproved` reads "run unverified" from it. */
+  listReviews?(goalId: string): Array<{ kind: string }>;
 }
 
 /** `goals.verifier.mode`. Anything but `off` makes the planning turn draft checks. */
@@ -713,6 +715,30 @@ export class GoalRunner {
   }
 
   /**
+   * The host sweep (P28): resume every parked goal whose approval is already recorded, for the goals
+   * `owns` accepts. A decision is recorded, never executed, by the approval surfaces (CLI, web, slash,
+   * channel): `GoalReviewService` writes the lock (approve) or a `reject_checks` review (run unverified)
+   * and leaves the goal `awaiting_approval`. A long-lived host calls this at start-up and on a timer, so
+   * the process that holds the run is the one that owns the goal. `resumeAfterApproval`'s conditional
+   * UPDATE keeps two sweeps from starting it twice. Returns the ids it resumed.
+   */
+  async resumeApproved(owns: (goal: Goal) => boolean = () => true): Promise<string[]> {
+    const resumed: string[] = [];
+    for (const goal of this.store.list({ status: 'awaiting_approval' })) {
+      if (!owns(goal) || !this.decisionRecorded(goal.id)) continue;
+      if (await this.resumeAfterApproval(goal.id)) resumed.push(goal.id);
+    }
+    return resumed;
+  }
+
+  /** An approved lock, or a "run unverified" rejection (the only review that leaves a goal parked). */
+  private decisionRecorded(goalId: string): boolean {
+    if (this.store.getLock?.(goalId)) return true;
+    const reviews = this.store.listReviews?.(goalId) ?? [];
+    return reviews.at(-1)?.kind === 'reject_checks';
+  }
+
+  /**
    * The only way a parked goal is rejected. `runUnverified` resumes it with no lock; otherwise it is
    * cancelled. Both are conditional on the goal still being `awaiting_approval`, so false means
    * nothing changed (it was approved, cancelled or already resumed by someone else).
@@ -984,16 +1010,13 @@ export class GoalRunner {
       });
     }
 
-    // run_start (n===1) is emitted once by startGoal before planning, so the
-    // graph shows GOAL → PLAN → attempt 1 in order and resume (which re-enters
-    // here directly) never re-emits it. Only retries (n>1) mark an attempt_start.
-    if (n > 1) {
-      this.store.appendEvent(goal.id, 'attempt_start', {
-        attemptN: n,
-        sessionKey,
-        strategy: strategy ?? 'first',
-      });
-    }
+    // run_start is emitted once by startGoal; every attempt, the first included, opens with attempt_start
+    // (pinned by __tests__/execution.test.ts: attempt_start for attempts 1 and 2).
+    this.store.appendEvent(goal.id, 'attempt_start', {
+      attemptN: n,
+      sessionKey,
+      strategy: strategy ?? 'first',
+    });
 
     // Inject the goal spec into the system prompt for THIS attempt's session only.
     let cleanupInjector: (() => void) | undefined;

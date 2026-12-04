@@ -128,6 +128,7 @@ import {
   resolveOtlpSettings,
   SQLiteNotifyQueue,
   seedAllSystemJobs,
+  startGoalResumeSweep,
   systemJobProblem,
 } from '@ethosagent/wiring';
 import {
@@ -147,7 +148,7 @@ import {
   startInboundSpoolReplay,
   takeGatewayLockOrExit,
 } from '../lib/gateway-inbound-durability';
-import { routeGoalCardReview } from '../lib/goal-review-registry';
+import { resumeApprovedGoals, routeGoalCardReview } from '../lib/goal-review-registry';
 import { scrubExpiredIncognito } from '../lib/incognito-retention';
 import { bindInitiativeHostFor } from '../lib/initiative-wiring';
 import {
@@ -1348,6 +1349,11 @@ export async function runGatewayStart(opts: GatewayStartOptions = {}): Promise<v
     const off = registerGoalNotifications(bot.loop.hooks, sendGoalNote, cards, goalLog);
     botLoopDisposers.unshift(async () => off());
   }
+  // P28: this host starts approved goals (approval surfaces only record the decision), each on the loop that owns it.
+  const goalHost = { bots, systemLoop };
+  goalNoteCleanups.push(
+    startGoalResumeSweep({ sweep: () => resumeApprovedGoals(goalHost), logger: goalLog }),
+  );
   if (systemLoop) {
     const offSystemGoalNotes = registerGoalNotifications(
       systemLoop.hooks,
@@ -1456,8 +1462,8 @@ export async function runGatewayStart(opts: GatewayStartOptions = {}): Promise<v
     ownerFor: (platform) => config.channelFilter?.[platform]?.ownerUserId,
     executionPostureFor,
     usageMeter,
-    // A `goal-checks:` card click goes to the review service of the bot it arrived on (never to the tool-approval coordinator).
-    goalReview: routeGoalCardReview(bots),
+    // A `goal-checks:` card click goes to the review service of the loop that OWNS the goal (never to the tool-approval coordinator).
+    goalReview: routeGoalCardReview(goalHost),
     ...(approverDecision ? { decision: approverDecision } : {}),
   });
 

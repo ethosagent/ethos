@@ -10,6 +10,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createAgentLoop, type WiringConfig } from '../index';
 
@@ -83,10 +84,30 @@ describe('createAgentLoop composes goal verification', () => {
     }
   });
 
-  it('mode required without an image fails the boot with the key to set', async () => {
-    await expect(open({ goals: { verifier: { mode: 'required' } } })).rejects.toMatchObject({
-      code: 'CONFIG_INVALID',
-    });
+  it('mode on with no image does not break createAgentLoop: chat still composes, checks cannot run', async () => {
+    // Config degrade: a missing image is a verifier problem, not a reason to refuse every command.
+    const result = await open({ goals: { verifier: { mode: 'required' } } });
+    try {
+      expect(result.goals.composed?.mode).toBe('required');
+      expect(await result.goals.dockerAvailable?.()).toBe(false);
+      expect(result.loop).toBeDefined();
+    } finally {
+      await result.dispose();
+    }
+  });
+
+  it('goal_propose_checks is on the REAL tool registry when the mode is not off, and absent when off', async () => {
+    const withTool = async (goals: WiringConfig['goals']) => {
+      const result = await open(goals ? { goals } : {});
+      try {
+        return result.toolRegistry.get('goal_propose_checks') !== undefined;
+      } finally {
+        await result.dispose();
+      }
+    };
+    expect(await withTool({ verifier: { mode: 'optional', image: IMG } })).toBe(true);
+    expect(await withTool({ verifier: { mode: 'required', image: IMG } })).toBe(true);
+    expect(await withTool(undefined)).toBe(false);
   });
 
   it('the planning turn gets goal_propose_checks when the mode is not off, and only then', async () => {
@@ -110,6 +131,34 @@ describe('createAgentLoop composes goal verification', () => {
       'goal_propose_checks',
     );
     expect(await planToolset(undefined)).not.toContain('goal_propose_checks');
+  });
+
+  it('M20: finish-only (mode off, a goal awaiting approval) composes review but drafts no checks in a plan turn', async () => {
+    const seed = new SQLiteGoalStore(join(dataDir, 'goals.db'));
+    const g = seed.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'g',
+    });
+    seed.updateStatus(g.id, 'awaiting_approval');
+    seed.close?.();
+    const result = await open();
+    try {
+      expect(result.goals.composed?.finishOnly).toBe(true);
+      expect(result.goals.review).toBeDefined();
+      const seen: Array<string[] | undefined> = [];
+      vi.spyOn(result.loop, 'run').mockImplementation(async function* (_m, o) {
+        seen.push(o?.toolsetOverride ? [...o.toolsetOverride] : undefined);
+        yield { type: 'done', text: 'PLAN', turnCount: 1 } as const;
+      });
+      const runPlan = Reflect.get(result.goals.executor, 'runPlan') as PlanRun;
+      for await (const _ of runPlan('goal:g1:plan', 'plan it', { origin: 'cli' })) void _;
+      expect(seen[0] ?? []).not.toContain('goal_propose_checks');
+    } finally {
+      await result.dispose();
+    }
   });
 
   it('config is read once: the mode the runner holds is the mode the verifier was composed with', async () => {

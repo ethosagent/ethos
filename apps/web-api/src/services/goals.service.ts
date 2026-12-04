@@ -5,9 +5,11 @@ import {
   type GoalAttempt,
   type GoalEvent,
   type GoalStore,
+  type GoalVerificationStore,
   RETURNED_DIRECT_TOOL_RESULT,
   type SessionStore,
 } from '@ethosagent/types';
+import type { GoalReviewPort } from './goal-review.service';
 
 /** Structural twin of `AskResult` (extensions/goal-runner/src/ask.ts), so web-api never names the runner. */
 export type GoalAskResult =
@@ -42,6 +44,8 @@ export interface GoalExecutor {
   askState?(goalId: string): GoalAskState | null;
   cancel(goalId: string): boolean;
   resume(goalId: string): Promise<boolean>;
+  /** `GoalRunner.resumeApproved` (P28): start the parked goals whose approval is recorded and `owns` accepts. */
+  resumeApproved?(owns?: (goal: Goal) => boolean): Promise<string[]>;
 }
 
 /**
@@ -53,6 +57,13 @@ export interface GoalExecutor {
 export interface GoalsBackend {
   store: GoalStore;
   executor: GoalExecutor;
+  /** The loop's own `GoalReviewService`, when verifier-first goals are composed on it (wiring `LoopGoals.review`). */
+  review?: GoalReviewPort<'web' | 'cli'>;
+  /** The rest of the verifier-first fields wiring composes on the loop (`LoopGoals`); see `wireGoals`. */
+  verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock'> &
+    Partial<Pick<GoalVerificationStore, 'saveDraft'>>;
+  dockerAvailable?: () => Promise<boolean>;
+  composed?: { configuredDrivers(): ReadonlySet<string> };
 }
 
 export interface GoalsServiceOptions {
@@ -113,6 +124,19 @@ export class GoalsService {
   /** The pair that owns an EXISTING goal — resolved from the personality it was created for. */
   private async backendOf(goalId: string): Promise<GoalsBackend | undefined> {
     return this.backendFor(this.goals?.store.get(goalId)?.personalityId);
+  }
+
+  /**
+   * The host sweep (P28): start every parked goal whose approval was recorded, each on the backend that OWNS it
+   * (its team's loop, else the main one), so a goal resumes where its `ctx.teamId`, board and memory live.
+   */
+  async resumeApproved(): Promise<string[]> {
+    const started: string[] = [];
+    for (const goal of this.goals?.store.list({ status: 'awaiting_approval' }) ?? []) {
+      const backend = await this.backendFor(goal.personalityId);
+      started.push(...((await backend?.executor.resumeApproved?.((g) => g.id === goal.id)) ?? []));
+    }
+    return started;
   }
 
   /**

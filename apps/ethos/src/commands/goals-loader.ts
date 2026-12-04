@@ -18,11 +18,15 @@ import type { GoalsCommandDeps } from './goals';
 //   - the loop it built is released exactly once ... `cleanup` -> `releaseCommandRuntime` (drain, then dispose);
 //       pinned by "cleanup releases the loop it built, once".
 //
+//   - `ethos goals approve` starts nothing (P28) ...... `GoalReviewService.approveDraft` only records the decision
+//       (lock row, review row, `review_decided`); a host's `GoalRunner.resumeApproved` sweep starts the goal. This
+//       process is disposed after COMMAND_DRAIN_MS, so it must never own a run. Pinned by
+//       packages/wiring/src/__tests__/goal-approval-sweep.test.ts; the command says whether a host will pick the
+//       goal up (`hostRunning`, __tests__/goals-command.test.ts "P28").
+//
 // Limitations (no enforcer):
-//   - `ethos goals approve` resumes the goal in THIS process (`GoalRunner.resumeAfterApproval` starts a detached
-//     run). `releaseCommandRuntime` drains for COMMAND_DRAIN_MS and then disposes; a goal still running ends
-//     `interrupted` and a long-running host (`ethos serve`, the gateway) or `ethos goal resume` takes it from there.
-//     Approving through the web UI or a channel card in the host that owns the goal does not have this limit.
+//   - `ethos goals` cannot see an `ethos serve` process (it holds no lock): `hostRunning` reads `gateway.lock`,
+//     so the "no host running" note can be wrong while only `ethos serve` is up. The goal is still resumed there.
 //   - `alreadyPassing` is not supplied: nothing runs the checks before attempt 1.
 
 type GoalsLoop = GatableLoop &
@@ -40,6 +44,8 @@ export interface GoalsLoaderDeps {
   createLoop(config: EthosConfig): Promise<GoalsLoop>;
   gate(runtime: GoalsLoop, config: EthosConfig, why: string): () => void;
   release(runtime: GoalsLoop, opts: { label: string }): Promise<void>;
+  /** A live `gateway.lock` holder: the host whose sweep starts an approved goal (P28). */
+  hostRunning?: () => boolean;
   out(line: string): void;
   err(line: string): void;
 }
@@ -65,6 +71,7 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
         },
         review,
         dockerAvailable,
+        ...(d.hostRunning ? { hostRunning: d.hostRunning } : {}),
         out: d.out,
         err: d.err,
       };

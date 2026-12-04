@@ -120,7 +120,6 @@ describe('GoalRunner + createGoalVerifier + EvidenceStore + SQLiteGoalStore', ()
     const service = new GoalReviewService({
       store,
       runner: {
-        resumeAfterApproval: (id) => goalRunner.resumeAfterApproval(id),
         rejectAwaitingApproval: (id, o) => goalRunner.rejectAwaitingApproval(id, o),
         resume: (id) => goalRunner.resume(id),
         steer: (id, m) => goalRunner.steer(id, m),

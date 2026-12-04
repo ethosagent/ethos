@@ -73,7 +73,6 @@ describe('GoalRunner -> GoalReviewService.autoLock through the port', () => {
     const service = new GoalReviewService({
       store,
       runner: {
-        resumeAfterApproval: (id) => runner().resumeAfterApproval(id),
         rejectAwaitingApproval: (id, o) => runner().rejectAwaitingApproval(id, o),
         resume: (id) => runner().resume(id),
         steer: (id, m) => runner().steer(id, m),

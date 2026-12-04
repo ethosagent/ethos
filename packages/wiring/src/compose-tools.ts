@@ -45,7 +45,6 @@ import { compose as composeCode } from '@ethosagent/tools-code/compose';
 import { compose as composeCron } from '@ethosagent/tools-cron/compose';
 import { buildDebugTools } from '@ethosagent/tools-debug';
 import { createFileTools } from '@ethosagent/tools-file';
-import { createGoalTools } from '@ethosagent/tools-goals';
 import { createImageTools } from '@ethosagent/tools-image';
 import { compose as composeInteractive } from '@ethosagent/tools-interactive/compose';
 import {
@@ -118,6 +117,7 @@ import { createAmendmentIntake } from './amendments';
 import { registerRiskClassifiers } from './approval-seams';
 import type { InfrastructureResult } from './build-infrastructure';
 import { composeDesktop } from './compose-desktop';
+import { registerGoalTools } from './compose-goal-tools';
 import { composeInitiativeChat } from './compose-initiatives';
 import { hasHostApprovalGate, TERMINAL_CHECKED_TOOLS } from './danger-predicate';
 import type { DisposerStack } from './disposer-stack';
@@ -1592,17 +1592,13 @@ export async function composeAllTools(
   // loop's, so it is closed here, by the loop's dispose, and nowhere else.
   disposers.push('goal store', () => goalStore.close());
   const goalRunnerRef: GoalRunnerRef = {};
-  if ((activePerson.toolset ?? []).some((name: string) => name.startsWith('goal_'))) {
-    // goal_create refuses a shared turn's goal unless its origin derives
-    // shared here — the same derivation the runner uses (build-agent-loop.ts).
-    const goalPrivateChats = privateChatSetFrom(config.privateChats);
-    for (const tool of createGoalTools(
-      goalStore,
-      (id) => goalRunnerRef.runner?.startGoal(id),
-      (origin) => goalRoomAudience(origin, goalPrivateChats),
-    ))
-      tools.register(tool);
-  }
+  registerGoalTools({
+    tools,
+    goalStore,
+    runnerRef: goalRunnerRef,
+    config,
+    toolset: activePerson.toolset,
+  });
   // `sandbox_inspect` (plan 08 Task 1.5.2): visible only to a personality whose toolset lists it
   // (`buildPersonalityToolExclude`); who may read which workspace is sandbox-inspect.ts.
   const inspectPrivateChats = privateChatSetFrom(config.privateChats);

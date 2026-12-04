@@ -57,6 +57,7 @@ import { runOnLoop, type TeamLoopHandle, TeamLoopRegistry } from './features/cha
 import { CompletionsRepository } from './features/completions/repository';
 import { CompletionsService } from './features/completions/service';
 import { DebugService } from './features/debug/service';
+import { wireGoals } from './features/goals/wire-goals';
 import { SessionsRepository } from './features/sessions/repository';
 import { SessionsService } from './features/sessions/service';
 import { buildShareFeature } from './features/share/wire';
@@ -107,8 +108,7 @@ import { createDiscoveredChatStore } from './services/discovered-chats';
 import { DocumentsService } from './services/documents.service';
 import { EvolverService } from './services/evolver.service';
 import { ExecutionService } from './services/execution.service';
-import type { GoalReviewWebService } from './services/goal-review.service';
-import { type GoalsBackend, GoalsService } from './services/goals.service';
+import type { GoalsBackend } from './services/goals.service';
 import { KanbanService } from './services/kanban.service';
 import { KeysService } from './services/keys.service';
 import { LabService } from './services/lab.service';
@@ -210,9 +210,6 @@ export interface CreateWebApiOptions {
    *  path. Borrowed, never disposed here. Absent → goal reads are empty and
    *  create/resume are refused (`GoalsService.requireExecution`). */
   goals?: GoalsBackend;
-  /** Approval of a goal's drafted checks, built by wiring (D4) around the one `GoalReviewService`.
-   *  Absent → `goals.checks.*` answer NOT_CONFIGURED. */
-  goalReview?: GoalReviewWebService;
   /** Durable background-job store from wiring's CreateAgentLoopResult. Backs the
    *  Tasks surface (list/get/cancel). Absent when background delegation is
    *  disabled — the tasks RPC degrades to empty reads. */
@@ -1161,15 +1158,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     pendingCount: async () => (await learningService.pendingSkills()).length,
   });
   const evolverService = new EvolverService({ evolver: evolverRepo, learning: learningService });
-  const goalsService = new GoalsService({
-    sessionStore: opts.sessionStore,
-    allowCheckCommands: () => configService.goalCheckCommandsAllowed(),
-    ...(opts.goals ? { goals: opts.goals } : {}),
-    // A team personality's goal runs on its team's pair — the same resolution
-    // `loopForPersonality` makes for that personality's chat turns. Declared
-    // here, resolved through `teamLoops` (built below) at call time.
-    goalsFor: async (personalityId) => (await teamLoops?.handleFor(personalityId))?.goals,
-  });
+  const goalsFor = async (id: string) => (await teamLoops?.handleFor(id))?.goals;
+  const { goalsService, goalReview } = wireGoals(opts, disposers, configService, goalsFor);
   const meshService = new MeshService({ mesh });
   // Every memory surface comes from the one bundle built for the configured
   // backend (F04): the editor (`web-editor`-labelled), the Timeline history and
@@ -2149,7 +2139,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       skills: skillsService,
       evolver: evolverService,
       goals: goalsService,
-      ...(opts.goalReview ? { goalReview: opts.goalReview } : {}),
+      ...(goalReview ? { goalReview } : {}),
       mesh: meshService,
       memory: memoryService,
       plugins: pluginsService,
@@ -2362,7 +2352,6 @@ export type { RouteModule } from './routes/route-module';
 export { setWhatsAppPairingCode, setWhatsAppQr } from './routes/setup-whatsapp';
 export type { AmendmentReader } from './services/amendments.service';
 export type { DangerPredicate, DangerReason } from './services/approval-hook';
-export { GoalReviewWebService } from './services/goal-review.service';
 export { IdempotencyStore } from './stores/idempotency-store';
 // The satellite lane, exported so a host that OWNS a satellite client can be
 // tested against the code that actually receives its frames rather than

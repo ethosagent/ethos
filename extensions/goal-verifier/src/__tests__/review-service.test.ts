@@ -143,14 +143,17 @@ describe('GoalReviewService', () => {
       rows: store,
       allGoalIds: () => store.list().map((g) => g.id),
     });
+    // P28: the service never starts a run on an approval. `resumeAfterApproval` is handed over as a spy
+    // (a variable, so it is not an excess property) and every test below asserts it is never called.
+    const runner = {
+      resumeAfterApproval: resume,
+      rejectAwaitingApproval: reject,
+      resume: vi.fn(),
+      steer: vi.fn(),
+    };
     return new GoalReviewService({
       store,
-      runner: {
-        resumeAfterApproval: resume,
-        rejectAwaitingApproval: reject,
-        resume: vi.fn(),
-        steer: vi.fn(),
-      },
+      runner,
       evidence,
       buildLock: async (goal, draft) => {
         await Promise.resolve();
@@ -216,14 +219,10 @@ describe('GoalReviewService', () => {
     ...over,
   });
 
-  it('approves the shown draft: lock, review row, audit event, raw locked bytes, resume', async () => {
+  it('approves the shown draft: lock, review row, audit event, raw locked bytes; starts no run (P28)', async () => {
     const { goal, draft } = goalWith(spec(STRONG));
-    const order: string[] = [];
-    resume.mockImplementation(async () => {
-      order.push(...store.getEvents(goal.id).map((e) => e.eventType));
-      return true;
-    });
     const lock = await service().approveDraft(approve(goal.id, draft));
+    const order = store.getEvents(goal.id).map((e) => e.eventType);
 
     expect(store.getLock(goal.id)?.payloadSha256).toBe(lock.payloadSha256);
     expect(store.listReviews(goal.id).map((r) => r.kind)).toEqual(['approve_checks']);
@@ -235,7 +234,9 @@ describe('GoalReviewService', () => {
     // D10: the audit event exists before the goal runs, for a human approval too.
     expect(order).toContain('checks_locked');
     expect(order).toContain('review_decided');
-    expect(resume).toHaveBeenCalledWith(goal.id);
+    // P28: only the decision is recorded; the goal stays parked until a host's sweep resumes it.
+    expect(resume).not.toHaveBeenCalled();
+    expect(store.get(goal.id)?.status).toBe('awaiting_approval');
   });
 
   it('R4 stale approval refused', async () => {
@@ -513,8 +514,11 @@ describe('GoalReviewService', () => {
       actor: 'U1',
       via: 'cli',
     });
-    expect(reject).toHaveBeenLastCalledWith(b.goal.id, { runUnverified: true });
+    // P28: "run unverified" is recorded (a reject_checks review) and the host sweep resumes it.
+    expect(reject).toHaveBeenCalledTimes(1);
     expect(store.getLock(b.goal.id)).toBeNull();
+    expect(store.listReviews(b.goal.id).map((r) => r.kind)).toEqual(['reject_checks']);
+    expect(store.get(b.goal.id)?.status).toBe('awaiting_approval');
   });
 
   it('rejectDraft records nothing when the goal is no longer parked', async () => {
@@ -534,10 +538,7 @@ describe('GoalReviewService', () => {
 
   it('rejectDraft with run-unverified is refused once the checks are locked', async () => {
     const { goal, draft } = goalWith(spec(STRONG));
-    resume.mockResolvedValue(false);
-    await expect(service().approveDraft(approve(goal.id, draft))).rejects.toMatchObject({
-      code: 'resume_failed',
-    });
+    await service().approveDraft(approve(goal.id, draft));
     await expect(
       service().rejectDraft({
         goalId: goal.id,
@@ -668,18 +669,13 @@ describe('GoalReviewService', () => {
     });
   });
 
-  it('a failed resume leaves the lock; approving again resumes without a second lock', async () => {
+  it('approving again is idempotent: no second lock, no run started', async () => {
     const { goal, draft } = goalWith(spec(STRONG));
     const svc = service();
-    resume.mockResolvedValueOnce(false);
-    await expect(svc.approveDraft(approve(goal.id, draft))).rejects.toMatchObject({
-      code: 'resume_failed',
-    });
-    expect(store.getLock(goal.id)).not.toBeNull();
-
+    const first = await svc.approveDraft(approve(goal.id, draft));
     const again = await svc.approveDraft(approve(goal.id, draft));
-    expect(again.payloadSha256).toBe(store.getLock(goal.id)?.payloadSha256);
-    expect(resume).toHaveBeenCalledTimes(2);
+    expect(again.payloadSha256).toBe(first.payloadSha256);
+    expect(resume).not.toHaveBeenCalled();
     expect(store.listReviews(goal.id)).toHaveLength(1);
     expect(store.listEvidence(goal.id).filter((e) => e.kind === 'baseline')).toHaveLength(1);
   });

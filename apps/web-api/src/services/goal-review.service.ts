@@ -81,13 +81,13 @@ export class GoalReviewApiError extends Error {
 }
 
 /** The two review-service calls the web makes; `GoalReviewService` satisfies it structurally. */
-export interface GoalReviewPort {
+export interface GoalReviewPort<Via extends string = 'web'> {
   approveDraft(i: {
     goalId: string;
     rev: number;
     draftSha256: string;
     actor: string;
-    via: 'web';
+    via: Via;
     operator: boolean;
     acknowledgeWeak: boolean;
   }): Promise<GoalCheckLock>;
@@ -96,7 +96,7 @@ export interface GoalReviewPort {
     reason: string;
     runUnverified: boolean;
     actor: string;
-    via: 'web';
+    via: Via;
   }): Promise<Goal>;
 }
 
@@ -136,6 +136,31 @@ const WEB_ACTOR = 'web';
 
 export class GoalReviewWebService {
   constructor(private readonly deps: GoalReviewWebDeps) {}
+
+  /**
+   * The same service, but a decision on a goal goes to the review service of the loop that OWNS the goal (its
+   * team's, via the same `goalsFor` resolution `GoalsService` uses), else this one. Each loop composes its own
+   * review service over its own sandbox and workdir, so a team goal approved on the main loop would build its
+   * lock from the wrong workspace. Pinned by __tests__/goal-review.service.test.ts "routedBy".
+   */
+  routedBy(
+    reviewFor: (
+      personalityId: string,
+    ) => Promise<{ review?: GoalReviewPort<'web' | 'cli'> } | undefined>,
+  ): GoalReviewWebService {
+    const main = this.deps.review;
+    const owner = async (goalId: string): Promise<GoalReviewPort> => {
+      const pid = this.deps.store.get(goalId)?.personalityId;
+      return (pid ? (await reviewFor(pid))?.review : undefined) ?? main;
+    };
+    return new GoalReviewWebService({
+      ...this.deps,
+      review: {
+        approveDraft: async (i) => (await owner(i.goalId)).approveDraft(i),
+        rejectDraft: async (i) => (await owner(i.goalId)).rejectDraft(i),
+      },
+    });
+  }
 
   private goal(id: string): Goal {
     const goal = this.deps.store.get(id);

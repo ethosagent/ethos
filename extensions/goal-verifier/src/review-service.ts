@@ -27,10 +27,14 @@
 //       pinned by the "lock integrity" tests.
 //   - locked-file bytes are the raw bytes the lock hashed ......... `EvidenceStore.putLockedFile` (called only after
 //       every re-check passed, so a refused approval stores nothing); pinned there and by "approves the shown draft".
-//   - a half-finished approval can be finished .................... `approveDraft` on a goal that already has a lock
-//       only resumes it; pinned by "a failed resume leaves the lock; approving again resumes".
-//   - the run is never started from a stale view .................. only `GoalRunner.rejectAwaitingApproval` /
-//       `resumeAfterApproval` (each one conditional UPDATE) change a parked goal's status.
+//   - an approval starts no run (P28) ........................... `approveDraft` returns after the lock row, the review
+//       row and `review_decided`; `deps.runner` has no resume-after-approval method. Pinned by "approves the shown
+//       draft ... starts no run" and "approving again is idempotent". The host sweep `GoalRunner.resumeApproved`
+//       starts the goal (extensions/goal-runner __tests__/resume-approved.test.ts).
+//   - approving twice is safe ..................................... `approveDraft` on a goal that already has a lock
+//       returns it; pinned by "approving again is idempotent".
+//   - only a cancel changes a parked goal's status here ......... `GoalRunner.rejectAwaitingApproval` (one conditional
+//       UPDATE); "run unverified" is a `reject_checks` review the sweep reads.
 //   - every approval is audited before the goal runs ............ `lockDraft` writes the review row and a
 //       `review_decided` event (an auto_t0 one says it weakened approval); pinned by "approves the shown draft"
 //       and "autoApprove t0 records auto_t0 and an audit note".
@@ -109,7 +113,6 @@ export type ReviewStore = GoalStore &
 export interface GoalReviewServiceDeps {
   store: ReviewStore;
   runner: {
-    resumeAfterApproval(id: string): Promise<boolean>;
     rejectAwaitingApproval(id: string, opts: { runUnverified: boolean }): Promise<boolean>;
     resume(id: string): Promise<boolean>;
     steer(id: string, m: string): boolean;
@@ -236,12 +239,8 @@ export class GoalReviewService {
         'the existing lock is not for the latest draft',
       );
     }
-    if (!(await this.deps.runner.resumeAfterApproval(goal.id))) {
-      throw new ReviewServiceError(
-        'resume_failed',
-        'the checks are locked but the goal could not be resumed; approve again to retry',
-      );
-    }
+    // P28: the decision is recorded, not executed. The goal stays `awaiting_approval` with its lock until a
+    // long-lived host's sweep (`GoalRunner.resumeApproved`) starts it, so a short-lived CLI never owns a run.
     return lock;
   }
 
@@ -423,9 +422,9 @@ export class GoalReviewService {
   }
 
   /**
-   * Reject the drafted checks. `runUnverified` resumes the goal without a lock (it completes
-   * `unverified`); otherwise the goal is cancelled. The runner does either, conditional on the goal
-   * still being parked; nothing is recorded when it was not.
+   * Reject the drafted checks. `runUnverified` records the decision and leaves the goal parked: the host
+   * sweep resumes it without a lock (it completes `unverified`, P28). Otherwise the goal is cancelled, by
+   * the runner, conditional on the goal still being parked; nothing is recorded when it was not.
    */
   async rejectDraft(i: {
     goalId: string;
@@ -440,7 +439,10 @@ export class GoalReviewService {
     if (i.runUnverified && store.getLock(i.goalId)) {
       throw new ReviewServiceError('bad_state', 'the checks are already locked; approve to resume');
     }
-    if (!(await runner.rejectAwaitingApproval(i.goalId, { runUnverified: i.runUnverified }))) {
+    if (
+      !i.runUnverified &&
+      !(await runner.rejectAwaitingApproval(i.goalId, { runUnverified: false }))
+    ) {
       throw new ReviewServiceError('bad_state', `goal ${i.goalId} is no longer awaiting approval`);
     }
     store.recordReview(i.goalId, null, {

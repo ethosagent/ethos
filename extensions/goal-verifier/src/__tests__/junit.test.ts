@@ -58,9 +58,19 @@ describe('parseJUnit safety', () => {
     expect(parseJUnit('<!ENTITY a "b"><testsuite/>')).toEqual({ error: 'doctype not allowed' });
   });
 
-  it('refuses input over 1 MiB', () => {
-    const r = parseJUnit(`<testsuite>${' '.repeat(1024 * 1024 + 1)}</testsuite>`);
-    expect('error' in r).toBe(true);
+  it('refuses input over the cap it is given, and says the cause is the limit', () => {
+    const r = parseJUnit(`<testsuite>${' '.repeat(101)}</testsuite>`, 100);
+    expect(r).toMatchObject({ limit: true });
+  });
+
+  it('parses a 4 MiB report under the default cap (the sandbox returns up to 8 MiB)', () => {
+    const big = `<testsuite tests="1"><testcase name="a" classname="x"/><system-out>${'x'.repeat(4 * 1024 * 1024)}</system-out></testsuite>`;
+    expect('error' in parseJUnit(big)).toBe(false);
+  });
+
+  it('refuses input over the 8 MiB default cap', () => {
+    const r = parseJUnit(`<testsuite>${' '.repeat(8 * 1024 * 1024 + 1)}</testsuite>`);
+    expect(r).toMatchObject({ limit: true });
   });
 
   it('does not expand unknown entities', () => {

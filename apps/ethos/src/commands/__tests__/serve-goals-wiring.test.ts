@@ -50,8 +50,7 @@ describe('serve.ts — team loops carry their goal pair', () => {
     const handle = await read('apps/web-api/src/features/chat/team-loops.ts');
     expect(handle).toMatch(/goals\?: GoalsBackend;/);
     const web = await read('apps/web-api/src/index.ts');
-    expect(web).toContain(
-      'goalsFor: async (personalityId) => (await teamLoops?.handleFor(personalityId))?.goals,',
-    );
+    expect(web).toContain('(await teamLoops?.handleFor(id))?.goals;');
+    expect(web).toContain('wireGoals(opts, disposers, configService, goalsFor)');
   });
 });

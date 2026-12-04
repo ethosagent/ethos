@@ -7,7 +7,6 @@ import { ReviewServiceError } from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createWebApi, WebTokenRepository } from '../../index';
 import { InMemoryGoalStore, recordingExecutor } from '../../services/__tests__/in-memory-goals';
-import { GoalReviewWebService } from '../../services/goal-review.service';
 import type { GoalsBackend } from '../../services/goals.service';
 import {
   makeStubAgentLoop,
@@ -34,7 +33,7 @@ describe('goals RPC', () => {
     await rm(dataDir, { recursive: true, force: true });
   });
 
-  async function boot(goals?: GoalsBackend, goalReview?: GoalReviewWebService) {
+  async function boot(goals?: GoalsBackend) {
     const { app } = createWebApi({
       dataDir,
       sessionStore: sessions,
@@ -43,7 +42,6 @@ describe('goals RPC', () => {
       personalities: makeStubPersonalityRegistry(),
       chatDefaults: { model: 'claude-test', provider: 'anthropic' },
       ...(goals ? { goals } : {}),
-      ...(goalReview ? { goalReview } : {}),
     });
     const token = await new WebTokenRepository({ dataDir, storage: new FsStorage() }).getOrCreate();
     const exchange = await app.request(`/auth/exchange?t=${token}`, {
@@ -151,27 +149,29 @@ describe('goals RPC', () => {
   // `rpc/goals.ts` is the one place a review refusal becomes an ORPCError: the code, the status and
   // the machine-readable reason all reach the client.
   describe('checks.* refusals over the wire', () => {
-    const review = (refusal: ReviewServiceError) =>
-      new GoalReviewWebService({
-        store: {
-          get: () => null,
-          latestDraft: () => null,
-          getLock: () => null,
-          saveDraft: () => {
-            throw new Error('unused');
-          },
+    // The review face is built from the backend's own review fields (wire-goals.ts `reviewFace`), so the
+    // refusal comes from a stub `review` on a backend that also carries the draft and docker fields.
+    const backendRefusing = (refusal: ReviewServiceError): GoalsBackend => ({
+      store: new InMemoryGoalStore(),
+      executor: recordingExecutor({ canExecute: true }),
+      verification: {
+        latestDraft: () => null,
+        getLock: () => null,
+        saveDraft: () => {
+          throw new Error('unused');
         },
-        review: {
-          approveDraft: async () => {
-            throw refusal;
-          },
-          rejectDraft: async () => {
-            throw refusal;
-          },
+      },
+      review: {
+        approveDraft: async () => {
+          throw refusal;
         },
-        dockerAvailable: async () => true,
-        configuredDrivers: () => new Set(),
-      });
+        rejectDraft: async () => {
+          throw refusal;
+        },
+      },
+      dockerAvailable: async () => true,
+      composed: { configuredDrivers: () => new Set() },
+    });
     const sha = 'a'.repeat(64);
 
     it.each([
@@ -179,7 +179,7 @@ describe('goals RPC', () => {
       ['forbidden', 403, 'FORBIDDEN'],
       ['conflict', 409, 'CONFLICT'],
     ] as const)('approve %s is %i %s with its reason', async (code, status, orpc) => {
-      const call = await boot(undefined, review(new ReviewServiceError(code, `refused ${code}`)));
+      const call = await boot(backendRefusing(new ReviewServiceError(code, `refused ${code}`)));
       const res = await call('checks/approve', { id: 'g1', rev: 1, draftSha256: sha });
       expect(res.status).toBe(status);
       const body = (await res.json()) as {
@@ -191,7 +191,7 @@ describe('goals RPC', () => {
     });
 
     it('a goal that does not exist is 404 NOT_FOUND', async () => {
-      const call = await boot(undefined, review(new ReviewServiceError('conflict', 'x')));
+      const call = await boot(backendRefusing(new ReviewServiceError('conflict', 'x')));
       const res = await call('checks/get', { id: 'nope' });
       expect(res.status).toBe(404);
       const body = (await res.json()) as { json: { code: string } };

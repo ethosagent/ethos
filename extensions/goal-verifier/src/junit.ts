@@ -1,6 +1,7 @@
 import type { TestCheck } from '@ethosagent/types';
 
-const MAX_XML_BYTES = 1024 * 1024;
+/** Default cap on a report: the same 8 MiB the sandbox returns at most (`limits.junitBytes`, docker-sandbox.ts). */
+export const JUNIT_DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 
 export interface JUnitSummary {
   tests: number;
@@ -197,9 +198,12 @@ function nextToken(xml: string, pos: number, collectAttrs: boolean): TokenResult
  * results. DTDs are refused and only the five XML builtin entities are decoded, so XXE cannot occur.
  * Anything ill-formed returns `{ error }`; the walk is linear in the input.
  */
-export function parseJUnit(input: string): JUnitSummary | { error: string } {
-  if (Buffer.byteLength(input, 'utf8') > MAX_XML_BYTES)
-    return { error: 'junit xml larger than 1 MiB' };
+export function parseJUnit(
+  input: string,
+  maxBytes: number = JUNIT_DEFAULT_MAX_BYTES,
+): JUnitSummary | { error: string; limit?: true } {
+  if (Buffer.byteLength(input, 'utf8') > maxBytes)
+    return { error: `junit xml larger than ${maxBytes} bytes`, limit: true };
   const xml = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
 
   const cases: JUnitSummary['cases'] = [];

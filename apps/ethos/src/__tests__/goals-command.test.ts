@@ -76,6 +76,7 @@ function setup(opts?: {
   reject?: () => Promise<Goal>;
   docker?: boolean;
   alreadyPassing?: readonly string[];
+  hostRunning?: () => boolean;
 }) {
   const draft =
     opts?.draft === undefined ? draftOf(spec(TEST_CHECK, SQL_CHECK, FILE_CHECK)) : opts.draft;
@@ -100,6 +101,7 @@ function setup(opts?: {
     review: { approveDraft, rejectDraft },
     dockerAvailable: async () => opts?.docker ?? true,
     ...(opts?.alreadyPassing ? { alreadyPassing: () => opts.alreadyPassing ?? [] } : {}),
+    ...(opts?.hostRunning ? { hostRunning: opts.hostRunning } : {}),
     out: (l) => lines.push(l),
     err: (l) => errs.push(l),
   };
@@ -281,6 +283,17 @@ describe('ethos goals approve exit codes', () => {
     });
     expect(s.lines.join('\n')).toContain('Locked 4b7a');
     expect(s.lines.join('\n')).toContain('T2, cli');
+  });
+
+  it('P28: says whether a host will pick the goal up (the CLI starts nothing itself)', async () => {
+    const running = approve(['--ack-weak'], { hostRunning: () => true });
+    expect(await running.run()).toBe(0);
+    expect(running.lines.join('\n')).toContain('will run on the running Ethos host');
+
+    const absent = approve(['--ack-weak'], { hostRunning: () => false });
+    expect(await absent.run()).toBe(0);
+    expect(absent.lines.join('\n')).toContain('No Ethos host is running');
+    expect(absent.lines.join('\n')).toContain('ethos serve');
   });
 
   it.each([

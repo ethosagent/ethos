@@ -930,6 +930,7 @@ try {
       const { gateNonInteractiveLoop } = await import('./lib/non-interactive-approval');
       const { releaseCommandRuntime } = await import('./lib/release-command-runtime');
       const { createAgentLoop } = await import('./wiring');
+      const { inspectGatewayLock } = await import('@ethosagent/wiring');
       // The review service is the one wiring composes on the loop (`createGoalVerification`); the loader
       // builds that loop and returns it, and builds no service of its own.
       const goalsLoader = createGoalsLoader({
@@ -937,6 +938,7 @@ try {
         createLoop: (config) => createAgentLoop(config),
         gate: gateNonInteractiveLoop,
         release: releaseCommandRuntime,
+        hostRunning: () => inspectGatewayLock(ethosDir()).holder === 'live',
         out: (line) => console.log(line),
         err: (line) => console.error(line),
       });

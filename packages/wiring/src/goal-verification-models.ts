@@ -16,6 +16,7 @@ import {
   type ModelRoleName,
   type PersonalityConfig,
 } from '@ethosagent/types';
+import type { WiringConfig } from './index';
 import { findProviderEntry, type ProviderEntryConfig } from './model-test';
 
 export interface ModelsConfig extends ProviderEntryConfig {
@@ -156,5 +157,16 @@ export function aliasLlmConfig(config: ModelsConfig, alias: string): AliasLlmCon
     ...(e.apiVersion !== undefined ? { apiVersion: e.apiVersion } : {}),
     ...(e.region !== undefined ? { region: e.region } : {}),
     ...(e.awsProfile !== undefined ? { awsProfile: e.awsProfile } : {}),
+  };
+}
+
+/** `config` narrowed to one alias: a single provider, no chain, no rotation, no main-model context window. */
+export function aliasWiringConfig(config: WiringConfig, alias: string): WiringConfig {
+  return {
+    ...config,
+    ...aliasLlmConfig(config, alias),
+    providers: undefined,
+    rotationKeys: undefined,
+    contextWindow: undefined,
   };
 }
