@@ -18,6 +18,8 @@ export { judgeTestReport, parseJUnit } from './junit';
 export { buildLockPayload, LockViolationError, verifyLock } from './lock';
 export type { MatchResult } from './matcher';
 export { evaluateMatcher, jsonPathGet } from './matcher';
+export type { JudgeInput, JudgePanel, JudgeSlot } from './panel';
+export { createJudgePanel } from './panel';
 export type { SpecIssue } from './spec';
 export {
   checkStrength,
