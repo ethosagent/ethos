@@ -202,6 +202,11 @@
         "type": "index"
       },
       {
+        "name": "goal_reviews_one_reopen",
+        "sql": "CREATE UNIQUE INDEX goal_reviews_one_reopen ON goal_reviews(goal_id) WHERE kind = 'reopen'",
+        "type": "index"
+      },
+      {
         "name": "goals_user_status",
         "sql": "CREATE INDEX goals_user_status ON goals(user_id, status)",
         "type": "index"

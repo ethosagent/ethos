@@ -128,6 +128,8 @@ const SCHEMA = `
     kind TEXT NOT NULL CHECK (kind IN ('accept','reject','retry','approve_checks','reject_checks','reopen')),
     note TEXT NOT NULL, decided_by TEXT NOT NULL, via TEXT NOT NULL, decided_at INTEGER NOT NULL
   ) STRICT;
+  -- P15: a goal is reopened once. Atomic across processes (web-api and CLI share the file).
+  CREATE UNIQUE INDEX IF NOT EXISTS goal_reviews_one_reopen ON goal_reviews(goal_id) WHERE kind = 'reopen';
 `;
 
 // ---------------------------------------------------------------------------

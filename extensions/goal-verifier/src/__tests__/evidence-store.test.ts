@@ -383,6 +383,34 @@ describe('EvidenceStore.putLockedFile', () => {
     expect(cas.blobs.has(sha256Hex(text))).toBe(true);
   });
 
+  it('N2d reverse: putLockedFile waits for a prune in progress', async () => {
+    const { store, cas, setNow } = setup();
+    await store.put({ ...base, text: 'old output' });
+    setNow(10_000);
+    // Hold the prune open (it holds the exclusive gate) until the put has been requested.
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const origRemove = cas.remove.bind(cas);
+    cas.remove = async (h: string) => {
+      await held;
+      return origRemove(h);
+    };
+    const text = 'locked fixture\n';
+    const order: string[] = [];
+    const prune = store.prune({ goalIds: ['g1'], olderThanMs: 1 }).then(() => order.push('prune'));
+    await new Promise((r) => setTimeout(r, 5));
+    const put = store
+      .putLockedFile({ goalId: 'g1', path: 'a', text, sha256: sha256Hex(text) })
+      .then(() => order.push('put'));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(order).toEqual([]);
+    release();
+    await Promise.all([put, prune]);
+    expect(order).toEqual(['prune', 'put']);
+  });
+
   const lockedText = 'const KEY = "AKIAIOSFODNN7EXAMPLE";\nexpect(1).toBe(1);\n';
   const lockedSha = sha256Hex(lockedText);
 

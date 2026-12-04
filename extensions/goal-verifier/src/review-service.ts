@@ -13,9 +13,11 @@
 //       lockChecks` (INSERT only; `requireStatus` checked in the same IMMEDIATE transaction). `approveDraft`
 //       passes 'awaiting_approval', `autoLock` passes 'planning'; pinned by "a cancel that lands after the
 //       re-check is caught inside the lock transaction", "autoLock: a cancel that lands during buildLock
-//       writes no lock" and "two concurrent approvals".
-//   - a goal is reopened once ........................................ `reopen` (ruling P15, `bad_state` when a
-//       'reopen' review exists); pinned by "a second reopen is refused".
+//       writes no lock", "autoLock: an auto_t0 cancel during buildLock writes no lock", "two concurrent approvals"
+//       and packages/wiring/src/__tests__/goal-autolock-runner.test.ts (the real runner into the real service).
+//   - a goal is reopened once ........................................ `reopen` (ruling P15, `bad_state`); atomic across
+//       processes by the UNIQUE partial index `goal_reviews_one_reopen` in extensions/goal-store/src/index.ts;
+//       pinned by "a second reopen is refused" and "P15: the store refuses a second reopen row".
 //   - the built lock is the draft the approver saw, hash-true ..... `lockDraft` (`lock_mismatch`): the payload hash,
 //       the payload spec hash vs `draftSha256`, and `built.files` vs `payload.lockedFiles` (path and sha256);
 //       pinned by the "lock integrity" tests.
@@ -32,10 +34,11 @@
 //       approves T1, T2 or a weak draft".
 //
 // Limitations (no enforcer; do not read the guarantees above as stronger):
-//   - Locked files are put into the CAS before `lockChecks`. A crash, a losing concurrent approval, or a
-//     `lockChecks` status refusal (`GoalStatusChangedError`) each leave content-addressed `baseline` rows for
-//     a goal with no lock. Harmless: nothing reads them without a lock, a later approval re-stores the same
-//     blobs, and `prune` reclaims them once the goal is outside its keep set.
+//   - Locked files are put into the CAS before `lockChecks`. A crash or a `lockChecks` status refusal
+//     (`GoalStatusChangedError`) leaves content-addressed `baseline` rows for a goal with no lock; a losing
+//     concurrent approval leaves duplicate rows of the same content on a goal the winner locked. `baseline` is
+//     in `KEEP_KINDS` (evidence-store.ts), so `prune` never reclaims these rows. They do not inflate the goal
+//     cap: `liveBytes` (evidence-store.ts) counts each content hash once. Nothing reads them without a lock.
 //   - A card id carries 12 hex chars of the draft hash; the full hash is compared only for web/CLI approvals.
 //   - `decideReview` (needs_review) lands with the review flow (Task E2); it is not here.
 
@@ -164,7 +167,7 @@ interface LockMeta {
   actor: string;
   via: GoalReviewVia;
   note: string;
-  /** Status the goal must still have when the lock is written: 'awaiting_approval' (parked) or 'planning' (autoLock). */
+  /** Status the goal must still have when the lock is written: 'awaiting_approval' (parked) or 'running' (autoLock). */
   requireStatus?: GoalStatus;
   autoApprove?: 't0';
 }
@@ -389,7 +392,7 @@ export class GoalReviewService {
       await this.lockDraft(goal, draft, evaluation, {
         actor: goal.userId,
         via: 'creator',
-        requireStatus: 'planning',
+        requireStatus: 'running',
         note: `creator-authored checks, approved at creation${
           evaluation.strong ? '' : '; weak spec auto-acknowledged by authoring'
         }`,
@@ -398,7 +401,7 @@ export class GoalReviewService {
       await this.lockDraft(goal, draft, evaluation, {
         actor: 'auto_t0',
         via: 'auto_t0',
-        requireStatus: 'planning',
+        requireStatus: 'running',
         autoApprove: 't0',
         note: 'auto-approved: goals.verifier.autoApprove=t0 weakened approval for this goal; no person reviewed the drafted checks',
       });
@@ -509,12 +512,20 @@ export class GoalReviewService {
     if (store.listReviews(i.goalId).some((r) => r.kind === 'reopen')) {
       throw new ReviewServiceError('bad_state', `goal ${i.goalId} was already reopened`);
     }
-    store.recordReview(i.goalId, null, {
-      kind: 'reopen',
-      note: i.reason,
-      decidedBy: i.actor,
-      via: i.via ?? 'web',
-    });
+    try {
+      store.recordReview(i.goalId, null, {
+        kind: 'reopen',
+        note: i.reason,
+        decidedBy: i.actor,
+        via: i.via ?? 'web',
+      });
+    } catch (err) {
+      // A concurrent reopen won the unique index `goal_reviews_one_reopen` after the check above.
+      if (err instanceof Error && /UNIQUE|constraint/i.test(err.message)) {
+        throw new ReviewServiceError('bad_state', `goal ${i.goalId} was already reopened`);
+      }
+      throw err;
+    }
     store.appendEvent(i.goalId, 'review_decided', {
       kind: 'reopen',
       actor: i.actor,
