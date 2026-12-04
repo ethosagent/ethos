@@ -30,7 +30,10 @@ export function isExecutableCheckKind(x: unknown): x is CheckKind {
 
 export type SecretRefString = `\${secrets:${string}}`;
 
-/** Evaluated by the RUNNER on captured bytes, never by a shell inside the sandbox. */
+/**
+ * Evaluated by the RUNNER on captured bytes, never by a shell inside the sandbox.
+ * Enforcer: `evaluateMatcher` in extensions/goal-verifier/src/matcher.ts (pinned by matcher.test.ts).
+ */
 export type Matcher =
   | { op: 'equals'; value: string; trim?: boolean }
   | { op: 'contains'; value: string }

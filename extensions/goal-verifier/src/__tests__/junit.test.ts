@@ -1,0 +1,141 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { TestCheck } from '@ethosagent/types';
+import { describe, expect, it } from 'vitest';
+import { type JUnitSummary, judgeTestReport, parseJUnit } from '../junit';
+
+const dir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'junit');
+const fixture = (n: string) => readFileSync(join(dir, n), 'utf8');
+
+function parsed(xml: string): JUnitSummary {
+  const r = parseJUnit(xml);
+  if ('error' in r) throw new Error(r.error);
+  return r;
+}
+
+const check = (over: Partial<TestCheck> = {}): TestCheck => ({
+  id: 't',
+  description: 'd',
+  kind: 'test',
+  run: 'x',
+  lockFiles: ['a.test.ts'],
+  report: 'junit',
+  ...over,
+});
+
+describe('parseJUnit fixtures', () => {
+  it('vitest', () => {
+    const s = parsed(fixture('vitest.xml'));
+    expect(s).toMatchObject({ tests: 4, passed: 2, failed: 1, errored: 0, skipped: 1 });
+    expect(s.cases.map((c) => c.status)).toEqual(['pass', 'fail', 'skip', 'pass']);
+    expect(s.cases[0]).toEqual({
+      name: 'users > creates a user',
+      classname: 'src/users.test.ts',
+      status: 'pass',
+    });
+    expect(s.cases[1]?.name).toBe('users > rejects "empty" name');
+  });
+
+  it('pytest ignores properties, system-out and CDATA lookalikes', () => {
+    const s = parsed(fixture('pytest.xml'));
+    expect(s).toMatchObject({ tests: 3, passed: 1, failed: 0, errored: 1, skipped: 1 });
+    expect(s.cases.map((c) => c.name)).toEqual(['test_ok', 'test_boom', 'test_skip']);
+  });
+
+  it('go-junit-report with numeric char refs', () => {
+    const s = parsed(fixture('go.xml'));
+    expect(s).toMatchObject({ tests: 3, passed: 2, failed: 1 });
+    expect(s.cases[2]?.name).toBe('TestList_Empty');
+  });
+});
+
+describe('parseJUnit safety', () => {
+  it('refuses DOCTYPE and ENTITY', () => {
+    const xxe =
+      '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><testsuite><testcase name="&e;"/></testsuite>';
+    expect(parseJUnit(xxe)).toEqual({ error: 'doctype not allowed' });
+    expect(parseJUnit('<!ENTITY a "b"><testsuite/>')).toEqual({ error: 'doctype not allowed' });
+  });
+
+  it('refuses input over 1 MiB', () => {
+    const r = parseJUnit(`<testsuite>${' '.repeat(1024 * 1024 + 1)}</testsuite>`);
+    expect('error' in r).toBe(true);
+  });
+
+  it('does not expand unknown entities', () => {
+    const s = parsed('<testsuite><testcase name="a&unknown;b" classname="c"/></testsuite>');
+    expect(s.cases[0]?.name).toBe('a&unknown;b');
+  });
+
+  it('empty or non-xml input yields zero tests, not a throw', () => {
+    expect(parsed('').tests).toBe(0);
+    expect(parsed('garbage <<<').tests).toBe(0);
+  });
+});
+
+describe('judgeTestReport', () => {
+  const xml = (cases: string) => parsed(`<testsuite>${cases}</testsuite>`);
+  const pass = (n: string) => `<testcase classname="c" name="${n}"/>`;
+
+  it('passes with strong strength on a clean junit run', () => {
+    const j = xml(pass('a') + pass('b'));
+    expect(judgeTestReport(check(), j, 0)).toMatchObject({ pass: true, strength: 'strong' });
+  });
+
+  it('R9 zero tests is fail', () => {
+    const r = judgeTestReport(check(), xml(''), 0);
+    expect(r.pass).toBe(false);
+    expect(r.detail).toMatch(/passed/);
+  });
+
+  it('R9 missing junit with exit 0 is fail', () => {
+    const r = judgeTestReport(check(), null, 0);
+    expect(r.pass).toBe(false);
+    expect(r.detail).toMatch(/junit/i);
+    expect(r.strength).toBe('strong');
+  });
+
+  it('non-zero exit fails even with passing junit', () => {
+    expect(judgeTestReport(check(), xml(pass('a')), 1).pass).toBe(false);
+  });
+
+  it('failures and errors fail', () => {
+    expect(
+      judgeTestReport(check(), xml(`${pass('a')}<testcase name="b"><failure/></testcase>`), 0).pass,
+    ).toBe(false);
+    expect(
+      judgeTestReport(check(), xml(`${pass('a')}<testcase name="b"><error/></testcase>`), 0).pass,
+    ).toBe(false);
+  });
+
+  it('minPassed is honoured', () => {
+    const j = xml(pass('a'));
+    expect(judgeTestReport(check({ minPassed: 2 }), j, 0).pass).toBe(false);
+    expect(judgeTestReport(check({ minPassed: 1 }), j, 0).pass).toBe(true);
+  });
+
+  it('required test skipped is fail', () => {
+    const j = xml(`${pass('a')}<testcase name="req"><skipped/></testcase>`);
+    const r = judgeTestReport(check({ requiredTests: ['req'] }), j, 0);
+    expect(r.pass).toBe(false);
+    expect(r.detail).toMatch(/req/);
+  });
+
+  it('required test absent is fail; present and passing is ok', () => {
+    const j = xml(pass('a'));
+    expect(judgeTestReport(check({ requiredTests: ['zzz'] }), j, 0).pass).toBe(false);
+    expect(judgeTestReport(check({ requiredTests: ['a'] }), j, 0).pass).toBe(true);
+  });
+
+  it('exit_code report is weak and passes on exit 0 only', () => {
+    expect(judgeTestReport(check({ report: 'exit_code' }), null, 0)).toMatchObject({
+      pass: true,
+      strength: 'weak',
+    });
+    expect(judgeTestReport(check({ report: 'exit_code' }), null, 2)).toMatchObject({
+      pass: false,
+      strength: 'weak',
+    });
+  });
+});

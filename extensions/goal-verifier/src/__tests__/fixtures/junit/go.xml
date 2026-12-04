@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="3" failures="1">
+	<testsuite name="github.com/acme/app/users" tests="3" failures="1" errors="0" id="0" time="0.004">
+		<properties>
+			<property name="go.version" value="go1.24"></property>
+		</properties>
+		<testcase name="TestCreate" classname="github.com/acme/app/users" time="0.001"></testcase>
+		<testcase name="TestDelete" classname="github.com/acme/app/users" time="0.002">
+			<failure message="Failed" type="">    users_test.go:42: want 1 got 2</failure>
+		</testcase>
+		<testcase name="TestList&#95;Empty" classname="github.com/acme/app/users" time="0.001"></testcase>
+	</testsuite>
+</testsuites>
