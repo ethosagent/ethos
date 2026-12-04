@@ -39,6 +39,7 @@ const DEFAULT_TIMEOUT_MS = 90_000;
 /** Tail kept per evidence block; the end of a long output is where counts and ids land. */
 const MAX_TEXT_CHARS = 30_000;
 const MAX_RATIONALE_CHARS = 1_000;
+const MIN_MET_SCORE = 0.5;
 const NO_RUNNER_EVIDENCE = 'cited no runner evidence';
 
 const SYSTEM_PROMPT = [
@@ -87,7 +88,9 @@ const VoteSchema = z.object({
  * Pinned by panel.test.ts "fence-escape".
  */
 function neutralise(text: string): string {
-  return text.replace(/<{3,}/g, '‹‹‹').replace(/>{3,}/g, '›››');
+  // NFKC folds fullwidth `＞＞＞`; stripping format chars (zero-width joiners etc.) rejoins split runs.
+  const plain = text.normalize('NFKC').replace(/\p{Cf}/gu, '');
+  return plain.replace(/<{3,}/g, '‹‹‹').replace(/>{3,}/g, '›››');
 }
 
 function tail(text: string): string {
@@ -117,7 +120,12 @@ function buildPrompt(i: JudgeInput): string {
   return parts.join('\n\n');
 }
 
-/** `{met, score, rationale, evidence_ids}` out of the reply, or null when it is not that shape. */
+/**
+ * `{met, score, rationale, evidence_ids}` out of the reply, or null when it is not that shape.
+ * The slice runs from the first `{` to the last `}`, so a reply with several objects does not
+ * parse and the vote is unverifiable. `met: true` with `score < 0.5` is self-contradictory and
+ * is rejected the same way.
+ */
 function parseVote(raw: string): z.infer<typeof VoteSchema> | null {
   const start = raw.indexOf('{');
   const end = raw.lastIndexOf('}');
@@ -129,7 +137,9 @@ function parseVote(raw: string): z.infer<typeof VoteSchema> | null {
     return null;
   }
   const parsed = VoteSchema.safeParse(json);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success) return null;
+  if (parsed.data.met && parsed.data.score < MIN_MET_SCORE) return null;
+  return parsed.data;
 }
 
 const failed = (slot: JudgeSlot, error: string): JudgeVote => ({
@@ -197,13 +207,14 @@ async function callSlot(
   const v = parseVote(raw);
   if (!v) return failed(slot, 'unparseable verdict');
 
-  // Provenance: a cited id must be in the provided evidence, and at least one must be runner-made.
-  const byId = new Map(i.evidence.map((e) => [attr(e.id), e]));
-  const cited = [...new Set(v.evidence_ids.map(attr))];
-  const runnerIds = i.evidence
-    .filter((e) => e.producer === 'runner' && cited.includes(attr(e.id)))
-    .map((e) => e.id);
-  if (runnerIds.length === 0 || cited.some((id) => !byId.has(id))) {
+  // Provenance, on raw ids (attr() is for rendering only). A `met: true` vote must cite only
+  // provided ids and at least one runner row; otherwise it is coerced to not met. A `met: false`
+  // vote keeps its own rationale and score so the worker still gets retry feedback.
+  const allIds = new Set(i.evidence.map((e) => e.id));
+  const runnerIds = new Set(i.evidence.filter((e) => e.producer === 'runner').map((e) => e.id));
+  const cited = [...new Set(v.evidence_ids)];
+  const citedRunner = cited.filter((id) => runnerIds.has(id));
+  if (v.met && (citedRunner.length === 0 || cited.some((id) => !allIds.has(id)))) {
     return {
       alias: slot.alias,
       family: slot.family,
@@ -219,7 +230,7 @@ async function callSlot(
     met: v.met,
     score: v.score,
     rationale: v.rationale.slice(0, MAX_RATIONALE_CHARS),
-    evidenceIds: runnerIds,
+    evidenceIds: citedRunner,
   };
 }
 
@@ -234,8 +245,13 @@ const mean = (xs: number[]): number | null =>
  *  - either one timed out, errored or was unparseable -> `unverifiable`
  *  - `cross: null`, policy `review`      -> `unverifiable`, no call is made (R10)
  *  - `cross: null`, policy `allow`       -> J0 decides alone, `judgeFamily: 'same'`
- *  - `cross` set, `same: null`           -> J1 decides alone, `judgeFamily: 'cross'`
- *    (no disagreement signal; the brief does not cover it, flagged in the E1 report)
+ *  - `cross` set, `same: null`           -> `unverifiable` ("single judge; no disagreement
+ *    signal", D7 alternative (a) rejected); no call is made
+ *  - both null                           -> `unverifiable`, `judgeFamily: 'same'` (conservative)
+ *  - caller signal already aborted       -> `unverifiable`, no call is made
+ *  - `met: true` with score < 0.5        -> treated as unparseable, so `unverifiable`
+ *
+ * A `met: false` vote keeps its rationale; only a `met: true` vote is coerced (R12).
  *
  * A vote is only as good as its provenance: it must cite at least one provided runner evidence
  * id, else it is coerced to `met: false` "cited no runner evidence" (R12).
@@ -243,6 +259,10 @@ const mean = (xs: number[]): number | null =>
  * `RubricOutcome.evidenceIds` is the union of the RUNNER evidence ids the votes cited. The judge
  * rationale is NOT an evidence id here: D3 persists `judge_rationale` rows (producer 'judge')
  * separately and decides whether to append them, which `buildVerdict` requires for a rubric pass.
+ *
+ * D3 obligations: (1) append a `judge_rationale` row (producer 'judge') id to `evidenceIds`;
+ * (2) when a vote's error is "aborted", check `signal.aborted` before parking the goal, to tell a
+ * caller abort from a judge failure; (3) judge LLMs are metered in wiring, not here.
  */
 export function createJudgePanel(i: {
   cross: JudgeSlot | null;
@@ -272,16 +292,18 @@ export function createJudgePanel(i: {
     slots,
     async judge(input, signal) {
       const itemId = input.item.id;
-      if (!i.cross && (i.sameFamilyPolicy === 'review' || !i.same)) {
-        return {
-          itemId,
-          status: 'unverifiable',
-          score: null,
-          votes: [],
-          evidenceIds: [],
-          judgeFamily: i.same ? 'same' : 'cross',
-        };
-      }
+      const unverifiable = (judgeFamily: 'cross' | 'same'): RubricOutcome => ({
+        itemId,
+        status: 'unverifiable',
+        score: null,
+        votes: [],
+        evidenceIds: [],
+        judgeFamily,
+      });
+      if (signal.aborted) return unverifiable(i.cross ? 'cross' : 'same');
+      // Single judge without a disagreement signal (cross alone, or same under policy review).
+      if (i.cross && !i.same) return unverifiable('cross');
+      if (!i.cross && (i.sameFamilyPolicy === 'review' || !i.same)) return unverifiable('same');
       const votes = await Promise.all(slots.map((s) => callSlot(s, input, signal, timeoutMs)));
       return decide(itemId, votes, i.cross ? 'cross' : 'same');
     },
