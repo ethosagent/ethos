@@ -11,6 +11,7 @@ import { Link } from 'react-router-dom';
 import { useResolvedTokens } from '../../lib/skin-tokens';
 import { rpc } from '../../rpc';
 import { chartPalette } from '../renderers/chart-theme';
+import { type ComparePicks, comparePicks } from './compare-picks';
 import { ageText, ciText, pct, runTimeLabel, signedPts } from './format';
 import { buildTrendOption } from './trend-option';
 
@@ -89,7 +90,17 @@ export function SuitesTab() {
         pagination={false}
         size="small"
         rowClassName={(s) => (s.suiteId === current ? 'eval-suite-row-selected' : '')}
-        onRow={(s) => ({ onClick: () => setSelected(s.suiteId) })}
+        onRow={(s) => ({
+          // Keyboard-selectable: focusable, Enter or Space picks the suite.
+          tabIndex: 0,
+          'aria-selected': s.suiteId === current,
+          onClick: () => setSelected(s.suiteId),
+          onKeyDown: (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            setSelected(s.suiteId);
+          },
+        })}
         locale={{
           emptyText: (
             <Empty
@@ -251,7 +262,8 @@ function TrendChart({ runs }: { runs: EvalSuiteTrendRun[] }) {
         <LazyEChartsBlock source={source} option={option} />
       </Suspense>
       <div className="eval-suite-dim">
-        Band: 95% CI. ◆ marks a run whose configuration changed; hover it for the fields.
+        Band (a bar for a single run): 95% CI. Times are UTC. ◆ marks a run whose configuration
+        changed; hover it for the fields.
       </div>
     </div>
   );
@@ -265,13 +277,15 @@ function runOption(r: EvalSuiteTrendRun) {
 }
 
 function Compare({ runs }: { runs: EvalSuiteTrendRun[] }) {
-  // Defaults: the newest run against the one before it.
-  const [runA, setRunA] = useState<string | undefined>(runs[1]?.runId);
-  const [runB, setRunB] = useState<string | undefined>(runs[0]?.runId);
+  // Defaults: the newest run against the one before it. A refetch keeps the
+  // picks while both runs are still listed (`comparePicks`).
+  const [picks, setPicks] = useState<ComparePicks>(() => comparePicks(runs, {}));
   useEffect(() => {
-    setRunA(runs[1]?.runId);
-    setRunB(runs[0]?.runId);
+    setPicks((current) => comparePicks(runs, current));
   }, [runs]);
+  const { runA, runB } = picks;
+  const setRunA = (id: string) => setPicks((p) => ({ ...p, runA: id }));
+  const setRunB = (id: string) => setPicks((p) => ({ ...p, runB: id }));
   const ready = runA !== undefined && runB !== undefined && runA !== runB;
   const compareQuery = useQuery({
     queryKey: ['evalSuite', 'compare', runA, runB],

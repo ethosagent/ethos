@@ -9,11 +9,13 @@ import {
   compareRuns,
   type EvalSuiteListing,
   type EvalSuiteReader,
+  emptyTrendView,
   evalRunView,
   evalSuiteOverview,
   evalTrend,
   listEvalSuitesIn,
   openEvalReader,
+  withEvalReader,
 } from '@ethosagent/wiring';
 import { requireStorage } from '../repositories/require-storage';
 
@@ -36,6 +38,8 @@ export interface EvalSuiteServiceOptions {
   now?: () => number;
   /** Override the suite listing (tests); defaults to built-in and `<dataDir>/evals/suites`. */
   listSuites?: () => Promise<EvalSuiteListing[]>;
+  /** Override the store reader (tests); defaults to `openEvalReader(dataDir)`, null when no `evals.db`. */
+  openReader?: () => Promise<EvalSuiteReader | null>;
 }
 
 export class EvalSuiteService {
@@ -50,25 +54,18 @@ export class EvalSuiteService {
   async list(): Promise<{ suites: EvalSuiteSummary[] }> {
     const listings = await (this.opts.listSuites?.() ??
       listEvalSuitesIn(this.opts.dataDir, this.storage));
-    const reader = await this.openReader();
-    try {
-      const rows = evalSuiteOverview(reader, listings, this.now());
-      return { suites: rows.map((s) => ({ ...s, loadError: s.loadError ?? null })) };
-    } finally {
-      reader?.close();
-    }
+    const rows = await this.withReader(
+      (reader) => evalSuiteOverview(reader, listings, this.now()),
+      () => evalSuiteOverview(null, listings, this.now()),
+    );
+    return { suites: rows.map((s) => ({ ...s, loadError: s.loadError ?? null })) };
   }
 
   async trend(input: { suiteId: string; last?: number }): Promise<EvalSuiteTrend> {
     const last = input.last ?? DEFAULT_TREND_RUNS;
     return this.withReader(
       (reader) => evalTrend(reader, input.suiteId, last),
-      () => ({
-        suiteId: input.suiteId,
-        runs: [],
-        latestAlert: null,
-        taskCounts: { flaky: 0, saturated: 0, retired: 0 },
-      }),
+      () => emptyTrendView(input.suiteId),
     );
   }
 
@@ -89,17 +86,11 @@ export class EvalSuiteService {
     return { runA: input.runA, runB: input.runB, suites };
   }
 
-  private openReader(): Promise<EvalSuiteReader | null> {
-    return openEvalReader(this.opts.dataDir, this.storage);
-  }
-
-  private async withReader<T>(read: (reader: EvalSuiteReader) => T, empty: () => T): Promise<T> {
-    const reader = await this.openReader();
-    if (reader === null) return empty();
-    try {
-      return read(reader);
-    } finally {
-      reader.close();
-    }
+  private withReader<T>(read: (reader: EvalSuiteReader) => T, empty: () => T): Promise<T> {
+    return withEvalReader(
+      () => this.opts.openReader?.() ?? openEvalReader(this.opts.dataDir, this.storage),
+      read,
+      empty,
+    );
   }
 }

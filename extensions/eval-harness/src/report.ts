@@ -372,20 +372,27 @@ const TOP_CATEGORIES = 3;
 
 const TRUNCATED = '… truncated';
 
-function changeOf(alert: AnalysisAlertRow): z.infer<typeof AlertChangeSchema> | null {
-  let raw: unknown;
+/** `alert.changedJson` parsed; `undefined` when it is not JSON. */
+function changedJsonOf(alert: AnalysisAlertRow): unknown {
   try {
-    raw = JSON.parse(alert.changedJson);
+    return JSON.parse(alert.changedJson);
   } catch {
-    return null;
+    return undefined;
   }
-  const change = AlertChangeSchema.safeParse(raw);
+}
+
+function changeOf(alert: AnalysisAlertRow): z.infer<typeof AlertChangeSchema> | null {
+  const change = AlertChangeSchema.safeParse(changedJsonOf(alert));
   return change.success ? change.data : null;
 }
 
-/** The fingerprint fields an alert says changed; `[]` when its details are unreadable. */
+/** `changed` alone: a row missing the other details still names its changed fields. */
+const AlertChangedOnlySchema = AlertChangeSchema.pick({ changed: true });
+
+/** The fingerprint fields an alert says changed; `[]` when `changed` is unreadable. */
 export function alertChangedFields(alert: AnalysisAlertRow): string[] {
-  return changeOf(alert)?.changed ?? [];
+  const parsed = AlertChangedOnlySchema.safeParse(changedJsonOf(alert));
+  return parsed.success ? parsed.data.changed : [];
 }
 
 /** The suite's headline score: its combined (`split: 'all'`) entry, else its first. */

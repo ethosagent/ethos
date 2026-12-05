@@ -43,6 +43,25 @@ export async function openEvalReader(
   return new SQLiteEvalStore(path);
 }
 
+/**
+ * `read` over a reader from `open`, closed before returning — also when `read`
+ * throws; `empty()` when there is no `evals.db`. The CLI and the web RPCs both
+ * borrow the store this way.
+ */
+export async function withEvalReader<T>(
+  open: () => Promise<EvalSuiteReader | null>,
+  read: (reader: EvalSuiteReader) => T,
+  empty: () => T,
+): Promise<T> {
+  const reader = await open();
+  if (reader === null) return empty();
+  try {
+    return read(reader);
+  } finally {
+    reader.close();
+  }
+}
+
 /** Built-in and user suites under `dataDir` (`listEvalSuites` with an explicit data dir). */
 export async function listEvalSuitesIn(
   dataDir: string,
@@ -133,6 +152,11 @@ export interface EvalTrendView {
   taskCounts: EvalTaskCounts;
 }
 
+/** A suite with no valid run (or no `evals.db`). */
+export function emptyTrendView(suiteId: string): EvalTrendView {
+  return { suiteId, runs: [], latestAlert: null, taskCounts: { ...NO_TASK_COUNTS } };
+}
+
 /** `ethos eval trend <suite> --last N` and `evalSuite.trend`. */
 export function evalTrend(reader: EvalSuiteReader, suiteId: string, last: number): EvalTrendView {
   // One more than asked, so the oldest shown run is still compared with the run before it.
@@ -206,6 +230,11 @@ export function latestScheduledRun(
   };
 }
 
+/** How long ago a run started; 0 for a run stamped after `now` (clock skew). `ethos status` and `evalSuite.list` both use it. */
+export function runAgeMs(startedAt: number, now: number): number {
+  return Math.max(0, now - startedAt);
+}
+
 export interface EvalSuiteOverview extends EvalSuiteListing {
   latest: (EvalScheduledRun & { ageMs: number }) | null;
   taskCounts: EvalTaskCounts;
@@ -222,7 +251,7 @@ export function evalSuiteOverview(
     const latest = latestScheduledRun(reader, s.suiteId);
     return {
       ...s,
-      latest: latest === null ? null : { ...latest, ageMs: Math.max(0, now - latest.startedAt) },
+      latest: latest === null ? null : { ...latest, ageMs: runAgeMs(latest.startedAt, now) },
       taskCounts: suiteTaskCounts(reader, s.suiteId),
     };
   });

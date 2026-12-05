@@ -2446,13 +2446,16 @@ export {
   type EvalTaskCounts,
   type EvalTrendRun,
   type EvalTrendView,
+  emptyTrendView,
   evalRunView,
   evalSuiteOverview,
   evalTrend,
   latestScheduledRun,
   listEvalSuitesIn,
   openEvalReader,
+  runAgeMs,
   suiteTaskCounts,
+  withEvalReader,
 } from './eval-views';
 export { createOAuthService } from './oauth-factory';
 

@@ -206,6 +206,28 @@ describe('Suites tab', () => {
     expect(detail).toContain('changed: model');
   });
 
+  it('selects a suite row from the keyboard: rows are focusable, Enter and Space pick (G1a minor 5)', async () => {
+    await mount();
+    const rowOf = (id: string) =>
+      [...host.querySelectorAll<HTMLElement>('tr.ant-table-row')].find((tr) =>
+        tr.textContent?.includes(id),
+      );
+    const coach = rowOf('coach');
+    expect(coach?.tabIndex).toBe(0);
+    expect(rowOf('engineer')?.getAttribute('aria-selected')).toBe('true');
+    await act(async () => {
+      coach?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await settle();
+    expect(trend).toHaveBeenCalledWith({ suiteId: 'coach', last: 30 });
+    expect(rowOf('coach')?.getAttribute('aria-selected')).toBe('true');
+    await act(async () => {
+      rowOf('engineer')?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    });
+    await settle();
+    expect(rowOf('engineer')?.getAttribute('aria-selected')).toBe('true');
+  });
+
   it('with no runs yet points to Settings → Automation → Eval suite', async () => {
     suiteList.mockResolvedValue({ suites: [suite('engineer', false)] });
     trend.mockResolvedValue({

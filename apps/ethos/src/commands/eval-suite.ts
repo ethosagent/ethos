@@ -16,7 +16,7 @@ import {
   type EvalSuiteListing,
   type EvalSuiteProgress,
   type EvalSuiteReader,
-  type EvalTrendView,
+  emptyTrendView,
   evalTrend,
   latestScheduledRun,
   listEvalSuites,
@@ -28,7 +28,9 @@ import {
   type RunSpec,
   type RunSummary,
   renderRunMarkdown,
+  runAgeMs,
   runEvalSuite,
+  withEvalReader,
 } from '@ethosagent/wiring';
 import { buildVersionInfo } from '../version-info';
 import { getStorage } from '../wiring';
@@ -267,13 +269,11 @@ async function suiteRun(
   });
   if (onProgress) process.stderr.write('\n');
 
-  const reader = await deps.openReader();
-  let comparison: RegressionPreview[] = [];
-  try {
-    if (reader !== null) comparison = previewRegression(summary.runId, { store: reader });
-  } finally {
-    reader?.close();
-  }
+  const comparison = await withEvalReader(
+    deps.openReader,
+    (reader) => previewRegression(summary.runId, { store: reader }),
+    (): RegressionPreview[] => [],
+  );
   const wouldAlert = comparison.some((p) => p.severity !== null);
   const exitCode = runIsInvalid(summary) ? 2 : wouldAlert ? 1 : 0;
 
@@ -386,19 +386,12 @@ async function trend(
   }
   if (suiteId === undefined) throw usage('ethos eval trend requires a suite id', TREND_USAGE);
 
-  const reader = await deps.openReader();
-  let view: EvalTrendView = {
-    suiteId,
-    runs: [],
-    latestAlert: null,
-    taskCounts: { flaky: 0, saturated: 0, retired: 0 },
-  };
-  try {
-    // The same view `evalSuite.trend` serves (plan 02 G1), so both show the same numbers.
-    if (reader !== null) view = evalTrend(reader, suiteId, last);
-  } finally {
-    reader?.close();
-  }
+  // The same view `evalSuite.trend` serves (plan 02 G1), so both show the same numbers.
+  const view = await withEvalReader(
+    deps.openReader,
+    (reader) => evalTrend(reader, suiteId, last),
+    () => emptyTrendView(suiteId),
+  );
   const { runs, latestAlert } = view;
   if (json) {
     deps.write(`${JSON.stringify({ ok: true, mode: 'trend', ...view })}\n`);
@@ -454,13 +447,11 @@ async function compare(
   if (runA === undefined || runB === undefined || ids.length !== 2) {
     throw usage('ethos eval compare takes two run ids', COMPARE_USAGE);
   }
-  const reader = await deps.openReader();
-  let suites: ReturnType<typeof compareRuns> = null;
-  try {
-    if (reader !== null) suites = compareRuns(runA, runB, { store: reader });
-  } finally {
-    reader?.close();
-  }
+  const suites = await withEvalReader(
+    deps.openReader,
+    (reader) => compareRuns(runA, runB, { store: reader }),
+    () => null,
+  );
   if (suites === null) {
     throw new EthosError({
       code: 'FILE_NOT_FOUND',
@@ -546,37 +537,37 @@ export async function evalStatusFacet(
   config: EthosConfig,
   deps: Pick<EvalSuiteCliDeps, 'openReader' | 'now'> = defaultEvalSuiteCliDeps,
 ): Promise<EvalStatusFacet | null> {
-  const reader = await deps.openReader();
-  if (reader === null) return null;
-  try {
-    // U18: the headline is a scheduled run; ad hoc cli/api runs show only in `eval trend`.
-    let best: EvalScheduledRun | null = null;
-    for (const suiteId of resolveEvalSuite(config).suites) {
-      const run = latestScheduledRun(reader, suiteId);
-      if (run !== null && (best === null || run.startedAt > best.startedAt)) best = run;
-    }
-    if (best === null) return null;
-    return {
-      suiteId: best.suiteId,
-      runId: best.runId,
-      trigger: best.trigger,
-      pass1: best.pass1,
-      ci95: best.ci95,
-      startedAt: best.startedAt,
-      ageMs: deps.now() - best.startedAt,
-      alert:
-        best.alert === null
-          ? null
-          : {
-              severity: best.alert.severity,
-              delta: best.alert.delta,
-              runId: best.alert.runId,
-              baselineRunId: best.alert.baselineRunId,
-            },
-    };
-  } finally {
-    reader.close();
-  }
+  return withEvalReader(
+    deps.openReader,
+    (reader) => {
+      // U18: the headline is a scheduled run; ad hoc cli/api runs show only in `eval trend`.
+      let best: EvalScheduledRun | null = null;
+      for (const suiteId of resolveEvalSuite(config).suites) {
+        const run = latestScheduledRun(reader, suiteId);
+        if (run !== null && (best === null || run.startedAt > best.startedAt)) best = run;
+      }
+      if (best === null) return null;
+      return {
+        suiteId: best.suiteId,
+        runId: best.runId,
+        trigger: best.trigger,
+        pass1: best.pass1,
+        ci95: best.ci95,
+        startedAt: best.startedAt,
+        ageMs: runAgeMs(best.startedAt, deps.now()),
+        alert:
+          best.alert === null
+            ? null
+            : {
+                severity: best.alert.severity,
+                delta: best.alert.delta,
+                runId: best.alert.runId,
+                baselineRunId: best.alert.baselineRunId,
+              },
+      };
+    },
+    () => null,
+  );
 }
 
 /** The text after the `eval` label: the facet, or `no runs yet`. */

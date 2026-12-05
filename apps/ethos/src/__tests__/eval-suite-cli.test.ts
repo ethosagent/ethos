@@ -603,6 +603,17 @@ describe('Eval line in ethos status and the weekly digest (D16)', () => {
     );
   });
 
+  it('a run stamped after now reads as age 0, as the web overview clamps it (runAgeMs)', async () => {
+    seedRun({
+      runId: 'n1',
+      trigger: 'nightly',
+      startedAt: NOW + 10 * HOUR,
+      outcomes: tasks(10, 2),
+    });
+    const facet = await evalStatusFacet(config, harness().deps);
+    expect(facet?.ageMs).toBe(0);
+  });
+
   it('present with the alert the latest scheduled run raised', async () => {
     seedRun({ runId: 'w1', trigger: 'weekly', startedAt: NOW - HOUR, outcomes: tasks(10, 0) });
     seedRun({ runId: 'n1', trigger: 'nightly', startedAt: NOW, outcomes: tasks(10, 2) });

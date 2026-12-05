@@ -118,3 +118,48 @@ describe('formatTrendTooltip', () => {
     expect(formatTrendTooltip(run({ runId: '<b>x</b>' }))).toContain('&lt;b&gt;x&lt;/b&gt;');
   });
 });
+
+describe('buildTrendOption edge cases (G1a minor 3)', () => {
+  it('no runs: every series is empty and the axis has no labels', () => {
+    const option = buildTrendOption([], colors);
+    for (const s of series(option)) expect(s.data).toEqual([]);
+    const x = option.xAxis;
+    expect(typeof x === 'object' && x !== null ? Reflect.get(x, 'data') : null).toEqual([]);
+  });
+
+  it('one run: the CI is drawn as an error bar from low to high at that run', () => {
+    const option = buildTrendOption([run({ pass1: 0.8, ci95: [0.7, 0.9] })], colors);
+    const byName = new Map(series(option).map((s) => [s.name, s]));
+    expect(byName.get('pass@1')?.data).toEqual([80]);
+    const bar = byName.get('95% CI');
+    expect(bar?.type).toBe('line');
+    expect(bar?.stack).toBeUndefined();
+    expect(bar?.data.map((p) => (Array.isArray(p) ? p.map((v) => Math.round(v)) : p))).toEqual([
+      [0, 70],
+      [0, 90],
+    ]);
+    // A one-point stacked band has no width to fill, so it is not drawn.
+    expect(byName.has('CI low')).toBe(false);
+  });
+
+  it('a changed run with an unreadable score is skipped: no point, so no marker', () => {
+    const option = buildTrendOption(
+      [
+        run({ runId: 'bad', startedAt: 3, pass1: null, ci95: null, changed: ['model'] }),
+        run({ runId: 'ok', startedAt: 1 }),
+      ],
+      colors,
+    );
+    const byName = new Map(series(option).map((s) => [s.name, s]));
+    expect(byName.get('pass@1')?.data).toEqual([80]);
+    expect(byName.get('Config change')?.data).toEqual([]);
+  });
+});
+
+describe('UTC labelling (G1a minor 6)', () => {
+  it('names the x axis UTC and puts UTC on the tooltip time', () => {
+    const x = buildTrendOption(runs, colors).xAxis;
+    expect(typeof x === 'object' && x !== null ? Reflect.get(x, 'name') : null).toBe('UTC');
+    expect(formatTrendTooltip(run({}))).toMatch(/^12-01 02:00 UTC · /);
+  });
+});

@@ -15,7 +15,11 @@ export interface TrendColors {
   marker: string;
 }
 
-/** Oldest first, skipping runs whose stored score is unreadable (no point to draw). */
+/**
+ * Oldest first, skipping runs whose stored score is unreadable: no point to
+ * draw, so a config change on such a run gets no marker either (the CLI's
+ * `ethos eval trend` still lists it).
+ */
 export function trendPoints(runs: readonly EvalSuiteTrendRun[]): EvalSuiteTrendRun[] {
   return runs.filter((r) => r.pass1 !== null && r.ci95 !== null).reverse();
 }
@@ -30,7 +34,7 @@ function escapeHtml(text: string): string {
 
 /** The tooltip for one run: when, score with CI, flaky count, what changed, its alert. */
 export function formatTrendTooltip(run: EvalSuiteTrendRun): string {
-  const lines = [`${runTimeLabel(run.startedAt)} · ${run.trigger} · ${run.runId}`];
+  const lines = [`${runTimeLabel(run.startedAt)} UTC · ${run.trigger} · ${run.runId}`];
   if (run.pass1 !== null && run.ci95 !== null) {
     lines.push(`pass@1 ${pct(run.pass1)} (95% CI ${ciText(run.ci95)})`);
   }
@@ -46,13 +50,61 @@ export function formatTrendTooltip(run: EvalSuiteTrendRun): string {
 
 const toPts = (x: number) => x * 100;
 
+/**
+ * The 95% CI. Over two or more runs, a band: an invisible low edge, then the
+ * CI width stacked on it and filled. A one-point band has no width to fill,
+ * so one run gets an error bar instead: a vertical line from low to high.
+ */
+function ciSeries(
+  points: readonly EvalSuiteTrendRun[],
+  colors: TrendColors,
+): Record<string, unknown>[] {
+  const ci = (r: EvalSuiteTrendRun): [number, number] => r.ci95 ?? [0, 0];
+  const only = points.length === 1 ? points[0] : undefined;
+  if (only !== undefined) {
+    const [lo, hi] = ci(only);
+    return [
+      {
+        name: '95% CI',
+        type: 'line',
+        data: [
+          [0, toPts(lo)],
+          [0, toPts(hi)],
+        ],
+        symbol: 'none',
+        silent: true,
+        lineStyle: { color: colors.line, opacity: 0.4, width: 6 },
+      },
+    ];
+  }
+  return [
+    {
+      name: 'CI low',
+      type: 'line',
+      stack: 'ci',
+      data: points.map((r) => toPts(ci(r)[0])),
+      symbol: 'none',
+      silent: true,
+      lineStyle: { opacity: 0 },
+    },
+    {
+      name: '95% CI',
+      type: 'line',
+      stack: 'ci',
+      data: points.map((r) => toPts(ci(r)[1] - ci(r)[0])),
+      symbol: 'none',
+      silent: true,
+      lineStyle: { opacity: 0 },
+      areaStyle: { color: colors.line, opacity: 0.15 },
+    },
+  ];
+}
+
 export function buildTrendOption(
   runs: readonly EvalSuiteTrendRun[],
   colors: TrendColors,
 ): Record<string, unknown> {
   const points = trendPoints(runs);
-  const low = points.map((r) => toPts(r.ci95?.[0] ?? 0));
-  const width = points.map((r) => toPts((r.ci95?.[1] ?? 0) - (r.ci95?.[0] ?? 0)));
   const markers = points.flatMap((r, i) =>
     r.changed.length > 0 && r.pass1 !== null ? [[i, toPts(r.pass1)]] : [],
   );
@@ -68,29 +120,14 @@ export function buildTrendOption(
         return run === undefined ? '' : formatTrendTooltip(run);
       },
     },
-    xAxis: { type: 'category', data: points.map((r) => runTimeLabel(r.startedAt)) },
+    xAxis: {
+      type: 'category',
+      name: 'UTC',
+      data: points.map((r) => runTimeLabel(r.startedAt)),
+    },
     yAxis: { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%' } },
     series: [
-      // The band: an invisible low edge, then the CI width stacked on it and filled.
-      {
-        name: 'CI low',
-        type: 'line',
-        stack: 'ci',
-        data: low,
-        symbol: 'none',
-        silent: true,
-        lineStyle: { opacity: 0 },
-      },
-      {
-        name: '95% CI',
-        type: 'line',
-        stack: 'ci',
-        data: width,
-        symbol: 'none',
-        silent: true,
-        lineStyle: { opacity: 0 },
-        areaStyle: { color: colors.line, opacity: 0.15 },
-      },
+      ...ciSeries(points, colors),
       {
         name: 'pass@1',
         type: 'line',

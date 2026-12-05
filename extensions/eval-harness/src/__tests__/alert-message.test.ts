@@ -269,6 +269,14 @@ describe('alertChangedFields', () => {
     expect(alertChangedFields(alert())).toEqual(['model']);
     expect(alertChangedFields(alert({ changedJson: '{' }))).toEqual([]);
   });
+
+  it('reads `changed` from a row without categories, from or to (the CLI trend did)', () => {
+    expect(alertChangedFields(alert({ changedJson: '{"changed":["model","provider"]}' }))).toEqual([
+      'model',
+      'provider',
+    ]);
+    expect(alertChangedFields(alert({ changedJson: '{"changed":"model"}' }))).toEqual([]);
+  });
 });
 
 describe('capChannelText', () => {

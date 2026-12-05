@@ -17,6 +17,7 @@ import {
   evalTrend,
   latestScheduledRun,
   openEvalReader,
+  runAgeMs,
   suiteTaskCounts,
 } from '../eval-views';
 
@@ -240,6 +241,11 @@ describe('latestScheduledRun and evalSuiteOverview', () => {
     expect(rows[0]?.latest).toMatchObject({ runId: 'n1', ageMs: HOUR, alert: null });
     expect(rows[0]?.taskCounts).toEqual({ flaky: 0, saturated: 0, retired: 0 });
     expect(rows[1]?.latest).toBeNull();
+  });
+
+  it('runAgeMs is now − startedAt, never negative (one clamp for status and the overview)', () => {
+    expect(runAgeMs(NOW - HOUR, NOW)).toBe(HOUR);
+    expect(runAgeMs(NOW + HOUR, NOW)).toBe(0);
   });
 
   it('with no evals.db every suite is listed without runs', () => {

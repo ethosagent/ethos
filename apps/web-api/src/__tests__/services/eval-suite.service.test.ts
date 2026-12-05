@@ -16,11 +16,12 @@ import {
 import {
   compareRuns,
   type EvalSuiteListing,
+  type EvalSuiteReader,
   evalsDbPath,
   evalTrend,
   SQLiteEvalStore,
 } from '@ethosagent/wiring';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EvalSuiteService } from '../../services/eval-suite.service';
 import { HOUR, NOW, SUITE, seedRun, tasks } from '../fixtures/eval-store-seed';
 
@@ -168,4 +169,64 @@ describe('EvalSuiteService over a seeded evals.db', () => {
     expect(out.suites?.[0]).toMatchObject({ suiteId: SUITE, changed: ['model'] });
     expect((await service().compare({ runA: 'w1', runB: 'zzz' })).suites).toBeNull();
   });
+});
+
+describe('EvalSuiteService closes the reader it opens (G1a minor 1)', () => {
+  function spyReader(throwing: boolean) {
+    const close = vi.fn();
+    const fail = () => {
+      if (throwing) throw new Error('read failed');
+      return [];
+    };
+    const reader: EvalSuiteReader = {
+      run: () => {
+        if (throwing) throw new Error('read failed');
+        return null;
+      },
+      attempts: fail,
+      recentRuns: fail,
+      latestRun: () => {
+        if (throwing) throw new Error('read failed');
+        return null;
+      },
+      taskStatus: () => null,
+      taskStatusesForSuite: fail,
+      alerts: fail,
+      latestAlert: () => {
+        if (throwing) throw new Error('read failed');
+        return null;
+      },
+      close,
+    };
+    const openReader = vi.fn(async () => reader);
+    const svc = new EvalSuiteService({
+      dataDir,
+      storage: new FsStorage(),
+      listSuites: async () => [listing(SUITE)],
+      openReader,
+    });
+    return { svc, close, openReader };
+  }
+
+  const routes: Array<[string, (svc: EvalSuiteService) => Promise<unknown>]> = [
+    ['list', (svc) => svc.list()],
+    ['trend', (svc) => svc.trend({ suiteId: SUITE })],
+    ['getRun', (svc) => svc.getRun({ runId: 'n1' })],
+    ['compare', (svc) => svc.compare({ runA: 'a', runB: 'b' })],
+  ];
+
+  for (const [name, call] of routes) {
+    it(`${name}: close() runs once when the read succeeds`, async () => {
+      const { svc, close, openReader } = spyReader(false);
+      await call(svc);
+      expect(openReader).toHaveBeenCalledTimes(1);
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+
+    it(`${name}: close() runs once when the read throws`, async () => {
+      const { svc, close } = spyReader(true);
+      await expect(call(svc)).rejects.toThrow('read failed');
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+  }
 });
