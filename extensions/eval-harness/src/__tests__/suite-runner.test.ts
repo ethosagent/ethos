@@ -1884,3 +1884,79 @@ describe('SuiteRunner checker mount (final review M5)', () => {
     expect(mounted).toEqual(['check.sh']);
   });
 });
+
+describe('SuiteRunner judge retries go through the budget gate (final review round 2)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function judgeRun(budgetUsd: number) {
+    const { sink, rows } = recordingSink();
+    let checkerCalls = 0;
+    const loop: AgentLoop = {
+      run: async function* () {
+        yield {
+          type: 'usage',
+          inputTokens: 1,
+          outputTokens: 1,
+          estimatedCostUsd: 0.5,
+        } satisfies AgentEvent;
+        yield { type: 'done', text: 'ok', turnCount: 1 } satisfies AgentEvent;
+      },
+    } as unknown as AgentLoop;
+    const runner = new SuiteRunner({
+      pool: runPool,
+      sink,
+      now: () => 0,
+      prepareHome: async () => ({
+        root: '/h',
+        workspace: '/h/ws',
+        personalityHash: 'h1',
+        dispose: async () => {},
+      }),
+      createLoop: async () => ({ loop, dispose: async () => {} }),
+      checker: async () => {
+        checkerCalls += 1;
+        return { pass: false, score: 0, detail: 'judge 503', graderCostUsd: 0.01, infra: true };
+      },
+    });
+    const task = loadedTask({
+      checker: {
+        all: [
+          { kind: 'answer', run: '{"match":"contains","expected":"ok"}' },
+          { kind: 'rubric', run: 'Is it ok?' },
+        ],
+      },
+    });
+    const runP = runner.run(
+      baseSpec([{ attemptId: 'a1', task, suiteId: 'engineer', attempt: 1 }], {
+        budgetUsd,
+        p90CostPerTask: 0.6,
+      }),
+    );
+    return { runP, rows, calls: () => checkerCalls };
+  }
+
+  it('a rubric checker infra retry the budget refuses is not re-run', async () => {
+    // Retry projection: 0.51 spent + 1 × 0.6 > 1.
+    const { runP, rows, calls } = judgeRun(1);
+    await vi.runAllTimersAsync();
+    const summary = await runP;
+    expect(calls()).toBe(1);
+    expect(rows[0]?.outcome).toBe('infra_error');
+    expect(rows[0]?.infraRetries).toBe(0);
+    expect(summary.stopReason).toBe('budget_stopped');
+  });
+
+  it('a rubric checker infra retry the budget admits is re-run', async () => {
+    const { runP, rows, calls } = judgeRun(10);
+    await vi.runAllTimersAsync();
+    const summary = await runP;
+    expect(calls()).toBe(3);
+    expect(rows[0]?.infraRetries).toBe(2);
+    expect(summary.stopReason).toBeUndefined();
+  });
+});

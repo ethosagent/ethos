@@ -234,6 +234,11 @@ async function sleepOrAbort(signal: AbortSignal, ms: number): Promise<boolean> {
   });
 }
 
+/** Whether grading with `spec` calls the paid rubric judge. */
+function callsJudge(spec: CheckerSpec): boolean {
+  return spec.kind === 'rubric' || (spec.all ?? []).some(callsJudge);
+}
+
 /** Sleep the D10 backoff before infra retry `retryIndex`; false when the caller aborted. */
 async function infraBackoff(signal: AbortSignal, retryIndex: number): Promise<boolean> {
   const ms = INFRA_BACKOFF_MS[retryIndex];
@@ -520,10 +525,6 @@ export class SuiteRunner {
       poolOpts,
     );
 
-    if (budgetStopped && completedAttempts < spec.attempts.length) {
-      budgetStopped = true;
-    }
-
     const infraErrorRate = ranAttempts > 0 ? infraErrors / ranAttempts : 0;
     let status: RunStatus = workerError !== undefined ? 'failed' : 'completed';
     if (workerError === undefined) {
@@ -643,6 +644,7 @@ export class SuiteRunner {
           work,
           callerSignal,
           applyCost,
+          readmitRetry,
           agent,
           charged,
           infraRetries,
@@ -678,12 +680,17 @@ export class SuiteRunner {
     }
   }
 
-  /** Grade a completed agent phase; a checker infra result re-runs the checker alone. */
+  /**
+   * Grade a completed agent phase; a checker infra result re-runs the checker
+   * alone. A checker that calls the paid rubric judge re-enters the D15 gate
+   * first, like an agent retry; a refusal keeps the `infra_error` row.
+   */
   private async checkWithRetries(
     spec: ResolvedRunSpec,
     work: ResolvedAttempt,
     callerSignal: AbortSignal,
     applyCost: (cost: Pick<AttemptRow, 'costUsd' | 'graderCostUsd'>) => void,
+    readmitRetry: () => Promise<boolean>,
     agent: AgentPhase,
     charged: ChargedUsage,
     infraRetriesSoFar: number,
@@ -711,6 +718,12 @@ export class SuiteRunner {
         return afterBackoff;
       }
       pendingAfterAbort = afterBackoff;
+      if (callerSignal.aborted) {
+        return pendingAfterAbort;
+      }
+      if (callsJudge(work.task.manifest.checker) && !(await readmitRetry())) {
+        return { row, disposeHome };
+      }
       infraRetries += 1;
     }
   }

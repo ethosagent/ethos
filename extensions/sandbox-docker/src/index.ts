@@ -200,13 +200,19 @@ export class DockerSandbox {
         reject(new Error(`Docker command timed out after ${timeoutMs}ms`));
       }, timeoutMs);
 
-      child.on('close', (code) => {
+      child.on('close', (code, closeSignal) => {
         if (settled) return;
         cleanup();
+        // A docker CLI killed by a signal has no exit code: it is a failure,
+        // never exit 0. (The timeout and abort paths above settle first.)
+        if (code === null) {
+          reject(new Error(`Docker command killed by signal ${closeSignal ?? 'unknown'}`));
+          return;
+        }
         resolve({
           stdout: Buffer.concat(outChunks).toString('utf-8'),
           stderr: Buffer.concat(errChunks).toString('utf-8'),
-          exitCode: code ?? 0,
+          exitCode: code,
         });
       });
 

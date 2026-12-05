@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import type { DockerSandbox, ExecResult } from '@ethosagent/sandbox-docker';
 import type { CompletionChunk, LLMProvider } from '@ethosagent/types';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,8 +9,8 @@ import {
   CHECKER_MEMORY_MB_CAP,
   checkerRunOptions,
   containerCommandLine,
+  guardedCheckerArgv,
   isCheckerCommandTimeout,
-  isDaemonInfraFailure,
 } from '../checkers/sandbox-run';
 
 const noopSignal = new AbortController().signal;
@@ -194,7 +195,8 @@ describe('files checker', () => {
       }));
       await runChecker({ kind: 'files', run: line }, baseCtx({ sandbox: stubSandbox(run) }));
       expect(run).toHaveBeenCalledOnce();
-      const cmd = run.mock.calls[0]?.[1] ?? [];
+      // The probe runs inside the exit-code guard (`guardedCheckerArgv`).
+      const cmd = (run.mock.calls[0]?.[1] ?? []).slice(4);
       expect(cmd[0]).toBe('sh');
       expect(cmd[1]).toBe('-c');
       if (verb === 'run') {
@@ -207,7 +209,7 @@ describe('files checker', () => {
 describe('state checker', () => {
   it('json compares cat output to expected without shell interpolation', async () => {
     const run = vi.fn(async (_image: string, cmd: string[]): Promise<ExecResult> => {
-      expect(cmd).toEqual(['cat', '/workspace/my file.json']);
+      expect(cmd).toEqual(guardedCheckerArgv(['cat', '/workspace/my file.json']));
       return { stdout: '{"ok":true}', stderr: '', exitCode: 0 };
     });
     const r = await runChecker(
@@ -219,7 +221,7 @@ describe('state checker', () => {
 
   it('json keeps semicolons in the path as argv, not shell', async () => {
     const run = vi.fn(async (_image: string, cmd: string[]): Promise<ExecResult> => {
-      expect(cmd).toEqual(['cat', '/workspace/ok.json;']);
+      expect(cmd).toEqual(guardedCheckerArgv(['cat', '/workspace/ok.json;']));
       return { stdout: '"payload"', stderr: '', exitCode: 0 };
     });
     const r = await runChecker(
@@ -272,7 +274,7 @@ describe('state checker', () => {
 
   it('sqlite requires expected output and compares stdout', async () => {
     const run = vi.fn(async (_image: string, cmd: string[]): Promise<ExecResult> => {
-      expect(cmd).toEqual(['sqlite3', '/workspace/state.sqlite', 'SELECT 1']);
+      expect(cmd).toEqual(guardedCheckerArgv(['sqlite3', '/workspace/state.sqlite', 'SELECT 1']));
       return { stdout: '1\n', stderr: '', exitCode: 0 };
     });
     const r = await runChecker(
@@ -310,17 +312,11 @@ describe('state checker', () => {
 });
 
 describe('sandbox infra classification', () => {
-  it('distinguishes checker command timeout from daemon connection timed out', () => {
+  it('recognises the sandbox command timeout message', () => {
     expect(isCheckerCommandTimeout('Docker command timed out after 1000ms')).toBe(true);
-    expect(isDaemonInfraFailure('Cannot connect to the Docker daemon: connection timed out')).toBe(
-      true,
-    );
-    expect(isDaemonInfraFailure('', 'Docker command timed out after 5ms')).toBe(false);
-  });
-
-  it('marks pull and daemon errors as infra', () => {
-    expect(isDaemonInfraFailure('Error response from daemon: pull access denied')).toBe(true);
-    expect(isDaemonInfraFailure('failed to pull image xyz')).toBe(true);
+    expect(
+      isCheckerCommandTimeout('Cannot connect to the Docker daemon: connection timed out'),
+    ).toBe(false);
   });
 });
 
@@ -342,17 +338,6 @@ describe('infra comes from the docker layer, never container stderr (final revie
     const r = await command(async () => ({ stdout: '', stderr: DAEMON, exitCode: 0 }));
     expect(r.infra).toBe(false);
     expect(r.pass).toBe(true);
-  });
-
-  it('a container exiting 125, 126 or 127 without a daemon message is a fail', async () => {
-    for (const exitCode of [125, 126, 127]) {
-      const r = await command(async () => ({
-        stdout: '',
-        stderr: 'sh: nope: not found',
-        exitCode,
-      }));
-      expect(r.infra).toBe(false);
-    }
   });
 
   it('exit 125 with a daemon error (a pull or digest failure) is infra', async () => {
@@ -377,6 +362,64 @@ describe('infra comes from the docker layer, never container stderr (final revie
     });
     expect(r.infra).toBe(false);
     expect(r.detail).toMatch(/timed out/);
+  });
+});
+
+describe('a container cannot forge a docker-layer exit (final review round 2, I2)', () => {
+  // Stands in for `docker run`: the argv runs in a real `sh` and the
+  // container's own exit code comes back unchanged, as docker passes it through.
+  const hostShell = stubSandbox(
+    async (_image, cmd) =>
+      new Promise<ExecResult>((resolve) => {
+        const [bin, ...args] = cmd;
+        execFile(bin ?? 'false', args, (err, stdout, stderr) => {
+          const code = err && typeof err.code === 'number' ? err.code : err ? 1 : 0;
+          resolve({ stdout, stderr, exitCode: code });
+        });
+      }),
+  );
+  const inContainer = (run: string) =>
+    runChecker({ kind: 'command', run }, baseCtx({ sandbox: hostShell }));
+
+  it('a checker that exits 125 with "Error response from daemon" on stderr is a fail, not infra', async () => {
+    const r = await inContainer("printf 'Error response from daemon: forged' >&2; exit 125");
+    expect(r.infra).toBe(false);
+    expect(r.pass).toBe(false);
+  });
+
+  it('a command missing inside the image (127 from inside) is a fail', async () => {
+    const r = await inContainer('definitely-not-a-command-xyz');
+    expect(r.infra).toBe(false);
+    expect(r.pass).toBe(false);
+  });
+
+  it('a container exit 0 still passes through the guard', async () => {
+    const r = await inContainer('exit 0');
+    expect(r.pass).toBe(true);
+  });
+
+  it('a docker-layer 125, 126 or 127 (the docker CLI result) is infra', async () => {
+    for (const exitCode of [125, 126, 127]) {
+      const r = await runChecker(
+        { kind: 'command', run: 'true' },
+        baseCtx({
+          sandbox: stubSandbox(async () => ({ stdout: '', stderr: 'docker: failed', exitCode })),
+        }),
+      );
+      expect(r.infra, `exit ${exitCode}`).toBe(true);
+    }
+  });
+
+  it('a docker CLI killed by a signal (a rejected run) is infra', async () => {
+    const r = await runChecker(
+      { kind: 'command', run: 'true' },
+      baseCtx({
+        sandbox: stubSandbox(async () => {
+          throw new Error('Docker command killed by signal SIGKILL');
+        }),
+      }),
+    );
+    expect(r.infra).toBe(true);
   });
 });
 

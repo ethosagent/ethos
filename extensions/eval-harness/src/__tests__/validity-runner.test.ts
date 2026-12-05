@@ -1,6 +1,7 @@
 import type { RunOptions } from '@ethosagent/sandbox-docker';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import { describe, expect, it } from 'vitest';
+import { guardedCheckerArgv } from '../checkers/sandbox-run';
 import type { LoadedBank, LoadedTask } from '../suite/loader';
 import type { EvalTask } from '../suite/schema';
 import { EVAL_CANARY_LINE, validateSuite } from '../suite/validate';
@@ -162,7 +163,7 @@ describe('createRunnerBackedCheckerRunner (D4 gate, plan B3)', () => {
 
     const run = runs[0];
     expect(run?.image).toBe(DIGEST);
-    expect(run?.cmd).toEqual(['sh', '-c', 'sh /checker/run.sh']);
+    expect(run?.cmd).toEqual(guardedCheckerArgv(['sh', '-c', 'sh /checker/run.sh']));
     expect(run?.checker).toEqual(['run.sh']);
     expect(run?.opts.mounts?.map((m) => [m.containerPath, m.mode])).toEqual([
       ['/workspace', 'ro'],

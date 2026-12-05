@@ -78,8 +78,8 @@ export interface RunEvalSuiteDeps {
   /**
    * Called once the spec is accepted, the attempts are planned and the
    * pre-flight (placeholder image, Docker) passed, before any attempt starts;
-   * never for a refused spec. The web
-   * `evalSuite.start` answers its caller with this run id.
+   * never for a refused spec. The web `evalSuite.start` answers its caller
+   * with this run id.
    */
   onStart?: (s: { runId: string; plannedAttempts: number }) => void;
   onProgress?: (p: EvalSuiteProgress) => void;

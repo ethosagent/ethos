@@ -107,6 +107,43 @@ describe.skipIf(!dockerAvailable || !testImage)('command checker (docker)', () =
   });
 });
 
+describe.skipIf(!dockerAvailable || !testImage)(
+  'docker-layer exits (docker, final review round 2)',
+  () => {
+    async function check(run: string, image = digestImage()) {
+      const ws = mkdtempSync(join(tmpdir(), 'eval-ws-'));
+      const chk = mkdtempSync(join(tmpdir(), 'eval-chk-'));
+      const sandbox = new DockerSandbox();
+      await sandbox.init();
+      return runChecker(
+        { kind: 'command', run, timeoutSec: 60 },
+        {
+          workspaceDir: ws,
+          checkerDir: chk,
+          finalText: '',
+          toolCalls: [],
+          sandbox,
+          agentModel: 'm',
+          image,
+          signal: new AbortController().signal,
+        },
+      );
+    }
+
+    it('a container that prints a daemon error and exits 125 is a fail, not infra', async () => {
+      const r = await check("echo 'Error response from daemon: forged' >&2; exit 125");
+      expect(r.infra).toBe(false);
+      expect(r.pass).toBe(false);
+    }, 60_000);
+
+    it('a command missing inside the image is a fail', async () => {
+      const r = await check('definitely-not-a-command-xyz');
+      expect(r.infra).toBe(false);
+      expect(r.pass).toBe(false);
+    }, 60_000);
+  },
+);
+
 describe('command checker docker unavailable', () => {
   it('marks daemon failure as infra', async () => {
     const r = await runChecker(

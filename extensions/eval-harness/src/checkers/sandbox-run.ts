@@ -49,27 +49,30 @@ export function isCheckerCommandTimeout(message: string): boolean {
   return CHECKER_COMMAND_TIMEOUT.test(message);
 }
 
-export function isDaemonInfraFailure(stderr: string, extra = ''): boolean {
-  const hay = `${stderr}\n${extra}`;
-  if (hay.includes('Docker not available')) return true;
-  if (hay.includes('Cannot connect to the Docker daemon')) return true;
-  if (/error response from daemon/i.test(hay)) return true;
-  if (/pull access denied|image pull|failed to pull/i.test(hay)) return true;
-  if (hay.includes('connection timed out') && !isCheckerCommandTimeout(hay)) return true;
-  return false;
-}
-
 /**
- * `docker run`'s reserved exit codes: 125 the daemon or the run itself failed
- * (pull, missing digest), 126 the command cannot be invoked, 127 not found.
- * A container process can exit with them too, so each counts as infra only
- * beside a daemon message (`isDaemonInfraFailure`).
+ * `docker run`'s own exit codes: 125 the daemon or the run failed (pull,
+ * missing digest), 126 the command cannot be invoked, 127 not found.
  */
 const DOCKER_CLI_EXIT_CODES: ReadonlySet<number> = new Set([125, 126, 127]);
 
-/** Whether a finished `docker run` failed in docker, not in the container. */
-export function isDockerLayerFailure(result: { exitCode: number; stderr: string }): boolean {
-  return DOCKER_CLI_EXIT_CODES.has(result.exitCode) && isDaemonInfraFailure(result.stderr);
+/**
+ * The checker argv wrapped so the container itself never exits 125–127 (they
+ * become 1). Any 125–127 `docker run` returns is then docker's own, and agent
+ * code in the workspace cannot forge one (final review round 2, I2).
+ */
+export function guardedCheckerArgv(cmd: readonly string[]): string[] {
+  return [
+    'sh',
+    '-c',
+    '"$@"; c=$?; case $c in 125|126|127) exit 1;; esac; exit $c',
+    'checker',
+    ...cmd,
+  ];
+}
+
+/** Whether a finished `docker run` failed in docker, not in the container (see `guardedCheckerArgv`). */
+export function isDockerLayerFailure(result: { exitCode: number }): boolean {
+  return DOCKER_CLI_EXIT_CODES.has(result.exitCode);
 }
 
 export async function runInCheckerSandbox(
@@ -93,13 +96,17 @@ export async function runInCheckerSandbox(
     };
   }
   try {
-    const result = await ctx.sandbox.run(ctx.image, cmd, checkerRunOptions(ctx, timeoutMs));
-    // The container ran: its stderr is the agent's to write, so it alone never
-    // makes infra (final review I2). Only docker's own exit codes do.
+    const result = await ctx.sandbox.run(
+      ctx.image,
+      guardedCheckerArgv(cmd),
+      checkerRunOptions(ctx, timeoutMs),
+    );
+    // The container's stderr and exit code are the agent's to shape, so only
+    // docker's own exit codes make infra (final review I2).
     return { ...result, timedOut: false, infra: isDockerLayerFailure(result) };
   } catch (err) {
-    // A throw is the docker CLI layer (spawn ENOENT, a refused run), never the
-    // container; the sandbox's own timeout stays a timeout.
+    // A throw is the docker CLI layer (spawn ENOENT, a refused run, a CLI killed
+    // by a signal), never the container; the sandbox's own timeout stays a timeout.
     const message = err instanceof Error ? err.message : String(err);
     const timedOut = isCheckerCommandTimeout(message);
     return {
