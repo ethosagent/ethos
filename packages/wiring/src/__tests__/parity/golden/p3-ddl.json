@@ -192,6 +192,11 @@
         "type": "index"
       },
       {
+        "name": "goal_events_type",
+        "sql": "CREATE INDEX goal_events_type ON goal_events(event_type, goal_id, seq)",
+        "type": "index"
+      },
+      {
         "name": "goal_evidence_goal",
         "sql": "CREATE INDEX goal_evidence_goal ON goal_evidence(goal_id, attempt_n, created_at)",
         "type": "index"

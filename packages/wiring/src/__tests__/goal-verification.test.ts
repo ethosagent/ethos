@@ -272,6 +272,47 @@ describe('the judge panel', () => {
     expect(logs.join('\n')).toMatch(/mine is unknown.*goals\.verifier\.families\.<alias>/);
   });
 
+  it('panelWarnings carries every warning that is logged, for any worker alias (deep, declared, listed)', async () => {
+    const v = await createGoalVerification(
+      input({
+        // The default personality is fine; the LISTED one declares an alias of unknown family.
+        workerModelFamilies: () => new Set(['anthropic']),
+        unknownWorkerAliases: (id) => (id === 'coder' ? ['deep-x'] : []),
+        primaryWorkerFamily: () => 'anthropic',
+        config: baseConfig({
+          goals: {
+            verifier: {
+              mode: 'optional',
+              image: IMG,
+              personalities: ['coder'],
+              judge: { models: ['ghost'] },
+            },
+          },
+        }),
+      }),
+    );
+    expect(v?.panelWarnings.map((w) => w.code)).toEqual([
+      'worker_unknown',
+      'judge_model_missing',
+      'single_provider_review',
+    ]);
+    expect(v?.panelWarnings[0]?.message).toMatch(/deep-x is unknown.*goals\.verifier\.families/);
+    // The log is the same list, so the status page cannot disagree with it.
+    for (const w of v?.panelWarnings ?? []) expect(logs.join('\n')).toContain(w.message);
+  });
+
+  it('panelWarnings is empty when a cross-family judge is found and every family is known', async () => {
+    const v = await createGoalVerification(
+      input({
+        workerModelFamilies: () => new Set(['anthropic']),
+        config: baseConfig({
+          goals: { verifier: { mode: 'optional', image: IMG, judge: { models: ['gpt'] } } },
+        }),
+      }),
+    );
+    expect(v?.panelWarnings).toEqual([]);
+  });
+
   it('the panel is built from the union of the default and the listed personalities', async () => {
     const seen: string[] = [];
     await createGoalVerification(

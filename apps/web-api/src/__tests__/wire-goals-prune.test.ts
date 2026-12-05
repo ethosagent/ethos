@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { reviewFace } from '../features/goals/wire-goals';
-import { InMemoryGoalStore, recordingExecutor } from '../services/__tests__/in-memory-goals';
+import {
+  composedStatus,
+  InMemoryGoalStore,
+  recordingExecutor,
+} from '../services/__tests__/in-memory-goals';
 
 // `goals.evidence.prune` reaches the loop's ONE evidence store through `reviewFace`, in both shapes wiring
 // hands out: the full composition (`composed.evidence`) and the verifier-off history (P29).
@@ -51,6 +55,7 @@ describe('reviewFace prune', () => {
       review,
       dockerAvailable: async () => true,
       composed: {
+        ...composedStatus,
         configuredDrivers: () => new Set(),
         evidence: { read: vi.fn(), prune },
       },

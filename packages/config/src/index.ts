@@ -46,6 +46,7 @@ export {
   resolveExperience,
 } from './builders/experience';
 export {
+  buildGoalVerifierConfig,
   GOAL_VERIFIER_DEFAULTS,
   type GoalVerifierConfig,
   type GoalVerifierSettings,

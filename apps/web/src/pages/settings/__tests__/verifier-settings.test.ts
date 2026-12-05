@@ -5,15 +5,21 @@ import { describe, expect, it } from 'vitest';
 import { SETTING_APPLIES } from '../lib/applies';
 import { SETTINGS_INDEX } from '../lib/settings-index';
 import {
+  afterPrune,
   buildGoalVerifierPatch,
+  FROZEN_LIST_NOTICE,
   goalVerifierFormValues,
   imageRefError,
   keyValueLinesError,
   personalitiesSummary,
+  pruneControls,
   prunePreviewLines,
   pruneState,
+  switchOffNotice,
   togglePersonalityInVerifierList,
   VERIFIER_RESTART_NOTICE,
+  verifierRiskWarnings,
+  verifierSwitchView,
 } from '../lib/verifier-form';
 
 // Verifier-first goals Task F4: every `goals.verifier.*` key is a labelled control. All but
@@ -108,8 +114,9 @@ describe('the form', () => {
     expect(keyValueLinesError('channelApprovers', 'slack=U1,U2')).toBeNull();
   });
 
-  it('an empty personalities list reads as every personality that holds terminal', () => {
-    expect(personalitiesSummary([])).toMatch(/every personality that holds terminal/i);
+  it('an empty personalities list reads as every personality (ruling P31: no terminal filter exists)', () => {
+    expect(personalitiesSummary([])).toBe('Every personality');
+    expect(paneSource + executionTab).not.toMatch(/holds terminal/i);
     expect(personalitiesSummary(['coder', 'sage'])).toBe('coder, sage');
   });
 
@@ -180,9 +187,113 @@ describe('the personality list switch', () => {
   it('switching one off from "everyone" lists the others', () => {
     expect(togglePersonalityInVerifierList([], 'sage', false, all)).toEqual(['coder', 'ops']);
   });
+  it('the switch view: checked for everyone or a listed id; the last listed one is locked', () => {
+    const v = (list: string[], id = 'coder', mode = 'optional') =>
+      verifierSwitchView({ list, id, allIds: all, mode: mode as 'optional' });
+    expect(v([]).checked).toBe(true);
+    expect(v(['coder']).checked).toBe(true);
+    expect(v(['sage'], 'coder').checked).toBe(false);
+    expect(v(['coder']).lastOne).toBe(true);
+    expect(v(['coder', 'sage']).lastOne).toBe(false);
+    expect(v(['sage'], 'coder').lastOne).toBe(false);
+    expect(v([]).lastOne).toBe(false);
+  });
+  it('the switch note: restart, off, last one, and the frozen list for an explicit one', () => {
+    const note = (list: string[], mode = 'optional') =>
+      verifierSwitchView({ list, id: 'coder', allIds: all, mode: mode as 'optional' }).note;
+    expect(note([])).toMatch(/Every personality/);
+    expect(note([])).not.toContain(FROZEN_LIST_NOTICE);
+    expect(note(['coder', 'sage'])).toContain(FROZEN_LIST_NOTICE);
+    expect(note(['coder', 'sage'])).toMatch(/restart/i);
+    expect(note(['coder'])).toMatch(/only listed personality/);
+    expect(note([], 'off')).toMatch(/verifier is off/);
+  });
+  it('switching one off from everyone says new personalities are not verified unless added', () => {
+    expect(switchOffNotice([], false)).toBe(FROZEN_LIST_NOTICE);
+    expect(switchOffNotice([], true)).toBeNull();
+    expect(switchOffNotice(['coder', 'sage'], false)).toBeNull();
+    expect(FROZEN_LIST_NOTICE).toMatch(/created later are not verified unless you add them/);
+    expect(executionTab).toContain('switchOffNotice(');
+    expect(executionTab).not.toContain('(err as Error)');
+  });
   it('refuses a result that would read as everyone (null)', () => {
     expect(togglePersonalityInVerifierList(['coder'], 'coder', false, all)).toBeNull();
     expect(togglePersonalityInVerifierList([], 'sage', false, ['sage'])).toBeNull();
+  });
+});
+
+describe('form edges', () => {
+  it('a name appearing twice is refused, naming it', () => {
+    expect(keyValueLinesError('families', 'a=meta\na=openai')).toMatch(/a appears twice/);
+  });
+  it('family names are lowercased on save, so a typed "Meta" cannot fail the whole page Save', () => {
+    const values = goalVerifierFormValues(VIEW as never);
+    expect(buildGoalVerifierPatch({ ...values, families: 'a=Meta' }).families).toEqual({
+      a: 'meta',
+      'gpt-review': null,
+    });
+  });
+  it('the view carries families and approvers into the form text', () => {
+    const values = goalVerifierFormValues(VIEW as never);
+    expect(values.families).toBe('gpt-review=openai');
+    expect(values.channelApprovers).toBe('slack=U1,U2');
+    expect(values.loaded.families).toEqual(['gpt-review']);
+  });
+  it('a stored approver line with no ids loads as `slack=` and is accepted, meaning "remove"', () => {
+    const values = goalVerifierFormValues({ ...VIEW, channelApprovers: { slack: [] } } as never);
+    expect(values.channelApprovers).toBe('slack=');
+    expect(keyValueLinesError('channelApprovers', values.channelApprovers)).toBeNull();
+    expect(keyValueLinesError('images', 'postgres=')).not.toBeNull();
+    expect(buildGoalVerifierPatch(values).channelApprovers).toEqual({ slack: [] });
+  });
+  it('the retention age is bounded where prune is (36500)', () => {
+    expect(paneSource).toMatch(
+      /evidenceRetentionDays'\]\} style=\{NONE\}>\s*<InputNumber min=\{1\} max=\{36_500\}/,
+    );
+  });
+  it('retention is read live (the prune dialog), everything else on restart', () => {
+    expect(SETTING_APPLIES['goalVerifier.evidenceRetentionDays']).toBe('live');
+    expect(SETTING_APPLIES['goalVerifier.memoryMb']).toBe('gateway-restart');
+  });
+  it('the image row carries the digest rule and the restart notice is rendered as an Alert', () => {
+    expect(paneSource).toContain("name={['goalVerifier', 'image']} rules={[imageRule]}");
+    expect(paneSource).toMatch(/<Alert[^>]*message=\{VERIFIER_RESTART_NOTICE\}/);
+  });
+});
+
+describe('warnings on trust-relevant settings', () => {
+  const base = goalVerifierFormValues({
+    ...VIEW,
+    autoApprove: 'never',
+    judge: { models: [], sameFamily: 'review' },
+    families: {},
+    channelApprovers: {},
+  } as never);
+  it('a default posture warns about nothing', () => {
+    expect(verifierRiskWarnings(base)).toEqual([]);
+  });
+  it('each of the four dangerous settings gets its own sentence', () => {
+    const t0 = verifierRiskWarnings({ ...base, autoApprove: 't0' });
+    expect(t0).toHaveLength(1);
+    expect(t0[0]).toMatch(/auto-approve/i);
+    const allow = verifierRiskWarnings({ ...base, judge: { models: [], sameFamily: 'allow' } });
+    expect(allow[0]).toMatch(/same-family/i);
+    const fam = verifierRiskWarnings({ ...base, families: 'a=meta' });
+    expect(fam[0]).toMatch(/family override/i);
+    const ap = verifierRiskWarnings({ ...base, channelApprovers: 'slack=U1' });
+    expect(ap[0]).toMatch(/approve/i);
+    expect(
+      verifierRiskWarnings({
+        ...base,
+        autoApprove: 't0',
+        judge: { models: [], sameFamily: 'allow' },
+        families: 'a=meta',
+        channelApprovers: 'slack=U1',
+      }),
+    ).toHaveLength(4);
+  });
+  it('the pane renders them', () => {
+    expect(paneSource).toContain('verifierRiskWarnings(');
   });
 });
 
@@ -214,6 +325,35 @@ describe('restart notice, status and prune', () => {
     expect(pruneState({ days: 7, preview: { days: 30 } }).canConfirm).toBe(false);
     expect(pruneState({ days: 0, preview: null }).canPreview).toBe(false);
     expect(pruneState({ days: 36_501, preview: null }).canPreview).toBe(false);
+  });
+
+  it('the buttons: no real prune without a preview for the same age, none while pending', () => {
+    const ready = pruneState({ days: 30, preview: { days: 30 } });
+    expect(pruneControls(ready, false)).toEqual({ previewDisabled: false, pruneDisabled: false });
+    expect(pruneControls(ready, true)).toEqual({ previewDisabled: true, pruneDisabled: true });
+    const none = pruneState({ days: 30, preview: null });
+    expect(pruneControls(none, false)).toEqual({ previewDisabled: false, pruneDisabled: true });
+    expect(pruneControls(pruneState({ days: 0, preview: null }), false).previewDisabled).toBe(true);
+    expect(paneSource).toContain('controls.pruneDisabled');
+    // the Popconfirm AND the Prune button
+    expect(paneSource.split('disabled={controls.pruneDisabled}')).toHaveLength(3);
+    expect(paneSource).toContain('disabled={controls.previewDisabled}');
+  });
+  it('after a real run the preview is cleared, so a new preview is needed', () => {
+    const out = {
+      dryRun: false,
+      goals: 1,
+      olderThanDays: 30,
+      purged: 1,
+      keptShared: 0,
+      blobsRemoved: 1,
+      bytesFreed: 1,
+    };
+    expect(afterPrune(false, out)).toEqual({ preview: null, result: out });
+    expect(afterPrune(true, { ...out, dryRun: true })).toEqual({
+      preview: { ...out, dryRun: true },
+      result: null,
+    });
   });
 
   it('the preview and the result say what the CLI says: terminal goals, rows, blobs, shared', () => {

@@ -143,6 +143,17 @@ export interface GoalVerification {
   channelApprovers(platform: string): ReadonlySet<string>;
   /** The judge slots the panel was built with; `[]` when no judge is configured. */
   judgeSlots: readonly JudgeSlot[];
+  /** Every panel warning raised at compose time, the same ones logged; `goals.verifierStatus` shows these as is. */
+  panelWarnings: readonly PanelWarning[];
+}
+
+export interface PanelWarning {
+  code:
+    | 'worker_unknown'
+    | 'judge_model_missing'
+    | 'single_provider_review'
+    | 'single_provider_allow';
+  message: string;
 }
 
 const TERMINAL: ReadonlySet<GoalStatus> = new Set([
@@ -346,19 +357,26 @@ export async function createGoalVerification(
     ]),
   ];
   const workerFamilies = new Set<ModelFamily>();
+  const panelWarnings: PanelWarning[] = [];
+  const warn = (code: PanelWarning['code'], message: string): void => {
+    panelWarnings.push({ code, message });
+    i.logger.warn(`goal verifier: ${message}`);
+  };
   for (const id of personalityIds) {
     for (const f of i.workerModelFamilies(id)) workerFamilies.add(f);
     const unknown = i.unknownWorkerAliases?.(id) ?? [];
     if (unknown.length > 0) {
-      i.logger.warn(
-        `goal verifier: the worker model family of ${unknown.join(', ')} is unknown, so no judge can be proven cross-family. Set goals.verifier.families.<alias>: <family> for it.`,
+      warn(
+        'worker_unknown',
+        `the worker model family of ${unknown.join(', ')} is unknown, so no judge can be proven cross-family. Set goals.verifier.families.<alias>: <family> for it.`,
       );
     }
   }
   const { candidates, missing } = judgeCandidates(i.config, settings.judge.models);
   for (const alias of missing) {
-    i.logger.warn(
-      `goal verifier: goals.verifier.judge.models names "${alias}", which is not in the model registry; it is skipped.`,
+    warn(
+      'judge_model_missing',
+      `goals.verifier.judge.models names "${alias}", which is not in the model registry; it is skipped.`,
     );
   }
   const pick = pickCrossFamilyJudge(workerFamilies, candidates, settings.families);
@@ -371,8 +389,9 @@ export async function createGoalVerification(
       llm: i.usageMeter.meter(await i.llmFor(pick.pick.alias), 'goal_judge'),
     };
   } else if (settings.judge.models.length > 0 || settings.judge.sameFamily === 'review') {
-    i.logger.warn(
-      `goal verifier: no cross-family judge (${pick.reason}). ${
+    warn(
+      settings.judge.sameFamily === 'review' ? 'single_provider_review' : 'single_provider_allow',
+      `no cross-family judge (${pick.reason}). ${
         settings.judge.sameFamily === 'review'
           ? 'Rubric items go to a person.'
           : 'The worker family judges alone and the goal level drops to verified_host.'
@@ -479,5 +498,6 @@ export async function createGoalVerification(
     configuredDrivers: () => new Set(Object.keys(settings.images.byDriver)),
     channelApprovers,
     judgeSlots: panel.slots,
+    panelWarnings,
   };
 }

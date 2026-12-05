@@ -7,7 +7,11 @@ import type { Goal } from '@ethosagent/types';
 import { ReviewServiceError } from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWebApi, WebTokenRepository } from '../../index';
-import { InMemoryGoalStore, recordingExecutor } from '../../services/__tests__/in-memory-goals';
+import {
+  composedStatus,
+  InMemoryGoalStore,
+  recordingExecutor,
+} from '../../services/__tests__/in-memory-goals';
 import type { EvidenceReader } from '../../services/goal-review.service';
 import type { GoalsBackend } from '../../services/goals.service';
 import {
@@ -180,7 +184,7 @@ describe('goals RPC', () => {
         },
       },
       dockerAvailable: async () => true,
-      composed: { configuredDrivers: () => new Set() },
+      composed: { ...composedStatus, configuredDrivers: () => new Set() },
     });
     const sha = 'a'.repeat(64);
 
@@ -291,7 +295,7 @@ describe('goals RPC', () => {
           reopen,
         },
         dockerAvailable: async () => true,
-        composed: { configuredDrivers: () => new Set(), evidence: { read } },
+        composed: { ...composedStatus, configuredDrivers: () => new Set(), evidence: { read } },
       };
       return { goals, goalId: goal.id, listEvidence, reopen, read };
     }
@@ -325,6 +329,26 @@ describe('goals RPC', () => {
       const res = await call('evidence/get', { id: b.goalId, evidenceId: 'e1' });
       expect(res.status).toBe(410);
       expect(((await res.json()) as { json: { code: string } }).json.code).toBe('GONE');
+    });
+
+    it('evidence/prune forwards the age and dryRun to the one pruner, and answers its counts', async () => {
+      const counts = { goals: 2, purged: 3, keptShared: 1, blobsRemoved: 2, bytesFreed: 9 };
+      const prune = vi.fn(async (_i: { olderThanMs: number; dryRun: boolean }) => counts);
+      const b = backend();
+      const call = await boot({
+        ...b.goals,
+        composed: {
+          ...composedStatus,
+          configuredDrivers: () => new Set(),
+          evidence: { read: b.read, prune },
+        },
+      });
+      for (const dryRun of [false, true]) {
+        const res = await call('evidence/prune', { olderThanDays: 30, dryRun });
+        expect(res.status).toBe(200);
+        expect(prune).toHaveBeenLastCalledWith({ olderThanMs: 30 * 86_400_000, dryRun });
+        expect(await res.json()).toEqual({ json: { dryRun, olderThanDays: 30, ...counts } });
+      }
     });
 
     it('reopen forwards the goal and the reason as the web actor', async () => {

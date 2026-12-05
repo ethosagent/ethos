@@ -646,7 +646,7 @@
     },
     "config": {
       "get": "0904ca184bb2bd48b8f379797584c96ed722102aee93bc2358ce0f280f88d080",
-      "update": "f8905ce06cc61945fa17d5589e78f6e16b2798d00bcebef1a0a4c354d13c11fe"
+      "update": "b674602108ed27e6fff323c94a6eace8ae8d944cd1bd9f992799f2411ea285db"
     },
     "debug": {
       "chat": "e5425dec33917445ead78aca61fe1f98f67517b00e9987ccc15b3528f60fbfed"
@@ -1258,7 +1258,7 @@
     "GoalReviewViaSchema": "4c7315779f0e9cf7f3e7a8fe20fb9b7ae0e4047d736039f79e6c1b7501d60b9a",
     "GoalSchema": "6b3c567c7c7dfcbd7ab0de2b5eb1d23630bdd84080e3f82357db2a69fe83f7d7",
     "GoalStatusSchema": "d3fb2aec5243ab5d002de61c1ac0a5851e65d98467de03a358dcb18475fd0e38",
-    "GoalVerifierConfigPatchSchema": "8784f1451f6d62119139fcdb9f8e747a601f3ee299e4896875e0d46e62957d56",
+    "GoalVerifierConfigPatchSchema": "c801393581351d14750cfa5d8ccec0c16e887695c490eae90ab7d9e9f56afba3",
     "GoalVerifierConfigSchema": "7d5486884c0f22c14ab38c57b21c112546c7bf30c23c9fb88e2564a1181f2fff",
     "GoalVerifierModeSchema": "7b0642ef5e8a3bfeb54a7bc86db0e6050f7d67cc808a4f130a90ee526554ec40",
     "GoalVerifierStatusSchema": "57f57cf3f7d4103160ca3bd85bf6d2227bf7965288c12a5aed8980f7e3ab0981",

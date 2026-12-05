@@ -370,6 +370,7 @@
       "assertWritableConfigLines": "value",
       "backgroundDefaults": "value",
       "bindResolvesToPersonality": "value",
+      "buildGoalVerifierConfig": "value",
       "buildSandbox": "value",
       "configParseNotices": "value",
       "damerauLevenshtein": "value",

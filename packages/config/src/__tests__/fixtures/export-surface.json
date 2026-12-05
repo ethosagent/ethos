@@ -42,6 +42,7 @@
   "assertWritableConfigLines",
   "backgroundDefaults",
   "bindResolvesToPersonality",
+  "buildGoalVerifierConfig",
   "buildSandbox",
   "configParseNotices",
   "damerauLevenshtein",

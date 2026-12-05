@@ -5214,7 +5214,7 @@
                 "anyOf": [
                   {
                     "items": {
-                      "minLength": 1,
+                      "pattern": "^[^\\s,]+$",
                       "type": "string"
                     },
                     "type": "array"
@@ -5245,7 +5245,7 @@
             "evidenceRetentionDays": {
               "anyOf": [
                 {
-                  "maximum": 9007199254740991,
+                  "maximum": 36500,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -5471,6 +5471,7 @@
             "smallGoalUsd": {
               "anyOf": [
                 {
+                  "maximum": 1000000,
                   "minimum": 0,
                   "type": "number"
                 },

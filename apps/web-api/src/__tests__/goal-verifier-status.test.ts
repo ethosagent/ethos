@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryGoalStore, recordingExecutor } from '../services/__tests__/in-memory-goals';
-import { judgePanelWarnings } from '../services/goal-verifier-status';
 import { GoalsService } from '../services/goals.service';
 
 // `goals.verifierStatus`: what is in force right now (docker, disk cap, judge panel), read-only.
@@ -13,34 +12,6 @@ const slot = (
   alias,
   family,
   role,
-});
-
-describe('judgePanelWarnings', () => {
-  it('a cross-family judge and a known worker family: no warning', () => {
-    expect(
-      judgePanelWarnings([slot('same', 'anthropic'), slot('cross', 'openai')], 'review'),
-    ).toEqual([]);
-  });
-
-  it('no cross judge under sameFamily review: single-provider review, rubric goes to a person', () => {
-    const w = judgePanelWarnings([slot('same', 'anthropic')], 'review');
-    expect(w.map((x) => x.code)).toEqual(['single_provider_review']);
-    expect(w[0]?.message).toContain('person');
-  });
-
-  it('no cross judge under sameFamily allow: the level drops to verified_host', () => {
-    const w = judgePanelWarnings([slot('same', 'anthropic')], 'allow');
-    expect(w.map((x) => x.code)).toEqual(['single_provider_allow']);
-    expect(w[0]?.message).toContain('verified_host');
-  });
-
-  it('an unknown worker family is named, with the key to set', () => {
-    const w = judgePanelWarnings([slot('same', 'unknown')], 'review');
-    expect(w.map((x) => x.code)).toContain('worker_unknown');
-    expect(w.find((x) => x.code === 'worker_unknown')?.message).toContain(
-      'goals.verifier.families',
-    );
-  });
 });
 
 describe('GoalsService.verifierStatus', () => {
@@ -74,6 +45,11 @@ describe('GoalsService.verifierStatus', () => {
         diskCapNote: async () => 'No disk cap: this docker daemon cannot enforce it.',
         judgeSlots: [slot('same', 'anthropic')],
         settings: { judge: { sameFamily: 'review' } },
+        // Wiring's warnings, as raised: a deep-role alias is unknown although the `same` slot's family is known.
+        panelWarnings: [
+          { code: 'worker_unknown', message: 'the worker model family of deep-x is unknown' },
+          { code: 'single_provider_review', message: 'no cross-family judge' },
+        ],
       },
       async () => false,
     ).verifierStatus();
@@ -84,7 +60,10 @@ describe('GoalsService.verifierStatus', () => {
       diskCapNote: 'No disk cap: this docker daemon cannot enforce it.',
       judge: { sameFamily: 'review', slots: [slot('same', 'anthropic')] },
     });
-    expect(out.judge.warnings.map((w) => w.code)).toEqual(['single_provider_review']);
+    expect(out.judge.warnings).toEqual([
+      { code: 'worker_unknown', message: 'the worker model family of deep-x is unknown' },
+      { code: 'single_provider_review', message: 'no cross-family judge' },
+    ]);
   });
 
   it('the kill switch (mode off, finish-only) is reported as such', async () => {
@@ -96,9 +75,34 @@ describe('GoalsService.verifierStatus', () => {
         diskCapNote: async () => null,
         judgeSlots: [],
         settings: { judge: { sameFamily: 'allow' } },
+        panelWarnings: [],
       },
       async () => true,
     ).verifierStatus();
-    expect(out).toMatchObject({ composed: true, mode: 'off', finishOnly: true, docker: true });
+    expect(out).toEqual({
+      composed: true,
+      mode: 'off',
+      finishOnly: true,
+      docker: true,
+      diskCapNote: null,
+      judge: { sameFamily: 'allow', slots: [], warnings: [] },
+    });
+  });
+
+  it('docker is null when the backend cannot probe it, and false when it says so', async () => {
+    const composed = {
+      configuredDrivers: () => new Set<string>(),
+      mode: 'required',
+      finishOnly: false,
+      diskCapNote: async () => null,
+      judgeSlots: [slot('same', 'anthropic'), slot('cross', 'openai')],
+      settings: { judge: { sameFamily: 'review' } },
+      panelWarnings: [],
+    };
+    expect((await svc(composed).verifierStatus()).docker).toBeNull();
+    const out = await svc(composed, async () => false).verifierStatus();
+    expect(out.docker).toBe(false);
+    expect(out.finishOnly).toBe(false);
+    expect(out.judge.slots).toEqual([slot('same', 'anthropic'), slot('cross', 'openai')]);
   });
 });

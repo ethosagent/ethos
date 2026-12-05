@@ -14,11 +14,14 @@ import { SectionHeading } from '../components/section-heading';
 import { SelfSaveMarker } from '../components/self-save-marker';
 import { SettingRow } from '../components/setting-row';
 import {
+  afterPrune,
   imageRefError,
   keyValueLinesError,
+  pruneControls,
   prunePreviewLines,
   pruneState,
   VERIFIER_RESTART_NOTICE,
+  verifierRiskWarnings,
 } from '../lib/verifier-form';
 
 const MONO = { fontFamily: 'Geist Mono, monospace' } as const;
@@ -65,6 +68,10 @@ function VerifierStatus() {
         <strong>Docker:</strong> {docker}
       </div>
       <div>
+        <strong>Scope:</strong> the main loop's verifier. A team loop's coordinator may run a worker
+        of another model family.
+      </div>
+      <div>
         <strong>Disk cap:</strong>{' '}
         {data.diskCapNote ?? (data.composed ? 'no warning from the daemon' : 'not checked')}
       </div>
@@ -95,14 +102,16 @@ export function EvidencePrune() {
     days: age,
     preview: preview ? { days: preview.olderThanDays } : null,
   });
+  const controls = pruneControls(state, prune.isPending);
   const run = (dryRun: boolean) => {
     if (age === null) return;
     prune.mutate(
       { olderThanDays: age, dryRun },
       {
         onSuccess: (out) => {
-          setPreview(dryRun ? out : null);
-          setResult(dryRun ? null : out);
+          const next = afterPrune(dryRun, out);
+          setPreview(next.preview);
+          setResult(next.result);
         },
       },
     );
@@ -126,7 +135,7 @@ export function EvidencePrune() {
         />
         <div style={{ display: 'flex', gap: 8 }}>
           <Button
-            disabled={!state.canPreview || prune.isPending}
+            disabled={controls.previewDisabled}
             loading={prune.isPending && prune.variables?.dryRun === true}
             onClick={() => run(true)}
           >
@@ -137,10 +146,10 @@ export function EvidencePrune() {
             description="The bytes are deleted and cannot be restored."
             okText="Prune"
             okButtonProps={{ danger: true }}
-            disabled={!state.canConfirm}
+            disabled={controls.pruneDisabled}
             onConfirm={() => run(false)}
           >
-            <Button danger disabled={!state.canConfirm || prune.isPending}>
+            <Button danger disabled={controls.pruneDisabled}>
               Prune
             </Button>
           </Popconfirm>
@@ -159,6 +168,9 @@ export function EvidencePrune() {
 }
 
 export function VerifierSection() {
+  const form = Form.useFormInstance();
+  const watched = Form.useWatch('goalVerifier', form);
+  const risks = watched ? verifierRiskWarnings(watched) : [];
   return (
     <>
       <SectionHeading id="goal-verifier">goal verification</SectionHeading>
@@ -168,6 +180,9 @@ export function VerifierSection() {
       </div>
       <Alert type="info" showIcon message={VERIFIER_RESTART_NOTICE} style={{ marginBottom: 12 }} />
       <VerifierStatus />
+      {risks.map((r) => (
+        <Alert key={r} type="warning" showIcon style={{ marginBottom: 8 }} message={r} />
+      ))}
       <SettingRow
         label="Verifier mode"
         formName="goalVerifier.mode"
@@ -186,7 +201,7 @@ export function VerifierSection() {
       <SettingRow
         label="Small-goal budget"
         formName="goalVerifier.smallGoalUsd"
-        help="Goals with a cost ceiling at or below this many US dollars run unverified in optional mode (default 0.50)."
+        help="In optional mode, a goal with one attempt and a cost ceiling at or below this many US dollars runs unverified (default 0.50). Required mode verifies it anyway."
       >
         <Form.Item name={['goalVerifier', 'smallGoalUsd']} style={NONE}>
           <InputNumber min={0} step={0.1} prefix="$" style={WIDE} />
@@ -195,7 +210,7 @@ export function VerifierSection() {
       <SettingRow
         label="Origins that skip verification"
         formName="goalVerifier.skipOrigins"
-        help="Goal origins that never wait for check approval (default cron, watcher). Clear the list to verify every origin."
+        help="In optional mode, goals from these origins never wait for check approval and run unverified (default cron, watcher). Required mode verifies every origin. Clear the list to skip none."
       >
         <Form.Item name={['goalVerifier', 'skipOrigins']} style={NONE}>
           <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="cron, watcher" />
@@ -320,7 +335,7 @@ export function VerifierSection() {
         help="Days before a finished goal's evidence may be pruned (default 180). Nothing prunes automatically: use Prune evidence below or ethos goals evidence prune."
       >
         <Form.Item name={['goalVerifier', 'evidenceRetentionDays']} style={NONE}>
-          <InputNumber min={1} precision={0} style={WIDE} addonAfter="days" />
+          <InputNumber min={1} max={36_500} precision={0} style={WIDE} addonAfter="days" />
         </Form.Item>
       </SettingRow>
       <SettingRow

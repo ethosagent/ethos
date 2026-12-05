@@ -754,7 +754,7 @@ export class ConfigService {
       set('backup.keep', patch.backup.keep);
       set('backup.dir', patch.backup.dir);
     }
-    setSettingsBlocks(set, setList, patch, passthroughPatch);
+    setSettingsBlocks(set, setList, patch, passthroughPatch, before?.passthrough ?? {});
     if (patch.nightlyPass) {
       set('nightlyPass.enabled', patch.nightlyPass.enabled);
       set('nightlyPass.cron', patch.nightlyPass.cron);

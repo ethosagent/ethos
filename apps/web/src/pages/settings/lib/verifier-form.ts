@@ -77,7 +77,8 @@ export function keyValueLinesError(group: Group, text: string): string | null {
   const seen = new Set<string>();
   for (const [key, value] of entries(text)) {
     if (!KEY_RULES[group].test(key)) return `"${key}" is not a valid name here.`;
-    if (value === '') return `${key}: give a value after "=".`;
+    // An approver line with no ids is what a stored empty list loads as; saving it removes the key.
+    if (value === '' && group !== 'channelApprovers') return `${key}: give a value after "=".`;
     if (seen.has(key)) return `${key} appears twice.`;
     seen.add(key);
     if (group === 'images') {
@@ -92,13 +93,93 @@ export function keyValueLinesError(group: Group, text: string): string | null {
 }
 
 export function personalitiesSummary(list: readonly string[]): string {
-  return list.length === 0 ? 'Every personality that holds terminal' : list.join(', ');
+  return list.length === 0 ? 'Every personality' : list.join(', ');
+}
+
+/**
+ * Empty `goals.verifier.personalities` means every personality (`needsApproval`, extensions/goal-verifier
+ * verifier.ts; ruling P31: no terminal filter). An explicit list is frozen: a personality created later is not in it.
+ */
+export const FROZEN_LIST_NOTICE =
+  'Personalities created later are not verified unless you add them.';
+
+/** Said once when a switch-off turns "every personality" into an explicit list; null for any other change. */
+export function switchOffNotice(list: readonly string[], on: boolean): string | null {
+  return !on && list.length === 0 ? FROZEN_LIST_NOTICE : null;
+}
+
+/** What the personality editor's verifier switch shows for `list` (the stored `goals.verifier.personalities`). */
+export function verifierSwitchView(i: {
+  list: readonly string[];
+  id: string;
+  allIds: readonly string[];
+  mode: 'off' | 'optional' | 'required';
+}): { checked: boolean; lastOne: boolean; note: string } {
+  const checked = i.list.length === 0 || i.list.includes(i.id);
+  // Switching off would leave nobody listed, which reads as "everyone": say so rather than offer it.
+  const lastOne =
+    checked && togglePersonalityInVerifierList(i.list, i.id, false, i.allIds) === null;
+  const status =
+    i.mode === 'off'
+      ? 'The verifier is off. Turn it on in Settings, Execution, Goal verification.'
+      : lastOne
+        ? 'This is the only listed personality; set the verifier mode to off to stop verifying.'
+        : 'A change takes effect after you restart Ethos.';
+  const note = `goals.verifier.personalities: ${personalitiesSummary(i.list)}. ${status}${
+    i.list.length > 0 ? ` ${FROZEN_LIST_NOTICE}` : ''
+  }`;
+  return { checked, lastOne, note };
+}
+
+/** One sentence per trust-relevant setting currently chosen in the form (shown beside the controls). */
+export function verifierRiskWarnings(
+  v: Pick<GoalVerifierFormValues, 'autoApprove' | 'judge' | 'families' | 'channelApprovers'>,
+): string[] {
+  const out: string[] = [];
+  if (v.autoApprove === 't0') {
+    out.push('Auto-approve t0: low-risk check sets are locked without a person reading them.');
+  }
+  if (v.judge.sameFamily === 'allow') {
+    out.push(
+      'Same-family judging allowed: the worker model family can judge its own rubric, so the goal level drops to verified_host.',
+    );
+  }
+  if (lines(v.families).length > 0) {
+    out.push(
+      'A family override relabels a model: a wrong one can make a same-family judge count as cross-family and raise goal levels.',
+    );
+  }
+  if (lines(v.channelApprovers).length > 0) {
+    out.push(
+      "Channel approvers can approve a goal's checks from chat: list only people you trust.",
+    );
+  }
+  return out;
+}
+
+/** Disabled state of the two prune buttons: a real prune needs a preview for the same age and no run in flight. */
+export function pruneControls(
+  state: { canPreview: boolean; canConfirm: boolean },
+  pending: boolean,
+): { previewDisabled: boolean; pruneDisabled: boolean } {
+  return {
+    previewDisabled: !state.canPreview || pending,
+    pruneDisabled: !state.canConfirm || pending,
+  };
+}
+
+/** After a run: a dry run keeps its preview (the next step is confirm); a real run clears it (a new preview is needed). */
+export function afterPrune(
+  dryRun: boolean,
+  out: GoalEvidencePruneOutput,
+): { preview: GoalEvidencePruneOutput | null; result: GoalEvidencePruneOutput | null } {
+  return dryRun ? { preview: out, result: null } : { preview: null, result: out };
 }
 
 /**
  * The whole `goals.verifier.personalities` list after switching `id` on or off (the switch writes it back
- * whole). The empty list means every personality that holds terminal, so switching one off from "everyone"
- * lists the others. `null` = the result would be empty and read as "everyone": turn the verifier off instead.
+ * whole). The empty list means every personality, so switching one off from "everyone"
+ * lists the others (and freezes the set: see FROZEN_LIST_NOTICE). `null` = the result would be empty and read as "everyone": turn the verifier off instead.
  */
 export function togglePersonalityInVerifierList(
   list: readonly string[],

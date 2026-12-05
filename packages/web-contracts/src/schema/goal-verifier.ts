@@ -8,8 +8,10 @@ import { z } from 'zod';
 // defaults); `GoalVerifierConfigPatchSchema` is the per-field merge `config.update` takes (null
 // clears one key so its default applies again). Both mirror `GoalVerifierConfig`
 // (packages/config/src/builders/goal-verifier.ts), the loader that fails closed on a bad value;
-// the bounds below are copied from it and drift is pinned by
-// apps/web-api/src/__tests__/services/config-goal-verifier.test.ts "defaults and bounds match the loader".
+// the bounds below are copied from it. What enforces that the wire never admits a value the loader refuses:
+// apps/web-api/src/__tests__/services/config-goal-verifier.test.ts "wire schema and loader agree at: ..."
+// (every boundary, through the real writer and the loader) and ConfigService.update, which runs the loader's own
+// `buildGoalVerifierConfig` over the merged keys before it writes (services/config/goal-verifier.ts).
 // ---------------------------------------------------------------------------
 
 const SAFE_ID = /^[a-z0-9][a-z0-9_-]*$/i;
@@ -66,7 +68,7 @@ const optLimits = z
 export const GoalVerifierConfigSchema = z
   .object({
     mode: GoalVerifierModeSchema,
-    /** Empty = every personality that holds `terminal`. */
+    /** Empty = every personality (no terminal filter; `needsApproval`, extensions/goal-verifier). */
     personalities: z.array(z.string()),
     smallGoalUsd: z.number(),
     skipOrigins: z.array(z.string()),
@@ -107,6 +109,17 @@ const int = (min: number, max = Number.MAX_SAFE_INTEGER) =>
 const imageRef = z
   .string()
   .regex(IMAGE_REF, 'a digest-pinned image: <image>@sha256:<64 hex digits>');
+/**
+ * A dollar amount the loader's `^\d+(\.\d+)?$` reads back: up to 4 decimals and below 1e6, so `String(n)` is
+ * never exponent notation (JS switches at 1e-7 and 1e21).
+ */
+const usd = z
+  .number()
+  .min(0)
+  .max(1_000_000)
+  .refine((n) => Number(n.toFixed(4)) === n, 'at most 4 decimal places');
+/** One approver id: the loader splits the value on `,` and trims, so a comma or whitespace would change the list. */
+const APPROVER_ID = /^[^\s,]+$/;
 const idList = (re: RegExp) => z.array(z.string().regex(re)).nullable().optional();
 
 /** Per-field merge; null clears one key so its default applies again. A record entry set to null is removed. */
@@ -114,7 +127,7 @@ export const GoalVerifierConfigPatchSchema = z
   .object({
     mode: GoalVerifierModeSchema.nullable().optional(),
     personalities: idList(SAFE_ID),
-    smallGoalUsd: z.number().min(0).nullable().optional(),
+    smallGoalUsd: usd.nullable().optional(),
     skipOrigins: idList(ORIGIN),
     autoApprove: z.enum(['never', 't0']).nullable().optional(),
     image: imageRef.nullable().optional(),
@@ -131,9 +144,10 @@ export const GoalVerifierConfigPatchSchema = z
       .optional(),
     families: z.record(z.string().regex(ALIAS), z.string().regex(FAMILY).nullable()).optional(),
     channelApprovers: z
-      .record(z.string().regex(PLATFORM), z.array(z.string().min(1)).nullable())
+      .record(z.string().regex(PLATFORM), z.array(z.string().regex(APPROVER_ID)).nullable())
       .optional(),
-    evidenceRetentionDays: int(1),
+    // 36500 = what `goals.evidence.prune` accepts, so a retention above it could never be the prune default.
+    evidenceRetentionDays: int(1, 36_500),
     limits: z
       .object({
         listingBytes: int(1),

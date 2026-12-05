@@ -2,7 +2,11 @@ import type { Goal, GoalCheckDraft, GoalCheckLock, SessionStore } from '@ethosag
 import { DisposerStack } from '@ethosagent/wiring';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reviewFace, wireGoals } from '../features/goals/wire-goals';
-import { InMemoryGoalStore, recordingExecutor } from '../services/__tests__/in-memory-goals';
+import {
+  composedStatus,
+  InMemoryGoalStore,
+  recordingExecutor,
+} from '../services/__tests__/in-memory-goals';
 import { GoalReviewWebService } from '../services/goal-review.service';
 import type { GoalsBackend } from '../services/goals.service';
 
@@ -56,7 +60,7 @@ describe('wireGoals', () => {
         saveDraft: vi.fn() as never,
       },
       dockerAvailable: async () => true,
-      composed: { configuredDrivers: () => new Set<string>() },
+      composed: { ...composedStatus, configuredDrivers: () => new Set<string>() },
     };
     const team = backend(store, teamResumed, teamApproved);
     const g = store.create({
@@ -162,7 +166,7 @@ describe('reviewFace', () => {
         reopen: vi.fn(),
       },
       dockerAvailable: async () => false,
-      composed: { configuredDrivers: () => new Set(['postgres']) },
+      composed: { ...composedStatus, configuredDrivers: () => new Set(['postgres']) },
     });
     expect(web).toBeInstanceOf(GoalReviewWebService);
     // The docker probe reaches the card's warnings, the review service reaches approve.
@@ -220,7 +224,7 @@ describe('reviewFace', () => {
         verification: verification([{ ...evRow, goalId: g.id }]),
         review: review(vi.fn()),
         dockerAvailable: async () => true,
-        composed: { configuredDrivers: () => new Set(), evidence: { read } },
+        composed: { ...composedStatus, configuredDrivers: () => new Set(), evidence: { read } },
       });
       const out = await web?.evidenceGet({ id: g.id, evidenceId: 'e1' });
       expect(out?.text).toBe('from the reader');

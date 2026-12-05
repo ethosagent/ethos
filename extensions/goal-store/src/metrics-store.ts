@@ -86,15 +86,6 @@ function chunks<T>(items: readonly T[]): T[][] {
 }
 
 export class MetricsGoalStore extends ReviewGoalStore {
-  constructor(dbPath: string) {
-    super(dbPath);
-    // Additive and idempotent, like the other indexes of the schema: lets the events read hit only the six
-    // verifier types instead of every tool and turn event of a goal.
-    this.db.exec(
-      'CREATE INDEX IF NOT EXISTS goal_events_type ON goal_events(event_type, goal_id, seq)',
-    );
-  }
-
   /** Everything the metrics need for `[since, until]` (epoch ms), in 1 + 3 per 500 goals read-only queries. */
   metricsWindow(since: number, until: number): MetricsWindowData {
     const rows = this.db

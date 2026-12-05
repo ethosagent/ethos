@@ -1,13 +1,16 @@
-import { GOAL_VERIFIER_DEFAULTS } from '@ethosagent/config';
+import { buildGoalVerifierConfig, GOAL_VERIFIER_DEFAULTS } from '@ethosagent/config';
+import { EthosError } from '@ethosagent/types';
 import { readEvolution, setEvolution } from './evolution';
 import type { ConfigGetResult } from './get-result';
 import { passNum, passNumOrNull, pickEnum, splitList } from './parse';
 import type { ConfigUpdateInput } from './update-input';
 
 // `goals.verifier.*` read and write sides of ConfigService (verifier-first goals Task F4), kept out
-// of `config.service.ts` (at its size baseline). Values are validated on write by
-// `GoalVerifierConfigPatchSchema` (web-contracts) and on load by `buildGoalVerifierConfig`
-// (packages/config/src/builders/goal-verifier.ts); defaults come from `GOAL_VERIFIER_DEFAULTS`.
+// of `config.service.ts` (at its size baseline). The write is checked by the loader itself: the merged
+// `goals.verifier.*` keys go through `buildGoalVerifierConfig` (packages/config/src/builders/goal-verifier.ts, the
+// function `parseConfigYaml` calls) before anything is written, so the web can never persist what the next load
+// refuses (apps/web-api/src/__tests__/services/config-goal-verifier.test.ts "a web save of 1e-7 or 1e21 ...").
+// `GoalVerifierConfigPatchSchema` (web-contracts) is the first, field-level gate. Defaults: `GOAL_VERIFIER_DEFAULTS`.
 
 const PREFIX = 'goals.verifier.';
 const LIMIT_KEYS = [
@@ -38,7 +41,7 @@ export function readGoalVerifier(p: Record<string, string>): ConfigGetResult['go
     skipOrigins:
       p[k('skipOrigins')] === undefined ? [...d.skipOrigins] : splitList(p[k('skipOrigins')]),
     autoApprove: pickEnum(p[k('autoApprove')], ['never', 't0'], d.autoApprove),
-    image: p[k('image')] ?? '',
+    image: (p[k('image')] ?? '').trim(),
     images: records('images'),
     memoryMb: passNum(p, k('memoryMb'), d.memoryMb),
     diskMb: passNum(p, k('diskMb'), d.diskMb),
@@ -93,13 +96,48 @@ export function readSettingsBlocks(
   return { evolution: readEvolution(p), goalVerifier: readGoalVerifier(p) };
 }
 
-/** The matching `config.update` side: `evolution` and `goalVerifier`, each only when the patch carries it. */
+/**
+ * The matching `config.update` side: `evolution` and `goalVerifier`, each only when the patch carries it.
+ * `stored` is the passthrough already on disk; a `goalVerifier` patch is validated against it after the merge.
+ */
 export function setSettingsBlocks(
   set: (key: string, v: string | number | boolean | null | undefined) => void,
   setList: (key: string, v: string[] | null | undefined) => void,
   patch: Pick<ConfigUpdateInput, 'evolution' | 'goalVerifier'>,
   raw: Record<string, string>,
+  stored: Record<string, string>,
 ): void {
   if (patch.evolution) setEvolution(set, setList, patch.evolution);
-  if (patch.goalVerifier) setGoalVerifier(set, setList, patch.goalVerifier, raw);
+  if (!patch.goalVerifier) return;
+  const cleared = new Set<string>();
+  const track =
+    <T>(write: (key: string, v: T) => void) =>
+    (key: string, v: T) => {
+      if (v === null || v === '' || (Array.isArray(v) && v.length === 0)) cleared.add(key);
+      write(key, v);
+    };
+  setGoalVerifier(track(set), track(setList), patch.goalVerifier, raw);
+  assertLoads(stored, raw, cleared);
+}
+
+/** Runs the loader over `stored` + this patch's writes - clears; refuses with CONFIG_INVALID, writing nothing. */
+function assertLoads(
+  stored: Record<string, string>,
+  written: Record<string, string>,
+  cleared: ReadonlySet<string>,
+): void {
+  const merged: Record<string, string> = {};
+  for (const [k, v] of Object.entries(stored)) {
+    if (k.startsWith(PREFIX) && !cleared.has(k)) merged[k] = v;
+  }
+  for (const [k, v] of Object.entries(written)) if (k.startsWith(PREFIX)) merged[k] = v;
+  try {
+    buildGoalVerifierConfig(merged);
+  } catch (err) {
+    throw new EthosError({
+      code: 'CONFIG_INVALID',
+      cause: err instanceof Error ? err.message : String(err),
+      action: 'Correct the value and retry the update. Nothing was saved.',
+    });
+  }
 }

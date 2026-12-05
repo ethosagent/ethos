@@ -50,16 +50,137 @@ describe('ConfigService goals.verifier.*', () => {
       judge: undefined,
     });
     expect(w.judge.sameFamily).toBe(d.sameFamily);
-    // The wire's image grammar and the loader's agree on a pinned and a floating ref.
-    for (const [ref, ok] of [
-      [`img@${DIGEST}`, true],
-      ['img:latest', false],
-      [`-x@${DIGEST}`, false],
-    ] as const) {
-      expect(GoalVerifierConfigPatchSchema.safeParse({ image: ref }).success).toBe(ok);
-      const load = () => parseConfigYaml(`${BASE}goals.verifier.image: ${ref}\n`);
-      if (ok) expect(load).not.toThrow();
-      else expect(load).toThrow();
+  });
+
+  // Rule 12: what enforces "the wire schema never admits a value the loader refuses". Each case is one boundary:
+  // `patch` through the wire schema and the real writer (config.update), `line` through the loader's own parser.
+  // `stricter` marks a bound the wire deliberately tightens (the loader would accept `line`).
+  const L = 'goals.verifier.';
+  const BOUNDARIES: Array<{
+    name: string;
+    patch: Record<string, unknown>;
+    line: string;
+    stricter?: boolean;
+  }> = [
+    { name: 'image pinned', patch: { image: `img@${DIGEST}` }, line: `image: img@${DIGEST}` },
+    { name: 'image floating', patch: { image: 'img:latest' }, line: 'image: img:latest' },
+    { name: 'image leading dash', patch: { image: `-x@${DIGEST}` }, line: `image: -x@${DIGEST}` },
+    { name: 'memoryMb 127', patch: { memoryMb: 127 }, line: 'memoryMb: 127' },
+    { name: 'memoryMb 128', patch: { memoryMb: 128 }, line: 'memoryMb: 128' },
+    { name: 'diskMb -1', patch: { diskMb: -1 }, line: 'diskMb: -1' },
+    { name: 'diskMb 0', patch: { diskMb: 0 }, line: 'diskMb: 0' },
+    { name: 'maxVerifySec 9', patch: { maxVerifySec: 9 }, line: 'maxVerifySec: 9' },
+    { name: 'maxVerifySec 10', patch: { maxVerifySec: 10 }, line: 'maxVerifySec: 10' },
+    { name: 'maxVerifySec 86400', patch: { maxVerifySec: 86_400 }, line: 'maxVerifySec: 86400' },
+    { name: 'maxVerifySec 86401', patch: { maxVerifySec: 86_401 }, line: 'maxVerifySec: 86401' },
+    { name: 'retention 0', patch: { evidenceRetentionDays: 0 }, line: 'evidenceRetentionDays: 0' },
+    { name: 'retention 1', patch: { evidenceRetentionDays: 1 }, line: 'evidenceRetentionDays: 1' },
+    {
+      name: 'listingBytes 0',
+      patch: { limits: { listingBytes: 0 } },
+      line: 'limits.listingBytes: 0',
+    },
+    { name: 'fileBytes 1', patch: { limits: { fileBytes: 1 } }, line: 'limits.fileBytes: 1' },
+    ...['utilityTimeoutSec', 'preludeTimeoutSec', 'cpTimeoutSec'].flatMap((k) => [
+      { name: `${k} 0`, patch: { limits: { [k]: 0 } }, line: `limits.${k}: 0` },
+      { name: `${k} max`, patch: { limits: { [k]: 2_147_483 } }, line: `limits.${k}: 2147483` },
+      { name: `${k} max+1`, patch: { limits: { [k]: 2_147_484 } }, line: `limits.${k}: 2147484` },
+    ]),
+    { name: 'usd 0', patch: { smallGoalUsd: 0 }, line: 'smallGoalUsd: 0' },
+    { name: 'usd 0.5', patch: { smallGoalUsd: 0.5 }, line: 'smallGoalUsd: 0.5' },
+    { name: 'usd 0.0001', patch: { smallGoalUsd: 0.0001 }, line: 'smallGoalUsd: 0.0001' },
+    { name: 'usd -1', patch: { smallGoalUsd: -1 }, line: 'smallGoalUsd: -1' },
+    { name: 'usd 1e-7', patch: { smallGoalUsd: 1e-7 }, line: 'smallGoalUsd: 1e-7' },
+    { name: 'usd 1e21', patch: { smallGoalUsd: 1e21 }, line: 'smallGoalUsd: 1e+21' },
+    { name: 'usd NaN', patch: { smallGoalUsd: Number.NaN }, line: 'smallGoalUsd: NaN' },
+    { name: 'usd Infinity', patch: { smallGoalUsd: Infinity }, line: 'smallGoalUsd: Infinity' },
+    {
+      name: 'usd 1e6+1',
+      patch: { smallGoalUsd: 1_000_001 },
+      line: 'smallGoalUsd: 1000001',
+      stricter: true,
+    },
+    {
+      name: 'usd 5 decimals',
+      patch: { smallGoalUsd: 0.00001 },
+      line: 'smallGoalUsd: 0.00001',
+      stricter: true,
+    },
+    { name: 'personality ok', patch: { personalities: ['a-b_1'] }, line: 'personalities: a-b_1' },
+    { name: 'personality dash', patch: { personalities: ['-x'] }, line: 'personalities: -x' },
+    { name: 'personality dot', patch: { personalities: ['a.b'] }, line: 'personalities: a.b' },
+    { name: 'origin ok', patch: { skipOrigins: ['cron:x'] }, line: 'skipOrigins: cron:x' },
+    { name: 'origin bad', patch: { skipOrigins: ['-x'] }, line: 'skipOrigins: -x' },
+    {
+      name: 'judge alias ok',
+      patch: { judge: { models: ['gpt.5-x'] } },
+      line: 'judge.models: gpt.5-x',
+    },
+    { name: 'judge alias bad', patch: { judge: { models: ['-x'] } }, line: 'judge.models: -x' },
+    { name: 'family ok', patch: { families: { a: 'meta-2' } }, line: 'families.a: meta-2' },
+    { name: 'family bad', patch: { families: { a: '-meta' } }, line: 'families.a: -meta' },
+    { name: 'family alias bad', patch: { families: { '-a': 'meta' } }, line: 'families.-a: meta' },
+    {
+      name: 'approvers platform ok',
+      patch: { channelApprovers: { slack: ['U1'] } },
+      line: 'channelApprovers.slack: U1',
+    },
+    {
+      name: 'approvers platform bad',
+      patch: { channelApprovers: { Slack: ['U1'] } },
+      line: 'channelApprovers.Slack: U1',
+    },
+    {
+      name: 'images driver bad',
+      patch: { images: { Pg: `i@${DIGEST}` } },
+      line: `images.Pg: i@${DIGEST}`,
+    },
+  ];
+
+  it.each(BOUNDARIES)(
+    'wire schema and loader agree at: $name',
+    async ({ patch, line, stricter }) => {
+      const wire = GoalVerifierConfigPatchSchema.safeParse(patch);
+      let loaderOk = true;
+      try {
+        parseConfigYaml(`${BASE}${L}${line}\n`);
+      } catch {
+        loaderOk = false;
+      }
+      if (stricter) {
+        expect(loaderOk).toBe(true);
+        expect(wire.success).toBe(false);
+        return;
+      }
+      expect(wire.success).toBe(loaderOk);
+      if (wire.success) {
+        // What the writer serializes is what the loader reads back.
+        await service.update({ goalVerifier: wire.data });
+        const written = await yaml();
+        expect(() => parseConfigYaml(written)).not.toThrow();
+      }
+    },
+  );
+
+  it('a web save of 1e-7 or 1e21 is refused with a typed error and config still loads', async () => {
+    await service.update({ goalVerifier: { mode: 'optional' } });
+    const before = await yaml();
+    for (const v of [1e-7, 1e21, 5e-324]) {
+      await expect(service.update({ goalVerifier: { smallGoalUsd: v } })).rejects.toMatchObject({
+        code: 'CONFIG_INVALID',
+        cause: expect.stringContaining('goals.verifier.smallGoalUsd'),
+      });
+      expect(await yaml()).toBe(before);
+      expect(() => parseConfigYaml(before)).not.toThrow();
+      await expect(service.get()).resolves.toBeDefined();
+    }
+  });
+
+  it('approver ids cannot hide a second approver or whitespace', () => {
+    for (const id of ['U1,U2', 'U 1', ' U1', 'U1\n']) {
+      expect(
+        GoalVerifierConfigPatchSchema.safeParse({ channelApprovers: { slack: [id] } }).success,
+      ).toBe(false);
     }
   });
 

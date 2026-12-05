@@ -309,6 +309,20 @@ describe('buildConfigPatch', () => {
     expect(patch.voiceChime).toBe(true);
   });
 
+  // The Settings Save for the verifier block: deleting `goalVerifier: buildGoalVerifierPatch(...)` from
+  // build-config-patch.ts must fail here (it would otherwise save nothing, silently).
+  it('emits the goalVerifier block from the form values, without personalities', () => {
+    const values = store();
+    values.goalVerifier = { ...values.goalVerifier, mode: 'required', memoryMb: 4096 };
+    const patch = build(values);
+    expect(patch.goalVerifier).toMatchObject({
+      mode: 'required',
+      memoryMb: 4096,
+      autoApprove: null,
+    });
+    expect(Object.keys(patch.goalVerifier ?? {})).not.toContain('personalities');
+  });
+
   it('skips a key the store does not carry — it does NOT clear it', () => {
     const partial = store();
     // What an unmounted General pane looks like if `preserve` ever stops holding.

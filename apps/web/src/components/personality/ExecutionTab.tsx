@@ -14,8 +14,9 @@ import {
   postureWhy,
 } from '../../lib/execution-posture';
 import {
-  personalitiesSummary,
+  switchOffNotice,
   togglePersonalityInVerifierList,
+  verifierSwitchView,
 } from '../../pages/settings/lib/verifier-form';
 import { rpc } from '../../rpc';
 import { SandboxProviderSelect } from './SandboxProviderSelect';
@@ -213,7 +214,7 @@ function ContainerizedNote() {
 
 // "Verify this personality's goals": adds or removes this id in `goals.verifier.personalities`. It reads the
 // current list fresh, then writes the whole list back through `rpc.config.update`, the one config writer (the
-// Settings page Save never touches this key). An empty list means every personality that holds terminal.
+// Settings page Save never touches this key). An empty list means every personality; switching one off from "everyone" lists the rest (FROZEN_LIST_NOTICE).
 function VerifierSwitch({ id }: { id: string }) {
   const qc = useQueryClient();
   const { notification } = AntApp.useApp();
@@ -227,18 +228,30 @@ function VerifierSwitch({ id }: { id: string }) {
       const next = togglePersonalityInVerifierList(current, id, on, allIds);
       if (next === null)
         throw new Error('Set the verifier mode to off to stop verifying every goal.');
-      return rpc.config.update({ goalVerifier: { personalities: next } });
+      await rpc.config.update({ goalVerifier: { personalities: next } });
+      return switchOffNotice(current, on);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: configKeys.all() }),
+    onSuccess: (notice) => {
+      if (notice)
+        notification.info({
+          message: 'Only the listed personalities are verified',
+          description: notice,
+        });
+      return qc.invalidateQueries({ queryKey: configKeys.all() });
+    },
     onError: (err) =>
-      notification.error({ message: 'Save failed', description: (err as Error).message }),
+      notification.error({
+        message: 'Save failed',
+        description: err instanceof Error ? err.message : String(err),
+      }),
   });
   if (!config.data) return null;
-  const list = config.data.goalVerifier.personalities;
-  const checked = list.length === 0 || list.includes(id);
-  // Switching off would leave nobody listed, which reads as "everyone": say so rather than offer it.
-  const lastOne = checked && togglePersonalityInVerifierList(list, id, false, allIds) === null;
-  const off = config.data.goalVerifier.mode === 'off';
+  const { checked, lastOne, note } = verifierSwitchView({
+    list: config.data.goalVerifier.personalities,
+    id,
+    allIds,
+    mode: config.data.goalVerifier.mode,
+  });
   return (
     <section aria-label="Goal verification" style={{ marginTop: 24 }}>
       <Typography.Text strong style={{ fontSize: 12, letterSpacing: '0.04em' }}>
@@ -258,12 +271,7 @@ function VerifierSwitch({ id }: { id: string }) {
         type="secondary"
         style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}
       >
-        goals.verifier.personalities: {personalitiesSummary(list)}.{' '}
-        {off
-          ? 'The verifier is off. Turn it on in Settings, Execution, Goal verification.'
-          : lastOne
-            ? 'This is the only listed personality; set the verifier mode to off to stop verifying.'
-            : 'A change takes effect after you restart Ethos.'}
+        {note}
       </Typography.Paragraph>
     </section>
   );

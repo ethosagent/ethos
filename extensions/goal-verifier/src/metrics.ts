@@ -29,9 +29,8 @@
 //   - spend:       `goal_judge` usage rows in the window that name a goal of this store. That kind also meters the
 //                  legacy check judge, so "verify spend" includes it.
 //
-// Limitations (no enforcer): a goal counts as alive in the window until its last event, lock or attempt, so a
-// failed goal that never logged anything after `startedAt` is treated as ending there. The metrics read the goals
-// store they are given (one `goals.db` per data dir); a team loop with its own data dir is not aggregated.
+// Scope: the metrics read the goals store they are given. There is one `goals.db` per data dir and team loops
+// share it (createTeamAgentLoop reuses the data dir), so team goals are aggregated with the rest.
 
 import type { GoalEvent, VerificationLevel, VerifierSpec } from '@ethosagent/types';
 import { checkStrength } from './spec';

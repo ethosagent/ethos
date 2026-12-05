@@ -1,9 +1,21 @@
 import type { VerificationLevel } from '@ethosagent/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SQLiteGoalStore } from '../index';
 import { MetricsGoalStore } from '../metrics-store';
 
 const MIN = 60_000;
 const T0 = Date.parse('2026-03-01T00:00:00Z');
+
+const indexNames = (db: { prepare(sql: string): { all(): unknown[] } }): string[] =>
+  (
+    db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as Array<{
+      name: string;
+    }>
+  ).map((r) => r.name);
+
+class BaseProbe extends SQLiteGoalStore {
+  indexNames = (): string[] => indexNames(this.db);
+}
 
 class Probe extends MetricsGoalStore {
   sqls: string[] = [];
@@ -14,6 +26,7 @@ class Probe extends MetricsGoalStore {
       return prepare(sql);
     }) as never);
   }
+  indexNames = (): string[] => indexNames(this.db);
   plan(sql: string): string {
     const params = Array.from({ length: (sql.match(/\?/g) ?? []).length }, () => 'x');
     return (
@@ -131,6 +144,20 @@ describe('MetricsGoalStore', () => {
     expect(data.locks).toEqual([]);
   });
 
+  it('a completed goal is alive until its completedAt, even with no later event or attempt', () => {
+    at(0);
+    const g = goal();
+    store.updateStatus(g.id, 'completed', { completedAt: T0 + 50 * MIN });
+    expect(win(40, 60).goals.map((x) => x.id)).toEqual([g.id]);
+    expect(win(51, 60).goals).toEqual([]);
+  });
+
+  it('the schema owner creates the goal_events_type index on a fresh store', () => {
+    const base = new BaseProbe(':memory:');
+    expect(base.indexNames()).toContain('goal_events_type');
+    base.close();
+  });
+
   it('knownGoalIds answers for any number of ids', () => {
     const ids = Array.from({ length: 1200 }, () => goal().id);
     const known = store.knownGoalIds([...ids, 'nope']);
@@ -138,7 +165,7 @@ describe('MetricsGoalStore', () => {
     expect(known.has('nope')).toBe(false);
   });
 
-  it('cost does not grow with the failed goals outside the window: constant queries, index-driven events', () => {
+  it('query count does not grow with the failed goals outside the window; events read is index-driven', () => {
     at(1);
     for (let i = 0; i < 1200; i++) {
       const g = goal();

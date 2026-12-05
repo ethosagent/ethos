@@ -70,11 +70,13 @@ export interface GoalsBackend {
     configuredDrivers(): ReadonlySet<string>;
     evidence?: EvidenceFace;
     /** The rest of wiring's `GoalVerification` that `goals.verifierStatus` reads. */
-    mode?: 'off' | 'optional' | 'required';
-    finishOnly?: boolean;
-    diskCapNote?(): Promise<string | null>;
-    judgeSlots?: readonly { alias: string; family: string; role: 'cross' | 'same' }[];
-    settings?: { judge: { sameFamily: 'review' | 'allow' } };
+    mode: 'off' | 'optional' | 'required';
+    finishOnly: boolean;
+    diskCapNote(): Promise<string | null>;
+    judgeSlots: readonly { alias: string; family: string; role: 'cross' | 'same' }[];
+    settings: { judge: { sameFamily: 'review' | 'allow' } };
+    /** The warnings wiring raised composing the panel (`GoalVerification.panelWarnings`); shown, never re-derived. */
+    panelWarnings: readonly { code: string; message: string }[];
   };
   /** Read-only verification metrics for a window in epoch ms; wiring `LoopGoals.metrics` (composed in every mode). */
   metrics?: (window: { since: number; until: number }) => Promise<VerifierMetrics>;
