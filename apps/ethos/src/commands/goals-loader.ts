@@ -28,8 +28,8 @@ import type { GoalsCommandDeps, GoalsRunFace } from './goals';
 //
 //   - `ethos goals approve` starts nothing (P28) ...... `GoalReviewService.approveDraft` only records the decision
 //       (lock row, review row, `review_decided`); a host's `GoalRunner.resumeApproved` sweep starts the goal. This
-//       process is disposed after COMMAND_DRAIN_MS, so it must never own a run, except `goals create` (and the
-//       later `checks draft`), which own theirs in the foreground and await `whenIdle` before `cleanup`; pinned by
+//       process is disposed after COMMAND_DRAIN_MS, so it must never own a run, except `goals create` (and
+//       `checks draft`), which own theirs in the foreground and await `whenIdle` before `cleanup`; pinned by
 //       __tests__/goals-loader.test.ts "the run face comes from the loop's executor, and cleanup runs after
 //       whenIdle". Pinned by
 //       packages/wiring/src/__tests__/goal-approval-sweep.test.ts; the command says whether a host will pick the
@@ -51,7 +51,7 @@ type GoalsLoop = GatableLoop &
       store: Pick<GoalStore, 'get' | 'getAttempts' | 'getEvents' | 'create'> &
         Partial<Pick<GoalStore, 'list'>>;
       /** The `GoalRunner` wiring composed (`LoopGoals.executor`): `create` starts a goal on it and awaits `whenIdle`. */
-      executor?: Pick<GoalsRunFace, 'canExecute' | 'startGoal' | 'whenIdle'>;
+      executor?: Pick<GoalsRunFace, 'canExecute' | 'startGoal' | 'whenIdle' | 'draftChecks'>;
       /** Composed in every mode (wiring `LoopGoals.metrics`). */
       metrics?: GoalsCommandDeps['metrics'];
       review?: GoalsCommandDeps['review'];
@@ -127,6 +127,7 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
       if (!review || !verification || !dockerAvailable) return null;
       const pruner = evidence?.prune?.bind(evidence);
       const { executor, composed } = runtime.goals;
+      const draftChecks = executor?.draftChecks?.bind(executor);
       const runFace: GoalsRunFace | undefined = executor
         ? {
             personalityId: config.personality,
@@ -136,6 +137,7 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
             create: (input) => store.create(input),
             startGoal: (id) => executor.startGoal(id),
             whenIdle: () => executor.whenIdle(),
+            ...(draftChecks ? { draftChecks } : {}),
             readFile: readCapped,
           }
         : undefined;

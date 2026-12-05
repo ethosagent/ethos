@@ -479,7 +479,7 @@ const GoalChecksGetOutput = z.object({
   draft: GoalCheckDraftSchema.nullable(),
   lock: GoalCheckLockSchema.nullable(),
   tier: ApprovalTierSchema,
-  /** `approvalWarnings` codes: `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`. */
+  /** `approvalWarnings` codes: `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`, `workspace_modified:<n>`. */
   warnings: z.array(z.string()),
   /** `describeCheck` lines of each check in the latest draft, keyed by check id. */
   facts: z.record(z.string(), z.array(z.string())),
@@ -499,6 +499,21 @@ const GoalChecksApproveOutput = z.object({ lock: GoalCheckLockSchema });
 
 const GoalChecksEditInput = z.object({ id: z.string().min(1), spec: VerifierSpecSchema });
 const GoalChecksEditOutput = z.object({ draft: GoalCheckDraftSchema });
+
+const GoalChecksDraftInput = z.object({ id: z.string().min(1) });
+const GoalChecksDraftOutput = z.object({
+  ok: z.boolean(),
+  reason: z
+    .enum([
+      'not_found',
+      'wrong_status',
+      'locked',
+      'verifier_off',
+      'no_attempts_left',
+      'unavailable',
+    ])
+    .optional(),
+});
 
 const GoalChecksRejectInput = z.object({
   id: z.string().min(1),
@@ -559,6 +574,7 @@ export const goals = {
     approve: oc.input(GoalChecksApproveInput).output(GoalChecksApproveOutput),
     edit: oc.input(GoalChecksEditInput).output(GoalChecksEditOutput),
     reject: oc.input(GoalChecksRejectInput).output(GoalChecksRejectOutput),
+    draft: oc.input(GoalChecksDraftInput).output(GoalChecksDraftOutput),
   },
   review: {
     get: oc.input(GoalReviewGetInput).output(GoalReviewGetOutput),

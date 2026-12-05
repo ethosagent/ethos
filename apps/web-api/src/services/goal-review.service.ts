@@ -171,7 +171,7 @@ export interface ChecksView {
   tier: ApprovalTier;
   /** Strength of each check in `draft`, by id. */
   strengths: Record<string, 'strong' | 'weak'>;
-  /** `approvalWarnings` codes: `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`. */
+  /** `approvalWarnings` codes: `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`, `workspace_modified:<n>`. */
   warnings: string[];
   /** `describeCheck` lines of each check in `draft`, by id: what the card shows the approver. */
   facts: Record<string, string[]>;
@@ -258,6 +258,7 @@ export class GoalReviewWebService {
       draft,
       dockerAvailable: await this.deps.dockerAvailable(),
       alreadyPassing: this.deps.alreadyPassing?.(id) ?? [],
+      attemptsRun: this.deps.store.getAttempts(id).length,
     });
     const strengths = Object.fromEntries(draft.spec.checks.map((c) => [c.id, checkStrength(c)]));
     const tier = lock?.tier ?? classifyTier(draft.spec);

@@ -39,6 +39,9 @@ export interface LeasedGoalStore extends GoalStore {
   /** Atomically move an `awaiting_approval` goal to `running` under the lease `owner`.
    *  False when the goal is in any other status (so a second approval resumes nothing). */
   resumeAwaitingApproval(goalId: string, owner: string): boolean;
+  /** Claim an `interrupted` / `needs_clarification` goal for an operator's check drafting (`ethos goals checks draft`):
+   *  `running`, resume count +1, lease taken, in one conditional UPDATE. Optional: a store without it makes drafting `unavailable`. */
+  resumeForDrafting?(goalId: string, owner: string): boolean;
   /** The run `owner` parks its goal on a person: `awaiting_approval` and the lease dropped in ONE
    *  write, plus `parkEvent` (a `checks_drafted` payload) in the same transaction when given. False
    *  when the goal was cancelled or another run holds it. */

@@ -460,6 +460,13 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
     return this.resumeFrom(goalId, owner, ['awaiting_approval'], false);
   }
 
+  /** Claim an `interrupted` or `needs_clarification` goal for an operator's check drafting (D13): `running`, resume
+   *  count +1, lease taken, in ONE conditional UPDATE. Not part of `resumeGoal`: a generic resume must never start a
+   *  clarification-parked goal. Pinned by __tests__/resume-for-drafting.test.ts. */
+  resumeForDrafting(goalId: string, owner: string): boolean {
+    return this.resumeFrom(goalId, owner, ['interrupted', 'needs_clarification'], true);
+  }
+
   protected resumeFrom(
     goalId: string,
     owner: string,

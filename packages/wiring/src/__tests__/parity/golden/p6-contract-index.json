@@ -180,6 +180,7 @@
     "goals.ask",
     "goals.cancel",
     "goals.checks.approve",
+    "goals.checks.draft",
     "goals.checks.edit",
     "goals.checks.get",
     "goals.checks.reject",

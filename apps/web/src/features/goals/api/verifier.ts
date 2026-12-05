@@ -47,6 +47,11 @@ export function useRejectChecks(id: string) {
   );
 }
 
+/** "Draft checks" (D13): the web twin of `ethos goals checks draft <id>`; a refusal comes back as `{ ok: false, reason }`. */
+export function useDraftChecks(id: string) {
+  return useChecksMutation('Draft checks failed', () => rpc.goals.checks.draft({ id }));
+}
+
 /** Why a `needs_review` goal is parked, its verdict and evidence. Opening it records `review_started` once, server-side. */
 export function useGoalReview(id: string, enabled: boolean) {
   return useQuery({

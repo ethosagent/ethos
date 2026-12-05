@@ -884,7 +884,8 @@
         "get": "1cca793111ec2f0cef18aaf4f96d2f0ce22a0005f7a9e074683a28e064ae6b47",
         "approve": "74a6f85615a07b16a73e13652e0e0f5a869bfc5e4c015f9fdf127b002d07f55b",
         "edit": "8ac129fe0f21584fa2b72fb8b5fc70125022a6cb177dc22196cbcbb941ee62b3",
-        "reject": "5a9531c0cd373d438f9a5ea22df171892e6041b455fae47208727e51c2c3baae"
+        "reject": "5a9531c0cd373d438f9a5ea22df171892e6041b455fae47208727e51c2c3baae",
+        "draft": "dfa326119db4bbcf4f2d8ffcc3a22cf97b77c40b4635c9a0f1f971efae6d848f"
       },
       "review": {
         "get": "a123272d5d9ebe030e5ede022eb76f9c4cdd01f1fd0ef8e9112c66339235b424",

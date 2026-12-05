@@ -16,6 +16,7 @@ import {
   lockedLine,
   readDraft,
 } from '../lib/goal-checks';
+import { type DraftChecksOutcome, runChecksDraft } from '../lib/goal-draft-cli';
 import {
   type EvidenceBytesReader,
   type EvidencePruneDeps,
@@ -37,6 +38,7 @@ import { GOAL_EXECUTION_UNAVAILABLE } from '../lib/goal-slash';
 
 // ethos goals create "<goal text>" [--checks <file.json>] [--quick] [--max-attempts <n>] [--max-cost <usd>]
 // ethos goals checks <id>
+// ethos goals checks draft <id>        (foreground planning turn for an interrupted / needs_clarification goal; see lib/goal-draft-cli.ts)
 // ethos goals approve <id> --rev <n> --sha <prefix, >= 8 hex> [--ack-weak]
 // ethos goals reject <id> [--unverified] [--reason <text>]
 // ethos goals review <id> [accept|reject|retry] [--note <text>]
@@ -52,12 +54,12 @@ import { GOAL_EXECUTION_UNAVAILABLE } from '../lib/goal-slash';
 // `--checks` is a creator spec: it goes through `checkCreatorSpec` (the same `validateCheckSpec` a drafted spec
 // passes) before any row is written; pinned by __tests__/goals-create-command.test.ts.
 //
-// Exit codes: 0 ok, 1 usage or not found (or `create` ended with the goal `failed`), 2 conflict (the checks moved: stale), 3 forbidden (tier),
+// Exit codes: 0 ok, 1 usage or not found (or `create` ended with the goal `failed`, or `checks draft` planning ended elsewhere than awaiting_approval), 2 conflict (the checks moved: stale; `checks draft` refused by status, lock or attempts), 3 forbidden (tier),
 // 4 weak spec without --ack-weak. The mapping is `goalChecksExitCode` (lib/goal-checks.ts); pinned by
 // __tests__/goals-command.test.ts "approve exit codes". The decision is `GoalReviewService`, injected.
 
 const USAGE =
-  'Usage: ethos goals (create "<goal text>" [--checks <file.json>] [--quick] [--max-attempts <n>] [--max-cost <usd>] | checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>] | reopen <id> --reason <text> | evidence <id> [<evidence id or sha256 prefix>] | evidence prune [--older-than <days>] [--dry-run] | metrics [--since <days>])';
+  'Usage: ethos goals (create "<goal text>" [--checks <file.json>] [--quick] [--max-attempts <n>] [--max-cost <usd>] | checks <id> | checks draft <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>] | reopen <id> --reason <text> | evidence <id> [<evidence id or sha256 prefix>] | evidence prune [--older-than <days>] [--dry-run] | metrics [--since <days>])';
 
 const usageError = (cause: string): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE });
@@ -98,6 +100,8 @@ export interface GoalsRunFace {
   create(input: CreateGoalInput): Goal;
   startGoal(goalId: string): Promise<void>;
   whenIdle(): Promise<void>;
+  /** `GoalRunner.draftChecks`; absent: `checks draft` is NOT_CONFIGURED. */
+  draftChecks?(goalId: string): Promise<DraftChecksOutcome>;
   /** Reads a user-supplied path; throws `EthosError` past `maxBytes` or when unreadable. */
   readFile(path: string, maxBytes: number): Promise<string>;
 }
@@ -466,6 +470,7 @@ export async function runGoalsCommand(
   if (sub === 'create') return await runCreate(args.slice(1), json, d);
   if (sub === 'evidence' && goalId === 'prune')
     return await runEvidencePrune(args.slice(2), json, d);
+  if (sub === 'checks' && goalId === 'draft') return await runChecksDraft(args[2], json, d);
   if (!goalId || goalId.startsWith('--')) throw usageError('missing goal id');
   const rest = args.slice(2);
   try {

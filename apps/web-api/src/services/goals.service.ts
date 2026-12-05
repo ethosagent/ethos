@@ -50,7 +50,23 @@ export interface GoalExecutor {
   resume(goalId: string): Promise<boolean>;
   /** `GoalRunner.resumeApproved` (P28): start the parked goals whose approval is recorded and `owns` accepts. */
   resumeApproved?(owns?: (goal: Goal) => boolean): Promise<string[]>;
+  /** `GoalRunner.draftChecks` (D13): plan an interrupted / needs_clarification goal with drafting, then park it for approval. */
+  draftChecks?(goalId: string): Promise<DraftChecksResultWire>;
 }
+
+/** Structural twin of the runner's `DraftChecksResult` (web-api never names the runner). */
+export type DraftChecksResultWire =
+  | { ok: true }
+  | {
+      ok: false;
+      reason:
+        | 'not_found'
+        | 'wrong_status'
+        | 'locked'
+        | 'verifier_off'
+        | 'no_attempts_left'
+        | 'unavailable';
+    };
 
 /**
  * A goal store and the executor that runs goals FROM that store, built
@@ -242,6 +258,12 @@ export class GoalsService {
 
   async resume(id: string): Promise<{ ok: boolean }> {
     return { ok: await this.requireExecution(await this.backendOf(id)).executor.resume(id) };
+  }
+
+  /** The "Draft checks" action: asks the goal's own backend; a backend without the member answers `unavailable`. */
+  async draftChecks(id: string): Promise<DraftChecksResultWire> {
+    const { executor } = this.requireExecution(await this.backendOf(id));
+    return (await executor.draftChecks?.(id)) ?? { ok: false, reason: 'unavailable' };
   }
 
   /** Settings the goal creation form needs before it renders. */

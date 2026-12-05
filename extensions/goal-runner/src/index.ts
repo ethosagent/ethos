@@ -21,6 +21,12 @@ import {
   type GoalRunnerVerifierMode,
   type LeasedGoalStore,
 } from './config';
+import {
+  CONTINUE_AFTER_UPGRADE,
+  type DraftChecksResult,
+  nextAttemptN,
+  preflightDraft,
+} from './draft-checks';
 import { GoalHookEmitter } from './goal-hooks';
 import { type CheckJudge, isConverged, judge, unlockedLevel } from './judge';
 import { runPlanningPhase } from './plan-run';
@@ -509,6 +515,39 @@ export class GoalRunner {
   }
 
   /**
+   * An operator's opt-in upgrade of an `interrupted` / `needs_clarification` goal (D13): run the planning turn with
+   * drafting, then park the goal on a person. Never locks (`parkGoal`, not `autoLock`) and never runs an attempt; every
+   * refusal precedes any write (`preflightDraft`, draft-checks.ts). `whenIdle()` covers the run.
+   */
+  async draftChecks(goalId: string): Promise<DraftChecksResult> {
+    const pre = preflightDraft(
+      { store: this.store, verifier: this.verifier, canRun: this.canExecute() && !!this.runPlan },
+      goalId,
+    );
+    if (!pre.ok) return pre;
+    const controller = this.newRun();
+    if (!this.store.resumeForDrafting?.(goalId, controller.lease)) {
+      return { ok: false, reason: 'wrong_status' };
+    }
+    this.activeRuns.set(goalId, controller);
+    this.ensureHeartbeat();
+    this.ws.prefetch(goalId, controller.lease);
+    this.track(
+      this.detached(async () => {
+        if (!(await this.runPlanningPhase(pre.goal, controller))) return;
+        const fresh = this.store.get(goalId) ?? pre.goal;
+        const decision = pre.verifier.needsApproval(fresh);
+        this.parkGoal(fresh, controller, {
+          ...(decision.outcome === 'park' && decision.tier ? { tier: decision.tier } : {}),
+          reason: `Checks drafted after ${pre.attemptCount} attempt(s); the workspace was already modified. Approve them before the goal continues.`,
+        });
+      }),
+      controller,
+    );
+    return { ok: true };
+  }
+
+  /**
    * The host sweep (P28): resume every parked goal whose approval is already recorded, for the goals
    * `owns` accepts. A decision is recorded, never executed, by the approval surfaces (CLI, web, slash,
    * channel): `GoalReviewService` writes the lock (approve) or, for run unverified, a `reject_checks`
@@ -623,7 +662,15 @@ export class GoalRunner {
       return;
     }
     const fresh = this.store.get(goal.id) ?? goal;
-    await this.runAttemptLoop(fresh, controller, 1, renderGoalPrompt(fresh, this.verifier));
+    // After an upgrade (`draftChecks`) attempts already ran: continue at the interrupted one, else the next (draft-checks.ts).
+    const n = nextAttemptN(this.store.getAttempts(goal.id));
+    const prompt = renderGoalPrompt(fresh, this.verifier);
+    await this.runAttemptLoop(
+      fresh,
+      controller,
+      n,
+      n > 1 ? `${prompt}\n\n${CONTINUE_AFTER_UPGRADE}` : prompt,
+    );
   }
 
   /**

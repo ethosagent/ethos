@@ -2,6 +2,7 @@ import { Button, Input, Spin, Tabs, Typography } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CheckApproval, ChecksUnavailable } from '../components/goals/CheckApproval';
+import { DraftChecksButton } from '../components/goals/DraftChecksButton';
 import { criterionAnchor, EvidencePage } from '../components/goals/EvidencePage';
 import { ExecutionGraph } from '../components/goals/ExecutionGraph';
 import { GoalChecks } from '../components/goals/GoalChecks';
@@ -326,6 +327,7 @@ export function GoalDetail() {
               Resume
             </Button>
           )}
+          <DraftChecksButton goal={goal} />
         </div>
       </div>
 

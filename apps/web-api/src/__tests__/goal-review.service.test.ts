@@ -60,6 +60,7 @@ function setup(opts?: {
   review?: Partial<GoalReviewPort>;
   alreadyPassing?: string[];
   status?: Goal['status'];
+  attempts?: number;
 }) {
   const drafts: GoalCheckDraft[] =
     opts?.draft === null ? [] : [opts?.draft ?? draftOf(spec(STRONG))];
@@ -80,6 +81,7 @@ function setup(opts?: {
     store: {
       get: (id) => (id === 'g1' ? { ...goal, status: opts?.status ?? 'awaiting_approval' } : null),
       ...NO_READS,
+      getAttempts: () => Array.from({ length: opts?.attempts ?? 0 }, () => ({}) as never),
       latestDraft: () => drafts.at(-1) ?? null,
       getLock: () => opts?.lock ?? null,
       saveDraft,
@@ -207,6 +209,13 @@ describe('GoalReviewWebService.get warnings', () => {
     expect(out.lock).toBeNull();
     expect(out.strengths).toEqual({ w1: 'weak' });
     expect(out.warnings).toEqual(['weak_spec', 'docker_unavailable', 'already_passing:w1']);
+  });
+
+  it('checks.get warnings include workspace_modified for an upgraded goal', async () => {
+    const { svc } = setup({ attempts: 2 });
+    expect((await svc.get('g1')).warnings).toEqual(['workspace_modified:2']);
+    const { svc: fresh } = setup();
+    expect((await fresh.get('g1')).warnings).toEqual([]);
   });
 
   it('returns the renderer lines of every check, secret references unresolved', async () => {

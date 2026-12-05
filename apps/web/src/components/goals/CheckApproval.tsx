@@ -11,7 +11,7 @@ import { parseSpecJson } from '../../features/goals/spec-json';
 export interface CheckApprovalProps {
   draft: GoalCheckDraftWire;
   tier: 'T0' | 'T1' | 'T2';
-  /** `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`. */
+  /** `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`, `workspace_modified:<n>`. */
   warnings: readonly string[];
   strengths: Readonly<Record<string, 'strong' | 'weak'>>;
   /** `describeCheck` lines per check id, from the server (`goals.checks.get`); rendered as given. */
@@ -45,6 +45,9 @@ function warningText(w: string): string {
   }
   if (w.startsWith('already_passing:')) {
     return `Check ${w.slice('already_passing:'.length)} already passes before any work is done, so it cannot show the goal was achieved.`;
+  }
+  if (w.startsWith('workspace_modified:')) {
+    return `The workspace was already modified by ${w.slice('workspace_modified:'.length)} attempt(s) before these checks were drafted: locked files and the baseline capture that work, so a check may already pass.`;
   }
   return w;
 }

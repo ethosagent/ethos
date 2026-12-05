@@ -89,6 +89,7 @@ vi.mock('../../features/sandboxes/api/queries', () => ({ useSandboxExists: () =>
 vi.mock('../../features/goals/components/GoalAskPanel', () => ({ GoalAskPanel: () => null }));
 vi.mock('../../features/goals/components/GoalSpend', () => ({ GoalSpend: () => null }));
 vi.mock('../../features/sandboxes/components/ActivityPanel', () => ({ ActivityPanel: () => null }));
+vi.mock('../../components/goals/DraftChecksButton', () => ({ DraftChecksButton: () => null }));
 vi.mock('../../components/goals/ExecutionGraph', () => ({ ExecutionGraph: () => null }));
 vi.mock('../../components/goals/GoalChecks', () => ({ GoalChecks: () => null }));
 vi.mock('../../components/goals/GoalOutputModal', () => ({ GoalOutputModal: () => null }));

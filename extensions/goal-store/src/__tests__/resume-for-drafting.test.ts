@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import { SQLiteGoalStore } from '../index';
+
+// `resumeForDrafting` (task GAPS-2, D13): the operator's opt-in check drafting claims an interrupted or
+// clarification-parked goal. It is its own transition so the generic `resumeGoal` can never start a
+// `needs_clarification` goal (resumeGoal accepts failed / cancelled / interrupted only).
+
+function makeGoal(store: SQLiteGoalStore) {
+  return store.create({
+    userId: 'u',
+    personalityId: 'p',
+    origin: 'cli',
+    title: 't',
+    goalText: 'g',
+  });
+}
+
+describe('SQLiteGoalStore.resumeForDrafting', () => {
+  it('resumeForDrafting claims interrupted and needs_clarification goals with a new lease and resume count +1', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    for (const status of ['interrupted', 'needs_clarification'] as const) {
+      const goal = makeGoal(store);
+      store.updateStatus(goal.id, status);
+      expect(store.resumeForDrafting(goal.id, 'runner-a:1')).toBe(true);
+      const after = store.get(goal.id);
+      expect(after?.status).toBe('running');
+      expect(after?.resumeCount).toBe(1);
+      expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(true);
+      expect(store.heartbeatGoal(goal.id, 'runner-b:1')).toBe(false);
+    }
+  });
+
+  it('resumeForDrafting refuses running, awaiting_approval, failed and completed goals', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    for (const status of ['running', 'awaiting_approval', 'failed', 'completed'] as const) {
+      const goal = makeGoal(store);
+      store.updateStatus(goal.id, status);
+      expect(store.resumeForDrafting(goal.id, 'runner-a:1')).toBe(false);
+      expect(store.get(goal.id)?.status).toBe(status);
+      expect(store.get(goal.id)?.resumeCount).toBe(0);
+    }
+  });
+
+  it('of two concurrent resumeForDrafting calls exactly one wins', async () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.updateStatus(goal.id, 'needs_clarification');
+    const results = await Promise.all([
+      Promise.resolve().then(() => store.resumeForDrafting(goal.id, 'runner-a:1')),
+      Promise.resolve().then(() => store.resumeForDrafting(goal.id, 'runner-b:1')),
+    ]);
+    expect(results.sort()).toEqual([false, true]);
+    expect(store.get(goal.id)?.resumeCount).toBe(1);
+  });
+
+  it('the generic resumeGoal still refuses a needs_clarification goal', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.updateStatus(goal.id, 'needs_clarification');
+    expect(store.resumeGoal(goal.id, 'runner-a:1')).toBe(false);
+  });
+});

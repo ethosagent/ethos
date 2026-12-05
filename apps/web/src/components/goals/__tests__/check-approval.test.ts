@@ -170,6 +170,13 @@ describe('CheckApproval', () => {
     expect(w).toContain('no strong check');
   });
 
+  it('renders workspace_modified as the upgrade warning', () => {
+    render({ warnings: ['workspace_modified:3'] });
+    const w = byId('check-warnings')?.textContent ?? '';
+    expect(w).toContain('already modified by 3 attempt(s)');
+    expect(w).toContain('a check may already pass');
+  });
+
   it('shows no warning block when there is nothing to warn about', () => {
     render();
     expect(byId('check-warnings')).toBeNull();

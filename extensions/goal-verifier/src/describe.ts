@@ -74,12 +74,14 @@ export function describeCheck(c: ExecutableCheck): string[] {
 
 /**
  * Warning codes to show before approval: `weak_spec` (no strong check), `docker_unavailable` (a
- * sandboxed check cannot run), `already_passing:<checkId>`. Surfaces render prose from the codes.
+ * sandboxed check cannot run), `already_passing:<checkId>`, `workspace_modified:<n>` (n attempts already ran, a D13 upgrade). Surfaces render prose from the codes.
  */
 export function approvalWarnings(i: {
   draft: Pick<GoalCheckDraft, 'spec' | 'draftedBy'>;
   dockerAvailable: boolean;
   alreadyPassing?: readonly string[];
+  /** Attempts that already ran: the checks were drafted late (`checks draft`), so the workspace is not untouched. */
+  attemptsRun?: number;
 }): string[] {
   const out: string[] = [];
   if (!evaluateApproval(i.draft, 'never').strong) out.push('weak_spec');
@@ -88,5 +90,7 @@ export function approvalWarnings(i: {
     out.push('docker_unavailable');
   }
   for (const id of i.alreadyPassing ?? []) out.push(`already_passing:${id}`);
+  if (i.attemptsRun !== undefined && i.attemptsRun > 0)
+    out.push(`workspace_modified:${i.attemptsRun}`);
   return out;
 }

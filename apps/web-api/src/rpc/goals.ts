@@ -59,6 +59,9 @@ export const goalsRouter = {
     reject: os.goals.checks.reject.handler(({ input, context }) =>
       review(context.goalReview, (s) => s.reject(input)),
     ),
+    draft: os.goals.checks.draft.handler(({ input, context }) =>
+      context.goals.draftChecks(input.id),
+    ),
   },
   evidence: {
     list: os.goals.evidence.list.handler(({ input, context }) =>

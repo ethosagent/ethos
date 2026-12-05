@@ -1,0 +1,57 @@
+import { describe, expect, it, vi } from 'vitest';
+import { InMemoryGoalStore, recordingExecutor } from '../services/__tests__/in-memory-goals';
+import { type GoalsBackend, GoalsService } from '../services/goals.service';
+
+// `goals.checks.draft` (task GAPS-2, D13): the web "Draft checks" action asks the executor of the goal's OWN backend
+// (the runner, not named here: Law 5) to run the planning turn with drafting.
+
+function setup() {
+  const store = new InMemoryGoalStore();
+  const goal = store.create({
+    userId: 'u',
+    personalityId: 'team-p',
+    origin: 'web',
+    title: 't',
+    goalText: 'g',
+  });
+  return { store, goal };
+}
+
+describe('GoalsService.draftChecks', () => {
+  it("draftChecks forwards to the executor of the goal's own backend", async () => {
+    const { store, goal } = setup();
+    const mainDraft = vi.fn(async () => ({ ok: true as const }));
+    const teamDraft = vi.fn(async () => ({ ok: false as const, reason: 'locked' as const }));
+    const main: GoalsBackend = {
+      store,
+      executor: { ...recordingExecutor({ canExecute: true }), draftChecks: mainDraft },
+    };
+    const team: GoalsBackend = {
+      store,
+      executor: { ...recordingExecutor({ canExecute: true }), draftChecks: teamDraft },
+    };
+    const service = new GoalsService({
+      goals: main,
+      goalsFor: async (p) => (p === 'team-p' ? team : undefined),
+    });
+    expect(await service.draftChecks(goal.id)).toEqual({ ok: false, reason: 'locked' });
+    expect(teamDraft).toHaveBeenCalledWith(goal.id);
+    expect(mainDraft).not.toHaveBeenCalled();
+  });
+
+  it('draftChecks without the executor member answers ok:false unavailable', async () => {
+    const { store, goal } = setup();
+    const service = new GoalsService({
+      goals: { store, executor: recordingExecutor({ canExecute: true }) },
+    });
+    expect(await service.draftChecks(goal.id)).toEqual({ ok: false, reason: 'unavailable' });
+  });
+
+  it('draftChecks on a server that cannot execute goals is NOT_CONFIGURED', async () => {
+    const { store, goal } = setup();
+    const service = new GoalsService({
+      goals: { store, executor: recordingExecutor({ canExecute: false }) },
+    });
+    await expect(service.draftChecks(goal.id)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+  });
+});

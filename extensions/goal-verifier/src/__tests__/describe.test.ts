@@ -171,4 +171,12 @@ describe('approvalWarnings', () => {
       }),
     ).toEqual(['already_passing:c']);
   });
+
+  it('approvalWarnings adds workspace_modified:<n> only when attempts ran', () => {
+    const s = spec(strong);
+    const base = { draft: draft(s), dockerAvailable: true };
+    expect(approvalWarnings(base)).toEqual([]);
+    expect(approvalWarnings({ ...base, attemptsRun: 0 })).toEqual([]);
+    expect(approvalWarnings({ ...base, attemptsRun: 2 })).toEqual(['workspace_modified:2']);
+  });
 });

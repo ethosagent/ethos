@@ -140,6 +140,7 @@ async function runGoalChecksSlash(sub: 'checks' | 'approve', parts: string[], de
       const { goal, draft } = readDraft(reader, goalId);
       const warnings = await checkWarnings(draft, {
         dockerAvailable: goals.dockerAvailable ?? (async () => true),
+        store: goals.store,
         ...(goals.alreadyPassing ? { alreadyPassing: goals.alreadyPassing } : {}),
       });
       for (const l of formatChecks(goal, draft, warnings)) out(`${l}\n`);

@@ -99,6 +99,9 @@ export function warningProse(code: string): string {
   if (code.startsWith('already_passing:')) {
     return `Check ${code.slice('already_passing:'.length)} already passes before any work is done, so it cannot show the goal was achieved.`;
   }
+  if (code.startsWith('workspace_modified:')) {
+    return `The workspace was already modified by ${code.slice('workspace_modified:'.length)} attempt(s) before these checks were drafted: locked files and the baseline capture that work, so a check may already pass.`;
+  }
   return code;
 }
 
@@ -108,12 +111,14 @@ export async function checkWarnings(
   d: {
     dockerAvailable: () => Promise<boolean>;
     alreadyPassing?: (goalId: string) => readonly string[];
+    store?: Pick<GoalStore, 'getAttempts'>;
   },
 ): Promise<string[]> {
   return approvalWarnings({
     draft,
     dockerAvailable: await d.dockerAvailable(),
     alreadyPassing: d.alreadyPassing?.(draft.goalId) ?? [],
+    attemptsRun: d.store?.getAttempts(draft.goalId).length ?? 0,
   });
 }
 

@@ -1442,6 +1442,47 @@
     },
     "route": {}
   },
+  "goals.checks.draft": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "not_found",
+            "wrong_status",
+            "locked",
+            "verifier_off",
+            "no_attempts_left",
+            "unavailable"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
   "goals.checks.edit": {
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
