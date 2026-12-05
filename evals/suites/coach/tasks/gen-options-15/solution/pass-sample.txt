@@ -1,4 +1,0 @@
-- 1. Option 1 for case 42
-- 2. Option 2 for case 42
-- 3. Option 3 for case 42
-- 4. Option 4 for case 42

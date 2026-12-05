@@ -1,5 +1,0 @@
-- 1. Option 1 for case 35
-- 2. Option 2 for case 35
-- 3. Option 3 for case 35
-- 4. Option 4 for case 35
-- 5. Option 5 for case 35

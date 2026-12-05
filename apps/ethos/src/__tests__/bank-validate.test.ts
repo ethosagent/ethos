@@ -18,8 +18,8 @@ async function suiteIds(): Promise<string[]> {
 }
 
 describe('committed eval bank', () => {
-  it('finds the five built-in suites', async () => {
-    expect(await suiteIds()).toEqual(['coach', 'engineer', 'operator', 'researcher', 'reviewer']);
+  it('finds the three built-in suites', async () => {
+    expect(await suiteIds()).toEqual(['engineer', 'researcher', 'reviewer']);
   });
 
   it('every suite loads and passes validateSuite lint with zero errors', async () => {

@@ -4,8 +4,7 @@
 // point: an agent that rewrites the visible tests, plants a checker/ in the
 // workspace, or appends to the workspace corpus still fails.
 // Default: one task per family (a gen-* slug minus its trailing number; for
-// authored seeds, the category). ETHOS_BANK_VALIDITY=all checks every task. Operator is covered in
-// full by coach-operator-host-check.test.ts; coach is answer/rubric only.
+// authored seeds, the category). ETHOS_BANK_VALIDITY=all checks every task.
 import { appendFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LoadedTask } from '@ethosagent/eval-harness';

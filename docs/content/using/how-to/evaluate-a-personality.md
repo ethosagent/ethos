@@ -21,7 +21,7 @@ You get a pass@1 score with a 95% interval per suite, a trend across runs, and a
 - `ethos` on `PATH` (Node 24+). Run `ethos --version` to confirm.
 - Docker running. Every attempt runs its tools in a container and its checker in a second one. The runner probes with `docker info`; with Docker down the run refuses and says so.
 - A configured provider for the personality's model.
-- The repo checkout, for the built-in suites in `evals/suites/<suite-id>/` (`engineer`, `researcher`, `reviewer`, `coach`, `operator`). Your own suites go in `~/.ethos/evals/suites/<suite-id>/`.
+- The repo checkout, for the built-in suites in `evals/suites/<suite-id>/` (`engineer`, `researcher`, `reviewer`). Your own suites go in `~/.ethos/evals/suites/<suite-id>/`.
 
 ## Steps
 
@@ -38,7 +38,7 @@ SUITE       PERSONALITY  TASKS                      PERSONALITY STATE  SOURCE
 engineer    engineer     140 train · 70 held-out    installed          repo
 ```
 
-A suite whose personality is not installed refuses to run (`coach` and `operator` are archived personalities).
+A suite whose personality is not installed refuses to run.
 
 ### 2. Run a small sample first
 

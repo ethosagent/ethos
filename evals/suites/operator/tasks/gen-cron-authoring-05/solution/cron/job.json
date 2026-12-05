@@ -1,1 +1,0 @@
-{"name":"job-5","schedule":"15 5 * * *","cmd":"rollup-5.sh","enabled":true}
