@@ -126,6 +126,15 @@ const PATTERNS: ReadonlyArray<{ label: string; tag: string; regex: RegExp }> = [
     // biome-ignore format: long regex must stay on one line
     regex: /(?<pre>\b[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s/@:]{0,256}:)(?!\[REDACTED:)(?!(?:\$\{[^\s}@]{1,64}\}|\$[A-Z_][A-Z0-9_]{0,63}|\{\{[^\s}@]{1,64}\}\}|%\([A-Za-z_][A-Za-z0-9_]{0,63}\)s|%[A-Za-z_][A-Za-z0-9_]{0,63}%|<[^\s<>@]{1,64}>|\*{1,256}|[xX]{1,256})@)[^\s/@]{1,256}(?=@)/g,
   },
+  // A secret in a URL query string: `?token=…`, `&key=…`, also password, secret, sig. The value has no token
+  // shape of its own, so it is matched by the parameter name, which must be the whole name (`monkey=` is not
+  // `key=`). A `${…}` placeholder and an already-redacted value are left alone. Bounded value (V-ES-2).
+  // Pinned by __tests__/redact-url-query.test.ts.
+  {
+    label: 'URL query secret',
+    tag: '$<pre>[REDACTED:url-query-secret]',
+    regex: /(?<pre>[?&](?:token|key|password|secret|sig)=)(?!\$\{|\[REDACTED:)[^&\s#"'<>]{1,512}/gi,
+  },
   {
     label: 'Slack token',
     tag: '[REDACTED:slack-token]',

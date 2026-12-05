@@ -21,6 +21,7 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@ethosagent/experience": "workspace:*",
     "@ethosagent/goal-store": "workspace:*",
     "@ethosagent/storage-fs": "workspace:*"
   }

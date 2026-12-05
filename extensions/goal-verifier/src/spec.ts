@@ -40,7 +40,7 @@ function isObj(x: unknown): x is Obj {
 function isStr(x: unknown): x is string {
   return typeof x === 'string';
 }
-function isSecretRef(x: unknown): x is SecretRefString {
+export function isSecretRef(x: unknown): x is SecretRefString {
   return isStr(x) && SECRET_REF_RE.test(x);
 }
 function oneOf<T extends string>(x: unknown, set: readonly T[]): x is T {

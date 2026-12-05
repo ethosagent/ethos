@@ -1,6 +1,12 @@
+import type { OutcomeSignal } from '@ethosagent/experience';
 import type { ExecutableCheck } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { toGoalCaseTask, type VerifiedGoalRecord, verifierOutcomeSignal } from '../export';
+import {
+  toGoalCaseTask,
+  type VerifiedGoalRecord,
+  type VerifierOutcomeSignal,
+  verifierOutcomeSignal,
+} from '../export';
 
 // G1: the flywheel adapters (toGoalCaseTask, verifierOutcomeSignal); the export itself is in export.test.ts.
 
@@ -115,9 +121,19 @@ describe('flywheel adapters', () => {
       }
     });
 
-    it('an exhausted locked goal is a failure at 0.9, whatever the stamp', () => {
+    it('an exhausted locked goal with a failed check is a failure at 0.9, whatever the stamp', () => {
+      const attempts = [
+        {
+          n: 1,
+          sessionKey: 's',
+          checkVector: { c1: 'fail' as const },
+          rubric: {},
+          flags: [],
+          evidence: [],
+        },
+      ];
       for (const level of ['unverified', 'verified'] as const) {
-        expect(sig({ finalStatus: 'exhausted', level })).toMatchObject({
+        expect(sig({ finalStatus: 'exhausted', level, attempts })).toMatchObject({
           source: 'verifier',
           polarity: 'failure',
           confidence: 0.9,
@@ -136,5 +152,25 @@ describe('flywheel adapters', () => {
       expect(s?.evidence).toContain('verified');
       expect(s?.evidence).not.toContain('ship the thing');
     });
+  });
+});
+
+// The flywheel's `OutcomeSignal` (extensions/experience/src/types.ts) is the verifier fragment plus the session
+// fields; this fails to compile (pnpm typecheck) if the fragment drifts from it.
+describe('VerifierOutcomeSignal vs the flywheel OutcomeSignal', () => {
+  it('is assignable once the session fields are added', () => {
+    const frag: VerifierOutcomeSignal = {
+      source: 'verifier',
+      polarity: 'failure',
+      confidence: 0.9,
+      evidence: 'e',
+    };
+    const full: OutcomeSignal = {
+      ...frag,
+      sessionId: 's',
+      messageId: null,
+      observedAt: new Date(T0).toISOString(),
+    };
+    expect(full.source).toBe('verifier');
   });
 });

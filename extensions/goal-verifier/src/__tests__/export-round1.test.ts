@@ -1,0 +1,292 @@
+import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import type { ExecutableCheck, RubricItem, SecretRefString, VerifierSpec } from '@ethosagent/types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { exportGoalVerdict, type VerifiedGoalRecord, verifierOutcomeSignal } from '../export';
+
+// G1 fix round 1: reopened goals are negatives, failure signals need a failed check, tighter redaction,
+// attempts tied to the lock, and the review's six surviving mutants (M6). Base helpers mirror export.test.ts.
+
+const ref = (name: string): SecretRefString => `\${secrets:${name}}`;
+const LOCK = 'c'.repeat(64);
+const test1: ExecutableCheck = {
+  id: 'c1',
+  description: 'unit tests pass',
+  kind: 'test',
+  run: 'pnpm test',
+  lockFiles: ['a.test.ts'],
+  report: 'junit',
+};
+const rubric1: RubricItem = { id: 'r1', description: 'reads well', weight: 1, evidence: ['diff'] };
+
+describe('export fix round 1', () => {
+  let store: SQLiteGoalStore;
+  beforeEach(() => {
+    store = new SQLiteGoalStore(':memory:');
+  });
+  afterEach(() => store.close());
+
+  interface A {
+    perCriterion?: Array<{ id: string; evidence: string; status?: string; pass?: boolean }>;
+    lockSha256?: string | undefined;
+    verdict?: boolean;
+  }
+  function make(
+    o: {
+      status?: 'completed' | 'exhausted';
+      level?: 'verified' | 'human' | 'unverified';
+      checks?: ExecutableCheck[];
+      rubric?: RubricItem[];
+      attempts?: A[];
+      goalText?: string;
+    } = {},
+  ) {
+    const goal = store.create({
+      userId: 'u',
+      personalityId: 'eng',
+      origin: 'cli',
+      title: 't',
+      goalText: o.goalText ?? 'goal',
+    });
+    const spec: VerifierSpec = {
+      version: 1,
+      checks: o.checks ?? [test1],
+      rubric: o.rubric ?? [],
+      threshold: 0.8,
+    };
+    store.lockChecks({
+      goalId: goal.id,
+      payload: {
+        v: 1,
+        goalId: goal.id,
+        goalTextSha256: 'a'.repeat(64),
+        spec,
+        lockedFiles: [],
+        baseline: { gitHead: null, manifestSha256: 'b'.repeat(64) },
+        sandbox: { image: 'img', imagesByDriver: {} },
+        judge: { panel: [] },
+        tier: 'T1',
+      },
+      payloadSha256: LOCK,
+      approvedBy: 'me',
+      approvedVia: 'web',
+      tier: 'T1',
+    });
+    (o.attempts ?? [{ perCriterion: [{ id: 'c1', evidence: '', status: 'pass' }] }]).forEach(
+      (a, i) => {
+        store.saveAttempt({
+          goalId: goal.id,
+          n: i + 1,
+          sessionKey: `sk${i + 1}`,
+          outputMd: 'x',
+          artifacts: null,
+          verdict:
+            a.verdict === false
+              ? null
+              : ({
+                  score: 1,
+                  perCriterion: a.perCriterion ?? [],
+                  ...('lockSha256' in a ? { lockSha256: a.lockSha256 } : { lockSha256: LOCK }),
+                } as never),
+          strategyUsed: 'first',
+          costUsd: null,
+          traceId: null,
+          startedAt: 1,
+          completedAt: 2,
+        });
+      },
+    );
+    store.updateStatus(goal.id, o.status ?? 'completed', {
+      completedAt: 1,
+      verificationLevel: o.level ?? 'verified',
+    });
+    return goal;
+  }
+  const rec = (id: string): VerifiedGoalRecord => {
+    const r = exportGoalVerdict(store, id);
+    if (!r) throw new Error('expected a record');
+    return r;
+  };
+  const reopen = (id: string) =>
+    store.recordReview(id, null, { kind: 'reopen', note: 'not done', decidedBy: 'me', via: 'web' });
+
+  describe('I1: reopened goals', () => {
+    it('a reopened verified goal is replay only and a failure signal at 0.9', () => {
+      const g = make();
+      expect(rec(g.id).eligibleFor).toEqual(['replay', 'eval', 'weights']);
+      reopen(g.id);
+      const r = rec(g.id);
+      expect(r.eligibleFor).toEqual(['replay']);
+      expect(r.reopened).toBe(true);
+      expect(verifierOutcomeSignal(r)).toMatchObject({
+        source: 'verifier',
+        polarity: 'failure',
+        confidence: 0.9,
+      });
+    });
+
+    it('a non-reopened goal is unchanged: no reopened flag, success signal', () => {
+      const r = rec(make().id);
+      expect(r.reopened).toBeUndefined();
+      expect(verifierOutcomeSignal(r)).toMatchObject({ polarity: 'success', confidence: 0.95 });
+    });
+
+    it('other review kinds do not count as a reopen', () => {
+      const g = make();
+      store.recordReview(g.id, null, { kind: 'accept', note: '', decidedBy: 'me', via: 'web' });
+      expect(rec(g.id).eligibleFor).toEqual(['replay', 'eval', 'weights']);
+    });
+  });
+
+  describe('M1: the failure signal needs a failed check', () => {
+    it('an exhausted goal whose attempts never failed a check carries no signal', () => {
+      const g = make({
+        status: 'exhausted',
+        level: 'unverified',
+        attempts: [{ perCriterion: [{ id: 'c1', evidence: '', status: 'pass' }] }],
+      });
+      expect(verifierOutcomeSignal(rec(g.id))).toBeNull();
+    });
+
+    it('an exhausted goal with a failed check is a failure at 0.9', () => {
+      const g = make({
+        status: 'exhausted',
+        level: 'unverified',
+        attempts: [{ perCriterion: [{ id: 'c1', evidence: '', status: 'fail' }] }],
+      });
+      expect(verifierOutcomeSignal(rec(g.id))).toMatchObject({
+        polarity: 'failure',
+        confidence: 0.9,
+      });
+    });
+
+    it('an exhausted goal whose attempts have no verdict carries no signal', () => {
+      const g = make({ status: 'exhausted', level: 'unverified', attempts: [{ verdict: false }] });
+      expect(verifierOutcomeSignal(rec(g.id))).toBeNull();
+    });
+  });
+
+  describe('M2: literal http secrets', () => {
+    const http = (over: Partial<Extract<ExecutableCheck, { kind: 'http' }>>): ExecutableCheck => ({
+      id: 'c1',
+      description: 'api is up',
+      kind: 'http',
+      method: 'GET',
+      url: 'https://example.com/health',
+      expectStatus: 200,
+      ...over,
+    });
+    const exec = (c: ExecutableCheck) => rec(make({ checks: [c] }).id).checks[0]?.executable;
+
+    it('literal header values are masked, names and secret refs are kept', () => {
+      const e = exec(
+        http({
+          headers: { 'X-Api-Key': 'opaque-value-123', Authorization: ref('AUTH'), Accept: 'json' },
+        }),
+      );
+      expect(e).toMatchObject({
+        kind: 'http',
+        headers: {
+          'X-Api-Key': '[REDACTED:header]',
+          Authorization: ref('AUTH'),
+          Accept: '[REDACTED:header]',
+        },
+      });
+      expect(JSON.stringify(e)).not.toContain('opaque-value-123');
+    });
+
+    it('URL query secrets are masked, other query values stay', () => {
+      for (const k of ['token', 'key', 'password', 'secret', 'sig']) {
+        const e = exec(http({ url: `https://example.com/h?page=2&${k}=opaque9876` }));
+        expect(JSON.stringify(e)).not.toContain('opaque9876');
+        expect(JSON.stringify(e)).toContain('page=2');
+      }
+      const e = exec(http({ url: `https://example.com/h?token=${ref('T')}` }));
+      expect(JSON.stringify(e)).toContain(ref('T'));
+    });
+  });
+
+  describe('M3: PII in descriptions', () => {
+    it('check, rubric and executable descriptions are PII-redacted', () => {
+      const g = make({
+        checks: [{ ...test1, description: 'mail a@b.io after tests' }],
+        rubric: [{ ...rubric1, description: 'tell c@d.io' }],
+        attempts: [{ perCriterion: [{ id: 'c1', evidence: '', status: 'pass' }] }],
+      });
+      const r = rec(g.id);
+      const json = JSON.stringify(r);
+      expect(json).not.toContain('a@b.io');
+      expect(json).not.toContain('c@d.io');
+      expect(r.checks[0]?.description).toContain('[REDACTED:email]');
+      expect(r.checks[0]?.executable.description).toContain('[REDACTED:email]');
+      expect(r.rubric[0]?.description).toContain('[REDACTED:email]');
+    });
+  });
+
+  describe('M4: attempts are tied to the lock', () => {
+    it('drops verdicts under another lock or none', () => {
+      const g = make({
+        attempts: [
+          {
+            perCriterion: [{ id: 'c1', evidence: '', status: 'fail' }],
+            lockSha256: 'e'.repeat(64),
+          },
+          { perCriterion: [{ id: 'c1', evidence: '', status: 'fail' }], lockSha256: undefined },
+          { perCriterion: [{ id: 'c1', evidence: '', status: 'pass' }] },
+        ],
+      });
+      expect(rec(g.id).attempts.map((a) => a.n)).toEqual([3]);
+    });
+  });
+
+  describe('M6: survivors', () => {
+    it('legacy pass-only criteria map to pass and fail', () => {
+      const g = make({
+        checks: [test1, { ...test1, id: 'c2' }],
+        attempts: [
+          {
+            perCriterion: [
+              { id: 'c1', evidence: '', pass: true },
+              { id: 'c2', evidence: '', pass: false },
+            ],
+          },
+        ],
+      });
+      expect(rec(g.id).attempts[0]?.checkVector).toEqual({ c1: 'pass', c2: 'fail' });
+    });
+
+    it('a goal-level lock_violation (null or unmatched attemptN) blocks eval and weights', () => {
+      for (const payload of [{ detail: 'd' }, { detail: 'd', attemptN: 99 }]) {
+        const g = make();
+        store.appendEvent(g.id, 'lock_violation', payload);
+        const r = rec(g.id);
+        expect(r.eligibleFor).toEqual(['replay']);
+        expect(r.attempts[0]?.flags).toEqual([]);
+      }
+    });
+
+    it('an attempt without a verdict is skipped', () => {
+      const g = make({
+        attempts: [
+          { verdict: false },
+          { perCriterion: [{ id: 'c1', evidence: '', status: 'pass' }] },
+        ],
+      });
+      expect(rec(g.id).attempts.map((a) => a.n)).toEqual([2]);
+    });
+
+    it('rubric descriptions are secret-redacted', () => {
+      const tok = `ghp_${'a'.repeat(36)}`;
+      const g = make({ rubric: [{ ...rubric1, description: `uses ${tok}` }] });
+      expect(JSON.stringify(rec(g.id))).not.toContain(tok);
+      expect(rec(g.id).rubric[0]?.description).toContain('[REDACTED');
+    });
+  });
+
+  it('read-only still holds with the review read', () => {
+    const g = make();
+    reopen(g.id);
+    const w = vi.spyOn(store, 'recordReview');
+    rec(g.id);
+    expect(w).not.toHaveBeenCalled();
+  });
+});

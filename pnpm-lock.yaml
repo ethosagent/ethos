@@ -1630,6 +1630,9 @@ importers:
         specifier: ^4.3.6
         version: 4.4.3
     devDependencies:
+      '@ethosagent/experience':
+        specifier: workspace:*
+        version: link:../experience
       '@ethosagent/goal-store':
         specifier: workspace:*
         version: link:../goal-store

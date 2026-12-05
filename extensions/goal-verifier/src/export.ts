@@ -16,10 +16,24 @@
 //       "export carries hashes, never bytes", "redacts the goal text, and a literal token inside the executable"
 //       and "sql DSN placeholders stay placeholders and nothing is resolved".
 //   - eligibility is conservative ................... see `eligibility`; one test per rule.
+//   - a reopened goal is a negative ................. a `reopen` review (GoalReviewService.reopen: a person said the
+//       goal was falsely done) exports `reopened: true`, eligibleFor ['replay'] only, and a failure signal at 0.9;
+//       pinned by __tests__/export-round1.test.ts "I1: reopened goals".
+//   - a failure signal needs a failed check ......... an exhausted goal is a failure only when some exported attempt
+//       has a failed check or rubric item (not for gate-rejected or never-verified exhaustion); same file, "M1".
+//   - literal http secrets are masked ............... header values that are not `${secrets:NAME}` become
+//       `[REDACTED:header]`; URL `?token=`, `key`, `password`, `secret`, `sig` values go through redactString
+//       (packages/safety/redact, 'URL query secret'); same file, "M2". A redacted `executable` no longer re-hashes
+//       to `lockSha256`: the hash names the lock, it does not authenticate the export.
+//   - only attempts verified under this lock ........ `verdict.lockSha256 === lock.payloadSha256`; same file, "M4".
 //
-// The two adapters structurally match the experience-flywheel's `GoalCaseTask` and the `verifier` `OutcomeSignal`
-// fragment (plan/phases/experience-flywheel.md). Neither type exists in code yet, so they are declared here; the
-// flywheel owns registration, this module only exports.
+// `level` is the stamped level: GoalRunner stamps an exhausted locked goal `unverified` (goal-runner index.ts,
+// `judgeLocked` / `exhaustedLevel`), so consumers read `finalStatus` to tell it from a goal with no lock verdict.
+//
+// The two adapters structurally match the flywheel's `GoalCaseTask` and the `verifier` `OutcomeSignal` fragment
+// (extensions/experience/src/types.ts `OutcomeSignal`, which adds sessionId, messageId and observedAt).
+// goal-verifier does not depend on @ethosagent/experience, so the fragment is declared here; the flywheel owns
+// registration, this module only exports.
 
 import { redactJson, redactPii, redactString } from '@ethosagent/safety-redact';
 import type {
@@ -33,7 +47,7 @@ import type {
   GoalVerificationStore,
   VerificationLevel,
 } from '@ethosagent/types';
-import { checkStrength } from './spec';
+import { checkStrength, isSecretRef } from './spec';
 
 type CheckStatus = 'pass' | 'fail' | 'unverifiable';
 type RubricStatus = 'pass' | 'fail' | 'contested' | 'unverifiable';
@@ -63,6 +77,8 @@ export interface VerifiedGoalRecord {
     flags: string[];
     evidence: Array<{ id: string; kind: EvidenceKind; producer: string; sha256: string }>;
   }>;
+  /** True when a person reopened the goal (declared it falsely done). Absent otherwise. */
+  reopened?: true;
   eligibleFor: ReadonlyArray<'replay' | 'eval' | 'weights'>;
   exportedAt: string;
 }
@@ -97,9 +113,22 @@ function rubricStatus(s: string | undefined): RubricStatus {
   return s === 'pass' || s === 'fail' || s === 'contested' ? s : 'unverifiable';
 }
 
-/** Redaction keeps every string a string and every key, so the shape survives. */
+/** A description is drafted from the goal text, so it can echo a secret or an email. */
+const redactText = (s: string): string => redactPii(redactString(s));
+
+/**
+ * Redaction keeps every string a string and every key, so the shape survives. A literal http header value is
+ * masked whatever it looks like (the validator allows literals); a `${secrets:NAME}` reference is kept.
+ */
 function redactCheck(c: ExecutableCheck): ExecutableCheck {
-  return redactJson({ ...c }) as unknown as ExecutableCheck;
+  const out = redactJson({ ...c }) as unknown as ExecutableCheck;
+  out.description = redactText(c.description);
+  if (out.kind === 'http' && c.kind === 'http' && c.headers) {
+    out.headers = Object.fromEntries(
+      Object.entries(c.headers).map(([k, v]) => [k, isSecretRef(v) ? v : '[REDACTED:header]']),
+    );
+  }
+  return out;
 }
 
 function violationAttempts(events: readonly GoalEvent[]): Set<number | null> {
@@ -112,7 +141,7 @@ function violationAttempts(events: readonly GoalEvent[]): Set<number | null> {
 }
 
 /**
- * replay: every exported goal (locked and completed, exhausted or failed).
+ * replay: every exported goal (locked and completed, exhausted or failed), and the only use of a reopened one.
  * eval: a verifier or human level, at least one strong check, no lock_violation.
  * weights: `verified` or `human`, no tamper flag (`test_infra_changed`, and also `lock_violation`, which the plan
  * lists for eval only: a goal whose lock was breached is no training label), no contested item in any attempt, and
@@ -121,7 +150,9 @@ function violationAttempts(events: readonly GoalEvent[]): Set<number | null> {
 function eligibility(
   r: Pick<VerifiedGoalRecord, 'level' | 'checks' | 'attempts'>,
   violated: boolean,
+  reopened: boolean,
 ): VerifiedGoalRecord['eligibleFor'] {
+  if (reopened) return ['replay'];
   const flags = new Set(r.attempts.flatMap((a) => a.flags));
   const lockViolation = violated || flags.has('lock_violation');
   const contested = r.attempts.some((a) => Object.values(a.rubric).includes('contested'));
@@ -169,14 +200,14 @@ export function exportGoalVerdict(
   const checks = spec.checks.map((c) => ({
     id: c.id,
     kind: c.kind,
-    description: redactString(c.description),
+    description: redactText(c.description),
     strength: checkStrength(c),
     executable: redactCheck(c),
   }));
 
   const attempts: VerifiedGoalRecord['attempts'] = [];
   for (const a of store.getAttempts(goalId)) {
-    if (!a.verdict) continue;
+    if (!a.verdict || a.verdict.lockSha256 !== lock.payloadSha256) continue;
     const byId = new Map(a.verdict.perCriterion.map((c) => [c.id, c]));
     const flags = [...(a.verdict.flags ?? [])];
     if (violationsAt.has(a.n) && !flags.includes('lock_violation')) flags.push('lock_violation');
@@ -202,6 +233,7 @@ export function exportGoalVerdict(
     });
   }
 
+  const reopened = store.listReviews(goalId).some((r) => r.kind === 'reopen');
   return {
     schema: 'ethos.goal-verdict/v1',
     goalId,
@@ -214,11 +246,12 @@ export function exportGoalVerdict(
     checks,
     rubric: spec.rubric.map((r) => ({
       id: r.id,
-      description: redactString(r.description),
+      description: redactText(r.description),
       weight: r.weight,
     })),
     attempts,
-    eligibleFor: eligibility({ level, checks, attempts }, violationsAt.size > 0),
+    ...(reopened ? { reopened: true as const } : {}),
+    eligibleFor: eligibility({ level, checks, attempts }, violationsAt.size > 0, reopened),
     exportedAt: new Date().toISOString(),
   };
 }
@@ -248,12 +281,18 @@ const CONFIDENCE: Partial<Record<VerificationLevel, number>> = {
 const EXHAUSTED_CONFIDENCE = 0.9;
 
 /**
- * Success for a completed goal a verifier or a person accepted; failure for an exhausted locked goal; null
- * otherwise (an unverified completion carries no verifier verdict, and a failed goal no label).
+ * Success for a completed goal a verifier or a person accepted; failure for a reopened goal (a person said it
+ * was falsely done) and for an exhausted locked goal on which the verifier failed a check; null otherwise (an
+ * unverified completion carries no verifier verdict, a failed goal no label, and an exhaustion with no failed
+ * check, such as a gate rejection, was never a verifier "fail").
  */
 export function verifierOutcomeSignal(r: VerifiedGoalRecord): VerifierOutcomeSignal | null {
   const evidence = `lock ${r.lockSha256.slice(0, 12)} tier ${r.tier} level ${r.level} status ${r.finalStatus}`;
-  if (r.finalStatus === 'exhausted') {
+  const failed = r.attempts.some(
+    (a) =>
+      Object.values(a.checkVector).includes('fail') || Object.values(a.rubric).includes('fail'),
+  );
+  if (r.reopened || (r.finalStatus === 'exhausted' && failed)) {
     return { source: 'verifier', polarity: 'failure', confidence: EXHAUSTED_CONFIDENCE, evidence };
   }
   const confidence = CONFIDENCE[r.level];
