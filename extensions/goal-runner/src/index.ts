@@ -23,13 +23,8 @@ import {
 } from './config';
 import { GoalHookEmitter } from './goal-hooks';
 import { type CheckJudge, isConverged, judge, unlockedLevel } from './judge';
-import { drainPlanStream } from './plan-run';
-import {
-  GOAL_AUTONOMY_DIRECTIVE,
-  planningDirective,
-  renderGoalPrompt,
-  renderPlanPrompt,
-} from './prompts';
+import { runPlanningPhase } from './plan-run';
+import { GOAL_AUTONOMY_DIRECTIVE, renderGoalPrompt } from './prompts';
 import {
   classifyFailure,
   isPlateau,
@@ -640,85 +635,25 @@ export class GoalRunner {
    * "no plan, no execution". Returns true immediately when no planning callback
    * is wired (planning skipped).
    */
-  private async runPlanningPhase(goal: Goal, controller: RunController): Promise<boolean> {
-    const runPlan = this.runPlan;
-    if (!runPlan) return true;
-
-    const sessionKey = `goal:${goal.id}:plan`;
-    this.setStatus(controller, goal.id, 'planning');
-    this.store.appendEvent(goal.id, 'plan_start', { sessionKey });
-
-    // Inject the planning directive + goal spec into the plan session's system
-    // prompt (mirrors the per-attempt injector). Cleaned up before returning.
-    let cleanupInjector: (() => void) | undefined;
-    if (this.hooks) {
-      cleanupInjector = this.hooks.registerModifying('before_prompt_build', async (payload) => {
-        if (payload.sessionId !== sessionKey) return null;
-        return {
-          prependSystem: `${renderGoalPrompt(goal, this.verifier)}\n\n${planningDirective(this.verifierMode)}\n\n${GOAL_AUTONOMY_DIRECTIVE}`,
-        };
-      });
-    }
-
-    const finalizeFailed = (errorText: string): false => {
-      if (this.setStatus(controller, goal.id, 'failed', { errorText })) {
-        this.notify.fireGoalFailed(goal, errorText, '');
-      }
-      cleanupInjector?.();
-      this.release(goal.id, controller);
-      return false;
-    };
-
-    let planText = '';
-    let accumulated = '';
-    let planError: string | undefined;
-
-    try {
-      ({ planText, accumulated, planError } = await drainPlanStream(
-        { store: this.store, ws: this.ws, runPlan },
-        goal,
-        controller,
-        sessionKey,
-        renderPlanPrompt(goal, this.verifier, this.verifierMode),
-      ));
-    } catch (err) {
-      if (this.endIfStopped(goal.id, controller)) return false;
-      const msg = err instanceof Error ? err.message : String(err);
-      this.store.appendEvent(goal.id, 'error', { error: msg, code: 'planning_failed' });
-      return finalizeFailed(`Planning failed: ${msg}`);
-    } finally {
-      cleanupInjector?.();
-    }
-
-    // A shutdown abort surfaces as an `aborted` error event; it is an
-    // interruption, not a planning failure.
-    if (this.stoppedByShutdown(controller)) {
-      this.interruptForShutdown(goal.id, controller, '');
-      return false;
-    }
-    // Cancelled mid-plan (the abort also surfaces as an `aborted` error event).
-    if (this.endIfStopped(goal.id, controller)) return false;
-    if (planError !== undefined) return finalizeFailed(`Planning failed: ${planError}`);
-
-    // Aborted mid-plan: cancel() already set 'cancelled'; a budget abort leaves
-    // status at 'planning' — mark it interrupted. Either way, no attempt runs.
-    if (controller.signal.aborted) {
-      if (this.store.get(goal.id)?.status === 'planning') {
-        this.setStatus(controller, goal.id, 'interrupted', { errorText: 'Planning interrupted' });
-      }
-      this.release(goal.id, controller);
-      return false;
-    }
-
-    const plan = (planText || accumulated).trim();
-    if (!plan) {
-      return finalizeFailed('Planning produced no plan');
-    }
-
-    // Persist the plan and return to 'running'; the attempt loop takes over.
-    this.setStatus(controller, goal.id, 'running', { planMd: plan });
-    this.store.appendEvent(goal.id, 'plan_ready', { summary: plan.slice(0, 200) });
-    return true;
+  private runPlanningPhase(goal: Goal, controller: RunController): Promise<boolean> {
+    return runPlanningPhase(
+      {
+        store: this.store,
+        ws: this.ws,
+        runPlan: this.runPlan,
+        hooks: this.hooks,
+        verifier: this.verifier,
+        verifierMode: this.verifierMode,
+        notify: this.notify,
+        setStatus: (c, id, st, x) => this.setStatus(c, id, st, x),
+        release: (id, c) => this.release(id, c),
+        endIfStopped: (id, c) => this.endIfStopped(id, c),
+        stoppedByShutdown: (c) => this.stoppedByShutdown(c),
+        interruptForShutdown: (id, c, p) => this.interruptForShutdown(id, c, p),
+      },
+      goal,
+      controller,
+    );
   }
 
   /**
