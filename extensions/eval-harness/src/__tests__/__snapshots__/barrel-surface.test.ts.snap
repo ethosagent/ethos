@@ -14,6 +14,7 @@ exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1
   "EvalRunner",
   "EvalTaskSchema",
   "INJECTION_SEED_CASES",
+  "PLACEHOLDER_DIGEST",
   "ROUTER_SEED_CASES",
   "SEED_POLICY",
   "SWEBENCH_ADAPTER_ID",
@@ -98,5 +99,6 @@ exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1
   "toolCalledScorer",
   "trainingRows",
   "validateSuite",
+  "workspaceGradedChecker",
 ]
 `;

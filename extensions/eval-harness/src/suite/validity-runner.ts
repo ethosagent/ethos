@@ -13,7 +13,7 @@ import type { CheckerRunner, CheckerRunResult } from './validate';
 const WORKSPACE_KINDS: ReadonlySet<string> = new Set(['command', 'files', 'state']);
 
 /** The bank's unpublished-image marker (`evals/suites/*\/suite.yaml`): digest-shaped, but no registry has it. */
-const PLACEHOLDER_DIGEST = /@sha256:f{64}$/;
+export const PLACEHOLDER_DIGEST = /@sha256:f{64}$/;
 
 /** No agent ran, so a rubric judge's "differs from the agent" rule has nothing to compare; rubric leaves are pruned anyway. */
 const GATE_AGENT_MODEL = 'validity-gate';

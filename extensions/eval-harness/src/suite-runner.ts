@@ -234,6 +234,12 @@ async function sleepOrAbort(signal: AbortSignal, ms: number): Promise<boolean> {
   });
 }
 
+/** Sleep the D10 backoff before infra retry `retryIndex`; false when the caller aborted. */
+async function infraBackoff(signal: AbortSignal, retryIndex: number): Promise<boolean> {
+  const ms = INFRA_BACKOFF_MS[retryIndex];
+  return ms === undefined ? true : sleepOrAbort(signal, ms);
+}
+
 interface TurnCollect {
   text: string;
   toolCalls: number;
@@ -305,6 +311,36 @@ async function drainTurn(
   }
 }
 
+/** What one agent phase leaves for the checker. */
+interface AgentPhase {
+  started: number;
+  seed: number;
+  home: EvalHome | undefined;
+  collect: TurnCollect;
+  callerSignal: AbortSignal;
+  /** `callerSignal` merged with the attempt's own timeout/budget abort. */
+  attemptSignal: AbortSignal;
+}
+
+interface CheckPhase {
+  result: CheckerResult;
+  /** The checker returned before the caller aborted. */
+  ran: boolean;
+}
+
+/** Usage summed over every try of one attempt: what the run was charged for it. */
+interface ChargedUsage {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  graderCostUsd: number;
+}
+
+const NO_CHECK: CheckPhase = {
+  result: { pass: false, score: 0, detail: 'checker did not run', graderCostUsd: 0, infra: false },
+  ran: false,
+};
+
 function toolCallsFromEvents(events: AgentEvent[]): Array<{ name: string; ok: boolean }> {
   const plan: DryRunToolPlan[] = collectDryRunPlan(events);
   if (plan.length > 0) {
@@ -370,10 +406,38 @@ export class SuiteRunner {
       ...(spec.attemptOrder !== 'listed' ? { order: { seed: spec.runSeed } } : {}),
     };
 
-    const applyCost = (row: AttemptRow): void => {
-      spentUsd += row.costUsd + row.graderCostUsd;
-      graderCostUsd += row.graderCostUsd;
+    const applyCost = (cost: Pick<AttemptRow, 'costUsd' | 'graderCostUsd'>): void => {
+      spentUsd += cost.costUsd + cost.graderCostUsd;
+      graderCostUsd += cost.graderCostUsd;
     };
+
+    // D15 gate: admissions run one at a time, so each projection sees the
+    // spend and reservations of every attempt admitted before it.
+    const withGate = async <T>(decide: () => T): Promise<T> => {
+      let gateRelease: () => void = () => {};
+      const gateWait = budgetGate;
+      budgetGate = new Promise<void>((resolve) => {
+        gateRelease = resolve;
+      });
+      await gateWait;
+      try {
+        return decide();
+      } finally {
+        gateRelease();
+      }
+    };
+    /** `reserved` attempts at p90 on top of the spend so far; a refusal stops the run. */
+    const overBudget = (reserved: number): boolean => {
+      if (spentUsd + reserved * spec.p90CostPerTask <= spec.budgetUsd) return false;
+      budgetStopped = true;
+      runBudgetStop.abort();
+      return true;
+    };
+    // An agent-phase infra retry is a new paid turn (final review I1): it goes
+    // back through the gate. The attempt still holds its own `inFlight` slot,
+    // so the projection reserves `inFlight`, not `inFlight + 1`.
+    const readmitRetry = (): Promise<boolean> =>
+      withGate(() => !poolSignal.aborted && !overBudget(inFlight));
 
     let workerError: unknown;
     const failStore = (recordErr: unknown): void => {
@@ -389,35 +453,27 @@ export class SuiteRunner {
           return;
         }
 
-        let allowed = false;
-        let gateRelease: () => void = () => {};
-        const gateWait = budgetGate;
-        budgetGate = new Promise<void>((resolve) => {
-          gateRelease = resolve;
-        });
-        await gateWait;
-        try {
+        const allowed = await withGate(() => {
           if (poolWorkerSignal.aborted) {
             if (callerSignal.aborted && !budgetStopped) callerAborted = true;
-            return;
+            return false;
           }
-          const projected = spentUsd + (inFlight + 1) * spec.p90CostPerTask;
-          if (projected > spec.budgetUsd) {
-            budgetStopped = true;
-            runBudgetStop.abort();
-            return;
-          }
+          if (overBudget(inFlight + 1)) return false;
           inFlight += 1;
-          allowed = true;
-        } finally {
-          gateRelease();
-        }
+          return true;
+        });
         if (!allowed) return;
 
         let disposeHome: (() => Promise<void>) | undefined;
         try {
           throwIfAborted(callerSignal);
-          const result = await this.runAttemptWithRetries(spec, work, callerSignal, applyCost);
+          const result = await this.runAttemptWithRetries(
+            spec,
+            work,
+            callerSignal,
+            applyCost,
+            readmitRetry,
+          );
           if (result) {
             disposeHome = result.disposeHome;
             if (result.cancelled) {
@@ -542,58 +598,129 @@ export class SuiteRunner {
     };
   }
 
+  /**
+   * D10 infra retries, at most `MAX_INFRA_RETRIES` per attempt (final review I1):
+   * - the agent phase hit infra (setup failure, provider error event): the
+   *   home is disposed and, after the backoff, the whole attempt re-runs, but
+   *   only if `readmitRetry` (the run's D15 gate) admits a new paid turn; a
+   *   refusal keeps the `infra_error` row and budget-stops the run;
+   * - the agent turn completed and only the checker returned infra: the
+   *   checker alone re-runs against the same workspace; the home stays.
+   * Every try's cost goes through `applyCost` and is summed into the row, so
+   * the row stores what the run was charged.
+   */
   private async runAttemptWithRetries(
     spec: ResolvedRunSpec,
     work: ResolvedAttempt,
     callerSignal: AbortSignal,
-    applyCost: (row: AttemptRow) => void,
+    applyCost: (cost: Pick<AttemptRow, 'costUsd' | 'graderCostUsd'>) => void,
+    readmitRetry: () => Promise<boolean>,
   ): Promise<AttemptExecution | null> {
     let infraRetries = 0;
     let pendingAfterAbort: AttemptExecution | null = null;
-    for (let tryIndex = 0; tryIndex <= MAX_INFRA_RETRIES; tryIndex++) {
+    const charged: ChargedUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0, graderCostUsd: 0 };
+    for (;;) {
       if (callerSignal.aborted) {
         return pendingAfterAbort;
       }
-      const exec = await this.runAttemptOnce(spec, work, callerSignal);
-      applyCost(exec.row);
-      if (exec.cancelled) {
-        return exec;
+      const agent = await this.runAgentPhase(spec, work, callerSignal);
+      const usage = agent.collect.usage;
+      if (usage) {
+        charged.inputTokens += usage.input_tokens;
+        charged.outputTokens += usage.output_tokens;
+        charged.costUsd += usage.estimated_cost_usd;
+        applyCost({ costUsd: usage.estimated_cost_usd, graderCostUsd: 0 });
       }
-      const packaged = (): AttemptExecution => ({
-        row: { ...exec.row, infraRetries },
-        disposeHome: exec.disposeHome,
-      });
-      pendingAfterAbort = packaged();
-      if (exec.row.outcome !== 'infra_error') {
-        return packaged();
-      }
-      if (tryIndex < MAX_INFRA_RETRIES) {
-        try {
-          await exec.disposeHome();
-        } catch (err) {
-          this.deps.onError?.(err);
+      const homeRef = agent.home;
+      const disposeHome = async (): Promise<void> => {
+        if (homeRef) {
+          await homeRef.dispose();
         }
-        infraRetries += 1;
-        const backoff = INFRA_BACKOFF_MS[tryIndex];
-        if (backoff !== undefined) {
-          const slept = await sleepOrAbort(callerSignal, backoff);
-          if (!slept) {
-            return { row: { ...exec.row, infraRetries }, disposeHome: noopDisposeHome };
-          }
-        }
-        pendingAfterAbort = { row: { ...exec.row, infraRetries }, disposeHome: noopDisposeHome };
-        continue;
+      };
+      if (agent.collect.outcome !== 'infra_error') {
+        return this.checkWithRetries(
+          spec,
+          work,
+          callerSignal,
+          applyCost,
+          agent,
+          charged,
+          infraRetries,
+          disposeHome,
+        );
       }
-      return packaged();
+      const built = this.attemptRow(spec, work, agent, NO_CHECK, charged);
+      const row = { ...built.row, infraRetries };
+      if (infraRetries >= MAX_INFRA_RETRIES) {
+        return { row, disposeHome };
+      }
+      // A re-run prepares a fresh home, so this one goes before the backoff.
+      try {
+        await disposeHome();
+      } catch (err) {
+        this.deps.onError?.(err);
+      }
+      const afterBackoff = {
+        row: { ...row, infraRetries: infraRetries + 1 },
+        disposeHome: noopDisposeHome,
+      };
+      if (!(await infraBackoff(callerSignal, infraRetries))) {
+        return afterBackoff;
+      }
+      pendingAfterAbort = afterBackoff;
+      if (callerSignal.aborted) {
+        return pendingAfterAbort;
+      }
+      if (!(await readmitRetry())) {
+        return { row, disposeHome: noopDisposeHome };
+      }
+      infraRetries += 1;
     }
-    return pendingAfterAbort;
   }
 
-  private async runAttemptOnce(
+  /** Grade a completed agent phase; a checker infra result re-runs the checker alone. */
+  private async checkWithRetries(
     spec: ResolvedRunSpec,
     work: ResolvedAttempt,
     callerSignal: AbortSignal,
+    applyCost: (cost: Pick<AttemptRow, 'costUsd' | 'graderCostUsd'>) => void,
+    agent: AgentPhase,
+    charged: ChargedUsage,
+    infraRetriesSoFar: number,
+    disposeHome: () => Promise<void>,
   ): Promise<AttemptExecution> {
+    let infraRetries = infraRetriesSoFar;
+    let pendingAfterAbort: AttemptExecution | null = null;
+    for (;;) {
+      if (pendingAfterAbort && callerSignal.aborted) {
+        return pendingAfterAbort;
+      }
+      const check = await this.runCheckPhase(spec, work, callerSignal, agent);
+      charged.graderCostUsd += check.result.graderCostUsd;
+      applyCost({ costUsd: 0, graderCostUsd: check.result.graderCostUsd });
+      const built = this.attemptRow(spec, work, agent, check, charged);
+      const row = { ...built.row, infraRetries };
+      if (built.cancelled) {
+        return { row, disposeHome, cancelled: true };
+      }
+      if (row.outcome !== 'infra_error' || infraRetries >= MAX_INFRA_RETRIES) {
+        return { row, disposeHome };
+      }
+      const afterBackoff = { row: { ...row, infraRetries: infraRetries + 1 }, disposeHome };
+      if (!(await infraBackoff(callerSignal, infraRetries))) {
+        return afterBackoff;
+      }
+      pendingAfterAbort = afterBackoff;
+      infraRetries += 1;
+    }
+  }
+
+  /** Home, loop and the agent's turns; no checker. */
+  private async runAgentPhase(
+    spec: ResolvedRunSpec,
+    work: ResolvedAttempt,
+    callerSignal: AbortSignal,
+  ): Promise<AgentPhase> {
     const started = this.deps.now();
     const task = work.task;
     const attemptAbort = new AbortController();
@@ -626,14 +753,6 @@ export class SuiteRunner {
       usage: null,
       escalations: 0,
       events: [],
-    };
-
-    let checkerResult: CheckerResult = {
-      pass: false,
-      score: 0,
-      detail: 'checker did not run',
-      graderCostUsd: 0,
-      infra: false,
     };
 
     try {
@@ -699,10 +818,23 @@ export class SuiteRunner {
       }
     }
 
+    return { started, seed, home, collect, callerSignal, attemptSignal };
+  }
+
+  /** Copy the task's `checker/` beside the workspace and run the checker once. */
+  private async runCheckPhase(
+    spec: ResolvedRunSpec,
+    work: ResolvedAttempt,
+    callerSignal: AbortSignal,
+    agent: AgentPhase,
+  ): Promise<CheckPhase> {
+    const task = work.task;
+    const { home, collect } = agent;
     const checkerMount = join(home?.root ?? join(spec.runDir, work.attemptId), 'checker');
     const workspace = home?.workspace ?? join(spec.runDir, work.attemptId, 'workspace');
     const checkerSrc = join(task.dir, 'checker');
-    let checkerRan = false;
+    let result: CheckerResult = NO_CHECK.result;
+    let ran = false;
 
     try {
       throwIfAborted(callerSignal);
@@ -713,7 +845,7 @@ export class SuiteRunner {
       if (collect.outcome === undefined) {
         try {
           const toolCalls = toolCallsFromEvents(collect.events);
-          checkerResult = await this.deps.checker(
+          result = await this.deps.checker(
             task.manifest.checker,
             taskCheckerContext(task, {
               workspaceDir: workspace,
@@ -722,14 +854,14 @@ export class SuiteRunner {
               toolCalls,
               sandbox: spec.sandbox,
               agentModel: spec.agentModel,
-              signal: attemptSignal,
+              signal: agent.attemptSignal,
               ...(spec.judge !== undefined ? { judge: spec.judge } : {}),
             }),
           );
-          checkerRan = !callerSignal.aborted;
+          ran = !callerSignal.aborted;
         } catch (err) {
           this.deps.onError?.(err);
-          checkerResult = {
+          result = {
             pass: false,
             score: 0,
             detail: err instanceof Error ? err.message : String(err),
@@ -743,7 +875,7 @@ export class SuiteRunner {
       if (collect.outcome === undefined && !callerSignal.aborted) {
         collect.outcome = 'agent_error';
       }
-      checkerResult = {
+      result = {
         pass: false,
         score: 0,
         detail: err instanceof Error ? err.message : String(err),
@@ -751,8 +883,20 @@ export class SuiteRunner {
         infra: false,
       };
     }
+    return { result, ran };
+  }
 
-    const cancelled = collect.outcome === undefined && callerSignal.aborted && !checkerRan;
+  private attemptRow(
+    spec: ResolvedRunSpec,
+    work: ResolvedAttempt,
+    agent: AgentPhase,
+    check: CheckPhase,
+    charged: ChargedUsage,
+  ): { row: AttemptRow; cancelled: boolean } {
+    const task = work.task;
+    const { collect } = agent;
+    const checkerResult = check.result;
+    const cancelled = collect.outcome === undefined && agent.callerSignal.aborted && !check.ran;
 
     let outcome: AttemptOutcome;
     if (collect.outcome !== undefined && collect.outcome !== 'pass' && collect.outcome !== 'fail') {
@@ -765,8 +909,6 @@ export class SuiteRunner {
       outcome = 'fail';
     }
 
-    const usage = collect.usage ?? { input_tokens: 0, output_tokens: 0, estimated_cost_usd: 0 };
-
     const row: AttemptRow = {
       attemptId: work.attemptId,
       runId: spec.runId,
@@ -777,28 +919,20 @@ export class SuiteRunner {
       attempt: work.attempt,
       outcome,
       score: checkerResult.score,
-      inputTokens: usage.input_tokens,
-      outputTokens: usage.output_tokens,
-      costUsd: usage.estimated_cost_usd,
-      graderCostUsd: checkerResult.graderCostUsd,
-      latencyMs: Math.max(0, this.deps.now() - started),
+      inputTokens: charged.inputTokens,
+      outputTokens: charged.outputTokens,
+      costUsd: charged.costUsd,
+      graderCostUsd: charged.graderCostUsd,
+      latencyMs: Math.max(0, this.deps.now() - agent.started),
       toolCalls: collect.toolCalls,
       infraRetries: 0,
       escalations: collect.escalations,
-      seed,
+      seed: agent.seed,
       checkerDetail: collect.outcomeDetail ?? checkerResult.detail,
       finalText: collect.text,
       createdAt: this.deps.now(),
     };
-
-    const homeRef = home;
-    const disposeHome = async (): Promise<void> => {
-      if (homeRef) {
-        await homeRef.dispose();
-      }
-    };
-
-    return cancelled ? { row, disposeHome, cancelled: true } : { row, disposeHome };
+    return { row, cancelled };
   }
 }
 

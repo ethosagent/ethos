@@ -783,7 +783,7 @@ describe('SuiteRunner infra spend projection', () => {
     vi.useRealTimers();
   });
 
-  it('accounts each infra try cost toward run spend before the next retry', async () => {
+  it('charges one agent turn when only the checker hits infra (checker-only retries, I1)', async () => {
     const { sink, rows, getFinish } = recordingSink();
     let checkerCalls = 0;
     const loop: AgentLoop = {
@@ -827,8 +827,8 @@ describe('SuiteRunner infra spend projection', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.outcome).toBe('pass');
     expect(rows[0]?.infraRetries).toBe(2);
-    expect(summary.spentUsd).toBeCloseTo(1.2);
-    expect(getFinish()?.spentUsd).toBeCloseTo(1.2);
+    expect(summary.spentUsd).toBeCloseTo(0.4);
+    expect(getFinish()?.spentUsd).toBeCloseTo(0.4);
   });
 });
 
@@ -1664,5 +1664,182 @@ describe('SuiteRunner review fixes', () => {
       await runner.run(baseSpec([one('x1'), { ...one('x2'), attempt: 2 }]));
       expect(rows).toHaveLength(2);
     });
+  });
+});
+
+describe('SuiteRunner infra retries never re-run a paid turn unchecked (final review I1)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a checker that returns infra twice then pass reruns only the checker, on the same home', async () => {
+    const { sink, rows, getFinish } = recordingSink();
+    let loopsCreated = 0;
+    let homesPrepared = 0;
+    let homesDisposed = 0;
+    const workspaces: string[] = [];
+    let checkerCalls = 0;
+    const loop: AgentLoop = {
+      run: async function* () {
+        yield {
+          type: 'usage',
+          inputTokens: 1,
+          outputTokens: 1,
+          estimatedCostUsd: 0.4,
+        } satisfies AgentEvent;
+        yield { type: 'done', text: 'ok', turnCount: 1 } satisfies AgentEvent;
+      },
+    } as unknown as AgentLoop;
+    const runner = new SuiteRunner({
+      pool: runPool,
+      sink,
+      now: () => 0,
+      prepareHome: async () => {
+        homesPrepared += 1;
+        return {
+          root: '/h',
+          workspace: '/h/ws',
+          personalityHash: 'h1',
+          dispose: async () => {
+            homesDisposed += 1;
+          },
+        };
+      },
+      createLoop: async () => {
+        loopsCreated += 1;
+        return { loop, dispose: async () => {} };
+      },
+      checker: async (_spec, ctx) => {
+        checkerCalls += 1;
+        workspaces.push(ctx.workspaceDir);
+        if (checkerCalls < 3) {
+          return { pass: false, score: 0, detail: 'daemon', graderCostUsd: 0.01, infra: true };
+        }
+        return { pass: true, score: 1, detail: 'ok', graderCostUsd: 0.01, infra: false };
+      },
+    });
+    const runP = runner.run(
+      baseSpec([{ attemptId: 'a1', task: loadedTask(), suiteId: 'engineer', attempt: 1 }]),
+    );
+    await vi.runAllTimersAsync();
+    const summary = await runP;
+    expect(loopsCreated).toBe(1);
+    expect(homesPrepared).toBe(1);
+    expect(checkerCalls).toBe(3);
+    expect(workspaces).toEqual(['/h/ws', '/h/ws', '/h/ws']);
+    expect(homesDisposed).toBe(1);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.outcome).toBe('pass');
+    expect(rows[0]?.infraRetries).toBe(2);
+    // One agent turn plus three grader calls, and the row stores what was charged (M2).
+    expect(summary.spentUsd).toBeCloseTo(0.43, 12);
+    expect(getFinish()?.spentUsd).toBeCloseTo(0.43, 12);
+    expect((rows[0]?.costUsd ?? 0) + (rows[0]?.graderCostUsd ?? 0)).toBeCloseTo(0.43, 12);
+  });
+
+  it('an agent-phase infra retry is refused by the budget gate: no re-run, budget_stopped', async () => {
+    const { sink, rows } = recordingSink();
+    let runs = 0;
+    const checker = vi.fn(
+      async (): Promise<CheckerResult> => ({
+        pass: true,
+        score: 1,
+        detail: 'ok',
+        graderCostUsd: 0,
+        infra: false,
+      }),
+    );
+    const loop: AgentLoop = {
+      run: async function* () {
+        runs += 1;
+        yield {
+          type: 'usage',
+          inputTokens: 1,
+          outputTokens: 1,
+          estimatedCostUsd: 0.5,
+        } satisfies AgentEvent;
+        yield { type: 'error', error: 'provider 503', code: 'llm_error' } satisfies AgentEvent;
+        yield { type: 'done', text: '', turnCount: 0 } satisfies AgentEvent;
+      },
+    } as unknown as AgentLoop;
+    const runner = new SuiteRunner({
+      pool: runPool,
+      sink,
+      now: () => 0,
+      prepareHome: async () => ({
+        root: '/h',
+        workspace: '/h/ws',
+        personalityHash: 'h1',
+        dispose: async () => {},
+      }),
+      createLoop: async () => ({ loop, dispose: async () => {} }),
+      checker,
+    });
+    // Gate 1: 0 + 1 × 0.6 ≤ 1 admits. Retry: 0.5 spent + 1 × 0.6 = 1.1 > 1 refuses.
+    const runP = runner.run(
+      baseSpec([{ attemptId: 'a1', task: loadedTask(), suiteId: 'engineer', attempt: 1 }], {
+        budgetUsd: 1,
+        p90CostPerTask: 0.6,
+      }),
+    );
+    await vi.runAllTimersAsync();
+    const summary = await runP;
+    expect(runs).toBe(1);
+    expect(checker).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.outcome).toBe('infra_error');
+    expect(rows[0]?.infraRetries).toBe(0);
+    expect(summary.stopReason).toBe('budget_stopped');
+    expect(summary.spentUsd).toBeCloseTo(0.5, 12);
+  });
+
+  it('an agent-phase infra retry the budget admits re-runs the turn and charges both', async () => {
+    const { sink, rows } = recordingSink();
+    let runs = 0;
+    const loop: AgentLoop = {
+      run: async function* () {
+        runs += 1;
+        yield {
+          type: 'usage',
+          inputTokens: 1,
+          outputTokens: 1,
+          estimatedCostUsd: 0.5,
+        } satisfies AgentEvent;
+        if (runs === 1) {
+          yield { type: 'error', error: 'boom', code: 'llm_error' } satisfies AgentEvent;
+        }
+        yield { type: 'done', text: 'ok', turnCount: 1 } satisfies AgentEvent;
+      },
+    } as unknown as AgentLoop;
+    const runner = new SuiteRunner({
+      pool: runPool,
+      sink,
+      now: () => 0,
+      prepareHome: async () => ({
+        root: '/h',
+        workspace: '/h/ws',
+        personalityHash: 'h1',
+        dispose: async () => {},
+      }),
+      createLoop: async () => ({ loop, dispose: async () => {} }),
+      checker: async () => ({ pass: true, score: 1, detail: 'ok', graderCostUsd: 0, infra: false }),
+    });
+    const runP = runner.run(
+      baseSpec([{ attemptId: 'a1', task: loadedTask(), suiteId: 'engineer', attempt: 1 }], {
+        budgetUsd: 10,
+        p90CostPerTask: 0.6,
+      }),
+    );
+    await vi.runAllTimersAsync();
+    const summary = await runP;
+    expect(runs).toBe(2);
+    expect(rows[0]?.outcome).toBe('pass');
+    expect(rows[0]?.infraRetries).toBe(1);
+    expect(summary.stopReason).toBeUndefined();
+    expect(summary.spentUsd).toBeCloseTo(1, 12);
+    expect(rows[0]?.costUsd).toBeCloseTo(1, 12);
   });
 });

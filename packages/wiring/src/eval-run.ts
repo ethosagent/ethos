@@ -17,6 +17,7 @@ import {
   fingerprintKey,
   type LoadedTask,
   loadSuite,
+  PLACEHOLDER_DIGEST,
   percentile,
   type ResolvedAttempt,
   type RunFingerprint,
@@ -35,6 +36,7 @@ import {
   suiteHealth,
   suiteStatus,
   taskSetHash,
+  workspaceGradedChecker,
 } from '@ethosagent/eval-harness';
 import { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 import { createPersonalityRegistry } from '@ethosagent/personalities';
@@ -74,8 +76,9 @@ export interface EvalSuiteProgress {
 
 export interface RunEvalSuiteDeps {
   /**
-   * Called once the spec is accepted and the attempts are planned, before
-   * Docker is probed or any attempt starts; never for a refused spec. The web
+   * Called once the spec is accepted, the attempts are planned and the
+   * pre-flight (placeholder image, Docker) passed, before any attempt starts;
+   * never for a refused spec. The web
    * `evalSuite.start` answers its caller with this run id.
    */
   onStart?: (s: { runId: string; plannedAttempts: number }) => void;
@@ -105,7 +108,7 @@ export interface EvalSuiteEnv extends RunEvalSuiteDeps {
   dataDir: string;
   /** `<repo>/evals/suites`; skipped when it does not exist. */
   builtinSuitesDir?: string;
-  /** Called once, after every refusal, so a refused run never probes Docker. */
+  /** Called once, after every refusal that needs no Docker, so such a refused run never probes it. */
   sandbox: () => Promise<EvalSandbox>;
   createLoop: (config: WiringConfig, home: EvalHome, task: LoadedTask) => Promise<EvalLoopHandle>;
   checker: typeof runChecker;
@@ -544,6 +547,25 @@ export async function runEvalSuiteWith(
   const firstSnap = snaps.values().next().value;
   if (!firstSnap) throw new Error('no personality snapshot');
 
+  // Pre-flight (final review I1): refuse before any paid attempt what would
+  // only come back as infra_error rows. A task "needs the sandbox" when its
+  // checker grades the workspace (`workspaceGradedChecker`, the D4 gate's rule).
+  const sandboxed = planned.flatMap((s) =>
+    s.tasks.filter((t) => workspaceGradedChecker(t.manifest.checker) !== null),
+  );
+  const placeholder = sandboxed.find((t) => PLACEHOLDER_DIGEST.test(t.manifest.env.image));
+  if (placeholder !== undefined) {
+    throw invalidSpec(
+      `task ${placeholder.manifest.id} runs its checker on ${placeholder.manifest.env.image}, the unpublished placeholder digest`,
+      'Publish the eval image and pin its digest in the suite, or leave the task out of the run.',
+    );
+  }
+  const sandbox = await env.sandbox();
+  if (sandboxed.length > 0 && !sandbox.isAvailable()) {
+    // The web start's refusal text (`EvalSuiteService.start`), so CLI, cron and web say one thing.
+    throw new EthosError({ code: 'INVALID_INPUT', ...EVAL_DOCKER_UNAVAILABLE });
+  }
+
   try {
     env.onStart?.({ runId, plannedAttempts: attempts.length });
   } catch (err) {
@@ -551,7 +573,6 @@ export async function runEvalSuiteWith(
     env.onError?.(err);
   }
 
-  const sandbox = await env.sandbox();
   const runDir = join(dataDir, 'evals', 'homes', runId);
   const store = new SQLiteEvalStore(evalsDbPath(dataDir));
   try {

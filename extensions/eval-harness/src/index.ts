@@ -189,7 +189,9 @@ export {
 } from './suite/validate';
 export {
   createRunnerBackedCheckerRunner,
+  PLACEHOLDER_DIGEST,
   type RunnerBackedCheckerRunnerDeps,
+  workspaceGradedChecker,
 } from './suite/validity-runner';
 export {
   type AttemptOutcome,
