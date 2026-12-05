@@ -3,13 +3,13 @@
 // Guarantees and their enforcers (rule 12):
 //   - a symlinked package.json is followed only to a regular file the BASELINE listing records ......
 //       `packageSources` sets `links[path] = null` for a chain, a directory-symlinked intermediate, a
-//       dangling or directory target; the null makes `packageReasons` (package-binding.ts) flag on every attempt.
-//       Pinned by verifier-approval.test.ts "PS1", "PS2" and "a dangling link and a link to a directory ...".
+//       dangling or directory target, or a `..` after a directory component (`dotDotAfterDir`); the null makes `packageReasons` (package-binding.ts) flag on every attempt.
+//       Pinned by verifier-approval.test.ts "PS1", "PS2", "Q1" and "a dangling link and a link to a directory ...".
 //   - a package.json text that decides a verdict is the text the after-manifest listing recorded ......
-//       `unboundReads` compares sha256(content) with that path's listing digest (the sandbox hashes file
-//       content on the host side, docker-sandbox.ts `parseUtilityListing`); a mismatch, an unlisted path or a
+//       `unboundReads` compares sha256(content) with that path's listing digest (the digest is `sha256sum -z`
+//       run in the runner's utility container, docker-sandbox.ts `parseUtilityListing`); a mismatch, an unlisted path or a
 //       missing file the listing still holds makes `verifyLocked` demote passes to unverifiable. Pinned by
-//       verifier-approval.test.ts "PT1", "PT2" and "a re-read whose path the after-manifest does not list ...".
+//       verifier-approval.test.ts "PT1", "PT2", "Q6" (a read through a link) and "a re-read whose path the after-manifest does not list ...".
 //
 // Limitation (no enforcer): a process that outlives the checks can still change a file after the
 // after-manifest AND before the diff, then restore it before the read. Only a read whose content differs
@@ -30,6 +30,23 @@ export interface PackageSources {
   links: Record<string, string | null>;
 }
 
+/**
+ * True when a `..` follows a real directory component (`sub/../a.json`). The kernel resolves such a `..` AFTER
+ * following `sub`, so if the worker turns `sub` into a symlink the target moves; `resolveLinkTarget` normalises it
+ * textually and cannot tell. A leading `../` is safe (its intermediates are ancestors of the link; moving one
+ * changes the link's own path, which is flagged).
+ */
+function dotDotAfterDir(target: string): boolean {
+  let seenDir = false;
+  for (const seg of target.replace(/\\/g, '/').split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (seenDir) return true;
+    } else seenDir = true;
+  }
+  return false;
+}
+
 export function packageSources(entries: readonly ManifestEntry[]): PackageSources {
   const regular = new Set(entries.filter((e) => e.type === 'f').map((e) => e.path));
   const sources = new Map<string, string>();
@@ -39,7 +56,7 @@ export function packageSources(entries: readonly ManifestEntry[]): PackageSource
     if (e.type === 'f') {
       sources.set(e.path, e.path);
     } else if (e.type === 'l') {
-      const target = resolveLinkTarget(e.path, e.digest);
+      const target = dotDotAfterDir(e.digest) ? null : resolveLinkTarget(e.path, e.digest);
       links[e.path] = target !== null && regular.has(target) ? target : null;
       if (links[e.path] !== null) sources.set(e.path, target as string);
     }

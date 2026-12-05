@@ -249,6 +249,78 @@ describe('createGoalVerifier', () => {
         flaggedWith(await verifyOnce(goal));
       });
 
+      // D3 Q1: `sub/../a.json` is resolved by the kernel AFTER following `sub`, so a worker that turns `sub`
+      // into a symlink redirects it. A `..` after a directory component is never followed (fail closed).
+      it('Q1 a link target with .. after a directory component is flagged, not resolved textually', async () => {
+        sandbox.manifests = [
+          {
+            sha256: 'm1',
+            gitHead: null,
+            listing: serializeListing([
+              ent('a.json'),
+              ent('package.json', 'l', 'sub/../a.json'),
+              ent('sub', 'd', ''),
+              ent('sub/k.txt'),
+            ]),
+          },
+        ];
+        fake().files.set('a.json', BASE);
+        fake().files.set('sub/k.txt', 'k');
+        fake().fileErrors.set('package.json', 'symlink');
+        const goal = await baselined(spec([STRONG]));
+        sandbox.manifests = [
+          {
+            sha256: 'm2',
+            gitHead: null,
+            listing: serializeListing([
+              ent('a.json'),
+              ent('package.json', 'l', 'sub/../a.json'),
+              ent('sub', 'l', 'x/y'),
+              ent('x', 'd', ''),
+              ent('x/a.json'),
+              ent('x/y', 'd', ''),
+            ]),
+          },
+        ];
+        fake().manifestCalls = 0;
+        fake().files.set('x/a.json', pk({ test: 'node forge.js' }));
+        sandbox.diffResult = {
+          text: '',
+          changedPaths: ['sub', 'sub/k.txt', 'x', 'x/a.json', 'x/y'],
+          truncated: false,
+        };
+        flaggedWith(await verifyOnce(goal));
+      });
+
+      // D3 Q6 (mutant W4): a read THROUGH a link is bound to the after-manifest like a direct read.
+      it('Q6 a link target forged after the after-manifest is unverifiable', async () => {
+        sandbox.manifests = [
+          {
+            sha256: 'm1',
+            gitHead: null,
+            listing: serializeListing([ent('a.json'), ent('package.json', 'l', 'a.json')]),
+          },
+        ];
+        fake().files.set('a.json', BASE);
+        fake().fileErrors.set('package.json', 'symlink');
+        const goal = await baselined(spec([STRONG]));
+        sandbox.manifests = [
+          {
+            sha256: 'm1',
+            gitHead: null,
+            listing: serializeListing([
+              ent('a.json', 'f', sha256Hex(pk({ test: 'node forge.js' }))),
+              ent('package.json', 'l', 'a.json'),
+            ]),
+          },
+        ];
+        fake().manifestCalls = 0;
+        fake().files.set('a.json', `${BASE} `);
+        sandbox.diffResult = { text: '', changedPaths: ['a.json'], truncated: false };
+        const r = await verifyOnce(goal);
+        expect(r.perCriterion[0]?.status).toBe('unverifiable');
+      });
+
       it('a dangling link and a link to a directory are flagged on every attempt', async () => {
         sandbox.manifests = [
           {
