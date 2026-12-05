@@ -251,6 +251,57 @@ describe('evalTasksForLearning suite cache (one load per nightly run)', () => {
   });
 });
 
+describe('evalTasksForLearning warnings (once per suite per run)', () => {
+  it('a broken suite.yaml warns once across personalities sharing a cache', async () => {
+    const DATA = '/ethos';
+    const storage = new InMemoryStorage();
+    await seedBank(storage, DATA, 1);
+    await storage.write(join(DATA, 'evals', 'suites', PID, 'suite.yaml'), 'schemaVersion: [');
+    const warnings: string[] = [];
+    const env = {
+      storage,
+      dataDir: DATA,
+      suites: [PID],
+      cache: createEvalSuiteCache(),
+      onWarn: (m: string) => warnings.push(m),
+    };
+
+    expect(await evalTasksForLearning(PID, env)()).toEqual([]);
+    expect(await evalTasksForLearning('someone-else', env)()).toEqual([]);
+    expect(await evalTasksForLearning('third', env)()).toEqual([]);
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(PID);
+  });
+
+  it('a throwing built-in suites dir probe means no built-ins, one warning; user suites load', async () => {
+    const DATA = '/ethos';
+    const storage = new InMemoryStorage();
+    await seedBank(storage, DATA, 2);
+    const exists = storage.exists.bind(storage);
+    storage.exists = async (path: string) => {
+      if (path.endsWith(join('evals', 'suites')) && !path.startsWith(DATA)) {
+        throw new Error('probe boom');
+      }
+      return exists(path);
+    };
+    const warnings: string[] = [];
+    const env = {
+      storage,
+      dataDir: DATA,
+      suites: [PID],
+      cache: createEvalSuiteCache(),
+      onWarn: (m: string) => warnings.push(m),
+    };
+
+    expect(await evalTasksForLearning(PID, env)()).toHaveLength(2);
+    expect(await evalTasksForLearning(PID, env)()).toHaveLength(2);
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('probe boom');
+  });
+});
+
 describe('evalOutcomeSignals (U10)', () => {
   const RUN = 'run-7';
 

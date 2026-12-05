@@ -418,7 +418,7 @@ export interface CaptureCasesOptions {
   sessionTurns?: () => Promise<SessionCaseTurn[]>;
   /** New cases this pass may freeze. Defaults to `CASE_FREEZE_BATCH`. */
   limit?: number;
-  /** New eval cases this pass may freeze. Defaults to half of `limit` (`CASE_FREEZE_EVAL_MAX` at the default). */
+  /** New eval cases this pass may freeze. Defaults to `CASE_FREEZE_EVAL_MAX`. */
   evalLimit?: number;
   /** Pool size afterwards. Defaults to `CASE_POOL_CAP`. */
   cap?: number;
@@ -468,7 +468,10 @@ export async function captureCases(opts: CaptureCasesOptions): Promise<CaptureCa
   const room = Math.min(limit, Math.max(0, cap - pinnedInPool));
   // U13: eval candidates take at most half the batch; the session turns after
   // them fill what is left. Kanban stays first and uncapped.
-  const evalRoom = opts.evalLimit ?? Math.floor(limit / 2);
+  const evalRoom = opts.evalLimit ?? CASE_FREEZE_EVAL_MAX;
+  // Counts only cases newly frozen this pass, on purpose: already-frozen eval
+  // cases are skipped without using the cap, so the bank advances by up to 5
+  // new cases a night.
   let evalFrozen = 0;
 
   const candidates: LearningCase[] = [];
@@ -487,6 +490,8 @@ export async function captureCases(opts: CaptureCasesOptions): Promise<CaptureCa
 
   for (const c of candidates) {
     if (result.frozen.length >= room) break;
+    // Enforcer of the eval cap: `CASE_FREEZE_EVAL_MAX`, pinned by `cases.test.ts`
+    // ('caps eval cases at half the batch').
     if (c.source === 'eval' && evalFrozen >= evalRoom) continue;
     const outcome = await freezeCase(storage, dataDir, c);
     if (outcome === 'frozen') {

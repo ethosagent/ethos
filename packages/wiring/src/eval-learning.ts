@@ -52,10 +52,12 @@ export interface EvalSuiteCache {
   manifests: Map<string, Promise<Loaded<SuiteManifest | null>>>;
   /** The train split, through `resolveSuite`. */
   trains: Map<string, Promise<Loaded<ResolvedSuite>>>;
+  /** Warning keys already reported this run (suite id, or the built-in probe), so each is told once. */
+  warned: Set<string>;
 }
 
 export function createEvalSuiteCache(): EvalSuiteCache {
-  return { manifests: new Map(), trains: new Map() };
+  return { manifests: new Map(), trains: new Map(), warned: new Set() };
 }
 
 function memo<T>(
@@ -115,7 +117,7 @@ export interface EvalLearningEnv extends Omit<SuiteRoots, 'builtinSuitesDir'> {
  * `heldout-never-reaches-learning.test.ts`.
  *
  * U12: a listed suite that is not on disk adds nothing; one that does not load
- * is skipped for the night with an `onWarn` message, and the other suites, the
+ * is skipped for the night with one `onWarn` message per run (`EvalSuiteCache.warned`), and the other suites, the
  * kanban and the session cases still freeze. Pinned by `eval-learning.test.ts`
  * ('a broken listed suite does not break learning') and, at the orchestrator,
  * `apps/ethos/src/commands/__tests__/nightly-eval-broken-suite.test.ts`.
@@ -126,14 +128,23 @@ export function evalTasksForLearning(
 ): () => Promise<EvalCaseTask[]> {
   return async () => {
     const cache = env.cache ?? createEvalSuiteCache();
-    const roots: SuiteRoots = {
-      storage: env.storage,
-      dataDir: env.dataDir,
-      builtinSuitesDir: env.builtinSuitesDir ?? (await builtinSuitesDirOn(env.storage)),
+    // Once per key per run: a suite broken for one personality is broken for all.
+    const warnOnce = (key: string, message: string): void => {
+      if (cache.warned.has(key)) return;
+      cache.warned.add(key);
+      env.onWarn?.(message);
     };
-    const skip = (suiteId: string, err: unknown): void => {
-      env.onWarn?.(`eval suite "${suiteId}" skipped for learning: ${messageOf(err)}`);
-    };
+    let builtinSuitesDir = env.builtinSuitesDir;
+    if (builtinSuitesDir === undefined) {
+      try {
+        builtinSuitesDir = await builtinSuitesDirOn(env.storage);
+      } catch (err) {
+        warnOnce('<builtin>', `built-in eval suites not read for learning: ${messageOf(err)}`);
+      }
+    }
+    const roots: SuiteRoots = { storage: env.storage, dataDir: env.dataDir, builtinSuitesDir };
+    const skip = (suiteId: string, err: unknown): void =>
+      warnOnce(suiteId, `eval suite "${suiteId}" skipped for learning: ${messageOf(err)}`);
     const out: EvalCaseTask[] = [];
     for (const suiteId of env.suites) {
       const manifest = await memo(cache.manifests, suiteId, () => readManifest(roots, suiteId));

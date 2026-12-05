@@ -225,6 +225,33 @@ describe('the pool', () => {
     );
   });
 
+  it('with fewer eval candidates than the cap, session turns fill the remaining slots', async () => {
+    await captureCases({
+      storage,
+      dataDir: DATA,
+      personalityId: PID,
+      core: CORE,
+      evalTasks: async () =>
+        Array.from({ length: 2 }, (_, n) => ({
+          id: `suite/cat/t${n}`,
+          prompt: `eval ${n}`,
+          expected: 'yes',
+          match: 'contains' as const,
+        })),
+      sessionTurns: async () =>
+        Array.from({ length: 20 }, (_, n) => ({
+          sessionKey: 'cli:ethos',
+          messageId: `m${n}`,
+          prompt: `ask ${n}`,
+        })),
+      now: () => Date.parse(AT),
+    });
+
+    const sources = (await listCases(storage, DATA, PID)).map((c) => c.source);
+    expect(sources.filter((s) => s === 'eval')).toHaveLength(2);
+    expect(sources.filter((s) => s === 'session')).toHaveLength(8);
+  });
+
   it('leaves a frozen case byte-identical when it is captured again', async () => {
     const kanbanTasks = async () => [
       {
