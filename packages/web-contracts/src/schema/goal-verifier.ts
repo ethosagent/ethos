@@ -55,6 +55,18 @@ export const GOAL_VERIFIER_KEYS = [
 
 export const GoalVerifierModeSchema = z.enum(['off', 'optional', 'required']);
 
+/** Why `goals.checks.draft` did not park the goal (the runner's `DraftChecksResult` refusals); the web button keys its sentences by it. */
+export const DraftChecksReasonSchema = z.enum([
+  'not_found',
+  'wrong_status',
+  'locked',
+  'verifier_off',
+  'no_attempts_left',
+  'unavailable',
+  'no_checks_proposed',
+]);
+export type DraftChecksReasonWire = z.infer<typeof DraftChecksReasonSchema>;
+
 const optLimits = z
   .object({
     listingBytes: z.number().int().nullable().optional(),

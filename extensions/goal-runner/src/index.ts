@@ -67,6 +67,7 @@ export type {
   GoalRunnerVerifierMode,
   LeasedGoalStore,
 } from './config';
+export type { DraftChecksResult } from './draft-checks';
 export {
   type CheckJudge,
   type CheckJudgeInput,
@@ -516,10 +517,9 @@ export class GoalRunner {
   }
 
   /**
-   * An operator's opt-in upgrade of an `interrupted` / `needs_clarification` goal (D13): run the planning turn with
-   * drafting, then park the goal on a person. Never locks (`parkGoal`, not `autoLock`), never runs an attempt; every
-   * refusal precedes any write (`preflightDraft`). Resolves when the turn is over: `ok` when parked (or it ended another
-   * way), `no_checks_proposed` when it saved no new draft and the goal went back to its prior status (U7).
+   * An operator's opt-in upgrade (D13): plan an `interrupted` / `needs_clarification` goal with drafting, then park it
+   * (never `autoLock`, never an attempt). Resolves when the turn ends: `no_checks_proposed` when no new draft was saved
+   * and the goal went back to its prior status (U7); refusals precede any write (`preflightDraft`).
    */
   async draftChecks(goalId: string): Promise<DraftChecksResult> {
     const pre = preflightDraft(

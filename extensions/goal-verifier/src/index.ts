@@ -1,4 +1,6 @@
 export { canonicalJson, sha256Hex } from './canonical';
+export type { CreatorFaceSettings } from './creator-spec';
+export { creatorFace, formatSpecIssues } from './creator-spec';
 export { approvalWarnings, describeCheck } from './describe';
 export type { DockerCheckSandboxDeps } from './docker-sandbox';
 export {
@@ -67,7 +69,12 @@ export type {
   SetupCause,
   WorkspaceManifest,
 } from './sandbox';
-export type { CreatorSkipReason, CreatorSpecRefusal, SpecIssue } from './spec';
+export type {
+  CreatorGoalLimits,
+  CreatorSkipReason,
+  CreatorSpecRefusal,
+  SpecIssue,
+} from './spec';
 export {
   checkCreatorSpec,
   checkStrength,

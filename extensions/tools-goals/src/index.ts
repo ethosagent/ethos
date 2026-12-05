@@ -1,8 +1,12 @@
 import {
+  type CreatorGoalLimits,
+  type CreatorSkipReason,
   canonicalJson,
   checkCreatorSpec,
   checkStrength,
   classifyTier,
+  formatSpecIssues,
+  type SpecIssue,
   sha256Hex,
   validateCheckSpec,
 } from '@ethosagent/goal-verifier';
@@ -105,16 +109,13 @@ const MAX_ISSUES_SHOWN = 20;
 const MAX_ISSUE_PATH = 120;
 
 /** The `path: message` lines of a failed `validateCheckSpec`, capped. */
-function formatIssues(issues: readonly { path: string; message: string }[]): string {
-  const lines = issues.slice(0, MAX_ISSUES_SHOWN).map((i) => {
-    const path = i.path || '(spec)';
-    const shown = path.length > MAX_ISSUE_PATH ? `${path.slice(0, MAX_ISSUE_PATH)}\u2026` : path;
-    return `${shown}: ${i.message}`;
+const formatIssues = (issues: readonly SpecIssue[]): string =>
+  formatSpecIssues(issues, {
+    max: MAX_ISSUES_SHOWN,
+    sep: '\n',
+    maxPath: MAX_ISSUE_PATH,
+    showMore: true,
   });
-  const more = issues.length - lines.length;
-  if (more > 0) lines.push(`\u2026${more} more`);
-  return lines.join('\n');
-}
 
 /**
  * The room audience a goal with this origin runs under — `goalRoomAudience`
@@ -260,8 +261,8 @@ function createGoalCreate(
             skip:
               verifier.skipReason?.({
                 origin,
-                ...(args.max_attempts !== undefined ? { maxAttempts: args.max_attempts } : {}),
-                ...(args.max_cost_usd !== undefined ? { maxCostUsd: args.max_cost_usd } : {}),
+                maxAttempts: args.max_attempts,
+                maxCostUsd: args.max_cost_usd,
               }) ?? null,
           },
         );
@@ -458,11 +459,7 @@ export interface ProposeChecksDeps {
   /** Whether the verifier applies to a personality (wiring `GoalVerification.verifies`); false when absent. */
   verifies?: (personalityId: string) => boolean;
   /** The skip rule a goal with these limits would hit (wiring `GoalVerification.creatorSkipReason`); a spec on it is refused. */
-  skipReason?: (g: {
-    origin: string;
-    maxAttempts?: number;
-    maxCostUsd?: number | null;
-  }) => 'small' | 'origin' | null;
+  skipReason?: (g: CreatorGoalLimits) => CreatorSkipReason | null;
 }
 
 /** Same bound as a check description (goal-verifier spec.ts MAX_DESCRIPTION). */

@@ -11,22 +11,19 @@ import { type GoalVerifierSettings, resolveGoalVerifier } from '@ethosagent/conf
 import { type DefaultToolRegistry, privateChatSetFrom } from '@ethosagent/core';
 import type { GoalRunner } from '@ethosagent/goal-runner';
 import type { SQLiteGoalStore } from '@ethosagent/goal-store';
-import { creatorSkipReason, verifierApplies } from '@ethosagent/goal-verifier';
+import { creatorFace } from '@ethosagent/goal-verifier';
 import { createGoalTools } from '@ethosagent/tools-goals';
 import { goalRoomAudience } from './goal-audience';
 import type { WiringConfig } from './index';
 
 /**
- * `goal_create`'s verifier face: the same `verifierApplies` and `creatorSkipReason` owners as
+ * `goal_create`'s verifier face: the same `creatorFace` owner as
  * `GoalVerification` (goal-verification.ts), from the one `resolveGoalVerifier` read. Pinned by
  * __tests__/compose-goal-tools.test.ts "goalCreateVerifier".
  */
 export function goalCreateVerifier(verifier: GoalVerifierSettings) {
-  return {
-    verifies: (personalityId: string) => verifierApplies(verifier, personalityId),
-    skipReason: (g: { origin: string; maxAttempts?: number; maxCostUsd?: number | null }) =>
-      creatorSkipReason(verifier, g),
-  };
+  const face = creatorFace(verifier);
+  return { verifies: face.verifies, skipReason: face.creatorSkipReason };
 }
 
 export function registerGoalTools(i: {

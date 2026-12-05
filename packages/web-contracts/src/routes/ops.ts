@@ -8,6 +8,7 @@ import {
   BackgroundJobSummarySchema,
   CreatorSpecSchema,
   DigestLatestSchema,
+  DraftChecksReasonSchema,
   EvidenceRowSchema,
   GoalAttemptSchema,
   GoalCheckDraftSchema,
@@ -504,17 +505,7 @@ const GoalChecksEditOutput = z.object({ draft: GoalCheckDraftSchema });
 const GoalChecksDraftInput = z.object({ id: z.string().min(1) });
 const GoalChecksDraftOutput = z.object({
   ok: z.boolean(),
-  reason: z
-    .enum([
-      'not_found',
-      'wrong_status',
-      'locked',
-      'verifier_off',
-      'no_attempts_left',
-      'unavailable',
-      'no_checks_proposed',
-    ])
-    .optional(),
+  reason: DraftChecksReasonSchema.optional(),
 });
 
 const GoalChecksRejectInput = z.object({

@@ -614,6 +614,13 @@ export type CreatorSpecRefusal =
 /** Why a goal would run unverified under `optional` mode (`needsApproval`'s skip rules, minus `verify: false`). */
 export type CreatorSkipReason = 'small' | 'origin';
 
+/** What the skip rules read of a goal about to be created; the one shape every create surface passes. */
+export interface CreatorGoalLimits {
+  origin: string;
+  maxAttempts?: number | undefined;
+  maxCostUsd?: number | null | undefined;
+}
+
 /**
  * The one owner of the `small` and `origin` skip rules: `needsApproval` (verifier.ts) applies it to a stored goal
  * and the create surfaces ask it before accepting a creator spec. `optional` mode only; an unset `maxAttempts`
@@ -625,7 +632,7 @@ export function creatorSkipReason(
     smallGoalUsd: number;
     skipOrigins: ReadonlySet<string>;
   },
-  g: { origin: string; maxAttempts?: number; maxCostUsd?: number | null },
+  g: CreatorGoalLimits,
 ): CreatorSkipReason | null {
   if (s.mode !== 'optional') return null;
   if (g.maxAttempts === 1 && g.maxCostUsd != null && g.maxCostUsd <= s.smallGoalUsd) return 'small';

@@ -1,6 +1,10 @@
 import { type CreateGoalInput, EthosError, type Goal } from '@ethosagent/types';
 import {
+  type CreatorGoalLimits,
+  type CreatorSkipReason,
   checkCreatorSpec,
+  type DraftChecksResult,
+  formatSpecIssues,
   ReviewServiceError,
   readReview,
   type VerifierMetrics,
@@ -16,7 +20,7 @@ import {
   lockedLine,
   readDraft,
 } from '../lib/goal-checks';
-import { type DraftChecksOutcome, runChecksDraft } from '../lib/goal-draft-cli';
+import { runChecksDraft } from '../lib/goal-draft-cli';
 import {
   type EvidenceBytesReader,
   type EvidencePruneDeps,
@@ -97,17 +101,13 @@ export interface GoalsRunFace {
   /** Wiring `GoalVerification.verifies`; `() => false` when no verifier is composed. */
   verifies(personalityId: string): boolean;
   /** Wiring `GoalVerification.creatorSkipReason`: the skip rule this create would hit; a `--checks` spec on it is refused. */
-  creatorSkipReason?(g: {
-    origin: string;
-    maxAttempts?: number;
-    maxCostUsd?: number | null;
-  }): 'small' | 'origin' | null;
+  creatorSkipReason?(g: CreatorGoalLimits): CreatorSkipReason | null;
   canExecute(): boolean;
   create(input: CreateGoalInput): Goal;
   startGoal(goalId: string): Promise<void>;
   whenIdle(): Promise<void>;
   /** `GoalRunner.draftChecks`; absent: `checks draft` is NOT_CONFIGURED. */
-  draftChecks?(goalId: string): Promise<DraftChecksOutcome>;
+  draftChecks?(goalId: string): Promise<DraftChecksResult>;
   /** Reads a user-supplied path; throws `EthosError` past `maxBytes` or when unreadable. */
   readFile(path: string, maxBytes: number): Promise<string>;
 }
@@ -375,8 +375,8 @@ async function readCreatorSpec(
     verify,
     skip: run.creatorSkipReason?.({
       origin: 'cli',
-      ...(limits.maxAttempts !== undefined ? { maxAttempts: limits.maxAttempts } : {}),
-      ...(limits.maxCostUsd !== undefined ? { maxCostUsd: limits.maxCostUsd } : {}),
+      maxAttempts: limits.maxAttempts,
+      maxCostUsd: limits.maxCostUsd,
     }),
   });
   if (checked.ok) return checked.spec;
@@ -390,10 +390,7 @@ async function readCreatorSpec(
   }
   const issues =
     r.code === 'invalid'
-      ? `: ${r.issues
-          .slice(0, 10)
-          .map((i) => `${oneLine(i.path || '(spec)')}: ${oneLine(i.message)}`)
-          .join('; ')}`
+      ? `: ${formatSpecIssues(r.issues, { max: 10, sep: '; ', clean: oneLine })}`
       : '';
   throw new EthosError({
     code: 'INVALID_INPUT',

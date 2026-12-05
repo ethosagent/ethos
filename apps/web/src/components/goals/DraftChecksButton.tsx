@@ -1,15 +1,9 @@
+import type { DraftChecksReasonWire } from '@ethosagent/web-contracts';
 import { App as AntApp, Button, Popconfirm } from 'antd';
 import { useDraftChecks, useVerifierStatus } from '../../features/goals/api/verifier';
 
 type Mode = 'off' | 'optional' | 'required';
-type Reason =
-  | 'not_found'
-  | 'wrong_status'
-  | 'locked'
-  | 'verifier_off'
-  | 'no_attempts_left'
-  | 'unavailable'
-  | 'no_checks_proposed';
+type Reason = DraftChecksReasonWire;
 
 /** D13: only a goal that stopped (interrupted) or asked a question (needs_clarification), while the verifier is on. */
 export function canDraftChecks(goal: { status: string }, mode: Mode | null): boolean {

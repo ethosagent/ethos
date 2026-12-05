@@ -11,7 +11,14 @@ import {
   type VerifierSpec,
 } from '@ethosagent/types';
 import type { CreatorSpecWire, GoalVerifierStatus } from '@ethosagent/web-contracts';
-import { checkCreatorSpec, type VerifierMetrics } from '@ethosagent/wiring';
+import {
+  type CreatorGoalLimits,
+  type CreatorSkipReason,
+  checkCreatorSpec,
+  type DraftChecksResult,
+  formatSpecIssues,
+  type VerifierMetrics,
+} from '@ethosagent/wiring';
 import type { EvidenceFace, GoalReviewPort } from './goal-review.service';
 import { readVerifierStatus } from './goal-verifier-status';
 
@@ -51,23 +58,8 @@ export interface GoalExecutor {
   /** `GoalRunner.resumeApproved` (P28): start the parked goals whose approval is recorded and `owns` accepts. */
   resumeApproved?(owns?: (goal: Goal) => boolean): Promise<string[]>;
   /** `GoalRunner.draftChecks` (D13): plan an interrupted / needs_clarification goal with drafting, then park it for approval. */
-  draftChecks?(goalId: string): Promise<DraftChecksResultWire>;
+  draftChecks?(goalId: string): Promise<DraftChecksResult>;
 }
-
-/** Structural twin of the runner's `DraftChecksResult` (web-api never names the runner). */
-export type DraftChecksResultWire =
-  | { ok: true }
-  | {
-      ok: false;
-      reason:
-        | 'not_found'
-        | 'wrong_status'
-        | 'locked'
-        | 'verifier_off'
-        | 'no_attempts_left'
-        | 'unavailable'
-        | 'no_checks_proposed';
-    };
 
 /**
  * A goal store and the executor that runs goals FROM that store, built
@@ -89,11 +81,7 @@ export interface GoalsBackend {
     /** Whether the verifier applies to a personality (`GoalVerification.verifies`): the gate for a creator spec. */
     verifies(personalityId: string): boolean;
     /** The skip rule a create with these limits would hit (`GoalVerification.creatorSkipReason`); a spec on it is refused. */
-    creatorSkipReason(g: {
-      origin: string;
-      maxAttempts?: number;
-      maxCostUsd?: number | null;
-    }): 'small' | 'origin' | null;
+    creatorSkipReason(g: CreatorGoalLimits): CreatorSkipReason | null;
     evidence?: EvidenceFace;
     /** The rest of wiring's `GoalVerification` that `goals.verifierStatus` reads. */
     mode: 'off' | 'optional' | 'required';
@@ -268,7 +256,7 @@ export class GoalsService {
   }
 
   /** The "Draft checks" action: asks the goal's own backend; a backend without the member answers `unavailable`. */
-  async draftChecks(id: string): Promise<DraftChecksResultWire> {
+  async draftChecks(id: string): Promise<DraftChecksResult> {
     const { executor } = this.requireExecution(await this.backendOf(id));
     return (await executor.draftChecks?.(id)) ?? { ok: false, reason: 'unavailable' };
   }
@@ -383,8 +371,8 @@ export class GoalsService {
       verify: input.verify,
       skip: backend.composed?.creatorSkipReason({
         origin: 'web',
-        ...(input.maxAttempts !== undefined ? { maxAttempts: input.maxAttempts } : {}),
-        ...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
+        maxAttempts: input.maxAttempts,
+        maxCostUsd: input.maxCostUsd,
       }),
     });
     if (checked.ok) return { spec: checked.spec };
@@ -398,10 +386,7 @@ export class GoalsService {
     }
     const issues =
       r.code === 'invalid'
-        ? `: ${r.issues
-            .slice(0, MAX_SPEC_ISSUES)
-            .map((i) => `${i.path || '(spec)'}: ${i.message}`)
-            .join('; ')}`
+        ? `: ${formatSpecIssues(r.issues, { max: MAX_SPEC_ISSUES, sep: '; ' })}`
         : '';
     throw new EthosError({
       code: 'INVALID_INPUT',

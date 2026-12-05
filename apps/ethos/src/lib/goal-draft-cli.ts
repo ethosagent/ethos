@@ -12,26 +12,13 @@
 //   - a refusal is an exit code, not a crash ... `draftRefusal`; pinned by __tests__/goals-checks-draft-command.test.ts
 //       "checks draft exit codes" (wrong_status / locked / no_attempts_left exit 2; not_found and the NOT_CONFIGURED pair throw).
 import { EthosError, type Goal } from '@ethosagent/types';
+import type { DraftChecksResult } from '@ethosagent/wiring';
 import type { GoalChecksReader } from './goal-checks';
-
-export type DraftChecksOutcome =
-  | { ok: true }
-  | {
-      ok: false;
-      reason:
-        | 'not_found'
-        | 'wrong_status'
-        | 'locked'
-        | 'verifier_off'
-        | 'no_attempts_left'
-        | 'unavailable'
-        | 'no_checks_proposed';
-    };
 
 export interface DraftCliDeps {
   store: Pick<GoalChecksReader, 'get' | 'latestDraft'>;
   run?: {
-    draftChecks?(goalId: string): Promise<DraftChecksOutcome>;
+    draftChecks?(goalId: string): Promise<DraftChecksResult>;
     whenIdle(): Promise<void>;
   };
   out: (line: string) => void;
@@ -64,11 +51,11 @@ export async function runChecksDraft(
       action: 'Usage: ethos goals checks draft <id>',
     });
   }
-  const draftChecks = d.run?.draftChecks?.bind(d.run);
-  if (!d.run || !draftChecks) {
+  const run = d.run;
+  if (!run || typeof run.draftChecks !== 'function') {
     throw notConfigured('Drafting checks is not available: this host composed no goal runner.');
   }
-  const result = await draftChecks(goalId);
+  const result = await run.draftChecks(goalId);
   if (!result.ok) {
     switch (result.reason) {
       case 'not_found':
@@ -91,7 +78,7 @@ export async function runChecksDraft(
         return 2;
     }
   }
-  await d.run.whenIdle();
+  await run.whenIdle();
   const end: Goal | null = d.store.get(goalId);
   const proposed = result.ok && end?.status === 'awaiting_approval';
   const draft = proposed ? d.store.latestDraft(goalId) : null;

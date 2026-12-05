@@ -15,6 +15,7 @@ import {
   classifyTier,
   describeCheck,
   type EvidencePruneResult,
+  formatSpecIssues,
   type ReviewErrorCode,
   ReviewServiceError,
   type ReviewView,
@@ -300,10 +301,7 @@ export class GoalReviewWebService {
       throw new GoalReviewApiError(
         'BAD_REQUEST',
         400,
-        `checks are invalid: ${checked.issues
-          .slice(0, 5)
-          .map((x) => `${x.path || '(spec)'}: ${x.message}`)
-          .join('; ')}`,
+        `checks are invalid: ${formatSpecIssues(checked.issues, { max: 5, sep: '; ' })}`,
         undefined,
         checked.issues,
       );

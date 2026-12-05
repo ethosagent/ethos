@@ -1,6 +1,7 @@
 import type { GoalCheckDraft } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from '../canonical';
+import { creatorFace, formatSpecIssues } from '../creator-spec';
 import { evaluateApproval } from '../review-service';
 import { checkCreatorSpec, creatorSkipReason, validateCheckSpec, verifierApplies } from '../spec';
 import { build, STRONG, spec, store, useVerifierHarness, verifier } from './verifier-fixtures';
@@ -160,5 +161,42 @@ describe('verifierApplies', () => {
     expect(verifierApplies({ mode: 'optional', personalities: 'all' }, 'a')).toBe(true);
     expect(verifierApplies({ mode: 'required', personalities: new Set(['a']) }, 'a')).toBe(true);
     expect(verifierApplies({ mode: 'required', personalities: new Set(['a']) }, 'b')).toBe(false);
+  });
+});
+
+describe('formatSpecIssues and creatorFace', () => {
+  const issues = [
+    { path: 'checks[0]', message: 'bad\nkind' },
+    { path: '', message: 'no threshold' },
+    { path: 'x'.repeat(10), message: 'third' },
+  ];
+
+  it('formatSpecIssues caps, joins, cleans, truncates paths and adds the "more" line only when asked', () => {
+    expect(formatSpecIssues(issues, { max: 2, sep: '; ' })).toBe(
+      'checks[0]: bad\nkind; (spec): no threshold',
+    );
+    expect(
+      formatSpecIssues(issues, { max: 1, sep: '; ', clean: (s) => s.replace('\n', ' ') }),
+    ).toBe('checks[0]: bad kind');
+    expect(formatSpecIssues(issues, { max: 2, sep: '\n', showMore: true })).toBe(
+      'checks[0]: bad\nkind\n(spec): no threshold\n…1 more',
+    );
+    expect(formatSpecIssues(issues, { max: 3, sep: ',', maxPath: 4 })).toContain('xxxx…: third');
+  });
+
+  it('creatorFace asks the same owners as verifierApplies and creatorSkipReason', () => {
+    const face = creatorFace({
+      mode: 'optional',
+      personalities: new Set(['eng']),
+      smallGoalUsd: 1,
+      skipOrigins: new Set(['telegram:1']),
+    });
+    expect(face.verifies('eng')).toBe(true);
+    expect(face.verifies('other')).toBe(false);
+    expect(face.creatorSkipReason({ origin: 'telegram:1' })).toBe('origin');
+    expect(face.creatorSkipReason({ origin: 'cli', maxAttempts: 1, maxCostUsd: 0.5 })).toBe(
+      'small',
+    );
+    expect(face.creatorSkipReason({ origin: 'cli', maxAttempts: undefined })).toBeNull();
   });
 });
