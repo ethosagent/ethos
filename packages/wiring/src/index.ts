@@ -32,7 +32,6 @@ import type {
   UsageGate,
 } from '@ethosagent/types';
 import type { LoopGoals } from './goal-verification-loop';
-import { aliasWiringConfig } from './goal-verification-models';
 
 export { platformOfAdapterId } from '@ethosagent/gateway';
 export * from './goal-verifier-exports';
@@ -2034,15 +2033,14 @@ async function assembleAgentLoop(
     ...(opts.probeWindowRefresh === true ? { forceRefresh: true } : {}),
   });
   // A judge candidate is ONE `modelRegistry` alias on the same registry and plugin trust gate as `llm`.
-  const llmForAlias = (alias: string) =>
-    makeLLM(aliasWiringConfig(config, alias), { storage, dataDir });
+  const llmForConfig = (narrowed: WiringConfig) => makeLLM(narrowed, { storage, dataDir });
 
   // -------------------------------------------------------------------------
   // Final assembly: memory, vision, improvement fork, safety, AgentLoop.
   // -------------------------------------------------------------------------
 
   return buildAgentLoop(wiringCtx, config, opts, {
-    llmForAlias,
+    llmForConfig,
     infra,
     toolsResult,
     pluginsResult,

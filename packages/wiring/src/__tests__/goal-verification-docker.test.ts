@@ -93,6 +93,9 @@ async function compose(verifier: Record<string, unknown> = {}) {
     llmFor: async () => {
       throw new Error('no judge');
     },
+    llmForProvider: async () => {
+      throw new Error('no judge');
+    },
     mainLlm: {} as GoalVerificationInput['mainLlm'],
     workerModelFamilies: () => new Set(['anthropic']),
     executionPostureFor: () => undefined,

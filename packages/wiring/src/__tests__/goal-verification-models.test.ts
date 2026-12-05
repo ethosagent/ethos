@@ -4,8 +4,11 @@ import {
   aliasLlmConfig,
   judgeCandidates,
   type ModelsConfig,
+  providerJudgeCandidates,
+  providerWiringConfig,
   workerFamilies,
 } from '../goal-verification-models';
+import type { WiringConfig } from '../index';
 
 // Why this test exists: the judge panel must avoid the worker's families, and the worker's families are
 // the families of the `default` AND `deep` roles (task D4 carry), not just config.model. An alias whose
@@ -142,5 +145,89 @@ describe('aliasLlmConfig', () => {
 
   it('refuses an unknown alias', () => {
     expect(() => aliasLlmConfig(c, 'nope')).toThrow(/not in the model registry/);
+  });
+});
+
+// D7 fallback (task GAPS-2 / I3): with `goals.verifier.judge.models` empty, one candidate per provider entry
+// that declares a default model, in chain order, labelled `provider:<key>`.
+describe('providerJudgeCandidates', () => {
+  it('providerJudgeCandidates lists every provider entry with a model, in chain order, labelled provider:<key>', () => {
+    const c = cfg(undefined, {
+      providers: [
+        { id: 'anth', provider: 'anthropic', apiKey: 'a', model: 'claude-sonnet-5' },
+        { provider: 'openai', apiKey: 'b', model: ' gpt-5 ' },
+        { id: 'goog', provider: 'gemini', apiKey: 'c', model: 'gemini-3-pro' },
+      ],
+    });
+    expect(providerJudgeCandidates(c)).toEqual([
+      {
+        alias: 'provider:anth',
+        providerEntryId: 'anth',
+        providerType: 'anthropic',
+        modelId: 'claude-sonnet-5',
+      },
+      {
+        alias: 'provider:openai-1',
+        providerEntryId: 'openai-1',
+        providerType: 'openai',
+        modelId: 'gpt-5',
+      },
+      {
+        alias: 'provider:goog',
+        providerEntryId: 'goog',
+        providerType: 'gemini',
+        modelId: 'gemini-3-pro',
+      },
+    ]);
+  });
+
+  it('providerJudgeCandidates skips an entry with no model', () => {
+    const c = cfg(undefined, {
+      providers: [
+        { id: 'anth', provider: 'anthropic', apiKey: 'a' },
+        { id: 'oai', provider: 'openai', apiKey: 'b', model: '   ' },
+        { id: 'goog', provider: 'gemini', apiKey: 'c', model: 'gemini-3-pro' },
+      ],
+    });
+    expect(providerJudgeCandidates(c).map((x) => x.alias)).toEqual(['provider:goog']);
+  });
+
+  it('providerJudgeCandidates treats the top-level single provider as entry 0', () => {
+    const c = cfg(undefined, { providers: undefined, provider: 'openai', model: 'gpt-5' });
+    expect(providerJudgeCandidates(c)).toEqual([
+      {
+        alias: 'provider:openai',
+        providerEntryId: 'openai',
+        providerType: 'openai',
+        modelId: 'gpt-5',
+      },
+    ]);
+  });
+});
+
+describe('providerWiringConfig', () => {
+  const wiring: WiringConfig = {
+    provider: 'anthropic',
+    model: 'claude-sonnet-5',
+    apiKey: 'k',
+    providers: [
+      { id: 'anth', provider: 'anthropic', apiKey: 'a', model: 'claude-sonnet-5' },
+      { id: 'oai', provider: 'openai', apiKey: 'b', model: 'gpt-5', baseUrl: 'https://o.example' },
+    ],
+    contextWindow: 1000,
+  };
+
+  it('providerWiringConfig narrows to one entry and throws on an unknown key', () => {
+    const narrowed = providerWiringConfig(wiring, 'oai');
+    expect(narrowed).toMatchObject({
+      provider: 'openai',
+      model: 'gpt-5',
+      apiKey: 'b',
+      baseUrl: 'https://o.example',
+    });
+    expect(narrowed.providers).toBeUndefined();
+    expect(narrowed.rotationKeys).toBeUndefined();
+    expect(narrowed.contextWindow).toBeUndefined();
+    expect(() => providerWiringConfig(wiring, 'nope')).toThrow(/"nope"/);
   });
 });

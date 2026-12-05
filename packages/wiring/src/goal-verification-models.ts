@@ -17,7 +17,7 @@ import {
   type PersonalityConfig,
 } from '@ethosagent/types';
 import type { WiringConfig } from './index';
-import { findProviderEntry, type ProviderEntryConfig } from './model-test';
+import { findProviderEntry, type ProviderEntryConfig, providerEntries } from './model-test';
 
 export interface ModelsConfig extends ProviderEntryConfig {
   modelRegistry?: ModelRegistry;
@@ -127,6 +127,22 @@ export function judgeCandidates(
   return { candidates, missing };
 }
 
+/** D7 fallback: one judge candidate per provider entry with a default model, in chain order (label `provider:<key>`). */
+export function providerJudgeCandidates(config: ModelsConfig): JudgeCandidate[] {
+  const out: JudgeCandidate[] = [];
+  for (const ref of providerEntries(config)) {
+    const modelId = ref.entry.model?.trim();
+    if (!modelId) continue;
+    out.push({
+      alias: `provider:${ref.key}`,
+      providerEntryId: ref.key,
+      providerType: ref.entry.provider,
+      modelId,
+    });
+  }
+  return out;
+}
+
 /** The single-provider settings that build one alias's LLM (`createLLMFromRegistry` with no chain). */
 export interface AliasLlmConfig {
   provider: string;
@@ -165,6 +181,31 @@ export function aliasWiringConfig(config: WiringConfig, alias: string): WiringCo
   return {
     ...config,
     ...aliasLlmConfig(config, alias),
+    providers: undefined,
+    rotationKeys: undefined,
+    contextWindow: undefined,
+  };
+}
+
+/** `config` narrowed to one provider entry's own default model: the twin of `aliasWiringConfig` for the D7 fallback. */
+export function providerWiringConfig(config: WiringConfig, providerKey: string): WiringConfig {
+  const ref = providerEntries(config).find((e) => e.key === providerKey);
+  const modelId = ref?.entry.model?.trim();
+  if (!ref || !modelId) {
+    throw new Error(
+      `goal verifier judge fallback: provider entry "${providerKey}" is not in this config or has no default model`,
+    );
+  }
+  const e = ref.entry;
+  return {
+    ...config,
+    provider: e.provider,
+    model: modelId,
+    apiKey: e.apiKey ?? '',
+    ...(e.baseUrl !== undefined ? { baseUrl: e.baseUrl } : {}),
+    ...(e.apiVersion !== undefined ? { apiVersion: e.apiVersion } : {}),
+    ...(e.region !== undefined ? { region: e.region } : {}),
+    ...(e.awsProfile !== undefined ? { awsProfile: e.awsProfile } : {}),
     providers: undefined,
     rotationKeys: undefined,
     contextWindow: undefined,

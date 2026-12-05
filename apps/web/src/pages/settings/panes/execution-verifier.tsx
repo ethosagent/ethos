@@ -296,7 +296,7 @@ export function VerifierSection() {
       <SettingRow
         label="Judge models"
         formName="goalVerifier.judge.models"
-        help="Model registry aliases, in order, that may judge rubric items. One from a different model family than the worker makes the judging independent."
+        help="Model registry aliases, in order, that may judge rubric items. One from a different model family than the worker makes the judging independent. Empty: the first provider entry whose model is from another family is used."
       >
         <Form.Item name={['goalVerifier', 'judge', 'models']} style={NONE}>
           <Select

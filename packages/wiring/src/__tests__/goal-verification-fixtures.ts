@@ -86,6 +86,7 @@ export let dataDir: string;
 export let store: ReviewGoalStore;
 export let storage: InMemoryStorage;
 export let llmFor: ReturnType<typeof vi.fn<(alias: string) => Promise<LLMProvider>>>;
+export let llmForProvider: ReturnType<typeof vi.fn<(key: string) => Promise<LLMProvider>>>;
 export const metered: Array<[unknown, string]> = [];
 export let postures: Record<string, ExecutionPosture | undefined>;
 export const runnerStub = {
@@ -103,6 +104,7 @@ export function input(over: Partial<GoalVerificationInput> = {}): GoalVerificati
     goalStore: store,
     usageMeter: { meter: (p, kind) => (metered.push([p, kind]), p) },
     llmFor,
+    llmForProvider,
     mainLlm: llm('main'),
     workerModelFamilies: () => new Set(['anthropic']),
     primaryWorkerFamily: () => 'anthropic',
@@ -133,6 +135,7 @@ export function useGoalVerificationFixtures(): void {
     metered.length = 0;
     postures = {};
     llmFor = vi.fn(async (alias: string) => llm(alias));
+    llmForProvider = vi.fn(async (key: string) => llm(`provider:${key}`));
     for (const f of Object.values(runnerStub)) f.mockClear();
   });
   afterEach(async () => {

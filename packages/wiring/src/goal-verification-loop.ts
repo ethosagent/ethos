@@ -18,10 +18,14 @@ import { createGoalHistory, type GoalHistory } from './goal-history';
 import {
   createGoalVerification,
   type GoalVerification,
-  type GoalVerificationConfig,
   type ReviewRunner,
 } from './goal-verification';
-import { workerFamilies } from './goal-verification-models';
+import {
+  aliasWiringConfig,
+  providerWiringConfig,
+  workerFamilies,
+} from './goal-verification-models';
+import type { WiringConfig } from './index';
 import { resolveTurnWorkdir } from './project-context-floor';
 import type { WiringContext } from './types';
 
@@ -82,9 +86,9 @@ export interface LoopGoals {
 
 export interface LoopGoalVerificationInput {
   wiringCtx: WiringContext;
-  config: GoalVerificationConfig;
+  config: WiringConfig;
   /** The loop's build deps: the main `llm`, the usage meter, the alias factory, the tool-composition result. */
-  deps: Pick<BuildAgentLoopDeps, 'llm' | 'usageMeter' | 'llmForAlias' | 'toolsResult' | 'infra'>;
+  deps: Pick<BuildAgentLoopDeps, 'llm' | 'usageMeter' | 'llmForConfig' | 'toolsResult' | 'infra'>;
   goalStore: ReviewGoalStore & MetricsSource;
   activePerson: Parameters<typeof resolveTurnWorkdir>[0] & { id: string };
   secrets: SecretsResolver;
@@ -118,7 +122,8 @@ export async function composeLoopGoalVerification(
     storage: wiringCtx.storage,
     goalStore: i.goalStore,
     usageMeter: deps.usageMeter,
-    llmFor: deps.llmForAlias,
+    llmFor: (alias) => deps.llmForConfig(aliasWiringConfig(i.config, alias)),
+    llmForProvider: (key) => deps.llmForConfig(providerWiringConfig(i.config, key)),
     mainLlm: deps.llm,
     workerModelFamilies: (id) => familiesOf(id).families,
     unknownWorkerAliases: (id) => familiesOf(id).unknown,

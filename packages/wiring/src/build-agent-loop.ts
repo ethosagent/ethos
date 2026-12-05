@@ -154,8 +154,8 @@ export interface BuildAgentLoopDeps {
   disposers: DisposerStack;
   /** The build's usage meter (D4) — returned as `CreateAgentLoopResult.usageMeter`. */
   usageMeter: UsageMeter;
-  /** The provider a `modelRegistry` alias names (the goal judge panel's candidates). */
-  llmForAlias: (alias: string) => Promise<LLMProvider>;
+  /** The LLM of a config narrowed to one alias or provider entry (the goal judge panel's candidates). */
+  llmForConfig: (narrowed: WiringConfig) => Promise<LLMProvider>;
 }
 
 /**

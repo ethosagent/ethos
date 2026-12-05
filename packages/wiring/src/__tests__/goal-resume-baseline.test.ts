@@ -101,6 +101,9 @@ describe('resume() of a locked goal that never ran', () => {
       llmFor: async () => {
         throw new Error('no judge');
       },
+      llmForProvider: async () => {
+        throw new Error('no judge');
+      },
       mainLlm: {} as never,
       workerModelFamilies: () => new Set(['anthropic']),
       executionPostureFor: () => undefined,

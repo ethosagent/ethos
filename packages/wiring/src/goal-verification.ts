@@ -26,6 +26,9 @@
 //   - the judge pick is fixed from config aliases .................................. `pickCrossFamilyJudge` over
 //       `goals.verifier.judge.models`; pinned by "judge pick fixed from config aliases". With one provider and
 //       `sameFamily: review` the panel has no cross judge ("single provider + sameFamily review").
+//   - with `judge.models` empty the cross judge is the first `providers.<n>` entry of another family ... `providerJudgeCandidates`
+//       (goal-verification-models.ts), label `provider:<key>`; an explicit list never falls back. Pinned by
+//       goal-verification-judge-fallback.test.ts.
 //   - an image without a digest is a config error .................................. parse time (packages/config
 //       `buildGoalVerifierConfig`); a MISSING image is the degrade above, not an error.
 //   - no check ever runs on a worker's own posture claim ........................... `workerSandboxed` is
@@ -78,7 +81,11 @@ import type {
   Storage,
 } from '@ethosagent/types';
 import { createLockedEvidenceStore } from './goal-evidence-lock';
-import { judgeCandidates, type ModelsConfig } from './goal-verification-models';
+import {
+  judgeCandidates,
+  type ModelsConfig,
+  providerJudgeCandidates,
+} from './goal-verification-models';
 import type { WiringConfig } from './index';
 import type { UsageMeter } from './usage-meter';
 
@@ -104,6 +111,8 @@ export interface GoalVerificationInput {
   usageMeter: Pick<UsageMeter, 'meter'>;
   /** The provider for a `modelRegistry` alias (judge candidates). */
   llmFor(alias: string): Promise<LLMProvider>;
+  /** The provider for a `providers.<n>` entry's default model (the D7 fallback judge, `judge.models` empty). */
+  llmForProvider(providerKey: string): Promise<LLMProvider>;
   mainLlm: LLMProvider;
   /** The families of the worker's default and deep models, with the `goals.verifier.families` overrides applied. */
   workerModelFamilies(personalityId: string): ReadonlySet<ModelFamily>;
@@ -371,7 +380,11 @@ export async function createGoalVerification(
       );
     }
   }
-  const { candidates, missing } = judgeCandidates(i.config, settings.judge.models);
+  // D7: an explicit `judge.models` is authoritative (no silent fallback); only an empty list searches `providers`.
+  const fallback = settings.judge.models.length === 0;
+  const { candidates, missing } = fallback
+    ? { candidates: providerJudgeCandidates(i.config), missing: [] }
+    : judgeCandidates(i.config, settings.judge.models);
   for (const alias of missing) {
     warn(
       'judge_model_missing',
@@ -385,12 +398,19 @@ export async function createGoalVerification(
       alias: pick.pick.alias,
       family: pick.pick.family,
       role: 'cross',
-      llm: i.usageMeter.meter(await i.llmFor(pick.pick.alias), 'goal_judge'),
+      llm: i.usageMeter.meter(
+        await (fallback ? i.llmForProvider(pick.pick.providerEntryId) : i.llmFor(pick.pick.alias)),
+        'goal_judge',
+      ),
     };
   } else if (settings.judge.models.length > 0 || settings.judge.sameFamily === 'review') {
     warn(
       settings.judge.sameFamily === 'review' ? 'single_provider_review' : 'single_provider_allow',
       `no cross-family judge (${pick.reason}). ${
+        fallback
+          ? 'No providers entry has a default model of another family: set goals.verifier.judge.models, or add a providers entry whose model is from another family. '
+          : ''
+      }${
         settings.judge.sameFamily === 'review'
           ? 'Rubric items go to a person.'
           : 'The worker family judges alone and the goal level drops to verified_host.'
