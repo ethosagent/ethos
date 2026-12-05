@@ -246,7 +246,7 @@ describe('export fix round 1', () => {
       );
     });
 
-    it('url-like strings in command and test arguments are masked', () => {
+    it('url-like strings in a command are masked', () => {
       const cmd: ExecutableCheck = {
         id: 'c1',
         description: 'curl it',
@@ -257,6 +257,52 @@ describe('export fix round 1', () => {
       expect(e).toMatchObject({
         run: `curl -s "https://example.com/h?sig=${masked}&x=${masked}" https://other.io/p?k=${masked}`,
       });
+    });
+
+    // G1 rereview2 m1/m4: any `scheme://` URL (not only https), any case, in a command, a test run and a sql string.
+    it.each([
+      ['http', 'http://h.io/p?k=v&a=b', `http://h.io/p?k=${masked}&a=${masked}`],
+      ['an upper-case scheme', 'HTTPS://H.IO/p?k=v', `HTTPS://H.IO/p?k=${masked}`],
+      ['wss', 'wss://h.io/ws?sig=abc', `wss://h.io/ws?sig=${masked}`],
+      ['s3', 's3://bkt/key?versionId=abc', `s3://bkt/key?versionId=${masked}`],
+      [
+        'postgres (a short sslpassword the kernel pattern misses)',
+        'postgres://u@db:5432/app?sslpassword=pw9',
+        `postgres://u@db:5432/app?sslpassword=${masked}`,
+      ],
+    ])(
+      '%s: the query value is masked in a command, a test run and a sql query',
+      (_n, url, want) => {
+        const command = exec({
+          id: 'c1',
+          description: 'd',
+          kind: 'command',
+          run: `tool ${url}`,
+        } as ExecutableCheck);
+        expect(command).toMatchObject({ run: `tool ${want}` });
+        const test = exec({ ...test1, run: `pnpm test --url ${url}` } as ExecutableCheck);
+        expect(test).toMatchObject({ run: `pnpm test --url ${want}` });
+        const sql = exec({
+          id: 'c1',
+          description: 'd',
+          kind: 'sql',
+          driver: 'postgres',
+          dsn: ref('DSN'),
+          query: `select '${url}'`,
+          expect: { op: 'contains', value: 'x' },
+        } as ExecutableCheck);
+        expect(sql).toMatchObject({ query: `select '${want}'`, dsn: ref('DSN') });
+      },
+    );
+
+    it('text that merely contains "://" without a scheme before it is left alone', () => {
+      const e = exec({
+        id: 'c1',
+        description: 'd',
+        kind: 'command',
+        run: 'echo ://x?a=b',
+      } as ExecutableCheck);
+      expect(e).toMatchObject({ run: 'echo ://x?a=b' });
     });
   });
 

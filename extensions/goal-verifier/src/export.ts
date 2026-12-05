@@ -22,9 +22,14 @@
 //   - a failure signal needs a failed check ......... an exhausted goal is a failure only when some exported attempt
 //       has a failed check or rubric item (not for gate-rejected or never-verified exhaustion); same file, "M1".
 //   - literal http secrets are masked ............... header values that are not `${secrets:NAME}` become
-//       `[REDACTED:header]`; every query value of every http(s) URL in the executable (the http `url`, a `run`
-//       command, a sql string) becomes `[REDACTED:query]`, keys, fragments and `${secrets:NAME}` refs kept
-//       (`maskUrlQueries` below, local to the export: the kernel redactor is untouched); same file, "M2". A
+//       `[REDACTED:header]`; every query value of every `scheme://` URL (http, https, wss, s3, postgres, any case)
+//       in the executable (the http `url`, a `run` command of a command or test check, a sql string) becomes
+//       `[REDACTED:query]`, keys, fragments and `${secrets:NAME}` refs kept (`maskUrlQueries` below, local to
+//       the export: the kernel redactor is untouched); pinned by export-round1.test.ts "M2" (`it.each` over
+//       http, HTTPS, wss, s3, postgres). Limitations (no enforcer; each leaks only what the kernel's V-ES-4
+//       would also leak): a bare query parameter with no `=` (`?sk-live123`) is kept; a query string built
+//       outside a URL (`curl --data-urlencode token=...`, a form-encoded http `body`) is not masked; the check
+//       and rubric `description`s and `goalTextRedacted` go through `redactText` only, not `maskUrlQueries`. A
 //       redacted `executable` no longer re-hashes to `lockSha256`: the hash names the lock, it does not
 //       authenticate the export.
 //   - only attempts verified under this lock ........ `verdict.lockSha256 === lock.payloadSha256`; same file, "M4".
@@ -118,10 +123,10 @@ function rubricStatus(s: string | undefined): RubricStatus {
 /** A description is drafted from the goal text, so it can echo a secret or an email. */
 const redactText = (s: string): string => redactPii(redactString(s));
 
-const URL_IN_TEXT = /\bhttps?:\/\/[^\s'"<>`]+/gi;
+const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>`]+/gi;
 
 /**
- * Every query value of every http(s) URL in `s` becomes `[REDACTED:query]`; keys, the path and the fragment stay.
+ * Every query value of every `scheme://` URL in `s` (http, wss, s3, postgres, any case) becomes `[REDACTED:query]`; keys, the path and the fragment stay.
  * A value that is a `${secrets:NAME}` reference stays. The export is training and eval data, so a query value
  * carries no meaning worth the risk (`?sig=`, `?token=$API_KEY`).
  */
