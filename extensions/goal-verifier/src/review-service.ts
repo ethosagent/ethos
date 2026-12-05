@@ -60,6 +60,7 @@ import type {
   Goal,
   GoalCheckDraft,
   GoalCheckLock,
+  GoalReviewRecord,
   GoalReviewVia,
   GoalStatus,
   GoalStore,
@@ -91,6 +92,13 @@ export interface BuiltLock {
 /** The store as this service needs it: `lockChecks` takes the status it requires, atomically. */
 export type ReviewStore = GoalStore &
   Omit<GoalVerificationStore, 'lockChecks'> & {
+    /** `SQLiteGoalStore.recordReviewDecision`: a review row and its `review_decided` event in one transaction. */
+    recordReviewDecision(
+      goalId: string,
+      attemptN: number | null,
+      r: GoalReviewRecord,
+      payload: Record<string, unknown>,
+    ): void;
     lockChecks(
       lock: Omit<GoalCheckLock, 'approvedAt'>,
       opts?: { requireStatus?: GoalStatus },
@@ -437,19 +445,15 @@ export class GoalReviewService {
     ) {
       throw new ReviewServiceError('bad_state', `goal ${i.goalId} is no longer awaiting approval`);
     }
-    store.recordReview(i.goalId, null, {
-      kind: 'reject_checks',
-      note: i.reason,
-      decidedBy: i.actor,
-      via: i.via,
-    });
-    // The event is what a host sweep orders against the park (goal-runner `decisionRecorded`, by seq).
-    store.appendEvent(i.goalId, 'review_decided', {
-      kind: 'reject_checks',
-      via: i.via,
-      actor: i.actor,
-      runUnverified: i.runUnverified,
-    });
+    // Row and event are one transaction (`recordReviewDecision`; the pin is review-service.test.ts "leaves no
+    // review row when the event cannot be written"). The event is what a host sweep orders against the park
+    // (goal-runner `decisionRecorded`, by seq).
+    store.recordReviewDecision(
+      i.goalId,
+      null,
+      { kind: 'reject_checks', note: i.reason, decidedBy: i.actor, via: i.via },
+      { kind: 'reject_checks', via: i.via, actor: i.actor, runUnverified: i.runUnverified },
+    );
     const goal = store.get(i.goalId);
     if (!goal) throw new ReviewServiceError('not_found', `goal ${i.goalId} not found`);
     return goal;

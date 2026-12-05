@@ -265,6 +265,9 @@ describe('export fix round 1', () => {
       ['an upper-case scheme', 'HTTPS://H.IO/p?k=v', `HTTPS://H.IO/p?k=${masked}`],
       ['wss', 'wss://h.io/ws?sig=abc', `wss://h.io/ws?sig=${masked}`],
       ['s3', 's3://bkt/key?versionId=abc', `s3://bkt/key?versionId=${masked}`],
+      // G5: a scheme with `+` (and `.`, `-`) is a scheme too.
+      ['git+ssh', 'git+ssh://h/r?x=1', `git+ssh://h/r?x=${masked}`],
+      ['svn+ssh', 'svn+ssh://h/r?x=1', `svn+ssh://h/r?x=${masked}`],
       [
         'postgres (a short sslpassword the kernel pattern misses)',
         'postgres://u@db:5432/app?sslpassword=pw9',
@@ -294,6 +297,23 @@ describe('export fix round 1', () => {
         expect(sql).toMatchObject({ query: `select '${want}'`, dsn: ref('DSN') });
       },
     );
+
+    // G4 and the export.ts limitations: `\b` before the scheme, and non-URL `x://...?k=v` text is masked too.
+    it('the scheme starts at a word boundary; a non-URL "C://x?y=z" is masked (fail-closed)', () => {
+      const run = (r: string) =>
+        exec({ id: 'c1', description: 'd', kind: 'command', run: r } as ExecutableCheck);
+      expect(run('echo x_s3://h?k=v')).toMatchObject({ run: 'echo x_s3://h?k=v' });
+      expect(run('echo C://x?y=z')).toMatchObject({ run: `echo C://x?y=${masked}` });
+    });
+
+    // I-R1: the any-scheme regex was quadratic on a long run of scheme characters with no "://".
+    it.each(['a-', 'a.', 'a+'])('I-R1: a long %s run is masked in linear time', (unit) => {
+      const run = unit.repeat(50_000);
+      const t0 = performance.now();
+      const e = exec({ id: 'c1', description: 'd', kind: 'command', run } as ExecutableCheck);
+      expect(performance.now() - t0).toBeLessThan(500);
+      expect(e).toMatchObject({ run });
+    });
 
     it('text that merely contains "://" without a scheme before it is left alone', () => {
       const e = exec({

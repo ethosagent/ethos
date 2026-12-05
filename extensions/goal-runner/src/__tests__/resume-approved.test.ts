@@ -89,6 +89,7 @@ describe('GoalRunner.resumeApproved', () => {
       kind: 'reject_checks',
       via: 'cli',
       actor: 'me',
+      runUnverified: true,
     });
   };
 
@@ -160,6 +161,25 @@ describe('GoalRunner.resumeApproved', () => {
       }
     },
   );
+
+  // m3 (B5): only a "run unverified" decision resumes; a cancel (`runUnverified: false`) is not consent.
+  it('does not resume on a reject_checks event that is not "run unverified"', async () => {
+    const r = runner();
+    const goal = await parked(r);
+    store.appendEvent(goal.id, 'review_decided', { kind: 'reject_checks', runUnverified: false });
+    expect(await r.resumeApproved()).toEqual([]);
+    expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+  });
+
+  // m3: the park event is written with the status, so a crash cannot leave a parked goal whose latest park
+  // event is an EARLIER park (a stale "run unverified" would then resume it).
+  it('the runner parks with the park event in the same store write', async () => {
+    const parkGoal = vi.spyOn(store, 'parkGoal');
+    await parked(runner());
+    expect(parkGoal).toHaveBeenCalledWith(expect.any(String), expect.any(String), {
+      awaiting: true,
+    });
+  });
 
   it('resumes on a decision recorded in the same millisecond AFTER the park', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });

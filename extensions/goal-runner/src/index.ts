@@ -476,12 +476,11 @@ export class GoalRunner {
     controller: RunController,
     info: { tier?: ApprovalTier; reason?: string },
   ): void {
-    if (this.store.parkGoal(goal.id, controller.lease)) {
+    // The park event goes in the same transaction as the status (`SQLiteGoalStore.parkGoal`), so
+    // `decisionRecorded` never sees a parked goal whose latest park event is an earlier park's.
+    const parkEvent = { awaiting: true, ...(info.tier ? { tier: info.tier } : {}) };
+    if (this.store.parkGoal(goal.id, controller.lease, parkEvent)) {
       this.ws.statusWritten(goal.id, 'awaiting_approval', undefined, this.shuttingDown);
-      this.store.appendEvent(goal.id, 'checks_drafted', {
-        awaiting: true,
-        ...(info.tier ? { tier: info.tier } : {}),
-      });
       this.notify.fireGoalAwaitingHuman(goal, {
         kind: 'approve_checks',
         reason: info.reason ?? 'Drafted checks need approval before the goal runs',
@@ -517,8 +516,8 @@ export class GoalRunner {
   /**
    * The host sweep (P28): resume every parked goal whose approval is already recorded, for the goals
    * `owns` accepts. A decision is recorded, never executed, by the approval surfaces (CLI, web, slash,
-   * channel): `GoalReviewService` writes the lock (approve) or a `reject_checks` review (run unverified)
-   * and leaves the goal `awaiting_approval`. A long-lived host calls this at start-up and on a timer, so
+   * channel): `GoalReviewService` writes the lock (approve) or, for run unverified, a `reject_checks`
+   * review row plus its `review_decided { runUnverified: true }` event (one transaction) and leaves the goal `awaiting_approval`. A long-lived host calls this at start-up and on a timer, so
    * the process that holds the run is the one that owns the goal. `resumeAfterApproval`'s conditional
    * UPDATE keeps two sweeps from starting it twice. Returns the ids it resumed.
    */

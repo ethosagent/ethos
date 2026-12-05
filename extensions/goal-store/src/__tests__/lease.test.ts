@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import Database from '@ethosagent/sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SQLiteGoalStore } from '../index';
 
 // Goal ownership lease (plan architecture-suggestions-2026-09-10 F05 follow-up).
@@ -457,6 +457,29 @@ describe('SQLiteGoalStore — atomic approval state', () => {
     expect(store.parkGoal(goal.id, 'runner-a:1')).toBe(true);
     expect(store.get(goal.id)?.status).toBe('awaiting_approval');
     expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(false);
+  });
+
+  // m3: the park status and its `checks_drafted { awaiting }` event land together, or neither does.
+  it('parkGoal appends the park event in the same transaction as the status', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.claimGoal(goal.id, 'runner-a:1');
+    expect(store.parkGoal(goal.id, 'runner-b:1', { awaiting: true })).toBe(false);
+    expect(store.getEvents(goal.id).filter((e) => e.eventType === 'checks_drafted')).toEqual([]);
+    expect(store.parkGoal(goal.id, 'runner-a:1', { awaiting: true, tier: 'T1' })).toBe(true);
+    const parks = store.getEvents(goal.id).filter((e) => e.eventType === 'checks_drafted');
+    expect(parks.map((e) => e.payload)).toEqual([{ awaiting: true, tier: 'T1' }]);
+  });
+
+  it('parkGoal rolls the status back when the park event cannot be written', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.claimGoal(goal.id, 'runner-a:1');
+    vi.spyOn(store, 'appendEvent').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    expect(() => store.parkGoal(goal.id, 'runner-a:1', { awaiting: true })).toThrow('disk full');
+    expect(store.get(goal.id)?.status).toBe('running');
   });
 
   it('N13: parkGoal never resurrects a goal cancelled while planning', () => {

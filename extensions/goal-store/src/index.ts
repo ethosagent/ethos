@@ -481,16 +481,25 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
   /**
    * The run `owner` parks its goal on a person: `awaiting_approval` and the lease dropped in ONE
    * UPDATE, so no heartbeat-less lease is ever visible. Refused (false) once the goal is cancelled
-   * or another run holds it.
+   * or another run holds it. With `parkEvent`, the `checks_drafted` event is appended in the same
+   * IMMEDIATE transaction (a host sweep orders a decision against it by seq, so a crash between the
+   * two writes must not leave a park without its event). Pinned by __tests__/lease.test.ts ("parkGoal
+   * appends the park event ...", "... rolls the status back ...").
    */
-  parkGoal(goalId: string, owner: string): boolean {
-    const result = this.db
-      .prepare(
-        `UPDATE goals SET status = 'awaiting_approval', lease_owner = NULL, heartbeat_at = NULL
-         WHERE id = ? AND status != 'cancelled' AND lease_owner = ?`,
-      )
-      .run(goalId, owner);
-    return result.changes === 1;
+  parkGoal(goalId: string, owner: string, parkEvent?: Record<string, unknown>): boolean {
+    return this.db
+      .transaction(() => {
+        const result = this.db
+          .prepare(
+            `UPDATE goals SET status = 'awaiting_approval', lease_owner = NULL, heartbeat_at = NULL
+             WHERE id = ? AND status != 'cancelled' AND lease_owner = ?`,
+          )
+          .run(goalId, owner);
+        if (result.changes !== 1) return false;
+        if (parkEvent) this.appendEvent(goalId, 'checks_drafted', parkEvent);
+        return true;
+      })
+      .immediate();
   }
 
   /** Cancel a goal ONLY while it is parked in `awaiting_approval`; false for any other status. */
@@ -749,6 +758,26 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(goalId, attemptN, r.kind, r.note, r.decidedBy, r.via, Date.now());
+  }
+
+  /**
+   * A person's decision on a goal: the review row and its `review_decided` event in ONE immediate
+   * transaction, so a crash leaves both or neither (the host sweep reads the event, the history reads the row).
+   * Same mechanism as `ReviewGoalStore.recordRetry`, without its status guard. Pinned by
+   * __tests__/review-store.test.ts ("SQLiteGoalStore.recordReviewDecision").
+   */
+  recordReviewDecision(
+    goalId: string,
+    attemptN: number | null,
+    r: GoalReviewRecord,
+    payload: Record<string, unknown>,
+  ): void {
+    this.db
+      .transaction(() => {
+        this.recordReview(goalId, attemptN, r);
+        this.appendEvent(goalId, 'review_decided', payload);
+      })
+      .immediate();
   }
 
   listReviews(goalId: string): Array<GoalReviewRecord & { attemptN: number | null; at: number }> {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ReviewGoalStore } from '../review-store';
 
 // The two status writes a person's decision on a `needs_review` goal makes. Each is ONE conditional UPDATE
@@ -112,5 +112,35 @@ describe('ReviewGoalStore.recordRetry', () => {
     expect(store.recordRetry(goal.id, 1, rec, {})).toBe(false);
     expect(store.listReviews(goal.id)).toEqual([]);
     expect(store.getEvents(goal.id).some((e) => e.eventType === 'review_decided')).toBe(false);
+  });
+});
+
+// m2: a decision's review row and its `review_decided` event are one write.
+describe('SQLiteGoalStore.recordReviewDecision', () => {
+  const rec = { kind: 'reject_checks', note: 'no', decidedBy: 'u', via: 'cli' } as const;
+
+  it('writes the review row and the event together', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = parked(store);
+    store.recordReviewDecision(goal.id, null, rec, { kind: 'reject_checks', runUnverified: true });
+    expect(store.listReviews(goal.id).map((r) => r.kind)).toEqual(['reject_checks']);
+    expect(
+      store
+        .getEvents(goal.id)
+        .filter((e) => e.eventType === 'review_decided')
+        .map((e) => e.payload),
+    ).toEqual([{ kind: 'reject_checks', runUnverified: true }]);
+  });
+
+  it('leaves no review row when the event cannot be written', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = parked(store);
+    vi.spyOn(store, 'appendEvent').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    expect(() => store.recordReviewDecision(goal.id, null, rec, { kind: 'reject_checks' })).toThrow(
+      'disk full',
+    );
+    expect(store.listReviews(goal.id)).toEqual([]);
   });
 });

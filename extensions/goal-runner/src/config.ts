@@ -40,8 +40,9 @@ export interface LeasedGoalStore extends GoalStore {
    *  False when the goal is in any other status (so a second approval resumes nothing). */
   resumeAwaitingApproval(goalId: string, owner: string): boolean;
   /** The run `owner` parks its goal on a person: `awaiting_approval` and the lease dropped in ONE
-   *  write. False when the goal was cancelled or another run holds it. */
-  parkGoal(goalId: string, owner: string): boolean;
+   *  write, plus `parkEvent` (a `checks_drafted` payload) in the same transaction when given. False
+   *  when the goal was cancelled or another run holds it. */
+  parkGoal(goalId: string, owner: string, parkEvent?: Record<string, unknown>): boolean;
   /** Cancel a goal only while it is `awaiting_approval`; false for any other status. */
   cancelAwaitingApproval(goalId: string): boolean;
   /** Refresh `owner`'s heartbeat. False — and nothing written — when the goal was
@@ -62,8 +63,6 @@ export interface LeasedGoalStore extends GoalStore {
    * without one: every goal then judges on the legacy path.
    */
   getLock?(goalId: string): GoalCheckLock | null;
-  /** The goal's review decisions, oldest first (`SQLiteGoalStore`); `resumeApproved` reads "run unverified" from it. */
-  listReviews?(goalId: string): Array<{ kind: string; at: number }>;
 }
 
 /** `goals.verifier.mode`. Anything but `off` makes the planning turn draft checks. */

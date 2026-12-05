@@ -154,7 +154,9 @@ export function pendingRetry(store: GoalStore, goal: Goal): { note: string } | n
  * rejection must answer the CURRENT park: a `review_decided { kind: 'reject_checks' }` event whose `seq` is
  * after the latest `checks_drafted { awaiting }` event. Event seq is the one monotonic order (the decision
  * and the park can be written by different processes, so wall-clock times across tables can tie or step
- * backwards); `GoalReviewService.rejectDraft` appends that event after the review row. A goal that re-parked
+ * backwards); `GoalReviewService.rejectDraft` writes that event with the review row in one transaction, and only
+ * `runUnverified: true` is consent (a cancel never resumes; pinned by resume-approved.test.ts "not ... run
+ * unverified"). `GoalRunner.parkGoal` writes the park event with the status. A goal that re-parked
  * (interrupted before attempt 1) waits for a new decision. Pinned by resume-approved.test.ts "does not
  * resume a re-parked goal ..." (later / same millisecond / stepped-back clock) and "resumes on a decision
  * recorded in the same millisecond AFTER the park".
@@ -169,6 +171,7 @@ export function decisionRecorded(store: LeasedGoalStore, goalId: string): boolea
     (e) =>
       e.eventType === 'review_decided' &&
       e.payload.kind === 'reject_checks' &&
+      e.payload.runUnverified === true &&
       e.seq > (park?.seq ?? 0),
   );
 }

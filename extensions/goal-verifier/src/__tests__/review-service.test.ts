@@ -362,6 +362,24 @@ describe('GoalReviewService', () => {
     expect(store.get(b.goal.id)?.status).toBe('awaiting_approval');
   });
 
+  // m2: the review row and the `review_decided` event are one transaction (store.recordReviewDecision).
+  it('rejectDraft run-unverified leaves no review row when the event cannot be written', async () => {
+    const a = goalWith(spec(STRONG));
+    vi.spyOn(store, 'appendEvent').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    await expect(
+      service().rejectDraft({
+        goalId: a.goal.id,
+        reason: 'run it',
+        runUnverified: true,
+        actor: 'U1',
+        via: 'cli',
+      }),
+    ).rejects.toThrow('disk full');
+    expect(store.listReviews(a.goal.id)).toEqual([]);
+  });
+
   it('rejectDraft records nothing when the goal is no longer parked', async () => {
     const { goal } = goalWith(spec(STRONG));
     reject.mockResolvedValue(false);

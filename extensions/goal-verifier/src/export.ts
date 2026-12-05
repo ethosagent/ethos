@@ -29,7 +29,10 @@
 //       http, HTTPS, wss, s3, postgres). Limitations (no enforcer; each leaks only what the kernel's V-ES-4
 //       would also leak): a bare query parameter with no `=` (`?sk-live123`) is kept; a query string built
 //       outside a URL (`curl --data-urlencode token=...`, a form-encoded http `body`) is not masked; the check
-//       and rubric `description`s and `goalTextRedacted` go through `redactText` only, not `maskUrlQueries`. A
+//       and rubric `description`s and `goalTextRedacted` go through `redactText` only, not `maskUrlQueries`;
+//       non-URL text shaped like `x://...?k=v` (`C://x?y=z`, a regex argument) is masked too (fail-closed;
+//       pinned by "C://x?y=z" in export-round1.test.ts), while a scheme glued to a word or underscore
+//       (`x_s3://h?k=v`) is not matched, because the scheme must start at a word boundary. A
 //       redacted `executable` no longer re-hashes to `lockSha256`: the hash names the lock, it does not
 //       authenticate the export.
 //   - only attempts verified under this lock ........ `verdict.lockSha256 === lock.payloadSha256`; same file, "M4".
@@ -123,7 +126,9 @@ function rubricStatus(s: string | undefined): RubricStatus {
 /** A description is drafted from the goal text, so it can echo a secret or an email. */
 const redactText = (s: string): string => redactPii(redactString(s));
 
-const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>`]+/gi;
+// The scheme is bounded (RFC 3986 schemes in use are far shorter): an unbounded `[a-z0-9+.-]*` rescans a long
+// run like `a-a-a-` from every word boundary, which is quadratic. Pinned by export-round1.test.ts "I-R1".
+const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"<>`]+/gi;
 
 /**
  * Every query value of every `scheme://` URL in `s` (http, wss, s3, postgres, any case) becomes `[REDACTED:query]`; keys, the path and the fragment stay.
