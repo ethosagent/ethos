@@ -49,7 +49,7 @@ function NoRunsYet() {
       image={Empty.PRESENTED_IMAGE_SIMPLE}
       description={
         <span>
-          No scheduled eval runs yet. Turn on nightly or weekly runs in{' '}
+          No scheduled eval runs yet. Turn on nightly, weekly or monthly runs in{' '}
           <Link to={SETTINGS_PATH}>Settings → Automation → Eval suite</Link>.
         </span>
       }

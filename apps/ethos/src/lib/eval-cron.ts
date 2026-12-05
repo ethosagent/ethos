@@ -103,7 +103,7 @@ export async function runScheduledEval(
   if (kind === 'monthly') {
     return {
       output: renderRunMarkdown(summary, []),
-      delivery: channelText(job, config, summary, [], deps),
+      delivery: channelText(job, config, summary, [], deps, false),
     };
   }
   // The run is finished and paid for: an unreadable alert row must not lose its report.
@@ -152,6 +152,7 @@ function channelText(
   summary: RunSummary,
   alerts: readonly AlertRow[],
   deps: EvalCronDeps,
+  compared = true,
 ): string {
   const notice = renderRunNotice(job, summary);
   const alert =
@@ -159,7 +160,9 @@ function channelText(
       ? renderAlertMessage({ job, summary, alerts, reportRef: deps.reportRef(job) })
       : null;
   if (notice === null && alert === null) {
-    return resolveEvalSuite(config).alert.onClean ? renderCleanSummary(job, summary) : '';
+    return resolveEvalSuite(config).alert.onClean
+      ? renderCleanSummary(job, summary, { compared })
+      : '';
   }
   return joinParts([notice, alert]);
 }

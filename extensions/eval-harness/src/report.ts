@@ -537,9 +537,22 @@ export function renderRunNotice(job: string, summary: RunSummary): string | null
   return capped(lines.join('\n'));
 }
 
-/** The opt-in channel text for a clean, valid run (U3, `alert.onClean`): pass@1 and CI per suite. */
-export function renderCleanSummary(job: string, summary: RunSummary): string {
-  const lines = [`${job} clean (run ${summary.runId}): no regression`];
+/**
+ * The opt-in channel text for a clean, valid run (U3, `alert.onClean`): pass@1 and CI per suite.
+ * `compared: false` (the monthly public run, plan 02b D11, which is never compared to a
+ * baseline) must not claim "no regression": it says the run was scored only. Pinned by
+ * `apps/ethos/src/__tests__/eval-cron.test.ts`.
+ */
+export function renderCleanSummary(
+  job: string,
+  summary: RunSummary,
+  opts: { compared?: boolean } = {},
+): string {
+  const lines = [
+    opts.compared === false
+      ? `${job} scored (run ${summary.runId}): not compared, monthly runs never alert`
+      : `${job} clean (run ${summary.runId}): no regression`,
+  ];
   for (const s of headlines(summary.perSuite)) {
     lines.push(`${s.suiteId}: pass@1 ${pct(s.pass1)} (95% CI ${ciRange(s.ci95)})`);
   }

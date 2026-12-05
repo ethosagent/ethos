@@ -72,6 +72,8 @@ function seedV1(): string {
   );
   run.run('run-a', 'weekly', 100, 200);
   run.run('run-b', 'cli', 300, 400);
+  // A gap in the rowids: a migration that re-numbers them would be caught.
+  db.exec("UPDATE eval_runs SET rowid = 10 WHERE run_id = 'run-b'");
   const att = db.prepare(
     `INSERT INTO eval_attempts (attempt_id, run_id, suite_id, task_id, split, source, attempt,
        outcome, score, input_tokens, output_tokens, cost_usd, latency_ms, tool_calls,
@@ -108,6 +110,7 @@ describe('eval-store migration v2 (monthly trigger)', () => {
   it('migrates a v1 db with runs and attempts, rows and foreign keys intact', () => {
     const path = seedV1();
     const before = inspect(path, (db) => ({
+      rowids: db.prepare('SELECT rowid AS rid, run_id FROM eval_runs ORDER BY run_id').all(),
       runs: db.prepare('SELECT * FROM eval_runs ORDER BY run_id').all(),
       attempts: db.prepare('SELECT * FROM eval_attempts ORDER BY attempt_id').all(),
     }));
@@ -117,6 +120,10 @@ describe('eval-store migration v2 (monthly trigger)', () => {
     inspect(path, (db) => {
       expect(userVersion(db)).toBe(2);
       expect(db.prepare('SELECT * FROM eval_runs ORDER BY run_id').all()).toEqual(before.runs);
+      // Trend and latestRun tie-break on rowid, so the migration keeps it.
+      expect(
+        db.prepare('SELECT rowid AS rid, run_id FROM eval_runs ORDER BY run_id').all(),
+      ).toEqual(before.rowids);
       expect(db.prepare('SELECT * FROM eval_attempts ORDER BY attempt_id').all()).toEqual(
         before.attempts,
       );

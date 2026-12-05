@@ -332,7 +332,7 @@ describe('runScheduledEval — monthly (plan 02b D11)', () => {
     expect(deps.alertReads).toEqual([]);
   });
 
-  it('a clean run delivers the summary only with alert.onClean', async () => {
+  it('a clean run delivers a scored (not clean) summary only with alert.onClean', async () => {
     const off = await runScheduledEval('monthly', makeConfig(), stubDeps(MONDAY));
     expect(off.delivery).toBe('');
     const on = await runScheduledEval(
@@ -340,7 +340,9 @@ describe('runScheduledEval — monthly (plan 02b D11)', () => {
       makeConfig({ evalSuite: { alert: { onClean: true } } }),
       stubDeps(MONDAY),
     );
-    expect(on.delivery).toMatch(new RegExp(`^${JOB} clean \\(run run-7\\)`));
+    // Never "no regression": a monthly run is not compared to anything (rule 12).
+    expect(on.delivery).toBe(`${JOB} scored (run run-7): not compared, monthly runs never alert`);
+    expect(on.delivery).not.toMatch(/no regression/);
   });
 
   // A refused pre-flight (allowDockerSocket false, Linux, a placeholder harness

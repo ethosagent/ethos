@@ -262,6 +262,16 @@ describe('renderCleanSummary', () => {
       ].join('\n'),
     );
   });
+
+  it('compared: false says scored, not clean, and keeps pass@1 and the CI', () => {
+    expect(renderCleanSummary('eval-public', summary(), { compared: false })).toBe(
+      [
+        'eval-public scored (run run-1): not compared, monthly runs never alert',
+        'engineer: pass@1 72.5% (95% CI 65.0–80.0%)',
+        'reviewer: pass@1 50.0% (95% CI 40.0–60.0%)',
+      ].join('\n'),
+    );
+  });
 });
 
 describe('alertChangedFields', () => {

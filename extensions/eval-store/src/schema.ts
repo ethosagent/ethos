@@ -85,15 +85,17 @@ export const SCHEMA = `
  * clears the violations the DROP's implicit DELETE counted (a DROP then RENAME
  * would leave them standing). A rename of the old table is not used, because it
  * would rewrite the child FK to point at the old name. Pinned by
- * `__tests__/migration-v2.test.ts` (rows intact, `foreign_key_check` empty).
+ * `__tests__/migration-v2.test.ts` (rows and rowids intact, `foreign_key_check` empty;
+ * `trend` and `latestRun` tie-break on rowid).
  */
 function migrateToV2(db: Database.Database): void {
   db.pragma('defer_foreign_keys = ON');
   db.exec(`
-    CREATE TEMP TABLE eval_runs_old AS SELECT * FROM eval_runs;
+    CREATE TEMP TABLE eval_runs_old AS SELECT rowid AS rid, * FROM eval_runs;
     DROP TABLE eval_runs;
     ${evalRunsDdl('eval_runs', '')}
-    INSERT INTO eval_runs SELECT * FROM eval_runs_old;
+    INSERT INTO eval_runs (rowid, run_id, trigger, status, spec_json, fingerprint_json, fingerprint_key, budget_usd, spent_usd, grader_cost_usd, planned_attempts, started_at, finished_at, summary_json)
+    SELECT rid, run_id, trigger, status, spec_json, fingerprint_json, fingerprint_key, budget_usd, spent_usd, grader_cost_usd, planned_attempts, started_at, finished_at, summary_json FROM eval_runs_old;
     DROP TABLE eval_runs_old;
   `);
 }
