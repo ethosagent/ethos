@@ -58,6 +58,15 @@ export function imageRefError(value: string): string | null {
   return 'Must be digest-pinned: <image>@sha256:<64 hex digits>. Get the digest with `docker buildx imagetools inspect <image>`.';
 }
 
+/** Why a small-goal budget cannot be saved: the writer would serialize it in exponent form (1e-7), which the loader refuses. */
+export function usdError(value: number | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  if (value < 0) return 'Must be zero or more.';
+  return /^\d+(\.\d+)?$/.test(String(value))
+    ? null
+    : 'Use a plain decimal amount (at most a few decimal places, no exponent form).';
+}
+
 function lines(text: string): string[] {
   return text
     .split('\n')

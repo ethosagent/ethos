@@ -17,6 +17,7 @@ import {
   pruneState,
   switchOffNotice,
   togglePersonalityInVerifierList,
+  usdError,
   VERIFIER_RESTART_NOTICE,
   verifierRiskWarnings,
   verifierSwitchView,
@@ -246,6 +247,17 @@ describe('form edges', () => {
     expect(keyValueLinesError('images', 'postgres=')).not.toBeNull();
     expect(buildGoalVerifierPatch(values).channelApprovers).toEqual({ slack: [] });
   });
+  // F4: the budget field shows the refusal itself instead of a failed Save.
+  it('usdError flags only what the writer would serialize in exponent form', () => {
+    expect(usdError(0.12345)).toBeNull();
+    expect(usdError(2_000_000)).toBeNull();
+    expect(usdError(null)).toBeNull();
+    expect(usdError(1e-7)).toMatch(/plain decimal/);
+    expect(usdError(1e21)).toMatch(/plain decimal/);
+    expect(usdError(-1)).toMatch(/zero or more/);
+    expect(paneSource).toMatch(/'smallGoalUsd'\]\} rules=\{\[usdRule\]\}/);
+  });
+
   it('the retention age is bounded where prune is (36500)', () => {
     expect(paneSource).toMatch(
       /evidenceRetentionDays'\]\} style=\{NONE\}>\s*<InputNumber min=\{1\} max=\{36_500\}/,

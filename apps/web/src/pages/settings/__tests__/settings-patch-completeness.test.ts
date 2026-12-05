@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { buildConfigPatch, type SettingsRows } from '../lib/build-config-patch';
 import type { RetentionSubkey } from '../lib/config-types';
 import type { FormShape } from '../lib/form-shape';
+import { goalVerifierFormValues } from '../lib/verifier-form';
+import { configGetFixture } from './config-get-fixture';
 
 // T2 — plan/phases/settings-navigation.md §5 and §10.
 //
@@ -321,6 +323,36 @@ describe('buildConfigPatch', () => {
       autoApprove: null,
     });
     expect(Object.keys(patch.goalVerifier ?? {})).not.toContain('personalities');
+  });
+
+  // F4: the goalVerifier block is sent only when it changed. A stored value the loader accepts but the wire
+  // refuses (here 1e-7, which serializes in exponent form) must not turn every other Save into a 400.
+  describe('goalVerifier is sent only when that block is dirty', () => {
+    const saved = () => {
+      const c = configGetFixture();
+      c.goalVerifier = { ...c.goalVerifier, smallGoalUsd: 1e-7 };
+      return c;
+    };
+    const run = (values: FormShape) => {
+      const result = buildConfigPatch(values, rows(), saved());
+      if (!result.ok) throw new Error(result.error);
+      return result.patch as Record<string, unknown>;
+    };
+
+    it('an untouched block (even one the wire would refuse) is left out of the patch', () => {
+      const values = store();
+      values.goalVerifier = goalVerifierFormValues(saved().goalVerifier);
+      values.skin = 'other';
+      const patch = run(values);
+      expect('goalVerifier' in patch).toBe(false);
+      expect(patch.skin).toBe('other');
+    });
+
+    it('an edit in the block sends the whole block', () => {
+      const values = store();
+      values.goalVerifier = { ...goalVerifierFormValues(saved().goalVerifier), mode: 'required' };
+      expect(run(values).goalVerifier).toMatchObject({ mode: 'required' });
+    });
   });
 
   it('skips a key the store does not carry — it does NOT clear it', () => {

@@ -54,7 +54,7 @@ describe('ConfigService goals.verifier.*', () => {
 
   // Rule 12: what enforces "the wire schema never admits a value the loader refuses". Each case is one boundary:
   // `patch` through the wire schema and the real writer (config.update), `line` through the loader's own parser.
-  // `stricter` marks a bound the wire deliberately tightens (the loader would accept `line`).
+  // `stricter` marks a bound the wire deliberately tightens (the loader would accept `line`); none today.
   const L = 'goals.verifier.';
   const BOUNDARIES: Array<{
     name: string;
@@ -94,17 +94,21 @@ describe('ConfigService goals.verifier.*', () => {
     { name: 'usd 1e21', patch: { smallGoalUsd: 1e21 }, line: 'smallGoalUsd: 1e+21' },
     { name: 'usd NaN', patch: { smallGoalUsd: Number.NaN }, line: 'smallGoalUsd: NaN' },
     { name: 'usd Infinity', patch: { smallGoalUsd: Infinity }, line: 'smallGoalUsd: Infinity' },
+    // F4 minor: a hand-written value the loader accepts must not be refused by the wire, or one such value
+    // blocks every Settings Save. Only what the writer would serialize in exponent form stays refused.
+    { name: 'usd 1e6+1', patch: { smallGoalUsd: 1_000_001 }, line: 'smallGoalUsd: 1000001' },
+    { name: 'usd 2e6', patch: { smallGoalUsd: 2_000_000 }, line: 'smallGoalUsd: 2000000' },
+    { name: 'usd 5 decimals', patch: { smallGoalUsd: 0.00001 }, line: 'smallGoalUsd: 0.00001' },
+    { name: 'usd 0.12345', patch: { smallGoalUsd: 0.12345 }, line: 'smallGoalUsd: 0.12345' },
     {
-      name: 'usd 1e6+1',
-      patch: { smallGoalUsd: 1_000_001 },
-      line: 'smallGoalUsd: 1000001',
-      stricter: true,
+      name: 'retention 40000',
+      patch: { evidenceRetentionDays: 40_000 },
+      line: 'evidenceRetentionDays: 40000',
     },
     {
-      name: 'usd 5 decimals',
-      patch: { smallGoalUsd: 0.00001 },
-      line: 'smallGoalUsd: 0.00001',
-      stricter: true,
+      name: 'approver with an inner space',
+      patch: { channelApprovers: { slack: ['U 1'] } },
+      line: 'channelApprovers.slack: U 1',
     },
     { name: 'personality ok', patch: { personalities: ['a-b_1'] }, line: 'personalities: a-b_1' },
     { name: 'personality dash', patch: { personalities: ['-x'] }, line: 'personalities: -x' },
@@ -176,8 +180,20 @@ describe('ConfigService goals.verifier.*', () => {
     }
   });
 
+  // F4 X12: a stored value the loader refuses is repaired by clearing exactly that key (`cleared` in
+  // setSettingsBlocks), and by nothing else.
+  it('clearing a stored bad key repairs it; saving another key still refuses', async () => {
+    await storage.write(join(DATA, 'config.yaml'), `${BASE}${L}smallGoalUsd: 1e-7\n`);
+    await expect(service.update({ goalVerifier: { mode: 'optional' } })).rejects.toMatchObject({
+      code: 'CONFIG_INVALID',
+    });
+    await service.update({ goalVerifier: { smallGoalUsd: null } });
+    expect(await yaml()).not.toContain('smallGoalUsd');
+    await expect(service.get()).resolves.toBeDefined();
+  });
+
   it('approver ids cannot hide a second approver or whitespace', () => {
-    for (const id of ['U1,U2', 'U 1', ' U1', 'U1\n']) {
+    for (const id of ['U1,U2', ' U1', 'U1\n', '']) {
       expect(
         GoalVerifierConfigPatchSchema.safeParse({ channelApprovers: { slack: [id] } }).success,
       ).toBe(false);

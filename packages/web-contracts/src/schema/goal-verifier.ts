@@ -110,16 +110,24 @@ const imageRef = z
   .string()
   .regex(IMAGE_REF, 'a digest-pinned image: <image>@sha256:<64 hex digits>');
 /**
- * A dollar amount the loader's `^\d+(\.\d+)?$` reads back: up to 4 decimals and below 1e6, so `String(n)` is
- * never exponent notation (JS switches at 1e-7 and 1e21).
+ * A dollar amount the loader's `^\d+(\.\d+)?$` reads back. The loader has no upper bound or precision limit, so
+ * neither has the wire; the one thing it refuses is a number whose `String(n)` is exponent notation (JS switches at
+ * 1e-7 and 1e21), because that is what the writer would serialize.
  */
 const usd = z
   .number()
   .min(0)
-  .max(1_000_000)
-  .refine((n) => Number(n.toFixed(4)) === n, 'at most 4 decimal places');
-/** One approver id: the loader splits the value on `,` and trims, so a comma or whitespace would change the list. */
-const APPROVER_ID = /^[^\s,]+$/;
+  .refine((n) => /^\d+(\.\d+)?$/.test(String(n)), 'a plain decimal number (no exponent form)');
+/**
+ * One approver id: the loader splits the value on `,` and trims, so a comma, or whitespace at either end, would
+ * change the list. Inner whitespace is a legal id (`U 1`).
+ */
+const approverId = z
+  .string()
+  .refine(
+    (s) => s.length > 0 && s === s.trim() && !s.includes(','),
+    'an id without commas or edge whitespace',
+  );
 const idList = (re: RegExp) => z.array(z.string().regex(re)).nullable().optional();
 
 /** Per-field merge; null clears one key so its default applies again. A record entry set to null is removed. */
@@ -144,10 +152,9 @@ export const GoalVerifierConfigPatchSchema = z
       .optional(),
     families: z.record(z.string().regex(ALIAS), z.string().regex(FAMILY).nullable()).optional(),
     channelApprovers: z
-      .record(z.string().regex(PLATFORM), z.array(z.string().regex(APPROVER_ID)).nullable())
+      .record(z.string().regex(PLATFORM), z.array(approverId).nullable())
       .optional(),
-    // 36500 = what `goals.evidence.prune` accepts, so a retention above it could never be the prune default.
-    evidenceRetentionDays: int(1, 36_500),
+    evidenceRetentionDays: int(1),
     limits: z
       .object({
         listingBytes: int(1),

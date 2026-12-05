@@ -20,6 +20,7 @@ import {
   pruneControls,
   prunePreviewLines,
   pruneState,
+  usdError,
   VERIFIER_RESTART_NOTICE,
   verifierRiskWarnings,
 } from '../lib/verifier-form';
@@ -35,6 +36,12 @@ const lineRule = (group: Group) => ({
     return why === null ? Promise.resolve() : Promise.reject(new Error(why));
   },
 });
+const usdRule = {
+  validator: (_: unknown, value: number | null | undefined) => {
+    const why = usdError(value);
+    return why === null ? Promise.resolve() : Promise.reject(new Error(why));
+  },
+};
 const imageRule = {
   validator: (_: unknown, value: string | undefined) => {
     const why = imageRefError(value ?? '');
@@ -203,7 +210,7 @@ export function VerifierSection() {
         formName="goalVerifier.smallGoalUsd"
         help="In optional mode, a goal with one attempt and a cost ceiling at or below this many US dollars runs unverified (default 0.50). Required mode verifies it anyway."
       >
-        <Form.Item name={['goalVerifier', 'smallGoalUsd']} style={NONE}>
+        <Form.Item name={['goalVerifier', 'smallGoalUsd']} rules={[usdRule]} style={NONE}>
           <InputNumber min={0} step={0.1} prefix="$" style={WIDE} />
         </Form.Item>
       </SettingRow>
