@@ -1042,6 +1042,7 @@
       "LoadedBank": "type",
       "LoadedTask": "type",
       "NewRunRow": "type",
+      "PLACEHOLDER_DIGEST": "value",
       "PairedComparison": "type",
       "ParsedDesktopTask": "type",
       "PersonalitySnapshot": "type",
@@ -1180,7 +1181,8 @@
       "taskSetHash": "value",
       "toolCalledScorer": "value",
       "trainingRows": "value",
-      "validateSuite": "value"
+      "validateSuite": "value",
+      "workspaceGradedChecker": "value"
     }
   },
   "@ethosagent/eval-store": {
