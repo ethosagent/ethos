@@ -13,6 +13,7 @@ import {
   SWEBENCH_CONTAINER_WORKDIR,
   SWEBENCH_NO_RESULTS_DETAIL,
   SWEBENCH_RUN_EVALUATION_LOG_DIR,
+  type SwebenchWorkspaceDocker,
   swebenchPerInstanceLogDir,
   swebenchVerifiedAdapter,
 } from '../adapters/swebench';
@@ -231,91 +232,80 @@ describe('swebenchVerifiedAdapter', () => {
     expect(results.get('astropy__astropy-12907')?.detail).toBe('not in run report');
   });
 
-  it('extractSwebenchWorkspaceFromImage runs docker create, docker cp, then docker rm', async () => {
-    const argvLog: string[][] = [];
-    await extractSwebenchWorkspaceFromImage({
-      exec: async (args) => {
-        argvLog.push(args);
-        if (args[0] === 'docker' && args[1] === 'create') {
-          return { exitCode: 0, stdout: 'container-abc123\n' };
-        }
-        return { exitCode: 0, stdout: '' };
+  function fakeDocker(
+    log: string[],
+    over: {
+      create?: number;
+      cp?: number | 'throw';
+      rm?: number | 'throw';
+    } = {},
+  ): SwebenchWorkspaceDocker {
+    return {
+      createContainer: async (name, image) => {
+        log.push(`create ${name} ${image}`);
+        return { exitCode: over.create ?? 0, stdout: 'container-abc123\n' };
       },
+      cpOut: async (container, src, dest) => {
+        log.push(`cp ${container}:${src} ${dest}`);
+        if (over.cp === 'throw') throw new Error('docker gone');
+        return { exitCode: over.cp ?? 0, stdout: '' };
+      },
+      removeContainer: async (container) => {
+        log.push(`rm ${container}`);
+        if (over.rm === 'throw') throw new Error('docker gone');
+        return { exitCode: over.rm ?? 0, stdout: '' };
+      },
+    };
+  }
+  const extractOpts = { image: FIXTURE_IMAGE, containerName: 'n', workspaceDir: '/w' };
+
+  it('extractSwebenchWorkspaceFromImage runs create, cp out of /testbed, then rm', async () => {
+    const log: string[] = [];
+    await extractSwebenchWorkspaceFromImage({
+      docker: fakeDocker(log),
       image: FIXTURE_IMAGE,
       containerName: 'ethos-swebench-sympy',
       workspaceDir: '/homes/run1/workspace',
     });
-
-    expect(argvLog).toHaveLength(3);
-    expect(argvLog[0]).toEqual([
-      'docker',
-      'create',
-      '--name',
-      'ethos-swebench-sympy',
-      FIXTURE_IMAGE,
+    expect(log).toEqual([
+      `create ethos-swebench-sympy ${FIXTURE_IMAGE}`,
+      `cp container-abc123:${SWEBENCH_CONTAINER_WORKDIR}/. /homes/run1/workspace`,
+      'rm container-abc123',
     ]);
-    expect(argvLog[1]?.[0]).toBe('docker');
-    expect(argvLog[1]?.[1]).toBe('cp');
-    expect(argvLog[1]?.[2]).toBe(`container-abc123:${SWEBENCH_CONTAINER_WORKDIR}/.`);
-    expect(argvLog[1]?.[3]).toBe('/homes/run1/workspace');
   });
 
   it('extractSwebenchWorkspaceFromImage removes the container even when cp fails', async () => {
-    const argvLog: string[][] = [];
-    await extractSwebenchWorkspaceFromImage({
-      exec: async (args) => {
-        argvLog.push(args);
-        if (args[1] === 'create') return { exitCode: 0, stdout: 'container-abc123\n' };
-        if (args[1] === 'cp') return { exitCode: 1, stdout: '' };
-        return { exitCode: 0, stdout: '' };
-      },
-      image: FIXTURE_IMAGE,
-      containerName: 'ethos-swebench-sympy',
-      workspaceDir: '/homes/run1/workspace',
+    const log: string[] = [];
+    const result = await extractSwebenchWorkspaceFromImage({
+      docker: fakeDocker(log, { cp: 1 }),
+      ...extractOpts,
     });
-    expect(argvLog.map((a) => a[1])).toEqual(['create', 'cp', 'rm']);
-    expect(argvLog[2]).toEqual(['docker', 'rm', '-f', 'container-abc123']);
+    expect(log.map((l) => l.split(' ')[0])).toEqual(['create', 'cp', 'rm']);
+    expect(result.cpExitCode).toBe(1);
   });
 
   it('extractSwebenchWorkspaceFromImage reports a failing docker rm instead of swallowing it', async () => {
-    const result = await extractSwebenchWorkspaceFromImage({
-      exec: async (args) => {
-        if (args[1] === 'create') return { exitCode: 0, stdout: 'cid\n' };
-        if (args[1] === 'rm') return { exitCode: 125, stdout: '' };
-        return { exitCode: 0, stdout: '' };
-      },
-      image: FIXTURE_IMAGE,
-      containerName: 'n',
-      workspaceDir: '/w',
+    const failing = await extractSwebenchWorkspaceFromImage({
+      docker: fakeDocker([], { rm: 125 }),
+      ...extractOpts,
     });
-    expect(result.rmExitCode).toBe(125);
+    expect(failing.rmExitCode).toBe(125);
     const thrown = await extractSwebenchWorkspaceFromImage({
-      exec: async (args) => {
-        if (args[1] === 'rm') throw new Error('docker gone');
-        return { exitCode: 0, stdout: 'cid\n' };
-      },
-      image: FIXTURE_IMAGE,
-      containerName: 'n',
-      workspaceDir: '/w',
+      docker: fakeDocker([], { rm: 'throw' }),
+      ...extractOpts,
     });
     expect(thrown.rmExitCode).toBe(-1);
   });
 
   it('extractSwebenchWorkspaceFromImage removes the container when cp throws', async () => {
-    const argvLog: string[][] = [];
+    const log: string[] = [];
     await expect(
       extractSwebenchWorkspaceFromImage({
-        exec: async (args) => {
-          argvLog.push(args);
-          if (args[1] === 'cp') throw new Error('docker gone');
-          return { exitCode: 0, stdout: 'cid\n' };
-        },
-        image: FIXTURE_IMAGE,
-        containerName: 'n',
-        workspaceDir: '/w',
+        docker: fakeDocker(log, { cp: 'throw' }),
+        ...extractOpts,
       }),
     ).rejects.toThrow('docker gone');
-    expect(argvLog.at(-1)).toEqual(['docker', 'rm', '-f', 'cid']);
+    expect(log.at(-1)).toBe('rm container-abc123');
   });
 
   it('adapter revision is the pinned dataset revision', () => {

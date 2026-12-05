@@ -227,15 +227,26 @@ export function swebenchPerInstanceLogDir(
   return joinPath(SWEBENCH_RUN_EVALUATION_LOG_DIR, runId, modelDir, instanceId);
 }
 
+/** Typed docker operations for workspace seeding (wiring binds `DockerSandbox`'s methods). */
+export interface SwebenchWorkspaceDocker {
+  createContainer(name: string, image: string): Promise<{ exitCode: number; stdout: string }>;
+  cpOut(
+    container: string,
+    srcPath: string,
+    hostDest: string,
+  ): Promise<{ exitCode: number; stdout: string }>;
+  removeContainer(container: string): Promise<{ exitCode: number; stdout: string }>;
+}
+
 export type ExtractSwebenchWorkspaceOpts = {
-  exec: SwebenchGradeExec;
+  docker: SwebenchWorkspaceDocker;
   image: string;
   containerName: string;
   workspaceDir: string;
 };
 
 /**
- * Seed attempt workspace from an instance image via `docker create` + `docker cp` (injected exec).
+ * Seed attempt workspace from an instance image via `docker create` + `docker cp` (injected typed docker operations).
  * The container is always `docker rm -f`'d afterwards, including when `cp` fails or throws
  * (pinned by `swebench-adapter.test.ts`); removal never masks the cp outcome, and its exit code is
  * returned as `rmExitCode` (-1 when the exec threw) so a leaked container is visible to the caller.
@@ -248,21 +259,20 @@ export async function extractSwebenchWorkspaceFromImage(
   rmExitCode: number;
   containerIdStdout: string;
 }> {
-  const create = await opts.exec(['docker', 'create', '--name', opts.containerName, opts.image]);
+  const create = await opts.docker.createContainer(opts.containerName, opts.image);
   const containerRef = create.stdout.trim().length > 0 ? create.stdout.trim() : opts.containerName;
   let cp: { exitCode: number; stdout: string };
   try {
-    cp = await opts.exec([
-      'docker',
-      'cp',
-      `${containerRef}:${SWEBENCH_CONTAINER_WORKDIR}/.`,
+    cp = await opts.docker.cpOut(
+      containerRef,
+      `${SWEBENCH_CONTAINER_WORKDIR}/.`,
       opts.workspaceDir,
-    ]);
+    );
   } catch (err) {
-    await removeContainer(opts.exec, containerRef);
+    await removeContainer(opts.docker, containerRef);
     throw err;
   }
-  const rmExitCode = await removeContainer(opts.exec, containerRef);
+  const rmExitCode = await removeContainer(opts.docker, containerRef);
   return {
     createExitCode: create.exitCode,
     cpExitCode: cp.exitCode,
@@ -271,8 +281,11 @@ export async function extractSwebenchWorkspaceFromImage(
   };
 }
 
-async function removeContainer(exec: SwebenchGradeExec, containerRef: string): Promise<number> {
-  const rm = await exec(['docker', 'rm', '-f', containerRef]).catch(() => ({ exitCode: -1 }));
+async function removeContainer(
+  docker: SwebenchWorkspaceDocker,
+  containerRef: string,
+): Promise<number> {
+  const rm = await docker.removeContainer(containerRef).catch(() => ({ exitCode: -1 }));
   return rm.exitCode;
 }
 

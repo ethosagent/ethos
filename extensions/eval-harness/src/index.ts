@@ -19,6 +19,7 @@ export {
   type SwebenchGradeExec,
   type SwebenchPrediction,
   type SwebenchRunReport,
+  type SwebenchWorkspaceDocker,
   swebenchPerInstanceLogDir,
   swebenchVerifiedAdapter,
 } from './adapters/swebench';

@@ -32,8 +32,46 @@ export interface RunOptions {
 
 const DIGEST_PINNED_IMAGE = /@sha256:[a-f0-9]{64}$/i;
 
-const CLI_SUBCOMMANDS: ReadonlySet<string> = new Set(['create', 'cp', 'rm', 'image']);
 const CLI_DEFAULT_TIMEOUT_MS = 120_000;
+const DOCKER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+const IMAGE_REF = /^[A-Za-z0-9][A-Za-z0-9_.\-/:@]*$/;
+
+export interface CliOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+/** Test seam: replaces the process spawn (constructor option only). */
+export type SpawnFn = (
+  args: string[],
+  stdin: string | undefined,
+  timeoutMs: number,
+  containerName?: string,
+  signal?: AbortSignal,
+) => Promise<ExecResult>;
+
+function assertDockerName(value: string, what: string): void {
+  if (!DOCKER_NAME.test(value)) {
+    throw new Error(`Invalid ${what}: ${JSON.stringify(value)}`);
+  }
+}
+
+function assertImageRef(value: string): void {
+  if (!IMAGE_REF.test(value)) {
+    throw new Error(`Invalid image ref: ${JSON.stringify(value)}`);
+  }
+}
+
+function assertAbsolutePath(value: string, what: string): void {
+  if (
+    !value.startsWith('/') ||
+    value.includes(':') ||
+    value.includes('\n') ||
+    value.includes('\r')
+  ) {
+    throw new Error(`Invalid ${what}: ${JSON.stringify(value)}`);
+  }
+}
 
 function assertMountHostPath(hostPath: string): void {
   if (hostPath.includes(':') || hostPath.includes('\n') || hostPath.includes('\r')) {
@@ -105,6 +143,8 @@ export function buildRunArgs(
 export class DockerSandbox {
   private _available = false;
 
+  constructor(private readonly spawnFn?: SpawnFn) {}
+
   async init(): Promise<void> {
     try {
       const result = await this.spawnRaw(['docker', 'info'], undefined, 5_000);
@@ -133,24 +173,48 @@ export class DockerSandbox {
   }
 
   /**
-   * Run one `docker <subcommand> …` CLI call (no container is started by it).
-   * `args` excludes the leading `docker`. Only `create`, `cp`, `rm` and `image`
-   * are allowed: eval workspace seeding needs them, and nothing here can then
-   * start a container with arbitrary mounts or privileges (enforced by the
-   * allowlist below; pinned by `__tests__/cli.test.ts`).
+   * Typed container-lifecycle calls for eval workspace seeding. Each builds a
+   * fixed argv here: there is no way to pass `docker` flags, mounts, `image
+   * build/load/push`, or a copy into a container. The created container gets
+   * no mounts and is never started. Enforced by the argument validators below
+   * and pinned by `__tests__/cli.test.ts` (exact argv per method, abuse
+   * refusals).
    */
-  async cli(
-    args: string[],
-    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
-  ): Promise<ExecResult> {
-    const sub = args[0];
-    if (sub === undefined || !CLI_SUBCOMMANDS.has(sub)) {
-      throw new Error(
-        `${JSON.stringify(sub ?? '')} is not an allowed docker subcommand (allowed: ${[...CLI_SUBCOMMANDS].join(', ')})`,
-      );
-    }
+  async createContainer(name: string, image: string, opts: CliOptions = {}): Promise<ExecResult> {
+    assertDockerName(name, 'container name');
+    assertImageRef(image);
     return this.spawnRaw(
-      ['docker', ...args],
+      ['docker', 'create', '--network', 'none', '--name', name, image],
+      undefined,
+      opts.timeoutMs ?? CLI_DEFAULT_TIMEOUT_MS,
+      undefined,
+      opts.signal,
+    );
+  }
+
+  /** `docker cp <container>:<srcPath> <hostDest>`: container to host only. */
+  async cpOut(
+    container: string,
+    srcPath: string,
+    hostDest: string,
+    opts: CliOptions = {},
+  ): Promise<ExecResult> {
+    assertDockerName(container, 'container');
+    assertAbsolutePath(srcPath, 'srcPath');
+    assertAbsolutePath(hostDest, 'hostDest');
+    return this.spawnRaw(
+      ['docker', 'cp', `${container}:${srcPath}`, hostDest],
+      undefined,
+      opts.timeoutMs ?? CLI_DEFAULT_TIMEOUT_MS,
+      undefined,
+      opts.signal,
+    );
+  }
+
+  async removeContainer(container: string, opts: CliOptions = {}): Promise<ExecResult> {
+    assertDockerName(container, 'container');
+    return this.spawnRaw(
+      ['docker', 'rm', '-f', container],
       undefined,
       opts.timeoutMs ?? CLI_DEFAULT_TIMEOUT_MS,
       undefined,
@@ -164,13 +228,14 @@ export class DockerSandbox {
 
   // ---------------------------------------------------------------------------
 
-  protected spawnRaw(
+  private spawnRaw(
     args: string[],
     stdin: string | undefined,
     timeoutMs: number,
     containerName?: string,
     signal?: AbortSignal,
   ): Promise<ExecResult> {
+    if (this.spawnFn) return this.spawnFn(args, stdin, timeoutMs, containerName, signal);
     const [prog, ...rest] = args;
     return new Promise((resolve, reject) => {
       // If already aborted before spawning, reject immediately.

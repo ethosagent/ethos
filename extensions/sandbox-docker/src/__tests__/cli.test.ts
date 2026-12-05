@@ -1,62 +1,92 @@
 import { describe, expect, it } from 'vitest';
-import { DockerSandbox, type ExecResult } from '../index';
+import { DockerSandbox, type ExecResult, type SpawnFn } from '../index';
 
 type SpawnCall = {
   args: string[];
   stdin: string | undefined;
   timeoutMs: number;
-  containerName: string | undefined;
-  signal: AbortSignal | undefined;
+  signal?: AbortSignal;
 };
 
-/** Records `spawnRaw` calls instead of spawning docker. */
-class RecordingSandbox extends DockerSandbox {
-  readonly calls: SpawnCall[] = [];
-  result: ExecResult = { stdout: 'ok', stderr: '', exitCode: 0 };
-
-  protected override spawnRaw(
-    args: string[],
-    stdin: string | undefined,
-    timeoutMs: number,
-    containerName?: string,
-    signal?: AbortSignal,
-  ): Promise<ExecResult> {
-    this.calls.push({ args, stdin, timeoutMs, containerName, signal });
-    return Promise.resolve(this.result);
-  }
+function recording(): { sandbox: DockerSandbox; calls: SpawnCall[] } {
+  const calls: SpawnCall[] = [];
+  const spawn: SpawnFn = async (args, stdin, timeoutMs, _name, signal) => {
+    calls.push({ args, stdin, timeoutMs, ...(signal !== undefined ? { signal } : {}) });
+    const result: ExecResult = { stdout: 'ok', stderr: '', exitCode: 0 };
+    return result;
+  };
+  return { sandbox: new DockerSandbox(spawn), calls };
 }
 
-describe('DockerSandbox.cli', () => {
-  it.each(['create', 'cp', 'rm', 'image'])('runs the allowlisted subcommand %s', async (sub) => {
-    const sandbox = new RecordingSandbox();
-    const result = await sandbox.cli([sub, 'a', 'b']);
-    expect(result).toEqual({ stdout: 'ok', stderr: '', exitCode: 0 });
-    expect(sandbox.calls[0]?.args).toEqual(['docker', sub, 'a', 'b']);
+describe('DockerSandbox typed container calls', () => {
+  it('createContainer builds a fixed argv: no mounts, no privileges, network none', async () => {
+    const { sandbox, calls } = recording();
+    await sandbox.createContainer('ethos-x', 'swebench/img@sha256:abc');
+    expect(calls[0]?.args).toEqual([
+      'docker',
+      'create',
+      '--network',
+      'none',
+      '--name',
+      'ethos-x',
+      'swebench/img@sha256:abc',
+    ]);
   });
 
-  it.each(['run', 'exec', 'kill', 'build', 'push', 'pull', 'system', '', '--privileged'])(
-    'refuses the subcommand %j without spawning',
-    async (sub) => {
-      const sandbox = new RecordingSandbox();
-      await expect(sandbox.cli([sub, 'x'])).rejects.toThrow(/not an allowed docker subcommand/);
-      expect(sandbox.calls).toHaveLength(0);
-    },
-  );
+  it('cpOut builds docker cp container:src host-dest and nothing else', async () => {
+    const { sandbox, calls } = recording();
+    await sandbox.cpOut('cid1', '/testbed/.', '/homes/w');
+    expect(calls[0]?.args).toEqual(['docker', 'cp', 'cid1:/testbed/.', '/homes/w']);
+  });
 
-  it('refuses an empty argument list', async () => {
-    const sandbox = new RecordingSandbox();
-    await expect(sandbox.cli([])).rejects.toThrow(/not an allowed docker subcommand/);
+  it('removeContainer builds docker rm -f', async () => {
+    const { sandbox, calls } = recording();
+    await sandbox.removeContainer('cid1');
+    expect(calls[0]?.args).toEqual(['docker', 'rm', '-f', 'cid1']);
+  });
+
+  it.each([
+    ['flag smuggled as the image', () => recording().sandbox.createContainer('n', '--privileged')],
+    ['flag in the image', () => recording().sandbox.createContainer('n', 'img -v /:/h')],
+    ['mount in the container name', () => recording().sandbox.createContainer('n -v /:/h', 'img')],
+    ['empty image', () => recording().sandbox.createContainer('n', '')],
+    ['flag as container name', () => recording().sandbox.createContainer('--privileged', 'img')],
+    [
+      'cp with a host-to-container destination',
+      () => recording().sandbox.cpOut('c', '/a', 'c2:/etc'),
+    ],
+    ['cp with a relative host destination', () => recording().sandbox.cpOut('c', '/a', '-r')],
+    [
+      'cp with a source naming another container',
+      () => recording().sandbox.cpOut('c', 'c2:/etc', '/d'),
+    ],
+    ['cp with a flag as container', () => recording().sandbox.cpOut('-L', '/a', '/d')],
+    ['rm with a flag', () => recording().sandbox.removeContainer('-v')],
+    ['rm with spaces', () => recording().sandbox.removeContainer('a b')],
+  ])('refuses %s without spawning', async (_label, call) => {
+    await expect(call()).rejects.toThrow(/Invalid/);
+  });
+
+  it('spawns nothing for a refused call', async () => {
+    const { sandbox, calls } = recording();
+    await expect(sandbox.createContainer('n', '--privileged')).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('exposes no generic cli entry point (image build/load/push, run, exec are unreachable)', () => {
+    const sandbox = new DockerSandbox();
+    expect('cli' in sandbox).toBe(false);
   });
 
   it('passes the timeout and abort signal through, with a default timeout', async () => {
-    const sandbox = new RecordingSandbox();
+    const { sandbox, calls } = recording();
     const controller = new AbortController();
-    await sandbox.cli(['cp', 'a', 'b'], { timeoutMs: 1234, signal: controller.signal });
-    await sandbox.cli(['rm', '-f', 'x']);
-    expect(sandbox.calls[0]?.timeoutMs).toBe(1234);
-    expect(sandbox.calls[0]?.signal).toBe(controller.signal);
-    expect(sandbox.calls[0]?.stdin).toBeUndefined();
-    expect(sandbox.calls[1]?.timeoutMs).toBe(120_000);
-    expect(sandbox.calls[1]?.signal).toBeUndefined();
+    await sandbox.cpOut('c', '/a', '/d', { timeoutMs: 1234, signal: controller.signal });
+    await sandbox.removeContainer('c');
+    expect(calls[0]?.timeoutMs).toBe(1234);
+    expect(calls[0]?.signal).toBe(controller.signal);
+    expect(calls[0]?.stdin).toBeUndefined();
+    expect(calls[1]?.timeoutMs).toBe(120_000);
+    expect(calls[1]?.signal).toBeUndefined();
   });
 });

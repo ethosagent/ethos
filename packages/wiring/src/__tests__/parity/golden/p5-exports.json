@@ -1112,6 +1112,7 @@
       "SwebenchGradeExec": "type",
       "SwebenchPrediction": "type",
       "SwebenchRunReport": "type",
+      "SwebenchWorkspaceDocker": "type",
       "TaskGateResult": "type",
       "TaskLoadError": "type",
       "TaskMetrics": "type",
@@ -4132,10 +4133,12 @@
   "@ethosagent/sandbox-docker": {
     "entry": "extensions/sandbox-docker/src/index.ts",
     "exports": {
+      "CliOptions": "type",
       "DockerSandbox": "value",
       "ExecResult": "type",
       "RunOptions": "type",
       "SandboxMount": "type",
+      "SpawnFn": "type",
       "buildRunArgs": "value"
     }
   },
