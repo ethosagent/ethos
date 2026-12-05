@@ -36,4 +36,42 @@ describe('GoalRunner.resume - attempt_start', () => {
     await runner.shutdown();
     store.close();
   });
+
+  // The guard keys on the EVENT: a crash between saveAttempt and appendEvent leaves a row with no
+  // attempt_start, and the resume must record it (ExecutionGraph draws no ATTEMPT node otherwise).
+  it('records the attempt_start a crash between saveAttempt and appendEvent lost', async () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'g',
+    });
+    store.saveAttempt({
+      goalId: goal.id,
+      n: 1,
+      sessionKey: `goal:${goal.id}:attempt-1`,
+      outputMd: null,
+      artifacts: null,
+      verdict: null,
+      strategyUsed: 'first',
+      costUsd: null,
+      traceId: null,
+      startedAt: Date.now(),
+      completedAt: null,
+    });
+    store.updateStatus(goal.id, 'failed');
+    const runAttempt = async function* (): AsyncGenerator<AgentEvent> {
+      yield { type: 'done', text: 'ok', turnCount: 1 };
+    };
+    const runner = new GoalRunner({ store, runAttempt, judgeCheck: passJudge });
+    expect(await runner.resume(goal.id)).toBe(true);
+    await runner.whenIdle();
+    const starts = store.getEvents(goal.id).filter((e) => e.eventType === 'attempt_start');
+    expect(starts).toHaveLength(1);
+    expect(starts[0]?.payload.attemptN).toBe(1);
+    await runner.shutdown();
+    store.close();
+  });
 });

@@ -21,8 +21,8 @@ import { type GoalsBackend, GoalsService } from '../../services/goals.service';
  * The web face of the ONE review service wiring composed on the loop (`LoopGoals`: `review`, `verification`,
  * `dockerAvailable`, `composed`). It builds no review service, store or sandbox. With the verifier off wiring
  * composes `history` instead (P29): the face still serves evidence and reopen for past goals, and every
- * decision is refused by that review service. Undefined only when the goal store itself is absent, so
- * `goals.checks.*` answer NOT_CONFIGURED. `alreadyPassing` is not supplied: nothing runs the checks before
+ * decision is refused by that review service. Undefined when the goal store is absent, or when the backend
+ * carries neither the full review fields nor `history`; `goals.checks.*` then answer NOT_CONFIGURED. `alreadyPassing` is not supplied: nothing runs the checks before
  * attempt 1 (packages/wiring/src/goal-verification.ts, limitations).
  * Pinned by __tests__/wire-goals.test.ts "reviewFace".
  */

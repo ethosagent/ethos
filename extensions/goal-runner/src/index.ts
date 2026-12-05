@@ -572,6 +572,7 @@ export class GoalRunner {
     const fresh = this.store.get(goal.id);
     if (!fresh) return false;
     this.activeRuns.set(goal.id, controller);
+    // Limitation (no enforcer): the note is in memory until attempt n+1 stores it; a crash loses it (review row keeps it).
     this.activeRunState.set(goal.id, {
       getPartial: () => '',
       queuedSteers: note.trim() ? [`[REVIEWER NOTE] ${note.trim()}`] : [],
@@ -765,10 +766,14 @@ export class GoalRunner {
       });
     }
 
-    // run_start is emitted once by startGoal; every attempt, the first included, opens with attempt_start
-    // (pinned by __tests__/execution.test.ts: attempt_start for attempts 1 and 2). A resume re-enters an
-    // attempt that already opened, so it records no second one (__tests__/resume-attempt-start.test.ts).
-    if (!existing) {
+    // run_start is emitted once by startGoal; every attempt opens with attempt_start (execution.test.ts). A resume
+    // re-enters an opened attempt and records no second one (resume-attempt-start.test.ts). The guard keys on the
+    // EVENT, not the row, so a crash between the two writes still gets its attempt_start. A question asked before
+    // the crash stays pending across the resume until the attempt ends (ask.test.ts "a resume records no boundary").
+    const opened = this.store
+      .getEvents(goal.id)
+      .some((e) => e.eventType === 'attempt_start' && e.payload.attemptN === n);
+    if (!opened) {
       this.store.appendEvent(goal.id, 'attempt_start', {
         attemptN: n,
         sessionKey,

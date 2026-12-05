@@ -19,6 +19,9 @@ import type { LeasedGoalStore } from './config';
 //   - a store that cannot decide is not "already decided" ... `finishReview` answers 'unsupported' (not null) when
 //       the store lacks `ReviewTransitions`, so the service can report a configuration fault; pinned by
 //       "a store without the review transitions answers unsupported".
+//
+// Limitation (no enforcer): a retry's `[REVIEWER NOTE]` is queued in memory until attempt n+1's session stores
+// it; a crash in between loses it (the note stays in the review row and the `review_decided` payload).
 
 export type ReviewDecisionKind = 'accept' | 'reject' | 'exhaust';
 

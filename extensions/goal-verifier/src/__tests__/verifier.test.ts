@@ -328,7 +328,7 @@ describe('createGoalVerifier', () => {
         },
       );
 
-      it('I-C a genuine report over the 1 MiB cap is unverifiable, not a worker fail', async () => {
+      it('I-C a genuine report over the report cap (`limits.junitBytes`) is unverifiable, not a worker fail', async () => {
         sandbox.results.set('t1', runResult({ junit: null, junitCause: 'limit', exitCode: 0 }));
         const goal = await baselined(spec([TEST]));
         const r = await verifyOnce(goal);

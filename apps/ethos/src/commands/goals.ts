@@ -74,7 +74,7 @@ function hostNote(d: GoalsCommandDeps): string {
   if (!d.hostRunning) return '';
   return d.hostRunning()
     ? 'It will run on the running Ethos host.'
-    : 'No Ethos host is running: start `ethos serve` (or `ethos gateway start`) and the goal will start.';
+    : 'No gateway host lock found. If `ethos serve` is not running either, start one and the goal will start.';
 }
 
 function flagValue(args: readonly string[], flag: string): string | undefined {

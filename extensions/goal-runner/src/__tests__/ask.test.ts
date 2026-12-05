@@ -77,6 +77,14 @@ describe('pendingQuestion expires at attempt end', () => {
     expect(pendingQuestion([...queued, ev('complete_rejected', {})])).toBeNull();
   });
 
+  it('a resume records no boundary: a question asked before the crash stays pending until the attempt ends', () => {
+    // GoalRunner.resume re-enters the same attempt and appends no second attempt_start (resume-attempt-start.test.ts);
+    // the resumed session still has the question in its history, so it is not expired by the resume.
+    const events = [ev('run_start', {}), ev('attempt_start', { attemptN: 1 }), question('q_9')];
+    expect(pendingQuestion(events)).toBe('q_9');
+    expect(pendingQuestion([...events, ev('complete_rejected', {})])).toBeNull();
+  });
+
   it('an expired question no longer blocks askGoal', () => {
     const events = [ev('run_start', {}), question('q_7'), ev('attempt_start', { attemptN: 2 })];
     const r = askGoal(

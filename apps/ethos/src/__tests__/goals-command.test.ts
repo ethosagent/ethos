@@ -301,7 +301,7 @@ describe('ethos goals approve exit codes', () => {
 
     const absent = approve(['--ack-weak'], { hostRunning: () => false });
     expect(await absent.run()).toBe(0);
-    expect(absent.lines.join('\n')).toContain('No Ethos host is running');
+    expect(absent.lines.join('\n')).toContain('No gateway host lock found');
     expect(absent.lines.join('\n')).toContain('ethos serve');
   });
 
