@@ -55,8 +55,6 @@ describe('GoalReviewService.decideReview', () => {
       store,
       runner: {
         rejectAwaitingApproval: vi.fn(),
-        resume: vi.fn(),
-        steer: vi.fn(),
         finishReview: finish as never,
       },
       evidence,
@@ -251,8 +249,6 @@ describe('GoalReviewService.markReviewStarted', () => {
       store,
       runner: {
         rejectAwaitingApproval: vi.fn(),
-        resume: vi.fn(),
-        steer: vi.fn(),
         finishReview: vi.fn(),
       },
       evidence: new EvidenceStore({

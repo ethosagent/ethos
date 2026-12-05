@@ -307,12 +307,29 @@ describe('export fix round 1', () => {
     });
 
     // I-R1: the any-scheme regex was quadratic on a long run of scheme characters with no "://".
+    // The input is big enough that a quadratic scan (200k starts x up to 200k steps) takes many seconds, and
+    // the bound is generous enough that a loaded CI box does not trip a linear one (a few ms here).
     it.each(['a-', 'a.', 'a+'])('I-R1: a long %s run is masked in linear time', (unit) => {
-      const run = unit.repeat(50_000);
+      const run = unit.repeat(100_000);
       const t0 = performance.now();
       const e = exec({ id: 'c1', description: 'd', kind: 'command', run } as ExecutableCheck);
-      expect(performance.now() - t0).toBeLessThan(500);
+      expect(performance.now() - t0).toBeLessThan(3000);
       expect(e).toMatchObject({ run });
+    });
+
+    // m7: the scheme bound (export.ts header): a 33-character scheme is not matched (fail-open), a 32-character one is.
+    it('m7: a scheme of 33 characters keeps its query; 32 is masked', () => {
+      const run = (scheme: string) =>
+        exec({
+          id: 'c1',
+          description: 'd',
+          kind: 'command',
+          run: `curl ${scheme}://h?k=v`,
+        } as ExecutableCheck);
+      const s32 = `a${'b'.repeat(31)}`;
+      const s33 = `a${'b'.repeat(32)}`;
+      expect(run(s32)).toMatchObject({ run: `curl ${s32}://h?k=${masked}` });
+      expect(run(s33)).toMatchObject({ run: `curl ${s33}://h?k=v` });
     });
 
     it('text that merely contains "://" without a scheme before it is left alone', () => {

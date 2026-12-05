@@ -315,10 +315,10 @@ describe('GoalReviewService', () => {
 
     it('autoLock: a cancel that lands after the re-check is refused inside the lock transaction', async () => {
       const { goal } = goalWith(spec(STRONG), 'creator', 'running');
-      const real = store.lockChecks.bind(store);
-      vi.spyOn(store, 'lockChecks').mockImplementation((lock, opts) => {
+      const real = store.lockChecksWithDecision.bind(store);
+      vi.spyOn(store, 'lockChecksWithDecision').mockImplementation((lock, opts, r, payload) => {
         store.updateStatus(goal.id, 'cancelled');
-        return real(lock, opts);
+        return real(lock, opts, r, payload);
       });
       await expect(service().autoLock(goal.id)).rejects.toMatchObject({ code: 'bad_state' });
       expect(store.getLock(goal.id)).toBeNull();

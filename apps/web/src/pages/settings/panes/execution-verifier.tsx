@@ -17,6 +17,7 @@ import {
   afterPrune,
   imageRefError,
   keyValueLinesError,
+  pruneAgeError,
   pruneControls,
   prunePreviewLines,
   pruneState,
@@ -110,6 +111,7 @@ export function EvidencePrune() {
     preview: preview ? { days: preview.olderThanDays } : null,
   });
   const controls = pruneControls(state, prune.isPending);
+  const ageError = pruneAgeError(age);
   const run = (dryRun: boolean) => {
     if (age === null) return;
     prune.mutate(
@@ -161,6 +163,11 @@ export function EvidencePrune() {
             </Button>
           </Popconfirm>
         </div>
+        {ageError ? (
+          <div className="settings-execution-help" role="alert">
+            {ageError}
+          </div>
+        ) : null}
         <SelfSaveMarker />
         {shown ? (
           <div className="settings-execution-help" aria-live="polite">

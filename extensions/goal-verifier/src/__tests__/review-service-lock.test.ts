@@ -104,10 +104,10 @@ describe('GoalReviewService', () => {
 
     it('a cancel that lands after the re-check is caught inside the lock transaction', async () => {
       const { goal, draft } = goalWith(spec(STRONG));
-      const real = store.lockChecks.bind(store);
-      vi.spyOn(store, 'lockChecks').mockImplementation((lock, opts) => {
+      const real = store.lockChecksWithDecision.bind(store);
+      vi.spyOn(store, 'lockChecksWithDecision').mockImplementation((lock, opts, r, payload) => {
         store.cancelAwaitingApproval(goal.id);
-        return real(lock, opts);
+        return real(lock, opts, r, payload);
       });
       await expect(service().approveDraft(approve(goal.id, draft))).rejects.toMatchObject({
         code: 'bad_state',
@@ -218,6 +218,56 @@ describe('GoalReviewService', () => {
       expect(() => service().reopen({ goalId: goal.id, reason: 'x', actor: 'U1' })).toThrowError(
         'NOT NULL constraint failed',
       );
+    });
+  });
+
+  // m1: the approve path is one transaction: lock + approve_checks row + review_decided event.
+  describe('atomic decisions', () => {
+    const failEventsOf = (type: string) => {
+      const real = store.appendEvent.bind(store);
+      vi.spyOn(store, 'appendEvent').mockImplementation((id, t, p) => {
+        if (t === type) throw new Error('disk full');
+        real(id, t, p);
+      });
+    };
+
+    it('m1: approving leaves no lock and no review row when the audit event cannot be written', async () => {
+      const { goal, draft } = goalWith(spec(STRONG));
+      failEventsOf('review_decided');
+      await expect(service().approveDraft(approve(goal.id, draft))).rejects.toThrow('disk full');
+      expect(store.getLock(goal.id)).toBeNull();
+      expect(store.listReviews(goal.id)).toEqual([]);
+      expect(store.getEvents(goal.id).some((e) => e.eventType === 'checks_locked')).toBe(false);
+    });
+
+    it('m2: reopen leaves no review row when the event cannot be written', () => {
+      const { goal } = goalWith(spec(STRONG), 'agent', 'running');
+      store.updateStatus(goal.id, 'completed', { completedAt: 1 });
+      failEventsOf('review_decided');
+      expect(() => service().reopen({ goalId: goal.id, reason: 'x', actor: 'U1' })).toThrow(
+        'disk full',
+      );
+      expect(store.listReviews(goal.id)).toEqual([]);
+    });
+
+    it('m8: run-unverified records nothing when the goal was cancelled after the parked check', async () => {
+      const { goal } = goalWith(spec(STRONG));
+      // The cancel lands between `parked()` and the write (the lock check sits between them).
+      vi.spyOn(store, 'getLock').mockImplementationOnce(() => {
+        store.updateStatus(goal.id, 'cancelled');
+        return null;
+      });
+      await expect(
+        service().rejectDraft({
+          goalId: goal.id,
+          reason: 'run it',
+          runUnverified: true,
+          actor: 'U1',
+          via: 'cli',
+        }),
+      ).rejects.toMatchObject({ code: 'bad_state' });
+      expect(store.listReviews(goal.id)).toEqual([]);
+      expect(store.getEvents(goal.id).some((e) => e.eventType === 'review_decided')).toBe(false);
     });
   });
 });

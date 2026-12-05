@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import { buildLockPayload, type CheckSandbox, sha256Hex } from '@ethosagent/goal-verifier';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import type {
@@ -83,7 +83,7 @@ export const baseConfig = (over: Partial<Cfg> = {}): Cfg => ({
 });
 
 export let dataDir: string;
-export let store: SQLiteGoalStore;
+export let store: ReviewGoalStore;
 export let storage: InMemoryStorage;
 export let llmFor: ReturnType<typeof vi.fn<(alias: string) => Promise<LLMProvider>>>;
 export const metered: Array<[unknown, string]> = [];
@@ -127,7 +127,7 @@ export const mkGoal = (text = 'make the build print ok') =>
 export function useGoalVerificationFixtures(): void {
   beforeEach(async () => {
     dataDir = await mkdtemp(join(tmpdir(), 'goal-verif-'));
-    store = new SQLiteGoalStore(':memory:');
+    store = new ReviewGoalStore(':memory:');
     storage = new InMemoryStorage();
     logs.length = 0;
     metered.length = 0;

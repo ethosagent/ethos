@@ -760,26 +760,6 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
       .run(goalId, attemptN, r.kind, r.note, r.decidedBy, r.via, Date.now());
   }
 
-  /**
-   * A person's decision on a goal: the review row and its `review_decided` event in ONE immediate
-   * transaction, so a crash leaves both or neither (the host sweep reads the event, the history reads the row).
-   * Same mechanism as `ReviewGoalStore.recordRetry`, without its status guard. Pinned by
-   * __tests__/review-store.test.ts ("SQLiteGoalStore.recordReviewDecision").
-   */
-  recordReviewDecision(
-    goalId: string,
-    attemptN: number | null,
-    r: GoalReviewRecord,
-    payload: Record<string, unknown>,
-  ): void {
-    this.db
-      .transaction(() => {
-        this.recordReview(goalId, attemptN, r);
-        this.appendEvent(goalId, 'review_decided', payload);
-      })
-      .immediate();
-  }
-
   listReviews(goalId: string): Array<GoalReviewRecord & { attemptN: number | null; at: number }> {
     const rows = this.db
       .prepare('SELECT * FROM goal_reviews WHERE goal_id = ? ORDER BY decided_at, id')

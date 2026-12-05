@@ -35,9 +35,13 @@
 //       returns it; pinned by "approving again is idempotent".
 //   - only a cancel changes a parked goal's status here ......... `GoalRunner.rejectAwaitingApproval` (one conditional
 //       UPDATE); "run unverified" is a `reject_checks` review the sweep reads.
-//   - every approval is audited before the goal runs ............ `lockDraft` writes the review row and a
-//       `review_decided` event (an auto_t0 one says it weakened approval); pinned by "approves the shown draft"
-//       and "autoApprove t0 records auto_t0 and an audit note".
+//   - every approval is audited before the goal runs ............ `lockDraft` writes the lock, the review row and a
+//       `review_decided` event in ONE transaction (`ReviewGoalStore.lockChecksWithDecision`; an auto_t0 one says it
+//       weakened approval); pinned by review-service-lock.test.ts "m1", "approves the shown draft" and
+//       "autoApprove t0 records auto_t0 and an audit note".
+//   - a reopen and a run-unverified decision are one transaction ... `reopen` and `rejectDraft` use
+//       `recordReviewDecision` (the latter with `requireStatus: 'awaiting_approval'`, so a cancel between the
+//       parked check and the write records nothing); pinned by review-service-lock.test.ts "m2" and "m8".
 //   - auto_t0 approves only a strong T0 agent draft ................ `evaluateApproval`; pinned by "auto_t0 never
 //       approves T1, T2 or a weak draft".
 //
@@ -89,19 +93,23 @@ export interface BuiltLock {
   files: ReadonlyArray<{ path: string; text: string }>;
 }
 
-/** The store as this service needs it: `lockChecks` takes the status it requires, atomically. */
+/** The store as this service needs it: decisions are written with their audit event in one transaction. */
 export type ReviewStore = GoalStore &
   Omit<GoalVerificationStore, 'lockChecks'> & {
-    /** `SQLiteGoalStore.recordReviewDecision`: a review row and its `review_decided` event in one transaction. */
+    /** `ReviewGoalStore.recordReviewDecision`: a review row and its `review_decided` event in one transaction. */
     recordReviewDecision(
       goalId: string,
       attemptN: number | null,
       r: GoalReviewRecord,
       payload: Record<string, unknown>,
-    ): void;
-    lockChecks(
-      lock: Omit<GoalCheckLock, 'approvedAt'>,
       opts?: { requireStatus?: GoalStatus },
+    ): void;
+    /** `ReviewGoalStore.lockChecksWithDecision`: the lock, the approval row and its event in one transaction. */
+    lockChecksWithDecision(
+      lock: Omit<GoalCheckLock, 'approvedAt'>,
+      opts: { requireStatus?: GoalStatus },
+      r: GoalReviewRecord,
+      payload: Record<string, unknown>,
     ): GoalCheckLock;
   };
 
@@ -109,8 +117,6 @@ export interface GoalReviewServiceDeps {
   store: ReviewStore;
   runner: {
     rejectAwaitingApproval(id: string, opts: { runUnverified: boolean }): Promise<boolean>;
-    resume(id: string): Promise<boolean>;
-    steer(id: string, m: string): boolean;
     /** `GoalRunner.finishReview`: the one write that ends a `needs_review` goal; null when it was not in review, 'unsupported' when the store cannot decide a review at all. */
     finishReview(
       id: string,
@@ -209,7 +215,7 @@ export class GoalReviewService {
     return draft;
   }
 
-  /** Approve the drafted checks the approver saw, lock them, and resume the goal. */
+  /** Approve the drafted checks the approver saw and lock them. The goal is resumed by a host sweep (P28), not here. */
   async approveDraft(i: ApproveDraftInput): Promise<GoalCheckLock> {
     const goal = this.parked(i.goalId);
     const draft = this.latestDraft(i.goalId);
@@ -223,7 +229,7 @@ export class GoalReviewService {
     const evaluation = evaluateApproval(draft, this.deps.autoApprove);
     this.checkActor(i, evaluation);
 
-    // A previous approval locked the goal but could not resume it: finish that, never lock twice.
+    // A previous approval already locked the goal: return that lock, never lock twice.
     const existing = this.deps.store.getLock(goal.id);
     const lock =
       existing ??
@@ -318,7 +324,9 @@ export class GoalReviewService {
 
     let lock: GoalCheckLock;
     try {
-      lock = store.lockChecks(
+      // Lock, approval row and `review_decided` event are one transaction (`lockChecksWithDecision`; pinned by
+      // review-service-lock.test.ts "m1"): no lock exists without its audit trail.
+      lock = store.lockChecksWithDecision(
         {
           goalId: goal.id,
           payload: built.payload,
@@ -327,7 +335,16 @@ export class GoalReviewService {
           approvedVia: meta.via,
           tier: evaluation.tier,
         },
-        meta.requireStatus ? { requireStatus: meta.requireStatus } : undefined,
+        meta.requireStatus ? { requireStatus: meta.requireStatus } : {},
+        { kind: 'approve_checks', note: meta.note, decidedBy: meta.actor, via: meta.via },
+        {
+          kind: 'approve_checks',
+          via: meta.via,
+          actor: meta.actor,
+          tier: evaluation.tier,
+          ...(meta.autoApprove ? { autoApprove: meta.autoApprove } : {}),
+          ...(meta.note ? { note: meta.note } : {}),
+        },
       );
     } catch (err) {
       if (err instanceof Error && err.name === 'GoalAlreadyLockedError') {
@@ -338,20 +355,6 @@ export class GoalReviewService {
       }
       throw err;
     }
-    store.recordReview(goal.id, null, {
-      kind: 'approve_checks',
-      note: meta.note,
-      decidedBy: meta.actor,
-      via: meta.via,
-    });
-    store.appendEvent(goal.id, 'review_decided', {
-      kind: 'approve_checks',
-      via: meta.via,
-      actor: meta.actor,
-      tier: evaluation.tier,
-      ...(meta.autoApprove ? { autoApprove: meta.autoApprove } : {}),
-      ...(meta.note ? { note: meta.note } : {}),
-    });
     return lock;
   }
 
@@ -448,12 +451,22 @@ export class GoalReviewService {
     // Row and event are one transaction (`recordReviewDecision`; the pin is review-service.test.ts "leaves no
     // review row when the event cannot be written"). The event is what a host sweep orders against the park
     // (goal-runner `decisionRecorded`, by seq).
-    store.recordReviewDecision(
-      i.goalId,
-      null,
-      { kind: 'reject_checks', note: i.reason, decidedBy: i.actor, via: i.via },
-      { kind: 'reject_checks', via: i.via, actor: i.actor, runUnverified: i.runUnverified },
-    );
+    try {
+      store.recordReviewDecision(
+        i.goalId,
+        null,
+        { kind: 'reject_checks', note: i.reason, decidedBy: i.actor, via: i.via },
+        { kind: 'reject_checks', via: i.via, actor: i.actor, runUnverified: i.runUnverified },
+        // Run-unverified leaves the goal parked, so the park is re-checked inside the write. A deny already
+        // cancelled it (the runner's conditional UPDATE above), so there is nothing left to require.
+        i.runUnverified ? { requireStatus: 'awaiting_approval' } : undefined,
+      );
+    } catch (err) {
+      if (err instanceof Error && 'code' in err && err.code === 'goal_status_changed') {
+        throw new ReviewServiceError('bad_state', err.message);
+      }
+      throw err;
+    }
     const goal = store.get(i.goalId);
     if (!goal) throw new ReviewServiceError('not_found', `goal ${i.goalId} not found`);
     return goal;
@@ -531,12 +544,17 @@ export class GoalReviewService {
       throw new ReviewServiceError('bad_state', `goal ${i.goalId} was already reopened`);
     }
     try {
-      store.recordReview(i.goalId, null, {
-        kind: 'reopen',
-        note: i.reason,
-        decidedBy: i.actor,
-        via: i.via ?? 'web',
-      });
+      store.recordReviewDecision(
+        i.goalId,
+        null,
+        { kind: 'reopen', note: i.reason, decidedBy: i.actor, via: i.via ?? 'web' },
+        {
+          kind: 'reopen',
+          actor: i.actor,
+          reason: i.reason,
+          verificationLevel: goal.verificationLevel ?? null,
+        },
+      );
     } catch (err) {
       // A concurrent reopen won the unique index `goal_reviews_one_reopen` after the check above.
       if (isDuplicateReopen(err)) {
@@ -544,12 +562,6 @@ export class GoalReviewService {
       }
       throw err;
     }
-    store.appendEvent(i.goalId, 'review_decided', {
-      kind: 'reopen',
-      actor: i.actor,
-      reason: i.reason,
-      verificationLevel: goal.verificationLevel ?? null,
-    });
     return goal;
   }
 

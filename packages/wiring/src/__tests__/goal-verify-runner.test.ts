@@ -1,6 +1,6 @@
 import { DefaultHookRegistry } from '@ethosagent/core';
 import { GoalRunner, type GoalVerifierPort } from '@ethosagent/goal-runner';
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import {
   type BuiltLock,
   buildLockPayload,
@@ -86,9 +86,9 @@ async function waitFor(cond: () => boolean, what: string): Promise<void> {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-describe('GoalRunner + createGoalVerifier + EvidenceStore + SQLiteGoalStore', () => {
+describe('GoalRunner + createGoalVerifier + EvidenceStore + ReviewGoalStore', () => {
   it('creator-locked goal: attempt 1 fails with evidence, attempt 2 passes -> verified', async () => {
-    const store = new SQLiteGoalStore(':memory:');
+    const store = new ReviewGoalStore(':memory:');
     const cas = new MemCas();
     const evidence = new EvidenceStore({
       cas,
@@ -122,8 +122,6 @@ describe('GoalRunner + createGoalVerifier + EvidenceStore + SQLiteGoalStore', ()
       store,
       runner: {
         rejectAwaitingApproval: (id, o) => goalRunner.rejectAwaitingApproval(id, o),
-        resume: (id) => goalRunner.resume(id),
-        steer: (id, m) => goalRunner.steer(id, m),
         finishReview: (id, d) => goalRunner.finishReview(id, d),
       },
       evidence,

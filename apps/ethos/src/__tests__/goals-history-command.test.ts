@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import { createGoalHistory } from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,7 +19,7 @@ afterEach(() => rm(dataDir, { recursive: true, force: true }));
 
 describe('mode off: past goals keep evidence and reopen', () => {
   it('lists the evidence, prints a blob, and records a reopen through the loader', async () => {
-    const store = new SQLiteGoalStore(':memory:');
+    const store = new ReviewGoalStore(':memory:');
     const history = createGoalHistory({
       dataDir,
       storage: new InMemoryStorage(),

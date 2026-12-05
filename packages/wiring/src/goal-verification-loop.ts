@@ -5,7 +5,7 @@
 
 import { resolveGoalVerifier } from '@ethosagent/config';
 import type { GoalRunner } from '@ethosagent/goal-runner';
-import type { SQLiteGoalStore } from '@ethosagent/goal-store';
+import type { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import {
   computeVerifierMetrics,
   type GoalReviewService,
@@ -85,7 +85,7 @@ export interface LoopGoalVerificationInput {
   config: GoalVerificationConfig;
   /** The loop's build deps: the main `llm`, the usage meter, the alias factory, the tool-composition result. */
   deps: Pick<BuildAgentLoopDeps, 'llm' | 'usageMeter' | 'llmForAlias' | 'toolsResult' | 'infra'>;
-  goalStore: SQLiteGoalStore & MetricsSource;
+  goalStore: ReviewGoalStore & MetricsSource;
   activePerson: Parameters<typeof resolveTurnWorkdir>[0] & { id: string };
   secrets: SecretsResolver;
   runner: () => ReviewRunner;

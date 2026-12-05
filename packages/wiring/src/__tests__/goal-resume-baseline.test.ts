@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DefaultHookRegistry } from '@ethosagent/core';
 import { GoalRunner } from '@ethosagent/goal-runner';
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import {
   buildLockPayload,
   type CheckRunResult,
@@ -74,7 +74,7 @@ async function waitFor(cond: () => boolean, what: string): Promise<void> {
 
 describe('resume() of a locked goal that never ran', () => {
   it('captures the baseline, then verifies against it', async () => {
-    const store = new SQLiteGoalStore(':memory:');
+    const store = new ReviewGoalStore(':memory:');
     let manifests = 0;
     const sandbox: CheckSandbox = {
       isAvailable: async () => true,

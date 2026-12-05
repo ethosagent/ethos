@@ -49,7 +49,7 @@
 import { join } from 'node:path';
 import { type GoalVerifierSettings, resolveGoalVerifier } from '@ethosagent/config';
 import { DockerExecutionBackend } from '@ethosagent/execution-docker';
-import type { SQLiteGoalStore } from '@ethosagent/goal-store';
+import type { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import {
   type BuiltLock,
   buildLockPayload,
@@ -100,7 +100,7 @@ export interface GoalVerificationInput {
   config: GoalVerificationConfig;
   dataDir: string;
   storage: Storage;
-  goalStore: SQLiteGoalStore;
+  goalStore: ReviewGoalStore;
   usageMeter: Pick<UsageMeter, 'meter'>;
   /** The provider for a `modelRegistry` alias (judge candidates). */
   llmFor(alias: string): Promise<LLMProvider>;
@@ -177,7 +177,7 @@ const NO_DISK_CAP =
   'No disk cap: this docker daemon cannot enforce --storage-opt size, so a check can fill the container layer until its timeout.';
 
 /** A goal still alive that already has a lock: it must keep verifying whatever the mode says. */
-function lockedLiveGoal(store: SQLiteGoalStore): Goal | undefined {
+function lockedLiveGoal(store: ReviewGoalStore): Goal | undefined {
   for (const status of NON_TERMINAL) {
     for (const g of store.list({ status })) if (store.getLock(g.id)) return g;
   }
@@ -450,8 +450,6 @@ export async function createGoalVerification(
     store: i.goalStore,
     runner: {
       rejectAwaitingApproval: (id, o) => i.runner().rejectAwaitingApproval(id, o),
-      resume: (id) => i.runner().resume(id),
-      steer: (id, m) => i.runner().steer(id, m),
       finishReview: (id, d) => i.runner().finishReview(id, d),
     },
     evidence,

@@ -32,7 +32,9 @@
 //       and rubric `description`s and `goalTextRedacted` go through `redactText` only, not `maskUrlQueries`;
 //       non-URL text shaped like `x://...?k=v` (`C://x?y=z`, a regex argument) is masked too (fail-closed;
 //       pinned by "C://x?y=z" in export-round1.test.ts), while a scheme glued to a word or underscore
-//       (`x_s3://h?k=v`) is not matched, because the scheme must start at a word boundary. A
+//       (`x_s3://h?k=v`) is not matched, because the scheme must start at a word boundary. A scheme
+//       longer than 32 characters (`URL_IN_TEXT` bounds it at `{0,31}` after the first letter, so the scan stays
+//       linear) is not matched either, so its query is kept (fail-open; pinned by export-round1.test.ts "m7"). A
 //       redacted `executable` no longer re-hashes to `lockSha256`: the hash names the lock, it does not
 //       authenticate the export.
 //   - only attempts verified under this lock ........ `verdict.lockSha256 === lock.payloadSha256`; same file, "M4".
@@ -57,6 +59,7 @@ import type {
   GoalVerificationStore,
   VerificationLevel,
 } from '@ethosagent/types';
+import { isExecutableCheckKind } from '@ethosagent/types';
 import { checkStrength, isSecretRef } from './spec';
 
 type CheckStatus = 'pass' | 'fail' | 'unverifiable';
@@ -154,6 +157,20 @@ function maskUrlQueries(s: string): string {
   });
 }
 
+/** True for a value of the `ExecutableCheck` shape: an object with string `id` and `description` and a known `kind`. */
+function isExecutableCheck(v: unknown): v is ExecutableCheck {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    'kind' in v &&
+    isExecutableCheckKind(v.kind) &&
+    'id' in v &&
+    typeof v.id === 'string' &&
+    'description' in v &&
+    typeof v.description === 'string'
+  );
+}
+
 function mapStrings(v: unknown, f: (s: string) => string): unknown {
   if (typeof v === 'string') return f(v);
   if (Array.isArray(v)) return v.map((x) => mapStrings(x, f));
@@ -168,7 +185,9 @@ function mapStrings(v: unknown, f: (s: string) => string): unknown {
  * masked whatever it looks like (the validator allows literals); a `${secrets:NAME}` reference is kept.
  */
 function redactCheck(c: ExecutableCheck): ExecutableCheck {
-  const out = mapStrings(redactJson({ ...c }), maskUrlQueries) as unknown as ExecutableCheck;
+  const out = mapStrings(redactJson({ ...c }), maskUrlQueries);
+  // The mapping keeps every key and turns each string into a string, so this holds; checked, not cast.
+  if (!isExecutableCheck(out)) throw new Error(`redaction changed the shape of check ${c.id}`);
   out.description = redactText(c.description);
   if (out.kind === 'http' && c.kind === 'http' && c.headers) {
     out.headers = Object.fromEntries(

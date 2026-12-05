@@ -12,6 +12,7 @@ import {
   imageRefError,
   keyValueLinesError,
   personalitiesSummary,
+  pruneAgeError,
   pruneControls,
   prunePreviewLines,
   pruneState,
@@ -345,6 +346,17 @@ describe('restart notice, status and prune', () => {
     expect(pruneState({ days: 7, preview: { days: 30 } }).canConfirm).toBe(false);
     expect(pruneState({ days: 0, preview: null }).canPreview).toBe(false);
     expect(pruneState({ days: 36_501, preview: null }).canPreview).toBe(false);
+  });
+
+  // m6: the loader accepts any retention, prune refuses over 36500 days; the form says why instead of only disabling the buttons.
+  it('an age prune refuses is explained, not only disabled', () => {
+    expect(pruneAgeError(36_501)).toMatch(/36,500/);
+    expect(pruneAgeError(0)).toMatch(/1/);
+    expect(pruneAgeError(2.5)).toMatch(/whole/);
+    expect(pruneAgeError(30)).toBeNull();
+    expect(pruneAgeError(36_500)).toBeNull();
+    expect(pruneAgeError(null)).toBeNull();
+    expect(paneSource).toContain('pruneAgeError(age)');
   });
 
   it('the buttons: no real prune without a preview for the same age, none while pending', () => {

@@ -1,6 +1,6 @@
 import { DefaultHookRegistry } from '@ethosagent/core';
 import { GoalRunner } from '@ethosagent/goal-runner';
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import {
   type BuiltLock,
   buildLockPayload,
@@ -58,11 +58,11 @@ class MemCas {
 }
 
 describe('GoalRunner -> GoalReviewService.autoLock through the port', () => {
-  let store: SQLiteGoalStore;
+  let store: ReviewGoalStore;
   let attempts: string[];
 
   beforeEach(() => {
-    store = new SQLiteGoalStore(':memory:');
+    store = new ReviewGoalStore(':memory:');
     attempts = [];
   });
 
@@ -74,8 +74,6 @@ describe('GoalRunner -> GoalReviewService.autoLock through the port', () => {
       store,
       runner: {
         rejectAwaitingApproval: (id, o) => runner().rejectAwaitingApproval(id, o),
-        resume: (id) => runner().resume(id),
-        steer: (id, m) => runner().steer(id, m),
         finishReview: (id, d) => runner().finishReview(id, d),
       },
       evidence: new EvidenceStore({

@@ -1,4 +1,4 @@
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import type { ExecutableCheck, Goal, GoalCheckDraft, VerifierSpec } from '@ethosagent/types';
 import { beforeEach, type Mock, vi } from 'vitest';
 import { canonicalJson, sha256Hex } from '../canonical';
@@ -75,7 +75,7 @@ export class MemCas {
 
 export type Resume = Mock<(id: string) => Promise<boolean>>;
 
-export let store: SQLiteGoalStore;
+export let store: ReviewGoalStore;
 
 export let cas: MemCas;
 
@@ -115,8 +115,6 @@ export function service(autoApprove: 'never' | 't0' = 'never') {
   const runner = {
     resumeAfterApproval: resume,
     rejectAwaitingApproval: reject,
-    resume: vi.fn(),
-    steer: vi.fn(),
     finishReview: vi.fn(() => null),
   };
   return new GoalReviewService({
@@ -197,7 +195,7 @@ export const setDuringBuild = (v: ((goal: Goal) => void) | undefined): void => {
 
 export function useReviewHarness(): void {
   beforeEach(() => {
-    store = new SQLiteGoalStore(':memory:');
+    store = new ReviewGoalStore(':memory:');
     cas = new MemCas();
     resume = vi.fn(async (_id: string) => true);
     reject = vi.fn(async (_id: string, _o: { runUnverified: boolean }) => true);

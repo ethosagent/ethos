@@ -116,7 +116,7 @@ describe('ReviewGoalStore.recordRetry', () => {
 });
 
 // m2: a decision's review row and its `review_decided` event are one write.
-describe('SQLiteGoalStore.recordReviewDecision', () => {
+describe('ReviewGoalStore.recordReviewDecision', () => {
   const rec = { kind: 'reject_checks', note: 'no', decidedBy: 'u', via: 'cli' } as const;
 
   it('writes the review row and the event together', () => {
@@ -141,6 +141,69 @@ describe('SQLiteGoalStore.recordReviewDecision', () => {
     expect(() => store.recordReviewDecision(goal.id, null, rec, { kind: 'reject_checks' })).toThrow(
       'disk full',
     );
+    expect(store.listReviews(goal.id)).toEqual([]);
+  });
+});
+
+// m8: the decision can require the goal's status inside the same transaction.
+describe('ReviewGoalStore.recordReviewDecision requireStatus', () => {
+  const rec = { kind: 'reject_checks', note: 'no', decidedBy: 'u', via: 'cli' } as const;
+
+  it('writes nothing and throws when the goal is no longer in the required status', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = parked(store);
+    expect(() =>
+      store.recordReviewDecision(
+        goal.id,
+        null,
+        rec,
+        { kind: 'reject_checks' },
+        {
+          requireStatus: 'awaiting_approval',
+        },
+      ),
+    ).toThrow(expect.objectContaining({ code: 'goal_status_changed' }));
+    expect(store.listReviews(goal.id)).toEqual([]);
+    expect(store.getEvents(goal.id).some((e) => e.eventType === 'review_decided')).toBe(false);
+  });
+});
+
+// m1: the lock, the approve row and the event are one write.
+describe('ReviewGoalStore.lockChecksWithDecision', () => {
+  const rec = { kind: 'approve_checks', note: '', decidedBy: 'u', via: 'cli' } as const;
+  const lockOf = (goalId: string) => ({
+    goalId,
+    payload: { goalId } as never,
+    payloadSha256: 'sha',
+    approvedBy: 'u',
+    approvedVia: 'cli' as const,
+    tier: 'T0' as const,
+  });
+
+  it('writes lock, row and event together', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = parked(store);
+    store.lockChecksWithDecision(lockOf(goal.id), {}, rec, { kind: 'approve_checks' });
+    expect(store.getLock(goal.id)).not.toBeNull();
+    expect(store.listReviews(goal.id).map((r) => r.kind)).toEqual(['approve_checks']);
+    expect(store.getEvents(goal.id).map((e) => e.eventType)).toEqual([
+      'checks_locked',
+      'review_decided',
+    ]);
+  });
+
+  it('leaves no lock when the review event cannot be written', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = parked(store);
+    const real = store.appendEvent.bind(store);
+    vi.spyOn(store, 'appendEvent').mockImplementation((id, t, p) => {
+      if (t === 'review_decided') throw new Error('disk full');
+      real(id, t, p);
+    });
+    expect(() =>
+      store.lockChecksWithDecision(lockOf(goal.id), {}, rec, { kind: 'approve_checks' }),
+    ).toThrow('disk full');
+    expect(store.getLock(goal.id)).toBeNull();
     expect(store.listReviews(goal.id)).toEqual([]);
   });
 });

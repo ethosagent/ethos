@@ -1,6 +1,6 @@
 import { DefaultHookRegistry } from '@ethosagent/core';
 import { GoalRunner } from '@ethosagent/goal-runner';
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import {
   buildLockPayload,
   canonicalJson,
@@ -46,20 +46,18 @@ const memCas = () => {
 };
 
 describe('approval records, the host sweep resumes (P28)', () => {
-  let store: SQLiteGoalStore;
+  let store: ReviewGoalStore;
   let attempts: string[];
   let runner: GoalRunner;
   let service: GoalReviewService;
 
   beforeEach(() => {
-    store = new SQLiteGoalStore(':memory:');
+    store = new ReviewGoalStore(':memory:');
     attempts = [];
     service = new GoalReviewService({
       store,
       runner: {
         rejectAwaitingApproval: (id, o) => runner.rejectAwaitingApproval(id, o),
-        resume: (id) => runner.resume(id),
-        steer: (id, m) => runner.steer(id, m),
         finishReview: (id, d) => runner.finishReview(id, d),
       },
       evidence: new EvidenceStore({

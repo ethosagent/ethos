@@ -300,6 +300,15 @@ export function pruneState(i: { days: number | null; preview: { days: number } |
   return { canPreview, canConfirm: canPreview && i.preview !== null && i.preview.days === i.days };
 }
 
+/** Why Prune is disabled for this age, or null: `pruneState` refuses anything outside 1..36500 whole days (web-contracts `GoalEvidencePruneInput`). */
+export function pruneAgeError(days: number | null): string | null {
+  if (days === null) return null;
+  if (!Number.isInteger(days)) return 'Prune needs a whole number of days.';
+  if (days < 1 || days > 36_500)
+    return 'Prune accepts 1 to 36,500 days; pick an age in that range.';
+  return null;
+}
+
 /** The same sentences `ethos goals evidence prune` prints (apps/ethos/src/commands/goals.ts `runEvidencePrune`). */
 export function prunePreviewLines(r: GoalEvidencePruneOutput): string[] {
   const rows = (n: number) => `${n} evidence row${n === 1 ? '' : 's'}`;

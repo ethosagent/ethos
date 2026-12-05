@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import type { Logger } from '@ethosagent/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -88,7 +88,7 @@ async function compose(verifier: Record<string, unknown> = {}) {
     },
     dataDir,
     storage: new InMemoryStorage(),
-    goalStore: new SQLiteGoalStore(':memory:'),
+    goalStore: new ReviewGoalStore(':memory:'),
     usageMeter: { meter: (p) => p },
     llmFor: async () => {
       throw new Error('no judge');

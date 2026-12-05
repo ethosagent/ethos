@@ -1,4 +1,10 @@
-import type { GoalReviewRecord, GoalStatus, VerificationLevel } from '@ethosagent/types';
+import type {
+  GoalCheckLock,
+  GoalReviewRecord,
+  GoalStatus,
+  VerificationLevel,
+} from '@ethosagent/types';
+import { GoalStatusChangedError } from './errors';
 import { SQLiteGoalStore, statusAssignments } from './index';
 
 // The two status writes a person's decision on a `needs_review` goal makes, kept out of index.ts (size
@@ -71,6 +77,57 @@ export class ReviewGoalStore extends SQLiteGoalStore {
         this.recordReview(goalId, attemptN, record);
         this.appendEvent(goalId, 'review_decided', { ...payload, kind: 'retry', attemptN });
         return true;
+      })
+      .immediate();
+  }
+
+  /**
+   * A person's decision on a goal: the review row and its `review_decided` event in ONE immediate
+   * transaction, so a crash leaves both or neither (the host sweep reads the event, the history reads the row).
+   * `requireStatus` is checked in the same transaction, so a cancel cannot land between a caller's check and the
+   * write (throws `GoalStatusChangedError`, writes nothing). Same mechanism as `recordRetry`. Pinned by
+   * __tests__/review-store.test.ts ("recordReviewDecision").
+   */
+  recordReviewDecision(
+    goalId: string,
+    attemptN: number | null,
+    r: GoalReviewRecord,
+    payload: Record<string, unknown>,
+    opts?: { requireStatus?: GoalStatus },
+  ): void {
+    this.db
+      .transaction(() => {
+        if (opts?.requireStatus) {
+          const row = this.db.prepare('SELECT status FROM goals WHERE id = ?').get(goalId) as
+            | { status: GoalStatus }
+            | undefined;
+          if (row?.status !== opts.requireStatus) {
+            throw new GoalStatusChangedError(goalId, opts.requireStatus, row?.status ?? null);
+          }
+        }
+        this.recordReview(goalId, attemptN, r);
+        this.appendEvent(goalId, 'review_decided', payload);
+      })
+      .immediate();
+  }
+
+  /**
+   * An approval: `lockChecks` (with its `checks_locked` event) and `recordReviewDecision` in ONE immediate
+   * transaction, so a lock never exists without its approval row and `review_decided` event (the nested calls
+   * join this transaction). Pinned by __tests__/review-store.test.ts ("lockChecksWithDecision") and
+   * review-service-lock.test.ts ("m1").
+   */
+  lockChecksWithDecision(
+    lock: Omit<GoalCheckLock, 'approvedAt'>,
+    opts: { requireStatus?: GoalStatus },
+    r: GoalReviewRecord,
+    payload: Record<string, unknown>,
+  ): GoalCheckLock {
+    return this.db
+      .transaction(() => {
+        const locked = this.lockChecks(lock, opts);
+        this.recordReviewDecision(lock.goalId, null, r, payload);
+        return locked;
       })
       .immediate();
   }
