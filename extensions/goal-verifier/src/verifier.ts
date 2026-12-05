@@ -57,9 +57,10 @@
 //   - a symlinked package.json is followed only to a regular file of the baseline listing; any other link fails closed
 //       on every attempt ........ `packageSources` (package-binding.ts); pinned by "R3-2 ...", "PS1", "PS2".
 //   - a package.json text that decides a verdict is the text the after-manifest listing recorded ........ `unboundReads`
-//       (package-binding.ts) via `testInfraReasons`; a mismatch demotes passes to unverifiable. Pinned by "PT1", "PT2".
+//       (package-binding.ts) via `testInfraReasons`; a mismatch demotes passes to unverifiable. Pinned by "PT1" and "a re-read whose path
+//       the after-manifest does not list is unverifiable" (verifier-approval.test.ts).
 //   - everything the after-manifest saw changed must still be in the diff listing ........ the diff block of `verifyLocked`
-//       (`compareListings`); pinned by "a workspace that changed during verification is unverifiable" and "PT2".
+//       (`compareListings`); pinned by "R3-3 ..." (verifier-d3-round3.test.ts) and "PT2" (verifier-approval.test.ts).
 //   - a worker-only claim is never proof ............................................. `buildVerdict` gets ONLY the rows
 //       this call created (`ctx.rows`), so the "evidence scoped to this goal and attempt" obligation of
 //       buildVerdict is enforced here; pinned by "evidence map holds only this attempt..." and "V26 a prior attempt's

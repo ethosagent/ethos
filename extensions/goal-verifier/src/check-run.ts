@@ -4,7 +4,7 @@
 // Split out of verifier.ts to hold the source-size gate; behaviour is unchanged. `verifyLocked` is the only
 // caller. This module never writes goal status (single owner: GoalRunner). `stageLocked` re-hashes every locked
 // file against the lock before it reaches the sandbox; `runCheck` redacts every detail it returns (pinned by
-// verifier.test.ts "detail strings are redacted").
+// verifier-d3-round3.test.ts "detail strings are redacted before they enter the verdict").
 import type {
   CheckStrength,
   EvidenceKind,
@@ -167,7 +167,7 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
    * Runs one check and returns its outcome with `detail` and `gap` redacted: the exact resolved secret
    * values this check used, then token shapes. Details hold matcher output, setup stderr and thrown error
    * text, and they reach the verdict, goals.db, the web UI and the worker's retry message.
-   * Pinned by verifier.test.ts "detail strings are redacted".
+   * Pinned by verifier-d3-round3.test.ts "detail strings are redacted before they enter the verdict".
    */
   async function runCheck(
     ctx: Ctx,

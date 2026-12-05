@@ -1,4 +1,4 @@
-// Early exhaustion ("plateau") — `isPlateau` in ../index.ts. It used to compare
+// Early exhaustion ("plateau") — `isPlateau` in ../retry-context.ts. It used to compare
 // `attempts.slice(-2)` against the current verdict, but `attempts` is read
 // after the current verdict is persisted, so the slice held the current
 // attempt itself: ANY non-improving second attempt exhausted a 3-attempt goal

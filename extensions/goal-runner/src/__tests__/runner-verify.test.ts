@@ -1,3 +1,5 @@
+// GoalRunner.judgeAttempt with verifier-first goals (plan 03, Task D3). The verifier is a fake port; the
+// real verifier is exercised in extensions/goal-verifier and, end to end, in packages/wiring.
 import { DefaultHookRegistry } from '@ethosagent/core';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AgentEvent, Goal, GoalAwaitingHumanPayload } from '@ethosagent/types';

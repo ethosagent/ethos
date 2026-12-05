@@ -271,7 +271,6 @@ const LIMIT_KEYS: ReadonlySet<string> = new Set([
   'cpTimeoutSec',
 ]);
 
-/** `goals.*`: `allowCheckCommands` plus the verifier block; `undefined` when neither is written. */
 /**
  * `goals.verifier.<key>: <value>` (key may be dotted: images.<driver>, judge.models, limits.<name>) into `kv`;
  * false when `line` is not one. `(.*)`: an empty value is meaningful (`personalities:` = every personality).
@@ -283,6 +282,7 @@ export function consumeGoalVerifierLine(line: string, kv: Record<string, string>
   return true;
 }
 
+/** `goals.*`: `allowCheckCommands` plus the verifier block; `undefined` when neither is written. */
 export function buildGoalsConfig(kv: Record<string, string>): EthosConfig['goals'] {
   const allow = kv['goals.allowCheckCommands'];
   const verifier = buildGoalVerifierConfig(kv);

@@ -103,7 +103,7 @@ export interface GoalReviewServiceDeps {
     rejectAwaitingApproval(id: string, opts: { runUnverified: boolean }): Promise<boolean>;
     resume(id: string): Promise<boolean>;
     steer(id: string, m: string): boolean;
-    /** `GoalRunner.finishReview`: the one write that ends a `needs_review` goal; null when it was not in review. */
+    /** `GoalRunner.finishReview`: the one write that ends a `needs_review` goal; null when it was not in review, 'unsupported' when the store cannot decide a review at all. */
     finishReview(
       id: string,
       d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
