@@ -179,6 +179,7 @@ export function configGetFixture(): ConfigGetData {
         },
       },
       alert: { origin: null, onClean: false },
+      originError: null,
     },
     evolution: {
       enabled: false,

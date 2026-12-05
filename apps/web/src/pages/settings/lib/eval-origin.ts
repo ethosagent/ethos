@@ -21,28 +21,35 @@ export const BOT_PLATFORMS: readonly string[] = ['telegram', 'slack', 'whatsapp'
 
 /**
  * "None" first, then every configured platform. A stored platform that is no longer configured stays
- * in the list, labelled, so opening the page never silently swaps it for something else.
+ * in the list, labelled, so opening the page never silently swaps it. `platforms` is undefined while
+ * the query loads: the stored platform is then shown plainly rather than called unconfigured.
  */
 export function platformOptions(
-  platforms: readonly PlatformStatus[],
+  platforms: readonly PlatformStatus[] | undefined,
   current: string,
 ): PickerOption[] {
-  const configured = platforms.filter((p) => p.configured).map((p) => p.id as string);
+  const configured = (platforms ?? []).filter((p) => p.configured).map((p) => p.id as string);
   const options: PickerOption[] = [
     { value: '', label: 'None' },
     ...configured.map((id) => ({ value: id, label: id })),
   ];
   if (current && !configured.includes(current)) {
-    options.push({ value: current, label: `${current} (not configured)` });
+    options.push({
+      value: current,
+      label: platforms ? `${current} (not configured)` : current,
+    });
   }
   return options;
 }
 
-/** The bots of the chosen platform, plus a stored bot key that is not among them, labelled. */
-export function botOptions(bots: readonly string[], current: string): PickerOption[] {
-  const options = bots.map((b) => ({ value: b, label: b }));
-  if (current && !bots.includes(current)) {
-    options.push({ value: current, label: `${current} (not a configured bot)` });
+/**
+ * The bots of the chosen platform, plus a stored bot key that is not among them, labelled. `bots` is
+ * null while the list loads (or the platform has none): the stored key is then shown plainly.
+ */
+export function botOptions(bots: readonly string[] | null, current: string): PickerOption[] {
+  const options = (bots ?? []).map((b) => ({ value: b, label: b }));
+  if (current && !(bots ?? []).includes(current)) {
+    options.push({ value: current, label: bots ? `${current} (not a configured bot)` : current });
   }
   return options;
 }

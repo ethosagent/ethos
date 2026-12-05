@@ -13,7 +13,17 @@
 // settings search can still land on a row, and the page Save reads their values like any other.
 
 import { useQuery } from '@tanstack/react-query';
-import { Checkbox, Collapse, Form, Input, InputNumber, Select, Switch, Typography } from 'antd';
+import {
+  Alert,
+  Checkbox,
+  Collapse,
+  Form,
+  Input,
+  InputNumber,
+  Select,
+  Switch,
+  Typography,
+} from 'antd';
 import { platformKeys } from '../../../features/communications/api/keys';
 import { usePlatformsList } from '../../../features/communications/api/queries';
 import { rpc } from '../../../rpc';
@@ -25,6 +35,8 @@ const MONO = { fontFamily: 'Geist Mono, monospace' } as const;
 const WIDE = { width: '100%' } as const;
 const NONE = { marginBottom: 0 } as const;
 const BLANK = 'Blank = the built-in default.';
+const BUDGET =
+  'USD cap for one run. No new attempt starts once projected spend would exceed it; the run ends budget-stopped.';
 
 /** A platform's bot keys, from the same queries Communications uses (shared cache entries). */
 function usePlatformBots(platform: string): readonly string[] | null {
@@ -55,16 +67,24 @@ function AlertDestinationRows() {
     botKey: String(form.getFieldValue([...ORIGIN, 'botKey']) ?? ''),
   });
 
+  // One validator per dependent field: both read the whole origin, and the bots only once loaded.
+  const originRule = (field: 'chatId' | 'botKey') => () => ({
+    validator: async () => {
+      const message = originErrors(originValue(), bots)[field];
+      if (message) throw new Error(message);
+    },
+  });
+
   return (
     <>
       <SettingRow
         label="Alert destination"
         formName="evalSuite.alert.origin.platform"
-        help="Where regression alerts and the run digest are delivered. None = no channel; results stay in the dashboard and the CLI. Only configured platforms are offered."
+        help="Where regression alerts are delivered. None = no channel; results stay in `ethos status` and the CLI. Only configured platforms are offered."
       >
         <Form.Item name={['evalSuite', 'alert', 'origin', 'platform']} style={NONE}>
           <Select
-            options={platformOptions(platforms.data?.platforms ?? [], platform)}
+            options={platformOptions(platforms.data?.platforms, platform)}
             loading={platforms.isLoading}
             onChange={(next: string) => {
               // A different platform has different bots, and None has no chat at all.
@@ -83,14 +103,7 @@ function AlertDestinationRows() {
           name={['evalSuite', 'alert', 'origin', 'chatId']}
           style={NONE}
           dependencies={[[...ORIGIN, 'platform']]}
-          rules={[
-            () => ({
-              validator: async () => {
-                const message = originErrors(originValue(), bots).chatId;
-                if (message) throw new Error(message);
-              },
-            }),
-          ]}
+          rules={[originRule('chatId')]}
         >
           <Input style={MONO} disabled={!platform} placeholder={platform ? '-1001234567890' : ''} />
         </Form.Item>
@@ -104,19 +117,12 @@ function AlertDestinationRows() {
           name={['evalSuite', 'alert', 'origin', 'botKey']}
           style={NONE}
           dependencies={[[...ORIGIN, 'platform']]}
-          rules={[
-            () => ({
-              validator: async () => {
-                const message = originErrors(originValue(), bots).botKey;
-                if (message) throw new Error(message);
-              },
-            }),
-          ]}
+          rules={[originRule('botKey')]}
         >
           <Select
             allowClear
             disabled={!platform || !BOT_PLATFORMS.includes(platform)}
-            options={botOptions(bots ?? [], botKey)}
+            options={botOptions(bots, botKey)}
             placeholder={BOT_PLATFORMS.includes(platform) ? 'Default bot' : 'Not applicable'}
           />
         </Form.Item>
@@ -159,7 +165,7 @@ function PublicSuiteRows() {
         label="SWE-bench budget"
         formName="evalSuite.public.swebenchVerified.budgetUsd"
         advanced
-        help={`USD ceiling for one run. ${BLANK}`}
+        help={`${BUDGET} ${BLANK}`}
       >
         <Form.Item name={['evalSuite', 'public', 'swebenchVerified', 'budgetUsd']} style={NONE}>
           <InputNumber min={0.01} step={5} precision={2} prefix="$" style={WIDE} />
@@ -189,10 +195,30 @@ function PublicSuiteRows() {
   );
 }
 
-export function EvalSuiteSection({ suiteOptions }: { suiteOptions: readonly string[] }) {
+export function EvalSuiteSection({
+  suiteOptions,
+  originError,
+}: {
+  suiteOptions: readonly string[];
+  /** Why the stored alert origin does not load, from `config.get`; null when it does. */
+  originError: string | null;
+}) {
   return (
     <>
       <SectionHeading id="eval-suite">eval suite</SectionHeading>
+      <Typography.Paragraph type="secondary" style={{ marginTop: 0, fontSize: 13 }}>
+        Values equal to the default aren't written to config.yaml, so they follow future default
+        changes.
+      </Typography.Paragraph>
+      {originError ? (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={`Alert channel in config.yaml is invalid: ${originError}`}
+          description="Pick a destination below and Save to replace it."
+        />
+      ) : null}
       <SettingRow
         label="Suites to run"
         formName="evalSuite.suites"
@@ -206,7 +232,7 @@ export function EvalSuiteSection({ suiteOptions }: { suiteOptions: readonly stri
         label="Max concurrency"
         formName="evalSuite.maxConcurrency"
         advanced
-        help={`Eval tasks running at once. ${BLANK}`}
+        help={`Upper limit on eval attempts running at once. ${BLANK}`}
       >
         <Form.Item name={['evalSuite', 'maxConcurrency']} style={NONE}>
           <InputNumber min={1} precision={0} style={WIDE} />
@@ -216,7 +242,7 @@ export function EvalSuiteSection({ suiteOptions }: { suiteOptions: readonly stri
       <SettingRow
         label="Nightly eval"
         formName="evalSuite.nightly.enabled"
-        help="A sampled run every night. Off by default."
+        help="A sampled run every night. Skipped on the weekly run's day. Off by default."
       >
         <Form.Item name={['evalSuite', 'nightly', 'enabled']} valuePropName="checked" style={NONE}>
           <Switch />
@@ -243,7 +269,7 @@ export function EvalSuiteSection({ suiteOptions }: { suiteOptions: readonly stri
       <SettingRow
         label="Nightly budget"
         formName="evalSuite.nightly.budgetUsd"
-        help={`USD ceiling for one nightly run. ${BLANK}`}
+        help={`${BUDGET} Also limits the sample size. ${BLANK}`}
       >
         <Form.Item name={['evalSuite', 'nightly', 'budgetUsd']} style={NONE}>
           <InputNumber min={0.01} step={0.5} precision={2} prefix="$" style={WIDE} />
@@ -253,7 +279,7 @@ export function EvalSuiteSection({ suiteOptions }: { suiteOptions: readonly stri
       <SettingRow
         label="Weekly eval"
         formName="evalSuite.weekly.enabled"
-        help="A full run every week. Off by default."
+        help="A full run every week; the baseline for regression alerts. Off by default."
       >
         <Form.Item name={['evalSuite', 'weekly', 'enabled']} valuePropName="checked" style={NONE}>
           <Switch />
@@ -280,7 +306,7 @@ export function EvalSuiteSection({ suiteOptions }: { suiteOptions: readonly stri
       <SettingRow
         label="Weekly budget"
         formName="evalSuite.weekly.budgetUsd"
-        help={`USD ceiling for one weekly run. ${BLANK}`}
+        help={`${BUDGET} ${BLANK}`}
       >
         <Form.Item name={['evalSuite', 'weekly', 'budgetUsd']} style={NONE}>
           <InputNumber min={0.01} step={1} precision={2} prefix="$" style={WIDE} />

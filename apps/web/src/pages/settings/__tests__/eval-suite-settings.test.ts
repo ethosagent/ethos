@@ -5,7 +5,6 @@ import { App as AntApp, Form } from 'antd';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { platformKeys } from '../../../features/communications/api/keys';
 import { SETTING_APPLIES } from '../lib/applies';
 import { buildConfigPatch } from '../lib/build-config-patch';
 import { botOptions, originErrors, platformOptions } from '../lib/eval-origin';
@@ -87,7 +86,10 @@ function html(config = configGetFixture().evalSuite, seed?: (c: QueryClient) => 
         createElement(
           Form,
           { initialValues: initial },
-          createElement(EvalSuiteSection, { suiteOptions: config.suiteOptions }),
+          createElement(EvalSuiteSection, {
+            suiteOptions: config.suiteOptions,
+            originError: config.originError,
+          }),
         ),
       ),
     ),
@@ -132,6 +134,39 @@ describe('the section renders the builder defaults when the block is absent', ()
   });
 });
 
+describe('the section copy', () => {
+  const out = html();
+
+  it('says defaults are not written to config.yaml', () => {
+    expect(out).toContain(
+      'Values equal to the default aren&#x27;t written to config.yaml, so they follow future default changes.',
+    );
+  });
+
+  it('uses the plan wording for the limits, schedules and destination', () => {
+    expect(out).toContain('Upper limit on eval attempts running at once.');
+    expect(out).toContain(
+      'A sampled run every night. Skipped on the weekly run&#x27;s day. Off by default.',
+    );
+    expect(out).toContain(
+      'A full run every week; the baseline for regression alerts. Off by default.',
+    );
+    expect(out).toContain(
+      'USD cap for one run. No new attempt starts once projected spend would exceed it; the run ends budget-stopped.',
+    );
+    expect(out).toContain('Also limits the sample size.');
+    expect(out).toContain('results stay in `ethos status` and the CLI');
+    expect(out).not.toContain('digest');
+    expect(out).not.toContain('dashboard');
+  });
+
+  it('shows an invalid stored origin inline, and none when it is valid', () => {
+    const bad = html({ ...configGetFixture().evalSuite, originError: 'chatId is missing.' });
+    expect(bad).toContain('Alert channel in config.yaml is invalid: chatId is missing.');
+    expect(out).not.toContain('Alert channel in config.yaml is invalid');
+  });
+});
+
 describe('the alert destination pickers', () => {
   const platforms = [
     { id: 'telegram', configured: true, fields: {} },
@@ -155,12 +190,12 @@ describe('the alert destination pickers', () => {
     expect(botOptions(['ops'], 'gone').at(-1)?.label).toContain('not a configured bot');
   });
 
-  it('renders the configured platforms in the dropdown markup', () => {
-    const out = html(
-      { ...configGetFixture().evalSuite, alert: { origin: null, onClean: false } },
-      (c) => c.setQueryData(platformKeys.list(), { platforms: platforms.map((p) => ({ ...p })) }),
-    );
-    expect(out).toContain('None');
+  it('while the lists load, shows the stored platform and bot plainly, not as unconfigured', () => {
+    expect(platformOptions(undefined, 'telegram')).toEqual([
+      { value: '', label: 'None' },
+      { value: 'telegram', label: 'telegram' },
+    ]);
+    expect(botOptions(null, 'ops')).toEqual([{ value: 'ops', label: 'ops' }]);
   });
 
   it('refuses a platform without a chat id, and a bot that is not on the platform', () => {

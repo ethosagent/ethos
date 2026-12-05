@@ -54,12 +54,25 @@ export const EvalSuiteConfigSchema = z
       })
       .strict(),
     alert: z.object({ origin: EvalAlertOriginSchema.nullable(), onClean: z.boolean() }).strict(),
+    /**
+     * Why the stored `alert.origin` does not load (a platform with no chat id), or null. The origin
+     * then reads as null so Settings still opens; the strict loader the jobs and the gateway use
+     * still refuses it. Saving a new origin, or None, replaces it.
+     */
+    originError: z.string().nullable(),
   })
   .strict();
 export type EvalSuiteConfigView = z.infer<typeof EvalSuiteConfigSchema>;
 
-const posInt = z.number().int().min(1).nullable().optional();
-const posUsd = z.number().positive().nullable().optional();
+/** The builder's `int()`: whole digits, a safe integer, 1 or more. */
+const posInt = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).nullable().optional();
+/** The builder's `usd()` reads `/^\d+(\.\d+)?$/`; a number that stringifies otherwise (1e21, 1e-7) would not load. */
+const posUsd = z
+  .number()
+  .positive()
+  .refine((n) => /^\d+(\.\d+)?$/.test(String(n)), 'a plain decimal amount of US dollars')
+  .nullable()
+  .optional();
 const flag = z.boolean().nullable().optional();
 /** Five whitespace-separated fields, the shape croner reads (`cron()` in the builder). */
 const cron = z

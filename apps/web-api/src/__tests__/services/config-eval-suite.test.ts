@@ -3,6 +3,11 @@ import { EVAL_SUITE_DEFAULTS, parseConfigYaml, resolveEvalSuite } from '@ethosag
 import { InMemorySecretsResolver, InMemoryStorage } from '@ethosagent/storage-fs';
 import { contract } from '@ethosagent/web-contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
+// The real page path starts in the browser's own form lib (types-only imports, no React).
+import {
+  buildEvalSuitePatch,
+  evalSuiteFormValues,
+} from '../../../../web/src/pages/settings/lib/eval-suite-form';
 import { ConfigRepository } from '../../repositories/config.repository';
 import { ConfigService } from '../../services/config.service';
 
@@ -103,6 +108,7 @@ describe('ConfigService evalSuite.*', () => {
         },
       },
       alert: { origin: { platform: 'telegram', chatId: '-100123', botKey: 'ops' }, onClean: true },
+      originError: null,
     });
   });
 
@@ -191,6 +197,95 @@ describe('ConfigService evalSuite.*', () => {
     expect(loaded(written).alert.origin).toBeNull();
   });
 
+  async function save(mutate?: (v: ReturnType<typeof evalSuiteFormValues>) => void) {
+    const values = evalSuiteFormValues((await service.get()).evalSuite);
+    mutate?.(values);
+    const built = buildEvalSuitePatch(values);
+    if (!built.ok) throw new Error(built.error);
+    await service.update({ skin: 'mono', evalSuite: built.patch });
+  }
+
+  it('registry: null clears the key', async () => {
+    await service.update({
+      evalSuite: { public: { swebenchVerified: { registry: 'ghcr.io/a/b' } } },
+    });
+    expect(await file()).toContain('swebenchVerified.registry');
+    await service.update({ evalSuite: { public: { swebenchVerified: { registry: null } } } });
+    expect(await file()).not.toContain('swebenchVerified.registry');
+  });
+
+  // The page path, end to end: what Settings loads is what it saves back.
+  describe('the real page path: get -> form -> patch -> update', () => {
+    it('leaves an existing block semantically unchanged and adds no default line', async () => {
+      await seed(`${BASE}${EVAL_BLOCK}\n`);
+      const before = loaded(await file());
+      await save();
+      const after = await file();
+      expect(loaded(after)).toEqual(before);
+      const keys = (s: string) =>
+        s
+          .split('\n')
+          .filter((l) => l.startsWith('evalSuite.'))
+          .map((l) => l.split(':')[0])
+          .sort();
+      expect(keys(after)).toEqual(keys(`${BASE}${EVAL_BLOCK}`));
+    });
+
+    it('adds nothing to a file with no block', async () => {
+      await save();
+      expect(await file()).not.toContain('evalSuite.');
+    });
+
+    it('a variant that clears the registry removes the key', async () => {
+      await seed(`${BASE}${EVAL_BLOCK}\n`);
+      await save((v) => {
+        v.public.swebenchVerified.registry = '';
+      });
+      const after = await file();
+      expect(after).not.toContain('swebenchVerified.registry');
+      expect(after).toContain('swebenchVerified.graderWorkers: 2');
+    });
+  });
+
+  describe('an invalid hand-written alert origin (U24)', () => {
+    const HALF = `${BASE}evalSuite.nightly.enabled: true\nevalSuite.alert.origin.platform: telegram\n`;
+
+    it('the strict loader still refuses it, so jobs and the gateway fail closed', () => {
+      expect(() => parseConfigYaml(HALF)).toThrow(/evalSuite\.alert\.origin/);
+    });
+
+    it('config.get still loads, with the rest of the block and an originError', async () => {
+      await seed(HALF);
+      const got = await service.get();
+      expect(got.provider).toBe('anthropic');
+      expect(got.evalSuite.nightly.enabled).toBe(true);
+      expect(got.evalSuite.alert.origin).toBeNull();
+      expect(got.evalSuite.originError).toContain('chatId');
+    });
+
+    it('a valid origin has no originError', async () => {
+      await seed(`${BASE}${EVAL_BLOCK}\n`);
+      expect((await service.get()).evalSuite.originError).toBeNull();
+    });
+
+    it('saving a new origin replaces the bad one', async () => {
+      await seed(HALF);
+      await service.update({
+        evalSuite: { alert: { origin: { platform: 'slack', chatId: 'C1', botKey: null } } },
+      });
+      expect(loaded(await file()).alert.origin).toEqual({ platform: 'slack', chatId: 'C1' });
+      expect((await service.get()).evalSuite.originError).toBeNull();
+    });
+
+    it('a page Save with None clears it', async () => {
+      await seed(HALF);
+      await save();
+      expect(await file()).not.toContain('alert.origin');
+      const written = await file();
+      expect(() => parseConfigYaml(written)).not.toThrow();
+    });
+  });
+
   it('an update that omits evalSuite leaves the block alone', async () => {
     await seed(`${BASE}${EVAL_BLOCK}\n`);
     const before = loaded(await file());
@@ -229,6 +324,9 @@ describe('config.update input: evalSuite', () => {
   });
 
   it.each([
+    ['an integer past 2^53', { maxConcurrency: Number.MAX_SAFE_INTEGER + 2 }],
+    ['a budget the loader would read as exponent notation', { weekly: { budgetUsd: 1e21 } }],
+    ['a budget with an exponent in its tiny form', { nightly: { budgetUsd: 1e-7 } }],
     ['an origin with no chat id', { alert: { origin: { platform: 'telegram' } } }],
     ['an origin with an empty platform', { alert: { origin: { platform: '', chatId: '1' } } }],
     ['an empty suite list', { suites: [] }],

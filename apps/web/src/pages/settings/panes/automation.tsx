@@ -64,7 +64,10 @@ export function AutomationPane() {
 
       <InitiativesSection />
       <EvolutionSection />
-      <EvalSuiteSection suiteOptions={config?.evalSuite.suiteOptions ?? []} />
+      <EvalSuiteSection
+        suiteOptions={config?.evalSuite.suiteOptions ?? []}
+        originError={config?.evalSuite.originError ?? null}
+      />
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { EVAL_SUITE_DEFAULTS } from '@ethosagent/config';
+import { EVAL_SUITE_DEFAULTS, parseConfigScalar } from '@ethosagent/config';
 import type { ConfigGetResult } from './get-result';
 import { passBool, passNum, splitList } from './parse';
 import type { ConfigUpdateInput } from './update-input';
@@ -13,7 +13,10 @@ import type { ConfigUpdateInput } from './update-input';
 
 const P = 'evalSuite.';
 
-export function readEvalSuite(p: Record<string, string>): ConfigGetResult['evalSuite'] {
+export function readEvalSuite(
+  p: Record<string, string>,
+  originError: string | null = null,
+): ConfigGetResult['evalSuite'] {
   const d = EVAL_SUITE_DEFAULTS;
   const n = (key: string, fallback: number): number => passNum(p, `${P}${key}`, fallback);
   const b = (key: string, fallback: boolean): boolean => passBool(p, `${P}${key}`, fallback);
@@ -56,6 +59,7 @@ export function readEvalSuite(p: Record<string, string>): ConfigGetResult['evalS
           : null,
       onClean: b('alert.onClean', d.alert.onClean),
     },
+    originError,
   };
 }
 
@@ -97,7 +101,8 @@ export function setEvalSuite(
   put(`${sw}enabled`, swe?.enabled, dsw.enabled);
   put(`${sw}cron`, swe?.cron, dsw.cron);
   put(`${sw}budgetUsd`, swe?.budgetUsd, dsw.budgetUsd);
-  put(`${sw}registry`, swe?.registry?.trim(), dsw.registry);
+  // null must stay null: `?.trim()` would turn it into undefined, which means "leave as is".
+  put(`${sw}registry`, swe?.registry === null ? null : swe?.registry?.trim(), dsw.registry);
   put(`${sw}graderWorkers`, swe?.graderWorkers, dsw.graderWorkers);
   put('alert.onClean', e.alert?.onClean, d.alert.onClean);
 
@@ -111,4 +116,33 @@ export function setEvalSuite(
     set(`${P}alert.origin.chatId`, origin.chatId);
     set(`${P}alert.origin.botKey`, origin.botKey?.trim() || null);
   }
+}
+
+const ORIGIN_LINE = /^evalSuite\.alert\.origin\.(platform|chatId|botKey):\s*(.*)$/;
+
+/**
+ * The Settings read path's seam for a hand-written half origin (U24). `parseConfigYaml` throws on
+ * one (`buildEvalSuiteConfig`), which would take the whole page down. Here the three origin lines
+ * are dropped from the copy handed to that parser and the reason is returned instead, so Settings
+ * loads and shows it. Only `ConfigService.resolveEffective` calls this: the strict loader is
+ * unchanged, so eval jobs and the gateway keep refusing the origin (pinned by
+ * `__tests__/services/config-eval-suite.test.ts`, 'the strict loader still refuses it').
+ */
+export function withoutInvalidOrigin(src: string): { src: string; originError: string | null } {
+  const found: Record<string, string> = {};
+  for (const line of src.split('\n')) {
+    const m = ORIGIN_LINE.exec(line);
+    if (m?.[1]) found[m[1]] = parseConfigScalar(m[2] ?? '');
+  }
+  if (Object.keys(found).length === 0 || (found.platform && found.chatId)) {
+    return { src, originError: null };
+  }
+  const missing = found.platform ? 'chatId' : 'platform';
+  return {
+    src: src
+      .split('\n')
+      .filter((line) => !ORIGIN_LINE.test(line))
+      .join('\n'),
+    originError: `evalSuite.alert.origin needs both a platform and a chatId (${missing} is missing).`,
+  };
 }

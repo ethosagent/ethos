@@ -55,6 +55,8 @@ export function evalSuiteFormValues(c: EvalSuiteConfigView): EvalSuiteFormValues
   };
 }
 
+// Not `strOrNull` from `./config-types`: that module reaches `rpc.ts` (Vite's `import.meta.env`), and
+// this file is imported by the web-api's page-path test, whose program has no Vite types.
 /** '' / whitespace → null: clear the key, so its default applies. */
 function strOrNull(s: string): string | null {
   const t = s.trim();

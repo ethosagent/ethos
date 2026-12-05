@@ -30,7 +30,7 @@ import {
   WEBHOOK_MODELLED_FIELDS,
 } from './config/constants';
 import { readDesktop, setDesktop } from './config/desktop';
-import { readEvalSuite, setEvalSuite } from './config/eval-suite';
+import { readEvalSuite, setEvalSuite, withoutInvalidOrigin } from './config/eval-suite';
 import { readEvolution, setEvolution } from './config/evolution';
 import {
   readExecutionDocker,
@@ -155,12 +155,16 @@ export class ConfigService {
    * `overrides: 'vault'` is never claimed here — that needs a vault listing
    * this service does not perform (see `resolveEffectiveConfig`'s caveats).
    */
-  private async resolveEffective(): Promise<EffectiveConfig> {
-    const src = (await this.opts.config.readSource()) ?? '';
-    return resolveEffectiveConfig(parseConfigYaml(src), {
+  private async resolveEffective(): Promise<{
+    effective: EffectiveConfig;
+    originError: string | null;
+  }> {
+    const { src, originError } = withoutInvalidOrigin((await this.opts.config.readSource()) ?? '');
+    const effective = resolveEffectiveConfig(parseConfigYaml(src), {
       ...process.env,
       ETHOS_STATE_DIR: dirname(this.opts.config.configPath),
     });
+    return { effective, originError };
   }
 
   async get(): Promise<ConfigGetResult> {
@@ -173,7 +177,7 @@ export class ConfigService {
       });
     }
     const p = raw.passthrough;
-    const resolved = await this.resolveEffective();
+    const { effective: resolved, originError } = await this.resolveEffective();
     return {
       provider: raw.provider ?? '',
       model: raw.model ?? '',
@@ -402,7 +406,7 @@ export class ConfigService {
         dir: passStr(p, 'backup.dir'),
       },
       evolution: readEvolution(p),
-      evalSuite: readEvalSuite(p),
+      evalSuite: readEvalSuite(p, originError),
       nightlyPass: {
         enabled: passBool(p, 'nightlyPass.enabled', false),
         cron: p['nightlyPass.cron'] || '0 3 * * *',
@@ -1402,7 +1406,9 @@ export class ConfigService {
     }
     // B2: re-parse what this save actually wrote, so the response reports the
     // unknown keys the write kept (passthrough) but nothing will read.
-    const { warnings } = await this.resolveEffective();
+    const {
+      effective: { warnings },
+    } = await this.resolveEffective();
     return { adoptedModels, warnings };
   }
 
