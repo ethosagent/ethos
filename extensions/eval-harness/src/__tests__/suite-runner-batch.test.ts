@@ -100,7 +100,10 @@ function harness(opts: {
   };
   const batchGrader: BatchGrader = {
     handles: (task) => task.manifest.checker.kind === 'external',
-    collect: async (task) => ({ artefact: `patch-for-${task.manifest.id}` }),
+    collect: async (task) => ({
+      artefact: `patch-for-${task.manifest.id}`,
+      ...(task.manifest.id.endsWith('/noted') ? { note: 'diffed against HEAD' } : {}),
+    }),
     grade: async (items) => {
       grades.push(items);
       timeline.push(`grade:${items.map((i) => i.row.attemptId).join(',')}`);
@@ -242,6 +245,12 @@ describe('SuiteRunner deferred batch grading (D7)', () => {
       ['a1', 'infra_error', 'not graded: run cancelled', 0.1],
     ]);
     expect(result.status).toBe('failed');
+  });
+
+  it('appends a collect note to the graded row’s detail', async () => {
+    const h = harness({ grade: (items) => byId(items, () => FAIL) });
+    await h.runner.run(baseSpec([work('noted')]));
+    expect(h.rows[0]?.checkerDetail).toBe('unresolved (diffed against HEAD)');
   });
 
   it('records a timeout attempt at once and never grades it', async () => {

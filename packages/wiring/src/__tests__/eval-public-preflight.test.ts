@@ -31,6 +31,7 @@ describe('publicSuitePreflight', () => {
     suiteIds: ['swebench-verified'],
     sandbox: up,
     dockerHost: undefined,
+    platform: 'darwin' as const,
   };
 
   it('passes when every condition holds, and ignores runs with no public suite', async () => {
@@ -65,6 +66,31 @@ describe('publicSuitePreflight', () => {
       code: 'INVALID_INPUT',
       cause: expect.stringMatching(re),
     });
+  });
+
+  it('refuses Linux before probing Docker (cap-drop ALL root cannot write the grading dir)', async () => {
+    const sandbox = vi.fn(up);
+    await expect(
+      publicSuitePreflight({ ...base, sandbox, platform: 'linux', harnessImage: PUBLISHED }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      cause: expect.stringMatching(/not supported on Linux yet.*cannot write the grading dir/),
+      action: expect.stringMatching(/follow-up/),
+    });
+    expect(sandbox).not.toHaveBeenCalled();
+  });
+
+  it('refuses Linux through runEvalSuiteWith before onStart', async () => {
+    writeImportedPublicSuite(dataDir, 2);
+    const onStart = vi.fn();
+    await expect(
+      runEvalSuiteWith(
+        { ...config, ...allowed },
+        spec({ suites: ['swebench-verified'], split: 'all' }),
+        env({ onStart, platform: 'linux', harnessImage: PUBLISHED }),
+      ),
+    ).rejects.toThrow(/not supported on Linux yet/);
+    expect(onStart).not.toHaveBeenCalled();
   });
 
   it('takes the default unix socket as DOCKER_HOST', async () => {

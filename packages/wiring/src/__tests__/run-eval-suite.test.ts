@@ -282,6 +282,11 @@ describe('runEvalSuite — a public suite is batch graded (plan 02b D7)', () => 
       spec({ suites: ['swebench-verified'], split: 'all' }),
       env({
         sandbox: async () => sandbox,
+        platform: 'darwin',
+        harnessContainers: {
+          listContainerNames: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+          removeContainer: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+        },
         harnessImage: `ethosagent/eval-swebench-harness@sha256:${'1'.repeat(64)}`,
         workspaceDocker: {
           createContainer: async () => ({ exitCode: 0, stdout: 'cid' }),

@@ -77,6 +77,23 @@ describe('swebenchVerifiedAdapter', () => {
     expect(task?.manifest.source.kind).toBe('public');
     expect(task?.manifest.checker.kind).toBe('external');
     expect(task?.split).toBe('heldout');
+    expect(task?.publicMeta).toBeUndefined();
+  });
+
+  it('carries base_commit onto the task for patch collection, and refuses a malformed one', async () => {
+    const storage = new MapStorage();
+    const cache = '/cache/swebench-verified';
+    const base = { instance_id: 'a__a-1', image: FIXTURE_IMAGE, problem_statement: 'one' };
+    storage.seed(
+      `${cache}/dataset.json`,
+      JSON.stringify([{ ...base, base_commit: 'a'.repeat(40) }]),
+    );
+    const bank = await swebenchVerifiedAdapter.materialize(storage, cache, {});
+    expect(bank.suites[0]?.tasks[0]?.publicMeta).toEqual({ baseCommit: 'a'.repeat(40) });
+
+    storage.seed(`${cache}/dataset.json`, JSON.stringify([{ ...base, base_commit: 'main' }]));
+    const bad = await swebenchVerifiedAdapter.materialize(storage, cache, {});
+    expect(bad.errors[0]?.path).toBe('0.base_commit');
   });
 
   it('buildSwebenchPrediction exposes three keys and uses diff text as model_patch', () => {
@@ -354,12 +371,15 @@ describe('collectSwebenchPatch (plan 02b D8)', () => {
     return { calls, sandbox: { run } };
   }
 
+  const BASE = 'd16bfe05a744909de4b27f5875fe0d4ed41ce607';
+
   it('mounts the workspace ro at /testbed, sets GIT_OPTIONAL_LOCKS=0 and returns the patch', async () => {
     const s = sandbox({ exitCode: 0, stdout: DIFF_TEXT, stderr: '' });
     const got = await collectSwebenchPatch({
       sandbox: s.sandbox,
       image: FIXTURE_IMAGE,
       workspaceDir: '/home/h/ws',
+      baseCommit: BASE,
     });
     expect(got).toEqual({ artefact: DIFF_TEXT });
     expect(s.calls).toHaveLength(1);
@@ -372,9 +392,13 @@ describe('collectSwebenchPatch (plan 02b D8)', () => {
       workdir: SWEBENCH_CONTAINER_WORKDIR,
     });
     expect(call.opts?.env).toContain('GIT_OPTIONAL_LOCKS=0');
+    // I4: against the instance's base commit, so the agent's own commits stay in the patch.
+    expect(call.opts?.env).toContain(`ETHOS_BASE_REV=${BASE}`);
     const script = call.cmd.join(' ');
     expect(script).toContain("safe.directory='*'");
-    expect(script).toContain('diff --no-ext-diff --no-textconv --binary HEAD');
+    expect(script).toContain('core.attributesFile=/dev/null');
+    expect(script).toContain('core.fsmonitor=false');
+    expect(script).toContain('diff --no-ext-diff --no-textconv --binary "$ETHOS_BASE_REV"');
     expect(script).toContain('ls-files --others --exclude-standard -z');
     expect(script).toContain('diff --no-ext-diff --no-textconv --no-index --binary /dev/null');
   });
@@ -382,8 +406,39 @@ describe('collectSwebenchPatch (plan 02b D8)', () => {
   it('an empty patch is a valid prediction', async () => {
     const s = sandbox({ exitCode: 0, stdout: '', stderr: '' });
     expect(
-      await collectSwebenchPatch({ sandbox: s.sandbox, image: FIXTURE_IMAGE, workspaceDir: '/w' }),
+      await collectSwebenchPatch({
+        sandbox: s.sandbox,
+        image: FIXTURE_IMAGE,
+        workspaceDir: '/w',
+        baseCommit: BASE,
+      }),
     ).toEqual({ artefact: '' });
+  });
+
+  it('without a base commit (an older import) diffs against HEAD and says so in a note', async () => {
+    const s = sandbox({ exitCode: 0, stdout: DIFF_TEXT, stderr: '' });
+    const got = await collectSwebenchPatch({
+      sandbox: s.sandbox,
+      image: FIXTURE_IMAGE,
+      workspaceDir: '/w',
+    });
+    expect(got).toEqual({
+      artefact: DIFF_TEXT,
+      note: expect.stringMatching(/no base_commit.*HEAD/),
+    });
+    expect(s.calls[0]?.opts?.env).toContain('ETHOS_BASE_REV=HEAD');
+  });
+
+  it('refuses a base commit that is not a full hex sha without running anything', async () => {
+    const s = sandbox({ exitCode: 0, stdout: '', stderr: '' });
+    const got = await collectSwebenchPatch({
+      sandbox: s.sandbox,
+      image: FIXTURE_IMAGE,
+      workspaceDir: '/w',
+      baseCommit: 'HEAD; rm -rf /',
+    });
+    expect(got).toMatchObject({ infra: true });
+    expect(s.calls).toHaveLength(0);
   });
 
   it('a failed git run is infra, not a fail', async () => {

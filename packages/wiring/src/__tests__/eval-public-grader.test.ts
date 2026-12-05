@@ -73,12 +73,34 @@ function fakeSandbox(
   return { calls, seen, sandbox };
 }
 
+/** `docker ps`/`rm -f` stand-in: lists `running` (filtered like Docker's substring match). */
+function fakeContainers(running: string[] = []) {
+  const listed: string[] = [];
+  const removed: string[] = [];
+  return {
+    listed,
+    removed,
+    containers: {
+      listContainerNames: async (filter: string) => {
+        listed.push(filter);
+        const names = running.filter((n) => n.includes(filter));
+        return { exitCode: 0, stdout: names.join('\n'), stderr: '' };
+      },
+      removeContainer: async (name: string) => {
+        removed.push(name);
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    },
+  };
+}
+
 function grader(
   sandbox: ReturnType<typeof fakeSandbox>['sandbox'],
-  over: { workers?: number } = {},
+  over: { workers?: number; containers?: ReturnType<typeof fakeContainers>['containers'] } = {},
 ) {
   return swebenchBatchGrader({
     sandbox,
+    containers: over.containers ?? fakeContainers().containers,
     storage: new FsStorage(),
     runDir,
     runId: RUN_ID,
@@ -95,6 +117,25 @@ const reportFor = (cmd: string[]) => ({
 });
 
 describe('swebenchBatchGrader', () => {
+  it('collects against the task’s base commit in its instance image', async () => {
+    const runs: Array<{ image: string; env: string[] }> = [];
+    const sandbox = {
+      run: async (image: string, _cmd: string[], opts: RunOptions = {}) => {
+        runs.push({ image, env: opts.env ?? [] });
+        return { exitCode: 0, stdout: 'PATCH', stderr: '' };
+      },
+    };
+    const image = `swebench/sweb.eval.x86_64.proj_1776_proj-1@sha256:${'2'.repeat(64)}`;
+    const task = {
+      manifest: { id: 'engineer/swebench/proj__proj-1', env: { image } },
+      publicMeta: { baseCommit: 'c'.repeat(40) },
+    } as unknown as LoadedTask;
+    const got = await grader(sandbox).collect(task, '/h/ws', new AbortController().signal);
+    expect(got).toEqual({ artefact: 'PATCH' });
+    expect(runs[0]?.image).toBe(image);
+    expect(runs[0]?.env).toContain(`ETHOS_BASE_REV=${'c'.repeat(40)}`);
+  });
+
   it('runs the pinned harness with the Docker socket, requireDigest and the grading dir', async () => {
     const f = fakeSandbox(reportFor);
     const got = await grader(f.sandbox, { workers: 2 }).grade(
@@ -184,6 +225,53 @@ describe('swebenchBatchGrader', () => {
     ]);
     expect(got.get('a1')?.pass).toBe(true);
     expect(got.get('a2')?.pass).toBe(true);
+  });
+
+  it('removes the wave’s sibling containers after a harness timeout, and only those', async () => {
+    const c = fakeContainers([
+      `sweb.eval.proj__proj-1.${RUN_ID}`,
+      `sweb.eval.proj__proj-2.${RUN_ID}`,
+      `sweb.eval.proj__proj-1.${RUN_ID}-2`,
+      `sweb.eval.proj__proj-1.${RUN_ID}-r1`,
+      `ethos-sandbox-${RUN_ID}`,
+    ]);
+    const sandbox = {
+      run: async () => {
+        throw new Error('Docker command timed out');
+      },
+    };
+    await grader(sandbox, { containers: c.containers }).grade(
+      [item('proj__proj-1', 'a1', 'P1')],
+      new AbortController().signal,
+    );
+    expect(c.listed).toEqual([RUN_ID]);
+    expect(c.removed).toEqual([
+      `sweb.eval.proj__proj-1.${RUN_ID}`,
+      `sweb.eval.proj__proj-2.${RUN_ID}`,
+    ]);
+  });
+
+  it('sweeps after every wave, success included', async () => {
+    const c = fakeContainers();
+    await grader(fakeSandbox(reportFor).sandbox, { containers: c.containers }).grade(
+      [item('proj__proj-1', 'a1', 'P1'), item('proj__proj-1', 'a2', 'P2')],
+      new AbortController().signal,
+    );
+    expect(c.listed).toEqual([RUN_ID, `${RUN_ID}-2`]);
+  });
+
+  it('gives a re-grade its own harness run id and report path', async () => {
+    const f = fakeSandbox(reportFor);
+    const g = grader(f.sandbox);
+    const signal = new AbortController().signal;
+    await g.grade([item('proj__proj-1', 'a1', 'P1')], signal);
+    const regraded = await g.grade([item('proj__proj-1', 'a1', 'P1')], signal);
+    expect(f.calls.map((c) => c.cmd[c.cmd.indexOf('--run_id') + 1])).toEqual([
+      RUN_ID,
+      `${RUN_ID}-r1`,
+    ]);
+    // `reportFor` writes `<model>.<run id>.json`; a pass means the path followed the new id.
+    expect(regraded.get('a1')?.pass).toBe(true);
   });
 
   it('times the harness at max(30 min, ceil(n / workers) × 15 min)', () => {

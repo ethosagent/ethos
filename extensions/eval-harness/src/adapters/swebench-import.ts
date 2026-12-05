@@ -98,11 +98,16 @@ export function difficultyOf(label: string | undefined): Difficulty {
   }
 }
 
+/** A full git commit sha: the only base revision `collectSwebenchPatch` passes to git. */
+export const FULL_SHA = /^[0-9a-f]{40}$/;
+
 export interface EthosDatasetRow {
   instance_id: string;
   image: string;
   problem_statement: string;
   difficulty: Difficulty;
+  /** Only a full hex sha is kept; `collectSwebenchPatch` diffs against it (review I4). */
+  base_commit?: string;
 }
 
 /**
@@ -128,6 +133,7 @@ export function ethosRowsFrom(
       image,
       problem_statement: row.problem_statement,
       difficulty: difficultyOf(row.difficulty),
+      ...(FULL_SHA.test(row.base_commit) ? { base_commit: row.base_commit } : {}),
     };
   });
 }

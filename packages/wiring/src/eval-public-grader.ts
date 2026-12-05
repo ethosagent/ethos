@@ -34,6 +34,8 @@ export function harnessTimeoutMs(n: number, workers: number): number {
 
 export interface SwebenchBatchGraderInput {
   sandbox: Pick<DockerSandbox, 'run'>;
+  /** Typed `docker ps`/`docker rm -f` for the harness's sibling containers (no generic cli). */
+  containers: Pick<DockerSandbox, 'listContainerNames' | 'removeContainer'>;
   storage: Storage;
   /** `<dataDir>/evals/homes/<runId>`; grading uses `<runDir>/grading`. */
   runDir: string;
@@ -47,6 +49,16 @@ export interface SwebenchBatchGraderInput {
   /** Default: `SWEBENCH_HARNESS_IMAGE`. */
   harnessImage?: string;
   onError?: (e: unknown) => void;
+}
+
+/**
+ * Harness v5.0.1 names each instance container `sweb.eval.<instance_id>.<run_id>`
+ * (adapters/README.md; not verified against a live run). They are started through the
+ * socket, so a harness timeout or abort that kills only the harness leaves them running with
+ * the held-out test patch applied.
+ */
+function isSiblingOf(name: string, harnessRunId: string): boolean {
+  return name.startsWith('sweb.eval.') && name.endsWith(`.${harnessRunId}`);
 }
 
 function instanceIdOf(item: PendingGrade): string {
@@ -126,6 +138,26 @@ export function swebenchBatchGrader(input: SwebenchBatchGraderInput): BatchGrade
     );
   };
 
+  /** Remove the wave's sibling containers, whatever the harness did; failures are reported. */
+  const sweepSiblings = async (harnessRunId: string): Promise<void> => {
+    try {
+      const listed = await input.containers.listContainerNames(harnessRunId);
+      if (listed.exitCode !== 0) {
+        throw new Error(`docker ps exited ${listed.exitCode}: ${listed.stderr.trim()}`);
+      }
+      const names = listed.stdout.split('\n').map((n) => n.trim());
+      for (const name of names.filter((n) => isSiblingOf(n, harnessRunId))) {
+        const rm = await input.containers.removeContainer(name);
+        if (rm.exitCode !== 0) throw new Error(`docker rm -f ${name} exited ${rm.exitCode}`);
+      }
+    } catch (err) {
+      input.onError?.(err);
+    }
+  };
+  // Each `grade` call (the first batch, then each re-grade) gets its own harness run id, so a
+  // re-grade never reuses a container name or report path of the batch before it.
+  let gradeCalls = 0;
+
   return {
     handles: (task) =>
       task.manifest.source.kind === 'public' &&
@@ -136,11 +168,16 @@ export function swebenchBatchGrader(input: SwebenchBatchGraderInput): BatchGrade
         sandbox: input.sandbox,
         image: task.manifest.env.image,
         workspaceDir,
+        ...(task.publicMeta?.baseCommit !== undefined
+          ? { baseCommit: task.publicMeta.baseCommit }
+          : {}),
         signal,
       }),
     async grade(items, signal) {
       // Defence in depth: the pre-flight refused a placeholder already.
       assertHarnessImagePublished(image);
+      const base = gradeCalls === 0 ? input.runId : `${input.runId}-r${gradeCalls}`;
+      gradeCalls += 1;
       const out = new Map<string, CheckerResult>();
       try {
         const dataset = await input.storage.read(input.harnessDatasetPath);
@@ -153,13 +190,15 @@ export function swebenchBatchGrader(input: SwebenchBatchGraderInput): BatchGrade
         await input.storage.writeAtomic(datasetName, dataset);
         const all = waves(items);
         for (const [k, wave] of all.entries()) {
-          const harnessRunId = k === 0 ? input.runId : `${input.runId}-${k + 1}`;
+          const harnessRunId = k === 0 ? base : `${base}-${k + 1}`;
           try {
             for (const [id, r] of await gradeWave(wave, harnessRunId, signal)) out.set(id, r);
           } catch (err) {
             input.onError?.(err);
             const detail = `swebench harness failed: ${err instanceof Error ? err.message : String(err)}`;
             for (const item of wave) out.set(item.row.attemptId, infra(detail));
+          } finally {
+            await sweepSiblings(harnessRunId);
           }
         }
         return out;

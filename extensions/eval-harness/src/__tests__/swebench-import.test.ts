@@ -134,8 +134,18 @@ describe('ethosRowsFrom', () => {
       image: `ghcr.io/acme/x@${DIGEST}`,
       problem_statement: rows[0]?.problem_statement,
       difficulty: 'medium',
+      base_commit: 'd16bfe05a744909de4b27f5875fe0d4ed41ce607',
     });
     expect(out).toHaveLength(2);
+  });
+
+  it('drops a base_commit that is not a full hex sha (collect then falls back to HEAD)', () => {
+    const rows = upstreamRowsSchema.parse([upstreamRow({ base_commit: 'main; rm -rf /' })]);
+    const out = ethosRowsFrom(
+      rows,
+      new Map([['astropy__astropy-12907', `ghcr.io/acme/x@${DIGEST}`]]),
+    );
+    expect(out[0]).not.toHaveProperty('base_commit');
   });
 
   it('throws when an instance has no resolved digest', () => {

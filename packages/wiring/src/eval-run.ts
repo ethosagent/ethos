@@ -132,6 +132,10 @@ export interface EvalSuiteEnv extends RunEvalSuiteDeps {
   workspaceDocker?: SwebenchWorkspaceDocker;
   /** The host's `DOCKER_HOST`, checked by `publicSuitePreflight`; `runEvalSuite` passes the process's. */
   dockerHost?: string;
+  /** `docker ps`/`rm` for the SWE-bench harness's sibling containers; absent → a `DockerSandbox`. */
+  harnessContainers?: Pick<DockerSandbox, 'listContainerNames' | 'removeContainer'>;
+  /** The host platform for `publicSuitePreflight`; `runEvalSuite` passes the process's. */
+  platform?: NodeJS.Platform;
   /** The SWE-bench harness image; absent → `SWEBENCH_HARNESS_IMAGE`. A test seam only. */
   harnessImage?: string;
   now: () => number;
@@ -522,6 +526,7 @@ export async function runEvalSuiteWith(
     suiteIds: planned.map((s) => s.id),
     sandbox: getSandbox,
     dockerHost: env.dockerHost,
+    platform: env.platform ?? process.platform,
     ...(env.harnessImage !== undefined ? { harnessImage: env.harnessImage } : {}),
   });
   const publicSuite = planned.find((s) => isPublicSuiteId(s.id));
@@ -652,6 +657,7 @@ export async function runEvalSuiteWith(
         ? {
             batchGrader: swebenchBatchGrader({
               sandbox,
+              containers: env.harnessContainers ?? new DockerSandbox(),
               storage,
               runDir,
               runId,

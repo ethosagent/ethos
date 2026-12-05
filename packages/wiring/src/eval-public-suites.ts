@@ -150,6 +150,8 @@ export interface PublicPreflightInput {
   dockerHost: string | undefined;
   /** Default: `SWEBENCH_HARNESS_IMAGE`. */
   harnessImage?: string;
+  /** The host's `process.platform`; injected so tests run alike on every OS. */
+  platform: NodeJS.Platform;
 }
 
 /**
@@ -170,6 +172,21 @@ export async function publicSuitePreflight(input: PublicPreflightInput): Promise
     });
   }
   assertHarnessImagePublished(input.harnessImage ?? SWEBENCH_HARNESS_IMAGE);
+  // Limitation: Linux grading is not supported yet. `DockerSandbox.run` always passes
+  // `--cap-drop ALL` and has no `--user`, so the harness runs as root without
+  // CAP_DAC_OVERRIDE and cannot write the host-user-owned grading dir; every attempt would
+  // come back infra after the agent budget is spent. Refused here, before any spend; pinned by
+  // `__tests__/eval-public-preflight.test.ts` ('refuses Linux'). Follow-up: a `user` option
+  // in sandbox-docker so the harness runs as the host uid.
+  if (input.platform === 'linux') {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause:
+        'SWE-bench grading is not supported on Linux yet: the harness container runs as root with no capabilities (--cap-drop ALL) and cannot write the grading dir owned by your user',
+      action:
+        'Run public suites on macOS (Docker Desktop) for now; Linux needs the planned sandbox-docker user option (follow-up to plan 02b).',
+    });
+  }
   if (!(await input.sandbox()).isAvailable()) {
     throw new EthosError({ code: 'INVALID_INPUT', ...EVAL_DOCKER_UNAVAILABLE });
   }

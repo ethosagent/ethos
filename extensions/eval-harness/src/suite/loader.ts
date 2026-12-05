@@ -20,6 +20,8 @@ export interface LoadedTask {
   hasChecker: boolean;
   hasSolution: boolean;
   taskYaml: string;
+  /** Adapter data for a public task (plan 02b): read by its batch grader, never by the agent. */
+  publicMeta?: { baseCommit?: string };
 }
 
 export interface LoadError {

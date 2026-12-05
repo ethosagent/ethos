@@ -148,6 +148,7 @@ describe('importPublicSuite', () => {
       image: `swebench/sweb.eval.x86_64.proj_1776_proj-1@${digestOf('swebench/sweb.eval.x86_64.proj_1776_proj-1:latest')}`,
       problem_statement: 'issue 1',
       difficulty: 'medium',
+      base_commit: 'b'.repeat(40),
     });
     expect(dataset[2].difficulty).toBe('hard');
 

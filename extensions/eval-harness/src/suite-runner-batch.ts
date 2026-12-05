@@ -17,6 +17,8 @@ export interface PendingGrade {
   task: LoadedTask;
   /** What `collect` returned: for SWE-bench, the `git diff` patch text. */
   artefact: string;
+  /** A caveat from `collect`, appended to the graded row's detail. */
+  note?: string;
 }
 
 export interface BatchGrader {
@@ -27,7 +29,7 @@ export interface BatchGrader {
     task: LoadedTask,
     workspaceDir: string,
     signal: AbortSignal,
-  ): Promise<{ artefact: string } | CheckerResult>;
+  ): Promise<{ artefact: string; note?: string } | CheckerResult>;
   /** Grade every item; results are keyed by `row.attemptId`. A missing key counts as infra. */
   grade(items: PendingGrade[], signal: AbortSignal): Promise<Map<string, CheckerResult>>;
 }
@@ -95,6 +97,6 @@ export async function gradePending(
   }
   return pending.map((item) => {
     const result = results.get(item.row.attemptId) ?? infraResult(NOT_GRADED_CANCELLED);
-    return { row: gradedRow(item.row, result), graderCostUsd: result.graderCostUsd };
+    return { row: gradedRow(item.row, result, item.note), graderCostUsd: result.graderCostUsd };
   });
 }

@@ -27,13 +27,13 @@ function outcomeOf(
  * batch verdict (plan 02b D7): the same outcome mapping as `attemptRow`. Only
  * attempts whose agent phase ended normally are pending, so the verdict decides.
  */
-export function gradedRow(pending: AttemptRow, result: CheckerResult): AttemptRow {
+export function gradedRow(pending: AttemptRow, result: CheckerResult, note?: string): AttemptRow {
   return {
     ...pending,
     outcome: outcomeOf(undefined, result),
     score: result.score,
     graderCostUsd: pending.graderCostUsd + result.graderCostUsd,
-    checkerDetail: result.detail,
+    checkerDetail: note === undefined ? result.detail : `${result.detail} (${note})`,
   };
 }
 

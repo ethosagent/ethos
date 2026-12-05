@@ -45,6 +45,20 @@ describe('DockerSandbox typed container calls', () => {
     expect(calls[0]?.args).toEqual(['docker', 'rm', '-f', 'cid1']);
   });
 
+  it('listContainerNames builds docker ps -a with one name filter and a names-only format', async () => {
+    const { sandbox, calls } = recording();
+    await sandbox.listContainerNames('run-7.1');
+    expect(calls[0]?.args).toEqual([
+      'docker',
+      'ps',
+      '-a',
+      '--filter',
+      'name=run-7.1',
+      '--format',
+      '{{.Names}}',
+    ]);
+  });
+
   it.each([
     ['flag smuggled as the image', () => recording().sandbox.createContainer('n', '--privileged')],
     ['flag in the image', () => recording().sandbox.createContainer('n', 'img -v /:/h')],
@@ -63,6 +77,10 @@ describe('DockerSandbox typed container calls', () => {
     ['cp with a flag as container', () => recording().sandbox.cpOut('-L', '/a', '/d')],
     ['rm with a flag', () => recording().sandbox.removeContainer('-v')],
     ['rm with spaces', () => recording().sandbox.removeContainer('a b')],
+    ['ps with a flag as filter', () => recording().sandbox.listContainerNames('--all')],
+    ['ps with a second filter', () => recording().sandbox.listContainerNames('x,label=y')],
+    ['ps with a filter key', () => recording().sandbox.listContainerNames('status=running')],
+    ['ps with an empty filter', () => recording().sandbox.listContainerNames('')],
   ])('refuses %s without spawning', async (_label, call) => {
     await expect(call()).rejects.toThrow(/Invalid/);
   });

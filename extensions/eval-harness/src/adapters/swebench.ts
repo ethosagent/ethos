@@ -4,7 +4,7 @@ import type { CheckerResult } from '../checkers';
 import type { LoadedBank, LoadedTask } from '../suite/loader';
 import { EvalTaskSchema, type SuiteManifest } from '../suite/schema';
 import { type PublicDatasetDescriptor, SWEBENCH_VERIFIED } from './public-dataset';
-import { promptFor } from './swebench-import';
+import { FULL_SHA, promptFor } from './swebench-import';
 import type { AttemptArtefact, PublicGradeSandbox, PublicSuiteAdapter } from './types';
 
 /** Pinned SWE-bench harness release (see adapters/README.md). */
@@ -33,6 +33,8 @@ const SwebenchInstanceSchema = z
     image: z.string().min(1),
     problem_statement: z.string().min(1),
     difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
+    /** The instance's base commit; absent in an import made before it was carried (I4). */
+    base_commit: z.string().regex(FULL_SHA).optional(),
   })
   .strict();
 
@@ -290,15 +292,24 @@ async function removeContainer(
 }
 
 /**
- * The patch script (plan 02b D8): tracked changes against HEAD, then each
- * untracked, non-ignored file as a new-file diff. `git diff --no-index` exits
- * 1 when the files differ, which is the expected case. The repo's own config
- * cannot run code here: no external diff or textconv, no fsmonitor.
+ * The patch script (plan 02b D8, review I4): the worktree against the instance's base commit
+ * (`$ETHOS_BASE_REV`), so changes the agent committed are in the patch too, then each
+ * untracked, non-ignored file as a new-file diff. `git diff --no-index` exits 1 when the files
+ * differ, which is the expected case. External diff, textconv, fsmonitor and a global
+ * attributes file are switched off.
+ *
+ * Limitation: the agent controls the repo, and git has no switch to ignore in-tree
+ * `.gitattributes` or the repo's `.git/config`, so a `filter.<driver>.clean`/`process` set up
+ * there runs during `git diff`. What bounds that code is the container, not git: the workspace
+ * mount is read-only, `--network none`, `--cap-drop ALL` and `no-new-privileges`, in the same
+ * instance image the agent already ran its own code in. Pinned by `swebench-adapter.test.ts`
+ * ('mounts the workspace ro at /testbed…': ro mount, network none, digest) and
+ * sandbox-docker `__tests__/mounts.test.ts` ('snapshots default hardening flags…': cap-drop).
  */
 const COLLECT_PATCH_SCRIPT = [
   'set -euo pipefail',
-  `g() { git -c safe.directory='*' -c core.fsmonitor=false -C ${SWEBENCH_CONTAINER_WORKDIR} "$@"; }`,
-  'g diff --no-ext-diff --no-textconv --binary HEAD',
+  `g() { git -c safe.directory='*' -c core.fsmonitor=false -c core.attributesFile=/dev/null -C ${SWEBENCH_CONTAINER_WORKDIR} "$@"; }`,
+  'g diff --no-ext-diff --no-textconv --binary "$ETHOS_BASE_REV"',
   "g ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do",
   '  g diff --no-ext-diff --no-textconv --no-index --binary /dev/null "$f" || [ $? -eq 1 ]',
   'done',
@@ -320,14 +331,25 @@ export async function collectSwebenchPatch(opts: {
   sandbox: Pick<PublicGradeSandbox, 'run'>;
   image: string;
   workspaceDir: string;
+  /** The instance's `base_commit`; absent (an older import) → HEAD, with a note. */
+  baseCommit?: string;
   signal?: AbortSignal;
-}): Promise<{ artefact: string } | CheckerResult> {
+}): Promise<{ artefact: string; note?: string } | CheckerResult> {
+  if (opts.baseCommit !== undefined && !FULL_SHA.test(opts.baseCommit)) {
+    return {
+      pass: false,
+      score: 0,
+      detail: `base commit ${JSON.stringify(opts.baseCommit)} is not a full sha; re-import the suite`,
+      graderCostUsd: 0,
+      infra: true,
+    };
+  }
   const r = await opts.sandbox.run(opts.image, ['bash', '-c', COLLECT_PATCH_SCRIPT], {
     mounts: [
       { hostPath: opts.workspaceDir, containerPath: SWEBENCH_CONTAINER_WORKDIR, mode: 'ro' },
     ],
     workdir: SWEBENCH_CONTAINER_WORKDIR,
-    env: ['GIT_OPTIONAL_LOCKS=0'],
+    env: ['GIT_OPTIONAL_LOCKS=0', `ETHOS_BASE_REV=${opts.baseCommit ?? 'HEAD'}`],
     networkMode: 'none',
     requireDigest: true,
     memoryMb: COLLECT_MEMORY_MB,
@@ -343,7 +365,12 @@ export async function collectSwebenchPatch(opts: {
       infra: true,
     };
   }
-  return { artefact: r.stdout };
+  return opts.baseCommit !== undefined
+    ? { artefact: r.stdout }
+    : {
+        artefact: r.stdout,
+        note: 'no base_commit in the import, so diffed against HEAD; re-import to pin it',
+      };
 }
 
 export async function gradeSwebenchWithExec(
@@ -503,6 +530,9 @@ export async function materializeSwebenchVerified(
       continue;
     }
     tasks.push({
+      ...(instance.base_commit !== undefined
+        ? { publicMeta: { baseCommit: instance.base_commit } }
+        : {}),
       manifest: evalTask,
       dir: joinPath(cacheDir, 'tasks', instance.instance_id),
       split: 'heldout',

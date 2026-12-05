@@ -308,7 +308,8 @@ export class SuiteRunner {
               return;
             }
             if (result.artefact !== undefined) {
-              pendingGrades.push({ row: result.row, task: work.task, artefact: result.artefact });
+              const { row, artefact, note } = result;
+              pendingGrades.push({ row, task: work.task, artefact, ...(note ? { note } : {}) });
               return;
             }
             try {
@@ -534,6 +535,7 @@ export class SuiteRunner {
           row,
           disposeHome,
           ...(check.artefact !== undefined ? { artefact: check.artefact } : {}),
+          ...(check.note !== undefined ? { note: check.note } : {}),
         };
       }
       const afterBackoff = { row: { ...row, infraRetries: infraRetries + 1 }, disposeHome };
@@ -675,6 +677,7 @@ export class SuiteRunner {
     let result: CheckerResult = NO_CHECK.result;
     let ran = false;
     let artefact: string | undefined;
+    let note: string | undefined;
     const batch = this.deps.batchGrader?.handles(task) ? this.deps.batchGrader : undefined;
 
     try {
@@ -693,7 +696,7 @@ export class SuiteRunner {
           const toolCalls = toolCallsFromEvents(collect.events);
           if (batch !== undefined) {
             const got = await batch.collect(task, workspace, agent.attemptSignal);
-            if ('artefact' in got) artefact = got.artefact;
+            if ('artefact' in got) ({ artefact, note } = got);
             else result = got;
           } else {
             result = await this.deps.checker(
@@ -735,7 +738,12 @@ export class SuiteRunner {
         infra: false,
       };
     }
-    return { result, ran, ...(artefact !== undefined ? { artefact } : {}) };
+    return {
+      result,
+      ran,
+      ...(artefact !== undefined ? { artefact } : {}),
+      ...(note !== undefined ? { note } : {}),
+    };
   }
 }
 

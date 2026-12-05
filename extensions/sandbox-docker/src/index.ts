@@ -222,6 +222,23 @@ export class DockerSandbox {
     );
   }
 
+  /**
+   * `docker ps -a --filter name=<nameFilter> --format {{.Names}}`: the names of
+   * containers whose name contains `nameFilter`, one per line. The filter is a
+   * container-name shape (no `=`, `,` or leading `-`), so it cannot add a
+   * second filter or a flag; pinned by `__tests__/cli.test.ts`.
+   */
+  async listContainerNames(nameFilter: string, opts: CliOptions = {}): Promise<ExecResult> {
+    assertDockerName(nameFilter, 'container name filter');
+    return this.spawnRaw(
+      ['docker', 'ps', '-a', '--filter', `name=${nameFilter}`, '--format', '{{.Names}}'],
+      undefined,
+      opts.timeoutMs ?? CLI_DEFAULT_TIMEOUT_MS,
+      undefined,
+      opts.signal,
+    );
+  }
+
   async cleanup(): Promise<void> {
     // Nothing to clean up for ephemeral containers (--rm)
   }
