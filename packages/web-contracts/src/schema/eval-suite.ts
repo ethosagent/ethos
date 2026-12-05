@@ -49,6 +49,8 @@ export const EvalSuiteConfigSchema = z
             budgetUsd: z.number(),
             registry: z.string(),
             graderWorkers: z.number().int(),
+            allowDockerSocket: z.boolean(),
+            sample: z.number().int(),
           })
           .strict(),
       })
@@ -110,6 +112,8 @@ export const EvalSuiteConfigPatchSchema = z
             budgetUsd: posUsd,
             registry: z.string().nullable().optional(),
             graderWorkers: posInt,
+            allowDockerSocket: flag,
+            sample: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
           })
           .strict()
           .optional(),
@@ -182,13 +186,22 @@ export const EvalSuiteScheduledRunSchema = z.object({
 
 export const EvalSuiteSummarySchema = z.object({
   suiteId: z.string(),
-  source: z.enum(['builtin', 'user']),
+  source: z.enum(['builtin', 'user', 'public']),
   personality: z.string().nullable(),
   version: z.string().nullable(),
   tasks: z.object({ train: z.number().int(), heldout: z.number().int() }),
   personalityInstalled: z.boolean(),
   /** Why the suite does not load, or null. */
   loadError: z.string().nullable(),
+  /** Import state of a `public` suite (`ethos eval import`); absent for built-in and user suites. */
+  public: z
+    .object({
+      imported: z.boolean(),
+      revision: z.string(),
+      instances: z.number().int(),
+      importedAt: z.string().nullable(),
+    })
+    .optional(),
   latest: EvalSuiteScheduledRunSchema.nullable(),
   taskCounts: EvalSuiteTaskCountsSchema,
 });

@@ -222,6 +222,8 @@ export function completeStore(): FormShape {
           budgetUsd: 60,
           registry: '',
           graderWorkers: 4,
+          allowDockerSocket: false,
+          sample: 50,
         },
       },
       alert: { origin: { platform: '', chatId: '', botKey: '' }, onClean: false },

@@ -32,6 +32,8 @@ export interface EvalSuiteFormValues {
       budgetUsd: number | null;
       registry: string;
       graderWorkers: number | null;
+      allowDockerSocket: boolean;
+      sample: number | null;
     };
   };
   alert: { origin: EvalOriginFormValues; onClean: boolean };
@@ -106,6 +108,8 @@ export function buildEvalSuitePatch(v: EvalSuiteFormValues): EvalSuitePatchResul
           budgetUsd: swe.budgetUsd ?? null,
           registry: strOrNull(swe.registry),
           graderWorkers: swe.graderWorkers ?? null,
+          allowDockerSocket: swe.allowDockerSocket,
+          sample: swe.sample ?? null,
         },
       },
       alert: {

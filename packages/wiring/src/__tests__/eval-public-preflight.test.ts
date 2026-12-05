@@ -1,0 +1,120 @@
+// `publicSuitePreflight` (plan 02b D9, O8a): every refusal comes before `onStart` and leaves no
+// `eval_runs` row. Driven through `runEvalSuiteWith`, so the call site is pinned too.
+
+import { existsSync } from 'node:fs';
+import { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SWEBENCH_HARNESS_IMAGE } from '../eval-public-import';
+import { publicSuitePreflight } from '../eval-public-suites';
+import { runEvalSuiteWith } from '../eval-run';
+import { writeImportedPublicSuite } from './eval-public-fixtures';
+import {
+  config,
+  dataDir,
+  env,
+  fixtureAfterEach,
+  fixtureBeforeEach,
+  spec,
+} from './run-eval-suite-fixtures';
+
+beforeEach(fixtureBeforeEach);
+afterEach(fixtureAfterEach);
+
+const allowed = { evalSuite: { public: { swebenchVerified: { allowDockerSocket: true } } } };
+const PUBLISHED = `ethosagent/eval-swebench-harness@sha256:${'1'.repeat(64)}`;
+const up = async () => ({ isAvailable: () => true });
+const down = async () => ({ isAvailable: () => false });
+
+describe('publicSuitePreflight', () => {
+  const base = {
+    config: allowed,
+    suiteIds: ['swebench-verified'],
+    sandbox: up,
+    dockerHost: undefined,
+  };
+
+  it('passes when every condition holds, and ignores runs with no public suite', async () => {
+    await expect(
+      publicSuitePreflight({ ...base, harnessImage: PUBLISHED }),
+    ).resolves.toBeUndefined();
+    await expect(
+      publicSuitePreflight({ ...base, config: {}, suiteIds: ['engineer'], sandbox: down }),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['allowDockerSocket false', { config: {} }, /allowDockerSocket: true/],
+    [
+      'the placeholder harness digest',
+      { harnessImage: SWEBENCH_HARNESS_IMAGE },
+      /not published yet/,
+    ],
+    ['Docker unavailable', { sandbox: down, harnessImage: PUBLISHED }, /Docker is not available/],
+    [
+      'a non-default DOCKER_HOST',
+      { dockerHost: 'tcp://10.0.0.1:2375', harnessImage: PUBLISHED },
+      /DOCKER_HOST is tcp:\/\/10\.0\.0\.1:2375/,
+    ],
+    [
+      'a rootless DOCKER_HOST',
+      { dockerHost: 'unix:///run/user/1000/docker.sock', harnessImage: PUBLISHED },
+      /default local socket/,
+    ],
+  ])('refuses %s', async (_name, over, re) => {
+    await expect(publicSuitePreflight({ ...base, ...over })).rejects.toMatchObject({
+      code: 'INVALID_INPUT',
+      cause: expect.stringMatching(re),
+    });
+  });
+
+  it('takes the default unix socket as DOCKER_HOST', async () => {
+    await expect(
+      publicSuitePreflight({
+        ...base,
+        dockerHost: 'unix:///var/run/docker.sock',
+        harnessImage: PUBLISHED,
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('does not probe Docker for a refusal that needs none', async () => {
+    const sandbox = vi.fn(up);
+    await expect(publicSuitePreflight({ ...base, config: {}, sandbox })).rejects.toThrow();
+    expect(sandbox).not.toHaveBeenCalled();
+  });
+});
+
+describe('runEvalSuiteWith public pre-flight', () => {
+  it.each([
+    ['allowDockerSocket false', {}, undefined, /allowDockerSocket/],
+    ['the placeholder harness digest', allowed, undefined, /not published yet/],
+  ])('refuses %s before onStart with no store row', async (_n, cfg, dockerHost, re) => {
+    writeImportedPublicSuite(dataDir, 2);
+    const onStart = vi.fn();
+    await expect(
+      runEvalSuiteWith(
+        { ...config, ...cfg },
+        spec({ suites: ['swebench-verified'], split: 'all' }),
+        env({ onStart, ...(dockerHost !== undefined ? { dockerHost } : {}) }),
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT', cause: expect.stringMatching(re) });
+    expect(onStart).not.toHaveBeenCalled();
+    if (existsSync(evalsDbPath(dataDir))) {
+      const store = new SQLiteEvalStore(evalsDbPath(dataDir));
+      expect(store.latestRun('swebench-verified', {})).toBeUndefined();
+      store.close();
+    }
+  });
+
+  it('refuses a public suite that is not imported before onStart', async () => {
+    const onStart = vi.fn();
+    await expect(
+      runEvalSuiteWith(
+        { ...config, ...allowed },
+        spec({ suites: ['swebench-verified'] }),
+        env({ onStart }),
+      ),
+    ).rejects.toThrow(/not imported/);
+    expect(onStart).not.toHaveBeenCalled();
+  });
+});

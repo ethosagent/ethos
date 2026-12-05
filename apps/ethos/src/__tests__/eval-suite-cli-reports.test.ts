@@ -36,6 +36,26 @@ describe('ethos eval suite list', () => {
     expect(text).toMatch(/coach\s+coach\s+5 train · 2 held-out\s+not installed/);
   });
 
+  it('text shows a public suite as public, and as not imported until it is', async () => {
+    const h = harness();
+    const pub = {
+      suiteId: 'swebench-verified',
+      source: 'public' as const,
+      personality: null,
+      version: null,
+      tasks: { train: 0, heldout: 0 },
+      personalityInstalled: false,
+      loadError:
+        'suite swebench-verified is not imported; run: ethos eval import swebench-verified',
+      public: { imported: false, revision: 'r', instances: 0, importedAt: null },
+    };
+    const deps = { ...h.deps, listSuites: async () => [pub] };
+    await runEvalSuiteCli(['suite', 'list'], config, { json: false, deps });
+    expect(h.out.join('')).toMatch(
+      /swebench-verified\s+-\s+0 train · 0 held-out\s+not imported\s+public/,
+    );
+  });
+
   it('an unknown subcommand or flag is an EthosError', async () => {
     const h = harness();
     await expect(

@@ -10,6 +10,7 @@ import { FsStorage } from '@ethosagent/storage-fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listSuiteTasks, type SuiteTasksEnv, suiteTaskDetail } from '../eval-tasks';
 import { type FixtureTask, idsInSplit, writeBank } from './eval-bank-fixture';
+import { PUBLIC_PROMPT, writeImportedPublicSuite } from './eval-public-fixtures';
 
 const SUITE = 'engineer';
 const TRAIN_PROMPT = 'TRAIN-PROMPT-visible-in-the-browser';
@@ -274,5 +275,36 @@ describe('redaction: a held-out task never leaves the server', () => {
     expect(json).not.toContain(HELDOUT_PROMPT);
     expect(json).not.toContain(HELDOUT_EXPECTED);
     expect(json).not.toContain('HELDOUT-FIXTURE');
+  });
+});
+
+describe('public suites', () => {
+  it('lists an imported public suite with held-out rows only, and none before the import', async () => {
+    expect(await listSuiteTasks(env, 'swebench-verified')).toBeNull();
+    const ids = writeImportedPublicSuite(root, 3);
+    const list = await listSuiteTasks(env, 'swebench-verified');
+    expect(list?.counts).toEqual({ train: 0, heldout: 3 });
+    expect(list?.tasks.map((t) => t.taskId).sort()).toEqual([...ids].sort());
+    for (const row of list?.tasks ?? []) {
+      expect(Object.keys(row).sort()).toEqual([
+        'category',
+        'difficulty',
+        'outcomes',
+        'sourceKind',
+        'split',
+        'suiteId',
+        'taskId',
+      ]);
+      expect(row).toMatchObject({ split: 'heldout', sourceKind: 'public', category: 'swebench' });
+    }
+    expect(JSON.stringify(list)).not.toContain(PUBLIC_PROMPT);
+  });
+
+  it('a public task detail is the held-out stub with no prompt text', async () => {
+    const [id] = writeImportedPublicSuite(root, 2);
+    const detail = await suiteTaskDetail(env, id ?? '');
+    expect(detail).toMatchObject({ taskId: id, split: 'heldout', suiteId: 'swebench-verified' });
+    expect(JSON.stringify(detail)).not.toContain(PUBLIC_PROMPT);
+    expect(JSON.stringify(detail)).not.toContain('problem');
   });
 });

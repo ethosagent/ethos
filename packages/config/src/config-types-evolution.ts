@@ -103,6 +103,8 @@ export interface EvolutionConfig {
  *   evalSuite.public.swebenchVerified.budgetUsd: 60
  *   evalSuite.public.swebenchVerified.registry: ""
  *   evalSuite.public.swebenchVerified.graderWorkers: 4
+ *   evalSuite.public.swebenchVerified.allowDockerSocket: false   (true = grading may mount the Docker socket)
+ *   evalSuite.public.swebenchVerified.sample: 50                  (0 = every imported instance)
  *   evalSuite.alert.origin.platform: telegram   (with chatId; absent → no channel)
  *   evalSuite.alert.origin.chatId: -100123
  *   evalSuite.alert.origin.botKey: ops          (optional)
@@ -122,6 +124,8 @@ export interface EvalSuiteConfig {
       budgetUsd?: number;
       registry?: string;
       graderWorkers?: number;
+      allowDockerSocket?: boolean;
+      sample?: number;
     };
   };
   alert?: { origin?: EvalAlertOrigin; onClean?: boolean };

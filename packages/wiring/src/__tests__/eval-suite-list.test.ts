@@ -108,7 +108,7 @@ describe('listEvalSuitesWith', () => {
       dataDir,
       builtinSuitesDir: builtinDir,
     });
-    expect(list).toEqual([
+    expect(list.filter((s) => s.source !== 'public')).toEqual([
       {
         suiteId: 'coach',
         source: 'builtin',
@@ -144,8 +144,9 @@ describe('listEvalSuitesWith', () => {
       dataDir,
       builtinSuitesDir: builtinDir,
     });
-    expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({
+    const ownRows = list.filter((s) => s.source !== 'public');
+    expect(ownRows).toHaveLength(1);
+    expect(ownRows[0]).toMatchObject({
       suiteId: 'broken',
       source: 'builtin',
       personality: null,
@@ -153,11 +154,11 @@ describe('listEvalSuitesWith', () => {
       tasks: { train: 0, heldout: 0 },
       personalityInstalled: false,
     });
-    expect(list[0]?.loadError).toEqual(expect.any(String));
+    expect(ownRows[0]?.loadError).toEqual(expect.any(String));
   });
 
-  it('an absent built-in dir and user dir give an empty list', async () => {
+  it('an absent built-in dir and user dir list only the public suites', async () => {
     const list = await listEvalSuitesWith({ storage: new FsStorage(), dataDir });
-    expect(list).toEqual([]);
+    expect(list.map((s) => [s.suiteId, s.source])).toEqual([['swebench-verified', 'public']]);
   });
 });

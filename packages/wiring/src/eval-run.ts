@@ -30,6 +30,7 @@ import {
   type SuiteManifest,
   SuiteRunner,
   type SuiteScore,
+  type SwebenchWorkspaceDocker,
   sampleTasks,
   scoreSuite,
   suiteFingerprintKey,
@@ -43,6 +44,12 @@ import { createPersonalityRegistry } from '@ethosagent/personalities';
 import { DockerSandbox } from '@ethosagent/sandbox-docker';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { EthosError, type ModelTierName, type Storage } from '@ethosagent/types';
+import {
+  extractPublicWorkspace,
+  isPublicSuiteId,
+  publicSuitePreflight,
+  resolvePublicSuite,
+} from './eval-public-suites';
 import {
   createEvalLoop,
   type EvalHome,
@@ -84,7 +91,7 @@ export interface EvalSuiteProgress {
 export interface RunEvalSuiteDeps {
   /**
    * Called once the spec is accepted, the attempts are planned and the
-   * pre-flight (placeholder image, Docker) passed, before any attempt starts;
+   * pre-flight (placeholder image, Docker, public suites) passed, before any attempt starts;
    * never for a refused spec. The web `evalSuite.start` answers its caller
    * with this run id.
    */
@@ -119,6 +126,10 @@ export interface EvalSuiteEnv extends RunEvalSuiteDeps {
   sandbox: () => Promise<EvalSandbox>;
   createLoop: (config: WiringConfig, home: EvalHome, task: LoadedTask) => Promise<EvalLoopHandle>;
   checker: typeof runChecker;
+  /** Seeds a public task's workspace from its instance image (D6); absent → such an attempt is infra. */
+  workspaceDocker?: SwebenchWorkspaceDocker;
+  /** The host's `DOCKER_HOST`, checked by `publicSuitePreflight`; `runEvalSuite` passes the process's. */
+  dockerHost?: string;
   now: () => number;
   newRunId: () => string;
   onError?: (e: unknown) => void;
@@ -148,6 +159,8 @@ export async function builtinSuitesDirOn(storage: Storage): Promise<string | und
 
 /** The root holding `<suiteId>/suite.yaml`, built-in first (D2); undefined when none does. */
 export async function suiteRootOf(env: SuiteRoots, suiteId: string): Promise<string | undefined> {
+  // A public id is reserved: a directory with its name is never loaded (`resolvePublicSuite`).
+  if (isPublicSuiteId(suiteId)) return undefined;
   const roots = [env.builtinSuitesDir, join(env.dataDir, 'evals', 'suites')].filter(
     (r): r is string => r !== undefined,
   );
@@ -163,6 +176,8 @@ export async function resolveSuite(
   suiteId: string,
   split: RunSpec['split'],
 ): Promise<ResolvedSuite> {
+  // A public id names a pinned external yardstick, so it wins over any directory (plan 02b D4).
+  if (isPublicSuiteId(suiteId)) return resolvePublicSuite(env, suiteId, split);
   // Built-in first: a reviewed, CI-validated bank wins over a user copy of the same id (D2).
   const root = await suiteRootOf(env, suiteId);
   if (root !== undefined) {
@@ -492,7 +507,19 @@ export async function runEvalSuiteWith(
       'Publish the eval image and pin its digest in the suite, or leave the task out of the run.',
     );
   }
-  const sandbox = await env.sandbox();
+  // `env.sandbox` is probed at most once, however many refusals ask for it.
+  let probed: Promise<EvalSandbox> | undefined;
+  const getSandbox = (): Promise<EvalSandbox> => {
+    probed ??= env.sandbox();
+    return probed;
+  };
+  await publicSuitePreflight({
+    config,
+    suiteIds: planned.map((s) => s.id),
+    sandbox: getSandbox,
+    dockerHost: env.dockerHost,
+  });
+  const sandbox = await getSandbox();
   if (sandboxed.length > 0 && !sandbox.isAvailable()) {
     // The web start's refusal text (`EvalSuiteService.start`), so CLI, cron and web say one thing.
     throw new EthosError({ code: 'INVALID_INPUT', ...EVAL_DOCKER_UNAVAILABLE });
@@ -587,6 +614,22 @@ export async function runEvalSuiteWith(
           join(task.dir, 'fixture'),
           task.manifest.env.seedMemory ?? [],
         );
+        if (task.manifest.source.kind === 'public') {
+          try {
+            if (env.workspaceDocker === undefined)
+              throw new Error('no docker to extract the workspace');
+            await extractPublicWorkspace({
+              docker: env.workspaceDocker,
+              storage,
+              task,
+              workspaceDir: home.workspace,
+              attemptId,
+            });
+          } catch (err) {
+            await home.dispose();
+            throw err;
+          }
+        }
         // U17/D8: only train homes survive --keep-homes; a held-out home (its
         // transcript) is always disposed. Enforced here, pinned by
         // `__tests__/run-eval-suite.test.ts` ('keeps train homes and deletes held-out homes').
@@ -681,6 +724,8 @@ export async function runEvalSuite(
     dataDir: deps.dataDir ?? ethosDir(),
     ...(builtin !== undefined ? { builtinSuitesDir: builtin } : {}),
     sandbox: probedDockerSandbox,
+    workspaceDocker: new DockerSandbox(),
+    dockerHost: process.env.DOCKER_HOST,
     createLoop: async (cfg, home, task) => {
       const result = await createEvalLoop(cfg, home, task);
       return { loop: result.loop, dispose: result.dispose };

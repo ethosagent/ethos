@@ -193,6 +193,8 @@ export function configGetFixture(): ConfigGetData {
           budgetUsd: 60,
           registry: '',
           graderWorkers: 4,
+          allowDockerSocket: false,
+          sample: 50,
         },
       },
       alert: { origin: null, onClean: false },

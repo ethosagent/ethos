@@ -49,6 +49,8 @@ export function readEvalSuite(
         budgetUsd: n(`${sw}budgetUsd`, swe.budgetUsd),
         registry: p[`${P}${sw}registry`]?.trim() ?? swe.registry,
         graderWorkers: n(`${sw}graderWorkers`, swe.graderWorkers),
+        allowDockerSocket: b(`${sw}allowDockerSocket`, swe.allowDockerSocket),
+        sample: n(`${sw}sample`, swe.sample),
       },
     },
     alert: {
@@ -104,6 +106,8 @@ export function setEvalSuite(
   // null must stay null: `?.trim()` would turn it into undefined, which means "leave as is".
   put(`${sw}registry`, swe?.registry === null ? null : swe?.registry?.trim(), dsw.registry);
   put(`${sw}graderWorkers`, swe?.graderWorkers, dsw.graderWorkers);
+  put(`${sw}allowDockerSocket`, swe?.allowDockerSocket, dsw.allowDockerSocket);
+  put(`${sw}sample`, swe?.sample, dsw.sample);
   put('alert.onClean', e.alert?.onClean, d.alert.onClean);
 
   const origin = e.alert?.origin;

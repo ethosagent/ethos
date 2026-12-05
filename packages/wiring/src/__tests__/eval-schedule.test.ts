@@ -65,6 +65,15 @@ describe('nightlySpec', () => {
   });
 });
 
+describe('public suites stay out of the scheduled runs (plan 02b D5)', () => {
+  const cfg = makeConfig({ evalSuite: { suites: ['engineer', 'swebench-verified', 'reviewer'] } });
+
+  it('the nightly and weekly specs drop public suite ids', () => {
+    expect(nightlySpec(cfg, MONDAY).suites).toEqual(['engineer', 'reviewer']);
+    expect(weeklySpec(cfg).suites).toEqual(['engineer', 'reviewer']);
+  });
+});
+
 describe('weeklySpec', () => {
   it('runs every active task with the weekly attempts and budget, unsampled', () => {
     expect(weeklySpec(makeConfig())).toEqual({

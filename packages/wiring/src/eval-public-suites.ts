@@ -1,0 +1,225 @@
+// Public eval suites (plan 02b D4, D6, D9): a pinned external dataset the operator imports with
+// `ethos eval import <suite>`. This module is the one place that knows which ids are public,
+// whether one is imported, how it resolves to tasks, what must hold before a run may start
+// (`publicSuitePreflight`) and how an attempt's workspace is seeded from the instance image.
+// A public id is reserved: `suiteRootOf` never returns a directory for it (pinned by
+// `__tests__/eval-public-suites.test.ts`, 'a user dir named like a public suite is reserved').
+
+import { join } from 'node:path';
+import { type EthosConfig, resolveEvalSuite } from '@ethosagent/config';
+import {
+  extractSwebenchWorkspaceFromImage,
+  type LoadedTask,
+  type PublicDatasetDescriptor,
+  type PublicSuiteAdapter,
+  SWEBENCH_VERIFIED,
+  type SwebenchWorkspaceDocker,
+  swebenchVerifiedAdapter,
+} from '@ethosagent/eval-harness';
+import type { DockerSandbox } from '@ethosagent/sandbox-docker';
+import { EthosError, type Storage } from '@ethosagent/types';
+import { z } from 'zod';
+import { assertHarnessImagePublished, SWEBENCH_HARNESS_IMAGE } from './eval-public-import';
+import { EVAL_DOCKER_UNAVAILABLE, type ResolvedSuite } from './eval-run';
+
+export interface PublicSuiteEntry {
+  descriptor: PublicDatasetDescriptor;
+  adapter: PublicSuiteAdapter;
+}
+
+/** Public suites by id. A new dataset is one more entry (plan 02b D1). */
+export const PUBLIC_SUITES: Readonly<Record<string, PublicSuiteEntry>> = {
+  [SWEBENCH_VERIFIED.suiteId]: { descriptor: SWEBENCH_VERIFIED, adapter: swebenchVerifiedAdapter },
+};
+
+export function isPublicSuiteId(suiteId: string): boolean {
+  return Object.hasOwn(PUBLIC_SUITES, suiteId);
+}
+
+/** Where `importPublicSuite` wrote the suite (`eval-public-import.ts`, one writer). */
+function cacheDirOf(dataDir: string, entry: PublicSuiteEntry): string {
+  return join(dataDir, 'evals', 'cache', entry.descriptor.suiteId, entry.descriptor.revision);
+}
+
+/** The slice of `import.json` this module reads; the rest is the importer's record. */
+const ImportMetaSchema = z.object({
+  imported: z.number().int().min(0),
+  revision: z.string().min(1),
+  importedAt: z.string().min(1),
+});
+
+export interface PublicSuiteStatus {
+  imported: boolean;
+  revision: string;
+  instances: number;
+  importedAt: string | null;
+}
+
+export type PublicSuiteEnv = { storage: Storage; dataDir: string };
+
+/**
+ * Imported = `import.json` parses and `dataset.json` exists. `import.json` is written last by
+ * `importPublicSuite`, so a half-written import reads as not imported.
+ */
+export async function publicSuiteStatus(
+  env: PublicSuiteEnv,
+  suiteId: string,
+): Promise<PublicSuiteStatus> {
+  const entry = PUBLIC_SUITES[suiteId];
+  if (entry === undefined) throw new Error(`${suiteId} is not a public suite`);
+  const none: PublicSuiteStatus = {
+    imported: false,
+    revision: entry.descriptor.revision,
+    instances: 0,
+    importedAt: null,
+  };
+  const dir = cacheDirOf(env.dataDir, entry);
+  const raw = await env.storage.read(join(dir, 'import.json'));
+  if (raw === null || !(await env.storage.exists(join(dir, 'dataset.json')))) return none;
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return none;
+  }
+  const meta = ImportMetaSchema.safeParse(json);
+  if (!meta.success) return none;
+  return {
+    imported: true,
+    revision: meta.data.revision,
+    instances: meta.data.imported,
+    importedAt: meta.data.importedAt,
+  };
+}
+
+function importAction(suiteId: string): string {
+  return `ethos eval import ${suiteId}`;
+}
+
+/** The text a listing shows for a public suite that has not been imported. */
+export function notImportedMessage(suiteId: string): string {
+  return `suite ${suiteId} is not imported; run: ${importAction(suiteId)}`;
+}
+
+/** Load an imported public suite through its adapter; every task is held-out. */
+export async function resolvePublicSuite(
+  env: PublicSuiteEnv,
+  suiteId: string,
+  split: 'train' | 'heldout' | 'all',
+): Promise<ResolvedSuite> {
+  const entry = PUBLIC_SUITES[suiteId];
+  if (entry === undefined) throw new Error(`${suiteId} is not a public suite`);
+  if (!(await publicSuiteStatus(env, suiteId)).imported) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: `suite ${suiteId} is not imported`,
+      action: importAction(suiteId),
+    });
+  }
+  const bank = await entry.adapter.materialize(env.storage, cacheDirOf(env.dataDir, entry), {});
+  const first = bank.errors[0];
+  const loaded = bank.suites[0];
+  if (first !== undefined || loaded === undefined) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: `suite "${suiteId}" does not load: ${first ? `${first.file} ${first.path}: ${first.message}` : 'no manifest'}`,
+      action: `Re-import it with: ${importAction(suiteId)}`,
+    });
+  }
+  return {
+    id: suiteId,
+    manifest: loaded.manifest,
+    tasks: loaded.tasks.filter((t) => split === 'all' || t.split === split),
+  };
+}
+
+/** `DOCKER_HOST` values the grading socket mount is valid for (plan 02b O8a). */
+const DEFAULT_DOCKER_HOSTS: readonly string[] = ['unix:///var/run/docker.sock'];
+
+export interface PublicPreflightInput {
+  config: Pick<EthosConfig, 'evalSuite'>;
+  suiteIds: readonly string[];
+  /** Resolved lazily so every refusal that needs no Docker never probes it. */
+  sandbox: () => Promise<Pick<DockerSandbox, 'isAvailable'>>;
+  /** The host's `DOCKER_HOST`; injected so tests need no environment. */
+  dockerHost: string | undefined;
+  /** Default: `SWEBENCH_HARNESS_IMAGE`. */
+  harnessImage?: string;
+}
+
+/**
+ * The refusals a public run needs before it starts, in one place (plan 02b D9): the Docker
+ * socket opt-in, a published harness image (`assertHarnessImagePublished`, the same predicate the
+ * import uses), a reachable Docker and a default `DOCKER_HOST`. `runEvalSuiteWith` calls it
+ * before `onStart`, so CLI, cron and web refuse alike with no store row; pinned by
+ * `__tests__/eval-public-preflight.test.ts`.
+ */
+export async function publicSuitePreflight(input: PublicPreflightInput): Promise<void> {
+  if (!input.suiteIds.some(isPublicSuiteId)) return;
+  if (!resolveEvalSuite(input.config).public.swebenchVerified.allowDockerSocket) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause:
+        'SWE-bench grading mounts the Docker socket, which is root on this host; set evalSuite.public.swebenchVerified.allowDockerSocket: true to allow it',
+      action: 'Set evalSuite.public.swebenchVerified.allowDockerSocket: true in config.yaml.',
+    });
+  }
+  assertHarnessImagePublished(input.harnessImage ?? SWEBENCH_HARNESS_IMAGE);
+  if (!(await input.sandbox()).isAvailable()) {
+    throw new EthosError({ code: 'INVALID_INPUT', ...EVAL_DOCKER_UNAVAILABLE });
+  }
+  const host = input.dockerHost?.trim();
+  if (host !== undefined && host !== '' && !DEFAULT_DOCKER_HOSTS.includes(host)) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: `DOCKER_HOST is ${host}; SWE-bench grading mounts /var/run/docker.sock, so it supports only the default local socket (not rootless, colima or a remote Docker)`,
+      action:
+        'Unset DOCKER_HOST, or set it to unix:///var/run/docker.sock, then start the run again.',
+    });
+  }
+}
+
+const DIGEST_PINNED = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
+
+function containerNameOf(attemptId: string): string {
+  return `ethos-eval-${attemptId.replace(/[^A-Za-z0-9_.-]/g, '-')}`.slice(0, 120);
+}
+
+/**
+ * Seed an attempt's workspace from the task's instance image (plan 02b D6): `docker create` +
+ * `docker cp`, the container always removed by `extractSwebenchWorkspaceFromImage`. The image
+ * must be digest-pinned (asserted here: `DockerSandbox.createContainer` only checks its shape).
+ * A non-zero exit or a copy with no `.git` throws, which `SuiteRunner` records as infra
+ * (`setup failed`), pinned by `eval-public-suites.test.ts`.
+ */
+export async function extractPublicWorkspace(input: {
+  docker: SwebenchWorkspaceDocker;
+  storage: Storage;
+  task: LoadedTask;
+  workspaceDir: string;
+  attemptId: string;
+}): Promise<void> {
+  const image = input.task.manifest.env.image;
+  if (!DIGEST_PINNED.test(image)) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: `task ${input.task.manifest.id} has image ${image}, which is not digest-pinned`,
+      action: 'Re-import the suite so its instance images are pinned.',
+    });
+  }
+  await input.storage.mkdir(input.workspaceDir);
+  const r = await extractSwebenchWorkspaceFromImage({
+    docker: input.docker,
+    image,
+    containerName: containerNameOf(input.attemptId),
+    workspaceDir: input.workspaceDir,
+  });
+  if (r.createExitCode !== 0 || r.cpExitCode !== 0) {
+    throw new Error(
+      `workspace extraction from ${image} failed (create exit ${r.createExitCode}, cp exit ${r.cpExitCode})`,
+    );
+  }
+  if (!(await input.storage.exists(join(input.workspaceDir, '.git')))) {
+    throw new Error(`workspace extracted from ${image} has no .git`);
+  }
+}

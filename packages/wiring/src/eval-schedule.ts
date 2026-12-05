@@ -6,6 +6,7 @@
 import { type EthosConfig, resolveEvalSuite } from '@ethosagent/config';
 import { nightlySeed, type RunSpec } from '@ethosagent/eval-harness';
 import { EthosError } from '@ethosagent/types';
+import { isPublicSuiteId } from './eval-public-suites';
 
 /**
  * `YYYY-MM-DD` of `date` in LOCAL time. Cron fires in the host's local time
@@ -19,11 +20,16 @@ function localIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+/** D5: a public suite has its own schedule and budget, so the nightly and weekly runs skip it. */
+function scheduledSuites(suites: readonly string[]): string[] {
+  return suites.filter((id) => !isPublicSuiteId(id));
+}
+
 /** The nightly stratified sample (D11): every configured suite, both splits, 1 attempt. */
 export function nightlySpec(config: Pick<EthosConfig, 'evalSuite'>, today: Date): RunSpec {
   const s = resolveEvalSuite(config);
   return {
-    suites: s.suites,
+    suites: scheduledSuites(s.suites),
     split: 'all',
     attempts: 1,
     sample: {
@@ -40,7 +46,7 @@ export function nightlySpec(config: Pick<EthosConfig, 'evalSuite'>, today: Date)
 export function weeklySpec(config: Pick<EthosConfig, 'evalSuite'>): RunSpec {
   const s = resolveEvalSuite(config);
   return {
-    suites: s.suites,
+    suites: scheduledSuites(s.suites),
     split: 'all',
     attempts: s.weekly.attempts,
     budgetUsd: s.weekly.budgetUsd,

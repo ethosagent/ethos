@@ -1016,10 +1016,44 @@
               "personalityInstalled": {
                 "type": "boolean"
               },
+              "public": {
+                "additionalProperties": false,
+                "properties": {
+                  "imported": {
+                    "type": "boolean"
+                  },
+                  "importedAt": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "instances": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "imported",
+                  "revision",
+                  "instances",
+                  "importedAt"
+                ],
+                "type": "object"
+              },
               "source": {
                 "enum": [
                   "builtin",
-                  "user"
+                  "user",
+                  "public"
                 ],
                 "type": "string"
               },

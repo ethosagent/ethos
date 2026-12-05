@@ -15,6 +15,7 @@
 import { join } from 'node:path';
 import type { EvalTask } from '@ethosagent/eval-harness';
 import type { Storage } from '@ethosagent/types';
+import { isPublicSuiteId, PUBLIC_SUITES, publicSuiteStatus } from './eval-public-suites';
 import {
   builtinSuitesDirOn,
   type ResolvedSuite,
@@ -235,11 +236,19 @@ async function fixtureNames(
   return { files, truncated };
 }
 
-/** Suite ids on disk (built-in and user roots), sorted. The only ids a caller may name. */
+/**
+ * Suite ids on disk (built-in and user roots) plus imported public suites, sorted. The only ids a
+ * caller may name. A directory with a public id is skipped (reserved, `suiteRootOf`).
+ */
 async function suiteIdsOn(env: SuiteTasksEnv): Promise<string[]> {
   const ids = new Set<string>();
   for (const root of [env.builtinSuitesDir, join(env.dataDir, 'evals', 'suites')]) {
-    for (const id of await suiteDirs(env.storage, root)) ids.add(id);
+    for (const id of await suiteDirs(env.storage, root)) {
+      if (!isPublicSuiteId(id)) ids.add(id);
+    }
+  }
+  for (const id of Object.keys(PUBLIC_SUITES)) {
+    if ((await publicSuiteStatus(env, id)).imported) ids.add(id);
   }
   return [...ids].sort();
 }

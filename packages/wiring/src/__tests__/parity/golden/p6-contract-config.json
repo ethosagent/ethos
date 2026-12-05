@@ -808,6 +808,9 @@
                 "swebenchVerified": {
                   "additionalProperties": false,
                   "properties": {
+                    "allowDockerSocket": {
+                      "type": "boolean"
+                    },
                     "budgetUsd": {
                       "type": "number"
                     },
@@ -824,6 +827,11 @@
                     },
                     "registry": {
                       "type": "string"
+                    },
+                    "sample": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
                     }
                   },
                   "required": [
@@ -831,7 +839,9 @@
                     "cron",
                     "budgetUsd",
                     "registry",
-                    "graderWorkers"
+                    "graderWorkers",
+                    "allowDockerSocket",
+                    "sample"
                   ],
                   "type": "object"
                 }
@@ -4758,6 +4768,16 @@
                 "swebenchVerified": {
                   "additionalProperties": false,
                   "properties": {
+                    "allowDockerSocket": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "budgetUsd": {
                       "anyOf": [
                         {
@@ -4805,6 +4825,18 @@
                       "anyOf": [
                         {
                           "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "sample": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
                         },
                         {
                           "type": "null"

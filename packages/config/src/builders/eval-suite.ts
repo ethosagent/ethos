@@ -20,6 +20,8 @@ export const EVAL_SUITE_DEFAULTS = {
       budgetUsd: 60,
       registry: '',
       graderWorkers: 4,
+      allowDockerSocket: false,
+      sample: 50,
     },
   },
   alert: { origin: null, onClean: false },
@@ -37,6 +39,10 @@ export interface EvalSuiteSettings {
       budgetUsd: number;
       registry: string;
       graderWorkers: number;
+      /** Mounting the Docker socket is root on the host: off unless the operator opts in. */
+      allowDockerSocket: boolean;
+      /** Instances per monthly run; `0` means every imported instance. */
+      sample: number;
     };
   };
   alert: { origin: EvalAlertOrigin | null; onClean: boolean };
@@ -70,6 +76,8 @@ export function resolveEvalSuite(config: Pick<EthosConfig, 'evalSuite'>): EvalSu
         budgetUsd: swe?.budgetUsd ?? dswe.budgetUsd,
         registry: swe?.registry ?? dswe.registry,
         graderWorkers: swe?.graderWorkers ?? dswe.graderWorkers,
+        allowDockerSocket: swe?.allowDockerSocket ?? dswe.allowDockerSocket,
+        sample: swe?.sample ?? dswe.sample,
       },
     },
     alert: {
@@ -148,6 +156,8 @@ export function buildEvalSuiteConfig(kv: Record<string, string>): EthosConfig['e
     budgetUsd: usd(kv, k('public.swebenchVerified.budgetUsd')),
     registry: kv[k('public.swebenchVerified.registry')],
     graderWorkers: int(kv, k('public.swebenchVerified.graderWorkers'), 1),
+    allowDockerSocket: bool(kv, k('public.swebenchVerified.allowDockerSocket')),
+    sample: int(kv, k('public.swebenchVerified.sample'), 0),
   };
   const swebenchVerified = nonEmpty({
     ...(swe.enabled !== undefined ? { enabled: swe.enabled } : {}),
@@ -155,6 +165,8 @@ export function buildEvalSuiteConfig(kv: Record<string, string>): EthosConfig['e
     ...(swe.budgetUsd !== undefined ? { budgetUsd: swe.budgetUsd } : {}),
     ...(swe.registry !== undefined ? { registry: swe.registry } : {}),
     ...(swe.graderWorkers !== undefined ? { graderWorkers: swe.graderWorkers } : {}),
+    ...(swe.allowDockerSocket !== undefined ? { allowDockerSocket: swe.allowDockerSocket } : {}),
+    ...(swe.sample !== undefined ? { sample: swe.sample } : {}),
   });
 
   const n = {
@@ -228,6 +240,8 @@ export function evalSuiteLines(cfg: NonNullable<EthosConfig['evalSuite']>): stri
   put('public.swebenchVerified.budgetUsd', swe?.budgetUsd);
   put('public.swebenchVerified.registry', swe?.registry);
   put('public.swebenchVerified.graderWorkers', swe?.graderWorkers);
+  put('public.swebenchVerified.allowDockerSocket', swe?.allowDockerSocket);
+  put('public.swebenchVerified.sample', swe?.sample);
   put('alert.origin.platform', cfg.alert?.origin?.platform);
   put('alert.origin.chatId', cfg.alert?.origin?.chatId);
   put('alert.origin.botKey', cfg.alert?.origin?.botKey);
