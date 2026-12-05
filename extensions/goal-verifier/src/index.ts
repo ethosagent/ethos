@@ -25,6 +25,8 @@ export {
   EvidenceStoreError,
   WORKSPACE_BASELINE,
 } from './evidence-store';
+export type { GoalCaseTaskShape, VerifiedGoalRecord, VerifierOutcomeSignal } from './export';
+export { exportGoalVerdict, toGoalCaseTask, verifierOutcomeSignal } from './export';
 export type { JudgeCandidate, JudgePick, ModelFamily } from './family';
 export { modelFamily, pickCrossFamilyJudge } from './family';
 export type { HttpCheckDeps, HttpCheckResult } from './http-check';
