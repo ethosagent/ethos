@@ -2322,15 +2322,6 @@ export {
   probeProvider,
 } from './probe-provider';
 export {
-  describeRemedyFix,
-  planRemedyFix,
-  REMEDY_FIXERS,
-  type RemedyFixerDeps,
-  type RemedyFixIO,
-  type RemedyFixPlan,
-  type RemedyFixResult,
-} from './remedy-fixers';
-export {
   type CreateSmartApproverOptions,
   createSmartApprover,
   type SmartApproverDecisionSite,
