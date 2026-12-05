@@ -356,7 +356,7 @@ const ALLOWED_FILES = new Set([
   'extensions/gateway/src/transcode.ts',
   'extensions/gateway/src/channel-digest-lock.ts',
   'extensions/skills/src/env-resolver.ts',
-  'extensions/execution-docker/src/index.ts',
+  'extensions/execution-docker/src/mount-vet.ts',
   'extensions/execution-pi/src/worktree.ts',
   'extensions/execution-pi/src/availability.ts',
   'extensions/execution-coding-agents/src/worktree.ts',
