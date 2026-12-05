@@ -130,6 +130,9 @@ describe('GoalReviewService.decideReview', () => {
     expect(out.status).toBe('failed');
     expect(out.errorText).toBe('wrong approach');
     expect(store.listReviews(goal.id)[0]).toMatchObject({ kind: 'reject', via: 'cli' });
+    // E2 RD6: the event carries the decision kind too (the evidence page reads it).
+    const decided = store.getEvents(goal.id).filter((e) => e.eventType === 'review_decided');
+    expect(decided.at(-1)?.payload).toMatchObject({ kind: 'reject', via: 'cli' });
   });
 
   it('retry within the attempts left is recorded and starts nothing (P28: the host sweep starts it)', async () => {
@@ -220,6 +223,15 @@ describe('GoalReviewService.decideReview', () => {
     expect(readReview(store, goal.id).pendingRetry).toBe(true);
     store.appendEvent(goal.id, 'review_requested', { reason: 'again', attemptN: 2 });
     expect(readReview(store, goal.id).pendingRetry).toBe(false);
+  });
+
+  // E2 N5: the queued-retry flag is bound to the LATEST attempt (same rule as `pendingRetry` in goal-runner).
+  it('a retry recorded for an older attempt is not shown as queued', () => {
+    const goal = parked(2, 3);
+    store.appendEvent(goal.id, 'review_decided', { kind: 'retry', note: 'n', attemptN: 1 });
+    expect(readReview(store, goal.id).pendingRetry).toBe(false);
+    store.appendEvent(goal.id, 'review_decided', { kind: 'retry', note: 'n', attemptN: 2 });
+    expect(readReview(store, goal.id).pendingRetry).toBe(true);
   });
 
   it('a runner that cannot decide is unavailable, not "no longer in review"', async () => {

@@ -176,6 +176,61 @@ describe('EvidencePage criteria', () => {
   });
 });
 
+// Pins for F1 review survivors W6, W7, W15, W16.
+describe('EvidencePage pins', () => {
+  it('W15: a judge that found the criterion met reads "met", one that did not reads "not met"', () => {
+    render();
+    const row = byId('criterion-readable')?.textContent ?? '';
+    expect(row).toMatch(/j0\s*anthropic\s*met · clear/);
+    expect(row).toMatch(/j1\s*openai\s*not met · messy/);
+  });
+
+  it('W16: a redacted row marks its link "(redacted)"; a plain one does not', () => {
+    render({
+      evidence: [ev('e_run', { redacted: true }), ev('e_plain', { criterionId: 'readable' })],
+    });
+    expect(byId('evidence-link-e_run')?.textContent).toContain('(redacted)');
+    expect(byId('evidence-link-e_plain')?.textContent).not.toContain('(redacted)');
+  });
+
+  const attempt2: GoalAttemptWire = {
+    ...attempt,
+    id: 'a2',
+    n: 2,
+    verdict: {
+      score: 0.9,
+      flags: [],
+      perCriterion: [
+        { id: 'lint', pass: true, evidence: 'clean', status: 'pass', evidenceIds: ['e_two'] },
+      ],
+    },
+  };
+  const rowsTwo = [
+    ev('e_run'),
+    ev('e_two', { attemptN: 2, criterionId: 'lint' }),
+    ev('e_claim2', { attemptN: 2, producer: 'worker', kind: 'worker_summary' }),
+  ];
+
+  it('W6: the latest attempt is shown, with only its own evidence rows', () => {
+    render({ attempts: [attempt, attempt2], evidence: rowsTwo });
+    expect(byId('criterion-lint')).not.toBeNull();
+    expect(byId('criterion-build')).toBeNull();
+    expect(byId('evidence-link-e_two')).not.toBeNull();
+    expect(byId('evidence-link-e_run')).toBeNull();
+    expect(byId('claimed-by-agent')?.textContent).toContain('worker_summary');
+  });
+
+  it('W7: picking an earlier attempt switches the criteria and rows to that attempt', () => {
+    render({ attempts: [attempt, attempt2], evidence: rowsTwo });
+    click(button('attempt 1 · 50%') as HTMLElement);
+    expect(byId('criterion-build')).not.toBeNull();
+    expect(byId('criterion-lint')).toBeNull();
+    expect(byId('evidence-link-e_run')).not.toBeNull();
+    expect(byId('evidence-link-e_two')).toBeNull();
+    expect(byId('claimed-by-agent')).toBeNull();
+  });
+});
+
 describe('EvidencePage blob panel', () => {
   const ok = {
     status: 'ok',

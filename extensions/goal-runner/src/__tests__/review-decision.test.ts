@@ -183,8 +183,18 @@ describe('GoalRunner review decisions', () => {
   it('a recorded accept is not a retry', async () => {
     const r = runner();
     const goal = await inReview(r);
-    store.appendEvent(goal.id, 'review_decided', { kind: 'accept', note: '' });
+    // attemptN is the retry's own binding (RDN9): without it the accept would pass for the wrong reason.
+    store.appendEvent(goal.id, 'review_decided', { kind: 'accept', note: '', attemptN: 1 });
     expect(await r.resumeApproved()).toEqual([]);
+  });
+
+  // E2 N5: a retry recorded for an earlier attempt is not this review's retry.
+  it('a retry recorded for another attempt is not started', async () => {
+    const r = runner();
+    const goal = await inReview(r);
+    store.appendEvent(goal.id, 'review_decided', { kind: 'retry', note: 'n', attemptN: 7 });
+    expect(await r.resumeApproved()).toEqual([]);
+    expect(messages).toHaveLength(1);
   });
 
   it('accept and reject end the goal in its workspace (the sandbox is released)', async () => {

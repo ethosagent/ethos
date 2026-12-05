@@ -301,6 +301,29 @@ describe('the judge panel', () => {
     for (const w of v?.panelWarnings ?? []) expect(logs.join('\n')).toContain(w.message);
   });
 
+  // F4 X2: with `sameFamily: allow` the warning code is the allow one (and `review` keeps its own).
+  it('sameFamily allow with no cross-family judge warns single_provider_allow, not _review', async () => {
+    const v = await createGoalVerification(
+      input({
+        workerModelFamilies: () => new Set(['anthropic']),
+        config: baseConfig({
+          goals: {
+            verifier: {
+              mode: 'optional',
+              image: IMG,
+              judge: { models: ['ghost'], sameFamily: 'allow' },
+            },
+          },
+        }),
+      }),
+    );
+    expect(v?.panelWarnings.map((w) => w.code)).toEqual([
+      'judge_model_missing',
+      'single_provider_allow',
+    ]);
+    expect(v?.panelWarnings[1]?.message).toMatch(/verified_host/);
+  });
+
   it('panelWarnings is empty when a cross-family judge is found and every family is known', async () => {
     const v = await createGoalVerification(
       input({

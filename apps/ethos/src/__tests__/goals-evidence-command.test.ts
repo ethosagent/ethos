@@ -1,7 +1,7 @@
 import { EthosError, type EvidenceRow, type Goal, type GoalAttempt } from '@ethosagent/types';
 import { describe, expect, it, vi } from 'vitest';
 import { type GoalsCommandDeps, runGoalsCommand } from '../commands/goals';
-import { EVIDENCE_PRINT_CAP } from '../lib/goal-evidence-cli';
+import { EVIDENCE_PRINT_CAP, evidenceView, findEvidenceRow } from '../lib/goal-evidence-cli';
 
 // ethos goals evidence <id> [<evidence id | sha256 prefix>]: what was checked, and the bytes behind it.
 
@@ -195,5 +195,45 @@ describe('ethos goals evidence <id> <key>', () => {
     await expect(runGoalsCommand(['evidence', 'g_01', 'prune'], deps)).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
+  });
+});
+
+// Pins for E2 rereview1 survivors N19, N28, N29, N30.
+describe('evidence command pins', () => {
+  it('N29: extra arguments after the key are refused, nothing is read', async () => {
+    const { deps, reader } = setup(async () => ({ text: 'x' }));
+    await expect(
+      runGoalsCommand(['evidence', 'g_01', 'ev_1', 'extra'], deps),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(reader?.read).not.toHaveBeenCalled();
+  });
+
+  it('N19: a hash prefix that names two different blobs is ambiguous, not the first hit', () => {
+    const rows = [
+      row({ id: 'ev_x', contentSha256: `${'1'.repeat(8)}${'2'.repeat(56)}` }),
+      row({ id: 'ev_y', contentSha256: `${'1'.repeat(8)}${'3'.repeat(56)}` }),
+    ];
+    expect(() => findEvidenceRow(rows, 'g_01', '1'.repeat(8))).toThrowError(EthosError);
+    expect(findEvidenceRow(rows, 'g_01', `${'1'.repeat(8)}2`).id).toBe('ev_x');
+  });
+
+  it("N28: a worker's row naming a criterion is shown as claimed, never as that criterion's evidence", () => {
+    const worker = row({ id: 'ev_w', producer: 'worker', criterionId: 'build' });
+    const view = evidenceView([attempt], [...ROWS.filter((r) => r.goalId === 'g_01'), worker]);
+    const build = view.criteria.find((c) => c.id === 'build');
+    expect(build?.evidence.map((r) => r.id)).toEqual(['ev_1']);
+    expect(view.claimed.map((r) => r.id)).toContain('ev_w');
+  });
+
+  it("N30: another attempt's rows never appear in the shown attempt's view", () => {
+    const earlier = row({ id: 'ev_old', attemptN: 0, criterionId: 'build' });
+    const later = row({ id: 'ev_new', attemptN: 2, criterionId: 'build', producer: 'worker' });
+    const view = evidenceView(
+      [attempt],
+      [...ROWS.filter((r) => r.goalId === 'g_01'), earlier, later],
+    );
+    const ids = [...view.criteria.flatMap((c) => c.evidence), ...view.claimed].map((r) => r.id);
+    expect(ids).not.toContain('ev_old');
+    expect(ids).not.toContain('ev_new');
   });
 });

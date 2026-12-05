@@ -106,6 +106,15 @@ describe('goals.verifier config', () => {
     expect(s.skipOrigins.size).toBe(0);
   });
 
+  // D4 N22: the bare `personalities:` (no quotes) is what the writer emits for an emptied list.
+  it('a bare empty personalities and skipOrigins line mean every personality / skip none', async () => {
+    const s = resolveGoalVerifier(
+      await load(['goals.verifier.personalities:', 'goals.verifier.skipOrigins:']),
+    );
+    expect(s.personalities).toBe('all');
+    expect(s.skipOrigins.size).toBe(0);
+  });
+
   it.each([
     ['goals.verifier.image: node:24-bookworm', /goals\.verifier\.image/],
     ['goals.verifier.image: node:24@sha256:abc', /goals\.verifier\.image/],

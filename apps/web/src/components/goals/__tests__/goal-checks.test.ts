@@ -47,6 +47,23 @@ describe('GoalChecks', () => {
     expect(mono?.style.fontFamily).toContain('Geist Mono');
   });
 
+  it('W12: shows the first 8 characters of the lock sha once locked, and nothing while unlocked', () => {
+    const acceptanceCriteria = {
+      checks: [{ id: 'check-0', description: 'tests pass', command: 'pnpm test' }],
+      rubric: [],
+      threshold: 0.8,
+    };
+    act(() =>
+      root.render(
+        createElement(GoalChecks, { acceptanceCriteria, lockSha256: 'f00dfeed'.repeat(8) }),
+      ),
+    );
+    expect(container.textContent).toContain('locked f00dfeed');
+    expect(container.textContent).not.toContain('f00dfeedf00dfeed');
+    act(() => root.render(createElement(GoalChecks, { acceptanceCriteria, lockSha256: null })));
+    expect(container.textContent).not.toContain('locked');
+  });
+
   it('renders nothing for a goal with no checks or an unrecognised shape', () => {
     act(() => root.render(createElement(GoalChecks, { acceptanceCriteria: null })));
     expect(container.textContent).toBe('');

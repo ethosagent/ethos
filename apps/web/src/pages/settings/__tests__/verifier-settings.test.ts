@@ -306,6 +306,14 @@ describe('warnings on trust-relevant settings', () => {
   });
   it('the pane renders them', () => {
     expect(paneSource).toContain('verifierRiskWarnings(');
+    // F4 X10: the warnings reach the page as warning alerts, not only as a computed list.
+    expect(paneSource).toMatch(/risks\.map\(\(r\) => \(\s*<Alert key=\{r\} type="warning"/);
+  });
+  it('the personality tab shows the switch-off notice as a notification', () => {
+    // F4 X8: `switchOffNotice` is pinned above; this pins that its result is shown.
+    expect(executionTab).toMatch(
+      /if \(notice\)\s*notification\.info\(\{\s*message: 'Only the listed personalities are verified',\s*description: notice,/,
+    );
   });
 });
 
