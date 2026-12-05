@@ -67,7 +67,7 @@ export const EVIDENCE_BLOB_CAP = 1024 * 1024;
 export const EVIDENCE_GOAL_CAP = 32 * 1024 * 1024;
 /** Default ceiling for a goal's `baseline` rows (the workspace listing, the package scripts, locked files). */
 export const EVIDENCE_BASELINE_CAP = 256 * 1024 * 1024;
-/** `criterionId` of the `baseline` row holding the pre-work workspace listing (verifier.ts `captureBaseline`). */
+/** `criterionId` of the `baseline` row holding the pre-work workspace listing (baseline.ts `captureBaseline`). */
 export const WORKSPACE_BASELINE = 'workspace_manifest';
 /** `criterionId` of the `baseline` row holding every package.json's parsed manifest, minus the metadata allowlist, at baseline time (P22, P27). */
 export const PACKAGE_MANIFESTS_BASELINE = 'package_manifests';
@@ -201,7 +201,7 @@ export class EvidenceStore {
 
   /**
    * Steps 1-2 of `put` for text that is not stored as a blob (a verdict's detail string): exact resolved
-   * values first, then token-shape and PII redaction. Pinned by verifier.test.ts "detail strings are redacted".
+   * values first, then token-shape and PII redaction. Pinned by verifier-d3-round3.test.ts "detail strings are redacted".
    */
   redactText(text: string, secretValues?: ReadonlyMap<string, string>): string {
     return redactPii(redactString(scrubSecretValues(text, secretValues ?? new Map())));

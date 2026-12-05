@@ -4,7 +4,11 @@
 // one caller of `verify`. This module never writes goal status; it appends evidence rows, the `lock_violation`
 // event, and returns a verdict whose `decision` the runner maps.
 //
-// Guarantees and their enforcers (rule 12). Every test name is a verifier.test.ts case unless stated:
+// Layout (size gate): baseline.ts holds `captureBaseline`, `baselineRow`, `readBaseline`; check-run.ts holds
+// `runCheck`, `stageLocked`, `mapRun`, `put` and the other per-check helpers; rubric-judge.ts holds `judgeItem` and
+// `judgeEvidence`. Enforcers named below live in those files when they are not in this one.
+//
+// Guarantees and their enforcers (rule 12). Every test name is a case of the verifier*.test.ts files (verifier-fixtures.ts holds the shared harness) unless stated:
 //   - a tampered lock, goal text or locked-file blob never completes a goal ........ `verifyLock` + `stageLocked`
 //       -> `lock_violation` event and `decision: 'review'`; pinned by "R2 tampered payload parks for review...",
 //       "R2 tampered locked-file blob parks for review", "goal text drift is a violation".
@@ -25,7 +29,7 @@
 //       "a driver the lock recorded no image for is unverifiable...".
 //   - the baseline never consumes the goal evidence budget ........................... `EvidenceStore.putLockedFile`
 //       has its own ceiling (P23); pinned by "a huge workspace listing does not turn later stdout evidence into stubs"
-//       and evidence-store.test.ts "P23 a large baseline does not consume the goal budget".
+//       and evidence-store-locked.test.ts "P23 a large baseline does not consume the goal budget".
 //   - a diff that cannot be computed is never "no changes" ............................ the diff block of `verifyLocked`
 //       maps every SandboxInspectionError / other throw by cause; pinned by "diff failure is unverifiable, never
 //       \"no changes\"", "a plain diff throw is unverifiable too", "a workspace-caused inspection failure maps to fail".
@@ -95,49 +99,30 @@
 import type { safeFetch } from '@ethosagent/safety-network';
 import type {
   ApprovalTier,
-  CheckStrength,
-  EvidenceKind,
-  EvidenceRow,
-  ExecutableCheck,
   Goal,
   GoalCheckLock,
   GoalStore,
   GoalVerificationStore,
   Logger,
-  RubricItem,
   SecretsResolver,
   Verdict,
   VerificationLevel,
 } from '@ethosagent/types';
-import { z } from 'zod';
+import { createBaselineStore, readChunked } from './baseline';
 import { sha256Hex } from './canonical';
+import { type CheckResult, type Ctx, createCheckRunner, errText } from './check-run';
 import { SandboxInspectionError } from './docker-sandbox';
-import {
-  type EvidenceStore,
-  PACKAGE_MANIFESTS_BASELINE,
-  WORKSPACE_BASELINE,
-} from './evidence-store';
-import { runHttpCheck } from './http-check';
-import { type JUnitSummary, judgeTestReport, parseJUnit } from './junit';
+import type { EvidenceStore } from './evidence-store';
 import { LockViolationError, verifyLock } from './lock';
-import { compareListings, parseListing } from './manifest-listing';
-import { evaluateMatcher } from './matcher';
-import { packageReasons, packageSources } from './package-binding';
-import type { JudgeInput, JudgePanel } from './panel';
+import { compareListings } from './manifest-listing';
+import { packageReasons } from './package-binding';
+import type { JudgePanel } from './panel';
 import { evaluateApproval } from './review-service';
-import type { CheckRunPlan, CheckRunResult, CheckSandbox } from './sandbox';
-import { checkStrength, DEFAULT_TIMEOUT_SEC } from './spec';
-import { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
-import {
-  detectTestInfraChanges,
-  isPackageJsonPath,
-  type PackageManifest,
-  type PackageSnapshot,
-  packageManifestChanges,
-  parsePackageManifest,
-  resolveLinkTarget,
-} from './test-infra';
-import { buildVerdict, type CheckOutcome, type RubricOutcome } from './verdict';
+import { createRubricJudge } from './rubric-judge';
+import type { CheckSandbox } from './sandbox';
+import { checkStrength } from './spec';
+import { detectTestInfraChanges, type PackageSnapshot } from './test-infra';
+import { buildVerdict, type RubricOutcome } from './verdict';
 
 // ---- the port, declared structurally (goal-runner's `GoalVerifierPort` is the same shape) ----
 
@@ -210,73 +195,22 @@ export class VerifyAbortedError extends Error {
   }
 }
 
-/** Total characters of evidence handed to one judge call (each block is tailed to 30k by the panel). */
-export const MAX_JUDGE_EVIDENCE_CHARS = 90_000;
-const FAILURE_TAIL_CHARS = 600;
-const SECRET_REF = /^\$\{secrets:([A-Za-z0-9_./-]+)\}$/;
-
-const BaselineSchema = z.object({
-  v: z.literal(1),
-  gitHead: z.string().nullable(),
-  listing: z.string(),
-});
-
-const PackagesSchema = z.object({
-  v: z.literal(2),
-  packages: z.record(z.string(), z.string()),
-  links: z.record(z.string(), z.string().nullable()).optional(),
-});
+export { MAX_JUDGE_EVIDENCE_CHARS } from './rubric-judge';
 
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
-/** The sandbox answers at most this many paths per `readFiles` call (docker-sandbox.ts MAX_READ_PATHS). */
-const READ_CHUNK = 100;
-
 type Cause = 'workspace' | 'limit' | 'infra';
-
-interface Ctx {
-  goal: Goal;
-  attemptN: number;
-  lock: GoalCheckLock;
-  signal: AbortSignal;
-  /** Rows THIS call created, the only evidence `buildVerdict` sees. */
-  rows: Map<string, EvidenceRow>;
-  /** Every resolved secret of every check this call ran, under a unique label: the final redaction pass scrubs them all. */
-  secrets: Map<string, string>;
-  expired: () => boolean;
-}
-
-interface CheckResult {
-  outcome: CheckOutcome;
-  /** Retry feedback for a failing check: description, reason and a redacted output tail. */
-  gap?: string;
-}
-
-function sanitizeSecretLabel(name: string): string {
-  const s = name.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 64);
-  return /^[A-Za-z_]/.test(s) ? s : `_${s}`.slice(0, 64);
-}
 
 function causeOf(err: unknown): Cause {
   return err instanceof SandboxInspectionError ? err.setupCause : 'infra';
 }
 
-const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-
 export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
   const { store, sandbox, evidence } = deps;
 
-  /** `sandbox.readFiles` in chunks the sandbox accepts; results come back in request order. */
-  async function readChunked(
-    ws: string,
-    paths: readonly string[],
-    signal: AbortSignal,
-  ): Promise<Awaited<ReturnType<CheckSandbox['readFiles']>>> {
-    const out: Awaited<ReturnType<CheckSandbox['readFiles']>> = [];
-    for (let at = 0; at < paths.length; at += READ_CHUNK) {
-      out.push(...(await sandbox.readFiles(ws, paths.slice(at, at + READ_CHUNK), signal)));
-    }
-    return out;
-  }
+  const baselines = createBaselineStore(deps);
+  const { readBaseline } = baselines;
+  const { put, runCheck } = createCheckRunner(deps);
+  const { judgeItem } = createRubricJudge(deps, put);
 
   const lockedEventSha = (goalId: string): string | null => {
     const first = store.getEvents(goalId).find((e) => e.eventType === 'checks_locked');
@@ -326,102 +260,6 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       ...lock.payload.spec.checks.map((c) => c.description),
       ...lock.payload.spec.rubric.map((r) => r.description),
     ];
-  }
-
-  // -------------------------------------------------------------------------------------------
-  // baseline
-  // -------------------------------------------------------------------------------------------
-
-  async function captureBaseline(goal: Goal): Promise<void> {
-    if (!store.getLock(goal.id)) return;
-    if (baselineRow(goal.id, WORKSPACE_BASELINE)) return; // once: a second capture could only move the baseline
-    const signal = new AbortController().signal;
-    const ws = deps.workspaceFor(goal.personalityId);
-    const m = await sandbox.manifest(ws, signal);
-    // manifest() accepts an empty tree (the worker's live tree can be emptied); a BASELINE cannot be empty,
-    // it is what every later listing is compared with (manifest-listing.ts parseListing).
-    if (m.listing === '') throw new Error('workspace is empty: no baseline can be captured');
-
-    // Every package.json (outside node_modules) as the runner read it, parsed now, compared at verify (P22, P27).
-    // Written BEFORE the manifest row: the manifest row is the "captured" marker, so a crash between the two
-    // leaves a goal whose capture is simply redone.
-    if (!baselineRow(goal.id, PACKAGE_MANIFESTS_BASELINE)) {
-      // A symlinked package.json is read through its target (the sandbox refuses to read a symlink itself);
-      // `links` remembers where, so an edit of the target at verify time is compared too.
-      const { sources, links } = packageSources(parseListing(m.listing));
-      const read = await readChunked(ws, [...new Set(sources.values())], signal);
-      const byPath = new Map(read.map((x) => [x.path, x]));
-      const packages: Record<string, PackageManifest> = {};
-      for (const [p, from] of sources) {
-        const f = byPath.get(from);
-        packages[p] =
-          f !== undefined && 'content' in f ? parsePackageManifest(f.content) : 'unparsable';
-      }
-      const manifests = JSON.stringify({ v: 2, packages, links });
-      await evidence.putLockedFile({
-        goalId: goal.id,
-        path: '(package.json manifests baseline)',
-        text: manifests,
-        sha256: sha256Hex(manifests),
-        criterionId: PACKAGE_MANIFESTS_BASELINE,
-        maxBytes: Number.MAX_SAFE_INTEGER,
-      });
-    }
-
-    const text = JSON.stringify({ v: 1, gitHead: m.gitHead, listing: m.listing });
-    await evidence.putLockedFile({
-      goalId: goal.id,
-      path: '(workspace baseline)',
-      text,
-      sha256: sha256Hex(text),
-      criterionId: WORKSPACE_BASELINE,
-      maxBytes: Number.MAX_SAFE_INTEGER,
-    });
-  }
-
-  /** The FIRST baseline row of a kind: appended rows can never override it. */
-  function baselineRow(goalId: string, criterionId: string): EvidenceRow | null {
-    return (
-      store
-        .listEvidence(goalId, { criterionId })
-        .find((r) => r.kind === 'baseline' && r.purgedAt === null) ?? null
-    );
-  }
-
-  async function readBaselineJson(row: EvidenceRow, what: string): Promise<unknown> {
-    const read = await evidence.read(row, { operator: true });
-    if (!('text' in read)) throw new LockViolationError(`${what}: ${read.refused}`);
-    try {
-      return JSON.parse(read.text);
-    } catch {
-      throw new LockViolationError(`${what} is not valid JSON`);
-    }
-  }
-
-  async function readBaseline(goalId: string): Promise<
-    | {
-        gitHead: string | null;
-        listing: string;
-        /** Null when no package.json copy exists: verify then fails closed (test_infra_changed). */
-        manifests: PackageSnapshot | null;
-      }
-    | 'missing'
-  > {
-    const row = baselineRow(goalId, WORKSPACE_BASELINE);
-    if (!row) return 'missing';
-    const parsed = BaselineSchema.safeParse(await readBaselineJson(row, 'workspace baseline'));
-    if (!parsed.success) throw new LockViolationError('workspace baseline has the wrong shape');
-    const manifestsRow = baselineRow(goalId, PACKAGE_MANIFESTS_BASELINE);
-    let manifests: PackageSnapshot | null = null;
-    if (manifestsRow) {
-      const s = PackagesSchema.safeParse(
-        await readBaselineJson(manifestsRow, 'package.json manifests baseline'),
-      );
-      if (!s.success)
-        throw new LockViolationError('package.json manifests baseline has the wrong shape');
-      manifests = s.data;
-    }
-    return { gitHead: parsed.data.gitHead, listing: parsed.data.listing, manifests };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -713,7 +551,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       changedPaths,
       snapshot,
       afterListing,
-      read: (paths) => readChunked(ws, paths, ctx.signal),
+      read: (paths) => readChunked(sandbox, ws, paths, ctx.signal),
     });
     return {
       reasons: detectTestInfraChanges({
@@ -725,584 +563,11 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     };
   }
 
-  // -------------------------------------------------------------------------------------------
-  // evidence helpers
-  // -------------------------------------------------------------------------------------------
-
-  async function put(
-    ctx: Ctx,
-    kind: EvidenceKind,
-    producer: EvidenceRow['producer'],
-    criterionId: string | null,
-    text: string,
-    mime: string,
-    secretValues?: ReadonlyMap<string, string>,
-  ): Promise<EvidenceRow> {
-    const row = await evidence.put({
-      goalId: ctx.goal.id,
-      attemptN: ctx.attemptN,
-      criterionId,
-      kind,
-      producer,
-      mime,
-      text,
-      ...(secretValues && secretValues.size > 0 ? { secretValues } : {}),
-    });
-    ctx.rows.set(row.id, row);
-    return row;
-  }
-
-  /** Last `FAILURE_TAIL_CHARS` of the already-redacted output; a residual-secret row yields nothing. */
-  async function tailOf(rows: readonly EvidenceRow[]): Promise<string> {
-    let out = '';
-    for (const row of rows) {
-      const r = await evidence.read(row, { operator: false });
-      if ('text' in r && r.text.trim() !== '') out += `${out ? '\n' : ''}${r.text.trim()}`;
-    }
-    return out.slice(-FAILURE_TAIL_CHARS);
-  }
-
-  const unverifiable = (
-    c: ExecutableCheck,
-    detail: string,
-    evidenceIds: string[] = [],
-  ): CheckResult => ({
-    outcome: {
-      checkId: c.id,
-      status: 'unverifiable',
-      strength: checkStrength(c),
-      detail,
-      evidenceIds,
-    },
-  });
-
-  async function failed(
-    c: ExecutableCheck,
-    detail: string,
-    rows: readonly EvidenceRow[],
-  ): Promise<CheckResult> {
-    const tail = await tailOf(rows);
-    return {
-      outcome: {
-        checkId: c.id,
-        status: 'fail',
-        strength: checkStrength(c),
-        detail,
-        evidenceIds: rows.map((r) => r.id),
-      },
-      gap: `${c.description}: ${detail}${tail ? `\n${tail}` : ''}`,
-    };
-  }
-
-  const passed = (
-    c: ExecutableCheck,
-    detail: string,
-    rows: readonly EvidenceRow[],
-    strength: CheckStrength = checkStrength(c),
-  ): CheckResult => ({
-    outcome: {
-      checkId: c.id,
-      status: 'pass',
-      strength,
-      detail,
-      evidenceIds: rows.map((r) => r.id),
-    },
-  });
-
-  /** Why the check was cut short, when the wall clock or the run's signal fired. */
-  const abortDetail = (ctx: Ctx): string =>
-    ctx.expired()
-      ? `verification time limit (maxVerifySec ${deps.maxVerifySec}s) reached`
-      : 'verification was aborted';
-
-  // -------------------------------------------------------------------------------------------
-  // one check
-  // -------------------------------------------------------------------------------------------
-
-  async function resolveSecret(
-    ref: string,
-    values: Map<string, string>,
-  ): Promise<{ value: string } | { error: string }> {
-    const m = SECRET_REF.exec(ref);
-    if (!m) return { error: `${ref} is not a secret reference` };
-    const name = m[1] ?? '';
-    let value: string | null;
-    try {
-      value = await deps.secrets.get(name);
-    } catch (err) {
-      return { error: `secret ${name} could not be read: ${errText(err)}` };
-    }
-    if (value === null || value === '') return { error: `secret ${name} is not set` };
-    values.set(sanitizeSecretLabel(name), value);
-    return { value };
-  }
-
-  /**
-   * Runs one check and returns its outcome with `detail` and `gap` redacted: the exact resolved secret
-   * values this check used, then token shapes. Details hold matcher output, setup stderr and thrown error
-   * text, and they reach the verdict, goals.db, the web UI and the worker's retry message.
-   * Pinned by verifier.test.ts "detail strings are redacted".
-   */
-  async function runCheck(
-    ctx: Ctx,
-    c: ExecutableCheck,
-    ws: string,
-    lockedRows: readonly EvidenceRow[],
-  ): Promise<CheckResult> {
-    const secretValues = new Map<string, string>();
-    // Every check's resolved secrets join the call-wide map, so the final pass scrubs check A's secret out of check B's text.
-    const keep = () => {
-      for (const [label, value] of secretValues) {
-        let name = label;
-        for (let n = 2; ctx.secrets.has(name) && ctx.secrets.get(name) !== value; n++) {
-          name = `${label.slice(0, 60)}_${n}`;
-        }
-        ctx.secrets.set(name, value);
-      }
-    };
-    const clean = (r: CheckResult): CheckResult => ({
-      outcome: { ...r.outcome, detail: evidence.redactText(r.outcome.detail, secretValues) },
-      ...(r.gap === undefined ? {} : { gap: evidence.redactText(r.gap, secretValues) }),
-    });
-    if (ctx.signal.aborted) return clean(unverifiable(c, abortDetail(ctx)));
-    try {
-      let result: CheckResult;
-      try {
-        result = await runCheckInner(ctx, c, ws, lockedRows, secretValues);
-      } finally {
-        keep();
-      }
-      // An abort mid-check is not a judgement of the check.
-      if (ctx.signal.aborted && result.outcome.status !== 'pass') {
-        return clean(unverifiable(c, abortDetail(ctx), result.outcome.evidenceIds));
-      }
-      return clean(result);
-    } catch (err) {
-      if (err instanceof LockViolationError) throw err;
-      if (ctx.signal.aborted) return clean(unverifiable(c, abortDetail(ctx)));
-      deps.logger.warn('goal verifier: a check could not be run', {
-        goalId: ctx.goal.id,
-        checkId: c.id,
-        err,
-      });
-      return clean(unverifiable(c, `the check could not be run: ${errText(err)}`));
-    }
-  }
-
-  async function runCheckInner(
-    ctx: Ctx,
-    c: ExecutableCheck,
-    ws: string,
-    lockedRows: readonly EvidenceRow[],
-    secretValues: Map<string, string>,
-  ): Promise<CheckResult> {
-    // P24: the images are the ones the lock recorded, never current config.
-    const lockedImages = ctx.lock.payload.sandbox;
-    switch (c.kind) {
-      case 'http':
-        return runHttp(ctx, c, secretValues);
-      case 'file':
-        return runFile(ctx, c, ws);
-      case 'sql': {
-        const image = lockedImages.imagesByDriver[c.driver];
-        if (image === undefined) {
-          return unverifiable(c, `the lock records no check image for the ${c.driver} driver`);
-        }
-        const dsn = await resolveSecret(c.dsn, secretValues);
-        if ('error' in dsn) return unverifiable(c, dsn.error);
-        const compiled = compileSqlCheck(c, image);
-        const plan = basePlan(ctx, c, ws, {
-          ...compiled,
-          env: { ...compiled.env, [SQL_DSN_ENV]: dsn.value },
-        });
-        return runSandboxed(ctx, c, plan, secretValues);
-      }
-      case 'test':
-      case 'command': {
-        const env: Record<string, string> = {};
-        if (c.kind === 'command') {
-          for (const [name, ref] of Object.entries(c.env ?? {})) {
-            const r = await resolveSecret(ref, secretValues);
-            if ('error' in r) return unverifiable(c, r.error);
-            env[name] = r.value;
-          }
-        }
-        const lockedFiles = await stageLocked(ctx, c, lockedRows);
-        const plan = basePlan(ctx, c, ws, {
-          image: lockedImages.image,
-          run: c.run,
-          env,
-          network: c.kind === 'command' && c.network === 'egress' ? 'bridge' : 'none',
-          lockedFiles,
-        });
-        return runSandboxed(ctx, c, plan, secretValues);
-      }
-    }
-  }
-
-  function basePlan(
-    ctx: Ctx,
-    c: ExecutableCheck,
-    ws: string,
-    over: Pick<CheckRunPlan, 'image' | 'run' | 'env' | 'network'> & {
-      lockedFiles?: CheckRunPlan['lockedFiles'];
-    },
-  ): CheckRunPlan {
-    return {
-      goalId: ctx.goal.id,
-      attemptN: ctx.attemptN,
-      checkId: c.id,
-      image: over.image,
-      run: over.run,
-      timeoutSec: c.timeoutSec ?? DEFAULT_TIMEOUT_SEC,
-      network: over.network,
-      env: over.env,
-      workspace: {
-        hostPath: ws,
-        mode: c.kind === 'command' ? (c.workspace ?? 'snapshot') : 'snapshot',
-      },
-      lockedFiles: over.lockedFiles ?? [],
-      wantJUnit: c.kind === 'test' && c.report === 'junit',
-    };
-  }
-
-  /** Re-hash every locked file against the lock before it goes to the sandbox (D3 enforcer 4). */
-  async function stageLocked(
-    ctx: Ctx,
-    c: ExecutableCheck,
-    lockedRows: readonly EvidenceRow[],
-  ): Promise<Array<{ path: string; content: string }>> {
-    const paths = c.kind === 'test' || c.kind === 'command' ? (c.lockFiles ?? []) : [];
-    const files: Array<{ path: string; content: string }> = [];
-    for (const path of paths) {
-      const entry = ctx.lock.payload.lockedFiles.find((f) => f.path === path);
-      if (!entry) throw new LockViolationError(`locked file ${path} is not in the lock`);
-      const row = lockedRows.find((r) => r.contentSha256 === entry.sha256);
-      if (!row) throw new LockViolationError(`locked file ${path} has no stored bytes`);
-      const read = await evidence.read(row, { operator: true });
-      if (!('text' in read)) throw new LockViolationError(`locked file ${path}: ${read.refused}`);
-      if (sha256Hex(read.text) !== entry.sha256) {
-        throw new LockViolationError(`locked file ${path} differs from the lock`);
-      }
-      files.push({ path, content: read.text });
-    }
-    return files;
-  }
-
-  async function runSandboxed(
-    ctx: Ctx,
-    c: ExecutableCheck,
-    plan: CheckRunPlan,
-    secretValues: ReadonlyMap<string, string>,
-  ): Promise<CheckResult> {
-    const r = await sandbox.run(plan, ctx.signal);
-    if (ctx.signal.aborted) return unverifiable(c, abortDetail(ctx));
-    const isSql = c.kind === 'sql';
-    const rows: EvidenceRow[] = [];
-    rows.push(
-      await put(
-        ctx,
-        isSql ? 'sql_result' : 'check_stdout',
-        'runner',
-        c.id,
-        r.stdout,
-        'text/plain',
-        secretValues,
-      ),
-    );
-    rows.push(await put(ctx, 'check_stderr', 'runner', c.id, r.stderr, 'text/plain', secretValues));
-    if (r.junit !== null) {
-      rows.push(await put(ctx, 'junit', 'runner', c.id, r.junit, 'application/xml', secretValues));
-    }
-    return mapRun(c, r, rows);
-  }
-
-  /** Decisions P21 and the D1 matchers: turn a sandbox result into a verdict for one check. */
-  async function mapRun(
-    c: ExecutableCheck,
-    r: CheckRunResult,
-    rows: readonly EvidenceRow[],
-  ): Promise<CheckResult> {
-    const ids = rows.map((x) => x.id);
-    if (r.setupFailed) {
-      const cause = r.setupCause ?? 'infra';
-      const line = r.stderr.trim().split('\n')[0] ?? '';
-      const detail = `the check could not start (${cause}): ${line}`.trim();
-      return cause === 'workspace' ? failed(c, detail, rows) : unverifiable(c, detail, ids);
-    }
-    const timeout = c.timeoutSec ?? DEFAULT_TIMEOUT_SEC;
-    if (r.timedOut) return failed(c, `timeout after ${timeout}s`, rows);
-
-    if (c.kind === 'test') {
-      let summary: JUnitSummary | null = null;
-      if (c.report === 'junit') {
-        if (r.exitCode === null) return failed(c, 'the test process was killed', rows);
-        // P25: a worker must not dodge a fail by breaking the report, so a missing report is a FAIL unless
-        // our own docker cp result says the verifier could not fetch it (junitCause infra|limit, decided
-        // from exit codes and the tar entry type, never worker text: P26). workspace or no cause is the
-        // check's own doing.
-        if (r.junit === null) {
-          // A failing exit is a definite fail whatever the report says (P25 amendment 2); only a clean exit
-          // with a report we could not fetch is the verifier's own problem.
-          if (r.exitCode !== 0)
-            return failed(c, `exit code ${r.exitCode}; the junit report is missing`, rows);
-          if (r.junitCause === 'infra' || r.junitCause === 'limit') {
-            return unverifiable(c, `the junit report could not be read (${r.junitCause})`, ids);
-          }
-          return failed(c, 'the junit report is missing', rows);
-        }
-        const parsed = parseJUnit(r.junit, deps.junitMaxBytes);
-        if ('error' in parsed) {
-          // The same size cap the sandbox applies (junitCause 'limit'): a clean exit is the verifier's own
-          // limit (unverifiable), a failing exit is still the check's own fail (P25 amendment 2).
-          if ('limit' in parsed && parsed.limit) {
-            return r.exitCode === 0
-              ? unverifiable(
-                  c,
-                  'the junit report could not be read (limit): over the size cap',
-                  ids,
-                )
-              : failed(
-                  c,
-                  `exit code ${r.exitCode}; the junit report is over the size cap (limit)`,
-                  rows,
-                );
-          }
-          return failed(c, `the junit report does not parse: ${parsed.error}`, rows);
-        }
-        summary = parsed;
-      }
-      const j = judgeTestReport(c, summary, r.exitCode ?? -1);
-      return j.pass ? passed(c, j.detail, rows, j.strength) : failed(c, j.detail, rows);
-    }
-
-    if (c.kind === 'sql') {
-      if (r.exitCode !== 0)
-        return failed(c, `the query failed (exit ${r.exitCode ?? 'none'})`, rows);
-      const m = evaluateMatcher(c.expect, r.stdout, { truncated: r.stdoutTruncated });
-      return m.ok ? passed(c, m.detail, rows) : failed(c, m.detail, rows);
-    }
-
-    if (c.kind === 'command') {
-      const want = c.expectExit ?? 0;
-      if (r.exitCode !== want) {
-        return failed(c, `exit code ${r.exitCode ?? 'none'}, expected ${want}`, rows);
-      }
-      if (c.stdout) {
-        const m = evaluateMatcher(c.stdout, r.stdout, { truncated: r.stdoutTruncated });
-        if (!m.ok) return failed(c, `stdout: ${m.detail}`, rows);
-      }
-      if (c.stderr) {
-        const m = evaluateMatcher(c.stderr, r.stderr, { truncated: r.stderrTruncated });
-        if (!m.ok) return failed(c, `stderr: ${m.detail}`, rows);
-      }
-      return passed(c, `exit code ${want}`, rows);
-    }
-    return unverifiable(c, 'unsupported check kind', ids);
-  }
-
-  async function runHttp(
-    ctx: Ctx,
-    c: Extract<ExecutableCheck, { kind: 'http' }>,
-    secretValues: Map<string, string>,
-  ): Promise<CheckResult> {
-    let secretProblem: string | null = null;
-    const res = await runHttpCheck(
-      c,
-      {
-        fetch: deps.fetch,
-        resolveSecret: async (name) => {
-          const r = await resolveSecret(`\${secrets:${name}}`, secretValues);
-          if ('error' in r) {
-            secretProblem = r.error;
-            return null;
-          }
-          return r.value;
-        },
-      },
-      ctx.signal,
-    );
-    if (secretProblem !== null) return unverifiable(c, secretProblem);
-    if (ctx.signal.aborted) return unverifiable(c, abortDetail(ctx));
-    const text =
-      res.status === null
-        ? `request failed: ${res.error ?? 'unknown error'}`
-        : `HTTP ${res.status}\n\n${res.body}`;
-    const row = await put(ctx, 'http_response', 'runner', c.id, text, 'text/plain', secretValues);
-    if (res.status === null)
-      return failed(c, `request failed: ${res.error ?? 'unknown error'}`, [row]);
-    const expected = Array.isArray(c.expectStatus) ? c.expectStatus : [c.expectStatus];
-    if (!expected.includes(res.status)) {
-      return failed(c, `status ${res.status}, expected ${expected.join(' or ')}`, [row]);
-    }
-    if (c.body_match) {
-      const m = evaluateMatcher(c.body_match, res.body, { truncated: res.truncated });
-      if (!m.ok) return failed(c, `body: ${m.detail}`, [row]);
-    }
-    return passed(c, `status ${res.status}`, [row]);
-  }
-
-  async function runFile(
-    ctx: Ctx,
-    c: Extract<ExecutableCheck, { kind: 'file' }>,
-    ws: string,
-  ): Promise<CheckResult> {
-    const [file] = await sandbox.readFiles(ws, [c.path], ctx.signal);
-    if (!file) return unverifiable(c, 'the file could not be read');
-    if ('error' in file) {
-      if (file.error === 'missing') {
-        if (c.exists) {
-          const row = await put(
-            ctx,
-            'check_stdout',
-            'runner',
-            c.id,
-            `${c.path}: missing`,
-            'text/plain',
-          );
-          return failed(c, `${c.path} does not exist`, [row]);
-        }
-        const row = await put(
-          ctx,
-          'check_stdout',
-          'runner',
-          c.id,
-          `${c.path}: missing`,
-          'text/plain',
-        );
-        return passed(c, `${c.path} does not exist`, [row]);
-      }
-      if (file.error === 'no result' || file.error === 'output truncated') {
-        return unverifiable(c, `${c.path} could not be read: ${file.error}`);
-      }
-      const row = await put(
-        ctx,
-        'check_stdout',
-        'runner',
-        c.id,
-        `${c.path}: ${file.error}`,
-        'text/plain',
-      );
-      return failed(c, `${c.path}: ${file.error}`, [row]);
-    }
-    const limit = c.maxBytes;
-    const cut = limit !== undefined && Buffer.byteLength(file.content, 'utf-8') > limit;
-    const content = cut
-      ? Buffer.from(file.content, 'utf-8').subarray(0, limit).toString('utf-8')
-      : file.content;
-    const row = await put(ctx, 'check_stdout', 'runner', c.id, content, 'text/plain');
-    if (!c.exists) return failed(c, `${c.path} exists`, [row]);
-    if (c.content) {
-      const m = evaluateMatcher(c.content, content, { truncated: cut });
-      if (!m.ok) return failed(c, `content: ${m.detail}`, [row]);
-    }
-    return passed(c, `${c.path} exists`, [row]);
-  }
-
-  // -------------------------------------------------------------------------------------------
-  // rubric
-  // -------------------------------------------------------------------------------------------
-
-  const unjudged = (item: RubricItem): RubricOutcome => ({
-    itemId: item.id,
-    status: 'unverifiable',
-    score: null,
-    votes: [],
-    evidenceIds: [],
-    judgeFamily: 'cross',
-  });
-
-  async function judgeItem(
-    ctx: Ctx,
-    item: RubricItem,
-    ws: string,
-    inspected: boolean,
-  ): Promise<RubricOutcome> {
-    // No panel, or nothing was inspected (so there is no runner evidence to judge): unverifiable.
-    if (!deps.panel || !inspected || ctx.signal.aborted) return unjudged(item);
-    let out: RubricOutcome;
-    try {
-      const input: JudgeInput = {
-        goalText: ctx.goal.goalText,
-        item,
-        evidence: await judgeEvidence(ctx, item, ws),
-      };
-      out = await deps.panel.judge(input, ctx.signal);
-    } catch (err) {
-      if (err instanceof LockViolationError) throw err;
-      deps.logger.warn('goal verifier: the judge panel failed', {
-        goalId: ctx.goal.id,
-        itemId: item.id,
-        err,
-      });
-      return unjudged(item);
-    }
-    if (out.votes.length === 0) return out;
-    const text = out.votes
-      .map(
-        (v) =>
-          `${v.alias} (${v.family}): met=${String(v.met)} score=${String(v.score)}${
-            v.error ? ` error=${v.error}` : ''
-          }\n${v.rationale}`,
-      )
-      .join('\n\n');
-    const row = await put(ctx, 'judge_rationale', 'judge', item.id, text, 'text/plain');
-    return { ...out, evidenceIds: [...out.evidenceIds, row.id] };
-  }
-
-  async function judgeEvidence(
-    ctx: Ctx,
-    item: RubricItem,
-    ws: string,
-  ): Promise<JudgeInput['evidence']> {
-    const wants: readonly string[] =
-      item.evidence.length > 0 ? item.evidence : ['diff', 'check_results'];
-    const runnerKinds: ReadonlySet<EvidenceKind> = new Set([
-      'check_stdout',
-      'check_stderr',
-      'junit',
-      'http_response',
-      'sql_result',
-    ]);
-    const picked: EvidenceRow[] = [];
-    const add = (rows: Iterable<EvidenceRow>) => {
-      for (const r of rows) if (!picked.some((p) => p.id === r.id)) picked.push(r);
-    };
-    const all = [...ctx.rows.values()];
-    // Runner evidence first, claims last: the budget below cuts the claims first.
-    if (wants.includes('diff')) add(all.filter((r) => r.kind === 'diff'));
-    if (wants.includes('check_results')) {
-      add(all.filter((r) => runnerKinds.has(r.kind) && r.criterionId !== null));
-    }
-    for (const w of wants) {
-      if (!w.startsWith('files:')) continue;
-      const path = w.slice('files:'.length);
-      const [file] = await sandbox.readFiles(ws, [path], ctx.signal);
-      if (file && 'content' in file) {
-        // File bytes the worker wrote are a claim, never runner proof.
-        add([await put(ctx, 'worker_artifact', 'worker', item.id, file.content, 'text/plain')]);
-      }
-    }
-    if (wants.includes('worker_summary')) add(all.filter((r) => r.kind === 'worker_summary'));
-
-    const out: JudgeInput['evidence'] = [];
-    let left = MAX_JUDGE_EVIDENCE_CHARS;
-    for (const row of picked) {
-      if (left <= 0) break;
-      const r = await evidence.read(row, { operator: false });
-      if (!('text' in r)) continue; // residual-secret rows never go to a judge
-      const text = r.text.length > left ? r.text.slice(-left) : r.text;
-      left -= text.length;
-      out.push({ id: row.id, kind: row.kind, producer: row.producer, text });
-    }
-    return out;
-  }
-
   return {
     needsApproval,
     autoLock: (goal) => deps.review.autoLock(goal.id),
     verify,
-    captureBaseline,
+    captureBaseline: baselines.captureBaseline,
     approvedCheckDescriptions,
   };
 }

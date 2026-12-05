@@ -4,12 +4,12 @@
 //   - a symlinked package.json is followed only to a regular file the BASELINE listing records ......
 //       `packageSources` sets `links[path] = null` for a chain, a directory-symlinked intermediate, a
 //       dangling or directory target; the null makes `packageReasons` (package-binding.ts) flag on every attempt.
-//       Pinned by verifier.test.ts "PS1", "PS2" and "a dangling link and a link to a directory ...".
+//       Pinned by verifier-approval.test.ts "PS1", "PS2" and "a dangling link and a link to a directory ...".
 //   - a package.json text that decides a verdict is the text the after-manifest listing recorded ......
 //       `unboundReads` compares sha256(content) with that path's listing digest (the sandbox hashes file
 //       content on the host side, docker-sandbox.ts `parseUtilityListing`); a mismatch, an unlisted path or a
 //       missing file the listing still holds makes `verifyLocked` demote passes to unverifiable. Pinned by
-//       verifier.test.ts "PT1", "PT2" and "a re-read whose path the after-manifest does not list ...".
+//       verifier-approval.test.ts "PT1", "PT2" and "a re-read whose path the after-manifest does not list ...".
 //
 // Limitation (no enforcer): a process that outlives the checks can still change a file after the
 // after-manifest AND before the diff, then restore it before the read. Only a read whose content differs
@@ -82,7 +82,7 @@ export function unboundReads(
  * manifest, minus the metadata allowlist, compared with the baseline copy. The diff text is never
  * consulted. A missing baseline copy or an unreadable file fails closed. Every text read is bound to
  * the after-manifest listing (`unboundReads`); `unbound` names the reads that do not match it.
- * Pinned by verifier.test.ts E1-E4, "P27 ...", "I-A ...", "PT1" and "a baseline with no manifests copy".
+ * Pinned by verifier-package-json.test.ts E1-E4, "P27 ...", "I-A ..." and "a baseline with no manifests copy", and verifier-approval.test.ts "PT1".
  */
 export async function packageReasons(i: {
   changedPaths: readonly string[];

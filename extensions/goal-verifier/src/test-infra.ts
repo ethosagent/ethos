@@ -174,7 +174,7 @@ export function globMatches(glob: string, path: string): boolean {
  * A worker that changes installed dependencies, installer configuration, lockfiles, runner or
  * transform configuration (TEST_INFRA_GLOBS, TEST_INFRA_SEGMENTS) or any non-metadata key of a
  * package.json fails with `test_infra_changed`: a patched test runner could forge a passing report.
- * Pinned by test-infra.test.ts "P27 ..." and verifier.test.ts "E4", "P27 ...".
+ * Pinned by test-infra.test.ts "P27 ..." and verifier-package-json.test.ts "E4", "P27 ...".
  *
  * Consequence (P27): a goal whose worker adds or bumps a dependency fails `test_infra_changed`. An
  * operator approves such a goal with a check that does not depend on worker-changed dependencies,
@@ -329,7 +329,7 @@ function canonicalJson(value: unknown): string {
  * in `current` was proven unchanged by the content-hash listing and is not compared. Fails closed: a
  * parse failure on either side is a reason. An absent file counts as an empty manifest, so adding a
  * package.json with non-metadata keys, or deleting one that had them, is a change.
- * Pinned by test-infra.test.ts "package.json whole manifest" and verifier.test.ts E1-E4, "P27 ...".
+ * Pinned by test-infra.test.ts "package.json whole manifest" and verifier-package-json.test.ts E1-E4, "P27 ...".
  */
 export function packageManifestChanges(i: {
   baseline: PackageSnapshot;
