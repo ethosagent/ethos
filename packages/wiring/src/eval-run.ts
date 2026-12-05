@@ -457,6 +457,19 @@ export async function runEvalSuiteWith(
       'Pass attempts ≥ 1.',
     );
   }
+  // A NaN budget makes every `projected > budgetUsd` false, so it would remove the cap.
+  if (!Number.isFinite(spec.budgetUsd) || spec.budgetUsd <= 0) {
+    throw invalidSpec(
+      `budgetUsd must be a finite amount above 0 (got ${spec.budgetUsd})`,
+      'Pass a budget in USD, such as 5.',
+    );
+  }
+  if (!Number.isInteger(spec.concurrency) || spec.concurrency < 1) {
+    throw invalidSpec(
+      `concurrency must be a positive integer (got ${spec.concurrency})`,
+      'Pass concurrency ≥ 1.',
+    );
+  }
 
   const { storage, dataDir } = env;
   const suites: ResolvedSuite[] = [];

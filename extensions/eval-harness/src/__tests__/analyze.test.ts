@@ -555,7 +555,10 @@ describe('analyzeRun — scores (D9)', () => {
       suites: { [SUITE]: { tasks: { 'engineer/a/t0': ['pass'], 'engineer/a/t1': ['fail'] } } },
     });
     const suite = analyzeRun('n1', deps(store)).suites[0];
+    // Final review M3: no production caller reads `scores`, so the bootstrap runs only on read.
+    expect(Object.getOwnPropertyDescriptor(suite, 'scores')?.get).toBeTypeOf('function');
     expect(suite?.scores?.all).toMatchObject({ tasks: 1, pass1: 1 });
+    expect(suite?.scores).toBe(suite?.scores);
     expect(suite?.scores?.heldout).toBeNull();
     expect(suite?.flaky).toEqual(['engineer/a/t1']);
   });

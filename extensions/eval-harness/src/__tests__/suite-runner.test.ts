@@ -1843,3 +1843,44 @@ describe('SuiteRunner infra retries never re-run a paid turn unchecked (final re
     expect(rows[0]?.costUsd).toBeCloseTo(1, 12);
   });
 });
+
+describe('SuiteRunner checker mount (final review M5)', () => {
+  it('clears stale files from home/checker before copying the task checker', async () => {
+    const { InMemoryStorage } = await import('@ethosagent/storage-fs');
+    const storage = new InMemoryStorage();
+    await storage.mkdir('/suite/tasks/t1/checker');
+    await storage.mkdir('/h/checker');
+    await storage.write('/suite/tasks/t1/checker/check.sh', 'exit 0\n');
+    await storage.write('/h/checker/stale.sh', 'exit 0\n');
+    let mounted: string[] = [];
+    const { sink, rows } = recordingSink();
+    const loop: AgentLoop = {
+      run: async function* () {
+        yield { type: 'done', text: 'ok', turnCount: 1 } satisfies AgentEvent;
+      },
+    } as unknown as AgentLoop;
+    const runner = new SuiteRunner({
+      pool: runPool,
+      sink,
+      now: () => 0,
+      prepareHome: async () => ({
+        root: '/h',
+        workspace: '/h/ws',
+        personalityHash: 'h1',
+        dispose: async () => {},
+      }),
+      createLoop: async () => ({ loop, dispose: async () => {} }),
+      checker: async (_spec, ctx) => {
+        mounted = (await storage.list(ctx.checkerDir)).sort();
+        return { pass: true, score: 1, detail: 'ok', graderCostUsd: 0, infra: false };
+      },
+    });
+    await runner.run(
+      baseSpec([{ attemptId: 'a1', task: loadedTask(), suiteId: 'engineer', attempt: 1 }], {
+        storage,
+      }),
+    );
+    expect(rows[0]?.outcome).toBe('pass');
+    expect(mounted).toEqual(['check.sh']);
+  });
+});

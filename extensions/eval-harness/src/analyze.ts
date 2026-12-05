@@ -137,7 +137,7 @@ export interface AlertDecision extends PairedResult {
 export interface SuiteAnalysis {
   suiteId: string;
   status: 'valid' | 'invalid';
-  /** Headline scores, flaky and retired tasks excluded; `null` for an invalid suite. */
+  /** Headline scores, flaky and retired tasks excluded; `null` for an invalid suite. Computed on first read. */
   scores: SplitScores | null;
   /** Tasks of this run whose status is flaky (reported in their own column, D10). */
   flaky: string[];
@@ -485,15 +485,27 @@ function analyzeSuite(run: AnalysisRunRow, suiteId: string, deps: AnalyzeDeps): 
 
   const flaky = taskIds.filter((id) => store.taskStatus(id)?.status === 'flaky');
   const excluded = excludedTasks(store, own);
-  const scores = splitScores(
-    own.filter((a) => !excluded.has(a.taskId)),
-    seed,
-  );
+  const headline = own.filter((a) => !excluded.has(a.taskId));
+  // The split scores (three 10k-resample bootstraps) are computed on first
+  // read only: no production caller reads them (final review M3).
+  let cached: SplitScores | undefined;
+  const valid = (paired: PairedResult | null, alert: AlertDecision | null): SuiteAnalysis => ({
+    suiteId,
+    status: 'valid',
+    get scores(): SplitScores {
+      cached ??= splitScores(headline, seed);
+      return cached;
+    },
+    flaky,
+    statusChanges,
+    paired,
+    alert,
+  });
 
   // R17: only the scheduled runs (D11) are compared and alerted on; an ad hoc
   // cli/api run (say, with --model) is scored but never writes an alert.
   if (run.trigger !== 'nightly' && run.trigger !== 'weekly') {
-    return { suiteId, status: 'valid', scores, flaky, statusChanges, paired: null, alert: null };
+    return valid(null, null);
   }
 
   const comparison = compareWithBaseline(store, run, suiteId, own, excluded, {
@@ -502,11 +514,11 @@ function analyzeSuite(run: AnalysisRunRow, suiteId: string, deps: AnalyzeDeps): 
     seed,
   });
   if (comparison === null) {
-    return { suiteId, status: 'valid', scores, flaky, statusChanges, paired: null, alert: null };
+    return valid(null, null);
   }
   const { baseline, paired, severity, changed, baseFp, curFp, baseRates, curRates } = comparison;
   if (severity === null) {
-    return { suiteId, status: 'valid', scores, flaky, statusChanges, paired, alert: null };
+    return valid(paired, null);
   }
 
   const categories = categoryMoves(baseRates, curRates);
@@ -537,7 +549,7 @@ function analyzeSuite(run: AnalysisRunRow, suiteId: string, deps: AnalyzeDeps): 
     }),
     createdAt: deps.now(),
   });
-  return { suiteId, status: 'valid', scores, flaky, statusChanges, paired, alert };
+  return valid(paired, alert);
 }
 
 /**

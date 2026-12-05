@@ -26,7 +26,7 @@ export interface EvalCronDeps {
   /** `runEvalSuite` bound to this deployment's config. */
   run: (spec: RunSpec) => Promise<RunSummary>;
   /** The eval store's `alerts(runId)`: what `analyzeRun` wrote for the run. */
-  alerts: (runId: string) => AlertRow[];
+  alerts: (runId: string) => AlertRow[] | Promise<AlertRow[]>;
   /** Writes one `eval.regression` observability event (D16 (2)). */
   recordRegression: (event: EvalRegressionEvent) => void;
   /** A side effect failed but the run stands: log it. */
@@ -72,7 +72,7 @@ export async function runScheduledEval(
   // The run is finished and paid for: an unreadable alert row must not lose its report.
   let alerts: AlertRow[];
   try {
-    alerts = deps.alerts(summary.runId);
+    alerts = await deps.alerts(summary.runId);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     const unreadable =

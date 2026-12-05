@@ -165,6 +165,23 @@ describe('runScheduledEval', () => {
     expect(deps.events).toEqual([]);
   });
 
+  it('awaits an async alerts reader, the shared withEvalReader path (final review M4)', async () => {
+    const deps = stubDeps(SUNDAY);
+    deps.alerts = async () => [ALERT];
+    const out = await runScheduledEval('weekly', makeConfig(), deps);
+    expect(out.output).toBe(renderRunMarkdown(SUMMARY, [ALERT]));
+    expect(deps.events).toHaveLength(1);
+  });
+
+  it('keeps the finished run report when an async alerts read rejects', async () => {
+    const deps = stubDeps(SUNDAY);
+    deps.alerts = async () => {
+      throw new Error('evals.db locked');
+    };
+    const out = await runScheduledEval('weekly', makeConfig(), deps);
+    expect(out.output).toBe(renderRunMarkdown(SUMMARY, [], 'evals.db locked'));
+  });
+
   // --- F3: channel text (U1–U3) and eval.regression events (U4) ----------
 
   it('delivers the short alert message, not the report, naming the full report', async () => {

@@ -839,6 +839,11 @@ export class SuiteRunner {
     try {
       throwIfAborted(callerSignal);
       if (home) {
+        // `copyTree` overlays, so clear the mount first: the checker sees the
+        // task's `checker/` and nothing left there before (final review M5).
+        if (await spec.storage.exists(checkerMount)) {
+          await spec.storage.remove(checkerMount, { recursive: true });
+        }
         await copyTree(spec.storage, checkerSrc, checkerMount);
       }
 

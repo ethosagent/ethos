@@ -272,6 +272,51 @@ describe('runEvalSuite — summary (D9) and store rows', () => {
     expect(spent).toEqual([...spent].sort((a, b) => a - b));
   });
 
+  it('progress spentUsd counts every infra try, as the runner charged it (final review M2)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const spent: number[] = [];
+      let t0Checks = 0;
+      const run = runEvalSuiteWith(
+        config,
+        spec({ concurrency: 1 }),
+        env({
+          checker: async (_spec, ctx) => {
+            const isT0 = ctx.finalText.startsWith('t0');
+            if (isT0 && ++t0Checks === 1) {
+              return { pass: false, score: 0, detail: 'daemon', graderCostUsd: 0.05, infra: true };
+            }
+            const pass = ctx.finalText.includes('PASS');
+            return { pass, score: pass ? 1 : 0, detail: 'stub', graderCostUsd: 0.05, infra: false };
+          },
+          onProgress: (p) => spent.push(p.spentUsd),
+        }),
+      );
+      let settled = false;
+      void run.finally(() => {
+        settled = true;
+      });
+      while (!settled) await vi.advanceTimersByTimeAsync(1_000);
+      const summary = await run;
+      expect(t0Checks).toBe(2);
+      // Agent $0.1 + $0.2, graders 3 × $0.05: the t0 retry's first grader call counts.
+      expect(summary.spentUsd).toBeCloseTo(0.45, 12);
+      expect(spent.at(-1)).toBeCloseTo(summary.spentUsd, 12);
+      const store = openStore();
+      try {
+        // Grader cost is stored per run, not per attempt: one agent turn per task.
+        const agent = store.attempts(summary.runId).reduce((sum, r) => sum + r.costUsd, 0);
+        expect(agent).toBeCloseTo(0.3, 12);
+        expect(store.run(summary.runId)?.spentUsd).toBeCloseTo(summary.spentUsd, 12);
+        expect(store.run(summary.runId)?.graderCostUsd).toBeCloseTo(0.15, 12);
+      } finally {
+        store.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a refused run never calls onStart (T9b)', async () => {
     const onStart = vi.fn();
     await expect(
@@ -633,6 +678,27 @@ describe('runEvalSuite — refusals', () => {
         'copy extensions/personalities/data/archived/coach to ~/.ethos/personalities/coach, or skip this suite',
     });
   });
+
+  // Final review M1: a NaN budget made every `projected > budgetUsd` false, removing the cap.
+  for (const budgetUsd of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1]) {
+    it(`refuses budgetUsd ${budgetUsd} before any attempt`, async () => {
+      const createLoop = vi.fn(env().createLoop);
+      const attempt = runEvalSuiteWith(config, spec({ budgetUsd }), env({ createLoop }));
+      await expect(attempt).rejects.toBeInstanceOf(EthosError);
+      await expect(attempt).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      expect(createLoop).not.toHaveBeenCalled();
+    });
+  }
+
+  for (const concurrency of [0, -2, 1.5, Number.NaN]) {
+    it(`refuses concurrency ${concurrency} before any attempt`, async () => {
+      const createLoop = vi.fn(env().createLoop);
+      const attempt = runEvalSuiteWith(config, spec({ concurrency }), env({ createLoop }));
+      await expect(attempt).rejects.toBeInstanceOf(EthosError);
+      await expect(attempt).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      expect(createLoop).not.toHaveBeenCalled();
+    });
+  }
 
   it('refuses an unknown suite', async () => {
     await expect(runEvalSuiteWith(config, spec({ suites: ['nope'] }), env())).rejects.toThrow(

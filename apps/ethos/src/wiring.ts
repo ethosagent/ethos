@@ -313,7 +313,7 @@ async function runScheduledEvalJob(
 ): Promise<import('./lib/eval-cron').ScheduledEvalResult> {
   const [
     { runScheduledEval },
-    { evalsDbPath, runEvalSuite, SQLiteEvalStore },
+    { openEvalReader, runEvalSuite, withEvalReader },
     { buildVersionInfo },
   ] = await Promise.all([
     import('./lib/eval-cron'),
@@ -326,14 +326,13 @@ async function runScheduledEvalJob(
       runEvalSuite(await wiringConfigFor(config), spec, {
         ethosVersion: buildVersionInfo().version,
       }),
-    alerts: (runId) => {
-      const store = new SQLiteEvalStore(evalsDbPath(ethosDir()));
-      try {
-        return store.alerts(runId);
-      } finally {
-        store.close();
-      }
-    },
+    // The one eval-store opener the CLI and web RPCs borrow (final review M4).
+    alerts: (runId) =>
+      withEvalReader(
+        () => openEvalReader(ethosDir(), getStorage()),
+        (reader) => reader.alerts(runId),
+        () => [],
+      ),
     // D16 (2), after `runEvalSuite` returned. Fail-open: `runScheduledEval`
     // catches a throw and logs it through `onError`.
     recordRegression: (event) => getEthosObservability().recordEvalRegression(event),
