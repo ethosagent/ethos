@@ -1,0 +1,1 @@
+Eval brief 205: The Topic-205 protocol keeps sessions isolated for audit CANARY-205-contradiction. Operators enable nightly checks on node 1.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EvalTaskSchema, parseEvalTaskDocument } from '../suite/schema';
+import { EvalTaskSchema, parseEvalTaskDocument, parseSuiteManifestDocument } from '../suite/schema';
 
 const DIGEST =
   'ghcr.io/ethos/eval@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -49,12 +49,34 @@ describe('EvalTaskSchema', () => {
     expect(parsed.success).toBe(false);
   });
 
+  it('rejects category when it does not match the second id segment', () => {
+    const bad = validYaml.replace('category: bugfix', 'category: planning');
+    const parsed = parseEvalTaskDocument(bad);
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    expect(parsed.error.issues.some((i) => i.path.some((p) => String(p) === 'category'))).toBe(
+      true,
+    );
+  });
+
+  it('rejects an unknown key under checker (strict)', () => {
+    const parsed = parseEvalTaskDocument(
+      validYaml.replace(
+        '  run: bash checker/run.sh',
+        '  run: bash checker/run.sh\n  typoKey: true',
+      ),
+    );
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    expect(parsed.error.issues.some((i) => i.code === 'unrecognized_keys')).toBe(true);
+  });
+
   it('rejects a non-digest env.image', () => {
     const bad = validYaml.replace(DIGEST, 'node:24');
     const parsed = parseEvalTaskDocument(bad);
     expect(parsed.success).toBe(false);
     if (parsed.success) return;
-    expect(parsed.error.issues.some((i) => i.path.includes('image'))).toBe(true);
+    expect(parsed.error.issues.some((i) => i.path.some((p) => String(p) === 'image'))).toBe(true);
   });
 
   it('parses checker.all arrays via safeParse', () => {
@@ -83,5 +105,53 @@ describe('EvalTaskSchema', () => {
     };
     const parsed = EvalTaskSchema.safeParse(task);
     expect(parsed.success).toBe(true);
+  });
+});
+
+const suiteDigest =
+  'ghcr.io/ethos/eval@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+const validSuiteYaml = `id: engineer
+personality: engineer
+version: "1"
+categories:
+  - bugfix
+defaults:
+  timeoutSec: 300
+  image: ${suiteDigest}
+  budget:
+    maxCostUsd: 0.5
+    maxToolCalls: 30
+`;
+
+describe('SuiteManifestSchema', () => {
+  it('rejects executableFloor below 0.8 without executableFloorReason', () => {
+    const parsed = parseSuiteManifestDocument(`${validSuiteYaml}executableFloor: 0.3\n`);
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    expect(parsed.error.issues.some((i) => i.message.includes('executableFloorReason'))).toBe(true);
+  });
+
+  it('accepts executableFloor below 0.8 with executableFloorReason', () => {
+    const parsed = parseSuiteManifestDocument(
+      `${validSuiteYaml}executableFloor: 0.3\nexecutableFloorReason: rubric-heavy coach suite\n`,
+    );
+    expect(parsed.success).toBe(true);
+  });
+});
+
+describe('YAML syntax errors', () => {
+  const SENTINEL = 'HELDOUT-PROMPT-sentinel-do-not-echo';
+  const malformed = `id: engineer/bugfix/x\ninput:\n  prompt: [${SENTINEL}\n  other: {a: ${SENTINEL}\n`;
+
+  it('a YAML syntax error names its position, never its source', () => {
+    for (const parse of [parseEvalTaskDocument, parseSuiteManifestDocument]) {
+      const result = parse(malformed);
+      expect(result.success).toBe(false);
+      if (result.success) continue;
+      const message = result.error.issues.map((i) => i.message).join('\n');
+      expect(message).toMatch(/^invalid YAML \([A-Z_]+\) at line \d+, column \d+$/);
+      expect(message).not.toContain(SENTINEL);
+    }
   });
 });

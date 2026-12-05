@@ -18,6 +18,8 @@ import {
   createLearningReplayer,
   createLLM,
   createSessionStore,
+  describeRemedyFix,
+  diagnoseRuntime,
   IdentityMap,
   SqliteShareLinkStore,
   shareLinksDbPath,
@@ -459,6 +461,7 @@ async function bootRuntime(port: number, rt: DesktopRuntime): Promise<number> {
     refreshPersonalities,
     skillsInjector,
     executionBackends,
+    runtimeDiagnosisDeps,
     sandbox,
     onMemoryCaptured,
     runCallCapture,
@@ -472,6 +475,8 @@ async function bootRuntime(port: number, rt: DesktopRuntime): Promise<number> {
   } = await createAgentLoop(wiringConfig, {
     dataDir,
     profile: 'web',
+    // Offers `apply_remedy`: the web approval hook shows the command and forces hardline.
+    remedyApply: true,
     disableDocker: true,
     ...(builtinPersonalitiesDir ? { builtinPersonalitiesDir } : {}),
     ...(callCaptureNativeDir ? { callCaptureNativeDir } : {}),
@@ -567,6 +572,9 @@ async function bootRuntime(port: number, rt: DesktopRuntime): Promise<number> {
     // the object remote commands run on. Same seam `ethos serve`/`ethos boot`
     // pass; the desktop is the third in-process web-API host.
     executionBackends,
+    // `execution.health`. Desktop runs `disableDocker`, so its docker personalities refuse with no
+    // remedy and the service drops them: the strip stays hidden rather than nagging about a choice.
+    runtimeDiagnosis: (id) => diagnoseRuntime(id, runtimeDiagnosisDeps),
     // The loop's live sandbox runtime, borrowed by web-api (never a second composeSandbox).
     sandbox,
     chatDefaults: { model, provider },
@@ -574,6 +582,8 @@ async function bootRuntime(port: number, rt: DesktopRuntime): Promise<number> {
     // `session_start`) so `approvalMode` is enforced, plus a
     // lazy provider handle for `approvalMode: 'smart'` — nothing is
     // constructed unless a flagged call actually reaches the reviewer.
+    // `apply_remedy`'s modal text, from the config the loop's fixer runs from.
+    describeRemedyFix: (id) => describeRemedyFix(id, wiringConfig.execution?.docker?.image),
     dangerPredicate: createApprovalDangerPredicate({
       hooks: [loop.hooks],
       personalities,

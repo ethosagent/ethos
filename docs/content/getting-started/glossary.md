@@ -4,7 +4,7 @@ description: "Every Ethos domain term in one place: personality, skill, tool, ho
 kind: reference
 audience: shared
 slug: glossary
-updated: 2026-11-03
+updated: 2026-12-05
 ---
 
 Every domain term used elsewhere in the docs has one canonical entry here. Pages link to the entry on first use. The list is alphabetical inside each cluster; clusters are ordered by how often a newcomer hits them.
@@ -164,6 +164,9 @@ A packaged set of tools, hooks, and / or providers shipped as an npm module impl
 
 ### Plugin command {#plugin-command}
 A slash command registered by a [plugin](#plugin) via `api.registerSlashCommand()`. Works across all surfaces — CLI, web, Telegram, Discord, Slack. Listed in `/help` with a `[plugin]` tag.
+
+### Recipe {#recipe}
+A shipped bundle that writes a [personality](#personality), its scheduled jobs and, when the recipe needs one, a Telegram bot, in one install from the web dashboard's **Recipes** page. Five ship (`extensions/recipes/src/data/index.ts`); see the [Recipes reference](../using/reference/recipes.md).
 
 ### Skill evolution {#skill-evolution}
 The process by which the [skill evolver](#skill-evolver) analyzes agent performance and proposes improvements to the skill library. Includes rewriting underperforming skills and creating new skills for recurring unassisted patterns.

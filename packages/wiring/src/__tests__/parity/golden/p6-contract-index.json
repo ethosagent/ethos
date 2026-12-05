@@ -149,6 +149,18 @@
     "eval.output",
     "eval.start"
   ],
+  "evalSuite": [
+    "evalSuite.cancel",
+    "evalSuite.compare",
+    "evalSuite.getRun",
+    "evalSuite.list",
+    "evalSuite.progress",
+    "evalSuite.runState",
+    "evalSuite.start",
+    "evalSuite.task",
+    "evalSuite.tasks",
+    "evalSuite.trend"
+  ],
   "evolution": [
     "evolution.diff",
     "evolution.metrics",
@@ -167,6 +179,7 @@
     "evolver.pendingReject"
   ],
   "execution": [
+    "execution.health",
     "execution.probeSsh",
     "execution.sandboxProviders"
   ],
@@ -179,13 +192,26 @@
   "goals": [
     "goals.ask",
     "goals.cancel",
+    "goals.checks.approve",
+    "goals.checks.draft",
+    "goals.checks.edit",
+    "goals.checks.get",
+    "goals.checks.reject",
     "goals.create",
+    "goals.evidence.get",
+    "goals.evidence.list",
+    "goals.evidence.prune",
     "goals.get",
     "goals.list",
+    "goals.metrics",
+    "goals.reopen",
     "goals.resume",
+    "goals.review.decide",
+    "goals.review.get",
     "goals.settings",
     "goals.steer",
-    "goals.toolResult"
+    "goals.toolResult",
+    "goals.verifierStatus"
   ],
   "initiatives": [
     "initiatives.activity",

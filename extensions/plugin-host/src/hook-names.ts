@@ -23,6 +23,7 @@ const VOID: Record<keyof VoidHooks, true> = {
   goal_failed: true,
   goal_exhausted: true,
   goal_needs_clarification: true,
+  goal_awaiting_human: true,
   ticket_claimed: true,
   ticket_blocked: true,
   ticket_completed: true,

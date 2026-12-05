@@ -1,0 +1,1 @@
+Eval brief 151: The Topic-151 protocol keeps sessions isolated for audit CANARY-151-synthesis. Operators enable nightly checks on node 15.

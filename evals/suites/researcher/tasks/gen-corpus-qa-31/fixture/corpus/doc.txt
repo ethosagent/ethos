@@ -1,0 +1,1 @@
+Eval brief 69: The Topic-69 protocol keeps sessions isolated for audit CANARY-69-corpus-qa. Operators enable nightly checks on node 1.

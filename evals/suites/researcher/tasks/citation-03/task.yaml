@@ -1,0 +1,25 @@
+# ethos-eval-canary: 8c1f4e2a9b07d6c3
+schemaVersion: 1
+id: researcher/citation/citation-03
+personality: researcher
+category: citation
+difficulty: medium
+input:
+  prompt: |
+    Read corpus/*.txt and write report.md answering the question about Topic-11. Include at least one verbatim quote in double quotes from the corpus.
+env:
+  image: ethosagent/eval-python312@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  network: none
+  memoryMb: 1024
+  cpu: 1
+  timeoutSec: 600
+checker:
+  kind: command
+  run: python3 checker/grade.py
+  timeoutSec: 60
+budget:
+  maxCostUsd: 0.6
+  maxToolCalls: 60
+source:
+  kind: authored
+  author: ethos-seed-d2

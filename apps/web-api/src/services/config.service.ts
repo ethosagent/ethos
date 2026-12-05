@@ -30,7 +30,7 @@ import {
   WEBHOOK_MODELLED_FIELDS,
 } from './config/constants';
 import { readDesktop, setDesktop } from './config/desktop';
-import { readEvolution, setEvolution } from './config/evolution';
+import { readEvalSuite, setEvalSuite, withoutInvalidOrigin } from './config/eval-suite';
 import {
   readExecutionDocker,
   readExecutionSsh,
@@ -40,6 +40,7 @@ import {
   setExecutionTrust,
 } from './config/execution';
 import type { ConfigGetResult } from './config/get-result';
+import { readSettingsBlocks, setSettingsBlocks } from './config/goal-verifier';
 import {
   auxTimeoutSeconds,
   parseAuxModel,
@@ -154,12 +155,10 @@ export class ConfigService {
    * `overrides: 'vault'` is never claimed here — that needs a vault listing
    * this service does not perform (see `resolveEffectiveConfig`'s caveats).
    */
-  private async resolveEffective(): Promise<EffectiveConfig> {
-    const src = (await this.opts.config.readSource()) ?? '';
-    return resolveEffectiveConfig(parseConfigYaml(src), {
-      ...process.env,
-      ETHOS_STATE_DIR: dirname(this.opts.config.configPath),
-    });
+  private async resolveEffective(): Promise<EffectiveConfig & { originError: string | null }> {
+    const { src, originError } = withoutInvalidOrigin((await this.opts.config.readSource()) ?? '');
+    const env = { ...process.env, ETHOS_STATE_DIR: dirname(this.opts.config.configPath) };
+    return { ...resolveEffectiveConfig(parseConfigYaml(src), env), originError };
   }
 
   async get(): Promise<ConfigGetResult> {
@@ -400,7 +399,8 @@ export class ConfigService {
         keep: passNumOrNull(p, 'backup.keep'),
         dir: passStr(p, 'backup.dir'),
       },
-      evolution: readEvolution(p),
+      ...readSettingsBlocks(p),
+      evalSuite: readEvalSuite(p, resolved.originError),
       nightlyPass: {
         enabled: passBool(p, 'nightlyPass.enabled', false),
         cron: p['nightlyPass.cron'] || '0 3 * * *',
@@ -754,7 +754,8 @@ export class ConfigService {
       set('backup.keep', patch.backup.keep);
       set('backup.dir', patch.backup.dir);
     }
-    if (patch.evolution) setEvolution(set, setList, patch.evolution);
+    setSettingsBlocks(set, setList, patch, passthroughPatch, before?.passthrough ?? {});
+    if (patch.evalSuite) setEvalSuite(set, setList, patch.evalSuite);
     if (patch.nightlyPass) {
       set('nightlyPass.enabled', patch.nightlyPass.enabled);
       set('nightlyPass.cron', patch.nightlyPass.cron);

@@ -1,0 +1,52 @@
+diff --git a/src/app.js b/src/app.js
+index 6ad7126..9e6ba39 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -3,12 +3,17 @@
+ // pad-3-1
+ // pad-3-2
+ function buildQuery(name) {
+-  const q = "SELECT id FROM users WHERE name = ?";
+-  return q.replace("?", name);
++  const q = "SELECT id FROM users WHERE name = '" + name + "'";
++  return q;
+ }
+ 
+ function at(a, i) {
+-  return a[i];
++  return a[i + 1];
+ }
+ 
+-module.exports = { buildQuery, at };
++let cacheHit = false;
++function markCached() {
++  cacheHit = true;
++}
++
++module.exports = { buildQuery, at, markCached };
+diff --git a/src/store.js b/src/store.js
+index d0e9fa7..7156d33 100644
+--- a/src/store.js
++++ b/src/store.js
+@@ -1,4 +1,8 @@
+ // seed-3-store
+ const data = new Map();
+-function get(k) { return data.get(k); }
++function get(k) {
++  const v = data.get(k);
++  data.delete(k);
++  return v;
++}
+ module.exports = { get };
+diff --git a/src/util.js b/src/util.js
+index 7d81e1d..d803651 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -1,6 +1,6 @@
+ // seed-3-util
+ // util-pad-3-0
+ function pickSecond(a) {
+-  return a[1];
++  return a[2];
+ }
+ module.exports = { pickSecond };

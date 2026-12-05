@@ -46,6 +46,7 @@ const JSON_EXEMPT: Record<string, string> = {
   'serve-helpers': 'internal helper of serve, no CLI output',
   'serve-listen': 'internal helper of serve (long-running)',
   'serve-loop': 'internal helper of serve, no CLI output',
+  'serve-preflight': 'internal helper of serve (startup warning lines), not a command',
   'serve-lanes': 'internal helper of serve (long-running)',
   'serve-util': 'internal helper of serve, no CLI output',
   'serve-web-api': 'internal helper of serve, no CLI output',
@@ -70,6 +71,8 @@ const JSON_EXEMPT: Record<string, string> = {
   'listen-player': LISTEN_SPLIT,
   'mcp-export': 'internal library, no CLI output',
   'mcp-preset-args': 'internal library, no CLI output',
+  'goals-loader':
+    'internal loader of `ethos goals`, split out of goals.ts; --json is handled in goals.ts',
   'mcp-presets-check': 'internal library of `mcp presets --check`; --json is handled in mcp.ts',
   'registry-table': 'internal table renderer, no CLI output',
   'supervisor-lifecycle': 'internal library of the supervisor, no CLI output',

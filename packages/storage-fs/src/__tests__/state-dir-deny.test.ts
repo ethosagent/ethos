@@ -112,6 +112,29 @@ describe('always-deny floor — Ethos state dir (PST-001)', () => {
     }
   });
 
+  it('R3 goals state is turn-denied', async () => {
+    const inner = new InMemoryStorage();
+    const evidence = join(home, 'goals', 'evidence', 'ab');
+    await inner.mkdir(evidence);
+    const scoped = new ScopedStorage(inner, {
+      read: [`${homedir()}/`],
+      write: [`${homedir()}/`],
+      alwaysDeny: defaultAlwaysDeny(),
+    });
+    const paths = [
+      join(home, 'goals.db'),
+      join(home, 'goals.db-wal'),
+      join(home, 'goals.db-shm'),
+      join(evidence, `cd${'0'.repeat(60)}`),
+    ];
+    for (const path of paths) {
+      await inner.write(path, 'goal state');
+      await expect(scoped.read(path)).rejects.toBeInstanceOf(BoundaryError);
+      await expect(scoped.write(path, 'x')).rejects.toBeInstanceOf(BoundaryError);
+    }
+    expect(sensitiveDenyPaths()).toContain(join(home, 'goals'));
+  });
+
   it("leaves the personality's own directory reachable (MEMORY.md, files/)", async () => {
     const inner = new InMemoryStorage();
     const own = join(home, 'personalities', 'researcher');

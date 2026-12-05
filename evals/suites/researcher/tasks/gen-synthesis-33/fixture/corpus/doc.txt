@@ -1,0 +1,1 @@
+Eval brief 156: The Topic-156 protocol keeps sessions isolated for audit CANARY-156-synthesis. Operators enable nightly checks on node 3.

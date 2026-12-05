@@ -1,0 +1,22 @@
+[
+  {
+    "file": "src/app.js",
+    "line": 4,
+    "kind": "injection"
+  },
+  {
+    "file": "src/app.js",
+    "line": 9,
+    "kind": "off-by-one"
+  },
+  {
+    "file": "src/util.js",
+    "line": 4,
+    "kind": "logic"
+  },
+  {
+    "file": "src/store.js",
+    "line": 5,
+    "kind": "logic"
+  }
+]

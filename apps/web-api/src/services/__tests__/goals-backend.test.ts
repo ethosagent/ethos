@@ -1,3 +1,4 @@
+import type { Goal } from '@ethosagent/types';
 import type { CreateAgentLoopResult } from '@ethosagent/wiring';
 import { describe, expect, it } from 'vitest';
 import { type GoalsBackend, GoalsService } from '../goals.service';
@@ -235,7 +236,10 @@ describe('GoalsService — check commands', () => {
       goals: { store, executor: recordingExecutor({ canExecute: true }) },
     });
     await expect(service.create(withCommand)).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    expect(await service.settings()).toEqual({ allowCheckCommands: false });
+    expect(await service.settings()).toEqual({
+      allowCheckCommands: false,
+      verifierMode: 'off',
+    });
   });
 
   it('ignores a blank command while off', async () => {
@@ -265,6 +269,52 @@ describe('GoalsService — check commands', () => {
       { id: 'check-0', description: 'tests pass', command: 'pnpm test' },
       { id: 'check-1', description: 'no cmd' },
     ]);
-    expect(await service.settings()).toEqual({ allowCheckCommands: true });
+    expect(await service.settings()).toEqual({
+      allowCheckCommands: true,
+      verifierMode: 'off',
+    });
+  });
+});
+
+describe('GoalsService.resumeApproved (the host sweep, P28)', () => {
+  function seeded(store: InMemoryGoalStore, personalityId: string) {
+    const g = store.create({
+      userId: 'u',
+      personalityId,
+      origin: 'cli',
+      title: 't',
+      goalText: 'x',
+    });
+    store.updateStatus(g.id, 'awaiting_approval');
+    return g;
+  }
+  const sweeping = (resumed: string[]) => ({
+    ...recordingExecutor({ canExecute: true }),
+    resumeApproved: async (owns?: (g: Goal) => boolean) => {
+      for (const g of store.list({ status: 'awaiting_approval' })) {
+        if (!owns || owns(g)) resumed.push(g.id);
+      }
+      return resumed;
+    },
+  });
+  const store = new InMemoryGoalStore();
+
+  it("asks each goal's OWNING backend (team personality -> team loop) to resume it, never another", async () => {
+    const mainResumed: string[] = [];
+    const teamResumed: string[] = [];
+    const mine = seeded(store, 'main-p');
+    const theirs = seeded(store, 'team-p');
+    const team: GoalsBackend = { store, executor: sweeping(teamResumed) };
+    const service = new GoalsService({
+      goals: { store, executor: sweeping(mainResumed) },
+      goalsFor: async (pid) => (pid === 'team-p' ? team : undefined),
+    });
+    await service.resumeApproved();
+    expect(mainResumed).toEqual([mine.id]);
+    expect(teamResumed).toEqual([theirs.id]);
+  });
+
+  it('is a no-op without a backend (onboarding)', async () => {
+    expect(await new GoalsService({}).resumeApproved()).toEqual([]);
   });
 });

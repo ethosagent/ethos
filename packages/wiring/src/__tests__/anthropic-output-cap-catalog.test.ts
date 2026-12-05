@@ -13,6 +13,11 @@ import { createLLM, type WiringConfig } from '../index';
 import { getModelsForProvider, lookupContextWindow, lookupProfile } from '../model-catalog';
 
 const DOCUMENTED: Array<[model: string, contextWindow: number, maxOutput: number]> = [
+  // Added 2026-12-05 from the models overview.
+  ['claude-fable-5-2', 1_000_000, 128_000],
+  ['claude-mythos-5-2', 1_000_000, 128_000],
+  ['claude-sonnet-5-5', 1_000_000, 128_000],
+  ['claude-haiku-5-5', 1_000_000, 128_000],
   ['claude-fable-5-1', 1_000_000, 128_000],
   ['claude-mythos-5-1', 1_000_000, 128_000],
   ['claude-fable-5', 1_000_000, 128_000],
@@ -26,8 +31,8 @@ const DOCUMENTED: Array<[model: string, contextWindow: number, maxOutput: number
   ['claude-sonnet-4-6', 1_000_000, 128_000],
   ['claude-haiku-4-5', 200_000, 64_000],
   ['claude-haiku-4-5-20251001', 200_000, 64_000],
-  // Legacy 200K rows: 64K max output per each model's own page (2026-09-28).
-  ['claude-sonnet-4-5-20250929', 200_000, 64_000],
+  // Legacy 200K row: 64K max output per the model's own page (2026-09-28).
+  // claude-sonnet-4-5-20250929 retired 2026-11-30 and left the catalog.
   ['claude-opus-4-5-20251101', 200_000, 64_000],
 ];
 

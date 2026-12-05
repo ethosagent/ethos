@@ -1,6 +1,10 @@
 import { PLUGIN_PROVIDER_NAME_RE, pluginIdError, SANDBOX_SETTING_KEY } from '@ethosagent/types';
 import { z } from 'zod';
-import { EvolutionConfigPatchSchema } from '../schemas';
+import {
+  EvalSuiteConfigPatchSchema,
+  EvolutionConfigPatchSchema,
+  GoalVerifierConfigPatchSchema,
+} from '../schemas';
 import {
   AuxModelUpdateSchema,
   ConfigRecordKeySchema,
@@ -442,6 +446,10 @@ export const ConfigUpdateInput = z.object({
     .optional(),
   /** `evolution.*` (plan 05). Per-field merge; null clears one key so its default applies. */
   evolution: EvolutionConfigPatchSchema.optional(),
+  /** `goals.verifier.*`. Per-field merge; null clears one key, a record entry set to null removes it. */
+  goalVerifier: GoalVerifierConfigPatchSchema.optional(),
+  /** `evalSuite.*` (plan 02 F6). Per-field merge; null clears one key; `alert.origin: null` clears the destination. */
+  evalSuite: EvalSuiteConfigPatchSchema.optional(),
   /** `weeklyDigest.*`. Per-field merge; null / empty array clears one key. */
   weeklyDigest: z
     .object({

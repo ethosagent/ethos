@@ -1,6 +1,11 @@
 import { oc } from '@orpc/contract';
 import { z } from 'zod';
-import { EvolutionConfigSchema, ProviderEntrySchema } from '../schemas';
+import {
+  EvalSuiteConfigSchema,
+  EvolutionConfigSchema,
+  GoalVerifierConfigSchema,
+  ProviderEntrySchema,
+} from '../schemas';
 import {
   AuxModelGetSchema,
   QuickCommandGetSchema,
@@ -446,6 +451,10 @@ const ConfigGetOutput = z.object({
   }),
   /** Harness evolution (`evolution.*`, plan 05); the defaults applied when a key is absent. */
   evolution: EvolutionConfigSchema,
+  /** Verifier-first goals (`goals.verifier.*`); the defaults applied when a key is absent. */
+  goalVerifier: GoalVerifierConfigSchema,
+  /** Eval suite (`evalSuite.*`, plan 02), resolved against `EVAL_SUITE_DEFAULTS`. */
+  evalSuite: EvalSuiteConfigSchema,
   /** Weekly governed-learning digest (`weeklyDigest.*`). */
   weeklyDigest: z.object({
     /** `weeklyDigest.enabled`; default false. */

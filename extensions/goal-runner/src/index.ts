@@ -2,27 +2,77 @@ import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { withUsageScope } from '@ethosagent/core';
 import type {
-  AcceptanceSpec,
-  AgentEvent,
+  ApprovalTier,
   Goal,
-  GoalCompletedPayload,
-  GoalExhaustedPayload,
-  GoalFailedPayload,
-  GoalOrigin,
+  GoalCheckLock,
   GoalStatus,
   GoalStore,
   HookRegistry,
-  Logger,
   SteerSink,
-  Verdict,
+  VerificationLevel,
 } from '@ethosagent/types';
 import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
 import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
-import { type CheckJudge, type CommandResult, isConverged, judge } from './judge';
-import { buildRetryContext, classifyFailure, isPlateau, type RetryStrategy } from './retry-context';
-import { GoalWorkspaceHooks, type GoalWorkspacePort } from './workspace-port';
+import {
+  type AcceptanceCheckExecutor,
+  type CancelDecision,
+  DEFAULT_HEARTBEAT_MS,
+  DEFAULT_STALE_MS,
+  type GoalRunnerConfig,
+  type GoalRunnerVerifierMode,
+  type LeasedGoalStore,
+} from './config';
+import {
+  CONTINUE_AFTER_UPGRADE,
+  type DraftChecksStart,
+  nextAttemptN,
+  preflightDraft,
+  settleDrafting,
+} from './draft-checks';
+import { GoalHookEmitter } from './goal-hooks';
+import { type CheckJudge, isConverged, judge, unlockedLevel } from './judge';
+import { runPlanningPhase } from './plan-run';
+import { GOAL_AUTONOMY_DIRECTIVE, renderGoalPrompt } from './prompts';
+import {
+  classifyFailure,
+  isPlateau,
+  judgedSpec,
+  type RetryStrategy,
+  retryContextFor,
+} from './retry-context';
+import {
+  decisionRecorded,
+  finishReview,
+  pendingRetry,
+  type ReviewDecisionInput,
+  reviewTransitions,
+} from './review-decision';
+import {
+  ArraySteerSink,
+  abortedPromise,
+  COMPOUNDING_FAILURE_THRESHOLD,
+  isTransientError,
+  recoveryExhaustedText,
+  recoveryJourneyText,
+  recoveryReflection,
+  type StopCause,
+  TRANSIENT_RETRY_DELAYS_MS,
+} from './run-support';
+import type { GoalVerifierPort, GoalVerifyResult } from './verifier-port';
+import { GoalWorkspaceHooks } from './workspace-port';
 
 export * from './ask';
+export type {
+  AcceptanceCheckExecutor,
+  GoalRunnerConfig,
+  GoalRunnerVerifierMode,
+  LeasedGoalStore,
+} from './config';
+export type {
+  DraftChecksOutcome,
+  DraftChecksResult,
+  DraftChecksStart,
+} from './draft-checks';
 export {
   type CheckJudge,
   type CheckJudgeInput,
@@ -33,200 +83,15 @@ export {
   NO_EXECUTOR_EVIDENCE,
 } from './judge';
 export { createLLMCheckJudge, type LLMCheckJudgeOptions } from './llm-check-judge';
+export * from './notifications';
 export { buildRetryContext, classifyFailure, type RetryStrategy } from './retry-context';
+export type { ReviewDecisionInput, ReviewDecisionKind, ReviewTransitions } from './review-decision';
+export * from './verifier-port';
 export * from './workspace-port';
 
-/** Consecutive same-tool failures before the run is treated as a compounding
- *  failure. Mirrors `compoundingErrorRule`'s default threshold in
- *  packages/safety/watcher — this runner-level streak catches failure loops
- *  the loop-level guards miss (e.g. a tool that keeps erroring cheaply). */
-const COMPOUNDING_FAILURE_THRESHOLD = 3;
-
-/** A mid-run stop that must be recovered from (or fail the goal) instead of
- *  letting the judge score truncated output as if the attempt finished clean.
- *  `budget` / `watcher` come from structured `halt` AgentEvents; `failure-streak`
- *  is the runner's own consecutive-tool-failure tracking on `tool_end`. */
-interface StopCause {
-  kind: 'budget' | 'watcher' | 'failure-streak';
-  tool: string;
-  count: number;
-  reason: string;
-}
-
-/** Error codes/messages treated as transient: the attempt is retried in place
- *  with backoff instead of terminally failing the goal. Covers rate limits
- *  (429/rate_limit), provider overload (529/overloaded), timeouts (including
- *  the loop's `streaming_timeout` code), and network-level failures. */
-const TRANSIENT_ERROR_RE =
-  /rate[ _-]?limit|\b429\b|overloaded|timed?[ _-]?out|timeout|econnreset|etimedout|econnrefused|enotfound|fetch failed|socket hang up|network|\b(?:500|502|503|504|529)\b/i;
-
-/** Backoff schedule for transient-error retries — max 3 retries per attempt. */
-const TRANSIENT_RETRY_DELAYS_MS = [2_000, 8_000, 20_000];
-
-/** Resolves once `signal` aborts (at once if it already has). */
-function abortedPromise(signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    signal.addEventListener('abort', () => resolve(), { once: true });
-  });
-}
-
-function isTransientError(error: string, code: string): boolean {
-  // Aborts are deliberate; watcher terminations are safety decisions. Never retry.
-  if (code === 'aborted' || code.startsWith('watcher_')) return false;
-  return TRANSIENT_ERROR_RE.test(code) || TRANSIENT_ERROR_RE.test(error);
-}
-
-/** Injected into the goal session's system prompt so the agent never blocks on a
- *  user. A goal is fire-and-forget — there is no interactive user to answer. */
-const GOAL_AUTONOMY_DIRECTIVE =
-  'This is an autonomous goal run with no interactive user available. Do NOT ask ' +
-  'questions or request clarification. Make reasonable assumptions, decide, and ' +
-  'proceed. If information is missing, pick a sensible default and state the ' +
-  'assumption in your output.';
-
-/** Injected into the planning session's system prompt. Constrains the planning
- *  turn to investigation + a written plan — no execution, no mutations. */
-const GOAL_PLANNING_DIRECTIVE =
-  'You are in the PLANNING phase of an autonomous goal run. Nothing has been ' +
-  'executed yet. Investigate as much as you need using your read-only tools ' +
-  '(reading files, searching, web lookups) — but do NOT make any changes: this ' +
-  'phase is planning only. Produce a concise, actionable PLAN in markdown with ' +
-  'numbered steps toward the goal, the key assumptions you are making, and the ' +
-  'main risks. Output only the plan.';
-
-/** Minimal in-memory SteerSink — an array-backed FIFO queue. */
-class ArraySteerSink implements SteerSink {
-  private queue: string[] = [];
-
-  push(text: string): boolean {
-    this.queue.push(text);
-    return true;
-  }
-
-  drain(): string[] {
-    return this.queue.splice(0, this.queue.length);
-  }
-
-  depth(): number {
-    return this.queue.length;
-  }
-}
-
-/** Lease cadence, mirroring job-runner's defaults: a live runner beats every
- *  30s, and recovery waits three missed beats before calling a goal orphaned. */
-const DEFAULT_HEARTBEAT_MS = 30_000;
-const DEFAULT_STALE_MS = 90_000;
-
-/**
- * The store a runner executes against: the `GoalStore` contract plus the
- * ownership lease `recoverOrphans` depends on. `SQLiteGoalStore`
- * (extensions/goal-store) implements it; declared here, by its one consumer,
- * rather than widening the shared contract.
- */
-export interface LeasedGoalStore extends GoalStore {
-  // `owner` below is ONE RUN's lease (`<runnerId>:<runSeq>`, see `RunController`),
-  // not the runner's: a run superseded by a resume on the same runner must fail
-  // these checks exactly like one superseded by another process.
-  /** Record `owner` as the run executing the goal, with a fresh heartbeat. */
-  claimGoal(goalId: string, owner: string): void;
-  /** Atomically resume a `failed` / `cancelled` / `interrupted` goal for the run
-   *  `owner`: status `running`, resume count +1, lease taken. False when the goal
-   *  was not resumable — e.g. another process resumed it first. */
-  resumeGoal(goalId: string, owner: string): boolean;
-  /** Refresh `owner`'s heartbeat. False — and nothing written — when the goal was
-   *  cancelled (by anyone) or another run holds its lease: the run must stop. */
-  heartbeatGoal(goalId: string, owner: string): boolean;
-  /** Status write for the run `owner` is executing; refused (false) once the goal
-   *  is cancelled or held by another run, so a stopped run never overwrites it. */
-  updateRunStatus(
-    goalId: string,
-    owner: string,
-    status: GoalStatus,
-    extra?: Parameters<GoalStore['updateStatus']>[2],
-  ): boolean;
-  /** Interrupt every active goal whose lease is older than `staleMs`; returns their ids. */
-  interruptStale(staleMs: number): string[];
-}
-
-export interface GoalRunnerConfig {
-  store: LeasedGoalStore;
-  /** This runner's id — the prefix of every run lease it takes. Defaults to a random UUID. */
-  ownerId?: string;
-  /** How often a live run's lease is refreshed. Default 30s. */
-  heartbeatMs?: number;
-  /** How old a lease must be before `recoverOrphans` treats its goal as orphaned. Default 90s. */
-  staleMs?: number;
-  maxTurnsSafetyValve?: number;
-  hooks?: HookRegistry;
-  /** Loop-bearing attempt runner. When absent the runner records the run_start
-   *  event and returns (store-only construction). Wired in build-agent-loop to
-   *  AgentLoop.run(). */
-  runAttempt?: (
-    sessionKey: string,
-    firstMessage: string,
-    opts: {
-      abortSignal: AbortSignal;
-      steerSink?: SteerSink;
-      personalityId?: string;
-      userId?: string;
-      maxToolCallsPerTurn?: number;
-      maxIdenticalToolCalls?: number;
-      allowDangerousToolCalls?: boolean;
-      /** `Goal.origin`, so the wiring can derive the attempt's room audience
-       *  (plan personality-memory-boundary step 5; goals have no stamp column). */
-      origin?: GoalOrigin;
-    },
-  ) => AsyncGenerator<AgentEvent>;
-  /** Read-only planning turn. When wired, every goal runs a planning phase
-   *  BEFORE its first attempt: the plan is produced, persisted, and injected
-   *  into execution — no plan, no execution. When ABSENT (store-only and most
-   *  test construction) planning is SKIPPED and behavior is unchanged, so the
-   *  existing goal-runner suite needs no rewrite. Production wiring always
-   *  provides this (with a read-only toolset override), so production goals
-   *  always plan. Same shape as `runAttempt` minus the execution-only knobs. */
-  runPlan?: (
-    sessionKey: string,
-    firstMessage: string,
-    opts: {
-      abortSignal: AbortSignal;
-      personalityId?: string;
-      userId?: string;
-      /** `Goal.origin` — see `runAttempt`. */
-      origin?: GoalOrigin;
-    },
-  ) => AsyncGenerator<AgentEvent>;
-  /** Judge for acceptance checks that carry no `command`. Production wiring
-   *  binds `createLLMCheckJudge` to the deployment's LLM. When ABSENT (tests,
-   *  standalone) such a check falls back to a verbatim substring match of its
-   *  description — which almost never passes — marked `method: 'substring'`. */
-  judgeCheck?: CheckJudge;
-  /** Injectable sleep for transient-error retry backoff. Defaults to a real
-   *  setTimeout delay; tests inject a recorder to skip waiting. */
-  sleepFn?: (ms: number) => Promise<void>;
-  /**
-   * Runs an acceptance check's `command` for the goal's personality (S1, plan
-   * openclaw-2026.9.6-gaps). Production passes `createAcceptanceCheckExecutor`
-   * (packages/wiring/src/acceptance-check-executor.ts). Absent → the judge
-   * refuses every command check (`NO_EXECUTOR_EVIDENCE` in ./judge).
-   */
-  execAcceptanceCheck?: AcceptanceCheckExecutor;
-  /** The goal's cloud workspace (plan 08 Task 0.12, ./workspace-port); absent → no calls. */
-  workspace?: GoalWorkspacePort;
-  logger?: Logger;
-}
-
-/** Runs one acceptance-check command on behalf of a goal's personality. */
-export type AcceptanceCheckExecutor = (
-  command: string,
-  ctx: { personalityId: string; goalId?: string },
-) => Promise<CommandResult>;
-
-/** No criteria is judged as an empty spec: the implicit goal check, fail-closed
- *  (judge.ts IMPLICIT_GOAL_CHECK; __tests__/null-criteria.test.ts). */
-function judgedSpec(goal: Goal): AcceptanceSpec {
-  return goal.acceptanceCriteria ?? { checks: [], rubric: [], threshold: 1 };
-}
+/** Why `required` mode parks a goal that has no locked checks. */
+const REQUIRED_NO_LOCK =
+  'goals.verifier.mode is required and this goal has no locked checks, so it cannot complete on its own';
 
 /**
  * One run's AbortController, carrying the lease that run holds in the store.
@@ -264,12 +129,15 @@ export class GoalRunner {
    *  `interrupted` instead of being judged or failed. */
   private shuttingDown = false;
   private hooks: HookRegistry | undefined;
+  private readonly notify: GoalHookEmitter;
   private runAttempt: GoalRunnerConfig['runAttempt'];
   private runPlan: GoalRunnerConfig['runPlan'];
   private judgeCheck: CheckJudge | undefined;
   private sleep: (ms: number) => Promise<void>;
   private execAcceptanceCheck: AcceptanceCheckExecutor | undefined;
   private readonly ws: GoalWorkspaceHooks;
+  private readonly verifierMode: GoalRunnerVerifierMode;
+  private readonly verifier: GoalVerifierPort | undefined;
 
   constructor(config: GoalRunnerConfig) {
     this.store = config.store;
@@ -278,8 +146,11 @@ export class GoalRunner {
     this.staleMs = config.staleMs ?? DEFAULT_STALE_MS;
     this.maxTurnsSafetyValve = config.maxTurnsSafetyValve ?? 100;
     this.hooks = config.hooks;
+    this.notify = new GoalHookEmitter(config.hooks);
     this.runAttempt = config.runAttempt;
     this.runPlan = config.runPlan;
+    this.verifierMode = config.verifierMode ?? 'off';
+    this.verifier = config.verifier;
     this.judgeCheck = config.judgeCheck;
     this.sleep = config.sleepFn ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.execAcceptanceCheck = config.execAcceptanceCheck;
@@ -537,10 +408,290 @@ export class GoalRunner {
       if (!planned) return;
       // Reload so the plan just persisted flows into the attempt prompt.
       const withPlan = this.store.get(goal.id) ?? goal;
-      await this.runAttemptLoop(withPlan, controller, 1, this.renderGoalPrompt(withPlan));
+      if (this.verifier) {
+        const next = await this.afterPlan(withPlan, controller, this.verifier);
+        if (next === 'stop') return;
+        await this.runAttemptLoop(next, controller, 1, renderGoalPrompt(next, this.verifier));
+        return;
+      }
+      await this.runAttemptLoop(withPlan, controller, 1, renderGoalPrompt(withPlan, this.verifier));
       return;
     }
-    await this.runAttemptLoop(goal, controller, 1, this.renderGoalPrompt(goal));
+    if (this.verifier && !(await this.recaptureBaseline(goal, controller, this.verifier))) return;
+    await this.runAttemptLoop(goal, controller, 1, renderGoalPrompt(goal, this.verifier));
+  }
+
+  /**
+   * A locked goal entering attempt 1 may be missing its baseline (the capture failed, the goal was
+   * resumed): capture it before the attempt. Only `planThenRun` calls this, and a goal with attempts
+   * resumes through `runAttemptLoop` instead, so the workspace has not been worked on yet. The port's
+   * `captureBaseline` is once-only, so this is a no-op when one exists.
+   * Pinned by runner-verify.test.ts "re-captures it before attempt 1".
+   */
+  private async recaptureBaseline(
+    goal: Goal,
+    controller: RunController,
+    verifier: GoalVerifierPort,
+  ): Promise<boolean> {
+    if (!this.store.getLock?.(goal.id)) return true;
+    return this.captureBaseline(goal, controller, verifier);
+  }
+
+  /**
+   * Verifier-first goals: after a successful plan, act on the port's decision. Returns the goal to run
+   * attempt 1 for, or 'stop' when the goal was parked (or the run ended). A skip is recorded as
+   * `checks_drafted { skipped }`; a skip with no reason records nothing, so a goal with the verifier
+   * off keeps today's exact event sequence. An `auto_approve` locks and baselines without ever
+   * entering `awaiting_approval`; if the lock is refused or throws, the goal parks for a person.
+   */
+  private async afterPlan(
+    goal: Goal,
+    controller: RunController,
+    verifier: GoalVerifierPort,
+  ): Promise<Goal | 'stop'> {
+    const decision = verifier.needsApproval(goal);
+    if (decision.outcome === 'skip') {
+      if (!(await this.recaptureBaseline(goal, controller, verifier))) return 'stop';
+      if (decision.reason) {
+        this.store.appendEvent(goal.id, 'checks_drafted', { skipped: decision.reason });
+      }
+      return goal;
+    }
+    if (decision.outcome === 'auto_approve') {
+      let locked = false;
+      try {
+        locked = await verifier.autoLock(goal);
+      } catch (err) {
+        this.store.appendEvent(goal.id, 'error', {
+          error: err instanceof Error ? err.message : String(err),
+          code: 'auto_approve_failed',
+        });
+      }
+      if (locked) {
+        if (!(await this.captureBaseline(goal, controller, verifier))) return 'stop';
+        return this.store.get(goal.id) ?? goal;
+      }
+      this.parkGoal(goal, controller, {});
+      return 'stop';
+    }
+    this.parkGoal(goal, controller, decision);
+    return 'stop';
+  }
+
+  /** Park the goal on a person: one store write for status + lease, then the hook, once. */
+  private parkGoal(
+    goal: Goal,
+    controller: RunController,
+    info: { tier?: ApprovalTier; reason?: string },
+  ): void {
+    // The park event goes in the same transaction as the status (`SQLiteGoalStore.parkGoal`), so
+    // `decisionRecorded` never sees a parked goal whose latest park event is an earlier park's.
+    const parkEvent = { awaiting: true, ...(info.tier ? { tier: info.tier } : {}) };
+    if (this.store.parkGoal(goal.id, controller.lease, parkEvent)) {
+      this.ws.statusWritten(goal.id, 'awaiting_approval', undefined, this.shuttingDown);
+      this.notify.fireGoalAwaitingHuman(goal, {
+        kind: 'approve_checks',
+        reason: info.reason ?? 'Drafted checks need approval before the goal runs',
+        ...(info.tier ? { tier: info.tier } : {}),
+      });
+    }
+    this.release(goal.id, controller);
+  }
+
+  /**
+   * Resume a goal parked in `awaiting_approval` after its checks were approved (or rejected with
+   * "run unverified"). One conditional UPDATE claims it (`LeasedGoalStore.resumeAwaitingApproval`),
+   * so a second approval, or a goal in any other status, returns false and starts nothing. The
+   * baseline is captured once, after the claim and before attempt 1.
+   */
+  async resumeAfterApproval(goalId: string): Promise<boolean> {
+    if (this.shuttingDown || !this.runAttempt) return false;
+    const controller = this.newRun();
+    if (!this.store.resumeAwaitingApproval(goalId, controller.lease)) return false;
+    const goal = this.store.get(goalId);
+    if (!goal) return false;
+
+    this.activeRuns.set(goalId, controller);
+    this.ensureHeartbeat();
+    this.ws.prefetch(goalId, controller.lease);
+    this.track(
+      this.detached(() => this.baselineThenRun(goal, controller)),
+      controller,
+    );
+    return true;
+  }
+
+  /**
+   * An operator's opt-in upgrade (D13): plan an interrupted / needs_clarification goal with drafting, then park it
+   * (never `autoLock`, never an attempt). Answers on the claim; `outcome` settles with the turn (`settleDrafting`).
+   */
+  async draftChecks(goalId: string): Promise<DraftChecksStart> {
+    const pre = preflightDraft(
+      { store: this.store, verifier: this.verifier, canRun: this.canExecute() && !!this.runPlan },
+      goalId,
+    );
+    if (!pre.ok) return pre;
+    const controller = this.newRun();
+    if (!this.store.resumeForDrafting?.(goalId, controller.lease)) {
+      return { ok: false, reason: 'wrong_status' };
+    }
+    this.activeRuns.set(goalId, controller);
+    this.ensureHeartbeat();
+    this.ws.prefetch(goalId, controller.lease);
+    const outcome = this.detached(() =>
+      settleDrafting({
+        store: this.store,
+        verifier: pre.verifier,
+        goal: pre.goal,
+        lease: controller.lease,
+        attemptCount: pre.attemptCount,
+        revBefore: pre.verifier.latestDraftRev(goalId),
+        plan: () => this.runPlanningPhase(pre.goal, controller),
+        statusWritten: (st) => this.ws.statusWritten(goalId, st, undefined, this.shuttingDown),
+        park: (fresh, info) => this.parkGoal(fresh, controller, info),
+        release: () => this.release(goalId, controller),
+      }),
+    );
+    const settled = outcome.then(() => undefined);
+    this.track(settled, controller);
+    return { ok: true, outcome };
+  }
+
+  /**
+   * The host sweep (P28): resume every parked goal whose approval is already recorded, for the goals
+   * `owns` accepts. A decision is recorded, never executed, by the approval surfaces (CLI, web, slash,
+   * channel): `GoalReviewService` writes the lock (approve) or, for run unverified, a `reject_checks`
+   * review row plus its `review_decided { runUnverified: true }` event (one transaction) and leaves the goal `awaiting_approval`. A long-lived host calls this at start-up and on a timer, so
+   * the process that holds the run is the one that owns the goal. `resumeAfterApproval`'s conditional
+   * UPDATE keeps two sweeps from starting it twice. Returns the ids it resumed.
+   */
+  async resumeApproved(owns: (goal: Goal) => boolean = () => true): Promise<string[]> {
+    const resumed: string[] = [];
+    for (const goal of this.store.list({ status: 'awaiting_approval' })) {
+      if (!owns(goal) || !decisionRecorded(this.store, goal.id)) continue;
+      if (await this.resumeAfterApproval(goal.id)) resumed.push(goal.id);
+    }
+    // A retry a person recorded on a `needs_review` goal is started here too (same single start, same owner filter).
+    for (const goal of this.store.list({ status: 'needs_review' })) {
+      // `owns` first: `pendingRetry` reads every event of the goal, and k loops each run this sweep.
+      const retry = owns(goal) ? pendingRetry(this.store, goal) : null;
+      if (retry && (await this.retryReviewed(goal, retry.note))) resumed.push(goal.id);
+    }
+    return resumed;
+  }
+
+  /**
+   * A person's accept / reject / exhaust of a `needs_review` goal: one conditional write (`ReviewGoalStore`),
+   * then this runner's workspace hook and goal_* notification. The new status, or null when the goal was not in
+   * review, or 'unsupported' for a store that cannot decide. Pinned by __tests__/review-decision.test.ts.
+   */
+  finishReview(goalId: string, d: ReviewDecisionInput): ReturnType<typeof finishReview> {
+    return finishReview(
+      {
+        store: this.store,
+        left: (goal, to, info) => {
+          this.ws.statusWritten(goal.id, to, info.errorText, this.shuttingDown);
+          if (to === 'completed') this.notify.fireGoalCompleted(goal, info.output);
+          else if (to === 'failed')
+            this.notify.fireGoalFailed(goal, info.errorText ?? '', info.output);
+          else this.notify.fireGoalExhausted(goal, info.output, info.verdict);
+        },
+      },
+      goalId,
+      d,
+    );
+  }
+
+  /** Start attempt n+1 of a goal a person sent back: the note leads its first message. False when not started. */
+  private async retryReviewed(goal: Goal, note: string): Promise<boolean> {
+    const transitions = reviewTransitions(this.store);
+    if (this.shuttingDown || !this.runAttempt || !transitions) return false;
+    const n = this.store.getAttempts(goal.id).at(-1)?.n ?? 0;
+    // No attempt left to retry into: the decision ends the goal instead.
+    if (n >= goal.maxAttempts)
+      return this.finishReview(goal.id, { kind: 'exhaust', note }) !== null;
+    const controller = this.newRun();
+    if (!transitions.resumeFromReview(goal.id, controller.lease)) return false;
+    const fresh = this.store.get(goal.id);
+    if (!fresh) return false;
+    this.activeRuns.set(goal.id, controller);
+    // Limitation (no enforcer): the note is in memory until attempt n+1 stores it; a crash loses it (review row keeps it).
+    this.activeRunState.set(goal.id, {
+      getPartial: () => '',
+      queuedSteers: note.trim() ? [`[REVIEWER NOTE] ${note.trim()}`] : [],
+    });
+    this.ensureHeartbeat();
+    this.ws.prefetch(goal.id, controller.lease);
+    const ctx = this.getRetryContext(goal.id) ?? renderGoalPrompt(fresh, this.verifier);
+    this.track(
+      this.detached(() => this.runAttemptLoop(fresh, controller, n + 1, ctx)),
+      controller,
+    );
+    return true;
+  }
+
+  /**
+   * The only way a parked goal is rejected. `runUnverified` resumes it with no lock; otherwise it is
+   * cancelled. Both are conditional on the goal still being `awaiting_approval`, so false means
+   * nothing changed (it was approved, cancelled or already resumed by someone else).
+   */
+  async rejectAwaitingApproval(
+    goalId: string,
+    opts: { runUnverified: boolean; decision?: CancelDecision },
+  ): Promise<boolean> {
+    if (opts.runUnverified) return this.resumeAfterApproval(goalId);
+    // A deny's audit commits with the cancel (`cancelWithDecision`); a store that cannot do that is refused, not half-recorded.
+    if (opts.decision && !this.store.cancelWithDecision) {
+      throw new Error('this goal store cannot record a deny atomically with its cancel');
+    }
+    const cancelled = opts.decision
+      ? this.store.cancelWithDecision?.(goalId, opts.decision)
+      : this.store.cancelAwaitingApproval(goalId);
+    if (!cancelled) return false;
+    this.ws.parked(goalId, 'cancelled');
+    return true;
+  }
+
+  /** Capture the baseline once; false when it failed and the goal was finalized (or stopped). */
+  private async captureBaseline(
+    goal: Goal,
+    controller: RunController,
+    verifier: GoalVerifierPort | undefined,
+  ): Promise<boolean> {
+    if (!verifier) return true;
+    try {
+      await verifier.captureBaseline(goal);
+      return true;
+    } catch (err) {
+      if (this.endIfStopped(goal.id, controller)) return false;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.store.appendEvent(goal.id, 'error', { error: msg, code: 'baseline_failed' });
+      const errorText = `Baseline capture failed: ${msg}`;
+      if (this.setStatus(controller, goal.id, 'failed', { errorText })) {
+        this.notify.fireGoalFailed(goal, errorText, '');
+      }
+      this.release(goal.id, controller);
+      return false;
+    }
+  }
+
+  private async baselineThenRun(goal: Goal, controller: RunController): Promise<void> {
+    if (!(await this.captureBaseline(goal, controller, this.verifier))) return;
+    if (this.stoppedByShutdown(controller)) {
+      this.interruptForShutdown(goal.id, controller, '');
+      return;
+    }
+    const fresh = this.store.get(goal.id) ?? goal;
+    // After an upgrade (`draftChecks`) attempts already ran: continue at the interrupted one, else the next (draft-checks.ts).
+    const earlier = this.store.getAttempts(goal.id);
+    const n = nextAttemptN(earlier);
+    const prompt = renderGoalPrompt(fresh, this.verifier);
+    await this.runAttemptLoop(
+      fresh,
+      controller,
+      n,
+      earlier.length > 0 ? `${prompt}\n\n${CONTINUE_AFTER_UPGRADE}` : prompt,
+    );
   }
 
   /**
@@ -552,166 +703,25 @@ export class GoalRunner {
    * "no plan, no execution". Returns true immediately when no planning callback
    * is wired (planning skipped).
    */
-  private async runPlanningPhase(goal: Goal, controller: RunController): Promise<boolean> {
-    const runPlan = this.runPlan;
-    if (!runPlan) return true;
-
-    const sessionKey = `goal:${goal.id}:plan`;
-    this.setStatus(controller, goal.id, 'planning');
-    this.store.appendEvent(goal.id, 'plan_start', { sessionKey });
-
-    // Inject the planning directive + goal spec into the plan session's system
-    // prompt (mirrors the per-attempt injector). Cleaned up before returning.
-    let cleanupInjector: (() => void) | undefined;
-    if (this.hooks) {
-      cleanupInjector = this.hooks.registerModifying('before_prompt_build', async (payload) => {
-        if (payload.sessionId !== sessionKey) return null;
-        return {
-          prependSystem: `${this.renderGoalPrompt(goal)}\n\n${GOAL_PLANNING_DIRECTIVE}\n\n${GOAL_AUTONOMY_DIRECTIVE}`,
-        };
-      });
-    }
-
-    const finalizeFailed = (errorText: string): false => {
-      if (this.setStatus(controller, goal.id, 'failed', { errorText })) {
-        this.fireGoalFailed(goal, errorText, '');
-      }
-      cleanupInjector?.();
-      this.release(goal.id, controller);
-      return false;
-    };
-
-    let planText = '';
-    let accumulated = '';
-    let costUsd = 0;
-    let planError: string | undefined;
-
-    try {
-      // Drained to the end, never `return` on `error` inside the loop: AgentLoop
-      // yields `error` before its usage flush and trace close (and `done` before
-      // its turn-end work), and closing the generator skips them (F07). The goal
-      // is finalized below, once the iterator is exhausted. Pinned by
-      // `__tests__/turn-tail.test.ts`.
-      for await (const event of runPlan(sessionKey, this.renderPlanPrompt(goal), {
-        abortSignal: controller.signal,
-        origin: goal.origin,
-        ...(goal.personalityId ? { personalityId: goal.personalityId } : {}),
-        ...(goal.userId ? { userId: goal.userId } : {}),
-      })) {
-        if (planError !== undefined) continue;
-        switch (event.type) {
-          case 'text_delta':
-            accumulated += event.text;
-            break;
-          case 'usage':
-            costUsd += event.estimatedCostUsd;
-            this.store.appendEvent(goal.id, 'usage', {
-              inputTokens: event.inputTokens,
-              outputTokens: event.outputTokens,
-              estimatedCostUsd: event.estimatedCostUsd,
-            });
-            if (this.ws.overBudget(goal, costUsd)) {
-              controller.abort();
-            }
-            break;
-          case 'error':
-            this.store.appendEvent(goal.id, 'error', { error: event.error, code: event.code });
-            planError = event.error;
-            break;
-          case 'done':
-            // A `returnDirect` tool's answer arrives only as `done.text`, after
-            // any preamble that streamed: the plan is the whole reply
-            // (`answerSuffix`, @ethosagent/types).
-            planText = accumulated + answerSuffix(accumulated, event.text);
-            break;
-          default:
-            break;
-        }
-      }
-    } catch (err) {
-      if (this.endIfStopped(goal.id, controller)) return false;
-      const msg = err instanceof Error ? err.message : String(err);
-      this.store.appendEvent(goal.id, 'error', { error: msg, code: 'planning_failed' });
-      return finalizeFailed(`Planning failed: ${msg}`);
-    } finally {
-      cleanupInjector?.();
-    }
-
-    // A shutdown abort surfaces as an `aborted` error event; it is an
-    // interruption, not a planning failure.
-    if (this.stoppedByShutdown(controller)) {
-      this.interruptForShutdown(goal.id, controller, '');
-      return false;
-    }
-    // Cancelled mid-plan (the abort also surfaces as an `aborted` error event).
-    if (this.endIfStopped(goal.id, controller)) return false;
-    if (planError !== undefined) return finalizeFailed(`Planning failed: ${planError}`);
-
-    // Aborted mid-plan: cancel() already set 'cancelled'; a budget abort leaves
-    // status at 'planning' — mark it interrupted. Either way, no attempt runs.
-    if (controller.signal.aborted) {
-      if (this.store.get(goal.id)?.status === 'planning') {
-        this.setStatus(controller, goal.id, 'interrupted', { errorText: 'Planning interrupted' });
-      }
-      this.release(goal.id, controller);
-      return false;
-    }
-
-    const plan = (planText || accumulated).trim();
-    if (!plan) {
-      return finalizeFailed('Planning produced no plan');
-    }
-
-    // Persist the plan and return to 'running'; the attempt loop takes over.
-    this.setStatus(controller, goal.id, 'running', { planMd: plan });
-    this.store.appendEvent(goal.id, 'plan_ready', { summary: plan.slice(0, 200) });
-    return true;
-  }
-
-  /**
-   * Render the goal spec into prompt text. Used as BOTH the first message and
-   * the before_prompt_build prepend so the agent always sees the goal + criteria.
-   * Once a plan exists it is appended so attempt 1 and every retry see it.
-   */
-  private renderGoalPrompt(goal: Goal): string {
-    const spec = goal.acceptanceCriteria;
-    let base: string;
-    if (!spec) {
-      base = `Goal: ${goal.goalText}`;
-    } else {
-      const lines: string[] = [`Goal: ${goal.goalText}`, '', 'Acceptance criteria:'];
-      for (const check of spec.checks ?? []) {
-        lines.push(`- ${check.description}`);
-      }
-      for (const item of spec.rubric ?? []) {
-        lines.push(`- ${item.description} (weight ${item.weight})`);
-      }
-      lines.push(`Threshold: ${spec.threshold}`);
-      base = lines.join('\n');
-    }
-    if (goal.planMd) {
-      base += `\n\n## Plan\n${goal.planMd}`;
-    }
-    return base;
-  }
-
-  /**
-   * Render the planning turn's first message: the goal spec plus a directive to
-   * produce the plan. When the goal has no acceptanceCriteria, the model is also
-   * asked to describe, in free-form markdown, how completion will be judged
-   * (structured AcceptanceSpec auto-drafting is deferred to a follow-up).
-   */
-  private renderPlanPrompt(goal: Goal): string {
-    const lines: string[] = [this.renderGoalPrompt(goal), '', GOAL_PLANNING_DIRECTIVE];
-    if (!goal.acceptanceCriteria) {
-      lines.push(
-        '',
-        'This goal has no explicit acceptance criteria. Include a "## Success ' +
-          'criteria" section describing, in plain markdown, how you will judge that ' +
-          'the goal is complete.',
-      );
-    }
-    return lines.join('\n');
+  private runPlanningPhase(goal: Goal, controller: RunController): Promise<boolean> {
+    return runPlanningPhase(
+      {
+        store: this.store,
+        ws: this.ws,
+        runPlan: this.runPlan,
+        hooks: this.hooks,
+        verifier: this.verifier,
+        verifierMode: this.verifierMode,
+        notify: this.notify,
+        setStatus: (c, id, st, x) => this.setStatus(c, id, st, x),
+        release: (id, c) => this.release(id, c),
+        endIfStopped: (id, c) => this.endIfStopped(id, c),
+        stoppedByShutdown: (c) => this.stoppedByShutdown(c),
+        interruptForShutdown: (id, c, p) => this.interruptForShutdown(id, c, p),
+      },
+      goal,
+      controller,
+    );
   }
 
   /**
@@ -758,10 +768,14 @@ export class GoalRunner {
       });
     }
 
-    // run_start (n===1) is emitted once by startGoal before planning, so the
-    // graph shows GOAL → PLAN → attempt 1 in order and resume (which re-enters
-    // here directly) never re-emits it. Only retries (n>1) mark an attempt_start.
-    if (n > 1) {
+    // run_start is emitted once by startGoal; every attempt opens with attempt_start (execution.test.ts). A resume
+    // re-enters an opened attempt and records no second one (resume-attempt-start.test.ts). The guard keys on the
+    // EVENT, not the row, so a crash between the two writes still gets its attempt_start. A question asked before
+    // the crash stays pending across the resume until the attempt ends (ask.test.ts "a resume records no boundary").
+    const opened = this.store
+      .getEvents(goal.id)
+      .some((e) => e.eventType === 'attempt_start' && e.payload.attemptN === n);
+    if (!opened) {
       this.store.appendEvent(goal.id, 'attempt_start', {
         attemptN: n,
         sessionKey,
@@ -774,7 +788,9 @@ export class GoalRunner {
     if (this.hooks) {
       cleanupInjector = this.hooks.registerModifying('before_prompt_build', async (payload) => {
         if (payload.sessionId !== sessionKey) return null;
-        return { prependSystem: `${this.renderGoalPrompt(goal)}\n\n${GOAL_AUTONOMY_DIRECTIVE}` };
+        return {
+          prependSystem: `${renderGoalPrompt(goal, this.verifier)}\n\n${GOAL_AUTONOMY_DIRECTIVE}`,
+        };
       });
     }
 
@@ -977,7 +993,7 @@ export class GoalRunner {
             errorText: fatalError,
             outputPartial: accumulated || output,
           });
-          if (written) this.fireGoalFailed(goal, fatalError, accumulated || output);
+          if (written) this.notify.fireGoalFailed(goal, fatalError, accumulated || output);
           cleanupInjector?.();
           this.release(goal.id, controller);
           return;
@@ -1016,33 +1032,14 @@ export class GoalRunner {
         // failure streaks skip recovery in dangerous mode (the watcher is
         // disabled there; keep the guard consistent for streaks).
         if (stopCause && (stopCause.kind === 'budget' || !goal.allowDangerousToolCalls)) {
-          const { kind, tool, count, reason } = stopCause;
           const max = goal.maxRecoveryAttempts ?? 2;
           if (recoveryCount < max) {
             recoveryCount++;
             // Journey marker so the graph shows the recovery (reuse turn_text).
             this.store.appendEvent(goal.id, 'turn_text', {
-              text: `↻ Recovering: ${
-                kind === 'budget'
-                  ? `hit a tool-call budget (${reason})`
-                  : `detected a loop on \`${tool}\``
-              }, reflecting and trying a different approach (recovery ${recoveryCount}/${max})`,
+              text: recoveryJourneyText(stopCause, recoveryCount, max),
             });
-            const loopDesc =
-              kind === 'failure-streak'
-                ? `you called \`${tool}\` ${count} times and it kept failing with: ${lastToolError || 'repeated failures'}`
-                : reason;
-            const reflection =
-              kind === 'budget'
-                ? `⚠ You hit a tool-call budget mid-run: ${reason}. The turn was stopped ` +
-                  `before you finished. Work more efficiently: batch related work into fewer ` +
-                  `calls, vary your tool calls instead of repeating them, and avoid re-doing ` +
-                  `work you already completed. Continue toward the goal from where you left off.`
-                : `⚠ You are stuck in a loop: ${loopDesc}. STOP repeating that exact ` +
-                  `call. Step back and reason explicitly: what is actually going wrong, and why? Then ` +
-                  `take a genuinely DIFFERENT approach — a different tool, different parameters, or a ` +
-                  `revised plan. If a sub-goal is impossible, work around it and continue toward the ` +
-                  `overall goal. Do not give up.`;
+            const reflection = recoveryReflection(stopCause, lastToolError);
             // Reset per-tool streak tracking + the stop cause so the next stretch
             // starts fresh; a recovery continuation that stops AGAIN re-sets it.
             // Each loop.run() continuation also resets the loop's per-turn budgets.
@@ -1052,15 +1049,12 @@ export class GoalRunner {
             continue; // re-run the SAME session with the reflection message
           }
           // Recovery exhausted → terminal failure (owner decision: fail, don't ask).
-          const errorText =
-            kind === 'budget'
-              ? `Stuck: couldn't recover after ${recoveryCount} recovery attempts — kept hitting tool-call budgets (${reason})`
-              : `Stuck: couldn't recover after ${recoveryCount} recovery attempts — ${tool} kept failing`;
+          const errorText = recoveryExhaustedText(stopCause, recoveryCount);
           const partial = accumulated || output;
           if (
             this.setStatus(controller, goal.id, 'failed', { errorText, outputPartial: partial })
           ) {
-            this.fireGoalFailed(goal, errorText, partial);
+            this.notify.fireGoalFailed(goal, errorText, partial);
           }
           cleanupInjector?.();
           this.release(goal.id, controller);
@@ -1095,7 +1089,7 @@ export class GoalRunner {
         errorText: msg,
         outputPartial: accumulated || output,
       });
-      if (written) this.fireGoalFailed(goal, msg, accumulated || output);
+      if (written) this.notify.fireGoalFailed(goal, msg, accumulated || output);
       cleanupInjector?.();
       this.release(goal.id, controller);
       return;
@@ -1134,13 +1128,18 @@ export class GoalRunner {
     });
 
     if (completionSummary !== undefined) {
-      const gate = await this.fireBeforeGoalComplete(goal, completionSummary, output);
+      const gate = await this.notify.fireBeforeGoalComplete(goal, completionSummary, output);
       if (gate.rejected) {
         const reason = gate.reason ?? 'completion rejected';
         this.store.appendEvent(goal.id, 'complete_rejected', { reason });
         if (n >= goal.maxAttempts) {
-          if (this.setStatus(controller, goal.id, 'exhausted', { outputPartial: output })) {
-            this.fireGoalExhausted(goal, output, null);
+          if (
+            this.setStatus(controller, goal.id, 'exhausted', {
+              outputPartial: output,
+              verificationLevel: this.exhaustedLevel(goal),
+            })
+          ) {
+            this.notify.fireGoalExhausted(goal, output, null);
           }
           this.release(goal.id, controller);
           return;
@@ -1151,7 +1150,8 @@ export class GoalRunner {
           this.release(goal.id, controller);
           return;
         }
-        const retryCtx = this.getRetryContext(goal.id) ?? this.renderGoalPrompt(updatedAfterReject);
+        const retryCtx =
+          this.getRetryContext(goal.id) ?? renderGoalPrompt(updatedAfterReject, this.verifier);
         await this.runAttemptLoop(updatedAfterReject, controller, n + 1, retryCtx);
         return;
       }
@@ -1180,7 +1180,10 @@ export class GoalRunner {
           .map((c) => c.gap)
           .join('; ');
         if (parked) {
-          this.fireGoalNeedsClarification(goal.id, gaps?.length ? gaps : 'clarification needed');
+          this.notify.fireGoalNeedsClarification(
+            goal.id,
+            gaps?.length ? gaps : 'clarification needed',
+          );
         }
         this.release(goal.id, controller);
         return;
@@ -1332,9 +1335,23 @@ export class GoalRunner {
     const goal = this.store.get(goalId);
     if (!goal) return false;
 
+    // A goal with a lock is verified against it, by the verifier, never by the legacy judge. With no
+    // lock (or no verifier wired) everything below is the pre-verifier path, unchanged (R14).
+    const lock = this.verifier ? (this.store.getLock?.(goalId) ?? null) : null;
+    if (this.verifier && lock) {
+      return this.judgeLocked(goal, lock, attemptN, output, summary, run, this.verifier);
+    }
+    // `required` mode: no lock, no auto-complete (decisions D11, H1).
+    const needsLock = this.verifier !== undefined && this.verifierMode === 'required';
+
     const spec = judgedSpec(goal);
 
     this.setStatus(run, goalId, 'judging');
+    if (needsLock && goal.acceptanceCriteria === null) {
+      // Null criteria complete unjudged-in-spirit today; under `required` they go to a person at once.
+      this.parkForReview(goal, run, attemptN, REQUIRED_NO_LOCK);
+      return false;
+    }
     const exec = this.execAcceptanceCheck;
     // A judge model call is billed to this goal, never to whatever async
     // context the run started from (plan background-usage-accounting D10).
@@ -1359,28 +1376,50 @@ export class GoalRunner {
     });
 
     const attempts = this.store.getAttempts(goalId);
+    // Stamped on the completed and exhausted transitions only (single owner: here).
+    const level = unlockedLevel(goal, this.verifier, this.verifierMode);
 
     if (isConverged(verdict, spec.threshold)) {
-      if (this.setStatus(run, goalId, 'completed', { outputMd: output, completedAt: Date.now() })) {
+      if (needsLock) {
+        this.parkForReview(goal, run, attemptN, REQUIRED_NO_LOCK);
+        return false;
+      }
+      if (
+        this.setStatus(run, goalId, 'completed', {
+          outputMd: output,
+          completedAt: Date.now(),
+          verificationLevel: level,
+        })
+      ) {
         this.store.appendEvent(goalId, 'done', {
           score: verdict.score,
           attemptN,
         });
-        this.fireGoalCompleted(goal, output, summary);
+        this.notify.fireGoalCompleted(goal, output, summary);
       }
       return true;
     }
 
     if (attemptN >= goal.maxAttempts) {
-      if (this.setStatus(run, goalId, 'exhausted', { outputPartial: output })) {
-        this.fireGoalExhausted(goal, output, verdict);
+      if (
+        this.setStatus(run, goalId, 'exhausted', {
+          outputPartial: output,
+          verificationLevel: level,
+        })
+      ) {
+        this.notify.fireGoalExhausted(goal, output, verdict);
       }
       return false;
     }
 
     if (isPlateau(attempts, attemptN, verdict)) {
-      if (this.setStatus(run, goalId, 'exhausted', { outputPartial: output })) {
-        this.fireGoalExhausted(goal, output, verdict);
+      if (
+        this.setStatus(run, goalId, 'exhausted', {
+          outputPartial: output,
+          verificationLevel: level,
+        })
+      ) {
+        this.notify.fireGoalExhausted(goal, output, verdict);
       }
       return false;
     }
@@ -1391,6 +1430,135 @@ export class GoalRunner {
     });
     this.setStatus(run, goalId, 'retrying');
 
+    return false;
+  }
+
+  /** The level an exhausted goal is stamped with: a lock never makes an exhausted goal "verified". */
+  private exhaustedLevel(goal: Goal): VerificationLevel {
+    const locked = this.verifier && this.store.getLock?.(goal.id);
+    return locked ? 'unverified' : unlockedLevel(goal, this.verifier, this.verifierMode);
+  }
+
+  /**
+   * Park the goal on a person (`needs_review`): one lease-checked status write, then the event and the
+   * hook, once. False when the write was refused (cancelled, or another run holds the lease): nothing
+   * else is written then.
+   */
+  private parkForReview(
+    goal: Goal,
+    run: RunController | undefined,
+    attemptN: number,
+    reason: string,
+  ): boolean {
+    if (!this.setStatus(run, goal.id, 'needs_review')) return false;
+    this.store.appendEvent(goal.id, 'review_requested', { reason, attemptN });
+    this.notify.fireGoalAwaitingHuman(goal, { kind: 'review', reason });
+    return true;
+  }
+
+  /**
+   * Verifier-first path of `judgeAttempt`: the verifier runs the locked checks and answers
+   * `converged | retry | review`; this maps it onto goal status. The status write is the lease gate:
+   * if the goal was cancelled or another run took it while the checks ran, `setStatus('judging')`
+   * is refused and NOTHING else is written (pinned by runner-verify.test.ts "lease lost mid-verify
+   * writes nothing"). A verifier that throws parks the goal for review (fail closed); one that
+   * throws because the run was stopped ends the run quietly. There is no plateau check: a verifier
+   * score is the rubric score alone and does not move while checks fail.
+   */
+  private async judgeLocked(
+    goal: Goal,
+    lock: GoalCheckLock,
+    attemptN: number,
+    output: string,
+    summary: string | undefined,
+    run: RunController | undefined,
+    verifier: GoalVerifierPort,
+  ): Promise<boolean> {
+    const goalId = goal.id;
+    // The lease gate comes first: a lost lease runs no docker, writes no verify_start and no evidence.
+    if (!this.setStatus(run, goalId, 'judging')) return false;
+    this.store.appendEvent(goalId, 'verify_start', { attemptN, lockSha256: lock.payloadSha256 });
+    const signal = run?.signal ?? new AbortController().signal;
+
+    let result: GoalVerifyResult;
+    try {
+      result = await withUsageScope(
+        { attribution: { sourceRef: goalId, personalityId: goal.personalityId } },
+        () =>
+          verifier.verify({
+            goal,
+            attemptN,
+            output,
+            ...(summary === undefined ? {} : { summary }),
+            signal,
+          }),
+      );
+    } catch (err) {
+      if (run && this.endIfStopped(goalId, run)) return false;
+      if (run && this.stoppedByShutdown(run)) {
+        this.interruptForShutdown(goalId, run, output);
+        return false;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!this.setStatus(run, goalId, 'judging')) return false;
+      this.store.appendEvent(goalId, 'error', { error: msg, code: 'verify_failed' });
+      this.parkForReview(goal, run, attemptN, `Verification failed: ${msg}`);
+      return false;
+    }
+
+    if (!this.setStatus(run, goalId, 'judging')) return false;
+
+    const { decision, reviewReason, level, ...verdict } = result;
+    this.store.updateAttempt(goalId, attemptN, {
+      verdict,
+      outputMd: output,
+      completedAt: Date.now(),
+    });
+    this.store.appendEvent(goalId, 'verify_done', {
+      attemptN,
+      decision,
+      score: verdict.score,
+      lockSha256: lock.payloadSha256,
+      ...(level === undefined ? {} : { level }),
+      ...(reviewReason === undefined ? {} : { reason: reviewReason }),
+    });
+
+    if (decision === 'converged') {
+      if (
+        this.setStatus(run, goalId, 'completed', {
+          outputMd: output,
+          completedAt: Date.now(),
+          verificationLevel: level ?? 'unverified',
+        })
+      ) {
+        this.store.appendEvent(goalId, 'done', { score: verdict.score, attemptN });
+        this.notify.fireGoalCompleted(goal, output, summary);
+      }
+      return true;
+    }
+
+    if (decision === 'review') {
+      this.parkForReview(goal, run, attemptN, reviewReason ?? 'Verification needs a person');
+      return false;
+    }
+
+    if (attemptN >= goal.maxAttempts) {
+      if (
+        this.setStatus(run, goalId, 'exhausted', {
+          outputPartial: output,
+          verificationLevel: 'unverified',
+        })
+      ) {
+        this.notify.fireGoalExhausted(goal, output, verdict);
+      }
+      return false;
+    }
+
+    this.store.appendEvent(goalId, 'complete_rejected', {
+      score: verdict.score,
+      gaps: verdict.perCriterion.filter((c) => c.gap).map((c) => c.gap),
+    });
+    this.setStatus(run, goalId, 'retrying');
     return false;
   }
 
@@ -1408,172 +1576,6 @@ export class GoalRunner {
    * Get the retry context for the next attempt.
    */
   getRetryContext(goalId: string): string | null {
-    const goal = this.store.get(goalId);
-    if (!goal) return null;
-
-    const spec = judgedSpec(goal);
-
-    const attempts = this.store.getAttempts(goalId);
-    const lastAttempt = attempts[attempts.length - 1];
-    if (!lastAttempt?.verdict) return null;
-
-    const strategy = classifyFailure(attempts, lastAttempt.verdict);
-
-    return buildRetryContext({
-      goalText: goal.goalText,
-      spec,
-      attempts,
-      latestVerdict: lastAttempt.verdict,
-      strategy,
-      planMd: goal.planMd,
-    });
+    return retryContextFor(this.store, this.verifier !== undefined, goalId);
   }
-
-  // -------------------------------------------------------------------------
-  // Notification hooks (fire-and-forget)
-  // -------------------------------------------------------------------------
-
-  private fireGoalCompleted(
-    goal: {
-      id: string;
-      title: string;
-      origin: GoalOrigin;
-      personalityId: string;
-      costUsd: number | null;
-      startedAt: number;
-    },
-    output: string,
-    summary?: string,
-  ): void {
-    if (!this.hooks) return;
-    const payload: GoalCompletedPayload = {
-      goalId: goal.id,
-      title: goal.title,
-      summary: summary ?? '',
-      outputMd: output,
-      origin: goal.origin,
-      personalityId: goal.personalityId,
-      costUsd: goal.costUsd,
-      durationMs: Date.now() - goal.startedAt,
-    };
-    void this.hooks.fireVoid('goal_completed', payload);
-  }
-
-  private fireGoalExhausted(
-    goal: { id: string; title: string; origin: GoalOrigin; personalityId: string },
-    output: string,
-    verdict: Verdict | null,
-  ): void {
-    if (!this.hooks) return;
-    const payload: GoalExhaustedPayload = {
-      goalId: goal.id,
-      title: goal.title,
-      bestAttemptOutput: output,
-      verdict,
-      origin: goal.origin,
-      personalityId: goal.personalityId,
-    };
-    void this.hooks.fireVoid('goal_exhausted', payload);
-  }
-
-  private fireGoalFailed(
-    goal: { id: string; title: string; origin: GoalOrigin; personalityId: string },
-    errorText: string,
-    outputPartial: string,
-  ): void {
-    if (!this.hooks) return;
-    const payload: GoalFailedPayload = {
-      goalId: goal.id,
-      title: goal.title,
-      errorText,
-      outputPartial,
-      origin: goal.origin,
-      personalityId: goal.personalityId,
-    };
-    void this.hooks.fireVoid('goal_failed', payload);
-  }
-
-  private async fireBeforeGoalComplete(
-    goal: Goal,
-    summary: string,
-    output: string,
-  ): Promise<{ rejected: boolean; reason?: string }> {
-    if (!this.hooks) return { rejected: false };
-    const verdict = await this.hooks.fireClaiming('before_goal_complete', {
-      goalId: goal.id,
-      summary,
-      outputMd: output,
-      acceptanceCriteria: goal.acceptanceCriteria,
-    });
-    if (verdict.handled) return { rejected: true, reason: verdict.reason };
-    return { rejected: false };
-  }
-
-  private fireGoalNeedsClarification(goalId: string, reason: string): void {
-    if (!this.hooks) return;
-    void this.hooks.fireVoid('goal_needs_clarification', { goalId, reason });
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Gateway subscriber — wires goal hooks to channel notifications
-// ---------------------------------------------------------------------------
-
-export function registerGoalNotifications(
-  hooks: HookRegistry,
-  send: (platform: string, chatId: string, text: string) => Promise<void>,
-): () => void {
-  const cleanups: Array<() => void> = [];
-
-  cleanups.push(
-    hooks.registerVoid('goal_completed', async (payload) => {
-      const origin = parseChannelOrigin(payload.origin);
-      if (!origin) return;
-      await send(
-        origin.platform,
-        origin.chatId,
-        `Goal completed: ${payload.title}\n${payload.summary || '(no summary)'}`,
-      );
-    }),
-  );
-
-  cleanups.push(
-    hooks.registerVoid('goal_failed', async (payload) => {
-      const origin = parseChannelOrigin(payload.origin);
-      if (!origin) return;
-      await send(
-        origin.platform,
-        origin.chatId,
-        `Goal failed: ${payload.title}\n${payload.errorText ?? '(unknown error)'}`,
-      );
-    }),
-  );
-
-  cleanups.push(
-    hooks.registerVoid('goal_exhausted', async (payload) => {
-      const origin = parseChannelOrigin(payload.origin);
-      if (!origin) return;
-      const score = payload.verdict ? ` (score: ${payload.verdict.score.toFixed(2)})` : '';
-      await send(
-        origin.platform,
-        origin.chatId,
-        `Goal exhausted: ${payload.title}${score}\nBest attempt delivered but did not meet acceptance criteria.`,
-      );
-    }),
-  );
-
-  return () => {
-    for (const fn of cleanups) fn();
-  };
-}
-
-/** Parse a channel-style GoalOrigin ('platform:chatId') into parts, or null for non-channel origins. */
-function parseChannelOrigin(origin: GoalOrigin): { platform: string; chatId: string } | null {
-  if (origin === 'web' || origin === 'cli') return null;
-  const idx = origin.indexOf(':');
-  if (idx < 1) return null;
-  const platform = origin.slice(0, idx);
-  const chatId = origin.slice(idx + 1);
-  if (!chatId) return null;
-  return { platform, chatId };
 }

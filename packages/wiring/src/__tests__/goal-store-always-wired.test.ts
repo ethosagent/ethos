@@ -1,5 +1,5 @@
 import type { GoalRunner } from '@ethosagent/goal-runner';
-import type { SQLiteGoalStore } from '@ethosagent/goal-store';
+import type { MetricsGoalStore } from '@ethosagent/goal-store/metrics';
 import type { GoalStore } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import type { ComposeToolsResult } from '../compose-tools';
@@ -23,7 +23,7 @@ type Exact<T, Expected> = [T] extends [Expected] ? ([Expected] extends [T] ? tru
 
 describe('goal store is always wired (toolset-independent)', () => {
   it('ComposeToolsResult.goalStore is required (not gated by toolset)', () => {
-    const goalStoreIsRequired: Exact<ComposeToolsResult['goalStore'], SQLiteGoalStore> = true;
+    const goalStoreIsRequired: Exact<ComposeToolsResult['goalStore'], MetricsGoalStore> = true;
     expect(goalStoreIsRequired).toBe(true);
   });
 
@@ -32,9 +32,19 @@ describe('goal store is always wired (toolset-independent)', () => {
   // own store or a loop-less runner to fill a gap.
   it('CreateAgentLoopResult.goals is a required store + executor pair', () => {
     const goalsIsRequired: Exact<
-      CreateAgentLoopResult['goals'],
+      Pick<CreateAgentLoopResult['goals'], 'store' | 'executor'>,
       { store: GoalStore; executor: GoalRunner }
     > = true;
     expect(goalsIsRequired).toBe(true);
+  });
+
+  // Verifier-first goals (task D4): the review/verification fields are OPTIONAL, because a deployment with
+  // `goals.verifier.mode: off` composes none, and a host must handle their absence (not assume them).
+  it('the verifier-first fields of goals are optional, so mode off is representable', () => {
+    type Goals = CreateAgentLoopResult['goals'];
+    const optional: [undefined] extends [Goals['review']] ? true : false = true;
+    const optionalVerification: [undefined] extends [Goals['verification']] ? true : false = true;
+    const optionalDocker: [undefined] extends [Goals['dockerAvailable']] ? true : false = true;
+    expect([optional, optionalVerification, optionalDocker]).toEqual([true, true, true]);
   });
 });

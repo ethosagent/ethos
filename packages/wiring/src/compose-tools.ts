@@ -7,8 +7,9 @@ import {
   privateChatSetFrom,
   SessionManager,
 } from '@ethosagent/core';
+import { inspectDockerImage, probeDockerInfo, pullDockerImage } from '@ethosagent/execution-docker';
 import type { GoalRunner } from '@ethosagent/goal-runner';
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { MetricsGoalStore } from '@ethosagent/goal-store/metrics';
 import { autonomyTier, KanbanStore } from '@ethosagent/kanban-store';
 import type { RouteFactFn } from '@ethosagent/memory-capture';
 import type { PendingNotify, PendingNotifyQueue } from '@ethosagent/notify-queue';
@@ -43,9 +44,8 @@ import type { CredentialFillAuditEvent } from '@ethosagent/tools-browser';
 import { compose as composeBrowser } from '@ethosagent/tools-browser/compose';
 import { compose as composeCode } from '@ethosagent/tools-code/compose';
 import { compose as composeCron } from '@ethosagent/tools-cron/compose';
-import { buildDebugTools } from '@ethosagent/tools-debug';
+import { buildApplyRemedyTool, buildDebugTools, buildDiagnoseTool } from '@ethosagent/tools-debug';
 import { createFileTools } from '@ethosagent/tools-file';
-import { createGoalTools } from '@ethosagent/tools-goals';
 import { createImageTools } from '@ethosagent/tools-image';
 import { compose as composeInteractive } from '@ethosagent/tools-interactive/compose';
 import {
@@ -118,9 +118,11 @@ import { createAmendmentIntake } from './amendments';
 import { registerRiskClassifiers } from './approval-seams';
 import type { InfrastructureResult } from './build-infrastructure';
 import { composeDesktop } from './compose-desktop';
+import { registerGoalTools } from './compose-goal-tools';
 import { composeInitiativeChat } from './compose-initiatives';
 import { hasHostApprovalGate, TERMINAL_CHECKED_TOOLS } from './danger-predicate';
 import type { DisposerStack } from './disposer-stack';
+import { dockerNoteInjector } from './docker-prompt-note';
 import { resolveExecRefusal, withSandboxRoutingHint } from './exec-refusal';
 import { ensureFsReachDirs } from './fs-reach-dirs';
 import { goalRoomAudience } from './goal-audience';
@@ -143,6 +145,7 @@ import { loadMessagingAllowlist } from './messaging-allowlist';
 import { MODEL_CATALOG } from './model-catalog';
 import { fetchManifest, loadModelCatalog, manifestToEntries } from './model-catalog-loader';
 import { processNodeHub, registerNodeTools } from './nodes';
+import { planRemedyFix } from './remedy-fixers';
 import {
   type ContainerizedDetectionInput,
   constitutionForbidsLocal,
@@ -150,10 +153,12 @@ import {
   hasExecTool,
   resolveExecutionPosture,
 } from './resolve-execution-posture';
+import { type DiagnoseRuntimeDeps, diagnoseRuntime } from './runtime-diagnostics';
 import { createSandboxInspectPort } from './sandbox-inspect';
 import { sandboxNoteInjector } from './sandbox-prompt-note';
 import { sandboxRouteBackend } from './sandbox-workload-router';
 import { applySkillPassthrough, deriveSkillPassthrough } from './skill-passthrough';
+import { toolFailureGuidanceInjector } from './tool-failure-guidance';
 import type { WiringContext } from './types';
 import { scanUiTemplates } from './ui-templates';
 import type { UsageMeter } from './usage-meter';
@@ -634,7 +639,7 @@ export interface ComposeToolsResult {
   /** Mutable ref for injecting the real gateway send function post-construction. */
   gatewaySendRef: GatewaySendRef;
   /** Shared SQLite goal store — always present (one goals.db per dataDir). */
-  goalStore: SQLiteGoalStore;
+  goalStore: MetricsGoalStore;
   /** Late-binding ref for the loop-bearing GoalRunner, assigned in build-agent-loop. */
   goalRunnerRef: GoalRunnerRef;
   /** Per-personality initiative on/off (cached); `buildPersonalityToolExclude` reads it each turn. */
@@ -676,6 +681,8 @@ export interface ComposeToolsResult {
   executionPostureFor: ExecutionRouting['resolvePosture'];
   /** `routing.exec` and the tools built on it; `.route` is what goal acceptance checks run on (S1). */
   execRouted: ExecRouted;
+  /** The probes + resolution `diagnose` runs on; surfaced as `CreateAgentLoopResult.runtimeDiagnosisDeps`. */
+  runtimeDiagnosisDeps: DiagnoseRuntimeDeps;
 }
 
 /**
@@ -793,7 +800,7 @@ export interface ExecutionRoutingInput {
    */
   allowLocalFallback?: boolean;
   /** `execution.docker.*` — container resource caps and the digest-pinned sandbox image. */
-  docker?: { cpu?: number; diskMb?: number; image?: string };
+  docker?: { cpu?: number; diskMb?: number; image?: string; memoryMb?: number };
   /** `execution.ssh.*` — the one remote target this deployment knows. */
   ssh?: NonNullable<ExecutionBackendConfig['ssh']>;
   /** Cloud sandboxes (plan 08, `composeSandbox`); absent → no personality routes to one. */
@@ -937,9 +944,9 @@ export async function createExecutionRouting(
       // Absent leaves the backend on its `--cpus 2` default with no disk quota.
       ...(input.docker?.cpu !== undefined ? { cpu: input.docker.cpu } : {}),
       ...(input.docker?.diskMb !== undefined ? { diskMb: input.docker.diskMb } : {}),
-      // `execution.docker.image` is the runtime every docker exec runs in.
-      // Absent → the backend refuses each exec with `MissingDockerImageError`
-      // (extensions/execution-docker), which names the key to set.
+      ...(input.docker?.memoryMb !== undefined ? { memoryMb: input.docker.memoryMb } : {}),
+      // `execution.docker.image` is the runtime every docker exec runs in. Absent → the backend
+      // refuses each exec with `MissingDockerImageError` (extensions/execution-docker).
       ...(input.docker?.image ? { images: { default: input.docker.image } } : {}),
       // F2 — pass the resolved constitution so the docker backend enforces
       // allowedMountRoots / deniedPathPrefixes against the ACTUAL mount set
@@ -1587,22 +1594,18 @@ export async function composeAllTools(
   // AgentLoop). It must exist for ANY personality so web-created goals execute,
   // independent of whether the personality exposes goal_* tools. Only the
   // agent-facing goal_* TOOLS stay gated by the personality's toolset.
-  const goalStore = new SQLiteGoalStore(join(dataDir, 'goals.db'));
+  const goalStore = new MetricsGoalStore(join(dataDir, 'goals.db'));
   // Lent to hosts as `CreateAgentLoopResult.goals`; its lifetime is this
   // loop's, so it is closed here, by the loop's dispose, and nowhere else.
   disposers.push('goal store', () => goalStore.close());
   const goalRunnerRef: GoalRunnerRef = {};
-  if ((activePerson.toolset ?? []).some((name: string) => name.startsWith('goal_'))) {
-    // goal_create refuses a shared turn's goal unless its origin derives
-    // shared here — the same derivation the runner uses (build-agent-loop.ts).
-    const goalPrivateChats = privateChatSetFrom(config.privateChats);
-    for (const tool of createGoalTools(
-      goalStore,
-      (id) => goalRunnerRef.runner?.startGoal(id),
-      (origin) => goalRoomAudience(origin, goalPrivateChats),
-    ))
-      tools.register(tool);
-  }
+  registerGoalTools({
+    tools,
+    goalStore,
+    runnerRef: goalRunnerRef,
+    config,
+    toolset: activePerson.toolset,
+  });
   // `sandbox_inspect` (plan 08 Task 1.5.2): visible only to a personality whose toolset lists it
   // (`buildPersonalityToolExclude`); who may read which workspace is sandbox-inspect.ts.
   const inspectPrivateChats = privateChatSetFrom(config.privateChats);
@@ -1675,9 +1678,9 @@ export async function composeAllTools(
         ? { profilesEnabled: config.browser.profiles.enabled }
         : {}),
       ...(config.browser?.proxy ? { proxy: config.browser.proxy } : {}),
-      // B1 — the bridge is what makes `browser_request_takeover` registrable,
-      // and registering it is what lets the bot-wall hint name it.
+      // B1 — the bridge makes `browser_request_takeover` registrable, so the bot-wall hint names it.
       clarifyBridge,
+      writeRoots: (id?: string) => capabilityBackends.personalityFsReach?.(id).write ?? [],
       // D4-8 — `browser_fill_credential` audits every call here, and reports
       // itself unavailable when this is absent: no sink, no fill.
       ...(opts.observability
@@ -2212,6 +2215,13 @@ export async function composeAllTools(
   // The cloud sandbox twin (plan 08 Wave 1): exec tools in the sandbox, file tools on host.
   if (infra.sandboxRuntime) injectors.push(sandboxNoteInjector(routing, infra.sandboxRuntime));
 
+  // The docker twin (actionable-failures D10): where the exec tools run, and what is unreachable by
+  // design. Reads the same `resolveTurn`; null for every non-docker posture.
+  // Not installed when docker is disabled in this process: no per-prompt `resolveTurn` for a note that cannot fire.
+  if (opts.disableDocker !== true) injectors.push(dockerNoteInjector(routing));
+  // How to treat tool failures and `[ethos remedy]` blocks — every personality, fixed text.
+  injectors.push(toolFailureGuidanceInjector());
+
   // -------------------------------------------------------------------------
   // Personality files injector
   // -------------------------------------------------------------------------
@@ -2270,6 +2280,53 @@ export async function composeAllTools(
   // Debug tools (debug sessions only)
   // -------------------------------------------------------------------------
 
+  // `diagnose` (plan actionable-failures D9) is NOT debug-gated: the personality that needs it is the
+  // one whose commands just failed, and it is `alwaysInclude`. Read-only; the checks are
+  // `diagnoseRuntime` over the same `resolveTurn` the exec tools use. Pinned by
+  // __tests__/diagnose-wiring.test.ts.
+  // The same deps back `runtimePreflight` (serve startup) and `execution.health` (the web strip),
+  // via `CreateAgentLoopResult.runtimeDiagnosisDeps`: one set of checks, no copy.
+  const runtimeDiagnosisDeps: DiagnoseRuntimeDeps = {
+    resolveTurn: (id) => routing.resolveTurn(id),
+    dockerImage: config.execution?.docker?.image,
+    probeDockerInfo,
+    inspectImage: inspectDockerImage,
+  };
+  tools.register(
+    buildDiagnoseTool({
+      diagnose: (personalityId) => diagnoseRuntime(personalityId, runtimeDiagnosisDeps),
+    }),
+  );
+
+  // `apply_remedy` (plan actionable-failures §4.8, D8) is OPT-IN: registered only when the host passes
+  // `remedyApply` (`ethos serve`, desktop serve). The "a human approves every call" guarantee is the
+  // pair (a) the danger predicate flags it in every mode (`ALWAYS_HUMAN_TOOLS`, danger-predicate.ts) and
+  // (b) the web approval hook forces `hardline: true` and shows the command (approval-hook.ts), so no
+  // lease, allowlist, smart reviewer or unattended opt-in decides it. It depends on the host gating
+  // `before_tool_call`: core does not enforce `requiresApproval` (plan K11). A plugin cannot take the name
+  // (`DefaultToolRegistry.register`). The command is rebuilt from `config.execution.docker.image`, never
+  // from tool args. `alwaysInclude`, like `diagnose`; excluded from initiative and shared turns
+  // (tool-classes.ts, audience.ts). Pinned by __tests__/apply-remedy-wiring.test.ts.
+  if (opts.remedyApply === true) {
+    tools.register(
+      buildApplyRemedyTool({
+        apply: async (id, io) => {
+          const plan = planRemedyFix(id, {
+            dockerImage: config.execution?.docker?.image,
+            pullImage: (ref, pio) =>
+              pullDockerImage(ref, { signal: pio.signal, onProgress: pio.onProgress }),
+          });
+          if (!plan.ok) return { ok: false, refused: true, output: plan.refusal };
+          try {
+            return { ok: true, output: await plan.plan.run(io) };
+          } catch (err) {
+            return { ok: false, output: err instanceof Error ? err.message : String(err) };
+          }
+        },
+      }),
+    );
+  }
+
   if (wiringCtx.isDebugSession) {
     const debugTools = buildDebugTools({
       sessionStore: infra.sessionCompose.sessionStore,
@@ -2296,6 +2353,7 @@ export async function composeAllTools(
     ...(worlds ? { worlds } : {}),
     executionPostureFor: routing.resolvePosture,
     execRouted,
+    runtimeDiagnosisDeps,
     ...(desktop
       ? { runImageWindow: desktop.runImageWindow, desktopViews: desktop.viewRegistry }
       : {}),

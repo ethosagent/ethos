@@ -163,6 +163,12 @@ export const COMMAND_TABLE: readonly CommandTableEntry[] = [
     group: 'Automate',
     description: 'Run a read-only initiative survey or exploration window',
   },
+  {
+    name: 'goals',
+    group: 'Automate',
+    description:
+      'Create goals and review their checks (create, checks, approve, reject, review, evidence, metrics)',
+  },
   { name: 'nightly', group: 'Automate', description: 'Run a nightly maintenance job' },
   { name: 'digest', group: 'Automate', description: 'Produce an activity digest' },
   // Data

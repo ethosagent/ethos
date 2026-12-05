@@ -24,6 +24,7 @@ import { createBrowserTakeoverTool } from './browser-takeover';
 import { createBrowserVisionClickTool } from './browser-vision-click';
 import { createBrowserVisionTypeTool } from './browser-vision-type';
 import { type BrowserLaunchConfig, buildLaunchOptions } from './launch-options';
+import { createRenderPdfTool } from './render-pdf';
 import { withSecretMask } from './secret-mask';
 import {
   acquireAgentLease,
@@ -435,6 +436,14 @@ export interface BrowserToolsOptions {
    * deployment cannot fill a stored login.
    */
   recordCredentialFill?: RecordCredentialFill;
+  /**
+   * The active personality's write roots, for `render_pdf`'s refusal message.
+   * Display only — the boundary is `ctx.scopedFs` (`ScopedFsImpl.checkReach`).
+   * Wiring passes `CapabilityBackends.personalityFsReach(id).write`.
+   */
+  writeRoots?: (personalityId?: string) => string[];
+  /** A browser binary `render_pdf` tries after the bundled Chromium and channels. */
+  pdfExecutablePath?: string;
 }
 
 export function createBrowserTools(opts?: BrowserToolsOptions): Tool[] {
@@ -485,6 +494,11 @@ export function createBrowserTools(opts?: BrowserToolsOptions): Tool[] {
     createBrowserVisionTypeTool(visionOpts, timeouts),
     ...(takeoverTool ? [takeoverTool] : []),
     fillCredentialTool,
+    createRenderPdfTool({
+      renderTimeoutMs: timeouts.navigationMs,
+      ...(opts?.writeRoots ? { writeRoots: opts.writeRoots } : {}),
+      ...(opts?.pdfExecutablePath ? { executablePath: opts.pdfExecutablePath } : {}),
+    }),
   ];
   return roster.map((tool) => withSecretMask(tool));
 }
@@ -599,6 +613,14 @@ export {
   hasDisplay,
   resolveHeadless,
 } from './launch-options';
+export {
+  browserExecutableCandidates,
+  createRenderPdfTool,
+  defaultPdfLaunchers,
+  type PdfLauncher,
+  PLAYWRIGHT_INSTALL_COMMAND,
+  type RenderPdfOptions,
+} from './render-pdf';
 export { isSecretMasked, maskFilledSecrets, SECRET_MASK } from './secret-mask';
 export {
   closeAllSessions,

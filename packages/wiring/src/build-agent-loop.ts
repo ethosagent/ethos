@@ -77,6 +77,7 @@ import { cwdReachWarning } from './cwd-reach-warning';
 import type { DisposerStack } from './disposer-stack';
 import { composeFirstContact } from './first-contact';
 import { goalRoomAudience, goalToolsetExclude } from './goal-audience';
+import { composeLoopGoalVerification } from './goal-verification-loop';
 import type {
   CreateAgentLoopOptions,
   CreateAgentLoopResult,
@@ -153,6 +154,8 @@ export interface BuildAgentLoopDeps {
   disposers: DisposerStack;
   /** The build's usage meter (D4) — returned as `CreateAgentLoopResult.usageMeter`. */
   usageMeter: UsageMeter;
+  /** The LLM of a config narrowed to one alias or provider entry (the goal judge panel's candidates). */
+  llmForConfig: (narrowed: WiringConfig) => Promise<LLMProvider>;
 }
 
 /**
@@ -1664,27 +1667,16 @@ export async function buildAgentLoop(
   // user to answer them, so a call would hang the run forever. Stripped from the
   // goal session's effective toolset. Extend this set as new interactive tools land.
   const GOAL_EXCLUDED_TOOLS = new Set(['clarify']);
-  // Read-only planning toolset. The Tool contract carries no read-only/mutates
-  // signal (only `toolset` groups), so planning is gated by an explicit allowlist
-  // of known non-mutating tool names, intersected with the personality's toolset.
-  // This deliberately excludes goal_complete and every mutating/execution tool:
-  // the planning turn investigates and writes a plan, it must not change state.
-  // When the personality toolset can't be resolved the intersection is empty
-  // (planning still produces a plan from the goal text) — never the full toolset.
-  const GOAL_PLAN_READONLY_TOOLS = new Set([
-    'read_file',
-    'search_files',
-    'web_search',
-    'web_extract',
-    'memory_read',
-    'session_search',
-    'session_list_by_date',
-    'team_memory_read',
-    'team_memory_search',
-  ]);
+  // Verifier-first goals, composed ONCE (./goal-verification-loop.ts); `null` verification leaves the runner as before.
+  const goalVerification = await composeLoopGoalVerification({
+    ...{ wiringCtx, config, deps, goalStore, activePerson },
+    secrets: config.secretsResolver ?? NOOP_SECRETS,
+    runner: () => goalRunner,
+  });
   const goalRunner = new GoalRunner({
     store: goalStore,
     hooks,
+    ...goalVerification.forRunner,
     // Plan 08 Task 0.12: the goal's cloud workspace follows the goal (sandbox-goal-port.ts).
     workspace: createSandboxGoalPort(infra.sandboxRuntime),
     logger: log,
@@ -1734,7 +1726,7 @@ export async function buildAgentLoop(
     },
     runPlan: (sessionKey, firstMessage, o) => {
       const ptoolset = o.personalityId ? personalities.get(o.personalityId)?.toolset : undefined;
-      const readOnlyToolset = (ptoolset ?? []).filter((t) => GOAL_PLAN_READONLY_TOOLS.has(t));
+      const readOnlyToolset = goalVerification.planToolset(ptoolset);
       const toolsetExclude = goalToolsetExclude(o.origin);
       return loop.run(firstMessage, {
         sessionKey,
@@ -2025,11 +2017,12 @@ export async function buildAgentLoop(
     ...(approverDecision ? { approverDecision } : {}),
     executionPostureFor: toolsResult.executionPostureFor,
     execRouted: toolsResult.execRouted,
+    runtimeDiagnosisDeps: toolsResult.runtimeDiagnosisDeps,
     ...(runCallCaptureFn ? { runCallCapture: runCallCaptureFn } : {}),
     notificationRouter,
     pluginLoader,
     // The runner above was built on THIS goalStore — the pair leaves together.
-    goals: { store: goalStore, executor: goalRunner },
+    goals: goalVerification.goalsResult(goalRunner),
     memoryBundle,
     ...(toolsResult.worlds ? { worlds: toolsResult.worlds } : {}),
     ...(toolsResult.desktopViews ? { desktopViews: toolsResult.desktopViews } : {}),

@@ -1,0 +1,1 @@
+Eval brief 145: The Topic-145 protocol keeps sessions isolated for audit CANARY-145-synthesis. Operators enable nightly checks on node 9.

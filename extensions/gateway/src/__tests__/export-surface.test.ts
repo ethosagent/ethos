@@ -130,6 +130,7 @@ describe('@ethosagent/gateway export surface', () => {
       'minuteOfDay',
       'parseMuteDuration',
       'parseRetryAfterSeconds',
+      'platformOfAdapterId',
       'queuedTurnAck',
       'quietWindowFor',
       'relayToTargets',

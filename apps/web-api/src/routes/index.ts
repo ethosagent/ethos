@@ -125,6 +125,7 @@ export interface ServiceContainer {
   platforms: import('../services/platforms.service').PlatformsService;
   roomPolicies: import('../services/room-policy.service').RoomPolicyService;
   lab: import('../services/lab.service').LabService;
+  evalSuite: import('../services/eval-suite.service').EvalSuiteService;
   kanban: import('../services/kanban.service').KanbanService;
   teams: import('../services/teams.service').TeamsService;
   tasks: import('../services/tasks.service').TasksService;

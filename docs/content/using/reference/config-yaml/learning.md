@@ -1,9 +1,9 @@
 ---
 title: "config.yaml: learning and evolver keys"
-description: "config.yaml learning replay, nightly pass and evolver keys."
+description: "config.yaml learning replay, nightly pass, evolver and evolution keys."
 kind: reference
 audience: user
-updated: 2026-11-03
+updated: 2026-12-04
 ---
 
 ## Synopsis {#synopsis}
@@ -160,3 +160,4 @@ Notes:
 ## See also {#see-also}
 
 - [config.yaml reference](../config-yaml.md): the index of every section and its page.
+- [config.yaml: eval suite keys](eval-suite.md): the scheduled eval runs.

@@ -94,7 +94,7 @@ export async function runDigestOnce(
   });
 
   const now = new Date();
-  const markdown = await buildWeeklyDigest({
+  const digest = await buildWeeklyDigest({
     personalities: targets,
     storage,
     dataDir: dir,
@@ -102,6 +102,17 @@ export async function runDigestOnce(
     learningLogByPersonality,
     pendingSkillCandidatesByPersonality: waitingSkillNamesByPersonality(waiting),
   });
+
+  // D16 (4): the one-line Eval section. An unreadable eval store must not
+  // cost the operator the digest, so it is named in the section instead.
+  const { evalDigestSection, evalStatusFacet } = await import('./eval-suite');
+  let evalSection: string;
+  try {
+    evalSection = evalDigestSection(await evalStatusFacet(config));
+  } catch (err) {
+    evalSection = `## Eval\n\nEval store unreadable: ${err instanceof Error ? err.message : String(err)}\n`;
+  }
+  const markdown = `${digest.trimEnd()}\n\n${evalSection}`;
 
   const label = isoWeekLabel(now);
   const digestDir = join(dir, 'digests');

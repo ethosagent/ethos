@@ -1,4 +1,12 @@
-import type { AcceptanceCheck, AcceptanceSpec, CriterionResult, Verdict } from '@ethosagent/types';
+import type {
+  AcceptanceCheck,
+  AcceptanceSpec,
+  CriterionResult,
+  Goal,
+  Verdict,
+  VerificationLevel,
+} from '@ethosagent/types';
+import { weightedScore } from '@ethosagent/types';
 
 export interface JudgeInput {
   output: string;
@@ -222,12 +230,13 @@ export async function judge(input: JudgeInput, opts?: JudgeOptions): Promise<Ver
     });
   }
 
-  const totalWeight = input.spec.rubric.reduce((sum, r) => sum + r.weight, 0);
-  const weightedSum = input.spec.rubric.reduce((sum, r) => {
-    const result = results.find((cr) => cr.id === r.id);
-    return sum + (result?.score ?? 0) * r.weight;
-  }, 0);
-  const score = totalWeight > 0 ? weightedSum / totalWeight : 1;
+  const score = weightedScore(
+    input.spec.rubric.map((r) => ({
+      weight: r.weight,
+      score: results.find((cr) => cr.id === r.id)?.score ?? 0,
+    })),
+    1,
+  );
 
   const allChecksPassed = input.spec.checks.every((c) => {
     const result = results.find((cr) => cr.id === c.id);
@@ -245,4 +254,20 @@ export function isConverged(verdict: Verdict, threshold: number): boolean {
     .filter((c) => c.pass !== undefined)
     .every((c) => c.pass === true);
   return allChecksPassed && verdict.score >= threshold;
+}
+
+/**
+ * The level of a goal that finishes with no lock (decisions P30). With the verifier active (composed and
+ * mode not `off`) such a goal was skipped, so it is `unverified` even when planning left legacy
+ * acceptance criteria. `legacy` is only the old path: criteria judged by `judge()` with the verifier off.
+ * Null criteria are always `unverified`. Pinned by __tests__/verification-level.test.ts.
+ */
+export function unlockedLevel(
+  goal: Goal,
+  verifier: unknown,
+  mode: 'off' | 'optional' | 'required',
+): VerificationLevel {
+  return (verifier !== undefined && mode !== 'off') || goal.acceptanceCriteria === null
+    ? 'unverified'
+    : 'legacy';
 }

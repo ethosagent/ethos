@@ -47,6 +47,7 @@ const sidebars: SidebarsConfig = {
           label: 'Tutorials',
           collapsed: true,
           items: [
+            'using/tutorials/first-30-minutes',
             splitDoc('using/tutorials/first-agent', 'Build your first agent', [
               '-2-sessions-and-personalities',
             ]),
@@ -60,6 +61,14 @@ const sidebars: SidebarsConfig = {
             ]),
           ],
         },
+        splitDoc('using/use-cases', 'Use cases', [
+          '/daily-briefing',
+          '/research-and-reports',
+          '/monitor-pages-and-prices',
+          '/second-brain',
+          '/work-tools-in-chat',
+          '/team-assistant',
+        ]),
         {
           type: 'category',
           label: 'Install & providers',
@@ -75,6 +84,7 @@ const sidebars: SidebarsConfig = {
             ]),
             'using/how-to/configure-local-serving',
             'using/how-to/qualify-a-local-model',
+            'using/how-to/evaluate-a-personality',
             'using/how-to/use-chatgpt-subscription-via-codex',
           ],
         },
@@ -256,6 +266,7 @@ const sidebars: SidebarsConfig = {
               '/setup-and-chat',
               '/gateway-and-serve',
               '/evolve-and-learn',
+              '/eval',
               '/skills-history',
               '/harness',
               '/operations',
@@ -263,6 +274,7 @@ const sidebars: SidebarsConfig = {
               '/maintenance',
               '/initiatives',
             ]),
+            'using/reference/eval-task-format',
             'using/reference/initiatives-config',
             'using/reference/initiatives-budget-and-delivery',
             splitDoc('using/reference/config-yaml', 'config.yaml reference', [
@@ -277,6 +289,7 @@ const sidebars: SidebarsConfig = {
               '/desktop',
               '/operations',
               '/learning',
+              '/eval-suite',
               '/voice',
               '/voice-telephony',
               '/voice-wake',
@@ -287,6 +300,7 @@ const sidebars: SidebarsConfig = {
               '/scoping-and-examples',
             ]),
             'using/reference/messaging-json',
+            'using/reference/recipes',
             splitDoc('using/reference/personality-yaml', 'Personality config reference', [
               '/identity-and-execution',
               '/tools-and-context',
@@ -314,6 +328,8 @@ const sidebars: SidebarsConfig = {
               ['/evolution-and-gating'],
             ),
             'using/explanation/learning-inbox',
+            'using/explanation/verifier-first-goals',
+            'using/explanation/how-eval-scores-are-computed',
             splitDoc(
               'using/explanation/memory-model',
               'Why MEMORY.md and USER.md, not a vector store?',

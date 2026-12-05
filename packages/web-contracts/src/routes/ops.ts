@@ -2,14 +2,27 @@ import { JOB_STEER_MAX_CHARS } from '@ethosagent/types';
 import { oc } from '@orpc/contract';
 import { z } from 'zod';
 import {
+  ApprovalTierSchema,
   BackgroundJobDetailSchema,
   BackgroundJobEventSchema,
   BackgroundJobSummarySchema,
+  CreatorSpecSchema,
   DigestLatestSchema,
+  DraftChecksReasonSchema,
+  EvidenceRowSchema,
   GoalAttemptSchema,
+  GoalCheckDraftSchema,
+  GoalCheckLockSchema,
   GoalEventSchema,
+  GoalEvidencePruneInputSchema,
+  GoalEvidencePruneOutputSchema,
   GoalSchema,
   GoalStatusSchema,
+  GoalVerifierModeSchema,
+  GoalVerifierStatusSchema,
+  VerdictSchema,
+  VerifierMetricsSchema,
+  VerifierSpecSchema,
 } from '../schemas';
 
 // ---------------------------------------------------------------------------
@@ -429,6 +442,10 @@ const GoalCreateInput = z.object({
       threshold: z.number().optional(),
     })
     .optional(),
+  // `false` skips check verification under goals.verifier.mode optional (GoalsService.create).
+  verify: z.boolean().optional(),
+  // A creator-written spec, validated by checkCreatorSpec server-side before any row is written.
+  verifierSpec: CreatorSpecSchema.optional(),
   maxAttempts: z.number().int().min(1).optional(),
   maxCostUsd: z.number().optional(),
   maxToolCallsPerTurn: z.number().int().min(1).optional(),
@@ -439,7 +456,11 @@ const GoalCreateInput = z.object({
 });
 const GoalCreateOutput = z.object({ goal: GoalSchema });
 
-const GoalSettingsOutput = z.object({ allowCheckCommands: z.boolean() });
+const GoalSettingsOutput = z.object({
+  allowCheckCommands: z.boolean(),
+  // `off` when no verifier is composed: the create form shows its verifier fields only for optional/required.
+  verifierMode: GoalVerifierModeSchema,
+});
 
 const GoalToolResultInput = z.object({
   goalId: z.string().min(1),
@@ -452,6 +473,84 @@ const GoalToolResultOutput = z.object({
   output: z.string().optional(),
 });
 
+// Verifier-first goals. Contracts only; handlers live in apps/web-api.
+// Failure modes (oRPC code -> HTTP): NOT_FOUND 404, CONFLICT 409, FORBIDDEN 403,
+// UNPROCESSABLE_CONTENT 422, BAD_REQUEST 400, GONE 410.
+const GoalChecksGetInput = z.object({ id: z.string().min(1) });
+const GoalChecksGetOutput = z.object({
+  draft: GoalCheckDraftSchema.nullable(),
+  lock: GoalCheckLockSchema.nullable(),
+  tier: ApprovalTierSchema,
+  /** `approvalWarnings` codes: `weak_spec`, `docker_unavailable`, `already_passing:<checkId>`, `workspace_modified:<n>`. */
+  warnings: z.array(z.string()),
+  /** `describeCheck` lines of each check in the latest draft, keyed by check id. */
+  facts: z.record(z.string(), z.array(z.string())),
+  /** What makes a check T2 (`T2_TRIGGERS`, goal-verifier), for the tier tooltip. */
+  t2Triggers: z.array(z.string()),
+  /** Per-check strength of the latest draft (`checkStrength`, goal-verifier), keyed by check id. */
+  strengths: z.record(z.string(), z.enum(['strong', 'weak'])),
+});
+
+const GoalChecksApproveInput = z.object({
+  id: z.string().min(1),
+  rev: z.number().int().min(1),
+  draftSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  acknowledgeWeak: z.boolean().optional(),
+});
+const GoalChecksApproveOutput = z.object({ lock: GoalCheckLockSchema });
+
+const GoalChecksEditInput = z.object({ id: z.string().min(1), spec: VerifierSpecSchema });
+const GoalChecksEditOutput = z.object({ draft: GoalCheckDraftSchema });
+
+const GoalChecksDraftInput = z.object({ id: z.string().min(1) });
+const GoalChecksDraftOutput = z.object({
+  ok: z.boolean(),
+  reason: DraftChecksReasonSchema.optional(),
+});
+
+const GoalChecksRejectInput = z.object({
+  id: z.string().min(1),
+  reason: z.string(),
+  runUnverified: z.boolean(),
+});
+const GoalChecksRejectOutput = z.object({ goal: GoalSchema });
+
+const GoalReviewGetInput = z.object({ id: z.string().min(1) });
+const GoalReviewGetOutput = z.object({
+  reason: z.string(),
+  attemptN: z.number().int(),
+  verdict: VerdictSchema.nullable(),
+  evidence: z.array(EvidenceRowSchema),
+  /** A retry is recorded and waits for a host to start it. */
+  pendingRetry: z.boolean(),
+});
+
+const GoalReviewDecideInput = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['accept', 'reject', 'retry']),
+  note: z.string(),
+});
+const GoalReviewDecideOutput = z.object({ goal: GoalSchema });
+
+const GoalEvidenceListInput = z.object({
+  id: z.string().min(1),
+  attemptN: z.number().int().optional(),
+});
+const GoalEvidenceListOutput = z.object({ rows: z.array(EvidenceRowSchema) });
+
+const GoalEvidenceGetInput = z.object({ id: z.string().min(1), evidenceId: z.string().min(1) });
+const GoalEvidenceGetOutput = z.object({
+  mime: z.string(),
+  text: z.string(),
+  redacted: z.boolean(),
+  truncated: z.boolean(),
+});
+
+const GoalReopenInput = z.object({ id: z.string().min(1), reason: z.string().min(1) });
+const GoalReopenOutput = z.object({ goal: GoalSchema });
+
+const GoalMetricsInput = z.object({ sinceDays: z.number().int().min(1).max(3650).optional() });
+
 /** @experimental */
 export const goals = {
   get: oc.input(GoalGetInput).output(GoalGetOutput),
@@ -463,6 +562,25 @@ export const goals = {
   create: oc.input(GoalCreateInput).output(GoalCreateOutput),
   settings: oc.output(GoalSettingsOutput),
   toolResult: oc.input(GoalToolResultInput).output(GoalToolResultOutput),
+  checks: {
+    get: oc.input(GoalChecksGetInput).output(GoalChecksGetOutput),
+    approve: oc.input(GoalChecksApproveInput).output(GoalChecksApproveOutput),
+    edit: oc.input(GoalChecksEditInput).output(GoalChecksEditOutput),
+    reject: oc.input(GoalChecksRejectInput).output(GoalChecksRejectOutput),
+    draft: oc.input(GoalChecksDraftInput).output(GoalChecksDraftOutput),
+  },
+  review: {
+    get: oc.input(GoalReviewGetInput).output(GoalReviewGetOutput),
+    decide: oc.input(GoalReviewDecideInput).output(GoalReviewDecideOutput),
+  },
+  evidence: {
+    list: oc.input(GoalEvidenceListInput).output(GoalEvidenceListOutput),
+    get: oc.input(GoalEvidenceGetInput).output(GoalEvidenceGetOutput),
+    prune: oc.input(GoalEvidencePruneInputSchema).output(GoalEvidencePruneOutputSchema),
+  },
+  reopen: oc.input(GoalReopenInput).output(GoalReopenOutput),
+  metrics: oc.input(GoalMetricsInput).output(VerifierMetricsSchema),
+  verifierStatus: oc.output(GoalVerifierStatusSchema),
 };
 
 // ---------------------------------------------------------------------------

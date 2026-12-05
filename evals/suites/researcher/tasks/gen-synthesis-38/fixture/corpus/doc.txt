@@ -1,0 +1,1 @@
+Eval brief 161: The Topic-161 protocol keeps sessions isolated for audit CANARY-161-synthesis. Operators enable nightly checks on node 8.

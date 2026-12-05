@@ -12,32 +12,59 @@ import {
   Select,
   Spin,
   Table,
+  Tabs,
   Tag,
   Typography,
 } from 'antd';
 import { useEffect, useState } from 'react';
+import { SuitesTab } from '../features/eval-suite/SuitesTab';
 import { useCreateFlag } from '../hooks/useCreateFlag';
 import { rpc } from '../rpc';
 
-// Lab → Eval tab. v1.
-//
-// Twin of Batch with an expected JSONL + scorer. Mirrors the BatchRunner
-// runtime via the EvalRunner; the LabService backs both. Per-task
-// pass/fail + aggregate score come from the runner directly.
+// Lab → Eval. Two tabs (plan 02 G1, U26):
+//   • Suites — the eval suite's scheduled runs, trend, alerts and Compare
+//     (features/eval-suite/SuitesTab). The default tab.
+//   • Ad hoc — the JSONL runner below, unchanged: twin of Batch with an
+//     expected JSONL + scorer, backed by LabService's EvalRunner.
 
 const TASKS_PLACEHOLDER = `{"id": "q1", "prompt": "What is 2 + 2?"}\n{"id": "q2", "prompt": "Capital of France?"}`;
 const EXPECTED_PLACEHOLDER = `{"id": "q1", "expected": "4"}\n{"id": "q2", "expected": "Paris"}`;
 
+type EvalTab = 'suites' | 'adhoc';
+
 export function Eval() {
+  const [tab, setTab] = useState<EvalTab>('suites');
   const [submitOpen, setSubmitOpen] = useState(false);
 
   // P5 — StageHeader's "New eval" action navigates here with `?create=1`;
-  // this opens the same SubmitModal the page's own button does.
+  // this opens the same SubmitModal the Ad hoc tab's own button does, on that tab.
   const shouldCreate = useCreateFlag();
   useEffect(() => {
-    if (shouldCreate) setSubmitOpen(true);
+    if (!shouldCreate) return;
+    setTab('adhoc');
+    setSubmitOpen(true);
   }, [shouldCreate]);
 
+  return (
+    <div className="eval-page">
+      <Tabs
+        activeKey={tab}
+        onChange={(key) => setTab(key === 'adhoc' ? 'adhoc' : 'suites')}
+        items={[
+          { key: 'suites', label: 'Suites', children: <SuitesTab /> },
+          {
+            key: 'adhoc',
+            label: 'Ad hoc',
+            children: <AdHocEval onNew={() => setSubmitOpen(true)} />,
+          },
+        ]}
+      />
+      {submitOpen ? <SubmitModal onClose={() => setSubmitOpen(false)} /> : null}
+    </div>
+  );
+}
+
+function AdHocEval({ onNew }: { onNew: () => void }) {
   const listQuery = useQuery({
     queryKey: ['eval', 'list'],
     queryFn: () => rpc.eval.list(),
@@ -67,7 +94,7 @@ export function Eval() {
         <span className="lab-count">
           {runs.length} {runs.length === 1 ? 'run' : 'runs'}
         </span>
-        <Button type="primary" onClick={() => setSubmitOpen(true)}>
+        <Button type="primary" onClick={onNew}>
           New eval
         </Button>
       </header>
@@ -150,8 +177,6 @@ export function Eval() {
           },
         ]}
       />
-
-      {submitOpen ? <SubmitModal onClose={() => setSubmitOpen(false)} /> : null}
     </div>
   );
 }

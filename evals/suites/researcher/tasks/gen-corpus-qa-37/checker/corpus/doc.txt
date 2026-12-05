@@ -1,0 +1,1 @@
+Eval brief 77: The Topic-77 protocol keeps sessions isolated for audit CANARY-77-corpus-qa. Operators enable nightly checks on node 9.

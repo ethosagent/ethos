@@ -1,0 +1,104 @@
+// Prompt text of a goal run: the goal spec rendering and the static system-prompt directives.
+//
+// Split out of index.ts to hold the source-size gate; the text is unchanged. Static text only: the prompt prefix
+// stays cacheable, pinned by packages/core/src/__tests__/prompt-prefix-stability.test.ts.
+import type { Goal } from '@ethosagent/types';
+import type { GoalRunnerVerifierMode } from './config';
+import type { GoalVerifierPort } from './verifier-port';
+
+const VERIFIED_CHECKS_NOTE =
+  'Checks are run by the goal runner in a separate sandbox after you call goal_complete; locked test files will be restored.';
+
+/** Injected into the goal session's system prompt so the agent never blocks on a
+ *  user. A goal is fire-and-forget — there is no interactive user to answer. */
+export const GOAL_AUTONOMY_DIRECTIVE =
+  'This is an autonomous goal run with no interactive user available. Do NOT ask ' +
+  'questions or request clarification. Make reasonable assumptions, decide, and ' +
+  'proceed. If information is missing, pick a sensible default and state the ' +
+  'assumption in your output.';
+
+/** Injected into the planning session's system prompt. Constrains the planning
+ *  turn to investigation + a written plan — no execution, no mutations. */
+export const GOAL_PLANNING_DIRECTIVE =
+  'You are in the PLANNING phase of an autonomous goal run. Nothing has been ' +
+  'executed yet. Investigate as much as you need using your read-only tools ' +
+  '(reading files, searching, web lookups) — but do NOT make any changes: this ' +
+  'phase is planning only. Produce a concise, actionable PLAN in markdown with ' +
+  'numbered steps toward the goal, the key assumptions you are making, and the ' +
+  'main risks. Output only the plan.';
+
+/**
+ * Appended to the planning directive when `verifierMode` is not `off`. Static
+ * text (same for every goal): the prompt prefix stays cacheable, pinned by
+ * packages/core/src/__tests__/prompt-prefix-stability.test.ts. The tool it
+ * names is `goal_propose_checks` (extensions/tools-goals).
+ */
+export const GOAL_DRAFTING_PARAGRAPH =
+  'Before you finish, call `goal_propose_checks` with executable checks that ' +
+  'would FAIL now and PASS when the goal is done, plus rubric items for what ' +
+  'a script cannot check. Find the real test files and commands with your ' +
+  'read-only tools; prefer checks that match output or a JUnit report over ' +
+  'bare exit codes. A person approves the checks before any work starts, and ' +
+  'the runner, not you, runs them afterwards.';
+
+/**
+ * Render the goal spec into prompt text. Used as BOTH the first message and
+ * the before_prompt_build prepend so the agent always sees the goal + criteria.
+ * Once a plan exists it is appended so attempt 1 and every retry see it.
+ */
+export function renderGoalPrompt(goal: Goal, verifier: GoalVerifierPort | undefined): string {
+  const spec = goal.acceptanceCriteria;
+  let base: string;
+  if (!spec) {
+    base = `Goal: ${goal.goalText}`;
+  } else {
+    const lines: string[] = [`Goal: ${goal.goalText}`, '', 'Acceptance criteria:'];
+    for (const check of spec.checks ?? []) {
+      lines.push(`- ${check.description}`);
+    }
+    for (const item of spec.rubric ?? []) {
+      lines.push(`- ${item.description} (weight ${item.weight})`);
+    }
+    lines.push(`Threshold: ${spec.threshold}`);
+    base = lines.join('\n');
+  }
+  if (goal.planMd) {
+    base += `\n\n## Plan\n${goal.planMd}`;
+  }
+  // Last, after the static prefix. The lock is write-once, so this text is fixed for the goal.
+  const approved = verifier?.approvedCheckDescriptions(goal) ?? [];
+  if (approved.length > 0) {
+    base += `\n\n## Verified checks\n${approved.map((d) => `- ${d}`).join('\n')}\n${VERIFIED_CHECKS_NOTE}`;
+  }
+  return base;
+}
+
+/** The planning directive; the drafting paragraph is added only when the verifier is on. */
+export function planningDirective(verifierMode: GoalRunnerVerifierMode): string {
+  return verifierMode === 'off'
+    ? GOAL_PLANNING_DIRECTIVE
+    : `${GOAL_PLANNING_DIRECTIVE}\n\n${GOAL_DRAFTING_PARAGRAPH}`;
+}
+
+/**
+ * Render the planning turn's first message: the goal spec plus a directive to
+ * produce the plan. When the goal has no acceptanceCriteria, the model is also
+ * asked to describe, in free-form markdown, how completion will be judged
+ * (structured AcceptanceSpec auto-drafting is deferred to a follow-up).
+ */
+export function renderPlanPrompt(
+  goal: Goal,
+  verifier: GoalVerifierPort | undefined,
+  verifierMode: GoalRunnerVerifierMode,
+): string {
+  const lines: string[] = [renderGoalPrompt(goal, verifier), '', planningDirective(verifierMode)];
+  if (!goal.acceptanceCriteria) {
+    lines.push(
+      '',
+      'This goal has no explicit acceptance criteria. Include a "## Success ' +
+        'criteria" section describing, in plain markdown, how you will judge that ' +
+        'the goal is complete.',
+    );
+  }
+  return lines.join('\n');
+}

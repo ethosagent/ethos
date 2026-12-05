@@ -27,12 +27,12 @@ afterEach(async () => {
   await rm(testDir, { recursive: true, force: true });
 });
 
-function makeScheduler(): CronScheduler {
+function makeScheduler(storage: FsStorage = new FsStorage()): CronScheduler {
   return new CronScheduler({
     cronDir: testDir,
     scriptsDir: join(testDir, 'scripts'),
     tickIntervalMs: 999_999,
-    storage: new FsStorage(),
+    storage,
     runJob: async (job) => ({
       jobId: job.id,
       ranAt: new Date().toISOString(),
@@ -50,6 +50,17 @@ const spec = {
 };
 
 describe('CronScheduler.reconcileSystemJob', () => {
+  it('updateJob ignores an origin key: only reconcileSystemJob changes origin', async () => {
+    const s = makeScheduler();
+    const origin = { platform: 'telegram', chatId: '1' };
+    await s.reconcileSystemJob({ ...spec, origin });
+    const hostile = { name: 'Renamed', origin: { platform: 'telegram', chatId: '999' } };
+    await s.updateJob('weekly-digest', hostile as unknown as { name: string });
+    const job = await s.getJob('weekly-digest');
+    expect(job?.name).toBe('Renamed');
+    expect(job?.origin).toEqual(origin);
+  });
+
   it('creates a job that does not exist yet', async () => {
     const s = makeScheduler();
     const { action, job } = await s.reconcileSystemJob(spec);
@@ -159,6 +170,116 @@ describe('CronScheduler.reconcileSystemJob', () => {
     });
     expect(action).toBe('removed');
     expect(await s.listJobs()).toEqual([]);
+  });
+
+  // --- origin: optional channel delivery for a system job (plan 02 F3) -----
+
+  const origin = { platform: 'telegram', chatId: '42', botKey: 'ops' };
+
+  it('creates the job with the origin it is given', async () => {
+    const s = makeScheduler();
+    const { action, job } = await s.reconcileSystemJob({ ...spec, origin });
+    expect(action).toBe('created');
+    expect(job?.origin).toEqual(origin);
+    expect((await s.getJob('weekly-digest'))?.origin).toEqual(origin);
+  });
+
+  it('patches the origin when config changed it', async () => {
+    const s = makeScheduler();
+    await s.reconcileSystemJob({ ...spec, origin });
+    const next = { platform: 'slack', chatId: 'C9' };
+    const { action, job } = await s.reconcileSystemJob({ ...spec, origin: next });
+    expect(action).toBe('patched');
+    expect(job?.origin).toEqual(next);
+    expect((await s.getJob('weekly-digest'))?.origin).toEqual(next);
+  });
+
+  it('adds an origin to a job created without one', async () => {
+    const s = makeScheduler();
+    await s.reconcileSystemJob(spec);
+    const { action, job } = await s.reconcileSystemJob({ ...spec, origin });
+    expect(action).toBe('patched');
+    expect(job?.origin).toEqual(origin);
+  });
+
+  it('is unchanged when the origin is equal', async () => {
+    const s = makeScheduler();
+    await s.reconcileSystemJob({ ...spec, origin });
+    const first = await s.getJob('weekly-digest');
+    const { action } = await s.reconcileSystemJob({ ...spec, origin: { ...origin } });
+    expect(action).toBe('unchanged');
+    expect(await s.getJob('weekly-digest')).toEqual(first);
+  });
+
+  it('clears the origin when config goes back to null', async () => {
+    const s = makeScheduler();
+    await s.reconcileSystemJob({ ...spec, origin });
+    const { action, job } = await s.reconcileSystemJob({ ...spec, origin: null });
+    expect(action).toBe('patched');
+    expect(job?.origin).toBeUndefined();
+    expect((await s.getJob('weekly-digest'))?.origin).toBeUndefined();
+    // And a null over no origin is a no-op.
+    expect((await s.reconcileSystemJob({ ...spec, origin: null })).action).toBe('unchanged');
+  });
+
+  it('leaves the origin alone when the spec does not mention it', async () => {
+    const s = makeScheduler();
+    await s.reconcileSystemJob({ ...spec, origin });
+    const { action } = await s.reconcileSystemJob(spec);
+    expect(action).toBe('unchanged');
+    expect((await s.getJob('weekly-digest'))?.origin).toEqual(origin);
+  });
+
+  it('patches when only the botKey changed', async () => {
+    const s = makeScheduler();
+    await s.reconcileSystemJob({ ...spec, origin });
+    const { action, job } = await s.reconcileSystemJob({
+      ...spec,
+      origin: { ...origin, botKey: 'other' },
+    });
+    expect(action).toBe('patched');
+    expect(job?.origin?.botKey).toBe('other');
+  });
+
+  it('patches when only the threadId changed', async () => {
+    const s = makeScheduler();
+    await s.reconcileSystemJob({ ...spec, origin });
+    const { action, job } = await s.reconcileSystemJob({
+      ...spec,
+      origin: { ...origin, threadId: 't-7' },
+    });
+    expect(action).toBe('patched');
+    expect(job?.origin?.threadId).toBe('t-7');
+  });
+
+  it('writes a schedule and origin change in one jobs.json write', async () => {
+    const storage = new FsStorage();
+    const s = makeScheduler(storage);
+    await s.reconcileSystemJob(spec);
+    const writes: string[] = [];
+    const real = storage.writeAtomic.bind(storage);
+    storage.writeAtomic = async (path, data) => {
+      if (path.endsWith('jobs.json')) writes.push(path);
+      return real(path, data);
+    };
+    await s.reconcileSystemJob({ ...spec, schedule: '30 7 * * 5', origin });
+    expect(writes).toHaveLength(1);
+    const job = await s.getJob('weekly-digest');
+    expect(job?.schedule).toBe('30 7 * * 5');
+    expect(job?.origin).toEqual(origin);
+  });
+
+  it('patches the schedule and the origin together', async () => {
+    const s = makeScheduler();
+    await s.reconcileSystemJob(spec);
+    const { action, job } = await s.reconcileSystemJob({
+      ...spec,
+      schedule: '30 7 * * 5',
+      origin,
+    });
+    expect(action).toBe('patched');
+    expect(job?.schedule).toBe('30 7 * * 5');
+    expect(job?.origin).toEqual(origin);
   });
 
   it('adopts a job stored under the id an earlier release slugified from the name', async () => {

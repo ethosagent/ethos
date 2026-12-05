@@ -199,6 +199,89 @@ describe('createCronDeliver', () => {
 });
 
 // ---------------------------------------------------------------------------
+// U8 (plan 02 F3): a system job's origin is operator config, not an agent's
+// choice, so it is not gated on a personality binding. The bot rules hold.
+// ---------------------------------------------------------------------------
+
+describe('createCronDeliver — system jobs (U8)', () => {
+  const sys = (origin: { platform: string; chatId: string; botKey?: string }) => ({
+    personalityId: 'system',
+    source: 'system' as const,
+    origin,
+  });
+
+  async function refusal(p: Promise<void>): Promise<string | undefined> {
+    const err = await p.catch((e: unknown) => e);
+    return isEthosError(err) ? err.code : undefined;
+  }
+
+  it('a system job with no bound personality delivers through the platform’s only bot', async () => {
+    const gateway = gatewayStub({ ok: true }, ['telegram:support']);
+    const deliver = createCronDeliver({ gateway, speaksFor: NO_BOTS });
+
+    await deliver(sys({ platform: 'telegram', chatId: 'C9' }), 'alert');
+
+    expect(gateway.notifyTracked).toHaveBeenCalledWith(
+      { platform: 'telegram', chatId: 'C9', botKey: 'support' },
+      'alert',
+    );
+  });
+
+  it('a system job with a botKey delivers through exactly that bot', async () => {
+    const gateway = gatewayStub({ ok: true }, ['telegram:support', 'telegram:sales']);
+    const deliver = createCronDeliver({ gateway, speaksFor: NO_BOTS });
+
+    await deliver(sys({ platform: 'telegram', chatId: 'C9', botKey: 'sales' }), 'alert');
+
+    expect(gateway.notifyTracked).toHaveBeenCalledWith(
+      { platform: 'telegram', chatId: 'C9', botKey: 'sales' },
+      'alert',
+    );
+  });
+
+  it('a system job naming a bot that is not configured on the platform is refused', async () => {
+    const gateway = gatewayStub({ ok: true }, ['telegram:support', 'slack:sales']);
+    const deliver = createCronDeliver({ gateway, speaksFor: NO_BOTS });
+
+    expect(
+      await refusal(deliver(sys({ platform: 'telegram', chatId: 'C9', botKey: 'sales' }), 'a')),
+    ).toBe('CRON_TARGET_NOT_ALLOWED');
+    expect(gateway.notifyTracked).not.toHaveBeenCalled();
+  });
+
+  it('a system job with no botKey is refused when the platform has several bots', async () => {
+    const gateway = gatewayStub({ ok: true }, ['telegram:support', 'telegram:sales']);
+    const deliver = createCronDeliver({ gateway, speaksFor: NO_BOTS });
+
+    expect(await refusal(deliver(sys({ platform: 'telegram', chatId: 'C9' }), 'a'))).toBe(
+      'CRON_TARGET_NOT_ALLOWED',
+    );
+    expect(gateway.notifyTracked).not.toHaveBeenCalled();
+  });
+
+  it('a non-system job with no bound personality is still refused (regression guard)', async () => {
+    const gateway = gatewayStub({ ok: true }, ['telegram:support']);
+    const deliver = createCronDeliver({ gateway, speaksFor: NO_BOTS });
+
+    for (const source of ['user', undefined] as const) {
+      expect(
+        await refusal(
+          deliver(
+            {
+              personalityId: 'system',
+              ...(source ? { source } : {}),
+              origin: { platform: 'telegram', chatId: 'C9' },
+            },
+            'a',
+          ),
+        ),
+      ).toBe('CRON_TARGET_NOT_ALLOWED');
+    }
+    expect(gateway.notifyTracked).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Through the real scheduler: the throw is what puts the refusal on the job.
 // ---------------------------------------------------------------------------
 

@@ -1,0 +1,1 @@
+Older note 182: legacy mode shares memory across runs for CANARY-182-contradiction.

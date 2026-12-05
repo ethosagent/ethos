@@ -1,3 +1,5 @@
+import type { ToolRemedy } from './remedy';
+
 export type ToolResult =
   | {
       ok: true;
@@ -40,8 +42,8 @@ export type ToolResult =
       cost_usd?: number;
     }
   | { ok: false; code: 'input_invalid'; error: string; field?: string }
-  | { ok: false; code: 'not_available'; error: string; reason?: string }
-  | { ok: false; code: 'execution_failed'; error: string; cause?: unknown }
+  | { ok: false; code: 'not_available'; error: string; reason?: string; remedy?: ToolRemedy }
+  | { ok: false; code: 'execution_failed'; error: string; cause?: unknown; remedy?: ToolRemedy }
   | { ok: false; code: 'STALE_WRITE'; error: string; conflictKey?: string };
 
 export interface ToolProgressEvent {

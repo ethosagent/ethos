@@ -1,0 +1,28 @@
+{
+  "name": "@ethosagent/goal-verifier",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts",
+      "production": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts"
+  },
+  "dependencies": {
+    "@ethosagent/execution-docker": "workspace:*",
+    "@ethosagent/safety-network": "workspace:*",
+    "@ethosagent/safety-redact": "workspace:*",
+    "@ethosagent/types": "workspace:*",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@ethosagent/experience": "workspace:*",
+    "@ethosagent/goal-store": "workspace:*",
+    "@ethosagent/storage-fs": "workspace:*"
+  }
+}

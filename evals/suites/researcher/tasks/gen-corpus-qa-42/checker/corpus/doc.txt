@@ -1,0 +1,1 @@
+Eval brief 82: The Topic-82 protocol keeps sessions isolated for audit CANARY-82-corpus-qa. Operators enable nightly checks on node 14.

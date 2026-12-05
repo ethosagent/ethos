@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import Database from '@ethosagent/sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SQLiteGoalStore } from '../index';
 
 // Goal ownership lease (plan architecture-suggestions-2026-09-10 F05 follow-up).
@@ -392,4 +392,103 @@ describe('SQLiteGoalStore — a peer process holding the write lock', () => {
     store.close();
     await holder.terminate();
   }, 30_000);
+});
+
+describe('SQLiteGoalStore — approval park lease', () => {
+  it('resumeAwaitingApproval claims only an awaiting_approval goal, once', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+
+    // Not parked: nothing to resume, and the generic resume never takes a parked goal.
+    expect(store.resumeAwaitingApproval(goal.id, 'runner-a:1')).toBe(false);
+    store.updateStatus(goal.id, 'awaiting_approval');
+    expect(store.resumeGoal(goal.id, 'runner-a:1')).toBe(false);
+
+    expect(store.resumeAwaitingApproval(goal.id, 'runner-a:1')).toBe(true);
+    expect(store.get(goal.id)?.status).toBe('running');
+    expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(true);
+    expect(store.resumeAwaitingApproval(goal.id, 'runner-b:1')).toBe(false);
+  });
+});
+
+describe('SQLiteGoalStore — atomic approval state', () => {
+  const lockOf = (goalId: string) => ({
+    goalId,
+    payload: { v: 1, goalId, tier: 'T0' } as never,
+    payloadSha256: 'a'.repeat(64),
+    approvedBy: 'u',
+    approvedVia: 'web' as const,
+    tier: 'T0' as const,
+  });
+
+  it('lockChecks with requireStatus refuses, and writes nothing, when the status moved', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.updateStatus(goal.id, 'cancelled');
+    expect(() => store.lockChecks(lockOf(goal.id), { requireStatus: 'awaiting_approval' })).toThrow(
+      /not awaiting_approval|status/,
+    );
+    expect(store.getLock(goal.id)).toBeNull();
+    expect(store.getEvents(goal.id).some((e) => e.eventType === 'checks_locked')).toBe(false);
+
+    store.updateStatus(goal.id, 'awaiting_approval');
+    expect(store.lockChecks(lockOf(goal.id), { requireStatus: 'awaiting_approval' }).goalId).toBe(
+      goal.id,
+    );
+  });
+
+  it('cancelAwaitingApproval cancels only a parked goal', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    expect(store.cancelAwaitingApproval(goal.id)).toBe(false);
+    expect(store.get(goal.id)?.status).toBe('running');
+    store.updateStatus(goal.id, 'awaiting_approval');
+    expect(store.cancelAwaitingApproval(goal.id)).toBe(true);
+    expect(store.get(goal.id)?.status).toBe('cancelled');
+    expect(store.cancelAwaitingApproval(goal.id)).toBe(false);
+  });
+
+  it('parkGoal sets awaiting_approval and drops the lease in one write', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.claimGoal(goal.id, 'runner-a:1');
+    expect(store.parkGoal(goal.id, 'runner-b:1')).toBe(false);
+    expect(store.get(goal.id)?.status).toBe('running');
+    expect(store.parkGoal(goal.id, 'runner-a:1')).toBe(true);
+    expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+    expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(false);
+  });
+
+  // m3: the park status and its `checks_drafted { awaiting }` event land together, or neither does.
+  it('parkGoal appends the park event in the same transaction as the status', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.claimGoal(goal.id, 'runner-a:1');
+    expect(store.parkGoal(goal.id, 'runner-b:1', { awaiting: true })).toBe(false);
+    expect(store.getEvents(goal.id).filter((e) => e.eventType === 'checks_drafted')).toEqual([]);
+    expect(store.parkGoal(goal.id, 'runner-a:1', { awaiting: true, tier: 'T1' })).toBe(true);
+    const parks = store.getEvents(goal.id).filter((e) => e.eventType === 'checks_drafted');
+    expect(parks.map((e) => e.payload)).toEqual([{ awaiting: true, tier: 'T1' }]);
+  });
+
+  it('parkGoal rolls the status back when the park event cannot be written', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.claimGoal(goal.id, 'runner-a:1');
+    vi.spyOn(store, 'appendEvent').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    expect(() => store.parkGoal(goal.id, 'runner-a:1', { awaiting: true })).toThrow('disk full');
+    expect(store.get(goal.id)?.status).toBe('running');
+  });
+
+  it('N13: parkGoal never resurrects a goal cancelled while planning', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.claimGoal(goal.id, 'runner-a:1');
+    store.updateStatus(goal.id, 'planning');
+    store.updateStatus(goal.id, 'cancelled');
+    expect(store.parkGoal(goal.id, 'runner-a:1')).toBe(false);
+    expect(store.get(goal.id)?.status).toBe('cancelled');
+  });
 });

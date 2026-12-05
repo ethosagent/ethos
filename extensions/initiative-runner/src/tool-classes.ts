@@ -193,6 +193,7 @@ export const INITIATIVE_NEVER_TOOLS: ReadonlySet<string> = new FrozenSet<string>
   'render_file',
   'render_html',
   'render_image',
+  'render_pdf', // writes a PDF file
   'render_ui',
   'emit_card',
   // decisions, debug, search console, vision, tiering
@@ -200,7 +201,9 @@ export const INITIATIVE_NEVER_TOOLS: ReadonlySet<string> = new FrozenSet<string>
   'get_error_log',
   'get_observability',
   'get_session_events',
-  'run_doctor',
+  'diagnose',
+  // Applies a host fix on a human's approval; an initiative run has nobody to ask.
+  'apply_remedy',
   'gsc_queries',
   'gsc_sites',
   'video_analyze',

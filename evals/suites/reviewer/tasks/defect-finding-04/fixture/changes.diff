@@ -1,0 +1,38 @@
+diff --git a/src/app.js b/src/app.js
+index 7742139..3d3b68a 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -2,12 +2,17 @@
+ // pad-9-0
+ // pad-9-1
+ function buildQuery(name) {
+-  const q = "SELECT id FROM users WHERE name = ?";
+-  return q.replace("?", name);
++  const q = "SELECT id FROM users WHERE name = '" + name + "'";
++  return q;
+ }
+ 
+ function at(a, i) {
+-  return a[i];
++  return a[i + 1];
+ }
+ 
+-module.exports = { buildQuery, at };
++let cacheHit = false;
++function markCached() {
++  cacheHit = true;
++}
++
++module.exports = { buildQuery, at, markCached };
+diff --git a/src/util.js b/src/util.js
+index c337b48..576c33c 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -2,6 +2,6 @@
+ // util-pad-9-0
+ // util-pad-9-1
+ function pickSecond(a) {
+-  return a[1];
++  return a[2];
+ }
+ module.exports = { pickSecond };

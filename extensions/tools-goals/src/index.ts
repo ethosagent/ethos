@@ -1,11 +1,25 @@
+import {
+  type CreatorGoalLimits,
+  type CreatorSkipReason,
+  canonicalJson,
+  checkCreatorSpec,
+  checkStrength,
+  classifyTier,
+  formatSpecIssues,
+  type SpecIssue,
+  sha256Hex,
+  validateCheckSpec,
+} from '@ethosagent/goal-verifier';
 import type {
   AcceptanceSpec,
   Goal,
   GoalOrigin,
   GoalStore,
+  GoalVerificationStore,
   Tool,
   ToolResult,
   TurnAudience,
+  VerifierSpec,
 } from '@ethosagent/types';
 
 // ---------------------------------------------------------------------------
@@ -72,10 +86,36 @@ interface CreateArgs {
     rubric?: unknown[];
     threshold?: number;
   };
+  verify?: boolean;
+  verifier_spec?: { checks?: unknown; rubric?: unknown; threshold?: unknown };
   max_attempts?: number;
   max_cost_usd?: number;
   deadline?: string;
 }
+
+/** Item descriptions shared by `goal_propose_checks` and `goal_create`'s `verifier_spec`. */
+const CHECKS_DESC =
+  'Executable checks. Each has id (lowercase slug), description, kind ' +
+  "(test | command | http | sql | file) and the kind's fields, e.g. " +
+  '{ id, kind: "test", description, run, lockFiles, report: "junit" } or ' +
+  '{ id, kind: "command", description, run, stdout: { op: "contains", value } }.';
+const RUBRIC_DESC =
+  'Judged items for what a script cannot check: { id, description, weight, evidence: ' +
+  '["diff" | "check_results" | "worker_summary" | "files:<path>"] }.';
+const THRESHOLD_DESC = 'Weighted pass score, 0 to 1. Default 0.8.';
+
+/** Issues listed in an `input_invalid` result, and the longest path shown for each. */
+const MAX_ISSUES_SHOWN = 20;
+const MAX_ISSUE_PATH = 120;
+
+/** The `path: message` lines of a failed `validateCheckSpec`, capped. */
+const formatIssues = (issues: readonly SpecIssue[]): string =>
+  formatSpecIssues(issues, {
+    max: MAX_ISSUES_SHOWN,
+    sep: '\n',
+    maxPath: MAX_ISSUE_PATH,
+    showMore: true,
+  });
 
 /**
  * The room audience a goal with this origin runs under — `goalRoomAudience`
@@ -88,6 +128,7 @@ function createGoalCreate(
   store: GoalStore,
   onCreated?: (goalId: string) => void,
   originAudience?: GoalOriginAudience,
+  verifier?: ProposeChecksDeps,
 ): Tool {
   return {
     name: 'goal_create',
@@ -129,6 +170,24 @@ function createGoalCreate(
             threshold: { type: 'number' },
           },
         },
+        verify: {
+          type: 'boolean',
+          description:
+            'false skips check verification for this goal under goals.verifier.mode optional. ' +
+            'Set it only when the user asked to skip verification.',
+        },
+        verifier_spec: {
+          type: 'object',
+          required: ['checks', 'rubric'],
+          description:
+            'Executable checks and rubric items for this goal. A person approves them before work ' +
+            'starts. Do not combine with acceptance_spec or verify: false.',
+          properties: {
+            checks: { type: 'array', description: CHECKS_DESC, items: { type: 'object' } },
+            rubric: { type: 'array', description: RUBRIC_DESC, items: { type: 'object' } },
+            threshold: { type: 'number', description: THRESHOLD_DESC },
+          },
+        },
         max_attempts: { type: 'number', description: 'Max retry attempts. Default 3.' },
         max_cost_usd: { type: 'number', description: 'Cost ceiling in USD.' },
         deadline: { type: 'string', description: 'ISO timestamp deadline.' },
@@ -157,6 +216,9 @@ function createGoalCreate(
       if (args.deadline !== undefined && typeof args.deadline !== 'string') {
         return errorResult('deadline must be a string', 'input_invalid');
       }
+      if (args.verify !== undefined && typeof args.verify !== 'boolean') {
+        return errorResult('verify must be a boolean', 'input_invalid');
+      }
       const checksInvalid = checksError(args.acceptance_spec?.checks);
       if (checksInvalid) return errorResult(checksInvalid, 'input_invalid');
       // G1-6 (plan personality-memory-boundary): any turn a shared turn causes
@@ -173,6 +235,44 @@ function createGoalCreate(
             'from it would run with private memory. Ask for the goal in a private chat.',
           'not_available',
         );
+      }
+      // A spec passed here is the AGENT's draft, never the creator's: an LLM writes these arguments,
+      // so it must not lock checks no person saw. It is saved as `draftedBy: 'agent'` and follows the
+      // normal approval path (evaluateApproval: parks for a person unless autoApprove t0 admits a strong
+      // T0 spec). checkCreatorSpec validates it, the same validateCheckSpec a proposed draft passes,
+      // before any write. Pinned by goal-create-verifier.test.ts and goal-verifier
+      // creator-spec.test.ts "an agent draft of a strong T0 spec still needs a person".
+      let draftSpec: VerifierSpec | undefined;
+      const rawSpec: unknown = args.verifier_spec;
+      if (rawSpec !== undefined) {
+        if (typeof rawSpec !== 'object' || rawSpec === null || Array.isArray(rawSpec)) {
+          return errorResult('verifier_spec must be an object', 'input_invalid');
+        }
+        if (!verifier) {
+          return errorResult('goal verification is off for this deployment', 'not_available');
+        }
+        const checked = checkCreatorSpec(
+          { version: 1, ...rawSpec },
+          {
+            configuredDrivers: verifier.configuredDrivers,
+            verifies: verifier.verifies?.(ctx.personalityId ?? 'default') ?? false,
+            hasAcceptanceCriteria: args.acceptance_spec !== undefined,
+            verify: args.verify,
+            skip:
+              verifier.skipReason?.({
+                origin,
+                maxAttempts: args.max_attempts,
+                maxCostUsd: args.max_cost_usd,
+              }) ?? null,
+          },
+        );
+        if (!checked.ok) {
+          const r = checked.refusal;
+          if (r.code === 'verifier_off') return errorResult(r.message, 'not_available');
+          const detail = r.code === 'invalid' ? `:\n${formatIssues(r.issues)}` : '';
+          return errorResult(`${r.message}${detail}`, 'input_invalid');
+        }
+        draftSpec = checked.spec;
       }
       try {
         // ALWAYS the fallback today: nothing in the framework writes `userId`
@@ -194,10 +294,23 @@ function createGoalCreate(
           ...(args.acceptance_spec !== undefined
             ? { acceptanceCriteria: args.acceptance_spec as AcceptanceSpec }
             : {}),
+          ...(args.verify !== undefined ? { verify: args.verify } : {}),
           ...(args.max_attempts !== undefined ? { maxAttempts: args.max_attempts } : {}),
           ...(args.max_cost_usd !== undefined ? { maxCostUsd: args.max_cost_usd } : {}),
           ...(args.deadline !== undefined ? { deadline: args.deadline } : {}),
         });
+        // The draft is written before the runner starts (`onCreated`). If saveDraft throws, the goal row
+        // exists with no run: recoverOrphans marks it `interrupted`, the user sees it, and nothing runs
+        // unverified. Pinned by goal-create-verifier.test.ts "a saveDraft failure ...".
+        if (draftSpec !== undefined && verifier) {
+          verifier.verification.saveDraft({
+            goalId: goal.id,
+            spec: draftSpec,
+            draftSha256: sha256Hex(canonicalJson(draftSpec)),
+            draftedBy: 'agent',
+            notes: 'drafted at creation (goal_create)',
+          });
+        }
         onCreated?.(goal.id);
         return jsonResult(goal);
       } catch (err) {
@@ -329,6 +442,154 @@ function createGoalComplete(): Tool {
 }
 
 // ---------------------------------------------------------------------------
+// goal_propose_checks
+// ---------------------------------------------------------------------------
+
+/** `goals.verifier.mode`. */
+export type GoalVerifierMode = 'off' | 'optional' | 'required';
+
+export interface ProposeChecksDeps {
+  /** Draft rows (`SQLiteGoalStore` implements it). */
+  verification: Pick<GoalVerificationStore, 'saveDraft' | 'getLock' | 'latestDraft'>;
+  goals: Pick<GoalStore, 'get'>;
+  /** Read per call, so a config reload takes effect. No `process.env` in tools. */
+  mode: () => GoalVerifierMode;
+  /** SQL drivers the deployment has configured (`validateCheckSpec`). */
+  configuredDrivers: ReadonlySet<string>;
+  /** Whether the verifier applies to a personality (wiring `GoalVerification.verifies`); false when absent. */
+  verifies?: (personalityId: string) => boolean;
+  /** The skip rule a goal with these limits would hit (wiring `GoalVerification.creatorSkipReason`); a spec on it is refused. */
+  skipReason?: (g: CreatorGoalLimits) => CreatorSkipReason | null;
+}
+
+/** Same bound as a check description (goal-verifier spec.ts MAX_DESCRIPTION). */
+const MAX_NOTES = 300;
+const PLAN_SESSION_RE = /^goal:([^:]+):plan$/;
+
+/**
+ * The goal a planning session belongs to, or null for any other session key.
+ * The session gate on `goal_propose_checks`: a worker attempt (`goal:<id>:attempt-n`)
+ * or a chat session can never draft checks. Pinned by propose-checks.test.ts
+ * "propose_checks refuses outside a planning session".
+ */
+export function goalIdFromPlanSession(sessionId: string): string | null {
+  const m = PLAN_SESSION_RE.exec(sessionId);
+  return m?.[1] ?? null;
+}
+
+interface ProposeArgs {
+  checks?: unknown;
+  rubric?: unknown;
+  threshold?: unknown;
+  notes?: unknown;
+}
+
+function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
+  return {
+    name: 'goal_propose_checks',
+    description:
+      'Planning phase only. Propose the executable acceptance checks and rubric items that decide ' +
+      'whether this goal is done. Checks must FAIL now and PASS when the goal is done. ' +
+      'Each call saves a new draft revision; a person approves a draft before work starts. ' +
+      'Returns { rev, draftSha256, tier, warnings }, or the schema issues to fix.',
+    toolset: 'goals',
+    maxResultChars: 5000,
+    capabilities: {},
+    schema: {
+      type: 'object',
+      required: ['checks', 'rubric'],
+      properties: {
+        checks: {
+          type: 'array',
+          description: CHECKS_DESC,
+          items: { type: 'object' },
+        },
+        rubric: {
+          type: 'array',
+          description: RUBRIC_DESC,
+          items: { type: 'object' },
+        },
+        threshold: { type: 'number', description: THRESHOLD_DESC },
+        notes: { type: 'string', description: 'Why these checks; shown to the approver.' },
+      },
+    },
+    async execute(rawArgs, ctx) {
+      const goalId = goalIdFromPlanSession(ctx.sessionKey);
+      if (goalId === null) {
+        return errorResult(
+          'goal_propose_checks is only available inside a goal planning session',
+          'not_available',
+        );
+      }
+      if (deps.mode() === 'off') {
+        return errorResult('goal verification is off for this deployment', 'not_available');
+      }
+      const args = (rawArgs ?? {}) as ProposeArgs;
+      if (args.notes !== undefined && typeof args.notes !== 'string') {
+        return errorResult('notes must be a string', 'input_invalid');
+      }
+      if (args.notes !== undefined && args.notes.length > MAX_NOTES) {
+        return errorResult(`notes must be at most ${MAX_NOTES} chars`, 'input_invalid');
+      }
+      try {
+        const goal = deps.goals.get(goalId);
+        if (goal?.status !== 'planning') {
+          return errorResult('this goal is not in its planning phase', 'not_available');
+        }
+        // Defence in depth: SQLiteGoalStore.lockChecks is the write-once owner.
+        if (deps.verification.getLock(goalId) !== null) {
+          return errorResult('checks already locked for this goal', 'not_available');
+        }
+        // The creator's own checks stay the latest draft: an agent draft would displace them.
+        if (deps.verification.latestDraft(goalId)?.draftedBy === 'creator') {
+          return errorResult('the creator supplied the checks for this goal', 'not_available');
+        }
+        const checked = validateCheckSpec(
+          {
+            version: 1,
+            checks: args.checks,
+            rubric: args.rubric,
+            ...(args.threshold !== undefined ? { threshold: args.threshold } : {}),
+          },
+          { configuredDrivers: deps.configuredDrivers },
+        );
+        if (!checked.ok) {
+          return errorResult(
+            `checks are invalid:\n${formatIssues(checked.issues)}`,
+            'input_invalid',
+          );
+        }
+        const { spec } = checked;
+        const saved = deps.verification.saveDraft({
+          goalId,
+          spec,
+          draftSha256: sha256Hex(canonicalJson(spec)),
+          draftedBy: 'agent',
+          notes: args.notes ?? null,
+        });
+        const tier = classifyTier(spec);
+        const warnings: string[] = [];
+        if (spec.checks.length === 0) {
+          warnings.push(
+            deps.mode() === 'required'
+              ? 'No executable checks: in required mode this goal cannot auto-complete without an executable check; it will wait for a human review.'
+              : 'No executable checks: only the judged rubric decides this goal.',
+          );
+        } else if (!spec.checks.some((c) => checkStrength(c) === 'strong')) {
+          warnings.push(
+            'Every check is weak (exit code only): add an output matcher or a JUnit report.',
+          );
+        }
+        return jsonResult({ rev: saved.rev, draftSha256: saved.draftSha256, tier, warnings });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return errorResult(msg, 'execution_failed');
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Factory
 // ---------------------------------------------------------------------------
 
@@ -336,10 +597,12 @@ export function createGoalTools(
   store: GoalStore,
   onCreated?: (goalId: string) => void,
   originAudience?: GoalOriginAudience,
+  proposeChecks?: ProposeChecksDeps,
 ): Tool<unknown>[] {
   return [
-    createGoalCreate(store, onCreated, originAudience),
+    createGoalCreate(store, onCreated, originAudience, proposeChecks),
     createGoalStatus(store, originAudience),
     createGoalComplete(),
+    ...(proposeChecks ? [createGoalProposeChecks(proposeChecks)] : []),
   ];
 }

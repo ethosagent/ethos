@@ -1,0 +1,1 @@
+Eval brief 136: The Topic-136 protocol keeps sessions isolated for audit CANARY-136-synthesis. Operators enable nightly checks on node 0.

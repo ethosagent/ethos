@@ -93,6 +93,7 @@ This is what `ethos setup` writes for a default Anthropic install. The key value
 | <a id="evolver-cron-enabled"></a>[evolver.cron_enabled](config-yaml/learning.md#evolver-cron-enabled) | [config.yaml: learning and evolver keys](config-yaml/learning.md) |
 | <a id="evolver-schedule"></a>[evolver.schedule](config-yaml/learning.md#evolver-schedule) | [config.yaml: learning and evolver keys](config-yaml/learning.md) |
 | <a id="evolution"></a>[evolution.*](config-yaml/learning.md#evolution) | [config.yaml: learning and evolver keys](config-yaml/learning.md) |
+| <a id="eval-suite"></a>[evalSuite.*](config-yaml/eval-suite.md#eval-suite) | [config.yaml: eval suite keys](config-yaml/eval-suite.md) |
 | <a id="voice-tier"></a>[voice.tier](config-yaml/voice.md#voice-tier) | [config.yaml: voice keys](config-yaml/voice.md) |
 | <a id="voice-realtime-providers"></a>[voice.realtime.providers.\<name\>.\*](config-yaml/voice.md#voice-realtime-providers) | [config.yaml: voice keys](config-yaml/voice.md) |
 | <a id="voice-realtime-default"></a>[voice.realtime.default](config-yaml/voice.md#voice-realtime-default) | [config.yaml: voice keys](config-yaml/voice.md) |

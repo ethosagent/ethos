@@ -70,6 +70,8 @@ const config: Config = {
           path: 'content',
           sidebarPath: './sidebars.ts',
           editUrl: 'https://github.com/ethosagent/ethos/tree/main/docs/',
+          // Git commit date per page: shown on the page and fed to sitemap <lastmod>.
+          showLastUpdateTime: true,
         },
         blog: false,
         theme: {
@@ -78,6 +80,7 @@ const config: Config = {
         sitemap: {
           changefreq: 'weekly',
           priority: 0.5,
+          lastmod: 'date',
         },
       } satisfies Preset.Options,
     ],
@@ -87,8 +90,14 @@ const config: Config = {
   // (after Docusaurus emits HTML) so they can see the canonical content
   // tree and the final route layout simultaneously.
   //
-  //   ethos-raw-markdown  → mirrors every doc as <path>.md in the build dir
-  //   ethos-json-ld       → injects Schema.org JSON-LD per page based on kind
+  //   ethos-raw-markdown  → mirrors every doc as <route>.md in the build dir
+  //   ethos-json-ld       → injects Schema.org JSON-LD per page based on kind,
+  //                         and <link rel="alternate" type="text/markdown">
+  //
+  // static/agent.md is the hand-written briefing for coding agents; its
+  // commands and links are pinned by scripts/__tests__/agent-md.test.ts.
+  // functions/_middleware.ts is a Cloudflare Pages Function (Accept:
+  // text/markdown negotiation); Docusaurus never reads that directory.
   //
   // llms.txt + llms-full.txt are emitted by `tsx scripts/generate-llms.ts`,
   // wired as a `prebuild` script in package.json — sits under static/ so

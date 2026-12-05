@@ -1,0 +1,3045 @@
+{
+  "evalSuite.cancel": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "runId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "progress": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "cancelRequested": {
+                  "type": "boolean"
+                },
+                "completedAttempts": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "action": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "cause": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "cause",
+                        "action"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "finishedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "plannedAttempts": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "result": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "comparison": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "baselineRunId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "changed": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "paired": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "before": {
+                                        "type": "number"
+                                      },
+                                      "ci95": {
+                                        "prefixItems": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ],
+                                        "type": "array"
+                                      },
+                                      "delta": {
+                                        "type": "number"
+                                      },
+                                      "now": {
+                                        "type": "number"
+                                      },
+                                      "tasks": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "tasks",
+                                      "delta",
+                                      "ci95",
+                                      "before",
+                                      "now"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "severity": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "soft",
+                                      "hard"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "suiteId": {
+                                "type": "string"
+                              },
+                              "verdict": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "suiteId",
+                              "baselineRunId",
+                              "paired",
+                              "severity",
+                              "changed",
+                              "verdict"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "invalid": {
+                          "type": "boolean"
+                        },
+                        "run": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "alerts": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "alertId": {
+                                        "type": "string"
+                                      },
+                                      "baselineRunId": {
+                                        "type": "string"
+                                      },
+                                      "changed": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "ci95": {
+                                        "prefixItems": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ],
+                                        "type": "array"
+                                      },
+                                      "createdAt": {
+                                        "type": "number"
+                                      },
+                                      "delta": {
+                                        "type": "number"
+                                      },
+                                      "runId": {
+                                        "type": "string"
+                                      },
+                                      "severity": {
+                                        "enum": [
+                                          "soft",
+                                          "hard"
+                                        ],
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "alertId",
+                                      "runId",
+                                      "baselineRunId",
+                                      "severity",
+                                      "delta",
+                                      "ci95",
+                                      "changed",
+                                      "createdAt"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "budgetUsd": {
+                                  "type": "number"
+                                },
+                                "fingerprintKey": {
+                                  "type": "string"
+                                },
+                                "finishedAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "infraErrorRate": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "perSuite": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "attempts": {
+                                        "type": "number"
+                                      },
+                                      "ci95": {
+                                        "prefixItems": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ],
+                                        "type": "array"
+                                      },
+                                      "costMedianUsd": {
+                                        "type": "number"
+                                      },
+                                      "costPerPassUsd": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "coverage": {
+                                        "type": "number"
+                                      },
+                                      "flakyTasks": {
+                                        "type": "number"
+                                      },
+                                      "infraErrorRate": {
+                                        "type": "number"
+                                      },
+                                      "latencyP50Ms": {
+                                        "type": "number"
+                                      },
+                                      "latencyP90Ms": {
+                                        "type": "number"
+                                      },
+                                      "pass1": {
+                                        "type": "number"
+                                      },
+                                      "split": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string"
+                                      },
+                                      "suiteId": {
+                                        "type": "string"
+                                      },
+                                      "tasks": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "suiteId",
+                                      "split",
+                                      "status",
+                                      "tasks",
+                                      "pass1",
+                                      "ci95"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "plannedAttempts": {
+                                  "type": "number"
+                                },
+                                "runId": {
+                                  "type": "string"
+                                },
+                                "spentUsd": {
+                                  "type": "number"
+                                },
+                                "startedAt": {
+                                  "type": "number"
+                                },
+                                "status": {
+                                  "enum": [
+                                    "running",
+                                    "completed",
+                                    "budget_stopped",
+                                    "invalid",
+                                    "failed"
+                                  ],
+                                  "type": "string"
+                                },
+                                "trigger": {
+                                  "enum": [
+                                    "cli",
+                                    "nightly",
+                                    "weekly",
+                                    "api"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "runId",
+                                "trigger",
+                                "status",
+                                "startedAt",
+                                "finishedAt",
+                                "budgetUsd",
+                                "spentUsd",
+                                "plannedAttempts",
+                                "fingerprintKey",
+                                "infraErrorRate",
+                                "perSuite",
+                                "alerts"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "run",
+                        "invalid",
+                        "comparison"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "spec": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "attempts": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "budgetUsd": {
+                      "type": "number"
+                    },
+                    "concurrency": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "sample": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "split": {
+                      "enum": [
+                        "train",
+                        "heldout",
+                        "all"
+                      ],
+                      "type": "string"
+                    },
+                    "suites": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "suites",
+                    "split",
+                    "attempts",
+                    "budgetUsd",
+                    "concurrency",
+                    "sample"
+                  ],
+                  "type": "object"
+                },
+                "spentUsd": {
+                  "type": "number"
+                },
+                "startedAt": {
+                  "type": "number"
+                },
+                "state": {
+                  "enum": [
+                    "running",
+                    "finished",
+                    "cancelled",
+                    "error"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "runId",
+                "state",
+                "cancelRequested",
+                "spec",
+                "plannedAttempts",
+                "completedAttempts",
+                "spentUsd",
+                "startedAt",
+                "finishedAt",
+                "result",
+                "error"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "progress"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.compare": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "runA": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runB": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "runA",
+        "runB"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "runA": {
+          "type": "string"
+        },
+        "runB": {
+          "type": "string"
+        },
+        "suites": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "changed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "paired": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "before": {
+                        "type": "number"
+                      },
+                      "ci95": {
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "delta": {
+                        "type": "number"
+                      },
+                      "now": {
+                        "type": "number"
+                      },
+                      "tasks": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "tasks",
+                      "delta",
+                      "ci95",
+                      "before",
+                      "now"
+                    ],
+                    "type": "object"
+                  },
+                  "suiteId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "suiteId",
+                  "paired",
+                  "changed"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "runA",
+        "runB",
+        "suites"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.getRun": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "runId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "alerts": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "alertId": {
+                        "type": "string"
+                      },
+                      "baselineRunId": {
+                        "type": "string"
+                      },
+                      "changed": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "ci95": {
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "createdAt": {
+                        "type": "number"
+                      },
+                      "delta": {
+                        "type": "number"
+                      },
+                      "runId": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "enum": [
+                          "soft",
+                          "hard"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "alertId",
+                      "runId",
+                      "baselineRunId",
+                      "severity",
+                      "delta",
+                      "ci95",
+                      "changed",
+                      "createdAt"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "budgetUsd": {
+                  "type": "number"
+                },
+                "fingerprintKey": {
+                  "type": "string"
+                },
+                "finishedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "infraErrorRate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "perSuite": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "attempts": {
+                        "type": "number"
+                      },
+                      "ci95": {
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "costMedianUsd": {
+                        "type": "number"
+                      },
+                      "costPerPassUsd": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "coverage": {
+                        "type": "number"
+                      },
+                      "flakyTasks": {
+                        "type": "number"
+                      },
+                      "infraErrorRate": {
+                        "type": "number"
+                      },
+                      "latencyP50Ms": {
+                        "type": "number"
+                      },
+                      "latencyP90Ms": {
+                        "type": "number"
+                      },
+                      "pass1": {
+                        "type": "number"
+                      },
+                      "split": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "suiteId": {
+                        "type": "string"
+                      },
+                      "tasks": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "suiteId",
+                      "split",
+                      "status",
+                      "tasks",
+                      "pass1",
+                      "ci95"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "plannedAttempts": {
+                  "type": "number"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "spentUsd": {
+                  "type": "number"
+                },
+                "startedAt": {
+                  "type": "number"
+                },
+                "status": {
+                  "enum": [
+                    "running",
+                    "completed",
+                    "budget_stopped",
+                    "invalid",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "trigger": {
+                  "enum": [
+                    "cli",
+                    "nightly",
+                    "weekly",
+                    "api"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "runId",
+                "trigger",
+                "status",
+                "startedAt",
+                "finishedAt",
+                "budgetUsd",
+                "spentUsd",
+                "plannedAttempts",
+                "fingerprintKey",
+                "infraErrorRate",
+                "perSuite",
+                "alerts"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.list": {
+    "input": null,
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "suites": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "latest": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "ageMs": {
+                        "type": "number"
+                      },
+                      "alert": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "alertId": {
+                                "type": "string"
+                              },
+                              "baselineRunId": {
+                                "type": "string"
+                              },
+                              "changed": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "ci95": {
+                                "prefixItems": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "number"
+                                  }
+                                ],
+                                "type": "array"
+                              },
+                              "createdAt": {
+                                "type": "number"
+                              },
+                              "delta": {
+                                "type": "number"
+                              },
+                              "runId": {
+                                "type": "string"
+                              },
+                              "severity": {
+                                "enum": [
+                                  "soft",
+                                  "hard"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "alertId",
+                              "runId",
+                              "baselineRunId",
+                              "severity",
+                              "delta",
+                              "ci95",
+                              "changed",
+                              "createdAt"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "ci95": {
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "flakyTasks": {
+                        "type": "number"
+                      },
+                      "pass1": {
+                        "type": "number"
+                      },
+                      "runId": {
+                        "type": "string"
+                      },
+                      "startedAt": {
+                        "type": "number"
+                      },
+                      "tasks": {
+                        "type": "number"
+                      },
+                      "trigger": {
+                        "enum": [
+                          "cli",
+                          "nightly",
+                          "weekly",
+                          "api"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "runId",
+                      "trigger",
+                      "startedAt",
+                      "ageMs",
+                      "pass1",
+                      "ci95",
+                      "tasks",
+                      "flakyTasks",
+                      "alert"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "loadError": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "personality": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "personalityInstalled": {
+                "type": "boolean"
+              },
+              "source": {
+                "enum": [
+                  "builtin",
+                  "user"
+                ],
+                "type": "string"
+              },
+              "suiteId": {
+                "type": "string"
+              },
+              "taskCounts": {
+                "additionalProperties": false,
+                "properties": {
+                  "flaky": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "retired": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "saturated": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "flaky",
+                  "saturated",
+                  "retired"
+                ],
+                "type": "object"
+              },
+              "tasks": {
+                "additionalProperties": false,
+                "properties": {
+                  "heldout": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "train": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "train",
+                  "heldout"
+                ],
+                "type": "object"
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "suiteId",
+              "source",
+              "personality",
+              "version",
+              "tasks",
+              "personalityInstalled",
+              "loadError",
+              "latest",
+              "taskCounts"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "suites"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.progress": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "runId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "progress": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "cancelRequested": {
+                  "type": "boolean"
+                },
+                "completedAttempts": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "action": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "cause": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "cause",
+                        "action"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "finishedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "plannedAttempts": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "result": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "comparison": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "baselineRunId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "changed": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "paired": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "before": {
+                                        "type": "number"
+                                      },
+                                      "ci95": {
+                                        "prefixItems": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ],
+                                        "type": "array"
+                                      },
+                                      "delta": {
+                                        "type": "number"
+                                      },
+                                      "now": {
+                                        "type": "number"
+                                      },
+                                      "tasks": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "tasks",
+                                      "delta",
+                                      "ci95",
+                                      "before",
+                                      "now"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "severity": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "soft",
+                                      "hard"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "suiteId": {
+                                "type": "string"
+                              },
+                              "verdict": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "suiteId",
+                              "baselineRunId",
+                              "paired",
+                              "severity",
+                              "changed",
+                              "verdict"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "invalid": {
+                          "type": "boolean"
+                        },
+                        "run": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "alerts": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "alertId": {
+                                        "type": "string"
+                                      },
+                                      "baselineRunId": {
+                                        "type": "string"
+                                      },
+                                      "changed": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "ci95": {
+                                        "prefixItems": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ],
+                                        "type": "array"
+                                      },
+                                      "createdAt": {
+                                        "type": "number"
+                                      },
+                                      "delta": {
+                                        "type": "number"
+                                      },
+                                      "runId": {
+                                        "type": "string"
+                                      },
+                                      "severity": {
+                                        "enum": [
+                                          "soft",
+                                          "hard"
+                                        ],
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "alertId",
+                                      "runId",
+                                      "baselineRunId",
+                                      "severity",
+                                      "delta",
+                                      "ci95",
+                                      "changed",
+                                      "createdAt"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "budgetUsd": {
+                                  "type": "number"
+                                },
+                                "fingerprintKey": {
+                                  "type": "string"
+                                },
+                                "finishedAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "infraErrorRate": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "perSuite": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "attempts": {
+                                        "type": "number"
+                                      },
+                                      "ci95": {
+                                        "prefixItems": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ],
+                                        "type": "array"
+                                      },
+                                      "costMedianUsd": {
+                                        "type": "number"
+                                      },
+                                      "costPerPassUsd": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "coverage": {
+                                        "type": "number"
+                                      },
+                                      "flakyTasks": {
+                                        "type": "number"
+                                      },
+                                      "infraErrorRate": {
+                                        "type": "number"
+                                      },
+                                      "latencyP50Ms": {
+                                        "type": "number"
+                                      },
+                                      "latencyP90Ms": {
+                                        "type": "number"
+                                      },
+                                      "pass1": {
+                                        "type": "number"
+                                      },
+                                      "split": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string"
+                                      },
+                                      "suiteId": {
+                                        "type": "string"
+                                      },
+                                      "tasks": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "suiteId",
+                                      "split",
+                                      "status",
+                                      "tasks",
+                                      "pass1",
+                                      "ci95"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "plannedAttempts": {
+                                  "type": "number"
+                                },
+                                "runId": {
+                                  "type": "string"
+                                },
+                                "spentUsd": {
+                                  "type": "number"
+                                },
+                                "startedAt": {
+                                  "type": "number"
+                                },
+                                "status": {
+                                  "enum": [
+                                    "running",
+                                    "completed",
+                                    "budget_stopped",
+                                    "invalid",
+                                    "failed"
+                                  ],
+                                  "type": "string"
+                                },
+                                "trigger": {
+                                  "enum": [
+                                    "cli",
+                                    "nightly",
+                                    "weekly",
+                                    "api"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "runId",
+                                "trigger",
+                                "status",
+                                "startedAt",
+                                "finishedAt",
+                                "budgetUsd",
+                                "spentUsd",
+                                "plannedAttempts",
+                                "fingerprintKey",
+                                "infraErrorRate",
+                                "perSuite",
+                                "alerts"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "run",
+                        "invalid",
+                        "comparison"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "spec": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "attempts": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "budgetUsd": {
+                      "type": "number"
+                    },
+                    "concurrency": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "sample": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "split": {
+                      "enum": [
+                        "train",
+                        "heldout",
+                        "all"
+                      ],
+                      "type": "string"
+                    },
+                    "suites": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "suites",
+                    "split",
+                    "attempts",
+                    "budgetUsd",
+                    "concurrency",
+                    "sample"
+                  ],
+                  "type": "object"
+                },
+                "spentUsd": {
+                  "type": "number"
+                },
+                "startedAt": {
+                  "type": "number"
+                },
+                "state": {
+                  "enum": [
+                    "running",
+                    "finished",
+                    "cancelled",
+                    "error"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "runId",
+                "state",
+                "cancelRequested",
+                "spec",
+                "plannedAttempts",
+                "completedAttempts",
+                "spentUsd",
+                "startedAt",
+                "finishedAt",
+                "result",
+                "error"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "progress"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.runState": {
+    "input": null,
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "cancelRequested": {
+                  "type": "boolean"
+                },
+                "completedAttempts": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "action": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "cause": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "cause",
+                        "action"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "finishedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "plannedAttempts": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "result": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "comparison": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "baselineRunId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "changed": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "paired": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "before": {
+                                        "type": "number"
+                                      },
+                                      "ci95": {
+                                        "prefixItems": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ],
+                                        "type": "array"
+                                      },
+                                      "delta": {
+                                        "type": "number"
+                                      },
+                                      "now": {
+                                        "type": "number"
+                                      },
+                                      "tasks": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "tasks",
+                                      "delta",
+                                      "ci95",
+                                      "before",
+                                      "now"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "severity": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "soft",
+                                      "hard"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "suiteId": {
+                                "type": "string"
+                              },
+                              "verdict": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "suiteId",
+                              "baselineRunId",
+                              "paired",
+                              "severity",
+                              "changed",
+                              "verdict"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "invalid": {
+                          "type": "boolean"
+                        },
+                        "run": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "alerts": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "alertId": {
+                                        "type": "string"
+                                      },
+                                      "baselineRunId": {
+                                        "type": "string"
+                                      },
+                                      "changed": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "ci95": {
+                                        "prefixItems": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ],
+                                        "type": "array"
+                                      },
+                                      "createdAt": {
+                                        "type": "number"
+                                      },
+                                      "delta": {
+                                        "type": "number"
+                                      },
+                                      "runId": {
+                                        "type": "string"
+                                      },
+                                      "severity": {
+                                        "enum": [
+                                          "soft",
+                                          "hard"
+                                        ],
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "alertId",
+                                      "runId",
+                                      "baselineRunId",
+                                      "severity",
+                                      "delta",
+                                      "ci95",
+                                      "changed",
+                                      "createdAt"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "budgetUsd": {
+                                  "type": "number"
+                                },
+                                "fingerprintKey": {
+                                  "type": "string"
+                                },
+                                "finishedAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "infraErrorRate": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "perSuite": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "attempts": {
+                                        "type": "number"
+                                      },
+                                      "ci95": {
+                                        "prefixItems": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ],
+                                        "type": "array"
+                                      },
+                                      "costMedianUsd": {
+                                        "type": "number"
+                                      },
+                                      "costPerPassUsd": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "coverage": {
+                                        "type": "number"
+                                      },
+                                      "flakyTasks": {
+                                        "type": "number"
+                                      },
+                                      "infraErrorRate": {
+                                        "type": "number"
+                                      },
+                                      "latencyP50Ms": {
+                                        "type": "number"
+                                      },
+                                      "latencyP90Ms": {
+                                        "type": "number"
+                                      },
+                                      "pass1": {
+                                        "type": "number"
+                                      },
+                                      "split": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string"
+                                      },
+                                      "suiteId": {
+                                        "type": "string"
+                                      },
+                                      "tasks": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "suiteId",
+                                      "split",
+                                      "status",
+                                      "tasks",
+                                      "pass1",
+                                      "ci95"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "plannedAttempts": {
+                                  "type": "number"
+                                },
+                                "runId": {
+                                  "type": "string"
+                                },
+                                "spentUsd": {
+                                  "type": "number"
+                                },
+                                "startedAt": {
+                                  "type": "number"
+                                },
+                                "status": {
+                                  "enum": [
+                                    "running",
+                                    "completed",
+                                    "budget_stopped",
+                                    "invalid",
+                                    "failed"
+                                  ],
+                                  "type": "string"
+                                },
+                                "trigger": {
+                                  "enum": [
+                                    "cli",
+                                    "nightly",
+                                    "weekly",
+                                    "api"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "runId",
+                                "trigger",
+                                "status",
+                                "startedAt",
+                                "finishedAt",
+                                "budgetUsd",
+                                "spentUsd",
+                                "plannedAttempts",
+                                "fingerprintKey",
+                                "infraErrorRate",
+                                "perSuite",
+                                "alerts"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "run",
+                        "invalid",
+                        "comparison"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "spec": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "attempts": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "budgetUsd": {
+                      "type": "number"
+                    },
+                    "concurrency": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "sample": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "split": {
+                      "enum": [
+                        "train",
+                        "heldout",
+                        "all"
+                      ],
+                      "type": "string"
+                    },
+                    "suites": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "suites",
+                    "split",
+                    "attempts",
+                    "budgetUsd",
+                    "concurrency",
+                    "sample"
+                  ],
+                  "type": "object"
+                },
+                "spentUsd": {
+                  "type": "number"
+                },
+                "startedAt": {
+                  "type": "number"
+                },
+                "state": {
+                  "enum": [
+                    "running",
+                    "finished",
+                    "cancelled",
+                    "error"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "runId",
+                "state",
+                "cancelRequested",
+                "spec",
+                "plannedAttempts",
+                "completedAttempts",
+                "spentUsd",
+                "startedAt",
+                "finishedAt",
+                "result",
+                "error"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "defaults": {
+          "additionalProperties": false,
+          "properties": {
+            "attempts": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "budgetUsd": {
+              "type": "number"
+            },
+            "concurrency": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "maxConcurrency": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "sampleSeed": {
+              "type": "string"
+            },
+            "split": {
+              "enum": [
+                "train",
+                "heldout",
+                "all"
+              ],
+              "type": "string"
+            },
+            "suites": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "suites",
+            "split",
+            "attempts",
+            "budgetUsd",
+            "concurrency",
+            "maxConcurrency",
+            "sampleSeed"
+          ],
+          "type": "object"
+        },
+        "docker": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "available": {
+              "type": "boolean"
+            },
+            "cause": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "available",
+            "cause",
+            "action"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "defaults",
+        "docker",
+        "active"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.start": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "attempts": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "budgetUsd": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "concurrency": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "sample": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "split": {
+          "enum": [
+            "train",
+            "heldout",
+            "all"
+          ],
+          "type": "string"
+        },
+        "suites": {
+          "anyOf": [
+            {
+              "const": "all",
+              "type": "string"
+            },
+            {
+              "items": {
+                "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          ]
+        }
+      },
+      "required": [
+        "suites",
+        "split"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.task": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "budget": {
+              "additionalProperties": false,
+              "properties": {
+                "maxCostUsd": {
+                  "type": "number"
+                },
+                "maxToolCalls": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maxCostUsd",
+                "maxToolCalls"
+              ],
+              "type": "object"
+            },
+            "category": {
+              "type": "string"
+            },
+            "difficulty": {
+              "enum": [
+                "easy",
+                "medium",
+                "hard"
+              ],
+              "type": "string"
+            },
+            "env": {
+              "additionalProperties": false,
+              "properties": {
+                "cpu": {
+                  "type": "number"
+                },
+                "digest": {
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "memoryMb": {
+                  "type": "number"
+                },
+                "network": {
+                  "enum": [
+                    "none",
+                    "bridge"
+                  ],
+                  "type": "string"
+                },
+                "timeoutSec": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "image",
+                "digest",
+                "network",
+                "memoryMb",
+                "cpu",
+                "timeoutSec"
+              ],
+              "type": "object"
+            },
+            "fixtureFiles": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "fixtureTruncated": {
+              "type": "boolean"
+            },
+            "grader": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "timeoutSec": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "timeoutSec"
+              ],
+              "type": "object"
+            },
+            "hasSolution": {
+              "type": "boolean"
+            },
+            "outcomes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "outcome": {
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "infra_error",
+                      "budget_stopped"
+                    ],
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runId",
+                  "outcome"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "sourceKind": {
+              "enum": [
+                "authored",
+                "templated",
+                "mined",
+                "public"
+              ],
+              "type": "string"
+            },
+            "split": {
+              "const": "train",
+              "type": "string"
+            },
+            "suiteId": {
+              "type": "string"
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "turns": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "taskId",
+            "suiteId",
+            "category",
+            "difficulty",
+            "sourceKind",
+            "outcomes",
+            "split",
+            "prompt",
+            "turns",
+            "env",
+            "budget",
+            "grader",
+            "fixtureFiles",
+            "fixtureTruncated",
+            "hasSolution"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "category": {
+              "type": "string"
+            },
+            "difficulty": {
+              "enum": [
+                "easy",
+                "medium",
+                "hard"
+              ],
+              "type": "string"
+            },
+            "outcomes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "outcome": {
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "infra_error",
+                      "budget_stopped"
+                    ],
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runId",
+                  "outcome"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "sourceKind": {
+              "enum": [
+                "authored",
+                "templated",
+                "mined",
+                "public"
+              ],
+              "type": "string"
+            },
+            "split": {
+              "const": "heldout",
+              "type": "string"
+            },
+            "suiteId": {
+              "type": "string"
+            },
+            "taskId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "taskId",
+            "suiteId",
+            "category",
+            "difficulty",
+            "sourceKind",
+            "outcomes",
+            "split"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "route": {}
+  },
+  "evalSuite.tasks": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "search": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "split": {
+          "enum": [
+            "train",
+            "heldout"
+          ],
+          "type": "string"
+        },
+        "suiteId": {
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "suiteId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "counts": {
+          "additionalProperties": false,
+          "properties": {
+            "heldout": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "train": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "train",
+            "heldout"
+          ],
+          "type": "object"
+        },
+        "suiteId": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "category": {
+                    "type": "string"
+                  },
+                  "difficulty": {
+                    "enum": [
+                      "easy",
+                      "medium",
+                      "hard"
+                    ],
+                    "type": "string"
+                  },
+                  "graderKind": {
+                    "type": "string"
+                  },
+                  "outcomes": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "outcome": {
+                          "enum": [
+                            "pass",
+                            "fail",
+                            "infra_error",
+                            "budget_stopped"
+                          ],
+                          "type": "string"
+                        },
+                        "runId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "outcome"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "sourceKind": {
+                    "enum": [
+                      "authored",
+                      "templated",
+                      "mined",
+                      "public"
+                    ],
+                    "type": "string"
+                  },
+                  "split": {
+                    "const": "train",
+                    "type": "string"
+                  },
+                  "suiteId": {
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "suiteId",
+                  "category",
+                  "difficulty",
+                  "sourceKind",
+                  "outcomes",
+                  "split",
+                  "graderKind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "category": {
+                    "type": "string"
+                  },
+                  "difficulty": {
+                    "enum": [
+                      "easy",
+                      "medium",
+                      "hard"
+                    ],
+                    "type": "string"
+                  },
+                  "outcomes": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "outcome": {
+                          "enum": [
+                            "pass",
+                            "fail",
+                            "infra_error",
+                            "budget_stopped"
+                          ],
+                          "type": "string"
+                        },
+                        "runId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "outcome"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "sourceKind": {
+                    "enum": [
+                      "authored",
+                      "templated",
+                      "mined",
+                      "public"
+                    ],
+                    "type": "string"
+                  },
+                  "split": {
+                    "const": "heldout",
+                    "type": "string"
+                  },
+                  "suiteId": {
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "suiteId",
+                  "category",
+                  "difficulty",
+                  "sourceKind",
+                  "outcomes",
+                  "split"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "suiteId",
+        "counts",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.trend": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "last": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "suiteId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "suiteId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "latestAlert": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "alertId": {
+                  "type": "string"
+                },
+                "baselineRunId": {
+                  "type": "string"
+                },
+                "changed": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "ci95": {
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "createdAt": {
+                  "type": "number"
+                },
+                "delta": {
+                  "type": "number"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "severity": {
+                  "enum": [
+                    "soft",
+                    "hard"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "alertId",
+                "runId",
+                "baselineRunId",
+                "severity",
+                "delta",
+                "ci95",
+                "changed",
+                "createdAt"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "alert": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "alertId": {
+                        "type": "string"
+                      },
+                      "baselineRunId": {
+                        "type": "string"
+                      },
+                      "changed": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "ci95": {
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "createdAt": {
+                        "type": "number"
+                      },
+                      "delta": {
+                        "type": "number"
+                      },
+                      "runId": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "enum": [
+                          "soft",
+                          "hard"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "alertId",
+                      "runId",
+                      "baselineRunId",
+                      "severity",
+                      "delta",
+                      "ci95",
+                      "changed",
+                      "createdAt"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "changed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "ci95": {
+                "anyOf": [
+                  {
+                    "prefixItems": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fingerprintKey": {
+                "type": "string"
+              },
+              "flakyTasks": {
+                "type": "number"
+              },
+              "pass1": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "runId": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "number"
+              },
+              "status": {
+                "enum": [
+                  "running",
+                  "completed",
+                  "budget_stopped",
+                  "invalid",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "tasks": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "trigger": {
+                "enum": [
+                  "cli",
+                  "nightly",
+                  "weekly",
+                  "api"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "runId",
+              "trigger",
+              "startedAt",
+              "status",
+              "pass1",
+              "ci95",
+              "tasks",
+              "flakyTasks",
+              "fingerprintKey",
+              "changed",
+              "alert"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "suiteId": {
+          "type": "string"
+        },
+        "taskCounts": {
+          "additionalProperties": false,
+          "properties": {
+            "flaky": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "retired": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "saturated": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "flaky",
+            "saturated",
+            "retired"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "suiteId",
+        "runs",
+        "latestAlert",
+        "taskCounts"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  }
+}

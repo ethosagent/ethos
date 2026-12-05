@@ -27,7 +27,7 @@ Layer names are archcheck's.
 - `packages/wiring` composition root (`createAgentLoop`, backup, locks) → `wiring`
 - `packages/storage-fs`, `packages/safety/*` Storage impls, safety-* → `security-kernel`
 - `packages/config`, `packages/web-contracts`, `packages/sqlite` (`vendored` shim)
-- `extensions/llm-*`, `memory-*`, `tools-*`, `execution-*` providers, backends, toolsets → `extensions`
+- `extensions/llm-*`, `memory-*`, `tools-*`, `execution-*`, `goal-*` providers, backends, toolsets → `extensions`
 - `extensions/platform-*` + `extensions/gateway` channel adapters; gateway owns dedup, ledger, spool
 - SQLite stores: `session-sqlite`, `job-store`, `delivery-ledger`, `inbound-spool`, `notify-queue`
 - `extensions/personalities` registry + built-ins

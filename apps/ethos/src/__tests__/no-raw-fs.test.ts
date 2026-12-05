@@ -27,6 +27,8 @@
 //   extensions/session-sqlite/   @ethosagent/sqlite opens raw paths. WAL, FTS5, and
 //   extensions/memory-vector/    atomic transactions don't fit a generic Storage
 //   extensions/job-store/         interface without losing ACID guarantees.
+//   extensions/eval-store/          (eval-store mkdirSyncs the same way as the other SQLite
+//   extensions/delivery-ledger/     stores.)
 //   extensions/delivery-ledger/   (job-store, delivery-ledger, session-cards, call-log
 //   extensions/session-cards/     and notify-queue also mkdirSync the db's parent dir.
 //   extensions/call-log/          delivery-ledger's atomic redelivery claim is a
@@ -326,6 +328,7 @@ const ALLOWED_PREFIXES = [
   'extensions/memory-vector/',
   'extensions/job-store/',
   'extensions/delivery-ledger/',
+  'extensions/eval-store/',
   'extensions/session-cards/',
   'extensions/call-log/',
   'extensions/notify-queue/',
@@ -356,7 +359,7 @@ const ALLOWED_FILES = new Set([
   'extensions/gateway/src/transcode.ts',
   'extensions/gateway/src/channel-digest-lock.ts',
   'extensions/skills/src/env-resolver.ts',
-  'extensions/execution-docker/src/index.ts',
+  'extensions/execution-docker/src/mount-vet.ts',
   'extensions/execution-pi/src/worktree.ts',
   'extensions/execution-pi/src/availability.ts',
   'extensions/execution-coding-agents/src/worktree.ts',

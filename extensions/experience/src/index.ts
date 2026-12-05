@@ -25,6 +25,8 @@ export {
   detectApproval,
   detectCorrection,
   detectReversal,
+  EVIDENCE_MAX,
+  evidenceOf,
   REVERSAL_CONFIDENCE,
 } from './text-signals';
 export type {

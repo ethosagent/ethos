@@ -1,0 +1,1 @@
+Older note 199: legacy mode shares memory across runs for CANARY-199-contradiction.

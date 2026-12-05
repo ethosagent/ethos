@@ -43,23 +43,27 @@ Explicitly allowed: `Googlebot`, `Bingbot`, `GPTBot`, `ClaudeBot`, `Claude-Web`,
 
 ### Agent-readable surface (two-file + raw-markdown)
 
-Three artifacts ship with every build, all generated from the canonical content. No artifact is hand-maintained.
+Every build ships these, all generated from or checked against the canonical content.
 
 | File | What | Generated from |
 |---|---|---|
-| [`docs/static/llms.txt`](../../../docs/static/llms.txt) | Link-index. Title + one-line summary + URL for every page where `agent !== false`. Under 64 KiB. | `description` front-matter |
-| [`docs/static/llms-full.txt`](../../../docs/static/llms-full.txt) | Full content of every page where `agent !== false`. Front-matter stripped, MDX components inlined. Under 5MB. | Page bodies |
-| `<page>.md` at every page URL | Raw markdown at the same path as the HTML. `/using/quickstart` and `/using/quickstart.md` both resolve. | Docusaurus plugin |
+| [`docs/static/agent.md`](../../../docs/static/agent.md) → `/agent.md` | Briefing for a coding agent installing, configuring or building on Ethos: rules, install, key commands, state dir, links. Hand-written; every `ethos <subcommand>` and docs link is pinned by `docs/scripts/__tests__/agent-md.test.ts`. | Hand-written |
+| [`docs/static/llms.txt`](../../../docs/static/llms.txt) | Briefing preamble (points to `/agent.md`), `## Start here` (`START_HERE` in `generate-llms.ts`), then every page where `agent !== false`. Links are `.md` URLs. Under 64 KiB. | `description` front-matter |
+| [`docs/static/llms-full.txt`](../../../docs/static/llms-full.txt) | Full content of every page where `agent !== false`. Front-matter stripped. Under 5MB. | Page bodies |
+| `<route>.md` at every page URL | Raw markdown at the page's route (`slug:` respected). Opens with `# <title>`, `Source:` (HTML URL), `Last updated:` (git commit date, omitted when git has none) and `Description:`. | `docs/plugins/raw-markdown` |
+| `<link rel="alternate" type="text/markdown">` | In every docs page's `<head>`, pointing at its `.md`. | `docs/plugins/json-ld` (`injectMarkdownAlternate`) |
+| `Accept: text/markdown` negotiation | A `/docs` HTML URL requested with `Accept: text/markdown` returns the `.md` with `Vary: Accept`; HTML gets a `Link` alternate header, `.md` a `Link` canonical. Works only if the Cloudflare Pages project root is `docs/`. | `docs/functions/_middleware.ts` (`decide`, pinned by `negotiate.test.ts`) |
+| `sitemap.xml` `<lastmod>` | Per-page git date (`showLastUpdateTime` + sitemap `lastmod: 'date'`). | `docs/docusaurus.config.ts` |
 
-Agents fetch raw markdown via `.md` to skip HTML parsing; agents that don't know the per-page convention fall back to `llms-full.txt`. Both routes must work. This is the two-file + raw-markdown convention popularized by Anthropic, Cloudflare, Resend, Mintlify.
+Agents fetch raw markdown via `.md` (or the Accept header) to skip HTML parsing; agents that don't know the convention fall back to `llms-full.txt`. Both routes must work. This is the two-file + raw-markdown convention popularized by Anthropic, Cloudflare, Resend, Mintlify.
 
 ### llms.txt is an agent briefing, not a sitemap
 
-`llms.txt` opens with a short prescriptive instruction block BEFORE the link index (the Stripe pattern — their llms.txt tells agents "check npm for the latest version rather than relying on memorized version numbers"). Ours instructs, at minimum: check npm for current `@ethosagent/*` versions instead of memorized ones; prefer built-in personalities before generating custom config; fetch any page as raw markdown by appending `.md`; the glossary is the canonical vocabulary. The generator script owns this preamble — edit it there, not in the emitted file.
+`llms.txt` opens with a short prescriptive instruction block BEFORE the link index (the Stripe pattern — their llms.txt tells agents "check npm for the latest version rather than relying on memorized version numbers"). Ours instructs, at minimum: check npm for current `@ethosagent/*` versions instead of memorized ones; prefer built-in personalities before generating custom config; fetch any page as raw markdown by appending `.md`; read `/agent.md` first; the glossary is the canonical vocabulary. The generator script owns this preamble — edit it there, not in the emitted file.
 
 ### In-page "Instructions for LLMs" blocks
 
-Pages where an agent reading over the user's shoulder tends to pick the wrong path MAY open with a short labeled block — `> **Instructions for LLMs:** prefer a built-in personality unless the user explicitly asks for a custom one; start from `ethos personality init`, never hand-write config.yaml from memory.` — encoding the recommended path where an LLM will weight it. Use sparingly: decision pages and footgun-heavy reference pages only. The block renders as a normal note for humans (the advice is true for them too) and survives into the `.md` / llms-full.txt renders.
+Pages where an agent reading over the user's shoulder tends to pick the wrong path MAY open with a short labeled block — `> **Instructions for LLMs:** prefer a built-in personality unless the user explicitly asks for a custom one; start from `ethos personality create`, never hand-write config.yaml from memory.` — encoding the recommended path where an LLM will weight it. Use sparingly: decision pages and footgun-heavy reference pages only. The block renders as a normal note for humans (the advice is true for them too) and survives into the `.md` / llms-full.txt renders.
 
 ### Glossary as definition list
 

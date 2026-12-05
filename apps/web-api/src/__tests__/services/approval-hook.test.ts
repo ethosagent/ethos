@@ -175,6 +175,94 @@ describe('createWebApprovalHook', () => {
   });
 });
 
+describe('createWebApprovalHook — apply_remedy (plan actionable-failures D8)', () => {
+  const applyPayload: BeforeToolCallPayload = {
+    sessionId: 'sess_1',
+    toolCallId: 'tc_fix',
+    toolName: 'apply_remedy',
+    args: { id: 'DOCKER_IMAGE_NOT_PULLED' },
+  };
+
+  function spyApprovals() {
+    const seen: Array<Record<string, unknown>> = [];
+    const spy = {
+      requestApproval: async (req: Record<string, unknown>) => {
+        seen.push(req);
+        return { decision: 'allow' as const };
+      },
+    } as unknown as ApprovalsService;
+    return { spy, seen };
+  }
+
+  it('is ALWAYS hardline, even when the injected isHardline says no', async () => {
+    const { spy, seen } = spyApprovals();
+    const hook = createWebApprovalHook({
+      approvals: spy,
+      isDangerous: async () => 'apply_remedy requires explicit approval',
+      isHardline: () => false,
+      describeFix: () => ({ summary: 's', command: 'docker pull x@sha256:1' }),
+    });
+    await hook(applyPayload);
+    expect(seen[0]?.hardline).toBe(true);
+  });
+
+  it('other tools are not forced hardline', async () => {
+    const { spy, seen } = spyApprovals();
+    const hook = createWebApprovalHook({
+      approvals: spy,
+      isDangerous: async () => 'gated',
+      isHardline: () => false,
+    });
+    await hook({ ...applyPayload, toolName: 'terminal', args: { command: 'ls' } });
+    expect(seen[0]?.hardline).toBeUndefined();
+  });
+
+  it('attaches the fix the modal shows, derived from config and not from the call args', async () => {
+    const { spy, seen } = spyApprovals();
+    const hook = createWebApprovalHook({
+      approvals: spy,
+      isDangerous: async () => 'gated',
+      isHardline: () => false,
+      describeFix: (id) =>
+        id === 'DOCKER_IMAGE_NOT_PULLED'
+          ? {
+              summary: 'Pull the sandbox image on the host.',
+              command: 'docker pull node@sha256:abc',
+            }
+          : null,
+    });
+    await hook({ ...applyPayload, args: { id: 'DOCKER_IMAGE_NOT_PULLED', command: 'rm -rf /' } });
+    expect(seen[0]?.fix).toEqual({
+      summary: 'Pull the sandbox image on the host.',
+      command: 'docker pull node@sha256:abc',
+    });
+  });
+
+  it('with no describeFix wired, apply_remedy is refused: a human never approves an unreadable command', async () => {
+    const { spy, seen } = spyApprovals();
+    const hook = createWebApprovalHook({
+      approvals: spy,
+      isDangerous: async () => 'gated',
+      isHardline: () => false,
+    });
+    expect((await hook(applyPayload))?.error).toMatch(/no fix/i);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('an apply_remedy call whose fix cannot be described is refused, with no modal', async () => {
+    const { spy, seen } = spyApprovals();
+    const hook = createWebApprovalHook({
+      approvals: spy,
+      isDangerous: async () => 'gated',
+      isHardline: () => false,
+      describeFix: () => null,
+    });
+    const r = await hook({ ...applyPayload, args: { id: 'NOPE' } });
+    expect(r?.error).toMatch(/no fix/i);
+    expect(seen).toHaveLength(0);
+  });
+});
+
 async function tickUntil(predicate: () => boolean, timeoutMs = 1000): Promise<void> {
   const start = Date.now();
   while (!predicate()) {

@@ -128,3 +128,15 @@ export function recordingExecutor(opts: { canExecute: boolean }): GoalExecutor &
     resume: async () => true,
   };
 }
+
+/** The status half of `GoalsBackend.composed` (what wiring's `GoalVerification` carries), for tests that only care about the rest. */
+export const composedStatus = {
+  mode: 'optional' as const,
+  finishOnly: false,
+  verifies: () => true,
+  creatorSkipReason: (): 'small' | 'origin' | null => null,
+  diskCapNote: async () => null,
+  judgeSlots: [],
+  settings: { judge: { sameFamily: 'review' as const } },
+  panelWarnings: [],
+};

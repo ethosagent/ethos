@@ -242,9 +242,9 @@ describe('GoalRunner phase b — convergence/retry loop', () => {
 
     const events = store.getEvents(goal.id);
     expect(events.some((e) => e.eventType === 'run_start')).toBe(true);
-    const attemptStart = events.find((e) => e.eventType === 'attempt_start');
-    expect(attemptStart).toBeDefined();
-    expect(attemptStart?.payload.attemptN).toBe(2);
+    const starts = events.filter((e) => e.eventType === 'attempt_start');
+    // Every attempt opens with attempt_start, the first included.
+    expect(starts.map((e) => e.payload.attemptN)).toEqual([1, 2]);
   });
 
   it('exhausts after maxAttempts when the output never satisfies the check', async () => {
@@ -383,7 +383,7 @@ describe('GoalRunner phase c — multi-attempt event completeness', () => {
   // Guards SSE/journey-graph replay coherence for multi-attempt runs: the SSE route
   // replays goal_events in seq order, so a consumer (e.g. ExecutionGraph) must see a
   // coherent ordered trace — attempt-1 work, then rejection, then the attempt-2 boundary,
-  // then done. No attempt_start before complete_rejected; no done before attempt_start.
+  // then done. No attempt_start(2) before complete_rejected; no done before attempt_start.
   it('persists a coherent ordered multi-attempt event trace', async () => {
     const goal = makeGoalWithSpec(store, checkOnlySpec);
     const runner = new GoalRunner({
@@ -409,13 +409,14 @@ describe('GoalRunner phase c — multi-attempt event completeness', () => {
     expect(types[0]).toBe('run_start');
     expect(types[types.length - 1]).toBe('done');
 
-    // Exactly one run_start and one attempt_start (attempt 1 = run_start, attempt 2 = attempt_start).
+    // One run_start, and one attempt_start per attempt (attempt 1 included).
     expect(types.filter((t) => t === 'run_start')).toHaveLength(1);
-    expect(types.filter((t) => t === 'attempt_start')).toHaveLength(1);
+    expect(types.filter((t) => t === 'attempt_start')).toHaveLength(2);
+    expect(types.indexOf('attempt_start')).toBeLessThan(types.indexOf('complete_rejected'));
 
     // The rejection of attempt 1 precedes the start of attempt 2.
     const rejectedIdx = types.indexOf('complete_rejected');
-    const attemptStartIdx = types.indexOf('attempt_start');
+    const attemptStartIdx = types.lastIndexOf('attempt_start');
     const doneIdx = types.indexOf('done');
     expect(rejectedIdx).toBeGreaterThanOrEqual(0);
     expect(attemptStartIdx).toBeGreaterThan(rejectedIdx);
@@ -430,7 +431,7 @@ describe('GoalRunner phase c — multi-attempt event completeness', () => {
     expect(toolEndIdx).toBeLessThan(rejectedIdx);
 
     // The attempt_start payload identifies attempt 2 with the conventional session key.
-    const attemptStart = events.find((e) => e.eventType === 'attempt_start');
+    const attemptStart = events.filter((e) => e.eventType === 'attempt_start').at(-1);
     expect(attemptStart?.payload.attemptN).toBe(2);
     expect(attemptStart?.payload.sessionKey).toBe(`goal:${goal.id}:attempt-2`);
   });

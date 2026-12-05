@@ -86,6 +86,8 @@ import {
   createProjectContextInjector,
   createSessionStore,
   declaredWorkdirProjectContext,
+  describeRemedyFix,
+  diagnoseRuntime,
   IdentityMap,
   OtlpPollLoop,
   resolveMcpExportScope,
@@ -165,6 +167,7 @@ import {
   type ServeLoopOptions,
   serveLoopFields,
 } from './serve-loop';
+import { startRuntimePreflight } from './serve-preflight';
 import { listRegisteredTeams, locateWebDist } from './serve-util';
 import type { BuildServeWebApiOptions, ServeVoiceConfig } from './serve-web-api';
 
@@ -299,6 +302,9 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
               goals: lateGoals,
               web: created,
               tools: lazyToolRegistry,
+              describeRemedyFix: (id) =>
+                describeRemedyFix(id, agentConfig.execution?.docker?.image),
+              runtimeDiagnosis: (deps) => (id) => diagnoseRuntime(id, deps),
               dangerPredicate: (loop) =>
                 buildServeDangerPredicate(
                   loop,
@@ -556,6 +562,8 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // where the probe degrades to `backend_unresolved` rather than testing one this process invented.
   let executionBackends: import('@ethosagent/types').ExecutionBackendRegistry | undefined;
   let sandbox: import('@ethosagent/wiring').SandboxRuntime | undefined;
+  // `diagnose`'s probes and resolution: startup preflight and `execution.health` run on them. Undefined on the team-coordinator path.
+  let runtimeDiagnosisDeps: import('@ethosagent/wiring').DiagnoseRuntimeDeps | undefined;
   // Releases the main loop's runtime (F06) — `cleanup` calls it last, after the
   // web API that borrowed the loop has been disposed.
   let disposeLoop: (() => Promise<void>) | undefined;
@@ -857,6 +865,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     refreshLoopPersonalities = result.refreshPersonalities;
     skillsInjector = result.skillsInjector;
     ({ executionBackends, sandbox } = result);
+    runtimeDiagnosisDeps = result.runtimeDiagnosisDeps;
     disposeLoop = result.dispose;
   } else if (teamFlag) {
     // Chat UX: `ethos serve --team <name>` → run as the team's coordinator.
@@ -938,6 +947,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     refreshLoopPersonalities = result.refreshPersonalities;
     skillsInjector = result.skillsInjector;
     ({ executionBackends, sandbox } = result);
+    runtimeDiagnosisDeps = result.runtimeDiagnosisDeps;
     disposeLoop = result.dispose;
   }
   let titleFn: ((systemPrompt: string, userMessage: string) => Promise<string>) | undefined;
@@ -1450,6 +1460,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     refreshLoopPersonalities,
     skillsInjector,
     executionBackends,
+    runtimeDiagnosisDeps,
     sandbox,
     skillsCatalogDir,
     sttProviders,
@@ -1509,6 +1520,17 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // may have walked forward on EADDRINUSE.
   const exposureNotice = formatNonLoopbackNotice(webHost, port, config.webBaseUrl);
   if (exposureNotice) console.warn(exposureNotice);
+  // Plan actionable-failures §4.9: say what the first docker turn would trip on (an unpulled image,
+  // a stopped daemon) with the command that fixes it. Not awaited and never fatal: the server is
+  // already listening, and the probes carry their own timeouts.
+  let preflightClosed = false;
+  void startRuntimePreflight({
+    deps: runtimeDiagnosisDeps,
+    personalityIds: personalities.list().map((p) => p.id),
+    postureFor: (id) => executionPostureFor(id),
+    isClosed: () => preflightClosed,
+    write: (line) => console.warn(line),
+  });
   webShutdown = () => closeWebLanes(created).then(() => closeListener(server));
   // F06 — run by `cleanup` once the listener is down. It also takes down the
   // team loops the web API built.
@@ -1563,6 +1585,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // caller awaits that same one (the shape `boot.ts` already uses).
   let shuttingDown: Promise<void> | undefined;
   const cleanup = async (): Promise<void> => {
+    preflightClosed = true;
     shuttingDown ??= (async () => {
       if (stopWatchdog) stopWatchdog();
       // Deny + audit any suspended approval FIRST, before the awaits below —
@@ -2105,6 +2128,7 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     refreshLoopPersonalities,
     skillsInjector,
     executionBackends,
+    runtimeDiagnosisDeps,
     sandbox,
     skillsCatalogDir,
     sttProviders,
@@ -2129,6 +2153,8 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
   } = opts;
   return createWebApi({
     dataDir: dir,
+    // Recorded in a web-started eval run's fingerprint, as `ethos eval suite run` records it (D13).
+    ethosVersion: buildVersionInfo().version,
     funnelTracker: getFunnelTracker(),
     attachmentCache,
     sessionStore: session,
@@ -2155,11 +2181,9 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     amendments,
     identityMap,
     agentLoop: loop,
-    // The same registry the agent loop loaded above is reused so mtime
-    // hot-reloads of personality files reach both surfaces in one tick.
+    // The loop's own registry, so mtime hot-reloads of personality files reach both surfaces.
     personalities,
-    // Loop-registry refresh — chat/completions await it before a turn so a
-    // hot-dropped/edited personality resolves without a restart.
+    // Loop-registry refresh: chat/completions await it so a hot-edited personality resolves.
     ...(refreshLoopPersonalities ? { refreshPersonalities: refreshLoopPersonalities } : {}),
     // Renderer-capability seam for `personalities.renderers` — the loop's own
     // SkillsInjector, so the derivation reuses one scanner + mtime cache.
@@ -2168,6 +2192,10 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     // through this registry (`resolve()` memoises), so `Test connection` tests
     // the object remote commands run on; `sandbox` is the loop's live runtime, borrowed.
     ...(executionBackends ? { executionBackends } : {}),
+    // `execution.health` (the chat runtime-health strip): the same checks `diagnose` runs.
+    ...(runtimeDiagnosisDeps
+      ? { runtimeDiagnosis: (id: string) => diagnoseRuntime(id, runtimeDiagnosisDeps) }
+      : {}),
     ...(sandbox ? { sandbox } : {}),
     // Lane 6 (D5) — model-fit seam for the `personalities.characterSheet`
     // RPC: the SAME wiring assembler the CLI `personality show` calls, so the
@@ -2261,6 +2289,8 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
       model: config.model,
       provider: config.provider,
     },
+    // `apply_remedy`'s modal text, from the config the loop's fixer runs from.
+    describeRemedyFix: (id) => describeRemedyFix(id, config.execution?.docker?.image),
     // The approval modal's danger check — built by the same function the
     // onboarding boot uses (`buildServeDangerPredicate`).
     dangerPredicate: buildServeDangerPredicate(

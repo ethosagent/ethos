@@ -15,6 +15,7 @@ import { buildChannels, createChannelsCollector } from './builders/channels';
 import { buildBackgroundConfig, buildCronConfig } from './builders/cron-background';
 import { buildDesktop, DESKTOP_LINE } from './builders/desktop';
 import { buildWeeklyDigest } from './builders/digest';
+import { buildEvalSuiteConfig, collectEvalSuiteLine } from './builders/eval-suite';
 import { buildEvolutionConfig } from './builders/evolution';
 import { buildExecutionConfig, takeExecutionLine } from './builders/execution';
 import { buildExperienceConfig, experienceNotices } from './builders/experience';
@@ -30,6 +31,7 @@ import {
   IDLE_WATCHER_LINE,
   resolvePauseLifecycleHttp,
 } from './builders/gateway';
+import { buildGoalsConfig, consumeGoalVerifierLine } from './builders/goal-verifier';
 import { buildLearningReplayConfig } from './builders/learning';
 import {
   buildMemoryApprovalConfig,
@@ -977,6 +979,8 @@ export function parseConfigYaml(src: string): EthosConfig {
       kv['goals.allowCheckCommands'] = parseConfigScalar(gcc[1]);
       continue;
     }
+    // goals.verifier.<key>: <value> (builders/goal-verifier.ts)
+    if (consumeGoalVerifierLine(line, kv)) continue;
     // security.trusted_github_orgs: <org,list>
     // `(.*)` — not `(.+)` — on purpose: an empty value is a meaningful
     // configuration ("trust no org"), distinct from the key being absent.
@@ -1015,6 +1019,7 @@ export function parseConfigYaml(src: string): EthosConfig {
       kv[`learningReplay.${lrp[1]}`] = parseConfigScalar(lrp[2]);
       continue;
     }
+    if (collectEvalSuiteLine(line, kv)) continue;
     // evolution.<field>, evolution.heldout.<field>, experience.<field>: <value>
     const ev = line.match(/^(evolution|experience)\.(\w+(?:\.\w+)?):\s*(.+)$/);
     if (ev) {
@@ -1757,10 +1762,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     admin:
       kv['admin.enabled'] !== undefined ? { enabled: kv['admin.enabled'] === 'true' } : undefined,
     a2a: buildA2aConfig(kv),
-    goals:
-      kv['goals.allowCheckCommands'] !== undefined
-        ? { allowCheckCommands: kv['goals.allowCheckCommands'] === 'true' }
-        : undefined,
+    goals: buildGoalsConfig(kv),
     // `!== undefined` — not truthiness: an empty value must survive as `[]`
     // (trust no org) instead of collapsing back to the shipped default.
     security:
@@ -1796,6 +1798,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     channelDigest: buildChannelDigestConfig(kv),
     learningReplay: buildLearningReplayConfig(kv),
     evolution: buildEvolutionConfig(kv),
+    evalSuite: buildEvalSuiteConfig(kv),
     experience: buildExperienceConfig(kv),
     toolLoop: buildToolLoop(toolLoopKv),
     mcp: mcpResult.mcp,

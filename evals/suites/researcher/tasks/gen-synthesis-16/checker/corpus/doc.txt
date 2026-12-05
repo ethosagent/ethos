@@ -1,0 +1,1 @@
+Eval brief 140: The Topic-140 protocol keeps sessions isolated for audit CANARY-140-synthesis. Operators enable nightly checks on node 4.

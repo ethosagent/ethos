@@ -15,7 +15,9 @@
   "dependencies": {
     "@ethosagent/batch-runner": "workspace:*",
     "@ethosagent/core": "workspace:*",
+    "@ethosagent/safety-groundtruth": "workspace:*",
     "@ethosagent/safety-redact": "workspace:*",
+    "@ethosagent/sandbox-docker": "workspace:*",
     "@ethosagent/storage-fs": "workspace:*",
     "@ethosagent/types": "workspace:*",
     "yaml": "2.9.0",

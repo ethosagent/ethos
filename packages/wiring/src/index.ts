@@ -10,7 +10,6 @@ import {
   tagProviderEntry,
 } from '@ethosagent/core';
 import type { CronScheduler } from '@ethosagent/cron';
-import type { GoalRunner } from '@ethosagent/goal-runner';
 import type { TrustPolicy } from '@ethosagent/kanban-store';
 import { AuthRotatingProvider } from '@ethosagent/llm-anthropic';
 import type { PluginLoader } from '@ethosagent/plugin-loader';
@@ -23,7 +22,6 @@ import type {
   ExecutionBackendConfig,
   ExecutionBackendRegistry,
   ExecutionPosture,
-  GoalStore,
   LLMProvider,
   Logger,
   ModelProfile,
@@ -33,7 +31,10 @@ import type {
   Storage,
   UsageGate,
 } from '@ethosagent/types';
+import type { LoopGoals } from './goal-verification-loop';
 
+export { platformOfAdapterId } from '@ethosagent/gateway';
+export * from './goal-verifier-exports';
 export * from './initiative-exports';
 export type { WiringContext } from './types';
 
@@ -151,11 +152,13 @@ export interface WiringProviderConfig {
   serverCompactionTriggerTokens?: number;
 }
 
-export interface WiringConfig {
+export interface WiringConfig extends Pick<EthosConfig, 'evalSuite'> {
   /** Laptop tool nodes (mapped from EthosConfig.nodes; plan laptop-tool-node D18). */
   nodes?: { enabled?: boolean };
   /** World model (mapped from EthosConfig.world; plan world-model 4.6). Off unless `enabled`. */
   world?: EthosConfig['world'];
+  /** `EthosConfig.goals` (`goals.verifier.*`), read once by `createGoalVerification`; mode off composes none. */
+  goals?: EthosConfig['goals'];
   provider: string;
   model: string;
   apiKey: string;
@@ -202,7 +205,7 @@ export interface WiringConfig {
     /** `execution.trustedExecutionPlugins` — `guardedExecutionRegistry` (execution-trust-gate.ts). */
     trustedExecutionPlugins?: string[];
     /** `image` — the digest-pinned sandbox image (`execution.docker.image`). */
-    docker?: { cpu?: number; diskMb?: number; image?: string };
+    docker?: { cpu?: number; diskMb?: number; image?: string; memoryMb?: number };
     ssh?: NonNullable<ExecutionBackendConfig['ssh']>;
   };
   /** `execution.sandbox.*` + `execution.remote` (plan 08); env values stay `${secrets:}` refs. */
@@ -654,6 +657,14 @@ export interface CreateAgentLoopOptions extends JobAffinityOptions {
    * for every other caller.
    */
   callCaptureNativeDir?: string;
+  /**
+   * Offer `apply_remedy` (plan actionable-failures §4.8). Opt-in: set ONLY by hosts whose web approval
+   * hook shows the exact command and forces hardline (`ethos serve`, the desktop serve). Unset
+   * (CLI/TUI, gateway bots, cron, MCP/ACP, eval rigs, embedders) -> the tool is not registered at all,
+   * so no surface that cannot show the command is ever asked to approve it. Pinned by
+   * __tests__/apply-remedy-wiring.test.ts.
+   */
+  remedyApply?: boolean;
   /** Surface label surfaced to tools/hooks as `AgentLoop.options.platform`.
    *  Pure metadata — no behavioral branches keyed on it. */
   profile?: WiringProfile;
@@ -1682,6 +1693,11 @@ export interface CreateAgentLoopResult extends InitiativeResult {
   /** The exec route a personality's terminal/code tools resolve in THIS build, and exactly those
    *  tools; sandbox evaluation gates both (`applySandboxEval`, variant-sandbox.ts). */
   execRouted: ExecRouted;
+  /**
+   * What `diagnose` runs on: this build's `resolveTurn` and docker probes. `ethos serve` feeds it to
+   * `runtimePreflight` at startup and to `execution.health`, so every surface runs the same checks.
+   */
+  runtimeDiagnosisDeps: import('./runtime-diagnostics').DiagnoseRuntimeDeps;
   /** The McpManager instance from tool composition. Pass to createWebApi so
    *  re-auth via the web UI hits the live manager and updates the tool registry. */
   mcpManager: McpManager;
@@ -1763,7 +1779,7 @@ export interface CreateAgentLoopResult extends InitiativeResult {
    *  runner that executes goals from it, paired in buildAgentLoop. Hosts forward
    *  the pair to web-api's GoalsService as is, so no surface opens a second
    *  store or runs a loop-less runner. Borrowers do not dispose it. */
-  goals: { store: GoalStore; executor: GoalRunner };
+  goals: LoopGoals;
   /** The host-side memory surfaces (editor, Timeline, restore, approve queue)
    *  for THIS loop's configured backend — built in buildAgentLoop from the same
    *  `config` its memory registry resolves, so a web edit lands where the agent
@@ -2011,30 +2027,33 @@ async function assembleAgentLoop(
   // Plugin sandbox providers exist only now: build, trust-check and probe the configured ones.
   await infra.sandboxRuntime.primeConfigured();
 
-  // Resolve LLM AFTER plugin loading so plugin-contributed providers are
-  // available for config-level selection.
-
-  const llm = await createLLMFromRegistry(
-    infra.llmProviders,
-    config,
-    log,
-    infra.activePerson.plugins,
-    // Lane 0 — startup consults the probe cache (D3); command paths that must
-    // show fresh numbers set probeWindowRefresh to force a live probe (D16).
-    {
-      storage: wiringCtx.storage,
-      dataDir: wiringCtx.dataDir,
-      ...(opts.probeWindowRefresh === true ? { forceRefresh: true } : {}),
-    },
-    // D17 — every chain failover lands in observability.db as `llm.failover`.
-    opts.observability,
-  );
+  // Resolve LLM AFTER plugin loading so plugin-contributed providers are available for config-level selection.
+  // D17: every chain failover lands in observability.db as `llm.failover`.
+  const makeLLM = (cfg: WiringConfig, probe: WindowProbeContext) =>
+    createLLMFromRegistry(
+      infra.llmProviders,
+      cfg,
+      log,
+      infra.activePerson.plugins,
+      probe,
+      opts.observability,
+    );
+  // Lane 0: startup uses the probe cache (D3); probeWindowRefresh forces a live probe (D16).
+  const { storage, dataDir } = wiringCtx;
+  const llm = await makeLLM(config, {
+    storage,
+    dataDir,
+    ...(opts.probeWindowRefresh === true ? { forceRefresh: true } : {}),
+  });
+  // A judge candidate is ONE `modelRegistry` alias on the same registry and plugin trust gate as `llm`.
+  const llmForConfig = (narrowed: WiringConfig) => makeLLM(narrowed, { storage, dataDir });
 
   // -------------------------------------------------------------------------
   // Final assembly: memory, vision, improvement fork, safety, AgentLoop.
   // -------------------------------------------------------------------------
 
   return buildAgentLoop(wiringCtx, config, opts, {
+    llmForConfig,
     infra,
     toolsResult,
     pluginsResult,
@@ -2227,6 +2246,7 @@ export {
   notPermittedRefusal,
 } from './approval-seams';
 export {
+  ALWAYS_HUMAN_TOOLS,
   APPROVAL_SURFACE_ALWAYS_ASK,
   approvalRequiredReason,
   type CreateDangerPredicateOptions,

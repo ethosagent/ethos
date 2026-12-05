@@ -1,7 +1,9 @@
 import type { ExecutionPostureWire } from '@ethosagent/web-contracts';
-import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Select, Spin, Tooltip, Typography } from 'antd';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Alert, App as AntApp, Button, Select, Spin, Switch, Tooltip, Typography } from 'antd';
 import { useState } from 'react';
+import { configKeys } from '../../features/config/api/keys';
+import { usePersonalityList } from '../../features/personalities/api/queries';
 import {
   DEFAULT_OVERRIDE,
   edgeState,
@@ -11,6 +13,11 @@ import {
   postureColorVar,
   postureWhy,
 } from '../../lib/execution-posture';
+import {
+  switchOffNotice,
+  togglePersonalityInVerifierList,
+  verifierSwitchView,
+} from '../../pages/settings/lib/verifier-form';
 import { rpc } from '../../rpc';
 import { SandboxProviderSelect } from './SandboxProviderSelect';
 
@@ -205,6 +212,71 @@ function ContainerizedNote() {
   );
 }
 
+// "Verify this personality's goals": adds or removes this id in `goals.verifier.personalities`. It reads the
+// current list fresh, then writes the whole list back through `rpc.config.update`, the one config writer (the
+// Settings page Save never touches this key). An empty list means every personality; switching one off from "everyone" lists the rest (FROZEN_LIST_NOTICE).
+function VerifierSwitch({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const { notification } = AntApp.useApp();
+  const config = useQuery({ queryKey: configKeys.all(), queryFn: () => rpc.config.get() });
+  const personalities = usePersonalityList();
+  const allIds = (personalities.data?.items ?? []).map((p) => p.id);
+  const save = useMutation({
+    mutationFn: async (on: boolean) => {
+      // Fresh read: another tab may have changed the list since this one rendered.
+      const current = (await rpc.config.get()).goalVerifier.personalities;
+      const next = togglePersonalityInVerifierList(current, id, on, allIds);
+      if (next === null)
+        throw new Error('Set the verifier mode to off to stop verifying every goal.');
+      await rpc.config.update({ goalVerifier: { personalities: next } });
+      return switchOffNotice(current, on);
+    },
+    onSuccess: (notice) => {
+      if (notice)
+        notification.info({
+          message: 'Only the listed personalities are verified',
+          description: notice,
+        });
+      return qc.invalidateQueries({ queryKey: configKeys.all() });
+    },
+    onError: (err) =>
+      notification.error({
+        message: 'Save failed',
+        description: err instanceof Error ? err.message : String(err),
+      }),
+  });
+  if (!config.data) return null;
+  const { checked, lastOne, note } = verifierSwitchView({
+    list: config.data.goalVerifier.personalities,
+    id,
+    allIds,
+    mode: config.data.goalVerifier.mode,
+  });
+  return (
+    <section aria-label="Goal verification" style={{ marginTop: 24 }}>
+      <Typography.Text strong style={{ fontSize: 12, letterSpacing: '0.04em' }}>
+        GOAL VERIFICATION
+      </Typography.Text>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 8 }}>
+        <Switch
+          aria-label="Verify this personality's goals"
+          checked={checked}
+          disabled={lastOne}
+          loading={save.isPending}
+          onChange={(on) => save.mutate(on)}
+        />
+        <Typography.Text>Verify this personality's goals</Typography.Text>
+      </div>
+      <Typography.Paragraph
+        type="secondary"
+        style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}
+      >
+        {note}
+      </Typography.Paragraph>
+    </section>
+  );
+}
+
 export function ExecutionTab({ id }: { id: string }) {
   const { data, isLoading } = useQuery({
     queryKey: ['personalities', 'characterSheet', id],
@@ -288,6 +360,8 @@ export function ExecutionTab({ id }: { id: string }) {
       </Typography.Paragraph>
 
       <SandboxProviderSelect id={id} />
+
+      <VerifierSwitch id={id} />
 
       <BoundaryBlock posture={posture} />
     </div>

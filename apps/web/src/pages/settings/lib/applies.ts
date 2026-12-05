@@ -194,6 +194,29 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   'modelCatalog.enabled': 'gateway-restart',
   'modelCatalog.ttlHours': 'gateway-restart',
   'modelCatalog.url': 'gateway-restart',
+  // `evalSuite.*`: `seedAllSystemJobs` (packages/wiring/src/system-jobs.ts) reconciles the nightly and
+  // weekly jobs from config once per process start (`void seedAllSystemJobs(...)` in
+  // apps/ethos/src/commands/gateway.ts, serve.ts and boot.ts). Nothing re-reads it while one runs, so
+  // the safe claim stands for every key, the alert destination included.
+  'evalSuite.suites': 'gateway-restart',
+  'evalSuite.maxConcurrency': 'gateway-restart',
+  'evalSuite.nightly.enabled': 'gateway-restart',
+  'evalSuite.nightly.cron': 'gateway-restart',
+  'evalSuite.nightly.samplePerPersonality': 'gateway-restart',
+  'evalSuite.nightly.budgetUsd': 'gateway-restart',
+  'evalSuite.weekly.enabled': 'gateway-restart',
+  'evalSuite.weekly.cron': 'gateway-restart',
+  'evalSuite.weekly.attempts': 'gateway-restart',
+  'evalSuite.weekly.budgetUsd': 'gateway-restart',
+  'evalSuite.public.swebenchVerified.enabled': 'gateway-restart',
+  'evalSuite.public.swebenchVerified.cron': 'gateway-restart',
+  'evalSuite.public.swebenchVerified.budgetUsd': 'gateway-restart',
+  'evalSuite.public.swebenchVerified.registry': 'gateway-restart',
+  'evalSuite.public.swebenchVerified.graderWorkers': 'gateway-restart',
+  'evalSuite.alert.origin.platform': 'gateway-restart',
+  'evalSuite.alert.origin.chatId': 'gateway-restart',
+  'evalSuite.alert.origin.botKey': 'gateway-restart',
+  'evalSuite.alert.onClean': 'gateway-restart',
   // 'live' = no restart: the value is re-read at the next call or run, not by an in-flight one (the enum
   // has no "next run" level; this is the closest). Read paths: `ethos serve` re-reads config.yaml on every
   // `evolution.*` RPC (`readSettings`, apps/web-api/src/lib/evolution-service.ts) and `ethos harness`
@@ -277,6 +300,29 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   // live — talk-mode reads it from `config.get` per call (apps/web/src/pages/Chat.tsx)
   voiceSpeechMinMs: 'live',
   // live — talk-mode reads it from `config.get` per call (apps/web/src/pages/Chat.tsx)
+  // `goals.verifier.*`: the verifier (sandbox, judge panel, approvers) is composed once per loop when the server
+  // starts (`createGoalVerification`, packages/wiring/src/goal-verification.ts), so each key waits for a restart.
+  // `evidenceRetentionDays` alone is read again per use: the prune dialog takes its default from `config.get`
+  // and `ethos goals evidence prune` calls `resolveGoalVerifier` when the command starts.
+  'goalVerifier.mode': 'gateway-restart',
+  'goalVerifier.smallGoalUsd': 'gateway-restart',
+  'goalVerifier.skipOrigins': 'gateway-restart',
+  'goalVerifier.autoApprove': 'gateway-restart',
+  'goalVerifier.image': 'gateway-restart',
+  'goalVerifier.images': 'gateway-restart',
+  'goalVerifier.memoryMb': 'gateway-restart',
+  'goalVerifier.diskMb': 'gateway-restart',
+  'goalVerifier.maxVerifySec': 'gateway-restart',
+  'goalVerifier.judge.models': 'gateway-restart',
+  'goalVerifier.judge.sameFamily': 'gateway-restart',
+  'goalVerifier.families': 'gateway-restart',
+  'goalVerifier.channelApprovers': 'gateway-restart',
+  'goalVerifier.limits.listingBytes': 'gateway-restart',
+  'goalVerifier.limits.fileBytes': 'gateway-restart',
+  'goalVerifier.limits.utilityTimeoutSec': 'gateway-restart',
+  'goalVerifier.limits.preludeTimeoutSec': 'gateway-restart',
+  'goalVerifier.limits.cpTimeoutSec': 'gateway-restart',
+  'goalVerifier.evidenceRetentionDays': 'live',
   voiceSpeechThreshold: 'live',
   voiceSttCommand: 'gateway-restart',
   voiceSttTimeoutMs: 'gateway-restart',

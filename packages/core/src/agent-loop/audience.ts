@@ -58,6 +58,10 @@ export const SHARED_AUDIENCE_EXCLUDED_TOOLS: readonly string[] = [
   'session_list_by_date',
   'get_session_events',
   'get_observability',
+  // Relays ssh `user@host`, host mount paths and docker stderr to the room.
+  'diagnose',
+  // Applies a host fix (a docker pull) on a human's say-so; a group chat is not that human.
+  'apply_remedy',
   // Team memory (D4(a)): a group chat's members are not the team.
   'team_memory_read',
   'team_memory_write',

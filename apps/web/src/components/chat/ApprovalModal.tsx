@@ -113,8 +113,15 @@ export function ApprovalModal({ request }: ApprovalModalProps) {
     }
   };
 
-  const args = revealHiddenChars(formatArgs(request.args));
-  const reasonText = request.reason ? revealHiddenChars(request.reason) : null;
+  // `apply_remedy` (plan actionable-failures §4.8): titled "Fix", with the server-derived summary and
+  // the exact command in place of the raw args (`{ id }` tells a human nothing).
+  const fix = request.toolName === 'apply_remedy' ? request.fix : undefined;
+  const args = revealHiddenChars(fix ? fix.command : formatArgs(request.args));
+  const reasonText = fix
+    ? revealHiddenChars(fix.summary)
+    : request.reason
+      ? revealHiddenChars(request.reason)
+      : null;
   const hidden = args.hidden + (reasonText?.hidden ?? 0);
 
   return (
@@ -131,7 +138,13 @@ export function ApprovalModal({ request }: ApprovalModalProps) {
           ?
         </span>
         <h2 id="approval-modal-title" className="approval-modal-title">
-          <code>{request.toolName}</code> wants to run
+          {fix ? (
+            'Fix'
+          ) : (
+            <>
+              <code>{request.toolName}</code> wants to run
+            </>
+          )}
         </h2>
       </header>
 

@@ -7,6 +7,7 @@ import type { NetworkPolicy } from '@ethosagent/safety-network';
 import type { ToolResult } from '@ethosagent/types';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import type { A11yRef } from './a11y';
+import { chromiumLaunchArgs } from './launch-options';
 import { installRouteGuard } from './session-route';
 
 const MAX_CONSOLE_LOGS = 200;
@@ -735,16 +736,12 @@ interface LaunchedBackend {
 
 async function launchBackend(launch: SessionLaunchOptions): Promise<LaunchedBackend> {
   const chromium = await getChromium();
-  const noSandbox = process.env.ETHOS_BROWSER_NO_SANDBOX === '1';
-  if (noSandbox) {
+  const args = chromiumLaunchArgs();
+  if (args.includes('--no-sandbox')) {
     process.stderr.write(
       '[ethos] WARNING: browser sandbox disabled via ETHOS_BROWSER_NO_SANDBOX=1 — only use in trusted environments without userns support\n',
     );
   }
-  const args = [
-    ...(noSandbox ? ['--no-sandbox', '--disable-setuid-sandbox'] : []),
-    '--disable-gpu',
-  ];
   const headless = launch.headless ?? true;
 
   if (launch.profile) {

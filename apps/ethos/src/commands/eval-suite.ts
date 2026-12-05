@@ -1,0 +1,576 @@
+// plan 02 F5 (D20): `ethos eval suite list|run`, `ethos eval trend` and
+// `ethos eval compare`, plus the Eval line `ethos status` and the weekly digest
+// print (D16). Pinned by `__tests__/eval-suite-cli.test.ts`.
+//
+// U14: a CLI run is scored and recorded by `runEvalSuite` (trigger `cli`, so
+// `analyzeRun` writes nothing for it, R17), then compared here against each
+// suite's last valid weekly run with `previewRegression`, the same D11 rule as
+// `analyzeRun` over a reader with no writer. It exits 1 on a would-be alert and
+// writes no alert row, no task status, and delivers nothing.
+
+import { type EthosConfig, ethosDir, resolveEvalSuite } from '@ethosagent/config';
+import { EthosError } from '@ethosagent/types';
+import {
+  AD_HOC_SAMPLE_SEED,
+  adHocSuiteSpec,
+  compareRuns,
+  type EvalScheduledRun,
+  type EvalSuiteListing,
+  type EvalSuiteProgress,
+  type EvalSuiteReader,
+  emptyTrendView,
+  evalTrend,
+  latestScheduledRun,
+  listEvalSuites,
+  openEvalReader,
+  previewRunRegression,
+  type RegressionPreview,
+  type RunComparison,
+  type RunEvalSuiteDeps,
+  type RunSpec,
+  type RunSummary,
+  regressionVerdict,
+  renderRunMarkdown,
+  runAgeMs,
+  runEvalSuite,
+  runIsInvalid,
+  withEvalReader,
+} from '@ethosagent/wiring';
+import { buildVersionInfo } from '../version-info';
+import { getStorage } from '../wiring';
+
+/** The `--sample` draw's seed: wiring's `AD_HOC_SAMPLE_SEED`, shared with the web `evalSuite.start`. */
+export const CLI_SAMPLE_SEED = AD_HOC_SAMPLE_SEED;
+
+const DEFAULT_TREND_RUNS = 10;
+
+/** The reads these commands make (wiring's `EvalSuiteReader`, shared with the web RPCs). Never a writer. */
+export type EvalCliReader = EvalSuiteReader;
+
+export interface EvalSuiteCliDeps {
+  runEvalSuite(
+    config: EthosConfig,
+    spec: RunSpec,
+    deps: RunEvalSuiteDeps & { ethosVersion: string },
+  ): Promise<RunSummary>;
+  /** `null` when `evals.db` does not exist yet: a read never creates it. */
+  openReader(): Promise<EvalCliReader | null>;
+  listSuites(): Promise<EvalSuiteListing[]>;
+  ethosVersion(): string;
+  /** stdout. */
+  write(text: string): void;
+  now(): number;
+}
+
+function openDefaultReader(): Promise<EvalCliReader | null> {
+  return openEvalReader(ethosDir(), getStorage());
+}
+
+export const defaultEvalSuiteCliDeps: EvalSuiteCliDeps = {
+  runEvalSuite: (config, spec, deps) => runEvalSuite(config, spec, deps),
+  openReader: openDefaultReader,
+  listSuites: listEvalSuites,
+  ethosVersion: () => buildVersionInfo().version,
+  write: (text) => {
+    process.stdout.write(text);
+  },
+  now: Date.now,
+};
+
+// ---------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------
+
+function pct(x: number): string {
+  return `${(x * 100).toFixed(1)}%`;
+}
+
+function ciText(ci: readonly [number, number]): string {
+  return `${(ci[0] * 100).toFixed(1)}–${pct(ci[1])}`;
+}
+
+/** Points with a true minus sign, as the alert channel text writes them. */
+function signedPts(x: number): string {
+  return `${x < 0 ? '−' : '+'}${Math.abs(x * 100).toFixed(1)}`;
+}
+
+function ageText(ms: number): string {
+  const min = Math.floor(Math.max(0, ms) / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min}m ago`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+function usage(cause: string, action: string): EthosError {
+  return new EthosError({ code: 'INVALID_INPUT', cause, action });
+}
+
+// ---------------------------------------------------------------------------
+// ethos eval suite run
+// ---------------------------------------------------------------------------
+
+const RUN_USAGE =
+  'Usage: ethos eval suite run <suite…|all> [--split train|heldout|all] [--sample N] [--attempts K] [--budget USD] [--concurrency N] [--model ID] [--tier fast|deep] [--keep-homes] [--json] (all = evalSuite.suites; --keep-homes keeps train homes only)';
+
+function positiveInt(flag: string, value: string | undefined, help = RUN_USAGE): number {
+  const n = Number(value);
+  if (value === undefined || !Number.isInteger(n) || n < 1) {
+    throw usage(`${flag} must be a positive integer (got: ${value ?? 'nothing'})`, help);
+  }
+  return n;
+}
+
+/**
+ * D20 flags → a `RunSpec` with trigger `cli`, built by wiring's `adHocSuiteSpec`
+ * (the web `evalSuite.start` builds its spec there too). `--keep-homes` and
+ * `--json` are read by the caller.
+ */
+export function parseSuiteRunArgs(args: readonly string[], config: EthosConfig): RunSpec {
+  const named: string[] = [];
+  let split: RunSpec['split'] | undefined;
+  let sample: number | undefined;
+  let attempts: number | undefined;
+  let budgetUsd: number | undefined;
+  let concurrency: number | undefined;
+  let modelOverride: string | undefined;
+  let tierOverride: RunSpec['tierOverride'];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
+    const value = (): string | undefined => {
+      i += 1;
+      return args[i];
+    };
+    if (arg === '--json' || arg === '--keep-homes') continue;
+    if (arg === '--split') {
+      const v = value();
+      if (v !== 'train' && v !== 'heldout' && v !== 'all') {
+        throw usage(`--split must be train, heldout or all (got: ${v ?? 'nothing'})`, RUN_USAGE);
+      }
+      split = v;
+    } else if (arg === '--sample') {
+      sample = positiveInt('--sample', value());
+    } else if (arg === '--attempts') {
+      attempts = positiveInt('--attempts', value());
+    } else if (arg === '--concurrency') {
+      concurrency = positiveInt('--concurrency', value());
+    } else if (arg === '--budget') {
+      const v = value();
+      const n = Number(v);
+      if (v === undefined || !Number.isFinite(n) || n <= 0) {
+        throw usage(
+          `--budget must be a positive number of USD (got: ${v ?? 'nothing'})`,
+          RUN_USAGE,
+        );
+      }
+      budgetUsd = n;
+    } else if (arg === '--model') {
+      const v = value();
+      if (v === undefined || v.length === 0 || v.startsWith('-')) {
+        throw usage('--model requires a model id', RUN_USAGE);
+      }
+      modelOverride = v;
+    } else if (arg === '--tier') {
+      const v = value();
+      if (v !== 'fast' && v !== 'deep') {
+        throw usage(`--tier must be fast or deep (got: ${v ?? 'nothing'})`, RUN_USAGE);
+      }
+      tierOverride = v;
+    } else if (arg.startsWith('-')) {
+      throw usage(`Unknown option: ${arg}`, RUN_USAGE);
+    } else {
+      named.push(arg);
+    }
+  }
+  if (named.length === 0) {
+    throw usage('ethos eval suite run requires a suite id or all', RUN_USAGE);
+  }
+  // U19: `all` = the suites the scheduled runs cover (`evalSuite.suites`), never mixed with names.
+  if (named.includes('all') && named.some((n) => n !== 'all')) {
+    throw usage(
+      `mixing all with named suites (${named.filter((n) => n !== 'all').join(', ')})`,
+      `pass either all or suite names. ${RUN_USAGE}`,
+    );
+  }
+  return adHocSuiteSpec(config, {
+    suites: named.includes('all') ? 'all' : named,
+    ...(split !== undefined ? { split } : {}),
+    ...(sample !== undefined ? { sample } : {}),
+    ...(attempts !== undefined ? { attempts } : {}),
+    ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+    ...(concurrency !== undefined ? { concurrency } : {}),
+    ...(modelOverride !== undefined ? { modelOverride } : {}),
+    ...(tierOverride !== undefined ? { tierOverride } : {}),
+    trigger: 'cli',
+  });
+}
+
+/** A paired diff as two lines: both pass rates over the shared tasks, then Δ with its 95% CI. */
+function pairedLines(paired: RunComparison['paired']): [string, string] {
+  const { before, now, tasks, delta, ci95 } = paired;
+  return [
+    `${pct(before)} → ${pct(now)} on ${tasks} shared tasks`,
+    `  Δ ${signedPts(delta)} pts [${signedPts(ci95[0])}, ${signedPts(ci95[1])}]`,
+  ];
+}
+
+/** U14 text: the comparison lines for one suite. */
+function comparisonLines(p: RegressionPreview): string[] {
+  if (p.paired === null) return [`${p.suiteId}: ${regressionVerdict(p)}`];
+  const [rates, delta] = pairedLines(p.paired);
+  const lines = [
+    `${p.suiteId}: vs weekly baseline: ${rates}`,
+    `${delta}  → ${regressionVerdict(p)}`,
+  ];
+  if (p.severity !== null && p.changed.length > 0) lines.push(`  changed: ${p.changed.join(', ')}`);
+  return lines;
+}
+
+async function suiteRun(
+  args: readonly string[],
+  config: EthosConfig,
+  json: boolean,
+  deps: EvalSuiteCliDeps,
+): Promise<number> {
+  const spec = parseSuiteRunArgs(args, config);
+  const keepHomes = args.includes('--keep-homes');
+  if (keepHomes && spec.split !== 'train') {
+    // U17: the wiring disposes held-out homes regardless (runEvalSuiteWith's prepareHome).
+    process.stderr.write(
+      'Note: --keep-homes keeps train homes only; held-out homes are still deleted (D8).\n',
+    );
+  }
+  if (!json) {
+    process.stderr.write(
+      `Running ${spec.suites.join(', ')} (split ${spec.split}, ${spec.attempts} attempt${spec.attempts === 1 ? '' : 's'}, budget $${spec.budgetUsd})\n`,
+    );
+    if (spec.sample) {
+      process.stderr.write(
+        `Sample: ${spec.sample.perPersonality} per personality, seed ${spec.sample.seed}\n`,
+      );
+    }
+  }
+  const onProgress = json
+    ? undefined
+    : (p: EvalSuiteProgress) => {
+        process.stderr.write(`\r  ${p.completedAttempts}/${p.plannedAttempts} attempts`);
+      };
+  const summary = await deps.runEvalSuite(config, spec, {
+    ethosVersion: deps.ethosVersion(),
+    ...(keepHomes ? { keepHomes: true } : {}),
+    ...(onProgress ? { onProgress } : {}),
+  });
+  if (onProgress) process.stderr.write('\n');
+
+  const comparison = await previewRunRegression(deps.openReader, summary.runId);
+  const wouldAlert = comparison.some((p) => p.severity !== null);
+  const exitCode = runIsInvalid(summary) ? 2 : wouldAlert ? 1 : 0;
+
+  if (json) {
+    deps.write(
+      `${JSON.stringify({
+        // U20: an invalid run's numbers cannot be trusted; a would-be alert is reported in `wouldAlert`.
+        ok: exitCode !== 2,
+        mode: 'suite-run',
+        runId: summary.runId,
+        status: summary.status,
+        spentUsd: summary.spentUsd,
+        infraErrorRate: summary.infraErrorRate,
+        sampleSeed: spec.sample?.seed ?? null,
+        perSuite: summary.perSuite,
+        comparison,
+        wouldAlert,
+        exitCode,
+      })}\n`,
+    );
+    return exitCode;
+  }
+  // A cli run never raises an alert row (R17), so the report's alert list is empty.
+  const lines = [renderRunMarkdown(summary, [])];
+  if (spec.sample) lines.push(`Sample seed: ${spec.sample.seed}\n`);
+  const suites = [...new Set(summary.perSuite.map((s) => s.suiteId))];
+  for (const suiteId of suites) {
+    const p = comparison.find((c) => c.suiteId === suiteId);
+    // previewRegression skips an invalid suite: its numbers are not compared.
+    lines.push(
+      p === undefined
+        ? `${suiteId}: invalid, not compared\n`
+        : `${comparisonLines(p).join('\n')}\n`,
+    );
+  }
+  if (exitCode === 2) lines.push('The run is invalid (infra errors over 5% or low coverage).\n');
+  deps.write(lines.join('\n'));
+  return exitCode;
+}
+
+// ---------------------------------------------------------------------------
+// ethos eval suite list
+// ---------------------------------------------------------------------------
+
+async function suiteList(
+  args: readonly string[],
+  json: boolean,
+  deps: EvalSuiteCliDeps,
+): Promise<number> {
+  const extra = args.find((a) => a !== '--json');
+  if (extra !== undefined) {
+    throw usage(`Unknown argument: ${extra}`, 'Usage: ethos eval suite list [--json]');
+  }
+  const suites = await deps.listSuites();
+  if (json) {
+    deps.write(`${JSON.stringify({ ok: true, mode: 'suite-list', suites })}\n`);
+    return 0;
+  }
+  if (suites.length === 0) {
+    deps.write('No eval suites found (evals/suites or ~/.ethos/evals/suites).\n');
+    return 0;
+  }
+  const rows = suites.map((s) => [
+    s.suiteId,
+    s.personality ?? '-',
+    `${s.tasks.train} train · ${s.tasks.heldout} held-out`,
+    s.loadError !== undefined
+      ? `does not load: ${s.loadError}`
+      : s.personalityInstalled
+        ? 'installed'
+        : 'not installed',
+    s.source,
+  ]);
+  const header = ['SUITE', 'PERSONALITY', 'TASKS', 'PERSONALITY STATE', 'SOURCE'];
+  const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? '').length)));
+  const line = (cells: string[]) =>
+    cells
+      .map((cell, i) => (i === cells.length - 1 ? cell : cell.padEnd(widths[i] ?? 0)))
+      .join('  ');
+  deps.write(`${[line(header), ...rows.map(line)].join('\n')}\n`);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// ethos eval trend
+// ---------------------------------------------------------------------------
+
+const TREND_USAGE = 'Usage: ethos eval trend <suite> [--last N] [--json]';
+
+async function trend(
+  args: readonly string[],
+  json: boolean,
+  deps: EvalSuiteCliDeps,
+): Promise<number> {
+  let suiteId: string | undefined;
+  let last = DEFAULT_TREND_RUNS;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
+    if (arg === '--json') continue;
+    if (arg === '--last') {
+      i += 1;
+      last = positiveInt('--last', args[i], TREND_USAGE);
+    } else if (arg.startsWith('-')) {
+      throw usage(`Unknown option: ${arg}`, TREND_USAGE);
+    } else if (suiteId === undefined) {
+      suiteId = arg;
+    } else {
+      throw usage('ethos eval trend takes one suite id', TREND_USAGE);
+    }
+  }
+  if (suiteId === undefined) throw usage('ethos eval trend requires a suite id', TREND_USAGE);
+
+  // The same view `evalSuite.trend` serves (plan 02 G1), so both show the same numbers.
+  const view = await withEvalReader(
+    deps.openReader,
+    (reader) => evalTrend(reader, suiteId, last),
+    () => emptyTrendView(suiteId),
+  );
+  const { runs, latestAlert } = view;
+  if (json) {
+    deps.write(`${JSON.stringify({ ok: true, mode: 'trend', ...view })}\n`);
+    return 0;
+  }
+  if (runs.length === 0) {
+    deps.write(`${suiteId}: no valid runs yet\n`);
+    return 0;
+  }
+  const lines = [
+    `${suiteId}: last ${runs.length} valid run${runs.length === 1 ? '' : 's'}, newest first`,
+  ];
+  runs.forEach((r, i) => {
+    // D13: mark the run whose suite fingerprint differs from the run before it, naming the
+    // fields the web trend's marker tooltip names (`changed`, from the shared view).
+    const older = runs[i + 1];
+    const marker =
+      r.changed.length > 0
+        ? `  * changed: ${r.changed.join(', ')}`
+        : older !== undefined && older.fingerprintKey !== r.fingerprintKey
+          ? '  * config changed'
+          : '';
+    lines.push(
+      `  ${new Date(r.startedAt).toISOString().slice(0, 16).replace('T', ' ')}  ${r.runId}  ${r.trigger.padEnd(7)}  ` +
+        `${r.pass1 === null ? '?' : pct(r.pass1)}  ${r.ci95 === null ? '' : `(95% CI ${ciText(r.ci95)})`}  ` +
+        `flaky ${r.flakyTasks}  ${r.status}${marker}`,
+    );
+  });
+  if (latestAlert !== null) {
+    lines.push(
+      `latest alert: ${latestAlert.severity} ${signedPts(latestAlert.delta)} pts in ${latestAlert.runId} vs ${latestAlert.baselineRunId}`,
+    );
+  }
+  deps.write(`${lines.join('\n')}\n`);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// ethos eval compare
+// ---------------------------------------------------------------------------
+
+const COMPARE_USAGE = 'Usage: ethos eval compare <runA> <runB> [--json]';
+
+async function compare(
+  args: readonly string[],
+  json: boolean,
+  deps: EvalSuiteCliDeps,
+): Promise<number> {
+  const unknown = args.find((a) => a.startsWith('-') && a !== '--json');
+  if (unknown !== undefined) throw usage(`Unknown option: ${unknown}`, COMPARE_USAGE);
+  const ids = args.filter((a) => !a.startsWith('-'));
+  const [runA, runB] = ids;
+  if (runA === undefined || runB === undefined || ids.length !== 2) {
+    throw usage('ethos eval compare takes two run ids', COMPARE_USAGE);
+  }
+  const suites = await withEvalReader(
+    deps.openReader,
+    (reader) => compareRuns(runA, runB, { store: reader }),
+    () => null,
+  );
+  if (suites === null) {
+    throw new EthosError({
+      code: 'FILE_NOT_FOUND',
+      cause: `No eval run "${runA}" or "${runB}" in the eval store`,
+      action: 'Pass run ids from ethos eval trend <suite> or ethos eval suite run.',
+    });
+  }
+  if (json) {
+    deps.write(`${JSON.stringify({ ok: true, mode: 'compare', runA, runB, suites })}\n`);
+    return 0;
+  }
+  if (suites.length === 0) {
+    deps.write(`${runA} and ${runB} share no suite\n`);
+    return 0;
+  }
+  const lines = [`${runB} vs ${runA}`];
+  for (const s of suites) {
+    const [rates, delta] = pairedLines(s.paired);
+    lines.push(`${s.suiteId}: ${rates}`, delta);
+    if (s.changed.length > 0) lines.push(`  changed: ${s.changed.join(', ')}`);
+  }
+  deps.write(`${lines.join('\n')}\n`);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------
+
+/**
+ * `args` starts at the eval subcommand: `suite list|run …`, `trend …` or
+ * `compare …`. Returns the D20 exit code (0 ok, 1 would-be alert, 2 invalid
+ * run). A usage or config error throws an `EthosError`; `runEval` exits 2.
+ */
+export async function runEvalSuiteCli(
+  args: readonly string[],
+  config: EthosConfig,
+  opts: { json: boolean; deps?: Partial<EvalSuiteCliDeps> },
+): Promise<number> {
+  const deps: EvalSuiteCliDeps = { ...defaultEvalSuiteCliDeps, ...opts.deps };
+  const [sub, ...rest] = args;
+  if (sub === 'trend') return trend(rest, opts.json, deps);
+  if (sub === 'compare') return compare(rest, opts.json, deps);
+  if (sub === 'suite') {
+    const [verb, ...tail] = rest;
+    if (verb === 'list') return suiteList(tail, opts.json, deps);
+    if (verb === 'run') return suiteRun(tail, config, opts.json, deps);
+    throw usage(
+      `ethos eval suite ${verb === undefined ? 'requires a subcommand' : `has no subcommand "${verb}"`}`,
+      'Usage: ethos eval suite list [--json] | ethos eval suite run <suite…|all> [options] [--json]',
+    );
+  }
+  throw usage(`Unknown eval command: ${sub ?? ''}`, 'Usage: ethos eval suite|trend|compare …');
+}
+
+// ---------------------------------------------------------------------------
+// Eval line for `ethos status` and the weekly digest (D16)
+// ---------------------------------------------------------------------------
+
+export interface EvalStatusFacet {
+  suiteId: string;
+  runId: string;
+  trigger: string;
+  pass1: number;
+  ci95: [number, number];
+  startedAt: number;
+  ageMs: number;
+  /** The newest alert the suite's latest valid nightly or weekly run raised; null when none. */
+  alert: {
+    severity: string;
+    delta: number;
+    runId: string;
+    baselineRunId: string;
+  } | null;
+}
+
+/**
+ * The newest valid run over `evalSuite.suites`, with its pass@1 and CI, and
+ * the alert the latest valid scheduled run of that suite raised, if any.
+ * `null` when no configured suite has a valid run (or `evals.db` is absent).
+ */
+export async function evalStatusFacet(
+  config: EthosConfig,
+  deps: Pick<EvalSuiteCliDeps, 'openReader' | 'now'> = defaultEvalSuiteCliDeps,
+): Promise<EvalStatusFacet | null> {
+  return withEvalReader(
+    deps.openReader,
+    (reader) => {
+      // U18: the headline is a scheduled run; ad hoc cli/api runs show only in `eval trend`.
+      let best: EvalScheduledRun | null = null;
+      for (const suiteId of resolveEvalSuite(config).suites) {
+        const run = latestScheduledRun(reader, suiteId);
+        if (run !== null && (best === null || run.startedAt > best.startedAt)) best = run;
+      }
+      if (best === null) return null;
+      return {
+        suiteId: best.suiteId,
+        runId: best.runId,
+        trigger: best.trigger,
+        pass1: best.pass1,
+        ci95: best.ci95,
+        startedAt: best.startedAt,
+        ageMs: runAgeMs(best.startedAt, deps.now()),
+        alert:
+          best.alert === null
+            ? null
+            : {
+                severity: best.alert.severity,
+                delta: best.alert.delta,
+                runId: best.alert.runId,
+                baselineRunId: best.alert.baselineRunId,
+              },
+      };
+    },
+    () => null,
+  );
+}
+
+/** The text after the `eval` label: the facet, or `no runs yet`. */
+export function formatEvalStatusLine(facet: EvalStatusFacet | null): string {
+  if (facet === null) return 'no runs yet';
+  const head =
+    `${facet.suiteId} pass@1 ${pct(facet.pass1)} (95% CI ${ciText(facet.ci95)})` +
+    ` · ${facet.trigger} ${ageText(facet.ageMs)}`;
+  if (facet.alert === null) return head;
+  return `${head} · ${facet.alert.severity} alert ${signedPts(facet.alert.delta)} pts vs ${facet.alert.baselineRunId}`;
+}
+
+/** D16 (4): the weekly digest's one-line Eval section. */
+export function evalDigestSection(facet: EvalStatusFacet | null): string {
+  return `## Eval\n\n${facet === null ? 'No eval runs yet.' : formatEvalStatusLine(facet)}\n`;
+}

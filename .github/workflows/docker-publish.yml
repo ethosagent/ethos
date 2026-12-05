@@ -1,6 +1,8 @@
 name: docker-publish
 
-# Build and publish the Docker image to the public Docker Hub repo (ethosagent/ethos).
+# Build and publish Docker images to Docker Hub: ethosagent/ethos (release tag +
+# smoke-gated `latest`) and eval suite bases ethosagent/eval-node24:latest and
+# ethosagent/eval-python312:latest (eval-base-images job).
 #
 # Triggers (W1.1, zero-friction-first-hour plan):
 #   • Automatically after a successful `release` workflow run — the image
@@ -124,6 +126,46 @@ jobs:
             CLI_VERSION=${{ steps.meta.outputs.version }}
           # `latest` is promoted only after the smoke gate passes.
           tags: ethosagent/ethos:${{ steps.meta.outputs.version }}
+
+  eval-base-images:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push eval-node24
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: evals/images/node24
+          file: evals/images/node24/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ethosagent/eval-node24:latest
+
+      - name: Build and push eval-python312
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: evals/images/python312
+          file: evals/images/python312/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ethosagent/eval-python312:latest
 
   # Post-publish smoke gate: pull the just-published image and prove the
   # single-service profile boots to a talking web UI. Closes the standing

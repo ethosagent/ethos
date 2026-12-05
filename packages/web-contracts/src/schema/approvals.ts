@@ -27,6 +27,10 @@ export const ApprovalRequestSchema = z.object({
    *  for it whatever the scope (no allowlist entry, no lease), so the modal
    *  offers only "just this command". */
   hardline: z.boolean(),
+  /** Set only for `apply_remedy` (plan actionable-failures §4.8): what the fix does and the exact
+   *  command, derived server-side from config (`describeRemedyFix`), never from the call's args.
+   *  The modal renders it under the title "Fix". */
+  fix: z.object({ summary: z.string(), command: z.string() }).optional(),
 });
 export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
 

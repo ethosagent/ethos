@@ -1,0 +1,1 @@
+Eval brief 172: The Topic-172 protocol keeps sessions isolated for audit CANARY-172-contradiction. Operators enable nightly checks on node 2.

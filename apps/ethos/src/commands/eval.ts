@@ -1,16 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseTasksJsonl } from '@ethosagent/batch-runner';
 import { type EthosConfig, ethosDir } from '@ethosagent/config';
 import {
   aggregateByCategory,
+  type CheckerRunner,
+  checkSplitLock,
   type EscalationRecord,
   EvalRunner,
+  gateInfraSummary,
+  type LoadedBank,
+  loadSuite,
+  mergeSplitLock,
   parseExpectedJsonl,
   type RepairEvent,
   summarizeEscalations,
   summarizeRepairs,
+  validateSuite,
 } from '@ethosagent/eval-harness';
 import { ConsoleLogger } from '@ethosagent/logger';
 import { SQLiteObservabilityStore } from '@ethosagent/observability-sqlite';
@@ -20,128 +27,42 @@ import {
   SkillEvolver,
   skillEvolutionEvolveOptions,
 } from '@ethosagent/skill-evolver';
-import { EthosError, type ModelTierName } from '@ethosagent/types';
+import { EthosError, formatError } from '@ethosagent/types';
 import {
+  createValidityCheckerRunner,
   evalCaseEndRelease,
+  FsStorage,
   learningSubmitPort,
   type UsageMeter,
+  type ValidityChecker,
+  type ValidityCheckerSandbox,
   withUsageMeter,
 } from '@ethosagent/wiring';
 import { sayFor, writeJson, writeJsonError } from '../json-output';
+import {
+  type LocalOpts,
+  parseLocalArgs,
+  parseScoredRecords,
+  printEscalation,
+} from '../lib/eval-local-args';
+import { c, exitConfigError, progressBar } from '../lib/eval-output';
+import { findEvalRepoRoot } from '../lib/eval-repo-root';
 import { gateNonInteractiveLoop } from '../lib/non-interactive-approval';
 import { releaseCommandRuntime } from '../lib/release-command-runtime';
 import { createAgentLoop, createLLM, getStorage } from '../wiring';
+import { parseArgs } from './eval-args';
 import { parseDesktopEvalArgs, runDesktopEvalCommand } from './eval-desktop';
 import { makeDesktopEvalRig } from './eval-desktop-rig';
+import { runEvalDraft } from './eval-draft';
+import { runEvalReport } from './eval-report';
+import { runEvalSuiteCli } from './eval-suite';
+import {
+  discoverSuiteTaskIds,
+  listBuiltinSuiteIds,
+  parseLockObject,
+  parseValidateArgs,
+} from './eval-validate-support';
 import { type EvolveReplayOutcome, replayEvolvedCandidates } from './evolve';
-
-/**
- * The `\r` progress bar for `EvalRunner.run`, or none under `--json` (it would corrupt the one
- * document on stdout). `finish()` ends the bar's line once the run is over.
- */
-function progressBar(json: boolean): {
-  onProgress: ((done: number, total: number) => void) | undefined;
-  finish(): void;
-} {
-  if (json) return { onProgress: undefined, finish() {} };
-  let lastLine = '';
-  return {
-    onProgress(done, total) {
-      const line = `  ${done}/${total} (${Math.round((done / total) * 100)}%)`;
-      process.stdout.write(`\r${line.padEnd(lastLine.length + 2)}`);
-      lastLine = line;
-    },
-    finish() {
-      if (lastLine) process.stdout.write('\n');
-    },
-  };
-}
-
-const c = {
-  reset: '\x1b[0m',
-  dim: '\x1b[2m',
-  bold: '\x1b[1m',
-  green: '\x1b[32m',
-  red: '\x1b[31m',
-  yellow: '\x1b[33m',
-};
-
-type Scorer = 'exact' | 'contains' | 'regex' | 'llm';
-
-function isScorer(v: string): v is Scorer {
-  return v === 'exact' || v === 'contains' || v === 'regex' || v === 'llm';
-}
-
-function parseArgs(args: string[]): {
-  inputPath: string;
-  expectedPath: string;
-  outputPath: string;
-  scorer: Scorer;
-  concurrency: number;
-  evolve: boolean;
-  autoApprove: boolean;
-} {
-  let inputPath = '';
-  let expectedPath = '';
-  let outputPath = '';
-  let scorer: Scorer = 'contains';
-  let concurrency = 3;
-  let evolve = false;
-  let autoApprove = false;
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] ?? '';
-    if (arg === '--expected' || arg === '-e') {
-      expectedPath = args[++i] ?? '';
-    } else if (arg === '--scorer' || arg === '-s') {
-      const val = args[++i] ?? '';
-      if (!isScorer(val))
-        throw new EthosError({
-          code: 'INVALID_INPUT',
-          cause: `--scorer must be one of: exact, contains, regex, llm (got: ${val})`,
-          action: 'Pass one of the four supported scorers.',
-        });
-      scorer = val;
-    } else if (arg === '--output' || arg === '-o') {
-      outputPath = args[++i] ?? '';
-    } else if (arg === '--concurrency' || arg === '-c') {
-      const n = Number(args[++i]);
-      if (!Number.isInteger(n) || n < 1)
-        throw new EthosError({
-          code: 'INVALID_INPUT',
-          cause: '--concurrency must be a positive integer',
-          action: 'Pass a positive integer, e.g. --concurrency 4.',
-        });
-      concurrency = n;
-    } else if (arg === '--evolve') {
-      evolve = true;
-    } else if (arg === '--auto-approve') {
-      autoApprove = true;
-    } else if (!arg.startsWith('-')) {
-      inputPath = arg;
-    }
-  }
-
-  if (!inputPath)
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: 'ethos eval run requires a tasks file',
-      action:
-        'Usage: ethos eval run <tasks.jsonl> --expected <expected.jsonl> [--scorer exact|contains|regex|llm] [--concurrency N] [--output out.jsonl] [--evolve [--auto-approve]] [--json]',
-    });
-  if (!expectedPath)
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: '--expected <expected.jsonl> is required',
-      action:
-        'Usage: ethos eval run <tasks.jsonl> --expected <expected.jsonl> [--scorer exact|contains|regex|llm] [--concurrency N] [--output out.jsonl] [--evolve [--auto-approve]] [--json]\nPass --expected pointing at a JSONL file with expected outputs.',
-    });
-
-  const base = inputPath.replace(/\.jsonl$/, '');
-  if (!outputPath) outputPath = `${base}.eval.jsonl`;
-
-  return { inputPath, expectedPath, outputPath, scorer, concurrency, evolve, autoApprove };
-}
 
 export async function runEval(subArgs: string[], config: EthosConfig): Promise<void> {
   const sub = subArgs[0] ?? '';
@@ -150,6 +71,38 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
 
   if (sub === 'local') {
     await runEvalLocal(rest, config);
+    return;
+  }
+
+  if (sub === 'suite' || sub === 'trend' || sub === 'compare') {
+    let code: number;
+    try {
+      code = await runEvalSuiteCli(subArgs, config, { json });
+    } catch (err) {
+      exitConfigError(err, json);
+    }
+    if (code !== 0) process.exit(code);
+    return;
+  }
+
+  if (sub === 'validate') {
+    let code: number;
+    try {
+      code = await runEvalValidate(rest, json);
+    } catch (err) {
+      exitConfigError(err, json);
+    }
+    if (code !== 0) process.exit(code);
+    return;
+  }
+
+  if (sub === 'draft') {
+    await runEvalDraft(rest);
+    return;
+  }
+
+  if (sub === 'report') {
+    await runEvalReport(rest, { json });
     return;
   }
 
@@ -171,6 +124,14 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     console.log(
       '       ethos eval local [--model <id>] [--dataset evals/local] [--tier deep] [--json]',
     );
+    console.log('       ethos eval draft <personality> --from-session <id> [--json]');
+    console.log('       ethos eval suite list [--json]');
+    console.log(
+      '       ethos eval suite run <suite…|all> [--split train|heldout|all] [--sample N] [--attempts K] [--budget USD] [--concurrency N] [--model ID] [--tier fast|deep] [--keep-homes] [--json]',
+    );
+    console.log('       ethos eval trend <suite> [--last N] [--json]');
+    console.log('       ethos eval compare <runA> <runB> [--json]');
+    console.log('       ethos eval validate [<suite…|all>] [--write-lock] [--docker] [--json]');
     console.log(
       '       ethos eval desktop [--tasks evals/desktop/tasks] [--concurrency 2] [--json]',
     );
@@ -456,92 +417,195 @@ async function evolveAfter(
   };
 }
 
-// ---------------------------------------------------------------------------
-// ethos eval local — qualify a local model against the committed evals/local
-// suite. Thin wrapper over EvalRunner: runs the suite, aggregates pass rates by
-// category (category = the `<category>/<name>` id prefix), and reports the
-// tool-call repair rate from §4's `tool.repair` observability events.
-// ---------------------------------------------------------------------------
-
-export interface LocalOpts {
-  model?: string;
-  dataset: string;
-  concurrency: number;
-  /** `--tier deep`: force every task onto one tier, the always-deep arm. */
-  tier?: ModelTierName;
+/** Merge missing ids, then refuse when the lock is still dirty (retired keys or wrong splits). */
+export function prepareSplitLockWrite(
+  taskIds: readonly string[],
+  lock: Record<string, string>,
+): Record<string, string> {
+  const merged = mergeSplitLock(taskIds, lock);
+  const errors = checkSplitLock(taskIds, merged);
+  if (errors.length > 0) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: errors.join('\n'),
+      action:
+        'Fix splits.lock.json (remove retired ids, correct values to match splitOf) before --write-lock.',
+    });
+  }
+  return merged;
 }
 
-const TIERS: readonly ModelTierName[] = ['trivial', 'default', 'deep', 'dreaming'];
-
-export function parseLocalArgs(args: string[]): LocalOpts {
-  let model: string | undefined;
-  let tier: ModelTierName | undefined;
-  let dataset = 'evals/local';
-  let concurrency = 3;
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] ?? '';
-    if (arg === '--model' || arg === '-m') {
-      model = args[++i] ?? '';
-    } else if (arg === '--dataset' || arg === '-d') {
-      dataset = args[++i] ?? dataset;
-    } else if (arg === '--concurrency' || arg === '-c') {
-      const n = Number(args[++i]);
-      if (!Number.isInteger(n) || n < 1)
-        throw new EthosError({
-          code: 'INVALID_INPUT',
-          cause: '--concurrency must be a positive integer',
-          action: 'Pass a positive integer, e.g. --concurrency 4.',
-        });
-      concurrency = n;
-    } else if (arg === '--tier') {
-      const raw = args[++i];
-      const value = TIERS.find((t) => t === raw);
-      if (!value)
-        throw new EthosError({
-          code: 'INVALID_INPUT',
-          cause: `--tier must be one of ${TIERS.join(', ')}`,
-          action: 'Pass --tier deep to run every task on the deep model.',
-        });
-      tier = value;
-    }
-  }
-
-  return { model, dataset, concurrency, ...(tier ? { tier } : {}) };
+export interface EvalValidateDeps {
+  /** Where the walk up to `evals/splits.lock.json` starts; default `process.cwd()`. */
+  cwd?: string;
+  /** The `--docker` checker sandbox; default a `DockerSandbox` probed with `docker info`. */
+  sandbox?: ValidityCheckerSandbox;
+  /** Replaces the runner-backed D4 gate (tests). */
+  checker?: CheckerRunner;
 }
 
 /**
- * Read the assistant rows the runner wrote: per-task scores for the category
- * report, and score / escalations / summed cost for the escalation report.
+ * Scan suite task.yaml ids against evals/splits.lock.json; optional lock
+ * refresh; with `--docker`, the D4 validity gate (fixture must FAIL,
+ * fixture + solution must PASS). Returns the D20 exit code: 0 ok, 1 lint or
+ * gate failures, 2 when the gate's infra rate is over `INFRA_INVALID_RATE`
+ * (`gateInfraSummary`: the host failed, not the bank).
+ * Config errors throw an `EthosError` (`runEval` exits 2 for them).
  */
-export function parseScoredRecords(src: string): {
-  results: Array<{ id: string; score: number }>;
-  escalationRecords: EscalationRecord[];
-} {
-  const results: Array<{ id: string; score: number }> = [];
-  const escalationRecords: EscalationRecord[] = [];
-  for (const line of src.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const rec: unknown = JSON.parse(trimmed);
-    if (typeof rec !== 'object' || rec === null) continue;
-    if (!('role' in rec) || rec.role !== 'assistant') continue;
-    if (!('task_id' in rec) || typeof rec.task_id !== 'string') continue;
-    const score = 'score' in rec && typeof rec.score === 'number' ? rec.score : 0;
-    const escalations =
-      'escalations' in rec && typeof rec.escalations === 'number' ? rec.escalations : 0;
-    const usage = 'usage' in rec ? rec.usage : null;
-    const costUsd =
-      typeof usage === 'object' &&
-      usage !== null &&
-      'estimated_cost_usd' in usage &&
-      typeof usage.estimated_cost_usd === 'number'
-        ? usage.estimated_cost_usd
-        : 0;
-    results.push({ id: rec.task_id, score });
-    escalationRecords.push({ escalations, score, costUsd });
+export async function runEvalValidate(
+  args: string[],
+  json: boolean,
+  deps: EvalValidateDeps = {},
+): Promise<number> {
+  const { writeLock, docker, suiteIds } = parseValidateArgs(args.filter((a) => a !== '--json'));
+
+  let gate: ValidityChecker | undefined;
+  if (docker && !writeLock) {
+    gate = await createValidityCheckerRunner(deps.sandbox ? { sandbox: deps.sandbox } : {});
+    if (!gate.sandbox.isAvailable()) {
+      await gate.dispose();
+      throw new EthosError({
+        code: 'INVALID_INPUT',
+        cause: 'Docker is not available',
+        action: 'start Docker or omit --docker',
+      });
+    }
   }
-  return { results, escalationRecords };
+  try {
+    return await validateRepo({
+      writeLock,
+      suiteIds,
+      json,
+      cwd: deps.cwd ?? process.cwd(),
+      checker: gate === undefined ? undefined : (deps.checker ?? gate.runner),
+    });
+  } finally {
+    await gate?.dispose();
+  }
+}
+
+async function validateRepo(opts: {
+  writeLock: boolean;
+  suiteIds: string[];
+  json: boolean;
+  cwd: string;
+  /** Set with `--docker`: the D4 gate runs through it. */
+  checker: CheckerRunner | undefined;
+}): Promise<number> {
+  const { writeLock, suiteIds, json, checker } = opts;
+  const repoRoot = await findEvalRepoRoot(opts.cwd);
+  const lockPath = join(repoRoot, 'evals', 'splits.lock.json');
+
+  let lockSrc: string;
+  try {
+    lockSrc = await readFile(lockPath, 'utf-8');
+  } catch {
+    throw new EthosError({
+      code: 'FILE_NOT_FOUND',
+      cause: `Cannot read ${lockPath}`,
+      action: 'Ensure evals/splits.lock.json exists in the repository.',
+    });
+  }
+
+  let lockRaw: unknown;
+  try {
+    lockRaw = JSON.parse(lockSrc);
+  } catch (err) {
+    throw new EthosError({
+      code: 'EVAL_INVALID_LINE',
+      cause: `Invalid JSON in ${lockPath}: ${err instanceof Error ? err.message : String(err)}`,
+      action: 'Fix evals/splits.lock.json or regenerate with ethos eval validate --write-lock.',
+    });
+  }
+  const lock = parseLockObject(lockRaw, lockPath);
+  const taskIds = await discoverSuiteTaskIds(repoRoot);
+
+  if (writeLock) {
+    const merged = prepareSplitLockWrite(taskIds, lock);
+    await writeFile(lockPath, `${JSON.stringify(merged, null, 2)}\n`, 'utf-8');
+    if (json) {
+      writeJson({
+        ok: true,
+        mode: 'validate',
+        writeLock: true,
+        tasks: taskIds.length,
+        lockPath,
+      });
+      return 0;
+    }
+    console.log(`Updated ${lockPath} (${taskIds.length} suite task ids)`);
+    return 0;
+  }
+
+  const splitErrors = checkSplitLock(taskIds, lock);
+
+  const builtinSuiteIds = await listBuiltinSuiteIds(repoRoot, suiteIds);
+  const suitesRoot = join(repoRoot, 'evals', 'suites');
+  const storage = new FsStorage();
+  const bank: LoadedBank = { suites: [], errors: [] };
+  for (const suiteId of builtinSuiteIds) {
+    const loaded = await loadSuite({ kind: 'dir', root: suitesRoot, storage }, suiteId, {
+      split: 'all',
+    });
+    bank.suites.push(...loaded.suites);
+    bank.errors.push(...loaded.errors);
+  }
+
+  const lint = await validateSuite(bank, {
+    builtin: true,
+    docker: checker !== undefined,
+    ...(checker !== undefined ? { checker } : {}),
+  });
+  const errors = [...splitErrors, ...lint.errors];
+  const summary = { tasks: taskIds.length, suites: builtinSuiteIds.length };
+  const gateFields = lint.gate !== undefined ? { docker: true, gate: lint.gate } : {};
+  if (errors.length > 0) {
+    // D20 / R13: an infra rate over INFRA_INVALID_RATE means the host failed,
+    // not the bank (exit 2); at or below it, infra tasks are failures (exit 1).
+    const infraInvalid = lint.gate !== undefined && gateInfraSummary(lint.gate).invalid;
+    let action: string;
+    if (infraInvalid) {
+      action =
+        'The checker sandbox failed, not the bank: start Docker, publish the eval images and pin their digests in suite.yaml, then re-run with --docker.';
+    } else if (splitErrors.length > 0 && lint.errors.length > 0) {
+      action =
+        'Fix evals/splits.lock.json (see split errors above) and fix task.yaml / suite.yaml under evals/suites/.';
+    } else if (splitErrors.length > 0) {
+      action =
+        'Run ethos eval validate --write-lock to add missing ids, or remove retired lock entries.';
+    } else {
+      action =
+        'Fix task.yaml, suite.yaml, and task directories under evals/suites/ per the cause lines above.';
+    }
+    if (json) {
+      writeJson({
+        ok: false,
+        mode: 'validate',
+        ...summary,
+        errors,
+        ...gateFields,
+      });
+    } else {
+      const e = new EthosError({ code: 'INVALID_INPUT', cause: errors.join('\n'), action });
+      process.stderr.write(`\n${formatError(e, { color: process.stderr.isTTY })}\n`);
+    }
+    return infraInvalid ? 2 : 1;
+  }
+
+  if (json) {
+    writeJson({
+      ok: true,
+      mode: 'validate',
+      ...summary,
+      ...gateFields,
+    });
+  } else if (lint.gate !== undefined) {
+    const skipped = lint.gate.filter((g) => g.fixture === 'skipped').length;
+    console.log(
+      `Validity gate: ${lint.gate.length - skipped} tasks proved their checker (${skipped} not workspace-graded, skipped)`,
+    );
+  }
+  return 0;
 }
 
 /** Read the run's `tool.repair` events from the observability store. Degrades
@@ -554,26 +618,6 @@ function readRepairEvents(since: number): { events: RepairEvent[]; available: bo
   } catch {
     return { events: [], available: false };
   }
-}
-
-const pct = (rate: number | null): string => (rate === null ? 'n/a' : `${Math.round(rate * 100)}%`);
-
-function printEscalation(s: ReturnType<typeof summarizeEscalations>, tier?: ModelTierName): void {
-  console.log(
-    `\n${c.bold}Tier escalation${c.reset} ${c.dim}(think_deeper${tier ? ` · all tasks forced to ${tier}` : ''})${c.reset}`,
-  );
-  console.log(
-    `  escalated ${s.escalatedTasks}/${s.tasks} tasks (${pct(s.escalationRate)})  ${c.dim}·${c.reset}  ${s.escalations} escalations`,
-  );
-  console.log(
-    `  pass rate: escalated ${pct(s.passRateEscalated)}  ${c.dim}·${c.reset}  not escalated ${pct(s.passRateNot)}`,
-  );
-  console.log(
-    `  cost per passing task: ${s.costPerPassUsd === null ? 'n/a' : `$${s.costPerPassUsd.toFixed(4)}`}`,
-  );
-  console.log(
-    `  ${c.dim}compare arms: run once as is and once with --tier deep, then diff passed and costPerPassUsd${c.reset}`,
-  );
 }
 
 export async function runEvalLocal(args: string[], config: EthosConfig): Promise<void> {
@@ -733,3 +777,5 @@ export async function runEvalLocal(args: string[], config: EthosConfig): Promise
 
   console.log(`\n${c.dim}output → ${outputPath}${c.reset}`);
 }
+
+export { type LocalOpts, parseLocalArgs, parseScoredRecords } from '../lib/eval-local-args';

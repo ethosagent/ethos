@@ -110,6 +110,10 @@ learningReplay.maxCases: 8
 evolution.enabled: true
 evolution.personalities: coder
 evolution.heldout.minDelta: 0.03
+evalSuite.nightly.enabled: true
+evalSuite.weekly.budgetUsd: 40
+evalSuite.alert.origin.platform: telegram
+evalSuite.alert.origin.chatId: -100123
 experience.enabled: true
 experience.personalities: coder
 experience.promotion: review

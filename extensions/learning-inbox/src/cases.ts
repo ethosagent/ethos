@@ -59,6 +59,14 @@ export const CASE_POOL_CAP = 40;
 /** New cases one freeze pass may add per personality. */
 export const CASE_FREEZE_BATCH = 10;
 
+/**
+ * The most eval cases one freeze pass may add (plan 02 U13): half the batch,
+ * so authored eval tasks never crowd real session turns out of a night's
+ * freeze. Enforced in `captureCases`; pinned by `cases.test.ts` ('caps eval
+ * cases at half the batch').
+ */
+export const CASE_FREEZE_EVAL_MAX = Math.floor(CASE_FREEZE_BATCH / 2);
+
 /** Preceding plain-text messages kept with a case. */
 export const CASE_CONTEXT_MESSAGES = 4;
 
@@ -527,6 +535,8 @@ export interface CaptureCasesOptions {
   sessionTurns?: () => Promise<SessionCaseTurn[]>;
   /** New cases this pass may freeze. Defaults to `CASE_FREEZE_BATCH`. */
   limit?: number;
+  /** New eval cases this pass may freeze. Defaults to `CASE_FREEZE_EVAL_MAX`. */
+  evalLimit?: number;
   /** Pool size afterwards. Defaults to `CASE_POOL_CAP`. */
   cap?: number;
   now?: () => number;
@@ -545,7 +555,8 @@ export interface CaptureCasesResult {
 
 /**
  * One freeze pass for one personality: at most `limit` new cases, strongest
- * source first, then the pool trimmed back to `cap` without evicting a pinned
+ * source first (kanban, then eval capped at `evalLimit`, then session turns),
+ * then the pool trimmed back to `cap` without evicting a pinned
  * target (`enforceCasePoolCap`).
  *
  * The pass also freezes no more than the pool has room for once pinned cases
@@ -571,6 +582,13 @@ export async function captureCases(opts: CaptureCasesOptions): Promise<CaptureCa
   const pool = await listCases(storage, dataDir, personalityId);
   const pinnedInPool = pool.filter((c) => pinned.has(c.id)).length;
   const room = Math.min(limit, Math.max(0, cap - pinnedInPool));
+  // U13: eval candidates take at most half the batch; the session turns after
+  // them fill what is left. Kanban stays first and uncapped.
+  const evalRoom = opts.evalLimit ?? CASE_FREEZE_EVAL_MAX;
+  // Counts only cases newly frozen this pass, on purpose: already-frozen eval
+  // cases are skipped without using the cap, so the bank advances by up to 5
+  // new cases a night.
+  let evalFrozen = 0;
 
   const candidates: LearningCase[] = [];
   const collect = <T>(items: T[] | undefined, build: (item: T) => LearningCase | null) => {
@@ -605,9 +623,14 @@ export async function captureCases(opts: CaptureCasesOptions): Promise<CaptureCa
 
   for (const c of candidates) {
     if (result.frozen.length >= room) break;
+    // Enforcer of the eval cap: `CASE_FREEZE_EVAL_MAX`, pinned by `cases.test.ts`
+    // ('caps eval cases at half the batch').
+    if (c.source === 'eval' && evalFrozen >= evalRoom) continue;
     const outcome = await freezeCase(storage, dataDir, c);
-    if (outcome === 'frozen') result.frozen.push(c.id);
-    else result.skipped += 1;
+    if (outcome === 'frozen') {
+      result.frozen.push(c.id);
+      if (c.source === 'eval') evalFrozen += 1;
+    } else result.skipped += 1;
   }
 
   const trim = await trimPool(storage, dataDir, personalityId, cap, pinned);

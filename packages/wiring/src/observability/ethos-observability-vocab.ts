@@ -89,6 +89,10 @@ export const ETHOS_EVENT_CATEGORIES = [
   'plugin_host.stopped',
   'plugin_host.stats',
   'sandbox.lifecycle', // plan 08 — `recordSandboxLifecycle` (sandbox-lifecycle-event.ts)
+  // plan 02 D16 (2) — one row per regression alert a scheduled eval run wrote.
+  // METADATA ONLY: run, suite, severity, delta, CI upper bound, changed
+  // fingerprint field names. See `recordEvalRegression` below.
+  'eval.regression',
 ] as const;
 export type EthosEventCategory = (typeof ETHOS_EVENT_CATEGORIES)[number];
 

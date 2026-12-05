@@ -5,9 +5,23 @@ import {
   type GoalAttempt,
   type GoalEvent,
   type GoalStore,
+  type GoalVerificationStore,
   RETURNED_DIRECT_TOOL_RESULT,
   type SessionStore,
+  type VerifierSpec,
 } from '@ethosagent/types';
+import type { CreatorSpecWire, GoalVerifierStatus } from '@ethosagent/web-contracts';
+import {
+  type CreatorGoalLimits,
+  type CreatorSkipReason,
+  checkCreatorSpec,
+  type DraftChecksResult,
+  type DraftChecksStart,
+  formatSpecIssues,
+  type VerifierMetrics,
+} from '@ethosagent/wiring';
+import type { EvidenceFace, GoalReviewPort } from './goal-review.service';
+import { readVerifierStatus } from './goal-verifier-status';
 
 /** Structural twin of `AskResult` (extensions/goal-runner/src/ask.ts), so web-api never names the runner. */
 export type GoalAskResult =
@@ -42,6 +56,10 @@ export interface GoalExecutor {
   askState?(goalId: string): GoalAskState | null;
   cancel(goalId: string): boolean;
   resume(goalId: string): Promise<boolean>;
+  /** `GoalRunner.resumeApproved` (P28): start the parked goals whose approval is recorded and `owns` accepts. */
+  resumeApproved?(owns?: (goal: Goal) => boolean): Promise<string[]>;
+  /** `GoalRunner.draftChecks` (D13): plan an interrupted / needs_clarification goal with drafting, then park it for approval. */
+  draftChecks?(goalId: string): Promise<DraftChecksStart>;
 }
 
 /**
@@ -53,6 +71,37 @@ export interface GoalExecutor {
 export interface GoalsBackend {
   store: GoalStore;
   executor: GoalExecutor;
+  /** The loop's own `GoalReviewService`, when verifier-first goals are composed on it (wiring `LoopGoals.review`). */
+  review?: GoalReviewPort<'web' | 'cli'>;
+  /** The rest of the verifier-first fields wiring composes on the loop (`LoopGoals`); see `wireGoals`. */
+  verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'> &
+    Partial<Pick<GoalVerificationStore, 'saveDraft'>>;
+  dockerAvailable?: () => Promise<boolean>;
+  composed?: {
+    configuredDrivers(): ReadonlySet<string>;
+    /** Whether the verifier applies to a personality (`GoalVerification.verifies`): the gate for a creator spec. */
+    verifies(personalityId: string): boolean;
+    /** The skip rule a create with these limits would hit (`GoalVerification.creatorSkipReason`); a spec on it is refused. */
+    creatorSkipReason(g: CreatorGoalLimits): CreatorSkipReason | null;
+    evidence?: EvidenceFace;
+    /** The rest of wiring's `GoalVerification` that `goals.verifierStatus` reads. */
+    mode: 'off' | 'optional' | 'required';
+    finishOnly: boolean;
+    diskCapNote(): Promise<string | null>;
+    judgeSlots: readonly { alias: string; family: string; role: 'cross' | 'same' }[];
+    settings: { judge: { sameFamily: 'review' | 'allow' } };
+    /** The warnings wiring raised composing the panel (`GoalVerification.panelWarnings`); shown, never re-derived. */
+    panelWarnings: readonly { code: string; message: string }[];
+  };
+  /** Read-only verification metrics for a window in epoch ms; wiring `LoopGoals.metrics` (composed in every mode). */
+  metrics?: (window: { since: number; until: number }) => Promise<VerifierMetrics>;
+  /** Mode off, nothing waiting: the review face of past goals (evidence, reopen); wiring `LoopGoals.history` (P29). */
+  history?: {
+    verification: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'> &
+      Partial<Pick<GoalVerificationStore, 'saveDraft'>>;
+    review: GoalReviewPort<'web' | 'cli'>;
+    evidence: EvidenceFace;
+  };
 }
 
 export interface GoalsServiceOptions {
@@ -80,6 +129,9 @@ export interface GoalsServiceOptions {
    */
   allowCheckCommands?: () => Promise<boolean>;
 }
+
+/** Issues quoted in a refused creator spec's `cause` (same cap as goal-review.service `edit`). */
+const MAX_SPEC_ISSUES = 5;
 
 /** The refusal `create` throws for a command check while the key is off. */
 function checkCommandsDisabled(): EthosError {
@@ -116,6 +168,19 @@ export class GoalsService {
   }
 
   /**
+   * The host sweep (P28): start every parked goal whose approval was recorded, each on the backend that OWNS it
+   * (its team's loop, else the main one), so a goal resumes where its `ctx.teamId`, board and memory live.
+   */
+  async resumeApproved(): Promise<string[]> {
+    const started: string[] = [];
+    for (const goal of this.goals?.store.list({ status: 'awaiting_approval' }) ?? []) {
+      const backend = await this.backendFor(goal.personalityId);
+      started.push(...((await backend?.executor.resumeApproved?.((g) => g.id === goal.id)) ?? []));
+    }
+    return started;
+  }
+
+  /**
    * The backend, but only if it will actually run a goal. Checked before any
    * row is written, so an unavailable executor can never leave a `running`
    * goal that nothing executes (pinned in `__tests__/goals-backend.test.ts`).
@@ -147,6 +212,25 @@ export class GoalsService {
     return { goal, events, attempts, ask };
   }
 
+  /** What is in force right now: docker, the disk-cap note, the judge panel (the main loop's). Read-only. */
+  verifierStatus(): Promise<GoalVerifierStatus> {
+    return readVerifierStatus(this.goals);
+  }
+
+  /** The last `sinceDays` (default 30) of verification metrics, ending now. */
+  async metrics(sinceDays = 30): Promise<VerifierMetrics> {
+    const metrics = this.goals?.metrics;
+    if (!metrics) {
+      throw new EthosError({
+        code: 'NOT_CONFIGURED',
+        cause: 'Goal metrics are not available on this server.',
+        action: 'Finish setup so the server runs an agent loop with a goal store.',
+      });
+    }
+    const until = Date.now();
+    return metrics({ since: until - sinceDays * 86_400_000, until });
+  }
+
   async list(opts?: { status?: string; limit?: number }): Promise<{ goals: Goal[] }> {
     const goals = this.goals?.store.list(opts as Parameters<GoalStore['list']>[0]) ?? [];
     return { goals };
@@ -172,9 +256,30 @@ export class GoalsService {
     return { ok: await this.requireExecution(await this.backendOf(id)).executor.resume(id) };
   }
 
+  /**
+   * The "Draft checks" action: asks the goal's own backend; a backend without the member answers `unavailable`.
+   * Answers once the goal is claimed, never when the planning turn ends (a turn takes minutes): the outcome is read from
+   * the goal's events by the 3 s `goals.get` poll. Pinned by goals-draft-checks.test.ts "answers before the planning turn ends".
+   */
+  async draftChecks(id: string): Promise<DraftChecksResult> {
+    const { executor } = this.requireExecution(await this.backendOf(id));
+    const start = await executor.draftChecks?.(id);
+    if (!start) return { ok: false, reason: 'unavailable' };
+    if (!start.ok) return start;
+    // A turn that fails is the run's to record (its goal status); nobody here awaits it, so it must not go unhandled.
+    start.outcome.catch(() => undefined);
+    return { ok: true };
+  }
+
   /** Settings the goal creation form needs before it renders. */
-  async settings(): Promise<{ allowCheckCommands: boolean }> {
-    return { allowCheckCommands: await this.allowCheckCommands() };
+  async settings(): Promise<{
+    allowCheckCommands: boolean;
+    verifierMode: 'off' | 'optional' | 'required';
+  }> {
+    return {
+      allowCheckCommands: await this.allowCheckCommands(),
+      verifierMode: this.goals?.composed?.mode ?? 'off',
+    };
   }
 
   async create(input: {
@@ -186,6 +291,8 @@ export class GoalsService {
       rubric?: Array<{ description: string; weight: number }>;
       threshold?: number;
     };
+    verify?: boolean;
+    verifierSpec?: CreatorSpecWire;
     maxAttempts?: number;
     maxCostUsd?: number;
     deadline?: string;
@@ -194,13 +301,19 @@ export class GoalsService {
     allowDangerousToolCalls?: boolean;
     maxRecoveryAttempts?: number;
   }): Promise<{ goal: Goal }> {
-    const { store, executor } = this.requireExecution(await this.backendFor(input.personalityId));
+    const backend = this.requireExecution(await this.backendFor(input.personalityId));
+    const { store, executor } = backend;
     // Refuse the WHOLE create rather than drop the command: a check the user
     // wrote as "run this" must never be silently judged some other way.
     const hasCommand = (input.acceptanceCriteria?.checks ?? []).some(
       (c) => (c.command ?? '').trim() !== '',
     );
     if (hasCommand && !(await this.allowCheckCommands())) throw checkCommandsDisabled();
+    // A creator spec is validated like a drafted one (checkCreatorSpec runs validateCheckSpec) and the
+    // whole create is refused, no row written, on any refusal. Only the validated output is saved.
+    // Pinned by __tests__/goals-create-verifier.test.ts "create refuses an invalid spec with its issues".
+    const verifierSpec =
+      input.verifierSpec === undefined ? undefined : this.checkSpec(backend, input).spec;
     const acceptanceCriteria: AcceptanceSpec | undefined = input.acceptanceCriteria
       ? {
           checks: (input.acceptanceCriteria.checks ?? []).map((c, i) => {
@@ -227,6 +340,8 @@ export class GoalsService {
       title: input.title ?? input.goalText.slice(0, 80),
       goalText: input.goalText,
       ...(acceptanceCriteria !== undefined ? { acceptanceCriteria } : {}),
+      ...(verifierSpec !== undefined ? { verifierSpec } : {}),
+      ...(input.verify !== undefined ? { verify: input.verify } : {}),
       ...(input.maxAttempts !== undefined ? { maxAttempts: input.maxAttempts } : {}),
       ...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
       ...(input.deadline !== undefined ? { deadline: input.deadline } : {}),
@@ -245,6 +360,49 @@ export class GoalsService {
     });
     await executor.startGoal(goal.id);
     return { goal };
+  }
+
+  /** `checkCreatorSpec` for a web create; a refusal becomes the `EthosError` the route answers with. */
+  private checkSpec(
+    backend: GoalsBackend,
+    input: {
+      personalityId: string;
+      verifierSpec?: CreatorSpecWire;
+      acceptanceCriteria?: unknown;
+      verify?: boolean;
+      maxAttempts?: number;
+      maxCostUsd?: number;
+    },
+  ): { spec: VerifierSpec } {
+    const checked = checkCreatorSpec(input.verifierSpec, {
+      configuredDrivers: backend.composed?.configuredDrivers() ?? new Set<string>(),
+      verifies: backend.composed?.verifies(input.personalityId) ?? false,
+      hasAcceptanceCriteria: input.acceptanceCriteria !== undefined,
+      verify: input.verify,
+      skip: backend.composed?.creatorSkipReason({
+        origin: 'web',
+        maxAttempts: input.maxAttempts,
+        maxCostUsd: input.maxCostUsd,
+      }),
+    });
+    if (checked.ok) return { spec: checked.spec };
+    const r = checked.refusal;
+    if (r.code === 'verifier_off') {
+      throw new EthosError({
+        code: 'FORBIDDEN',
+        cause: r.message,
+        action: 'Remove the verifier checks, or turn on goals.verifier.mode for this personality.',
+      });
+    }
+    const issues =
+      r.code === 'invalid'
+        ? `: ${formatSpecIssues(r.issues, { max: MAX_SPEC_ISSUES, sep: '; ' })}`
+        : '';
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: `${r.message}${issues}`,
+      action: 'Fix the verifier checks, or create the goal without them.',
+    });
   }
 
   async getGoal(id: string): Promise<Goal | null> {

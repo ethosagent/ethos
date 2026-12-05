@@ -15,8 +15,223 @@ export const GoalStatusSchema = z.enum([
   'failed',
   'cancelled',
   'interrupted',
+  'awaiting_approval',
+  'needs_review',
 ]);
 export type GoalStatusWire = z.infer<typeof GoalStatusSchema>;
+
+// ---------------------------------------------------------------------------
+// Verifier-first goals — wire mirrors of `@ethosagent/types` goal-verifier.ts.
+// Wire-shape validation only; deep semantic checks (id uniqueness, limits,
+// SELECT-only SQL, ...) live in goal-verifier's `validateCheckSpec`.
+// ---------------------------------------------------------------------------
+
+export const VerificationLevelSchema = z.enum([
+  'verified',
+  'verified_host',
+  'human',
+  'unverified',
+  'legacy',
+]);
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** `${secrets:NAME}` — the only form a DSN or env value may take on the wire. */
+const SecretRefSchema = z
+  .templateLiteral(['${secrets:', z.string(), '}'])
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the message names the literal syntax
+  .refine((v) => /^\$\{secrets:[^}\s]+\}$/.test(v), 'must be a ${secrets:NAME} reference')
+  // The template literal types the value as `${secrets:${string}}` (so the wire spec stays assignable
+  // to the domain type without `as`); `.meta` restores the tight JSON Schema `pattern` it would drop.
+  .meta({ pattern: '^\\$\\{secrets:[^}\\s]+\\}$' });
+
+export const MatcherSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('equals'), value: z.string(), trim: z.boolean().optional() }),
+  z.object({ op: z.literal('contains'), value: z.string() }),
+  z.object({ op: z.literal('not_contains'), value: z.string() }),
+  z.object({
+    op: z.literal('regex'),
+    pattern: z.string(),
+    flags: z.enum(['i', 'm', 'im']).optional(),
+  }),
+  z.object({
+    op: z.literal('json_equals'),
+    path: z.string(),
+    value: z.union([z.string(), z.number(), z.boolean(), z.null()]),
+  }),
+  z.object({
+    op: z.literal('number'),
+    cmp: z.enum(['==', '!=', '<', '<=', '>', '>=']),
+    value: z.number(),
+    path: z.string().optional(),
+  }),
+]);
+
+const checkBase = {
+  id: z.string(),
+  description: z.string(),
+  timeoutSec: z.number().optional(),
+  baseline: z.enum(['fail_to_pass', 'pass_to_pass', 'any']).optional(),
+};
+
+export const ExecutableCheckSchema = z.discriminatedUnion('kind', [
+  z.object({
+    ...checkBase,
+    kind: z.literal('test'),
+    run: z.string(),
+    lockFiles: z.array(z.string()),
+    report: z.enum(['junit', 'exit_code']),
+    minPassed: z.number().optional(),
+    requiredTests: z.array(z.string()).optional(),
+  }),
+  z.object({
+    ...checkBase,
+    kind: z.literal('command'),
+    run: z.string(),
+    expectExit: z.number().optional(),
+    stdout: MatcherSchema.optional(),
+    stderr: MatcherSchema.optional(),
+    network: z.enum(['none', 'egress']).optional(),
+    env: z.record(z.string(), SecretRefSchema).optional(),
+    workspace: z.enum(['snapshot', 'readonly']).optional(),
+    lockFiles: z.array(z.string()).optional(),
+  }),
+  z.object({
+    ...checkBase,
+    kind: z.literal('http'),
+    method: z.enum(['GET', 'HEAD', 'POST']),
+    url: z.string(),
+    headers: z.record(z.string(), z.string()).optional(),
+    body: z.string().optional(),
+    expectStatus: z.union([z.number(), z.array(z.number())]),
+    body_match: MatcherSchema.optional(),
+    allowPrivateNetwork: z.boolean().optional(),
+  }),
+  z.object({
+    ...checkBase,
+    kind: z.literal('sql'),
+    driver: z.enum(['postgres', 'sqlite', 'clickhouse', 'mysql']),
+    dsn: SecretRefSchema,
+    query: z.string(),
+    expect: MatcherSchema,
+  }),
+  z.object({
+    ...checkBase,
+    kind: z.literal('file'),
+    path: z.string(),
+    exists: z.boolean(),
+    content: MatcherSchema.optional(),
+    maxBytes: z.number().optional(),
+  }),
+]);
+
+export const RubricItemSchema = z.object({
+  id: z.string(),
+  description: z.string(),
+  weight: z.number(),
+  evidence: z.array(
+    z.union([
+      z.enum(['diff', 'check_results', 'worker_summary']),
+      z.templateLiteral(['files:', z.string()]).meta({ pattern: '^files:' }),
+    ]),
+  ),
+});
+
+export const VerifierSpecSchema = z.object({
+  version: z.literal(1),
+  checks: z.array(ExecutableCheckSchema),
+  rubric: z.array(RubricItemSchema),
+  threshold: z.number(),
+});
+export type VerifierSpecWire = z.infer<typeof VerifierSpecSchema>;
+
+// What a creator may write at goal creation: `ethos goals create --checks` and `goal_create` accept a spec without
+// `version` and `threshold`, so the web form does too. The server fills both (`validateCheckSpec` in
+// `checkCreatorSpec`); there is no second client-side normaliser. Pinned by __tests__/goals-verifier-schema.test.ts.
+export const CreatorSpecSchema = VerifierSpecSchema.extend({
+  version: z.literal(1).optional(),
+  threshold: z.number().optional(),
+});
+export type CreatorSpecWire = z.infer<typeof CreatorSpecSchema>;
+
+export const ApprovalTierSchema = z.enum(['T0', 'T1', 'T2']);
+export const GoalReviewViaSchema = z.enum(['web', 'cli', 'channel', 'creator', 'auto_t0']);
+
+export const LockPayloadSchema = z.object({
+  v: z.literal(1),
+  goalId: z.string(),
+  goalTextSha256: z.string(),
+  spec: VerifierSpecSchema,
+  lockedFiles: z.array(z.object({ path: z.string(), sha256: z.string(), bytes: z.number() })),
+  baseline: z.object({ gitHead: z.string().nullable(), manifestSha256: z.string() }),
+  sandbox: z.object({ image: z.string(), imagesByDriver: z.record(z.string(), z.string()) }),
+  judge: z.object({ panel: z.array(z.object({ alias: z.string(), family: z.string() })) }),
+  tier: ApprovalTierSchema,
+});
+
+export const GoalCheckDraftSchema = z.object({
+  goalId: z.string(),
+  rev: z.number().int().min(1),
+  spec: VerifierSpecSchema,
+  draftSha256: z.string().regex(SHA256_HEX),
+  draftedBy: z.enum(['agent', 'creator', 'operator']),
+  notes: z.string().nullable(),
+  createdAt: z.number(),
+});
+export type GoalCheckDraftWire = z.infer<typeof GoalCheckDraftSchema>;
+
+export const GoalCheckLockSchema = z.object({
+  goalId: z.string(),
+  payload: LockPayloadSchema,
+  payloadSha256: z.string(),
+  approvedBy: z.string(),
+  approvedVia: GoalReviewViaSchema,
+  tier: ApprovalTierSchema,
+  approvedAt: z.number(),
+});
+export type GoalCheckLockWire = z.infer<typeof GoalCheckLockSchema>;
+
+export const EvidenceRowSchema = z.object({
+  id: z.string(),
+  goalId: z.string(),
+  attemptN: z.number().int().nullable(),
+  criterionId: z.string().nullable(),
+  kind: z.enum([
+    'check_stdout',
+    'check_stderr',
+    'junit',
+    'diff',
+    'manifest',
+    'http_response',
+    'sql_result',
+    'judge_rationale',
+    'worker_summary',
+    'worker_artifact',
+    'screenshot',
+    'human_decision',
+    'lock_payload',
+    'baseline',
+  ]),
+  producer: z.enum(['runner', 'judge', 'worker', 'human']),
+  contentSha256: z.string(),
+  bytes: z.number().int(),
+  mime: z.string(),
+  redacted: z.boolean(),
+  truncated: z.boolean(),
+  createdAt: z.number(),
+  purgedAt: z.number().nullable(),
+});
+export type EvidenceRowWire = z.infer<typeof EvidenceRowSchema>;
+
+export const JudgeVoteSchema = z.object({
+  alias: z.string(),
+  family: z.string(),
+  met: z.boolean().nullable(),
+  score: z.number().nullable(),
+  rationale: z.string(),
+  evidenceIds: z.array(z.string()),
+  error: z.string().optional(),
+});
 
 export const CriterionResultSchema = z.object({
   id: z.string(),
@@ -24,12 +239,50 @@ export const CriterionResultSchema = z.object({
   score: z.number().optional(),
   evidence: z.string(),
   gap: z.string().optional(),
+  method: z.enum(['command', 'llm', 'substring', 'sandbox', 'panel', 'human']).optional(),
+  evidenceIds: z.array(z.string()).optional(),
+  status: z.enum(['pass', 'fail', 'contested', 'unverifiable']).optional(),
+  strength: z.enum(['strong', 'weak']).optional(),
+  judges: z.array(JudgeVoteSchema).optional(),
 });
 
 export const VerdictSchema = z.object({
   score: z.number(),
   perCriterion: z.array(CriterionResultSchema),
+  verification: VerificationLevelSchema.optional(),
+  lockSha256: z.string().optional(),
+  flags: z.array(z.string()).optional(),
 });
+
+const MinutesStatsSchema = z.object({
+  count: z.number().int(),
+  p50: z.number().nullable(),
+  p90: z.number().nullable(),
+});
+
+/** Aggregate verifier health (Task F2 `computeVerifierMetrics`). */
+export const VerifierMetricsSchema = z.object({
+  window: z.object({ since: z.string(), until: z.string() }),
+  completed: z.number().int(),
+  completedByLevel: z.record(
+    z.union([VerificationLevelSchema, z.literal('pre_verifier')]),
+    z.number(),
+  ),
+  falseDone: z.number().int(),
+  falseDoneRate: z.number(),
+  falseDoneRateByLevel: z.partialRecord(VerificationLevelSchema, z.number()),
+  goalsWithExecutableCheck: z.number().int(),
+  eligibleGoals: z.number().int(),
+  executableCheckShare: z.number(),
+  reviewMinutes: MinutesStatsSchema,
+  approvalMinutes: MinutesStatsSchema,
+  contestedRate: z.number(),
+  weakSpecShare: z.number(),
+  testInfraFlagRate: z.number(),
+  lockViolations: z.number().int(),
+  verifySpendUsd: z.number(),
+});
+export type VerifierMetricsWire = z.infer<typeof VerifierMetricsSchema>;
 
 export const GoalAttemptSchema = z.object({
   id: z.string(),
@@ -61,6 +314,14 @@ export const GoalEventTypeSchema = z.enum([
   'complete_rejected',
   'error',
   'done',
+  'checks_drafted',
+  'checks_locked',
+  'verify_start',
+  'verify_done',
+  'review_requested',
+  'review_decided',
+  'lock_violation',
+  'review_started',
 ]);
 
 export const GoalEventSchema = z.object({
@@ -101,6 +362,9 @@ export const GoalSchema = z.object({
   maxIdenticalToolCalls: z.number().int().min(1).nullable().optional(),
   allowDangerousToolCalls: z.boolean().nullable().optional(),
   maxRecoveryAttempts: z.number().int().min(0).nullable().optional(),
+  verificationLevel: VerificationLevelSchema.nullable().optional(),
+  /** The creator's verify flag; null/absent means decide by the size threshold. */
+  verify: z.boolean().nullable().optional(),
 });
 export type GoalWire = z.infer<typeof GoalSchema>;
 

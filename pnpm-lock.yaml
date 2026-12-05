@@ -1279,9 +1279,15 @@ importers:
       '@ethosagent/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@ethosagent/safety-groundtruth':
+        specifier: workspace:*
+        version: link:../../packages/safety/groundtruth
       '@ethosagent/safety-redact':
         specifier: workspace:*
         version: link:../../packages/safety/redact
+      '@ethosagent/sandbox-docker':
+        specifier: workspace:*
+        version: link:../sandbox-docker
       '@ethosagent/storage-fs':
         specifier: workspace:*
         version: link:../../packages/storage-fs
@@ -1294,6 +1300,15 @@ importers:
       zod:
         specifier: ^4.3.6
         version: 4.4.3
+
+  extensions/eval-store:
+    dependencies:
+      '@ethosagent/sqlite':
+        specifier: workspace:*
+        version: link:../../packages/sqlite
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
 
   extensions/execution-agentcore:
     dependencies:
@@ -1611,6 +1626,34 @@ importers:
       '@ethosagent/types':
         specifier: workspace:*
         version: link:../../packages/types
+
+  extensions/goal-verifier:
+    dependencies:
+      '@ethosagent/execution-docker':
+        specifier: workspace:*
+        version: link:../execution-docker
+      '@ethosagent/safety-network':
+        specifier: workspace:*
+        version: link:../../packages/safety/network
+      '@ethosagent/safety-redact':
+        specifier: workspace:*
+        version: link:../../packages/safety/redact
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+      zod:
+        specifier: ^4.3.6
+        version: 4.4.3
+    devDependencies:
+      '@ethosagent/experience':
+        specifier: workspace:*
+        version: link:../experience
+      '@ethosagent/goal-store':
+        specifier: workspace:*
+        version: link:../goal-store
+      '@ethosagent/storage-fs':
+        specifier: workspace:*
+        version: link:../../packages/storage-fs
 
   extensions/harness-evolution:
     dependencies:
@@ -2621,6 +2664,9 @@ importers:
 
   extensions/tools-goals:
     dependencies:
+      '@ethosagent/goal-verifier':
+        specifier: workspace:*
+        version: link:../goal-verifier
       '@ethosagent/types':
         specifier: workspace:*
         version: link:../../packages/types
@@ -3307,6 +3353,9 @@ importers:
       '@ethosagent/a2a':
         specifier: workspace:*
         version: link:../a2a
+      '@ethosagent/batch-runner':
+        specifier: workspace:*
+        version: link:../../extensions/batch-runner
       '@ethosagent/call-log':
         specifier: workspace:*
         version: link:../../extensions/call-log
@@ -3337,6 +3386,9 @@ importers:
       '@ethosagent/eval-harness':
         specifier: workspace:*
         version: link:../../extensions/eval-harness
+      '@ethosagent/eval-store':
+        specifier: workspace:*
+        version: link:../../extensions/eval-store
       '@ethosagent/execution-agentcore':
         specifier: workspace:*
         version: link:../../extensions/execution-agentcore
@@ -3391,6 +3443,9 @@ importers:
       '@ethosagent/goal-store':
         specifier: workspace:*
         version: link:../../extensions/goal-store
+      '@ethosagent/goal-verifier':
+        specifier: workspace:*
+        version: link:../../extensions/goal-verifier
       '@ethosagent/harness-evolution':
         specifier: workspace:*
         version: link:../../extensions/harness-evolution

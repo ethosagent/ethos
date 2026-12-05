@@ -19,8 +19,8 @@
 // sentence is why the table is parameterised by SURFACE: see
 // {@link SystemJobSurface}.
 
-import type { EthosConfig } from '@ethosagent/config';
-import type { CronScheduler } from '@ethosagent/cron';
+import { type EthosConfig, resolveEvalSuite } from '@ethosagent/config';
+import type { CronScheduler, JobOrigin } from '@ethosagent/cron';
 import { backupCron, backupEnabled } from './backup-schedule';
 
 export interface SystemJobSpec {
@@ -37,6 +37,12 @@ export interface SystemJobSpec {
   systemTask: string;
   /** `false` removes the job if it exists. */
   enabled: boolean;
+  /**
+   * Delivery target. Set (object or `null`) only on the eval jobs, from
+   * `evalSuite.alert.origin` (plan 02 F3): `null` clears an origin a previous
+   * config set. Absent → the job's origin is left alone (it never has one).
+   */
+  origin?: JobOrigin | null;
 }
 
 /**
@@ -66,6 +72,7 @@ export type SystemJobSurface = 'serve' | 'gateway' | 'boot';
  * for the host process named by `surface` (see {@link SystemJobSurface}).
  */
 export function systemJobSpecs(config: EthosConfig, surface: SystemJobSurface): SystemJobSpec[] {
+  const evalSuite = resolveEvalSuite(config);
   return [
     // The only thing that ages ANY stored data out — observability rows and,
     // since R4, the observe-mode channel transcript (the handler is in
@@ -130,6 +137,27 @@ export function systemJobSpecs(config: EthosConfig, surface: SystemJobSurface): 
       schedule: backupCron(config),
       systemTask: 'backup',
       enabled: backupEnabled(config),
+    },
+    // Scheduled eval runs (plan 02 F2). On every surface, `enabled` from config:
+    // listing one disabled on a surface would delete the job another seeded.
+    // The handler is in `apps/ethos/src/wiring.ts`; the nightly one no-ops on
+    // the weekly day (R22, `nightlyYieldsToWeekly` in ./eval-schedule). The
+    // origin is where the short alert goes (F3, `evalSuite.alert.origin`).
+    {
+      id: 'eval-nightly',
+      name: 'Eval Nightly',
+      schedule: evalSuite.nightly.cron,
+      systemTask: 'eval-nightly',
+      enabled: evalSuite.nightly.enabled,
+      origin: evalSuite.alert.origin,
+    },
+    {
+      id: 'eval-weekly',
+      name: 'Eval Weekly',
+      schedule: evalSuite.weekly.cron,
+      systemTask: 'eval-weekly',
+      enabled: evalSuite.weekly.enabled,
+      origin: evalSuite.alert.origin,
     },
     // Omitted entirely on `serve` — NOT listed disabled. See `SystemJobSurface`.
     ...(surface === 'serve'

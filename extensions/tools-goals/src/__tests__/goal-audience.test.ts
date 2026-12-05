@@ -113,3 +113,28 @@ describe('goal_status — personality scope and room audience (verification roun
     expect(listed.ok && ids(listed.value)).toEqual([]);
   });
 });
+
+describe('goal_create verifier_spec — room audience', () => {
+  it('a shared turn with verifier_spec writes nothing', async () => {
+    const create = vi.fn((input: Record<string, unknown>) => ({ id: 'g1', ...input }));
+    const saveDraft = vi.fn();
+    const tool = createGoalTools({ create } as unknown as GoalStore, undefined, real, {
+      verification: { saveDraft } as never,
+      goals: { get: () => null },
+      mode: () => 'optional',
+      configuredDrivers: new Set(),
+      verifies: () => true,
+    }).find((t) => t.name === 'goal_create') as Tool<unknown>;
+    const spec = {
+      checks: [{ id: 'unit', kind: 'command', description: 'd', run: 'echo ok' }],
+      rubric: [],
+    };
+    const res = await tool.execute(
+      { ...args, verifier_spec: spec },
+      ctx('shared', 'telegram:4242'),
+    );
+    expect(res).toMatchObject({ ok: false, code: 'not_available' });
+    expect(create).not.toHaveBeenCalled();
+    expect(saveDraft).not.toHaveBeenCalled();
+  });
+});

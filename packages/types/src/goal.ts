@@ -1,3 +1,5 @@
+import type { ApprovalTier, JudgeVote, VerificationLevel, VerifierSpec } from './goal-verifier';
+
 // ---------------------------------------------------------------------------
 // Goal status
 // ---------------------------------------------------------------------------
@@ -12,7 +14,29 @@ export type GoalStatus =
   | 'exhausted'
   | 'failed'
   | 'cancelled'
-  | 'interrupted';
+  | 'interrupted'
+  | 'awaiting_approval'
+  | 'needs_review';
+
+/**
+ * Every `GoalStatus`, for exhaustive iteration. The `Record` below makes a missing
+ * member a compile error.
+ */
+const GOAL_STATUS_RECORD: Record<GoalStatus, true> = {
+  planning: true,
+  running: true,
+  judging: true,
+  retrying: true,
+  needs_clarification: true,
+  completed: true,
+  exhausted: true,
+  failed: true,
+  cancelled: true,
+  interrupted: true,
+  awaiting_approval: true,
+  needs_review: true,
+};
+export const KNOWN_GOAL_STATUSES = Object.keys(GOAL_STATUS_RECORD) as readonly GoalStatus[];
 
 /**
  * Statuses whose run loop is still alive, so a steer (and an ask) is accepted: `GoalRunner.steer`
@@ -64,12 +88,21 @@ export interface CriterionResult {
    * extensions/goal-runner/src/judge.ts. Absent on verdicts persisted before
    * this field existed and on rubric items.
    */
-  method?: 'command' | 'llm' | 'substring';
+  method?: 'command' | 'llm' | 'substring' | 'sandbox' | 'panel' | 'human';
+  /** Evidence rows backing this result (`goal_evidence.id`). */
+  evidenceIds?: string[];
+  status?: 'pass' | 'fail' | 'contested' | 'unverifiable';
+  strength?: 'strong' | 'weak';
+  judges?: JudgeVote[];
 }
 
 export interface Verdict {
   score: number;
   perCriterion: CriterionResult[];
+  verification?: VerificationLevel;
+  /** SHA-256 of the lock payload this verdict was judged under. */
+  lockSha256?: string;
+  flags?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -128,6 +161,10 @@ export interface Goal {
   maxIdenticalToolCalls?: number;
   allowDangerousToolCalls?: boolean;
   maxRecoveryAttempts?: number;
+  /** How the terminal result was verified; null until a `completed`/`exhausted` transition stamps it. */
+  verificationLevel?: VerificationLevel | null;
+  /** The creator's verify flag; null/absent means decide by the size threshold. */
+  verify?: boolean | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -147,7 +184,15 @@ export type GoalEventType =
   | 'complete_attempt'
   | 'complete_rejected'
   | 'error'
-  | 'done';
+  | 'done'
+  | 'checks_drafted'
+  | 'checks_locked'
+  | 'verify_start'
+  | 'verify_done'
+  | 'review_requested'
+  | 'review_decided'
+  | 'lock_violation'
+  | 'review_started';
 
 export interface GoalEvent {
   id: number;
@@ -177,6 +222,9 @@ export interface CreateGoalInput {
   maxIdenticalToolCalls?: number;
   allowDangerousToolCalls?: boolean;
   maxRecoveryAttempts?: number;
+  verify?: boolean;
+  /** Creator-authored checks; saved as draft rev 1 before the lock. */
+  verifierSpec?: VerifierSpec;
 }
 
 export interface GoalStore {
@@ -198,6 +246,7 @@ export interface GoalStore {
         | 'tokenCount'
         | 'costUsd'
         | 'planMd'
+        | 'verificationLevel'
       >
     >,
   ): void;
@@ -267,4 +316,14 @@ export interface GoalExhaustedPayload {
 export interface GoalNeedsClarificationPayload {
   goalId: string;
   reason: string;
+}
+
+export interface GoalAwaitingHumanPayload {
+  goalId: string;
+  title: string;
+  origin: GoalOrigin;
+  personalityId: string;
+  kind: 'approve_checks' | 'review';
+  reason: string;
+  tier?: ApprovalTier;
 }

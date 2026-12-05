@@ -38,6 +38,7 @@ import { desktopRouter } from './desktop';
 import { digestRouter } from './digest';
 import { documentsRouter } from './documents';
 import { evalRouter } from './eval';
+import { evalSuiteRouter } from './eval-suite';
 import { evolutionRouter } from './evolution';
 import { evolverRouter } from './evolver';
 import { executionRouter } from './execution';
@@ -122,6 +123,7 @@ export const apiRouter = {
   platforms: platformsRouter,
   batch: batchRouter,
   eval: evalRouter,
+  evalSuite: evalSuiteRouter,
   kanban: kanbanRouter,
   teams: teamsRouter,
   tasks: tasksRouter,

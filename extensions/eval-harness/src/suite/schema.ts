@@ -1,4 +1,4 @@
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, YAMLParseError } from 'yaml';
 import { z } from 'zod';
 
 const DIGEST_IMAGE = /^[^@\s]+@sha256:[a-f0-9]{64}$/;
@@ -38,7 +38,7 @@ const InputSchema = z
   .strict();
 
 type CheckerShape = {
-  kind?: 'command' | 'files' | 'state' | 'answer' | 'tool' | 'rubric';
+  kind?: 'command' | 'files' | 'state' | 'answer' | 'tool' | 'rubric' | 'external';
   run?: string;
   timeoutSec?: number;
   all?: CheckerShape[];
@@ -47,11 +47,14 @@ type CheckerShape = {
 const CheckerSchema: z.ZodType<CheckerShape> = z.lazy(() =>
   z
     .object({
-      kind: z.enum(['command', 'files', 'state', 'answer', 'tool', 'rubric']).optional(),
+      kind: z
+        .enum(['command', 'files', 'state', 'answer', 'tool', 'rubric', 'external'])
+        .optional(),
       run: z.string().optional(),
       timeoutSec: z.number().optional(),
       all: z.array(CheckerSchema).optional(),
     })
+    .strict()
     .superRefine((val, ctx) => {
       const hasAll = val.all !== undefined && val.all.length > 0;
       if (!hasAll && val.kind === undefined) {
@@ -111,8 +114,22 @@ export const SuiteManifestSchema = z
         budget: BudgetSchema,
       })
       .strict(),
+    executableFloor: z.number().min(0).max(1).optional(),
+    executableFloorReason: z.string().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.executableFloor !== undefined && val.executableFloor < 0.8) {
+      const reason = val.executableFloorReason?.trim() ?? '';
+      if (reason.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'executableFloor below 0.8 requires a non-empty executableFloorReason',
+          path: ['executableFloorReason'],
+        });
+      }
+    }
+  });
 
 export type EvalTask = z.infer<typeof EvalTaskSchema>;
 export type SuiteManifest = z.infer<typeof SuiteManifestSchema>;
@@ -122,6 +139,18 @@ export type LoadIssue = { code: string; message: string; path: readonly Property
 type YamlParseResult<T> =
   | { success: true; data: T }
   | { success: false; error: { issues: readonly LoadIssue[] } };
+
+/**
+ * A YAML syntax error as position and code only. The library's own message ends with a code frame
+ * (the source lines around the error), which for a held-out task.yaml would echo its prompt into
+ * `loadError` and the Tasks error state. Pinned by suite-schema.test.ts 'a YAML syntax error names
+ * its position, never its source'.
+ */
+function yamlErrorMessage(err: unknown): string {
+  if (!(err instanceof YAMLParseError)) return 'invalid YAML';
+  const pos = err.linePos?.[0];
+  return `invalid YAML (${err.code})${pos ? ` at line ${pos.line}, column ${pos.col}` : ''}`;
+}
 
 function parseYamlDocument<S extends z.ZodType>(
   schema: S,
@@ -133,11 +162,7 @@ function parseYamlDocument<S extends z.ZodType>(
   } catch (err) {
     return {
       success: false,
-      error: {
-        issues: [
-          { code: 'custom', message: err instanceof Error ? err.message : String(err), path: [] },
-        ],
-      },
+      error: { issues: [{ code: 'custom', message: yamlErrorMessage(err), path: [] }] },
     };
   }
   return schema.safeParse(raw);

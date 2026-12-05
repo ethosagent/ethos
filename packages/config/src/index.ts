@@ -271,6 +271,7 @@ export {
   type TelemetryOtlpExportConfig,
   type WebConfig,
 } from './section-types';
+export * from './settings-exports';
 export {
   isVoiceChannelPlatform,
   VOICE_CHANNEL_PLATFORMS,

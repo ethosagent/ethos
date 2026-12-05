@@ -82,7 +82,7 @@ const ETHOS_VERSION =
   typeof __ETHOS_VERSION__ === 'string' ? __ETHOS_VERSION__ : (process.env.ETHOS_VERSION ?? 'dev');
 
 const USAGE =
-  'Usage: ethos [-z <prompt> | setup | chat | sessions | serve | boot | dashboard | status | run-all | set | team | mesh | a2a | process | logs | gateway | listen | cron | personality | models | migrate | memory | acp | batch | bench | eval | evolve | harness | learn | learning | outbox | channels | nightly | digest | plugin | skills | commands | keys | secrets | fallback | slack | api-key | node | claw | doctor | upgrade | mcp | catalog | backup | import | trace | audit | security | errors | perf | tail | retention | cas | why | data | support | archive | systemd-unit | usage | world | initiatives] [--version | --help]';
+  'Usage: ethos [-z <prompt> | setup | chat | sessions | serve | boot | dashboard | status | run-all | set | team | mesh | a2a | process | logs | gateway | listen | cron | personality | models | migrate | memory | acp | batch | bench | eval | evolve | harness | learn | learning | outbox | channels | nightly | digest | plugin | skills | commands | keys | secrets | fallback | slack | api-key | node | claw | doctor | upgrade | mcp | catalog | backup | import | trace | audit | security | errors | perf | tail | retention | cas | why | data | support | archive | systemd-unit | usage | world | initiatives | goals] [--version | --help]';
 
 // Declared here, not beside getBootCliRegistry() below, because dispatch runs at
 // module top level: the `default` branch calls getBootCliRegistry() while a `let`
@@ -921,6 +921,32 @@ try {
     case 'initiatives': {
       const { runInitiatives } = await import('./commands/initiatives');
       await runInitiatives(args.slice(1), await loadRequiredConfig());
+      break;
+    }
+
+    case 'goals': {
+      const { runGoals } = await import('./commands/goals');
+      const { createGoalsLoader } = await import('./commands/goals-loader');
+      const { gateNonInteractiveLoop } = await import('./lib/non-interactive-approval');
+      const { releaseCommandRuntime } = await import('./lib/release-command-runtime');
+      const { createAgentLoop } = await import('./wiring');
+      const { inspectGatewayLock } = await import('@ethosagent/wiring');
+      // The review service is the one wiring composes on the loop (`createGoalVerification`); the loader
+      // builds that loop and returns it, and builds no service of its own.
+      const goalsLoader = createGoalsLoader({
+        loadConfig: loadRequiredConfig,
+        createLoop: (config) => createAgentLoop(config),
+        gate: gateNonInteractiveLoop,
+        release: releaseCommandRuntime,
+        hostRunning: () => inspectGatewayLock(ethosDir()).holder === 'live',
+        out: (line) => console.log(line),
+        err: (line) => console.error(line),
+      });
+      try {
+        await runGoals(args.slice(1), goalsLoader.load);
+      } finally {
+        await goalsLoader.cleanup();
+      }
       break;
     }
 

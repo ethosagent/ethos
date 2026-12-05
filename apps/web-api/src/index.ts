@@ -57,6 +57,7 @@ import { runOnLoop, type TeamLoopHandle, TeamLoopRegistry } from './features/cha
 import { CompletionsRepository } from './features/completions/repository';
 import { CompletionsService } from './features/completions/service';
 import { DebugService } from './features/debug/service';
+import { wireGoals } from './features/goals/wire-goals';
 import { SessionsRepository } from './features/sessions/repository';
 import { SessionsService } from './features/sessions/service';
 import { buildShareFeature } from './features/share/wire';
@@ -105,9 +106,10 @@ import { DeliveriesService } from './services/deliveries.service';
 import { DigestService } from './services/digest.service';
 import { createDiscoveredChatStore } from './services/discovered-chats';
 import { DocumentsService } from './services/documents.service';
+import { createEvalSuiteService } from './services/eval-suite-wiring';
 import { EvolverService } from './services/evolver.service';
 import { ExecutionService } from './services/execution.service';
-import { type GoalsBackend, GoalsService } from './services/goals.service';
+import type { GoalsBackend } from './services/goals.service';
 import { KanbanService } from './services/kanban.service';
 import { KeysService } from './services/keys.service';
 import { LabService } from './services/lab.service';
@@ -301,6 +303,13 @@ export interface CreateWebApiOptions {
    */
   dangerPredicate?: DangerPredicate;
   /**
+   * `apply_remedy`'s approval text (plan actionable-failures §4.8): `describeRemedyFix(id,
+   * config.execution?.docker?.image)` from `@ethosagent/wiring`, over the SAME config the loop was
+   * built from, so the command the human reads is the command the fixer runs. Absent -> every
+   * `apply_remedy` call is refused at the approval hook.
+   */
+  describeRemedyFix?: (id: string) => { summary: string; command: string } | null;
+  /**
    * Sink for the safety audit trail behind `ethos audit decisions` — every
    * approval, denial and allowlist auto-allow is recorded through it. Boot
    * code passes wiring's `EthosObservability`. Omitted (tests) → no rows.
@@ -437,6 +446,8 @@ export interface CreateWebApiOptions {
    * Defaults to a FileSecretsResolver rooted at `<dataDir>/secrets`.
    */
   secrets?: SecretsResolver;
+  /** The ethos build version for a web-started eval run's fingerprint (`evalSuite.start`, D13). */
+  ethosVersion?: string;
   /**
    * Bearer-token store backing the OpenAI-compat `/v1/*` surface and the
    * `/rpc/*` dual-auth path (cookie OR bearer). When omitted, `/v1/*` is
@@ -485,6 +496,18 @@ export interface CreateWebApiOptions {
    * which is the honest answer for a process that cannot reach one.
    */
   executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
+  /**
+   * `diagnoseRuntime` over the loop's `runtimeDiagnosisDeps` — backs `execution.health` (the chat
+   * runtime-health strip). Omitted -> the RPC answers no checks.
+   */
+  runtimeDiagnosis?: (personalityId: string) => Promise<{
+    checks: ReadonlyArray<{
+      id: string;
+      status: 'ok' | 'warn' | 'error';
+      message: string;
+      remedy?: import('@ethosagent/web-contracts').ExecutionHealthCheck['remedy'];
+    }>;
+  }>;
   /** The loop's live `SandboxRuntime`, borrowed, never disposed here (services/sandbox-runtime.ts). */
   sandbox?: SandboxRuntime;
   /** Plugin loader for resolving plugin data-source paths (dashboard SQL queries). */
@@ -812,10 +835,21 @@ export interface CreateWebApiResult {
     extras?: {
       notificationRouter?: import('@ethosagent/types').NotificationRouter;
       dangerPredicate?: DangerPredicate;
+      /** `apply_remedy`'s modal text over the booted loop's config (`CreateWebApiOptions.describeRemedyFix`). */
+      describeRemedyFix?: (id: string) => { summary: string; command: string } | null;
       /** The loop's MCP manager — replaces the passive stand-in. */
       mcpManager?: import('@ethosagent/tools-mcp').McpManager;
       /** The loop's execution-backend registry — what Settings › Execution probes. */
       executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
+      /** `CreateWebApiOptions.runtimeDiagnosis` over the booted loop. */
+      runtimeDiagnosis?: (personalityId: string) => Promise<{
+        checks: ReadonlyArray<{
+          id: string;
+          status: 'ok' | 'warn' | 'error';
+          message: string;
+          remedy?: import('@ethosagent/web-contracts').ExecutionHealthCheck['remedy'];
+        }>;
+      }>;
       /** The loop's live sandbox runtime, borrowed (`CreateWebApiOptions.sandbox`). */
       sandbox?: SandboxRuntime;
       /** The loop's skills injector — backs `personalities.renderers`. */
@@ -1157,15 +1191,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     pendingCount: async () => (await learningService.pendingSkills()).length,
   });
   const evolverService = new EvolverService({ evolver: evolverRepo, learning: learningService });
-  const goalsService = new GoalsService({
-    sessionStore: opts.sessionStore,
-    allowCheckCommands: () => configService.goalCheckCommandsAllowed(),
-    ...(opts.goals ? { goals: opts.goals } : {}),
-    // A team personality's goal runs on its team's pair — the same resolution
-    // `loopForPersonality` makes for that personality's chat turns. Declared
-    // here, resolved through `teamLoops` (built below) at call time.
-    goalsFor: async (personalityId) => (await teamLoops?.handleFor(personalityId))?.goals,
-  });
+  const goalsFor = async (id: string) => (await teamLoops?.handleFor(id))?.goals;
+  const { goalsService, goalReview } = wireGoals(opts, disposers, configService, goalsFor);
   const meshService = new MeshService({ mesh });
   // Every memory surface comes from the one bundle built for the configured
   // backend (F04): the editor (`web-editor`-labelled), the Timeline history and
@@ -1306,6 +1333,9 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     get executionBackends() {
       return bound.executionBackends ?? opts.executionBackends;
     },
+    get runtimeDiagnosis() {
+      return bound.runtimeDiagnosis ?? opts.runtimeDiagnosis;
+    },
     ...sandboxes.catalogOptions,
   });
   const toolSettingsService = new ToolSettingsService({
@@ -1338,38 +1368,30 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     personalities: opts.personalities,
     dataDir: opts.dataDir,
     storage,
-    // Same hot-reload seam the Personalities tab uses — a workdir declaration
-    // edited on disk takes effect on the next listing, without a restart.
+    // The Personalities tab's hot-reload seam: an edited workdir declaration applies on next list.
     refresh: () => opts.personalities.loadFromDirectory(join(opts.dataDir, 'personalities')),
   });
-  // Durable per-conversation voice mode. Constructed once (the store caches the
-  // parsed document) and shares `<dataDir>/voice/lane-modes.json` with the
-  // gateway's channel lanes, so a mode is one fact across surfaces.
+  // Durable per-conversation voice mode. Built once (the store caches the parsed document); shares
+  // `<dataDir>/voice/lane-modes.json` with the gateway's channel lanes: one fact across surfaces.
   const voiceLaneModeService = new VoiceLaneModeService({
     storage,
     dataDir: opts.dataDir,
     ...(opts.voiceDefaultMode ? { defaultMode: opts.voiceDefaultMode } : {}),
   });
-  // Read-only ledger view. Opens nothing until first asked, and nothing at all
-  // when the gateway has never run here.
+  // Read-only ledger view. Opens nothing until first asked, or when the gateway never ran here.
   const deliveriesService = new DeliveriesService({ dataDir: opts.dataDir, storage });
   disposers.push('delivery-ledger.db (read side)', () => deliveriesService.close());
-  // The personality approval queue, `<dataDir>/outbox.db` — the same file the
-  // gateway's dispatcher polls. Same lazy-open rule as the ledger above, and the
-  // same borrowed-store posture: web-api records the human's DECISIONS, and the
-  // gateway (the only process with adapters) does the publishing.
-  //
-  // The audit sink is the one `ApprovalsService` already takes: an outbox
-  // decision lands in `ethos audit decisions` next to a tool approval because
-  // "what did a human let this agent do" is one question, not two. `OutboxService`
-  // writes those rows itself — nothing here writes a second copy.
+  // The personality approval queue, `<dataDir>/outbox.db` — the file the gateway's dispatcher
+  // polls. Same lazy-open, borrowed-store posture as the ledger above: web-api records the human's
+  // DECISIONS, the gateway (the only process with adapters) publishes. The audit sink is the one
+  // `ApprovalsService` takes, so an outbox decision lands in `ethos audit decisions` next to a tool
+  // approval; `OutboxService` writes those rows itself, nothing here writes a second copy.
   const outboxService = new OutboxService({
     dataDir: opts.dataDir,
     storage,
     ...(opts.approvalObservability ? { observability: opts.approvalObservability } : {}),
-    // Team membership has one owner (the manifest, via TeamsService). The outbox
-    // pane borrows it rather than re-deriving a roster the Teams tab could
-    // disagree with. An unreadable or unknown team lists nothing.
+    // Team membership has one owner (the manifest, via TeamsService); the outbox pane borrows it
+    // rather than re-deriving a roster the Teams tab could disagree with. Unknown team: nothing.
     teamMembers: async (teamId) => {
       try {
         const detail = await teamsService.get(teamId);
@@ -1380,14 +1402,12 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     },
   });
   disposers.push('outbox.db (decisions)', () => outboxService.close());
-  // Read-only telephony call history, `<dataDir>/calls.db` — the same file the
-  // gateway writes. Same lazy-open rule as the ledger above: a deployment with
-  // no telephony never grows the database by opening a Settings page.
+  // Read-only telephony call history, `<dataDir>/calls.db` — the file the gateway writes. Same
+  // lazy-open rule: a deployment with no telephony never grows the database from a Settings page.
   const callsService = new CallsService({ dataDir: opts.dataDir, storage });
   disposers.push('calls.db (read side)', () => callsService.close());
-  // Read-only observe-mode lane summaries, `<dataDir>/channel-transcript.db` —
-  // the same file the gateway writes. Same lazy-open rule again: a deployment
-  // where no chat is observed never grows the database by rendering a page.
+  // Read-only observe-mode lane summaries, `<dataDir>/channel-transcript.db` — the file the gateway
+  // writes. Same lazy-open rule: a deployment observing no chat never grows it from a page render.
   const observedChatsService = new ObservedChatsService({ dataDir: opts.dataDir, storage });
   disposers.push('channel-transcript.db (read side)', () => observedChatsService.close());
   const voiceService = new VoiceService({
@@ -1402,9 +1422,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       const resolveKey = async (v: string | undefined): Promise<string | undefined> =>
         v ? await resolveSecretRef(v, secrets) : v;
       if (!raw) return null;
-      // The rosters are edited from Settings → Voice, so they are read live
-      // here rather than trusted from the boot snapshot: an entry added a
-      // minute ago must be selectable and previewable without a restart.
+      // The rosters are edited from Settings → Voice, so they are read live, not from the boot
+      // snapshot: an entry added a minute ago must be selectable and previewable without a restart.
       const resolveRoster = async <E extends { apiKey?: string }>(
         roster: Record<string, E>,
       ): Promise<Record<string, E>> => {
@@ -1707,6 +1726,12 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     dataDir: opts.dataDir,
   });
   const labService = new LabService({ dataDir: opts.dataDir, loop: agentLoop, storage });
+  const evalSuiteService = createEvalSuiteService({
+    dataDir: opts.dataDir,
+    storage,
+    secrets,
+    ethosVersion: opts.ethosVersion,
+  });
   // F3+F4 — drives `POST /v1/chat/completions`. Shares the AgentLoop with
   // the web chat surface so personality reloads + tool wiring reach both.
   const completionsService = new CompletionsService({
@@ -1952,6 +1977,9 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // Onboarding's danger check can only be built from the booted loop, so
   // `bindAgentLoop` may replace this before the main loop is wired.
   let dangerPredicate = opts.dangerPredicate;
+  // Same late binding for `apply_remedy`'s modal text: the onboarding surface has no config, so the booted
+  // loop's describer arrives with `bindAgentLoop` (plan actionable-failures §4.8). Read per call.
+  let describeRemedyFix = opts.describeRemedyFix;
   const registerApprovalHook = (loop: AgentLoop, loopPredicate?: DangerPredicate): void => {
     const isDangerous = loopPredicate ?? dangerPredicate;
     if (!isDangerous) return;
@@ -1966,6 +1994,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         isHardline: (payload) => hardlineReason(payload) !== null,
         // No modal for a call the personality's allowlist refuses anyway.
         refusedAnyway: notPermittedRefusal(loop),
+        // `apply_remedy`'s modal text, from the same config the fixer runs from.
+        describeFix: (id) => describeRemedyFix?.(id) ?? null,
       }),
     );
     loopReleases.push('web approval hook', off);
@@ -2145,6 +2175,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       skills: skillsService,
       evolver: evolverService,
       goals: goalsService,
+      ...(goalReview ? { goalReview } : {}),
       mesh: meshService,
       memory: memoryService,
       plugins: pluginsService,
@@ -2152,6 +2183,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       platforms: platformsService,
       roomPolicies: roomPoliciesService,
       lab: labService,
+      evalSuite: evalSuiteService,
       kanban: kanbanService,
       teams: teamsService,
       tasks: tasksService,
@@ -2285,12 +2317,15 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       }
       const releases = new DisposerStack();
       const constructionPredicate = dangerPredicate;
+      const constructionDescribe = describeRemedyFix;
       loopReleases = releases;
       try {
         boundLoop = loop;
         if (extras.dangerPredicate) dangerPredicate = extras.dangerPredicate;
+        if (extras.describeRemedyFix) describeRemedyFix = extras.describeRemedyFix;
         if (extras.mcpManager) bound.mcpManager = extras.mcpManager;
         if (extras.executionBackends) bound.executionBackends = extras.executionBackends;
+        if (extras.runtimeDiagnosis) bound.runtimeDiagnosis = extras.runtimeDiagnosis;
         if (extras.sandbox) bound.sandbox = extras.sandbox;
         if (extras.skillsInjector) bound.skillsInjector = extras.skillsInjector;
         if (extras.refreshPersonalities) bound.refreshPersonalities = extras.refreshPersonalities;
@@ -2298,6 +2333,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         releases.push('bound loop surfaces', () => {
           bound.mcpManager = undefined;
           bound.executionBackends = undefined;
+          bound.runtimeDiagnosis = undefined;
           bound.sandbox = undefined;
           bound.skillsInjector = undefined;
           bound.refreshPersonalities = undefined;
@@ -2310,6 +2346,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         // bindable, so the host's next boot does not hit "already wired".
         boundLoop = undefined;
         dangerPredicate = constructionPredicate;
+        describeRemedyFix = constructionDescribe;
         void releases.dispose().catch(() => {});
         throw err;
       } finally {
@@ -2321,6 +2358,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         bindReleases = undefined;
         boundLoop = undefined;
         dangerPredicate = constructionPredicate;
+        describeRemedyFix = constructionDescribe;
         await releases.dispose();
       };
     },

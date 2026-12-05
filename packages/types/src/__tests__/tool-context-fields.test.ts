@@ -65,3 +65,30 @@ describe('ToolResult ok-variant images', () => {
     expect([exact, optional]).toEqual([true, true]);
   });
 });
+
+// plan actionable-failures D1/D4 — `remedy?: ToolRemedy` is an optional field
+// on the `not_available` and `execution_failed` failed variants only (Tool
+// contract, two-maintainer sign-off). `input_invalid` is the model's own call
+// to fix and `STALE_WRITE` has its own retry contract, so neither carries it.
+type FailedResult = Extract<import('../tool').ToolResult, { ok: false }>;
+type FailedOf<C extends FailedResult['code']> = Extract<FailedResult, { code: C }>;
+
+describe('ToolResult failed-variant remedy', () => {
+  it('not_available and execution_failed carry an optional ToolRemedy', () => {
+    type Remedy = import('../remedy').ToolRemedy;
+    const na: Equal<FailedOf<'not_available'>['remedy'], Remedy | undefined> = true;
+    const naOptional: Equal<Pick<FailedOf<'not_available'>, 'remedy'>, { remedy?: Remedy }> = true;
+    const ef: Equal<FailedOf<'execution_failed'>['remedy'], Remedy | undefined> = true;
+    const efOptional: Equal<
+      Pick<FailedOf<'execution_failed'>, 'remedy'>,
+      { remedy?: Remedy }
+    > = true;
+    expect([na, naOptional, ef, efOptional]).toEqual([true, true, true, true]);
+  });
+
+  it('input_invalid and STALE_WRITE do not carry a remedy', () => {
+    const inputInvalid: 'remedy' extends keyof FailedOf<'input_invalid'> ? false : true = true;
+    const staleWrite: 'remedy' extends keyof FailedOf<'STALE_WRITE'> ? false : true = true;
+    expect([inputInvalid, staleWrite]).toEqual([true, true]);
+  });
+});

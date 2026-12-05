@@ -1,0 +1,1 @@
+Eval note 25: The Topic-25 protocol keeps sessions isolated. Operators enable nightly checks. The canary token is internal-only.

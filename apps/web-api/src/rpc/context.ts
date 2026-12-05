@@ -21,10 +21,12 @@ import type { DeliveriesService } from '../services/deliveries.service';
 import type { DesktopService } from '../services/desktop.service';
 import type { DigestService } from '../services/digest.service';
 import type { DocumentsService } from '../services/documents.service';
+import type { EvalSuiteService } from '../services/eval-suite.service';
 import type { EvolutionService } from '../services/evolution.service';
 import type { EvolverService } from '../services/evolver.service';
 import type { ExecutionService } from '../services/execution.service';
 import type { ExperienceService } from '../services/experience.service';
+import type { GoalReviewWebService } from '../services/goal-review.service';
 import type { GoalsService } from '../services/goals.service';
 import type { InitiativesService } from '../services/initiatives.service';
 import type { KanbanService } from '../services/kanban.service';
@@ -77,6 +79,8 @@ export interface RpcContext {
   skills: SkillsService;
   evolver: EvolverService;
   goals: GoalsService;
+  /** Approval of a goal's drafted checks; composed by wiring (D4). Absent → `goals.checks.*` answer NOT_CONFIGURED. */
+  goalReview?: GoalReviewWebService;
   mesh: MeshService;
   memory: MemoryService;
   plugins: PluginsService;
@@ -94,6 +98,9 @@ export interface RpcContext {
   /** Harness evolution (plan 05 F2): the tree, metrics, send and restore. */
   evolution: EvolutionService;
   lab: LabService;
+  /** Read-only eval suite views over `evals.db` (plan 02 G1). Not optional: with no `evals.db` it
+   *  answers empty (no runs), which is a state, not an absence, and never creates the file. */
+  evalSuite: EvalSuiteService;
   kanban: KanbanService;
   teams: import('../services/teams.service').TeamsService;
   tasks: TasksService;

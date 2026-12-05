@@ -20,7 +20,7 @@
 // searchable and `voice.bargeIn.satellite.silenceMs` can carry `status: 'unread'` alone.
 
 import { KEY_CATEGORIES } from './keys-categories';
-import { EVOLUTION_SETTINGS_ENTRIES } from './settings-index-evolution';
+import { EVOLUTION_AND_EVAL_SUITE_ENTRIES } from './settings-index-eval-suite';
 import { EXECUTION_EXTRA_ENTRIES } from './settings-index-execution';
 import { INITIATIVES_SETTINGS_ENTRIES } from './settings-index-initiatives';
 
@@ -858,7 +858,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
     },
   ]),
   ...INITIATIVES_SETTINGS_ENTRIES,
-  ...EVOLUTION_SETTINGS_ENTRIES,
+  ...EVOLUTION_AND_EVAL_SUITE_ENTRIES,
   ...group('jobs', 'limits', [
     {
       key: 'background.enabled',

@@ -232,7 +232,7 @@ function shellQuote(arg: string): string {
   return `'${arg.replaceAll("'", `'\\''`)}'`;
 }
 
-/** Byte ceiling for one exec stream. Copied from `extensions/execution-docker/src/index.ts:183`. */
+/** Byte ceiling for one exec stream. Copied from `MAX_EXEC_OUTPUT_BYTES` in `extensions/execution-docker/src/index.ts`. */
 const MAX_EXEC_OUTPUT_BYTES = 1_000_000;
 
 /** How long a successful availability probe is trusted (plan §4). */
@@ -1252,7 +1252,7 @@ async function* streamChild(
  * marker, and stops. The cap is enforced HERE — inside the exec stream — so
  * host memory stays bounded regardless of downstream result trimming.
  *
- * Copied — not imported — from `extensions/execution-docker/src/index.ts:465`,
+ * Copied — not imported — from `withByteCeiling` in `extensions/execution-docker/src/index.ts`,
  * per the repo's cross-package rule. The only difference is what `onCeiling`
  * kills: docker kills the container, this kills the local client (the remote
  * process may survive, exactly as for a timeout — see {@link streamChild}).

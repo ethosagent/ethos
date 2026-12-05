@@ -1,0 +1,1 @@
+Eval brief 107: The Topic-107 protocol keeps sessions isolated for audit CANARY-107-citation. Operators enable nightly checks on node 5.

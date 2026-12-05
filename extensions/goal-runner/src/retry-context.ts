@@ -1,4 +1,17 @@
-import type { AcceptanceSpec, GoalAttempt, Verdict } from '@ethosagent/types';
+import type {
+  AcceptanceSpec,
+  CriterionResult,
+  Goal,
+  GoalAttempt,
+  GoalCheckLock,
+  GoalStore,
+  Verdict,
+} from '@ethosagent/types';
+
+/** A check the runner's sandbox ran and failed (verifier-first goals). */
+function isSandboxFailure(cr: CriterionResult): boolean {
+  return cr.method === 'sandbox' && cr.status === 'fail';
+}
 
 export type RetryStrategy = 'patch' | 'pivot' | 'clarify';
 
@@ -39,8 +52,24 @@ export function buildRetryContext(opts: {
     parts.push(`\n## Plan\n${opts.planMd}`);
   }
 
+  // Verifier-first verdicts: the failing checks come first, with the runner's evidence. They ride in
+  // this first user message, never the system prompt (static-first, prompt-prefix-stability.test.ts).
+  const failing = opts.latestVerdict.perCriterion.filter(isSandboxFailure);
+  if (failing.length > 0) {
+    parts.push('\n## Failing checks');
+    for (const cr of failing) {
+      const ids = cr.evidenceIds?.length ? ` (evidence: ${cr.evidenceIds.join(', ')})` : '';
+      parts.push(`- ${cr.gap ?? cr.evidence}${ids}`);
+    }
+  }
+  const contested = opts.latestVerdict.perCriterion.filter((c) => c.status === 'contested');
+  if (contested.length > 0) {
+    parts.push(`\nJudges disagree on: ${contested.map((c) => c.id).join(', ')}`);
+  }
+
   parts.push('\n## Gap Report');
   for (const cr of opts.latestVerdict.perCriterion) {
+    if (isSandboxFailure(cr)) continue; // listed under Failing checks
     if (cr.pass === true || (cr.score !== undefined && cr.score >= opts.spec.threshold)) {
       parts.push(`- OK ${cr.evidence} — preserve this`);
     } else {
@@ -65,7 +94,12 @@ export function buildRetryContext(opts: {
 
   parts.push(`\n## Strategy: ${opts.strategy.toUpperCase()}`);
   if (opts.strategy === 'patch') {
-    parts.push('High score with local gaps. Revise the prior output to fix the gaps listed above.');
+    parts.push(
+      failing.length > 0
+        ? // The score can be 1.0 (an empty rubric) while the only executable check failed: never say it nearly passed.
+          'A locked check failed. Revise the prior output until every failing check above passes.'
+        : 'High score with local gaps. Revise the prior output to fix the gaps listed above.',
+    );
     const lastAttempt = opts.attempts[opts.attempts.length - 1];
     if (lastAttempt?.outputMd) {
       parts.push(`\n## Prior Output (revise this)\n${lastAttempt.outputMd}`);
@@ -106,4 +140,54 @@ export function isPlateau(attempts: GoalAttempt[], attemptN: number, verdict: Ve
     (a) =>
       a.verdict !== null && !usesSubstringFallback(a.verdict) && a.verdict.score >= verdict.score,
   );
+}
+
+/** No criteria is judged as an empty spec: the implicit goal check, fail-closed
+ *  (judge.ts IMPLICIT_GOAL_CHECK; __tests__/null-criteria.test.ts). */
+export function judgedSpec(goal: Goal): AcceptanceSpec {
+  return goal.acceptanceCriteria ?? { checks: [], rubric: [], threshold: 1 };
+}
+
+/** The locked criteria as the retry context lists them (descriptions only; the lock is the contract). */
+export function lockedAcceptance(lock: GoalCheckLock): AcceptanceSpec {
+  const { spec } = lock.payload;
+  return {
+    checks: spec.checks.map((c) => ({ id: c.id, description: c.description })),
+    rubric: spec.rubric.map((r) => ({ id: r.id, description: r.description, weight: r.weight })),
+    threshold: spec.threshold,
+  };
+}
+
+/**
+ * The retry context for a goal's next attempt, or null when it has no judged attempt yet. A goal with a lock
+ * (only when a verifier is wired) lists the locked criteria; any other goal lists its own acceptance spec.
+ * Read-only: it never writes goal status.
+ */
+export function retryContextFor(
+  store: Pick<GoalStore, 'get' | 'getAttempts'> & {
+    getLock?(goalId: string): GoalCheckLock | null;
+  },
+  hasVerifier: boolean,
+  goalId: string,
+): string | null {
+  const goal = store.get(goalId);
+  if (!goal) return null;
+
+  const lock = hasVerifier ? (store.getLock?.(goalId) ?? null) : null;
+  const spec = lock ? lockedAcceptance(lock) : judgedSpec(goal);
+
+  const attempts = store.getAttempts(goalId);
+  const lastAttempt = attempts[attempts.length - 1];
+  if (!lastAttempt?.verdict) return null;
+
+  const strategy = classifyFailure(attempts, lastAttempt.verdict);
+
+  return buildRetryContext({
+    goalText: goal.goalText,
+    spec,
+    attempts,
+    latestVerdict: lastAttempt.verdict,
+    strategy,
+    planMd: goal.planMd,
+  });
 }

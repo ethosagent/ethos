@@ -1,221 +1,46 @@
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from '@ethosagent/sqlite';
 import type {
   CreateGoalInput,
+  EvidenceRow,
   Goal,
   GoalAttempt,
+  GoalCheckDraft,
+  GoalCheckLock,
   GoalEvent,
   GoalEventType,
+  GoalReviewKind,
+  GoalReviewRecord,
+  GoalReviewVia,
   GoalStatus,
   GoalStore,
+  GoalVerificationStore,
 } from '@ethosagent/types';
 
-// ---------------------------------------------------------------------------
-// Schema
-// ---------------------------------------------------------------------------
+import { GoalAlreadyLockedError, GoalStatusChangedError } from './errors';
+import { newAttemptId, newEvidenceId, newGoalId, stableStringify } from './ids';
+import {
+  type DraftRow,
+  type EvidenceDbRow,
+  type GoalAttemptRow,
+  type GoalEventRow,
+  type GoalRow,
+  type LockRow,
+  type ReviewRow,
+  rowToAttempt,
+  rowToDraft,
+  rowToEvent,
+  rowToEvidence,
+  rowToGoal,
+  rowToLock,
+} from './rows';
+import { SCHEMA } from './schema';
 
-const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS goals (
-    id                  TEXT PRIMARY KEY,
-    user_id             TEXT NOT NULL,
-    personality_id      TEXT NOT NULL,
-    origin              TEXT NOT NULL,
-    source_session      TEXT,
-    title               TEXT NOT NULL,
-    goal_text           TEXT NOT NULL,
-    acceptance_criteria TEXT,
-    status              TEXT NOT NULL DEFAULT 'running',
-    max_attempts        INTEGER DEFAULT 3,
-    max_cost_usd        REAL,
-    deadline            TEXT,
-    output_md           TEXT,
-    output_partial      TEXT,
-    error_text          TEXT,
-    started_at          INTEGER NOT NULL,
-    completed_at        INTEGER,
-    resume_count        INTEGER NOT NULL DEFAULT 0,
-    turn_count          INTEGER,
-    tool_count          INTEGER,
-    token_count         INTEGER,
-    cost_usd            REAL,
-    max_tool_calls_per_turn INTEGER,
-    allow_dangerous_tool_calls INTEGER,
-    max_recovery_attempts INTEGER,
-    max_identical_tool_calls INTEGER,
-    plan_md             TEXT,
-    lease_owner         TEXT,
-    heartbeat_at        INTEGER
-  ) STRICT;
+export { GoalAlreadyLockedError, GoalStatusChangedError };
 
-  CREATE TABLE IF NOT EXISTS goal_attempts (
-    id            TEXT PRIMARY KEY,
-    goal_id       TEXT NOT NULL REFERENCES goals(id),
-    n             INTEGER NOT NULL,
-    session_key   TEXT NOT NULL,
-    output_md     TEXT,
-    artifacts     TEXT,
-    verdict       TEXT,
-    strategy_used TEXT,
-    cost_usd      REAL,
-    trace_id      TEXT,
-    started_at    INTEGER NOT NULL,
-    completed_at  INTEGER,
-    UNIQUE (goal_id, n)
-  ) STRICT;
-
-  CREATE TABLE IF NOT EXISTS goal_events (
-    id           INTEGER PRIMARY KEY,
-    goal_id      TEXT NOT NULL REFERENCES goals(id),
-    seq          INTEGER NOT NULL,
-    event_type   TEXT NOT NULL,
-    payload      TEXT NOT NULL,
-    created_at   INTEGER NOT NULL
-  ) STRICT;
-
-  CREATE INDEX IF NOT EXISTS goal_events_goal ON goal_events(goal_id, seq);
-  CREATE INDEX IF NOT EXISTS goal_attempts_goal ON goal_attempts(goal_id, n);
-  CREATE INDEX IF NOT EXISTS goals_user_status ON goals(user_id, status);
-`;
-
-// ---------------------------------------------------------------------------
-// Row types
-// ---------------------------------------------------------------------------
-
-interface GoalRow {
-  id: string;
-  user_id: string;
-  personality_id: string;
-  origin: string;
-  source_session: string | null;
-  title: string;
-  goal_text: string;
-  acceptance_criteria: string | null;
-  status: string;
-  max_attempts: number | null;
-  max_cost_usd: number | null;
-  deadline: string | null;
-  output_md: string | null;
-  output_partial: string | null;
-  error_text: string | null;
-  started_at: number;
-  completed_at: number | null;
-  resume_count: number;
-  turn_count: number | null;
-  tool_count: number | null;
-  token_count: number | null;
-  cost_usd: number | null;
-  max_tool_calls_per_turn: number | null;
-  allow_dangerous_tool_calls: number | null;
-  max_recovery_attempts: number | null;
-  max_identical_tool_calls: number | null;
-  plan_md: string | null;
-}
-
-interface GoalAttemptRow {
-  id: string;
-  goal_id: string;
-  n: number;
-  session_key: string;
-  output_md: string | null;
-  artifacts: string | null;
-  verdict: string | null;
-  strategy_used: string | null;
-  cost_usd: number | null;
-  trace_id: string | null;
-  started_at: number;
-  completed_at: number | null;
-}
-
-interface GoalEventRow {
-  id: number;
-  goal_id: string;
-  seq: number;
-  event_type: string;
-  payload: string;
-  created_at: number;
-}
-
-// ---------------------------------------------------------------------------
-// Row mappers
-// ---------------------------------------------------------------------------
-
-function rowToGoal(r: GoalRow): Goal {
-  return {
-    id: r.id,
-    userId: r.user_id,
-    personalityId: r.personality_id,
-    origin: r.origin,
-    sourceSession: r.source_session,
-    title: r.title,
-    goalText: r.goal_text,
-    acceptanceCriteria: r.acceptance_criteria ? JSON.parse(r.acceptance_criteria) : null,
-    planMd: r.plan_md,
-    status: r.status as GoalStatus,
-    maxAttempts: r.max_attempts ?? 3,
-    maxCostUsd: r.max_cost_usd,
-    deadline: r.deadline,
-    outputMd: r.output_md,
-    outputPartial: r.output_partial,
-    errorText: r.error_text,
-    startedAt: r.started_at,
-    completedAt: r.completed_at,
-    resumeCount: r.resume_count,
-    turnCount: r.turn_count,
-    toolCount: r.tool_count,
-    tokenCount: r.token_count,
-    costUsd: r.cost_usd,
-    maxToolCallsPerTurn: r.max_tool_calls_per_turn ?? undefined,
-    maxIdenticalToolCalls: r.max_identical_tool_calls ?? undefined,
-    allowDangerousToolCalls: r.allow_dangerous_tool_calls === 1,
-    maxRecoveryAttempts: r.max_recovery_attempts ?? undefined,
-  };
-}
-
-function rowToAttempt(r: GoalAttemptRow): GoalAttempt {
-  return {
-    id: r.id,
-    goalId: r.goal_id,
-    n: r.n,
-    sessionKey: r.session_key,
-    outputMd: r.output_md,
-    artifacts: r.artifacts ? JSON.parse(r.artifacts) : null,
-    verdict: r.verdict ? JSON.parse(r.verdict) : null,
-    strategyUsed: (r.strategy_used ?? 'first') as GoalAttempt['strategyUsed'],
-    costUsd: r.cost_usd,
-    traceId: r.trace_id,
-    startedAt: r.started_at,
-    completedAt: r.completed_at,
-  };
-}
-
-function rowToEvent(r: GoalEventRow): GoalEvent {
-  return {
-    id: r.id,
-    goalId: r.goal_id,
-    seq: r.seq,
-    eventType: r.event_type as GoalEventType,
-    payload: JSON.parse(r.payload) as Record<string, unknown>,
-    createdAt: r.created_at,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// ID helpers
-// ---------------------------------------------------------------------------
-
-function shortId(): string {
-  return randomUUID().replace(/-/g, '').slice(0, 16);
-}
-
-function newGoalId(): string {
-  return `g_${shortId()}`;
-}
-
-function newAttemptId(): string {
-  return `ga_${shortId()}`;
-}
+const TERMINAL_STATUSES = "('completed', 'exhausted', 'failed', 'cancelled')";
 
 // ---------------------------------------------------------------------------
 // Status writes
@@ -224,7 +49,7 @@ function newAttemptId(): string {
 type StatusExtra = Parameters<GoalStore['updateStatus']>[2];
 
 /** The SET list (and its values, in order) for a status write plus `extra`. */
-function statusAssignments(
+export function statusAssignments(
   status: GoalStatus,
   extra: StatusExtra,
 ): { sets: string[]; values: unknown[] } {
@@ -240,6 +65,7 @@ function statusAssignments(
     ['tokenCount', 'token_count'],
     ['costUsd', 'cost_usd'],
     ['planMd', 'plan_md'],
+    ['verificationLevel', 'verification_level'],
   ] as const;
   for (const [key, column] of columns) {
     const value = extra?.[key];
@@ -255,8 +81,8 @@ function statusAssignments(
 // SQLiteGoalStore
 // ---------------------------------------------------------------------------
 
-export class SQLiteGoalStore implements GoalStore {
-  private readonly db: Database.Database;
+export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
+  protected readonly db: Database.Database;
 
   constructor(dbPath: string) {
     if (dbPath !== ':memory:') {
@@ -346,6 +172,14 @@ export class SQLiteGoalStore implements GoalStore {
     if (!cols.some((c) => c.name === 'heartbeat_at')) {
       this.db.exec('ALTER TABLE goals ADD COLUMN heartbeat_at INTEGER');
     }
+    // The honest label on a terminal goal (`GoalRunner.judgeAttempt`); NULL on older rows.
+    if (!cols.some((c) => c.name === 'verification_level')) {
+      this.db.exec('ALTER TABLE goals ADD COLUMN verification_level TEXT');
+    }
+    // The creator's verify flag (1 / 0); NULL = decide by the size threshold.
+    if (!cols.some((c) => c.name === 'verify')) {
+      this.db.exec('ALTER TABLE goals ADD COLUMN verify INTEGER');
+    }
 
     // 6 is the schema version. Re-stamping an interim 7 makes the file
     // openable by the shipped builds again; the columns stay (harmless to them).
@@ -361,35 +195,55 @@ export class SQLiteGoalStore implements GoalStore {
       ? JSON.stringify(input.acceptanceCriteria)
       : null;
 
-    this.db
-      .prepare(
-        `INSERT INTO goals
+    // Hash first: a spec that cannot be canonicalised must fail before any write.
+    const draftSha256 = input.verifierSpec
+      ? createHash('sha256').update(stableStringify(input.verifierSpec)).digest('hex')
+      : null;
+
+    // One transaction: the goal row and its creator draft land together or not at all.
+    const insert = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO goals
          (id, user_id, personality_id, origin, source_session, title, goal_text,
           acceptance_criteria, status, max_attempts, max_cost_usd, deadline,
           started_at, resume_count, max_tool_calls_per_turn, allow_dangerous_tool_calls, max_recovery_attempts,
-          max_identical_tool_calls)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        input.userId,
-        input.personalityId,
-        input.origin,
-        input.sourceSession ?? null,
-        input.title,
-        input.goalText,
-        acceptanceCriteria,
-        'running',
-        input.maxAttempts ?? 3,
-        input.maxCostUsd ?? null,
-        input.deadline ?? null,
-        now,
-        0,
-        input.maxToolCallsPerTurn ?? null,
-        input.allowDangerousToolCalls ? 1 : 0,
-        input.maxRecoveryAttempts ?? null,
-        input.maxIdenticalToolCalls ?? null,
-      );
+          max_identical_tool_calls, verify)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          input.userId,
+          input.personalityId,
+          input.origin,
+          input.sourceSession ?? null,
+          input.title,
+          input.goalText,
+          acceptanceCriteria,
+          'running',
+          input.maxAttempts ?? 3,
+          input.maxCostUsd ?? null,
+          input.deadline ?? null,
+          now,
+          0,
+          input.maxToolCallsPerTurn ?? null,
+          input.allowDangerousToolCalls ? 1 : 0,
+          input.maxRecoveryAttempts ?? null,
+          input.maxIdenticalToolCalls ?? null,
+          input.verify === undefined || input.verify === null ? null : input.verify ? 1 : 0,
+        );
+
+      if (input.verifierSpec && draftSha256) {
+        this.saveDraft({
+          goalId: id,
+          spec: input.verifierSpec,
+          draftSha256,
+          draftedBy: 'creator',
+          notes: null,
+        });
+      }
+    });
+    insert.immediate();
 
     const goal = this.get(id);
     if (!goal) throw new Error(`create: inserted goal ${id} not found`);
@@ -592,14 +446,90 @@ export class SQLiteGoalStore implements GoalStore {
    * __tests__/lease.test.ts ("resumeGoal").
    */
   resumeGoal(goalId: string, owner: string): boolean {
+    return this.resumeFrom(goalId, owner, ['failed', 'cancelled', 'interrupted'], true);
+  }
+
+  /**
+   * Resume a goal parked in `awaiting_approval` for the run `owner`, atomically: `running`, lease
+   * taken, in ONE conditional UPDATE. A second call (or any other status) gets false, so approval
+   * resumes a goal at most once. Deliberately NOT part of `resumeGoal`: the generic `resume` must
+   * never be able to run a goal that still awaits approval. Pinned by goal-runner
+   * __tests__/approval-park.test.ts.
+   */
+  resumeAwaitingApproval(goalId: string, owner: string): boolean {
+    return this.resumeFrom(goalId, owner, ['awaiting_approval'], false);
+  }
+
+  /** Claim an `interrupted` or `needs_clarification` goal for an operator's check drafting (D13): `running`, resume
+   *  count +1, lease taken, in ONE conditional UPDATE. Not part of `resumeGoal`: a generic resume must never start a
+   *  clarification-parked goal. Pinned by __tests__/resume-for-drafting.test.ts. */
+  resumeForDrafting(goalId: string, owner: string): boolean {
+    return this.resumeFrom(goalId, owner, ['interrupted', 'needs_clarification'], true);
+  }
+
+  /** End `owner`'s drafting run without parking: `status` back, lease dropped, `checks_drafted { skipped: 'none_proposed' }`
+   *  appended (a polling UI reads it; metrics ignore it), in ONE transaction. Pinned by __tests__/resume-for-drafting.test.ts. */
+  restoreAfterDrafting(goalId: string, owner: string, status: GoalStatus): boolean {
+    if (status !== 'interrupted' && status !== 'needs_clarification') return false;
+    const sql = `UPDATE goals SET status = ?, lease_owner = NULL, heartbeat_at = NULL WHERE id = ? AND status != 'cancelled' AND lease_owner = ?`;
+    const restore = this.db.transaction(() => {
+      if (this.db.prepare(sql).run(status, goalId, owner).changes !== 1) return false;
+      this.appendEvent(goalId, 'checks_drafted', { skipped: 'none_proposed' });
+      return true;
+    });
+    return restore.immediate();
+  }
+
+  protected resumeFrom(
+    goalId: string,
+    owner: string,
+    from: readonly GoalStatus[],
+    bumpResume: boolean,
+  ): boolean {
+    const marks = from.map(() => '?').join(', ');
     const result = this.db
       .prepare(
         `UPDATE goals
-         SET status = 'running', resume_count = resume_count + 1,
+         SET status = 'running', ${bumpResume ? 'resume_count = resume_count + 1,' : ''}
              lease_owner = ?, heartbeat_at = ?
-         WHERE id = ? AND status IN ('failed', 'cancelled', 'interrupted')`,
+         WHERE id = ? AND status IN (${marks})`,
       )
-      .run(owner, Date.now(), goalId);
+      .run(owner, Date.now(), goalId, ...from);
+    return result.changes === 1;
+  }
+
+  /**
+   * The run `owner` parks its goal on a person: `awaiting_approval` and the lease dropped in ONE
+   * UPDATE, so no heartbeat-less lease is ever visible. Refused (false) once the goal is cancelled
+   * or another run holds it. With `parkEvent`, the `checks_drafted` event is appended in the same
+   * IMMEDIATE transaction (a host sweep orders a decision against it by seq, so a crash between the
+   * two writes must not leave a park without its event). Pinned by __tests__/lease.test.ts ("parkGoal
+   * appends the park event ...", "... rolls the status back ...").
+   */
+  parkGoal(goalId: string, owner: string, parkEvent?: Record<string, unknown>): boolean {
+    return this.db
+      .transaction(() => {
+        const result = this.db
+          .prepare(
+            `UPDATE goals SET status = 'awaiting_approval', lease_owner = NULL, heartbeat_at = NULL
+             WHERE id = ? AND status != 'cancelled' AND lease_owner = ?`,
+          )
+          .run(goalId, owner);
+        if (result.changes !== 1) return false;
+        if (parkEvent) this.appendEvent(goalId, 'checks_drafted', parkEvent);
+        return true;
+      })
+      .immediate();
+  }
+
+  /** Cancel a goal ONLY while it is parked in `awaiting_approval`; false for any other status. */
+  cancelAwaitingApproval(goalId: string): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE goals SET status = 'cancelled', completed_at = ?
+         WHERE id = ? AND status = 'awaiting_approval'`,
+      )
+      .run(Date.now(), goalId);
     return result.changes === 1;
   }
 
@@ -663,6 +593,205 @@ export class SQLiteGoalStore implements GoalStore {
       )
       .all(threshold, threshold) as Array<{ id: string }>;
     return rows.map((r) => r.id);
+  }
+
+  // -------------------------------------------------------------------------
+  // GoalVerificationStore — drafts, write-once locks, evidence, reviews.
+  // -------------------------------------------------------------------------
+
+  /** Next revision = max(rev) + 1, computed and inserted in one write transaction. */
+  saveDraft(input: Omit<GoalCheckDraft, 'rev' | 'createdAt'>): GoalCheckDraft {
+    const now = Date.now();
+    const tx = this.db.transaction((): number => {
+      const row = this.db
+        .prepare('SELECT COALESCE(MAX(rev), 0) AS max_rev FROM goal_check_drafts WHERE goal_id = ?')
+        .get(input.goalId) as { max_rev: number };
+      const rev = row.max_rev + 1;
+      this.db
+        .prepare(
+          `INSERT INTO goal_check_drafts
+           (goal_id, rev, spec_json, draft_sha256, drafted_by, notes, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          input.goalId,
+          rev,
+          JSON.stringify(input.spec),
+          input.draftSha256,
+          input.draftedBy,
+          input.notes,
+          now,
+        );
+      return rev;
+    });
+    const rev = tx.immediate();
+    return { ...input, rev, createdAt: now };
+  }
+
+  latestDraft(goalId: string): GoalCheckDraft | null {
+    const row = this.db
+      .prepare('SELECT * FROM goal_check_drafts WHERE goal_id = ? ORDER BY rev DESC LIMIT 1')
+      .get(goalId) as DraftRow | undefined;
+    return row ? rowToDraft(row) : null;
+  }
+
+  /**
+   * Write-once. INSERT-only inside BEGIN IMMEDIATE, with the `checks_locked`
+   * event appended (same seq logic as `appendEvent`) in the same transaction:
+   * any failure rolls back both. A second lock for the goal throws
+   * `GoalAlreadyLockedError`; the `goal_check_locks_no_update` / `_no_delete`
+   * triggers refuse raw UPDATE/DELETE. Pinned by verification-store.test.ts
+   * ("R1 lock is write-once", "lockChecks appends checks_locked in the same transaction").
+   */
+  lockChecks(
+    lock: Omit<GoalCheckLock, 'approvedAt'>,
+    opts?: { requireStatus?: GoalStatus },
+  ): GoalCheckLock {
+    const approvedAt = Date.now();
+    const tx = this.db.transaction(() => {
+      if (opts?.requireStatus) {
+        // Same IMMEDIATE transaction as the INSERT: a reject or cancel cannot land in between.
+        const row = this.db.prepare('SELECT status FROM goals WHERE id = ?').get(lock.goalId) as
+          | { status: GoalStatus }
+          | undefined;
+        if (row?.status !== opts.requireStatus) {
+          throw new GoalStatusChangedError(lock.goalId, opts.requireStatus, row?.status ?? null);
+        }
+      }
+      try {
+        this.db
+          .prepare(
+            `INSERT INTO goal_check_locks
+             (goal_id, payload_json, payload_sha256, approved_by, approved_via, tier, approved_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            lock.goalId,
+            JSON.stringify(lock.payload),
+            lock.payloadSha256,
+            lock.approvedBy,
+            lock.approvedVia,
+            lock.tier,
+            approvedAt,
+          );
+      } catch (err) {
+        if (
+          err instanceof Error &&
+          /UNIQUE constraint failed|PRIMARY KEY/i.test(err.message) &&
+          this.getLock(lock.goalId)
+        ) {
+          throw new GoalAlreadyLockedError(lock.goalId);
+        }
+        throw err;
+      }
+      this.appendEvent(lock.goalId, 'checks_locked', {
+        sha256: lock.payloadSha256,
+        approvedBy: lock.approvedBy,
+        via: lock.approvedVia,
+        tier: lock.tier,
+      });
+    });
+    tx.immediate();
+    return { ...lock, approvedAt };
+  }
+
+  getLock(goalId: string): GoalCheckLock | null {
+    const row = this.db.prepare('SELECT * FROM goal_check_locks WHERE goal_id = ?').get(goalId) as
+      | LockRow
+      | undefined;
+    return row ? rowToLock(row) : null;
+  }
+
+  /** Ids of goals that have a lock row; `nonTerminalOnly` drops completed/exhausted/failed/cancelled. */
+  listLockedGoalIds(opts?: { nonTerminalOnly?: boolean }): string[] {
+    const filter = opts?.nonTerminalOnly ? `AND g.status NOT IN ${TERMINAL_STATUSES}` : '';
+    const rows = this.db
+      .prepare(
+        `SELECT l.goal_id AS id FROM goal_check_locks l
+         JOIN goals g ON g.id = l.goal_id
+         WHERE 1 = 1 ${filter}
+         ORDER BY l.approved_at, l.rowid`,
+      )
+      .all() as Array<{ id: string }>;
+    return rows.map((r) => r.id);
+  }
+
+  /** Append-only: there is no update or delete path except `markEvidencePurged`. */
+  appendEvidence(row: Omit<EvidenceRow, 'id' | 'createdAt' | 'purgedAt'>): EvidenceRow {
+    const id = newEvidenceId();
+    const createdAt = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO goal_evidence
+         (id, goal_id, attempt_n, criterion_id, kind, producer, content_sha256, bytes, mime,
+          redacted, truncated, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        row.goalId,
+        row.attemptN,
+        row.criterionId,
+        row.kind,
+        row.producer,
+        row.contentSha256,
+        row.bytes,
+        row.mime,
+        row.redacted ? 1 : 0,
+        row.truncated ? 1 : 0,
+        createdAt,
+      );
+    return { ...row, id, createdAt, purgedAt: null };
+  }
+
+  listEvidence(goalId: string, opts?: { attemptN?: number; criterionId?: string }): EvidenceRow[] {
+    const conditions = ['goal_id = ?'];
+    const values: unknown[] = [goalId];
+    if (opts?.attemptN !== undefined) {
+      conditions.push('attempt_n = ?');
+      values.push(opts.attemptN);
+    }
+    if (opts?.criterionId !== undefined) {
+      conditions.push('criterion_id = ?');
+      values.push(opts.criterionId);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM goal_evidence WHERE ${conditions.join(' AND ')} ORDER BY created_at, rowid`,
+      )
+      .all(...values) as EvidenceDbRow[];
+    return rows.map(rowToEvidence);
+  }
+
+  markEvidencePurged(ids: readonly string[], at: number): void {
+    if (ids.length === 0) return;
+    const stmt = this.db.prepare('UPDATE goal_evidence SET purged_at = ? WHERE id = ?');
+    this.db.transaction(() => {
+      for (const id of ids) stmt.run(at, id);
+    })();
+  }
+
+  recordReview(goalId: string, attemptN: number | null, r: GoalReviewRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO goal_reviews (goal_id, attempt_n, kind, note, decided_by, via, decided_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(goalId, attemptN, r.kind, r.note, r.decidedBy, r.via, Date.now());
+  }
+
+  listReviews(goalId: string): Array<GoalReviewRecord & { attemptN: number | null; at: number }> {
+    const rows = this.db
+      .prepare('SELECT * FROM goal_reviews WHERE goal_id = ? ORDER BY decided_at, id')
+      .all(goalId) as ReviewRow[];
+    return rows.map((r) => ({
+      kind: r.kind as GoalReviewKind,
+      note: r.note,
+      decidedBy: r.decided_by,
+      via: r.via as GoalReviewVia,
+      attemptN: r.attempt_n,
+      at: r.decided_at,
+    }));
   }
 
   close(): void {

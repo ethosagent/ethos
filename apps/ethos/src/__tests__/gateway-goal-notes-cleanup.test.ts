@@ -47,7 +47,7 @@ describe('registerGoalNotifications cleanup', () => {
     const src = await readFile(join(root, 'apps/ethos/src/commands/gateway.ts'), 'utf8');
     // Each bot's cleanup runs before that bot's runtime release...
     expect(src).toMatch(
-      /const off = registerGoalNotifications\(bot\.loop\.hooks, sendGoalNote\);\s*\n\s*botLoopDisposers\.unshift\(async \(\) => off\(\)\);/,
+      /const off = registerGoalNotifications\(bot\.loop\.hooks, sendGoalNote, cards, goalLog\);\s*\n\s*botLoopDisposers\.unshift\(async \(\) => off\(\)\);/,
     );
     // ...and the system loop's runs with its own.
     expect(src).toContain('goalNoteCleanups.push(offSystemGoalNotes);');

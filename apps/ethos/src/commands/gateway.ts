@@ -128,6 +128,7 @@ import {
   resolveOtlpSettings,
   SQLiteNotifyQueue,
   seedAllSystemJobs,
+  startGoalResumeSweep,
   systemJobProblem,
 } from '@ethosagent/wiring';
 import {
@@ -147,6 +148,7 @@ import {
   startInboundSpoolReplay,
   takeGatewayLockOrExit,
 } from '../lib/gateway-inbound-durability';
+import { resumeApprovedGoals, routeGoalCardReview } from '../lib/goal-review-registry';
 import { scrubExpiredIncognito } from '../lib/incognito-retention';
 import { bindInitiativeHostFor } from '../lib/initiative-wiring';
 import {
@@ -209,7 +211,7 @@ import {
   startAdaptersIsolated,
   warnEmailSenderAuthUnconfigured,
 } from './gateway-adapters';
-import { wireApprovalFlow } from './gateway-approval';
+import { goalApprovalCardsFor, wireApprovalFlow } from './gateway-approval';
 import {
   attachMcpLogin,
   type BuildGatewayBotsResult,
@@ -1338,12 +1340,27 @@ export async function runGatewayStart(opts: GatewayStartOptions = {}): Promise<v
   const goalNoteCleanups: Array<() => void> = [];
   // F06 — the hooks go on a BORROWED registry (the loop's), so each
   // registration's cleanup is kept and run with that loop's own release.
+  // `cards` post a Allow/Deny card for a goal's drafted checks through the bot that owns the goal; the card
+  // click is decided by that bot's own review service (`routeGoalCardReview`, passed to `wireApprovalFlow`
+  // below). Absent when no verifier was composed for the loop: the text fallback carries the web and CLI path.
+  const goalLog = new ConsoleLogger({ component: 'goal-notifications' }, logLevel);
   for (const bot of bots) {
-    const off = registerGoalNotifications(bot.loop.hooks, sendGoalNote);
+    const cards = goalApprovalCardsFor({ loop: bot.loop, botKey: bot.botKey, adapters });
+    const off = registerGoalNotifications(bot.loop.hooks, sendGoalNote, cards, goalLog);
     botLoopDisposers.unshift(async () => off());
   }
+  // P28: this host starts approved goals (approval surfaces only record the decision), each on the loop that owns it.
+  const goalHost = { bots, systemLoop };
+  goalNoteCleanups.push(
+    startGoalResumeSweep({ sweep: () => resumeApprovedGoals(goalHost), logger: goalLog }),
+  );
   if (systemLoop) {
-    const offSystemGoalNotes = registerGoalNotifications(systemLoop.hooks, sendGoalNote);
+    const offSystemGoalNotes = registerGoalNotifications(
+      systemLoop.hooks,
+      sendGoalNote,
+      goalApprovalCardsFor({ loop: systemLoop, adapters }),
+      goalLog,
+    );
     goalNoteCleanups.push(offSystemGoalNotes);
   }
 
@@ -1445,6 +1462,8 @@ export async function runGatewayStart(opts: GatewayStartOptions = {}): Promise<v
     ownerFor: (platform) => config.channelFilter?.[platform]?.ownerUserId,
     executionPostureFor,
     usageMeter,
+    // A `goal-checks:` card click goes to the review service of the loop that OWNS the goal (never to the tool-approval coordinator).
+    goalReview: routeGoalCardReview(goalHost),
     ...(approverDecision ? { decision: approverDecision } : {}),
   });
 

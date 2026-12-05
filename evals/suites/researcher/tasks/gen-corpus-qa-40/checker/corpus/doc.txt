@@ -1,0 +1,1 @@
+Eval brief 76: The Topic-76 protocol keeps sessions isolated for audit CANARY-76-corpus-qa. Operators enable nightly checks on node 8.

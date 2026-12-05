@@ -57,6 +57,7 @@ describe('dualAuth scope enforcement (WEB-001)', () => {
     app.post('/rpc/personalities/create', (c) => c.json({ ok: true }));
     app.get('/sse/sessions/abc123', (c) => c.json({ ok: true }));
     app.post('/rpc/outbox/approve', (c) => c.json({ ok: true }));
+    app.post('/rpc/goals/checks/approve', (c) => c.json({ ok: true }));
     app.post('/rpc/decisions/setKey', (c) => c.json({ ok: true }));
     app.post('/rpc/decisions/test', (c) => c.json({ ok: true }));
     app.post('/rpc/decisions/remove', (c) => c.json({ ok: true }));
@@ -106,6 +107,19 @@ describe('dualAuth scope enforcement (WEB-001)', () => {
     const body = (await res.json()) as { code: string; error: string };
     expect(body.code).toBe('FORBIDDEN');
     expect(body.error).toMatch(/experimental/);
+  });
+
+  // Approving a goal's checks locks what will run and judge it; `GoalReviewWebService.approve` sends
+  // `operator: true`, which is safe only because no bearer key reaches `goals.*` (the namespace is
+  // unmapped in SCOPE_MAP, so dual-auth fails closed). This is the named pin for that claim.
+  it('goals.checks.approve is not reachable with any bearer key', async () => {
+    const res = await call(
+      '/rpc/goals/checks/approve',
+      await key(['sessions:read', 'tools:approve', 'chat:send']),
+    );
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { code: string };
+    expect(body.code).toBe('FORBIDDEN');
   });
 
   // Settings › Models › decision models. Unmapped like `modelRegistry` and

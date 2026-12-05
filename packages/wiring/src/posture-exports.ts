@@ -1,6 +1,13 @@
-// Funnel, install-scan and execution-posture surface of `@ethosagent/wiring`, re-exported by the
+// Funnel, install-scan, execution-posture and remedy surface of `@ethosagent/wiring`, re-exported by the
 // barrel (index.ts) so the barrel stays within its size ceiling.
 
+// Doctor probes image presence through the wiring barrel: apps depend on wiring, not on execution-docker (plan actionable-failures §7).
+export {
+  type ImagePresence,
+  inspectDockerImage,
+  probeDockerInfo,
+} from '@ethosagent/execution-docker';
+export * from './eval-exports';
 export {
   FUNNEL_STATE_FILE,
   type FunnelObservability,
@@ -18,6 +25,15 @@ export {
   type InstallScanVerdict,
   installScanEvent,
 } from './observability/install-scan';
+export {
+  describeRemedyFix,
+  planRemedyFix,
+  REMEDY_FIXERS,
+  type RemedyFixerDeps,
+  type RemedyFixIO,
+  type RemedyFixPlan,
+  type RemedyFixResult,
+} from './remedy-fixers';
 export { resolveExecutionBackendName } from './resolve-execution-backend';
 export {
   type BuildExecutionPostureInput,
@@ -33,3 +49,14 @@ export {
   type ResolveExecutionPostureInput,
   resolveExecutionPosture,
 } from './resolve-execution-posture';
+export {
+  checkDockerSandbox,
+  type DiagnoseRuntimeDeps,
+  type DockerSandboxReport,
+  diagnoseRuntime,
+  type PreflightFinding,
+  type RuntimeDiagnosis,
+  type RuntimeDiagnosisCheck,
+  type RuntimeExecutionContext,
+  runtimePreflight,
+} from './runtime-diagnostics';

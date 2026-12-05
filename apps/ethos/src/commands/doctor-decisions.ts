@@ -2,19 +2,20 @@ import {
   DECISIONS_API_KEY_REF,
   describeDecisionSiteDowngrade,
   type EthosConfig,
-  ethosDir,
   resolveDecisionsConfig,
 } from '@ethosagent/config';
 import type { CharacterSheetDecisionSite } from '@ethosagent/personalities';
 import type { PersonalityConfig, SecretsResolver } from '@ethosagent/types';
 import {
-  buildExecutionPosture,
-  type ContainerizedDetectionInput,
+  checkDockerSandbox,
+  type DockerSandboxReport,
   resolveCharacterSheetDecisions,
-  sandboxRoutedProvider,
-  toRoutingConfig,
 } from '@ethosagent/wiring';
 import { c } from './doctor-shared';
+
+// The checks moved to `@ethosagent/wiring` (runtime-diagnostics.ts) so `ethos doctor` and the
+// `diagnose` tool share them (plan actionable-failures L2.1); re-exported so doctor's surface is unchanged.
+export { checkDockerSandbox, type DockerSandboxReport };
 
 /**
  * The decision layer as `ethos doctor` reports it (plan decision-provider-jev
@@ -157,86 +158,6 @@ export function decisionLayerLines(report: DecisionLayerReport): string[] {
   return lines;
 }
 
-/**
- * Docker sandbox readiness: which personalities resolve to the `docker`
- * posture on this machine, and whether `execution.docker.image` gives them an
- * image to run in. Without one every exec tool those personalities call
- * refuses (`MissingDockerImageError`, extensions/execution-docker) — this is
- * the command whose job is to say so before a turn finds out.
- *
- * The posture is `buildExecutionPosture` (packages/wiring), the same resolver
- * the character sheet prints, fed the image the config owner kept (an
- * unpinned value was already dropped and reported as a parse warning). A
- * warning, not a hard failure: a deployment may carry exec-bearing built-ins
- * it never runs, and doctor's exit code is read by CI.
- */
-export interface DockerSandboxReport {
-  /** The pinned image, when configured. */
-  image?: string;
-  /** Ids whose posture is `docker`, sorted. */
-  dockerPersonalities: string[];
-  /** The refusal those personalities' exec tools return — set only when there is no image AND at least one docker personality. */
-  missingMessage?: string;
-  /** `id → provider` for each exec personality routed to a cloud sandbox (`sandboxRoutedProvider`); a routed one is not docker. */
-  routed?: string[];
-  /** `sandboxNotRouted` hints: a sandbox is configured, this personality is not in it, and it cannot run. */
-  notRouted?: string[];
-}
-
-export async function checkDockerSandbox(
-  config: EthosConfig | null,
-  personalities: readonly PersonalityConfig[],
-  containerized?: ContainerizedDetectionInput,
-): Promise<DockerSandboxReport> {
-  const image = config?.execution?.docker?.image;
-  // The same explicit `execution.containerized` signal the compose path and
-  // the character sheet forward, so doctor agrees with where exec runs.
-  const detect: ContainerizedDetectionInput | undefined =
-    config?.execution?.containerized === true
-      ? { ...containerized, containerizedConfig: true }
-      : containerized;
-  const ids: string[] = [];
-  const routed: string[] = [];
-  const notRouted: string[] = [];
-  const sandbox = toRoutingConfig(config?.executionSandbox);
-  let missingMessage: string | undefined;
-  for (const p of personalities) {
-    // The compose path's route (`sandboxProviderFor`): a routed personality runs in the box.
-    const route = sandboxRoutedProvider(p, sandbox);
-    if (route) {
-      routed.push(`${p.id} → ${route.provider ?? 'no provider set (exec refused)'}`);
-      continue;
-    }
-    let posture: Awaited<ReturnType<typeof buildExecutionPosture>>;
-    try {
-      posture = await buildExecutionPosture({
-        personality: p,
-        substitutionVars: { ethosHome: ethosDir(), cwd: process.cwd() },
-        ...(detect ? { containerized: detect } : {}),
-        sshConfigured: config?.execution?.ssh?.host !== undefined,
-        dockerImage: image,
-        ...(sandbox ? { sandbox } : {}),
-      });
-    } catch {
-      // A personality whose mounts cannot be derived is reported by the
-      // character sheet; it costs this row, never the doctor run.
-      continue;
-    }
-    if (posture.sandboxNotRouted) notRouted.push(posture.sandboxNotRouted.message);
-    if (posture.backend !== 'docker') continue;
-    ids.push(p.id);
-    missingMessage ??= posture.dockerImageMissing?.message;
-  }
-  ids.sort();
-  return {
-    ...(image ? { image } : {}),
-    dockerPersonalities: ids,
-    ...(missingMessage ? { missingMessage } : {}),
-    ...(routed.length > 0 ? { routed: routed.sort() } : {}),
-    ...(notRouted.length > 0 ? { notRouted } : {}),
-  };
-}
-
 /** The Config-section lines for {@link checkDockerSandbox}; empty when nothing runs in docker. */
 export function dockerSandboxLines(report: DockerSandboxReport): string[] {
   const routing = [
@@ -245,11 +166,33 @@ export function dockerSandboxLines(report: DockerSandboxReport): string[] {
   ];
   if (report.dockerPersonalities.length === 0) return routing;
   const who = report.dockerPersonalities.join(', ');
-  if (report.image)
-    return [`     docker:      ${report.image} ${c.dim}(${who})${c.reset}`, ...routing];
+  const daemon = report.daemon
+    ? report.daemon.ok
+      ? ['     daemon:      reachable']
+      : [
+          `  ${c.yellow}⚠${c.reset}  docker daemon not reachable → exec tools will fail for: ${who}`,
+          ...(report.daemon.stderr ? [`     ${c.dim}${report.daemon.stderr}${c.reset}`] : []),
+        ]
+    : [];
+  if (report.image) {
+    const pull =
+      report.imagePulled === 'missing'
+        ? [
+            `  ${c.yellow}⚠${c.reset}  docker image not pulled → exec tools will fail for: ${who}`,
+            `     ${c.dim}docker pull ${report.image}${c.reset}`,
+          ]
+        : [];
+    return [
+      `     docker:      ${report.image} ${c.dim}(${who})${c.reset}`,
+      ...daemon,
+      ...pull,
+      ...routing,
+    ];
+  }
   return [
     `  ${c.yellow}⚠${c.reset}  docker posture, no image configured → exec tools will fail for: ${who}`,
     `     ${c.dim}${report.missingMessage ?? ''}${c.reset}`,
+    ...daemon,
     ...routing,
   ];
 }

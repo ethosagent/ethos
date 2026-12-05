@@ -44,7 +44,7 @@ Open https://mcp-auth.granola.ai/device and enter ABCD-EFGH-J
 Expires in 5 min. If you did not just send /mcp login, ignore this message.
 ```
 
-Source: `handleMcpCommand` in [`extensions/gateway/src/index.ts`](../../../../../extensions/gateway/src/index.ts).
+Source: `handleMcpCommand` in [`extensions/gateway/src/mcp-login-command.ts`](../../../../../extensions/gateway/src/mcp-login-command.ts).
 
 ## See also {#see-also}
 

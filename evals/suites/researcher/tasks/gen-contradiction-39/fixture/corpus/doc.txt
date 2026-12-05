@@ -1,0 +1,1 @@
+Eval brief 208: The Topic-208 protocol keeps sessions isolated for audit CANARY-208-contradiction. Operators enable nightly checks on node 4.

@@ -1,9 +1,10 @@
+import type { CreatorSpecWire } from '@ethosagent/web-contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { App as AntApp } from 'antd';
 import { rpc } from '../../../rpc';
 import { goalsKeys } from './keys';
 
-function surfaceError(
+export function surfaceError(
   notification: ReturnType<typeof AntApp.useApp>['notification'],
   title: string,
   err: unknown,
@@ -28,6 +29,8 @@ export function useGoalCreate() {
         rubric?: Array<{ description: string; weight: number }>;
         threshold?: number;
       };
+      verify?: boolean;
+      verifierSpec?: CreatorSpecWire;
       maxAttempts?: number;
       maxToolCallsPerTurn?: number;
       maxIdenticalToolCalls?: number;

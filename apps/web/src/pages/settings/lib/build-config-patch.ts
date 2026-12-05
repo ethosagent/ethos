@@ -26,10 +26,12 @@ import {
   type VoiceSttProviderPatch,
   type VoiceTtsProviderPatch,
 } from './config-types';
+import { buildEvalSuitePatch } from './eval-suite-form';
 import { buildEvolutionPatch } from './evolution-form';
 import { auxPatchFromForm, type FormShape } from './form-shape';
 import type { ChannelToolsetRow, QuickCommandRow, RetentionRow } from './rows';
 import { buildSandboxPatch } from './sandbox';
+import { buildGoalVerifierPatch, goalVerifierFormValues } from './verifier-form';
 import { type VoiceBotRow, voiceBotsPatchFromRows } from './voice-bots';
 import {
   audioFormatOrNull,
@@ -125,6 +127,24 @@ export function buildDesktopPatch(
       retainDays: d.recording.retainDays ?? null,
     },
   };
+}
+
+/**
+ * The `goalVerifier` block, only when it differs from what `config.get` returned (compared as patches, so the
+ * form's own normalisation cancels out). An untouched block is left out: a hand-written value the loader accepts
+ * but the wire refuses would otherwise fail every Save of any other setting. Pinned by
+ * __tests__/settings-patch-completeness.test.ts "goalVerifier is sent only when that block is dirty".
+ */
+function goalVerifierIfDirty(
+  values: FormShape['goalVerifier'],
+  saved: ConfigGetData | undefined,
+): { goalVerifier?: ReturnType<typeof buildGoalVerifierPatch> } {
+  const next = buildGoalVerifierPatch(values);
+  if (saved?.goalVerifier) {
+    const before = buildGoalVerifierPatch(goalVerifierFormValues(saved.goalVerifier));
+    if (JSON.stringify(before) === JSON.stringify(next)) return {};
+  }
+  return { goalVerifier: next };
 }
 
 export function buildConfigPatch(
@@ -262,6 +282,10 @@ export function buildConfigPatch(
   if (!telephony.ok) return fail(telephony.error);
   const voiceBots = voiceBotsPatchFromRows(voiceBotRows);
   if (!voiceBots.ok) return fail(voiceBots.error);
+  // A store without the block (the pane never hydrated) builds nothing; the absent-field guard at
+  // the bottom then drops the key, so it is never sent as `null`.
+  const evalSuite = values.evalSuite ? buildEvalSuitePatch(values.evalSuite) : undefined;
+  if (evalSuite && !evalSuite.ok) return fail(evalSuite.error);
 
   const retention: Partial<Record<RetentionSubkey, string>> = {};
   const personalityRetention: Record<string, Partial<Record<RetentionSubkey, string>>> = {};
@@ -470,6 +494,8 @@ export function buildConfigPatch(
       dir: strOrNull(values.backup.dir),
     },
     evolution: buildEvolutionPatch(values.evolution),
+    ...goalVerifierIfDirty(values.goalVerifier, saved),
+    evalSuite: evalSuite?.patch,
     nightlyPass: {
       enabled: values.nightlyPass.enabled,
       cron: strOrNull(values.nightlyPass.cron),
