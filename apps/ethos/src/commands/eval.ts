@@ -54,6 +54,7 @@ import { parseArgs } from './eval-args';
 import { parseDesktopEvalArgs, runDesktopEvalCommand } from './eval-desktop';
 import { makeDesktopEvalRig } from './eval-desktop-rig';
 import { runEvalDraft } from './eval-draft';
+import { runEvalImport } from './eval-import';
 import { runEvalReport } from './eval-report';
 import { runEvalSuiteCli } from './eval-suite';
 import {
@@ -101,6 +102,11 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     return;
   }
 
+  if (sub === 'import') {
+    await runEvalImport(rest, config, { json });
+    return;
+  }
+
   if (sub === 'report') {
     await runEvalReport(rest, { json });
     return;
@@ -125,6 +131,7 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
       '       ethos eval local [--model <id>] [--dataset evals/local] [--tier deep] [--json]',
     );
     console.log('       ethos eval draft <personality> --from-session <id> [--json]');
+    console.log('       ethos eval import <suite-id> [--limit N] [--json]');
     console.log('       ethos eval suite list [--json]');
     console.log(
       '       ethos eval suite run <suite…|all> [--split train|heldout|all] [--sample N] [--attempts K] [--budget USD] [--concurrency N] [--model ID] [--tier fast|deep] [--keep-homes] [--json]',

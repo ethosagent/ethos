@@ -30,6 +30,14 @@ export {
   evalTasksForLearning,
 } from './eval-learning';
 export {
+  type ImportProgress,
+  type ImportPublicSuiteOptions,
+  type ImportSummary,
+  importPublicSuite,
+  PUBLIC_DATASETS,
+  SWEBENCH_HARNESS_IMAGE,
+} from './eval-public-import';
+export {
   EVAL_DOCKER_UNAVAILABLE,
   type EvalSuiteListing,
   type EvalSuiteProgress,

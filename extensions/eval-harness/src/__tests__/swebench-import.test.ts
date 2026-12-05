@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type PublicDatasetDescriptor, SWEBENCH_VERIFIED } from '../adapters/public-dataset';
-import { materializeSwebenchVerified } from '../adapters/swebench';
+import { materializeSwebenchVerified, SWEBENCH_ADAPTER_ID } from '../adapters/swebench';
 import {
+  countUnknownDifficulty,
   difficultyOf,
   ethosRowsFrom,
+  harnessColumnsSchema,
   instanceImageName,
   promptFor,
   upstreamRowsSchema,
@@ -146,6 +150,47 @@ describe('SWEBENCH_VERIFIED descriptor', () => {
     expect(SWEBENCH_VERIFIED.category).toBe('swebench');
     expect(SWEBENCH_VERIFIED.revision).toMatch(/^[0-9a-f]{40}$/);
     for (const f of SWEBENCH_VERIFIED.files) expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('equals the revision and sha256 documented in adapters/README.md', () => {
+    const readme = readFileSync(join(__dirname, '../adapters/README.md'), 'utf8');
+    expect(readme).toContain(`\`${SWEBENCH_VERIFIED.revision}\``);
+    expect(readme).toContain(`\`${SWEBENCH_VERIFIED.files[0]?.sha256}\``);
+    expect(SWEBENCH_VERIFIED.revision).toBe('78f471bf655a3137b2e8a75af1501690ec009ec3');
+    expect(SWEBENCH_VERIFIED.files[0]?.sha256).toBe(
+      '030cfd7f2a704c4c0226e7f104c725a3b41230b1d3517f9c915ad7ea5be3fa25',
+    );
+  });
+
+  it('is the adapter id (SWEBENCH_ADAPTER_ID derives from it)', () => {
+    expect(SWEBENCH_ADAPTER_ID).toBe(SWEBENCH_VERIFIED.suiteId);
+  });
+});
+
+describe('harnessColumnsSchema', () => {
+  it('accepts a row carrying the four harness columns', () => {
+    expect(harnessColumnsSchema.safeParse(upstreamRow()).success).toBe(true);
+  });
+
+  it.each(['image', 'eval_script', 'log_parser', 'eval_type'])(
+    'rejects a row without %s',
+    (col) => {
+      const row = upstreamRow();
+      delete row[col];
+      expect(harnessColumnsSchema.safeParse(row).success).toBe(false);
+    },
+  );
+});
+
+describe('countUnknownDifficulty', () => {
+  it('counts rows whose label is not one of the four known labels', () => {
+    const rows = upstreamRowsSchema.parse([
+      upstreamRow({ difficulty: '<15 min fix' }),
+      upstreamRow({ instance_id: 'b__b-1', difficulty: '1-4 hours' }),
+      upstreamRow({ instance_id: 'c__c-1', difficulty: 'whenever' }),
+      upstreamRow({ instance_id: 'd__d-1', difficulty: undefined }),
+    ]);
+    expect(countUnknownDifficulty(rows)).toBe(2);
   });
 });
 

@@ -32,6 +32,9 @@ export interface RunOptions {
 
 const DIGEST_PINNED_IMAGE = /@sha256:[a-f0-9]{64}$/i;
 
+const CLI_SUBCOMMANDS: ReadonlySet<string> = new Set(['create', 'cp', 'rm', 'image']);
+const CLI_DEFAULT_TIMEOUT_MS = 120_000;
+
 function assertMountHostPath(hostPath: string): void {
   if (hostPath.includes(':') || hostPath.includes('\n') || hostPath.includes('\r')) {
     throw new Error(`Invalid mount hostPath: ${JSON.stringify(hostPath)}`);
@@ -129,13 +132,39 @@ export class DockerSandbox {
     return this.spawnRaw(args, stdin, timeoutMs, containerName, signal);
   }
 
+  /**
+   * Run one `docker <subcommand> …` CLI call (no container is started by it).
+   * `args` excludes the leading `docker`. Only `create`, `cp`, `rm` and `image`
+   * are allowed: eval workspace seeding needs them, and nothing here can then
+   * start a container with arbitrary mounts or privileges (enforced by the
+   * allowlist below; pinned by `__tests__/cli.test.ts`).
+   */
+  async cli(
+    args: string[],
+    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<ExecResult> {
+    const sub = args[0];
+    if (sub === undefined || !CLI_SUBCOMMANDS.has(sub)) {
+      throw new Error(
+        `${JSON.stringify(sub ?? '')} is not an allowed docker subcommand (allowed: ${[...CLI_SUBCOMMANDS].join(', ')})`,
+      );
+    }
+    return this.spawnRaw(
+      ['docker', ...args],
+      undefined,
+      opts.timeoutMs ?? CLI_DEFAULT_TIMEOUT_MS,
+      undefined,
+      opts.signal,
+    );
+  }
+
   async cleanup(): Promise<void> {
     // Nothing to clean up for ephemeral containers (--rm)
   }
 
   // ---------------------------------------------------------------------------
 
-  private spawnRaw(
+  protected spawnRaw(
     args: string[],
     stdin: string | undefined,
     timeoutMs: number,

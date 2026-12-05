@@ -1,0 +1,15 @@
+# SWE-bench harness (plan 02b D9): parses the pinned Verified parquet offline at
+# import and, later, grades patches with `python -m swebench.harness.run_evaluation`.
+# swebench is installed from the exact v5.0.1 commit (extensions/eval-harness/src/
+# adapters/README.md), not from PyPI, so the image cannot drift from the pin.
+# `datasets` (a swebench dependency) brings pyarrow, which the import reads parquet with.
+FROM python:3.11-slim
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends git ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && pip install --no-cache-dir "git+https://github.com/SWE-bench/SWE-bench.git@87ab1f6ced28f75ba73ca899dc759b019310944a" \
+  && apt-get purge -y git \
+  && apt-get autoremove -y
+
+WORKDIR /workspace

@@ -277,6 +277,30 @@ describe('swebenchVerifiedAdapter', () => {
     expect(argvLog[2]).toEqual(['docker', 'rm', '-f', 'container-abc123']);
   });
 
+  it('extractSwebenchWorkspaceFromImage reports a failing docker rm instead of swallowing it', async () => {
+    const result = await extractSwebenchWorkspaceFromImage({
+      exec: async (args) => {
+        if (args[1] === 'create') return { exitCode: 0, stdout: 'cid\n' };
+        if (args[1] === 'rm') return { exitCode: 125, stdout: '' };
+        return { exitCode: 0, stdout: '' };
+      },
+      image: FIXTURE_IMAGE,
+      containerName: 'n',
+      workspaceDir: '/w',
+    });
+    expect(result.rmExitCode).toBe(125);
+    const thrown = await extractSwebenchWorkspaceFromImage({
+      exec: async (args) => {
+        if (args[1] === 'rm') throw new Error('docker gone');
+        return { exitCode: 0, stdout: 'cid\n' };
+      },
+      image: FIXTURE_IMAGE,
+      containerName: 'n',
+      workspaceDir: '/w',
+    });
+    expect(thrown.rmExitCode).toBe(-1);
+  });
+
   it('extractSwebenchWorkspaceFromImage removes the container when cp throws', async () => {
     const argvLog: string[][] = [];
     await expect(

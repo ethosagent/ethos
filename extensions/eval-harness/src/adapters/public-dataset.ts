@@ -30,7 +30,7 @@ export interface PublicDatasetDescriptor {
  * `princeton-nlp/` one: harness v5.0.1 reads `image`, `eval_script`,
  * `log_parser` and `eval_type` from each row (`make_test_spec`), and only this
  * revision has them. Every value below was checked against a manual download
- * (adapters/README.md, O1); pinned by `swebench-import.test.ts`.
+ * (adapters/README.md, O1); `swebench-import.test.ts` asserts the literals equal the README's.
  */
 export const SWEBENCH_VERIFIED: PublicDatasetDescriptor = {
   suiteId: 'swebench-verified',

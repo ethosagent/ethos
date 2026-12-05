@@ -41,6 +41,7 @@ Verified two ways: the [tree API](https://huggingface.co/api/datasets/SWE-bench/
 Consequences for the import:
 
 - No flag changes the registry, so a custom `evalSuite.public.swebenchVerified.registry` means rewriting each row's `image` in `harness-dataset.json` to `instanceImageName(registry, id)`. Every other upstream column stays verbatim (`upstreamRowsSchema` is passthrough).
+- At the pinned revision `FAIL_TO_PASS` and `PASS_TO_PASS` are parquet `list<string>` columns (arrays), not JSON strings as in `princeton-nlp/`; `upstreamRowsSchema` accepts both.
 - `dataset.json` carries the digest-pinned `image` and the mapped `difficulty` (`difficultyOf`).
 - `upstreamRowsSchema` does not require `eval_script`, `log_parser`, `eval_type` or `image`; the harness does. They survive via passthrough.
 

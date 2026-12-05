@@ -58,6 +58,34 @@ export function instanceImageName(registry: string, instanceId: string): string 
   return `${namespace}/sweb.eval.x86_64.${key}:${SWEBENCH_INSTANCE_IMAGE_TAG}`;
 }
 
+/**
+ * The four columns harness v5.0.1 `make_test_spec` reads from every row
+ * (adapters/README.md, spike O1). Import refuses a dataset missing any
+ * (`importPublicSuite`, pinned by `eval-public-import.test.ts`).
+ */
+export const harnessColumnsSchema = z
+  .object({
+    image: z.string().min(1),
+    eval_script: z.string().min(1),
+    log_parser: z.string().min(1),
+    eval_type: z.string().min(1),
+  })
+  .passthrough();
+
+const KNOWN_DIFFICULTY_LABELS: ReadonlySet<string> = new Set([
+  '<15 min fix',
+  '15 min - 1 hour',
+  '1-4 hours',
+  '>4 hours',
+]);
+
+/** Rows whose `difficulty` label is absent or not one of the four upstream labels (they map to `hard`). */
+export function countUnknownDifficulty(rows: readonly UpstreamRow[]): number {
+  return rows.filter(
+    (r) => r.difficulty === undefined || !KNOWN_DIFFICULTY_LABELS.has(r.difficulty),
+  ).length;
+}
+
 /** Upstream label to Ethos difficulty; an unknown label is `hard` (the conservative bucket). */
 export function difficultyOf(label: string | undefined): Difficulty {
   switch (label) {

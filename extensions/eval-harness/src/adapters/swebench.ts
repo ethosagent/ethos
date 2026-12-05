@@ -13,7 +13,7 @@ export const SWEBENCH_HARNESS_COMMIT = '87ab1f6ced28f75ba73ca899dc759b019310944a
 /** HF dataset the pinned revision lives in; the pin itself is `SWEBENCH_VERIFIED` (public-dataset.ts). */
 export const SWEBENCH_VERIFIED_DATASET = SWEBENCH_VERIFIED.hfDataset;
 
-export const SWEBENCH_ADAPTER_ID = 'swebench-verified';
+export const SWEBENCH_ADAPTER_ID = SWEBENCH_VERIFIED.suiteId;
 
 export const SWEBENCH_NO_RESULTS_DETAIL = 'swebench harness failed without results file';
 
@@ -237,30 +237,43 @@ export type ExtractSwebenchWorkspaceOpts = {
 /**
  * Seed attempt workspace from an instance image via `docker create` + `docker cp` (injected exec).
  * The container is always `docker rm -f`'d afterwards, including when `cp` fails or throws
- * (pinned by `swebench-adapter.test.ts`); removal is best-effort so it never masks the cp outcome.
+ * (pinned by `swebench-adapter.test.ts`); removal never masks the cp outcome, and its exit code is
+ * returned as `rmExitCode` (-1 when the exec threw) so a leaked container is visible to the caller.
  */
 export async function extractSwebenchWorkspaceFromImage(
   opts: ExtractSwebenchWorkspaceOpts,
-): Promise<{ createExitCode: number; cpExitCode: number; containerIdStdout: string }> {
+): Promise<{
+  createExitCode: number;
+  cpExitCode: number;
+  rmExitCode: number;
+  containerIdStdout: string;
+}> {
   const create = await opts.exec(['docker', 'create', '--name', opts.containerName, opts.image]);
   const containerRef = create.stdout.trim().length > 0 ? create.stdout.trim() : opts.containerName;
+  let cp: { exitCode: number; stdout: string };
   try {
-    const cp = await opts.exec([
+    cp = await opts.exec([
       'docker',
       'cp',
       `${containerRef}:${SWEBENCH_CONTAINER_WORKDIR}/.`,
       opts.workspaceDir,
     ]);
-    return {
-      createExitCode: create.exitCode,
-      cpExitCode: cp.exitCode,
-      containerIdStdout: create.stdout,
-    };
-  } finally {
-    await opts
-      .exec(['docker', 'rm', '-f', containerRef])
-      .catch(() => ({ exitCode: -1, stdout: '' }));
+  } catch (err) {
+    await removeContainer(opts.exec, containerRef);
+    throw err;
   }
+  const rmExitCode = await removeContainer(opts.exec, containerRef);
+  return {
+    createExitCode: create.exitCode,
+    cpExitCode: cp.exitCode,
+    rmExitCode,
+    containerIdStdout: create.stdout,
+  };
+}
+
+async function removeContainer(exec: SwebenchGradeExec, containerRef: string): Promise<number> {
+  const rm = await exec(['docker', 'rm', '-f', containerRef]).catch(() => ({ exitCode: -1 }));
+  return rm.exitCode;
 }
 
 export async function gradeSwebenchWithExec(

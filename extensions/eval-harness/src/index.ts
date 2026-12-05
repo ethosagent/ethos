@@ -23,10 +23,12 @@ export {
   swebenchVerifiedAdapter,
 } from './adapters/swebench';
 export {
+  countUnknownDifficulty,
   type Difficulty,
   difficultyOf,
   type EthosDatasetRow,
   ethosRowsFrom,
+  harnessColumnsSchema,
   instanceImageName,
   promptFor,
   SWEBENCH_DEFAULT_IMAGE_NAMESPACE,
