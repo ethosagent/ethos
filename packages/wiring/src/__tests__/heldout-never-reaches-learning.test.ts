@@ -3,7 +3,9 @@
 //         held-out tasks: no frozen case's `sourceRef` names a held-out id.
 //         Enforcers: `evalTasksForLearning` (packages/wiring/src/eval-learning.ts,
 //         loads `split: 'train'`) and `learningTasks` (eval-harness
-//         learning-export.ts, `split === 'train'` filter).
+//         learning-export.ts, `split === 'train'` filter). The `learningTasks`
+//         filter on its own is pinned by
+//         `extensions/eval-harness/src/__tests__/public-adapter.test.ts`.
 //   D8.2  a held-out attempt run through `prepareEvalHome` + `createEvalLoop`
 //         leaves the operator's sessions.db row count unchanged. Enforcer:
 //         `createEvalLoop` passes `dataDir: home.root` (eval-suite.ts).

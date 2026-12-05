@@ -5,13 +5,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { InMemorySessionStore } from '@ethosagent/core';
 import type { EvalAttemptRow } from '@ethosagent/eval-store';
 import { KanbanStore } from '@ethosagent/kanban-store';
 import { CASE_FREEZE_BATCH, listCases } from '@ethosagent/learning-inbox';
 import { FsStorage, InMemoryStorage } from '@ethosagent/storage-fs';
 import type { PersonalityConfig, Storage } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
-import { evalOutcomeSignals } from '../eval-learning';
+import { createEvalSuiteCache, evalOutcomeSignals, evalTasksForLearning } from '../eval-learning';
 import { freezeNightlyCases } from '../learning-pipeline';
 import { idsInSplit, writeBank } from './eval-bank-fixture';
 
@@ -130,6 +131,123 @@ describe('freeze order: kanban before eval (CASE_FREEZE_BATCH is not starved)', 
     const cases = await listCases(storage, dataDir, PID);
     expect(result.frozen).toHaveLength(CASE_FREEZE_BATCH);
     expect(cases.map((c) => c.source)).toEqual(Array(CASE_FREEZE_BATCH).fill('kanban'));
+  });
+});
+
+async function writeBrokenSuite(
+  storage: Storage,
+  dataDir: string,
+  suiteId: string,
+  personality: string,
+): Promise<void> {
+  const [id] = idsInSplit(personality, 'lessons', suiteId, 'train', 1);
+  if (id === undefined) throw new Error('no id');
+  await writeBank(storage, join(dataDir, 'evals', 'suites'), suiteId, personality, 'lessons', [
+    { id, prompt: 'p', expected: 'x' },
+  ]);
+  const slug = id.split('/')[2] ?? '';
+  await storage.write(
+    join(dataDir, 'evals', 'suites', suiteId, 'tasks', slug, 'task.yaml'),
+    'schemaVersion: 1\nid: not-a-valid-task\n',
+  );
+}
+
+describe('a broken listed suite does not break learning (U12)', () => {
+  let dir: string | undefined;
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    dir = undefined;
+  });
+
+  it('skips it with a warning; kanban, session and healthy eval cases still freeze', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'ethos-eval-broken-'));
+    const dataDir = join(dir, '.ethos');
+    const storage = new FsStorage();
+    await seedSoul(storage, dataDir);
+    const trainIds = await seedBank(storage, dataDir, 2);
+    await writeBrokenSuite(storage, dataDir, 'tutor-broken', PID);
+    // Another personality's broken suite: never loaded for this personality.
+    await writeBrokenSuite(storage, dataDir, 'other-broken', 'other');
+    const boardPath = join(dataDir, 'board.db');
+    const board = new KanbanStore(boardPath);
+    try {
+      const t = board.createTask({
+        title: 'ticket',
+        body: 'do it',
+        assignee: PID,
+        acceptanceCriteria: 'it is done',
+      });
+      board.updateStatus(t.id, 'done');
+    } finally {
+      board.close();
+    }
+    const sessions = new InMemorySessionStore();
+    const session = await sessions.createSession({
+      key: 'cli:project',
+      platform: 'cli',
+      model: 'm',
+      provider: 'p',
+      personalityId: PID,
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        estimatedCostUsd: 0,
+        apiCallCount: 0,
+        compactionCount: 0,
+      },
+    });
+    await sessions.appendMessage({ sessionId: session.id, role: 'user', content: 'teach me X' });
+    const warnings: string[] = [];
+
+    await freezeNightlyCases(
+      { storage, dataDir, personalities: personalitiesAt(dataDir) },
+      {
+        personalityId: PID,
+        sessions,
+        kanbanDbPath: boardPath,
+        config: {
+          evalSuite: { suites: ['tutor-broken', 'other-broken', PID], nightly: { enabled: true } },
+        },
+        onWarn: (m) => warnings.push(m),
+      },
+    );
+
+    const cases = await listCases(storage, dataDir, PID);
+    expect(cases.filter((c) => c.source === 'kanban')).toHaveLength(1);
+    expect(cases.filter((c) => c.source === 'session')).toHaveLength(1);
+    expect(
+      cases
+        .filter((c) => c.source === 'eval')
+        .map((c) => c.sourceRef)
+        .sort(),
+    ).toEqual(trainIds.map((id) => `eval:${id}`).sort());
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('tutor-broken');
+  });
+});
+
+describe('evalTasksForLearning suite cache (one load per nightly run)', () => {
+  it('reads each suite once across personalities sharing a cache', async () => {
+    const DATA = '/ethos';
+    const storage = new InMemoryStorage();
+    await seedBank(storage, DATA, 2);
+    const reads: string[] = [];
+    const read = storage.read.bind(storage);
+    storage.read = async (path: string) => {
+      reads.push(path);
+      return read(path);
+    };
+    const cache = createEvalSuiteCache();
+    const env = { storage, dataDir: DATA, suites: [PID], cache };
+
+    expect(await evalTasksForLearning(PID, env)()).toHaveLength(2);
+    const afterFirst = reads.length;
+    expect(reads.filter((p) => p.endsWith('task.yaml'))).toHaveLength(2);
+    expect(await evalTasksForLearning('someone-else', env)()).toEqual([]);
+    expect(await evalTasksForLearning(PID, env)()).toHaveLength(2);
+    expect(reads.length).toBe(afterFirst);
   });
 });
 

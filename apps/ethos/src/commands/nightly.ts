@@ -45,6 +45,7 @@ import {
 } from '@ethosagent/types';
 import {
   type CaseSessionSource,
+  createEvalSuiteCache,
   freezeNightlyCases,
   importLegacyLearningQueues,
   learningSubmitPort,
@@ -247,6 +248,8 @@ function buildDeps(args: {
     return args.memory;
   };
   const learningCtx = { storage: getStorage(), dataDir: ethosDir, personalities: reg };
+  // One per run (`buildDeps` runs once per `ethos nightly`): each eval suite loads once.
+  const evalSuiteCache = createEvalSuiteCache();
   const replaySettings = resolveLearningReplay(config);
   // Built on first use: a night with nothing pending never assembles a loop.
   let replayer: Promise<Awaited<ReturnType<typeof createLearningReplayer>>> | undefined;
@@ -380,6 +383,8 @@ function buildDeps(args: {
             privateChats: privateChatSetFrom(config.gateway?.privateChats),
             // U11: eval train tasks join only when a scheduled eval run is on.
             config,
+            evalSuiteCache,
+            onWarn: (message) => say(`  ${message}`),
           }),
         );
         return nightlyCaseFreeze(result);

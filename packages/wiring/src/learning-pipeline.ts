@@ -93,7 +93,7 @@ import {
   type StoredMessage,
   type TurnAudience,
 } from '@ethosagent/types';
-import { evalLearningSuites, evalTasksForLearning } from './eval-learning';
+import { type EvalSuiteCache, evalLearningSuites, evalTasksForLearning } from './eval-learning';
 import { type VariantPromoteContext, variantPromotePorts } from './harness-promote';
 import type { WiringConfig } from './index';
 import { createReplayLoop, REPLAY_RUN_OPTIONS, shadowForCandidate } from './learning-replay';
@@ -729,7 +729,8 @@ export async function freezeRecentSessionCases(
  * `evalSuite.nightly.enabled` or `evalSuite.weekly.enabled` on
  * (`evalLearningSuites`), and only the listed suites read
  * (`evalTasksForLearning`, train split only). Otherwise no `evalTasks` is
- * passed and the pass is what it was before F4.
+ * passed and the pass is what it was before F4. A listed suite that does not
+ * load is skipped with `opts.onWarn` and never fails the pass (U12).
  *
  * The board is opened only when its file already exists — `new KanbanStore`
  * creates the database, and a freeze pass must not leave a `board.db` on every
@@ -745,6 +746,10 @@ export async function freezeNightlyCases(
     privateChats?: PrivateChatSet;
     /** The operator config, read only for the U11 eval gate. Absent → no eval tasks. */
     config?: Pick<EthosConfig, 'evalSuite'>;
+    /** One per nightly run, so each eval suite loads once across personalities. */
+    evalSuiteCache?: EvalSuiteCache;
+    /** Told about an eval suite skipped because it does not load (U12). */
+    onWarn?: (message: string) => void;
   },
 ): Promise<CaptureCasesResult> {
   const { personalityId } = opts;
@@ -777,6 +782,8 @@ export async function freezeNightlyCases(
             storage: ctx.storage,
             dataDir: ctx.dataDir,
             suites: evalSuites,
+            ...(opts.evalSuiteCache ? { cache: opts.evalSuiteCache } : {}),
+            ...(opts.onWarn ? { onWarn: opts.onWarn } : {}),
           }),
         }
       : {}),

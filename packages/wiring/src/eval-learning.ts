@@ -7,12 +7,24 @@
 //   - `evalLearningSuites`    the U11 gate `freezeNightlyCases` applies
 //   - `evalOutcomeSignals`    the reserved `eval` signal kind (U10), not registered
 
+import { join } from 'node:path';
 import { type EthosConfig, resolveEvalSuite } from '@ethosagent/config';
-import { learningCaseTask, learningTasks } from '@ethosagent/eval-harness';
+import {
+  learningCaseTask,
+  learningTasks,
+  parseSuiteManifestDocument,
+  type SuiteManifest,
+} from '@ethosagent/eval-harness';
 import type { EvalAttemptRow } from '@ethosagent/eval-store';
 import { evidenceOf, type OutcomeSignal } from '@ethosagent/experience';
 import type { EvalCaseTask } from '@ethosagent/learning-inbox';
-import { builtinSuitesDirOn, resolveSuite, type SuiteRoots, suiteRootOf } from './eval-run';
+import {
+  builtinSuitesDirOn,
+  type ResolvedSuite,
+  resolveSuite,
+  type SuiteRoots,
+  suiteRootOf,
+} from './eval-run';
 
 /**
  * U11: the suites whose train tasks may feed learning, or null when neither
@@ -26,44 +38,120 @@ export function evalLearningSuites(config: Pick<EthosConfig, 'evalSuite'>): stri
   return settings.suites;
 }
 
+/** A memoised load: the value, or the error it failed with. */
+type Loaded<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+/**
+ * Suite loads shared across one nightly run, so each listed suite is read at
+ * most once however many personalities freeze cases (`createEvalSuiteCache`;
+ * the composition root makes one per run). Pinned by `eval-learning.test.ts`
+ * ('evalTasksForLearning suite cache').
+ */
+export interface EvalSuiteCache {
+  /** `suite.yaml` only, or null when the suite is not on disk. */
+  manifests: Map<string, Promise<Loaded<SuiteManifest | null>>>;
+  /** The train split, through `resolveSuite`. */
+  trains: Map<string, Promise<Loaded<ResolvedSuite>>>;
+}
+
+export function createEvalSuiteCache(): EvalSuiteCache {
+  return { manifests: new Map(), trains: new Map() };
+}
+
+function memo<T>(
+  map: Map<string, Promise<Loaded<T>>>,
+  key: string,
+  load: () => Promise<T>,
+): Promise<Loaded<T>> {
+  let hit = map.get(key);
+  if (hit === undefined) {
+    hit = load().then(
+      (value): Loaded<T> => ({ ok: true, value }),
+      (error: unknown): Loaded<T> => ({ ok: false, error }),
+    );
+    map.set(key, hit);
+  }
+  return hit;
+}
+
+async function readManifest(roots: SuiteRoots, suiteId: string): Promise<SuiteManifest | null> {
+  const root = await suiteRootOf(roots, suiteId);
+  if (root === undefined) return null;
+  const file = join(root, suiteId, 'suite.yaml');
+  const parsed = parseSuiteManifestDocument((await roots.storage.read(file)) ?? '');
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new Error(`${file}: ${first ? first.message : 'does not parse'}`);
+  }
+  return parsed.data;
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export interface EvalLearningEnv extends Omit<SuiteRoots, 'builtinSuitesDir'> {
   /** Suite ids to read (`evalLearningSuites`). A personality's suite outside this list adds nothing. */
   suites: readonly string[];
   /** Defaults to `<repo>/evals/suites` when it exists (`builtinSuitesDirOn`), as `runEvalSuite` does. */
   builtinSuitesDir?: string;
+  /** Shared across a nightly run; absent → a fresh cache per producer call. */
+  cache?: EvalSuiteCache;
+  /** Told about a suite skipped because it does not load. Absent → the skip is silent. */
+  onWarn?: (message: string) => void;
 }
 
 /**
  * The `CaptureCasesOptions.evalTasks` producer for one personality (D8.1).
  *
- * Reads each listed suite the way `runEvalSuite` does (`resolveSuite`:
- * built-in first, then `<dataDir>/evals/suites`), loading `split: 'train'`
- * only, then keeps what `learningTasks` keeps (train, non-public, this
- * personality's tasks, answer/tool/rubric checkers) and what one replay case
- * can hold (`learningCaseTask`). Held-out tasks are never loaded here and
- * `learningTasks` would drop them again; pinned by
+ * For each listed suite, `suite.yaml` is read first and the suite is skipped
+ * unless its `personality` is this one, so a personality never loads another's
+ * suite. A matching suite is loaded the way `runEvalSuite` loads it
+ * (`resolveSuite`: built-in first, then `<dataDir>/evals/suites`), with
+ * `split: 'train'` only, then filtered by `learningTasks` (train, non-public,
+ * this personality's tasks, answer/tool/rubric checkers) and
+ * `learningCaseTask` (what one replay case can hold). Held-out tasks are never
+ * loaded here and `learningTasks` would drop them again; pinned by
  * `heldout-never-reaches-learning.test.ts`.
  *
- * A listed suite that is not on disk (a bundled build without built-ins) adds
- * nothing; one that is on disk but does not load throws, as `runEvalSuite`
- * does, so a broken bank is loud rather than silently unlearned.
+ * U12: a listed suite that is not on disk adds nothing; one that does not load
+ * is skipped for the night with an `onWarn` message, and the other suites, the
+ * kanban and the session cases still freeze. Pinned by `eval-learning.test.ts`
+ * ('a broken listed suite does not break learning') and, at the orchestrator,
+ * `apps/ethos/src/commands/__tests__/nightly-eval-broken-suite.test.ts`.
  */
 export function evalTasksForLearning(
   personalityId: string,
   env: EvalLearningEnv,
 ): () => Promise<EvalCaseTask[]> {
   return async () => {
+    const cache = env.cache ?? createEvalSuiteCache();
     const roots: SuiteRoots = {
       storage: env.storage,
       dataDir: env.dataDir,
       builtinSuitesDir: env.builtinSuitesDir ?? (await builtinSuitesDirOn(env.storage)),
     };
+    const skip = (suiteId: string, err: unknown): void => {
+      env.onWarn?.(`eval suite "${suiteId}" skipped for learning: ${messageOf(err)}`);
+    };
     const out: EvalCaseTask[] = [];
     for (const suiteId of env.suites) {
-      if ((await suiteRootOf(roots, suiteId)) === undefined) continue;
-      const suite = await resolveSuite(roots, suiteId, 'train');
-      const bank = { suites: [{ manifest: suite.manifest, tasks: suite.tasks }], errors: [] };
-      for (const task of learningTasks(bank, personalityId)) {
+      const manifest = await memo(cache.manifests, suiteId, () => readManifest(roots, suiteId));
+      if (!manifest.ok) {
+        skip(suiteId, manifest.error);
+        continue;
+      }
+      if (manifest.value === null || manifest.value.personality !== personalityId) continue;
+      const suite = await memo(cache.trains, suiteId, () => resolveSuite(roots, suiteId, 'train'));
+      if (!suite.ok) {
+        skip(suiteId, suite.error);
+        continue;
+      }
+      const { manifest: m, tasks } = suite.value;
+      for (const task of learningTasks(
+        { suites: [{ manifest: m, tasks }], errors: [] },
+        personalityId,
+      )) {
         const caseTask = learningCaseTask(task);
         if (caseTask !== null) out.push(caseTask);
       }

@@ -3,6 +3,7 @@
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  CASE_FREEZE_BATCH,
   CASE_PINNING_STATUSES,
   CASE_POOL_CAP,
   captureCases,
@@ -192,6 +193,36 @@ describe('the pool', () => {
 
     expect(result.frozen).toHaveLength(10);
     expect(await listCases(storage, DATA, PID)).toHaveLength(10);
+  });
+
+  it('caps eval cases at half the batch and lets session turns fill the rest (U13)', async () => {
+    const result = await captureCases({
+      storage,
+      dataDir: DATA,
+      personalityId: PID,
+      core: CORE,
+      evalTasks: async () =>
+        Array.from({ length: 20 }, (_, n) => ({
+          id: `suite/cat/t${n}`,
+          prompt: `eval ${n}`,
+          expected: 'yes',
+          match: 'contains' as const,
+        })),
+      sessionTurns: async () =>
+        Array.from({ length: 20 }, (_, n) => ({
+          sessionKey: 'cli:ethos',
+          messageId: `m${n}`,
+          prompt: `ask ${n}`,
+        })),
+      now: () => Date.parse(AT),
+    });
+
+    const sources = (await listCases(storage, DATA, PID)).map((c) => c.source);
+    expect(result.frozen).toHaveLength(CASE_FREEZE_BATCH);
+    expect(sources.filter((s) => s === 'eval')).toHaveLength(Math.floor(CASE_FREEZE_BATCH / 2));
+    expect(sources.filter((s) => s === 'session')).toHaveLength(
+      CASE_FREEZE_BATCH - Math.floor(CASE_FREEZE_BATCH / 2),
+    );
   });
 
   it('leaves a frozen case byte-identical when it is captured again', async () => {
