@@ -5,7 +5,7 @@ import {
   type GoalAttempt,
   type Verdict,
 } from '@ethosagent/types';
-import { plain } from './goal-review-cli';
+import { oneLine, plain } from './goal-review-cli';
 
 // `ethos goals evidence <id> [<sha>]`: what was checked for a goal and the bytes behind each result.
 // The list is per criterion (status, strength, method, the evidence rows with their content hashes), taken
@@ -19,6 +19,8 @@ import { plain } from './goal-review-cli';
 //       `readEvidenceText`; pinned by the three refusal tests there.
 //   - printed bytes are capped and carry no terminal control characters ... `readEvidenceText` / `plain`;
 //       pinned by "caps the text" and "strips terminal control characters".
+//   - a worker-influenced single-line field (title, criterion id, status, strength, method, the key in an error)
+//       cannot forge an output line ... `oneLine`; pinned by __tests__/goals-evidence-lines.test.ts.
 //   - prune touches terminal goals only, chosen inside the lock ....... `EvidenceStore.prune` reads
 //       `terminalGoalIds` (`terminalGoals`: completed | exhausted | failed | cancelled) once it holds its slot;
 //       the command passes only an age and a mode, pinned by "hands the pruner an age and a mode and no goal
@@ -83,8 +85,9 @@ export function findEvidenceRow(
       action: 'Give a longer hash prefix, or the evidence id.',
     });
   }
-  const hit = hits[0];
-  if (!hit) throw notFound(`evidence "${plain(key)}" not found for goal ${goalId}`);
+  // Same content, several rows: open a readable one (a purged row's bytes are no longer served).
+  const hit = hits.find((r) => r.purgedAt === null) ?? hits[0];
+  if (!hit) throw notFound(`evidence "${oneLine(key)}" not found for goal ${goalId}`);
   return hit;
 }
 
@@ -163,13 +166,16 @@ export function evidenceView(
 
 export function formatEvidence(goal: Goal, view: EvidenceView): string[] {
   const lines = [
-    `Goal ${goal.id}  "${plain(goal.title)}"   ${goal.status}   verification: ${goal.verificationLevel ?? 'unverified'}` +
+    `Goal ${goal.id}  "${oneLine(goal.title)}"   ${goal.status}   verification: ${goal.verificationLevel ?? 'unverified'}` +
       `${view.attemptN === null ? '' : `   (attempt ${view.attemptN})`}`,
   ];
   if (view.criteria.length === 0) lines.push('  No verdict recorded yet.');
   for (const c of view.criteria) {
     lines.push(
-      `  ${plain(c.id)}  ${c.status}  ${[c.strength, c.method].filter(Boolean).join('  ')}`.trimEnd(),
+      `  ${oneLine(c.id)}  ${oneLine(c.status)}  ${[c.strength, c.method]
+        .filter(Boolean)
+        .map((v) => oneLine(String(v)))
+        .join('  ')}`.trimEnd(),
     );
     for (const r of c.evidence) lines.push(`    ${short(r)}`);
   }

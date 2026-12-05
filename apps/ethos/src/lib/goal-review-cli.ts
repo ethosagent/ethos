@@ -21,6 +21,14 @@ export function plain(text: string): string {
   return out;
 }
 
+/**
+ * `plain` for a field printed on ONE line: newlines and tabs become a space, so a worker-written value can
+ * never start a forged output line. Pinned by __tests__/goals-evidence-lines.test.ts.
+ */
+export function oneLine(text: string): string {
+  return plain(text).replace(/[\t\n]+/g, ' ');
+}
+
 export type GoalReviewReader = Pick<GoalStore, 'get' | 'getAttempts' | 'getEvents'> &
   Pick<GoalVerificationStore, 'listEvidence'>;
 
@@ -35,13 +43,15 @@ export function isReviewDecision(word: string | undefined): word is ReviewDecisi
 /** The review as lines: why it is parked, each criterion that did not pass, the evidence to read. */
 export function formatReview(goal: Goal, view: ReviewView, decideHint: string): string[] {
   const lines = [
-    `Goal ${goal.id}  "${plain(goal.title)}"   needs review (attempt ${view.attemptN} of ${goal.maxAttempts})`,
+    `Goal ${goal.id}  "${oneLine(goal.title)}"   needs review (attempt ${view.attemptN} of ${goal.maxAttempts})`,
     `  Why: ${plain(view.reason)}`,
   ];
   const open = (view.verdict?.perCriterion ?? []).filter((c) => c.status !== 'pass');
   if (view.verdict) lines.push(`  Score: ${view.verdict.score.toFixed(2)}`);
   for (const c of open) {
-    lines.push(`  ${(c.status ?? 'fail').padEnd(12)} ${plain(c.id)}  ${plain(c.evidence)}`);
+    lines.push(
+      `  ${oneLine(c.status ?? 'fail').padEnd(12)} ${oneLine(c.id)}  ${oneLine(c.evidence)}`,
+    );
   }
   if (view.evidence.length > 0) {
     lines.push('  Evidence:');
