@@ -539,6 +539,77 @@ describe('verifier mode and legacy goals', () => {
     expect(await stamp(null)).toBe('unverified');
     expect(await stamp(SPEC)).toBe('legacy');
   });
+
+  // P30 on the gate-rejection path (`exhaustedLevel` in index.ts): the same rules as `unlockedLevel`, and a
+  // lock never makes an exhausted goal anything but `unverified`.
+  describe('exhausted by the completion gate (exhaustedLevel)', () => {
+    const exhaust = async (
+      mode: 'off' | 'optional',
+      opts: { criteria: AcceptanceSpec | null; locked: boolean },
+    ) => {
+      hooks.registerClaiming('before_goal_complete', async () => ({
+        handled: true,
+        reason: 'not yet',
+      }));
+      const goal = store.create({
+        userId: 'u',
+        personalityId: 'p',
+        origin: 'cli',
+        title: 't',
+        goalText: 'g',
+        maxAttempts: 1,
+        ...(opts.criteria ? { acceptanceCriteria: opts.criteria } : {}),
+      });
+      if (opts.locked) {
+        store.lockChecks({
+          goalId: goal.id,
+          payload: { ...PAYLOAD, goalId: goal.id },
+          payloadSha256: 's',
+          approvedBy: 'me',
+          approvedVia: 'cli',
+          tier: 'T0',
+        });
+      }
+      const r = new GoalRunner({
+        store,
+        hooks,
+        verifier: unusedPort(),
+        verifierMode: mode,
+        judgeCheck: async () => ({ pass: true, evidence: 'ok' }),
+        runAttempt: async function* (): AsyncGenerator<AgentEvent> {
+          yield {
+            type: 'tool_start',
+            toolCallId: 't1',
+            toolName: 'goal_complete',
+            args: { summary: 'finished', output_md: 'out' },
+          };
+          yield {
+            type: 'tool_end',
+            toolCallId: 't1',
+            toolName: 'goal_complete',
+            ok: true,
+            durationMs: 1,
+          };
+          yield { type: 'done', text: 'out', turnCount: 1 };
+        },
+      });
+      await r.startGoal(goal.id);
+      await waitFor(() => store.get(goal.id)?.status === 'exhausted', 'exhausted');
+      return store.get(goal.id)?.verificationLevel;
+    };
+
+    it('a skipped goal with legacy criteria is stamped unverified (verifier on, no lock)', async () => {
+      expect(await exhaust('optional', { criteria: SPEC, locked: false })).toBe('unverified');
+    });
+
+    it('mode off keeps legacy for an unlocked goal with criteria', async () => {
+      expect(await exhaust('off', { criteria: SPEC, locked: false })).toBe('legacy');
+    });
+
+    it('a locked goal is unverified even under a mode-off finish-only verifier', async () => {
+      expect(await exhaust('off', { criteria: SPEC, locked: true })).toBe('unverified');
+    });
+  });
 });
 
 describe('R14 off is inert', () => {

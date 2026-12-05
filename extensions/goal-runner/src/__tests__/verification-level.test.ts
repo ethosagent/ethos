@@ -77,11 +77,14 @@ describe('GoalRunner — verification level stamp', () => {
     expect(store.get(goal.id)?.verificationLevel).toBe('unverified');
   });
 
-  it('non-terminal and failed transitions stay NULL', async () => {
+  it('non-terminal, failed and cancelled transitions stay NULL', async () => {
     const goal = make(null, 3);
     expect(store.get(goal.id)?.verificationLevel).toBeNull();
     store.updateStatus(goal.id, 'failed', { errorText: 'x' });
     expect(store.get(goal.id)?.verificationLevel).toBeNull();
+    const other = make(null, 3);
+    store.updateStatus(other.id, 'cancelled');
+    expect(store.get(other.id)?.verificationLevel).toBeNull();
   });
 
   // P30: a goal the verifier skipped is `unverified` even with legacy criteria; mode off keeps `legacy`.

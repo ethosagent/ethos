@@ -74,4 +74,31 @@ describe('createGoalHistory', () => {
     expect(store.getLock(g.id)).toBeNull();
     expect(store.get(g.id)?.status).toBe('awaiting_approval');
   });
+
+  // P29 (goal-history.ts `terminalGoalIds`): prune under mode off reaches only terminal goals.
+  it('prune purges a completed goal and leaves a running goal alone', async () => {
+    const h = history();
+    const done = mkGoal('done');
+    const live = mkGoal('live');
+    const put = (goalId: string, text: string) =>
+      h.evidence.put({
+        goalId,
+        attemptN: 1,
+        criterionId: 'c1',
+        kind: 'check_stdout',
+        producer: 'runner',
+        mime: 'text/plain',
+        text,
+      });
+    const doneRow = await put(done.id, 'bytes of the completed goal');
+    const liveRow = await put(live.id, 'bytes of the running goal');
+    store.updateStatus(done.id, 'completed');
+    store.updateStatus(live.id, 'running');
+
+    const r = await h.evidence.prune({ olderThanMs: -1 });
+
+    expect(r).toMatchObject({ goals: 1, purged: 1 });
+    expect(store.listEvidence(done.id).find((e) => e.id === doneRow.id)?.purgedAt).not.toBeNull();
+    expect(store.listEvidence(live.id).find((e) => e.id === liveRow.id)?.purgedAt).toBeNull();
+  });
 });

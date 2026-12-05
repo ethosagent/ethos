@@ -47,9 +47,10 @@
 //   - `detectSecrets` uses the same regexes as `redactString`, so `redacted = true` is not an independent
 //     check: it only fires when one pattern's replacement unlocks another.
 //   - In-process, `prune` takes an exclusive gate and waits for in-flight `put`s (`enterPut`/`exitPut`);
-//     pinned by "prune excludes in-flight puts". Across processes there is no such gate: D4 must hold ONE
-//     lock global to the evidence root (not per goal, a put in goal B can reuse goal A's blob) around both
-//     `prune` and every `put`.
+//     pinned by "prune excludes in-flight puts". This class has no cross-process gate: the composition root
+//     wraps it in `LockedEvidenceStore` (packages/wiring/src/goal-evidence-lock.ts), one sentinel lock global
+//     to the evidence root around every `put` and `prune`; pinned by goal-evidence-lock.test.ts, "two stores
+//     on one root exclude each other: a prune in B does not start inside a put in A".
 //   - `putLockedFile` stores UTF-8 text (the sandbox's `readFiles` returns strings), so a non-UTF-8 fixture does
 //     not round-trip byte-exact: the lock hashes the decoded text, not the file's bytes (carried to D3/D4).
 //   - D3 obligation: every locked file's bytes must be referenced by a `baseline` evidence row (KEEP_KINDS)

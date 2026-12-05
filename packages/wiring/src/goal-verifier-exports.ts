@@ -21,7 +21,6 @@ export {
   readReview,
   sha256Hex,
   T2_TRIGGERS,
-  terminalGoals,
   validateCheckSpec,
 } from '@ethosagent/goal-verifier';
 export { createGoalHistory, type GoalHistory } from './goal-history';

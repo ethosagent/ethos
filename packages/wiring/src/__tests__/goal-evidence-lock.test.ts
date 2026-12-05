@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { acquireSentinelLock } from '../backup/sentinel-lock';
 import { goalEvidenceLockPath, LockedEvidenceStore } from '../goal-evidence-lock';
 
-// Why this test exists: EvidenceStore's put/prune exclusion is in-process only (evidence-store.ts, header
-// limitation "Across processes there is no such gate"). LockedEvidenceStore adds the one sentinel lock the
+// Why this test exists: EvidenceStore's put/prune exclusion is in-process only (evidence-store.ts header:
+// no cross-process gate in that class). LockedEvidenceStore adds the one sentinel lock the
 // task D4 carry asks for. Each test names the guarantee it pins.
 
 class SlowCas {
