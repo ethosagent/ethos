@@ -1,11 +1,10 @@
 import type { ReactNode } from 'react';
+import { MONO } from '../../features/goals/lib/mono';
 
 // The create form's verifier fields (verifier-first goals). Shown only when the server reports a
 // verifier mode (`goals.settings` -> `verifierMode`): "Skip verification" under `optional`, and the
 // JSON checks field under `optional` and `required`. The server validates both (`checkCreatorSpec`);
 // this component only collects them. Pinned by __tests__/goal-verifier-fields.test.ts.
-
-const MONO = "'Geist Mono', monospace";
 
 export interface GoalVerifierFieldsProps {
   mode: 'off' | 'optional' | 'required';
@@ -74,7 +73,12 @@ export function GoalVerifierFields(p: GoalVerifierFieldsProps): ReactNode {
         }}
       />
       {p.error && (
-        <div data-testid="goal-verifier-error" style={{ color: 'var(--error)', fontSize: 12 }}>
+        <div
+          data-testid="goal-verifier-error"
+          role="alert"
+          aria-live="polite"
+          style={{ color: 'var(--error)', fontSize: 12 }}
+        >
           {p.error}
         </div>
       )}

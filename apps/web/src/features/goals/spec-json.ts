@@ -1,13 +1,15 @@
-import { VerifierSpecSchema, type VerifierSpecWire } from '@ethosagent/web-contracts';
+import {
+  CreatorSpecSchema,
+  type CreatorSpecWire,
+  VerifierSpecSchema,
+  type VerifierSpecWire,
+} from '@ethosagent/web-contracts';
+import type { z } from 'zod';
 
-/**
- * JSON text -> `VerifierSpecWire`, with the messages the checks editor (CheckApproval) shows. This is the
- * wire shape only; the server validates the spec again (`checkCreatorSpec` / `validateCheckSpec`).
- * Pinned by __tests__/spec-json.test.ts.
- */
-export function parseSpecJson(
+function parseWith<S extends z.ZodType>(
+  schema: S,
   text: string,
-): { ok: true; spec: VerifierSpecWire } | { ok: false; error: string } {
+): { ok: true; spec: z.infer<S> } | { ok: false; error: string } {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -17,7 +19,7 @@ export function parseSpecJson(
       error: `Not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
-  const parsed = VerifierSpecSchema.safeParse(raw);
+  const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
     return {
@@ -28,8 +30,29 @@ export function parseSpecJson(
   return { ok: true, spec: parsed.data };
 }
 
+/**
+ * JSON text -> `VerifierSpecWire`, with the messages the checks editor (CheckApproval) shows. This is the
+ * wire shape only; the server validates the spec again (`checkCreatorSpec` / `validateCheckSpec`).
+ * Pinned by __tests__/spec-json.test.ts.
+ */
+export function parseSpecJson(
+  text: string,
+): { ok: true; spec: VerifierSpecWire } | { ok: false; error: string } {
+  return parseWith(VerifierSpecSchema, text);
+}
+
+/**
+ * The same for the create form, which takes the shape `ethos goals create --checks` and `goal_create` take:
+ * `version` and `threshold` may be left out and the server fills them (`CreatorSpecSchema`).
+ */
+export function parseCreatorSpecJson(
+  text: string,
+): { ok: true; spec: CreatorSpecWire } | { ok: false; error: string } {
+  return parseWith(CreatorSpecSchema, text);
+}
+
 export interface VerifierInput {
-  verifierSpec?: VerifierSpecWire;
+  verifierSpec?: CreatorSpecWire;
   verify?: false;
 }
 
@@ -50,6 +73,6 @@ export function resolveVerifierInput(i: {
   if (i.skipVerify) {
     return { ok: false, error: 'Skip verification and verifier checks cannot be combined.' };
   }
-  const parsed = parseSpecJson(text);
+  const parsed = parseCreatorSpecJson(text);
   return parsed.ok ? { ok: true, value: { verifierSpec: parsed.spec } } : parsed;
 }

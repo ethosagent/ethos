@@ -7,13 +7,27 @@
 // SQL drivers come from the same `resolveGoalVerifier` read as the runner's `verifierMode`. Pinned on the REAL
 // registry by __tests__/goal-verification-wiring.test.ts "goal_propose_checks is on the REAL tool registry ...".
 
-import { resolveGoalVerifier } from '@ethosagent/config';
+import { type GoalVerifierSettings, resolveGoalVerifier } from '@ethosagent/config';
 import { type DefaultToolRegistry, privateChatSetFrom } from '@ethosagent/core';
 import type { GoalRunner } from '@ethosagent/goal-runner';
 import type { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { creatorSkipReason, verifierApplies } from '@ethosagent/goal-verifier';
 import { createGoalTools } from '@ethosagent/tools-goals';
 import { goalRoomAudience } from './goal-audience';
 import type { WiringConfig } from './index';
+
+/**
+ * `goal_create`'s verifier face: the same `verifierApplies` and `creatorSkipReason` owners as
+ * `GoalVerification` (goal-verification.ts), from the one `resolveGoalVerifier` read. Pinned by
+ * __tests__/compose-goal-tools.test.ts "goalCreateVerifier".
+ */
+export function goalCreateVerifier(verifier: GoalVerifierSettings) {
+  return {
+    verifies: (personalityId: string) => verifierApplies(verifier, personalityId),
+    skipReason: (g: { origin: string; maxAttempts?: number; maxCostUsd?: number | null }) =>
+      creatorSkipReason(verifier, g),
+  };
+}
 
 export function registerGoalTools(i: {
   tools: DefaultToolRegistry;
@@ -36,10 +50,7 @@ export function registerGoalTools(i: {
           goals: i.goalStore,
           mode: () => verifier.mode,
           configuredDrivers: new Set(Object.keys(verifier.images.byDriver)),
-          // The same membership test as GoalVerification.verifies and the verifier's needsApproval, from the
-          // same resolveGoalVerifier read (mode is not off in this branch).
-          verifies: (personalityId: string) =>
-            verifier.personalities === 'all' || verifier.personalities.has(personalityId),
+          ...goalCreateVerifier(verifier),
         };
   for (const tool of createGoalTools(
     i.goalStore,

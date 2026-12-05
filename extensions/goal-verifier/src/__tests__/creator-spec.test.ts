@@ -2,7 +2,7 @@ import type { GoalCheckDraft } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from '../canonical';
 import { evaluateApproval } from '../review-service';
-import { checkCreatorSpec, validateCheckSpec } from '../spec';
+import { checkCreatorSpec, creatorSkipReason, validateCheckSpec, verifierApplies } from '../spec';
 import { build, STRONG, spec, store, useVerifierHarness, verifier } from './verifier-fixtures';
 
 const drivers = new Set<string>(['sqlite']);
@@ -27,6 +27,15 @@ describe('checkCreatorSpec', () => {
   it('checkCreatorSpec refuses a spec with verify:false', () => {
     const r = checkCreatorSpec(RAW, { ...OK, verify: false });
     expect(r).toMatchObject({ ok: false, refusal: { code: 'conflict' } });
+  });
+
+  it('checkCreatorSpec refuses a spec on a goal that would skip verification', () => {
+    for (const skip of ['small', 'origin'] as const) {
+      const r = checkCreatorSpec(RAW, { ...OK, verify: undefined, skip });
+      expect(r).toMatchObject({ ok: false, refusal: { code: 'conflict' } });
+      if (!r.ok) expect(r.refusal.message).toContain(skip === 'small' ? 'small' : 'origin');
+    }
+    expect(checkCreatorSpec(RAW, { ...OK, verify: undefined, skip: null }).ok).toBe(true);
   });
 
   it("checkCreatorSpec returns validateCheckSpec's issues", () => {
@@ -121,5 +130,35 @@ describe('a creator spec keeps the approval tiers', () => {
     });
     const latest = store.latestDraft(goal.id) as GoalCheckDraft;
     expect(evaluateApproval(latest, 'never').needs).toBe('person');
+  });
+});
+
+describe('creatorSkipReason', () => {
+  const settings = {
+    mode: 'optional',
+    smallGoalUsd: 0.5,
+    skipOrigins: new Set(['web', 'cron']),
+  } as const;
+  const goal = { origin: 'cli', maxAttempts: 3, maxCostUsd: 5 } as const;
+
+  it('creatorSkipReason names the skip rule needsApproval applies, in optional mode only', () => {
+    expect(creatorSkipReason(settings, goal)).toBeNull();
+    expect(creatorSkipReason(settings, { ...goal, maxAttempts: 1, maxCostUsd: 0.5 })).toBe('small');
+    expect(creatorSkipReason(settings, { ...goal, maxAttempts: 1, maxCostUsd: 0.51 })).toBeNull();
+    expect(creatorSkipReason(settings, { ...goal, maxAttempts: 1 })).toBeNull();
+    expect(creatorSkipReason(settings, { ...goal, maxAttempts: 2, maxCostUsd: 0.1 })).toBeNull();
+    expect(creatorSkipReason(settings, { ...goal, origin: 'web' })).toBe('origin');
+    expect(
+      creatorSkipReason({ ...settings, mode: 'required' }, { ...goal, origin: 'web' }),
+    ).toBeNull();
+  });
+});
+
+describe('verifierApplies', () => {
+  it('verifierApplies is false in mode off or outside the personality list', () => {
+    expect(verifierApplies({ mode: 'off', personalities: 'all' }, 'a')).toBe(false);
+    expect(verifierApplies({ mode: 'optional', personalities: 'all' }, 'a')).toBe(true);
+    expect(verifierApplies({ mode: 'required', personalities: new Set(['a']) }, 'a')).toBe(true);
+    expect(verifierApplies({ mode: 'required', personalities: new Set(['a']) }, 'b')).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import type { GoalCheckDraftWire, VerifierSpecWire } from '@ethosagent/web-contracts';
 import { Button } from 'antd';
 import { type CSSProperties, type ReactNode, useState } from 'react';
+import { MONO } from '../../features/goals/lib/mono';
 import { parseSpecJson } from '../../features/goals/spec-json';
 
 // The approval screen for a goal's drafted checks. Stacked rows, not Card primitives (DESIGN.md
@@ -23,8 +24,6 @@ export interface CheckApprovalProps {
   onEdit(spec: VerifierSpecWire): void;
   onReject(a: { runUnverified: boolean; reason: string }): void;
 }
-
-const MONO = "'Geist Mono', monospace";
 
 const TIER_TITLE: Record<'T0' | 'T1', string> = {
   T0: 'T0: read-only checks in the sandbox',

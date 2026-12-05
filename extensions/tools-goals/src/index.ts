@@ -257,6 +257,12 @@ function createGoalCreate(
             verifies: verifier.verifies?.(ctx.personalityId ?? 'default') ?? false,
             hasAcceptanceCriteria: args.acceptance_spec !== undefined,
             verify: args.verify,
+            skip:
+              verifier.skipReason?.({
+                origin,
+                ...(args.max_attempts !== undefined ? { maxAttempts: args.max_attempts } : {}),
+                ...(args.max_cost_usd !== undefined ? { maxCostUsd: args.max_cost_usd } : {}),
+              }) ?? null,
           },
         );
         if (!checked.ok) {
@@ -451,6 +457,12 @@ export interface ProposeChecksDeps {
   configuredDrivers: ReadonlySet<string>;
   /** Whether the verifier applies to a personality (wiring `GoalVerification.verifies`); false when absent. */
   verifies?: (personalityId: string) => boolean;
+  /** The skip rule a goal with these limits would hit (wiring `GoalVerification.creatorSkipReason`); a spec on it is refused. */
+  skipReason?: (g: {
+    origin: string;
+    maxAttempts?: number;
+    maxCostUsd?: number | null;
+  }) => 'small' | 'origin' | null;
 }
 
 /** Same bound as a check description (goal-verifier spec.ts MAX_DESCRIPTION). */

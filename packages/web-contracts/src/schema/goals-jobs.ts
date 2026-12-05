@@ -145,6 +145,15 @@ export const VerifierSpecSchema = z.object({
 });
 export type VerifierSpecWire = z.infer<typeof VerifierSpecSchema>;
 
+// What a creator may write at goal creation: `ethos goals create --checks` and `goal_create` accept a spec without
+// `version` and `threshold`, so the web form does too. The server fills both (`validateCheckSpec` in
+// `checkCreatorSpec`); there is no second client-side normaliser. Pinned by __tests__/goals-verifier-schema.test.ts.
+export const CreatorSpecSchema = VerifierSpecSchema.extend({
+  version: z.literal(1).optional(),
+  threshold: z.number().optional(),
+});
+export type CreatorSpecWire = z.infer<typeof CreatorSpecSchema>;
+
 export const ApprovalTierSchema = z.enum(['T0', 'T1', 'T2']);
 export const GoalReviewViaSchema = z.enum(['web', 'cli', 'channel', 'creator', 'auto_t0']);
 

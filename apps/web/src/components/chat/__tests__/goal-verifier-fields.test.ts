@@ -132,6 +132,15 @@ describe('GoalIntakeModal verifier fields', () => {
     );
   });
 
+  it('the error is announced to assistive tech (role alert, aria-live)', async () => {
+    await render('optional');
+    await act(async () => setValue(spec() as HTMLTextAreaElement, '{nope'));
+    await run();
+    const el = container.querySelector('[data-testid="goal-verifier-error"]');
+    expect(el?.getAttribute('role')).toBe('alert');
+    expect(el?.getAttribute('aria-live')).toBe('polite');
+  });
+
   it('Run with criteria rows and a spec refuses with the either-or message', async () => {
     const onRun = await render('optional');
     const desc = container.querySelector<HTMLInputElement>('input[placeholder="Description"]');

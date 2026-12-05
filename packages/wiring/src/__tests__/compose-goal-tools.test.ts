@@ -1,7 +1,8 @@
+import { resolveGoalVerifier } from '@ethosagent/config';
 import { DefaultToolRegistry } from '@ethosagent/core';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import { describe, expect, it } from 'vitest';
-import { registerGoalTools } from '../compose-goal-tools';
+import { goalCreateVerifier, registerGoalTools } from '../compose-goal-tools';
 import type { WiringConfig } from '../index';
 
 // Which `goal_*` tools `registerGoalTools` puts on the registry (D4 rereview1 N13b/N13c). Called directly:
@@ -45,5 +46,30 @@ describe('registerGoalTools', () => {
       'goal_create',
       'goal_propose_checks',
     ]);
+  });
+});
+
+// `goal_create`'s verifier face: the same predicates as GoalVerification (verifierApplies, creatorSkipReason),
+// from the same resolveGoalVerifier read. Pinned here because the tool is built with it inside registerGoalTools.
+describe('goalCreateVerifier', () => {
+  const face = (verifier: object) =>
+    goalCreateVerifier(
+      resolveGoalVerifier({
+        goals: { verifier: { mode: 'optional', image: IMG, ...verifier } },
+      } as Parameters<typeof resolveGoalVerifier>[0]),
+    );
+
+  it('verifies is false for a personality outside the list and true inside it or under all', () => {
+    const listed = face({ personalities: ['coder'] });
+    expect(listed.verifies('coder')).toBe(true);
+    expect(listed.verifies('other')).toBe(false);
+    expect(face({}).verifies('anyone')).toBe(true);
+  });
+
+  it('skipReason reports the small and origin skip rules and nothing for an ordinary goal', () => {
+    const f = face({ smallGoalUsd: 0.5, skipOrigins: ['cron'] });
+    expect(f.skipReason({ origin: 'cli', maxAttempts: 3, maxCostUsd: 5 })).toBeNull();
+    expect(f.skipReason({ origin: 'cli', maxAttempts: 1, maxCostUsd: 0.5 })).toBe('small');
+    expect(f.skipReason({ origin: 'cron' })).toBe('origin');
   });
 });

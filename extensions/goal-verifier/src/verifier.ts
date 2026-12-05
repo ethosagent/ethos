@@ -121,7 +121,7 @@ import type { JudgePanel } from './panel';
 import { evaluateApproval } from './review-service';
 import { createRubricJudge } from './rubric-judge';
 import type { CheckSandbox } from './sandbox';
-import { checkStrength } from './spec';
+import { checkStrength, creatorSkipReason } from './spec';
 import { detectTestInfraChanges, type PackageSnapshot } from './test-infra';
 import { buildVerdict, type RubricOutcome } from './verdict';
 
@@ -230,17 +230,11 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     if (deps.personalities !== 'all' && !deps.personalities.has(goal.personalityId)) {
       return { outcome: 'skip' };
     }
-    if (deps.mode === 'optional') {
-      if (goal.verify === false) return { outcome: 'skip', reason: 'creator' };
-      if (
-        goal.maxAttempts === 1 &&
-        goal.maxCostUsd != null &&
-        goal.maxCostUsd <= deps.smallGoalUsd
-      ) {
-        return { outcome: 'skip', reason: 'small' };
-      }
-      if (deps.skipOrigins.has(goal.origin)) return { outcome: 'skip', reason: 'origin' };
+    if (deps.mode === 'optional' && goal.verify === false) {
+      return { outcome: 'skip', reason: 'creator' };
     }
+    const skip = creatorSkipReason(deps, goal);
+    if (skip) return { outcome: 'skip', reason: skip };
     const draft = store.latestDraft(goal.id);
     if (!draft) {
       return {

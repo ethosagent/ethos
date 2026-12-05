@@ -10,7 +10,7 @@ import {
   type SessionStore,
   type VerifierSpec,
 } from '@ethosagent/types';
-import type { GoalVerifierStatus, VerifierSpecWire } from '@ethosagent/web-contracts';
+import type { CreatorSpecWire, GoalVerifierStatus } from '@ethosagent/web-contracts';
 import { checkCreatorSpec, type VerifierMetrics } from '@ethosagent/wiring';
 import type { EvidenceFace, GoalReviewPort } from './goal-review.service';
 import { readVerifierStatus } from './goal-verifier-status';
@@ -87,6 +87,12 @@ export interface GoalsBackend {
     configuredDrivers(): ReadonlySet<string>;
     /** Whether the verifier applies to a personality (`GoalVerification.verifies`): the gate for a creator spec. */
     verifies(personalityId: string): boolean;
+    /** The skip rule a create with these limits would hit (`GoalVerification.creatorSkipReason`); a spec on it is refused. */
+    creatorSkipReason(g: {
+      origin: string;
+      maxAttempts?: number;
+      maxCostUsd?: number | null;
+    }): 'small' | 'origin' | null;
     evidence?: EvidenceFace;
     /** The rest of wiring's `GoalVerification` that `goals.verifierStatus` reads. */
     mode: 'off' | 'optional' | 'required';
@@ -287,7 +293,7 @@ export class GoalsService {
       threshold?: number;
     };
     verify?: boolean;
-    verifierSpec?: VerifierSpecWire;
+    verifierSpec?: CreatorSpecWire;
     maxAttempts?: number;
     maxCostUsd?: number;
     deadline?: string;
@@ -362,9 +368,11 @@ export class GoalsService {
     backend: GoalsBackend,
     input: {
       personalityId: string;
-      verifierSpec?: VerifierSpecWire;
+      verifierSpec?: CreatorSpecWire;
       acceptanceCriteria?: unknown;
       verify?: boolean;
+      maxAttempts?: number;
+      maxCostUsd?: number;
     },
   ): { spec: VerifierSpec } {
     const checked = checkCreatorSpec(input.verifierSpec, {
@@ -372,6 +380,11 @@ export class GoalsService {
       verifies: backend.composed?.verifies(input.personalityId) ?? false,
       hasAcceptanceCriteria: input.acceptanceCriteria !== undefined,
       verify: input.verify,
+      skip: backend.composed?.creatorSkipReason({
+        origin: 'web',
+        ...(input.maxAttempts !== undefined ? { maxAttempts: input.maxAttempts } : {}),
+        ...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
+      }),
     });
     if (checked.ok) return { spec: checked.spec };
     const r = checked.refusal;

@@ -96,6 +96,12 @@ export interface GoalsRunFace {
   configuredDrivers: ReadonlySet<string>;
   /** Wiring `GoalVerification.verifies`; `() => false` when no verifier is composed. */
   verifies(personalityId: string): boolean;
+  /** Wiring `GoalVerification.creatorSkipReason`: the skip rule this create would hit; a `--checks` spec on it is refused. */
+  creatorSkipReason?(g: {
+    origin: string;
+    maxAttempts?: number;
+    maxCostUsd?: number | null;
+  }): 'small' | 'origin' | null;
   canExecute(): boolean;
   create(input: CreateGoalInput): Goal;
   startGoal(goalId: string): Promise<void>;
@@ -117,6 +123,7 @@ function hostNote(d: GoalsCommandDeps): string {
 function flagValue(args: readonly string[], flag: string): string | undefined {
   const at = args.indexOf(flag);
   if (at === -1) return undefined;
+  if (args.indexOf(flag, at + 1) !== -1) throw usageError(`${flag} was given more than once`);
   const v = args[at + 1];
   if (v === undefined || v.startsWith('--')) throw usageError(`${flag} needs a value`);
   return v;
@@ -349,6 +356,7 @@ async function readCreatorSpec(
   path: string,
   verify: boolean | undefined,
   run: GoalsRunFace,
+  limits: { maxAttempts: number | undefined; maxCostUsd: number | undefined },
 ): Promise<NonNullable<CreateGoalInput['verifierSpec']>> {
   const raw = await run.readFile(path, MAX_CHECKS_FILE_BYTES);
   if (raw.length > MAX_CHECKS_FILE_BYTES) {
@@ -365,6 +373,11 @@ async function readCreatorSpec(
     verifies: run.verifies(run.personalityId),
     hasAcceptanceCriteria: false,
     verify,
+    skip: run.creatorSkipReason?.({
+      origin: 'cli',
+      ...(limits.maxAttempts !== undefined ? { maxAttempts: limits.maxAttempts } : {}),
+      ...(limits.maxCostUsd !== undefined ? { maxCostUsd: limits.maxCostUsd } : {}),
+    }),
   });
   if (checked.ok) return checked.spec;
   const r = checked.refusal;
@@ -423,7 +436,7 @@ async function runCreate(
     });
   }
   const verifierSpec =
-    o.checks === undefined ? undefined : await readCreatorSpec(o.checks, verify, run);
+    o.checks === undefined ? undefined : await readCreatorSpec(o.checks, verify, run, o);
   const goal = run.create({
     userId: 'default-user',
     personalityId: run.personalityId,

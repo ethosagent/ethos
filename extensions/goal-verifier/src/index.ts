@@ -67,16 +67,18 @@ export type {
   SetupCause,
   WorkspaceManifest,
 } from './sandbox';
-export type { CreatorSpecRefusal, SpecIssue } from './spec';
+export type { CreatorSkipReason, CreatorSpecRefusal, SpecIssue } from './spec';
 export {
   checkCreatorSpec,
   checkStrength,
+  creatorSkipReason,
   DEFAULT_TIMEOUT_SEC,
   MAX_CHECKS,
   MAX_RUBRIC,
   MAX_TIMEOUT_SEC,
   normalizeSpec,
   validateCheckSpec,
+  verifierApplies,
 } from './spec';
 export { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
 export { terminalGoals } from './terminal-goals';

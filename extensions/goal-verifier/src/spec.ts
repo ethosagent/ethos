@@ -611,10 +611,41 @@ export type CreatorSpecRefusal =
   | { code: 'conflict'; message: string }
   | { code: 'invalid'; message: string; issues: SpecIssue[] };
 
+/** Why a goal would run unverified under `optional` mode (`needsApproval`'s skip rules, minus `verify: false`). */
+export type CreatorSkipReason = 'small' | 'origin';
+
+/**
+ * The one owner of the `small` and `origin` skip rules: `needsApproval` (verifier.ts) applies it to a stored goal
+ * and the create surfaces ask it before accepting a creator spec. `optional` mode only; an unset `maxAttempts`
+ * is the store default (3), so it never counts as 1. Pinned by creator-spec.test.ts "creatorSkipReason ...".
+ */
+export function creatorSkipReason(
+  s: {
+    mode: 'off' | 'optional' | 'required';
+    smallGoalUsd: number;
+    skipOrigins: ReadonlySet<string>;
+  },
+  g: { origin: string; maxAttempts?: number; maxCostUsd?: number | null },
+): CreatorSkipReason | null {
+  if (s.mode !== 'optional') return null;
+  if (g.maxAttempts === 1 && g.maxCostUsd != null && g.maxCostUsd <= s.smallGoalUsd) return 'small';
+  if (s.skipOrigins.has(g.origin)) return 'origin';
+  return null;
+}
+
+/** Whether the verifier applies to a personality's goals: mode on and the personality listed (or `all`). */
+export function verifierApplies(
+  s: { mode: 'off' | 'optional' | 'required'; personalities: 'all' | ReadonlySet<string> },
+  personalityId: string,
+): boolean {
+  return s.mode !== 'off' && (s.personalities === 'all' || s.personalities.has(personalityId));
+}
+
 /**
  * The one gate for a spec a creator supplies at goal creation (web form, `ethos goals create
  * --checks`, `goal_create`). A create is refused whole, never trimmed: the verifier must apply
  * to the personality, the spec must not be combined with acceptance criteria or `verify: false`,
+ * the goal must not hit a skip rule (`skip`, from `creatorSkipReason`; Q4: refuse, never silently drop),
  * and it must pass `validateCheckSpec`, the same validator a drafted spec goes through. Callers
  * save only the returned `spec`, never raw input. Enforced for each surface by
  * __tests__/creator-spec.test.ts, goal-create-verifier.test.ts (tool),
@@ -627,6 +658,8 @@ export function checkCreatorSpec(
     verifies: boolean;
     hasAcceptanceCriteria: boolean;
     verify: boolean | undefined;
+    /** `creatorSkipReason` for the goal being created; set, the create is refused (it would run unverified). */
+    skip?: CreatorSkipReason | null;
   },
 ): { ok: true; spec: VerifierSpec } | { ok: false; refusal: CreatorSpecRefusal } {
   if (!o.verifies) {
@@ -654,6 +687,18 @@ export function checkCreatorSpec(
       refusal: {
         code: 'conflict',
         message: 'verifier checks cannot be combined with verify: false (skip verification)',
+      },
+    };
+  }
+  if (o.skip) {
+    return {
+      ok: false,
+      refusal: {
+        code: 'conflict',
+        message:
+          o.skip === 'small'
+            ? 'this goal is small (one attempt, budget at or below goals.verifier.smallGoalUsd) and would skip verification, so its checks would never run: raise the budget or attempts'
+            : 'goals from this origin skip verification (goals.verifier.skipOrigins), so its checks would never run',
       },
     };
   }

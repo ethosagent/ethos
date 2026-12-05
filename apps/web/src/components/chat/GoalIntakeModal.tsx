@@ -1,4 +1,4 @@
-import type { VerifierSpecWire } from '@ethosagent/web-contracts';
+import type { CreatorSpecWire } from '@ethosagent/web-contracts';
 import { type ReactNode, useState } from 'react';
 import { useGoalSettings } from '../../features/goals/api/queries';
 import { resolveVerifierInput } from '../../features/goals/spec-json';
@@ -24,7 +24,7 @@ interface GoalIntakeModalProps {
     /** `false` skips verification for this goal (the "Skip verification" checkbox). */
     verify?: false;
     /** Checks the creator wrote; sent instead of `checks` / `rubric`. */
-    verifierSpec?: VerifierSpecWire;
+    verifierSpec?: CreatorSpecWire;
   }) => void;
 }
 

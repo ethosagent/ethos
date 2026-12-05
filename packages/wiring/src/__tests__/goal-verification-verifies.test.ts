@@ -50,3 +50,20 @@ describe('GoalVerification.verifies', () => {
     expect(finishOnly?.verifies('coder')).toBe(false);
   });
 });
+
+describe('GoalVerification.creatorSkipReason', () => {
+  it('creatorSkipReason applies the verifier skip rules from the composed settings', async () => {
+    const v = await createGoalVerification(
+      input({
+        config: baseConfig({
+          goals: {
+            verifier: { mode: 'optional', image: IMG, smallGoalUsd: 0.5, skipOrigins: ['web'] },
+          },
+        }),
+      }),
+    );
+    expect(v?.creatorSkipReason({ origin: 'cli', maxAttempts: 3, maxCostUsd: 5 })).toBeNull();
+    expect(v?.creatorSkipReason({ origin: 'cli', maxAttempts: 1, maxCostUsd: 0.5 })).toBe('small');
+    expect(v?.creatorSkipReason({ origin: 'web' })).toBe('origin');
+  });
+});

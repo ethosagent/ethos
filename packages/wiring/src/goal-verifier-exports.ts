@@ -3,6 +3,7 @@
 // `@ethosagent/wiring`; nothing here adds behaviour.
 export type {
   ApproveDraftInput,
+  CreatorSkipReason,
   CreatorSpecRefusal,
   EvidencePruneResult,
   ReviewErrorCode,
@@ -15,6 +16,7 @@ export {
   checkCreatorSpec,
   checkStrength,
   classifyTier,
+  creatorSkipReason,
   describeCheck,
   evaluateApproval,
   GOAL_CHECKS_CARD_PREFIX,
@@ -25,6 +27,7 @@ export {
   sha256Hex,
   T2_TRIGGERS,
   validateCheckSpec,
+  verifierApplies,
 } from '@ethosagent/goal-verifier';
 export { createGoalHistory, type GoalHistory } from './goal-history';
 export { GOAL_RESUME_SWEEP_MS, startGoalResumeSweep } from './goal-resume-sweep';

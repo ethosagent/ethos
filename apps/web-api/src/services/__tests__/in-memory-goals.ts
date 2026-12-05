@@ -134,6 +134,7 @@ export const composedStatus = {
   mode: 'optional' as const,
   finishOnly: false,
   verifies: () => true,
+  creatorSkipReason: (): 'small' | 'origin' | null => null,
   diskCapNote: async () => null,
   judgeSlots: [],
   settings: { judge: { sameFamily: 'review' as const } },

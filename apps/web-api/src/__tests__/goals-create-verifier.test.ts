@@ -79,6 +79,21 @@ describe('GoalsService.create with a creator spec', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('create with verifierSpec is refused when the goal would skip verification', async () => {
+    const creatorSkipReason = vi.fn((): 'small' | 'origin' | null => 'small');
+    const { service, store, executor } = setup({ composed: { creatorSkipReason } });
+    await expect(
+      service.create({ ...base, verifierSpec: SPEC, maxAttempts: 1, maxCostUsd: 0.1 }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT', cause: expect.stringContaining('small') });
+    expect(creatorSkipReason).toHaveBeenCalledWith({
+      origin: 'web',
+      maxAttempts: 1,
+      maxCostUsd: 0.1,
+    });
+    expect(store.list()).toEqual([]);
+    expect(executor.started).toEqual([]);
+  });
+
   it('create with verifierSpec and acceptanceCriteria is refused', async () => {
     const { service, store } = setup();
     await expect(

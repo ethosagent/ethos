@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { EthosConfig } from '@ethosagent/config';
 import type { Goal, GoalCheckDraft, GoalCheckLock } from '@ethosagent/types';
 import { describe, expect, it, vi } from 'vitest';
@@ -187,5 +191,104 @@ describe('createGoalsLoader', () => {
     });
     const d = await createGoalsLoader(deps(rt)).load();
     expect(d && 'run' in d).toBe(false);
+  });
+
+  it('the run face defaults verifies to false and creatorSkipReason to null without a composed verifier', async () => {
+    const rt = fakeRuntime({
+      store: { get: () => goal, create: vi.fn() },
+      executor: { canExecute: () => true, startGoal: vi.fn(), whenIdle: vi.fn() },
+      review: { approveDraft: vi.fn() },
+      dockerAvailable: async () => true,
+      verification: { latestDraft: () => draft, getLock: () => lock, listEvidence: () => [] },
+    });
+    const cmd = await createGoalsLoader(deps(rt)).load();
+    expect(cmd?.run?.verifies('default')).toBe(false);
+    expect(cmd?.run?.creatorSkipReason?.({ origin: 'cli' })).toBeNull();
+  });
+
+  it('the run face asks the composed verifier for the skip reason', async () => {
+    const creatorSkipReason = vi.fn(() => 'origin' as const);
+    const rt = fakeRuntime({
+      store: { get: () => goal, create: vi.fn() },
+      executor: { canExecute: () => true, startGoal: vi.fn(), whenIdle: vi.fn() },
+      review: { approveDraft: vi.fn() },
+      dockerAvailable: async () => true,
+      verification: { latestDraft: () => draft, getLock: () => lock, listEvidence: () => [] },
+      composed: {
+        evidence: { read: vi.fn() },
+        configuredDrivers: () => new Set<string>(),
+        verifies: () => true,
+        creatorSkipReason,
+      },
+    });
+    const cmd = await createGoalsLoader(deps(rt)).load();
+    expect(cmd?.run?.creatorSkipReason?.({ origin: 'cli', maxAttempts: 1 })).toBe('origin');
+    expect(creatorSkipReason).toHaveBeenCalledWith({ origin: 'cli', maxAttempts: 1 });
+  });
+});
+
+// `--checks` is read by `readCapped` (goals-loader.ts): open, fstat the descriptor, read at most max+1 bytes.
+// Pinned here on real files; a FIFO or device reports size 0 to stat, so only the fstat check refuses them.
+describe('the --checks file reader', () => {
+  async function reader() {
+    const rt = fakeRuntime({
+      store: { get: () => goal, create: vi.fn() },
+      executor: { canExecute: () => true, startGoal: vi.fn(), whenIdle: vi.fn() },
+      review: { approveDraft: vi.fn() },
+      dockerAvailable: async () => true,
+      verification: { latestDraft: () => draft, getLock: () => lock, listEvidence: () => [] },
+    });
+    const cmd = await createGoalsLoader(deps(rt)).load();
+    const read = cmd?.run?.readFile;
+    if (!read) throw new Error('no run face');
+    return read;
+  }
+  const withDir = async (fn: (dir: string) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'ethos-checks-'));
+    try {
+      await fn(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('reads a regular file, including one exactly at the cap', async () => {
+    const read = await reader();
+    await withDir(async (dir) => {
+      writeFileSync(join(dir, 'ok.json'), '{"a":1}');
+      expect(await read(join(dir, 'ok.json'), 1024)).toBe('{"a":1}');
+      writeFileSync(join(dir, 'edge.json'), 'x'.repeat(1024));
+      expect((await read(join(dir, 'edge.json'), 1024)).length).toBe(1024);
+    });
+  });
+
+  it('refuses a file over the cap with INVALID_INPUT', async () => {
+    const read = await reader();
+    await withDir(async (dir) => {
+      writeFileSync(join(dir, 'big.json'), 'x'.repeat(1025));
+      await expect(read(join(dir, 'big.json'), 1024)).rejects.toMatchObject({
+        code: 'INVALID_INPUT',
+      });
+    });
+  });
+
+  it('refuses a missing path with FILE_NOT_FOUND', async () => {
+    const read = await reader();
+    await withDir(async (dir) => {
+      await expect(read(join(dir, 'nope.json'), 1024)).rejects.toMatchObject({
+        code: 'FILE_NOT_FOUND',
+      });
+    });
+  });
+
+  it('refuses a directory, a FIFO and a device instead of reading them', async () => {
+    const read = await reader();
+    await withDir(async (dir) => {
+      mkdirSync(join(dir, 'd'));
+      execFileSync('mkfifo', [join(dir, 'pipe')]);
+      for (const p of [join(dir, 'd'), join(dir, 'pipe'), '/dev/zero']) {
+        await expect(read(p, 1024)).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      }
+    });
   });
 });

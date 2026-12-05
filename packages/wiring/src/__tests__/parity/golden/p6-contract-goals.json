@@ -7762,10 +7762,8 @@
             }
           },
           "required": [
-            "version",
             "checks",
-            "rubric",
-            "threshold"
+            "rubric"
           ],
           "type": "object"
         },

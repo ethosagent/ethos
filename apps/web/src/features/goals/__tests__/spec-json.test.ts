@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSpecJson, resolveVerifierInput } from '../spec-json';
+import { parseCreatorSpecJson, parseSpecJson, resolveVerifierInput } from '../spec-json';
 
 const SPEC = {
   version: 1,
@@ -31,6 +31,22 @@ describe('parseSpecJson', () => {
   });
 });
 
+describe('parseCreatorSpecJson', () => {
+  it('accepts the CLI/tool spec shape: version and threshold are optional (the server fills them)', () => {
+    const { version: _v, threshold: _t, ...bare } = SPEC;
+    const ok = parseCreatorSpecJson(JSON.stringify(bare));
+    expect(ok.ok && ok.spec).toEqual(bare);
+    // The strict editor parser still wants the full shape.
+    expect(parseSpecJson(JSON.stringify(bare)).ok).toBe(false);
+  });
+
+  it('still rejects a wrong version and a malformed check list', () => {
+    expect(parseCreatorSpecJson(JSON.stringify({ ...SPEC, version: 2 })).ok).toBe(false);
+    expect(parseCreatorSpecJson(JSON.stringify({ checks: 'x', rubric: [] })).ok).toBe(false);
+    expect(parseCreatorSpecJson('{nope').ok).toBe(false);
+  });
+});
+
 describe('resolveVerifierInput', () => {
   const base = { specJson: '', skipVerify: false, hasCriteria: false };
 
@@ -51,5 +67,13 @@ describe('resolveVerifierInput', () => {
     expect(resolveVerifierInput({ ...base, specJson, skipVerify: true }).ok).toBe(false);
     const ok = resolveVerifierInput({ ...base, specJson });
     expect(ok.ok && ok.value.verifierSpec?.checks).toHaveLength(1);
+  });
+
+  it('a spec written without version or threshold is accepted', () => {
+    const { version: _v, threshold: _t, ...bare } = SPEC;
+    expect(resolveVerifierInput({ ...base, specJson: JSON.stringify(bare) })).toEqual({
+      ok: true,
+      value: { verifierSpec: bare },
+    });
   });
 });

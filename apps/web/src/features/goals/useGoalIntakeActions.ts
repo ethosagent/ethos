@@ -1,4 +1,4 @@
-import type { VerifierSpecWire } from '@ethosagent/web-contracts';
+import type { CreatorSpecWire } from '@ethosagent/web-contracts';
 import { useNavigate } from 'react-router-dom';
 import { useGoalCreate } from './api/mutations';
 
@@ -15,7 +15,7 @@ export interface GoalConfiguredRun {
   maxRecoveryAttempts: number;
   allowDangerousToolCalls: boolean;
   verify?: false;
-  verifierSpec?: VerifierSpecWire;
+  verifierSpec?: CreatorSpecWire;
 }
 
 // The goal-intake modal's two submit paths (quick start, configured run), pulled out of

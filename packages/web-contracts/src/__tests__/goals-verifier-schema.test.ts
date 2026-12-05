@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { goals } from '../routes/ops';
 import {
+  CreatorSpecSchema,
   GoalCheckDraftSchema,
   GoalStatusSchema,
   VerifierSpecSchema,
@@ -25,6 +26,24 @@ const baseSpec = {
   rubric: [],
   threshold: 0.8,
 };
+
+describe('CreatorSpecSchema', () => {
+  it('is VerifierSpecSchema with version and threshold optional, and nothing else loosened', () => {
+    const { version: _v, threshold: _t, ...bare } = baseSpec;
+    expect(CreatorSpecSchema.safeParse(bare).success).toBe(true);
+    expect(CreatorSpecSchema.safeParse(baseSpec).success).toBe(true);
+    expect(VerifierSpecSchema.safeParse(bare).success).toBe(false);
+    expect(CreatorSpecSchema.safeParse({ ...bare, version: 2 }).success).toBe(false);
+    expect(CreatorSpecSchema.safeParse({ ...bare, checks: 'x' }).success).toBe(false);
+  });
+
+  it('goals.create accepts a creator spec without version or threshold', () => {
+    const { version: _v, threshold: _t, ...bare } = baseSpec;
+    const input = { personalityId: 'p', goalText: 't', verifierSpec: bare };
+    const res = goals.create['~orpc'].inputSchema?.['~standard'].validate(input);
+    expect(res).not.toHaveProperty('issues');
+  });
+});
 
 describe('verifier wire schemas', () => {
   it('GoalStatusSchema matches KNOWN_GOAL_STATUSES', () => {

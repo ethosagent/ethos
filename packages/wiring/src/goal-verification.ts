@@ -57,8 +57,10 @@ import {
   type BuiltLock,
   buildLockPayload,
   type CheckSandbox,
+  type CreatorSkipReason,
   createGoalVerifier,
   createJudgePanel,
+  creatorSkipReason,
   DockerCheckSandbox,
   type EvidenceStore,
   GoalReviewService,
@@ -68,6 +70,7 @@ import {
   pickCrossFamilyJudge,
   ReviewServiceError,
   sha256Hex,
+  verifierApplies,
 } from '@ethosagent/goal-verifier';
 import { safeFetch } from '@ethosagent/safety-network';
 import type {
@@ -151,6 +154,12 @@ export interface GoalVerification {
    * same `settings`; pinned by goal-verification-verifies.test.ts.
    */
   verifies(personalityId: string): boolean;
+  /** The skip rule a goal about to be created would hit (`small`, `origin`), or null; a creator spec on it is refused. */
+  creatorSkipReason(g: {
+    origin: string;
+    maxAttempts?: number;
+    maxCostUsd?: number | null;
+  }): CreatorSkipReason | null;
   /** Docker reachable now. */
   dockerAvailable(): Promise<boolean>;
   /** Set when the daemon cannot enforce a disk cap; surfaces show it beside the checks. */
@@ -514,10 +523,8 @@ export async function createGoalVerification(
     mode: settings.mode,
     finishOnly,
     settings,
-    verifies: (personalityId) =>
-      settings.mode !== 'off' &&
-      !finishOnly &&
-      (settings.personalities === 'all' || settings.personalities.has(personalityId)),
+    verifies: (personalityId) => !finishOnly && verifierApplies(settings, personalityId),
+    creatorSkipReason: (g) => creatorSkipReason(settings, g),
     dockerAvailable: () => sandbox.isAvailable(),
     diskCapNote: async () => (lazy ? lazy.diskCapNote() : null),
     configuredDrivers: () => new Set(Object.keys(settings.images.byDriver)),

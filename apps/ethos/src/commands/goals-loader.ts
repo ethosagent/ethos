@@ -1,4 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { type FileHandle, open } from 'node:fs/promises';
 import { type EthosConfig, resolveGoalVerifier } from '@ethosagent/config';
 import { EthosError, type GoalStore, type GoalVerificationStore } from '@ethosagent/types';
 import type { EvidencePruneCounts } from '../lib/goal-evidence-cli';
@@ -61,6 +62,7 @@ type GoalsLoop = GatableLoop &
         evidence: LoopEvidence;
         configuredDrivers(): ReadonlySet<string>;
         verifies(personalityId: string): boolean;
+        creatorSkipReason?: GoalsRunFace['creatorSkipReason'];
       };
       /** Mode off, nothing waiting: evidence and reopen of past goals (P29). */
       history?: {
@@ -82,11 +84,16 @@ export interface GoalsLoaderDeps {
   err(line: string): void;
 }
 
-/** `--checks` is a user-supplied path, so apps read it directly (as `commands/batch.ts` does); capped before reading. */
+/**
+ * `--checks` is a user-supplied path, so apps read it directly (as `commands/batch.ts` does). Opened non-blocking,
+ * the descriptor itself must be a regular file (a FIFO, device or directory reports size 0 to `stat`, so a size
+ * check alone would read it without bound), and at most `maxBytes + 1` bytes are read, so a file that grows after
+ * the check is still bounded. Pinned by __tests__/goals-loader.test.ts "the --checks file reader".
+ */
 async function readCapped(path: string, maxBytes: number): Promise<string> {
-  let size: number;
+  let fh: FileHandle;
   try {
-    size = (await stat(path)).size;
+    fh = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
   } catch (err) {
     throw new EthosError({
       code: 'FILE_NOT_FOUND',
@@ -94,14 +101,32 @@ async function readCapped(path: string, maxBytes: number): Promise<string> {
       action: 'Check the path given to --checks.',
     });
   }
-  if (size > maxBytes) {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: `${path} is larger than ${maxBytes / 1024} KiB`,
-      action: 'Shorten the checks file; a spec has at most 20 checks and 10 rubric items.',
-    });
+  try {
+    if (!(await fh.stat()).isFile()) {
+      throw new EthosError({
+        code: 'INVALID_INPUT',
+        cause: `${path} is not a regular file`,
+        action: 'Give --checks a path to a JSON file.',
+      });
+    }
+    const buf = Buffer.alloc(maxBytes + 1);
+    let got = 0;
+    while (got < buf.length) {
+      const { bytesRead } = await fh.read(buf, got, buf.length - got, null);
+      if (bytesRead === 0) break;
+      got += bytesRead;
+    }
+    if (got > maxBytes) {
+      throw new EthosError({
+        code: 'INVALID_INPUT',
+        cause: `${path} is larger than ${maxBytes / 1024} KiB`,
+        action: 'Shorten the checks file; a spec has at most 20 checks and 10 rubric items.',
+      });
+    }
+    return buf.toString('utf8', 0, got);
+  } finally {
+    await fh.close();
   }
-  return readFile(path, 'utf8');
 }
 
 export function createGoalsLoader(d: GoalsLoaderDeps): {
@@ -133,6 +158,7 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
             personalityId: config.personality,
             configuredDrivers: composed?.configuredDrivers() ?? new Set<string>(),
             verifies: (id) => composed?.verifies(id) ?? false,
+            creatorSkipReason: (g) => composed?.creatorSkipReason?.(g) ?? null,
             canExecute: () => executor.canExecute(),
             create: (input) => store.create(input),
             startGoal: (id) => executor.startGoal(id),

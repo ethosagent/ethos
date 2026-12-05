@@ -6,6 +6,7 @@ import {
   BackgroundJobDetailSchema,
   BackgroundJobEventSchema,
   BackgroundJobSummarySchema,
+  CreatorSpecSchema,
   DigestLatestSchema,
   EvidenceRowSchema,
   GoalAttemptSchema,
@@ -443,7 +444,7 @@ const GoalCreateInput = z.object({
   // `false` skips check verification under goals.verifier.mode optional (GoalsService.create).
   verify: z.boolean().optional(),
   // A creator-written spec, validated by checkCreatorSpec server-side before any row is written.
-  verifierSpec: VerifierSpecSchema.optional(),
+  verifierSpec: CreatorSpecSchema.optional(),
   maxAttempts: z.number().int().min(1).optional(),
   maxCostUsd: z.number().optional(),
   maxToolCallsPerTurn: z.number().int().min(1).optional(),

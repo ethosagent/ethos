@@ -27,7 +27,13 @@ const SPEC = {
 const base = { title: 't', goal_text: 'do it' };
 const ctx = { personalityId: 'eng', sessionKey: 'cli:x' } as unknown as ToolContext;
 
-function setup(over: { verifies?: (p: string) => boolean; saveDraftThrows?: boolean } = {}) {
+function setup(
+  over: {
+    verifies?: (p: string) => boolean;
+    skipReason?: ProposeChecksDeps['skipReason'];
+    saveDraftThrows?: boolean;
+  } = {},
+) {
   const calls: string[] = [];
   const create = vi.fn((input: Record<string, unknown>) => {
     calls.push('create');
@@ -48,6 +54,7 @@ function setup(over: { verifies?: (p: string) => boolean; saveDraftThrows?: bool
     mode: () => 'optional',
     configuredDrivers: new Set(),
     verifies: over.verifies ?? (() => true),
+    ...(over.skipReason ? { skipReason: over.skipReason } : {}),
   };
   const make = (verifier?: ProposeChecksDeps) =>
     createGoalTools({ create } as unknown as GoalStore, onCreated, undefined, verifier).find(
@@ -97,6 +104,25 @@ describe('goal_create verifier_spec', () => {
     const res = await make(deps).execute({ ...base, verifier_spec: SPEC, verify: false }, ctx);
     expect(res).toMatchObject({ ok: false, code: 'input_invalid' });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('goal_create refuses verifier_spec on a goal the verifier would skip', async () => {
+    const seen: unknown[] = [];
+    const { make, deps, create, saveDraft } = setup({
+      skipReason: (g) => {
+        seen.push(g);
+        return 'small';
+      },
+    });
+    const res = await make(deps).execute(
+      { ...base, verifier_spec: SPEC, max_attempts: 1, max_cost_usd: 0.1 },
+      ctx,
+    );
+    expect(res).toMatchObject({ ok: false, code: 'input_invalid' });
+    expect(res.ok === false && res.error).toMatch(/small/);
+    expect(seen[0]).toMatchObject({ maxAttempts: 1, maxCostUsd: 0.1 });
+    expect(create).not.toHaveBeenCalled();
+    expect(saveDraft).not.toHaveBeenCalled();
   });
 
   it('goal_create refuses an invalid verifier_spec and lists the issues', async () => {

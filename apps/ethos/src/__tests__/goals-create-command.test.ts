@@ -134,6 +134,35 @@ describe('ethos goals create', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it('create --checks is refused when the goal would skip verification, and creates nothing', async () => {
+    const creatorSkipReason = vi.fn((): 'small' | 'origin' | null => 'small');
+    const { deps, create } = setup({ creatorSkipReason });
+    const err = await runGoalsCommand(
+      ['create', 'x', '--checks', 'a.json', '--max-attempts', '1', '--max-cost', '0.1'],
+      deps,
+    ).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'INVALID_INPUT' });
+    expect(String((err as EthosError).cause)).toMatch(/small/);
+    expect(creatorSkipReason).toHaveBeenCalledWith({
+      origin: 'cli',
+      maxAttempts: 1,
+      maxCostUsd: 0.1,
+    });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('a repeated --checks, --max-attempts or --max-cost is refused, not first-wins', async () => {
+    for (const argv of [
+      ['create', 'x', '--checks', 'a.json', '--checks', 'b.json'],
+      ['create', 'x', '--max-attempts', '2', '--max-attempts', '3'],
+      ['create', 'x', '--max-cost', '1', '--max-cost', '2'],
+    ]) {
+      const { deps, create } = setup();
+      await expect(runGoalsCommand(argv, deps)).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      expect(create).not.toHaveBeenCalled();
+    }
+  });
+
   it('create --quick sets verify:false', async () => {
     const { deps, create } = setup();
     await runGoalsCommand(['create', 'quick one', '--quick'], deps);
