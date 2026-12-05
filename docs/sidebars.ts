@@ -47,6 +47,7 @@ const sidebars: SidebarsConfig = {
           label: 'Tutorials',
           collapsed: true,
           items: [
+            'using/tutorials/first-30-minutes',
             splitDoc('using/tutorials/first-agent', 'Build your first agent', [
               '-2-sessions-and-personalities',
             ]),
@@ -60,6 +61,14 @@ const sidebars: SidebarsConfig = {
             ]),
           ],
         },
+        splitDoc('using/use-cases', 'Use cases', [
+          '/daily-briefing',
+          '/research-and-reports',
+          '/monitor-pages-and-prices',
+          '/second-brain',
+          '/work-tools-in-chat',
+          '/team-assistant',
+        ]),
         {
           type: 'category',
           label: 'Install & providers',
@@ -291,6 +300,7 @@ const sidebars: SidebarsConfig = {
               '/scoping-and-examples',
             ]),
             'using/reference/messaging-json',
+            'using/reference/recipes',
             splitDoc('using/reference/personality-yaml', 'Personality config reference', [
               '/identity-and-execution',
               '/tools-and-context',

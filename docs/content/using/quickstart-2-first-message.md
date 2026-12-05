@@ -3,7 +3,7 @@ title: "Quickstart, part 2: send a message and find your files"
 description: "Send the first message, see what happened and where things live."
 kind: tutorial
 audience: user
-updated: 2026-11-03
+updated: 2026-12-05
 ---
 
 ## Goal
@@ -107,6 +107,7 @@ The CLI is one of several ways to interact with Ethos. `ethos serve` starts a lo
 You have a working agent. The next tutorial walks you through the turn cycle conceptually while you do it: send three messages, watch tool calls render, check usage, exit and reopen to verify session persistence, switch personality.
 
 - [Build your first agent](./tutorials/first-agent.md) — three messages, two personalities, ten minutes.
+- [Your first 30 minutes](./tutorials/first-30-minutes.md) — install a recipe and get a morning briefing delivered to Telegram on a schedule.
 - [Run Ethos in Docker](./how-to/run-in-docker.md) — one API key, one `docker compose up`, a web UI you can talk to.
 - [Install on Windows](./how-to/install-on-windows.md) — native Windows install via PowerShell, no WSL or admin rights needed.
 - [Install on Windows (WSL2)](./how-to/install-on-windows-wsl2.md) — WSL2 path for the dashboard terminal pane and a full POSIX environment.

@@ -100,7 +100,7 @@ ethos claw migrate --dry-run      # one-step from an existing OpenClaw install
 ethos doctor                      # boot-time sanity check — config, keys, perms, providers
 ```
 
-Full subcommand reference: [CLI reference →](https://ethosagent.ai/docs/using/reference/cli).
+Full subcommand reference: [CLI reference →](https://ethosagent.ai/docs/using/reference/cli). New here? [Your first 30 minutes →](https://ethosagent.ai/docs/using/tutorials/first-30-minutes) gets a scheduled morning briefing into Telegram.
 
 ## CLI vs chat surfaces
 

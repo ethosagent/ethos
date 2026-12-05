@@ -4,7 +4,7 @@ description: "Ethos is a TypeScript agent framework where personality is archite
 kind: explanation
 audience: shared
 slug: /
-updated: 2026-09-13
+updated: 2026-12-05
 ---
 
 **[Personalities](getting-started/glossary.md#personality) aren't hats you swap in the prompt. They're enforced boundaries.** A personality in Ethos is a directory of files — `SOUL.md`, `config.yaml`, `toolset.yaml` — that the runtime treats as a structural component. Switching it changes prompt, tools, memory, and model atomically. The boundary is enforced at the [tool registry](getting-started/glossary.md#tool), not requested in the prompt.
@@ -24,7 +24,14 @@ The runtime streams end-to-end: every turn emits an `AsyncGenerator<AgentEvent>`
 
 ## What you can build
 
+New here? [Your first 30 minutes](using/tutorials/first-30-minutes.md) takes you from install to a morning briefing that arrives in Telegram by itself, and [Use cases](using/use-cases.md) lists more jobs to hand over.
+
 <div className="docsGrid">
+
+<a className="docsCard" href="/docs/using/tutorials/first-30-minutes">
+  <h3>Get a morning briefing in Telegram</h3>
+  <p>Install, connect a model, install one recipe. Weather, news and your todos arrive at 8am every day, in thirty minutes of setup.</p>
+</a>
 
 <a className="docsCard" href="/docs/using/quickstart">
   <h3>Ship a Telegram bot that remembers you</h3>
