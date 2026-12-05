@@ -236,6 +236,28 @@ describe('Suites → Tasks', () => {
     expect(host.querySelector('.eval-tasks-header')?.textContent).toContain('showing 1');
   });
 
+  it('an empty suite says it has no tasks; a filter with no match says so', async () => {
+    tasks.mockResolvedValue({ suiteId: 'engineer', counts: { train: 0, heldout: 0 }, tasks: [] });
+    await mount();
+    expect(host.querySelector('.eval-tasks .ant-table-placeholder')?.textContent).toBe(
+      'This suite has no tasks yet.',
+    );
+    expect(host.querySelector('.eval-tasks-header')?.textContent).toContain('0 train · 0 held-out');
+  });
+
+  it('a filter that matches nothing is not called an empty suite', async () => {
+    await mount();
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Search task ids"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(input, 'zzz-no-such-task');
+      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelector('.eval-tasks .ant-table-placeholder')?.textContent).toBe(
+      'No task matches these filters.',
+    );
+  });
+
   it('a train row opens a drawer with the prompt, env and fixture names', async () => {
     await mount();
     await openRow(trainA.taskId);

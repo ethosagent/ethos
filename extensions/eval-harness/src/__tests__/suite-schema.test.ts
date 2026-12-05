@@ -139,3 +139,19 @@ describe('SuiteManifestSchema', () => {
     expect(parsed.success).toBe(true);
   });
 });
+
+describe('YAML syntax errors', () => {
+  const SENTINEL = 'HELDOUT-PROMPT-sentinel-do-not-echo';
+  const malformed = `id: engineer/bugfix/x\ninput:\n  prompt: [${SENTINEL}\n  other: {a: ${SENTINEL}\n`;
+
+  it('a YAML syntax error names its position, never its source', () => {
+    for (const parse of [parseEvalTaskDocument, parseSuiteManifestDocument]) {
+      const result = parse(malformed);
+      expect(result.success).toBe(false);
+      if (result.success) continue;
+      const message = result.error.issues.map((i) => i.message).join('\n');
+      expect(message).toMatch(/^invalid YAML \([A-Z_]+\) at line \d+, column \d+$/);
+      expect(message).not.toContain(SENTINEL);
+    }
+  });
+});

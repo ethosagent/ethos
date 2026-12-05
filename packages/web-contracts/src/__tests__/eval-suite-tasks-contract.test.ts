@@ -39,6 +39,15 @@ describe('evalSuite task browser schemas', () => {
     );
   });
 
+  it('tasks input: a suite id is a slug, never a path', () => {
+    for (const bad of ['../x', 'engineer/../reviewer', 'a/b', '.', '..', '-x', 'a b']) {
+      expect(EvalSuiteTasksInputSchema.safeParse({ suiteId: bad }).success, bad).toBe(false);
+    }
+    for (const ok of ['engineer', 'researcher', 'reviewer', 'my_suite-2']) {
+      expect(EvalSuiteTasksInputSchema.safeParse({ suiteId: ok }).success, ok).toBe(true);
+    }
+  });
+
   it('a held-out row and detail reject a prompt, a checker and a fixture key (strict)', () => {
     for (const key of ['prompt', 'turns', 'grader', 'graderKind', 'fixtureFiles']) {
       expect(EvalTaskHeldoutRowSchema.safeParse({ ...held, [key]: 'leak' }).success).toBe(false);

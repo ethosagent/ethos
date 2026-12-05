@@ -149,6 +149,18 @@ describe('evalSuite task browser', () => {
     expect((await post(app, 'task', { taskId: 'nope/x/y' })).status).toBe(404);
   });
 
+  it('a suite id that names a path is refused by the input schema and by the service, with no path in the answer', async () => {
+    const app = await boot();
+    for (const suiteId of ['../x', 'engineer/../reviewer']) {
+      const res = await post(app, 'tasks', { suiteId });
+      expect(res.status).toBe(400);
+      expect(res.text).not.toContain(dataDir);
+      // Past the schema, the service itself answers unknown (wiring: listed suite dirs only).
+      const svc = new EvalSuiteService({ dataDir, storage: new FsStorage() });
+      expect(await svc.tasks({ suiteId })).toBeNull();
+    }
+  });
+
   it('the service answers null for an unknown suite or task, not an empty list', async () => {
     const svc = new EvalSuiteService({ dataDir, storage: new FsStorage() });
     expect(await svc.tasks({ suiteId: 'nope' })).toBeNull();

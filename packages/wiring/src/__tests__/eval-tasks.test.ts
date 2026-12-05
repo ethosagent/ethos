@@ -1,7 +1,7 @@
 // The task browser views (`listSuiteTasks`, `suiteTaskDetail`): a fixture suite with train and
 // held-out tasks on a real FsStorage temp tree, outcomes from a seeded temp evals.db.
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AttemptOutcome } from '@ethosagent/eval-harness';
@@ -156,6 +156,17 @@ describe('listSuiteTasks', () => {
     expect(await listSuiteTasks(env, 'nope')).toBeNull();
   });
 
+  it('an id that is not a listed suite dir is unknown, and nothing outside the roots is probed', async () => {
+    // A real suite one level above the roots, reachable only through "..".
+    const outside = join(root, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'suite.yaml'), 'not: a suite');
+    for (const id of ['../x', '../outside', `${SUITE}/../${SUITE}`, '../../etc', '', '.', '..']) {
+      expect(await listSuiteTasks(env, id), id).toBeNull();
+    }
+    expect(await listSuiteTasks(env, SUITE)).not.toBeNull();
+  });
+
   it('reads outcomes from the last runs, newest first, per task', async () => {
     const [t0, t1, t2] = trainIds;
     if (t0 === undefined || t1 === undefined || t2 === undefined) throw new Error('ids');
@@ -216,6 +227,18 @@ describe('suiteTaskDetail', () => {
     expect(d.hasSolution).toBe(true);
     // the checker's run string is never returned
     expect(JSON.stringify(d)).not.toContain('expected');
+  });
+
+  it('a symlinked fixture dir is not walked', async () => {
+    const target = join(root, 'elsewhere');
+    mkdirSync(target);
+    writeFileSync(join(target, 'secret-outside.txt'), 'x');
+    const trainDir = join(suites, SUITE, 'tasks', (trainIds[0] ?? '').split('/')[2] ?? '');
+    symlinkSync(target, join(trainDir, 'fixture', 'linked'));
+    const d = await suiteTaskDetail(env, trainIds[0] ?? '');
+    if (d?.split !== 'train') throw new Error('expected a train detail');
+    expect(d.fixtureFiles).not.toContain('linked/secret-outside.txt');
+    expect(d.fixtureFiles.some((f) => f.includes('secret-outside'))).toBe(false);
   });
 
   it('null for an unknown task', async () => {

@@ -11,6 +11,9 @@ import { z } from 'zod';
 // and the redaction tests in packages/wiring and apps/web-api.
 // ---------------------------------------------------------------------------
 
+/** A suite dir name: no separators or dots, so it can never name a path. Same shape as the start input's. */
+const SuiteSlug = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i);
+
 const TaskDifficulty = z.enum(['easy', 'medium', 'hard']);
 const TaskSourceKind = z.enum(['authored', 'templated', 'mined', 'public']);
 
@@ -48,7 +51,7 @@ export type EvalTaskRow = z.infer<typeof EvalTaskRowSchema>;
 
 export const EvalSuiteTasksInputSchema = z
   .object({
-    suiteId: z.string().min(1),
+    suiteId: SuiteSlug,
     split: z.enum(['train', 'heldout']).optional(),
     category: z.string().min(1).optional(),
     /** Substring of the task id, case-insensitive. */

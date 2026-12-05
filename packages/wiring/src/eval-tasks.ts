@@ -21,14 +21,13 @@ import {
   resolveSuite,
   type SuiteRoots,
   suiteDirs,
-  suiteRootOf,
 } from './eval-run';
 import { type EvalSuiteReader, openEvalReader, withEvalReader } from './eval-views';
 
 /** Runs of the suite whose outcomes each task shows. */
 export const DEFAULT_OUTCOME_RUNS = 5;
 /** Most fixture file names a detail lists. */
-export const FIXTURE_NAMES_CAP = 200;
+const FIXTURE_NAMES_CAP = 200;
 const FIXTURE_DEPTH_CAP = 6;
 
 export type TaskOutcomeKind = 'pass' | 'fail' | 'infra_error' | 'budget_stopped';
@@ -179,7 +178,10 @@ export async function listSuiteTasks(
   suiteId: string,
   filter: SuiteTaskFilter = {},
 ): Promise<SuiteTaskList | null> {
-  if ((await suiteRootOf(env, suiteId)) === undefined) return null;
+  // `suiteId` comes from RPC input and is joined into a path by the loader, so only a name found
+  // by listing the suite roots is used; "../x" or "a/../b" is never in that list. Pinned by
+  // 'an id that is not a listed suite dir is unknown' (eval-tasks.test.ts).
+  if (!(await suiteIdsOn(env)).includes(suiteId)) return null;
   const suite = await resolveSuite(env, suiteId, 'all');
   const outcomes = await readOutcomes(env, suiteId);
   const needle = filter.search?.toLowerCase();
@@ -202,7 +204,12 @@ export async function listSuiteTasks(
   return { suiteId, counts, tasks };
 }
 
-/** Relative file names under `dir`, sorted, capped; names only. */
+/**
+ * Relative file names under `dir`, sorted, capped; names only, no content is read. `Storage` has
+ * no lstat, so a symlink cannot be told from a file; but `listEntries` reports a symlink as a
+ * non-directory (a dirent is never `isDirectory()` for a link), so the walk never follows a link
+ * into another tree. Pinned by 'a symlinked fixture dir is not walked' (eval-tasks.test.ts).
+ */
 async function fixtureNames(
   storage: Storage,
   dir: string,
@@ -228,12 +235,17 @@ async function fixtureNames(
   return { files, truncated };
 }
 
-/** Suite ids on disk, the task's own personality first (suite id usually equals it). */
-async function candidateSuites(env: SuiteTasksEnv, taskId: string): Promise<string[]> {
+/** Suite ids on disk (built-in and user roots), sorted. The only ids a caller may name. */
+async function suiteIdsOn(env: SuiteTasksEnv): Promise<string[]> {
   const ids = new Set<string>();
   for (const root of [env.builtinSuitesDir, join(env.dataDir, 'evals', 'suites')]) {
     for (const id of await suiteDirs(env.storage, root)) ids.add(id);
   }
+  return [...ids].sort();
+}
+
+/** The task's own personality first (a suite id usually equals it), then the rest. */
+function personalityFirst(ids: readonly string[], taskId: string): string[] {
   const first = taskId.split('/')[0] ?? '';
   return [...ids].sort((a, b) => Number(b === first) - Number(a === first) || (a < b ? -1 : 1));
 }
@@ -246,7 +258,8 @@ export async function suiteTaskDetail(
   env: SuiteTasksEnv,
   taskId: string,
 ): Promise<SuiteTaskDetail | null> {
-  for (const suiteId of await candidateSuites(env, taskId)) {
+  // `taskId` is only compared with loaded manifests' ids, never joined into a path.
+  for (const suiteId of personalityFirst(await suiteIdsOn(env), taskId)) {
     let suite: ResolvedSuite;
     try {
       suite = await resolveSuite(env, suiteId, 'all');

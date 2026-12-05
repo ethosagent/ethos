@@ -123,7 +123,10 @@ export function TasksSection({ suiteId }: { suiteId: string }) {
         dataSource={shown}
         size="small"
         pagination={{ pageSize: 25, hideOnSinglePage: true, showSizeChanger: false }}
-        locale={{ emptyText: 'No task matches these filters.' }}
+        locale={{
+          emptyText:
+            all.length === 0 ? 'This suite has no tasks yet.' : 'No task matches these filters.',
+        }}
         onRow={(r) => ({
           tabIndex: 0,
           onClick: () => setOpen(r),

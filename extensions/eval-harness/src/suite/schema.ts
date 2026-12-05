@@ -1,4 +1,4 @@
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, YAMLParseError } from 'yaml';
 import { z } from 'zod';
 
 const DIGEST_IMAGE = /^[^@\s]+@sha256:[a-f0-9]{64}$/;
@@ -140,6 +140,18 @@ type YamlParseResult<T> =
   | { success: true; data: T }
   | { success: false; error: { issues: readonly LoadIssue[] } };
 
+/**
+ * A YAML syntax error as position and code only. The library's own message ends with a code frame
+ * (the source lines around the error), which for a held-out task.yaml would echo its prompt into
+ * `loadError` and the Tasks error state. Pinned by suite-schema.test.ts 'a YAML syntax error names
+ * its position, never its source'.
+ */
+function yamlErrorMessage(err: unknown): string {
+  if (!(err instanceof YAMLParseError)) return 'invalid YAML';
+  const pos = err.linePos?.[0];
+  return `invalid YAML (${err.code})${pos ? ` at line ${pos.line}, column ${pos.col}` : ''}`;
+}
+
 function parseYamlDocument<S extends z.ZodType>(
   schema: S,
   yamlContent: string,
@@ -150,11 +162,7 @@ function parseYamlDocument<S extends z.ZodType>(
   } catch (err) {
     return {
       success: false,
-      error: {
-        issues: [
-          { code: 'custom', message: err instanceof Error ? err.message : String(err), path: [] },
-        ],
-      },
+      error: { issues: [{ code: 'custom', message: yamlErrorMessage(err), path: [] }] },
     };
   }
   return schema.safeParse(raw);

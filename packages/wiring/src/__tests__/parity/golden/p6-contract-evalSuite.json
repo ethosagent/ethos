@@ -2559,7 +2559,7 @@
           "type": "string"
         },
         "suiteId": {
-          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
           "type": "string"
         }
       },
