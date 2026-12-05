@@ -280,6 +280,7 @@ const sidebars: SidebarsConfig = {
               '/desktop',
               '/operations',
               '/learning',
+              '/eval-suite',
               '/voice',
               '/voice-telephony',
               '/voice-wake',

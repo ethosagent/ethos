@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { access, readdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseTasksJsonl } from '@ethosagent/batch-runner';
 import { type EthosConfig, ethosDir } from '@ethosagent/config';
@@ -13,7 +13,6 @@ import {
   type LoadedBank,
   loadSuite,
   mergeSplitLock,
-  parseEvalTaskDocument,
   parseExpectedJsonl,
   type RepairEvent,
   summarizeEscalations,
@@ -28,7 +27,7 @@ import {
   SkillEvolver,
   skillEvolutionEvolveOptions,
 } from '@ethosagent/skill-evolver';
-import { EthosError, formatError, type ModelTierName, toEthosError } from '@ethosagent/types';
+import { EthosError, formatError } from '@ethosagent/types';
 import {
   createValidityCheckerRunner,
   evalCaseEndRelease,
@@ -40,124 +39,30 @@ import {
   withUsageMeter,
 } from '@ethosagent/wiring';
 import { sayFor, writeJson, writeJsonError } from '../json-output';
+import {
+  type LocalOpts,
+  parseLocalArgs,
+  parseScoredRecords,
+  printEscalation,
+} from '../lib/eval-local-args';
+import { c, exitConfigError, progressBar } from '../lib/eval-output';
 import { findEvalRepoRoot } from '../lib/eval-repo-root';
 import { gateNonInteractiveLoop } from '../lib/non-interactive-approval';
 import { releaseCommandRuntime } from '../lib/release-command-runtime';
 import { createAgentLoop, createLLM, getStorage } from '../wiring';
+import { parseArgs } from './eval-args';
 import { parseDesktopEvalArgs, runDesktopEvalCommand } from './eval-desktop';
 import { makeDesktopEvalRig } from './eval-desktop-rig';
 import { runEvalDraft } from './eval-draft';
 import { runEvalReport } from './eval-report';
 import { runEvalSuiteCli } from './eval-suite';
+import {
+  discoverSuiteTaskIds,
+  listBuiltinSuiteIds,
+  parseLockObject,
+  parseValidateArgs,
+} from './eval-validate-support';
 import { type EvolveReplayOutcome, replayEvolvedCandidates } from './evolve';
-
-/**
- * The `\r` progress bar for `EvalRunner.run`, or none under `--json` (it would corrupt the one
- * document on stdout). `finish()` ends the bar's line once the run is over.
- */
-function progressBar(json: boolean): {
-  onProgress: ((done: number, total: number) => void) | undefined;
-  finish(): void;
-} {
-  if (json) return { onProgress: undefined, finish() {} };
-  let lastLine = '';
-  return {
-    onProgress(done, total) {
-      const line = `  ${done}/${total} (${Math.round((done / total) * 100)}%)`;
-      process.stdout.write(`\r${line.padEnd(lastLine.length + 2)}`);
-      lastLine = line;
-    },
-    finish() {
-      if (lastLine) process.stdout.write('\n');
-    },
-  };
-}
-
-const c = {
-  reset: '\x1b[0m',
-  dim: '\x1b[2m',
-  bold: '\x1b[1m',
-  green: '\x1b[32m',
-  red: '\x1b[31m',
-  yellow: '\x1b[33m',
-};
-
-type Scorer = 'exact' | 'contains' | 'regex' | 'llm';
-
-function isScorer(v: string): v is Scorer {
-  return v === 'exact' || v === 'contains' || v === 'regex' || v === 'llm';
-}
-
-function parseArgs(args: string[]): {
-  inputPath: string;
-  expectedPath: string;
-  outputPath: string;
-  scorer: Scorer;
-  concurrency: number;
-  evolve: boolean;
-  autoApprove: boolean;
-} {
-  let inputPath = '';
-  let expectedPath = '';
-  let outputPath = '';
-  let scorer: Scorer = 'contains';
-  let concurrency = 3;
-  let evolve = false;
-  let autoApprove = false;
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] ?? '';
-    if (arg === '--expected' || arg === '-e') {
-      expectedPath = args[++i] ?? '';
-    } else if (arg === '--scorer' || arg === '-s') {
-      const val = args[++i] ?? '';
-      if (!isScorer(val))
-        throw new EthosError({
-          code: 'INVALID_INPUT',
-          cause: `--scorer must be one of: exact, contains, regex, llm (got: ${val})`,
-          action: 'Pass one of the four supported scorers.',
-        });
-      scorer = val;
-    } else if (arg === '--output' || arg === '-o') {
-      outputPath = args[++i] ?? '';
-    } else if (arg === '--concurrency' || arg === '-c') {
-      const n = Number(args[++i]);
-      if (!Number.isInteger(n) || n < 1)
-        throw new EthosError({
-          code: 'INVALID_INPUT',
-          cause: '--concurrency must be a positive integer',
-          action: 'Pass a positive integer, e.g. --concurrency 4.',
-        });
-      concurrency = n;
-    } else if (arg === '--evolve') {
-      evolve = true;
-    } else if (arg === '--auto-approve') {
-      autoApprove = true;
-    } else if (!arg.startsWith('-')) {
-      inputPath = arg;
-    }
-  }
-
-  if (!inputPath)
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: 'ethos eval run requires a tasks file',
-      action:
-        'Usage: ethos eval run <tasks.jsonl> --expected <expected.jsonl> [--scorer exact|contains|regex|llm] [--concurrency N] [--output out.jsonl] [--evolve [--auto-approve]] [--json]',
-    });
-  if (!expectedPath)
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: '--expected <expected.jsonl> is required',
-      action:
-        'Usage: ethos eval run <tasks.jsonl> --expected <expected.jsonl> [--scorer exact|contains|regex|llm] [--concurrency N] [--output out.jsonl] [--evolve [--auto-approve]] [--json]\nPass --expected pointing at a JSONL file with expected outputs.',
-    });
-
-  const base = inputPath.replace(/\.jsonl$/, '');
-  if (!outputPath) outputPath = `${base}.eval.jsonl`;
-
-  return { inputPath, expectedPath, outputPath, scorer, concurrency, evolve, autoApprove };
-}
 
 export async function runEval(subArgs: string[], config: EthosConfig): Promise<void> {
   const sub = subArgs[0] ?? '';
@@ -512,104 +417,6 @@ async function evolveAfter(
   };
 }
 
-async function discoverSuiteTaskIds(repoRoot: string): Promise<string[]> {
-  const suitesRoot = join(repoRoot, 'evals', 'suites');
-  const ids: string[] = [];
-
-  async function walk(dir: string): Promise<void> {
-    try {
-      await access(dir);
-    } catch {
-      return;
-    }
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const ent of entries) {
-      const p = join(dir, ent.name);
-      if (ent.isDirectory()) {
-        await walk(p);
-      } else if (ent.name === 'task.yaml') {
-        const content = await readFile(p, 'utf-8');
-        const parsed = parseEvalTaskDocument(content);
-        if (!parsed.success) {
-          throw new EthosError({
-            code: 'EVAL_INVALID_LINE',
-            cause: `${p}: ${parsed.error.issues.map((i) => i.message).join('; ')}`,
-            action: 'Fix the task.yaml schema violations listed above.',
-          });
-        }
-        ids.push(parsed.data.id);
-      }
-    }
-  }
-
-  await walk(suitesRoot);
-  return ids;
-}
-
-function parseLockObject(lockRaw: unknown, lockPath: string): Record<string, string> {
-  if (typeof lockRaw !== 'object' || lockRaw === null || Array.isArray(lockRaw)) {
-    throw new EthosError({
-      code: 'EVAL_INVALID_LINE',
-      cause: `${lockPath} must be a JSON object`,
-      action: 'Fix evals/splits.lock.json or regenerate with ethos eval validate --write-lock.',
-    });
-  }
-  const lock: Record<string, string> = {};
-  for (const [k, v] of Object.entries(lockRaw)) {
-    if (typeof v !== 'string') {
-      throw new EthosError({
-        code: 'EVAL_INVALID_LINE',
-        cause: `${lockPath} entry "${k}" must be a string`,
-        action: 'Fix evals/splits.lock.json or regenerate with ethos eval validate --write-lock.',
-      });
-    }
-    lock[k] = v;
-  }
-  return lock;
-}
-
-function parseValidateArgs(args: string[]): {
-  writeLock: boolean;
-  docker: boolean;
-  suiteIds: string[];
-} {
-  let writeLock = false;
-  let docker = false;
-  const suiteIds: string[] = [];
-  for (const arg of args) {
-    if (arg === '--write-lock') {
-      writeLock = true;
-    } else if (arg === '--docker') {
-      docker = true;
-    } else if (arg.startsWith('-')) {
-      throw new EthosError({
-        code: 'INVALID_INPUT',
-        cause: `Unknown option: ${arg}`,
-        action: 'Usage: ethos eval validate [<suite…|all>] [--write-lock] [--docker] [--json]',
-      });
-    } else {
-      suiteIds.push(arg);
-    }
-  }
-  return { writeLock, docker, suiteIds };
-}
-
-async function listBuiltinSuiteIds(repoRoot: string, requested: string[]): Promise<string[]> {
-  const suitesRoot = join(repoRoot, 'evals', 'suites');
-  if (requested.length === 0 || requested.includes('all')) {
-    try {
-      const entries = await readdir(suitesRoot, { withFileTypes: true });
-      return entries
-        .filter((e) => e.isDirectory())
-        .map((e) => e.name)
-        .sort((a, b) => a.localeCompare(b));
-    } catch {
-      return [];
-    }
-  }
-  return [...requested].sort((a, b) => a.localeCompare(b));
-}
-
 /** Merge missing ids, then refuse when the lock is still dirty (retired keys or wrong splits). */
 export function prepareSplitLockWrite(
   taskIds: readonly string[],
@@ -626,17 +433,6 @@ export function prepareSplitLockWrite(
     });
   }
   return merged;
-}
-
-/**
- * D20 exit code 2: a config error (bad args, unreadable lock, no Docker, a
- * refused suite run) is not a bank failure or a regression.
- */
-function exitConfigError(err: unknown, json: boolean): never {
-  const e = toEthosError(err);
-  if (json) writeJsonError(e.code, e.cause, 2);
-  process.stderr.write(`\n${formatError(e, { color: process.stderr.isTTY })}\n`);
-  process.exit(2);
 }
 
 export interface EvalValidateDeps {
@@ -812,94 +608,6 @@ async function validateRepo(opts: {
   return 0;
 }
 
-// ---------------------------------------------------------------------------
-// ethos eval local — qualify a local model against the committed evals/local
-// suite. Thin wrapper over EvalRunner: runs the suite, aggregates pass rates by
-// category (category = the `<category>/<name>` id prefix), and reports the
-// tool-call repair rate from §4's `tool.repair` observability events.
-// ---------------------------------------------------------------------------
-
-export interface LocalOpts {
-  model?: string;
-  dataset: string;
-  concurrency: number;
-  /** `--tier deep`: force every task onto one tier, the always-deep arm. */
-  tier?: ModelTierName;
-}
-
-const TIERS: readonly ModelTierName[] = ['trivial', 'default', 'deep', 'dreaming'];
-
-export function parseLocalArgs(args: string[]): LocalOpts {
-  let model: string | undefined;
-  let tier: ModelTierName | undefined;
-  let dataset = 'evals/local';
-  let concurrency = 3;
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] ?? '';
-    if (arg === '--model' || arg === '-m') {
-      model = args[++i] ?? '';
-    } else if (arg === '--dataset' || arg === '-d') {
-      dataset = args[++i] ?? dataset;
-    } else if (arg === '--concurrency' || arg === '-c') {
-      const n = Number(args[++i]);
-      if (!Number.isInteger(n) || n < 1)
-        throw new EthosError({
-          code: 'INVALID_INPUT',
-          cause: '--concurrency must be a positive integer',
-          action: 'Pass a positive integer, e.g. --concurrency 4.',
-        });
-      concurrency = n;
-    } else if (arg === '--tier') {
-      const raw = args[++i];
-      const value = TIERS.find((t) => t === raw);
-      if (!value)
-        throw new EthosError({
-          code: 'INVALID_INPUT',
-          cause: `--tier must be one of ${TIERS.join(', ')}`,
-          action: 'Pass --tier deep to run every task on the deep model.',
-        });
-      tier = value;
-    }
-  }
-
-  return { model, dataset, concurrency, ...(tier ? { tier } : {}) };
-}
-
-/**
- * Read the assistant rows the runner wrote: per-task scores for the category
- * report, and score / escalations / summed cost for the escalation report.
- */
-export function parseScoredRecords(src: string): {
-  results: Array<{ id: string; score: number }>;
-  escalationRecords: EscalationRecord[];
-} {
-  const results: Array<{ id: string; score: number }> = [];
-  const escalationRecords: EscalationRecord[] = [];
-  for (const line of src.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const rec: unknown = JSON.parse(trimmed);
-    if (typeof rec !== 'object' || rec === null) continue;
-    if (!('role' in rec) || rec.role !== 'assistant') continue;
-    if (!('task_id' in rec) || typeof rec.task_id !== 'string') continue;
-    const score = 'score' in rec && typeof rec.score === 'number' ? rec.score : 0;
-    const escalations =
-      'escalations' in rec && typeof rec.escalations === 'number' ? rec.escalations : 0;
-    const usage = 'usage' in rec ? rec.usage : null;
-    const costUsd =
-      typeof usage === 'object' &&
-      usage !== null &&
-      'estimated_cost_usd' in usage &&
-      typeof usage.estimated_cost_usd === 'number'
-        ? usage.estimated_cost_usd
-        : 0;
-    results.push({ id: rec.task_id, score });
-    escalationRecords.push({ escalations, score, costUsd });
-  }
-  return { results, escalationRecords };
-}
-
 /** Read the run's `tool.repair` events from the observability store. Degrades
  *  to an empty list (repair rate unavailable) if the store can't be opened. */
 function readRepairEvents(since: number): { events: RepairEvent[]; available: boolean } {
@@ -910,26 +618,6 @@ function readRepairEvents(since: number): { events: RepairEvent[]; available: bo
   } catch {
     return { events: [], available: false };
   }
-}
-
-const pct = (rate: number | null): string => (rate === null ? 'n/a' : `${Math.round(rate * 100)}%`);
-
-function printEscalation(s: ReturnType<typeof summarizeEscalations>, tier?: ModelTierName): void {
-  console.log(
-    `\n${c.bold}Tier escalation${c.reset} ${c.dim}(think_deeper${tier ? ` · all tasks forced to ${tier}` : ''})${c.reset}`,
-  );
-  console.log(
-    `  escalated ${s.escalatedTasks}/${s.tasks} tasks (${pct(s.escalationRate)})  ${c.dim}·${c.reset}  ${s.escalations} escalations`,
-  );
-  console.log(
-    `  pass rate: escalated ${pct(s.passRateEscalated)}  ${c.dim}·${c.reset}  not escalated ${pct(s.passRateNot)}`,
-  );
-  console.log(
-    `  cost per passing task: ${s.costPerPassUsd === null ? 'n/a' : `$${s.costPerPassUsd.toFixed(4)}`}`,
-  );
-  console.log(
-    `  ${c.dim}compare arms: run once as is and once with --tier deep, then diff passed and costPerPassUsd${c.reset}`,
-  );
 }
 
 export async function runEvalLocal(args: string[], config: EthosConfig): Promise<void> {
@@ -1089,3 +777,5 @@ export async function runEvalLocal(args: string[], config: EthosConfig): Promise
 
   console.log(`\n${c.dim}output → ${outputPath}${c.reset}`);
 }
+
+export { type LocalOpts, parseLocalArgs, parseScoredRecords } from '../lib/eval-local-args';

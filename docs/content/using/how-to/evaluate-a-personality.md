@@ -99,7 +99,7 @@ Open Settings, then Automation, then Eval suite.
 4. Under Alert destination, pick the platform and chat that receive alerts. Alert bot is optional.
 5. Save the page.
 
-The keys and defaults are in the [`evalSuite.*` reference](../reference/config-yaml/learning.md#eval-suite). A serving process (`ethos serve`, `ethos gateway start`, `ethos boot`) creates the `eval-nightly` and `eval-weekly` cron jobs. Only nightly and weekly runs raise alerts. The nightly job skips the day the weekly run fires, when the weekly cron's day-of-week field is a single number (`nightlyYieldsToWeekly`, `packages/wiring/src/eval-schedule.ts`). `ethos status` and the weekly digest carry one eval line for scheduled runs.
+The keys and defaults are in the [`evalSuite.*` reference](../reference/config-yaml/eval-suite.md#eval-suite). A serving process (`ethos serve`, `ethos gateway start`, `ethos boot`) creates the `eval-nightly` and `eval-weekly` cron jobs. Only nightly and weekly runs raise alerts. The nightly job skips the day the weekly run fires, when the weekly cron's day-of-week field is a single number (`nightlyYieldsToWeekly`, `packages/wiring/src/eval-schedule.ts`). `ethos status` and the weekly digest carry one eval line for scheduled runs.
 
 ### 6. Add a task
 
@@ -145,5 +145,5 @@ About 30% of tasks are held-out and never reach learning. See [Held-out, and why
 
 - [How eval scores are computed](../explanation/how-eval-scores-are-computed.md)
 - [Eval task format](../reference/eval-task-format.md)
-- [`evalSuite.*` config keys](../reference/config-yaml/learning.md#eval-suite)
+- [`evalSuite.*` config keys](../reference/config-yaml/eval-suite.md#eval-suite)
 - [Qualify a local model](qualify-a-local-model.md)

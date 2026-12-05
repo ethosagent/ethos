@@ -18,9 +18,7 @@ Synopsis: `ethos batch <tasks.jsonl> [--concurrency <n>] [--output <out>] [--che
 
 ## ethos eval {#ethos-eval}
 
-Score the agent's output against expected answers. Required: `--expected <file>` (JSONL keyed by `id`). Optional: `--scorer` (`exact` / `contains` / `regex` / `llm`, default `contains`), `--concurrency` (default `3`), `--output` (default `<input>.eval.jsonl`), `--evolve` to chain skill evolution after scoring, `--auto-approve` (with `--evolve`) to replay each evolved candidate inside the command so one that passes can promote under the [auto-promotion rules](../../explanation/learning-inbox.md#when-a-candidate-promotes-itself). Without `--auto-approve`, candidates wait in the learning inbox.
-
-Suite runs, trends and comparisons (`ethos eval suite`, `trend`, `compare`, `validate`) are on the [eval suite commands page](eval.md#ethos-eval-suite).
+Score the agent's output against expected answers. Required: `--expected <file>` (JSONL keyed by `id`). Optional: `--scorer` (`exact` / `contains` / `regex` / `llm`, default `contains`), `--concurrency` (default `3`), `--output` (default `<input>.eval.jsonl`), `--evolve` to chain skill evolution after scoring, `--auto-approve` (with `--evolve`) to replay each evolved candidate inside the command so one that passes can promote under the [auto-promotion rules](../../explanation/learning-inbox.md#when-a-candidate-promotes-itself). Without `--auto-approve`, candidates wait in the learning inbox. Suite runs, trends and comparisons (`ethos eval suite`, `trend`, `compare`, `validate`) are on the [eval suite commands page](eval.md#ethos-eval-suite).
 
 Synopsis: `ethos eval run <tasks.jsonl> --expected <expected.jsonl> [--scorer <name>] [--concurrency <n>] [--output <out>] [--evolve [--auto-approve]]`
 

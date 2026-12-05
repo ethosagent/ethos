@@ -165,4 +165,4 @@ Changing a task's split means giving it a new id.
 - [Evaluate a personality](../how-to/evaluate-a-personality.md)
 - [How eval scores are computed](../explanation/how-eval-scores-are-computed.md)
 - [CLI: eval suite commands](cli/eval.md#ethos-eval-suite)
-- [`evalSuite.*` config keys](config-yaml/learning.md#eval-suite)
+- [`evalSuite.*` config keys](config-yaml/eval-suite.md#eval-suite)
