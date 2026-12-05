@@ -938,9 +938,8 @@ export async function createExecutionRouting(
       ...(input.docker?.cpu !== undefined ? { cpu: input.docker.cpu } : {}),
       ...(input.docker?.diskMb !== undefined ? { diskMb: input.docker.diskMb } : {}),
       ...(input.docker?.memoryMb !== undefined ? { memoryMb: input.docker.memoryMb } : {}),
-      // `execution.docker.image` is the runtime every docker exec runs in.
-      // Absent → the backend refuses each exec with `MissingDockerImageError`
-      // (extensions/execution-docker), which names the key to set.
+      // `execution.docker.image` is the runtime every docker exec runs in. Absent → the backend
+      // refuses each exec with `MissingDockerImageError` (extensions/execution-docker).
       ...(input.docker?.image ? { images: { default: input.docker.image } } : {}),
       // F2 — pass the resolved constitution so the docker backend enforces
       // allowedMountRoots / deniedPathPrefixes against the ACTUAL mount set

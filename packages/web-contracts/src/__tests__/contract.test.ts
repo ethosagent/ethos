@@ -126,9 +126,8 @@ describe('SSE event union', () => {
     { type: 'context_meta', data: { skill_files_used: ['summarize'] } },
     { type: 'done', text: 'final', turnCount: 1 },
     { type: 'error', error: 'overloaded', code: 'overloaded' },
-    // A1 (ux-feedback plan) — the halt event mirrors the `halt` AgentEvent:
-    // a budget halt carries the tripping tool and count, a watcher halt
-    // needs only its rule and message.
+    // A1 (ux-feedback plan) — the halt event mirrors the `halt` AgentEvent: a budget halt carries
+    // the tripping tool and count, a watcher halt needs only its rule and message.
     {
       type: 'halt',
       kind: 'budget',

@@ -2,12 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { SessionStreamBuffer } from '@ethosagent/agent-bridge';
 import { AgentMesh, defaultRegistryPath } from '@ethosagent/agent-mesh';
-import {
-  parseConfigYaml,
-  readConfig,
-  resolveSecretRef,
-  type VoiceBargeInTuning,
-} from '@ethosagent/config';
+import { parseConfigYaml, resolveSecretRef, type VoiceBargeInTuning } from '@ethosagent/config';
 import { type AgentLoop, privateChatSetFrom, satelliteLaneKey } from '@ethosagent/core';
 import type { CronScheduler } from '@ethosagent/cron';
 import {
@@ -38,7 +33,6 @@ import {
   createLearningInbox,
   createWorldChangesSource,
   DisposerStack,
-  evalDockerAvailable,
   type FunnelTracker,
   hardlineReason,
   type IdentityMap,
@@ -47,7 +41,6 @@ import {
   type MemoryBundle,
   notPermittedRefusal,
   type ReplayAndResolveResult,
-  runEvalSuite,
 } from '@ethosagent/wiring';
 import type { NodeHub } from '@ethosagent/wiring/nodes';
 import type { Hono } from 'hono';
@@ -112,7 +105,7 @@ import { DeliveriesService } from './services/deliveries.service';
 import { DigestService } from './services/digest.service';
 import { createDiscoveredChatStore } from './services/discovered-chats';
 import { DocumentsService } from './services/documents.service';
-import { EvalSuiteService } from './services/eval-suite.service';
+import { createEvalSuiteService } from './services/eval-suite-wiring';
 import { EvolverService } from './services/evolver.service';
 import { ExecutionService } from './services/execution.service';
 import { type GoalsBackend, GoalsService } from './services/goals.service';
@@ -445,11 +438,7 @@ export interface CreateWebApiOptions {
    * Defaults to a FileSecretsResolver rooted at `<dataDir>/secrets`.
    */
   secrets?: SecretsResolver;
-  /**
-   * The ethos build version, recorded in the fingerprint of an eval suite run
-   * started from the web (`evalSuite.start`, D13), as `ethos eval suite run`
-   * records it. Absent → the runner's `dev`.
-   */
+  /** The ethos build version for a web-started eval run's fingerprint (`evalSuite.start`, D13). */
   ethosVersion?: string;
   /**
    * Bearer-token store backing the OpenAI-compat `/v1/*` surface and the
@@ -1352,38 +1341,30 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     personalities: opts.personalities,
     dataDir: opts.dataDir,
     storage,
-    // Same hot-reload seam the Personalities tab uses — a workdir declaration
-    // edited on disk takes effect on the next listing, without a restart.
+    // The Personalities tab's hot-reload seam: an edited workdir declaration applies on next list.
     refresh: () => opts.personalities.loadFromDirectory(join(opts.dataDir, 'personalities')),
   });
-  // Durable per-conversation voice mode. Constructed once (the store caches the
-  // parsed document) and shares `<dataDir>/voice/lane-modes.json` with the
-  // gateway's channel lanes, so a mode is one fact across surfaces.
+  // Durable per-conversation voice mode. Built once (the store caches the parsed document); shares
+  // `<dataDir>/voice/lane-modes.json` with the gateway's channel lanes: one fact across surfaces.
   const voiceLaneModeService = new VoiceLaneModeService({
     storage,
     dataDir: opts.dataDir,
     ...(opts.voiceDefaultMode ? { defaultMode: opts.voiceDefaultMode } : {}),
   });
-  // Read-only ledger view. Opens nothing until first asked, and nothing at all
-  // when the gateway has never run here.
+  // Read-only ledger view. Opens nothing until first asked, or when the gateway never ran here.
   const deliveriesService = new DeliveriesService({ dataDir: opts.dataDir, storage });
   disposers.push('delivery-ledger.db (read side)', () => deliveriesService.close());
-  // The personality approval queue, `<dataDir>/outbox.db` — the same file the
-  // gateway's dispatcher polls. Same lazy-open rule as the ledger above, and the
-  // same borrowed-store posture: web-api records the human's DECISIONS, and the
-  // gateway (the only process with adapters) does the publishing.
-  //
-  // The audit sink is the one `ApprovalsService` already takes: an outbox
-  // decision lands in `ethos audit decisions` next to a tool approval because
-  // "what did a human let this agent do" is one question, not two. `OutboxService`
-  // writes those rows itself — nothing here writes a second copy.
+  // The personality approval queue, `<dataDir>/outbox.db` — the file the gateway's dispatcher
+  // polls. Same lazy-open, borrowed-store posture as the ledger above: web-api records the human's
+  // DECISIONS, the gateway (the only process with adapters) publishes. The audit sink is the one
+  // `ApprovalsService` takes, so an outbox decision lands in `ethos audit decisions` next to a tool
+  // approval; `OutboxService` writes those rows itself, nothing here writes a second copy.
   const outboxService = new OutboxService({
     dataDir: opts.dataDir,
     storage,
     ...(opts.approvalObservability ? { observability: opts.approvalObservability } : {}),
-    // Team membership has one owner (the manifest, via TeamsService). The outbox
-    // pane borrows it rather than re-deriving a roster the Teams tab could
-    // disagree with. An unreadable or unknown team lists nothing.
+    // Team membership has one owner (the manifest, via TeamsService); the outbox pane borrows it
+    // rather than re-deriving a roster the Teams tab could disagree with. Unknown team: nothing.
     teamMembers: async (teamId) => {
       try {
         const detail = await teamsService.get(teamId);
@@ -1394,14 +1375,12 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     },
   });
   disposers.push('outbox.db (decisions)', () => outboxService.close());
-  // Read-only telephony call history, `<dataDir>/calls.db` — the same file the
-  // gateway writes. Same lazy-open rule as the ledger above: a deployment with
-  // no telephony never grows the database by opening a Settings page.
+  // Read-only telephony call history, `<dataDir>/calls.db` — the file the gateway writes. Same
+  // lazy-open rule: a deployment with no telephony never grows the database from a Settings page.
   const callsService = new CallsService({ dataDir: opts.dataDir, storage });
   disposers.push('calls.db (read side)', () => callsService.close());
-  // Read-only observe-mode lane summaries, `<dataDir>/channel-transcript.db` —
-  // the same file the gateway writes. Same lazy-open rule again: a deployment
-  // where no chat is observed never grows the database by rendering a page.
+  // Read-only observe-mode lane summaries, `<dataDir>/channel-transcript.db` — the file the gateway
+  // writes. Same lazy-open rule: a deployment observing no chat never grows it from a page render.
   const observedChatsService = new ObservedChatsService({ dataDir: opts.dataDir, storage });
   disposers.push('channel-transcript.db (read side)', () => observedChatsService.close());
   const voiceService = new VoiceService({
@@ -1416,9 +1395,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       const resolveKey = async (v: string | undefined): Promise<string | undefined> =>
         v ? await resolveSecretRef(v, secrets) : v;
       if (!raw) return null;
-      // The rosters are edited from Settings → Voice, so they are read live
-      // here rather than trusted from the boot snapshot: an entry added a
-      // minute ago must be selectable and previewable without a restart.
+      // The rosters are edited from Settings → Voice, so they are read live, not from the boot
+      // snapshot: an entry added a minute ago must be selectable and previewable without a restart.
       const resolveRoster = async <E extends { apiKey?: string }>(
         roster: Record<string, E>,
       ): Promise<Record<string, E>> => {
@@ -1721,19 +1699,11 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     dataDir: opts.dataDir,
   });
   const labService = new LabService({ dataDir: opts.dataDir, loop: agentLoop, storage });
-  const evalSuiteLogger = new ConsoleLogger({ component: 'eval-suite' });
-  const evalSuiteService = new EvalSuiteService({
+  const evalSuiteService = createEvalSuiteService({
     dataDir: opts.dataDir,
     storage,
-    // `evalSuite.start` (T9b): the CLI's config load (secrets resolved) and wiring's runner.
-    run: {
-      loadConfig: () => readConfig(storage, secrets, { dir: opts.dataDir }),
-      runEvalSuite: (config, spec, deps) => runEvalSuite(config, spec, deps),
-      dockerAvailable: evalDockerAvailable,
-      ethosVersion: opts.ethosVersion ?? 'dev',
-      onError: (err) =>
-        evalSuiteLogger.error(`eval run: ${err instanceof Error ? err.message : String(err)}`),
-    },
+    secrets,
+    ethosVersion: opts.ethosVersion,
   });
   // F3+F4 — drives `POST /v1/chat/completions`. Shares the AgentLoop with
   // the web chat surface so personality reloads + tool wiring reach both.

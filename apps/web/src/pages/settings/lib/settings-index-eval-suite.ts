@@ -6,6 +6,7 @@
 // not change how they count.
 
 import type { SettingEntry } from './settings-index';
+import { EVOLUTION_SETTINGS_ENTRIES } from './settings-index-evolution';
 
 function row(path: string, label: string, advanced = false): SettingEntry {
   return {
@@ -40,4 +41,10 @@ export const EVAL_SUITE_SETTINGS_ENTRIES: readonly SettingEntry[] = [
   row('public.swebenchVerified.budgetUsd', 'SWE-bench budget', true),
   row('public.swebenchVerified.registry', 'SWE-bench image registry', true),
   row('public.swebenchVerified.graderWorkers', 'SWE-bench grader workers', true),
+];
+
+/** The Evolution rows then the eval-suite rows: the one spread `SETTINGS_INDEX` carries for both. */
+export const EVOLUTION_AND_EVAL_SUITE_ENTRIES: readonly SettingEntry[] = [
+  ...EVOLUTION_SETTINGS_ENTRIES,
+  ...EVAL_SUITE_SETTINGS_ENTRIES,
 ];

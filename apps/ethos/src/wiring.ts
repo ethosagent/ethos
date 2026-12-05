@@ -1,13 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve as resolvePath } from 'node:path';
 import { meshRegistryPath, setMeshObservabilityService } from '@ethosagent/agent-mesh';
-import {
-  type EthosConfig,
-  ethosCronDir,
-  ethosDir,
-  readKeys,
-  readRawConfig,
-} from '@ethosagent/config';
+import { type EthosConfig, ethosDir, readKeys, readRawConfig } from '@ethosagent/config';
 import type { AgentLoop, DefaultToolRegistry } from '@ethosagent/core';
 import type { SystemTaskHandler } from '@ethosagent/cron';
 import type { BusySource, IdleWatcherCapabilities } from '@ethosagent/idle-watcher';
@@ -263,11 +257,13 @@ export function buildSystemTaskHandlers(config: EthosConfig): Record<string, Sys
     // short channel text sent to `evalSuite.alert.origin` (R23). Under
     // `ethos serve` there is no delivery: serve runs no channel adapters and
     // its scheduler gets no `deliver`, so the output file is all there is
-    // (documented in docs/content/using/reference/config-yaml/learning.md). The
+    // (documented in docs/content/using/reference/config-yaml/eval-suite.md). The
     // fingerprint carries this build's version (`buildVersionInfo`); there is
     // no git sha source in this app, so `gitSha` stays unset.
-    'eval-nightly': () => runScheduledEvalJob('nightly', config),
-    'eval-weekly': () => runScheduledEvalJob('weekly', config),
+    'eval-nightly': async () =>
+      (await import('./lib/eval-cron-job')).runScheduledEvalJob('nightly', config),
+    'eval-weekly': async () =>
+      (await import('./lib/eval-cron-job')).runScheduledEvalJob('weekly', config),
     'skill-evolver': async () => {
       const { runEvolve } = await import('./commands/evolve');
       await runEvolve(['run', '--quiet'], config);
@@ -304,43 +300,6 @@ export function buildSystemTaskHandlers(config: EthosConfig): Record<string, Sys
       return { output: summarizeScheduledBackup(result) };
     },
   };
-}
-
-/** `runScheduledEval` bound to the real runner and eval store. */
-async function runScheduledEvalJob(
-  kind: 'nightly' | 'weekly',
-  config: EthosConfig,
-): Promise<import('./lib/eval-cron').ScheduledEvalResult> {
-  const [
-    { runScheduledEval },
-    { openEvalReader, runEvalSuite, withEvalReader },
-    { buildVersionInfo },
-  ] = await Promise.all([
-    import('./lib/eval-cron'),
-    import('@ethosagent/wiring'),
-    import('./version-info'),
-  ]);
-  return runScheduledEval(kind, config, {
-    // Resolved inside the run, so a nightly that skips (R22) never reads secrets.
-    run: async (spec) =>
-      runEvalSuite(await wiringConfigFor(config), spec, {
-        ethosVersion: buildVersionInfo().version,
-      }),
-    // The one eval-store opener the CLI and web RPCs borrow (final review M4).
-    alerts: (runId) =>
-      withEvalReader(
-        () => openEvalReader(ethosDir(), getStorage()),
-        (reader) => reader.alerts(runId),
-        () => [],
-      ),
-    // D16 (2), after `runEvalSuite` returned. Fail-open: `runScheduledEval`
-    // catches a throw and logs it through `onError`.
-    recordRegression: (event) => getEthosObservability().recordEvalRegression(event),
-    onError: (message, err) =>
-      logger.warn({ err: err instanceof Error ? err.message : String(err) }, `[eval] ${message}`),
-    reportRef: (job) => join(ethosCronDir(), 'output', job),
-    now: () => new Date(),
-  });
 }
 
 /**

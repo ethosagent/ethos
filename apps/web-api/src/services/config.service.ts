@@ -155,16 +155,10 @@ export class ConfigService {
    * `overrides: 'vault'` is never claimed here — that needs a vault listing
    * this service does not perform (see `resolveEffectiveConfig`'s caveats).
    */
-  private async resolveEffective(): Promise<{
-    effective: EffectiveConfig;
-    originError: string | null;
-  }> {
+  private async resolveEffective(): Promise<EffectiveConfig & { originError: string | null }> {
     const { src, originError } = withoutInvalidOrigin((await this.opts.config.readSource()) ?? '');
-    const effective = resolveEffectiveConfig(parseConfigYaml(src), {
-      ...process.env,
-      ETHOS_STATE_DIR: dirname(this.opts.config.configPath),
-    });
-    return { effective, originError };
+    const env = { ...process.env, ETHOS_STATE_DIR: dirname(this.opts.config.configPath) };
+    return { ...resolveEffectiveConfig(parseConfigYaml(src), env), originError };
   }
 
   async get(): Promise<ConfigGetResult> {
@@ -177,7 +171,7 @@ export class ConfigService {
       });
     }
     const p = raw.passthrough;
-    const { effective: resolved, originError } = await this.resolveEffective();
+    const resolved = await this.resolveEffective();
     return {
       provider: raw.provider ?? '',
       model: raw.model ?? '',
@@ -406,7 +400,7 @@ export class ConfigService {
         dir: passStr(p, 'backup.dir'),
       },
       evolution: readEvolution(p),
-      evalSuite: readEvalSuite(p, originError),
+      evalSuite: readEvalSuite(p, resolved.originError),
       nightlyPass: {
         enabled: passBool(p, 'nightlyPass.enabled', false),
         cron: p['nightlyPass.cron'] || '0 3 * * *',
@@ -1406,9 +1400,7 @@ export class ConfigService {
     }
     // B2: re-parse what this save actually wrote, so the response reports the
     // unknown keys the write kept (passthrough) but nothing will read.
-    const {
-      effective: { warnings },
-    } = await this.resolveEffective();
+    const { warnings } = await this.resolveEffective();
     return { adoptedModels, warnings };
   }
 

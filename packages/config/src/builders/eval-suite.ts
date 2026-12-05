@@ -1,5 +1,6 @@
 import type { EthosConfig } from '../config-types';
 import type { EvalAlertOrigin } from '../config-types-evolution';
+import { parseConfigScalar } from '../scalar';
 import { bad, int, SAFE_ID, splitList } from './utils';
 
 /**
@@ -232,4 +233,16 @@ export function evalSuiteLines(cfg: NonNullable<EthosConfig['evalSuite']>): stri
   put('alert.origin.botKey', cfg.alert?.origin?.botKey);
   put('alert.onClean', cfg.alert?.onClean);
   return lines;
+}
+
+/**
+ * `evalSuite.<field>`, `evalSuite.<group>.<field>`, `evalSuite.public.<suite>.<field>` and
+ * `evalSuite.alert.origin.<field>: <value>` — the line parser's one hook for the section.
+ * Returns whether `line` was an `evalSuite.*` line (its value is then stored in `kv`).
+ */
+export function collectEvalSuiteLine(line: string, kv: Record<string, string>): boolean {
+  const evs = line.match(/^evalSuite\.(\w+(?:\.\w+){0,2}):\s*(.+)$/);
+  if (!evs) return false;
+  kv[`evalSuite.${evs[1]}`] = parseConfigScalar(evs[2] ?? '');
+  return true;
 }

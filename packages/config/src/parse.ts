@@ -15,7 +15,7 @@ import { buildChannels, createChannelsCollector } from './builders/channels';
 import { buildBackgroundConfig, buildCronConfig } from './builders/cron-background';
 import { buildDesktop, DESKTOP_LINE } from './builders/desktop';
 import { buildWeeklyDigest } from './builders/digest';
-import { buildEvalSuiteConfig } from './builders/eval-suite';
+import { buildEvalSuiteConfig, collectEvalSuiteLine } from './builders/eval-suite';
 import { buildEvolutionConfig } from './builders/evolution';
 import { buildExecutionConfig, takeExecutionLine } from './builders/execution';
 import { buildExperienceConfig, experienceNotices } from './builders/experience';
@@ -1016,13 +1016,7 @@ export function parseConfigYaml(src: string): EthosConfig {
       kv[`learningReplay.${lrp[1]}`] = parseConfigScalar(lrp[2]);
       continue;
     }
-    // evalSuite.<field>, evalSuite.<group>.<field>, evalSuite.public.<suite>.<field>,
-    // evalSuite.alert.origin.<field>: <value>
-    const evs = line.match(/^evalSuite\.(\w+(?:\.\w+){0,2}):\s*(.+)$/);
-    if (evs) {
-      kv[`evalSuite.${evs[1]}`] = parseConfigScalar(evs[2]);
-      continue;
-    }
+    if (collectEvalSuiteLine(line, kv)) continue;
     // evolution.<field>, evolution.heldout.<field>, experience.<field>: <value>
     const ev = line.match(/^(evolution|experience)\.(\w+(?:\.\w+)?):\s*(.+)$/);
     if (ev) {
