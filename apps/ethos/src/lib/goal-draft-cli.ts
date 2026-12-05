@@ -5,6 +5,8 @@
 // What this guarantees, and what enforces it (rule 12):
 //   - it never locks or approves ......... the runner parks the goal (`GoalRunner.draftChecks`, never `autoLock`); this
 //       file only prints; pinned by extensions/goal-runner __tests__/draft-checks.test.ts "never auto-locks".
+//   - it reports only checks drafted by THIS run ... the draft's `rev` is compared before and after; pinned by
+//       __tests__/goals-checks-draft-command.test.ts "checks draft does not report an older draft as just drafted".
 //   - a refusal is an exit code, not a crash ... `draftRefusal`; pinned by __tests__/goals-checks-draft-command.test.ts
 //       "checks draft exit codes" (wrong_status / locked / no_attempts_left exit 2; not_found and the NOT_CONFIGURED pair throw).
 import { EthosError, type Goal } from '@ethosagent/types';
@@ -63,6 +65,8 @@ export async function runChecksDraft(
   if (!d.run || !draftChecks) {
     throw notConfigured('Drafting checks is not available: this host composed no goal runner.');
   }
+  // A rejected agent draft can predate this run (a goal that earlier ran unverified): only a newer rev was drafted now.
+  const revBefore = d.store.latestDraft(goalId)?.rev ?? 0;
   const result = await draftChecks(goalId);
   if (!result.ok) {
     switch (result.reason) {
@@ -86,7 +90,8 @@ export async function runChecksDraft(
   }
   await d.run.whenIdle();
   const end: Goal | null = d.store.get(goalId);
-  const draft = end?.status === 'awaiting_approval' ? d.store.latestDraft(goalId) : null;
+  const latest = end?.status === 'awaiting_approval' ? d.store.latestDraft(goalId) : null;
+  const draft = latest && latest.rev > revBefore ? latest : null;
   if (json) {
     d.out(
       JSON.stringify({

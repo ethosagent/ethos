@@ -416,7 +416,8 @@ export async function createGoalVerification(
         'goal_judge',
       ),
     };
-  } else if (settings.judge.models.length > 0 || settings.judge.sameFamily === 'review') {
+  } else {
+    // Always say why: under `allow` with an empty `judge.models` the fallback searched `providers` and found nothing.
     warn(
       settings.judge.sameFamily === 'review' ? 'single_provider_review' : 'single_provider_allow',
       `no cross-family judge (${pick.reason}). ${

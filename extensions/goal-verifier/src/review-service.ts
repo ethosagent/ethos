@@ -44,7 +44,8 @@
 //       cancel or an approval between the checks and the write records nothing); pinned by review-service-lock.test.ts
 //       "m2", "m8" and "m-B".
 //   - a deny cancels and records in one transaction ............ `rejectDraft` -> `runner.rejectAwaitingApproval` with a
-//       `decision` -> `ReviewGoalStore.cancelWithDecision`; pinned by "m-A" and review-store.test.ts.
+//       `decision` -> `ReviewGoalStore.cancelWithDecision`; pinned by "m-A", review-store.test.ts and, at the runner seam,
+//       goal-runner approval-park.test.ts "GoalRunner.rejectAwaitingApproval with a decision".
 //   - auto_t0 approves only a strong T0 agent draft ................ `evaluateApproval`; pinned by "auto_t0 never
 //       approves T1, T2 or a weak draft".
 //

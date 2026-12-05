@@ -101,6 +101,25 @@ describe('judge fallback to providers.<n>', () => {
     expect(llmForProvider).not.toHaveBeenCalled();
   });
 
+  it('sameFamily allow: a fallback that finds no other family still warns, so the level drop is explained', async () => {
+    const v = await createGoalVerification(
+      input({
+        config: baseConfig({
+          providers: providers(
+            ['anth', 'anthropic', 'claude-sonnet-5'],
+            ['anth2', 'anthropic', 'claude-opus-5'],
+          ),
+          goals: { verifier: verifier({ sameFamily: 'allow' }) },
+        }),
+      }),
+    );
+    expect(v?.judgeSlots.some((s) => s.role === 'cross')).toBe(false);
+    const w = v?.panelWarnings.find((x) => x.code === 'single_provider_allow');
+    expect(w?.message).toMatch(/providers entry/);
+    expect(w?.message).toMatch(/verified_host/);
+    expect(logs.join('\n')).toContain(w?.message ?? 'missing');
+  });
+
   it('worker_unknown still blocks the fallback', async () => {
     const v = await createGoalVerification(
       input({

@@ -1,4 +1,7 @@
+import { call } from '@orpc/server';
 import { describe, expect, it, vi } from 'vitest';
+import type { RpcContext } from '../rpc/context';
+import { goalsRouter } from '../rpc/goals';
 import { InMemoryGoalStore, recordingExecutor } from '../services/__tests__/in-memory-goals';
 import { type GoalsBackend, GoalsService } from '../services/goals.service';
 
@@ -53,5 +56,20 @@ describe('GoalsService.draftChecks', () => {
       goals: { store, executor: recordingExecutor({ canExecute: false }) },
     });
     await expect(service.draftChecks(goal.id)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+  });
+});
+
+describe('goals.checks.draft route', () => {
+  it('the handler returns what the service answers, for the id it was given', async () => {
+    const draftChecks = vi.fn(async (_id: string) => ({
+      ok: false as const,
+      reason: 'locked' as const,
+    }));
+    const context = { goals: { draftChecks } } as unknown as RpcContext;
+    expect(await call(goalsRouter.checks.draft, { id: 'g_7' }, { context })).toEqual({
+      ok: false,
+      reason: 'locked',
+    });
+    expect(draftChecks).toHaveBeenCalledWith('g_7');
   });
 });

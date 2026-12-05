@@ -183,6 +183,33 @@ describe('createGoalsLoader', () => {
     expect(order).toEqual(['startGoal', 'whenIdle', 'release']);
   });
 
+  it("the run face carries the executor's draftChecks, bound to it", async () => {
+    const draftChecks = vi.fn(async function (this: unknown, _id: string) {
+      return this === executor
+        ? { ok: true as const }
+        : { ok: false as const, reason: 'unavailable' as const };
+    });
+    const executor = { canExecute: () => true, startGoal: vi.fn(), whenIdle: vi.fn(), draftChecks };
+    const rt = fakeRuntime({
+      store: { get: () => goal, create: vi.fn() },
+      executor,
+      review: { approveDraft: vi.fn() },
+      dockerAvailable: async () => true,
+      verification: { latestDraft: () => draft, getLock: () => lock, listEvidence: () => [] },
+    });
+    const cmd = await createGoalsLoader(deps(rt)).load();
+    expect(await cmd?.run?.draftChecks?.('g1')).toEqual({ ok: true });
+    expect(draftChecks).toHaveBeenCalledWith('g1');
+    const bare = fakeRuntime({
+      store: { get: () => goal, create: vi.fn() },
+      executor: { canExecute: () => true, startGoal: vi.fn(), whenIdle: vi.fn() },
+      review: { approveDraft: vi.fn() },
+      dockerAvailable: async () => true,
+      verification: { latestDraft: () => draft, getLock: () => lock, listEvidence: () => [] },
+    });
+    expect((await createGoalsLoader(deps(bare)).load())?.run?.draftChecks).toBeUndefined();
+  });
+
   it('no executor on the loop: the run face is absent and verifies defaults to false', async () => {
     const rt = fakeRuntime({
       review: { approveDraft: vi.fn() },

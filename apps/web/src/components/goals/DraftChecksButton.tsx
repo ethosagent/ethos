@@ -45,7 +45,9 @@ export function DraftChecksButton({ goal }: { goal: { id: string; status: string
       okText="Draft"
       cancelText="Cancel"
       onConfirm={async () => {
-        const out = await draft.mutateAsync();
+        // A rejected call already raised its notification (`useChecksMutation` onError); nothing more to say here.
+        const out = await draft.mutateAsync().catch(() => null);
+        if (!out) return;
         if (out.ok) {
           notification.success({
             message: 'Drafting checks',

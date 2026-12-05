@@ -104,6 +104,29 @@ describe('DraftChecksButton', () => {
     expect(document.body.textContent).toContain(draftRefusalText('locked'));
   });
 
+  it('an RPC error is handled by the mutation, not left as an unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      draftCall.mockRejectedValue(new Error('rpc down'));
+      render('interrupted');
+      await flush();
+      act(() => buttonWith('Draftchecks')?.click());
+      await flush();
+      const confirm = [...document.body.querySelectorAll('.ant-popover button')].find(
+        (b) => b.textContent?.includes('Draft') && !b.textContent.includes('checks'),
+      );
+      act(() => (confirm as HTMLButtonElement).click());
+      await flush();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(draftCall).toHaveBeenCalledWith({ id: 'g1' });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('renders nothing for a goal that cannot be drafted', async () => {
     render('running');
     await flush();

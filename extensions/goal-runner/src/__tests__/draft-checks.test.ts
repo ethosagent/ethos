@@ -194,6 +194,26 @@ describe('GoalRunner.draftChecks', () => {
     expect(planCalls).toHaveLength(0);
   });
 
+  it('draftChecks allows the last attempt: the next attempt equal to maxAttempts is not refused', async () => {
+    const goal = make('interrupted', { judged: 1, maxAttempts: 2 });
+    const r = runner(port({ outcome: 'park' }));
+    expect(await r.draftChecks(goal.id)).toEqual({ ok: true });
+    await r.whenIdle();
+    expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+  });
+
+  it('draftChecks ignores a lost claim: wrong_status, no plan_start, no active run', async () => {
+    const goal = make('interrupted', { judged: 1 });
+    vi.spyOn(store, 'resumeForDrafting').mockReturnValue(false);
+    const r = runner(port({ outcome: 'park' }));
+    expect(await r.draftChecks(goal.id)).toEqual({ ok: false, reason: 'wrong_status' });
+    await r.whenIdle();
+    expect(store.getEvents(goal.id).map((e) => e.eventType)).not.toContain('plan_start');
+    expect(planCalls).toHaveLength(0);
+    expect(Reflect.get(r, 'activeRuns').size).toBe(0);
+    expect(store.get(goal.id)?.status).toBe('interrupted');
+  });
+
   it('draftChecks is unavailable without a planning turn, a verifier or a shutdown-free runner', async () => {
     const goal = make('interrupted', { judged: 1 });
     expect(await runner(undefined).draftChecks(goal.id)).toEqual({
@@ -297,6 +317,10 @@ describe('approval after an upgrade', () => {
 
     expect(attempts.map((a) => a.sessionKey)).toEqual([`goal:${goal.id}:attempt-1`]);
     expect(store.getAttempts(goal.id).map((a) => a.n)).toEqual([1]);
+    // The workspace was already modified by the unfinished attempt 1, so the continue line leads it too.
+    expect(attempts[0]?.firstMessage).toContain(
+      'Checks were approved after earlier attempts; continue the goal.',
+    );
   });
 
   it('a fresh approved goal still starts at attempt 1', async () => {

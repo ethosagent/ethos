@@ -18,15 +18,26 @@ const draft = {
 type DraftResult = { ok: true } | { ok: false; reason: string };
 
 function setup(
-  o: { result?: DraftResult; status?: string; drafted?: boolean; attempts?: number } = {},
+  o: {
+    result?: DraftResult;
+    status?: string;
+    drafted?: boolean;
+    attempts?: number;
+    /** The draft already present before this run (its rev is 2, so a run that drafts nothing leaves it unchanged). */
+    preexisting?: boolean;
+  } = {},
 ) {
   const lines: string[] = [];
   const order: string[] = [];
   let status = 'interrupted';
+  let rev = o.preexisting ? 2 : 0;
   const draftChecks = vi.fn(async (_id: string): Promise<DraftResult> => {
     order.push('draftChecks');
     const r = o.result ?? { ok: true };
-    if (r.ok) status = o.status ?? 'awaiting_approval';
+    if (r.ok) {
+      status = o.status ?? 'awaiting_approval';
+      if (!o.preexisting && o.drafted !== false) rev = 2;
+    }
     return r;
   });
   const whenIdle = vi.fn(async () => {
@@ -35,7 +46,7 @@ function setup(
   const deps = {
     store: {
       get: (id: string) => (id === 'g_01' ? ({ id, title: 'T', status } as unknown as Goal) : null),
-      latestDraft: () => (o.drafted === false ? null : draft),
+      latestDraft: () => (rev === 0 ? null : { ...draft, rev }),
       getLock: () => null,
       getAttempts: () => Array.from({ length: o.attempts ?? 0 }, () => ({}) as never),
       getEvents: () => [],
@@ -104,6 +115,16 @@ describe('ethos goals checks draft', () => {
     );
   });
 
+  it('checks draft does not report an older draft as just drafted', async () => {
+    const { deps, lines } = setup({ preexisting: true });
+    expect(await runGoalsCommand(['checks', 'draft', 'g_01'], deps)).toBe(0);
+    expect(lines.join('\n')).toContain('No checks were drafted.');
+    expect(lines.join('\n')).not.toContain('Checks drafted for');
+    const j = setup({ preexisting: true });
+    expect(await runGoalsCommand(['checks', 'draft', 'g_01', '--json'], j.deps)).toBe(0);
+    expect(JSON.parse(j.lines.join('')).draft).toBeNull();
+  });
+
   it('checks draft ending in another status exits 1', async () => {
     const { deps, lines } = setup({ status: 'failed' });
     expect(await runGoalsCommand(['checks', 'draft', 'g_01'], deps)).toBe(1);
@@ -118,6 +139,15 @@ describe('ethos goals checks draft', () => {
       goal: { id: 'g_01', status: 'awaiting_approval' },
       draft: { rev: 2, draftSha256: SHA },
     });
+  });
+
+  it('checks prints the workspace_modified warning when attempts already ran', async () => {
+    const { deps, lines } = setup({ preexisting: true, attempts: 2 });
+    expect(await runGoalsCommand(['checks', 'g_01'], deps)).toBe(0);
+    expect(lines.join('\n')).toContain('already modified by 2 attempt(s)');
+    const none = setup({ preexisting: true, attempts: 0 });
+    await runGoalsCommand(['checks', 'g_01'], none.deps);
+    expect(none.lines.join('\n')).not.toContain('already modified');
   });
 
   it('checks warnings render workspace_modified as a sentence', () => {

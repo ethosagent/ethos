@@ -89,7 +89,10 @@ vi.mock('../../features/sandboxes/api/queries', () => ({ useSandboxExists: () =>
 vi.mock('../../features/goals/components/GoalAskPanel', () => ({ GoalAskPanel: () => null }));
 vi.mock('../../features/goals/components/GoalSpend', () => ({ GoalSpend: () => null }));
 vi.mock('../../features/sandboxes/components/ActivityPanel', () => ({ ActivityPanel: () => null }));
-vi.mock('../../components/goals/DraftChecksButton', () => ({ DraftChecksButton: () => null }));
+vi.mock('../../components/goals/DraftChecksButton', () => ({
+  DraftChecksButton: ({ goal }: { goal: { id: string; status: string } }) =>
+    createElement('i', { 'data-testid': 'draft-checks', 'data-goal': `${goal.id}:${goal.status}` }),
+}));
 vi.mock('../../components/goals/ExecutionGraph', () => ({ ExecutionGraph: () => null }));
 vi.mock('../../components/goals/GoalChecks', () => ({ GoalChecks: () => null }));
 vi.mock('../../components/goals/GoalOutputModal', () => ({ GoalOutputModal: () => null }));
@@ -129,6 +132,17 @@ describe('GoalDetail awaiting approval', () => {
     checks.mockReturnValue({ isError: false, error: null, data: { draft: null } });
     render();
     expect(unavailable()?.textContent).toContain('No drafted checks yet');
+  });
+});
+
+describe('GoalDetail draft checks', () => {
+  it('mounts DraftChecksButton for the goal it shows', () => {
+    detail.status = 'interrupted';
+    checks.mockReturnValue({ isError: false, error: null, data: { draft: null } });
+    render();
+    expect(container.querySelector('[data-testid="draft-checks"]')?.getAttribute('data-goal')).toBe(
+      'g1:interrupted',
+    );
   });
 });
 

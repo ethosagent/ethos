@@ -1,7 +1,8 @@
 // What `buildAgentLoop` needs from goal verification, kept out of build-agent-loop.ts (size budget): the
 // families closure, the ONE `createGoalVerification` call, and the shapes it hands the runner and the hosts.
 // Guarantees and their pins live in goal-verification.ts; the loop-level pins are
-// __tests__/goal-verification-wiring.test.ts.
+// __tests__/goal-verification-wiring.test.ts. A judge's LLM is built from its own alias / provider entry only (never the
+// worker's full config): `llmFor` / `llmForProvider` below; pinned by __tests__/goal-verification-loop.test.ts.
 
 import { resolveGoalVerifier } from '@ethosagent/config';
 import type { GoalRunner } from '@ethosagent/goal-runner';

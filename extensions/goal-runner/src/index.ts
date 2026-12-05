@@ -674,13 +674,14 @@ export class GoalRunner {
     }
     const fresh = this.store.get(goal.id) ?? goal;
     // After an upgrade (`draftChecks`) attempts already ran: continue at the interrupted one, else the next (draft-checks.ts).
-    const n = nextAttemptN(this.store.getAttempts(goal.id));
+    const earlier = this.store.getAttempts(goal.id);
+    const n = nextAttemptN(earlier);
     const prompt = renderGoalPrompt(fresh, this.verifier);
     await this.runAttemptLoop(
       fresh,
       controller,
       n,
-      n > 1 ? `${prompt}\n\n${CONTINUE_AFTER_UPGRADE}` : prompt,
+      earlier.length > 0 ? `${prompt}\n\n${CONTINUE_AFTER_UPGRADE}` : prompt,
     );
   }
 

@@ -1,5 +1,6 @@
 import { DefaultHookRegistry } from '@ethosagent/core';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import type { AgentEvent, Goal, GoalAwaitingHumanPayload } from '@ethosagent/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner, type GoalRunnerConfig } from '../index';
@@ -262,5 +263,58 @@ describe('GoalRunner approval park', () => {
     expect(await r.rejectAwaitingApproval(goal.id, { runUnverified: true })).toBe(false);
     await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
     expect(attempts).toHaveLength(1);
+  });
+});
+
+// FINAL-FIX-2 pin at the seam that enforces it: `GoalRunner.rejectAwaitingApproval` (index.ts) hands a deny's decision to
+// `cancelWithDecision`, so the cancel and its audit commit together (cited by goal-verifier review-service.ts, "m-A").
+describe('GoalRunner.rejectAwaitingApproval with a decision', () => {
+  const decision = {
+    attemptN: null,
+    record: { kind: 'reject_checks', note: 'no', decidedBy: 'u', via: 'web' },
+    payload: { kind: 'reject_checks' },
+  } as const;
+
+  const parkedGoal = (store: SQLiteGoalStore) => {
+    const goal = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'g',
+    });
+    store.updateStatus(goal.id, 'awaiting_approval');
+    return goal;
+  };
+
+  const make = (store: SQLiteGoalStore) =>
+    new GoalRunner({
+      store,
+      judgeCheck: passJudge,
+      runAttempt: async function* (): AsyncGenerator<AgentEvent> {
+        yield { type: 'done', text: 'out', turnCount: 1 };
+      },
+    });
+
+  it('cancels the goal and records exactly one reject_checks row and one review_decided event', async () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = parkedGoal(store);
+    expect(
+      await make(store).rejectAwaitingApproval(goal.id, { runUnverified: false, decision }),
+    ).toBe(true);
+    expect(store.get(goal.id)?.status).toBe('cancelled');
+    expect(store.listReviews(goal.id).map((r) => r.kind)).toEqual(['reject_checks']);
+    expect(store.getEvents(goal.id).filter((e) => e.eventType === 'review_decided')).toHaveLength(
+      1,
+    );
+  });
+
+  it('throws and leaves the goal awaiting_approval when the store cannot cancel atomically', async () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = parkedGoal(store);
+    await expect(
+      make(store).rejectAwaitingApproval(goal.id, { runUnverified: false, decision }),
+    ).rejects.toThrow('cannot record a deny atomically');
+    expect(store.get(goal.id)?.status).toBe('awaiting_approval');
   });
 });

@@ -72,6 +72,41 @@ describe('/goal --quick, checks and approve', () => {
     );
   });
 
+  it('checks warns that the workspace was already modified by earlier attempts', async () => {
+    const goal = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'g',
+    });
+    store.saveDraft({
+      goalId: goal.id,
+      spec,
+      draftSha256: sha256Hex(canonicalJson(spec)),
+      draftedBy: 'agent',
+      notes: null,
+    });
+    for (const n of [1, 2]) {
+      store.saveAttempt({
+        goalId: goal.id,
+        n,
+        sessionKey: `goal:${goal.id}:attempt-${n}`,
+        outputMd: null,
+        artifacts: null,
+        verdict: null,
+        strategyUsed: 'first',
+        costUsd: null,
+        traceId: null,
+        startedAt: 1,
+        completedAt: null,
+      });
+    }
+    const goals: LoopGoals = { store, executor: executor(), verification: store };
+    await runGoalSlash(`checks ${goal.id}`, { goals, personalityId: 'p', out, c });
+    expect(printed).toContain('already modified by 2 attempt(s)');
+  });
+
   it('checks shows the same warnings as the CLI', async () => {
     const goal = store.create({
       userId: 'u',
