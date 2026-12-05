@@ -668,7 +668,19 @@ export function compareRuns(
         withoutTasks(taskRates(ownB), excluded),
         `${runA}:${runB}:${suiteId}`,
       ),
-      changed: changedFields(suiteFingerprint(a, suiteId), suiteFingerprint(b, suiteId)),
+      changed: suiteFingerprintChanges(a, b, suiteId),
     };
   });
+}
+
+/**
+ * D13: the fields of `suiteId`'s fingerprint that differ between two runs —
+ * what `compareRuns` reports and what the trend marks at a config change.
+ */
+export function suiteFingerprintChanges(
+  older: AnalysisRunRow,
+  newer: AnalysisRunRow,
+  suiteId: string,
+): string[] {
+  return changedFields(suiteFingerprint(older, suiteId), suiteFingerprint(newer, suiteId));
 }

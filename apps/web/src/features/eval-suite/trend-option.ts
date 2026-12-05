@@ -1,0 +1,112 @@
+import type { EvalSuiteTrendRun } from '@ethosagent/web-contracts';
+import { ciText, pct, runTimeLabel, signedPts } from './format';
+
+// `evalSuite.trend` runs → echarts option. Pure, so the band and the markers
+// are tested without mounting a chart (same split as `cards/metric-chart-option.ts`).
+// Only the series types `features/renderers/echarts-block.tsx` registers are
+// used — line (with a stacked area for the CI band) and scatter — so this adds
+// no module to the echarts chunk. Colours come from the caller's resolved
+// tokens; axes, text and tooltip chrome come from the block's theme.
+
+export interface TrendColors {
+  /** pass@1 line and its CI band. */
+  line: string;
+  /** Config-change markers. */
+  marker: string;
+}
+
+/** Oldest first, skipping runs whose stored score is unreadable (no point to draw). */
+export function trendPoints(runs: readonly EvalSuiteTrendRun[]): EvalSuiteTrendRun[] {
+  return runs.filter((r) => r.pass1 !== null && r.ci95 !== null).reverse();
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+/** The tooltip for one run: when, score with CI, flaky count, what changed, its alert. */
+export function formatTrendTooltip(run: EvalSuiteTrendRun): string {
+  const lines = [`${runTimeLabel(run.startedAt)} · ${run.trigger} · ${run.runId}`];
+  if (run.pass1 !== null && run.ci95 !== null) {
+    lines.push(`pass@1 ${pct(run.pass1)} (95% CI ${ciText(run.ci95)})`);
+  }
+  if (run.flakyTasks > 0) lines.push(`flaky ${run.flakyTasks}`);
+  if (run.changed.length > 0) lines.push(`changed: ${run.changed.join(', ')}`);
+  if (run.alert !== null) {
+    lines.push(
+      `${run.alert.severity} alert ${signedPts(run.alert.delta)} pts vs ${run.alert.baselineRunId}`,
+    );
+  }
+  return lines.map(escapeHtml).join('<br/>');
+}
+
+const toPts = (x: number) => x * 100;
+
+export function buildTrendOption(
+  runs: readonly EvalSuiteTrendRun[],
+  colors: TrendColors,
+): Record<string, unknown> {
+  const points = trendPoints(runs);
+  const low = points.map((r) => toPts(r.ci95?.[0] ?? 0));
+  const width = points.map((r) => toPts((r.ci95?.[1] ?? 0) - (r.ci95?.[0] ?? 0)));
+  const markers = points.flatMap((r, i) =>
+    r.changed.length > 0 && r.pass1 !== null ? [[i, toPts(r.pass1)]] : [],
+  );
+  return {
+    grid: { left: 8, right: 16, top: 24, bottom: 8, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      formatter: (params: unknown) => {
+        const first = Array.isArray(params) ? params[0] : params;
+        const index =
+          typeof first === 'object' && first !== null ? Reflect.get(first, 'dataIndex') : null;
+        const run = typeof index === 'number' ? points[index] : undefined;
+        return run === undefined ? '' : formatTrendTooltip(run);
+      },
+    },
+    xAxis: { type: 'category', data: points.map((r) => runTimeLabel(r.startedAt)) },
+    yAxis: { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%' } },
+    series: [
+      // The band: an invisible low edge, then the CI width stacked on it and filled.
+      {
+        name: 'CI low',
+        type: 'line',
+        stack: 'ci',
+        data: low,
+        symbol: 'none',
+        silent: true,
+        lineStyle: { opacity: 0 },
+      },
+      {
+        name: '95% CI',
+        type: 'line',
+        stack: 'ci',
+        data: width,
+        symbol: 'none',
+        silent: true,
+        lineStyle: { opacity: 0 },
+        areaStyle: { color: colors.line, opacity: 0.15 },
+      },
+      {
+        name: 'pass@1',
+        type: 'line',
+        data: points.map((r) => toPts(r.pass1 ?? 0)),
+        showSymbol: points.length <= 60,
+        lineStyle: { color: colors.line },
+        itemStyle: { color: colors.line },
+      },
+      {
+        name: 'Config change',
+        type: 'scatter',
+        data: markers,
+        symbol: 'diamond',
+        symbolSize: 12,
+        itemStyle: { color: colors.marker },
+      },
+    ],
+  };
+}

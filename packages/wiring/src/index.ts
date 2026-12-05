@@ -2436,6 +2436,24 @@ export {
   type ValidityChecker,
   type ValidityCheckerSandbox,
 } from './eval-validate';
+export {
+  alertView,
+  type EvalAlertView,
+  type EvalRunView,
+  type EvalScheduledRun,
+  type EvalSuiteOverview,
+  type EvalSuiteReader,
+  type EvalTaskCounts,
+  type EvalTrendRun,
+  type EvalTrendView,
+  evalRunView,
+  evalSuiteOverview,
+  evalTrend,
+  latestScheduledRun,
+  listEvalSuitesIn,
+  openEvalReader,
+  suiteTaskCounts,
+} from './eval-views';
 export { createOAuthService } from './oauth-factory';
 
 // ---------------------------------------------------------------------------

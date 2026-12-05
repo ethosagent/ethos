@@ -201,6 +201,7 @@ function readerOf(s: SQLiteEvalStore) {
     recentRuns: s.recentRuns.bind(s),
     latestRun: s.latestRun.bind(s),
     taskStatus: s.taskStatus.bind(s),
+    taskStatusesForSuite: s.taskStatusesForSuite.bind(s),
     alerts: s.alerts.bind(s),
     latestAlert: s.latestAlert.bind(s),
   };
@@ -478,11 +479,20 @@ describe('ethos eval trend', () => {
     });
     expect(code).toBe(0);
     const doc = json(h);
-    expect(Object.keys(doc).sort()).toEqual(['latestAlert', 'mode', 'ok', 'runs', 'suiteId']);
+    expect(Object.keys(doc).sort()).toEqual([
+      'latestAlert',
+      'mode',
+      'ok',
+      'runs',
+      'suiteId',
+      'taskCounts',
+    ]);
     const runs = doc.runs as Array<Record<string, unknown>>;
     expect(runs.map((r) => r.runId)).toEqual(['n2', 'n1']);
     expect(Object.keys(runs[0] ?? {}).sort()).toEqual(
       [
+        'alert',
+        'changed',
         'ci95',
         'fingerprintKey',
         'flakyTasks',
@@ -495,7 +505,9 @@ describe('ethos eval trend', () => {
       ].sort(),
     );
     expect(runs[0]).toMatchObject({ pass1: 0.9, tasks: 10, flakyTasks: 0, status: 'completed' });
+    expect(runs[0]).toMatchObject({ changed: [], alert: null });
     expect(doc.latestAlert).toBeNull();
+    expect(doc.taskCounts).toEqual({ flaky: 0, saturated: 0, retired: 0 });
   });
 
   it('text: one row per run; no runs says so; a bad --last errors', async () => {
@@ -509,6 +521,20 @@ describe('ethos eval trend', () => {
     await expect(
       runEvalSuiteCli(['trend', SUITE, '--last', '0'], config, { json: true, deps: h.deps }),
     ).rejects.toBeInstanceOf(EthosError);
+  });
+
+  it('text names the fingerprint fields that changed (the same `changed` the web marks)', async () => {
+    seedRun({ runId: 'n1', trigger: 'nightly', startedAt: NOW - HOUR, outcomes: tasks(10, 2) });
+    seedRun({
+      runId: 'n2',
+      trigger: 'nightly',
+      startedAt: NOW,
+      outcomes: tasks(10, 2),
+      model: 'model-b',
+    });
+    const h = harness();
+    await runEvalSuiteCli(['trend', SUITE], config, { json: false, deps: h.deps });
+    expect(h.out.join('')).toMatch(/n2 .*\* changed: model/);
   });
 });
 

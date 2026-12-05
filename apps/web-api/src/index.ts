@@ -105,6 +105,7 @@ import { DeliveriesService } from './services/deliveries.service';
 import { DigestService } from './services/digest.service';
 import { createDiscoveredChatStore } from './services/discovered-chats';
 import { DocumentsService } from './services/documents.service';
+import { EvalSuiteService } from './services/eval-suite.service';
 import { EvolverService } from './services/evolver.service';
 import { ExecutionService } from './services/execution.service';
 import { type GoalsBackend, GoalsService } from './services/goals.service';
@@ -1707,6 +1708,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     dataDir: opts.dataDir,
   });
   const labService = new LabService({ dataDir: opts.dataDir, loop: agentLoop, storage });
+  const evalSuiteService = new EvalSuiteService({ dataDir: opts.dataDir, storage });
   // F3+F4 — drives `POST /v1/chat/completions`. Shares the AgentLoop with
   // the web chat surface so personality reloads + tool wiring reach both.
   const completionsService = new CompletionsService({
@@ -2152,6 +2154,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       platforms: platformsService,
       roomPolicies: roomPoliciesService,
       lab: labService,
+      evalSuite: evalSuiteService,
       kanban: kanbanService,
       teams: teamsService,
       tasks: tasksService,

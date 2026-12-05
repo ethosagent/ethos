@@ -47,6 +47,7 @@ export {
   type RunComparison,
   type SplitScores,
   type SuiteAnalysis,
+  suiteFingerprintChanges,
   type TaskStatusChange,
 } from './analyze';
 export {
@@ -207,6 +208,7 @@ export {
   type SuiteRunnerDeps,
   type SuiteRunResult,
 } from './suite-runner';
+export { parseSummaryScores, type SummaryScore, suiteHeadline } from './summary-view';
 export type {
   EvalExpected,
   EvalLoopRunOptions,

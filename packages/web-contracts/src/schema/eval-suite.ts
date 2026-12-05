@@ -134,3 +134,165 @@ export const EvalSuiteConfigPatchSchema = z
   })
   .strict();
 export type EvalSuiteConfigPatch = z.infer<typeof EvalSuiteConfigPatchSchema>;
+
+// ---------------------------------------------------------------------------
+// `evalSuite.{list,trend,getRun,compare}` (plan 02 Task G1): the read-only views over `evals.db`
+// the Lab → Eval → Suites tab reads. The server builds every document with the @ethosagent/wiring
+// views `ethos eval trend|compare` and `ethos status` use (packages/wiring/src/eval-views.ts), so the
+// CLI and the web show the same numbers. Scores are fractions (0.8 = 80%), times are epoch ms. With
+// no `evals.db` every route answers empty (no runs, null), and none creates the file.
+// ---------------------------------------------------------------------------
+
+const Ci95 = z.tuple([z.number(), z.number()]);
+const EvalTriggerSchema = z.enum(['cli', 'nightly', 'weekly', 'api']);
+const EvalRunStatusSchema = z.enum(['running', 'completed', 'budget_stopped', 'invalid', 'failed']);
+
+/** A D11 regression alert (`eval_alerts`). `delta` is run − baseline; `changed` names D13 fields. */
+export const EvalSuiteAlertSchema = z.object({
+  alertId: z.string(),
+  runId: z.string(),
+  baselineRunId: z.string(),
+  severity: z.enum(['soft', 'hard']),
+  delta: z.number(),
+  ci95: Ci95,
+  changed: z.array(z.string()),
+  createdAt: z.number(),
+});
+export type EvalSuiteAlert = z.infer<typeof EvalSuiteAlertSchema>;
+
+/** D10 task status counts over the tasks the suite has run. */
+export const EvalSuiteTaskCountsSchema = z.object({
+  flaky: z.number().int(),
+  saturated: z.number().int(),
+  retired: z.number().int(),
+});
+
+/** U18: the suite's newest valid nightly or weekly run (ad hoc runs never count) and its alert. */
+export const EvalSuiteScheduledRunSchema = z.object({
+  runId: z.string(),
+  trigger: EvalTriggerSchema,
+  startedAt: z.number(),
+  ageMs: z.number(),
+  pass1: z.number(),
+  ci95: Ci95,
+  tasks: z.number(),
+  flakyTasks: z.number(),
+  alert: EvalSuiteAlertSchema.nullable(),
+});
+
+export const EvalSuiteSummarySchema = z.object({
+  suiteId: z.string(),
+  source: z.enum(['builtin', 'user']),
+  personality: z.string().nullable(),
+  version: z.string().nullable(),
+  tasks: z.object({ train: z.number().int(), heldout: z.number().int() }),
+  personalityInstalled: z.boolean(),
+  /** Why the suite does not load, or null. */
+  loadError: z.string().nullable(),
+  latest: EvalSuiteScheduledRunSchema.nullable(),
+  taskCounts: EvalSuiteTaskCountsSchema,
+});
+export type EvalSuiteSummary = z.infer<typeof EvalSuiteSummarySchema>;
+
+export const EvalSuiteListOutputSchema = z.object({ suites: z.array(EvalSuiteSummarySchema) });
+
+export const EvalSuiteTrendInputSchema = z.object({
+  suiteId: z.string().min(1),
+  /** The newest N valid runs; the server's default is the CLI's (10). */
+  last: z.number().int().min(1).max(200).optional(),
+});
+
+export const EvalSuiteTrendRunSchema = z.object({
+  runId: z.string(),
+  trigger: EvalTriggerSchema,
+  startedAt: z.number(),
+  status: EvalRunStatusSchema,
+  /** null when the run's stored summary is unreadable. */
+  pass1: z.number().nullable(),
+  ci95: Ci95.nullable(),
+  tasks: z.number().nullable(),
+  flakyTasks: z.number(),
+  fingerprintKey: z.string(),
+  /** D13 fields that differ from the previous valid run; a non-empty list is a config change. */
+  changed: z.array(z.string()),
+  alert: EvalSuiteAlertSchema.nullable(),
+});
+export type EvalSuiteTrendRun = z.infer<typeof EvalSuiteTrendRunSchema>;
+
+/** `ethos eval trend <suite> --json` without the `ok`/`mode` envelope. Runs are newest first. */
+export const EvalSuiteTrendOutputSchema = z.object({
+  suiteId: z.string(),
+  runs: z.array(EvalSuiteTrendRunSchema),
+  latestAlert: EvalSuiteAlertSchema.nullable(),
+  taskCounts: EvalSuiteTaskCountsSchema,
+});
+export type EvalSuiteTrend = z.infer<typeof EvalSuiteTrendOutputSchema>;
+
+export const EvalSuiteGetRunInputSchema = z.object({ runId: z.string().min(1) });
+
+/** One `perSuite` entry of a run's stored summary (`SuiteScore`, as far as it parses). */
+export const EvalSuiteScoreSchema = z.object({
+  suiteId: z.string(),
+  split: z.string(),
+  status: z.string(),
+  tasks: z.number(),
+  pass1: z.number(),
+  ci95: Ci95,
+  attempts: z.number().optional(),
+  flakyTasks: z.number().optional(),
+  costMedianUsd: z.number().optional(),
+  costPerPassUsd: z.number().nullable().optional(),
+  latencyP50Ms: z.number().optional(),
+  latencyP90Ms: z.number().optional(),
+  infraErrorRate: z.number().optional(),
+  coverage: z.number().optional(),
+});
+
+export const EvalSuiteRunSchema = z.object({
+  runId: z.string(),
+  trigger: EvalTriggerSchema,
+  status: EvalRunStatusSchema,
+  startedAt: z.number(),
+  finishedAt: z.number().nullable(),
+  budgetUsd: z.number(),
+  spentUsd: z.number(),
+  plannedAttempts: z.number(),
+  fingerprintKey: z.string(),
+  infraErrorRate: z.number().nullable(),
+  perSuite: z.array(EvalSuiteScoreSchema),
+  alerts: z.array(EvalSuiteAlertSchema),
+});
+
+/** `run` is null for an unknown run id or when `evals.db` does not exist. */
+export const EvalSuiteGetRunOutputSchema = z.object({ run: EvalSuiteRunSchema.nullable() });
+export type EvalSuiteGetRunOutput = z.infer<typeof EvalSuiteGetRunOutputSchema>;
+
+export const EvalSuiteCompareInputSchema = z.object({
+  runA: z.string().min(1),
+  runB: z.string().min(1),
+});
+
+/** `compareRuns`: run B − run A over the shared tasks (flaky and retired left out, D11). */
+export const EvalSuiteComparisonSchema = z.object({
+  suiteId: z.string(),
+  paired: z.object({
+    tasks: z.number(),
+    delta: z.number(),
+    ci95: Ci95,
+    before: z.number(),
+    now: z.number(),
+  }),
+  changed: z.array(z.string()),
+});
+export type EvalSuiteComparison = z.infer<typeof EvalSuiteComparisonSchema>;
+
+/**
+ * `ethos eval compare <runA> <runB> --json` without the `ok`/`mode` envelope. Where the CLI exits
+ * with "No eval run", `suites` is null (an unknown run id, or no `evals.db`).
+ */
+export const EvalSuiteCompareOutputSchema = z.object({
+  runA: z.string(),
+  runB: z.string(),
+  suites: z.array(EvalSuiteComparisonSchema).nullable(),
+});
+export type EvalSuiteCompare = z.infer<typeof EvalSuiteCompareOutputSchema>;

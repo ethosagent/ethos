@@ -12,10 +12,15 @@ import { type EthosConfig, ethosDir, resolveEvalSuite } from '@ethosagent/config
 import { EthosError } from '@ethosagent/types';
 import {
   compareRuns,
+  type EvalScheduledRun,
   type EvalSuiteListing,
   type EvalSuiteProgress,
-  evalsDbPath,
+  type EvalSuiteReader,
+  type EvalTrendView,
+  evalTrend,
+  latestScheduledRun,
   listEvalSuites,
+  openEvalReader,
   previewRegression,
   type RegressionPreview,
   type RunComparison,
@@ -24,14 +29,9 @@ import {
   type RunSummary,
   renderRunMarkdown,
   runEvalSuite,
-  SQLiteEvalStore,
 } from '@ethosagent/wiring';
-import { z } from 'zod';
 import { buildVersionInfo } from '../version-info';
 import { getStorage } from '../wiring';
-
-type EvalRunRow = NonNullable<ReturnType<SQLiteEvalStore['run']>>;
-type AlertRow = ReturnType<SQLiteEvalStore['alerts']>[number];
 
 /** The `--sample` draw's seed: fixed, so two CLI runs with the same N draw the same tasks. */
 export const CLI_SAMPLE_SEED = 'ethos-eval-cli-v1';
@@ -40,17 +40,8 @@ export const CLI_SAMPLE_SEED = 'ethos-eval-cli-v1';
 const LOCAL_CONCURRENCY = 4;
 const DEFAULT_TREND_RUNS = 10;
 
-/** The reads these commands make; `SQLiteEvalStore` satisfies it. Never a writer. */
-export interface EvalCliReader {
-  run: SQLiteEvalStore['run'];
-  attempts: SQLiteEvalStore['attempts'];
-  recentRuns: SQLiteEvalStore['recentRuns'];
-  latestRun: SQLiteEvalStore['latestRun'];
-  taskStatus: SQLiteEvalStore['taskStatus'];
-  alerts: SQLiteEvalStore['alerts'];
-  latestAlert: SQLiteEvalStore['latestAlert'];
-  close(): void;
-}
+/** The reads these commands make (wiring's `EvalSuiteReader`, shared with the web RPCs). Never a writer. */
+export type EvalCliReader = EvalSuiteReader;
 
 export interface EvalSuiteCliDeps {
   runEvalSuite(
@@ -67,11 +58,8 @@ export interface EvalSuiteCliDeps {
   now(): number;
 }
 
-async function openDefaultReader(): Promise<EvalCliReader | null> {
-  const path = evalsDbPath(ethosDir());
-  // Opening SQLiteEvalStore creates the directory and the file; a read must not.
-  if (!(await getStorage().exists(path))) return null;
-  return new SQLiteEvalStore(path);
+function openDefaultReader(): Promise<EvalCliReader | null> {
+  return openEvalReader(ethosDir(), getStorage());
 }
 
 export const defaultEvalSuiteCliDeps: EvalSuiteCliDeps = {
@@ -113,53 +101,6 @@ function ageText(ms: number): string {
 
 function usage(cause: string, action: string): EthosError {
   return new EthosError({ code: 'INVALID_INPUT', cause, action });
-}
-
-// ---------------------------------------------------------------------------
-// summary_json → headline score (zod, never `as`)
-// ---------------------------------------------------------------------------
-
-const HeadlineSchema = z.object({
-  suiteId: z.string(),
-  split: z.string(),
-  status: z.string(),
-  tasks: z.number(),
-  pass1: z.number(),
-  ci95: z.tuple([z.number(), z.number()]),
-  flakyTasks: z.number().optional(),
-});
-const SummarySchema = z.object({ perSuite: z.array(z.unknown()) });
-
-type Headline = z.infer<typeof HeadlineSchema>;
-
-/** The suite's combined (`split: all`) score from a run's `summary_json`, else its first; null when unreadable. */
-function headlineOf(row: EvalRunRow, suiteId: string): Headline | null {
-  if (row.summaryJson === undefined) return null;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(row.summaryJson);
-  } catch {
-    return null;
-  }
-  const summary = SummarySchema.safeParse(raw);
-  if (!summary.success) return null;
-  const own: Headline[] = [];
-  for (const entry of summary.data.perSuite) {
-    const parsed = HeadlineSchema.safeParse(entry);
-    if (parsed.success && parsed.data.suiteId === suiteId) own.push(parsed.data);
-  }
-  return own.find((s) => s.split === 'all') ?? own[0] ?? null;
-}
-
-const AlertChangeSchema = z.object({ changed: z.array(z.string()) });
-
-function changedOf(alert: AlertRow): string[] {
-  try {
-    const parsed = AlertChangeSchema.safeParse(JSON.parse(alert.changedJson));
-    return parsed.success ? parsed.data.changed : [];
-  } catch {
-    return [];
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -422,19 +363,6 @@ async function suiteList(
 
 const TREND_USAGE = 'Usage: ethos eval trend <suite> [--last N] [--json]';
 
-function alertJson(a: AlertRow) {
-  return {
-    alertId: a.alertId,
-    runId: a.runId,
-    baselineRunId: a.baselineRunId,
-    severity: a.severity,
-    delta: a.delta,
-    ci95: [a.ciLow, a.ciHigh],
-    changed: changedOf(a),
-    createdAt: a.createdAt,
-  };
-}
-
 async function trend(
   args: readonly string[],
   json: boolean,
@@ -459,40 +387,21 @@ async function trend(
   if (suiteId === undefined) throw usage('ethos eval trend requires a suite id', TREND_USAGE);
 
   const reader = await deps.openReader();
-  let rows: EvalRunRow[] = [];
-  let latestAlert: AlertRow | null = null;
+  let view: EvalTrendView = {
+    suiteId,
+    runs: [],
+    latestAlert: null,
+    taskCounts: { flaky: 0, saturated: 0, retired: 0 },
+  };
   try {
-    if (reader !== null) {
-      rows = reader.recentRuns(suiteId, { status: 'valid', limit: last });
-      latestAlert = reader.latestAlert(suiteId);
-    }
+    // The same view `evalSuite.trend` serves (plan 02 G1), so both show the same numbers.
+    if (reader !== null) view = evalTrend(reader, suiteId, last);
   } finally {
     reader?.close();
   }
-  const runs = rows.map((row) => {
-    const h = headlineOf(row, suiteId);
-    return {
-      runId: row.runId,
-      trigger: row.trigger,
-      startedAt: row.startedAt,
-      status: row.status,
-      pass1: h?.pass1 ?? null,
-      ci95: h?.ci95 ?? null,
-      tasks: h?.tasks ?? null,
-      flakyTasks: h?.flakyTasks ?? 0,
-      fingerprintKey: row.suiteFingerprintKey ?? row.fingerprintKey,
-    };
-  });
+  const { runs, latestAlert } = view;
   if (json) {
-    deps.write(
-      `${JSON.stringify({
-        ok: true,
-        mode: 'trend',
-        suiteId,
-        runs,
-        latestAlert: latestAlert === null ? null : alertJson(latestAlert),
-      })}\n`,
-    );
+    deps.write(`${JSON.stringify({ ok: true, mode: 'trend', ...view })}\n`);
     return 0;
   }
   if (runs.length === 0) {
@@ -503,10 +412,15 @@ async function trend(
     `${suiteId}: last ${runs.length} valid run${runs.length === 1 ? '' : 's'}, newest first`,
   ];
   runs.forEach((r, i) => {
-    // D13: mark the run whose suite fingerprint differs from the run before it.
+    // D13: mark the run whose suite fingerprint differs from the run before it, naming the
+    // fields the web trend's marker tooltip names (`changed`, from the shared view).
     const older = runs[i + 1];
     const marker =
-      older !== undefined && older.fingerprintKey !== r.fingerprintKey ? '  * config changed' : '';
+      r.changed.length > 0
+        ? `  * changed: ${r.changed.join(', ')}`
+        : older !== undefined && older.fingerprintKey !== r.fingerprintKey
+          ? '  * config changed'
+          : '';
     lines.push(
       `  ${new Date(r.startedAt).toISOString().slice(0, 16).replace('T', ' ')}  ${r.runId}  ${r.trigger.padEnd(7)}  ` +
         `${r.pass1 === null ? '?' : pct(r.pass1)}  ${r.ci95 === null ? '' : `(95% CI ${ciText(r.ci95)})`}  ` +
@@ -636,37 +550,28 @@ export async function evalStatusFacet(
   if (reader === null) return null;
   try {
     // U18: the headline is a scheduled run; ad hoc cli/api runs show only in `eval trend`.
-    let best: { row: EvalRunRow; suiteId: string; h: Headline } | null = null;
+    let best: EvalScheduledRun | null = null;
     for (const suiteId of resolveEvalSuite(config).suites) {
-      for (const trigger of ['nightly', 'weekly'] as const) {
-        const row = reader.latestRun(suiteId, { status: 'valid', trigger });
-        const h = row === null ? null : headlineOf(row, suiteId);
-        if (row === null || h === null) continue;
-        if (best === null || row.startedAt > best.row.startedAt) best = { row, suiteId, h };
-      }
+      const run = latestScheduledRun(reader, suiteId);
+      if (run !== null && (best === null || run.startedAt > best.startedAt)) best = run;
     }
     if (best === null) return null;
-    const { row, suiteId, h } = best;
-    const raised = reader
-      .alerts(row.runId)
-      .filter((a) => a.suiteId === suiteId)
-      .at(-1);
     return {
-      suiteId,
-      runId: row.runId,
-      trigger: row.trigger,
-      pass1: h.pass1,
-      ci95: h.ci95,
-      startedAt: row.startedAt,
-      ageMs: deps.now() - row.startedAt,
+      suiteId: best.suiteId,
+      runId: best.runId,
+      trigger: best.trigger,
+      pass1: best.pass1,
+      ci95: best.ci95,
+      startedAt: best.startedAt,
+      ageMs: deps.now() - best.startedAt,
       alert:
-        raised === undefined
+        best.alert === null
           ? null
           : {
-              severity: raised.severity,
-              delta: raised.delta,
-              runId: raised.runId,
-              baselineRunId: raised.baselineRunId,
+              severity: best.alert.severity,
+              delta: best.alert.delta,
+              runId: best.alert.runId,
+              baselineRunId: best.alert.baselineRunId,
             },
     };
   } finally {

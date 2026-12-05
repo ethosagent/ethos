@@ -334,6 +334,7 @@ export class SQLiteEvalStore implements EvalScoreReader {
     existingAttempts: Stmt;
     trendStats: Stmt;
     taskStatus: Stmt;
+    taskStatusesForSuite: Stmt;
     latestRunCandidates: Stmt;
     upsertTaskStatus: Stmt;
     insertAlertIgnore: Stmt;
@@ -416,6 +417,12 @@ export class SQLiteEvalStore implements EvalScoreReader {
          WHERE run_id = ? AND suite_id = ? AND outcome != 'infra_error'`,
       ),
       taskStatus: this.db.prepare('SELECT * FROM eval_task_status WHERE task_id = ?'),
+      // task_id is the primary key, so ordering on it alone is total (no rowid tie-break needed).
+      taskStatusesForSuite: this.db.prepare(`
+        SELECT s.* FROM eval_task_status s
+        WHERE EXISTS (SELECT 1 FROM eval_attempts a WHERE a.task_id = s.task_id AND a.suite_id = ?)
+        ORDER BY s.task_id ASC
+      `),
       upsertTaskStatus: this.db.prepare(`
         INSERT INTO eval_task_status (task_id, status, reason, since, updated_at)
         VALUES (?, ?, ?, ?, ?)
@@ -622,6 +629,19 @@ export class SQLiteEvalStore implements EvalScoreReader {
   taskStatus(taskId: string): TaskStatusRow | null {
     const parsed = parseTaskStatusRow(this.stmts.taskStatus.get(taskId));
     return parsed ? toTaskStatus(parsed) : null;
+  }
+
+  /**
+   * The status rows of every task `suiteId` has an attempt for, by task id
+   * (plan 02 G1: the suite's flaky / saturated / retired counts). Read only.
+   */
+  taskStatusesForSuite(suiteId: string): TaskStatusRow[] {
+    const out: TaskStatusRow[] = [];
+    for (const raw of this.stmts.taskStatusesForSuite.all(suiteId)) {
+      const parsed = parseTaskStatusRow(raw);
+      if (parsed) out.push(toTaskStatus(parsed));
+    }
+    return out;
   }
 
   /**

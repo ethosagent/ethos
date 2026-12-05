@@ -1,0 +1,84 @@
+/* Lab → Eval → Suites (plan 02 Task G1). Tokens only (DESIGN.md); no Card primitive, no coloured
+   left border, no motion beyond colour. An alert is a tag with an icon and a word, never colour
+   alone. Numbers are Geist Mono with tabular figures. */
+.eval-suites {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.eval-suite-loading {
+  display: grid;
+  place-items: center;
+  height: 200px;
+}
+.eval-suite-mono {
+  font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.eval-suite-dim {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.eval-suite-label {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.eval-suites .ant-table-row {
+  cursor: pointer;
+}
+.eval-suite-row-selected > td {
+  background: var(--bg-overlay);
+}
+.eval-suite-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+.eval-suite-detail-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.eval-suite-detail-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+.eval-suite-actions {
+  margin-left: auto;
+}
+.eval-suite-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.eval-suite-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.eval-suite-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.eval-suite-compare-pickers {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.eval-suite-compare-pickers .ant-select {
+  min-width: 280px;
+}
+.eval-suite-compare-result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

@@ -1,0 +1,884 @@
+{
+  "evalSuite.compare": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "runA": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runB": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "runA",
+        "runB"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "runA": {
+          "type": "string"
+        },
+        "runB": {
+          "type": "string"
+        },
+        "suites": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "changed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "paired": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "before": {
+                        "type": "number"
+                      },
+                      "ci95": {
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "delta": {
+                        "type": "number"
+                      },
+                      "now": {
+                        "type": "number"
+                      },
+                      "tasks": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "tasks",
+                      "delta",
+                      "ci95",
+                      "before",
+                      "now"
+                    ],
+                    "type": "object"
+                  },
+                  "suiteId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "suiteId",
+                  "paired",
+                  "changed"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "runA",
+        "runB",
+        "suites"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.getRun": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "runId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "alerts": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "alertId": {
+                        "type": "string"
+                      },
+                      "baselineRunId": {
+                        "type": "string"
+                      },
+                      "changed": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "ci95": {
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "createdAt": {
+                        "type": "number"
+                      },
+                      "delta": {
+                        "type": "number"
+                      },
+                      "runId": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "enum": [
+                          "soft",
+                          "hard"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "alertId",
+                      "runId",
+                      "baselineRunId",
+                      "severity",
+                      "delta",
+                      "ci95",
+                      "changed",
+                      "createdAt"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "budgetUsd": {
+                  "type": "number"
+                },
+                "fingerprintKey": {
+                  "type": "string"
+                },
+                "finishedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "infraErrorRate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "perSuite": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "attempts": {
+                        "type": "number"
+                      },
+                      "ci95": {
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "costMedianUsd": {
+                        "type": "number"
+                      },
+                      "costPerPassUsd": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "coverage": {
+                        "type": "number"
+                      },
+                      "flakyTasks": {
+                        "type": "number"
+                      },
+                      "infraErrorRate": {
+                        "type": "number"
+                      },
+                      "latencyP50Ms": {
+                        "type": "number"
+                      },
+                      "latencyP90Ms": {
+                        "type": "number"
+                      },
+                      "pass1": {
+                        "type": "number"
+                      },
+                      "split": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "suiteId": {
+                        "type": "string"
+                      },
+                      "tasks": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "suiteId",
+                      "split",
+                      "status",
+                      "tasks",
+                      "pass1",
+                      "ci95"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "plannedAttempts": {
+                  "type": "number"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "spentUsd": {
+                  "type": "number"
+                },
+                "startedAt": {
+                  "type": "number"
+                },
+                "status": {
+                  "enum": [
+                    "running",
+                    "completed",
+                    "budget_stopped",
+                    "invalid",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "trigger": {
+                  "enum": [
+                    "cli",
+                    "nightly",
+                    "weekly",
+                    "api"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "runId",
+                "trigger",
+                "status",
+                "startedAt",
+                "finishedAt",
+                "budgetUsd",
+                "spentUsd",
+                "plannedAttempts",
+                "fingerprintKey",
+                "infraErrorRate",
+                "perSuite",
+                "alerts"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.list": {
+    "input": null,
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "suites": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "latest": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "ageMs": {
+                        "type": "number"
+                      },
+                      "alert": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "alertId": {
+                                "type": "string"
+                              },
+                              "baselineRunId": {
+                                "type": "string"
+                              },
+                              "changed": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "ci95": {
+                                "prefixItems": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "number"
+                                  }
+                                ],
+                                "type": "array"
+                              },
+                              "createdAt": {
+                                "type": "number"
+                              },
+                              "delta": {
+                                "type": "number"
+                              },
+                              "runId": {
+                                "type": "string"
+                              },
+                              "severity": {
+                                "enum": [
+                                  "soft",
+                                  "hard"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "alertId",
+                              "runId",
+                              "baselineRunId",
+                              "severity",
+                              "delta",
+                              "ci95",
+                              "changed",
+                              "createdAt"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "ci95": {
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "flakyTasks": {
+                        "type": "number"
+                      },
+                      "pass1": {
+                        "type": "number"
+                      },
+                      "runId": {
+                        "type": "string"
+                      },
+                      "startedAt": {
+                        "type": "number"
+                      },
+                      "tasks": {
+                        "type": "number"
+                      },
+                      "trigger": {
+                        "enum": [
+                          "cli",
+                          "nightly",
+                          "weekly",
+                          "api"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "runId",
+                      "trigger",
+                      "startedAt",
+                      "ageMs",
+                      "pass1",
+                      "ci95",
+                      "tasks",
+                      "flakyTasks",
+                      "alert"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "loadError": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "personality": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "personalityInstalled": {
+                "type": "boolean"
+              },
+              "source": {
+                "enum": [
+                  "builtin",
+                  "user"
+                ],
+                "type": "string"
+              },
+              "suiteId": {
+                "type": "string"
+              },
+              "taskCounts": {
+                "additionalProperties": false,
+                "properties": {
+                  "flaky": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "retired": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "saturated": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "flaky",
+                  "saturated",
+                  "retired"
+                ],
+                "type": "object"
+              },
+              "tasks": {
+                "additionalProperties": false,
+                "properties": {
+                  "heldout": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "train": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "train",
+                  "heldout"
+                ],
+                "type": "object"
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "suiteId",
+              "source",
+              "personality",
+              "version",
+              "tasks",
+              "personalityInstalled",
+              "loadError",
+              "latest",
+              "taskCounts"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "suites"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.trend": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "last": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "suiteId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "suiteId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "latestAlert": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "alertId": {
+                  "type": "string"
+                },
+                "baselineRunId": {
+                  "type": "string"
+                },
+                "changed": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "ci95": {
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "createdAt": {
+                  "type": "number"
+                },
+                "delta": {
+                  "type": "number"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "severity": {
+                  "enum": [
+                    "soft",
+                    "hard"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "alertId",
+                "runId",
+                "baselineRunId",
+                "severity",
+                "delta",
+                "ci95",
+                "changed",
+                "createdAt"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "alert": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "alertId": {
+                        "type": "string"
+                      },
+                      "baselineRunId": {
+                        "type": "string"
+                      },
+                      "changed": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "ci95": {
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "createdAt": {
+                        "type": "number"
+                      },
+                      "delta": {
+                        "type": "number"
+                      },
+                      "runId": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "enum": [
+                          "soft",
+                          "hard"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "alertId",
+                      "runId",
+                      "baselineRunId",
+                      "severity",
+                      "delta",
+                      "ci95",
+                      "changed",
+                      "createdAt"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "changed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "ci95": {
+                "anyOf": [
+                  {
+                    "prefixItems": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fingerprintKey": {
+                "type": "string"
+              },
+              "flakyTasks": {
+                "type": "number"
+              },
+              "pass1": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "runId": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "number"
+              },
+              "status": {
+                "enum": [
+                  "running",
+                  "completed",
+                  "budget_stopped",
+                  "invalid",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "tasks": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "trigger": {
+                "enum": [
+                  "cli",
+                  "nightly",
+                  "weekly",
+                  "api"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "runId",
+              "trigger",
+              "startedAt",
+              "status",
+              "pass1",
+              "ci95",
+              "tasks",
+              "flakyTasks",
+              "fingerprintKey",
+              "changed",
+              "alert"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "suiteId": {
+          "type": "string"
+        },
+        "taskCounts": {
+          "additionalProperties": false,
+          "properties": {
+            "flaky": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "retired": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "saturated": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "flaky",
+            "saturated",
+            "retired"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "suiteId",
+        "runs",
+        "latestAlert",
+        "taskCounts"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  }
+}
