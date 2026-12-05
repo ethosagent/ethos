@@ -44,7 +44,9 @@ export {
   type DiagnoseRuntimeDeps,
   type DockerSandboxReport,
   diagnoseRuntime,
+  type PreflightFinding,
   type RuntimeDiagnosis,
   type RuntimeDiagnosisCheck,
   type RuntimeExecutionContext,
+  runtimePreflight,
 } from './runtime-diagnostics';

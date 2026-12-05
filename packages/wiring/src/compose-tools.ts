@@ -153,7 +153,7 @@ import {
   hasExecTool,
   resolveExecutionPosture,
 } from './resolve-execution-posture';
-import { diagnoseRuntime } from './runtime-diagnostics';
+import { type DiagnoseRuntimeDeps, diagnoseRuntime } from './runtime-diagnostics';
 import { createSandboxInspectPort } from './sandbox-inspect';
 import { sandboxNoteInjector } from './sandbox-prompt-note';
 import { sandboxRouteBackend } from './sandbox-workload-router';
@@ -681,6 +681,8 @@ export interface ComposeToolsResult {
   executionPostureFor: ExecutionRouting['resolvePosture'];
   /** `routing.exec` and the tools built on it; `.route` is what goal acceptance checks run on (S1). */
   execRouted: ExecRouted;
+  /** The probes + resolution `diagnose` runs on; surfaced as `CreateAgentLoopResult.runtimeDiagnosisDeps`. */
+  runtimeDiagnosisDeps: DiagnoseRuntimeDeps;
 }
 
 /**
@@ -2286,15 +2288,17 @@ export async function composeAllTools(
   // one whose commands just failed, and it is `alwaysInclude`. Read-only; the checks are
   // `diagnoseRuntime` over the same `resolveTurn` the exec tools use. Pinned by
   // __tests__/diagnose-wiring.test.ts.
+  // The same deps back `runtimePreflight` (serve startup) and `execution.health` (the web strip),
+  // via `CreateAgentLoopResult.runtimeDiagnosisDeps`: one set of checks, no copy.
+  const runtimeDiagnosisDeps: DiagnoseRuntimeDeps = {
+    resolveTurn: (id) => routing.resolveTurn(id),
+    dockerImage: config.execution?.docker?.image,
+    probeDockerInfo,
+    inspectImage: inspectDockerImage,
+  };
   tools.register(
     buildDiagnoseTool({
-      diagnose: (personalityId) =>
-        diagnoseRuntime(personalityId, {
-          resolveTurn: (id) => routing.resolveTurn(id),
-          dockerImage: config.execution?.docker?.image,
-          probeDockerInfo,
-          inspectImage: inspectDockerImage,
-        }),
+      diagnose: (personalityId) => diagnoseRuntime(personalityId, runtimeDiagnosisDeps),
     }),
   );
 
@@ -2353,6 +2357,7 @@ export async function composeAllTools(
     ...(worlds ? { worlds } : {}),
     executionPostureFor: routing.resolvePosture,
     execRouted,
+    runtimeDiagnosisDeps,
     ...(desktop
       ? { runImageWindow: desktop.runImageWindow, desktopViews: desktop.viewRegistry }
       : {}),

@@ -1690,6 +1690,11 @@ export interface CreateAgentLoopResult extends InitiativeResult {
   /** The exec route a personality's terminal/code tools resolve in THIS build, and exactly those
    *  tools; sandbox evaluation gates both (`applySandboxEval`, variant-sandbox.ts). */
   execRouted: ExecRouted;
+  /**
+   * What `diagnose` runs on: this build's `resolveTurn` and docker probes. `ethos serve` feeds it to
+   * `runtimePreflight` at startup and to `execution.health`, so every surface runs the same checks.
+   */
+  runtimeDiagnosisDeps: import('./runtime-diagnostics').DiagnoseRuntimeDeps;
   /** The McpManager instance from tool composition. Pass to createWebApi so
    *  re-auth via the web UI hits the live manager and updates the tool registry. */
   mcpManager: McpManager;

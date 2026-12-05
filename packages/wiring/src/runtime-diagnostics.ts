@@ -363,3 +363,81 @@ function describeNonDocker(p: ExecutionPosture): string {
       return 'This personality has no execution backend.';
   }
 }
+
+// ---------------------------------------------------------------------------
+// runtimePreflight — every personality, for `ethos serve` startup (plan §4.9)
+// ---------------------------------------------------------------------------
+
+export interface PreflightFinding {
+  personalityId: string;
+  check: RuntimeDiagnosisCheck;
+}
+
+/** Personalities diagnosed at once; the docker probes are memoised below. */
+const PREFLIGHT_CONCURRENCY = 4;
+
+/**
+ * `diagnoseRuntime` over `personalityIds`, keeping only the `warn` / `error` checks. It never
+ * throws: a personality whose diagnosis throws, or whose probe throws (Docker absent), becomes an
+ * `error` finding for it (pinned by __tests__/runtime-preflight.test.ts, "never throws").
+ *
+ * What it resolves: for each id, `diagnoseRuntime` calls `deps.resolveTurn`, the exec routing's own
+ * resolution, which builds that personality's execution backend (docker: the backend and its
+ * mounts; ssh/sandbox: their backends too). The caller therefore passes only the ids it wants
+ * resolved; `ethos serve` passes the docker-posture ones (serve-preflight.ts). It pulls and fixes
+ * nothing because `DiagnoseRuntimeDeps` carries no such capability (D8); `docker info` and
+ * `docker image inspect` are its only spawns. They answer the same for every personality, so each
+ * runs at most once per call (runtime-preflight.test.ts, "probes docker once"), and each carries
+ * its own 10 s timeout (execution-docker), which bounds the run.
+ */
+export async function runtimePreflight(
+  personalityIds: readonly string[],
+  deps: DiagnoseRuntimeDeps,
+): Promise<PreflightFinding[]> {
+  let info: ReturnType<DiagnoseRuntimeDeps['probeDockerInfo']> | undefined;
+  const images = new Map<string, Promise<ImagePresence>>();
+  const shared: DiagnoseRuntimeDeps = {
+    ...deps,
+    probeDockerInfo: () => {
+      info ??= deps.probeDockerInfo();
+      return info;
+    },
+    inspectImage: (ref) => {
+      let p = images.get(ref);
+      if (!p) {
+        p = deps.inspectImage(ref);
+        images.set(ref, p);
+      }
+      return p;
+    },
+  };
+  const results: PreflightFinding[][] = new Array(personalityIds.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < personalityIds.length) {
+      const i = next++;
+      const personalityId = personalityIds[i] as string;
+      try {
+        const { checks } = await diagnoseRuntime(personalityId, shared);
+        results[i] = checks
+          .filter((c) => c.status !== 'ok')
+          .map((check) => ({ personalityId, check }));
+      } catch (err) {
+        results[i] = [
+          {
+            personalityId,
+            check: {
+              id: 'preflight',
+              status: 'error',
+              message: `The runtime check failed: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          },
+        ];
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(PREFLIGHT_CONCURRENCY, personalityIds.length) }, worker),
+  );
+  return results.flat();
+}

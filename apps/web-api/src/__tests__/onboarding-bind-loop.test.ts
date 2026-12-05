@@ -463,6 +463,28 @@ describe('bindAgentLoop — the rest of the loop-derived surfaces', () => {
     await created.dispose();
   });
 
+  it('execution.health serves the bound diagnosis and stops when the loop is released', async () => {
+    const created = build({
+      personalities: makeStubPersonalityRegistry([{ id: 'operator', name: 'Operator' } as never]),
+    });
+    const call = await rpcCaller(created.app);
+    type Health = { json: { checks: Array<{ id: string }> } };
+    const health = async () =>
+      (await (await call('execution/health', { personalityId: 'operator' })).json()) as Health;
+    expect((await health()).json.checks).toEqual([]);
+
+    const release = created.bindAgentLoop(realLoop(session).loop, {
+      runtimeDiagnosis: async () => ({
+        checks: [{ id: 'image-pulled', status: 'error', message: 'missing' }],
+      }),
+    });
+    expect((await health()).json.checks.map((c) => c.id)).toEqual(['image-pulled']);
+
+    await release();
+    expect((await health()).json.checks).toEqual([]);
+    await created.dispose();
+  });
+
   it('personality renderers come from the bound skills injector', async () => {
     const created = build({
       personalities: makeStubPersonalityRegistry([{ id: 'operator', name: 'Operator' } as never]),

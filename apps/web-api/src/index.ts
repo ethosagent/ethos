@@ -492,6 +492,18 @@ export interface CreateWebApiOptions {
    * which is the honest answer for a process that cannot reach one.
    */
   executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
+  /**
+   * `diagnoseRuntime` over the loop's `runtimeDiagnosisDeps` — backs `execution.health` (the chat
+   * runtime-health strip). Omitted -> the RPC answers no checks.
+   */
+  runtimeDiagnosis?: (personalityId: string) => Promise<{
+    checks: ReadonlyArray<{
+      id: string;
+      status: 'ok' | 'warn' | 'error';
+      message: string;
+      remedy?: import('@ethosagent/web-contracts').ExecutionHealthCheck['remedy'];
+    }>;
+  }>;
   /** The loop's live `SandboxRuntime`, borrowed, never disposed here (services/sandbox-runtime.ts). */
   sandbox?: SandboxRuntime;
   /** Plugin loader for resolving plugin data-source paths (dashboard SQL queries). */
@@ -825,6 +837,15 @@ export interface CreateWebApiResult {
       mcpManager?: import('@ethosagent/tools-mcp').McpManager;
       /** The loop's execution-backend registry — what Settings › Execution probes. */
       executionBackends?: import('@ethosagent/types').ExecutionBackendRegistry;
+      /** `CreateWebApiOptions.runtimeDiagnosis` over the booted loop. */
+      runtimeDiagnosis?: (personalityId: string) => Promise<{
+        checks: ReadonlyArray<{
+          id: string;
+          status: 'ok' | 'warn' | 'error';
+          message: string;
+          remedy?: import('@ethosagent/web-contracts').ExecutionHealthCheck['remedy'];
+        }>;
+      }>;
       /** The loop's live sandbox runtime, borrowed (`CreateWebApiOptions.sandbox`). */
       sandbox?: SandboxRuntime;
       /** The loop's skills injector — backs `personalities.renderers`. */
@@ -1314,6 +1335,9 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     personalities: opts.personalities,
     get executionBackends() {
       return bound.executionBackends ?? opts.executionBackends;
+    },
+    get runtimeDiagnosis() {
+      return bound.runtimeDiagnosis ?? opts.runtimeDiagnosis;
     },
     ...sandboxes.catalogOptions,
   });
@@ -2307,6 +2331,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         if (extras.describeRemedyFix) describeRemedyFix = extras.describeRemedyFix;
         if (extras.mcpManager) bound.mcpManager = extras.mcpManager;
         if (extras.executionBackends) bound.executionBackends = extras.executionBackends;
+        if (extras.runtimeDiagnosis) bound.runtimeDiagnosis = extras.runtimeDiagnosis;
         if (extras.sandbox) bound.sandbox = extras.sandbox;
         if (extras.skillsInjector) bound.skillsInjector = extras.skillsInjector;
         if (extras.refreshPersonalities) bound.refreshPersonalities = extras.refreshPersonalities;
@@ -2314,6 +2339,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         releases.push('bound loop surfaces', () => {
           bound.mcpManager = undefined;
           bound.executionBackends = undefined;
+          bound.runtimeDiagnosis = undefined;
           bound.sandbox = undefined;
           bound.skillsInjector = undefined;
           bound.refreshPersonalities = undefined;

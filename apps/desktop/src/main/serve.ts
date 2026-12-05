@@ -19,6 +19,7 @@ import {
   createLLM,
   createSessionStore,
   describeRemedyFix,
+  diagnoseRuntime,
   IdentityMap,
   SqliteShareLinkStore,
   shareLinksDbPath,
@@ -460,6 +461,7 @@ async function bootRuntime(port: number, rt: DesktopRuntime): Promise<number> {
     refreshPersonalities,
     skillsInjector,
     executionBackends,
+    runtimeDiagnosisDeps,
     sandbox,
     onMemoryCaptured,
     runCallCapture,
@@ -570,6 +572,9 @@ async function bootRuntime(port: number, rt: DesktopRuntime): Promise<number> {
     // the object remote commands run on. Same seam `ethos serve`/`ethos boot`
     // pass; the desktop is the third in-process web-API host.
     executionBackends,
+    // `execution.health`. Desktop runs `disableDocker`, so its docker personalities refuse with no
+    // remedy and the service drops them: the strip stays hidden rather than nagging about a choice.
+    runtimeDiagnosis: (id) => diagnoseRuntime(id, runtimeDiagnosisDeps),
     // The loop's live sandbox runtime, borrowed by web-api (never a second composeSandbox).
     sandbox,
     chatDefaults: { model, provider },

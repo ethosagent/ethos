@@ -1,4 +1,4 @@
-import type { ClarifyRequestEvent } from '@ethosagent/web-contracts';
+import type { ClarifyRequestEvent, SseEvent } from '@ethosagent/web-contracts';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { type AttachmentPreview, toMessageAttachment } from '../lib/attachments';
 import {
@@ -47,6 +47,8 @@ export interface UseChatOptions {
    * clear their stored id and reset routing so the user gets a fresh chat.
    */
   onSessionNotFound?: (sessionId: string) => void;
+  /** Every SSE event, after it is dispatched. Page code uses it for side effects (e.g. refetching runtime health). */
+  onStreamEvent?: (event: SseEvent) => void;
   /**
    * The current session's string key. When a `cron.fired` SSE event arrives
    * with a matching sessionKey, the newest page of history is fetched again and
@@ -227,6 +229,8 @@ export function useChat(opts: UseChatOptions): UseChatResult {
   // Callback props are read through a ref, updated every render, so a caller
   // passing an inline function (Chat.tsx does) never restarts the history
   // load — that effect re-runs only when the session changes.
+  const onStreamEventRef = useRef(opts.onStreamEvent);
+  onStreamEventRef.current = opts.onStreamEvent;
   const onSessionNotFoundRef = useRef(opts.onSessionNotFound);
   onSessionNotFoundRef.current = opts.onSessionNotFound;
   // The latest reducer state, for the cron merge's contiguity check.
@@ -426,6 +430,7 @@ export function useChat(opts: UseChatOptions): UseChatResult {
     const sub = subscribeToSession(currentSessionId, {
       onEvent: (event) => {
         dispatch({ kind: 'event', event });
+        onStreamEventRef.current?.(event);
         // When a cron job that ran in this session fires, merge the newest
         // page so the cron turn appears inline in the chat.
         if (

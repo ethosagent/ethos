@@ -27,6 +27,8 @@ function schemaOf(procedure: unknown, field: 'inputSchema' | 'outputSchema'): z.
 }
 
 const probeOut = schemaOf(contract.execution.probeSsh, 'outputSchema');
+const healthIn = schemaOf(contract.execution.health, 'inputSchema');
+const healthOut = schemaOf(contract.execution.health, 'outputSchema');
 const sheetOut = schemaOf(contract.personalities.characterSheet, 'outputSchema');
 
 describe('execution.probeSsh', () => {
@@ -195,5 +197,58 @@ describe('the not-routed sandbox hint survives the wire', () => {
       markdown: '',
       posture: docker,
     });
+  });
+});
+
+// plan actionable-failures §4.9: `execution.health` — the failing runtime checks of one personality,
+// each with its remedy. The strip copies `remedy.command`, so a stripped key is a silent loss.
+describe('execution.health', () => {
+  const value = {
+    checks: [
+      {
+        id: 'image-pulled',
+        status: 'error',
+        message: 'The image is not in the local Docker cache: img@sha256:0',
+        remedy: {
+          id: 'DOCKER_IMAGE_NOT_PULLED',
+          summary: 'Pull the pinned image on the host.',
+          command: 'docker pull img@sha256:0',
+          where: 'host',
+          safeToAutoApply: true,
+        },
+      },
+      { id: 'image-pulled', status: 'warn', message: 'Could not tell.' },
+    ],
+  };
+
+  it('takes a personalityId and refuses an empty one', () => {
+    expect(healthIn.parse({ personalityId: 'swing-trader' })).toEqual({
+      personalityId: 'swing-trader',
+    });
+    expect(() => healthIn.parse({ personalityId: '' })).toThrow();
+    expect(() => healthIn.parse({})).toThrow();
+  });
+
+  it('round-trips every check field, remedy included', () => {
+    expect(healthOut.parse(value)).toEqual(value);
+    expect(healthOut.parse({ checks: [] })).toEqual({ checks: [] });
+  });
+
+  it('refuses an ok check and an unknown remedy location: the strip never shows green rows', () => {
+    expect(() =>
+      healthOut.parse({ checks: [{ id: 'x', status: 'ok', message: 'fine' }] }),
+    ).toThrow();
+    expect(() =>
+      healthOut.parse({
+        checks: [
+          {
+            id: 'x',
+            status: 'error',
+            message: 'm',
+            remedy: { id: 'X', summary: 's', where: 'sandbox', safeToAutoApply: false },
+          },
+        ],
+      }),
+    ).toThrow();
   });
 });

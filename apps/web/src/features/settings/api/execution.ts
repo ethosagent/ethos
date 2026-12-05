@@ -12,6 +12,7 @@ export const executionKeys = {
   all: () => ['execution'] as const,
   probeSsh: () => [...executionKeys.all(), 'probe-ssh'] as const,
   sandboxProviders: () => [...executionKeys.all(), 'sandbox-providers'] as const,
+  health: (personalityId: string) => [...executionKeys.all(), 'health', personalityId] as const,
 };
 
 /**
@@ -68,4 +69,40 @@ export function useInstalledPluginIds() {
     queryFn: () => rpc.plugins.list(),
     select: installedPluginIds,
   });
+}
+
+/**
+ * The failing runtime checks of one personality (`execution.health`, plan actionable-failures
+ * §4.9) behind the chat health strip. Keyed by personality, so a switch refetches. Each call runs
+ * `docker info` and `docker image inspect` on the host, so it is not polled: it runs on mount (the
+ * chat page remounts per personality), on window focus (coming back from a terminal where the
+ * operator just ran the copied `docker pull`), and no more than once per `staleTime`. A failed
+ * probe is no strip, never a retry loop.
+ */
+export function useRuntimeHealth(personalityId: string) {
+  return useQuery({
+    queryKey: executionKeys.health(personalityId),
+    queryFn: () => rpc.execution.health({ personalityId }),
+    staleTime: 10_000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+}
+
+/** Tools that run a command on the runtime the strip describes. */
+const EXEC_TOOL = /^(terminal|run_code|run_tests|lint|process_.+)$/;
+
+/**
+ * Whether a chat event says the runtime may have changed, so the strip refetches now instead of at
+ * the next focus: `apply_remedy` finished (the Fix just ran, ok or not), or an exec tool failed
+ * (the cause may be the thing the strip reports). Structural, so the SSE event type stays Zod's.
+ */
+export function isRuntimeHealthSignal(e: {
+  type: string;
+  toolName?: string;
+  ok?: boolean;
+}): boolean {
+  if (e.type !== 'tool_end' || e.toolName === undefined) return false;
+  if (e.toolName === 'apply_remedy') return true;
+  return e.ok === false && EXEC_TOOL.test(e.toolName);
 }
