@@ -73,8 +73,11 @@ async function send(model: string, options: CompletionOptions, messages = hello)
 
 describe('anthropicModelCapabilities', () => {
   it.each([
+    'claude-fable-5-2',
     'claude-fable-5-1',
     'claude-fable-5',
+    'claude-sonnet-5-5',
+    'claude-haiku-5-5',
     'claude-sonnet-5',
     'claude-opus-5-5',
     'claude-opus-5',
@@ -117,11 +120,21 @@ describe('anthropicModelCapabilities', () => {
     ['claude-3-7-sonnet-latest', 'budget', 'claude-3-7-sonnet'],
     ['anthropic/claude-opus-4.8', 'adaptive', 'claude-opus-4-8'],
     ['anthropic/claude-opus-5.5', 'adaptive', 'claude-opus-5-5'],
+    ['anthropic/claude-sonnet-5.5', 'adaptive', 'claude-sonnet-5-5'],
     ['claude-opus-4-8[1m]', 'adaptive', 'claude-opus-4-8'],
   ])('normalizes %s', (id, mode, base) => {
     const caps = anthropicModelCapabilities(id);
     expect(caps.mode).toBe(mode);
     expect(caps.id).toBe(base);
+  });
+
+  it('Fable 5.2 and Sonnet 5.5 refuse `disabled`; Haiku 5.5 takes it (thinking page, 2026-12-05)', () => {
+    expect(anthropicModelCapabilities('claude-fable-5-2').canDisable).toBe(false);
+    expect(anthropicModelCapabilities('claude-sonnet-5-5').canDisable).toBe(false);
+    expect(anthropicModelCapabilities('claude-haiku-5-5').canDisable).toBe(true);
+    for (const id of ['claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5']) {
+      expect(anthropicModelCapabilities(id).thinksByDefault, id).toBe(true);
+    }
   });
 
   it('an older model id is never read as a newer sibling (no substring match)', () => {
@@ -132,6 +145,9 @@ describe('anthropicModelCapabilities', () => {
 
   it('sampling is refused on the current generation, allowed on 4.6 and older', () => {
     for (const id of [
+      'claude-fable-5-2',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
       'claude-fable-5',
       'claude-fable-5-1',
       'claude-opus-5',

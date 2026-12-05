@@ -18,17 +18,17 @@ import {
 } from '../model-catalog';
 import { bundledToManifest, loadCachedManifest, manifestToEntries } from '../model-catalog-loader';
 
-const BEFORE = new Date('2026-10-13T23:59:59.999Z');
-const ON = new Date('2026-10-14T00:00:00.000Z');
-const AFTER = new Date('2027-01-01T12:00:00.000Z');
+const BEFORE = new Date('2026-12-22T23:59:59.999Z');
+const ON = new Date('2026-12-23T00:00:00.000Z');
+const AFTER = new Date('2027-06-01T12:00:00.000Z');
 
 describe('catalog rows with retiresOn', () => {
   const retiring = MODEL_CATALOG.filter((m) => m.retiresOn !== undefined);
 
-  it('carries at least the Codex gpt-5.5 and OpenRouter gemini-2.5-pro rows', () => {
+  it('carries at least the Codex gpt-5.6-sol and Anthropic Opus 4.5 rows', () => {
     const ids = retiring.map((m) => `${m.providerId}/${m.modelId}`);
-    expect(ids).toContain('codex/gpt-5.5');
-    expect(ids).toContain('openrouter/google/gemini-2.5-pro');
+    expect(ids).toContain('codex/gpt-5.6-sol');
+    expect(ids).toContain('anthropic/claude-opus-4-5-20251101');
   });
 
   it('uses an ISO date and says so in the label', () => {
@@ -51,7 +51,7 @@ describe('catalog rows with retiresOn', () => {
 
 describe('isModelRetired', () => {
   it('is false before the date, true from the first instant of it (UTC)', () => {
-    const row = { retiresOn: '2026-10-14' };
+    const row = { retiresOn: '2026-12-23' };
     expect(isModelRetired(row, BEFORE)).toBe(false);
     expect(isModelRetired(row, ON)).toBe(true);
     expect(isModelRetired(row, AFTER)).toBe(true);
@@ -63,32 +63,38 @@ describe('isModelRetired', () => {
 });
 
 describe('listings hide a model once its retirement date is reached', () => {
-  it('getModelsForProvider lists codex gpt-5.5 before 2026-10-14 and not from then on', () => {
+  it('getModelsForProvider lists codex gpt-5.6-sol before 2026-12-23 and not from then on', () => {
     const ids = (now: Date) => getModelsForProvider('codex', now).map((m) => m.modelId);
-    expect(ids(BEFORE)).toContain('gpt-5.5');
-    expect(ids(ON)).not.toContain('gpt-5.5');
-    expect(ids(AFTER)).not.toContain('gpt-5.5');
-    expect(ids(AFTER)).toContain('gpt-6-sol');
+    expect(ids(BEFORE)).toContain('gpt-5.6-sol');
+    expect(ids(ON)).not.toContain('gpt-5.6-sol');
+    expect(ids(AFTER)).not.toContain('gpt-5.6-sol');
+    expect(ids(AFTER)).toContain('gpt-6.2-sol');
   });
 
   it('listedModels filters any row list the same way', () => {
-    expect(listedModels(MODEL_CATALOG, BEFORE).length).toBe(MODEL_CATALOG.length);
+    const retiringAfter = (now: Date) =>
+      MODEL_CATALOG.filter((m) => m.retiresOn !== undefined && isModelRetired(m, now)).length;
+    expect(listedModels(MODEL_CATALOG, BEFORE).length).toBe(
+      MODEL_CATALOG.length - retiringAfter(BEFORE),
+    );
     const after = listedModels(MODEL_CATALOG, AFTER);
     expect(after.some((m) => m.retiresOn !== undefined)).toBe(false);
-    expect(after.length).toBe(MODEL_CATALOG.length - 2);
+    expect(after.length).toBe(
+      MODEL_CATALOG.length - MODEL_CATALOG.filter((m) => m.retiresOn !== undefined).length,
+    );
   });
 
   it('the provider default does not move when a sibling row retires', () => {
-    expect(getDefaultModel('codex', BEFORE)?.modelId).toBe('gpt-6-sol');
-    expect(getDefaultModel('codex', AFTER)?.modelId).toBe('gpt-6-sol');
+    expect(getDefaultModel('codex', BEFORE)?.modelId).toBe('gpt-6.2-sol');
+    expect(getDefaultModel('codex', AFTER)?.modelId).toBe('gpt-6.2-sol');
   });
 });
 
 describe('a config naming a retired row still resolves', () => {
   it('lookups ignore the retirement date', () => {
-    expect(lookupContextWindow('codex', 'gpt-5.5')).toBe(1_050_000);
-    expect(lookupCatalogModel('openrouter', 'google/gemini-2.5-pro')?.contextWindow).toBe(
-      1_048_576,
+    expect(lookupContextWindow('codex', 'gpt-5.6-sol')).toBe(1_050_000);
+    expect(lookupCatalogModel('anthropic', 'claude-opus-4-5-20251101')?.contextWindow).toBe(
+      200_000,
     );
   });
 });
@@ -96,8 +102,8 @@ describe('a config naming a retired row still resolves', () => {
 describe('retiresOn through the manifest', () => {
   it('survives bundledToManifest → manifestToEntries', () => {
     const entries = manifestToEntries(bundledToManifest());
-    const gemini = entries.find((e) => e.modelId === 'google/gemini-2.5-pro');
-    expect(gemini?.retiresOn).toBe('2026-10-20');
+    const opus = entries.find((e) => e.modelId === 'claude-opus-4-5-20251101');
+    expect(opus?.retiresOn).toBe('2027-01-22');
   });
 
   it('rejects a cached manifest whose retiresOn is not an ISO date', async () => {
@@ -129,5 +135,23 @@ describe('rows whose vendor shutdown date has already passed are removed, not la
     expect(groq).not.toContain('llama-3.1-8b-instant');
     expect(groq).not.toContain('llama-3.3-70b-versatile');
     expect(groq).toContain('openai/gpt-oss-120b');
+  });
+
+  it('drops the rows whose shutdown passed before the 2026-12-05 refresh', () => {
+    const ids = MODEL_CATALOG.map((m) => `${m.providerId}/${m.modelId}`);
+    // Codex gpt-5.5 (2026-10-14), OpenRouter gemini-2.5-pro (2026-10-20),
+    // Claude Sonnet 4.5 (2026-11-30), Gemini 2.5 Pro / Flash (2026-12-01),
+    // grok-build-0.1 (2026-11-19), Together Llama 3.3 70B Turbo (2026-10-22).
+    for (const gone of [
+      'codex/gpt-5.5',
+      'openrouter/google/gemini-2.5-pro',
+      'anthropic/claude-sonnet-4-5-20250929',
+      'gemini/gemini-2.5-pro',
+      'gemini/gemini-2.5-flash',
+      'xai/grok-build-0.1',
+      'together/meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    ]) {
+      expect(ids, gone).not.toContain(gone);
+    }
   });
 });

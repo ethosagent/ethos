@@ -267,10 +267,14 @@ describe('estimateCost — whole-request tier break', () => {
 describe('findRate — current-generation rows', () => {
   const PINNED: ReadonlyArray<{ id: string; prefix: string; input: number; output: number }> = [
     // OpenAI
+    { id: 'gpt-6.2-astra', prefix: 'gpt-6.2-astra', input: 8, output: 40 },
+    { id: 'gpt-6.2-sol', prefix: 'gpt-6.2-sol', input: 2, output: 10 },
+    { id: 'gpt-6.1-sol', prefix: 'gpt-6.1-sol', input: 2, output: 10 },
+    { id: 'gpt-6.1-terra', prefix: 'gpt-6.1-terra', input: 1, output: 5 },
     { id: 'gpt-6-astra', prefix: 'gpt-6-astra', input: 10, output: 50 },
     { id: 'gpt-6-sol', prefix: 'gpt-6-sol', input: 2, output: 10 },
     { id: 'gpt-6-luna', prefix: 'gpt-6-luna', input: 0.1, output: 0.5 },
-    { id: 'gpt-5.6-sol', prefix: 'gpt-5.6-sol', input: 4, output: 20 },
+    { id: 'gpt-5.6-sol', prefix: 'gpt-5.6-sol', input: 5, output: 30 },
     { id: 'gpt-5.6-terra', prefix: 'gpt-5.6-terra', input: 2, output: 12 },
     { id: 'gpt-5.6-luna', prefix: 'gpt-5.6-luna', input: 0.2, output: 1.2 },
     { id: 'gpt-5.5', prefix: 'gpt-5.5', input: 5, output: 30 },
@@ -278,6 +282,10 @@ describe('findRate — current-generation rows', () => {
     { id: 'gpt-5.4-mini', prefix: 'gpt-5.4-mini', input: 0.75, output: 4.5 },
     { id: 'gpt-5.3-codex', prefix: 'gpt-5.3-codex', input: 1.75, output: 14 },
     // Anthropic
+    { id: 'claude-fable-5-2', prefix: 'claude-fable-5-2', input: 8, output: 40 },
+    { id: 'claude-mythos-5-2', prefix: 'claude-mythos-5-2', input: 8, output: 40 },
+    { id: 'claude-sonnet-5-5', prefix: 'claude-sonnet-5-5', input: 2, output: 10 },
+    { id: 'claude-haiku-5-5', prefix: 'claude-haiku-5-5', input: 0.1, output: 0.5 },
     { id: 'claude-fable-5-1', prefix: 'claude-fable-5-1', input: 10, output: 50 },
     { id: 'claude-fable-5', prefix: 'claude-fable-5', input: 10, output: 50 },
     { id: 'claude-opus-5', prefix: 'claude-opus-5', input: 5, output: 25 },
@@ -295,6 +303,9 @@ describe('findRate — current-generation rows', () => {
     { id: 'grok-4.3', prefix: 'grok-4.3', input: 1.25, output: 2.5 },
     { id: 'grok-build-0.1', prefix: 'grok-build-0.1', input: 1, output: 2 },
     // Gemini
+    { id: 'gemini-4-carbon', prefix: 'gemini-4-carbon', input: 4, output: 20 },
+    { id: 'gemini-4-neon', prefix: 'gemini-4-neon', input: 3, output: 15 },
+    { id: 'gemini-4-hydrogen', prefix: 'gemini-4-hydrogen', input: 1.5, output: 7.5 },
     { id: 'gemini-3.8-flash', prefix: 'gemini-3.8-flash', input: 0.75, output: 3.75 },
     { id: 'gemini-3.7-flash', prefix: 'gemini-3.7-flash', input: 0.75, output: 3.75 },
     { id: 'gemini-3.6-flash', prefix: 'gemini-3.6-flash', input: 0.75, output: 3.75 },
@@ -309,6 +320,9 @@ describe('findRate — current-generation rows', () => {
     { id: 'deepseek-v4-pro', prefix: 'deepseek-v4-pro', input: 1.32, output: 3.96 },
     // Mistral
     { id: 'mistral-medium-3-5', prefix: 'mistral-medium-3-5', input: 1.5, output: 7.5 },
+    { id: 'mistral-large-4-0', prefix: 'mistral-large-4-0', input: 0.7, output: 2.1 },
+    { id: 'mistral-small-latest', prefix: 'mistral-small-latest', input: 0.15, output: 0.6 },
+    { id: 'ministral-8b-latest', prefix: 'ministral-8b', input: 0.15, output: 0.15 },
   ];
 
   it('resolves each current id to its own row at the verified rate', () => {
@@ -504,6 +518,19 @@ describe('findRate — current-generation rows', () => {
     }
   });
 
+  it('reprices a whole Haiku 5.5 request once its prompt is over 100,000 tokens', () => {
+    // pricing page (2026-12-05): $0.10/$0.50 up to 100K prompt tokens,
+    // $0.50/$2.50 over it; cache reads and writes count toward the prompt.
+    const at = estimateCost('claude-haiku-5-5', { inputTokens: 100_000, outputTokens: 1_000_000 });
+    expect(at.costUsd).toBeCloseTo(0.1 * 0.1 + 0.5, 12);
+    const over = estimateCost('claude-haiku-5-5', {
+      inputTokens: 90_000,
+      cacheReadTokens: 20_000,
+      outputTokens: 1_000_000,
+    });
+    expect(over.costUsd).toBeCloseTo(0.09 * 0.5 + 0.02 * 0.05 + 2.5, 12);
+  });
+
   it('no longer carries the retired gpt-3.5-turbo row', () => {
     expect(findRate('gpt-3.5-turbo')).toBeUndefined();
   });
@@ -572,6 +599,20 @@ describe('findRate — resolved-id collision guard', () => {
     { id: 'DeepSeek-V4-Flash', prefix: null },
     { id: 'anthropic/claude-opus-5.5', prefix: 'claude-opus-5-5' },
     { id: 'openai/gpt-6-sol', prefix: 'gpt-6-sol' },
+    // 2026-12-05 OpenRouter rows: Claude dotted ids normalise to their dashed
+    // rows; Google/OpenAI ids price off the direct rows as gemini-3.8-flash and
+    // gpt-6-sol already did; the DeepSeek id stays a reseller unknown.
+    { id: 'anthropic/claude-sonnet-5.5', prefix: 'claude-sonnet-5-5' },
+    { id: 'anthropic/claude-fable-5.2', prefix: 'claude-fable-5-2' },
+    { id: 'anthropic/claude-haiku-5.5', prefix: 'claude-haiku-5-5' },
+    { id: 'openai/gpt-6.2-sol', prefix: 'gpt-6.2-sol' },
+    { id: 'openai/gpt-6.2-astra', prefix: 'gpt-6.2-astra' },
+    { id: 'google/gemini-4-hydrogen', prefix: 'gemini-4-hydrogen' },
+    { id: 'google/gemini-4-carbon', prefix: 'gemini-4-carbon' },
+    { id: 'deepseek/deepseek-v4.1-flash-1017', prefix: null },
+    // Older dated Mistral Small ids keep the bare row; only Small 4's ids reprice.
+    { id: 'mistral-small-2506', prefix: 'mistral-small' },
+    { id: 'mistral-small-2603', prefix: 'mistral-small-2603' },
     { id: 'google/gemini-3.8-flash', prefix: 'gemini-3.8-flash' },
     { id: 'qwen/qwen3.8-max-0902', prefix: null },
     { id: 'mistralai/mistral-large', prefix: 'mistral-large' },
