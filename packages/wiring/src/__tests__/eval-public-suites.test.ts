@@ -81,8 +81,11 @@ describe('public suite resolution', () => {
     writeFileSync(join(dir, 'suite.yaml'), 'id: swebench-verified\n');
     expect(await suiteRootOf(env(), 'swebench-verified')).toBeUndefined();
     const rows = (await listEvalSuitesWith(env())).filter((r) => r.suiteId === 'swebench-verified');
-    expect(rows.find((r) => r.source === 'user')).toMatchObject({
-      loadError: 'reserved public suite id',
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      source: 'public',
+      tasks: { train: 0, heldout: 2 },
+      loadError: 'a user directory with this id is ignored (reserved public suite id)',
     });
     // The public suite of that id still resolves from the import, not from the dir.
     expect((await resolveSuite(env(), 'swebench-verified', 'all')).tasks).toHaveLength(2);

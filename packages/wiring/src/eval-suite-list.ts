@@ -63,18 +63,13 @@ export async function listEvalSuitesWith(env: SuiteRoots): Promise<EvalSuiteList
   const registry = await createPersonalityRegistry({ storage, userPersonalitiesDir: dataDir });
   await registry.loadFromDirectory(join(dataDir, 'personalities'));
   const out: EvalSuiteListing[] = [];
+  const ignoredDirs = new Set<string>();
   for (const [suiteId, { root, source }] of [...roots].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    // A dir with a public id is reserved and never loaded; it gets no row of its own (one row
+    // per suiteId, 'a user dir named like a public suite is reserved and never loaded' in
+    // eval-public-suites.test.ts). `publicListing` below carries the collision note instead.
     if (isPublicSuiteId(suiteId)) {
-      // Reserved: never loaded; the public entry below is the suite of that id.
-      out.push({
-        suiteId,
-        source,
-        personality: null,
-        version: null,
-        tasks: { train: 0, heldout: 0 },
-        personalityInstalled: false,
-        loadError: 'reserved public suite id',
-      });
+      ignoredDirs.add(suiteId);
       continue;
     }
     const bank = await loadSuite({ kind: 'dir', root, storage }, suiteId, { split: 'all' });
@@ -109,7 +104,7 @@ export async function listEvalSuitesWith(env: SuiteRoots): Promise<EvalSuiteList
     });
   }
   for (const suiteId of Object.keys(PUBLIC_SUITES)) {
-    out.push(await publicListing(env, registry, suiteId));
+    out.push(await publicListing(env, registry, suiteId, ignoredDirs.has(suiteId)));
   }
   return out.sort((a, b) => (a.suiteId === b.suiteId ? 0 : a.suiteId < b.suiteId ? -1 : 1));
 }
@@ -118,6 +113,7 @@ async function publicListing(
   env: SuiteRoots,
   registry: { describe(id: string): unknown },
   suiteId: string,
+  dirIgnored: boolean,
 ): Promise<EvalSuiteListing> {
   const status = await publicSuiteStatus(env, suiteId);
   const pub = { ...status };
@@ -130,7 +126,16 @@ async function publicListing(
     personalityInstalled: false,
     public: pub,
   };
-  if (!status.imported) return { ...empty, loadError: notImportedMessage(suiteId) };
+  // Colliding dir: the note is always shown, so the operator renames the dir. The suite itself
+  // still resolves from the import and runs (`resolveSuite` checks public ids first).
+  const note = dirIgnored
+    ? 'a user directory with this id is ignored (reserved public suite id)'
+    : undefined;
+  const withNote = (err: string | undefined): { loadError?: string } => {
+    const msg = [err, note].filter((m): m is string => m !== undefined).join('; ');
+    return msg === '' ? {} : { loadError: msg };
+  };
+  if (!status.imported) return { ...empty, ...withNote(notImportedMessage(suiteId)) };
   try {
     const loaded = await resolvePublicSuite(env, suiteId, 'all');
     return {
@@ -139,9 +144,10 @@ async function publicListing(
       version: loaded.manifest.version,
       tasks: { train: 0, heldout: loaded.tasks.length },
       personalityInstalled: Boolean(registry.describe(loaded.manifest.personality)),
+      ...withNote(undefined),
     };
   } catch (err) {
-    return { ...empty, loadError: err instanceof Error ? err.message : String(err) };
+    return { ...empty, ...withNote(err instanceof Error ? err.message : String(err)) };
   }
 }
 
