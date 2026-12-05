@@ -167,6 +167,7 @@
     "evolver.pendingReject"
   ],
   "execution": [
+    "execution.health",
     "execution.probeSsh",
     "execution.sandboxProviders"
   ],

@@ -21,6 +21,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import type { LoadContext, Plugin } from '@docusaurus/types';
+import { markdownPathFor } from '../raw-markdown';
 
 interface PluginOptions {
   contentDir?: string;
@@ -55,6 +56,7 @@ export default function jsonLdPlugin(
 
       let injected = 0;
       let cardsRewired = 0;
+      let alternates = 0;
       for (const filePath of sources) {
         const rel = relative(sourceRoot, filePath);
         const source = readFileSync(filePath, 'utf8');
@@ -75,6 +77,14 @@ export default function jsonLdPlugin(
         const ld = buildJsonLd(frontMatter, body, `${siteUrl}${route}`, rel);
         let html = readFileSync(htmlPath, 'utf8');
         let mutated = false;
+
+        // `<route>.md` is written by the raw-markdown plugin for every page.
+        const withAlternate = injectMarkdownAlternate(html, `${siteUrl}${markdownPathFor(route)}`);
+        if (withAlternate !== html) {
+          html = withAlternate;
+          mutated = true;
+          alternates++;
+        }
 
         if (ld) {
           const next = injectIntoHead(html, ld);
@@ -112,7 +122,7 @@ export default function jsonLdPlugin(
         if (mutated) writeFileSync(htmlPath, html, 'utf8');
       }
       console.log(
-        `[json-ld] injected Schema.org into ${injected} pages, rewired og:image on ${cardsRewired} pages`,
+        `[json-ld] injected Schema.org into ${injected} pages, rewired og:image on ${cardsRewired} pages, linked ${alternates} pages to their .md`,
       );
     },
   };
@@ -358,6 +368,19 @@ function stripFences(s: string): string {
 // ---------------------------------------------------------------------------
 // HTML injection
 // ---------------------------------------------------------------------------
+
+/**
+ * Add `<link rel="alternate" type="text/markdown" href="…">` to `<head>` so an agent holding the
+ * HTML finds the raw markdown. Idempotent: a page that already carries the link is returned as is.
+ */
+export function injectMarkdownAlternate(html: string, href: string): string {
+  if (html.includes('type="text/markdown"')) return html;
+  const escaped = href.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+  return html.replace(
+    '</head>',
+    `<link rel="alternate" type="text/markdown" href="${escaped}"></head>`,
+  );
+}
 
 function injectIntoHead(html: string, script: string): string {
   // Avoid double-injection on incremental builds.

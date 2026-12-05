@@ -40,6 +40,7 @@ export type {
   BackupScopeName,
   BackupStatus,
   BackupStoreRow,
+  ExecutionHealthCheck,
   ExecutionProbeResult,
   ExecutionProbeState,
   SandboxProviderEntry,

@@ -7,7 +7,9 @@ import {
   type ExecutionRouter,
   type HookRegistry,
   type PersonalityConfig,
+  remedyOf,
   type Tool,
+  type ToolRemedy,
   type ToolResult,
 } from '@ethosagent/types';
 import {
@@ -273,6 +275,7 @@ function makeProcessStart(
             ok: false,
             error: `SPAWN_FAILED: ${err instanceof Error ? err.message : String(err)}`,
             code: 'execution_failed',
+            ...remedyField(err),
           };
         }
 
@@ -486,7 +489,11 @@ function makeProcessWait(dataDir: string, notifier?: CompletionNotifier): Tool {
         notifier?.fire(entry, ctx.sessionId, ctx.sessionKey);
         return {
           ok: true,
-          value: JSON.stringify({ exited: true, exit_code: entry.exitCode }),
+          value: JSON.stringify({
+            exited: true,
+            exit_code: entry.exitCode,
+            ...(remedyOf(entry) !== undefined ? { remedy: remedyOf(entry) } : {}),
+          }),
         };
       }
 
@@ -505,7 +512,11 @@ function makeProcessWait(dataDir: string, notifier?: CompletionNotifier): Tool {
           notifier?.fire(current, ctx.sessionId, ctx.sessionKey);
           return {
             ok: true,
-            value: JSON.stringify({ exited: true, exit_code: current.exitCode }),
+            value: JSON.stringify({
+              exited: true,
+              exit_code: current.exitCode,
+              ...(remedyOf(current) !== undefined ? { remedy: remedyOf(current) } : {}),
+            }),
           };
         }
         if (!(await isEntryAlive(current))) {
@@ -631,6 +642,17 @@ function makeProcessWatch(dataDir: string): Tool {
       return { ok: true, value: JSON.stringify(watchResult) };
     },
   };
+}
+
+/**
+ * `{ remedy }` when the backend error carries a valid structured remedy, else
+ * `{}` (never an undefined key). Read structurally with `remedyOf` so this
+ * package imports no concrete backend. Pinned by
+ * __tests__/remedy-passthrough.test.ts.
+ */
+function remedyField(err: unknown): { remedy: ToolRemedy } | Record<string, never> {
+  const remedy = remedyOf(err);
+  return remedy ? { remedy } : {};
 }
 
 // ---------------------------------------------------------------------------

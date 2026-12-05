@@ -657,6 +657,14 @@ export interface CreateAgentLoopOptions extends JobAffinityOptions {
    * for every other caller.
    */
   callCaptureNativeDir?: string;
+  /**
+   * Offer `apply_remedy` (plan actionable-failures §4.8). Opt-in: set ONLY by hosts whose web approval
+   * hook shows the exact command and forces hardline (`ethos serve`, the desktop serve). Unset
+   * (CLI/TUI, gateway bots, cron, MCP/ACP, eval rigs, embedders) -> the tool is not registered at all,
+   * so no surface that cannot show the command is ever asked to approve it. Pinned by
+   * __tests__/apply-remedy-wiring.test.ts.
+   */
+  remedyApply?: boolean;
   /** Surface label surfaced to tools/hooks as `AgentLoop.options.platform`.
    *  Pure metadata — no behavioral branches keyed on it. */
   profile?: WiringProfile;
@@ -1685,6 +1693,11 @@ export interface CreateAgentLoopResult extends InitiativeResult {
   /** The exec route a personality's terminal/code tools resolve in THIS build, and exactly those
    *  tools; sandbox evaluation gates both (`applySandboxEval`, variant-sandbox.ts). */
   execRouted: ExecRouted;
+  /**
+   * What `diagnose` runs on: this build's `resolveTurn` and docker probes. `ethos serve` feeds it to
+   * `runtimePreflight` at startup and to `execution.health`, so every surface runs the same checks.
+   */
+  runtimeDiagnosisDeps: import('./runtime-diagnostics').DiagnoseRuntimeDeps;
   /** The McpManager instance from tool composition. Pass to createWebApi so
    *  re-auth via the web UI hits the live manager and updates the tool registry. */
   mcpManager: McpManager;
@@ -2233,6 +2246,7 @@ export {
   notPermittedRefusal,
 } from './approval-seams';
 export {
+  ALWAYS_HUMAN_TOOLS,
   APPROVAL_SURFACE_ALWAYS_ASK,
   approvalRequiredReason,
   type CreateDangerPredicateOptions,
@@ -2307,6 +2321,15 @@ export {
   type ProbeProviderOutcome,
   probeProvider,
 } from './probe-provider';
+export {
+  describeRemedyFix,
+  planRemedyFix,
+  REMEDY_FIXERS,
+  type RemedyFixerDeps,
+  type RemedyFixIO,
+  type RemedyFixPlan,
+  type RemedyFixResult,
+} from './remedy-fixers';
 export {
   type CreateSmartApproverOptions,
   createSmartApprover,

@@ -49,26 +49,32 @@ A model the vendor has deprecated but still serves keeps its row, with `retiresO
 
 A model that is already retired is removed from the catalog. Its pricing row in `packages/pricing/src/table.ts` stays, because `recomputeMessageCosts` (`extensions/session-sqlite`) reprices old sessions from that table.
 
-As of the 2026-09-28 refresh, two rows carry a date:
+As of the 2026-12-05 refresh, these rows carry a date:
 
 | Provider | Model id | Retires |
 |---|---|---|
-| `codex` | `gpt-5.5` | 2026-10-14 (from ChatGPT and Codex; it stays on the OpenAI API) |
-| `openrouter` | `google/gemini-2.5-pro` | 2026-10-20 (OpenRouter's `expiration_date`) |
+| `together` | `openai/gpt-oss-120b`, `deepseek-ai/DeepSeek-V4-Pro-0813` | 2026-12-09 (Together serverless removal) |
+| `codex` | `gpt-5.6-sol`, `gpt-5.6-terra` | 2026-12-23 (left the Codex picker 2026-12-02; threads switch on this date) |
+| `mistral` | `codestral-latest` | 2026-12-31 (Codestral 25.08) |
+| `anthropic` | `claude-opus-4-5-20251101` | 2027-01-22 |
+| `openai` | `gpt-5.3-codex` | 2027-04-01 |
+| `mistral` | `mistral-medium-latest`, `mistral-medium-3-5` | 2027-04-30 (Medium 3.5) |
+| `gemini` | `gemini-3.1-flash-lite` | 2027-05-07 |
 
 ## Output caps for Claude models {#output-caps}
 
-Every Anthropic row carries `profile.maxOutputTokens`, the documented maximum output from Anthropic's model reference (re-verified 2026-09-28). The live source for both numbers is the Models API: `GET /v1/models/{id}` returns `max_input_tokens` (the context window) and `max_tokens` (the output cap).
+Every Anthropic row carries `profile.maxOutputTokens`, the documented maximum output from Anthropic's model reference (re-verified 2026-12-05). The live source for both numbers is the Models API: `GET /v1/models/{id}` returns `max_input_tokens` (the context window) and `max_tokens` (the output cap).
 
 | Model id | Context window | Max output |
 |---|---|---|
-| `claude-fable-5-1`, `claude-fable-5` | 1,000,000 | 128,000 |
-| `claude-mythos-5-1`, `claude-mythos-5` | 1,000,000 | 128,000 |
+| `claude-fable-5-2`, `claude-fable-5-1`, `claude-fable-5` | 1,000,000 | 128,000 |
+| `claude-mythos-5-2`, `claude-mythos-5-1`, `claude-mythos-5` | 1,000,000 | 128,000 |
 | `claude-opus-5-5`, `claude-opus-5` | 1,000,000 | 128,000 |
 | `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6` | 1,000,000 | 128,000 |
-| `claude-sonnet-5`, `claude-sonnet-4-6` | 1,000,000 | 128,000 |
+| `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-sonnet-4-6` | 1,000,000 | 128,000 |
+| `claude-haiku-5-5` | 1,000,000 | 128,000 |
 | `claude-haiku-4-5`, `claude-haiku-4-5-20251001` | 200,000 | 64,000 |
-| `claude-sonnet-4-5-20250929`, `claude-opus-4-5-20251101` | 200,000 | 64,000 |
+| `claude-opus-4-5-20251101` | 200,000 | 64,000 |
 
 Wiring sends the cap as `max_tokens` on every Anthropic request: `lookupProfile` merged under any `models.anthropic/<id>.maxOutputTokens` config override (`mergeModelProfile`), threaded by `createLLMFromRegistry` and the key-rotation pool in `packages/wiring/src/index.ts`. A turn routed to another Claude model with `modelOverride` gets that model's cap. The request path reads the bundled `MODEL_CATALOG`, not the published JSON. A Claude model the catalog does not list sends `DEFAULT_MAX_OUTPUT_TOKENS` (8,096, `extensions/llm-anthropic/src/index.ts`). Pinned by `packages/wiring/src/__tests__/anthropic-output-cap-catalog.test.ts`, which also checks that every Anthropic row is in its table.
 

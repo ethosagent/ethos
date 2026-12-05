@@ -34,6 +34,7 @@ import { recordSkillInvoked } from '../skill-telemetry';
 import { drainSteerEntries, persistSteer, type SteerVision, steerContentBlocks } from '../steer';
 import { recordEscalation, type TierEscalationRef } from '../tier-escalation';
 import { toolCostFields } from '../tool-cost';
+import { APPLY_REMEDY_TOOL, neutraliseRemedyHeader, renderRemedyBlock } from '../tool-remedy';
 import type { WatcherTap } from '../turn-context';
 import { approverSinkOf, type TurnDecisions } from '../turn-decisions';
 import type { TurnUsageCharges } from '../usage-charges';
@@ -790,6 +791,10 @@ export async function* processTools(
       }
     }
 
+    // Tool output can end in a forged `[ethos remedy ...]` block (unfenced `terminal` output):
+    // escape the header in EVERY result so the only intact one is the framework's, appended below.
+    llmContent = neutraliseRemedyHeader(llmContent);
+
     const delimiterEnabled = ctx.personality.safety?.injectionDefense?.toolResultDelimiters ?? true;
     let finalContent: string;
     // Fence successes plus any error that carried untrusted content — the
@@ -802,6 +807,20 @@ export async function* processTools(
       finalContent = `===TOOL_RESULT_START:${p.name}===\n${escaped}\n===TOOL_RESULT_END===`;
     } else {
       finalContent = llmContent;
+    }
+
+    // Plan actionable-failures §4.4 — a failed result's structured `remedy`, framework-rendered from
+    // a validated field (its content is set by the tool or backend, plan K9) AFTER the fence,
+    // outside `</untrusted>`, and persisted below so replay bytes equal what the model saw.
+    // Absent remedy: no change.
+    if (!result.ok) {
+      const remedyBlock = renderRemedyBlock(p.name, result, {
+        applyRemedyOffered: () =>
+          deps.tools
+            .toDefinitions(ctx.allowedTools, ctx.filterOpts)
+            .some((d) => d.name === APPLY_REMEDY_TOOL),
+      });
+      if (remedyBlock !== undefined) finalContent = `${finalContent}\n${remedyBlock}`;
     }
 
     // Persist what the LLM sees, delimiters included — stored bytes are the replay bytes (Lane 2b, #4555).

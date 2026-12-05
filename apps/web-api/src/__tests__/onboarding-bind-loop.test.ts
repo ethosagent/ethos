@@ -21,6 +21,7 @@ import type {
   CompletionChunk,
   LLMProvider,
   NotificationRouter,
+  Tool,
 } from '@ethosagent/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWebApi, WebTokenRepository } from '../index';
@@ -70,9 +71,13 @@ function noopSafety(): AgentSafety {
   };
 }
 
-function realLoop(session: SQLiteSessionStore): { loop: AgentLoop; probeRuns: () => number } {
+function realLoop(
+  session: SQLiteSessionStore,
+  extraTools: Tool[] = [],
+): { loop: AgentLoop; probeRuns: () => number } {
   let runs = 0;
   const tools = new DefaultToolRegistry();
+  for (const t of extraTools) tools.register(t);
   tools.register({
     name: 'probe',
     description: 'counts its runs',
@@ -203,6 +208,50 @@ describe('createWebApi before the agent loop exists (onboarding)', () => {
     await turn;
     expect(probeRuns()).toBe(0);
     await created.dispose();
+  });
+
+  it('onboarding: describeRemedyFix arrives with the bind, so a Fix approval is asked, not refused', async () => {
+    const payload = {
+      sessionId: 'web:fix',
+      toolCallId: 'tc',
+      toolName: 'apply_remedy',
+      args: { id: 'DOCKER_IMAGE_NOT_PULLED' },
+    };
+    // Unbound describer (the onboarding createWebApi has none): refused, no modal.
+    const applyRemedy: Tool = {
+      name: 'apply_remedy',
+      description: 'x',
+      schema: { type: 'object' },
+      capabilities: {},
+      alwaysInclude: true,
+      requiresApproval: true,
+      async execute() {
+        return { ok: true, value: 'x' };
+      },
+    };
+    const refused = build();
+    const l1 = realLoop(session, [applyRemedy]).loop;
+    refused.bindAgentLoop(l1, { dangerPredicate: async () => 'gated' });
+    const r = await l1.hooks.fireModifying('before_tool_call', payload);
+    expect(r.error).toMatch(/no fix/i);
+    expect(refused.pendingApprovalCount()).toBe(0);
+    await refused.dispose();
+
+    // The booted loop's config describes the fix: the approval is raised.
+    const asked = build();
+    const l2 = realLoop(session, [applyRemedy]).loop;
+    asked.bindAgentLoop(l2, {
+      dangerPredicate: async () => 'gated',
+      describeRemedyFix: (id) =>
+        id === 'DOCKER_IMAGE_NOT_PULLED'
+          ? { summary: 's', command: 'docker pull x@sha256:1' }
+          : null,
+    });
+    const pending = l2.hooks.fireModifying('before_tool_call', payload);
+    await waitFor(() => asked.pendingApprovalCount() === 1, 'the Fix approval to be pending');
+    asked.forceSettleApprovals();
+    expect((await pending).error).toBeDefined();
+    await asked.dispose();
   });
 
   it('runs chat turns on the stand-in: the host boots and binds, the turn reaches the real loop', async () => {
@@ -411,6 +460,28 @@ describe('bindAgentLoop — the rest of the loop-derived surfaces', () => {
 
     const after = (await (await call('execution/probeSsh', {})).json()) as Probe;
     expect(after.json.result.error).toContain('no ssh execution backend was built at startup');
+    await created.dispose();
+  });
+
+  it('execution.health serves the bound diagnosis and stops when the loop is released', async () => {
+    const created = build({
+      personalities: makeStubPersonalityRegistry([{ id: 'operator', name: 'Operator' } as never]),
+    });
+    const call = await rpcCaller(created.app);
+    type Health = { json: { checks: Array<{ id: string }> } };
+    const health = async () =>
+      (await (await call('execution/health', { personalityId: 'operator' })).json()) as Health;
+    expect((await health()).json.checks).toEqual([]);
+
+    const release = created.bindAgentLoop(realLoop(session).loop, {
+      runtimeDiagnosis: async () => ({
+        checks: [{ id: 'image-pulled', status: 'error', message: 'missing' }],
+      }),
+    });
+    expect((await health()).json.checks.map((c) => c.id)).toEqual(['image-pulled']);
+
+    await release();
+    expect((await health()).json.checks).toEqual([]);
     await created.dispose();
   });
 

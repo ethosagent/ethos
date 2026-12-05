@@ -23,9 +23,10 @@ export const BUILTIN_CONFIG_PROVIDERS: ConfigOnlyProviderManifest[] = [
       tokenCounting: 'estimated',
       contractVersion: 1,
     },
-    // Both Llama 4 models this listed left Together serverless in 2026; these
-    // two are on docs.together.ai/docs/serverless-models (2026-09-28).
-    models: ['meta-llama/Llama-3.3-70B-Instruct-Turbo', 'openai/gpt-oss-120b'],
+    // Llama 3.3 70B Turbo left Together serverless 2026-10-22 and gpt-oss-120b
+    // leaves 2026-12-09; these two are on docs.together.ai/docs/serverless-models
+    // with no removal date (2026-12-05).
+    models: ['moonshotai/Kimi-K3', 'deepseek-ai/DeepSeek-V4.1-Flash'],
   },
   {
     id: 'fireworks',

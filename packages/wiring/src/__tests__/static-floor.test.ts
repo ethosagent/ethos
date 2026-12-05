@@ -134,9 +134,10 @@ describe('resolveResultBudgetGate (post-review FIX 1 — local-only engagement)'
     // The review named hosted DeepSeek's 64,000 window, below the ~80k-token
     // compactible threshold: pre-fix the scaling engaged automatically — a
     // hosted behavior change with no key set. DeepSeek's retired 64k rows left
-    // the catalog (2026-09-28 refresh); Mistral Small's 32k row is the same
-    // case. The classification says hosted → flat default.
-    const windowTokens = lookupContextWindow('mistral', 'mistral-small-latest');
+    // the catalog (2026-09-28 refresh), and Mistral Small moved to Small 4's
+    // 256K window (2026-12-05 refresh); Codestral's 32k row is the same case.
+    // The classification says hosted → flat default.
+    const windowTokens = lookupContextWindow('mistral', 'codestral-latest');
     expect(windowTokens).toBe(32_000);
     const localRuntime = detectLocalRuntime('mistral', 'https://api.mistral.ai/v1') !== undefined;
     expect(localRuntime).toBe(false);

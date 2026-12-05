@@ -1,5 +1,6 @@
 import { formatApprovalDenial } from '@ethosagent/surface-kit';
 import type { BeforeToolCallPayload, BeforeToolCallResult } from '@ethosagent/types';
+import { ALWAYS_HUMAN_TOOLS } from '@ethosagent/wiring';
 import type { ApprovalsService } from './approvals.service';
 
 // `before_tool_call` hook handler used by the web profile. Replaces the
@@ -37,6 +38,13 @@ export interface CreateApprovalHookOptions {
    * asked about. Pinned by `__tests__/services/approval-hook.test.ts`.
    */
   refusedAnyway?: (payload: BeforeToolCallPayload) => string | null;
+  /**
+   * `apply_remedy` (plan actionable-failures §4.8): the summary and exact command for a remedy id,
+   * derived from config (`describeRemedyFix`, `@ethosagent/wiring`) and shown in the modal. `null`
+   * means the fix cannot run. Absent -> every `apply_remedy` call is refused: a human is never
+   * asked to approve a command they cannot read. Pinned by `__tests__/services/approval-hook.test.ts`.
+   */
+  describeFix?: (id: string) => { summary: string; command: string } | null;
 }
 
 export function createWebApprovalHook(opts: CreateApprovalHookOptions) {
@@ -47,13 +55,28 @@ export function createWebApprovalHook(opts: CreateApprovalHookOptions) {
     const refused = opts.refusedAnyway?.(payload);
     if (refused) return { error: refused };
 
+    // `apply_remedy`: the modal shows what runs, read from config by id. The id is the only arg.
+    let fix: { summary: string; command: string } | undefined;
+    if (payload.toolName === 'apply_remedy') {
+      const id = (payload.args as { id?: unknown } | null | undefined)?.id;
+      const described = typeof id === 'string' ? opts.describeFix?.(id) : null;
+      if (!described) {
+        return { error: 'apply_remedy refused: no fix is available for that remedy id.' };
+      }
+      fix = described;
+    }
+
     const decision = await opts.approvals.requestApproval({
       sessionId: payload.sessionId,
       toolCallId: payload.toolCallId,
       toolName: payload.toolName,
       args: payload.args,
       reason,
-      ...(opts.isHardline(payload) ? { hardline: true } : {}),
+      // A human-only tool is always hardline: no lease or allowlist entry can approve it.
+      ...(ALWAYS_HUMAN_TOOLS.includes(payload.toolName) || opts.isHardline(payload)
+        ? { hardline: true }
+        : {}),
+      ...(fix ? { fix } : {}),
       // A lease binds to the personality running the turn (3b, D3-7).
       ...(payload.personalityId !== undefined ? { personalityId: payload.personalityId } : {}),
     });

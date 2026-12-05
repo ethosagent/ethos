@@ -42,6 +42,8 @@ export interface ApprovalRequestInput {
    * for it whatever scope was chosen.
    */
   hardline?: boolean;
+  /** `apply_remedy` only: the fix's summary and exact command, set by `createWebApprovalHook` from config. */
+  fix?: { summary: string; command: string };
 }
 
 // Sibling of `apps/ethos/src/approval-coordinator.ts`: `note` is the user's
@@ -230,6 +232,7 @@ export class ApprovalsService {
         reason: req.reason ?? null,
         alwaysAsk: this.isAlwaysAsk(req.toolName),
         hardline: req.hardline === true,
+        ...(req.fix ? { fix: req.fix } : {}),
       };
       this.emitter.emit('pending', req.sessionId, wireRequest);
     });

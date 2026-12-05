@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "updatedAt": "2026-09-28T10:47:24.859Z",
+  "updatedAt": "2026-12-05T09:40:45.842Z",
   "providers": {
     "anthropic": {
       "models": [
         {
-          "id": "claude-fable-5-1",
+          "id": "claude-fable-5-2",
           "label": "most capable",
           "contextWindow": 1000000,
           "profile": {
@@ -22,7 +22,7 @@
           }
         },
         {
-          "id": "claude-sonnet-5",
+          "id": "claude-sonnet-5-5",
           "label": "fast, balanced",
           "contextWindow": 1000000,
           "profile": {
@@ -30,8 +30,32 @@
           }
         },
         {
-          "id": "claude-haiku-4-5",
+          "id": "claude-haiku-5-5",
           "label": "cheapest, fast",
+          "contextWindow": 1000000,
+          "profile": {
+            "maxOutputTokens": 128000
+          }
+        },
+        {
+          "id": "claude-fable-5-1",
+          "label": "prior gen",
+          "contextWindow": 1000000,
+          "profile": {
+            "maxOutputTokens": 128000
+          }
+        },
+        {
+          "id": "claude-sonnet-5",
+          "label": "prior gen",
+          "contextWindow": 1000000,
+          "profile": {
+            "maxOutputTokens": 128000
+          }
+        },
+        {
+          "id": "claude-haiku-4-5",
+          "label": "prior gen, cheap",
           "contextWindow": 200000,
           "profile": {
             "maxOutputTokens": 64000
@@ -86,8 +110,16 @@
           }
         },
         {
+          "id": "claude-mythos-5-2",
+          "label": "verified organizations only",
+          "contextWindow": 1000000,
+          "profile": {
+            "maxOutputTokens": 128000
+          }
+        },
+        {
           "id": "claude-mythos-5-1",
-          "label": "Project Glasswing access only",
+          "label": "verified organizations only, prior gen",
           "contextWindow": 1000000,
           "profile": {
             "maxOutputTokens": 128000
@@ -95,7 +127,7 @@
         },
         {
           "id": "claude-mythos-5",
-          "label": "Project Glasswing access only, prior gen",
+          "label": "verified organizations only, prior gen",
           "contextWindow": 1000000,
           "profile": {
             "maxOutputTokens": 128000
@@ -110,39 +142,52 @@
           }
         },
         {
-          "id": "claude-sonnet-4-5-20250929",
-          "label": "prior gen",
-          "contextWindow": 200000,
-          "profile": {
-            "maxOutputTokens": 64000
-          }
-        },
-        {
           "id": "claude-opus-4-5-20251101",
-          "label": "prior gen",
+          "label": "prior gen, deprecated — retires 2027-01-22",
           "contextWindow": 200000,
           "profile": {
             "maxOutputTokens": 64000
-          }
+          },
+          "retiresOn": "2027-01-22"
         }
       ]
     },
     "openai-compat": {
       "models": [
         {
-          "id": "gpt-6-astra",
+          "id": "gpt-6.2-astra",
           "label": "top reasoning",
           "contextWindow": 1050000
         },
         {
-          "id": "gpt-6-sol",
+          "id": "gpt-6.2-sol",
           "label": "flagship, everyday",
           "contextWindow": 1050000,
           "default": true
         },
         {
+          "id": "gpt-6.1-terra",
+          "label": "fast, efficient",
+          "contextWindow": 1050000
+        },
+        {
           "id": "gpt-6-luna",
           "label": "fast, cheap",
+          "contextWindow": 1050000
+        },
+        {
+          "id": "gpt-6.1-sol",
+          "label": "prior gen, balanced",
+          "contextWindow": 1050000
+        },
+        {
+          "id": "gpt-6-astra",
+          "label": "prior gen, top reasoning",
+          "contextWindow": 1050000
+        },
+        {
+          "id": "gpt-6-sol",
+          "label": "prior gen, balanced",
           "contextWindow": 1050000
         },
         {
@@ -177,11 +222,12 @@
         },
         {
           "id": "gpt-5.3-codex",
-          "label": "prior gen, code-specialized",
-          "contextWindow": 400000
+          "label": "prior gen, code-specialized, deprecated — retires 2027-04-01",
+          "contextWindow": 400000,
+          "retiresOn": "2027-04-01"
         },
         {
-          "id": "anthropic/claude-sonnet-5",
+          "id": "anthropic/claude-sonnet-5.5",
           "label": "Claude Sonnet (OR)",
           "contextWindow": 1000000,
           "default": true
@@ -192,9 +238,34 @@
           "contextWindow": 1000000
         },
         {
-          "id": "anthropic/claude-opus-5",
-          "label": "Claude Opus (OR)",
+          "id": "anthropic/claude-fable-5.2",
+          "label": "Claude Fable 5.2 (OR)",
           "contextWindow": 1000000
+        },
+        {
+          "id": "anthropic/claude-haiku-5.5",
+          "label": "Claude Haiku 5.5 (OR)",
+          "contextWindow": 1000000
+        },
+        {
+          "id": "anthropic/claude-sonnet-5",
+          "label": "Claude Sonnet 5, prior gen (OR)",
+          "contextWindow": 1000000
+        },
+        {
+          "id": "anthropic/claude-opus-5",
+          "label": "Claude Opus 5, prior gen (OR)",
+          "contextWindow": 1000000
+        },
+        {
+          "id": "openai/gpt-6.2-sol",
+          "label": "GPT-6.2 Sol (OR)",
+          "contextWindow": 1050000
+        },
+        {
+          "id": "openai/gpt-6.2-astra",
+          "label": "GPT-6.2 Astra (OR)",
+          "contextWindow": 1050000
         },
         {
           "id": "openai/gpt-6-sol",
@@ -212,25 +283,34 @@
           "contextWindow": 1050000
         },
         {
+          "id": "google/gemini-4-hydrogen",
+          "label": "Gemini 4 Hydrogen (OR)",
+          "contextWindow": 1048576
+        },
+        {
+          "id": "google/gemini-4-carbon",
+          "label": "Gemini 4 Carbon (OR)",
+          "contextWindow": 1048576
+        },
+        {
           "id": "google/gemini-3.8-flash",
           "label": "Gemini 3.8 Flash (OR)",
           "contextWindow": 1048576
         },
         {
-          "id": "google/gemini-2.5-pro",
-          "label": "Gemini 2.5 Pro, deprecated — retires 2026-10-20 (OR)",
-          "contextWindow": 1048576,
-          "retiresOn": "2026-10-20"
+          "id": "deepseek/deepseek-v4.1-flash-1017",
+          "label": "DeepSeek V4.1 Flash 1017, cheapest (OR)",
+          "contextWindow": 1048576
         },
         {
           "id": "deepseek/deepseek-v4.1-flash",
-          "label": "DeepSeek V4.1 Flash, cheapest (OR)",
+          "label": "DeepSeek V4.1 Flash (OR)",
           "contextWindow": 1048576
         },
         {
           "id": "deepseek/deepseek-v4-flash-0731",
           "label": "DeepSeek V4 Flash (OR)",
-          "contextWindow": 1310720
+          "contextWindow": 1048576
         },
         {
           "id": "deepseek/deepseek-v4-pro-0813",
@@ -240,7 +320,7 @@
         {
           "id": "qwen/qwen3.8-27b",
           "label": "Qwen 3.8 27B (OR)",
-          "contextWindow": 1000000
+          "contextWindow": 1024000
         },
         {
           "id": "qwen/qwen3.8-max-0902",
@@ -250,7 +330,7 @@
         {
           "id": "meta-llama/llama-4-maverick",
           "label": "Llama 4 Maverick (OR)",
-          "contextWindow": 1048576
+          "contextWindow": 524288
         },
         {
           "id": "openai/gpt-oss-120b",
@@ -267,19 +347,39 @@
     "azure": {
       "models": [
         {
-          "id": "gpt-6-astra",
+          "id": "gpt-6.2-astra",
           "label": "top reasoning",
           "contextWindow": 1050000
         },
         {
-          "id": "gpt-6-sol",
+          "id": "gpt-6.2-sol",
           "label": "flagship, everyday",
           "contextWindow": 1050000,
           "default": true
         },
         {
+          "id": "gpt-6.1-terra",
+          "label": "fast, efficient",
+          "contextWindow": 1050000
+        },
+        {
           "id": "gpt-6-luna",
           "label": "fast, cheap",
+          "contextWindow": 1050000
+        },
+        {
+          "id": "gpt-6.1-sol",
+          "label": "prior gen, balanced",
+          "contextWindow": 1050000
+        },
+        {
+          "id": "gpt-6-astra",
+          "label": "prior gen, top reasoning",
+          "contextWindow": 1050000
+        },
+        {
+          "id": "gpt-6-sol",
+          "label": "prior gen, balanced",
           "contextWindow": 1050000
         },
         {
@@ -323,13 +423,23 @@
           "contextWindow": 1000000
         },
         {
+          "id": "claude-sonnet-5-5",
+          "label": "Claude Sonnet 5.5 on Azure",
+          "contextWindow": 1000000
+        },
+        {
+          "id": "claude-haiku-5-5",
+          "label": "Claude Haiku 5.5 on Azure",
+          "contextWindow": 1000000
+        },
+        {
           "id": "claude-sonnet-5",
-          "label": "Claude Sonnet 5 on Azure",
+          "label": "Claude Sonnet 5 on Azure, prior gen",
           "contextWindow": 1000000
         },
         {
           "id": "claude-haiku-4-5",
-          "label": "Claude Haiku 4.5 on Azure",
+          "label": "Claude Haiku 4.5 on Azure, prior gen",
           "contextWindow": 200000
         },
         {

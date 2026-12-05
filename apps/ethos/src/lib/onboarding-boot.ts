@@ -5,6 +5,11 @@ import type { ExecutionBackendRegistry, NotificationRouter, ToolRegistry } from 
 import type { AmendmentReader, DangerPredicate } from '@ethosagent/web-api';
 import type { LoopGoals } from './goal-slash';
 
+type RuntimeDiagnosisDeps = import('@ethosagent/wiring').DiagnoseRuntimeDeps;
+type RuntimeDiagnosisFn = NonNullable<
+  import('@ethosagent/web-api').CreateWebApiOptions['runtimeDiagnosis']
+>;
+
 /** What onboarding `ethos serve` hands over once `createAgentLoop` has built the loop. */
 export interface BootedLoop {
   loop: AgentLoop;
@@ -15,6 +20,8 @@ export interface BootedLoop {
    *  and the per-turn personality reload. */
   mcpManager?: McpManager;
   executionBackends?: ExecutionBackendRegistry;
+  /** `CreateAgentLoopResult.runtimeDiagnosisDeps`: what `execution.health` runs on after boot. */
+  runtimeDiagnosisDeps?: RuntimeDiagnosisDeps;
   /** The booted loop's live sandbox runtime, handed to web-api's `bindAgentLoop` (borrowed). */
   sandbox?: import('@ethosagent/wiring').SandboxRuntime;
   skillsInjector?: SkillsInjector;
@@ -35,8 +42,10 @@ export interface AdoptionSeams {
       extras: {
         notificationRouter: NotificationRouter;
         dangerPredicate: DangerPredicate;
+        describeRemedyFix?: (id: string) => { summary: string; command: string } | null;
         mcpManager?: McpManager;
         executionBackends?: ExecutionBackendRegistry;
+        runtimeDiagnosis?: RuntimeDiagnosisFn;
         sandbox?: import('@ethosagent/wiring').SandboxRuntime;
         skillsInjector?: SkillsInjector;
         refreshPersonalities?: () => Promise<void>;
@@ -48,6 +57,13 @@ export interface AdoptionSeams {
   tools: { setInner(registry: ToolRegistry): void };
   /** The approval danger check for this loop (`buildServeDangerPredicate`). */
   dangerPredicate: (loop: AgentLoop) => DangerPredicate;
+  /**
+   * `apply_remedy`'s modal text over the booted loop's config (`describeRemedyFix` from wiring). The
+   * onboarding web API was built without a config, so without this every Fix is refused after boot.
+   */
+  describeRemedyFix?: (id: string) => { summary: string; command: string } | null;
+  /** `diagnoseRuntime` over the booted loop's `runtimeDiagnosisDeps`; backs `execution.health` after boot. */
+  runtimeDiagnosis?: (deps: RuntimeDiagnosisDeps) => RuntimeDiagnosisFn;
 }
 
 /**
@@ -81,6 +97,10 @@ export async function adoptBootedLoop(booted: BootedLoop, seams: AdoptionSeams):
     unbindWeb = seams.web.bindAgentLoop(booted.loop, {
       notificationRouter: booted.notificationRouter,
       dangerPredicate: seams.dangerPredicate(booted.loop),
+      ...(seams.describeRemedyFix ? { describeRemedyFix: seams.describeRemedyFix } : {}),
+      ...(seams.runtimeDiagnosis && booted.runtimeDiagnosisDeps
+        ? { runtimeDiagnosis: seams.runtimeDiagnosis(booted.runtimeDiagnosisDeps) }
+        : {}),
       ...(booted.mcpManager ? { mcpManager: booted.mcpManager } : {}),
       ...(booted.executionBackends ? { executionBackends: booted.executionBackends } : {}),
       ...(booted.sandbox ? { sandbox: booted.sandbox } : {}),

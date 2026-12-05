@@ -8,13 +8,21 @@ import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { defaultEthosStateDirs } from '@ethosagent/core';
-import { foldForDeny, isUnmappablePathAlias } from '@ethosagent/types';
+import { foldForDeny, isUnmappablePathAlias, type ToolRemedy } from '@ethosagent/types';
 
 export class ForbiddenMountError extends Error {
   readonly code = 'FORBIDDEN_MOUNT';
+  readonly remedy: ToolRemedy;
   constructor(public readonly path: string) {
     super(`Refusing to mount a forbidden host path: ${path}`);
     this.name = 'ForbiddenMountError';
+    this.remedy = {
+      id: this.code,
+      summary:
+        'Remove the refused path (named in the error) from fs_reach in the personality or config.yaml; it is refused on purpose.',
+      where: 'config',
+      safeToAutoApply: false,
+    };
   }
 }
 

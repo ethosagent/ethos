@@ -50,6 +50,16 @@ export interface HeadlessResolution {
   warning?: string;
 }
 
+/**
+ * Chromium flags every Ethos launch uses (browse sessions in sessions.ts and
+ * render_pdf): `--disable-gpu`, plus the sandbox-off pair when the operator
+ * set `ETHOS_BROWSER_NO_SANDBOX=1`.
+ */
+export function chromiumLaunchArgs(env: NodeJS.ProcessEnv = process.env): string[] {
+  const noSandbox = env.ETHOS_BROWSER_NO_SANDBOX === '1';
+  return [...(noSandbox ? ['--no-sandbox', '--disable-setuid-sandbox'] : []), '--disable-gpu'];
+}
+
 /** Default when `browser.headed` is absent — the plan's `auto`. */
 export function resolveHeadless(
   headed: boolean | 'auto' | undefined,

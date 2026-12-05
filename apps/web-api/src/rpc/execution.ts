@@ -13,6 +13,9 @@ import { os } from './context';
 // service calls `probe()`, not `isAvailable()`), so there is nothing to bypass.
 
 export const executionRouter = {
+  health: os.execution.health.handler(({ input, context }) =>
+    context.execution.health(input.personalityId),
+  ),
   probeSsh: os.execution.probeSsh.handler(({ context }) => context.execution.probeSsh()),
   sandboxProviders: os.execution.sandboxProviders.handler(({ context }) =>
     context.execution.sandboxProviders(),

@@ -22,6 +22,7 @@ import {
   type PersonalityBarTeamContext,
 } from '../components/chat/PersonalityBar';
 import type { RunSurface } from '../components/chat/RunCard';
+import { RuntimeHealthStrip } from '../components/chat/RuntimeHealthStrip';
 import { StatusLine } from '../components/chat/StatusLine';
 import { DesktopChatStage } from '../components/desktop/DesktopChatStage';
 import { DesktopToggle } from '../components/desktop/DesktopToggle';
@@ -34,6 +35,7 @@ import { sessionKeys } from '../features/sessions/api/keys';
 import { useSessionRenameFromChat } from '../features/sessions/api/mutations';
 import { useRecentSessions, useSessionGet } from '../features/sessions/api/queries';
 import { BranchSwitcher } from '../features/sessions/BranchSwitcher';
+import { executionKeys, isRuntimeHealthSignal } from '../features/settings/api/execution';
 import { useTeam } from '../features/teams/api/queries';
 import { teamAccents } from '../features/teams/lib/membership';
 import { CallStage } from '../features/voice/CallStage';
@@ -189,6 +191,12 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
       setSearchParams({ session: id }, { replace: true });
       setLastSessionId(id);
       void queryClient.invalidateQueries({ queryKey: ['sessions', 'list'] });
+    },
+    // After an in-chat Fix (or a failed exec tool) the strip's answer may have changed: refetch now.
+    onStreamEvent: (event) => {
+      if (isRuntimeHealthSignal(event)) {
+        void queryClient.invalidateQueries({ queryKey: executionKeys.health(personalityId) });
+      }
     },
     onSessionNotFound: () => {
       clearLastSessionId();
@@ -1206,6 +1214,7 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
         reconnecting={state.connection === 'reconnecting'}
         connectionLost={state.connection === 'closed'}
       />
+      <RuntimeHealthStrip personalityId={personalityId} />
       <div>
         {state.pendingCredential ? (
           <CredentialCard

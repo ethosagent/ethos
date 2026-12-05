@@ -2017,6 +2017,7 @@ export async function buildAgentLoop(
     ...(approverDecision ? { approverDecision } : {}),
     executionPostureFor: toolsResult.executionPostureFor,
     execRouted: toolsResult.execRouted,
+    runtimeDiagnosisDeps: toolsResult.runtimeDiagnosisDeps,
     ...(runCallCaptureFn ? { runCallCapture: runCallCaptureFn } : {}),
     notificationRouter,
     pluginLoader,

@@ -25,11 +25,9 @@ function plain(lines: string[]): string {
 
 describe('ethos doctor — docker sandbox image', () => {
   it('flags docker-posture personalities when no image is configured', async () => {
-    const report = await checkDockerSandbox(
-      cfg('execution.docker.cpu: 2'),
-      PEOPLE,
-      NOT_CONTAINERIZED,
-    );
+    const report = await checkDockerSandbox(cfg('execution.docker.cpu: 2'), PEOPLE, {
+      containerized: NOT_CONTAINERIZED,
+    });
     expect(report.image).toBeUndefined();
     expect(report.dockerPersonalities).toEqual(['coder', 'trader']);
     expect(report.missingMessage).toMatch(/^Docker sandbox has no image configured/);
@@ -41,31 +39,25 @@ describe('ethos doctor — docker sandbox image', () => {
   });
 
   it('prints the image when one is configured', async () => {
-    const report = await checkDockerSandbox(
-      cfg(`execution.docker.image: ${IMAGE}`),
-      PEOPLE,
-      NOT_CONTAINERIZED,
-    );
+    const report = await checkDockerSandbox(cfg(`execution.docker.image: ${IMAGE}`), PEOPLE, {
+      containerized: NOT_CONTAINERIZED,
+    });
     expect(report).toEqual({ image: IMAGE, dockerPersonalities: ['coder', 'trader'] });
     expect(plain(dockerSandboxLines(report))).toBe(`     docker:      ${IMAGE} (coder, trader)`);
   });
 
   it('says nothing when no personality runs in docker', async () => {
-    const report = await checkDockerSandbox(
-      cfg(),
-      [PEOPLE[1]] as PersonalityConfig[],
-      NOT_CONTAINERIZED,
-    );
+    const report = await checkDockerSandbox(cfg(), [PEOPLE[1]] as PersonalityConfig[], {
+      containerized: NOT_CONTAINERIZED,
+    });
     expect(report.dockerPersonalities).toEqual([]);
     expect(dockerSandboxLines(report)).toEqual([]);
   });
 
   it('honours execution.containerized: true — exec runs local, nothing to flag', async () => {
-    const report = await checkDockerSandbox(
-      cfg('execution.containerized: true'),
-      PEOPLE,
-      NOT_CONTAINERIZED,
-    );
+    const report = await checkDockerSandbox(cfg('execution.containerized: true'), PEOPLE, {
+      containerized: NOT_CONTAINERIZED,
+    });
     expect(report.dockerPersonalities).toEqual([]);
     expect(report.missingMessage).toBeUndefined();
   });
@@ -74,18 +66,16 @@ describe('ethos doctor — docker sandbox image', () => {
     const report = await checkDockerSandbox(
       cfg('execution.docker.image: node:24-bookworm'),
       PEOPLE,
-      NOT_CONTAINERIZED,
+      { containerized: NOT_CONTAINERIZED },
     );
     expect(report.image).toBeUndefined();
     expect(report.missingMessage).toBeDefined();
   });
 
   it('names the sandbox key when a provider is set but a docker personality is not routed', async () => {
-    const report = await checkDockerSandbox(
-      cfg('execution.sandbox.provider: fake'),
-      PEOPLE,
-      NOT_CONTAINERIZED,
-    );
+    const report = await checkDockerSandbox(cfg('execution.sandbox.provider: fake'), PEOPLE, {
+      containerized: NOT_CONTAINERIZED,
+    });
     expect(report.dockerPersonalities).toEqual(['coder', 'trader']);
     const text = plain(dockerSandboxLines(report));
     expect(text).toContain(
@@ -99,7 +89,7 @@ describe('ethos doctor — docker sandbox image', () => {
     const report = await checkDockerSandbox(
       cfg('execution.sandbox.provider: fake', 'execution.sandbox.for.trader: fake'),
       PEOPLE,
-      NOT_CONTAINERIZED,
+      { containerized: NOT_CONTAINERIZED },
     );
     expect(report.dockerPersonalities).toEqual(['coder']);
     expect(report.routed).toEqual(['trader → fake']);
@@ -109,7 +99,7 @@ describe('ethos doctor — docker sandbox image', () => {
   });
 
   it('no hint when no sandbox is configured', async () => {
-    const report = await checkDockerSandbox(cfg(), PEOPLE, NOT_CONTAINERIZED);
+    const report = await checkDockerSandbox(cfg(), PEOPLE, { containerized: NOT_CONTAINERIZED });
     expect(report.notRouted).toBeUndefined();
     expect(report.routed).toBeUndefined();
   });

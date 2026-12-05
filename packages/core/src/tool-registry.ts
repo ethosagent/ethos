@@ -12,6 +12,7 @@ import type {
   ToolResultReducerRegistry,
   ToolTransport,
 } from '@ethosagent/types';
+import { RESERVED_BUILTIN_TOOL_NAMES } from './agent-loop/tool-remedy';
 import type { CapabilityBackends } from './capability-resolver';
 import type { CapabilityValidationError } from './capability-validator';
 import { validateRegistration } from './capability-validator';
@@ -173,6 +174,14 @@ export class DefaultToolRegistry implements ToolRegistry {
     if (tool.name.startsWith('_')) {
       throw new Error(
         `Tool name "${tool.name}" is reserved: names starting with "_" are loop-emitted notices and cannot be registered.`,
+      );
+    }
+    // Reserved built-ins (plan actionable-failures §4.8): the approval hook's fix description and the
+    // `Auto-apply` gate both resolve `apply_remedy` BY NAME, so a plugin must never be able to take it.
+    // Pinned by __tests__/tool-registry-reserved.test.ts.
+    if (opts?.pluginId !== undefined && RESERVED_BUILTIN_TOOL_NAMES.includes(tool.name)) {
+      throw new Error(
+        `Tool name "${tool.name}" is reserved for a built-in tool and cannot be registered by a plugin.`,
       );
     }
     this.tools.set(tool.name, { tool, pluginId: opts?.pluginId });
