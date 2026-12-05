@@ -76,7 +76,7 @@ An alert names the categories that fell the most (up to 3) and the fingerprint f
 
 ### Infra errors and coverage {#budgets-and-coverage}
 
-An `infra_error` means the host failed: Docker, an image pull, a crashed checker, or a rubric checker with no judge. It is retried up to 2 times, after 5 s and 30 s. If it still fails, it is excluded from the score and always counted and shown.
+An `infra_error` means the host failed: Docker, an image pull, a crashed checker, or a rubric checker with no judge. It is retried up to 2 times, after 5 s and 30 s. When only the checker failed, only the checker runs again, on the same workspace. When the agent's turn failed, the whole attempt runs again, but only if the run budget still admits it; otherwise the run stops on its budget (`SuiteRunner.runAttemptWithRetries`, pinned by `suite-runner.test.ts`). If it still fails, it is excluded from the score and always counted and shown.
 
 A suite is invalid when its run `failed` (a cancelled web run is recorded as `failed`), when more than 5% of its attempts are `infra_error`, when it has no attempt, or when fewer than 80% of its planned attempts ran (`suiteStatus`, `score.ts`). An invalid suite is skipped by trend, status updates and alerts. A run that stops on its budget with under 80% coverage is invalid for the same reason. Coverage keeps a cheap, half-finished run from posing as a score.
 
