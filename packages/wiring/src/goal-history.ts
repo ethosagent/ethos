@@ -5,8 +5,9 @@
 //
 // What this guarantees, and what enforces it (rule 12):
 //   - it can decide nothing about a live goal ................................ every runner call refuses
-//       (`false` / `null`) and `buildLock` throws `unavailable`, so approve/reject/decide answer a refusal and
-//       change no goal; pinned by __tests__/goal-history.test.ts "refuses every decision".
+//       (`false` / `null`), `buildLock` throws `unavailable`, and `HistoryReviewService.rejectDraft` refuses
+//       (a "run unverified" only records, so the runner stubs cannot stop it), so approve/reject/decide answer
+//       a refusal and record nothing; pinned by __tests__/goal-history.test.ts "refuses every decision".
 //   - evidence bytes use the same CAS root as the full composition ............ `goals/evidence` through the
 //       compose-time Storage; pinned by "reads evidence written under goals/evidence".
 
@@ -31,6 +32,16 @@ export interface GoalHistory {
   evidence: EvidenceStore;
 }
 
+/** A review service for history: `rejectDraft` records a `reject_checks` row without the runner, so it refuses itself. */
+class HistoryReviewService extends GoalReviewService {
+  override async rejectDraft(): ReturnType<GoalReviewService['rejectDraft']> {
+    throw new ReviewServiceError(
+      'unavailable',
+      'goals.verifier.mode is off: checks can no longer be rejected',
+    );
+  }
+}
+
 export function createGoalHistory(i: {
   dataDir: string;
   storage: Storage;
@@ -45,7 +56,7 @@ export function createGoalHistory(i: {
     },
     { path: goalEvidenceLockPath(i.dataDir) },
   );
-  const review = new GoalReviewService({
+  const review = new HistoryReviewService({
     store: i.goalStore,
     runner: {
       rejectAwaitingApproval: async () => false,

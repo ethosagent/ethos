@@ -71,6 +71,20 @@ describe('createGoalHistory', () => {
     await expect(
       h.review.decideReview({ goalId: g.id, kind: 'accept', note: '', actor: 'web', via: 'web' }),
     ).rejects.toBeInstanceOf(ReviewServiceError);
+    // F1: "run unverified" only RECORDS a decision (the host sweep resumes it), so the runner stubs cannot
+    // refuse it: the face itself must, or a history-only host records a decision it can never act on.
+    for (const runUnverified of [true, false]) {
+      await expect(
+        h.review.rejectDraft({
+          goalId: g.id,
+          reason: 'no',
+          runUnverified,
+          actor: 'web',
+          via: 'web',
+        }),
+      ).rejects.toMatchObject({ code: 'unavailable' });
+    }
+    expect(store.listReviews(g.id)).toEqual([]);
     expect(store.getLock(g.id)).toBeNull();
     expect(store.get(g.id)?.status).toBe('awaiting_approval');
   });
