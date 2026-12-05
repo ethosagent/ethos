@@ -1,3 +1,4 @@
+export { type PublicDatasetDescriptor, SWEBENCH_VERIFIED } from './adapters/public-dataset';
 export {
   buildSwebenchPrediction,
   checkerResultsFromRunReport,
@@ -21,6 +22,19 @@ export {
   swebenchPerInstanceLogDir,
   swebenchVerifiedAdapter,
 } from './adapters/swebench';
+export {
+  type Difficulty,
+  difficultyOf,
+  type EthosDatasetRow,
+  ethosRowsFrom,
+  instanceImageName,
+  promptFor,
+  SWEBENCH_DEFAULT_IMAGE_NAMESPACE,
+  SWEBENCH_INSTANCE_IMAGE_TAG,
+  type UpstreamRow,
+  upstreamRowsSchema,
+  verifySha256,
+} from './adapters/swebench-import';
 export type {
   AttemptArtefact,
   PublicGradeExecResult,

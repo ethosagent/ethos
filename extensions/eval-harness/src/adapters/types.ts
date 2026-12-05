@@ -33,6 +33,10 @@ export type AttemptArtefact = {
   taskId: string;
   split: 'train' | 'heldout';
   source: 'public' | 'bank';
+  /** Run attempt id; lets a batch grader key its results per attempt. */
+  attemptId?: string;
+  /** The attempt's output to grade (for SWE-bench, the `git diff` patch text). */
+  artefact?: string;
 };
 
 export interface PublicSuiteAdapter {

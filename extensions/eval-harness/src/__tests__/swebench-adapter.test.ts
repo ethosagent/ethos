@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { SWEBENCH_VERIFIED } from '../adapters/public-dataset';
 import {
   buildSwebenchPrediction,
   checkerResultsFromRunReport,
@@ -230,7 +231,7 @@ describe('swebenchVerifiedAdapter', () => {
     expect(results.get('astropy__astropy-12907')?.detail).toBe('not in run report');
   });
 
-  it('extractSwebenchWorkspaceFromImage runs docker create then docker cp', async () => {
+  it('extractSwebenchWorkspaceFromImage runs docker create, docker cp, then docker rm', async () => {
     const argvLog: string[][] = [];
     await extractSwebenchWorkspaceFromImage({
       exec: async (args) => {
@@ -245,7 +246,7 @@ describe('swebenchVerifiedAdapter', () => {
       workspaceDir: '/homes/run1/workspace',
     });
 
-    expect(argvLog).toHaveLength(2);
+    expect(argvLog).toHaveLength(3);
     expect(argvLog[0]).toEqual([
       'docker',
       'create',
@@ -257,6 +258,44 @@ describe('swebenchVerifiedAdapter', () => {
     expect(argvLog[1]?.[1]).toBe('cp');
     expect(argvLog[1]?.[2]).toBe(`container-abc123:${SWEBENCH_CONTAINER_WORKDIR}/.`);
     expect(argvLog[1]?.[3]).toBe('/homes/run1/workspace');
+  });
+
+  it('extractSwebenchWorkspaceFromImage removes the container even when cp fails', async () => {
+    const argvLog: string[][] = [];
+    await extractSwebenchWorkspaceFromImage({
+      exec: async (args) => {
+        argvLog.push(args);
+        if (args[1] === 'create') return { exitCode: 0, stdout: 'container-abc123\n' };
+        if (args[1] === 'cp') return { exitCode: 1, stdout: '' };
+        return { exitCode: 0, stdout: '' };
+      },
+      image: FIXTURE_IMAGE,
+      containerName: 'ethos-swebench-sympy',
+      workspaceDir: '/homes/run1/workspace',
+    });
+    expect(argvLog.map((a) => a[1])).toEqual(['create', 'cp', 'rm']);
+    expect(argvLog[2]).toEqual(['docker', 'rm', '-f', 'container-abc123']);
+  });
+
+  it('extractSwebenchWorkspaceFromImage removes the container when cp throws', async () => {
+    const argvLog: string[][] = [];
+    await expect(
+      extractSwebenchWorkspaceFromImage({
+        exec: async (args) => {
+          argvLog.push(args);
+          if (args[1] === 'cp') throw new Error('docker gone');
+          return { exitCode: 0, stdout: 'cid\n' };
+        },
+        image: FIXTURE_IMAGE,
+        containerName: 'n',
+        workspaceDir: '/w',
+      }),
+    ).rejects.toThrow('docker gone');
+    expect(argvLog.at(-1)).toEqual(['docker', 'rm', '-f', 'cid']);
+  });
+
+  it('adapter revision is the pinned dataset revision', () => {
+    expect(swebenchVerifiedAdapter.revision).toBe(SWEBENCH_VERIFIED.revision);
   });
 
   it('swebenchPerInstanceLogDir uses logs/run_evaluation', () => {

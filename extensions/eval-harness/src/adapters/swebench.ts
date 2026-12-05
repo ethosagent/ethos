@@ -3,12 +3,15 @@ import { z } from 'zod';
 import type { CheckerResult } from '../checkers';
 import type { LoadedBank, LoadedTask } from '../suite/loader';
 import { EvalTaskSchema, type SuiteManifest } from '../suite/schema';
+import { type PublicDatasetDescriptor, SWEBENCH_VERIFIED } from './public-dataset';
+import { promptFor } from './swebench-import';
 import type { AttemptArtefact, PublicSuiteAdapter } from './types';
 
 /** Pinned SWE-bench harness release (see adapters/README.md). */
 export const SWEBENCH_HARNESS_RELEASE = 'v5.0.1';
 export const SWEBENCH_HARNESS_COMMIT = '87ab1f6ced28f75ba73ca899dc759b019310944a';
-export const SWEBENCH_VERIFIED_DATASET = 'princeton-nlp/SWE-bench_Verified';
+/** HF dataset the pinned revision lives in; the pin itself is `SWEBENCH_VERIFIED` (public-dataset.ts). */
+export const SWEBENCH_VERIFIED_DATASET = SWEBENCH_VERIFIED.hfDataset;
 
 export const SWEBENCH_ADAPTER_ID = 'swebench-verified';
 
@@ -29,6 +32,7 @@ const SwebenchInstanceSchema = z
     instance_id: z.string().min(1),
     image: z.string().min(1),
     problem_statement: z.string().min(1),
+    difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
   })
   .strict();
 
@@ -67,12 +71,11 @@ function joinPath(...parts: string[]): string {
   return parts.filter((p) => p.length > 0).join('/');
 }
 
-function taskIdForInstance(instanceId: string): string {
-  return `engineer/swebench/${instanceId}`;
+function taskIdForInstance(prefix: string, instanceId: string): string {
+  return `${prefix}${instanceId}`;
 }
 
-function instanceIdFromTaskId(taskId: string): string | null {
-  const prefix = 'engineer/swebench/';
+function instanceIdFromTaskId(prefix: string, taskId: string): string | null {
   if (!taskId.startsWith(prefix)) {
     return null;
   }
@@ -211,6 +214,8 @@ export type GradeSwebenchOpts = {
   modelNameOrPath: string;
   patchesByInstanceId: Map<string, string>;
   attempts: AttemptArtefact[];
+  /** Task id prefix of the dataset being graded; defaults to Verified's. */
+  taskIdPrefix?: string;
 };
 
 export function swebenchPerInstanceLogDir(
@@ -229,30 +234,41 @@ export type ExtractSwebenchWorkspaceOpts = {
   workspaceDir: string;
 };
 
-/** Seed attempt workspace from an instance image via `docker create` + `docker cp` (injected exec). */
+/**
+ * Seed attempt workspace from an instance image via `docker create` + `docker cp` (injected exec).
+ * The container is always `docker rm -f`'d afterwards, including when `cp` fails or throws
+ * (pinned by `swebench-adapter.test.ts`); removal is best-effort so it never masks the cp outcome.
+ */
 export async function extractSwebenchWorkspaceFromImage(
   opts: ExtractSwebenchWorkspaceOpts,
 ): Promise<{ createExitCode: number; cpExitCode: number; containerIdStdout: string }> {
   const create = await opts.exec(['docker', 'create', '--name', opts.containerName, opts.image]);
   const containerRef = create.stdout.trim().length > 0 ? create.stdout.trim() : opts.containerName;
-  const cp = await opts.exec([
-    'docker',
-    'cp',
-    `${containerRef}:${SWEBENCH_CONTAINER_WORKDIR}/.`,
-    opts.workspaceDir,
-  ]);
-  return {
-    createExitCode: create.exitCode,
-    cpExitCode: cp.exitCode,
-    containerIdStdout: create.stdout,
-  };
+  try {
+    const cp = await opts.exec([
+      'docker',
+      'cp',
+      `${containerRef}:${SWEBENCH_CONTAINER_WORKDIR}/.`,
+      opts.workspaceDir,
+    ]);
+    return {
+      createExitCode: create.exitCode,
+      cpExitCode: cp.exitCode,
+      containerIdStdout: create.stdout,
+    };
+  } finally {
+    await opts
+      .exec(['docker', 'rm', '-f', containerRef])
+      .catch(() => ({ exitCode: -1, stdout: '' }));
+  }
 }
 
 export async function gradeSwebenchWithExec(
   opts: GradeSwebenchOpts,
 ): Promise<Map<string, CheckerResult>> {
+  const prefix = opts.taskIdPrefix ?? SWEBENCH_VERIFIED.taskIdPrefix;
   const instanceIds = opts.attempts
-    .map((a) => instanceIdFromTaskId(a.taskId))
+    .map((a) => instanceIdFromTaskId(prefix, a.taskId))
     .filter((id): id is string => id !== null);
 
   const predictions: SwebenchPrediction[] = [];
@@ -295,12 +311,12 @@ export async function gradeSwebenchWithExec(
   return checkerResultsFromRunReport(report, instanceIds);
 }
 
-function buildSuiteManifest(revision: string): SuiteManifest {
+function buildSuiteManifest(descriptor: PublicDatasetDescriptor, revision: string): SuiteManifest {
   return {
-    id: SWEBENCH_ADAPTER_ID,
-    personality: 'engineer',
+    id: descriptor.suiteId,
+    personality: descriptor.personality,
     version: revision,
-    categories: ['swebench'],
+    categories: [descriptor.category],
     network: 'none',
     defaults: {
       timeoutSec: 1800,
@@ -313,16 +329,17 @@ function buildSuiteManifest(revision: string): SuiteManifest {
 }
 
 function buildTaskManifest(
+  descriptor: PublicDatasetDescriptor,
   instance: z.infer<typeof SwebenchInstanceSchema>,
 ): z.infer<typeof EvalTaskSchema> | null {
-  const id = taskIdForInstance(instance.instance_id);
+  const id = taskIdForInstance(descriptor.taskIdPrefix, instance.instance_id);
   const candidate = {
     schemaVersion: 1 as const,
     id,
-    personality: 'engineer',
-    category: 'swebench',
-    difficulty: 'hard' as const,
-    input: { prompt: instance.problem_statement },
+    personality: descriptor.personality,
+    category: descriptor.category,
+    difficulty: instance.difficulty ?? ('hard' as const),
+    input: { prompt: promptFor(instance.problem_statement) },
     env: {
       image: instance.image,
       network: 'none' as const,
@@ -345,8 +362,9 @@ export async function materializeSwebenchVerified(
   storage: Storage,
   cacheDir: string,
   revision: string,
-  opts: { limit?: number },
+  opts: { limit?: number; descriptor?: PublicDatasetDescriptor },
 ): Promise<LoadedBank> {
+  const descriptor = opts.descriptor ?? SWEBENCH_VERIFIED;
   const datasetPath = joinPath(cacheDir, DATASET_BASENAME);
   const raw = await storage.read(datasetPath);
   const errors: LoadedBank['errors'] = [];
@@ -388,11 +406,11 @@ export async function materializeSwebenchVerified(
     instances = instances.slice(0, opts.limit);
   }
 
-  const manifest = buildSuiteManifest(revision);
+  const manifest = buildSuiteManifest(descriptor, revision);
   const tasks: LoadedTask[] = [];
 
   for (const instance of instances) {
-    const evalTask = buildTaskManifest(instance);
+    const evalTask = buildTaskManifest(descriptor, instance);
     if (evalTask === null) {
       errors.push({
         file: datasetPath,
@@ -419,8 +437,8 @@ export async function materializeSwebenchVerified(
 
 export const swebenchVerifiedAdapter: PublicSuiteAdapter = {
   id: SWEBENCH_ADAPTER_ID,
-  revision: SWEBENCH_HARNESS_RELEASE,
+  revision: SWEBENCH_VERIFIED.revision,
   materialize(storage, cacheDir, opts) {
-    return materializeSwebenchVerified(storage, cacheDir, SWEBENCH_HARNESS_RELEASE, opts);
+    return materializeSwebenchVerified(storage, cacheDir, SWEBENCH_VERIFIED.revision, opts);
   },
 };
