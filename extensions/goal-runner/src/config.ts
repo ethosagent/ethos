@@ -63,7 +63,7 @@ export interface LeasedGoalStore extends GoalStore {
    */
   getLock?(goalId: string): GoalCheckLock | null;
   /** The goal's review decisions, oldest first (`SQLiteGoalStore`); `resumeApproved` reads "run unverified" from it. */
-  listReviews?(goalId: string): Array<{ kind: string }>;
+  listReviews?(goalId: string): Array<{ kind: string; at: number }>;
 }
 
 /** `goals.verifier.mode`. Anything but `off` makes the planning turn draft checks. */

@@ -1,7 +1,7 @@
 import { DefaultHookRegistry } from '@ethosagent/core';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { AgentEvent, Goal } from '@ethosagent/types';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner } from '../index';
 import type { GoalVerifierPort } from '../verifier-port';
 import { passJudge } from './helpers/judges';
@@ -124,6 +124,38 @@ describe('GoalRunner.resumeApproved', () => {
     expect(await r.resumeApproved()).toEqual([goal.id]);
     await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
     expect(store.get(goal.id)?.verificationLevel).toBe('unverified');
+  });
+
+  // D4 N3: the decision answers ONE park. A "run unverified" recorded for an earlier park must not resume
+  // the goal after it parked again (an interrupted restart), until a person decides again.
+  it('does not resume a re-parked goal on a "run unverified" recorded for an earlier park', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    try {
+      const r = runner();
+      const goal = await parked(r);
+      vi.setSystemTime(1_001_000);
+      store.recordReview(goal.id, null, {
+        kind: 'reject_checks',
+        note: 'no thanks',
+        decidedBy: 'me',
+        via: 'cli',
+      });
+      // The run was interrupted before attempt 1 and the goal parked again, later.
+      vi.setSystemTime(1_002_000);
+      store.appendEvent(goal.id, 'checks_drafted', { awaiting: true });
+      expect(await r.resumeApproved()).toEqual([]);
+      expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+      vi.setSystemTime(1_003_000);
+      store.recordReview(goal.id, null, {
+        kind: 'reject_checks',
+        note: 'still no',
+        decidedBy: 'me',
+        via: 'cli',
+      });
+      expect(await r.resumeApproved()).toEqual([goal.id]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('only resumes the goals this host owns', async () => {

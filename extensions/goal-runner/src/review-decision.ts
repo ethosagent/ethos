@@ -1,4 +1,5 @@
 import type { Goal, GoalStatus, GoalStore, Verdict, VerificationLevel } from '@ethosagent/types';
+import type { LeasedGoalStore } from './config';
 
 // What a person's decision on a `needs_review` goal does to the goal, kept out of index.ts (size budget).
 // `GoalRunner` is still the one writer of goal status: it calls these with a host that fires its hooks and
@@ -143,4 +144,21 @@ export function pendingRetry(store: GoalStore, goal: Goal): { note: string } | n
   if (last.payload.attemptN !== (store.getAttempts(goal.id).at(-1)?.n ?? null)) return null;
   const note = last.payload.note;
   return { note: typeof note === 'string' ? note : '' };
+}
+
+/**
+ * An approved lock, or a "run unverified" rejection (the only review that leaves a goal parked). The
+ * rejection must answer the CURRENT park: one recorded before the latest `checks_drafted { awaiting }`
+ * belongs to an earlier park, so a goal that re-parked (interrupted before attempt 1) waits for a new
+ * decision. Pinned by resume-approved.test.ts "does not resume a re-parked goal".
+ */
+export function decisionRecorded(store: LeasedGoalStore, goalId: string): boolean {
+  if (store.getLock?.(goalId)) return true;
+  const last = (store.listReviews?.(goalId) ?? []).at(-1);
+  if (last?.kind !== 'reject_checks') return false;
+  const park = store
+    .getEvents(goalId)
+    .filter((e) => e.eventType === 'checks_drafted' && e.payload.awaiting === true)
+    .at(-1);
+  return !park || last.at >= park.createdAt;
 }

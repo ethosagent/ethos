@@ -38,6 +38,7 @@ import {
   retryContextFor,
 } from './retry-context';
 import {
+  decisionRecorded,
   finishReview,
   pendingRetry,
   type ReviewDecisionInput,
@@ -524,7 +525,7 @@ export class GoalRunner {
   async resumeApproved(owns: (goal: Goal) => boolean = () => true): Promise<string[]> {
     const resumed: string[] = [];
     for (const goal of this.store.list({ status: 'awaiting_approval' })) {
-      if (!owns(goal) || !this.decisionRecorded(goal.id)) continue;
+      if (!owns(goal) || !decisionRecorded(this.store, goal.id)) continue;
       if (await this.resumeAfterApproval(goal.id)) resumed.push(goal.id);
     }
     // A retry a person recorded on a `needs_review` goal is started here too (same single start, same owner filter).
@@ -583,13 +584,6 @@ export class GoalRunner {
       controller,
     );
     return true;
-  }
-
-  /** An approved lock, or a "run unverified" rejection (the only review that leaves a goal parked). */
-  private decisionRecorded(goalId: string): boolean {
-    if (this.store.getLock?.(goalId)) return true;
-    const reviews = this.store.listReviews?.(goalId) ?? [];
-    return reviews.at(-1)?.kind === 'reject_checks';
   }
 
   /**
