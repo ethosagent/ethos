@@ -2384,9 +2384,13 @@ export {
   ALERT_MESSAGE_MAX_CHARS,
   alertChangedFields,
   capChannelText,
+  compareRuns,
   EVAL_CANARY_LINE,
   parseEvalTaskDocument,
+  previewRegression,
   publishableReport,
+  type RegressionPreview,
+  type RunComparison,
   type RunSpec,
   type RunSummary,
   renderAlertMessage,
@@ -2405,7 +2409,9 @@ export {
   evalTasksForLearning,
 } from './eval-learning';
 export {
+  type EvalSuiteListing,
   type EvalSuiteProgress,
+  listEvalSuites,
   type RunEvalSuiteDeps,
   runEvalSuite,
 } from './eval-run';

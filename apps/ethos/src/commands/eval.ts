@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { accessSync, constants as fsConstants } from 'node:fs';
 import { access, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseTasksJsonl } from '@ethosagent/batch-runner';
@@ -49,6 +48,7 @@ import { parseDesktopEvalArgs, runDesktopEvalCommand } from './eval-desktop';
 import { makeDesktopEvalRig } from './eval-desktop-rig';
 import { runEvalDraft } from './eval-draft';
 import { runEvalReport } from './eval-report';
+import { runEvalSuiteCli } from './eval-suite';
 import { type EvolveReplayOutcome, replayEvolvedCandidates } from './evolve';
 
 /**
@@ -169,8 +169,14 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     return;
   }
 
-  if (sub === 'suite') {
-    await runEvalSuiteCommand(rest, json);
+  if (sub === 'suite' || sub === 'trend' || sub === 'compare') {
+    let code: number;
+    try {
+      code = await runEvalSuiteCli(subArgs, config, { json });
+    } catch (err) {
+      exitConfigError(err, json);
+    }
+    if (code !== 0) process.exit(code);
     return;
   }
 
@@ -179,7 +185,7 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
     try {
       code = await runEvalValidate(rest, json);
     } catch (err) {
-      exitValidateConfigError(err, json);
+      exitConfigError(err, json);
     }
     if (code !== 0) process.exit(code);
     return;
@@ -214,7 +220,12 @@ export async function runEval(subArgs: string[], config: EthosConfig): Promise<v
       '       ethos eval local [--model <id>] [--dataset evals/local] [--tier deep] [--json]',
     );
     console.log('       ethos eval draft <personality> --from-session <id> [--json]');
-    console.log('       ethos eval suite run <suite> [--json]');
+    console.log('       ethos eval suite list [--json]');
+    console.log(
+      '       ethos eval suite run <suite…|all> [--split train|heldout|all] [--sample N] [--attempts K] [--budget USD] [--concurrency N] [--model ID] [--tier fast|deep] [--keep-homes] [--json]',
+    );
+    console.log('       ethos eval trend <suite> [--last N] [--json]');
+    console.log('       ethos eval compare <runA> <runB> [--json]');
     console.log('       ethos eval validate [<suite…|all>] [--write-lock] [--docker] [--json]');
     console.log(
       '       ethos eval desktop [--tasks evals/desktop/tasks] [--concurrency 2] [--json]',
@@ -501,70 +512,6 @@ async function evolveAfter(
   };
 }
 
-const ARCHIVED_EVAL_PERSONALITIES = new Set(['coach', 'operator']);
-
-function personalityInstallPath(dataDir: string, personalityId: string): string {
-  return join(dataDir, 'personalities', personalityId, 'SOUL.md');
-}
-
-/** D4 gate: refuse before loop/docker when archived personalities are missing (F5 runs the suite). */
-export function gateEvalSuiteRun(suiteId: string, dataDir: string): void {
-  if (!ARCHIVED_EVAL_PERSONALITIES.has(suiteId)) {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: `eval suite run is not supported for suite "${suiteId}" in this release`,
-      action: 'Pass coach or operator, or wait for ethos eval suite run <id> in the full runner.',
-    });
-  }
-  const soulPath = personalityInstallPath(dataDir, suiteId);
-  let installed = false;
-  try {
-    accessSync(soulPath, fsConstants.R_OK);
-    installed = true;
-  } catch {
-    installed = false;
-  }
-  if (!installed) {
-    throw new EthosError({
-      code: 'PERSONALITY_NOT_FOUND',
-      cause: `personality "${suiteId}" is not installed (it is retired as a built-in)`,
-      action: `copy extensions/personalities/data/archived/${suiteId} to ~/.ethos/personalities/${suiteId}, or skip this suite`,
-    });
-  }
-  throw new EthosError({
-    code: 'INVALID_INPUT',
-    cause: 'suite execution is not wired yet',
-    action: 'Use ethos eval validate until suite run is implemented.',
-  });
-}
-
-async function runEvalSuiteCommand(args: string[], json: boolean): Promise<void> {
-  const sub = args[0] ?? '';
-  const rest = args.slice(1).filter((a) => a !== '--json');
-  if (sub !== 'run') {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: 'ethos eval suite requires a subcommand',
-      action: 'Usage: ethos eval suite run <coach|operator> [--json]',
-    });
-  }
-  const suiteId = rest[0] ?? '';
-  if (suiteId.length === 0) {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: 'ethos eval suite run requires a suite id',
-      action: 'Usage: ethos eval suite run <coach|operator> [--json]',
-    });
-  }
-  try {
-    gateEvalSuiteRun(suiteId, ethosDir());
-  } catch (err) {
-    if (json) throw err;
-    console.error(`${c.red}${err instanceof Error ? err.message : String(err)}${c.reset}`);
-    process.exit(1);
-  }
-}
-
 async function discoverSuiteTaskIds(repoRoot: string): Promise<string[]> {
   const suitesRoot = join(repoRoot, 'evals', 'suites');
   const ids: string[] = [];
@@ -681,8 +628,11 @@ export function prepareSplitLockWrite(
   return merged;
 }
 
-/** D20 exit code 2 for `validate`: a config error (bad args, unreadable lock, no Docker) is not a bank failure. */
-function exitValidateConfigError(err: unknown, json: boolean): never {
+/**
+ * D20 exit code 2: a config error (bad args, unreadable lock, no Docker, a
+ * refused suite run) is not a bank failure or a regression.
+ */
+function exitConfigError(err: unknown, json: boolean): never {
   const e = toEthosError(err);
   if (json) writeJsonError(e.code, e.cause, 2);
   process.stderr.write(`\n${formatError(e, { color: process.stderr.isTTY })}\n`);

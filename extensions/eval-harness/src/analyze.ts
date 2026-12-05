@@ -410,6 +410,61 @@ function invalidSuite(suiteId: string): SuiteAnalysis {
   };
 }
 
+/** `pairedDiff` with both pass rates over the shared tasks (U7). */
+export type PairedComparison = PairedResult & { before: number; now: number };
+
+interface BaselineComparison {
+  baseline: AnalysisRunRow;
+  paired: PairedComparison;
+  severity: 'soft' | 'hard' | null;
+  changed: string[];
+  baseFp: Record<string, unknown> | null;
+  curFp: Record<string, unknown> | null;
+  baseRates: Map<string, number>;
+  curRates: Map<string, number>;
+}
+
+/**
+ * D11, read only: the paired diff of `run` against the last valid weekly run
+ * of `suiteId` before it (flaky and retired tasks left out) and the severity
+ * `regressionSeverity` gives it. `null` without a baseline. Shared by
+ * `analyzeRun` (which then writes) and `previewRegression` (which never does).
+ */
+function compareWithBaseline(
+  store: Pick<AnalysisStore, 'attempts'>,
+  run: AnalysisRunRow,
+  suiteId: string,
+  own: readonly AnalysisAttemptRow[],
+  excluded: ReadonlySet<string>,
+  opts: { weekly: readonly AnalysisRunRow[]; index: number; seed: string },
+): BaselineComparison | null {
+  const { weekly, index } = opts;
+  // D11: the baseline is the last valid weekly run of this suite before this one.
+  const baseline =
+    index >= 0
+      ? weekly[index + 1]
+      : weekly.find((r) => r.runId !== run.runId && r.startedAt <= run.startedAt);
+  if (baseline === undefined) return null;
+  const baseRates = withoutTasks(
+    taskRates(store.attempts(baseline.runId).filter((a) => a.suiteId === suiteId)),
+    excluded,
+  );
+  const curRates = withoutTasks(taskRates(own), excluded);
+  const paired = pairedDiff(baseRates, curRates, opts.seed);
+  const baseFp = suiteFingerprint(baseline, suiteId);
+  const curFp = suiteFingerprint(run, suiteId);
+  return {
+    baseline,
+    paired,
+    severity: regressionSeverity(paired),
+    changed: changedFields(baseFp, curFp),
+    baseFp,
+    curFp,
+    baseRates,
+    curRates,
+  };
+}
+
 function analyzeSuite(run: AnalysisRunRow, suiteId: string, deps: AnalyzeDeps): SuiteAnalysis {
   const { store } = deps;
   const seed = `${run.runId}:${suiteId}`;
@@ -444,29 +499,19 @@ function analyzeSuite(run: AnalysisRunRow, suiteId: string, deps: AnalyzeDeps): 
     return { suiteId, status: 'valid', scores, flaky, statusChanges, paired: null, alert: null };
   }
 
-  // D11: the baseline is the last valid weekly run of this suite before this one.
-  const baseline =
-    index >= 0
-      ? weekly[index + 1]
-      : weekly.find((r) => r.runId !== run.runId && r.startedAt <= run.startedAt);
-  if (baseline === undefined) {
+  const comparison = compareWithBaseline(store, run, suiteId, own, excluded, {
+    weekly,
+    index,
+    seed,
+  });
+  if (comparison === null) {
     return { suiteId, status: 'valid', scores, flaky, statusChanges, paired: null, alert: null };
   }
-
-  const baseRates = withoutTasks(
-    taskRates(store.attempts(baseline.runId).filter((a) => a.suiteId === suiteId)),
-    excluded,
-  );
-  const curRates = withoutTasks(taskRates(own), excluded);
-  const paired = pairedDiff(baseRates, curRates, seed);
-  const severity = regressionSeverity(paired);
+  const { baseline, paired, severity, changed, baseFp, curFp, baseRates, curRates } = comparison;
   if (severity === null) {
     return { suiteId, status: 'valid', scores, flaky, statusChanges, paired, alert: null };
   }
 
-  const baseFp = suiteFingerprint(baseline, suiteId);
-  const curFp = suiteFingerprint(run, suiteId);
-  const changed = changedFields(baseFp, curFp);
   const categories = categoryMoves(baseRates, curRates);
   const alert: AlertDecision = {
     ...paired,
@@ -515,4 +560,118 @@ export function analyzeRun(runId: string, deps: AnalyzeDeps): RunAnalysis {
     suites.push(status === 'invalid' ? invalidSuite(suiteId) : analyzeSuite(run, suiteId, deps));
   }
   return { runId, suites };
+}
+
+/** D10: the tasks of `attempts` whose status keeps them out of scores and comparisons. */
+function excludedTasks(
+  store: Pick<AnalysisStore, 'taskStatus'>,
+  attempts: readonly AnalysisAttemptRow[],
+): Set<string> {
+  return new Set(
+    [...new Set(attempts.map((a) => a.taskId))].filter((id) => {
+      const status = store.taskStatus(id)?.status;
+      return status === 'flaky' || status === 'retired';
+    }),
+  );
+}
+
+/** The read side of `AnalysisStore`: `previewRegression` cannot write (U14). */
+export type AnalysisReader = Pick<AnalysisStore, 'run' | 'attempts' | 'recentRuns' | 'taskStatus'>;
+
+/** One suite's would-be D11 verdict (U14). `baselineRunId` and `paired` are null without a baseline. */
+export interface RegressionPreview {
+  suiteId: string;
+  baselineRunId: string | null;
+  paired: PairedComparison | null;
+  severity: 'soft' | 'hard' | null;
+  changed: string[];
+}
+
+/**
+ * U14: what `analyzeRun`'s D11 rule would decide for every valid suite of
+ * `runId` against that suite's last valid weekly run, whatever the run's
+ * trigger, so an ad hoc `ethos eval suite run` can say "would alert". The
+ * same `compareWithBaseline` as `analyzeRun`, over a reader with no writer:
+ * it writes no alert and no task status (R17 stands; analyzeRun stays the
+ * only writer, pinned by eval-store `__tests__/single-owner.test.ts`).
+ */
+export function previewRegression(
+  runId: string,
+  deps: { store: AnalysisReader },
+): RegressionPreview[] {
+  const { store } = deps;
+  const run = store.run(runId);
+  if (run === null) return [];
+  const out: RegressionPreview[] = [];
+  for (const [suiteId, status] of suiteVerdicts(run.summaryJson)) {
+    if (status !== 'valid') continue;
+    const own = store.attempts(run.runId).filter((a) => a.suiteId === suiteId);
+    const excluded = excludedTasks(store, own);
+    const weekly = store.recentRuns(suiteId, {
+      status: 'valid',
+      trigger: 'weekly',
+      limit: WEEKLY_FETCH,
+    });
+    const comparison = compareWithBaseline(store, run, suiteId, own, excluded, {
+      weekly,
+      index: weekly.findIndex((r) => r.runId === run.runId),
+      seed: `${run.runId}:${suiteId}`,
+    });
+    out.push(
+      comparison === null
+        ? { suiteId, baselineRunId: null, paired: null, severity: null, changed: [] }
+        : {
+            suiteId,
+            baselineRunId: comparison.baseline.runId,
+            paired: comparison.paired,
+            severity: comparison.severity,
+            changed: comparison.changed,
+          },
+    );
+  }
+  return out;
+}
+
+/** One suite of `compareRuns`: run B minus run A over their shared tasks. */
+export interface RunComparison {
+  suiteId: string;
+  paired: PairedComparison;
+  /** D13 fields that differ between run A's and run B's suite fingerprint. */
+  changed: string[];
+}
+
+/**
+ * `ethos eval compare`: per suite both runs scored, the paired diff B − A over
+ * the shared tasks (flaky and retired tasks left out, as in D11) and the
+ * fingerprint fields that changed. Read only. `null` when either run is missing.
+ */
+export function compareRuns(
+  runA: string,
+  runB: string,
+  deps: { store: Pick<AnalysisReader, 'run' | 'attempts' | 'taskStatus'> },
+): RunComparison[] | null {
+  const { store } = deps;
+  const a = store.run(runA);
+  const b = store.run(runB);
+  if (a === null || b === null) return null;
+  const attemptsA = store.attempts(runA);
+  const attemptsB = store.attempts(runB);
+  const suitesB = new Set(attemptsB.map((r) => r.suiteId));
+  const suites = [...new Set(attemptsA.map((r) => r.suiteId))]
+    .filter((id) => suitesB.has(id))
+    .sort(codeUnitCompare);
+  return suites.map((suiteId) => {
+    const ownA = attemptsA.filter((r) => r.suiteId === suiteId);
+    const ownB = attemptsB.filter((r) => r.suiteId === suiteId);
+    const excluded = excludedTasks(store, [...ownA, ...ownB]);
+    return {
+      suiteId,
+      paired: pairedDiff(
+        withoutTasks(taskRates(ownA), excluded),
+        withoutTasks(taskRates(ownB), excluded),
+        `${runA}:${runB}:${suiteId}`,
+      ),
+      changed: changedFields(suiteFingerprint(a, suiteId), suiteFingerprint(b, suiteId)),
+    };
+  });
 }

@@ -3,7 +3,7 @@
 // and the D9 run summary. Driven with stub loops and checkers (no Docker, no
 // provider) over a real `FsStorage` tree and a real `evals.db`.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEvent, AgentLoop, RunOptions } from '@ethosagent/core';
@@ -635,5 +635,22 @@ describe('runEvalSuite — store lifecycle', () => {
     });
     await expect(runEvalSuiteWith(config, spec(), env())).rejects.toThrow('disk gone');
     expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('runEvalSuite — eval homes (D5, --keep-homes)', () => {
+  const attemptDirs = (runId: string): string[] => {
+    const runDir = join(dataDir, 'evals', 'homes', runId);
+    return existsSync(runDir) ? readdirSync(runDir) : [];
+  };
+
+  it('removes every attempt home by default', async () => {
+    const summary = await runEvalSuiteWith(config, spec(), env());
+    expect(attemptDirs(summary.runId)).toEqual([]);
+  });
+
+  it('keeps every attempt home with keepHomes', async () => {
+    const summary = await runEvalSuiteWith(config, spec(), env({ keepHomes: true }));
+    expect(attemptDirs(summary.runId)).toHaveLength(2);
   });
 });

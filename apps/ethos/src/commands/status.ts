@@ -85,6 +85,9 @@ export async function runStatus(cmdArgs: string[] = []): Promise<void> {
   const resolved = await resolveEffective(config);
   const pending = await collectPendingSummary(config, resolved.personality.id);
 
+  // ---- Eval (plan 02 F5, D16) ------------------------------------------
+  const evalFacet = await collectEvalStatus(config);
+
   // ---- JSON path -------------------------------------------------------
   if (jsonMode) {
     const result = {
@@ -101,6 +104,7 @@ export async function runStatus(cmdArgs: string[] = []): Promise<void> {
       personalities: { count: personalityCount, dir: pdir },
       cron: countCronJobs(),
       backups: buildBackupJson(config),
+      eval: evalFacet,
       memory,
       errorLog: { exists: errorLogExists(), recentCount: readRecentErrors(10).length },
       exit: hardErrors > 0 ? 1 : 0,
@@ -175,6 +179,20 @@ export async function runStatus(cmdArgs: string[] = []): Promise<void> {
     console.log(
       `${G} ${c.bold}cron${c.reset}          ${cron.total} job${cron.total === 1 ? '' : 's'}` +
         `, ${cron.enabled} enabled ${c.dim}(run ${c.reset}${c.bold}ethos cron list${c.dim} for details)${c.reset}`,
+    );
+  }
+
+  // ---- Eval ------------------------------------------------------------
+  const { formatEvalStatusLine } = await import('./eval-suite');
+  if (evalFacet.error !== null) {
+    console.log(
+      `${W} ${c.bold}eval${c.reset}          store unreadable ${c.dim}(${evalFacet.error})${c.reset}`,
+    );
+  } else if (evalFacet.latest === null) {
+    console.log(`${c.dim}- eval          ${formatEvalStatusLine(null)}${c.reset}`);
+  } else {
+    console.log(
+      `${evalFacet.latest.alert === null ? G : W} ${c.bold}eval${c.reset}          ${formatEvalStatusLine(evalFacet.latest)}`,
     );
   }
 
@@ -284,6 +302,23 @@ export async function runStatus(cmdArgs: string[] = []): Promise<void> {
   console.log(
     `${c.dim}Run ${c.reset}${c.bold}ethos doctor${c.reset}${c.dim} for deeper diagnostics; ${c.reset}${c.bold}ethos cron list${c.reset}${c.dim} for cron details; ${c.reset}${c.bold}ethos logs${c.reset}${c.dim} for activity.${c.reset}`,
   );
+}
+
+/**
+ * The Eval facet (plan 02 F5, D16): the latest valid eval run and the alert its
+ * suite's latest scheduled run raised. `latest: null` when nothing has run; an
+ * unreadable `evals.db` is reported, never thrown, so status still prints.
+ */
+async function collectEvalStatus(config: EthosConfig): Promise<{
+  latest: import('./eval-suite').EvalStatusFacet | null;
+  error: string | null;
+}> {
+  try {
+    const { evalStatusFacet } = await import('./eval-suite');
+    return { latest: await evalStatusFacet(config), error: null };
+  } catch (err) {
+    return { latest: null, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 // ---------------------------------------------------------------------------
