@@ -2271,6 +2271,492 @@
     },
     "route": {}
   },
+  "evalSuite.task": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "budget": {
+              "additionalProperties": false,
+              "properties": {
+                "maxCostUsd": {
+                  "type": "number"
+                },
+                "maxToolCalls": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maxCostUsd",
+                "maxToolCalls"
+              ],
+              "type": "object"
+            },
+            "category": {
+              "type": "string"
+            },
+            "difficulty": {
+              "enum": [
+                "easy",
+                "medium",
+                "hard"
+              ],
+              "type": "string"
+            },
+            "env": {
+              "additionalProperties": false,
+              "properties": {
+                "cpu": {
+                  "type": "number"
+                },
+                "digest": {
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "memoryMb": {
+                  "type": "number"
+                },
+                "network": {
+                  "enum": [
+                    "none",
+                    "bridge"
+                  ],
+                  "type": "string"
+                },
+                "timeoutSec": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "image",
+                "digest",
+                "network",
+                "memoryMb",
+                "cpu",
+                "timeoutSec"
+              ],
+              "type": "object"
+            },
+            "fixtureFiles": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "fixtureTruncated": {
+              "type": "boolean"
+            },
+            "grader": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "timeoutSec": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "timeoutSec"
+              ],
+              "type": "object"
+            },
+            "hasSolution": {
+              "type": "boolean"
+            },
+            "outcomes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "outcome": {
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "infra_error",
+                      "budget_stopped"
+                    ],
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runId",
+                  "outcome"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "sourceKind": {
+              "enum": [
+                "authored",
+                "templated",
+                "mined",
+                "public"
+              ],
+              "type": "string"
+            },
+            "split": {
+              "const": "train",
+              "type": "string"
+            },
+            "suiteId": {
+              "type": "string"
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "turns": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "taskId",
+            "suiteId",
+            "category",
+            "difficulty",
+            "sourceKind",
+            "outcomes",
+            "split",
+            "prompt",
+            "turns",
+            "env",
+            "budget",
+            "grader",
+            "fixtureFiles",
+            "fixtureTruncated",
+            "hasSolution"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "category": {
+              "type": "string"
+            },
+            "difficulty": {
+              "enum": [
+                "easy",
+                "medium",
+                "hard"
+              ],
+              "type": "string"
+            },
+            "outcomes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "outcome": {
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "infra_error",
+                      "budget_stopped"
+                    ],
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runId",
+                  "outcome"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "sourceKind": {
+              "enum": [
+                "authored",
+                "templated",
+                "mined",
+                "public"
+              ],
+              "type": "string"
+            },
+            "split": {
+              "const": "heldout",
+              "type": "string"
+            },
+            "suiteId": {
+              "type": "string"
+            },
+            "taskId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "taskId",
+            "suiteId",
+            "category",
+            "difficulty",
+            "sourceKind",
+            "outcomes",
+            "split"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "route": {}
+  },
+  "evalSuite.tasks": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "search": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "split": {
+          "enum": [
+            "train",
+            "heldout"
+          ],
+          "type": "string"
+        },
+        "suiteId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "suiteId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "counts": {
+          "additionalProperties": false,
+          "properties": {
+            "heldout": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "train": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "train",
+            "heldout"
+          ],
+          "type": "object"
+        },
+        "suiteId": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "category": {
+                    "type": "string"
+                  },
+                  "difficulty": {
+                    "enum": [
+                      "easy",
+                      "medium",
+                      "hard"
+                    ],
+                    "type": "string"
+                  },
+                  "graderKind": {
+                    "type": "string"
+                  },
+                  "outcomes": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "outcome": {
+                          "enum": [
+                            "pass",
+                            "fail",
+                            "infra_error",
+                            "budget_stopped"
+                          ],
+                          "type": "string"
+                        },
+                        "runId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "outcome"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "sourceKind": {
+                    "enum": [
+                      "authored",
+                      "templated",
+                      "mined",
+                      "public"
+                    ],
+                    "type": "string"
+                  },
+                  "split": {
+                    "const": "train",
+                    "type": "string"
+                  },
+                  "suiteId": {
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "suiteId",
+                  "category",
+                  "difficulty",
+                  "sourceKind",
+                  "outcomes",
+                  "split",
+                  "graderKind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "category": {
+                    "type": "string"
+                  },
+                  "difficulty": {
+                    "enum": [
+                      "easy",
+                      "medium",
+                      "hard"
+                    ],
+                    "type": "string"
+                  },
+                  "outcomes": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "outcome": {
+                          "enum": [
+                            "pass",
+                            "fail",
+                            "infra_error",
+                            "budget_stopped"
+                          ],
+                          "type": "string"
+                        },
+                        "runId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "outcome"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "sourceKind": {
+                    "enum": [
+                      "authored",
+                      "templated",
+                      "mined",
+                      "public"
+                    ],
+                    "type": "string"
+                  },
+                  "split": {
+                    "const": "heldout",
+                    "type": "string"
+                  },
+                  "suiteId": {
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "suiteId",
+                  "category",
+                  "difficulty",
+                  "sourceKind",
+                  "outcomes",
+                  "split"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "suiteId",
+        "counts",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
   "evalSuite.trend": {
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

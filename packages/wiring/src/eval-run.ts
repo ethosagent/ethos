@@ -191,7 +191,7 @@ export interface EvalSuiteListing {
   loadError?: string;
 }
 
-async function suiteDirs(storage: Storage, root: string | undefined): Promise<string[]> {
+export async function suiteDirs(storage: Storage, root: string | undefined): Promise<string[]> {
   if (root === undefined || !(await storage.exists(root))) return [];
   const ids: string[] = [];
   for (const entry of await storage.listEntries(root)) {

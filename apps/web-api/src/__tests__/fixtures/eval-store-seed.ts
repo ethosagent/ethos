@@ -22,6 +22,8 @@ export function seedRun(
     startedAt: number;
     outcomes: Record<string, AttemptOutcome[]>;
     model?: string;
+    /** The suite the attempts belong to; defaults to `SUITE`. */
+    suiteId?: string;
   },
 ): void {
   const ids = Object.keys(opts.outcomes);
@@ -29,6 +31,7 @@ export function seedRun(
   const pass1 =
     ids.filter((id) => opts.outcomes[id]?.every((o) => o === 'pass')).length / ids.length;
   const model = opts.model ?? 'model-a';
+  const suite = opts.suiteId ?? SUITE;
   store.startRun({
     runId: opts.runId,
     trigger: opts.trigger,
@@ -36,7 +39,7 @@ export function seedRun(
     budgetUsd: 10,
     startedAt: opts.startedAt,
     specJson: '{}',
-    fingerprintJson: JSON.stringify({ suites: { [SUITE]: { model, provider: 'anthropic' } } }),
+    fingerprintJson: JSON.stringify({ suites: { [suite]: { model, provider: 'anthropic' } } }),
     fingerprintKey: `run-key-${opts.runId}`,
   });
   let n = 0;
@@ -46,7 +49,7 @@ export function seedRun(
       store.recordAttempt({
         attemptId: `${opts.runId}--${n}`,
         runId: opts.runId,
-        suiteId: SUITE,
+        suiteId: suite,
         taskId,
         split: 'train',
         attempt: i + 1,
@@ -72,7 +75,7 @@ export function seedRun(
     fingerprintKey: `run-key-${opts.runId}`,
     perSuite: [
       {
-        suiteId: SUITE,
+        suiteId: suite,
         split: 'all',
         fingerprintKey: `key-${model}`,
         status: 'valid',

@@ -127,3 +127,72 @@
   margin: 16px 0 4px;
   font-weight: 500;
 }
+.eval-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.eval-tasks-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.eval-tasks-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.eval-tasks-filters .ant-select {
+  min-width: 140px;
+}
+.eval-tasks-filters .ant-input-affix-wrapper {
+  width: 200px;
+}
+.eval-task-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+.eval-task-dot {
+  font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.eval-task-dot-success {
+  color: var(--success);
+}
+.eval-task-dot-error {
+  color: var(--error);
+}
+.eval-task-dot-warning {
+  color: var(--warning);
+}
+.eval-task-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.eval-task-prompt {
+  margin: 4px 0 0;
+  padding: 8px 12px;
+  background: var(--bg-overlay);
+  border-radius: 4px;
+  font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.eval-task-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 16px;
+  margin: 0;
+}
+.eval-task-fact dd {
+  margin: 0;
+  word-break: break-all;
+}
+.eval-task-files,
+.eval-task-outcomes {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}

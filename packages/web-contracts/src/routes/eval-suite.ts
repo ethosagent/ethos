@@ -10,6 +10,10 @@ import {
   EvalSuiteRunStateOutputSchema,
   EvalSuiteStartInputSchema,
   EvalSuiteStartOutputSchema,
+  EvalSuiteTaskInputSchema,
+  EvalSuiteTaskOutputSchema,
+  EvalSuiteTasksInputSchema,
+  EvalSuiteTasksOutputSchema,
   EvalSuiteTrendInputSchema,
   EvalSuiteTrendOutputSchema,
 } from '../schemas';
@@ -25,6 +29,10 @@ export const evalSuite = {
   trend: oc.input(EvalSuiteTrendInputSchema).output(EvalSuiteTrendOutputSchema),
   getRun: oc.input(EvalSuiteGetRunInputSchema).output(EvalSuiteGetRunOutputSchema),
   compare: oc.input(EvalSuiteCompareInputSchema).output(EvalSuiteCompareOutputSchema),
+  /** The suite's tasks; held-out rows carry identity and outcomes only. Unknown suite: NOT_FOUND. */
+  tasks: oc.input(EvalSuiteTasksInputSchema).output(EvalSuiteTasksOutputSchema),
+  /** One task: full for train, identity and outcomes for held-out. Unknown task: NOT_FOUND. */
+  task: oc.input(EvalSuiteTaskInputSchema).output(EvalSuiteTaskOutputSchema),
   runState: oc.output(EvalSuiteRunStateOutputSchema),
   start: oc.input(EvalSuiteStartInputSchema).output(EvalSuiteStartOutputSchema),
   progress: oc.input(EvalSuiteRunIdInputSchema).output(EvalSuiteProgressOutputSchema),

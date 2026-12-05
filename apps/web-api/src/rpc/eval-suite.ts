@@ -1,3 +1,4 @@
+import { ORPCError } from '@orpc/server';
 import { os } from './context';
 
 // Thin RPC shells for the eval suite views (plan 02 Task G1) and for
@@ -21,6 +22,33 @@ export const evalSuiteRouter = {
   compare: os.evalSuite.compare.handler(({ input, context }) =>
     context.evalSuite.compare({ runA: input.runA, runB: input.runB }),
   ),
+
+  tasks: os.evalSuite.tasks.handler(async ({ input, context }) => {
+    const list = await context.evalSuite.tasks({
+      suiteId: input.suiteId,
+      ...(input.split !== undefined ? { split: input.split } : {}),
+      ...(input.category !== undefined ? { category: input.category } : {}),
+      ...(input.search !== undefined ? { search: input.search } : {}),
+    });
+    if (list === null) {
+      throw new ORPCError('NOT_FOUND', {
+        status: 404,
+        message: `eval suite "${input.suiteId}" was not found`,
+      });
+    }
+    return list;
+  }),
+
+  task: os.evalSuite.task.handler(async ({ input, context }) => {
+    const task = await context.evalSuite.task({ taskId: input.taskId });
+    if (task === null) {
+      throw new ORPCError('NOT_FOUND', {
+        status: 404,
+        message: `eval task "${input.taskId}" was not found`,
+      });
+    }
+    return task;
+  }),
 
   runState: os.evalSuite.runState.handler(({ context }) => context.evalSuite.runState()),
 

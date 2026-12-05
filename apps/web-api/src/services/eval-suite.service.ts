@@ -7,6 +7,8 @@ import type {
   EvalSuiteRunState,
   EvalSuiteStartInput,
   EvalSuiteSummary,
+  EvalSuiteTask,
+  EvalSuiteTasks,
   EvalSuiteTrend,
 } from '@ethosagent/web-contracts';
 import {
@@ -21,6 +23,7 @@ import {
   evalSuiteOverview,
   evalTrend,
   listEvalSuitesIn,
+  listSuiteTasks,
   openEvalReader,
   previewRunRegression,
   type RunEvalSuiteDeps,
@@ -28,6 +31,8 @@ import {
   type RunSummary,
   regressionVerdict,
   runIsInvalid,
+  suiteTaskDetail,
+  suiteTasksEnv,
   withEvalReader,
 } from '@ethosagent/wiring';
 import { requireStorage } from '../repositories/require-storage';
@@ -134,6 +139,22 @@ export class EvalSuiteService {
       (reader) => evalTrend(reader, input.suiteId, last),
       () => emptyTrendView(input.suiteId),
     );
+  }
+
+  /** The suite's tasks, redacted by wiring (held-out: identity and outcomes only); null for an unknown suite. */
+  async tasks(input: {
+    suiteId: string;
+    split?: 'train' | 'heldout';
+    category?: string;
+    search?: string;
+  }): Promise<EvalSuiteTasks | null> {
+    const { suiteId, ...filter } = input;
+    return listSuiteTasks(await this.taskEnv(), suiteId, filter);
+  }
+
+  /** One task: full for train, the held-out stub for held-out; null for an unknown task. */
+  async task(input: { taskId: string }): Promise<EvalSuiteTask | null> {
+    return suiteTaskDetail(await this.taskEnv(), input.taskId);
   }
 
   async getRun(input: { runId: string }): Promise<EvalSuiteGetRunOutput> {
@@ -342,6 +363,13 @@ export class EvalSuiteService {
     return available
       ? { available, cause: null, action: null }
       : { available, ...EVAL_DOCKER_UNAVAILABLE };
+  }
+
+  private async taskEnv() {
+    return {
+      ...(await suiteTasksEnv(this.opts.dataDir, this.storage)),
+      openReader: () => this.openReader(),
+    };
   }
 
   private openReader(): Promise<EvalSuiteReader | null> {

@@ -37,6 +37,8 @@ describe('evalSuite contract', () => {
       'progress',
       'runState',
       'start',
+      'task',
+      'tasks',
       'trend',
     ]);
   });

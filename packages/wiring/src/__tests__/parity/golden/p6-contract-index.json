@@ -157,6 +157,8 @@
     "evalSuite.progress",
     "evalSuite.runState",
     "evalSuite.start",
+    "evalSuite.task",
+    "evalSuite.tasks",
     "evalSuite.trend"
   ],
   "evolution": [

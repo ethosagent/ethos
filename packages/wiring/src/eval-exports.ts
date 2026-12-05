@@ -59,6 +59,21 @@ export {
   type TrainingAttemptReader,
 } from './eval-suite';
 export {
+  DEFAULT_OUTCOME_RUNS,
+  type HeldoutTaskRow,
+  listSuiteTasks,
+  type SuiteTaskDetail,
+  type SuiteTaskFilter,
+  type SuiteTaskList,
+  type SuiteTaskRow,
+  type SuiteTasksEnv,
+  suiteTaskDetail,
+  suiteTasksEnv,
+  type TaskOutcome,
+  type TrainTaskDetail,
+  type TrainTaskRow,
+} from './eval-tasks';
+export {
   type CreateValidityCheckerOptions,
   createValidityCheckerRunner,
   type ValidityChecker,

@@ -61,7 +61,15 @@ Open Lab, then Eval, then the Suites tab. Pick a suite and select Run suite. A d
 
 Web runs use trigger `api`. They are scored and compared with the weekly baseline but never raise an alert (trigger gate: `analyzeRun`, `extensions/eval-harness/src/analyze.ts`; pinned by `analyze.test.ts`, "an ad hoc cli run writes no alert").
 
-### 4. Read the trend, alerts and Compare
+### 4. See the tasks
+
+Open Lab, then Eval, then the Suites tab, and pick a suite. Its Tasks table lists every task with its id, category, difficulty, split, grader kind and the outcomes of the last five runs (a mark and a word for each: pass, fail, infra error, budget stopped). The header shows the counts as `ethos eval suite list` prints them, for example "152 train · 58 held-out". Narrow the table by split, category, difficulty or grader kind, or search by id.
+
+- Select a train row (or press Enter on it) to open its drawer: the prompt and any follow-up turns, the image with a short digest, network, memory, CPU and timeout, the budget, the grader kind and timeout, the fixture file names, and whether a solution exists. The drawer also says how an attempt runs: a fresh home, the fixture copied into the workspace, the agent in its container under those limits, then the grader in a separate read-only container with no network.
+- A held-out row opens a drawer that says the task is hidden. Only its id, category, difficulty and outcomes are shown. The server never sends a held-out task's prompt, checker or fixture, so it cannot leak into learning (`packages/wiring/src/eval-tasks.ts`; pinned by `eval-tasks.test.ts`, "redaction").
+- A grader's script and command are not shown for any task. The checker's kind and timeout are.
+
+### 5. Read the trend, alerts and Compare
 
 ```bash
 ethos eval trend engineer --last 5
@@ -89,7 +97,7 @@ engineer: 78.5% → 74.0% on 190 shared tasks
   changed: model
 ```
 
-### 5. Turn on the schedules and the alert channel
+### 6. Turn on the schedules and the alert channel
 
 Open Settings, then Automation, then Eval suite.
 
@@ -101,7 +109,7 @@ Open Settings, then Automation, then Eval suite.
 
 The keys and defaults are in the [`evalSuite.*` reference](../reference/config-yaml/eval-suite.md#eval-suite). A serving process (`ethos serve`, `ethos gateway start`, `ethos boot`) creates the `eval-nightly` and `eval-weekly` cron jobs. Only nightly and weekly runs raise alerts. The nightly job skips the day the weekly run fires, when the weekly cron's day-of-week field is a single number (`nightlyYieldsToWeekly`, `packages/wiring/src/eval-schedule.ts`). `ethos status` and the weekly digest carry one eval line for scheduled runs.
 
-### 6. Add a task
+### 7. Add a task
 
 1. Copy a task directory from `evals/suites/<suite-id>/tasks/` into `~/.ethos/evals/suites/<suite-id>/tasks/<slug>/`.
 2. Edit `task.yaml`, `fixture/`, `checker/` and `solution/`. Field meanings: [Eval task format](../reference/eval-task-format.md).

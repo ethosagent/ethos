@@ -14,6 +14,7 @@ import { chartPalette } from '../renderers/chart-theme';
 import { type ComparePicks, comparePicks } from './compare-picks';
 import { ageText, ciText, pct, runTimeLabel, signedPts } from './format';
 import { RunPanel, RunSuiteButton, useRunState } from './RunSuite';
+import { TasksSection } from './TasksSection';
 import { buildTrendOption } from './trend-option';
 
 // Lab → Eval → Suites (plan 02 Task G1, U25/U26): the suite list, the
@@ -253,6 +254,7 @@ function SuiteDetail({
           <Compare runs={runs} />
         </>
       )}
+      <TasksSection suiteId={suiteId} />
     </section>
   );
 }
