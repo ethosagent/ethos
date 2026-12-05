@@ -2368,6 +2368,7 @@ export {
   type EthosEventCategory,
   EthosObservability,
   type EthosTraceKind,
+  type EvalRegressionEvent,
 } from './observability/ethos-observability';
 export * from './posture-exports';
 export { resolveActiveLlmName, resolveCharacterSheetRouting } from './tier-diagnostics';
@@ -2380,12 +2381,17 @@ export { resolveActiveLlmName, resolveCharacterSheetRouting } from './tier-diagn
 // wiring (ARCHITECTURE.md Law 5): values only — the apps import the row and
 // report types from the packages directly.
 export {
+  alertChangedFields,
   EVAL_CANARY_LINE,
   parseEvalTaskDocument,
   publishableReport,
   type RunSpec,
   type RunSummary,
+  renderAlertMessage,
+  renderCleanSummary,
   renderRunMarkdown,
+  renderRunNotice,
+  suitePass1FromSummaryJson,
 } from '@ethosagent/eval-harness';
 export { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 export {

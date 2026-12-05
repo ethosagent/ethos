@@ -293,18 +293,12 @@ function alertLines(alert: AnalysisAlertRow): string[] {
     `- **${alert.severity.toUpperCase()}** ${alert.suiteId}: ${pts(alert.delta)} pts ` +
       `(95% CI ${pts(alert.ciLow)} to ${pts(alert.ciHigh)}) vs ${alert.baselineRunId}`,
   ];
-  let raw: unknown;
-  try {
-    raw = JSON.parse(alert.changedJson);
-  } catch {
-    raw = undefined;
-  }
-  const change = AlertChangeSchema.safeParse(raw);
-  if (!change.success) {
+  const change = changeOf(alert);
+  if (change === null) {
     lines.push('  - details unreadable');
     return lines;
   }
-  const { changed, from, to, categories } = change.data;
+  const { changed, from, to, categories } = change;
   if (changed.length > 0) {
     const fields = changed.map((f) => `${f} (${fieldValue(from[f])} → ${fieldValue(to[f])})`);
     lines.push(`  - changed: ${fields.join(', ')}`);
@@ -357,4 +351,170 @@ export function renderRunMarkdown(
     for (const alert of alerts) lines.push(...alertLines(alert));
   }
   return `${lines.join('\n')}\n`;
+}
+
+// ---------------------------------------------------------------------------
+// Short channel texts for a scheduled run (plan 02 F3, U1–U3)
+// ---------------------------------------------------------------------------
+
+/**
+ * Upper bound on every channel text below. Under Telegram's 4096-character
+ * message limit with room for a platform prefix; the full report is the
+ * persisted cron output, so cutting here loses nothing.
+ */
+export const ALERT_MESSAGE_MAX_CHARS = 3500;
+
+/** Categories listed per alert in the channel text. */
+const TOP_CATEGORIES = 3;
+
+const TRUNCATED = '… truncated';
+
+function changeOf(alert: AnalysisAlertRow): z.infer<typeof AlertChangeSchema> | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(alert.changedJson);
+  } catch {
+    return null;
+  }
+  const change = AlertChangeSchema.safeParse(raw);
+  return change.success ? change.data : null;
+}
+
+/** The fingerprint fields an alert says changed; `[]` when its details are unreadable. */
+export function alertChangedFields(alert: AnalysisAlertRow): string[] {
+  return changeOf(alert)?.changed ?? [];
+}
+
+/** The suite's headline score: its combined (`split: 'all'`) entry, else its first. */
+function headline<T extends { suiteId: string; split: string }>(
+  perSuite: readonly T[],
+  suiteId: string,
+): T | undefined {
+  const own = perSuite.filter((s) => s.suiteId === suiteId);
+  return own.find((s) => s.split === 'all') ?? own[0];
+}
+
+/** Suite ids in first-seen order. */
+function suiteIds(perSuite: readonly { suiteId: string }[]): string[] {
+  return [...new Set(perSuite.map((s) => s.suiteId))];
+}
+
+const StoredSummarySchema = z.object({
+  perSuite: z.array(z.object({ suiteId: z.string(), split: z.string(), pass1: z.number() })),
+});
+
+/**
+ * A suite's headline pass@1 from a stored run's `summaryJson` (the
+ * `RunSummary` `runEvalSuite` persists), or `null` when it is absent or
+ * unreadable. The alert text reads the baseline run's score through this.
+ */
+export function suitePass1FromSummaryJson(
+  summaryJson: string | undefined,
+  suiteId: string,
+): number | null {
+  if (summaryJson === undefined) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(summaryJson);
+  } catch {
+    return null;
+  }
+  const parsed = StoredSummarySchema.safeParse(raw);
+  if (!parsed.success) return null;
+  return headline(parsed.data.perSuite, suiteId)?.pass1 ?? null;
+}
+
+/** `body` then `footer`, cut so the whole fits `ALERT_MESSAGE_MAX_CHARS`. */
+function capped(body: string, footer?: string): string {
+  const tail = footer === undefined ? '' : `\n\n${footer}`;
+  if (body.length + tail.length <= ALERT_MESSAGE_MAX_CHARS) return `${body}${tail}`;
+  const room = Math.max(0, ALERT_MESSAGE_MAX_CHARS - tail.length - TRUNCATED.length - 1);
+  return `${body.slice(0, room)}\n${TRUNCATED}${tail}`.slice(0, ALERT_MESSAGE_MAX_CHARS);
+}
+
+export interface AlertMessageInput {
+  /** The cron job, e.g. `eval-nightly`. */
+  job: string;
+  summary: RunSummary;
+  alerts: readonly AnalysisAlertRow[];
+  /** Headline pass@1 of each alerted suite in its baseline run; missing → `n/a`. */
+  baselinePass1?: ReadonlyMap<string, number>;
+  /** Where the full report is, named on the last line. */
+  reportRef: string;
+}
+
+/**
+ * The channel text for a run with regression alerts (U1): one block per alert
+ * with severity, suite, pass@1 now vs baseline, the paired delta with its 95%
+ * CI, the fingerprint fields that changed and the categories that moved most,
+ * then a line naming the full report. Capped at `ALERT_MESSAGE_MAX_CHARS`.
+ */
+export function renderAlertMessage(input: AlertMessageInput): string {
+  const { job, summary, alerts } = input;
+  const n = alerts.length;
+  const lines = [`${job}: ${n} regression alert${n === 1 ? '' : 's'} (run ${summary.runId})`];
+  for (const alert of alerts) {
+    const now = headline(summary.perSuite, alert.suiteId)?.pass1 ?? Number.NaN;
+    const base = input.baselinePass1?.get(alert.suiteId) ?? Number.NaN;
+    lines.push(
+      '',
+      `${alert.severity.toUpperCase()} ${alert.suiteId}: pass@1 ${pct(now)} vs ${pct(base)} ` +
+        `baseline (${alert.baselineRunId})`,
+      `  ${pts(alert.delta)} pts (95% CI ${pts(alert.ciLow)} to ${pts(alert.ciHigh)})`,
+    );
+    const change = changeOf(alert);
+    if (change === null) {
+      lines.push('  details unreadable');
+      continue;
+    }
+    if (change.changed.length > 0) {
+      const fields = change.changed.map(
+        (f) => `${f} (${fieldValue(change.from[f])} → ${fieldValue(change.to[f])})`,
+      );
+      lines.push(`  changed: ${fields.join(', ')}`);
+    }
+    const top = change.categories.slice(0, TOP_CATEGORIES);
+    if (top.length > 0) {
+      const moved = top.map((c) => `${c.category} ${pts(c.delta)} pts (${c.tasks} tasks)`);
+      lines.push(`  moved most: ${moved.join(', ')}`);
+    }
+  }
+  return capped(lines.join('\n'), `Full report: ${input.reportRef}`);
+}
+
+/**
+ * One line for a run whose numbers cannot be trusted (U3): the run is
+ * `invalid` or `failed`, or any suite is `invalid`. `null` for a valid run.
+ */
+export function renderRunNotice(job: string, summary: RunSummary): string | null {
+  const invalidSuites = suiteIds(summary.perSuite.filter((s) => s.status === 'invalid'));
+  const runBad = summary.status === 'invalid' || summary.status === 'failed';
+  if (!runBad && invalidSuites.length === 0) return null;
+  let reason: string;
+  if (summary.status === 'failed') reason = 'the run did not finish';
+  else if (summary.infraErrorRate > 0.05) {
+    reason = `infra errors ${pct(summary.infraErrorRate)} — check Docker`;
+  } else if (summary.status === 'invalid') {
+    reason = 'under 80% of planned attempts — check the budget';
+  } else {
+    reason = 'over 5% infra errors or under 80% coverage in a suite — see the report';
+  }
+  const suites = invalidSuites.length > 0 ? ` (invalid suites: ${invalidSuites.join(', ')})` : '';
+  const verdict = summary.status === 'failed' ? 'failed' : 'invalid';
+  return capped(`${job} ${verdict}: ${reason}${suites}`).replace(/\n/g, ' ');
+}
+
+/** The opt-in channel text for a clean, valid run (U3, `alert.onClean`): pass@1 and CI per suite. */
+export function renderCleanSummary(job: string, summary: RunSummary): string {
+  const lines = [`${job} clean (run ${summary.runId}): no regression`];
+  for (const id of suiteIds(summary.perSuite)) {
+    const s = headline(summary.perSuite, id);
+    if (s === undefined) continue;
+    const ci =
+      Number.isFinite(s.ci95[0]) && Number.isFinite(s.ci95[1])
+        ? `${(s.ci95[0] * 100).toFixed(1)}–${pct(s.ci95[1])}`
+        : 'n/a';
+    lines.push(`${id}: pass@1 ${pct(s.pass1)} (95% CI ${ci})`);
+  }
+  return capped(lines.join('\n'));
 }

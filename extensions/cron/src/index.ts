@@ -222,6 +222,20 @@ export interface CronJobUpdate {
   activeHours?: string | null;
 }
 
+/**
+ * What a `source:'system'` handler returns. `output` is persisted as the run
+ * file. `delivery`, when present, is what the origin channel is sent instead
+ * of `output` (judged by `decideEscalation`; an empty string is silent), so a
+ * handler can keep a full report on disk and send a short message (plan 02
+ * F3, R23). Absent → `output` is both persisted and delivered, as before.
+ */
+export interface SystemTaskResult {
+  output: string;
+  delivery?: string;
+}
+
+export type SystemTaskHandler = (job: CronJob) => Promise<SystemTaskResult>;
+
 export interface CronRunResult {
   jobId: string;
   ranAt: string;
@@ -244,6 +258,17 @@ export interface CronRunResult {
    * The persisted run file keeps this full stream (`persistAndDeliver`).
    */
   transcript?: string;
+}
+
+/** Field-wise origin equality; `undefined` on both sides is equal. */
+function sameOrigin(a: JobOrigin | undefined, b: JobOrigin | undefined): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.platform === b.platform &&
+    a.chatId === b.chatId &&
+    a.botKey === b.botKey &&
+    a.threadId === b.threadId
+  );
 }
 
 export interface CronRunInfo {
@@ -339,7 +364,7 @@ export interface CronSchedulerConfig {
   /** Optional callback to deliver run output back to the originating channel. */
   deliver?: (job: CronJob, output: string) => Promise<void>;
   /** source:'system' jobs dispatch here by systemTask name instead of runJob. */
-  systemTasks?: Record<string, (job: CronJob) => Promise<{ output: string }>>;
+  systemTasks?: Record<string, SystemTaskHandler>;
   /** Directory holding operator-authored scripts referenced by `script`/
    *  `precheck` blocks. Required, for the same reason as `cronDir`: hosts
    *  pass `ethosScriptsDir()` from `@ethosagent/config`. */
@@ -621,7 +646,7 @@ export class CronScheduler {
   private readonly storage: Storage;
   private readonly logger: Logger;
   private readonly deliver?: (job: CronJob, output: string) => Promise<void>;
-  private readonly systemTasks: Record<string, (job: CronJob) => Promise<{ output: string }>>;
+  private readonly systemTasks: Record<string, SystemTaskHandler>;
   private readonly scriptsDir: string;
   private executionBackend: ExecutionBackend | null;
   private readonly onDecision?: (
@@ -1081,6 +1106,11 @@ export class CronScheduler {
     personalityId?: string;
     /** `false` removes the job. Defaults to true. */
     enabled?: boolean;
+    /**
+     * Where the job's output is delivered (plan 02 F3). An object sets it,
+     * `null` clears it, `undefined` leaves whatever the job has.
+     */
+    origin?: JobOrigin | null;
   }): Promise<{
     action: 'created' | 'patched' | 'removed' | 'unchanged' | 'conflict';
     job: CronJob | null;
@@ -1106,6 +1136,7 @@ export class CronScheduler {
         source: 'system' as const,
         systemTask: params.systemTask,
         missedRunPolicy: 'skip' as const,
+        ...(params.origin ? { origin: params.origin } : {}),
       }),
     });
 
@@ -1120,10 +1151,16 @@ export class CronScheduler {
     // `name` is mutable presentation data. Without this the display drifts from
     // config the moment a spec is renamed, and never converges.
     if (existing.name !== params.name) patch.name = params.name;
-    if (Object.keys(patch).length > 0) {
-      return { action: 'patched', job: await this.updateJob(id, patch) };
+    // `origin` is not on `CronJobUpdate` (no user-facing path changes where a
+    // job delivers), so it is patched here, beside the public update.
+    const originChanged =
+      params.origin !== undefined && !sameOrigin(existing.origin, params.origin ?? undefined);
+    if (Object.keys(patch).length === 0 && !originChanged) {
+      return { action: 'unchanged', job: existing };
     }
-    return { action: 'unchanged', job: existing };
+    if (Object.keys(patch).length > 0) await this.updateJob(id, patch);
+    if (originChanged) await this.patchJob(id, { origin: params.origin ?? undefined });
+    return { action: 'patched', job: await this.getJob(id) };
   }
 
   /**
@@ -1595,9 +1632,12 @@ export class CronScheduler {
           `System task handler "${job.systemTask}" not registered for job "${job.id}"`,
         );
       }
-      const { output } = await handler(job);
+      const { output, delivery } = await handler(job);
       const ranAt = new Date().toISOString();
-      await this.persistAndDeliver(job, output, ranAt);
+      // R23: with `delivery`, the run file keeps `output` (the transcript slot)
+      // and only `delivery` is judged and sent.
+      if (delivery === undefined) await this.persistAndDeliver(job, output, ranAt);
+      else await this.persistAndDeliver(job, delivery, ranAt, undefined, output);
       return { jobId: job.id, ranAt, output, sessionKey: `cron:system:${job.id}` };
     }
 

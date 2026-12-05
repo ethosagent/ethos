@@ -183,7 +183,7 @@ Scheduled eval suite runs: a nightly sample and a weekly full run, each recorded
 | `evalSuite.alert.origin.platform` | string | none | With `chatId`, the channel eval alerts go to. One without the other is a parse error. Absent means no channel. |
 | `evalSuite.alert.origin.chatId` | string | none | The chat on that platform. |
 | `evalSuite.alert.origin.botKey` | string | none | Which bot sends, when the platform has several. Optional. |
-| `evalSuite.alert.onClean` | boolean | `false` | Also post a message for a run with no alert. |
+| `evalSuite.alert.onClean` | boolean | `false` | Also post a short summary for a clean, valid run. A run with an alert, or an invalid run, posts either way. |
 
 ```yaml
 evalSuite.suites: engineer, researcher, reviewer

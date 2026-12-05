@@ -1,9 +1,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve as resolvePath } from 'node:path';
 import { meshRegistryPath, setMeshObservabilityService } from '@ethosagent/agent-mesh';
-import { type EthosConfig, ethosDir, readKeys, readRawConfig } from '@ethosagent/config';
+import {
+  type EthosConfig,
+  ethosCronDir,
+  ethosDir,
+  readKeys,
+  readRawConfig,
+} from '@ethosagent/config';
 import type { AgentLoop, DefaultToolRegistry } from '@ethosagent/core';
-import type { CronJob } from '@ethosagent/cron';
+import type { SystemTaskHandler } from '@ethosagent/cron';
 import type { BusySource, IdleWatcherCapabilities } from '@ethosagent/idle-watcher';
 import { ConsoleLogger } from '@ethosagent/logger';
 import {
@@ -215,9 +221,7 @@ export function getFunnelTracker(): FunnelTracker {
  * dependency lives in the web-api scope, not the CLI wiring layer. The
  * web-api poller stays as-is; a follow-up will migrate it.
  */
-export function buildSystemTaskHandlers(
-  config: EthosConfig,
-): Record<string, (job: CronJob) => Promise<{ output: string }>> {
+export function buildSystemTaskHandlers(config: EthosConfig): Record<string, SystemTaskHandler> {
   return {
     'observability-prune': async () => {
       const { parseDuration, pruneObservabilityByPath } = await import(
@@ -254,12 +258,13 @@ export function buildSystemTaskHandlers(
       await runDigestOnce(config, { email: !!config.weeklyDigest?.recipients?.length });
       return { output: 'Weekly digest completed' };
     },
-    // Scheduled eval runs (plan 02 F2). The output is the run's markdown
-    // report, persisted to `cron/output/eval-*/<ts>.md`. The fingerprint
-    // carries this build's version (`buildVersionInfo`); there is no git sha
-    // source in this app, so `gitSha` stays unset.
-    'eval-nightly': async () => ({ output: await runScheduledEvalJob('nightly', config) }),
-    'eval-weekly': async () => ({ output: await runScheduledEvalJob('weekly', config) }),
+    // Scheduled eval runs (plan 02 F2, F3). The output is the run's markdown
+    // report, persisted to `cron/output/eval-*/<ts>.md`; `delivery` is the
+    // short channel text sent to `evalSuite.alert.origin` (R23). The
+    // fingerprint carries this build's version (`buildVersionInfo`); there is
+    // no git sha source in this app, so `gitSha` stays unset.
+    'eval-nightly': () => runScheduledEvalJob('nightly', config),
+    'eval-weekly': () => runScheduledEvalJob('weekly', config),
     'skill-evolver': async () => {
       const { runEvolve } = await import('./commands/evolve');
       await runEvolve(['run', '--quiet'], config);
@@ -302,7 +307,7 @@ export function buildSystemTaskHandlers(
 async function runScheduledEvalJob(
   kind: 'nightly' | 'weekly',
   config: EthosConfig,
-): Promise<string> {
+): Promise<import('./lib/eval-cron').ScheduledEvalResult> {
   const [
     { runScheduledEval },
     { evalsDbPath, runEvalSuite, SQLiteEvalStore },
@@ -318,16 +323,25 @@ async function runScheduledEvalJob(
       runEvalSuite(await wiringConfigFor(config), spec, {
         ethosVersion: buildVersionInfo().version,
       }),
-    alerts: (runId) => {
-      const store = new SQLiteEvalStore(evalsDbPath(ethosDir()));
-      try {
-        return store.alerts(runId);
-      } finally {
-        store.close();
-      }
-    },
+    alerts: (runId) => withEvalStore((store) => store.alerts(runId)),
+    runSummaryJson: (runId) => withEvalStore((store) => store.run(runId)?.summaryJson),
+    // D16 (2), after `runEvalSuite` returned. Fail-open: `runScheduledEval`
+    // catches a throw and logs it through `onError`.
+    recordRegression: (event) => getEthosObservability().recordEvalRegression(event),
+    onError: (message, err) =>
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, `[eval] ${message}`),
+    reportRef: (job) => join(ethosCronDir(), 'output', job),
     now: () => new Date(),
   });
+
+  function withEvalStore<T>(read: (store: InstanceType<typeof SQLiteEvalStore>) => T): T {
+    const store = new SQLiteEvalStore(evalsDbPath(ethosDir()));
+    try {
+      return read(store);
+    } finally {
+      store.close();
+    }
+  }
 }
 
 /**

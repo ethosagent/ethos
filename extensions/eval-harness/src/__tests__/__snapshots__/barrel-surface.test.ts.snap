@@ -2,6 +2,7 @@
 
 exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1`] = `
 [
+  "ALERT_MESSAGE_MAX_CHARS",
   "APPROVER_SEED_CASES",
   "CHECKER_CPU_CAP",
   "CHECKER_MEMORY_MB_CAP",
@@ -25,6 +26,7 @@ exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1
   "SuiteManifestSchema",
   "SuiteRunner",
   "aggregateByCategory",
+  "alertChangedFields",
   "analyzeRun",
   "attemptSeedUint32",
   "buildReport",
@@ -65,7 +67,10 @@ exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1
   "percentile",
   "publishableReport",
   "regexScorer",
+  "renderAlertMessage",
+  "renderCleanSummary",
   "renderRunMarkdown",
+  "renderRunNotice",
   "resolveRubricJudge",
   "runChecker",
   "runDecisionCalibration",
@@ -76,6 +81,7 @@ exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1
   "scoreSuite",
   "splitOf",
   "suiteFingerprintKey",
+  "suitePass1FromSummaryJson",
   "suiteStatus",
   "summarizeEscalations",
   "summarizeRepairs",

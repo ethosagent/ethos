@@ -1,5 +1,11 @@
 import type { EthosConfig } from '@ethosagent/config';
-import { type RunSpec, type RunSummary, renderRunMarkdown } from '@ethosagent/wiring';
+import {
+  type EvalRegressionEvent,
+  type RunSpec,
+  type RunSummary,
+  renderAlertMessage,
+  renderRunMarkdown,
+} from '@ethosagent/wiring';
 import { describe, expect, it } from 'vitest';
 import { type EvalCronDeps, runScheduledEval } from '../lib/eval-cron';
 
@@ -36,13 +42,32 @@ const ALERT = {
   createdAt: 1,
 };
 
-function stubDeps(today: Date): EvalCronDeps & { specs: RunSpec[]; alertReads: string[] } {
+type StubDeps = EvalCronDeps & {
+  specs: RunSpec[];
+  alertReads: string[];
+  events: EvalRegressionEvent[];
+  errors: string[];
+};
+
+function stubDeps(today: Date): StubDeps {
   const specs: RunSpec[] = [];
   const alertReads: string[] = [];
+  const events: EvalRegressionEvent[] = [];
+  const errors: string[] = [];
   return {
     specs,
     alertReads,
+    events,
+    errors,
     now: () => today,
+    runSummaryJson: () => undefined,
+    recordRegression: (e) => {
+      events.push(e);
+    },
+    onError: (message) => {
+      errors.push(message);
+    },
+    reportRef: (job) => `/home/.ethos/cron/output/${job}/`,
     run: async (spec) => {
       specs.push(spec);
       return SUMMARY;
@@ -62,8 +87,9 @@ describe('runScheduledEval', () => {
     });
     const out = await runScheduledEval('nightly', config, deps);
     expect(deps.specs).toEqual([]);
-    expect(out).toMatch(/skipped/i);
-    expect(out).toMatch(/weekly/i);
+    expect(out.output).toMatch(/skipped/i);
+    expect(out.output).toMatch(/weekly/i);
+    expect(out.delivery).toBe('');
   });
 
   it('nightly runs on the weekly day when the weekly run is disabled', async () => {
@@ -76,7 +102,7 @@ describe('runScheduledEval', () => {
     expect(deps.specs).toHaveLength(1);
     expect(deps.specs[0]?.trigger).toBe('nightly');
     expect(deps.specs[0]?.sample?.perPersonality).toBe(40);
-    expect(out).toBe(renderRunMarkdown(SUMMARY, [ALERT]));
+    expect(out.output).toBe(renderRunMarkdown(SUMMARY, [ALERT]));
   });
 
   it('nightly runs on other days even with weekly enabled', async () => {
@@ -103,8 +129,8 @@ describe('runScheduledEval', () => {
       },
     ]);
     expect(deps.alertReads).toEqual(['run-7']);
-    expect(out).toBe(renderRunMarkdown(SUMMARY, [ALERT]));
-    expect(out).toContain('**HARD** engineer');
+    expect(out.output).toBe(renderRunMarkdown(SUMMARY, [ALERT]));
+    expect(out.output).toContain('**HARD** engineer');
   });
 
   it('keeps the finished run report when reading its alerts throws', async () => {
@@ -113,9 +139,111 @@ describe('runScheduledEval', () => {
       throw new Error('evals.db locked');
     };
     const out = await runScheduledEval('weekly', makeConfig(), deps);
-    expect(out).toBe(renderRunMarkdown(SUMMARY, [], 'evals.db locked'));
-    expect(out).toContain('## Eval run run-7');
-    expect(out).toContain('alerts unreadable: evals.db locked');
-    expect(out).not.toContain('No regression alert.');
+    expect(out.output).toBe(renderRunMarkdown(SUMMARY, [], 'evals.db locked'));
+    expect(out.output).toContain('## Eval run run-7');
+    expect(out.output).toContain('alerts unreadable: evals.db locked');
+    expect(out.output).not.toContain('No regression alert.');
+    expect(out.delivery).toBe(
+      'eval-weekly: alerts unreadable (evals.db locked) — see the full report: /home/.ethos/cron/output/eval-weekly/',
+    );
+    expect(deps.events).toEqual([]);
+  });
+
+  // --- F3: channel text (U1–U3) and eval.regression events (U4) ----------
+
+  it('delivers the short alert message, not the report, naming the full report', async () => {
+    const deps = stubDeps(SUNDAY);
+    deps.runSummaryJson = (runId) =>
+      runId === 'run-1'
+        ? JSON.stringify({ perSuite: [{ suiteId: 'engineer', split: 'all', pass1: 0.8 }] })
+        : undefined;
+    const out = await runScheduledEval('weekly', makeConfig(), deps);
+    expect(out.delivery).toBe(
+      renderAlertMessage({
+        job: 'eval-weekly',
+        summary: SUMMARY,
+        alerts: [ALERT],
+        baselinePass1: new Map([['engineer', 0.8]]),
+        reportRef: '/home/.ethos/cron/output/eval-weekly/',
+      }),
+    );
+    expect(out.delivery).toContain('vs 80.0% baseline');
+  });
+
+  it('writes one eval.regression event per alert row', async () => {
+    const deps = stubDeps(SUNDAY);
+    const soft = {
+      ...ALERT,
+      alertId: 'run-7--reviewer',
+      suiteId: 'reviewer',
+      severity: 'soft' as const,
+      delta: -0.05,
+      ciHigh: -0.01,
+      changedJson: '{"categories":[],"changed":["model"],"from":{"model":"a"},"to":{"model":"b"}}',
+    };
+    deps.alerts = () => [ALERT, soft];
+    await runScheduledEval('weekly', makeConfig(), deps);
+    expect(deps.events).toEqual([
+      {
+        runId: 'run-7',
+        suiteId: 'engineer',
+        severity: 'hard',
+        delta: -0.15,
+        ciUpper: -0.1,
+        changed: [],
+      },
+      {
+        runId: 'run-7',
+        suiteId: 'reviewer',
+        severity: 'soft',
+        delta: -0.05,
+        ciUpper: -0.01,
+        changed: ['model'],
+      },
+    ]);
+  });
+
+  it('a failing event write is logged and does not fail the run', async () => {
+    const deps = stubDeps(SUNDAY);
+    deps.recordRegression = () => {
+      throw new Error('observability.db locked');
+    };
+    const out = await runScheduledEval('weekly', makeConfig(), deps);
+    expect(out.output).toBe(renderRunMarkdown(SUMMARY, [ALERT]));
+    expect(out.delivery).toContain('HARD engineer');
+    expect(deps.errors).toHaveLength(1);
+    expect(deps.errors[0]).toMatch(/eval\.regression/);
+  });
+
+  it('an unreadable baseline score shows n/a and still delivers', async () => {
+    const deps = stubDeps(SUNDAY);
+    deps.runSummaryJson = () => {
+      throw new Error('evals.db locked');
+    };
+    const out = await runScheduledEval('weekly', makeConfig(), deps);
+    expect(out.delivery).toContain('vs n/a baseline');
+  });
+
+  it('a clean run delivers nothing unless alert.onClean is true', async () => {
+    const clean = stubDeps(MONDAY);
+    clean.alerts = () => [];
+    expect((await runScheduledEval('weekly', makeConfig(), clean)).delivery).toBe('');
+
+    const onClean = stubDeps(MONDAY);
+    onClean.alerts = () => [];
+    const out = await runScheduledEval(
+      'weekly',
+      makeConfig({ evalSuite: { alert: { onClean: true } } }),
+      onClean,
+    );
+    expect(out.delivery).toBe('eval-weekly clean (run run-7): no regression');
+  });
+
+  it('an invalid run delivers the one-line notice even with onClean false', async () => {
+    const deps = stubDeps(MONDAY);
+    deps.alerts = () => [];
+    deps.run = async () => ({ ...SUMMARY, status: 'invalid', infraErrorRate: 0.12 });
+    const out = await runScheduledEval('weekly', makeConfig(), deps);
+    expect(out.delivery).toBe('eval-weekly invalid: infra errors 12.0% — check Docker');
   });
 });

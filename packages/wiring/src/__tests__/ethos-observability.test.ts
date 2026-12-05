@@ -310,6 +310,37 @@ describe('EthosObservability', () => {
       ]);
     });
 
+    it('recordEvalRegression emits eval.regression — warn for soft, error for hard (plan 02 D16)', () => {
+      const { writer, events } = makeFakeWriter();
+      const obs = new EthosObservability(writer);
+      expect(ETHOS_EVENT_CATEGORIES).toContain('eval.regression');
+      const base = { runId: 'run-7', suiteId: 'engineer', delta: -0.04, ciUpper: -0.01 };
+      obs.recordEvalRegression({ ...base, severity: 'soft', changed: [] });
+      obs.recordEvalRegression({ ...base, severity: 'hard', delta: -0.15, changed: ['model'] });
+      expect(events).toMatchObject([
+        {
+          category: 'eval.regression',
+          severity: 'warn',
+          code: 'soft',
+          details: { ...base, severity: 'soft', changed: [] },
+        },
+        {
+          category: 'eval.regression',
+          severity: 'error',
+          code: 'hard',
+          details: { ...base, severity: 'hard', delta: -0.15, changed: ['model'] },
+        },
+      ]);
+      expect(Object.keys(events[0]?.details ?? {}).sort()).toEqual([
+        'changed',
+        'ciUpper',
+        'delta',
+        'runId',
+        'severity',
+        'suiteId',
+      ]);
+    });
+
     it('recordStorageRowIssue emits storage.row_issue at warn with metadata only', () => {
       const { writer, events } = makeFakeWriter();
       const obs = new EthosObservability(writer);

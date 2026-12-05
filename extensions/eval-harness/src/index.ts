@@ -100,6 +100,9 @@ export {
   summarizeRepairs,
 } from './local-report';
 export {
+  ALERT_MESSAGE_MAX_CHARS,
+  type AlertMessageInput,
+  alertChangedFields,
   type PublishableAttempt,
   type PublishableReport,
   type PublishableReportOk,
@@ -108,8 +111,12 @@ export {
   type PublishableRun,
   type PublishableRunStatus,
   publishableReport,
+  renderAlertMessage,
+  renderCleanSummary,
   renderRunMarkdown,
+  renderRunNotice,
   runIsValid,
+  suitePass1FromSummaryJson,
 } from './report';
 export type { RunSpec, RunSummary } from './run-spec';
 export { EvalRunner, parseExpectedJsonl } from './runner';

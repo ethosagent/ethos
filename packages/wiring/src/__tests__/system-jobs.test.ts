@@ -107,6 +107,7 @@ describe('systemJobSpecs — eval suite (plan 02 F2)', () => {
           schedule: '0 2 * * *',
           systemTask: 'eval-nightly',
           enabled: false,
+          origin: null,
         },
         {
           id: 'eval-weekly',
@@ -114,6 +115,7 @@ describe('systemJobSpecs — eval suite (plan 02 F2)', () => {
           schedule: '0 2 * * 0',
           systemTask: 'eval-weekly',
           enabled: false,
+          origin: null,
         },
       ]);
     },
@@ -134,6 +136,36 @@ describe('systemJobSpecs — eval suite (plan 02 F2)', () => {
       ]);
     },
   );
+
+  // Plan 02 F3: `evalSuite.alert.origin` is the eval jobs' delivery target.
+  it('passes evalSuite.alert.origin to the eval jobs only', () => {
+    const origin = { platform: 'telegram', chatId: '42', botKey: 'ops' };
+    const config = makeConfig({ evalSuite: { alert: { origin } } });
+    const specs = systemJobSpecs(config, 'gateway');
+    expect(evalSpecs(config, 'gateway').map((s) => s.origin)).toEqual([origin, origin]);
+    for (const spec of specs.filter((s) => !s.id.startsWith('eval-'))) {
+      expect(spec).not.toHaveProperty('origin');
+    }
+  });
+
+  it('sets the eval job origin on seed and clears it when config drops it', async () => {
+    const s = makeScheduler();
+    const origin = { platform: 'telegram', chatId: '42' };
+    await seedAllSystemJobs(
+      s,
+      makeConfig({ evalSuite: { nightly: { enabled: true }, alert: { origin } } }),
+      'serve',
+    );
+    expect((await s.getJob('eval-nightly'))?.origin).toEqual(origin);
+
+    const outcomes = await seedAllSystemJobs(
+      s,
+      makeConfig({ evalSuite: { nightly: { enabled: true } } }),
+      'serve',
+    );
+    expect(outcomes.find((o) => o.id === 'eval-nightly')?.action).toBe('patched');
+    expect((await s.getJob('eval-nightly'))?.origin).toBeUndefined();
+  });
 
   it('enables one without the other', () => {
     const config = makeConfig({ evalSuite: { weekly: { enabled: true } } });
