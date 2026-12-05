@@ -29,7 +29,8 @@ case "$sub" in
   exec)
     case "$*" in
       *"kill -KILL -1"*) [ -n "\${DOCKER_FAKE_FREEZE_HANG:-}" ] && { log "freeze hang"; exec sleep 30; }
-        log "freeze \${*:1:8}"; exit "\${DOCKER_FAKE_FREEZE_EXIT:-0}" ;;
+        log "freeze \${*:1:8}"; [ -n "\${DOCKER_FAKE_FREEZE_SLEEP:-}" ] && sleep "$DOCKER_FAKE_FREEZE_SLEEP"
+        exit "\${DOCKER_FAKE_FREEZE_EXIT:-0}" ;;
       *"[ -f /out/junit.xml ]"*)
         log probe
         [ -n "\${DOCKER_FAKE_PROBE_HANG:-}" ] && exec sleep 30
@@ -167,6 +168,16 @@ describe('DockerCheckSandbox.run against a fake docker CLI', () => {
     expect(tags(log).filter((t) => t === 'freeze')).toHaveLength(3);
     expect(r.junitCause).toBe('limit');
   }, 30_000);
+
+  // M3: the per-attempt timeout is `max(cpTimeoutMs, 2 s)` (FREEZE_MIN_TIMEOUT_MS in docker-sandbox.ts). A
+  // freezer that needs 0.5 s must settle under a 100 ms cpTimeoutMs; without the floor it times out 3 times.
+  // (The SIGTERM-watcher Docker IT is a regression check for the freeze script, not the RED test for this.)
+  it('the freeze timeout has a 2 s floor: a slow freezer under a tiny cpTimeoutMs still settles', async () => {
+    const { r, log } = await run({ FREEZE_SLEEP: '0.5' }, { cpTimeoutMs: 100 });
+    expect(tags(log).filter((t) => t === 'freeze')).toHaveLength(1);
+    expect(tags(log)).toContain('cp');
+    expect(r.junitCause).not.toBe('limit');
+  });
 
   it('K25: a probe that finds a regular file we could not copy is infra', async () => {
     expect((await run({ PROBE_EXIT: '0' })).r.junitCause).toBe('infra');

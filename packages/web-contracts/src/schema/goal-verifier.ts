@@ -120,13 +120,17 @@ const usd = z
   .refine((n) => /^\d+(\.\d+)?$/.test(String(n)), 'a plain decimal number (no exponent form)');
 /**
  * One approver id: the loader splits the value on `,` and trims, so a comma, or whitespace at either end, would
- * change the list. Inner whitespace is a legal id (`U 1`).
+ * change the list. Inner spaces are a legal id (`U 1`); a control character (newline, tab, NUL, DEL) is refused here,
+ * as `assertWritableConfigLines` (packages/config/src/scalar.ts) would at write time. Pinned by
+ * __tests__/goal-verifier-config.test.ts "a channel approver id".
  */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the point is to refuse control characters
+const CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
 const approverId = z
   .string()
   .refine(
-    (s) => s.length > 0 && s === s.trim() && !s.includes(','),
-    'an id without commas or edge whitespace',
+    (s) => s.length > 0 && s === s.trim() && !s.includes(',') && !CONTROL_CHAR.test(s),
+    'an id without commas, edge whitespace or control characters',
   );
 const idList = (re: RegExp) => z.array(z.string().regex(re)).nullable().optional();
 

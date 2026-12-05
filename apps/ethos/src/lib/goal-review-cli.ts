@@ -44,7 +44,7 @@ export function isReviewDecision(word: string | undefined): word is ReviewDecisi
 export function formatReview(goal: Goal, view: ReviewView, decideHint: string): string[] {
   const lines = [
     `Goal ${goal.id}  "${oneLine(goal.title)}"   needs review (attempt ${view.attemptN} of ${goal.maxAttempts})`,
-    `  Why: ${plain(view.reason)}`,
+    `  Why: ${oneLine(view.reason)}`,
   ];
   const open = (view.verdict?.perCriterion ?? []).filter((c) => c.status !== 'pass');
   if (view.verdict) lines.push(`  Score: ${view.verdict.score.toFixed(2)}`);

@@ -82,6 +82,16 @@ describe('GoalRunner.resumeApproved', () => {
     return goal;
   };
 
+  // What `GoalReviewService.rejectDraft` records for "run unverified": the review row and its event.
+  const rejectUnverified = (goal: Goal, note = 'no thanks') => {
+    store.recordReview(goal.id, null, { kind: 'reject_checks', note, decidedBy: 'me', via: 'cli' });
+    store.appendEvent(goal.id, 'review_decided', {
+      kind: 'reject_checks',
+      via: 'cli',
+      actor: 'me',
+    });
+  };
+
   const lock = (goal: Goal) =>
     store.lockChecks({
       goalId: goal.id,
@@ -115,43 +125,49 @@ describe('GoalRunner.resumeApproved', () => {
   it('resumes a goal whose drafted checks were rejected with "run unverified"', async () => {
     const r = runner();
     const goal = await parked(r);
-    store.recordReview(goal.id, null, {
-      kind: 'reject_checks',
-      note: 'no thanks',
-      decidedBy: 'me',
-      via: 'cli',
-    });
+    rejectUnverified(goal);
     expect(await r.resumeApproved()).toEqual([goal.id]);
     await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
     expect(store.get(goal.id)?.verificationLevel).toBe('unverified');
   });
 
-  // D4 N3: the decision answers ONE park. A "run unverified" recorded for an earlier park must not resume
-  // the goal after it parked again (an interrupted restart), until a person decides again.
-  it('does not resume a re-parked goal on a "run unverified" recorded for an earlier park', async () => {
+  // D4 N3 + M1: the decision answers ONE park, ordered by event seq (the one monotonic order), not by wall
+  // clock across tables. A "run unverified" recorded for an earlier park must not resume the goal after it
+  // parked again, even when both happen in the SAME millisecond or the clock stepped backwards.
+  it.each([
+    ['later', 1_002_000],
+    ['the same millisecond', 1_001_000],
+    ['an earlier clock (stepped back)', 900_000],
+  ])(
+    'does not resume a re-parked goal on a "run unverified" recorded for an earlier park (park %s)',
+    async (_n, parkAt) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+      try {
+        const r = runner();
+        const goal = await parked(r);
+        vi.setSystemTime(1_001_000);
+        rejectUnverified(goal);
+        // The run was interrupted before attempt 1 and the goal parked again.
+        vi.setSystemTime(parkAt);
+        store.appendEvent(goal.id, 'checks_drafted', { awaiting: true });
+        expect(await r.resumeApproved()).toEqual([]);
+        expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+        vi.setSystemTime(1_003_000);
+        rejectUnverified(goal, 'still no');
+        expect(await r.resumeApproved()).toEqual([goal.id]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('resumes on a decision recorded in the same millisecond AFTER the park', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
     try {
       const r = runner();
       const goal = await parked(r);
-      vi.setSystemTime(1_001_000);
-      store.recordReview(goal.id, null, {
-        kind: 'reject_checks',
-        note: 'no thanks',
-        decidedBy: 'me',
-        via: 'cli',
-      });
-      // The run was interrupted before attempt 1 and the goal parked again, later.
-      vi.setSystemTime(1_002_000);
       store.appendEvent(goal.id, 'checks_drafted', { awaiting: true });
-      expect(await r.resumeApproved()).toEqual([]);
-      expect(store.get(goal.id)?.status).toBe('awaiting_approval');
-      vi.setSystemTime(1_003_000);
-      store.recordReview(goal.id, null, {
-        kind: 'reject_checks',
-        note: 'still no',
-        decidedBy: 'me',
-        via: 'cli',
-      });
+      rejectUnverified(goal);
       expect(await r.resumeApproved()).toEqual([goal.id]);
     } finally {
       vi.useRealTimers();

@@ -60,7 +60,7 @@ export interface CheckRunResult {
    * 'workspace' = the check left nothing, or a symlink/FIFO/directory, at `/out/junit.xml`; 'limit'
    * = the report is over `limits.junitBytes` (default 8 MiB), or the check processes could not be
    * stopped before reading (worker-forcible: review, never a pass, rule-12 limitation in
-   * docker-sandbox.ts); 'infra' = `docker cp` timed out or failed on a regular file, or docker itself failed to run the freeze (spawn error, exit 125); any other freeze failure is 'limit' (worker-forcible). Decided on a
+   * docker-sandbox.ts); 'infra' = `docker cp` timed out or failed on a regular file, or the docker CLI could not even spawn the freeze (spawn error, exit 125); any other freeze failure is 'limit' (worker-forcible, and it includes a daemon error or a vanished container: `docker exec` exits 1 for those on Docker 27, the same code a killed freezer gives). Decided on a
    * container whose check processes were stopped first, from our own `docker cp` result, the tar
    * entry type and exit codes, never from text the worker wrote. null when junit was returned, not wanted, or
    * the check timed out (it is not read then).

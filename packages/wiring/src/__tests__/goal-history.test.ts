@@ -1,3 +1,4 @@
+import { MetricsGoalStore } from '@ethosagent/goal-store/metrics';
 import { canonicalJson, ReviewServiceError, sha256Hex } from '@ethosagent/goal-verifier';
 import { describe, expect, it } from 'vitest';
 import { createGoalHistory } from '../goal-history';
@@ -88,6 +89,34 @@ describe('createGoalHistory', () => {
     expect(store.getLock(g.id)).toBeNull();
     expect(store.get(g.id)?.status).toBe('awaiting_approval');
   });
+
+  // I1: the production store (MetricsGoalStore) has `recordRetry`, so a `needs_review` goal with no lock could
+  // otherwise queue a retry (and accept/reject answered a misleading bad_state). The face refuses all of them (run-unverified is pinned above).
+  it.each([{ kind: 'retry' }, { kind: 'accept' }, { kind: 'reject' }] as const)(
+    'refuses a $kind decision on a needs_review goal and records nothing',
+    async ({ kind }) => {
+      const real = new MetricsGoalStore(':memory:');
+      try {
+        const h = createGoalHistory({ dataDir, storage, goalStore: real });
+        const g = real.create({
+          userId: 'u',
+          personalityId: 'p',
+          origin: 'cli',
+          title: 't',
+          goalText: 'x',
+        });
+        real.updateStatus(g.id, 'needs_review');
+        await expect(
+          h.review.decideReview({ goalId: g.id, kind, note: 'n', actor: 'web', via: 'web' }),
+        ).rejects.toMatchObject({ code: 'unavailable' });
+        expect(real.listReviews(g.id)).toEqual([]);
+        expect(real.getEvents(g.id).filter((e) => e.eventType === 'review_decided')).toEqual([]);
+        expect(real.get(g.id)?.status).toBe('needs_review');
+      } finally {
+        real.close();
+      }
+    },
+  );
 
   // P29 (goal-history.ts `terminalGoalIds`): prune under mode off reaches only terminal goals.
   it('prune purges a completed goal and leaves a running goal alone', async () => {

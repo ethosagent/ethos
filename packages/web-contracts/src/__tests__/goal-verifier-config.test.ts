@@ -60,6 +60,27 @@ describe('goals.verifier view, status and prune', () => {
     expect(view.evidenceRetentionDays).toBe(180);
   });
 
+  // M5: the loader splits on `,` and trims; the config writer (packages/config scalar.ts) also refuses a
+  // control character. The wire refuses each field-level (`approverId`, schema/goal-verifier.ts) so the
+  // form shows a field error rather than a generic write failure.
+  it.each([
+    ['U1', true],
+    ['U 1', true],
+    ['', false],
+    [' U1', false],
+    ['U1 ', false],
+    ['U,1', false],
+    ['U\n1', false],
+    ['U\t1', false],
+    ['U\r1', false],
+    ['U\u00001', false],
+    ['U\u007f1', false],
+  ])('a channel approver id %j is accepted: %s', (id, ok) => {
+    expect(
+      GoalVerifierConfigPatchSchema.safeParse({ channelApprovers: { slack: [id] } }).success,
+    ).toBe(ok);
+  });
+
   it('prune: a whole number of days from 1 to 36500, dry run explicit', () => {
     expect(
       GoalEvidencePruneInputSchema.safeParse({ olderThanDays: 30, dryRun: true }).success,

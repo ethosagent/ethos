@@ -292,6 +292,30 @@ describe('createGoalVerifier', () => {
         flaggedWith(await verifyOnce(goal));
       });
 
+      // MINORS-A M6: a LEADING `../` is followed (its intermediates are ancestors of the link; moving one changes
+      // the link's own listed path, which the listing digest already catches). Only a `..` after a directory is not.
+      it('Q1b a link target with only a leading ../ is followed and the unchanged manifest verifies', async () => {
+        sandbox.manifests = [
+          {
+            sha256: 'm1',
+            gitHead: null,
+            listing: serializeListing([
+              ent('a.json'),
+              ent('sub', 'd', ''),
+              ent('sub/package.json', 'l', '../a.json'),
+            ]),
+          },
+        ];
+        fake().files.set('a.json', BASE);
+        fake().fileErrors.set('sub/package.json', 'symlink');
+        const goal = await baselined(spec([STRONG]));
+        sandbox.diffResult = { text: '', changedPaths: ['x.txt'], truncated: false };
+        const r = await verifyOnce(goal);
+        expect(isFlagged(r)).toBe(false);
+        expect(r.reviewReason ?? '').not.toContain('cannot be followed');
+        expect(r.perCriterion[0]?.status).toBe('pass');
+      });
+
       // D3 Q6 (mutant W4): a read THROUGH a link is bound to the after-manifest like a direct read.
       it('Q6 a link target forged after the after-manifest is unverifiable', async () => {
         sandbox.manifests = [

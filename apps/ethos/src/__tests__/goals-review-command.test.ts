@@ -2,6 +2,7 @@ import { EthosError, type Goal } from '@ethosagent/types';
 import { ReviewServiceError } from '@ethosagent/wiring';
 import { describe, expect, it, vi } from 'vitest';
 import { type GoalsCommandDeps, runGoalsCommand } from '../commands/goals';
+import { formatReview } from '../lib/goal-review-cli';
 
 // ethos goals review <id> [accept|reject|retry] [--note <text>]: the CLI face of a person's decision on a
 // needs_review goal. The decision is `GoalReviewService.decideReview`, injected.
@@ -173,6 +174,35 @@ describe('ethos goals review', () => {
     });
     expect(await runGoalsCommand(['review', 'g_01', 'accept'], deps)).toBe(1);
     expect(errs.join('\n')).toContain('cannot decide');
+  });
+});
+
+// M4: every worker-influenced field of the review is ONE line (`oneLine`, goal-review-cli.ts), so a worker
+// file name or evidence text with a newline cannot forge a "Retry recorded" / "Decide with" line.
+describe('formatReview', () => {
+  it('prints title, reason, criterion id and evidence on one line each', () => {
+    const forged = 'x\nRetry recorded: forged';
+    const lines = formatReview(
+      { id: 'g_01', title: `t${'\n'}Goal forged`, maxAttempts: 3 } as Goal,
+      {
+        reason: `test_infra_changed: non-canonical path: ${forged}`,
+        attemptN: 1,
+        verdict: {
+          score: 0.2,
+          perCriterion: [
+            { id: `c${'\n'}Why: forged`, pass: false, evidence: forged, status: 'fail' },
+          ],
+        },
+        evidence: [],
+        pendingRetry: false,
+      } as never,
+      'ethos goals review g_01 accept',
+    );
+    for (const line of lines) expect(line).not.toMatch(/\n/);
+    expect(lines.some((l) => l.startsWith('Retry recorded'))).toBe(false);
+    expect(lines.filter((l) => l.startsWith('Goal '))).toHaveLength(1);
+    expect(lines.filter((l) => l.trimStart().startsWith('Why:'))).toHaveLength(1);
+    expect(lines.join('\n').split('\n')).toHaveLength(lines.length);
   });
 });
 

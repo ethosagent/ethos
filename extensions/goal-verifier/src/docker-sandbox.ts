@@ -149,8 +149,10 @@ const ID_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
  * Limitations (no enforcer, stated as such):
  * - A worker can force junitCause 'limit' at will: write more than `limits.junitBytes` (default
  *   8 MiB) to /out/junit.xml, keep spawning so the freeze cannot settle (exit 97), or kill the
- *   freezer (137, 143), starve its pids (254, 126) or stop it (a timeout): `freeze` maps all of those to 'limit', and
- *   only docker's own failure (spawn error, exit 125) to 'infra'. D3 judges a non-zero exit first (P25 amendment 2), so 'limit' only turns an
+ *   freezer (137, 143), starve its pids (254, 126) or stop it (a timeout): `freeze` maps all of those to 'limit'. So is a
+ *   container that is stopped or gone and a daemon error on `docker exec`: Docker 27 reports those with exit 1 (the
+ *   code a worker-killed freezer can also give), so `freeze` cannot tell them apart. Only a CLI that could not
+ *   spawn (or died on a signal), or exit 125, is 'infra'. D3 judges a non-zero exit first (P25 amendment 2), so 'limit' only turns an
  *   exit-0 run into review (unverifiable), never into a pass. Raising `junitBytes` does not cure it.
  * - `manifest()` accepts an empty tree; a goal locked on an EMPTY workspace never captures a baseline
  *   (baseline.ts `captureBaseline` refuses it), so verifying it is unverifiable.
@@ -482,10 +484,12 @@ done`;
 
   /**
    * Stops every process of the check uid (FREEZE_SCRIPT), up to 3 attempts of `max(cpTimeoutMs, 2 s)` each. Returns null
-   * when settled, else the junit cause (P26): 'infra' ONLY when the failure is docker's own (the CLI could not
-   * spawn or was killed, or exit 125, docker's daemon error); every other outcome is 'limit', because the
-   * worker can produce each of them: keep spawning (97), kill the freezer (137, 143), starve its pids (254, or
-   * 126 when the exec cannot start), or stop it (timeout). A worker can therefore force 'limit', never a pass
+   * when settled, else the junit cause (P26): 'infra' ONLY when the CLI could not spawn or was killed, or exit 125
+   * (harmless: the worker cannot produce those). Every other outcome is 'limit': the worker can produce each of
+   * them: keep spawning (97), kill the freezer (137, 143), starve its pids (254, or 126 when the exec cannot
+   * start), or stop it (timeout). Docker 27 reports "container is not running" / "no such container" and daemon
+   * errors on `docker exec` with exit 1, indistinguishable from a worker-killed freezer, so a vanished container
+   * or a daemon hiccup is 'limit' too (a LIMITATION: it is unverifiable either way, check-run.ts maps both causes to unverifiable). A worker can therefore force 'limit', never a pass
    * (rule-12 limitation in the class header). Pinned by docker-sandbox-fake.test.ts "a freezer exit that is not
    * docker's own failure is limit".
    */

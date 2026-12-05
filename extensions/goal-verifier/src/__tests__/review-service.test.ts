@@ -352,6 +352,13 @@ describe('GoalReviewService', () => {
     expect(reject).toHaveBeenCalledTimes(1);
     expect(store.getLock(b.goal.id)).toBeNull();
     expect(store.listReviews(b.goal.id).map((r) => r.kind)).toEqual(['reject_checks']);
+    // M1: the event is what the host sweep orders against the park by seq (goal-runner `decisionRecorded`).
+    expect(
+      store
+        .getEvents(b.goal.id)
+        .filter((e) => e.eventType === 'review_decided')
+        .map((e) => e.payload.kind),
+    ).toEqual(['reject_checks']);
     expect(store.get(b.goal.id)?.status).toBe('awaiting_approval');
   });
 

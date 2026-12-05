@@ -443,6 +443,13 @@ export class GoalReviewService {
       decidedBy: i.actor,
       via: i.via,
     });
+    // The event is what a host sweep orders against the park (goal-runner `decisionRecorded`, by seq).
+    store.appendEvent(i.goalId, 'review_decided', {
+      kind: 'reject_checks',
+      via: i.via,
+      actor: i.actor,
+      runUnverified: i.runUnverified,
+    });
     const goal = store.get(i.goalId);
     if (!goal) throw new ReviewServiceError('not_found', `goal ${i.goalId} not found`);
     return goal;

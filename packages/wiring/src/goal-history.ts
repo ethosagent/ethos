@@ -4,10 +4,13 @@
 // false-done rate is biased toward zero.
 //
 // What this guarantees, and what enforces it (rule 12):
-//   - it can decide nothing about a live goal ................................ every runner call refuses
-//       (`false` / `null`), `buildLock` throws `unavailable`, and `HistoryReviewService.rejectDraft` refuses
-//       (a "run unverified" only records, so the runner stubs cannot stop it), so approve/reject/decide answer
-//       a refusal and record nothing; pinned by __tests__/goal-history.test.ts "refuses every decision".
+//   - it can decide nothing about a live goal ................................ `buildLock` throws `unavailable`,
+//       and `HistoryReviewService` overrides `rejectDraft` and `decideReview` to throw `unavailable` BEFORE
+//       any write (a "run unverified" and a retry only RECORD a decision that a host sweep later acts on,
+//       so the runner stubs below cannot stop them; they are defence in depth, and with the overrides the
+//       `rejectAwaitingApproval` / `resume` / `finishReview` stubs are unreachable). Pinned by
+//       __tests__/goal-history.test.ts "refuses every decision" and "refuses a retry|accept|reject
+//       decision on a needs_review goal" (a real MetricsGoalStore, which has `recordRetry`).
 //   - evidence bytes use the same CAS root as the full composition ............ `goals/evidence` through the
 //       compose-time Storage; pinned by "reads evidence written under goals/evidence".
 
@@ -29,8 +32,15 @@ export interface GoalHistory {
   evidence: EvidenceStore;
 }
 
-/** A review service for history: `rejectDraft` records a `reject_checks` row without the runner, so it refuses itself. */
+/** A review service for history: `rejectDraft` and `decideReview` record without needing the runner, so they refuse themselves. */
 class HistoryReviewService extends GoalReviewService {
+  override async decideReview(): ReturnType<GoalReviewService['decideReview']> {
+    throw new ReviewServiceError(
+      'unavailable',
+      'goals.verifier.mode is off: reviews can no longer be decided',
+    );
+  }
+
   override async rejectDraft(): ReturnType<GoalReviewService['rejectDraft']> {
     throw new ReviewServiceError(
       'unavailable',

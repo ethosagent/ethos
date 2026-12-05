@@ -148,17 +148,24 @@ export function pendingRetry(store: GoalStore, goal: Goal): { note: string } | n
 
 /**
  * An approved lock, or a "run unverified" rejection (the only review that leaves a goal parked). The
- * rejection must answer the CURRENT park: one recorded before the latest `checks_drafted { awaiting }`
- * belongs to an earlier park, so a goal that re-parked (interrupted before attempt 1) waits for a new
- * decision. Pinned by resume-approved.test.ts "does not resume a re-parked goal".
+ * rejection must answer the CURRENT park: a `review_decided { kind: 'reject_checks' }` event whose `seq` is
+ * after the latest `checks_drafted { awaiting }` event. Event seq is the one monotonic order (the decision
+ * and the park can be written by different processes, so wall-clock times across tables can tie or step
+ * backwards); `GoalReviewService.rejectDraft` appends that event after the review row. A goal that re-parked
+ * (interrupted before attempt 1) waits for a new decision. Pinned by resume-approved.test.ts "does not
+ * resume a re-parked goal ..." (later / same millisecond / stepped-back clock) and "resumes on a decision
+ * recorded in the same millisecond AFTER the park".
  */
 export function decisionRecorded(store: LeasedGoalStore, goalId: string): boolean {
   if (store.getLock?.(goalId)) return true;
-  const last = (store.listReviews?.(goalId) ?? []).at(-1);
-  if (last?.kind !== 'reject_checks') return false;
-  const park = store
-    .getEvents(goalId)
+  const events = store.getEvents(goalId);
+  const park = events
     .filter((e) => e.eventType === 'checks_drafted' && e.payload.awaiting === true)
     .at(-1);
-  return !park || last.at >= park.createdAt;
+  return events.some(
+    (e) =>
+      e.eventType === 'review_decided' &&
+      e.payload.kind === 'reject_checks' &&
+      e.seq > (park?.seq ?? 0),
+  );
 }
