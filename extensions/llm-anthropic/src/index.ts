@@ -214,12 +214,20 @@ const budget: CapabilityRow = {
 /**
  * Keyed by the base id `normalizeClaudeModelId` produces. Sources: Anthropic's
  * API reference as of 2026-09 (adaptive thinking, effort, the sampling-param
- * removals). Sonnet 5's disable/default behaviour is not documented to us, so
- * it takes the row that is safe either way: never send `disabled`, and for
- * `off` send `effort: low` with no `thinking` param.
+ * removals); the Fable 5.2, Sonnet 5.5 and Haiku 5.5 rows from its thinking
+ * page as of 2026-12-05 (all three think by default and refuse non-default
+ * sampling; Fable 5.2 and Sonnet 5.5 reject `disabled`, Haiku 5.5 takes it at
+ * effort high or below). Sonnet 5's disable/default behaviour is not
+ * documented to us, so it takes the row that is safe either way: never send
+ * `disabled`, and for `off` send `effort: low` with no `thinking` param.
  */
 export const ANTHROPIC_MODEL_CAPABILITIES: Readonly<Record<string, CapabilityRow>> = {
   // Thinking cannot be disabled (`disabled` → 400).
+  'claude-fable-5-2': adaptive({
+    thinksByDefault: true,
+    canDisable: false,
+    samplingAllowed: false,
+  }),
   'claude-fable-5-1': adaptive({
     thinksByDefault: true,
     canDisable: false,
@@ -240,8 +248,20 @@ export const ANTHROPIC_MODEL_CAPABILITIES: Readonly<Record<string, CapabilityRow
     canDisable: false,
     samplingAllowed: false,
   }),
+  // Thinks by default; rejects `disabled` (its lowest setting is
+  // `between_tools`, which this provider does not send).
+  'claude-sonnet-5-5': adaptive({
+    thinksByDefault: true,
+    canDisable: false,
+    samplingAllowed: false,
+  }),
   // Thinks by default; `disabled` accepted only at effort ≤ high.
   'claude-opus-5': adaptive({ thinksByDefault: true, canDisable: true, samplingAllowed: false }),
+  'claude-haiku-5-5': adaptive({
+    thinksByDefault: true,
+    canDisable: true,
+    samplingAllowed: false,
+  }),
   // No thinking when omitted; `disabled` accepted.
   'claude-opus-4-8': adaptive({
     thinksByDefault: false,

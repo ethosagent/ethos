@@ -276,7 +276,7 @@ describe('lookupLegacyCatalogModelId (D11c catalog seam)', () => {
   });
 
   it('reads an undated vendor alias as its dated snapshot', () => {
-    expect(lookupLegacyCatalogModelId('claude-sonnet-4-5')).toBe('claude-sonnet-4-5-20250929');
+    expect(lookupLegacyCatalogModelId('claude-opus-4-5')).toBe('claude-opus-4-5-20251101');
   });
 
   it('does not guess about a near miss', () => {

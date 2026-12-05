@@ -35,6 +35,7 @@ Factory: [`extensions/tools-browser/src/index.ts`](https://github.com/ethosagent
 | `browser_vision_type` | Same idea: vision finds the input, then types. | `vision: true` |
 | `browser_request_takeover` | Pause the agent and hand the live browser to a human, then wait for them to hand it back. Registered only when wiring supplies a `ClarifyBridge`. | none |
 | `browser_fill_credential` | Fill a stored login (username, password, TOTP code) into the page by reference — the model never sees the values. Available only when wiring supplies an observability sink. See [stored-login fill](browser-tools/profiles-and-login.md#fill-credential). | `secrets: ['credentials/*']` |
+| `render_pdf` | Render a complete HTML document to a PDF at `path`, offline (every non-`data:` request is blocked), with a JPEG preview of the first page. Tries bundled Chromium, then system Chrome, Edge, and common browser install paths; if all fail it saves the HTML beside `path` instead. Runs in a fresh private browser, not the agent's session. | `fs_reach: { write: 'from-personality' }` |
 
 All tools share `toolset: 'browser'`, so a personality opting in lists individual tools in `toolset.yaml` — they're not grouped under a single toolset name in the registry filter.
 
@@ -74,6 +75,7 @@ Two things a session is never reaped for. A session whose current page is being 
 The wiring declares capabilities per tool. The personality-lockdown enforcement gate at [`packages/core/src/agent-loop.ts`](https://github.com/ethosagent/ethos/blob/main/packages/core/src/agent-loop.ts) confirms each call's declared capabilities are satisfied. Today:
 
 - **Network**: only `browse_url` and `browser_navigate` carry `network: { allowedHosts: ['*'] }`. Other browser tools operate on a page already loaded by one of these, so they don't independently re-declare network reach.
+- **Filesystem**: `render_pdf` carries `fs_reach: { write: 'from-personality' }`; its output path is refused (`input_invalid`, field `path`) by `ScopedFsImpl.checkReach` when it falls outside the personality's write reach.
 - **Vision**: `browser_vision_click` / `browser_vision_type` invoke `vision_analyze` internally, which carries `fs_reach: { read: 'from-personality' }` and the vision capability.
 
 ## Errors {#errors}
@@ -92,6 +94,7 @@ The wiring declares capabilities per tool. The personality-lockdown enforcement 
 | `Refused: the page, or the frame holding a target field, is not on an origin this credential is bound to …` | `browser_fill_credential` on a page (or in a frame) outside `policy.origins`. See [stored-login fill](browser-tools/profiles-and-login.md#fill-credential). |
 | `Refused: credential fills are not allowed in an unattended run …` | A background job, or no surface registered for this platform, and the credential's policy does not set `unattended`. |
 | `This personality is not allowed to use that credential …` | The personality is not in the credential's `policy.personalities`. Grant with `ethos secrets credential grant`. |
+| `No browser could render the PDF. Methods tried: …` | `render_pdf`, code `not_available`: every launch method failed. Run `pnpm exec playwright install chromium`; the HTML was saved beside the requested path. |
 | `⚠ Browser profile '<id>' is in use by another session …` | Not an error — a notice on an otherwise successful result. This session fell back to an ephemeral context and is [not logged in](browser-tools/profiles-and-login.md#profiles). |
 
 ## Examples {#examples}

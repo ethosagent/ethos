@@ -687,6 +687,7 @@ export async function createAgentLoop(
     // Plan 08 S5: the dev-only `fake` sandbox provider, only under ETHOS_SANDBOX_FAKE=1.
     devSandboxProviders: devSandboxProvidersFromEnv(process.env),
     profile: opts.profile ?? 'cli',
+    ...(opts.remedyApply === true ? { remedyApply: true } : {}),
     logger,
     meshRegistryPath: opts.meshRegistryPath,
     observability: getEthosObservability(),

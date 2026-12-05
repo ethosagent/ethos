@@ -147,6 +147,8 @@ describe('initiative read-only census (L7)', () => {
         dataDir,
         workingDir: home,
         disableDocker: true,
+        // The web hosts' tool set: `apply_remedy` is opt-in (plan actionable-failures §4.8).
+        remedyApply: true,
         profile,
       });
       try {

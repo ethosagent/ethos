@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { markdownPathFor } from '../../plugins/raw-markdown';
 import { EXTRA_CARDS } from '../generate-cards';
 import {
   appendGuideCorpus,
@@ -10,6 +11,8 @@ import {
   readGuideMarkdown,
   renderLinkIndex,
   renderMapSection,
+  renderStartHere,
+  START_HERE,
 } from '../generate-llms';
 
 const SITE = 'https://ethosagent.ai';
@@ -30,7 +33,44 @@ describe('renderMapSection', () => {
 });
 
 describe('llms.txt on the real tree', () => {
-  const txt = renderLinkIndex(collectLlmsPages());
+  const pages = collectLlmsPages();
+  const txt = renderLinkIndex(pages);
+
+  it('points to /agent.md in the briefing preamble', () => {
+    const preamble = txt.slice(0, txt.indexOf('\n## '));
+    expect(preamble).toContain(`${SITE}/agent.md`);
+  });
+
+  it('puts ## Start here right after the preamble, before every other section', () => {
+    const start = txt.indexOf('\n## Start here\n');
+    expect(start).toBeGreaterThan(0);
+    expect(txt.indexOf('\n## ')).toBe(start);
+  });
+
+  it('lists the Start here pages in order, as .md links', () => {
+    const section = renderStartHere(pages, SITE).join('\n');
+    let last = -1;
+    for (const rel of START_HERE) {
+      const page = pages.find((p) => p.relPath === rel);
+      const at = section.indexOf(`(${SITE}${markdownPathFor(page?.routePath ?? '')})`);
+      expect(at, rel).toBeGreaterThan(last);
+      last = at;
+    }
+    expect(section).toContain(`(${SITE}/install.sh)`);
+  });
+
+  it('throws when a Start here page is missing', () => {
+    expect(() => renderStartHere([], SITE)).toThrow('is not an indexed docs page');
+  });
+
+  it('links every docs page as its .md twin', () => {
+    const docLinks = [...txt.matchAll(/\]\((https:\/\/ethosagent\.ai\/docs[^)]*)\)/g)].map(
+      (m) => m[1],
+    );
+    const mirrored = new Set(pages.map((p) => `${SITE}${markdownPathFor(p.routePath)}`));
+    expect(docLinks.length).toBeGreaterThan(50);
+    expect(docLinks.filter((l) => !mirrored.has(l ?? ''))).toEqual([]);
+  });
 
   it('places ## Map after Getting started and before Using', () => {
     const map = txt.indexOf('\n## Map\n');

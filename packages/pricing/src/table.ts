@@ -123,8 +123,19 @@ export const MODEL_PRICING: readonly ModelRate[] = [
   // the retired 15/75 price). Pinned by "prices OpenRouter's dotted Claude ids"
   // in __tests__/pricing.test.ts and by
   // packages/wiring/src/__tests__/model-catalog-pricing.test.ts.
+  //
+  // 2026-12-05, same page: Fable 5.2 and Mythos 5.2 at $8/$40 (cache read
+  // 0.025x, $0.20; 5m write $10); Sonnet 5.5 at $2/$10 (cache read 0.05x,
+  // $0.10; write $2.50); Haiku 5.5 at $0.10/$0.50 (read $0.01, write $0.125)
+  // for prompts up to 100,000 tokens and $0.50/$2.50 (read $0.05, write
+  // $0.625) over it. The page says the whole request moves to the higher
+  // prices once its prompt (input + cache reads + cache writes) is over
+  // 100,000 tokens, which is exactly `TierBreak`. The `-5-2` and `-5-5` rows
+  // precede their `-5` siblings for the substring reason above.
+  { prefix: 'claude-fable-5-2', input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
   { prefix: 'claude-fable-5-1', input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
   { prefix: 'claude-fable-5', input: 10, output: 50, cacheRead: 1.0, cacheWrite: 12.5 },
+  { prefix: 'claude-mythos-5-2', input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
   { prefix: 'claude-mythos-5-1', input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
   { prefix: 'claude-mythos-5', input: 10, output: 50, cacheRead: 1.0, cacheWrite: 12.5 },
   { prefix: 'claude-opus-5-5', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
@@ -134,9 +145,24 @@ export const MODEL_PRICING: readonly ModelRate[] = [
   { prefix: 'claude-opus-4-6', input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
   { prefix: 'claude-opus-4-5', input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
   { prefix: 'claude-opus-4', input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
+  { prefix: 'claude-sonnet-5-5', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   { prefix: 'claude-sonnet-5', input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
   { prefix: 'claude-sonnet-4-6', input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
   { prefix: 'claude-sonnet-4', input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+  {
+    prefix: 'claude-haiku-5-5',
+    input: 0.1,
+    output: 0.5,
+    cacheRead: 0.01,
+    cacheWrite: 0.125,
+    tierBreak: {
+      abovePromptTokens: 100_000,
+      input: 0.5,
+      output: 2.5,
+      cacheRead: 0.05,
+      cacheWrite: 0.625,
+    },
+  },
   { prefix: 'claude-haiku-4-5', input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
   { prefix: 'claude-haiku-4', input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1.0 },
   { prefix: 'claude-3-7-sonnet', input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
@@ -166,16 +192,27 @@ export const MODEL_PRICING: readonly ModelRate[] = [
   // transport.ts, extensions/llm-codex/src/transport.ts), so the bucket is
   // always empty and the rate would never be multiplied by anything.
   //
+  // gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-sol and gpt-6.1-terra added 2026-12-05
+  // from the same page (gpt-6.2 and gpt-6.1 read cache at 0.05x input, not
+  // 0.1x). gpt-5.6-sol corrected the same day: the page lists 5/30, cache 0.5
+  // (this row had 4/20/0.4). The long-context threshold is now stated (272K
+  // input tokens) but the whole-request-vs-overage question still is not, so
+  // the rows stay flat.
+  //
   // Ordering: `gpt-5.4-mini` before `gpt-5.4`. There is deliberately no bare
   // `gpt-5` row, so an unlisted 5.x id stays `basis: 'unknown'` instead of
   // being priced off a sibling. The `gpt-5.4` row excludes `gpt-5.4-pro` and
   // `gpt-5.4-nano` for the same reason: both are live OpenAI models (not in the
   // model catalog), both contain `gpt-5.4`, and neither bills at the base 5.4
   // rate — they stay unknown until they get their own row.
+  { prefix: 'gpt-6.2-astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 0 },
+  { prefix: 'gpt-6.2-sol', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+  { prefix: 'gpt-6.1-sol', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+  { prefix: 'gpt-6.1-terra', input: 1, output: 5, cacheRead: 0.05, cacheWrite: 0 },
   { prefix: 'gpt-6-astra', input: 10, output: 50, cacheRead: 1.0, cacheWrite: 0 },
   { prefix: 'gpt-6-sol', input: 2, output: 10, cacheRead: 0.2, cacheWrite: 0 },
   { prefix: 'gpt-6-luna', input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0 },
-  { prefix: 'gpt-5.6-sol', input: 4, output: 20, cacheRead: 0.4, cacheWrite: 0 },
+  { prefix: 'gpt-5.6-sol', input: 5, output: 30, cacheRead: 0.5, cacheWrite: 0 },
   { prefix: 'gpt-5.6-terra', input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0 },
   { prefix: 'gpt-5.6-luna', input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0 },
   { prefix: 'gpt-5.5', input: 5, output: 30, cacheRead: 0.5, cacheWrite: 0 },
@@ -209,9 +246,17 @@ export const MODEL_PRICING: readonly ModelRate[] = [
   // 0.40); the row is flat at the ≤200K rate for the same reason as the OpenAI
   // block — the page does not state whole-request vs overage semantics.
   //
+  // gemini-4-carbon, gemini-4-neon and gemini-4-hydrogen added 2026-12-05 from
+  // the same page (flat rates, cache 0.05x input). gemini-2.5-pro / -flash
+  // (shut down 2026-12-01) and gemini-3.7 / 3.5-flash (auto-routed) left the
+  // catalog; their rows stay so `recomputeMessageCosts` can price old sessions.
+  //
   // Ordering: `gemini-3.5-flash-lite` before `gemini-3.5-flash`, and
   // `gemini-2.5-flash-lite` before `gemini-2.5-flash` (without its own row the
   // lite model priced at the full Flash rate).
+  { prefix: 'gemini-4-carbon', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
+  { prefix: 'gemini-4-neon', input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
+  { prefix: 'gemini-4-hydrogen', input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
   { prefix: 'gemini-3.8-flash', input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 },
   { prefix: 'gemini-3.7-flash', input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 },
   { prefix: 'gemini-3.6-flash', input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 },
@@ -272,18 +317,29 @@ export const MODEL_PRICING: readonly ModelRate[] = [
   // ── Mistral (hosted only — a bare `mistral` tag is an Ollama local pull
   //    and deliberately matches nothing here) ────────────────────────────────
   //
-  // `mistral-medium-3-5` from its model card (2026-09-28). The `-large` and
-  // `-small` rows are left as they were: which dated model `mistral-large-latest`
-  // and `mistral-small-latest` resolve to is not documented, so their price is
-  // unconfirmed.
+  // `mistral-medium-3-5` from its model card (2026-09-28). 2026-12-05, from
+  // the model pages: `mistral-large-4-0` 0.7/2.1 (cached input 0.07);
+  // Small 4 (`mistral-small-latest`, `mistral-small-2603`; its page lists both
+  // ids) at 0.15/0.6, cache rate unstated so `cacheRead` = `input` per the
+  // header; those two ids get their own rows so the bare `mistral-small` row
+  // keeps pricing older dated Small ids as before. `ministral-8b` is Ministral
+  // 3 8B (`ministral-8b-latest`) at 0.15/0.15. The bare `mistral-large` row is
+  // left as it was: which model `mistral-large-latest` resolves to is not
+  // documented, so its price is unconfirmed.
   { prefix: 'mistral-medium-3-5', input: 1.5, output: 7.5, cacheRead: 1.5, cacheWrite: 0 },
+  { prefix: 'mistral-large-4-0', input: 0.7, output: 2.1, cacheRead: 0.07, cacheWrite: 0 },
   { prefix: 'mistral-large', input: 2.0, output: 6.0, cacheRead: 2.0, cacheWrite: 0 },
+  { prefix: 'mistral-small-latest', input: 0.15, output: 0.6, cacheRead: 0.15, cacheWrite: 0 },
+  { prefix: 'mistral-small-2603', input: 0.15, output: 0.6, cacheRead: 0.15, cacheWrite: 0 },
   { prefix: 'mistral-small', input: 0.1, output: 0.3, cacheRead: 0.1, cacheWrite: 0 },
+  { prefix: 'ministral-8b', input: 0.15, output: 0.15, cacheRead: 0.15, cacheWrite: 0 },
 
   // ── xAI Grok ──────────────────────────────────────────────────────────────
   //
   // Rates from https://docs.x.ai/docs/models as of 2026-09-03 (grok-4.7 added
-  // 2026-09-28 from the same page). Date-stamped
+  // 2026-09-28; all re-checked 2026-12-05 on docs.grok.com/docs/models, which
+  // still states the whole-request 200K reprice). `grok-build-0.1` reached end
+  // of life 2026-11-19; its row stays for `recomputeMessageCosts`. Date-stamped
   // deliberately: xAI's pricing PAGE moves faster than its docs, so treat these
   // as stale on sight and re-fetch before editing.
   //

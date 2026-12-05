@@ -1,5 +1,6 @@
 import type { ExecutionBackend, ExecutionBackendRegistry } from '@ethosagent/types';
 import type {
+  ExecutionHealthCheck,
   ExecutionProbeResult,
   ExecutionProbeState,
   SandboxProviderEntry,
@@ -157,6 +158,19 @@ export interface ExecutionServiceOptions {
    * (`emptySandboxCatalog`).
    */
   sandboxCatalog?: SandboxCatalogSource;
+  /**
+   * `diagnoseRuntime` over the booted loop (`CreateAgentLoopResult.runtimeDiagnosisDeps`), the same
+   * checks the `diagnose` tool and serve's startup preflight run. Read per call (a getter binds it
+   * late); absent before a loop is bound, and `health` then answers no checks.
+   */
+  runtimeDiagnosis?: (personalityId: string) => Promise<{
+    checks: ReadonlyArray<{
+      id: string;
+      status: 'ok' | 'warn' | 'error';
+      message: string;
+      remedy?: ExecutionHealthCheck['remedy'];
+    }>;
+  }>;
   /** Names of dev-only providers this process was booted to list (`fake`). */
   devSandboxProviders?: readonly string[];
 }
@@ -170,6 +184,35 @@ export class ExecutionService {
       this.opts.sandboxCatalog ?? emptySandboxCatalog,
       this.opts.devSandboxProviders ?? [],
     );
+  }
+
+  /**
+   * The failing runtime checks (warn/error) of one personality (plan §4.9). Read-only: it runs the
+   * diagnosis and applies nothing (D8). A check with no remedy is kept: a refusal such as
+   * `dockerAbsent`, `sshRefused` or desktop's `disableDocker` is the worst state to be in, and the
+   * strip shows it as a message with nothing to copy. An unknown personality is no checks (a stale
+   * id is not a runtime fault), and so is a diagnosis that throws: never a 500 on every chat load.
+   */
+  async health(personalityId: string): Promise<{ checks: ExecutionHealthCheck[] }> {
+    const diagnose = this.opts.runtimeDiagnosis;
+    if (!diagnose) return { checks: [] };
+    if (!this.opts.personalities.list().some((p) => p.id === personalityId)) return { checks: [] };
+    try {
+      const { checks } = await diagnose(personalityId);
+      const failing: ExecutionHealthCheck[] = [];
+      for (const c of checks) {
+        if (c.status === 'ok') continue;
+        failing.push({
+          id: c.id,
+          status: c.status,
+          message: c.message,
+          ...(c.remedy ? { remedy: c.remedy } : {}),
+        });
+      }
+      return { checks: failing };
+    } catch {
+      return { checks: [] };
+    }
   }
 
   async probeSsh(): Promise<ExecutionProbeResult> {

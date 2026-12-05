@@ -7,6 +7,7 @@ import {
   privateChatSetFrom,
   SessionManager,
 } from '@ethosagent/core';
+import { inspectDockerImage, probeDockerInfo, pullDockerImage } from '@ethosagent/execution-docker';
 import type { GoalRunner } from '@ethosagent/goal-runner';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import { autonomyTier, KanbanStore } from '@ethosagent/kanban-store';
@@ -43,7 +44,7 @@ import type { CredentialFillAuditEvent } from '@ethosagent/tools-browser';
 import { compose as composeBrowser } from '@ethosagent/tools-browser/compose';
 import { compose as composeCode } from '@ethosagent/tools-code/compose';
 import { compose as composeCron } from '@ethosagent/tools-cron/compose';
-import { buildDebugTools } from '@ethosagent/tools-debug';
+import { buildApplyRemedyTool, buildDebugTools, buildDiagnoseTool } from '@ethosagent/tools-debug';
 import { createFileTools } from '@ethosagent/tools-file';
 import { createGoalTools } from '@ethosagent/tools-goals';
 import { createImageTools } from '@ethosagent/tools-image';
@@ -121,6 +122,7 @@ import { composeDesktop } from './compose-desktop';
 import { composeInitiativeChat } from './compose-initiatives';
 import { hasHostApprovalGate, TERMINAL_CHECKED_TOOLS } from './danger-predicate';
 import type { DisposerStack } from './disposer-stack';
+import { dockerNoteInjector } from './docker-prompt-note';
 import { resolveExecRefusal, withSandboxRoutingHint } from './exec-refusal';
 import { ensureFsReachDirs } from './fs-reach-dirs';
 import { goalRoomAudience } from './goal-audience';
@@ -143,6 +145,7 @@ import { loadMessagingAllowlist } from './messaging-allowlist';
 import { MODEL_CATALOG } from './model-catalog';
 import { fetchManifest, loadModelCatalog, manifestToEntries } from './model-catalog-loader';
 import { processNodeHub, registerNodeTools } from './nodes';
+import { planRemedyFix } from './remedy-fixers';
 import {
   type ContainerizedDetectionInput,
   constitutionForbidsLocal,
@@ -150,10 +153,12 @@ import {
   hasExecTool,
   resolveExecutionPosture,
 } from './resolve-execution-posture';
+import { type DiagnoseRuntimeDeps, diagnoseRuntime } from './runtime-diagnostics';
 import { createSandboxInspectPort } from './sandbox-inspect';
 import { sandboxNoteInjector } from './sandbox-prompt-note';
 import { sandboxRouteBackend } from './sandbox-workload-router';
 import { applySkillPassthrough, deriveSkillPassthrough } from './skill-passthrough';
+import { toolFailureGuidanceInjector } from './tool-failure-guidance';
 import type { WiringContext } from './types';
 import { scanUiTemplates } from './ui-templates';
 import type { UsageMeter } from './usage-meter';
@@ -676,6 +681,8 @@ export interface ComposeToolsResult {
   executionPostureFor: ExecutionRouting['resolvePosture'];
   /** `routing.exec` and the tools built on it; `.route` is what goal acceptance checks run on (S1). */
   execRouted: ExecRouted;
+  /** The probes + resolution `diagnose` runs on; surfaced as `CreateAgentLoopResult.runtimeDiagnosisDeps`. */
+  runtimeDiagnosisDeps: DiagnoseRuntimeDeps;
 }
 
 /**
@@ -1675,9 +1682,9 @@ export async function composeAllTools(
         ? { profilesEnabled: config.browser.profiles.enabled }
         : {}),
       ...(config.browser?.proxy ? { proxy: config.browser.proxy } : {}),
-      // B1 — the bridge is what makes `browser_request_takeover` registrable,
-      // and registering it is what lets the bot-wall hint name it.
+      // B1 — the bridge makes `browser_request_takeover` registrable, so the bot-wall hint names it.
       clarifyBridge,
+      writeRoots: (id?: string) => capabilityBackends.personalityFsReach?.(id).write ?? [],
       // D4-8 — `browser_fill_credential` audits every call here, and reports
       // itself unavailable when this is absent: no sink, no fill.
       ...(opts.observability
@@ -2212,6 +2219,13 @@ export async function composeAllTools(
   // The cloud sandbox twin (plan 08 Wave 1): exec tools in the sandbox, file tools on host.
   if (infra.sandboxRuntime) injectors.push(sandboxNoteInjector(routing, infra.sandboxRuntime));
 
+  // The docker twin (actionable-failures D10): where the exec tools run, and what is unreachable by
+  // design. Reads the same `resolveTurn`; null for every non-docker posture.
+  // Not installed when docker is disabled in this process: no per-prompt `resolveTurn` for a note that cannot fire.
+  if (opts.disableDocker !== true) injectors.push(dockerNoteInjector(routing));
+  // How to treat tool failures and `[ethos remedy]` blocks — every personality, fixed text.
+  injectors.push(toolFailureGuidanceInjector());
+
   // -------------------------------------------------------------------------
   // Personality files injector
   // -------------------------------------------------------------------------
@@ -2270,6 +2284,53 @@ export async function composeAllTools(
   // Debug tools (debug sessions only)
   // -------------------------------------------------------------------------
 
+  // `diagnose` (plan actionable-failures D9) is NOT debug-gated: the personality that needs it is the
+  // one whose commands just failed, and it is `alwaysInclude`. Read-only; the checks are
+  // `diagnoseRuntime` over the same `resolveTurn` the exec tools use. Pinned by
+  // __tests__/diagnose-wiring.test.ts.
+  // The same deps back `runtimePreflight` (serve startup) and `execution.health` (the web strip),
+  // via `CreateAgentLoopResult.runtimeDiagnosisDeps`: one set of checks, no copy.
+  const runtimeDiagnosisDeps: DiagnoseRuntimeDeps = {
+    resolveTurn: (id) => routing.resolveTurn(id),
+    dockerImage: config.execution?.docker?.image,
+    probeDockerInfo,
+    inspectImage: inspectDockerImage,
+  };
+  tools.register(
+    buildDiagnoseTool({
+      diagnose: (personalityId) => diagnoseRuntime(personalityId, runtimeDiagnosisDeps),
+    }),
+  );
+
+  // `apply_remedy` (plan actionable-failures §4.8, D8) is OPT-IN: registered only when the host passes
+  // `remedyApply` (`ethos serve`, desktop serve). The "a human approves every call" guarantee is the
+  // pair (a) the danger predicate flags it in every mode (`ALWAYS_HUMAN_TOOLS`, danger-predicate.ts) and
+  // (b) the web approval hook forces `hardline: true` and shows the command (approval-hook.ts), so no
+  // lease, allowlist, smart reviewer or unattended opt-in decides it. It depends on the host gating
+  // `before_tool_call`: core does not enforce `requiresApproval` (plan K11). A plugin cannot take the name
+  // (`DefaultToolRegistry.register`). The command is rebuilt from `config.execution.docker.image`, never
+  // from tool args. `alwaysInclude`, like `diagnose`; excluded from initiative and shared turns
+  // (tool-classes.ts, audience.ts). Pinned by __tests__/apply-remedy-wiring.test.ts.
+  if (opts.remedyApply === true) {
+    tools.register(
+      buildApplyRemedyTool({
+        apply: async (id, io) => {
+          const plan = planRemedyFix(id, {
+            dockerImage: config.execution?.docker?.image,
+            pullImage: (ref, pio) =>
+              pullDockerImage(ref, { signal: pio.signal, onProgress: pio.onProgress }),
+          });
+          if (!plan.ok) return { ok: false, refused: true, output: plan.refusal };
+          try {
+            return { ok: true, output: await plan.plan.run(io) };
+          } catch (err) {
+            return { ok: false, output: err instanceof Error ? err.message : String(err) };
+          }
+        },
+      }),
+    );
+  }
+
   if (wiringCtx.isDebugSession) {
     const debugTools = buildDebugTools({
       sessionStore: infra.sessionCompose.sessionStore,
@@ -2296,6 +2357,7 @@ export async function composeAllTools(
     ...(worlds ? { worlds } : {}),
     executionPostureFor: routing.resolvePosture,
     execRouted,
+    runtimeDiagnosisDeps,
     ...(desktop
       ? { runImageWindow: desktop.runImageWindow, desktopViews: desktop.viewRegistry }
       : {}),

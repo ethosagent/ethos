@@ -1,5 +1,5 @@
 import { ScopedProcessImpl } from '@ethosagent/core';
-import type { ExecChunk, ExecOpts, ExecutionBackend } from '@ethosagent/types';
+import type { ExecChunk, ExecOpts, ExecutionBackend, ToolRemedy } from '@ethosagent/types';
 import { describe, expect, it, vi } from 'vitest';
 import { createCodeTools } from '../index';
 
@@ -580,4 +580,82 @@ describe('abort (UBP-042)', () => {
       if (!result.ok) expect(result.error).toMatch(/aborted/i);
     },
   );
+});
+
+// ---------------------------------------------------------------------------
+// plan actionable-failures L1.4 — a backend error's structured `remedy` reaches
+// the failed result of run_code, run_tests and lint; no remedy adds no key.
+// ---------------------------------------------------------------------------
+
+describe('remedy passthrough', () => {
+  const remedy: ToolRemedy = {
+    id: 'DOCKER_IMAGE_NOT_PULLED',
+    summary: 'The sandbox image is not in the local Docker cache of the host running Ethos.',
+    command: 'docker pull node@sha256:abc',
+    where: 'host',
+    safeToAutoApply: true,
+  };
+
+  function throwing(err: Error): FakeBackend {
+    const backend = makeBackend(true);
+    backend.exec = () => ({
+      [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(err) }),
+    });
+    return backend;
+  }
+
+  const withRemedy = () =>
+    Object.assign(new Error('x'), { code: 'DOCKER_IMAGE_NOT_PULLED', remedy });
+  const cases: Array<[string, number, Record<string, unknown>]> = [
+    ['run_code', 0, { runtime: 'python', code: 'print(1)' }],
+    ['run_tests', 1, {}],
+    ['lint', 2, {}],
+  ];
+
+  for (const [name, idx, args] of cases) {
+    it(`${name}: a backend error with a remedy surfaces it`, async () => {
+      const tool = createCodeTools({ backend: throwing(withRemedy()) })[idx];
+      const result = await tool?.execute(args, ctx);
+      expect(result?.ok).toBe(false);
+      if (!result || result.ok) return;
+      expect(result.code).toBe('execution_failed');
+      expect((result as { remedy?: ToolRemedy }).remedy).toEqual(remedy);
+    });
+
+    it(`${name}: a backend error without a remedy adds no remedy key`, async () => {
+      const tool = createCodeTools({ backend: throwing(new Error('plain')) })[idx];
+      const result = await tool?.execute(args, ctx);
+      expect(result?.ok).toBe(false);
+      expect(result !== undefined && 'remedy' in result).toBe(false);
+    });
+  }
+});
+
+// plan actionable-failures K8 — the `isAvailable()` gate's `not_available` carries the
+// DOCKER_UNAVAILABLE remedy, but only when the routed backend is docker.
+describe('not_available gate remedy (K8)', () => {
+  const cases: Array<[string, number, Record<string, unknown>]> = [
+    ['run_code', 0, { runtime: 'python', code: 'print(1)' }],
+    ['run_tests', 1, {}],
+    ['lint', 2, {}],
+  ];
+  for (const [name, idx, args] of cases) {
+    it(`${name}: a docker backend that is down carries the remedy`, async () => {
+      const result = await createCodeTools({ backend: makeBackend(false) })[idx]?.execute(
+        args,
+        ctx,
+      );
+      expect(result?.ok).toBe(false);
+      if (!result || result.ok) return;
+      expect(result.code).toBe('not_available');
+      expect((result as { remedy?: ToolRemedy }).remedy?.id).toBe('DOCKER_UNAVAILABLE');
+    });
+
+    it(`${name}: a non-docker backend that is down adds no remedy`, async () => {
+      const backend = { ...makeBackend(false), name: 'ssh' };
+      const result = await createCodeTools({ backend })[idx]?.execute(args, ctx);
+      expect(result?.ok).toBe(false);
+      expect(result !== undefined && 'remedy' in result).toBe(false);
+    });
+  }
 });

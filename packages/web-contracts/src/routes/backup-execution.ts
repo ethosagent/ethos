@@ -372,8 +372,36 @@ const SandboxProvidersOutput = z.array(SandboxProviderEntrySchema);
 
 export type SandboxProviderEntry = z.infer<typeof SandboxProviderEntrySchema>;
 
+// ---------------------------------------------------------------------------
+// execution.health — the failing runtime checks of one personality (plan
+// actionable-failures §4.9). Read-only. The chat strip shows and copies
+// `remedy.command`; it never applies it (D8: fixes go through `apply_remedy`).
+// ---------------------------------------------------------------------------
+
+const RuntimeRemedySchema = z.object({
+  id: z.string(),
+  summary: z.string(),
+  command: z.string().optional(),
+  where: z.enum(['host', 'config']),
+  safeToAutoApply: z.boolean(),
+});
+
+const RuntimeHealthCheckSchema = z.object({
+  id: z.string(),
+  /** `ok` is never sent: the output is the failing checks only. */
+  status: z.enum(['warn', 'error']),
+  message: z.string(),
+  remedy: RuntimeRemedySchema.optional(),
+});
+
+const ExecutionHealthInput = z.object({ personalityId: z.string().min(1) });
+const ExecutionHealthOutput = z.object({ checks: z.array(RuntimeHealthCheckSchema) });
+
+export type ExecutionHealthCheck = z.infer<typeof RuntimeHealthCheckSchema>;
+
 /** @experimental */
 export const execution = {
+  health: oc.input(ExecutionHealthInput).output(ExecutionHealthOutput),
   probeSsh: oc.output(ExecutionProbeSshOutput),
   sandboxProviders: oc.output(SandboxProvidersOutput),
 };

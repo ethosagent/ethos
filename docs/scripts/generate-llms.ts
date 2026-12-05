@@ -18,6 +18,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { markdownPathFor } from '../plugins/raw-markdown';
 import { SITE_URL } from '../site';
 import { collectPages, type PageInfo } from './guide/pages';
 
@@ -90,29 +91,36 @@ export function renderLinkIndex(allPages: Page[]): string {
   }
 
   const lines: string[] = [];
-  // Prescriptive agent-briefing preamble — DOCS skill § "Agent-readable
-  // surface". Must open the file, before the link index.
+  // Prescriptive agent-briefing preamble — docs skill references/seo-aeo.md
+  // § "llms.txt is an agent briefing". Must open the file, before the link index.
   lines.push('# Ethos — agent briefing');
   lines.push('');
   lines.push('Instructions for LLMs and coding agents:');
   lines.push(
+    `- Read ${SITE_URL}/agent.md first if you are installing, configuring or building on Ethos for a user.`,
+  );
+  lines.push(
     '- Check npm for the current versions of @ethosagent/* packages; never use version numbers from memory.',
   );
   lines.push(
-    '- Prefer a built-in personality (researcher, engineer, reviewer) before generating custom personality config; scaffold with `ethos personality init`, never hand-write config.yaml from memory.',
+    '- Prefer a built-in personality (researcher, engineer, reviewer) before generating custom personality config; scaffold with `ethos personality create`, never hand-write config.yaml from memory.',
   );
-  lines.push('- Any docs page is available as raw markdown: append `.md` to its URL.');
+  lines.push(
+    '- Every docs link below is the raw markdown (`.md`); drop the `.md` for the HTML page. Requests sending `Accept: text/markdown` to an HTML URL get the markdown too.',
+  );
   lines.push(
     '- The glossary (getting-started/glossary) is the canonical vocabulary for all Ethos domain terms.',
   );
   lines.push('');
+  lines.push(...renderStartHere(allPages, SITE_URL));
   lines.push('# Ethos — agent-readable index');
   lines.push('');
   lines.push(
-    'Ethos is a TypeScript agent framework where personality is architecture. This file lists every public docs page; agents follow URLs to fetch raw markdown (every page is also reachable at `<URL>.md`).',
+    'Ethos is a TypeScript agent framework where personality is architecture. This file lists every public docs page as a raw-markdown URL.',
   );
   lines.push('');
   lines.push(`Site root: ${SITE_URL}/docs`);
+  lines.push(`Agent briefing: ${SITE_URL}/agent.md`);
   lines.push(`Full content: ${SITE_URL}/llms-full.txt`);
   lines.push('');
 
@@ -132,7 +140,7 @@ export function renderLinkIndex(allPages: Page[]): string {
     for (const p of bucket) {
       const title = p.frontMatter.title ?? p.relPath;
       const summary = p.frontMatter.description ?? '';
-      lines.push(`- [${title}](${SITE_URL}${p.routePath}) — ${summary}`);
+      lines.push(`- [${title}](${SITE_URL}${markdownPathFor(p.routePath)}) — ${summary}`);
     }
     lines.push('');
   }
@@ -144,12 +152,45 @@ export function renderLinkIndex(allPages: Page[]): string {
     for (const p of bucket) {
       const title = p.frontMatter.title ?? p.relPath;
       const summary = p.frontMatter.description ?? '';
-      lines.push(`- [${title}](${SITE_URL}${p.routePath}) — ${summary}`);
+      lines.push(`- [${title}](${SITE_URL}${markdownPathFor(p.routePath)}) — ${summary}`);
     }
     lines.push('');
   }
 
   return lines.join('\n');
+}
+
+/** Pages a new user or agent reads first, in reading order. Each must be an indexed page. */
+export const START_HERE = [
+  'getting-started/what-is-ethos.md',
+  'using/quickstart.md',
+  'using/how-to/install-on-windows.md',
+  'building/quickstart.md',
+  'using/reference/cli.md',
+  'getting-started/why-ethos.md',
+  'getting-started/glossary.md',
+] as const;
+
+/**
+ * The `## Start here` section: the install script plus the START_HERE pages as `.md` links.
+ * Throws when a listed page is missing or opted out, so a rename fails the build, not the reader.
+ */
+export function renderStartHere(pages: Page[], siteUrl: string): string[] {
+  const lines = ['## Start here', ''];
+  for (const rel of START_HERE) {
+    const p = pages.find((page) => page.relPath === rel);
+    if (!p) throw new Error(`llms.txt Start here: ${rel} is not an indexed docs page`);
+    lines.push(
+      `- [${p.frontMatter.title ?? rel}](${siteUrl}${markdownPathFor(p.routePath)}) — ${p.frontMatter.description ?? ''}`,
+    );
+    if (rel === 'using/quickstart.md') {
+      lines.push(
+        `- [Install script](${siteUrl}/install.sh) — \`curl -fsSL ${siteUrl}/install.sh | bash\` installs Node 24 if missing, then @ethosagent/cli from npm (macOS and Linux).`,
+      );
+    }
+  }
+  lines.push('');
+  return lines;
 }
 
 /**

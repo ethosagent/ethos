@@ -46,6 +46,7 @@ const JSON_EXEMPT: Record<string, string> = {
   'serve-helpers': 'internal helper of serve, no CLI output',
   'serve-listen': 'internal helper of serve (long-running)',
   'serve-loop': 'internal helper of serve, no CLI output',
+  'serve-preflight': 'internal helper of serve (startup warning lines), not a command',
   'serve-lanes': 'internal helper of serve (long-running)',
   'serve-util': 'internal helper of serve, no CLI output',
   'serve-web-api': 'internal helper of serve, no CLI output',

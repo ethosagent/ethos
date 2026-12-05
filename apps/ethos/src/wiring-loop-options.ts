@@ -6,6 +6,11 @@ import type { WiringProfile } from '@ethosagent/wiring';
  */
 export interface EthosLoopOptions {
   profile?: WiringProfile;
+  /**
+   * Offer `apply_remedy` (plan actionable-failures §4.8): only the web hosts (`ethos serve`, via
+   * `serveLoopFields`) set it. Forwarded to wiring's `remedyApply`.
+   */
+  remedyApply?: boolean;
   meshRegistryPath?: string;
   /**
    * Shared CronScheduler so the agent-callable `cron` tool lands in the

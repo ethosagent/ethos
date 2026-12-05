@@ -26,11 +26,14 @@ export interface ModelCatalogEntry {
 export const MIN_CONTEXT_WINDOW = 64_000;
 
 export const MODEL_CATALOG: ModelCatalogEntry[] = [
-  // Anthropic — source: Anthropic's model reference (models overview, re-verified
-  // 2026-09-28): https://platform.claude.com/docs/en/models/overview, plus the
-  // per-model pages for the two 200K legacy rows (sonnet-4-5, opus-4-5: 64K
-  // max output each). `claude-opus-5-5` is the default because the overview
-  // says to start with it for most workloads.
+  // Anthropic — source: Anthropic's model reference (models overview and the
+  // deprecations page, re-verified 2026-12-05):
+  // https://platform.claude.com/docs/en/models/overview and
+  // https://platform.claude.com/docs/en/about-claude/model-deprecations.
+  // `claude-opus-5-5` is the default because the overview says to start with it
+  // for most workloads; Fable 5.2 is the documented step up for demanding work.
+  // `claude-sonnet-4-5-20250929` is gone (retired 2026-11-30 on the Claude API);
+  // `claude-opus-4-5-20251101` retires 2027-01-22.
   // `contextWindow` and `profile.maxOutputTokens` are the documented context
   // window and max output per model. The live source is the Models API:
   // `GET /v1/models/{id}` → `max_input_tokens` / `max_tokens`. Wiring threads
@@ -45,7 +48,7 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   // Provider-keyed: the OpenRouter and Azure Claude rows below carry no cap.
   {
     providerId: 'anthropic',
-    modelId: 'claude-fable-5-1',
+    modelId: 'claude-fable-5-2',
     label: 'most capable',
     contextWindow: 1_000_000,
     profile: { maxOutputTokens: 128_000 },
@@ -60,15 +63,36 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   {
     providerId: 'anthropic',
-    modelId: 'claude-sonnet-5',
+    modelId: 'claude-sonnet-5-5',
     label: 'fast, balanced',
     contextWindow: 1_000_000,
     profile: { maxOutputTokens: 128_000 },
   },
   {
     providerId: 'anthropic',
-    modelId: 'claude-haiku-4-5',
+    modelId: 'claude-haiku-5-5',
     label: 'cheapest, fast',
+    contextWindow: 1_000_000,
+    profile: { maxOutputTokens: 128_000 },
+  },
+  {
+    providerId: 'anthropic',
+    modelId: 'claude-fable-5-1',
+    label: 'prior gen',
+    contextWindow: 1_000_000,
+    profile: { maxOutputTokens: 128_000 },
+  },
+  {
+    providerId: 'anthropic',
+    modelId: 'claude-sonnet-5',
+    label: 'prior gen',
+    contextWindow: 1_000_000,
+    profile: { maxOutputTokens: 128_000 },
+  },
+  {
+    providerId: 'anthropic',
+    modelId: 'claude-haiku-4-5',
+    label: 'prior gen, cheap',
     contextWindow: 200_000,
     profile: { maxOutputTokens: 64_000 },
   },
@@ -116,15 +140,22 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   {
     providerId: 'anthropic',
+    modelId: 'claude-mythos-5-2',
+    label: 'verified organizations only',
+    contextWindow: 1_000_000,
+    profile: { maxOutputTokens: 128_000 },
+  },
+  {
+    providerId: 'anthropic',
     modelId: 'claude-mythos-5-1',
-    label: 'Project Glasswing access only',
+    label: 'verified organizations only, prior gen',
     contextWindow: 1_000_000,
     profile: { maxOutputTokens: 128_000 },
   },
   {
     providerId: 'anthropic',
     modelId: 'claude-mythos-5',
-    label: 'Project Glasswing access only, prior gen',
+    label: 'verified organizations only, prior gen',
     contextWindow: 1_000_000,
     profile: { maxOutputTokens: 128_000 },
   },
@@ -137,38 +168,60 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   {
     providerId: 'anthropic',
-    modelId: 'claude-sonnet-4-5-20250929',
-    label: 'prior gen',
-    contextWindow: 200_000,
-    profile: { maxOutputTokens: 64_000 },
-  },
-  {
-    providerId: 'anthropic',
     modelId: 'claude-opus-4-5-20251101',
-    label: 'prior gen',
+    label: 'prior gen, deprecated — retires 2027-01-22',
     contextWindow: 200_000,
     profile: { maxOutputTokens: 64_000 },
+    retiresOn: '2027-01-22',
   },
-  // OpenAI — source: https://developers.openai.com/api/docs/models (re-verified
-  // 2026-09-28: flagship gpt-6-astra / gpt-6-sol / gpt-6-luna, 1.05M context
-  // each). None of the older rows is deprecated on the API.
+  // OpenAI — source: https://developers.openai.com/api/docs/models and
+  // /api/docs/deprecations (re-verified 2026-12-05: flagship gpt-6.2-astra /
+  // gpt-6.2-sol / gpt-6.1-terra / gpt-6-luna, 1.05M context each). The page
+  // says to start with gpt-6.2-astra; the default stays on the balanced Sol
+  // tier (gpt-6.2-sol), as it was for gpt-6-sol. gpt-5.3-codex retires
+  // 2027-04-01 (deprecations page, notice 2026-10-01); no other row here is
+  // deprecated on the API.
   {
     providerId: 'openai',
-    modelId: 'gpt-6-astra',
+    modelId: 'gpt-6.2-astra',
     label: 'top reasoning',
     contextWindow: 1_050_000,
   },
   {
     providerId: 'openai',
-    modelId: 'gpt-6-sol',
+    modelId: 'gpt-6.2-sol',
     label: 'flagship, everyday',
     contextWindow: 1_050_000,
     default: true,
   },
   {
     providerId: 'openai',
+    modelId: 'gpt-6.1-terra',
+    label: 'fast, efficient',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'openai',
     modelId: 'gpt-6-luna',
     label: 'fast, cheap',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'openai',
+    modelId: 'gpt-6.1-sol',
+    label: 'prior gen, balanced',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'openai',
+    modelId: 'gpt-6-astra',
+    label: 'prior gen, top reasoning',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'openai',
+    modelId: 'gpt-6-sol',
+    label: 'prior gen, balanced',
     contextWindow: 1_050_000,
   },
   {
@@ -200,16 +253,18 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   {
     providerId: 'openai',
     modelId: 'gpt-5.3-codex',
-    label: 'prior gen, code-specialized',
+    label: 'prior gen, code-specialized, deprecated — retires 2027-04-01',
     contextWindow: 400_000,
+    retiresOn: '2027-04-01',
   },
   // OpenRouter top picks — ids and `context_length` from
-  // https://openrouter.ai/api/v1/models (re-verified 2026-09-28). OpenRouter
-  // writes Claude 4.6+ versions with a dot (`anthropic/claude-opus-5.5`).
-  // `google/gemini-2.5-pro` carries the API's own `expiration_date`.
+  // https://openrouter.ai/api/v1/models (re-verified 2026-12-05; no row here
+  // carries an `expiration_date`). OpenRouter writes Claude 4.6+ versions with
+  // a dot (`anthropic/claude-opus-5.5`). `google/gemini-2.5-pro` is gone from
+  // the API (it carried a 2026-10-20 expiration_date).
   {
     providerId: 'openrouter',
-    modelId: 'anthropic/claude-sonnet-5',
+    modelId: 'anthropic/claude-sonnet-5.5',
     label: 'Claude Sonnet',
     contextWindow: 1_000_000,
     default: true,
@@ -222,9 +277,39 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   {
     providerId: 'openrouter',
-    modelId: 'anthropic/claude-opus-5',
-    label: 'Claude Opus',
+    modelId: 'anthropic/claude-fable-5.2',
+    label: 'Claude Fable 5.2',
     contextWindow: 1_000_000,
+  },
+  {
+    providerId: 'openrouter',
+    modelId: 'anthropic/claude-haiku-5.5',
+    label: 'Claude Haiku 5.5',
+    contextWindow: 1_000_000,
+  },
+  {
+    providerId: 'openrouter',
+    modelId: 'anthropic/claude-sonnet-5',
+    label: 'Claude Sonnet 5, prior gen',
+    contextWindow: 1_000_000,
+  },
+  {
+    providerId: 'openrouter',
+    modelId: 'anthropic/claude-opus-5',
+    label: 'Claude Opus 5, prior gen',
+    contextWindow: 1_000_000,
+  },
+  {
+    providerId: 'openrouter',
+    modelId: 'openai/gpt-6.2-sol',
+    label: 'GPT-6.2 Sol',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'openrouter',
+    modelId: 'openai/gpt-6.2-astra',
+    label: 'GPT-6.2 Astra',
+    contextWindow: 1_050_000,
   },
   {
     providerId: 'openrouter',
@@ -246,28 +331,39 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   {
     providerId: 'openrouter',
+    modelId: 'google/gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    contextWindow: 1_048_576,
+  },
+  {
+    providerId: 'openrouter',
+    modelId: 'google/gemini-4-carbon',
+    label: 'Gemini 4 Carbon',
+    contextWindow: 1_048_576,
+  },
+  {
+    providerId: 'openrouter',
     modelId: 'google/gemini-3.8-flash',
     label: 'Gemini 3.8 Flash',
     contextWindow: 1_048_576,
   },
   {
     providerId: 'openrouter',
-    modelId: 'google/gemini-2.5-pro',
-    label: 'Gemini 2.5 Pro, deprecated — retires 2026-10-20',
+    modelId: 'deepseek/deepseek-v4.1-flash-1017',
+    label: 'DeepSeek V4.1 Flash 1017, cheapest',
     contextWindow: 1_048_576,
-    retiresOn: '2026-10-20',
   },
   {
     providerId: 'openrouter',
     modelId: 'deepseek/deepseek-v4.1-flash',
-    label: 'DeepSeek V4.1 Flash, cheapest',
+    label: 'DeepSeek V4.1 Flash',
     contextWindow: 1_048_576,
   },
   {
     providerId: 'openrouter',
     modelId: 'deepseek/deepseek-v4-flash-0731',
     label: 'DeepSeek V4 Flash',
-    contextWindow: 1_310_720,
+    contextWindow: 1_048_576,
   },
   {
     providerId: 'openrouter',
@@ -279,7 +375,7 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
     providerId: 'openrouter',
     modelId: 'qwen/qwen3.8-27b',
     label: 'Qwen 3.8 27B',
-    contextWindow: 1_000_000,
+    contextWindow: 1_024_000,
   },
   {
     providerId: 'openrouter',
@@ -291,7 +387,7 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
     providerId: 'openrouter',
     modelId: 'meta-llama/llama-4-maverick',
     label: 'Llama 4 Maverick',
-    contextWindow: 1_048_576,
+    contextWindow: 524_288,
   },
   {
     providerId: 'openrouter',
@@ -310,27 +406,51 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   // name a deployment after the base model. If yours uses a custom name
   // (e.g. `prod-chat-v2`), pick any entry here and edit `model:` in
   // ~/.ethos/config.yaml. Context windows are nominal; verify per-deployment.
-  // Re-verified 2026-09-28 against Microsoft Learn: "Foundry Models sold by
+  // Re-verified 2026-12-05 against Microsoft Learn: "Foundry Models sold by
   // Azure" (OpenAI + DeepSeek rows) and "Claude models in Microsoft Foundry"
-  // (Claude rows). The Claude rows added here are the ones that page lists as
-  // Hosted on Azure; Opus 4.6 and Sonnet 4.6 are Hosted on Anthropic only.
+  // (Claude rows). The Claude rows are ones that page lists as Hosted on Azure,
+  // except Opus 4.6 and Sonnet 4.6, which are Hosted on Anthropic only.
   {
     providerId: 'azure',
-    modelId: 'gpt-6-astra',
+    modelId: 'gpt-6.2-astra',
     label: 'top reasoning',
     contextWindow: 1_050_000,
   },
   {
     providerId: 'azure',
-    modelId: 'gpt-6-sol',
+    modelId: 'gpt-6.2-sol',
     label: 'flagship, everyday',
     contextWindow: 1_050_000,
     default: true,
   },
   {
     providerId: 'azure',
+    modelId: 'gpt-6.1-terra',
+    label: 'fast, efficient',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'azure',
     modelId: 'gpt-6-luna',
     label: 'fast, cheap',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'azure',
+    modelId: 'gpt-6.1-sol',
+    label: 'prior gen, balanced',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'azure',
+    modelId: 'gpt-6-astra',
+    label: 'prior gen, top reasoning',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'azure',
+    modelId: 'gpt-6-sol',
+    label: 'prior gen, balanced',
     contextWindow: 1_050_000,
   },
   {
@@ -373,14 +493,26 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   {
     providerId: 'azure',
+    modelId: 'claude-sonnet-5-5',
+    label: 'Claude Sonnet 5.5 on Azure',
+    contextWindow: 1_000_000,
+  },
+  {
+    providerId: 'azure',
+    modelId: 'claude-haiku-5-5',
+    label: 'Claude Haiku 5.5 on Azure',
+    contextWindow: 1_000_000,
+  },
+  {
+    providerId: 'azure',
     modelId: 'claude-sonnet-5',
-    label: 'Claude Sonnet 5 on Azure',
+    label: 'Claude Sonnet 5 on Azure, prior gen',
     contextWindow: 1_000_000,
   },
   {
     providerId: 'azure',
     modelId: 'claude-haiku-4-5',
-    label: 'Claude Haiku 4.5 on Azure',
+    label: 'Claude Haiku 4.5 on Azure, prior gen',
     contextWindow: 200_000,
   },
   {
@@ -407,21 +539,31 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
     label: 'fast reasoning MoE',
     contextWindow: 1_000_000,
   },
-  // Gemini — source: https://ai.google.dev/gemini-api/docs/models (re-verified
-  // 2026-09-28) and the per-model pages for 3.1 Flash-Lite and 3.6 Flash. The
-  // 2.5 rows have no shutdown date, but Google limits them to accounts that
-  // already used them and no longer lists them for new projects.
+  // Gemini — source: https://aistudio.google.com/docs/models (the redirect
+  // target of ai.google.dev/gemini-api/docs/models), its /docs/deprecations
+  // page and the per-model pages for the three Gemini 4 rows (re-verified
+  // 2026-12-05). gemini-4-hydrogen is the page's pick for new projects.
+  // Removed: gemini-2.5-pro and gemini-2.5-flash (shut down 2026-12-01; requests
+  // auto-route), gemini-3.7-flash and gemini-3.5-flash (no longer offered;
+  // requests auto-route to 3.8 / 3.6 Flash). gemini-2.5-flash-lite stays legacy,
+  // served until further notice to accounts that already used it.
   {
     providerId: 'gemini',
-    modelId: 'gemini-3.8-flash',
+    modelId: 'gemini-4-hydrogen',
     label: 'fast, balanced',
     contextWindow: 1_048_576,
     default: true,
   },
   {
     providerId: 'gemini',
-    modelId: 'gemini-3.1-pro-preview',
+    modelId: 'gemini-4-carbon',
     label: 'most capable',
+    contextWindow: 1_048_576,
+  },
+  {
+    providerId: 'gemini',
+    modelId: 'gemini-4-neon',
+    label: 'capable, faster',
     contextWindow: 1_048_576,
   },
   {
@@ -432,13 +574,7 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   {
     providerId: 'gemini',
-    modelId: 'gemini-3.1-flash-lite',
-    label: 'cheap, fast',
-    contextWindow: 1_048_576,
-  },
-  {
-    providerId: 'gemini',
-    modelId: 'gemini-3.7-flash',
+    modelId: 'gemini-3.8-flash',
     label: 'prior gen',
     contextWindow: 1_048_576,
   },
@@ -450,21 +586,16 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   {
     providerId: 'gemini',
-    modelId: 'gemini-3.5-flash',
+    modelId: 'gemini-3.1-pro-preview',
     label: 'prior gen',
     contextWindow: 1_048_576,
   },
   {
     providerId: 'gemini',
-    modelId: 'gemini-2.5-pro',
-    label: 'legacy, existing users only',
+    modelId: 'gemini-3.1-flash-lite',
+    label: 'cheap, fast, deprecated — retires 2027-05-07',
     contextWindow: 1_048_576,
-  },
-  {
-    providerId: 'gemini',
-    modelId: 'gemini-2.5-flash',
-    label: 'legacy, existing users only',
-    contextWindow: 1_048_576,
+    retiresOn: '2027-05-07',
   },
   {
     providerId: 'gemini',
@@ -473,7 +604,7 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
     contextWindow: 1_048_576,
   },
   // Groq — source: https://console.groq.com/docs/models and /docs/deprecations
-  // (re-verified 2026-09-28). `llama-3.1-8b-instant` and `llama-3.3-70b-versatile`
+  // (re-verified 2026-12-05; unchanged since 2026-09-28). `llama-3.1-8b-instant` and `llama-3.3-70b-versatile`
   // are gone: the deprecations page gives both a 2026-08-16 shutdown for free and
   // developer-tier usage (replacements openai/gpt-oss-20b and openai/gpt-oss-120b);
   // only enterprise committed-spend contracts keep them.
@@ -497,7 +628,7 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
     contextWindow: 131_072,
   },
   // DeepSeek — source: https://api-docs.deepseek.com/quick_start/pricing
-  // (re-verified 2026-09-28). The page gives both models a "1M" context; read
+  // (re-verified 2026-12-05; unchanged since 2026-09-28). The page gives both models a "1M" context; read
   // literally as 1,000,000. `deepseek-chat` and `deepseek-reasoner` were
   // retired 2026-07-24 (https://api-docs.deepseek.com/updates/).
   {
@@ -519,7 +650,8 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   // (32,768, local-models.ts) because the SERVED window is whatever num_ctx
   // Ollama allocated — the /api/ps probe reports the truth, and these rows are
   // only the fallback behind it. `deepseek-v4-flash` is gone: ollama.com says it
-  // was retired 2026-08-27 (re-verified 2026-09-28).
+  // was retired 2026-08-27. Every remaining tag's library page re-checked
+  // 2026-12-05 (still listed, no retirement notice).
   {
     providerId: 'ollama',
     modelId: 'qwen3.8:27b',
@@ -567,71 +699,92 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   { providerId: 'ollama', modelId: 'llama3.3', label: '70B', contextWindow: 131_072 },
   // Mistral — direct API. baseUrl: https://api.mistral.ai/v1
   // Set `baseUrl` in ~/.ethos/config.yaml; OpenAICompatProvider handles the
-  // rest. Context windows are nominal — verify against the official pricing
-  // page if a deployment behaves smaller than expected. The `-latest` rows keep
-  // their old windows: Mistral's docs (re-verified 2026-09-28) do not say which
-  // dated model each alias points at. `mistral-medium-3-5` is from its model
-  // card; `pixtral-large-latest` is gone (Pixtral Large 24.11 retired 2026-05-31).
+  // rest. Source: https://docs.mistral.ai/getting-started/models/models_overview/
+  // and the per-model pages (re-verified 2026-12-05). `mistral-large-4-0` is the
+  // default because its page names the id; whether `mistral-large-latest`
+  // resolves to it is not documented, so that alias keeps its old window.
+  // `mistral-small-latest` is Small 4 and `ministral-8b-latest` is Ministral 3
+  // 8B (each listed as an alias on its model page, 256K context). Medium 3.5
+  // (`mistral-medium-3-5`, `mistral-medium-latest`) retires 2027-04-30 and
+  // Codestral 25.08 (`codestral-latest`) retires 2026-12-31, per the
+  // deprecated-models table.
   {
     providerId: 'mistral',
-    modelId: 'mistral-large-latest',
-    label: 'most capable',
-    contextWindow: 128_000,
+    modelId: 'mistral-large-4-0',
+    label: 'Large 4, most capable',
+    contextWindow: 1_000_000,
     default: true,
   },
   {
     providerId: 'mistral',
-    modelId: 'mistral-medium-latest',
-    label: 'fast, balanced',
+    modelId: 'mistral-large-latest',
+    label: 'latest Large alias',
     contextWindow: 128_000,
   },
   {
     providerId: 'mistral',
     modelId: 'mistral-small-latest',
-    label: 'cheapest, fast',
-    contextWindow: 32_000,
-  },
-  {
-    providerId: 'mistral',
-    modelId: 'codestral-latest',
-    label: 'code-specialized',
-    contextWindow: 32_000,
-  },
-  {
-    providerId: 'mistral',
-    modelId: 'mistral-medium-3-5',
-    label: 'Medium 3.5, multimodal, agentic',
+    label: 'Small 4, cheapest, fast',
     contextWindow: 256_000,
   },
   {
     providerId: 'mistral',
     modelId: 'ministral-8b-latest',
-    label: 'compact',
-    contextWindow: 128_000,
+    label: 'Ministral 3 8B, compact',
+    contextWindow: 256_000,
+  },
+  {
+    providerId: 'mistral',
+    modelId: 'mistral-medium-latest',
+    label: 'Medium 3.5, deprecated — retires 2027-04-30',
+    contextWindow: 256_000,
+    retiresOn: '2027-04-30',
+  },
+  {
+    providerId: 'mistral',
+    modelId: 'mistral-medium-3-5',
+    label: 'Medium 3.5, deprecated — retires 2027-04-30',
+    contextWindow: 256_000,
+    retiresOn: '2027-04-30',
+  },
+  {
+    providerId: 'mistral',
+    modelId: 'codestral-latest',
+    label: 'code-specialized, deprecated — retires 2026-12-31',
+    contextWindow: 32_000,
+    retiresOn: '2026-12-31',
   },
   // Together AI — direct API. baseUrl: https://api.together.xyz/v1
   // Model IDs are namespaced (`vendor/model-name`) and required verbatim.
-  // Source: https://docs.together.ai/docs/serverless-models (re-verified
-  // 2026-09-28); the Llama 3.1, Mixtral, Qwen 2.5 and DeepSeek-V3 rows this
-  // block used to carry are no longer served (docs.together.ai/docs/deprecations).
+  // Source: https://docs.together.ai/docs/serverless-models and
+  // docs.together.ai/docs/deprecations (re-verified 2026-12-05).
+  // `meta-llama/Llama-3.3-70B-Instruct-Turbo` (the old default) was removed
+  // 2026-10-22; `openai/gpt-oss-120b` and `DeepSeek-V4-Pro-0813` are removed
+  // 2026-12-09.
   {
     providerId: 'together',
-    modelId: 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
-    label: 'Llama 3.3 70B Turbo',
-    contextWindow: 131_072,
+    modelId: 'moonshotai/Kimi-K3',
+    label: 'Kimi K3',
+    contextWindow: 1_048_576,
     default: true,
   },
   {
     providerId: 'together',
-    modelId: 'openai/gpt-oss-120b',
-    label: 'GPT-OSS 120B, open weights',
-    contextWindow: 131_072,
+    modelId: 'moonshotai/Kimi-K3.1-Pro',
+    label: 'Kimi K3.1 Pro',
+    contextWindow: 1_048_576,
   },
   {
     providerId: 'together',
-    modelId: 'deepseek-ai/DeepSeek-V4-Pro-0813',
-    label: 'DeepSeek V4 Pro',
-    contextWindow: 1_048_576,
+    modelId: 'Qwen/Qwen4-Max',
+    label: 'Qwen 4 Max',
+    contextWindow: 1_000_000,
+  },
+  {
+    providerId: 'together',
+    modelId: 'deepseek-ai/DeepSeek-V4.1-Flash-1017',
+    label: 'DeepSeek V4.1 Flash 1017',
+    contextWindow: 1_000_000,
   },
   {
     providerId: 'together',
@@ -641,15 +794,29 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   {
     providerId: 'together',
-    modelId: 'moonshotai/Kimi-K3',
-    label: 'Kimi K3',
-    contextWindow: 1_048_576,
+    modelId: 'zai-org/GLM-5.3-Flash',
+    label: 'GLM-5.3 Flash',
+    contextWindow: 1_048_575,
   },
   {
     providerId: 'together',
     modelId: 'Qwen/Qwen3.7-Plus',
     label: 'Qwen 3.7 Plus',
     contextWindow: 1_000_000,
+  },
+  {
+    providerId: 'together',
+    modelId: 'openai/gpt-oss-120b',
+    label: 'GPT-OSS 120B, deprecated — retires 2026-12-09',
+    contextWindow: 131_072,
+    retiresOn: '2026-12-09',
+  },
+  {
+    providerId: 'together',
+    modelId: 'deepseek-ai/DeepSeek-V4-Pro-0813',
+    label: 'DeepSeek V4 Pro, deprecated — retires 2026-12-09',
+    contextWindow: 1_048_576,
+    retiresOn: '2026-12-09',
   },
   // Fireworks AI — direct API. baseUrl: https://api.fireworks.ai/inference/v1
   // The `accounts/fireworks/models/` prefix is canonical and required.
@@ -681,20 +848,35 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   // Codex (ChatGPT OAuth transport) — source: https://learn.chatgpt.com/docs/models
   // (the redirect target of developers.openai.com/codex/models, re-verified
-  // 2026-09-28): gpt-6-sol is recommended for everyday coding, and gpt-5.5
-  // retires from ChatGPT and Codex on 2026-10-14 (it stays on the API).
+  // 2026-12-05). The page recommends six models and uses gpt-6.2-sol in its
+  // config example. gpt-5.6-sol and gpt-5.6-terra left the Codex picker for
+  // most users on 2026-12-02, and from 2026-12-23 an affected thread's next
+  // message switches to gpt-6.2-sol / gpt-6.1-terra. gpt-5.5 retired from
+  // Codex on 2026-10-14 and is gone.
   {
     providerId: 'codex',
-    modelId: 'gpt-6-astra',
+    modelId: 'gpt-6.2-astra',
     label: 'most capable',
     contextWindow: 1_050_000,
   },
   {
     providerId: 'codex',
-    modelId: 'gpt-6-sol',
-    label: 'everyday and complex coding',
+    modelId: 'gpt-6.2-sol',
+    label: 'everyday coding',
     contextWindow: 1_050_000,
     default: true,
+  },
+  {
+    providerId: 'codex',
+    modelId: 'gpt-6.1-sol',
+    label: 'complex work, lower cost',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'codex',
+    modelId: 'gpt-6.1-terra',
+    label: 'fast, efficient',
+    contextWindow: 1_050_000,
   },
   {
     providerId: 'codex',
@@ -704,15 +886,29 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   },
   {
     providerId: 'codex',
-    modelId: 'gpt-5.6-sol',
-    label: 'prior gen, complex work',
+    modelId: 'gpt-6-astra',
+    label: 'reasoning and computer use',
     contextWindow: 1_050_000,
   },
   {
     providerId: 'codex',
-    modelId: 'gpt-5.6-terra',
-    label: 'prior gen, balanced',
+    modelId: 'gpt-6-sol',
+    label: 'prior gen',
     contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'codex',
+    modelId: 'gpt-5.6-sol',
+    label: 'prior gen, deprecated — retires 2026-12-23',
+    contextWindow: 1_050_000,
+    retiresOn: '2026-12-23',
+  },
+  {
+    providerId: 'codex',
+    modelId: 'gpt-5.6-terra',
+    label: 'prior gen, deprecated — retires 2026-12-23',
+    contextWindow: 1_050_000,
+    retiresOn: '2026-12-23',
   },
   {
     providerId: 'codex',
@@ -720,20 +916,15 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
     label: 'prior gen, fast',
     contextWindow: 1_050_000,
   },
-  {
-    providerId: 'codex',
-    modelId: 'gpt-5.5',
-    label: 'deprecated — retires 2026-10-14',
-    contextWindow: 1_050_000,
-    retiresOn: '2026-10-14',
-  },
   // xAI Grok — direct API. baseUrl: https://api.x.ai/v1
   // No sampling `profile` on any of these rows, deliberately: whether Grok
   // accepts `temperature`, `top_p` and `seed` is unverified against a live
   // endpoint (xai-grok-provider open question 2), and `applySamplingDefaults`
   // would put a catalog profile's values on the wire on every turn. Add a
   // profile only once that probe passes.
-  // Source: https://docs.x.ai/docs/models (re-verified 2026-09-28).
+  // Source: https://docs.x.ai/docs/models (now docs.grok.com/docs/models,
+  // re-verified 2026-12-05). `grok-build-0.1` is gone: the release notes say it
+  // reached end of life on 2026-11-19 and is no longer served.
   {
     providerId: 'xai',
     modelId: 'grok-4.7',
@@ -748,12 +939,6 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
     modelId: 'grok-4.3',
     label: 'long context, cheaper',
     contextWindow: 1_000_000,
-  },
-  {
-    providerId: 'xai',
-    modelId: 'grok-build-0.1',
-    label: 'code-specialized',
-    contextWindow: 256_000,
   },
 ];
 
@@ -837,7 +1022,7 @@ export function lookupCatalogModel(
  * family rows of `mapLegacyModelDeclaration` (`packages/core/src/model-resolution.ts`).
  *
  * An exact id wins. Otherwise an UNDATED vendor alias names its dated snapshot —
- * `claude-sonnet-4-5` is how Anthropic addresses `claude-sonnet-4-5-20250929`,
+ * `claude-opus-4-5` is how Anthropic addresses `claude-opus-4-5-20251101`,
  * which is the only form this catalog carries — so an id followed by exactly
  * `-YYYYMMDD` counts. Nothing looser: a near-miss is a typo, and the shim must
  * not guess about one. Bundled catalog only, the same one `lookupContextWindow`

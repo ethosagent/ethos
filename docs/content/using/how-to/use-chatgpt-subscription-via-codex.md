@@ -79,17 +79,19 @@ Codex output streams back through the agent loop's `tool_progress` channel. You'
 
 #### Pick a model
 
-Codex picks its own default model; its docs recommend `gpt-6-sol` for everyday coding. To pin a different one, name it in the prompt and the adapter passes `--model` through:
+Codex picks its own default model; its docs use `gpt-6.2-sol` for everyday coding. To pin a different one, name it in the prompt and the adapter passes `--model` through:
 
 | Model | Use for |
 |---|---|
-| `gpt-6-sol` | Everyday and complex coding, agentic work |
-| `gpt-6-luna` | Fast, cheap — focused, repeatable tasks |
-| `gpt-6-astra` | Top reasoning |
-| `gpt-5.6-terra`, `gpt-5.6-sol`, `gpt-5.6-luna` | Prior generation, still available during the GPT-6 rollout |
-| `gpt-5.5` | Deprecated — retires from Codex on 2026-10-14 |
+| `gpt-6.2-sol` | Everyday coding, editing, drafting plans |
+| `gpt-6.2-astra` | Demanding projects: cross-service bugs, research |
+| `gpt-6.1-sol` | Complex work at lower cost, long-running tasks |
+| `gpt-6.1-terra` | Fast and efficient (needs Codex CLI 0.159.0 or later) |
+| `gpt-6-luna` | Focused, high-volume work |
+| `gpt-6-astra` | Reasoning plus computer use |
+| `gpt-5.6-sol`, `gpt-5.6-terra` | Deprecated — left the picker 2026-12-02; threads switch to `gpt-6.2-sol` / `gpt-6.1-terra` on 2026-12-23 |
 
-GPT-5.4 and GPT-5.4 mini retired from Codex sign-in on 2026-08-31, and GPT-5.5 follows on 2026-10-14 (it stays on the OpenAI API). A delegation that names a retired model fails with an unknown-model error; see [learn.chatgpt.com/docs/models](https://learn.chatgpt.com/docs/models).
+GPT-5.4 and GPT-5.4 mini retired from Codex sign-in on 2026-08-31, and GPT-5.5 on 2026-10-14 (it stays on the OpenAI API). A delegation that names a retired model fails with an unknown-model error; see [learn.chatgpt.com/docs/models](https://learn.chatgpt.com/docs/models).
 
 ### 5. Confirm the bill landed where you wanted
 

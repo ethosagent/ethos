@@ -355,3 +355,59 @@ describe('backendHealth — the admin panel row', () => {
     expect(backend.isAvailableCalls).toBe(0);
   });
 });
+
+// plan actionable-failures §4.9 / D8: `execution.health` lists every failing check of a KNOWN
+// personality, remedy or not. A refusal with no remedy (dockerAbsent, sshRefused, sandboxRefused,
+// buildError, desktop's `disableDocker`) is the worst state a person can be in, so the strip says
+// it (message only, no Copy). Only an unknown personality is dropped: that is a stale id, not a
+// runtime fault.
+describe('health', () => {
+  const remedy = {
+    id: 'DOCKER_IMAGE_NOT_PULLED',
+    summary: 'Pull it.',
+    command: 'docker pull img@sha256:0',
+    where: 'host' as const,
+    safeToAutoApply: true,
+  };
+  const withDiagnosis = (checks: Array<Record<string, unknown>>, known = ['p']) =>
+    new ExecutionService({
+      config: config({}),
+      personalities: { list: () => known.map((id) => ({ id })) },
+      runtimeDiagnosis: async () => ({ checks }) as never,
+    });
+
+  it('returns every warn/error check, remedy or not, and drops only ok', async () => {
+    const svc = withDiagnosis([
+      { id: 'docker-daemon', status: 'ok', message: 'fine' },
+      { id: 'image-pulled', status: 'error', message: 'missing', remedy },
+      { id: 'image-pulled', status: 'warn', message: 'could not tell' },
+      { id: 'execution', status: 'error', message: 'refused: docker disabled in this process' },
+    ]);
+    expect((await svc.health('p')).checks).toEqual([
+      { id: 'image-pulled', status: 'error', message: 'missing', remedy },
+      { id: 'image-pulled', status: 'warn', message: 'could not tell' },
+      { id: 'execution', status: 'error', message: 'refused: docker disabled in this process' },
+    ]);
+  });
+
+  it('answers nothing for an unknown personality', async () => {
+    const svc = withDiagnosis(
+      [{ id: 'execution', status: 'error', message: 'No such personality "ghost"' }],
+      ['p'],
+    );
+    expect(await svc.health('ghost')).toEqual({ checks: [] });
+  });
+
+  it('is empty, not an error, when no loop is bound or the diagnosis throws', async () => {
+    const none = new ExecutionService({ config: config({}), personalities: { list: () => [] } });
+    expect(await none.health('p')).toEqual({ checks: [] });
+    const boom = new ExecutionService({
+      config: config({}),
+      personalities: { list: () => [{ id: 'p' }] },
+      runtimeDiagnosis: async () => {
+        throw new Error('x');
+      },
+    });
+    expect(await boom.health('p')).toEqual({ checks: [] });
+  });
+});

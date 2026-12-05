@@ -2,7 +2,7 @@
  * The TUI model picker lists catalog rows through `getModelsForProvider`, which
  * hides a row from its `retiresOn` date. The list must be built when the picker
  * OPENS, not when the module loads, so a TUI left running across a retirement
- * date stops offering the retired model (Codex `gpt-5.5`, 2026-10-14). The
+ * date stops offering the retired model (Codex `gpt-5.6-sol`, 2026-12-23). The
  * clock is fixed with fake `Date` only; Ink's own timers stay real.
  */
 
@@ -63,20 +63,20 @@ function open(): CapturingStdout {
   return stdout;
 }
 
-const RETIRING = 'deprecated — retires 2026-10-14';
+const RETIRING = 'deprecated — retires 2026-12-23';
 
 describe('ModelPickerModal evaluates retirement when it opens', () => {
-  it('offers codex gpt-5.5 the day before its retirement date', () => {
+  it('offers codex gpt-5.6-sol the day before its retirement date', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-10-13T12:00:00.000Z'));
+    vi.setSystemTime(new Date('2026-12-22T12:00:00.000Z'));
     expect(open().last).toContain(RETIRING);
   });
 
   it('no longer offers it once the date is reached, in the same process', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-10-14T00:00:00.000Z'));
+    vi.setSystemTime(new Date('2026-12-23T00:00:00.000Z'));
     const frame = open().last;
-    expect(frame).toContain('gpt-6-sol');
+    expect(frame).toContain('gpt-6.2-sol');
     expect(frame).not.toContain(RETIRING);
   });
 });

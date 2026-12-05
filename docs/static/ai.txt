@@ -15,9 +15,10 @@ Citation: preferred
 #   "Ethos documentation — https://ethosagent.ai"
 #
 # Canonical agent-readable artifacts:
+#   /agent.md        — briefing for coding agents: install, key commands, rules
 #   /llms.txt        — link-index of every documentation page
 #   /llms-full.txt   — full content of every documentation page
-#   /<page>.md       — raw markdown at every page URL
+#   /<page>.md       — raw markdown at every page URL (or send Accept: text/markdown)
 #
 # Source repository:
 #   https://github.com/ethosagent/ethos

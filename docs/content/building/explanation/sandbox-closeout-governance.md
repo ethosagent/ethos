@@ -104,4 +104,4 @@ A checkpoint that lands after its box was lost or recreated is dropped, not reco
 
 - [Why is a sandbox provider a new contract type?](sandbox-provider-governance.md): the Structural amendment this extends.
 - [Why does the sandbox provider contract gain a credential proxy?](sandbox-credential-proxy-governance.md): the previous Substantive amendment.
-- [ADR 0013](../../../decisions/0013-sandbox-provider-contract.md): the decision record and approvals table.
+- [ADR 0013](https://github.com/ethosagent/ethos/blob/main/docs/decisions/0013-sandbox-provider-contract.md): the decision record and approvals table.

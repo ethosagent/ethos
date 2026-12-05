@@ -108,6 +108,8 @@ export function serveLoopFields(
 ): ServeLoopOptions {
   return {
     profile: SERVE_LOOP_PROFILE,
+    // Offers `apply_remedy`: this host's web approval hook shows the command and forces hardline.
+    remedyApply: true,
     meshRegistryPath: opts.meshRegistryPath,
     jobAffinity: opts.jobAffinity ?? 'serve',
     ...(opts.cronScheduler ? { cronScheduler: opts.cronScheduler } : {}),
