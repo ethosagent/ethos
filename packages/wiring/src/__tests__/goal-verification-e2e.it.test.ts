@@ -1,5 +1,5 @@
 // Docker-gated end to end: createGoalVerification with a REAL lazy DockerCheckSandbox, real FsStorage, real
-// SQLiteGoalStore and the real GoalRunner; only the LLM worker is faked. Skipped unless a daemon answers
+// ReviewGoalStore and the real GoalRunner; only the LLM worker is faked. Skipped unless a daemon answers
 // `docker info` AND ETHOS_TEST_DOCKER_IMAGE names a local digest-pinned image with sh and coreutils
 // (e.g. debian@sha256:...). No CI job runs it; run it locally:
 //   ETHOS_TEST_DOCKER_IMAGE=debian@sha256:<digest> pnpm vitest run packages/wiring/src/__tests__/goal-verification-e2e.it.test.ts
@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DefaultHookRegistry } from '@ethosagent/core';
 import { GoalRunner } from '@ethosagent/goal-runner';
-import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import { FsStorage } from '@ethosagent/storage-fs';
 import type {
   AgentEvent,
@@ -79,7 +79,7 @@ describe('goal verification end to end (docker)', () => {
     await storage.mkdir(dataDir);
     await storage.mkdir(ws);
     await writeFile(join(ws, 'README.md'), 'hello\n');
-    const store = new SQLiteGoalStore(':memory:');
+    const store = new ReviewGoalStore(':memory:');
 
     let runner: GoalRunner | undefined;
     const v = await createGoalVerification({
