@@ -159,6 +159,33 @@ describe('export fix round 1', () => {
       });
     });
 
+    it('a rubric-only fail is a failure signal', () => {
+      const g = make({
+        status: 'exhausted',
+        level: 'unverified',
+        rubric: [rubric1],
+        attempts: [
+          {
+            perCriterion: [
+              { id: 'c1', evidence: '', status: 'pass' },
+              { id: 'r1', evidence: '', status: 'fail' },
+            ],
+          },
+        ],
+      });
+      expect(verifierOutcomeSignal(rec(g.id))).toMatchObject({
+        polarity: 'failure',
+        confidence: 0.9,
+      });
+    });
+
+    it('a failed goal stamped verified with no failed check carries no success signal', () => {
+      const g = make({ level: 'verified' });
+      store.updateStatus(g.id, 'failed', { completedAt: 1, verificationLevel: 'verified' });
+      expect(rec(g.id).finalStatus).toBe('failed');
+      expect(verifierOutcomeSignal(rec(g.id))).toBeNull();
+    });
+
     it('an exhausted goal whose attempts have no verdict carries no signal', () => {
       const g = make({ status: 'exhausted', level: 'unverified', attempts: [{ verdict: false }] });
       expect(verifierOutcomeSignal(rec(g.id))).toBeNull();
@@ -194,14 +221,42 @@ describe('export fix round 1', () => {
       expect(JSON.stringify(e)).not.toContain('opaque-value-123');
     });
 
-    it('URL query secrets are masked, other query values stay', () => {
+    const masked = '[REDACTED:query]';
+    const urlOf = (c: ExecutableCheck | undefined) => (c?.kind === 'http' ? c.url : '');
+
+    it('every URL query value is masked, keys are kept', () => {
       for (const k of ['token', 'key', 'password', 'secret', 'sig']) {
         const e = exec(http({ url: `https://example.com/h?page=2&${k}=opaque9876` }));
-        expect(JSON.stringify(e)).not.toContain('opaque9876');
-        expect(JSON.stringify(e)).toContain('page=2');
+        expect(urlOf(e)).toBe(`https://example.com/h?page=${masked}&${k}=${masked}`);
       }
-      const e = exec(http({ url: `https://example.com/h?token=${ref('T')}` }));
-      expect(JSON.stringify(e)).toContain(ref('T'));
+      expect(urlOf(exec(http({ url: 'https://example.com/h?sig=abc' })))).toBe(
+        `https://example.com/h?sig=${masked}`,
+      );
+    });
+
+    it('a $VAR value is masked, a secret ref is kept, a fragment survives', () => {
+      expect(urlOf(exec(http({ url: 'https://example.com/h?token=$API_KEY&a=b#frag' })))).toBe(
+        `https://example.com/h?token=${masked}&a=${masked}#frag`,
+      );
+      expect(urlOf(exec(http({ url: `https://example.com/h?token=${ref('T')}&a=1` })))).toBe(
+        `https://example.com/h?token=${ref('T')}&a=${masked}`,
+      );
+      expect(urlOf(exec(http({ url: 'https://example.com/h/path' })))).toBe(
+        'https://example.com/h/path',
+      );
+    });
+
+    it('url-like strings in command and test arguments are masked', () => {
+      const cmd: ExecutableCheck = {
+        id: 'c1',
+        description: 'curl it',
+        kind: 'command',
+        run: 'curl -s "https://example.com/h?sig=abc&x=1" https://other.io/p?k=v',
+      } as ExecutableCheck;
+      const e = exec(cmd);
+      expect(e).toMatchObject({
+        run: `curl -s "https://example.com/h?sig=${masked}&x=${masked}" https://other.io/p?k=${masked}`,
+      });
     });
   });
 

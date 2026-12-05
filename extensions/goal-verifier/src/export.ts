@@ -22,9 +22,11 @@
 //   - a failure signal needs a failed check ......... an exhausted goal is a failure only when some exported attempt
 //       has a failed check or rubric item (not for gate-rejected or never-verified exhaustion); same file, "M1".
 //   - literal http secrets are masked ............... header values that are not `${secrets:NAME}` become
-//       `[REDACTED:header]`; URL `?token=`, `key`, `password`, `secret`, `sig` values go through redactString
-//       (packages/safety/redact, 'URL query secret'); same file, "M2". A redacted `executable` no longer re-hashes
-//       to `lockSha256`: the hash names the lock, it does not authenticate the export.
+//       `[REDACTED:header]`; every query value of every http(s) URL in the executable (the http `url`, a `run`
+//       command, a sql string) becomes `[REDACTED:query]`, keys, fragments and `${secrets:NAME}` refs kept
+//       (`maskUrlQueries` below, local to the export: the kernel redactor is untouched); same file, "M2". A
+//       redacted `executable` no longer re-hashes to `lockSha256`: the hash names the lock, it does not
+//       authenticate the export.
 //   - only attempts verified under this lock ........ `verdict.lockSha256 === lock.payloadSha256`; same file, "M4".
 //
 // `level` is the stamped level: GoalRunner stamps an exhausted locked goal `unverified` (goal-runner index.ts,
@@ -32,8 +34,8 @@
 //
 // The two adapters structurally match the flywheel's `GoalCaseTask` and the `verifier` `OutcomeSignal` fragment
 // (extensions/experience/src/types.ts `OutcomeSignal`, which adds sessionId, messageId and observedAt).
-// goal-verifier does not depend on @ethosagent/experience, so the fragment is declared here; the flywheel owns
-// registration, this module only exports.
+// goal-verifier does not depend at runtime on @ethosagent/experience (it is a devDependency, for a type test),
+// so the fragment is declared here; the flywheel owns registration, this module only exports.
 
 import { redactJson, redactPii, redactString } from '@ethosagent/safety-redact';
 import type {
@@ -116,12 +118,47 @@ function rubricStatus(s: string | undefined): RubricStatus {
 /** A description is drafted from the goal text, so it can echo a secret or an email. */
 const redactText = (s: string): string => redactPii(redactString(s));
 
+const URL_IN_TEXT = /\bhttps?:\/\/[^\s'"<>`]+/gi;
+
+/**
+ * Every query value of every http(s) URL in `s` becomes `[REDACTED:query]`; keys, the path and the fragment stay.
+ * A value that is a `${secrets:NAME}` reference stays. The export is training and eval data, so a query value
+ * carries no meaning worth the risk (`?sig=`, `?token=$API_KEY`).
+ */
+function maskUrlQueries(s: string): string {
+  return s.replace(URL_IN_TEXT, (url) => {
+    const q = url.indexOf('?');
+    if (q < 0) return url;
+    const h = url.indexOf('#', q);
+    const end = h < 0 ? url.length : h;
+    const masked = url
+      .slice(q + 1, end)
+      .split('&')
+      .map((p) => {
+        const eq = p.indexOf('=');
+        if (eq < 0 || isSecretRef(p.slice(eq + 1))) return p;
+        return `${p.slice(0, eq + 1)}[REDACTED:query]`;
+      })
+      .join('&');
+    return `${url.slice(0, q + 1)}${masked}${url.slice(end)}`;
+  });
+}
+
+function mapStrings(v: unknown, f: (s: string) => string): unknown {
+  if (typeof v === 'string') return f(v);
+  if (Array.isArray(v)) return v.map((x) => mapStrings(x, f));
+  if (v !== null && typeof v === 'object') {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapStrings(x, f)]));
+  }
+  return v;
+}
+
 /**
  * Redaction keeps every string a string and every key, so the shape survives. A literal http header value is
  * masked whatever it looks like (the validator allows literals); a `${secrets:NAME}` reference is kept.
  */
 function redactCheck(c: ExecutableCheck): ExecutableCheck {
-  const out = redactJson({ ...c }) as unknown as ExecutableCheck;
+  const out = mapStrings(redactJson({ ...c }), maskUrlQueries) as unknown as ExecutableCheck;
   out.description = redactText(c.description);
   if (out.kind === 'http' && c.kind === 'http' && c.headers) {
     out.headers = Object.fromEntries(
