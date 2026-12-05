@@ -1,5 +1,10 @@
-import { EthosError } from '@ethosagent/types';
-import { ReviewServiceError, readReview, type VerifierMetrics } from '@ethosagent/wiring';
+import { type CreateGoalInput, EthosError, type Goal } from '@ethosagent/types';
+import {
+  checkCreatorSpec,
+  ReviewServiceError,
+  readReview,
+  type VerifierMetrics,
+} from '@ethosagent/wiring';
 import { splitJson } from '../json-output';
 import {
   approveShownDraft,
@@ -24,10 +29,13 @@ import {
   formatReview,
   type GoalReviewReader,
   isReviewDecision,
+  oneLine,
   REVIEW_DECISIONS,
   reviewOutcome,
 } from '../lib/goal-review-cli';
+import { GOAL_EXECUTION_UNAVAILABLE } from '../lib/goal-slash';
 
+// ethos goals create "<goal text>" [--checks <file.json>] [--quick] [--max-attempts <n>] [--max-cost <usd>]
 // ethos goals checks <id>
 // ethos goals approve <id> --rev <n> --sha <prefix, >= 8 hex> [--ack-weak]
 // ethos goals reject <id> [--unverified] [--reason <text>]
@@ -37,12 +45,19 @@ import {
 // ethos goals evidence prune [--older-than <days>] [--dry-run]
 // ethos goals metrics [--since <days, default 30>]               (all take --json)
 //
-// Exit codes: 0 ok, 1 usage or not found, 2 conflict (the checks moved: stale), 3 forbidden (tier),
+// `create` runs the goal in the FOREGROUND (create -> startGoal -> whenIdle): this process is released right
+// after, and no other host picks up a `running` goal another process created. It stops at a terminal status or
+// at one that waits on a person (awaiting_approval, needs_review, needs_clarification). Ctrl-C leaves the row
+// `running`; the next host's recoverOrphans marks it `interrupted`, and it resumes from the web or `/goal resume`.
+// `--checks` is a creator spec: it goes through `checkCreatorSpec` (the same `validateCheckSpec` a drafted spec
+// passes) before any row is written; pinned by __tests__/goals-create-command.test.ts.
+//
+// Exit codes: 0 ok, 1 usage or not found (or `create` ended with the goal `failed`), 2 conflict (the checks moved: stale), 3 forbidden (tier),
 // 4 weak spec without --ack-weak. The mapping is `goalChecksExitCode` (lib/goal-checks.ts); pinned by
 // __tests__/goals-command.test.ts "approve exit codes". The decision is `GoalReviewService`, injected.
 
 const USAGE =
-  'Usage: ethos goals (checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>] | reopen <id> --reason <text> | evidence <id> [<evidence id or sha256 prefix>] | evidence prune [--older-than <days>] [--dry-run] | metrics [--since <days>])';
+  'Usage: ethos goals (create "<goal text>" [--checks <file.json>] [--quick] [--max-attempts <n>] [--max-cost <usd>] | checks <id> | approve <id> --rev <n> --sha <prefix> [--ack-weak] | reject <id> [--unverified] [--reason <text>] | review <id> [accept|reject|retry] [--note <text>] | reopen <id> --reason <text> | evidence <id> [<evidence id or sha256 prefix>] | evidence prune [--older-than <days>] [--dry-run] | metrics [--since <days>])';
 
 const usageError = (cause: string): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action: USAGE });
@@ -65,8 +80,26 @@ export interface GoalsCommandDeps {
    * pick an approved goal up (P28: this command records the decision and starts nothing). Absent: say nothing.
    */
   hostRunning?: () => boolean;
+  /** What `create` needs to run a goal in this process; absent: `create` is NOT_CONFIGURED. */
+  run?: GoalsRunFace;
   out: (line: string) => void;
   err: (line: string) => void;
+}
+
+/** The largest `--checks` file `create` reads (the spec itself is bounded again by `validateCheckSpec`). */
+export const MAX_CHECKS_FILE_BYTES = 256 * 1024;
+
+export interface GoalsRunFace {
+  personalityId: string;
+  configuredDrivers: ReadonlySet<string>;
+  /** Wiring `GoalVerification.verifies`; `() => false` when no verifier is composed. */
+  verifies(personalityId: string): boolean;
+  canExecute(): boolean;
+  create(input: CreateGoalInput): Goal;
+  startGoal(goalId: string): Promise<void>;
+  whenIdle(): Promise<void>;
+  /** Reads a user-supplied path; throws `EthosError` past `maxBytes` or when unreadable. */
+  readFile(path: string, maxBytes: number): Promise<string>;
 }
 
 /** Where an approved goal runs: the CLI never runs it (P28), a running host's sweep does. */
@@ -267,6 +300,156 @@ async function runMetrics(
   return 0;
 }
 
+const CREATE_FLAGS = new Set(['--checks', '--quick', '--max-attempts', '--max-cost']);
+const KIB = 1024;
+
+/** The goal text and flags of `create`; anything else is a usage error, never ignored. */
+function parseCreate(rest: readonly string[]): {
+  text: string;
+  checks: string | undefined;
+  quick: boolean;
+  maxAttempts: number | undefined;
+  maxCostUsd: number | undefined;
+} {
+  const text: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const t = rest[i] as string;
+    if (t.startsWith('--')) {
+      if (!CREATE_FLAGS.has(t)) throw usageError(`unknown option "${t}" for create`);
+      if (t !== '--quick') i++;
+    } else text.push(t);
+  }
+  if (text.length === 0) throw usageError('create needs the goal text');
+  if (text.length > 1) throw usageError('create takes one goal text (quote it)');
+  const attempts = flagValue(rest, '--max-attempts');
+  const maxAttempts = attempts === undefined ? undefined : Number(attempts);
+  if (maxAttempts !== undefined && (!Number.isInteger(maxAttempts) || maxAttempts < 1)) {
+    throw usageError('--max-attempts must be a whole number, 1 or more');
+  }
+  const cost = flagValue(rest, '--max-cost');
+  const maxCostUsd = cost === undefined ? undefined : Number(cost);
+  if (maxCostUsd !== undefined && (!Number.isFinite(maxCostUsd) || maxCostUsd <= 0)) {
+    throw usageError('--max-cost must be a number of dollars above 0');
+  }
+  return {
+    text: text[0] as string,
+    checks: flagValue(rest, '--checks'),
+    quick: rest.includes('--quick'),
+    maxAttempts,
+    maxCostUsd,
+  };
+}
+
+/** Read, parse and validate a `--checks` file. Only `checkCreatorSpec`'s output is ever saved. */
+async function readCreatorSpec(
+  path: string,
+  verify: boolean | undefined,
+  run: GoalsRunFace,
+): Promise<NonNullable<CreateGoalInput['verifierSpec']>> {
+  const raw = await run.readFile(path, MAX_CHECKS_FILE_BYTES);
+  if (raw.length > MAX_CHECKS_FILE_BYTES) {
+    throw usageError(`${path} is larger than ${MAX_CHECKS_FILE_BYTES / KIB} KiB`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw usageError(`${path} is not JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const checked = checkCreatorSpec(parsed, {
+    configuredDrivers: run.configuredDrivers,
+    verifies: run.verifies(run.personalityId),
+    hasAcceptanceCriteria: false,
+    verify,
+  });
+  if (checked.ok) return checked.spec;
+  const r = checked.refusal;
+  if (r.code === 'verifier_off') {
+    throw new EthosError({
+      code: 'NOT_CONFIGURED',
+      cause: r.message,
+      action: 'Create the goal without --checks, or enable goals.verifier.mode.',
+    });
+  }
+  const issues =
+    r.code === 'invalid'
+      ? `: ${r.issues
+          .slice(0, 10)
+          .map((i) => `${oneLine(i.path || '(spec)')}: ${oneLine(i.message)}`)
+          .join('; ')}`
+      : '';
+  throw new EthosError({
+    code: 'INVALID_INPUT',
+    cause: `${r.message}${issues}`,
+    action: 'Fix the checks file, or create the goal without --checks.',
+  });
+}
+
+/** What to run next for a goal that stopped, or the verification level of one that finished. */
+function nextStep(g: Goal): string {
+  if (g.status === 'awaiting_approval') return `Review the checks: ethos goals checks ${g.id}`;
+  if (g.status === 'needs_review') return `Review it: ethos goals review ${g.id}`;
+  if (g.status === 'interrupted' || g.status === 'needs_clarification') {
+    return 'It is waiting on you: resume it from the web UI or /goal resume in `ethos chat`.';
+  }
+  return g.verificationLevel ? `Verification: ${g.verificationLevel}` : '';
+}
+
+/** `create "<text>" [--checks <file>] [--quick] ...`: create a goal and run it in the foreground (see header). */
+async function runCreate(
+  rest: readonly string[],
+  json: boolean,
+  d: GoalsCommandDeps,
+): Promise<number> {
+  const run = d.run;
+  if (!run) {
+    throw new EthosError({
+      code: 'NOT_CONFIGURED',
+      cause: 'Goal creation is not available: this host composed no goal runner.',
+      action: 'Run `ethos goals create` from a host with goals enabled.',
+    });
+  }
+  const o = parseCreate(rest);
+  const verify = o.quick ? false : undefined;
+  if (!run.canExecute()) {
+    throw new EthosError({
+      code: 'NOT_CONFIGURED',
+      cause: GOAL_EXECUTION_UNAVAILABLE,
+      action: 'Finish setup so an agent loop is available, then create the goal again.',
+    });
+  }
+  const verifierSpec =
+    o.checks === undefined ? undefined : await readCreatorSpec(o.checks, verify, run);
+  const goal = run.create({
+    userId: 'default-user',
+    personalityId: run.personalityId,
+    origin: 'cli',
+    title: o.text.slice(0, 80),
+    goalText: o.text,
+    ...(verify === false ? { verify } : {}),
+    ...(verifierSpec ? { verifierSpec } : {}),
+    ...(o.maxAttempts !== undefined ? { maxAttempts: o.maxAttempts } : {}),
+    ...(o.maxCostUsd !== undefined ? { maxCostUsd: o.maxCostUsd } : {}),
+  });
+  if (!json) d.out(`Goal created: ${goal.id}`);
+  await run.startGoal(goal.id);
+  await run.whenIdle();
+  const end = d.store.get(goal.id) ?? goal;
+  if (json) {
+    d.out(
+      JSON.stringify({
+        ok: true,
+        goal: { id: end.id, status: end.status, verificationLevel: end.verificationLevel ?? null },
+      }),
+    );
+  } else {
+    d.out(`Goal ${end.id}  "${oneLine(end.title)}"  ${end.status}`);
+    const next = nextStep(end);
+    if (next) d.out(next);
+  }
+  return end.status === 'failed' ? 1 : 0;
+}
+
 /** Run one subcommand and return its exit code. Bad input throws `EthosError`; a review refusal is an exit code. */
 export async function runGoalsCommand(
   argv: readonly string[],
@@ -275,11 +458,12 @@ export async function runGoalsCommand(
   const { json, args } = splitJson(argv);
   const [sub, goalId] = args;
   if (!sub) throw usageError('missing subcommand');
-  const SUBS = ['checks', 'approve', 'reject', 'review', 'reopen', 'evidence', 'metrics'];
+  const SUBS = ['create', 'checks', 'approve', 'reject', 'review', 'reopen', 'evidence', 'metrics'];
   if (!SUBS.includes(sub)) {
     throw usageError(`unknown subcommand "${sub}"`);
   }
   if (sub === 'metrics') return await runMetrics(args.slice(1), json, d);
+  if (sub === 'create') return await runCreate(args.slice(1), json, d);
   if (sub === 'evidence' && goalId === 'prune')
     return await runEvidencePrune(args.slice(2), json, d);
   if (!goalId || goalId.startsWith('--')) throw usageError('missing goal id');

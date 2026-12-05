@@ -1,9 +1,10 @@
+import { readFile, stat } from 'node:fs/promises';
 import { type EthosConfig, resolveGoalVerifier } from '@ethosagent/config';
-import type { GoalStore, GoalVerificationStore } from '@ethosagent/types';
+import { EthosError, type GoalStore, type GoalVerificationStore } from '@ethosagent/types';
 import type { EvidencePruneCounts } from '../lib/goal-evidence-cli';
 import type { GatableLoop } from '../lib/non-interactive-approval';
 import type { ReleasableRuntime } from '../lib/release-command-runtime';
-import type { GoalsCommandDeps } from './goals';
+import type { GoalsCommandDeps, GoalsRunFace } from './goals';
 
 // The loader `ethos goals` hands `runGoals` (apps/ethos/src/index.ts `case 'goals'`).
 //
@@ -27,7 +28,10 @@ import type { GoalsCommandDeps } from './goals';
 //
 //   - `ethos goals approve` starts nothing (P28) ...... `GoalReviewService.approveDraft` only records the decision
 //       (lock row, review row, `review_decided`); a host's `GoalRunner.resumeApproved` sweep starts the goal. This
-//       process is disposed after COMMAND_DRAIN_MS, so it must never own a run. Pinned by
+//       process is disposed after COMMAND_DRAIN_MS, so it must never own a run, except `goals create` (and the
+//       later `checks draft`), which own theirs in the foreground and await `whenIdle` before `cleanup`; pinned by
+//       __tests__/goals-loader.test.ts "the run face comes from the loop's executor, and cleanup runs after
+//       whenIdle". Pinned by
 //       packages/wiring/src/__tests__/goal-approval-sweep.test.ts; the command says whether a host will pick the
 //       goal up (`hostRunning`, __tests__/goals-command.test.ts "P28").
 //
@@ -44,14 +48,20 @@ type LoopEvidence = GoalsCommandDeps['evidence'] & {
 type GoalsLoop = GatableLoop &
   ReleasableRuntime & {
     goals: {
-      store: Pick<GoalStore, 'get' | 'getAttempts' | 'getEvents'> &
+      store: Pick<GoalStore, 'get' | 'getAttempts' | 'getEvents' | 'create'> &
         Partial<Pick<GoalStore, 'list'>>;
+      /** The `GoalRunner` wiring composed (`LoopGoals.executor`): `create` starts a goal on it and awaits `whenIdle`. */
+      executor?: Pick<GoalsRunFace, 'canExecute' | 'startGoal' | 'whenIdle'>;
       /** Composed in every mode (wiring `LoopGoals.metrics`). */
       metrics?: GoalsCommandDeps['metrics'];
       review?: GoalsCommandDeps['review'];
       dockerAvailable?: GoalsCommandDeps['dockerAvailable'];
       verification?: Pick<GoalVerificationStore, 'latestDraft' | 'getLock' | 'listEvidence'>;
-      composed?: { evidence: LoopEvidence };
+      composed?: {
+        evidence: LoopEvidence;
+        configuredDrivers(): ReadonlySet<string>;
+        verifies(personalityId: string): boolean;
+      };
       /** Mode off, nothing waiting: evidence and reopen of past goals (P29). */
       history?: {
         review: GoalsCommandDeps['review'];
@@ -70,6 +80,28 @@ export interface GoalsLoaderDeps {
   hostRunning?: () => boolean;
   out(line: string): void;
   err(line: string): void;
+}
+
+/** `--checks` is a user-supplied path, so apps read it directly (as `commands/batch.ts` does); capped before reading. */
+async function readCapped(path: string, maxBytes: number): Promise<string> {
+  let size: number;
+  try {
+    size = (await stat(path)).size;
+  } catch (err) {
+    throw new EthosError({
+      code: 'FILE_NOT_FOUND',
+      cause: `cannot read ${path}: ${err instanceof Error ? err.message : String(err)}`,
+      action: 'Check the path given to --checks.',
+    });
+  }
+  if (size > maxBytes) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: `${path} is larger than ${maxBytes / 1024} KiB`,
+      action: 'Shorten the checks file; a spec has at most 20 checks and 10 rubric items.',
+    });
+  }
+  return readFile(path, 'utf8');
 }
 
 export function createGoalsLoader(d: GoalsLoaderDeps): {
@@ -94,6 +126,19 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
       const evidence = full ? runtime.goals.composed?.evidence : history?.evidence;
       if (!review || !verification || !dockerAvailable) return null;
       const pruner = evidence?.prune?.bind(evidence);
+      const { executor, composed } = runtime.goals;
+      const runFace: GoalsRunFace | undefined = executor
+        ? {
+            personalityId: config.personality,
+            configuredDrivers: composed?.configuredDrivers() ?? new Set<string>(),
+            verifies: (id) => composed?.verifies(id) ?? false,
+            canExecute: () => executor.canExecute(),
+            create: (input) => store.create(input),
+            startGoal: (id) => executor.startGoal(id),
+            whenIdle: () => executor.whenIdle(),
+            readFile: readCapped,
+          }
+        : undefined;
       return {
         store: {
           get: (id) => store.get(id),
@@ -115,6 +160,7 @@ export function createGoalsLoader(d: GoalsLoaderDeps): {
             }
           : {}),
         dockerAvailable,
+        ...(runFace ? { run: runFace } : {}),
         ...(d.hostRunning ? { hostRunning: d.hostRunning } : {}),
         out: d.out,
         err: d.err,

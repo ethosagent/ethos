@@ -1,3 +1,4 @@
+import type { VerifierSpecWire } from '@ethosagent/web-contracts';
 import { useNavigate } from 'react-router-dom';
 import { useGoalCreate } from './api/mutations';
 
@@ -13,6 +14,8 @@ export interface GoalConfiguredRun {
   maxIdenticalToolCalls: number;
   maxRecoveryAttempts: number;
   allowDangerousToolCalls: boolean;
+  verify?: false;
+  verifierSpec?: VerifierSpecWire;
 }
 
 // The goal-intake modal's two submit paths (quick start, configured run), pulled out of
@@ -35,7 +38,11 @@ export function useGoalIntakeActions(personalityId: string, closeIntake: () => v
     const { goal } = await createGoal.mutateAsync({
       personalityId,
       goalText,
-      acceptanceCriteria: { checks: config.checks, rubric: config.rubric },
+      // A creator spec replaces the criteria: the two are never sent together (the server refuses both).
+      ...(config.verifierSpec
+        ? { verifierSpec: config.verifierSpec }
+        : { acceptanceCriteria: { checks: config.checks, rubric: config.rubric } }),
+      ...(config.verify === false ? { verify: false } : {}),
       maxAttempts: config.trials,
       maxCostUsd: config.costLimit,
       maxToolCallsPerTurn: config.maxToolCallsPerTurn,

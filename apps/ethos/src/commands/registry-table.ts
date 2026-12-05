@@ -166,7 +166,8 @@ export const COMMAND_TABLE: readonly CommandTableEntry[] = [
   {
     name: 'goals',
     group: 'Automate',
-    description: "Review and approve a goal's drafted checks (checks, approve, reject)",
+    description:
+      'Create goals and review their checks (create, checks, approve, reject, review, evidence, metrics)',
   },
   { name: 'nightly', group: 'Automate', description: 'Run a nightly maintenance job' },
   { name: 'digest', group: 'Automate', description: 'Produce an activity digest' },

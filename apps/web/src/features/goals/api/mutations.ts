@@ -1,3 +1,4 @@
+import type { VerifierSpecWire } from '@ethosagent/web-contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { App as AntApp } from 'antd';
 import { rpc } from '../../../rpc';
@@ -28,6 +29,8 @@ export function useGoalCreate() {
         rubric?: Array<{ description: string; weight: number }>;
         threshold?: number;
       };
+      verify?: boolean;
+      verifierSpec?: VerifierSpecWire;
       maxAttempts?: number;
       maxToolCallsPerTurn?: number;
       maxIdenticalToolCalls?: number;

@@ -1,5 +1,8 @@
+import type { VerifierSpecWire } from '@ethosagent/web-contracts';
 import { type ReactNode, useState } from 'react';
 import { useGoalSettings } from '../../features/goals/api/queries';
+import { resolveVerifierInput } from '../../features/goals/spec-json';
+import { GoalVerifierFields } from './GoalVerifierFields';
 
 interface GoalIntakeModalProps {
   open: boolean;
@@ -18,6 +21,10 @@ interface GoalIntakeModalProps {
     maxIdenticalToolCalls: number;
     maxRecoveryAttempts: number;
     allowDangerousToolCalls: boolean;
+    /** `false` skips verification for this goal (the "Skip verification" checkbox). */
+    verify?: false;
+    /** Checks the creator wrote; sent instead of `checks` / `rubric`. */
+    verifierSpec?: VerifierSpecWire;
   }) => void;
 }
 
@@ -43,7 +50,12 @@ export function GoalIntakeModal({
     { id: crypto.randomUUID(), type: 'check', description: '', weight: 50, command: '' },
   ]);
   // `goals.allowCheckCommands` — off (or unknown) shows no command field at all.
-  const allowCheckCommands = useGoalSettings(open).data?.allowCheckCommands === true;
+  const settings = useGoalSettings(open).data;
+  const allowCheckCommands = settings?.allowCheckCommands === true;
+  const verifierMode = settings?.verifierMode ?? 'off';
+  const [skipVerify, setSkipVerify] = useState(false);
+  const [specJson, setSpecJson] = useState('');
+  const [verifierError, setVerifierError] = useState<string | null>(null);
   const [boundaries, setBoundaries] = useState('');
   const [costLimit, setCostLimit] = useState(5);
   const [trials, setTrials] = useState(3);
@@ -88,6 +100,20 @@ export function GoalIntakeModal({
       setShowRowErrors(true);
       return;
     }
+    // Verifier fields only count while the server reports a mode; a stale value is never sent.
+    const verifier =
+      verifierMode === 'off'
+        ? ({ ok: true, value: {} } as const)
+        : resolveVerifierInput({
+            specJson,
+            skipVerify: skipVerify && verifierMode === 'optional',
+            hasCriteria: criteria.some((c) => c.description.trim() !== ''),
+          });
+    if (!verifier.ok) {
+      setVerifierError(verifier.error);
+      return;
+    }
+    setVerifierError(null);
     const checks = criteria
       .filter((c) => c.type === 'check' && c.description.trim())
       .map((c) => {
@@ -108,6 +134,7 @@ export function GoalIntakeModal({
       maxIdenticalToolCalls,
       maxRecoveryAttempts,
       allowDangerousToolCalls,
+      ...verifier.value,
     });
   };
 
@@ -699,6 +726,15 @@ export function GoalIntakeModal({
                 </div>
               </div>
             </div>
+
+            <GoalVerifierFields
+              mode={verifierMode}
+              skipVerify={skipVerify}
+              onSkipVerify={setSkipVerify}
+              specJson={specJson}
+              onSpecJson={setSpecJson}
+              error={verifierError}
+            />
 
             {/* Dangerous tool calls */}
             <div style={{ marginBottom: 16 }}>

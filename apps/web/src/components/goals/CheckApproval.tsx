@@ -1,10 +1,7 @@
-import {
-  type GoalCheckDraftWire,
-  VerifierSpecSchema,
-  type VerifierSpecWire,
-} from '@ethosagent/web-contracts';
+import type { GoalCheckDraftWire, VerifierSpecWire } from '@ethosagent/web-contracts';
 import { Button } from 'antd';
 import { type CSSProperties, type ReactNode, useState } from 'react';
+import { parseSpecJson } from '../../features/goals/spec-json';
 
 // The approval screen for a goal's drafted checks. Stacked rows, not Card primitives (DESIGN.md
 // "Cards earn existence"): a hairline between rows, mono for anything the runner will execute.
@@ -160,21 +157,13 @@ function CheckApprovalCard(p: CheckApprovalProps): ReactNode {
   const weak = warnings.includes('weak_spec');
 
   const saveEdit = () => {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(json);
-    } catch (err) {
-      setEditError(`Not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
-      return;
-    }
-    const parsed = VerifierSpecSchema.safeParse(raw);
-    if (!parsed.success) {
-      const first = parsed.error.issues[0];
-      setEditError(`Not a valid spec: ${first?.path.join('.') || '(spec)'}: ${first?.message}`);
+    const parsed = parseSpecJson(json);
+    if (!parsed.ok) {
+      setEditError(parsed.error);
       return;
     }
     setEditError(null);
-    p.onEdit(parsed.data);
+    p.onEdit(parsed.spec);
     setEditing(false);
   };
 
