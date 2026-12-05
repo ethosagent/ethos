@@ -22,7 +22,9 @@ import {
   type ExecSession,
   type ExecutionBackend,
   type PersonalityConfig,
+  remedyOf,
   TOOL_PROCESS_ENV_VAR,
+  type ToolRemedy,
 } from '@ethosagent/types';
 import { identityOf, type ProcessIdentity } from './process-identity';
 import { updateEntryIf } from './registry';
@@ -224,6 +226,8 @@ export function spawnViaBackend(
   // code; absent it (older backend), fall back to 0 on clean completion.
   void (async () => {
     let errored = false;
+    let failure: unknown;
+    let remedy: ToolRemedy | undefined;
     let exitCode = 0;
     try {
       for await (const chunk of stream) {
@@ -238,15 +242,36 @@ export function spawnViaBackend(
           // best-effort log capture
         }
       }
-    } catch {
+    } catch (err) {
+      // `process_start` has already returned ok, so the failure cannot ride its
+      // result (plan K7). It is written to stderr.log and, when the backend
+      // error carries a remedy, stored on the registry entry for process_wait
+      // and process_list. Pinned by __tests__/remedy-passthrough.test.ts.
       errored = true;
+      failure = err;
+      remedy = remedyOf(err);
     } finally {
       routedSessions.delete(id);
+      if (errored) {
+        const message = failure instanceof Error ? failure.message : String(failure);
+        const lines = [message];
+        if (remedy) {
+          lines.push(
+            `Remedy (${remedy.where}): ${remedy.summary}${remedy.command ? ` — ${remedy.command}` : ''}`,
+          );
+        }
+        try {
+          appendFileSync(stderrLog, `${lines.join('\n')}\n`);
+        } catch {
+          // best-effort log capture
+        }
+      }
       await session.dispose().catch(() => {});
       const finalExit = errored ? -1 : exitCode;
       updateEntryIf(dataDir, id, (e) => e.status === 'running', {
         status: 'exited' as const,
         exitCode: finalExit,
+        ...(remedy ? { remedy } : {}),
       }).catch(() => {});
       onExit?.({ exitCode: finalExit, signal: null });
     }

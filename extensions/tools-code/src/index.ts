@@ -7,8 +7,10 @@ import {
   type ExecutionRoute,
   type ExecutionRouter,
   type PersonalityConfig,
+  remedyOf,
   TOOL_PROCESS_ENV_VAR,
   type Tool,
+  type ToolRemedy,
   type ToolResult,
 } from '@ethosagent/types';
 import { buildShimCommand, type ShimRuntime } from './shim';
@@ -108,6 +110,17 @@ function isTransportFailure(err: unknown): err is Error {
     typeof err.code === 'string' &&
     BACKEND_UNUSABLE_CODES.has(err.code)
   );
+}
+
+/**
+ * `{ remedy }` when the backend error carries a valid structured remedy, else
+ * `{}` (never an undefined key). Read structurally with `remedyOf` so this
+ * package imports no concrete backend. Pinned by
+ * the `remedy passthrough` block in __tests__/run-code.test.ts.
+ */
+function remedyField(err: unknown): { remedy: ToolRemedy } | Record<string, never> {
+  const remedy = remedyOf(err);
+  return remedy ? { remedy } : {};
 }
 
 /**
@@ -406,12 +419,13 @@ function createRunCodeTool(
         // ssh failing between the probe and the exec — the availability cache
         // window — is still ssh failing, not the script failing.
         if (isTransportFailure(err)) {
-          return { ok: false, error: err.message, code: 'not_available' };
+          return { ok: false, error: err.message, code: 'not_available', ...remedyField(err) };
         }
         return {
           ok: false,
           error: err instanceof Error ? err.message : String(err),
           code: 'execution_failed',
+          ...remedyField(err),
         };
       }
     },
@@ -559,12 +573,13 @@ function makeCommandTool(
           // Same reason as the gate above: ssh failing to reach the host in the
           // window after a cached probe success is not the command failing.
           if (isTransportFailure(err)) {
-            return { ok: false, error: err.message, code: 'not_available' };
+            return { ok: false, error: err.message, code: 'not_available', ...remedyField(err) };
           }
           return {
             ok: false,
             error: err instanceof Error ? err.message : String(err),
             code: 'execution_failed',
+            ...remedyField(err),
           };
         }
       }

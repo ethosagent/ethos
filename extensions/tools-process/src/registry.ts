@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { ToolRemedy } from '@ethosagent/types';
 import { IDENTITY_CACHE_MS, matchesIdentity } from './process-identity';
 
 export type ProcessStatus = 'running' | 'exited' | 'killed' | 'orphan';
@@ -39,6 +40,11 @@ export interface ProcessEntry {
    */
   pidStartToken?: string;
   bootId?: string;
+  /**
+   * The backend's structured remedy when a routed (sandbox) process failed to
+   * start (plan K7). Surfaced by process_wait and process_list.
+   */
+  remedy?: ToolRemedy;
 }
 
 export type Registry = Record<string, ProcessEntry>;

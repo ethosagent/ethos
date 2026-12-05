@@ -32,6 +32,7 @@ import {
   type PersonalityConfig,
   type SandboxAttestation,
   type SecretsResolver,
+  type ToolRemedy,
 } from '@ethosagent/types';
 import {
   encodeFrame,
@@ -67,9 +68,16 @@ export class ExecTimeoutError extends Error {
 
 export class InvalidImageRefError extends Error {
   readonly code = 'INVALID_IMAGE_REF';
+  readonly remedy: ToolRemedy;
   constructor(public readonly ref: string) {
     super(`Image ref must be digest-pinned (@sha256:): ${ref}`);
     this.name = 'InvalidImageRefError';
+    this.remedy = {
+      id: this.code,
+      summary: `execution.docker.image "${ref}" must be digest-pinned: pin it to @sha256:<digest> in config.yaml on the host that runs Ethos.`,
+      where: 'config',
+      safeToAutoApply: false,
+    };
   }
 }
 
@@ -105,16 +113,93 @@ export const DOCKER_IMAGE_MISSING_MESSAGE =
  * but is not digest-pinned; an empty ref there read as a malformed value when
  * the actual problem was a key nobody had set.
  */
+/** Throws {@link InvalidImageRefError} unless `image` is digest-pinned. The
+ *  start paths run this BEFORE the image preflight, so a garbage ref is never
+ *  handed to `docker`. */
+function assertDigestPinned(image: string): void {
+  if (!image.includes('@sha256:')) throw new InvalidImageRefError(image);
+}
+
 export class MissingDockerImageError extends Error {
   readonly code = 'DOCKER_IMAGE_MISSING';
+  readonly remedy: ToolRemedy;
   constructor() {
     super(DOCKER_IMAGE_MISSING_MESSAGE);
     this.name = 'MissingDockerImageError';
+    this.remedy = {
+      id: this.code,
+      summary: `No sandbox image is configured: set execution.docker.image to a digest-pinned image (recommended ${RECOMMENDED_DOCKER_IMAGE}) in config.yaml on the host that runs Ethos. See the error text for the pin command.`,
+      where: 'config',
+      safeToAutoApply: false,
+    };
+  }
+}
+
+/**
+ * `execution.docker.image` is configured but not in the local Docker cache of
+ * the host running Ethos. `--pull=never` stays (plan D5), so the fix is an
+ * explicit, digest-pinned, deterministic `docker pull` (D6: safeToAutoApply).
+ * Thrown by the image preflight (`DockerExecutionBackend.preflightImage`) and
+ * by the session start when `docker run` reports a missing image. Pinned by
+ * `__tests__/image-preflight.test.ts` and `__tests__/docker-run-stderr.test.ts`.
+ */
+export class DockerImageNotPulledError extends Error {
+  readonly code = 'DOCKER_IMAGE_NOT_PULLED';
+  readonly remedy: ToolRemedy;
+  constructor(public readonly ref: string) {
+    super(
+      `Docker sandbox image is not pulled on the host running Ethos: ${ref}. Run \`docker pull ${ref}\` on that host.`,
+    );
+    this.name = 'DockerImageNotPulledError';
+    this.remedy = {
+      id: this.code,
+      summary:
+        'The sandbox image is configured but not in the local Docker cache of the host running Ethos.',
+      command: `docker pull ${ref}`,
+      where: 'host',
+      safeToAutoApply: true,
+    };
+  }
+}
+
+/** Longest stderr a {@link DockerRunError} keeps. */
+const DOCKER_RUN_STDERR_MAX = 500;
+/** Stderr bytes read from `docker run` before the rest is dropped. */
+const DOCKER_RUN_STDERR_READ_MAX = 4096;
+
+/**
+ * `docker run` exited non-zero for a reason Ethos does not recognise. Carries
+ * the (capped) stderr instead of discarding it, and NO remedy: the cause is
+ * unknown, and a guessed fix would be a new wrong diagnosis (plan D7).
+ */
+export class DockerRunError extends Error {
+  readonly code = 'DOCKER_RUN_FAILED';
+  readonly stderr: string;
+  constructor(
+    public readonly exitCode: number | null,
+    stderr: string,
+    signal: NodeJS.Signals | null = null,
+  ) {
+    const kept = stderr.trim().slice(0, DOCKER_RUN_STDERR_MAX);
+    super(
+      signal !== null
+        ? `docker run killed by ${signal}: ${kept}`
+        : `docker run failed (exit ${exitCode}): ${kept}`,
+    );
+    this.name = 'DockerRunError';
+    this.stderr = kept;
   }
 }
 
 export class DockerUnavailableError extends Error {
   readonly code = 'DOCKER_UNAVAILABLE';
+  readonly remedy: ToolRemedy = {
+    id: 'DOCKER_UNAVAILABLE',
+    summary:
+      'The Docker daemon is not reachable from the Ethos process; start Docker on the host that runs Ethos.',
+    where: 'host',
+    safeToAutoApply: false,
+  };
   constructor() {
     super('Docker is not available; refusing to fall back to local execution');
     this.name = 'DockerUnavailableError';
@@ -123,20 +208,36 @@ export class DockerUnavailableError extends Error {
 
 export class ForbiddenMountError extends Error {
   readonly code = 'FORBIDDEN_MOUNT';
+  readonly remedy: ToolRemedy;
   constructor(public readonly path: string) {
     super(`Refusing to mount a forbidden host path: ${path}`);
     this.name = 'ForbiddenMountError';
+    this.remedy = {
+      id: this.code,
+      summary:
+        'Remove the refused path (named in the error) from fs_reach in the personality or config.yaml; it is refused on purpose.',
+      where: 'config',
+      safeToAutoApply: false,
+    };
   }
 }
 
 export class ConstitutionMountError extends Error {
   readonly code = 'CONSTITUTION_MOUNT_DENIED';
+  readonly remedy: ToolRemedy;
   constructor(
     public readonly path: string,
     public readonly reason: string,
   ) {
     super(`Refusing to mount "${path}": ${reason}`);
     this.name = 'ConstitutionMountError';
+    this.remedy = {
+      id: this.code,
+      summary:
+        'Remove the denied path (named in the error) from fs_reach in the personality or config.yaml; the constitution denies it.',
+      where: 'config',
+      safeToAutoApply: false,
+    };
   }
 }
 
@@ -635,9 +736,19 @@ async function defaultQuotaProbe(image: string, diskMb: number): Promise<boolean
   const name = `ethos-quota-probe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   try {
     return await new Promise<boolean>((resolve) => {
+      // best-effort: a failed probe answers "not supported"; the caller warns and drops the quota
       const child = spawn(
         'docker',
-        ['create', '--name', name, '--storage-opt', `size=${diskMb}m`, image, 'true'],
+        [
+          'create',
+          '--pull=never',
+          '--name',
+          name,
+          '--storage-opt',
+          `size=${diskMb}m`,
+          image,
+          'true',
+        ],
         { stdio: 'ignore' },
       );
       child.on('close', (code) => resolve(code === 0));
@@ -647,6 +758,7 @@ async function defaultQuotaProbe(image: string, diskMb: number): Promise<boolean
     return false;
   } finally {
     await new Promise<void>((resolve) => {
+      // best-effort: teardown of the throwaway probe container; nothing to report
       const rm = spawn('docker', ['rm', '-f', name], { stdio: 'ignore' });
       rm.on('close', () => resolve());
       rm.on('error', () => resolve());
@@ -664,6 +776,7 @@ function defaultStorageDriverCheck(): Promise<StorageDriverInfo | null> {
     '{{.Driver}}\t{{range .DriverStatus}}{{if eq (index . 0) "Backing Filesystem"}}{{index . 1}}{{end}}{{end}}';
   return new Promise<StorageDriverInfo | null>((resolve) => {
     try {
+      // best-effort: a daemon that cannot be asked yields null and the caller degrades
       const child = spawn('docker', ['info', '--format', format], {
         stdio: ['ignore', 'pipe', 'ignore'],
       });
@@ -881,6 +994,7 @@ export function attestationFromInspect(raw: unknown): SandboxAttestation {
 function defaultInspectContainer(name: string): Promise<unknown> {
   return new Promise<unknown>((resolve) => {
     try {
+      // best-effort: attestation read; null leaves every property unproven (DKR-001)
       const child = spawn('docker', ['inspect', name], { stdio: ['ignore', 'pipe', 'ignore'] });
       let out = '';
       child.stdout?.on('data', (b: Buffer) => {
@@ -901,9 +1015,54 @@ function defaultInspectContainer(name: string): Promise<unknown> {
   });
 }
 
+/** Longest `docker image inspect` is allowed to run before the answer is 'unknown'. */
+const IMAGE_INSPECT_TIMEOUT_MS = 10_000;
+
+export type ImagePresence = 'present' | 'missing' | 'unknown';
+
+/**
+ * Is `ref` in the local Docker cache of the host running Ethos? `missing` only
+ * for a non-zero exit whose stderr says `No such image`; every other outcome
+ * (daemon down, timeout, odd stderr, spawn failure) is `unknown`, which never
+ * blocks a run (plan D7). Read-only: `docker image inspect` mutates nothing.
+ */
+export function inspectDockerImage(ref: string): Promise<ImagePresence> {
+  return new Promise<ImagePresence>((resolve) => {
+    let settled = false;
+    const done = (v: ImagePresence) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(v);
+    };
+    let child: ChildProcess | undefined;
+    const timer = setTimeout(() => {
+      child?.kill();
+      done('unknown');
+    }, IMAGE_INSPECT_TIMEOUT_MS);
+    try {
+      child = spawn('docker', ['image', 'inspect', '--format', '{{.Id}}', ref], {
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let err = '';
+      child.stderr?.on('data', (b: Buffer) => {
+        err = (err + b.toString('utf-8')).slice(0, DOCKER_RUN_STDERR_READ_MAX);
+      });
+      child.on('close', (code) => {
+        if (code === 0) return done('present');
+        done(/No such image/i.test(err) ? 'missing' : 'unknown');
+      });
+      child.on('error', () => done('unknown'));
+    } catch {
+      done('unknown');
+    }
+  });
+}
+
 function defaultDockerInfoCheck(): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     try {
+      // best-effort: KNOWN LIMIT K4 — stderr is discarded, so DockerUnavailableError cannot say why (plan D13)
       const child = spawn('docker', ['info'], { stdio: 'ignore' });
       child.on('close', (exitCode) => resolve(exitCode === 0));
       child.on('error', () => resolve(false));
@@ -952,6 +1111,11 @@ class DockerPersistentSession implements ExecSession {
       const image = this.config.images?.default ?? '';
       if (!image) throw new MissingDockerImageError();
       if (!(await this.backend.isAvailable())) throw new DockerUnavailableError();
+      // Order matters: digest check, then image preflight, then the disk-quota
+      // probe, then mounts. The probe's `docker create` must never run (or
+      // pull) for an image that is missing. Pinned by __tests__/image-preflight.test.ts.
+      assertDigestPinned(image);
+      await this.backend.preflightImage(image);
       const memoryMb = this.config.memoryMb ?? 256;
       const diskMb = await this.backend.resolveDiskQuotaMb();
       const containerName = `ethos-sandbox-sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -971,10 +1135,22 @@ class DockerPersistentSession implements ExecSession {
         cwd: opts.cwd,
       });
       await new Promise<void>((resolve, reject) => {
-        const run = spawn('docker', args, { stdio: 'ignore' });
-        run.on('close', (code) =>
-          code === 0 ? resolve() : reject(new Error(`docker run failed (${code})`)),
-        );
+        const run = spawn('docker', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        run.stderr?.on('data', (b: Buffer) => {
+          stderr = (stderr + b.toString('utf-8')).slice(0, DOCKER_RUN_STDERR_READ_MAX);
+        });
+        run.on('close', (code, signal) => {
+          if (code === 0) return resolve();
+          // A failed `docker run -d` can leave a created container behind.
+          // best-effort: cleanup of a container that may not exist
+          spawn('docker', ['rm', '-f', containerName], { stdio: 'ignore' });
+          reject(
+            /No such image|Unable to find image/i.test(stderr)
+              ? new DockerImageNotPulledError(image)
+              : new DockerRunError(code, stderr, signal),
+          );
+        });
         run.on('error', reject);
       });
       this.container = containerName;
@@ -1180,6 +1356,7 @@ class DockerPersistentSession implements ExecSession {
     if (!name) return;
     const sig = signal === 'SIGKILL' ? 'KILL' : 'TERM';
     await new Promise<void>((resolve) => {
+      // best-effort: stop broadcast; a gone container is a no-op, not an error
       const p = spawn('docker', ['exec', name, 'sh', '-c', `kill -${sig} -1 2>/dev/null || true`], {
         stdio: 'ignore',
       });
@@ -1223,6 +1400,7 @@ class DockerPersistentSession implements ExecSession {
     this.shell?.kill('SIGKILL');
     const name = this.container;
     if (name) {
+      // best-effort: dispose removes the container; a failure leaves nothing to report to
       spawn('docker', ['rm', '-f', name], { stdio: 'ignore' });
     }
   }
@@ -1249,6 +1427,10 @@ export class DockerExecutionBackend implements ExecutionBackend {
   private readonly hostFoldsCase: () => boolean;
   /** Mounts `mountsFor` already warned it downgraded to ro (verification round G4). */
   private readonly warnedReadOnlyMounts = new Set<string>();
+  private readonly inspectImage: (ref: string) => Promise<ImagePresence>;
+  /** Refs inspected as `present`. Only `present` is memoised: a `missing` or
+   *  `unknown` answer must be re-asked, since the operator may pull next. */
+  private readonly presentImages = new Set<string>();
 
   constructor(
     ctx: { config: ExecutionBackendConfig; secrets: SecretsResolver; logger: Logger },
@@ -1257,6 +1439,7 @@ export class DockerExecutionBackend implements ExecutionBackend {
     probeQuota?: (image: string, diskMb: number) => Promise<boolean>,
     inspectContainer?: (name: string) => Promise<unknown>,
     hostFoldsCase?: () => boolean,
+    inspectImage?: (ref: string) => Promise<ImagePresence>,
   ) {
     this.config = ctx.config;
     this.hostFoldsCase = hostFoldsCase ?? defaultHostFoldsCase;
@@ -1265,6 +1448,20 @@ export class DockerExecutionBackend implements ExecutionBackend {
     this.checkStorageDriver = checkStorageDriver ?? defaultStorageDriverCheck;
     this.probeQuota = probeQuota ?? defaultQuotaProbe;
     this.inspectContainer = inspectContainer ?? defaultInspectContainer;
+    this.inspectImage = inspectImage ?? inspectDockerImage;
+  }
+
+  /**
+   * Refuse BEFORE `docker run` when `ref` is not in the host's local cache
+   * (plan §4.2). Only an explicit `missing` throws; `unknown` proceeds so a
+   * flaky inspect never becomes a false "not pulled" (D7). Called by
+   * `exec` and `DockerPersistentSession.start`.
+   */
+  async preflightImage(ref: string): Promise<void> {
+    if (this.presentImages.has(ref)) return;
+    const presence = await this.inspectImage(ref);
+    if (presence === 'present') this.presentImages.add(ref);
+    else if (presence === 'missing') throw new DockerImageNotPulledError(ref);
   }
 
   /**
@@ -1322,6 +1519,10 @@ export class DockerExecutionBackend implements ExecutionBackend {
     if (!image) throw new MissingDockerImageError();
     if (!(await this.checkAvailable())) throw new DockerUnavailableError();
 
+    // Order matters (see DockerPersistentSession.start): digest check, image
+    // preflight, disk-quota probe, mounts.
+    assertDigestPinned(image);
+    await this.preflightImage(image);
     const memoryMb = this.config.memoryMb ?? 256;
     const diskMb = await this.resolveDiskQuotaMb();
     const containerName = `ethos-sandbox-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1344,7 +1545,9 @@ export class DockerExecutionBackend implements ExecutionBackend {
       cwd: opts.cwd,
     });
     const killContainer = () => {
+      // best-effort: kill then remove on abort/ceiling; the exec already failed for its own reason
       spawn('docker', ['kill', containerName], { stdio: 'ignore' }).on('close', () => {
+        // best-effort: see above
         spawn('docker', ['rm', '-f', containerName], { stdio: 'ignore' });
       });
     };
