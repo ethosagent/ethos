@@ -636,6 +636,31 @@ describe('runEvalSuite — store lifecycle', () => {
     await expect(runEvalSuiteWith(config, spec(), env())).rejects.toThrow('disk gone');
     expect(close).toHaveBeenCalledTimes(1);
   });
+
+  it('has closed its store and disposed every loop when it resolves', async () => {
+    const close = vi.spyOn(SQLiteEvalStore.prototype, 'close');
+    let created = 0;
+    let disposed = 0;
+    const summary = await runEvalSuiteWith(
+      config,
+      spec(),
+      env({
+        createLoop: async () => {
+          created += 1;
+          return {
+            loop: stubLoop(),
+            dispose: async () => {
+              disposed += 1;
+            },
+          };
+        },
+      }),
+    );
+    expect(summary.status).toBe('completed');
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(created).toBe(2);
+    expect(disposed).toBe(created);
+  });
 });
 
 describe('runEvalSuite — eval homes (D5, --keep-homes)', () => {
@@ -649,8 +674,16 @@ describe('runEvalSuite — eval homes (D5, --keep-homes)', () => {
     expect(attemptDirs(summary.runId)).toEqual([]);
   });
 
-  it('keeps every attempt home with keepHomes', async () => {
-    const summary = await runEvalSuiteWith(config, spec(), env({ keepHomes: true }));
-    expect(attemptDirs(summary.runId)).toHaveLength(2);
+  it('keeps train homes and deletes held-out homes (U17, D8)', async () => {
+    const summary = await runEvalSuiteWith(
+      config,
+      spec({ split: 'all' }),
+      env({ keepHomes: true }),
+    );
+    const kept = attemptDirs(summary.runId).sort();
+    expect(kept).toEqual([
+      `${summary.runId}--engineer--demo--t0--1`,
+      `${summary.runId}--engineer--demo--t1--1`,
+    ]);
   });
 });

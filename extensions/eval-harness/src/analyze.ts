@@ -483,11 +483,8 @@ function analyzeSuite(run: AnalysisRunRow, suiteId: string, deps: AnalyzeDeps): 
       ? updateStatuses(deps, suiteId, weekly.slice(index), taskIds)
       : [];
 
-  const statusOf = (taskId: string) => store.taskStatus(taskId)?.status;
-  const flaky = taskIds.filter((id) => statusOf(id) === 'flaky');
-  const excluded = new Set(
-    taskIds.filter((id) => statusOf(id) === 'flaky' || statusOf(id) === 'retired'),
-  );
+  const flaky = taskIds.filter((id) => store.taskStatus(id)?.status === 'flaky');
+  const excluded = excludedTasks(store, own);
   const scores = splitScores(
     own.filter((a) => !excluded.has(a.taskId)),
     seed,

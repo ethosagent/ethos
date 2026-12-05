@@ -76,7 +76,10 @@ export interface RunEvalSuiteDeps {
   /** Recorded in the fingerprint (D13); the CLI passes its build version. Absent → `dev`. */
   ethosVersion?: string;
   gitSha?: string;
-  /** `--keep-homes` (D5): leave each attempt's eval home on disk for inspection. */
+  /**
+   * `--keep-homes` (D5): leave each TRAIN attempt's eval home on disk for
+   * inspection. Held-out homes are deleted all the same (U17, D8).
+   */
   keepHomes?: boolean;
 }
 
@@ -607,7 +610,12 @@ export async function runEvalSuiteWith(
           join(task.dir, 'fixture'),
           task.manifest.env.seedMemory ?? [],
         );
-        return env.keepHomes === true ? { ...home, dispose: async () => {} } : home;
+        // U17/D8: only train homes survive --keep-homes; a held-out home (its
+        // transcript) is always disposed. Enforced here, pinned by
+        // `__tests__/run-eval-suite.test.ts` ('keeps train homes and deletes held-out homes').
+        return env.keepHomes === true && task.split === 'train'
+          ? { ...home, dispose: async () => {} }
+          : home;
       },
       createLoop: (home, task) => env.createLoop(loopConfig, home, task),
       checker: env.checker,

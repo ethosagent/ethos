@@ -18,6 +18,7 @@ import {
   listEvalSuites,
   previewRegression,
   type RegressionPreview,
+  type RunComparison,
   type RunEvalSuiteDeps,
   type RunSpec,
   type RunSummary,
@@ -29,7 +30,6 @@ import { z } from 'zod';
 import { buildVersionInfo } from '../version-info';
 import { getStorage } from '../wiring';
 
-type SuiteScore = RunSummary['perSuite'][number];
 type EvalRunRow = NonNullable<ReturnType<SQLiteEvalStore['run']>>;
 type AlertRow = ReturnType<SQLiteEvalStore['alerts']>[number];
 
@@ -167,12 +167,12 @@ function changedOf(alert: AlertRow): string[] {
 // ---------------------------------------------------------------------------
 
 const RUN_USAGE =
-  'Usage: ethos eval suite run <suite…|all> [--split train|heldout|all] [--sample N] [--attempts K] [--budget USD] [--concurrency N] [--model ID] [--tier fast|deep] [--keep-homes] [--json]';
+  'Usage: ethos eval suite run <suite…|all> [--split train|heldout|all] [--sample N] [--attempts K] [--budget USD] [--concurrency N] [--model ID] [--tier fast|deep] [--keep-homes] [--json] (all = evalSuite.suites; --keep-homes keeps train homes only)';
 
-function positiveInt(flag: string, value: string | undefined): number {
+function positiveInt(flag: string, value: string | undefined, help = RUN_USAGE): number {
   const n = Number(value);
   if (value === undefined || !Number.isInteger(n) || n < 1) {
-    throw usage(`${flag} must be a positive integer (got: ${value ?? 'nothing'})`, RUN_USAGE);
+    throw usage(`${flag} must be a positive integer (got: ${value ?? 'nothing'})`, help);
   }
   return n;
 }
@@ -238,7 +238,13 @@ export function parseSuiteRunArgs(args: readonly string[], config: EthosConfig):
   if (named.length === 0) {
     throw usage('ethos eval suite run requires a suite id or all', RUN_USAGE);
   }
-  // `all` = the suites the scheduled runs cover (`evalSuite.suites`).
+  // U19: `all` = the suites the scheduled runs cover (`evalSuite.suites`), never mixed with names.
+  if (named.includes('all') && named.some((n) => n !== 'all')) {
+    throw usage(
+      `mixing all with named suites (${named.filter((n) => n !== 'all').join(', ')})`,
+      `pass either all or suite names. ${RUN_USAGE}`,
+    );
+  }
   const suites = named.includes('all') ? settings.suites : [...new Set(named)];
   if (suites.length === 0) {
     throw usage('evalSuite.suites is empty, so "all" names no suite', 'Name the suites to run.');
@@ -256,15 +262,21 @@ export function parseSuiteRunArgs(args: readonly string[], config: EthosConfig):
   };
 }
 
+/** A paired diff as two lines: both pass rates over the shared tasks, then Δ with its 95% CI. */
+function pairedLines(paired: RunComparison['paired']): [string, string] {
+  const { before, now, tasks, delta, ci95 } = paired;
+  return [
+    `${pct(before)} → ${pct(now)} on ${tasks} shared tasks`,
+    `  Δ ${signedPts(delta)} pts [${signedPts(ci95[0])}, ${signedPts(ci95[1])}]`,
+  ];
+}
+
 /** U14 text: the comparison lines for one suite. */
 function comparisonLines(p: RegressionPreview): string[] {
   if (p.paired === null) return [`${p.suiteId}: no weekly baseline yet`];
-  const { before, now, tasks, delta, ci95 } = p.paired;
+  const [rates, delta] = pairedLines(p.paired);
   const verdict = p.severity === null ? 'no regression' : `would alert (${p.severity})`;
-  const lines = [
-    `${p.suiteId}: vs weekly baseline: ${pct(before)} → ${pct(now)} on ${tasks} shared tasks`,
-    `  Δ ${signedPts(delta)} pts [${signedPts(ci95[0])}, ${signedPts(ci95[1])}]  → ${verdict}`,
-  ];
+  const lines = [`${p.suiteId}: vs weekly baseline: ${rates}`, `${delta}  → ${verdict}`];
   if (p.severity !== null && p.changed.length > 0) lines.push(`  changed: ${p.changed.join(', ')}`);
   return lines;
 }
@@ -274,7 +286,7 @@ function runIsInvalid(summary: RunSummary): boolean {
   return (
     summary.status === 'invalid' ||
     summary.status === 'failed' ||
-    summary.perSuite.some((s: SuiteScore) => s.status === 'invalid')
+    summary.perSuite.some((s) => s.status === 'invalid')
   );
 }
 
@@ -286,6 +298,12 @@ async function suiteRun(
 ): Promise<number> {
   const spec = parseSuiteRunArgs(args, config);
   const keepHomes = args.includes('--keep-homes');
+  if (keepHomes && spec.split !== 'train') {
+    // U17: the wiring disposes held-out homes regardless (runEvalSuiteWith's prepareHome).
+    process.stderr.write(
+      'Note: --keep-homes keeps train homes only; held-out homes are still deleted (D8).\n',
+    );
+  }
   if (!json) {
     process.stderr.write(
       `Running ${spec.suites.join(', ')} (split ${spec.split}, ${spec.attempts} attempt${spec.attempts === 1 ? '' : 's'}, budget $${spec.budgetUsd})\n`,
@@ -321,7 +339,8 @@ async function suiteRun(
   if (json) {
     deps.write(
       `${JSON.stringify({
-        ok: true,
+        // U20: an invalid run's numbers cannot be trusted; a would-be alert is reported in `wouldAlert`.
+        ok: exitCode !== 2,
         mode: 'suite-run',
         runId: summary.runId,
         status: summary.status,
@@ -428,12 +447,7 @@ async function trend(
     if (arg === '--json') continue;
     if (arg === '--last') {
       i += 1;
-      const v = args[i];
-      const n = Number(v);
-      if (v === undefined || !Number.isInteger(n) || n < 1) {
-        throw usage(`--last must be a positive integer (got: ${v ?? 'nothing'})`, TREND_USAGE);
-      }
-      last = n;
+      last = positiveInt('--last', args[i], TREND_USAGE);
     } else if (arg.startsWith('-')) {
       throw usage(`Unknown option: ${arg}`, TREND_USAGE);
     } else if (suiteId === undefined) {
@@ -550,11 +564,8 @@ async function compare(
   }
   const lines = [`${runB} vs ${runA}`];
   for (const s of suites) {
-    const { before, now, tasks, delta, ci95 } = s.paired;
-    lines.push(
-      `${s.suiteId}: ${pct(before)} → ${pct(now)} on ${tasks} shared tasks`,
-      `  Δ ${signedPts(delta)} pts [${signedPts(ci95[0])}, ${signedPts(ci95[1])}]`,
-    );
+    const [rates, delta] = pairedLines(s.paired);
+    lines.push(`${s.suiteId}: ${rates}`, delta);
     if (s.changed.length > 0) lines.push(`  changed: ${s.changed.join(', ')}`);
   }
   deps.write(`${lines.join('\n')}\n`);
@@ -624,28 +635,22 @@ export async function evalStatusFacet(
   const reader = await deps.openReader();
   if (reader === null) return null;
   try {
+    // U18: the headline is a scheduled run; ad hoc cli/api runs show only in `eval trend`.
     let best: { row: EvalRunRow; suiteId: string; h: Headline } | null = null;
     for (const suiteId of resolveEvalSuite(config).suites) {
-      const row = reader.latestRun(suiteId, { status: 'valid' });
-      const h = row === null ? null : headlineOf(row, suiteId);
-      if (row === null || h === null) continue;
-      if (best === null || row.startedAt > best.row.startedAt) best = { row, suiteId, h };
+      for (const trigger of ['nightly', 'weekly'] as const) {
+        const row = reader.latestRun(suiteId, { status: 'valid', trigger });
+        const h = row === null ? null : headlineOf(row, suiteId);
+        if (row === null || h === null) continue;
+        if (best === null || row.startedAt > best.row.startedAt) best = { row, suiteId, h };
+      }
     }
     if (best === null) return null;
     const { row, suiteId, h } = best;
-    const scheduled = [
-      reader.latestRun(suiteId, { status: 'valid', trigger: 'nightly' }),
-      reader.latestRun(suiteId, { status: 'valid', trigger: 'weekly' }),
-    ]
-      .filter((r): r is EvalRunRow => r !== null)
-      .sort((a, b) => b.startedAt - a.startedAt)[0];
-    const raised =
-      scheduled === undefined
-        ? undefined
-        : reader
-            .alerts(scheduled.runId)
-            .filter((a) => a.suiteId === suiteId)
-            .at(-1);
+    const raised = reader
+      .alerts(row.runId)
+      .filter((a) => a.suiteId === suiteId)
+      .at(-1);
     return {
       suiteId,
       runId: row.runId,
