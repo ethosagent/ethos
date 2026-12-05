@@ -91,6 +91,20 @@ describe('ReviewGoalStore.recordRetry', () => {
     expect(events.map((e) => e.payload)).toEqual([{ note: 'n', kind: 'retry', attemptN: 1 }]);
   });
 
+  // E2 minor: a retry answers ONE review request. After a crash re-parks the attempt, the NEW
+  // `review_requested` makes it retryable again; without one a second retry is still refused.
+  it('lets a re-parked attempt be retried again after a new review_requested', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = parked(store);
+    store.appendEvent(goal.id, 'review_requested', { attemptN: 1 });
+    expect(store.recordRetry(goal.id, 1, rec, { note: 'one' })).toBe(true);
+    expect(store.recordRetry(goal.id, 1, rec, { note: 'dup' })).toBe(false);
+    store.appendEvent(goal.id, 'review_requested', { attemptN: 1 });
+    expect(store.recordRetry(goal.id, 1, rec, { note: 'two' })).toBe(true);
+    expect(store.recordRetry(goal.id, 1, rec, { note: 'dup2' })).toBe(false);
+    expect(store.listReviews(goal.id)).toHaveLength(2);
+  });
+
   it('records nothing once the goal has left review', () => {
     const store = new ReviewGoalStore(':memory:');
     const goal = parked(store);

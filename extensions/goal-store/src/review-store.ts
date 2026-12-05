@@ -40,7 +40,7 @@ export class ReviewGoalStore extends SQLiteGoalStore {
   /**
    * Record a person's retry of the attempt `attemptN`: the review row and the `review_decided` event, in ONE
    * immediate transaction that first checks the goal is still `needs_review` and that no retry of this attempt
-   * is recorded yet. False writes nothing, so a retry racing an accept, or a second retry, leaves no
+   * is recorded since the latest `review_requested`. False writes nothing, so a retry racing an accept, or a second retry, leaves no
    * contradictory record. Pinned by __tests__/review-store.test.ts.
    */
   recordRetry(
@@ -55,12 +55,18 @@ export class ReviewGoalStore extends SQLiteGoalStore {
           | { status: string }
           | undefined;
         if (row?.status !== 'needs_review') return false;
-        const again = this.getEvents(goalId).some(
-          (e) =>
-            e.eventType === 'review_decided' &&
-            e.payload.kind === 'retry' &&
-            e.payload.attemptN === attemptN,
-        );
+        // Only a retry since the latest `review_requested` counts: a crash that re-parks the attempt
+        // opens a new request, and its retry must be recordable.
+        const events = this.getEvents(goalId);
+        const since = events.map((e) => e.eventType).lastIndexOf('review_requested') + 1;
+        const again = events
+          .slice(since)
+          .some(
+            (e) =>
+              e.eventType === 'review_decided' &&
+              e.payload.kind === 'retry' &&
+              e.payload.attemptN === attemptN,
+          );
         if (again) return false;
         this.recordReview(goalId, attemptN, record);
         this.appendEvent(goalId, 'review_decided', { ...payload, kind: 'retry', attemptN });
