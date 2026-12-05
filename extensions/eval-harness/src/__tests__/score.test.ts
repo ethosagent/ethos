@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ScoredAttempt, scoreSuite, suiteStatus } from '../score';
+import { type ScoredAttempt, scoreSuite, suiteHealth, suiteStatus } from '../score';
 import { clusteredBootstrap, passAtK, passHatK, wilson } from '../stats';
 
 const META = { fingerprintKey: 'fp-demo', status: 'valid' as const };
@@ -160,5 +160,29 @@ describe('suiteStatus (R11: validity per suite, not per run)', () => {
     expect(suiteStatus({ runStatus: 'completed', plannedAttempts: 0, attempts: [] })).toBe(
       'invalid',
     );
+  });
+});
+
+describe('suiteHealth (U6: why a suite is invalid)', () => {
+  const ok = (n: number) => Array.from({ length: n }, () => ({ outcome: 'pass' as const }));
+
+  it('is the infra share of the attempts and the share of planned attempts that ran', () => {
+    const attempts = [
+      ...ok(6),
+      { outcome: 'infra_error' as const },
+      { outcome: 'infra_error' as const },
+    ];
+    expect(suiteHealth({ plannedAttempts: 10, attempts })).toEqual({
+      infraErrorRate: 0.25,
+      coverage: 0.8,
+    });
+  });
+
+  it('is zero for a suite with no attempt and caps coverage at 1', () => {
+    expect(suiteHealth({ plannedAttempts: 4, attempts: [] })).toEqual({
+      infraErrorRate: 0,
+      coverage: 0,
+    });
+    expect(suiteHealth({ plannedAttempts: 0, attempts: ok(2) }).coverage).toBe(1);
   });
 });

@@ -867,6 +867,18 @@ export class CronScheduler {
         'At least one of name, schedule, prompt, script, precheck, or activeHours is required',
       );
     }
+    return this.writeUpdate(id, patch);
+  }
+
+  /**
+   * The body of `updateJob`, plus `origin` for `reconcileSystemJob` only: an
+   * object sets it, `null` clears it. One `withJobsLock` write, so a schedule
+   * and an origin change land together or not at all.
+   */
+  private async writeUpdate(
+    id: string,
+    patch: CronJobUpdate & { origin?: JobOrigin | null },
+  ): Promise<CronJob> {
     if (typeof patch.activeHours === 'string') assertActiveHours(patch.activeHours);
 
     // Path/extension/existence guards run before the lock — same rules as create.
@@ -946,6 +958,10 @@ export class CronScheduler {
       if (patch.activeHours !== undefined) {
         if (patch.activeHours === null) delete existing.activeHours;
         else existing.activeHours = patch.activeHours;
+      }
+      if (patch.origin !== undefined) {
+        if (patch.origin === null) delete existing.origin;
+        else existing.origin = patch.origin;
       }
 
       jobs[idx] = existing;
@@ -1146,21 +1162,20 @@ export class CronScheduler {
       await this.removeSystemJob(id);
       return create();
     }
-    const patch: CronJobUpdate = {};
+    const patch: CronJobUpdate & { origin?: JobOrigin | null } = {};
     if (existing.schedule !== params.schedule) patch.schedule = params.schedule;
     // `name` is mutable presentation data. Without this the display drifts from
     // config the moment a spec is renamed, and never converges.
     if (existing.name !== params.name) patch.name = params.name;
     // `origin` is not on `CronJobUpdate` (no user-facing path changes where a
-    // job delivers), so it is patched here, beside the public update.
-    const originChanged =
-      params.origin !== undefined && !sameOrigin(existing.origin, params.origin ?? undefined);
-    if (Object.keys(patch).length === 0 && !originChanged) {
-      return { action: 'unchanged', job: existing };
+    // job delivers); `writeUpdate` takes it beside the public fields.
+    if (params.origin !== undefined && !sameOrigin(existing.origin, params.origin ?? undefined)) {
+      patch.origin = params.origin;
     }
-    if (Object.keys(patch).length > 0) await this.updateJob(id, patch);
-    if (originChanged) await this.patchJob(id, { origin: params.origin ?? undefined });
-    return { action: 'patched', job: await this.getJob(id) };
+    if (Object.keys(patch).length > 0) {
+      return { action: 'patched', job: await this.writeUpdate(id, patch) };
+    }
+    return { action: 'unchanged', job: existing };
   }
 
   /**

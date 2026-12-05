@@ -489,6 +489,9 @@ function analyzeSuite(run: AnalysisRunRow, suiteId: string, deps: AnalyzeDeps): 
       from: Object.fromEntries(changed.map((k) => [k, baseFp?.[k] ?? null])),
       to: Object.fromEntries(changed.map((k) => [k, curFp?.[k] ?? null])),
       categories,
+      // U7: both pass rates over the paired task set, so the channel text's
+      // `before → now` subtracts to `delta`.
+      shared: { tasks: paired.tasks, before: paired.before, now: paired.now },
     }),
     createdAt: deps.now(),
   });

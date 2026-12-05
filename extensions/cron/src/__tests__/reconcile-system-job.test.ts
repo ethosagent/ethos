@@ -27,12 +27,12 @@ afterEach(async () => {
   await rm(testDir, { recursive: true, force: true });
 });
 
-function makeScheduler(): CronScheduler {
+function makeScheduler(storage: FsStorage = new FsStorage()): CronScheduler {
   return new CronScheduler({
     cronDir: testDir,
     scriptsDir: join(testDir, 'scripts'),
     tickIntervalMs: 999_999,
-    storage: new FsStorage(),
+    storage,
     runJob: async (job) => ({
       jobId: job.id,
       ranAt: new Date().toISOString(),
@@ -217,6 +217,45 @@ describe('CronScheduler.reconcileSystemJob', () => {
     const { action } = await s.reconcileSystemJob(spec);
     expect(action).toBe('unchanged');
     expect((await s.getJob('weekly-digest'))?.origin).toEqual(origin);
+  });
+
+  it('patches when only the botKey changed', async () => {
+    const s = makeScheduler();
+    await s.reconcileSystemJob({ ...spec, origin });
+    const { action, job } = await s.reconcileSystemJob({
+      ...spec,
+      origin: { ...origin, botKey: 'other' },
+    });
+    expect(action).toBe('patched');
+    expect(job?.origin?.botKey).toBe('other');
+  });
+
+  it('patches when only the threadId changed', async () => {
+    const s = makeScheduler();
+    await s.reconcileSystemJob({ ...spec, origin });
+    const { action, job } = await s.reconcileSystemJob({
+      ...spec,
+      origin: { ...origin, threadId: 't-7' },
+    });
+    expect(action).toBe('patched');
+    expect(job?.origin?.threadId).toBe('t-7');
+  });
+
+  it('writes a schedule and origin change in one jobs.json write', async () => {
+    const storage = new FsStorage();
+    const s = makeScheduler(storage);
+    await s.reconcileSystemJob(spec);
+    const writes: string[] = [];
+    const real = storage.writeAtomic.bind(storage);
+    storage.writeAtomic = async (path, data) => {
+      if (path.endsWith('jobs.json')) writes.push(path);
+      return real(path, data);
+    };
+    await s.reconcileSystemJob({ ...spec, schedule: '30 7 * * 5', origin });
+    expect(writes).toHaveLength(1);
+    const job = await s.getJob('weekly-digest');
+    expect(job?.schedule).toBe('30 7 * * 5');
+    expect(job?.origin).toEqual(origin);
   });
 
   it('patches the schedule and the origin together', async () => {

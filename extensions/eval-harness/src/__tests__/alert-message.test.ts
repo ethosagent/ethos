@@ -4,10 +4,10 @@ import { canonicalJson } from '../fingerprint';
 import {
   ALERT_MESSAGE_MAX_CHARS,
   alertChangedFields,
+  capChannelText,
   renderAlertMessage,
   renderCleanSummary,
   renderRunNotice,
-  suitePass1FromSummaryJson,
 } from '../report';
 import type { RunSummary } from '../run-spec';
 import type { SuiteScore } from '../score';
@@ -70,6 +70,7 @@ function alert(over: Partial<AnalysisAlertRow> = {}): AnalysisAlertRow {
         { category: 'docs', tasks: 2, delta: -0.05 },
         { category: 'tests', tasks: 2, delta: -0.01 },
       ],
+      shared: { tasks: 40, before: 0.63, now: 0.51 },
     }),
     createdAt: 1,
     ...over,
@@ -79,7 +80,7 @@ function alert(over: Partial<AnalysisAlertRow> = {}): AnalysisAlertRow {
 const REF = '~/.ethos/cron/output/eval-nightly/';
 
 describe('renderAlertMessage', () => {
-  it('renders one block per alert with now vs baseline, delta + CI, changed and top categories', () => {
+  it('renders one block per alert: shared-task rates, delta + CI, changed and top categories', () => {
     const text = renderAlertMessage({
       job: 'eval-nightly',
       summary: summary(),
@@ -94,24 +95,57 @@ describe('renderAlertMessage', () => {
           changedJson: canonicalJson({ changed: [], from: {}, to: {}, categories: [] }),
         }),
       ],
-      baselinePass1: new Map([['engineer', 0.845]]),
       reportRef: REF,
     });
     expect(text).toBe(
       [
         'eval-nightly: 2 regression alerts (run run-1)',
         '',
-        'HARD engineer: pass@1 72.5% vs 84.5% baseline (run-0)',
-        '  -12.0 pts (95% CI -18.0 to -6.0)',
+        'engineer (hard): 63.0% → 51.0% on 40 shared tasks',
+        '  Δ −12.0 pts, 95% CI [−18.0, −6.0]',
         '  changed: model (m-old → m-new)',
         '  moved most: refactor -20.0 pts (5 tasks), bugfix -10.0 pts (4 tasks), docs -5.0 pts (2 tasks)',
         '',
-        'SOFT reviewer: pass@1 50.0% vs n/a baseline (run-0)',
-        '  -4.0 pts (95% CI -7.0 to -1.0)',
+        // A row written before U7 has no shared-task rates.
+        'reviewer (soft)',
+        '  Δ −4.0 pts, 95% CI [−7.0, −1.0]',
         '',
         `Full report: ${REF}`,
       ].join('\n'),
     );
+  });
+
+  it('shows pass rates that subtract to the delta (U7)', () => {
+    const before = 0.6312;
+    const now = 0.5258;
+    const delta = now - before;
+    const text = renderAlertMessage({
+      job: 'eval-weekly',
+      summary: summary(),
+      alerts: [
+        alert({
+          delta,
+          ciLow: -0.141,
+          ciHigh: -0.068,
+          changedJson: canonicalJson({
+            changed: [],
+            from: {},
+            to: {},
+            categories: [],
+            shared: { tasks: 40, before, now },
+          }),
+        }),
+      ],
+      reportRef: REF,
+    });
+    const rates = /: ([\d.]+)% → ([\d.]+)% on 40 shared tasks/.exec(text);
+    const shownDelta = /Δ −([\d.]+) pts/.exec(text);
+    expect(rates).not.toBeNull();
+    expect(shownDelta).not.toBeNull();
+    const diff = Number(rates?.[2]) - Number(rates?.[1]);
+    expect(Math.abs(diff - -Number(shownDelta?.[1]))).toBeLessThanOrEqual(0.1 + 1e-9);
+    expect(text).toContain('63.1% → 52.6% on 40 shared tasks');
+    expect(text).toContain('Δ −10.5 pts, 95% CI [−14.1, −6.8]');
   });
 
   it('says so when an alert row has unreadable details', () => {
@@ -144,7 +178,41 @@ describe('renderRunNotice', () => {
   it.each([
     ['a clean valid run', summary(), null],
     [
-      'an invalid run with high infra',
+      'a suite over the infra threshold names its rate (U6)',
+      summary({
+        status: 'invalid',
+        infraErrorRate: 0.06,
+        perSuite: [
+          score({ status: 'invalid', infraErrorRate: 0.12, coverage: 1 }),
+          score({ suiteId: 'reviewer' }),
+        ],
+      }),
+      'eval-nightly: engineer invalid — infra 12% (check Docker)',
+    ],
+    [
+      'a suite under 80% coverage names the share that ran (U6)',
+      summary({
+        status: 'invalid',
+        perSuite: [
+          score({ suiteId: 'researcher', status: 'invalid', infraErrorRate: 0, coverage: 0.64 }),
+        ],
+      }),
+      'eval-nightly: researcher budget stop — 64% of planned attempts ran',
+    ],
+    [
+      'two suites, two causes: one line each',
+      summary({
+        status: 'invalid',
+        perSuite: [
+          score({ status: 'invalid', infraErrorRate: 0.125, coverage: 1 }),
+          score({ suiteId: 'researcher', status: 'invalid', infraErrorRate: 0, coverage: 0.5 }),
+        ],
+      }),
+      'eval-nightly: engineer invalid — infra 12.5% (check Docker)\n' +
+        'eval-nightly: researcher budget stop — 50% of planned attempts ran',
+    ],
+    [
+      'an old row without the numbers falls back to the run-level line (infra)',
       summary({
         status: 'invalid',
         infraErrorRate: 0.12,
@@ -153,12 +221,12 @@ describe('renderRunNotice', () => {
       'eval-nightly invalid: infra errors 12.0% — check Docker (invalid suites: engineer)',
     ],
     [
-      'a budget-stopped run under 80% coverage',
+      'an old row without the numbers falls back (coverage)',
       summary({ status: 'invalid', infraErrorRate: 0, perSuite: [score({ status: 'invalid' })] }),
       'eval-nightly invalid: under 80% of planned attempts — check the budget (invalid suites: engineer)',
     ],
     [
-      'a valid run with one invalid suite',
+      'an old row, valid run, one invalid suite',
       summary({ perSuite: [score(), score({ suiteId: 'reviewer', status: 'invalid' })] }),
       'eval-nightly invalid: over 5% infra errors or under 80% coverage in a suite — see the report (invalid suites: reviewer)',
     ],
@@ -169,11 +237,6 @@ describe('renderRunNotice', () => {
     ],
   ])('%s', (_name, s, expected) => {
     expect(renderRunNotice('eval-nightly', s)).toBe(expected);
-  });
-
-  it('is one line', () => {
-    const s = summary({ status: 'invalid', infraErrorRate: 0.5 });
-    expect(renderRunNotice('eval-weekly', s)).not.toContain('\n');
   });
 });
 
@@ -196,18 +259,11 @@ describe('alertChangedFields', () => {
   });
 });
 
-describe('suitePass1FromSummaryJson', () => {
-  it("reads a suite's combined pass@1 from a stored run summary", () => {
-    expect(suitePass1FromSummaryJson(JSON.stringify(summary()), 'engineer')).toBe(0.725);
-    expect(suitePass1FromSummaryJson(JSON.stringify(summary()), 'reviewer')).toBe(0.5);
-  });
-
-  it('is null for a missing suite, missing summary or bad JSON', () => {
-    expect(suitePass1FromSummaryJson(JSON.stringify(summary()), 'nope')).toBeNull();
-    expect(suitePass1FromSummaryJson(undefined, 'engineer')).toBeNull();
-    expect(suitePass1FromSummaryJson('{', 'engineer')).toBeNull();
-    expect(
-      suitePass1FromSummaryJson('{"perSuite":[{"suiteId":"engineer"}]}', 'engineer'),
-    ).toBeNull();
+describe('capChannelText', () => {
+  it('leaves short text alone and cuts long text to the cap', () => {
+    expect(capChannelText('hi')).toBe('hi');
+    const long = capChannelText('x'.repeat(10_000));
+    expect(long.length).toBeLessThanOrEqual(ALERT_MESSAGE_MAX_CHARS);
+    expect(long.endsWith('… truncated')).toBe(true);
   });
 });

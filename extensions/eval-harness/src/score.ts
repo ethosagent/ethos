@@ -43,6 +43,13 @@ export interface SuiteScore {
    */
   flakyTasks?: number;
   flakyTaskIds?: string[];
+  /**
+   * U6 (`suiteHealth`): this suite's infra-error share and the share of its
+   * planned attempts that ran, over every attempt of the suite. Absent on
+   * runs recorded before they were persisted.
+   */
+  infraErrorRate?: number;
+  coverage?: number;
 }
 
 export interface ScoredAttempt {
@@ -108,6 +115,23 @@ export function suiteStatus(input: {
   return 'valid';
 }
 
+/**
+ * U6: the two numbers behind a suite's validity — its share of `infra_error`
+ * attempts, and the share of its planned attempts that ran (capped at 1).
+ * Both 0 for a suite with no attempt. The channel notice names the cause
+ * from these (`renderRunNotice`, report.ts).
+ */
+export function suiteHealth(input: {
+  plannedAttempts: number;
+  attempts: ReadonlyArray<Pick<ScoredAttempt, 'outcome'>>;
+}): { infraErrorRate: number; coverage: number } {
+  const n = input.attempts.length;
+  if (n === 0) return { infraErrorRate: 0, coverage: 0 };
+  const infra = input.attempts.filter((a) => a.outcome === 'infra_error').length;
+  const coverage = input.plannedAttempts > 0 ? Math.min(1, n / input.plannedAttempts) : 1;
+  return { infraErrorRate: infra / n, coverage };
+}
+
 /** Mean over tasks of `metric(n, c, k)` for k = 1..min n; undefined unless every task has 2+. */
 function perKMeans(
   cells: readonly TaskCell[],
@@ -132,7 +156,7 @@ export function scoreSuite(
   split: EvalSplit | 'all',
   attempts: readonly ScoredAttempt[],
   seed: string,
-  meta: { fingerprintKey: string; status: SuiteStatus },
+  meta: Pick<SuiteScore, 'fingerprintKey' | 'status' | 'infraErrorRate' | 'coverage'>,
 ): SuiteScore {
   const scored = attempts.filter((a) => a.outcome !== 'infra_error');
   const cells = perTaskCells(scored);

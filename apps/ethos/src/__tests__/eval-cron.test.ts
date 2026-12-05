@@ -1,5 +1,6 @@
 import type { EthosConfig } from '@ethosagent/config';
 import {
+  ALERT_MESSAGE_MAX_CHARS,
   type EvalRegressionEvent,
   type RunSpec,
   type RunSummary,
@@ -27,6 +28,22 @@ const SUMMARY: RunSummary = {
   perSuite: [],
   spentUsd: 0.5,
   infraErrorRate: 0,
+};
+
+const SCORE: RunSummary['perSuite'][number] = {
+  suiteId: 'engineer',
+  split: 'all',
+  fingerprintKey: 'fp',
+  status: 'valid',
+  tasks: 20,
+  attempts: 40,
+  pass1: 0.7,
+  ci95: [0.6, 0.8],
+  costMedianUsd: 0,
+  costPerPassUsd: null,
+  latencyP50Ms: 0,
+  latencyP90Ms: 0,
+  tokensMedian: 0,
 };
 
 const ALERT = {
@@ -60,7 +77,6 @@ function stubDeps(today: Date): StubDeps {
     events,
     errors,
     now: () => today,
-    runSummaryJson: () => undefined,
     recordRegression: (e) => {
       events.push(e);
     },
@@ -153,21 +169,15 @@ describe('runScheduledEval', () => {
 
   it('delivers the short alert message, not the report, naming the full report', async () => {
     const deps = stubDeps(SUNDAY);
-    deps.runSummaryJson = (runId) =>
-      runId === 'run-1'
-        ? JSON.stringify({ perSuite: [{ suiteId: 'engineer', split: 'all', pass1: 0.8 }] })
-        : undefined;
     const out = await runScheduledEval('weekly', makeConfig(), deps);
     expect(out.delivery).toBe(
       renderAlertMessage({
         job: 'eval-weekly',
         summary: SUMMARY,
         alerts: [ALERT],
-        baselinePass1: new Map([['engineer', 0.8]]),
         reportRef: '/home/.ethos/cron/output/eval-weekly/',
       }),
     );
-    expect(out.delivery).toContain('vs 80.0% baseline');
   });
 
   it('writes one eval.regression event per alert row', async () => {
@@ -210,18 +220,34 @@ describe('runScheduledEval', () => {
     };
     const out = await runScheduledEval('weekly', makeConfig(), deps);
     expect(out.output).toBe(renderRunMarkdown(SUMMARY, [ALERT]));
-    expect(out.delivery).toContain('HARD engineer');
+    expect(out.delivery).toContain('engineer (hard)');
     expect(deps.errors).toHaveLength(1);
     expect(deps.errors[0]).toMatch(/eval\.regression/);
   });
 
-  it('an unreadable baseline score shows n/a and still delivers', async () => {
+  it('caps the delivery and bounds an unreadable-alerts reason', async () => {
     const deps = stubDeps(SUNDAY);
-    deps.runSummaryJson = () => {
-      throw new Error('evals.db locked');
+    deps.alerts = () => {
+      throw new Error('x'.repeat(10_000));
     };
+    deps.run = async () => ({ ...SUMMARY, status: 'invalid', infraErrorRate: 0.12 });
     const out = await runScheduledEval('weekly', makeConfig(), deps);
-    expect(out.delivery).toContain('vs n/a baseline');
+    expect(out.delivery.length).toBeLessThanOrEqual(ALERT_MESSAGE_MAX_CHARS);
+    expect(out.delivery).toContain('eval-weekly invalid: infra errors 12.0%');
+    expect(out.delivery).toContain('see the full report: /home/.ethos/cron/output/eval-weekly/');
+  });
+
+  it('caps an alert message joined with a long notice', async () => {
+    const deps = stubDeps(SUNDAY);
+    const suites = Array.from({ length: 300 }, (_, i) => ({
+      ...SCORE,
+      suiteId: `suite-with-a-long-name-${i}`,
+      status: 'invalid' as const,
+    }));
+    deps.run = async () => ({ ...SUMMARY, status: 'invalid', perSuite: suites });
+    deps.alerts = () => Array.from({ length: 300 }, (_, i) => ({ ...ALERT, suiteId: `s-${i}` }));
+    const out = await runScheduledEval('weekly', makeConfig(), deps);
+    expect(out.delivery.length).toBeLessThanOrEqual(ALERT_MESSAGE_MAX_CHARS);
   });
 
   it('a clean run delivers nothing unless alert.onClean is true', async () => {

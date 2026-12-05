@@ -32,6 +32,7 @@ import {
   sampleTasks,
   scoreSuite,
   suiteFingerprintKey,
+  suiteHealth,
   suiteStatus,
   taskSetHash,
 } from '@ethosagent/eval-harness';
@@ -175,7 +176,7 @@ function perSuiteScores(input: {
     suiteId: string,
     split: EvalSplit | 'all',
     rows: ReturnType<SQLiteEvalStore['attempts']>,
-    meta: Pick<SuiteScore, 'fingerprintKey' | 'status'>,
+    meta: Pick<SuiteScore, 'fingerprintKey' | 'status' | 'infraErrorRate' | 'coverage'>,
   ): SuiteScore => {
     const flakyTaskIds = [
       ...new Set(rows.filter((r) => statusOf(r.taskId) === 'flaky').map((r) => r.taskId)),
@@ -193,13 +194,12 @@ function perSuiteScores(input: {
   const scores: SuiteScore[] = [];
   for (const suite of input.suites) {
     const own = input.rows.filter((r) => r.suiteId === suite.id);
+    const plannedAttempts = suite.tasks.length * input.attemptsPerTask;
     const meta = {
       fingerprintKey: suiteFingerprintKey(input.fingerprint, suite.id) ?? '',
-      status: suiteStatus({
-        runStatus: input.runStatus,
-        plannedAttempts: suite.tasks.length * input.attemptsPerTask,
-        attempts: own,
-      }),
+      status: suiteStatus({ runStatus: input.runStatus, plannedAttempts, attempts: own }),
+      // U6: why the suite is (in)valid, for the channel notice.
+      ...suiteHealth({ plannedAttempts, attempts: own }),
     };
     if (input.split !== 'all') {
       scores.push(score(suite.id, input.split, own, meta));

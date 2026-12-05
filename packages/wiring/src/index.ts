@@ -2381,7 +2381,9 @@ export { resolveActiveLlmName, resolveCharacterSheetRouting } from './tier-diagn
 // wiring (ARCHITECTURE.md Law 5): values only — the apps import the row and
 // report types from the packages directly.
 export {
+  ALERT_MESSAGE_MAX_CHARS,
   alertChangedFields,
+  capChannelText,
   EVAL_CANARY_LINE,
   parseEvalTaskDocument,
   publishableReport,
@@ -2391,7 +2393,6 @@ export {
   renderCleanSummary,
   renderRunMarkdown,
   renderRunNotice,
-  suitePass1FromSummaryJson,
 } from '@ethosagent/eval-harness';
 export { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 export {

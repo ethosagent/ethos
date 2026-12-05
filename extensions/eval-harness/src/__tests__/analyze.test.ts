@@ -361,6 +361,10 @@ describe('analyzeRun — regression alert (D11)', () => {
       createdAt: 1_000,
     });
     expect(store.alertRows[0]?.delta).toBeCloseTo(-0.2, 12);
+    // U7: both pass rates over the paired (shared) task set, for the channel text.
+    const shared = JSON.parse(store.alertRows[0]?.changedJson ?? '{}').shared;
+    expect(shared.tasks).toBe(10);
+    expect(shared.now - shared.before).toBeCloseTo(store.alertRows[0]?.delta ?? Number.NaN, 12);
   });
 
   it('flaky tasks are excluded from the paired set', () => {

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AnalysisAlertRow } from './analyze';
 import type { RunSummary } from './run-spec';
-import { pass1WithCi } from './score';
+import { COVERAGE_THRESHOLD, INFRA_INVALID_RATE, pass1WithCi, type SuiteScore } from './score';
 import type { AttemptOutcome } from './suite-runner';
 
 const nonEmpty = z.string().min(1);
@@ -273,10 +273,17 @@ const AlertChangeSchema = z.object({
   from: z.record(z.string(), z.unknown()),
   to: z.record(z.string(), z.unknown()),
   categories: z.array(z.object({ category: z.string(), tasks: z.number(), delta: z.number() })),
+  /** U7: both pass rates over the paired task set. Absent on rows written before it. */
+  shared: z.object({ tasks: z.number(), before: z.number(), now: z.number() }).optional(),
 });
 
 function pct(x: number): string {
   return Number.isFinite(x) ? `${(x * 100).toFixed(1)}%` : 'n/a';
+}
+
+/** A 95% CI as `65.0–80.0%`, or `n/a`. */
+function ciRange([lo, hi]: [number, number]): string {
+  return Number.isFinite(lo) && Number.isFinite(hi) ? `${(lo * 100).toFixed(1)}–${pct(hi)}` : 'n/a';
 }
 
 /** A pass-rate difference in percentage points, signed. */
@@ -332,12 +339,8 @@ export function renderRunMarkdown(
     '|---|---|---|---|---|---|---|',
   ];
   for (const s of summary.perSuite) {
-    const ci =
-      Number.isFinite(s.ci95[0]) && Number.isFinite(s.ci95[1])
-        ? `${(s.ci95[0] * 100).toFixed(1)}–${pct(s.ci95[1])}`
-        : 'n/a';
     lines.push(
-      `| ${s.suiteId} | ${s.split} | ${pct(s.pass1)} | ${ci} | ${s.attempts} / ${s.tasks} | ` +
+      `| ${s.suiteId} | ${s.split} | ${pct(s.pass1)} | ${ciRange(s.ci95)} | ${s.attempts} / ${s.tasks} | ` +
         `${s.flakyTasks ?? 0} | ${s.status} |`,
     );
   }
@@ -354,7 +357,7 @@ export function renderRunMarkdown(
 }
 
 // ---------------------------------------------------------------------------
-// Short channel texts for a scheduled run (plan 02 F3, U1–U3)
+// Short channel texts for a scheduled run (plan 02 F3, U1–U3, U6, U7)
 // ---------------------------------------------------------------------------
 
 /**
@@ -386,42 +389,17 @@ export function alertChangedFields(alert: AnalysisAlertRow): string[] {
 }
 
 /** The suite's headline score: its combined (`split: 'all'`) entry, else its first. */
-function headline<T extends { suiteId: string; split: string }>(
-  perSuite: readonly T[],
-  suiteId: string,
-): T | undefined {
+function headline(perSuite: readonly SuiteScore[], suiteId: string): SuiteScore | undefined {
   const own = perSuite.filter((s) => s.suiteId === suiteId);
   return own.find((s) => s.split === 'all') ?? own[0];
 }
 
-/** Suite ids in first-seen order. */
-function suiteIds(perSuite: readonly { suiteId: string }[]): string[] {
-  return [...new Set(perSuite.map((s) => s.suiteId))];
-}
-
-const StoredSummarySchema = z.object({
-  perSuite: z.array(z.object({ suiteId: z.string(), split: z.string(), pass1: z.number() })),
-});
-
-/**
- * A suite's headline pass@1 from a stored run's `summaryJson` (the
- * `RunSummary` `runEvalSuite` persists), or `null` when it is absent or
- * unreadable. The alert text reads the baseline run's score through this.
- */
-export function suitePass1FromSummaryJson(
-  summaryJson: string | undefined,
-  suiteId: string,
-): number | null {
-  if (summaryJson === undefined) return null;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(summaryJson);
-  } catch {
-    return null;
-  }
-  const parsed = StoredSummarySchema.safeParse(raw);
-  if (!parsed.success) return null;
-  return headline(parsed.data.perSuite, suiteId)?.pass1 ?? null;
+/** One headline entry per suite, in first-seen order. */
+function headlines(perSuite: readonly SuiteScore[]): SuiteScore[] {
+  return [...new Set(perSuite.map((s) => s.suiteId))].flatMap((id) => {
+    const s = headline(perSuite, id);
+    return s === undefined ? [] : [s];
+  });
 }
 
 /** `body` then `footer`, cut so the whole fits `ALERT_MESSAGE_MAX_CHARS`. */
@@ -432,37 +410,53 @@ function capped(body: string, footer?: string): string {
   return `${body.slice(0, room)}\n${TRUNCATED}${tail}`.slice(0, ALERT_MESSAGE_MAX_CHARS);
 }
 
+/** Any channel text cut to `ALERT_MESSAGE_MAX_CHARS`, marked when cut. */
+export function capChannelText(text: string): string {
+  return capped(text);
+}
+
+/** A percentage with one decimal and no trailing `.0`: 0.12 → `12%`, 0.125 → `12.5%`. */
+function pctShort(x: number): string {
+  return `${(x * 100).toFixed(1).replace(/\.0$/, '')}%`;
+}
+
+/** A difference in points with a true minus sign, as the channel text shows it. */
+function signedPts(x: number): string {
+  return `${x < 0 ? '−' : '+'}${Math.abs(x * 100).toFixed(1)}`;
+}
+
 export interface AlertMessageInput {
   /** The cron job, e.g. `eval-nightly`. */
   job: string;
   summary: RunSummary;
   alerts: readonly AnalysisAlertRow[];
-  /** Headline pass@1 of each alerted suite in its baseline run; missing → `n/a`. */
-  baselinePass1?: ReadonlyMap<string, number>;
   /** Where the full report is, named on the last line. */
   reportRef: string;
 }
 
 /**
- * The channel text for a run with regression alerts (U1): one block per alert
- * with severity, suite, pass@1 now vs baseline, the paired delta with its 95%
+ * The channel text for a run with regression alerts (U1, U7): one block per
+ * alert with suite and severity, both pass rates over the shared tasks the
+ * paired diff used (so they subtract to the delta), the delta with its 95%
  * CI, the fingerprint fields that changed and the categories that moved most,
- * then a line naming the full report. Capped at `ALERT_MESSAGE_MAX_CHARS`.
+ * then a line naming the full report. Overall scores stay in the report.
+ * Capped at `ALERT_MESSAGE_MAX_CHARS`.
  */
 export function renderAlertMessage(input: AlertMessageInput): string {
   const { job, summary, alerts } = input;
   const n = alerts.length;
   const lines = [`${job}: ${n} regression alert${n === 1 ? '' : 's'} (run ${summary.runId})`];
   for (const alert of alerts) {
-    const now = headline(summary.perSuite, alert.suiteId)?.pass1 ?? Number.NaN;
-    const base = input.baselinePass1?.get(alert.suiteId) ?? Number.NaN;
+    const change = changeOf(alert);
+    const head = `${alert.suiteId} (${alert.severity})`;
+    const shared = change?.shared;
     lines.push(
       '',
-      `${alert.severity.toUpperCase()} ${alert.suiteId}: pass@1 ${pct(now)} vs ${pct(base)} ` +
-        `baseline (${alert.baselineRunId})`,
-      `  ${pts(alert.delta)} pts (95% CI ${pts(alert.ciLow)} to ${pts(alert.ciHigh)})`,
+      shared === undefined
+        ? head
+        : `${head}: ${pct(shared.before)} → ${pct(shared.now)} on ${shared.tasks} shared tasks`,
+      `  Δ ${signedPts(alert.delta)} pts, 95% CI [${signedPts(alert.ciLow)}, ${signedPts(alert.ciHigh)}]`,
     );
-    const change = changeOf(alert);
     if (change === null) {
       lines.push('  details unreadable');
       continue;
@@ -482,39 +476,60 @@ export function renderAlertMessage(input: AlertMessageInput): string {
   return capped(lines.join('\n'), `Full report: ${input.reportRef}`);
 }
 
-/**
- * One line for a run whose numbers cannot be trusted (U3): the run is
- * `invalid` or `failed`, or any suite is `invalid`. `null` for a valid run.
- */
-export function renderRunNotice(job: string, summary: RunSummary): string | null {
-  const invalidSuites = suiteIds(summary.perSuite.filter((s) => s.status === 'invalid'));
-  const runBad = summary.status === 'invalid' || summary.status === 'failed';
-  if (!runBad && invalidSuites.length === 0) return null;
+/** U6: why one invalid suite is invalid, from its own numbers; `null` when they are absent. */
+function suiteCause(s: SuiteScore): string | null {
+  if (s.infraErrorRate === undefined || s.coverage === undefined) return null;
+  if (s.infraErrorRate > INFRA_INVALID_RATE) {
+    return `invalid — infra ${pctShort(s.infraErrorRate)} (check Docker)`;
+  }
+  if (s.coverage < COVERAGE_THRESHOLD) {
+    return `budget stop — ${pctShort(s.coverage)} of planned attempts ran`;
+  }
+  return null;
+}
+
+/** The run-level line, for suites whose own numbers are absent (rows written before U6). */
+function genericNotice(job: string, summary: RunSummary, suites: readonly string[]): string {
   let reason: string;
-  if (summary.status === 'failed') reason = 'the run did not finish';
-  else if (summary.infraErrorRate > 0.05) {
+  if (summary.infraErrorRate > INFRA_INVALID_RATE) {
     reason = `infra errors ${pct(summary.infraErrorRate)} — check Docker`;
   } else if (summary.status === 'invalid') {
     reason = 'under 80% of planned attempts — check the budget';
   } else {
     reason = 'over 5% infra errors or under 80% coverage in a suite — see the report';
   }
-  const suites = invalidSuites.length > 0 ? ` (invalid suites: ${invalidSuites.join(', ')})` : '';
-  const verdict = summary.status === 'failed' ? 'failed' : 'invalid';
-  return capped(`${job} ${verdict}: ${reason}${suites}`).replace(/\n/g, ' ');
+  const list = suites.length > 0 ? ` (invalid suites: ${suites.join(', ')})` : '';
+  return `${job} invalid: ${reason}${list}`;
+}
+
+/**
+ * The notice for a run whose numbers cannot be trusted (U3, U6): `failed`,
+ * `invalid`, or any suite `invalid`. One line per invalid suite naming its
+ * cause (infra rate or the share of planned attempts that ran); suites without
+ * those numbers share one run-level line. `null` for a valid run.
+ */
+export function renderRunNotice(job: string, summary: RunSummary): string | null {
+  if (summary.status === 'failed') return `${job} failed: the run did not finish`;
+  const invalid = headlines(summary.perSuite).filter((s) => s.status === 'invalid');
+  if (summary.status !== 'invalid' && invalid.length === 0) return null;
+  const lines: string[] = [];
+  const unexplained: string[] = [];
+  for (const s of invalid) {
+    const cause = suiteCause(s);
+    if (cause === null) unexplained.push(s.suiteId);
+    else lines.push(`${job}: ${s.suiteId} ${cause}`);
+  }
+  if (unexplained.length > 0 || lines.length === 0) {
+    lines.push(genericNotice(job, summary, unexplained));
+  }
+  return capped(lines.join('\n'));
 }
 
 /** The opt-in channel text for a clean, valid run (U3, `alert.onClean`): pass@1 and CI per suite. */
 export function renderCleanSummary(job: string, summary: RunSummary): string {
   const lines = [`${job} clean (run ${summary.runId}): no regression`];
-  for (const id of suiteIds(summary.perSuite)) {
-    const s = headline(summary.perSuite, id);
-    if (s === undefined) continue;
-    const ci =
-      Number.isFinite(s.ci95[0]) && Number.isFinite(s.ci95[1])
-        ? `${(s.ci95[0] * 100).toFixed(1)}–${pct(s.ci95[1])}`
-        : 'n/a';
-    lines.push(`${id}: pass@1 ${pct(s.pass1)} (95% CI ${ci})`);
+  for (const s of headlines(summary.perSuite)) {
+    lines.push(`${s.suiteId}: pass@1 ${pct(s.pass1)} (95% CI ${ciRange(s.ci95)})`);
   }
   return capped(lines.join('\n'));
 }

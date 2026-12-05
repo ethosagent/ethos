@@ -100,21 +100,35 @@ export function clusteredBootstrap(
   return bootstrapMeanCi(rates, opts.resamples, opts.seed);
 }
 
+/**
+ * Paired difference `b − a` over the tasks both maps score. `before` / `now`
+ * are the mean rates of `a` / `b` over that same shared set, so
+ * `now − before === delta` (up to float rounding).
+ */
 export function pairedDiff(
   a: Map<string, number>,
   b: Map<string, number>,
   seed: string,
-): { tasks: number; delta: number; ci95: [number, number] } {
-  const diffs = [...a.keys()]
-    .filter((id) => b.has(id))
-    .map((id) => (b.get(id) ?? 0) - (a.get(id) ?? 0));
-  const tasks = diffs.length;
+): { tasks: number; delta: number; ci95: [number, number]; before: number; now: number } {
+  const shared = [...a.keys()].filter((id) => b.has(id));
+  const tasks = shared.length;
   if (tasks === 0) {
-    return { tasks: 0, delta: 0, ci95: [0, 0] };
+    return { tasks: 0, delta: 0, ci95: [0, 0], before: 0, now: 0 };
   }
+  const mean = (m: Map<string, number>) =>
+    shared.reduce((acc, id) => acc + (m.get(id) ?? 0), 0) / tasks;
+  const before = mean(a);
+  const now = mean(b);
+  const diffs = shared.map((id) => (b.get(id) ?? 0) - (a.get(id) ?? 0));
   if (diffs.every((d) => d === 0)) {
-    return { tasks, delta: 0, ci95: [0, 0] };
+    return { tasks, delta: 0, ci95: [0, 0], before, now };
   }
   const delta = diffs.reduce((acc, d) => acc + d, 0) / tasks;
-  return { tasks, delta, ci95: bootstrapMeanCi(diffs, PAIRED_BOOTSTRAP_RESAMPLES, seed) };
+  return {
+    tasks,
+    delta,
+    ci95: bootstrapMeanCi(diffs, PAIRED_BOOTSTRAP_RESAMPLES, seed),
+    before,
+    now,
+  };
 }

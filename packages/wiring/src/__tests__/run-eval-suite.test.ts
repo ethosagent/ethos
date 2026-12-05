@@ -347,6 +347,9 @@ describe('runEvalSuite — per-suite validity and fingerprint (R11)', () => {
     const bySuite = new Map(summary.perSuite.map((s) => [s.suiteId, s]));
     expect(bySuite.get('demo')?.status).toBe('valid');
     expect(bySuite.get('infra')?.status).toBe('invalid');
+    // U6: each suite carries its own infra rate and coverage, persisted in summary_json.
+    expect(bySuite.get('demo')).toMatchObject({ infraErrorRate: 0, coverage: 1 });
+    expect(bySuite.get('infra')?.infraErrorRate).toBe(1);
 
     const store = openStore();
     try {
@@ -354,6 +357,10 @@ describe('runEvalSuite — per-suite validity and fingerprint (R11)', () => {
       expect(store.latestRun('infra', { status: 'valid' })).toBeNull();
       expect(store.trend('demo', 10).map((p) => p.runId)).toEqual([summary.runId]);
       expect(store.trend('infra', 10)).toEqual([]);
+      const stored = JSON.parse(store.run(summary.runId)?.summaryJson ?? '{}').perSuite;
+      expect(stored.find((p: { suiteId: string }) => p.suiteId === 'infra')).toMatchObject({
+        infraErrorRate: 1,
+      });
     } finally {
       store.close();
     }

@@ -62,7 +62,6 @@ async function setup(
     run: async () => opts.summary ?? SUMMARY,
     alerts: () => opts.alerts ?? [],
     now: () => opts.today,
-    runSummaryJson: () => undefined,
     recordRegression: () => {},
     onError: () => {},
     reportRef: (job) => `${testDir}/output/${job}/`,
@@ -104,7 +103,7 @@ describe('eval cron channel delivery (F3)', () => {
     await s.runJobNow('eval-weekly');
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatch(/^eval-weekly: 1 regression alert \(run run-7\)/);
-    expect(sent[0]).toContain('SOFT engineer');
+    expect(sent[0]).toContain('engineer (soft)');
     expect(sent[0]).not.toContain('## Eval run');
     expect(await persisted('eval-weekly')).toContain(renderRunMarkdown(SUMMARY, [ALERT]));
   });

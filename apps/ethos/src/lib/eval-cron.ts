@@ -6,6 +6,7 @@
 import { type EthosConfig, resolveEvalSuite } from '@ethosagent/config';
 import {
   alertChangedFields,
+  capChannelText,
   type EvalRegressionEvent,
   nightlySpec,
   nightlyYieldsToWeekly,
@@ -16,7 +17,6 @@ import {
   renderRunMarkdown,
   renderRunNotice,
   type SQLiteEvalStore,
-  suitePass1FromSummaryJson,
   weeklySpec,
 } from '@ethosagent/wiring';
 
@@ -27,8 +27,6 @@ export interface EvalCronDeps {
   run: (spec: RunSpec) => Promise<RunSummary>;
   /** The eval store's `alerts(runId)`: what `analyzeRun` wrote for the run. */
   alerts: (runId: string) => AlertRow[];
-  /** A stored run's `summaryJson` (the alert's baseline run), for its pass@1. */
-  runSummaryJson: (runId: string) => string | undefined;
   /** Writes one `eval.regression` observability event (D16 (2)). */
   recordRegression: (event: EvalRegressionEvent) => void;
   /** A side effect failed but the run stands: log it. */
@@ -77,11 +75,12 @@ export async function runScheduledEval(
     alerts = deps.alerts(summary.runId);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    const notice = renderRunNotice(job, summary);
-    const unreadable = `${job}: alerts unreadable (${reason}) — see the full report: ${deps.reportRef(job)}`;
+    const unreadable =
+      `${job}: alerts unreadable (${bounded(reason)}) — ` +
+      `see the full report: ${deps.reportRef(job)}`;
     return {
       output: renderRunMarkdown(summary, [], reason),
-      delivery: [notice, unreadable].filter((t) => t !== null).join('\n\n'),
+      delivery: joinParts([renderRunNotice(job, summary), unreadable]),
     };
   }
   recordRegressions(alerts, deps);
@@ -109,7 +108,7 @@ function recordRegressions(alerts: readonly AlertRow[], deps: EvalCronDeps): voi
   }
 }
 
-/** U1–U3: the notice first (one line), then the alert message, else the opt-in clean summary. */
+/** U1–U3: the notice first, then the alert message, else the opt-in clean summary. */
 function channelText(
   job: string,
   config: EthosConfig,
@@ -117,39 +116,25 @@ function channelText(
   alerts: readonly AlertRow[],
   deps: EvalCronDeps,
 ): string {
-  const parts: string[] = [];
   const notice = renderRunNotice(job, summary);
-  if (notice !== null) parts.push(notice);
-  if (alerts.length > 0) {
-    parts.push(
-      renderAlertMessage({
-        job,
-        summary,
-        alerts,
-        baselinePass1: baselineScores(alerts, deps),
-        reportRef: deps.reportRef(job),
-      }),
-    );
+  const alert =
+    alerts.length > 0
+      ? renderAlertMessage({ job, summary, alerts, reportRef: deps.reportRef(job) })
+      : null;
+  if (notice === null && alert === null) {
+    return resolveEvalSuite(config).alert.onClean ? renderCleanSummary(job, summary) : '';
   }
-  if (parts.length === 0 && resolveEvalSuite(config).alert.onClean) {
-    parts.push(renderCleanSummary(job, summary));
-  }
-  return parts.join('\n\n');
+  return joinParts([notice, alert]);
 }
 
-/** Each alerted suite's pass@1 in its baseline run; an unreadable one is left out (`n/a`). */
-function baselineScores(alerts: readonly AlertRow[], deps: EvalCronDeps): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const alert of alerts) {
-    let summaryJson: string | undefined;
-    try {
-      summaryJson = deps.runSummaryJson(alert.baselineRunId);
-    } catch (err) {
-      deps.onError(`baseline run ${alert.baselineRunId} unreadable`, err);
-      continue;
-    }
-    const pass1 = suitePass1FromSummaryJson(summaryJson, alert.suiteId);
-    if (pass1 !== null) out.set(alert.suiteId, pass1);
-  }
-  return out;
+/** Longest error text quoted in a channel line; the full text is in the report. */
+const REASON_MAX_CHARS = 200;
+
+function bounded(text: string): string {
+  return text.length <= REASON_MAX_CHARS ? text : `${text.slice(0, REASON_MAX_CHARS - 1)}…`;
+}
+
+/** Each part is capped on its own; the joined text is capped again. */
+function joinParts(parts: ReadonlyArray<string | null>): string {
+  return capChannelText(parts.filter((p) => p !== null).join('\n\n'));
 }

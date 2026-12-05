@@ -323,8 +323,14 @@ async function runScheduledEvalJob(
       runEvalSuite(await wiringConfigFor(config), spec, {
         ethosVersion: buildVersionInfo().version,
       }),
-    alerts: (runId) => withEvalStore((store) => store.alerts(runId)),
-    runSummaryJson: (runId) => withEvalStore((store) => store.run(runId)?.summaryJson),
+    alerts: (runId) => {
+      const store = new SQLiteEvalStore(evalsDbPath(ethosDir()));
+      try {
+        return store.alerts(runId);
+      } finally {
+        store.close();
+      }
+    },
     // D16 (2), after `runEvalSuite` returned. Fail-open: `runScheduledEval`
     // catches a throw and logs it through `onError`.
     recordRegression: (event) => getEthosObservability().recordEvalRegression(event),
@@ -333,15 +339,6 @@ async function runScheduledEvalJob(
     reportRef: (job) => join(ethosCronDir(), 'output', job),
     now: () => new Date(),
   });
-
-  function withEvalStore<T>(read: (store: InstanceType<typeof SQLiteEvalStore>) => T): T {
-    const store = new SQLiteEvalStore(evalsDbPath(ethosDir()));
-    try {
-      return read(store);
-    } finally {
-      store.close();
-    }
-  }
 }
 
 /**
