@@ -1,6 +1,6 @@
 import type { EffectiveConfig } from '@ethosagent/config';
 import type { SandboxWorkloadKind } from '@ethosagent/types';
-import type { EvolutionConfigView } from '@ethosagent/web-contracts';
+import type { EvalSuiteConfigView, EvolutionConfigView } from '@ethosagent/web-contracts';
 import type {
   LogLevelValue,
   RetentionSubkey,
@@ -233,6 +233,8 @@ export interface ConfigGetResult {
   nightlyPass: { enabled: boolean; cron: string };
   /** `evolution.*` resolved with `EVOLUTION_DEFAULTS` (plan 05 F4). */
   evolution: EvolutionConfigView;
+  /** `evalSuite.*` resolved with `EVAL_SUITE_DEFAULTS` (plan 02 F6). */
+  evalSuite: EvalSuiteConfigView;
   weeklyDigest: { enabled: boolean; cron: string; recipients: string[] };
   modelCatalog: { enabled: boolean; url: string | null; ttlHours: number };
   logsRotation: { enabled: boolean; maxBytes: number | null; maxFiles: number | null };

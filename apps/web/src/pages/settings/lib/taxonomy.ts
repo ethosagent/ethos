@@ -150,6 +150,9 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       // Harness evolution: the search budget and held-out gate. Per-personality opt-in lives on the
       // personality editor's Learning tab, not here.
       section('evolution', 'Evolution'),
+      // The eval suite's scheduled runs, their budgets and where alerts go. Evals are scheduled jobs of
+      // a sort, but this is where scheduled passes live; the Background jobs pane is something else.
+      section('eval-suite', 'eval suite'),
     ],
   },
   {

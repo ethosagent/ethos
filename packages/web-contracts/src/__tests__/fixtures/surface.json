@@ -116,8 +116,11 @@
     "EMIT_CARD_PAYLOAD_SCHEMAS",
     "EVOLUTION_CONFIG_DEFAULTS",
     "EVOLUTION_REFUSAL_CODES",
+    "EvalAlertOriginSchema",
     "EvalRunInfoSchema",
     "EvalScorerSchema",
+    "EvalSuiteConfigPatchSchema",
+    "EvalSuiteConfigSchema",
     "EvolutionConfigPatchSchema",
     "EvolutionConfigSchema",
     "EvolutionDiffInputSchema",
@@ -624,8 +627,8 @@
       "namePersonality": "4810a2a6d80821dfa4de6ad1e24a498af01fa78e9e2c45c3e86008e45c400988"
     },
     "config": {
-      "get": "af1f3cfaf05266b548592b343df31848944e2dee47f7333d3f5095a988d362c1",
-      "update": "ce9641b434fce2c7f3c4566a045bf793f4f72e3870fe1b62309d48764e6ac89f"
+      "get": "c8df7429414d5033ab5fde3905b37413c542fc73a8cd61ff7c2b8dfe1697ebf7",
+      "update": "7f0bedd0a41c58f50de8a977b53d48e9ef87422d3cc109869569867ceb9c7dce"
     },
     "debug": {
       "chat": "e5425dec33917445ead78aca61fe1f98f67517b00e9987ccc15b3528f60fbfed"
@@ -1168,8 +1171,11 @@
     "DigestLatestSchema": "89d1a371afe8be9ce92ef6a1da81b67611217a450bf1c655fa716b0ab285f952",
     "DryRunSummaryEventSchema": "a209d5d550b311a22e0ba82581ad1729e71304ed869047a14cbbb9bc3659bcb2",
     "DryRunToolPlanSchema": "a827256b39ddf22aec70ccfe47fd0cf2ec733024cad3cadfd7265cafa1b2ea36",
+    "EvalAlertOriginSchema": "587a179a74a3d40788f2848e00483a488b48f0fd10a70b39e09fda1dba1ee07e",
     "EvalRunInfoSchema": "4c13da1d23370f61f34d68f0793d5533bd20ef40a16d7c39d057222f0a9129ef",
     "EvalScorerSchema": "dcd04faaf4f044c035ea4c0603b4d28ea4cd5c580e23b9c0df506f815a9f9dab",
+    "EvalSuiteConfigPatchSchema": "5030c80a16a2070cf9933df74fa6895b6cc1476cf8f42b42a49f9d6196cf8cdc",
+    "EvalSuiteConfigSchema": "c0881de3f12c5ec5dbc0832ff02933343886e4a6aa2de51e588d51b252ccd1de",
     "EvolutionConfigPatchSchema": "deb5fe52b68bd9d9d47bc7d1acf4980f10c59800ba82e607e7c3c8dd53592628",
     "EvolutionConfigSchema": "e6f1a92c2d80f188013270d03b6de7515746157805f1f73ae7bfe8eba402db52",
     "EvolutionDiffInputSchema": "2ff63c2e9270124056d492fd7c9d1c48362b861ff62f969adee5b60944fa6f21",

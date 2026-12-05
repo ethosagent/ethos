@@ -1,6 +1,6 @@
 import type { AdoptedModel, CatalogModelLookup } from '@ethosagent/config';
 import type { SandboxWorkloadKind, SecretsResolver } from '@ethosagent/types';
-import type { EvolutionConfigPatch } from '@ethosagent/web-contracts';
+import type { EvalSuiteConfigPatch, EvolutionConfigPatch } from '@ethosagent/web-contracts';
 import type { ConfigRepository } from '../../repositories/config.repository';
 import type {
   LogLevelValue,
@@ -259,6 +259,8 @@ export interface ConfigUpdateInput {
   nightlyPass?: { enabled?: boolean | null; cron?: string | null };
   /** `evolution.*` (plan 05 F4). Per-field merge; null clears one key. */
   evolution?: EvolutionConfigPatch;
+  /** `evalSuite.*` (plan 02 F6). Per-field merge; null clears one key; `alert.origin: null` clears the destination. */
+  evalSuite?: EvalSuiteConfigPatch;
   weeklyDigest?: { enabled?: boolean | null; cron?: string | null; recipients?: string[] | null };
   modelCatalog?: { enabled?: boolean | null; url?: string | null; ttlHours?: number | null };
   logsRotation?: { enabled?: boolean | null; maxBytes?: number | null; maxFiles?: number | null };

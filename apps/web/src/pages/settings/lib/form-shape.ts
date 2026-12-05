@@ -6,6 +6,7 @@
 // mint a second instance for these fields.
 
 import { type ConfigGetData, type ConfigUpdatePatch, strOrNull } from './config-types';
+import type { EvalSuiteFormValues } from './eval-suite-form';
 import type { EvolutionFormValues } from './evolution-form';
 import type { SandboxFormValues } from './sandbox';
 import type { VoiceTelephonyFormValues } from './voice-telephony';
@@ -171,6 +172,8 @@ export interface FormShape extends VoiceTelephonyFormValues {
   nightlyPass: { enabled: boolean; cron: string };
   /** `evolution.*` except `personalities` (the editor switch writes that); see `evolution-form.ts`. */
   evolution: EvolutionFormValues;
+  /** `evalSuite.*` (plan 02 F6), resolved by `config.get`; see `eval-suite-form.ts`. */
+  evalSuite: EvalSuiteFormValues;
   weeklyDigest: { enabled: boolean; cron: string; recipients: string[] };
   modelCatalog: { enabled: boolean; url: string; ttlHours: number | null };
   logsRotation: { enabled: boolean; maxBytes: number | null; maxFiles: number | null };

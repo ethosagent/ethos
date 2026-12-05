@@ -30,6 +30,7 @@ import {
   WEBHOOK_MODELLED_FIELDS,
 } from './config/constants';
 import { readDesktop, setDesktop } from './config/desktop';
+import { readEvalSuite, setEvalSuite } from './config/eval-suite';
 import { readEvolution, setEvolution } from './config/evolution';
 import {
   readExecutionDocker,
@@ -401,6 +402,7 @@ export class ConfigService {
         dir: passStr(p, 'backup.dir'),
       },
       evolution: readEvolution(p),
+      evalSuite: readEvalSuite(p),
       nightlyPass: {
         enabled: passBool(p, 'nightlyPass.enabled', false),
         cron: p['nightlyPass.cron'] || '0 3 * * *',
@@ -755,6 +757,7 @@ export class ConfigService {
       set('backup.dir', patch.backup.dir);
     }
     if (patch.evolution) setEvolution(set, setList, patch.evolution);
+    if (patch.evalSuite) setEvalSuite(set, setList, patch.evalSuite);
     if (patch.nightlyPass) {
       set('nightlyPass.enabled', patch.nightlyPass.enabled);
       set('nightlyPass.cron', patch.nightlyPass.cron);
