@@ -41,6 +41,7 @@ describe('GoalRunner.resumeApproved', () => {
     needsApproval: () => ({ outcome: 'park' }),
     autoLock: async () => false,
     approvedCheckDescriptions: () => [],
+    latestDraftRev: () => 0,
     captureBaseline: async () => {},
     verify: async () => ({
       score: 1,

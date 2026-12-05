@@ -116,11 +116,12 @@ describe('goal_create verifier_spec', () => {
     });
     const res = await make(deps).execute(
       { ...base, verifier_spec: SPEC, max_attempts: 1, max_cost_usd: 0.1 },
-      ctx,
+      { ...ctx, origin: 'telegram:1' } as ToolContext,
     );
     expect(res).toMatchObject({ ok: false, code: 'input_invalid' });
     expect(res.ok === false && res.error).toMatch(/small/);
-    expect(seen[0]).toMatchObject({ maxAttempts: 1, maxCostUsd: 0.1 });
+    // The channel origin reaches the skip check (N1): a fixed origin would let a `skipOrigins` channel save a spec.
+    expect(seen[0]).toMatchObject({ origin: 'telegram:1', maxAttempts: 1, maxCostUsd: 0.1 });
     expect(create).not.toHaveBeenCalled();
     expect(saveDraft).not.toHaveBeenCalled();
   });

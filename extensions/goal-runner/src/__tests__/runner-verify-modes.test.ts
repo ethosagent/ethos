@@ -30,6 +30,7 @@ describe('verifier mode and legacy goals', () => {
     needsApproval: () => ({ outcome: 'skip' }),
     autoLock: async () => false,
     approvedCheckDescriptions: () => [],
+    latestDraftRev: () => 0,
     captureBaseline: async () => {},
     verify: async () => {
       throw new Error('verify must not run for a goal with no lock');
@@ -266,6 +267,7 @@ describe('R14 off is inert', () => {
               needsApproval: () => ({ outcome: 'skip' as const }),
               autoLock: async () => false,
               approvedCheckDescriptions: () => [],
+              latestDraftRev: () => 0,
               captureBaseline: async () => {},
               verify: async () => {
                 throw new Error('verify must not run with no lock');

@@ -12,6 +12,10 @@
 //       pinned by "draftChecks never auto-locks: a strong T0 draft under autoApprove t0 still parks".
 //   - an operator's request overrides the size skips only ... `small`, `creator` and `origin` skips proceed; a skip with no
 //       reason (mode off, the finish-only kill switch, an unlisted personality) is `verifier_off`.
+//   - no proposal, no park ........................... a planning turn that saved no draft newer than the one before it (by
+//       `GoalVerifierPort.latestDraftRev`) restores the goal's prior status in ONE conditional write
+//       (`LeasedGoalStore.restoreAfterDrafting`) and answers `no_checks_proposed`; pinned by "draftChecks with no new
+//       proposal restores a ... goal instead of parking it" and resume-for-drafting.test.ts (restoreAfterDrafting).
 //   - approval continues where the goal left off .... `nextAttemptN` (`GoalRunner.baselineThenRun`); pinned by "approval after
 //       an upgrade continues at the next attempt, not attempt 1" and "... re-enters an interrupted attempt without a duplicate row".
 import type { Goal, GoalAttempt } from '@ethosagent/types';
@@ -28,8 +32,11 @@ export type DraftChecksRefusal =
   | 'locked'
   | 'verifier_off'
   | 'no_attempts_left'
-  | 'unavailable';
+  | 'unavailable'
+  /** The planning turn saved no new draft (U7): the goal is back in its prior status, not parked. */
+  | 'no_checks_proposed';
 
+/** `draftChecks` answers after the planning turn: `ok` when it ran (parked, or ended some other way), else why not. */
 export type DraftChecksResult = { ok: true } | { ok: false; reason: DraftChecksRefusal };
 
 /** The attempt a goal continues at: its latest attempt when that has no verdict (interrupted), else the next one; 1 when none ran. */
@@ -41,7 +48,10 @@ export function nextAttemptN(attempts: ReadonlyArray<Pick<GoalAttempt, 'n' | 've
 }
 
 export interface DraftPreflightDeps {
-  store: Pick<LeasedGoalStore, 'get' | 'getAttempts' | 'getLock' | 'resumeForDrafting'>;
+  store: Pick<
+    LeasedGoalStore,
+    'get' | 'getAttempts' | 'getLock' | 'resumeForDrafting' | 'restoreAfterDrafting'
+  >;
   verifier: GoalVerifierPort | undefined;
   /** False while shutting down or without a loop-bearing runner or a planning turn. */
   canRun: boolean;
@@ -54,7 +64,7 @@ export function preflightDraft(
 ):
   | { ok: true; goal: Goal; verifier: GoalVerifierPort; attemptCount: number }
   | { ok: false; reason: DraftChecksRefusal } {
-  if (!d.canRun || !d.verifier || !d.store.resumeForDrafting) {
+  if (!d.canRun || !d.verifier || !d.store.resumeForDrafting || !d.store.restoreAfterDrafting) {
     return { ok: false, reason: 'unavailable' };
   }
   const goal = d.store.get(goalId);

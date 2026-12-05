@@ -25,6 +25,7 @@ function port(
     needsApproval: () => decision,
     autoLock: async () => false,
     approvedCheckDescriptions: () => [],
+    latestDraftRev: () => 0,
     verify: async () => {
       throw new Error('verify is not part of C2');
     },

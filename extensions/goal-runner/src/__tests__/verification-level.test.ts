@@ -97,6 +97,7 @@ describe('GoalRunner — verification level stamp', () => {
     needsApproval: () => ({ outcome: 'skip', reason: 'small' }),
     autoLock: async () => false,
     approvedCheckDescriptions: () => [],
+    latestDraftRev: () => 0,
     captureBaseline: async () => {},
     verify: async () => {
       throw new Error('verify must not run for a goal with no lock');

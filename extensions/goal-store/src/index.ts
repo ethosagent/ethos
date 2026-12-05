@@ -467,6 +467,19 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
     return this.resumeFrom(goalId, owner, ['interrupted', 'needs_clarification'], true);
   }
 
+  /** End `owner`'s drafting run without parking: `status` (one drafting starts from) back and the lease dropped in ONE
+   *  conditional UPDATE, refused once cancelled or held by another run. Pinned by __tests__/resume-for-drafting.test.ts. */
+  restoreAfterDrafting(goalId: string, owner: string, status: GoalStatus): boolean {
+    if (status !== 'interrupted' && status !== 'needs_clarification') return false;
+    const result = this.db
+      .prepare(
+        `UPDATE goals SET status = ?, lease_owner = NULL, heartbeat_at = NULL
+         WHERE id = ? AND status != 'cancelled' AND lease_owner = ?`,
+      )
+      .run(status, goalId, owner);
+    return result.changes === 1;
+  }
+
   protected resumeFrom(
     goalId: string,
     owner: string,

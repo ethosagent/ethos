@@ -8,7 +8,8 @@ type Reason =
   | 'locked'
   | 'verifier_off'
   | 'no_attempts_left'
-  | 'unavailable';
+  | 'unavailable'
+  | 'no_checks_proposed';
 
 /** D13: only a goal that stopped (interrupted) or asked a question (needs_clarification), while the verifier is on. */
 export function canDraftChecks(goal: { status: string }, mode: Mode | null): boolean {
@@ -26,6 +27,8 @@ const REASON_TEXT: Record<Reason, string> = {
     'The verifier is off for this goal. Set goals.verifier.mode to optional or required.',
   no_attempts_left: 'No attempt is left to verify: the goal has used its attempts.',
   unavailable: 'Drafting checks is not available on this server right now.',
+  no_checks_proposed:
+    'The planning turn proposed no checks, so the goal went back to its previous status. Author the checks yourself, or try again.',
 };
 
 export function draftRefusalText(reason: Reason): string {
@@ -50,14 +53,17 @@ export function DraftChecksButton({ goal }: { goal: { id: string; status: string
         if (!out) return;
         if (out.ok) {
           notification.success({
-            message: 'Drafting checks',
+            message: 'Planning finished',
             description:
-              'A planning turn is drafting checks; the goal will wait for your approval.',
+              'If the planning turn drafted checks, the goal is waiting for your approval; otherwise see its status.',
             placement: 'topRight',
           });
         } else if (out.reason) {
           notification.warning({
-            message: 'Checks not drafted',
+            message:
+              out.reason === 'no_checks_proposed'
+                ? 'No checks were proposed'
+                : 'Checks not drafted',
             description: draftRefusalText(out.reason),
             placement: 'topRight',
           });

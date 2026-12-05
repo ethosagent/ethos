@@ -5,8 +5,10 @@
 // What this guarantees, and what enforces it (rule 12):
 //   - it never locks or approves ......... the runner parks the goal (`GoalRunner.draftChecks`, never `autoLock`); this
 //       file only prints; pinned by extensions/goal-runner __tests__/draft-checks.test.ts "never auto-locks".
-//   - it reports only checks drafted by THIS run ... the draft's `rev` is compared before and after; pinned by
-//       __tests__/goals-checks-draft-command.test.ts "checks draft does not report an older draft as just drafted".
+//   - it reports only checks drafted by THIS run ... `GoalRunner.draftChecks` answers `no_checks_proposed` (and restores the
+//       goal's prior status) when the planning turn saved no newer draft, so an `ok` that ended `awaiting_approval` always
+//       holds a fresh draft; pinned by extensions/goal-runner draft-checks.test.ts and by
+//       __tests__/goals-checks-draft-command.test.ts "checks draft with no new proposal does not show an older draft as just drafted".
 //   - a refusal is an exit code, not a crash ... `draftRefusal`; pinned by __tests__/goals-checks-draft-command.test.ts
 //       "checks draft exit codes" (wrong_status / locked / no_attempts_left exit 2; not_found and the NOT_CONFIGURED pair throw).
 import { EthosError, type Goal } from '@ethosagent/types';
@@ -22,7 +24,8 @@ export type DraftChecksOutcome =
         | 'locked'
         | 'verifier_off'
         | 'no_attempts_left'
-        | 'unavailable';
+        | 'unavailable'
+        | 'no_checks_proposed';
     };
 
 export interface DraftCliDeps {
@@ -65,8 +68,6 @@ export async function runChecksDraft(
   if (!d.run || !draftChecks) {
     throw notConfigured('Drafting checks is not available: this host composed no goal runner.');
   }
-  // A rejected agent draft can predate this run (a goal that earlier ran unverified): only a newer rev was drafted now.
-  const revBefore = d.store.latestDraft(goalId)?.rev ?? 0;
   const result = await draftChecks(goalId);
   if (!result.ok) {
     switch (result.reason) {
@@ -83,6 +84,8 @@ export async function runChecksDraft(
             ? 'The verifier is off for this goal (mode off, the finish-only kill switch, or an unlisted personality).'
             : 'Drafting checks is not available in this process (no planning turn, or it is shutting down).',
         );
+      case 'no_checks_proposed':
+        break;
       default:
         d.err(SENTENCE[result.reason]);
         return 2;
@@ -90,26 +93,31 @@ export async function runChecksDraft(
   }
   await d.run.whenIdle();
   const end: Goal | null = d.store.get(goalId);
-  const latest = end?.status === 'awaiting_approval' ? d.store.latestDraft(goalId) : null;
-  const draft = latest && latest.rev > revBefore ? latest : null;
+  const proposed = result.ok && end?.status === 'awaiting_approval';
+  const draft = proposed ? d.store.latestDraft(goalId) : null;
   if (json) {
     d.out(
       JSON.stringify({
-        ok: true,
+        ok: result.ok,
+        ...(result.ok ? {} : { reason: result.reason }),
         goal: { id: goalId, status: end?.status ?? null },
         draft: draft ? { rev: draft.rev, draftSha256: draft.draftSha256 } : null,
       }),
     );
-    return end?.status === 'awaiting_approval' ? 0 : 1;
+    return proposed ? 0 : 1;
   }
-  if (end?.status !== 'awaiting_approval') {
+  if (!result.ok) {
+    d.out(
+      `No checks were proposed: the planning turn saved no new draft, so ${goalId} is back to ${end?.status ?? 'its previous status'}. Author checks in the web UI, or resume it unverified.`,
+    );
+    return 1;
+  }
+  if (!draft) {
     d.out(`Planning ended ${end?.status ?? 'unknown'}.`);
     return 1;
   }
   d.out(
-    draft
-      ? `Checks drafted for ${goalId} (rev ${draft.rev}, sha ${draft.draftSha256.slice(0, 8)}). Review: ethos goals checks ${goalId}`
-      : 'No checks were drafted. Author them in the web UI or reject with --unverified.',
+    `Checks drafted for ${goalId} (rev ${draft.rev}, sha ${draft.draftSha256.slice(0, 8)}). Review: ethos goals checks ${goalId}`,
   );
   return 0;
 }

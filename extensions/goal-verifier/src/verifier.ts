@@ -154,6 +154,8 @@ export interface GoalVerifier {
   verify(i: GoalVerifierInput): Promise<GoalVerifierResult>;
   captureBaseline(goal: Goal): Promise<void>;
   approvedCheckDescriptions(goal: Goal): readonly string[];
+  /** The rev of the goal's latest saved draft, 0 when none. */
+  latestDraftRev(goalId: string): number;
 }
 
 export interface GoalVerifierDeps {
@@ -247,6 +249,8 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     if (evaluation.needs === 'auto') return { outcome: 'auto_approve', via: 'auto_t0' };
     return { outcome: 'park', tier: evaluation.tier };
   }
+
+  const latestDraftRev = (goalId: string): number => store.latestDraft(goalId)?.rev ?? 0;
 
   function approvedCheckDescriptions(goal: Goal): readonly string[] {
     const lock = store.getLock(goal.id);
@@ -564,5 +568,6 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     verify,
     captureBaseline: baselines.captureBaseline,
     approvedCheckDescriptions,
+    latestDraftRev,
   };
 }

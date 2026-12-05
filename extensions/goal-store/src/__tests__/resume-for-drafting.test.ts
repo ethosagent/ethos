@@ -60,3 +60,31 @@ describe('SQLiteGoalStore.resumeForDrafting', () => {
     expect(store.resumeGoal(goal.id, 'runner-a:1')).toBe(false);
   });
 });
+
+describe('SQLiteGoalStore.restoreAfterDrafting', () => {
+  it('restoreAfterDrafting puts the prior status back and drops the lease in one write (U7)', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    for (const prior of ['interrupted', 'needs_clarification'] as const) {
+      const goal = makeGoal(store);
+      store.updateStatus(goal.id, prior);
+      expect(store.resumeForDrafting(goal.id, 'runner-a:1')).toBe(true);
+      expect(store.restoreAfterDrafting(goal.id, 'runner-a:1', prior)).toBe(true);
+      expect(store.get(goal.id)?.status).toBe(prior);
+      expect(store.heartbeatGoal(goal.id, 'runner-a:1')).toBe(false);
+      expect(store.interruptStale(0)).toEqual([]);
+    }
+  });
+
+  it('restoreAfterDrafting refuses another run, a cancelled goal and a prior status drafting cannot start from', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.updateStatus(goal.id, 'interrupted');
+    store.resumeForDrafting(goal.id, 'runner-a:1');
+    expect(store.restoreAfterDrafting(goal.id, 'runner-b:1', 'interrupted')).toBe(false);
+    expect(store.restoreAfterDrafting(goal.id, 'runner-a:1', 'completed' as never)).toBe(false);
+    expect(store.get(goal.id)?.status).toBe('running');
+    store.updateStatus(goal.id, 'cancelled');
+    expect(store.restoreAfterDrafting(goal.id, 'runner-a:1', 'interrupted')).toBe(false);
+    expect(store.get(goal.id)?.status).toBe('cancelled');
+  });
+});

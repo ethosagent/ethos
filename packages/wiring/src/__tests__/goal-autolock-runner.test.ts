@@ -105,6 +105,7 @@ describe('GoalRunner -> GoalReviewService.autoLock through the port', () => {
         needsApproval: () => ({ outcome: 'auto_approve', via }),
         autoLock: (goal) => service.autoLock(goal.id),
         approvedCheckDescriptions: () => [],
+        latestDraftRev: () => 0,
         // The goal is locked now, so the runner verifies it through the port; this test is about the lock.
         verify: async () => ({
           score: 1,

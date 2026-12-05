@@ -42,6 +42,21 @@ describe('GoalsService.draftChecks', () => {
     expect(mainDraft).not.toHaveBeenCalled();
   });
 
+  it("draftChecks passes the executor's no_checks_proposed through unchanged (U7)", async () => {
+    const { store, goal } = setup();
+    const draftChecks = vi.fn(async () => ({
+      ok: false as const,
+      reason: 'no_checks_proposed' as const,
+    }));
+    const service = new GoalsService({
+      goals: { store, executor: { ...recordingExecutor({ canExecute: true }), draftChecks } },
+    });
+    expect(await service.draftChecks(goal.id)).toEqual({
+      ok: false,
+      reason: 'no_checks_proposed',
+    });
+  });
+
   it('draftChecks without the executor member answers ok:false unavailable', async () => {
     const { store, goal } = setup();
     const service = new GoalsService({
@@ -71,5 +86,17 @@ describe('goals.checks.draft route', () => {
       reason: 'locked',
     });
     expect(draftChecks).toHaveBeenCalledWith('g_7');
+  });
+
+  it('the handler accepts no_checks_proposed on the wire (U7)', async () => {
+    const draftChecks = vi.fn(async (_id: string) => ({
+      ok: false as const,
+      reason: 'no_checks_proposed' as const,
+    }));
+    const context = { goals: { draftChecks } } as unknown as RpcContext;
+    expect(await call(goalsRouter.checks.draft, { id: 'g_7' }, { context })).toEqual({
+      ok: false,
+      reason: 'no_checks_proposed',
+    });
   });
 });

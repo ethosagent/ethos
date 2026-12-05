@@ -20,6 +20,9 @@ async function waitFor(cond: () => boolean, what: string): Promise<void> {
   throw new Error(`timed out waiting for ${what}`);
 }
 
+/** The draft rev the fake verifier reports; the planning turn below raises it when it "proposes" checks (U7). */
+let draftRev = 0;
+
 function port(
   decision: GoalApprovalDecision,
   extra: Partial<GoalVerifierPort> = {},
@@ -27,6 +30,7 @@ function port(
   const captureBaseline = vi.fn(async (_goal: Goal) => {});
   return {
     needsApproval: () => decision,
+    latestDraftRev: () => draftRev,
     autoLock: async () => false,
     approvedCheckDescriptions: () => [],
     verify: async () => {
@@ -43,7 +47,11 @@ describe('GoalRunner.draftChecks', () => {
   let attempts: Array<{ sessionKey: string; firstMessage: string }>;
   let planCalls: string[];
 
+  let proposes: boolean;
+
   beforeEach(() => {
+    draftRev = 0;
+    proposes = true;
     store = new SQLiteGoalStore(':memory:');
     hooks = new DefaultHookRegistry();
     attempts = [];
@@ -92,6 +100,7 @@ describe('GoalRunner.draftChecks', () => {
       ...(verifier ? { verifier, verifierMode: 'optional' as const } : {}),
       runPlan: async function* (sessionKey): AsyncGenerator<AgentEvent> {
         planCalls.push(sessionKey);
+        if (proposes) draftRev += 1;
         yield { type: 'done', text: 'PLAN', turnCount: 1 };
       },
       runAttempt: async function* (sessionKey, firstMessage): AsyncGenerator<AgentEvent> {
@@ -126,6 +135,64 @@ describe('GoalRunner.draftChecks', () => {
     // The lease is released: the stale sweep leaves a parked goal alone.
     expect(store.interruptStale(0)).toEqual([]);
     expect(store.get(goal.id)?.resumeCount).toBe(1);
+  });
+
+  it.each(['interrupted', 'needs_clarification'] as const)(
+    'draftChecks with no new proposal restores a %s goal instead of parking it (U7)',
+    async (prior) => {
+      const fired: GoalAwaitingHumanPayload[] = [];
+      hooks.registerVoid('goal_awaiting_human', async (p) => {
+        fired.push(p);
+      });
+      proposes = false;
+      const goal = make(prior, { judged: 1 });
+      const parkGoal = vi.spyOn(store, 'parkGoal');
+      const restore = vi.spyOn(store, 'restoreAfterDrafting');
+      const r = runner(port({ outcome: 'park' }));
+
+      expect(await r.draftChecks(goal.id)).toEqual({ ok: false, reason: 'no_checks_proposed' });
+      await r.whenIdle();
+
+      expect(store.get(goal.id)?.status).toBe(prior);
+      expect(parkGoal).not.toHaveBeenCalled();
+      expect(restore).toHaveBeenCalledTimes(1);
+      expect(fired).toHaveLength(0);
+      expect(attempts).toHaveLength(0);
+      expect(planCalls).toHaveLength(1);
+      // The lease is dropped with the status, in the same write: nothing left for the stale sweep to interrupt.
+      expect(store.interruptStale(0)).toEqual([]);
+      expect(Reflect.get(r, 'activeRuns').size).toBe(0);
+    },
+  );
+
+  it('draftChecks with an older draft already present and no new proposal still restores the goal (U7)', async () => {
+    draftRev = 3;
+    proposes = false;
+    const goal = make('interrupted', { judged: 1 });
+    const r = runner(port({ outcome: 'park' }));
+    expect(await r.draftChecks(goal.id)).toEqual({ ok: false, reason: 'no_checks_proposed' });
+    expect(store.get(goal.id)?.status).toBe('interrupted');
+  });
+
+  it('draftChecks with a newer rev parks even when an older draft existed', async () => {
+    draftRev = 3;
+    const goal = make('interrupted', { judged: 1 });
+    const r = runner(port({ outcome: 'park' }));
+    expect(await r.draftChecks(goal.id)).toEqual({ ok: true });
+    expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+  });
+
+  it('a goal cancelled during the planning turn is not restored over its cancel (U7)', async () => {
+    proposes = false;
+    const goal = make('interrupted', { judged: 1 });
+    const r = runner(port({ outcome: 'park' }), {
+      runPlan: async function* (): AsyncGenerator<AgentEvent> {
+        r.cancel(goal.id);
+        yield { type: 'done', text: 'PLAN', turnCount: 1 };
+      },
+    });
+    await r.draftChecks(goal.id);
+    expect(store.get(goal.id)?.status).toBe('cancelled');
   });
 
   it('draftChecks parks a needs_clarification goal', async () => {
@@ -246,6 +313,7 @@ describe('approval after an upgrade', () => {
   let attempts: Array<{ sessionKey: string; firstMessage: string }>;
 
   beforeEach(() => {
+    draftRev = 0;
     store = new SQLiteGoalStore(':memory:');
     attempts = [];
   });
@@ -257,6 +325,7 @@ describe('approval after an upgrade', () => {
       verifier,
       verifierMode: 'optional',
       runPlan: async function* (): AsyncGenerator<AgentEvent> {
+        draftRev += 1;
         yield { type: 'done', text: 'PLAN', turnCount: 1 };
       },
       runAttempt: async function* (sessionKey, firstMessage): AsyncGenerator<AgentEvent> {

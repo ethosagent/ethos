@@ -512,6 +512,7 @@ const GoalChecksDraftOutput = z.object({
       'verifier_off',
       'no_attempts_left',
       'unavailable',
+      'no_checks_proposed',
     ])
     .optional(),
 });

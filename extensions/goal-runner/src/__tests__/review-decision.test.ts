@@ -58,6 +58,7 @@ describe('GoalRunner review decisions', () => {
     needsApproval: () => ({ outcome: 'skip' }),
     autoLock: async () => false,
     approvedCheckDescriptions: () => [],
+    latestDraftRev: () => 0,
     captureBaseline: async () => {},
     verify: async () => verdicts.shift() ?? converged,
   };

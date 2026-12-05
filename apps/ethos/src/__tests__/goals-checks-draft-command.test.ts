@@ -21,7 +21,6 @@ function setup(
   o: {
     result?: DraftResult;
     status?: string;
-    drafted?: boolean;
     attempts?: number;
     /** The draft already present before this run (its rev is 2, so a run that drafts nothing leaves it unchanged). */
     preexisting?: boolean;
@@ -36,7 +35,7 @@ function setup(
     const r = o.result ?? { ok: true };
     if (r.ok) {
       status = o.status ?? 'awaiting_approval';
-      if (!o.preexisting && o.drafted !== false) rev = 2;
+      rev = 2;
     }
     return r;
   });
@@ -107,22 +106,26 @@ describe('ethos goals checks draft', () => {
     });
   });
 
-  it('checks draft with no drafted checks says how to author or run unverified', async () => {
-    const { deps, lines } = setup({ drafted: false });
-    expect(await runGoalsCommand(['checks', 'draft', 'g_01'], deps)).toBe(0);
-    expect(lines.join('\n')).toContain(
-      'No checks were drafted. Author them in the web UI or reject with --unverified.',
-    );
+  it('checks draft with no new proposal reports it, exits 1 and says the goal is back where it was (U7)', async () => {
+    const { deps, lines } = setup({ result: { ok: false, reason: 'no_checks_proposed' } });
+    expect(await runGoalsCommand(['checks', 'draft', 'g_01'], deps)).toBe(1);
+    expect(lines.join('\n')).toContain('No checks were proposed');
+    expect(lines.join('\n')).toContain('interrupted');
+    expect(lines.join('\n')).not.toContain('Checks drafted for');
   });
 
-  it('checks draft does not report an older draft as just drafted', async () => {
-    const { deps, lines } = setup({ preexisting: true });
-    expect(await runGoalsCommand(['checks', 'draft', 'g_01'], deps)).toBe(0);
-    expect(lines.join('\n')).toContain('No checks were drafted.');
-    expect(lines.join('\n')).not.toContain('Checks drafted for');
-    const j = setup({ preexisting: true });
-    expect(await runGoalsCommand(['checks', 'draft', 'g_01', '--json'], j.deps)).toBe(0);
-    expect(JSON.parse(j.lines.join('')).draft).toBeNull();
+  it('checks draft with no new proposal does not show an older draft as just drafted, in text or JSON (U7)', async () => {
+    const t = setup({ result: { ok: false, reason: 'no_checks_proposed' }, preexisting: true });
+    expect(await runGoalsCommand(['checks', 'draft', 'g_01'], t.deps)).toBe(1);
+    expect(t.lines.join('\n')).not.toContain('Checks drafted for');
+    const j = setup({ result: { ok: false, reason: 'no_checks_proposed' }, preexisting: true });
+    expect(await runGoalsCommand(['checks', 'draft', 'g_01', '--json'], j.deps)).toBe(1);
+    expect(JSON.parse(j.lines.join(''))).toEqual({
+      ok: false,
+      reason: 'no_checks_proposed',
+      goal: { id: 'g_01', status: 'interrupted' },
+      draft: null,
+    });
   });
 
   it('checks draft ending in another status exits 1', async () => {

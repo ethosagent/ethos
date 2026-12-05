@@ -19,6 +19,7 @@ describe('GoalRunner.judgeAttempt with a locked goal', () => {
     needsApproval: () => ({ outcome: 'skip' }),
     autoLock: async () => false,
     approvedCheckDescriptions: () => [],
+    latestDraftRev: () => 0,
     captureBaseline: async () => {},
     verify: async (i) => {
       verifyCalls.push(i);

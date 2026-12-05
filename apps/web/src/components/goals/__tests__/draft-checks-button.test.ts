@@ -104,6 +104,23 @@ describe('DraftChecksButton', () => {
     expect(document.body.textContent).toContain(draftRefusalText('locked'));
   });
 
+  it('no_checks_proposed is reported as a warning that the goal kept its status, and ok is not claimed as parked (U7)', async () => {
+    draftCall.mockResolvedValue({ ok: false, reason: 'no_checks_proposed' });
+    render('interrupted');
+    await flush();
+    act(() => buttonWith('Draftchecks')?.click());
+    await flush();
+    const confirm = [...document.body.querySelectorAll('.ant-popover button')].find(
+      (b) => b.textContent?.includes('Draft') && !b.textContent.includes('checks'),
+    );
+    act(() => (confirm as HTMLButtonElement).click());
+    await flush();
+    expect(document.body.textContent).toContain('No checks were proposed');
+    expect(document.body.textContent).toContain(draftRefusalText('no_checks_proposed'));
+    expect(draftRefusalText('no_checks_proposed')).toMatch(/back to its previous status/);
+    expect(document.body.textContent).not.toContain('will wait for your approval');
+  });
+
   it('an RPC error is handled by the mutation, not left as an unhandled rejection', async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (e: unknown) => unhandled.push(e);
@@ -141,6 +158,7 @@ describe('DraftChecksButton', () => {
       'verifier_off',
       'no_attempts_left',
       'unavailable',
+      'no_checks_proposed',
     ] as const) {
       expect(draftRefusalText(r).length).toBeGreaterThan(20);
     }

@@ -89,6 +89,7 @@ describe('approval records, the host sweep resumes (P28)', () => {
         needsApproval: () => ({ outcome: 'park' }),
         autoLock: async () => false,
         approvedCheckDescriptions: () => [],
+        latestDraftRev: () => 0,
         verify: async () => ({
           score: 1,
           perCriterion: [],

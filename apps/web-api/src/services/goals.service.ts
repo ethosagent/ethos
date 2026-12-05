@@ -65,7 +65,8 @@ export type DraftChecksResultWire =
         | 'locked'
         | 'verifier_off'
         | 'no_attempts_left'
-        | 'unavailable';
+        | 'unavailable'
+        | 'no_checks_proposed';
     };
 
 /**

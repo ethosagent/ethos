@@ -44,6 +44,8 @@ export interface GoalVerifierPort {
    * that already has a lock: a restart that re-enters planning must not re-park an approved goal.
    */
   needsApproval(goal: Goal): GoalApprovalDecision;
+  /** The rev of the goal's latest saved draft, 0 when none: `draftChecks` compares it before and after the planning turn. */
+  latestDraftRev(goalId: string): number;
   /**
    * Lock the latest draft for an `auto_approve` decision, without a human step. False when it may not
    * (the draft changed, the rules no longer allow it); the runner then parks the goal for a person.
