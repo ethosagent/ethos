@@ -58,7 +58,7 @@ export interface PersonalitySnapshot {
 export interface ResolvedRunSpec {
   runId: string;
   runSeed: string;
-  trigger: 'cli' | 'nightly' | 'weekly' | 'api';
+  trigger: 'cli' | 'nightly' | 'weekly' | 'monthly' | 'api';
   budgetUsd: number;
   concurrency: number;
   plannedAttempts: number;

@@ -39,7 +39,7 @@ function tasks(n: number, failing: number): Record<string, AttemptOutcome[]> {
 
 function seedRun(opts: {
   runId: string;
-  trigger: 'cli' | 'nightly' | 'weekly' | 'api';
+  trigger: 'cli' | 'nightly' | 'weekly' | 'monthly' | 'api';
   startedAt: number;
   outcomes: Record<string, AttemptOutcome[]>;
   status?: 'valid' | 'invalid';
@@ -235,6 +235,17 @@ describe('latestScheduledRun and evalSuiteOverview', () => {
     seedRun({ runId: 'n1', trigger: 'nightly', startedAt: NOW - HOUR, outcomes: tasks(10, 2) });
     seedRun({ runId: 'adhoc', trigger: 'cli', startedAt: NOW, outcomes: tasks(10, 0) });
     expect(latestScheduledRun(store, SUITE)).toMatchObject({ runId: 'n1', pass1: 0.8 });
+  });
+
+  it('a monthly run is a scheduled run: it is the headline when newest (plan 02b D11)', () => {
+    seedRun({ runId: 'n1', trigger: 'nightly', startedAt: NOW - 2 * HOUR, outcomes: tasks(10, 2) });
+    seedRun({ runId: 'm1', trigger: 'monthly', startedAt: NOW - HOUR, outcomes: tasks(10, 5) });
+    expect(latestScheduledRun(store, SUITE)).toMatchObject({
+      runId: 'm1',
+      trigger: 'monthly',
+      pass1: 0.5,
+      alert: null,
+    });
   });
 
   it('lists every suite with its scheduled run and age; a suite with no run has null', () => {

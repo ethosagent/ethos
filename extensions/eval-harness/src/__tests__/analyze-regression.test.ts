@@ -106,8 +106,10 @@ describe('analyzeRun — regression alert (D11)', () => {
     expect(suite?.alert).toMatchObject({ severity: 'hard', baselineRunId: 'w1' });
   });
 
-  for (const trigger of ['cli', 'api'] as const) {
-    it(`an ad hoc ${trigger} run writes no alert, even at a ≥ 10-point drop (R17)`, () => {
+  // `monthly` is the public-suite schedule (plan 02b D11): ~50 instances at one
+  // attempt is too noisy to alert on, so it is scored and trended, never alerted.
+  for (const trigger of ['cli', 'api', 'monthly'] as const) {
+    it(`a ${trigger} run writes no alert, even at a ≥ 10-point drop (R17, 02b D11)`, () => {
       const store = new FakeStore();
       store.addRun('base', { startedAt: 1, suites: { [SUITE]: { tasks: tasks(10, 0) } } });
       store.addRun('adhoc', {

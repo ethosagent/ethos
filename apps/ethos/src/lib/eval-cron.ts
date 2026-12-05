@@ -1,15 +1,18 @@
-// The body of the `eval-nightly` / `eval-weekly` system tasks (plan 02 F2, F3).
+// The body of the `eval-nightly` / `eval-weekly` / `eval-public-swebench-verified`
+// system tasks (plan 02 F2, F3; plan 02b D11).
 // `buildSystemTaskHandlers` (../wiring.ts) binds the real collaborators; the
 // tests in `__tests__/eval-cron.test.ts` and `eval-cron-delivery.test.ts` bind
 // stubs.
 
 import { type EthosConfig, resolveEvalSuite } from '@ethosagent/config';
+import { EthosError } from '@ethosagent/types';
 import {
   alertChangedFields,
   capChannelText,
   type EvalRegressionEvent,
   nightlySpec,
   nightlyYieldsToWeekly,
+  publicMonthlySpec,
   type RunSpec,
   type RunSummary,
   renderAlertMessage,
@@ -45,6 +48,13 @@ export interface ScheduledEvalResult {
   delivery: string;
 }
 
+/** The system job (and cron output directory) of each scheduled kind. */
+const JOB_IDS = {
+  nightly: 'eval-nightly',
+  weekly: 'eval-weekly',
+  monthly: 'eval-public-swebench-verified',
+} as const;
+
 /**
  * Run one scheduled eval. The output is the markdown report
  * (`renderRunMarkdown`); the delivery is the short channel text (U1–U3):
@@ -53,9 +63,14 @@ export interface ScheduledEvalResult {
  * and nothing otherwise. The nightly run yields to the weekly run on the
  * weekly day (R22, `nightlyYieldsToWeekly`) and delivers nothing. A failed run
  * throws: the cron tick logs it and stamps `lastError`.
+ *
+ * The `monthly` public run never reads or delivers an alert (plan 02b D11;
+ * `analyzeRun` writes none for it, pinned by `analyze-regression.test.ts`). A
+ * refused pre-flight (`INVALID_INPUT` from `runEvalSuite`) is delivered as a
+ * notice instead of thrown, so the operator hears of it (`eval-cron.test.ts`).
  */
 export async function runScheduledEval(
-  kind: 'nightly' | 'weekly',
+  kind: 'nightly' | 'weekly' | 'monthly',
   config: EthosConfig,
   deps: EvalCronDeps,
 ): Promise<ScheduledEvalResult> {
@@ -66,9 +81,31 @@ export async function runScheduledEval(
       delivery: '',
     };
   }
-  const job = `eval-${kind}`;
-  const spec = kind === 'nightly' ? nightlySpec(config, today) : weeklySpec(config);
-  const summary = await deps.run(spec);
+  const job = JOB_IDS[kind];
+  const spec =
+    kind === 'nightly'
+      ? nightlySpec(config, today)
+      : kind === 'weekly'
+        ? weeklySpec(config)
+        : publicMonthlySpec(config);
+  let summary: RunSummary;
+  try {
+    summary = await deps.run(spec);
+  } catch (err) {
+    if (kind === 'monthly' && err instanceof EthosError && err.code === 'INVALID_INPUT') {
+      const refused = capChannelText(
+        `${job} refused: ${bounded(err.cause)}. ${bounded(err.action)}`,
+      );
+      return { output: `${refused}\n`, delivery: refused };
+    }
+    throw err;
+  }
+  if (kind === 'monthly') {
+    return {
+      output: renderRunMarkdown(summary, []),
+      delivery: channelText(job, config, summary, [], deps),
+    };
+  }
   // The run is finished and paid for: an unreadable alert row must not lose its report.
   let alerts: AlertRow[];
   try {

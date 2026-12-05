@@ -4,7 +4,7 @@
 // input in, a spec out. Pinned by `__tests__/eval-schedule.test.ts`.
 
 import { type EthosConfig, resolveEvalSuite } from '@ethosagent/config';
-import { nightlySeed, type RunSpec } from '@ethosagent/eval-harness';
+import { nightlySeed, type RunSpec, SWEBENCH_VERIFIED } from '@ethosagent/eval-harness';
 import { EthosError } from '@ethosagent/types';
 import { isPublicSuiteId } from './eval-public-suites';
 
@@ -52,6 +52,33 @@ export function weeklySpec(config: Pick<EthosConfig, 'evalSuite'>): RunSpec {
     budgetUsd: s.weekly.budgetUsd,
     concurrency: s.maxConcurrency,
     trigger: 'weekly',
+  };
+}
+
+/** The fixed draw seed of the monthly public run: the same instances every month, so months compare. */
+export const PUBLIC_MONTHLY_SEED = 'swebench-verified-monthly-v1';
+
+/** The concurrency ceiling of a monthly public run (each attempt grades in a Docker container). */
+const PUBLIC_MONTHLY_CONCURRENCY = 4;
+
+/**
+ * The monthly SWE-bench Verified run (plan 02b D11): one attempt, the fixed
+ * sample (`sample: 0` means every imported instance, so no sample), the public
+ * budget, `monthly` trigger. Pure; pinned by `__tests__/eval-schedule.test.ts`.
+ */
+export function publicMonthlySpec(config: Pick<EthosConfig, 'evalSuite'>): RunSpec {
+  const s = resolveEvalSuite(config);
+  const swe = s.public.swebenchVerified;
+  return {
+    suites: [SWEBENCH_VERIFIED.suiteId],
+    split: 'all',
+    attempts: 1,
+    ...(swe.sample > 0
+      ? { sample: { perPersonality: swe.sample, seed: PUBLIC_MONTHLY_SEED } }
+      : {}),
+    budgetUsd: swe.budgetUsd,
+    concurrency: Math.min(PUBLIC_MONTHLY_CONCURRENCY, s.maxConcurrency),
+    trigger: 'monthly',
   };
 }
 

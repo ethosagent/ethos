@@ -370,6 +370,7 @@
                                     "cli",
                                     "nightly",
                                     "weekly",
+                                    "monthly",
                                     "api"
                                   ],
                                   "type": "string"
@@ -824,6 +825,7 @@
                     "cli",
                     "nightly",
                     "weekly",
+                    "monthly",
                     "api"
                   ],
                   "type": "string"
@@ -970,6 +972,7 @@
                           "cli",
                           "nightly",
                           "weekly",
+                          "monthly",
                           "api"
                         ],
                         "type": "string"
@@ -1517,6 +1520,7 @@
                                     "cli",
                                     "nightly",
                                     "weekly",
+                                    "monthly",
                                     "api"
                                   ],
                                   "type": "string"
@@ -2015,6 +2019,7 @@
                                     "cli",
                                     "nightly",
                                     "weekly",
+                                    "monthly",
                                     "api"
                                   ],
                                   "type": "string"
@@ -3020,6 +3025,7 @@
                   "cli",
                   "nightly",
                   "weekly",
+                  "monthly",
                   "api"
                 ],
                 "type": "string"

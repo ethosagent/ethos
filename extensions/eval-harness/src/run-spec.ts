@@ -14,7 +14,7 @@ export interface RunSpec {
   concurrency: number;
   modelOverride?: string;
   tierOverride?: 'fast' | 'deep';
-  trigger: 'cli' | 'nightly' | 'weekly' | 'api';
+  trigger: 'cli' | 'nightly' | 'weekly' | 'monthly' | 'api';
 }
 
 export interface RunSummary {

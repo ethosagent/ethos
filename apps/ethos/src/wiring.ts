@@ -41,6 +41,7 @@ import {
 } from '@ethosagent/wiring';
 import { cliToolsetsRefusal } from './cli-overrides';
 import { setObservabilityService } from './error-log';
+import { evalSystemTaskHandlers } from './lib/eval-cron-job';
 import { rememberLoopGoals } from './lib/goal-review-registry';
 import { logger } from './logger';
 import { getProcessPluginHostPool, resolvePluginHostChildEntry } from './plugin-host-pool';
@@ -253,18 +254,8 @@ export function buildSystemTaskHandlers(config: EthosConfig): Record<string, Sys
       await runDigestOnce(config, { email: !!config.weeklyDigest?.recipients?.length });
       return { output: 'Weekly digest completed' };
     },
-    // Scheduled eval runs (plan 02 F2, F3). The output is the run's markdown
-    // report, persisted to `cron/output/eval-*/<ts>.md`; `delivery` is the
-    // short channel text sent to `evalSuite.alert.origin` (R23). Under
-    // `ethos serve` there is no delivery: serve runs no channel adapters and
-    // its scheduler gets no `deliver`, so the output file is all there is
-    // (documented in docs/content/using/reference/config-yaml/eval-suite.md). The
-    // fingerprint carries this build's version (`buildVersionInfo`); there is
-    // no git sha source in this app, so `gitSha` stays unset.
-    'eval-nightly': async () =>
-      (await import('./lib/eval-cron-job')).runScheduledEvalJob('nightly', config),
-    'eval-weekly': async () =>
-      (await import('./lib/eval-cron-job')).runScheduledEvalJob('weekly', config),
+    // Scheduled eval runs (plan 02 F2, F3; plan 02b D11): lib/eval-cron-job.ts.
+    ...evalSystemTaskHandlers(config),
     'skill-evolver': async () => {
       const { runEvolve } = await import('./commands/evolve');
       await runEvolve(['run', '--quiet'], config);

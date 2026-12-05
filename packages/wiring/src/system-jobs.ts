@@ -159,6 +159,16 @@ export function systemJobSpecs(config: EthosConfig, surface: SystemJobSurface): 
       enabled: evalSuite.weekly.enabled,
       origin: evalSuite.alert.origin,
     },
+    // Monthly public SWE-bench run (plan 02b D11). Never alerts; the origin gets
+    // only an invalid-run notice or the `alert.onClean` summary.
+    {
+      id: 'eval-public-swebench-verified',
+      name: 'Eval Public Swebench Verified',
+      schedule: evalSuite.public.swebenchVerified.cron,
+      systemTask: 'eval-public-swebench-verified',
+      enabled: evalSuite.public.swebenchVerified.enabled,
+      origin: evalSuite.alert.origin,
+    },
     // Omitted entirely on `serve` — NOT listed disabled. See `SystemJobSurface`.
     ...(surface === 'serve'
       ? []

@@ -54,6 +54,8 @@ export {
   adHocSuiteSpec,
   nightlySpec,
   nightlyYieldsToWeekly,
+  PUBLIC_MONTHLY_SEED,
+  publicMonthlySpec,
   weeklySpec,
 } from './eval-schedule';
 export {

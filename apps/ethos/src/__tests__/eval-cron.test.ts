@@ -1,4 +1,5 @@
 import type { EthosConfig } from '@ethosagent/config';
+import { EthosError } from '@ethosagent/types';
 import {
   ALERT_MESSAGE_MAX_CHARS,
   type EvalRegressionEvent,
@@ -288,5 +289,95 @@ describe('runScheduledEval', () => {
     deps.run = async () => ({ ...SUMMARY, status: 'invalid', infraErrorRate: 0.12 });
     const out = await runScheduledEval('weekly', makeConfig(), deps);
     expect(out.delivery).toBe('eval-weekly invalid: infra errors 12.0% — check Docker');
+  });
+});
+
+// The monthly public SWE-bench run (plan 02b D11): no alert is ever read,
+// recorded or delivered. The channel gets an invalid-run notice, a refused
+// pre-flight, or (with `alert.onClean`) the clean summary, and nothing else.
+describe('runScheduledEval — monthly (plan 02b D11)', () => {
+  const JOB = 'eval-public-swebench-verified';
+
+  it('runs publicMonthlySpec and never reads, records or delivers an alert', async () => {
+    const deps = stubDeps(MONDAY); // `alerts` would return ALERT if it were read
+    const out = await runScheduledEval('monthly', makeConfig(), deps);
+    expect(deps.specs).toHaveLength(1);
+    expect(deps.specs[0]).toMatchObject({
+      suites: ['swebench-verified'],
+      trigger: 'monthly',
+      attempts: 1,
+      sample: { perPersonality: 50, seed: 'swebench-verified-monthly-v1' },
+    });
+    expect(deps.alertReads).toEqual([]);
+    expect(deps.events).toEqual([]);
+    expect(out.output).toBe(renderRunMarkdown(SUMMARY, []));
+    expect(out.delivery).toBe('');
+  });
+
+  it('runs on the Sunday the weekly run owns: only the nightly yields', async () => {
+    const deps = stubDeps(SUNDAY);
+    await runScheduledEval(
+      'monthly',
+      makeConfig({ evalSuite: { weekly: { enabled: true } } }),
+      deps,
+    );
+    expect(deps.specs.map((x) => x.trigger)).toEqual(['monthly']);
+  });
+
+  it('an invalid run delivers the notice, named for the monthly job', async () => {
+    const deps = stubDeps(MONDAY);
+    deps.run = async () => ({ ...SUMMARY, status: 'invalid', infraErrorRate: 0.12 });
+    const out = await runScheduledEval('monthly', makeConfig(), deps);
+    expect(out.delivery).toBe(`${JOB} invalid: infra errors 12.0% — check Docker`);
+    expect(deps.alertReads).toEqual([]);
+  });
+
+  it('a clean run delivers the summary only with alert.onClean', async () => {
+    const off = await runScheduledEval('monthly', makeConfig(), stubDeps(MONDAY));
+    expect(off.delivery).toBe('');
+    const on = await runScheduledEval(
+      'monthly',
+      makeConfig({ evalSuite: { alert: { onClean: true } } }),
+      stubDeps(MONDAY),
+    );
+    expect(on.delivery).toMatch(new RegExp(`^${JOB} clean \\(run run-7\\)`));
+  });
+
+  // A refused pre-flight (allowDockerSocket false, Linux, a placeholder harness
+  // image) is an INVALID_INPUT from `runEvalSuite`. A thrown error would only
+  // reach the cron tick's log and `lastError`; the monthly job turns it into a
+  // delivered notice and a persisted report, so the operator is told.
+  it('a refused pre-flight becomes a delivered notice, not a thrown error', async () => {
+    const deps = stubDeps(MONDAY);
+    deps.run = async () => {
+      throw new EthosError({
+        code: 'INVALID_INPUT',
+        cause: 'SWE-bench grading mounts the Docker socket',
+        action: 'Set evalSuite.public.swebenchVerified.allowDockerSocket: true in config.yaml.',
+      });
+    };
+    const out = await runScheduledEval('monthly', makeConfig(), deps);
+    expect(out.delivery).toBe(
+      `${JOB} refused: SWE-bench grading mounts the Docker socket. ` +
+        'Set evalSuite.public.swebenchVerified.allowDockerSocket: true in config.yaml.',
+    );
+    expect(out.output).toContain(out.delivery);
+    expect(deps.alertReads).toEqual([]);
+  });
+
+  it('any other failure of the monthly run still throws for the cron tick to log', async () => {
+    const deps = stubDeps(MONDAY);
+    deps.run = async () => {
+      throw new Error('disk full');
+    };
+    await expect(runScheduledEval('monthly', makeConfig(), deps)).rejects.toThrow('disk full');
+  });
+
+  it('a nightly refusal is unchanged: it throws', async () => {
+    const deps = stubDeps(MONDAY);
+    deps.run = async () => {
+      throw new EthosError({ code: 'INVALID_INPUT', cause: 'x', action: 'y' });
+    };
+    await expect(runScheduledEval('nightly', makeConfig(), deps)).rejects.toThrow();
   });
 });

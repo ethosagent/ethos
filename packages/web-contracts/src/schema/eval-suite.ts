@@ -148,7 +148,7 @@ export type EvalSuiteConfigPatch = z.infer<typeof EvalSuiteConfigPatchSchema>;
 // ---------------------------------------------------------------------------
 
 const Ci95 = z.tuple([z.number(), z.number()]);
-const EvalTriggerSchema = z.enum(['cli', 'nightly', 'weekly', 'api']);
+const EvalTriggerSchema = z.enum(['cli', 'nightly', 'weekly', 'monthly', 'api']);
 const EvalRunStatusSchema = z.enum(['running', 'completed', 'budget_stopped', 'invalid', 'failed']);
 
 /** A D11 regression alert (`eval_alerts`). `delta` is run − baseline; `changed` names D13 fields. */

@@ -1,11 +1,16 @@
 import type Database from '@ethosagent/sqlite';
 
-export const EVAL_STORE_SCHEMA_VERSION = 1;
+export const EVAL_STORE_SCHEMA_VERSION = 2;
 
-export const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS eval_runs (
+/**
+ * `eval_runs` DDL. One source for the baseline and for migration 2's rebuild, so
+ * a fresh db and a migrated db carry the same CHECKs (pinned by
+ * `__tests__/migration-v2.test.ts`).
+ */
+function evalRunsDdl(table: string, ifNotExists: string): string {
+  return `CREATE TABLE ${ifNotExists}${table} (
     run_id TEXT PRIMARY KEY,
-    trigger TEXT NOT NULL CHECK (trigger IN ('cli','nightly','weekly','api')),
+    trigger TEXT NOT NULL CHECK (trigger IN ('cli','nightly','weekly','monthly','api')),
     status TEXT NOT NULL CHECK (status IN ('running','completed','budget_stopped','invalid','failed')),
     spec_json TEXT NOT NULL,
     fingerprint_json TEXT NOT NULL,
@@ -17,7 +22,11 @@ export const SCHEMA = `
     started_at INTEGER NOT NULL,
     finished_at INTEGER,
     summary_json TEXT
-  ) STRICT;
+  ) STRICT;`;
+}
+
+export const SCHEMA = `
+  ${evalRunsDdl('eval_runs', 'IF NOT EXISTS ')}
 
   CREATE TABLE IF NOT EXISTS eval_attempts (
     attempt_id TEXT PRIMARY KEY,
@@ -67,4 +76,28 @@ export const SCHEMA = `
   ) STRICT;
 `;
 
-export const EVAL_STORE_MIGRATIONS: Record<number, (db: Database.Database) => void> = {};
+/**
+ * Migration 2 (plan 02b O10): `eval_runs.trigger` gains `monthly`. SQLite cannot
+ * alter a CHECK, so the table is rebuilt. The migration harness runs this inside
+ * one transaction (packages/sqlite `migrate`). `defer_foreign_keys` postpones
+ * the check on `eval_attempts.run_id` to COMMIT. The rows go to a temp table
+ * first and are re-inserted into the recreated `eval_runs`: the re-insert is what
+ * clears the violations the DROP's implicit DELETE counted (a DROP then RENAME
+ * would leave them standing). A rename of the old table is not used, because it
+ * would rewrite the child FK to point at the old name. Pinned by
+ * `__tests__/migration-v2.test.ts` (rows intact, `foreign_key_check` empty).
+ */
+function migrateToV2(db: Database.Database): void {
+  db.pragma('defer_foreign_keys = ON');
+  db.exec(`
+    CREATE TEMP TABLE eval_runs_old AS SELECT * FROM eval_runs;
+    DROP TABLE eval_runs;
+    ${evalRunsDdl('eval_runs', '')}
+    INSERT INTO eval_runs SELECT * FROM eval_runs_old;
+    DROP TABLE eval_runs_old;
+  `);
+}
+
+export const EVAL_STORE_MIGRATIONS: Record<number, (db: Database.Database) => void> = {
+  2: migrateToV2,
+};

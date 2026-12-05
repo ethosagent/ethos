@@ -98,7 +98,7 @@ describe('systemJobSpecs — eval suite (plan 02 F2)', () => {
   // REMOVED by `seedAllSystemJobs`, so omitting it on one surface would leave a
   // job another surface seeded, and listing it disabled there would delete it.
   it.each(['serve', 'gateway', 'boot'] as const)(
-    'lists eval-nightly and eval-weekly, disabled by default, on %s',
+    'lists the eval jobs (nightly, weekly, monthly SWE-bench), disabled by default, on %s',
     (surface) => {
       expect(evalSpecs(makeConfig(), surface)).toEqual([
         {
@@ -114,6 +114,14 @@ describe('systemJobSpecs — eval suite (plan 02 F2)', () => {
           name: 'Eval Weekly',
           schedule: '0 2 * * 0',
           systemTask: 'eval-weekly',
+          enabled: false,
+          origin: null,
+        },
+        {
+          id: 'eval-public-swebench-verified',
+          name: 'Eval Public Swebench Verified',
+          schedule: '0 4 1 * *',
+          systemTask: 'eval-public-swebench-verified',
           enabled: false,
           origin: null,
         },
@@ -133,6 +141,7 @@ describe('systemJobSpecs — eval suite (plan 02 F2)', () => {
       expect(evalSpecs(config, surface).map((s) => [s.id, s.schedule, s.enabled])).toEqual([
         ['eval-nightly', '15 1 * * *', true],
         ['eval-weekly', '0 4 * * 6', true],
+        ['eval-public-swebench-verified', '0 4 1 * *', false],
       ]);
     },
   );
@@ -142,7 +151,7 @@ describe('systemJobSpecs — eval suite (plan 02 F2)', () => {
     const origin = { platform: 'telegram', chatId: '42', botKey: 'ops' };
     const config = makeConfig({ evalSuite: { alert: { origin } } });
     const specs = systemJobSpecs(config, 'gateway');
-    expect(evalSpecs(config, 'gateway').map((s) => s.origin)).toEqual([origin, origin]);
+    expect(evalSpecs(config, 'gateway').map((s) => s.origin)).toEqual([origin, origin, origin]);
     for (const spec of specs.filter((s) => !s.id.startsWith('eval-'))) {
       expect(spec).not.toHaveProperty('origin');
     }
@@ -172,8 +181,24 @@ describe('systemJobSpecs — eval suite (plan 02 F2)', () => {
     expect(evalSpecs(config, 'serve').map((s) => [s.id, s.enabled])).toEqual([
       ['eval-nightly', false],
       ['eval-weekly', true],
+      ['eval-public-swebench-verified', false],
     ]);
   });
+
+  it.each(['serve', 'gateway', 'boot'] as const)(
+    'takes the monthly SWE-bench schedule and enabled from evalSuite.public on %s',
+    (surface) => {
+      const config = makeConfig({
+        evalSuite: { public: { swebenchVerified: { enabled: true, cron: '30 5 2 * *' } } },
+      });
+      const job = evalSpecs(config, surface).find((s) => s.id === 'eval-public-swebench-verified');
+      expect(job).toMatchObject({
+        schedule: '30 5 2 * *',
+        systemTask: 'eval-public-swebench-verified',
+        enabled: true,
+      });
+    },
+  );
 });
 
 describe('seedAllSystemJobs', () => {
@@ -192,6 +217,7 @@ describe('seedAllSystemJobs', () => {
 
     const outcomes = await seedAllSystemJobs(s, config, 'serve');
     expect(outcomes.map((o) => o.action)).toEqual([
+      'unchanged',
       'unchanged',
       'unchanged',
       'unchanged',
@@ -265,7 +291,11 @@ describe('seedAllSystemJobs', () => {
       nightlyPass: { enabled: true },
       weeklyDigest: { enabled: true },
       evolverCronEnabled: true,
-      evalSuite: { nightly: { enabled: true }, weekly: { enabled: true } },
+      evalSuite: {
+        nightly: { enabled: true },
+        weekly: { enabled: true },
+        public: { swebenchVerified: { enabled: true } },
+      },
     });
     // Exactly what serve/gateway/boot wrote before `seedAllSystemJobs` existed:
     // `seedSystemJob`, whose id is `slugify(name)`.
@@ -277,10 +307,11 @@ describe('seedAllSystemJobs', () => {
       });
     }
     const before = await jobIds(s);
-    expect(before.length).toBe(8);
+    expect(before.length).toBe(9);
 
     const outcomes = await seedAllSystemJobs(s, config, 'serve');
     expect(outcomes.map((o) => o.action)).toEqual([
+      'unchanged',
       'unchanged',
       'unchanged',
       'unchanged',

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { EthosConfig } from '@ethosagent/config';
 import { type CronJob, CronScheduler } from '@ethosagent/cron';
 import { FsStorage } from '@ethosagent/storage-fs';
+import { EthosError } from '@ethosagent/types';
 import { type RunSummary, renderRunMarkdown, seedAllSystemJobs } from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildChannelSpeakers } from '../commands/gateway-voice';
@@ -63,11 +64,13 @@ async function setup(
     alerts?: (typeof ALERT)[];
     /** The real delivery path instead of the recording one. */
     deliver?: (job: CronJob, text: string) => Promise<void>;
+    /** Replaces the stubbed run (say, with a pre-flight refusal). */
+    run?: EvalCronDeps['run'];
   },
 ): Promise<{ s: CronScheduler; sent: string[] }> {
   const sent: string[] = [];
   const deps: EvalCronDeps = {
-    run: async () => opts.summary ?? SUMMARY,
+    run: opts.run ?? (async () => opts.summary ?? SUMMARY),
     alerts: () => opts.alerts ?? [],
     now: () => opts.today,
     recordRegression: () => {},
@@ -93,6 +96,7 @@ async function setup(
     systemTasks: {
       'eval-nightly': () => runScheduledEval('nightly', cfg, deps),
       'eval-weekly': () => runScheduledEval('weekly', cfg, deps),
+      'eval-public-swebench-verified': () => runScheduledEval('monthly', cfg, deps),
     },
   });
   await seedAllSystemJobs(s, cfg, 'serve');
@@ -191,5 +195,34 @@ describe('eval cron channel delivery (F3)', () => {
     await s.runJobNow('eval-weekly');
     expect(sent).toEqual([]);
     expect(await persisted('eval-weekly')).toContain('SOFT');
+  });
+});
+
+describe('monthly SWE-bench job delivery (plan 02b D11)', () => {
+  const MONTHLY = { public: { swebenchVerified: { enabled: true } }, alert: { origin: ORIGIN } };
+
+  it('a clean run with an alert row on file delivers nothing', async () => {
+    const { s, sent } = await setup(config(MONTHLY), { today: MONDAY, alerts: [ALERT] });
+    await s.runJobNow('eval-public-swebench-verified');
+    expect(sent).toEqual([]);
+    expect(await persisted('eval-public-swebench-verified')).toContain('No regression alert.');
+  });
+
+  it('a refused pre-flight is delivered and persisted, and the job records no failure', async () => {
+    const { s, sent } = await setup(config(MONTHLY), {
+      today: MONDAY,
+      run: async () => {
+        throw new EthosError({
+          code: 'INVALID_INPUT',
+          cause: 'SWE-bench grading mounts the Docker socket',
+          action: 'Set evalSuite.public.swebenchVerified.allowDockerSocket: true.',
+        });
+      },
+    });
+    await s.runJobNow('eval-public-swebench-verified');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/^eval-public-swebench-verified refused: SWE-bench grading/);
+    expect(await persisted('eval-public-swebench-verified')).toContain('refused');
+    expect((await s.getJob('eval-public-swebench-verified'))?.lastError).toBeUndefined();
   });
 });

@@ -8,6 +8,8 @@ import {
   adHocSuiteSpec,
   nightlySpec,
   nightlyYieldsToWeekly,
+  PUBLIC_MONTHLY_SEED,
+  publicMonthlySpec,
   weeklySpec,
 } from '../eval-schedule';
 
@@ -71,6 +73,49 @@ describe('public suites stay out of the scheduled runs (plan 02b D5)', () => {
   it('the nightly and weekly specs drop public suite ids', () => {
     expect(nightlySpec(cfg, MONDAY).suites).toEqual(['engineer', 'reviewer']);
     expect(weeklySpec(cfg).suites).toEqual(['engineer', 'reviewer']);
+  });
+});
+
+describe('publicMonthlySpec (plan 02b D11)', () => {
+  it('builds the monthly SWE-bench run from the defaults', () => {
+    expect(publicMonthlySpec(makeConfig())).toEqual({
+      suites: ['swebench-verified'],
+      split: 'all',
+      attempts: 1,
+      sample: { perPersonality: 50, seed: 'swebench-verified-monthly-v1' },
+      budgetUsd: 60,
+      concurrency: 4,
+      trigger: 'monthly',
+    });
+    expect(PUBLIC_MONTHLY_SEED).toBe('swebench-verified-monthly-v1');
+  });
+
+  it('draws the same seed whatever the date, so months are comparable', () => {
+    expect(publicMonthlySpec(makeConfig()).sample?.seed).toBe(PUBLIC_MONTHLY_SEED);
+  });
+
+  it('takes the sample size and budget from evalSuite.public.swebenchVerified', () => {
+    const spec = publicMonthlySpec(
+      makeConfig({
+        evalSuite: { public: { swebenchVerified: { sample: 12, budgetUsd: 7.5 } } },
+      }),
+    );
+    expect(spec.sample?.perPersonality).toBe(12);
+    expect(spec.budgetUsd).toBe(7.5);
+  });
+
+  it('sample 0 means every imported instance: no sample at all', () => {
+    const spec = publicMonthlySpec(
+      makeConfig({ evalSuite: { public: { swebenchVerified: { sample: 0 } } } }),
+    );
+    expect(spec).not.toHaveProperty('sample');
+  });
+
+  it('concurrency is min(4, evalSuite.maxConcurrency)', () => {
+    expect(publicMonthlySpec(makeConfig({ evalSuite: { maxConcurrency: 2 } })).concurrency).toBe(2);
+    expect(publicMonthlySpec(makeConfig({ evalSuite: { maxConcurrency: 64 } })).concurrency).toBe(
+      4,
+    );
   });
 });
 

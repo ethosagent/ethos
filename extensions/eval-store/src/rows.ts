@@ -1,4 +1,4 @@
-export type EvalTrigger = 'cli' | 'nightly' | 'weekly' | 'api';
+export type EvalTrigger = 'cli' | 'nightly' | 'weekly' | 'monthly' | 'api';
 export type EvalRunStatus = 'running' | 'completed' | 'budget_stopped' | 'invalid' | 'failed';
 export type EvalSplit = 'train' | 'heldout';
 export type AttemptSource = 'authored' | 'templated' | 'mined' | 'public';
@@ -74,7 +74,7 @@ function isInt(value: unknown): value is number {
   return isNumber(value) && Number.isInteger(value);
 }
 
-const TRIGGERS = new Set<EvalTrigger>(['cli', 'nightly', 'weekly', 'api']);
+const TRIGGERS = new Set<EvalTrigger>(['cli', 'nightly', 'weekly', 'monthly', 'api']);
 const RUN_STATUSES = new Set<EvalRunStatus>([
   'running',
   'completed',

@@ -31,7 +31,7 @@ const THRESHOLD_EPSILON = 1e-9;
 const WEEKLY_FETCH = 64;
 
 export type AnalysisTaskStatus = 'active' | 'flaky' | 'saturated' | 'retired';
-export type AnalysisTrigger = 'cli' | 'nightly' | 'weekly' | 'api';
+export type AnalysisTrigger = 'cli' | 'nightly' | 'weekly' | 'monthly' | 'api';
 
 /** The run columns analyzeRun reads; eval-store's `EvalRunRow` satisfies it. */
 export interface AnalysisRunRow {

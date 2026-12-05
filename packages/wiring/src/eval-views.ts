@@ -203,7 +203,7 @@ export interface EvalScheduledRun {
 }
 
 /**
- * U18: the suite's newest valid nightly or weekly run with a readable
+ * U18: the suite's newest valid nightly, weekly or monthly run with a readable
  * headline, and its alert. Ad hoc cli/api runs never count. null when none.
  */
 export function latestScheduledRun(
@@ -211,7 +211,7 @@ export function latestScheduledRun(
   suiteId: string,
 ): EvalScheduledRun | null {
   let best: { row: RunRow; h: SummaryScore } | null = null;
-  for (const trigger of ['nightly', 'weekly'] as const) {
+  for (const trigger of ['nightly', 'weekly', 'monthly'] as const) {
     const row = reader.latestRun(suiteId, { status: 'valid', trigger });
     const h = row === null ? null : suiteHeadline(row.summaryJson, suiteId);
     if (row === null || h === null) continue;
