@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
  * NFC-normalised, numbers in JS shortest round-trip form, `undefined` object
  * keys dropped.
  *
- * Mirrors the private `stableStringify` in extensions/goal-store/src/index.ts;
+ * Mirrors the private `stableStringify` in extensions/goal-store/src/ids.ts;
  * byte-equality is pinned by the golden-hash tests in
  * extensions/goal-verifier/src/__tests__/canonical.test.ts and
  * extensions/goal-store/src/__tests__/verification-store.test.ts.

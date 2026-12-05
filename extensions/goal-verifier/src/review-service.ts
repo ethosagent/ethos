@@ -20,7 +20,7 @@
 //       authorization signal; run unverified is an explicit web or CLI action); pinned by "P18: a channel
 //       deny always cancels, whatever the note says".
 //   - a goal is reopened once ........................................ `reopen` (ruling P15, `bad_state`); atomic across
-//       processes by the UNIQUE partial index `goal_reviews_one_reopen` in extensions/goal-store/src/index.ts;
+//       processes by the UNIQUE partial index `goal_reviews_one_reopen` in extensions/goal-store/src/schema.ts;
 //       pinned by "a second reopen is refused" and "P15: the store refuses a second reopen row".
 //   - the built lock is the draft the approver saw, hash-true ..... `lockDraft` (`lock_mismatch`): the payload hash,
 //       the payload spec hash vs `draftSha256`, and `built.files` vs `payload.lockedFiles` (path and sha256);

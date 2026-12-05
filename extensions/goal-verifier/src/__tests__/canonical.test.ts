@@ -4,7 +4,7 @@ import { canonicalJson, sha256Hex } from '../canonical';
 // Same literal and hex as the mirror test in
 // extensions/goal-store/src/__tests__/verification-store.test.ts. The hex is what
 // SQLiteGoalStore.create() stores as draftSha256 (stableStringify in
-// extensions/goal-store/src/index.ts). If either side changes, both tests fail.
+// extensions/goal-store/src/ids.ts). If either side changes, both tests fail.
 const GOLDEN_SPEC: unknown = {
   version: 1,
   threshold: 0.8,

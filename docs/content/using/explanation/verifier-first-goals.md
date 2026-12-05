@@ -51,7 +51,7 @@ Approval waits on the goal row (`awaiting_approval`), so it survives restarts an
 
 ### The lock cannot be edited, and a mismatch stops the goal
 
-The approved spec, the goal text, the locked test files, the sandbox image, the baseline and the judge panel are hashed into one payload. The row is written by `SQLiteGoalStore.lockChecks`, which refuses a second write, and SQLite triggers `goal_check_locks_no_update` and `goal_check_locks_no_delete` abort any raw `UPDATE` or `DELETE` (`extensions/goal-store/src/index.ts`; pinned by `verification-store.test.ts`, "R1 lock is write-once"). `verifyLock` in `extensions/goal-verifier/src/lock.ts` recomputes the hash before verification and throws on a mismatch (pinned by `lock.test.ts`, "R2 ..." cases).
+The approved spec, the goal text, the locked test files, the sandbox image, the baseline and the judge panel are hashed into one payload. The row is written by `SQLiteGoalStore.lockChecks`, which refuses a second write, and SQLite triggers `goal_check_locks_no_update` and `goal_check_locks_no_delete` abort any raw `UPDATE` or `DELETE` (`extensions/goal-store/src/schema.ts`; pinned by `verification-store.test.ts`, "R1 lock is write-once"). `verifyLock` in `extensions/goal-verifier/src/lock.ts` recomputes the hash before verification and throws on a mismatch (pinned by `lock.test.ts`, "R2 ..." cases).
 
 ### Checks run in a fresh container the worker cannot reach
 
