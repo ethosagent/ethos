@@ -1,6 +1,7 @@
 // Attempt row builders for `SuiteRunner` (suite-runner.ts): the one mapping
 // from an agent phase plus a checker result to the row the sink records.
 
+import type { CheckerResult } from './checkers';
 import type { AttemptOutcome, AttemptRow, ResolvedAttempt, ResolvedRunSpec } from './suite-runner';
 import {
   type AgentPhase,
@@ -8,6 +9,33 @@ import {
   type ChargedUsage,
   type CheckPhase,
 } from './suite-runner-attempt';
+
+/** An agent phase's own outcome wins; otherwise the checker's verdict decides. */
+function outcomeOf(
+  agentOutcome: AttemptOutcome | undefined,
+  result: CheckerResult,
+): AttemptOutcome {
+  if (agentOutcome !== undefined && agentOutcome !== 'pass' && agentOutcome !== 'fail') {
+    return agentOutcome;
+  }
+  if (result.infra) return 'infra_error';
+  return result.pass ? 'pass' : 'fail';
+}
+
+/**
+ * A pending row (built by `attemptRow` with a placeholder result) with its
+ * batch verdict (plan 02b D7): the same outcome mapping as `attemptRow`. Only
+ * attempts whose agent phase ended normally are pending, so the verdict decides.
+ */
+export function gradedRow(pending: AttemptRow, result: CheckerResult): AttemptRow {
+  return {
+    ...pending,
+    outcome: outcomeOf(undefined, result),
+    score: result.score,
+    graderCostUsd: pending.graderCostUsd + result.graderCostUsd,
+    checkerDetail: result.detail,
+  };
+}
 
 /** The row for an attempt whose worker threw before it produced a row of its own. */
 export function errorAttemptRow(
@@ -55,16 +83,7 @@ export function attemptRow(
   const checkerResult = check.result;
   const cancelled = collect.outcome === undefined && agent.callerSignal.aborted && !check.ran;
 
-  let outcome: AttemptOutcome;
-  if (collect.outcome !== undefined && collect.outcome !== 'pass' && collect.outcome !== 'fail') {
-    outcome = collect.outcome;
-  } else if (checkerResult.infra) {
-    outcome = 'infra_error';
-  } else if (checkerResult.pass) {
-    outcome = 'pass';
-  } else {
-    outcome = 'fail';
-  }
+  const outcome = outcomeOf(collect.outcome, checkerResult);
 
   const row: AttemptRow = {
     attemptId: work.attemptId,

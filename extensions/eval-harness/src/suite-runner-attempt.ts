@@ -12,6 +12,8 @@ export interface AttemptExecution {
   disposeHome: () => Promise<void>;
   /** The caller's signal aborted before a verdict: not recorded (a resume re-runs it). */
   cancelled?: boolean;
+  /** Collected for the post-pool batch grade (plan 02b D7): `row` is pending, not recorded yet. */
+  artefact?: string;
 }
 
 export const INFRA_BACKOFF_MS = [5_000, 30_000] as const;
@@ -182,6 +184,8 @@ export interface CheckPhase {
   result: CheckerResult;
   /** The checker returned before the caller aborted. */
   ran: boolean;
+  /** A batch-graded task's collected artefact; `result` is then a placeholder (D7). */
+  artefact?: string;
 }
 
 /** Usage summed over every try of one attempt: what the run was charged for it. */

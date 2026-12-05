@@ -5,7 +5,7 @@ import type { LoadedBank, LoadedTask } from '../suite/loader';
 import { EvalTaskSchema, type SuiteManifest } from '../suite/schema';
 import { type PublicDatasetDescriptor, SWEBENCH_VERIFIED } from './public-dataset';
 import { promptFor } from './swebench-import';
-import type { AttemptArtefact, PublicSuiteAdapter } from './types';
+import type { AttemptArtefact, PublicGradeSandbox, PublicSuiteAdapter } from './types';
 
 /** Pinned SWE-bench harness release (see adapters/README.md). */
 export const SWEBENCH_HARNESS_RELEASE = 'v5.0.1';
@@ -287,6 +287,63 @@ async function removeContainer(
 ): Promise<number> {
   const rm = await docker.removeContainer(containerRef).catch(() => ({ exitCode: -1 }));
   return rm.exitCode;
+}
+
+/**
+ * The patch script (plan 02b D8): tracked changes against HEAD, then each
+ * untracked, non-ignored file as a new-file diff. `git diff --no-index` exits
+ * 1 when the files differ, which is the expected case. The repo's own config
+ * cannot run code here: no external diff or textconv, no fsmonitor.
+ */
+const COLLECT_PATCH_SCRIPT = [
+  'set -euo pipefail',
+  `g() { git -c safe.directory='*' -c core.fsmonitor=false -C ${SWEBENCH_CONTAINER_WORKDIR} "$@"; }`,
+  'g diff --no-ext-diff --no-textconv --binary HEAD',
+  "g ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do",
+  '  g diff --no-ext-diff --no-textconv --no-index --binary /dev/null "$f" || [ $? -eq 1 ]',
+  'done',
+].join('\n');
+
+const COLLECT_TIMEOUT_MS = 300_000;
+const COLLECT_MEMORY_MB = 1024;
+
+/**
+ * Collect an attempt's prediction patch (plan 02b D8) in the instance image:
+ * the workspace is mounted read-only at `/testbed`, so collecting can never
+ * write it, and `GIT_OPTIONAL_LOCKS=0` keeps git from refreshing the index.
+ * Every read goes through git in the container, never the host, so a symlink
+ * the agent left pointing outside the workspace is diffed as a link. An empty
+ * patch is a valid prediction (the harness reports it unresolved); a failed
+ * git run is infra. Pinned by `swebench-adapter.test.ts`.
+ */
+export async function collectSwebenchPatch(opts: {
+  sandbox: Pick<PublicGradeSandbox, 'run'>;
+  image: string;
+  workspaceDir: string;
+  signal?: AbortSignal;
+}): Promise<{ artefact: string } | CheckerResult> {
+  const r = await opts.sandbox.run(opts.image, ['bash', '-c', COLLECT_PATCH_SCRIPT], {
+    mounts: [
+      { hostPath: opts.workspaceDir, containerPath: SWEBENCH_CONTAINER_WORKDIR, mode: 'ro' },
+    ],
+    workdir: SWEBENCH_CONTAINER_WORKDIR,
+    env: ['GIT_OPTIONAL_LOCKS=0'],
+    networkMode: 'none',
+    requireDigest: true,
+    memoryMb: COLLECT_MEMORY_MB,
+    timeoutMs: COLLECT_TIMEOUT_MS,
+    ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+  });
+  if (r.exitCode !== 0) {
+    return {
+      pass: false,
+      score: 0,
+      detail: `patch collection exited ${r.exitCode}: ${r.stderr.trim().slice(0, 500)}`,
+      graderCostUsd: 0,
+      infra: true,
+    };
+  }
+  return { artefact: r.stdout };
 }
 
 export async function gradeSwebenchWithExec(

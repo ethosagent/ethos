@@ -28,6 +28,7 @@ import {
   throwIfAborted,
   toolCallsFromEvents,
 } from './suite-runner-attempt';
+import { type BatchGrader, gradePending, type PendingGrade } from './suite-runner-batch';
 import { attemptRow, errorAttemptRow } from './suite-runner-rows';
 
 export { attemptSeedUint32 } from './suite-runner-attempt';
@@ -174,6 +175,8 @@ export interface SuiteRunnerDeps {
   checker: CheckerFn;
   now: () => number;
   onError?: (e: unknown) => void;
+  /** Grades `handles` tasks in one post-pool batch instead of `checker` (plan 02b D7). */
+  batchGrader?: BatchGrader;
 }
 
 export class SuiteRunner {
@@ -260,6 +263,9 @@ export class SuiteRunner {
     const readmitRetry = (): Promise<boolean> =>
       withGate(() => !poolSignal.aborted && !overBudget(inFlight));
 
+    // Attempts whose artefact waits for the post-pool batch grade (D7); held in
+    // memory only, so a crash loses them and a resume re-runs them.
+    const pendingGrades: PendingGrade[] = [];
     let workerError: unknown;
     const failStore = (recordErr: unknown): void => {
       this.deps.onError?.(recordErr);
@@ -301,6 +307,10 @@ export class SuiteRunner {
               callerAborted = true;
               return;
             }
+            if (result.artefact !== undefined) {
+              pendingGrades.push({ row: result.row, task: work.task, artefact: result.artefact });
+              return;
+            }
             try {
               this.deps.sink.recordAttempt(result.row);
             } catch (recordErr) {
@@ -340,6 +350,26 @@ export class SuiteRunner {
       },
       poolOpts,
     );
+
+    // D7: graded rows go through the sink, the one attempt writer, before the
+    // infra rate and status below are computed and before `finishRun`.
+    const grader = this.deps.batchGrader;
+    if (grader !== undefined && pendingGrades.length > 0 && workerError === undefined) {
+      const graded = await gradePending(pendingGrades, grader, callerSignal, this.deps.onError);
+      for (const { row, graderCostUsd: gradeCost } of graded) {
+        applyCost({ costUsd: 0, graderCostUsd: gradeCost });
+        try {
+          this.deps.sink.recordAttempt(row);
+        } catch (recordErr) {
+          failStore(recordErr);
+          break;
+        }
+        completedAttempts += 1;
+        ranAttempts += 1;
+        if (row.outcome === 'infra_error') infraErrors += 1;
+      }
+      if (callerSignal.aborted && !budgetStopped) callerAborted = true;
+    }
 
     const infraErrorRate = ranAttempts > 0 ? infraErrors / ranAttempts : 0;
     let status: RunStatus = workerError !== undefined ? 'failed' : 'completed';
@@ -500,7 +530,11 @@ export class SuiteRunner {
         return { row, disposeHome, cancelled: true };
       }
       if (row.outcome !== 'infra_error' || infraRetries >= MAX_INFRA_RETRIES) {
-        return { row, disposeHome };
+        return {
+          row,
+          disposeHome,
+          ...(check.artefact !== undefined ? { artefact: check.artefact } : {}),
+        };
       }
       const afterBackoff = { row: { ...row, infraRetries: infraRetries + 1 }, disposeHome };
       if (!(await infraBackoff(callerSignal, infraRetries))) {
@@ -623,7 +657,10 @@ export class SuiteRunner {
     return { started, seed, home, collect, callerSignal, attemptSignal };
   }
 
-  /** Copy the task's `checker/` beside the workspace and run the checker once. */
+  /**
+   * Copy the task's `checker/` beside the workspace and run the checker once;
+   * a batch-graded task (D7) instead collects its artefact, graded after the pool.
+   */
   private async runCheckPhase(
     spec: ResolvedRunSpec,
     work: ResolvedAttempt,
@@ -637,10 +674,12 @@ export class SuiteRunner {
     const checkerSrc = join(task.dir, 'checker');
     let result: CheckerResult = NO_CHECK.result;
     let ran = false;
+    let artefact: string | undefined;
+    const batch = this.deps.batchGrader?.handles(task) ? this.deps.batchGrader : undefined;
 
     try {
       throwIfAborted(callerSignal);
-      if (home) {
+      if (home && batch === undefined) {
         // `copyTree` overlays, so clear the mount first: the checker sees the
         // task's `checker/` and nothing left there before (final review M5).
         if (await spec.storage.exists(checkerMount)) {
@@ -652,19 +691,25 @@ export class SuiteRunner {
       if (collect.outcome === undefined) {
         try {
           const toolCalls = toolCallsFromEvents(collect.events);
-          result = await this.deps.checker(
-            task.manifest.checker,
-            taskCheckerContext(task, {
-              workspaceDir: workspace,
-              checkerDir: checkerMount,
-              finalText: collect.text,
-              toolCalls,
-              sandbox: spec.sandbox,
-              agentModel: spec.agentModel,
-              signal: agent.attemptSignal,
-              ...(spec.judge !== undefined ? { judge: spec.judge } : {}),
-            }),
-          );
+          if (batch !== undefined) {
+            const got = await batch.collect(task, workspace, agent.attemptSignal);
+            if ('artefact' in got) artefact = got.artefact;
+            else result = got;
+          } else {
+            result = await this.deps.checker(
+              task.manifest.checker,
+              taskCheckerContext(task, {
+                workspaceDir: workspace,
+                checkerDir: checkerMount,
+                finalText: collect.text,
+                toolCalls,
+                sandbox: spec.sandbox,
+                agentModel: spec.agentModel,
+                signal: agent.attemptSignal,
+                ...(spec.judge !== undefined ? { judge: spec.judge } : {}),
+              }),
+            );
+          }
           ran = !callerSignal.aborted;
         } catch (err) {
           this.deps.onError?.(err);
@@ -690,7 +735,7 @@ export class SuiteRunner {
         infra: false,
       };
     }
-    return { result, ran };
+    return { result, ran, ...(artefact !== undefined ? { artefact } : {}) };
   }
 }
 

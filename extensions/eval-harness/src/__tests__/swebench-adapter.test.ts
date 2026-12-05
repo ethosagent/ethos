@@ -5,6 +5,7 @@ import { SWEBENCH_VERIFIED } from '../adapters/public-dataset';
 import {
   buildSwebenchPrediction,
   checkerResultsFromRunReport,
+  collectSwebenchPatch,
   extractSwebenchWorkspaceFromImage,
   formatPredictionsJsonl,
   gradeSwebenchWithExec,
@@ -17,7 +18,7 @@ import {
   swebenchPerInstanceLogDir,
   swebenchVerifiedAdapter,
 } from '../adapters/swebench';
-import type { AttemptArtefact } from '../adapters/types';
+import type { AttemptArtefact, PublicGradeSandbox } from '../adapters/types';
 import { StubStorage } from './stub-storage';
 
 const FIXTURE_IMAGE =
@@ -339,5 +340,60 @@ describe('swebenchVerifiedAdapter', () => {
     const bank = await materializeSwebenchVerified(storage, cache, 'v5.0.1', { limit: 1 });
     expect(bank.suites[0]?.tasks).toHaveLength(1);
     expect(bank.suites[0]?.tasks[0]?.manifest.id).toBe('engineer/swebench/a__a-1');
+  });
+});
+
+describe('collectSwebenchPatch (plan 02b D8)', () => {
+  type RunCall = { image: string; cmd: string[]; opts: Parameters<PublicGradeSandbox['run']>[2] };
+  function sandbox(result: { exitCode: number; stdout: string; stderr: string }) {
+    const calls: RunCall[] = [];
+    const run: PublicGradeSandbox['run'] = async (image, cmd, opts) => {
+      calls.push({ image, cmd, opts });
+      return result;
+    };
+    return { calls, sandbox: { run } };
+  }
+
+  it('mounts the workspace ro at /testbed, sets GIT_OPTIONAL_LOCKS=0 and returns the patch', async () => {
+    const s = sandbox({ exitCode: 0, stdout: DIFF_TEXT, stderr: '' });
+    const got = await collectSwebenchPatch({
+      sandbox: s.sandbox,
+      image: FIXTURE_IMAGE,
+      workspaceDir: '/home/h/ws',
+    });
+    expect(got).toEqual({ artefact: DIFF_TEXT });
+    expect(s.calls).toHaveLength(1);
+    const call = s.calls[0] as RunCall;
+    expect(call.image).toBe(FIXTURE_IMAGE);
+    expect(call.opts).toMatchObject({
+      mounts: [{ hostPath: '/home/h/ws', containerPath: SWEBENCH_CONTAINER_WORKDIR, mode: 'ro' }],
+      networkMode: 'none',
+      requireDigest: true,
+      workdir: SWEBENCH_CONTAINER_WORKDIR,
+    });
+    expect(call.opts?.env).toContain('GIT_OPTIONAL_LOCKS=0');
+    const script = call.cmd.join(' ');
+    expect(script).toContain("safe.directory='*'");
+    expect(script).toContain('diff --no-ext-diff --no-textconv --binary HEAD');
+    expect(script).toContain('ls-files --others --exclude-standard -z');
+    expect(script).toContain('diff --no-ext-diff --no-textconv --no-index --binary /dev/null');
+  });
+
+  it('an empty patch is a valid prediction', async () => {
+    const s = sandbox({ exitCode: 0, stdout: '', stderr: '' });
+    expect(
+      await collectSwebenchPatch({ sandbox: s.sandbox, image: FIXTURE_IMAGE, workspaceDir: '/w' }),
+    ).toEqual({ artefact: '' });
+  });
+
+  it('a failed git run is infra, not a fail', async () => {
+    const s = sandbox({ exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' });
+    const got = await collectSwebenchPatch({
+      sandbox: s.sandbox,
+      image: FIXTURE_IMAGE,
+      workspaceDir: '/w',
+    });
+    expect(got).toMatchObject({ pass: false, infra: true });
+    expect('detail' in got ? got.detail : '').toContain('not a git repository');
   });
 });

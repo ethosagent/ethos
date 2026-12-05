@@ -1,8 +1,12 @@
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { publishableReport, type SuiteScore, splitOf } from '@ethosagent/eval-harness';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runEvalSuiteWith } from '../eval-run';
+import { publicCacheDir, writeImportedPublicSuite } from './eval-public-fixtures';
 import {
   config,
+  dataDir,
   env,
   fixtureAfterEach,
   fixtureBeforeEach,
@@ -252,5 +256,63 @@ describe('runEvalSuite — publishable report reads one suite (R12)', () => {
     } finally {
       store.close();
     }
+  });
+});
+
+describe('runEvalSuite — a public suite is batch graded (plan 02b D7)', () => {
+  it('collects each patch, grades once with the harness and scores pass@1 with a CI', async () => {
+    const ids = writeImportedPublicSuite(dataDir, 2);
+    writeFileSync(join(publicCacheDir(dataDir), 'harness-dataset.json'), '[]');
+    const harnessCalls: string[][] = [];
+    const sandbox = {
+      isAvailable: () => true,
+      run: async (_image: string, cmd: string[], opts: { workdir?: string } = {}) => {
+        if (cmd[0] === 'bash') return { exitCode: 0, stdout: 'diff --git a/x b/x', stderr: '' };
+        harnessCalls.push(cmd);
+        const runId = cmd[cmd.indexOf('--run_id') + 1];
+        writeFileSync(
+          join(opts.workdir ?? '', `model-a.${runId}.json`),
+          JSON.stringify({ resolved_ids: ['proj__proj-1'], unresolved_ids: ['proj__proj-2'] }),
+        );
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    };
+    const summary = await runEvalSuiteWith(
+      { ...config, evalSuite: { public: { swebenchVerified: { allowDockerSocket: true } } } },
+      spec({ suites: ['swebench-verified'], split: 'all' }),
+      env({
+        sandbox: async () => sandbox,
+        harnessImage: `ethosagent/eval-swebench-harness@sha256:${'1'.repeat(64)}`,
+        workspaceDocker: {
+          createContainer: async () => ({ exitCode: 0, stdout: 'cid' }),
+          cpOut: async (_c, _src, dest) => {
+            mkdirSync(join(dest, '.git'), { recursive: true });
+            return { exitCode: 0, stdout: '' };
+          },
+          removeContainer: async () => ({ exitCode: 0, stdout: '' }),
+        },
+      }),
+    );
+    expect(harnessCalls).toHaveLength(1);
+    expect(summary.status).toBe('completed');
+    const heldout = summary.perSuite.find((s) => s.split === 'heldout');
+    expect(heldout).toMatchObject({
+      suiteId: 'swebench-verified',
+      attempts: 2,
+      pass1: 0.5,
+      ci95: wilson(1, 2),
+    });
+    const store = openStore();
+    try {
+      const rows = store.attempts(summary.runId);
+      expect(Object.fromEntries(rows.map((r) => [r.taskId, r.outcome]))).toEqual({
+        [ids[0] as string]: 'pass',
+        [ids[1] as string]: 'fail',
+      });
+    } finally {
+      store.close();
+    }
+    // D10: the grading dir is gone after grading.
+    expect(existsSync(join(dataDir, 'evals', 'homes', summary.runId, 'grading'))).toBe(false);
   });
 });

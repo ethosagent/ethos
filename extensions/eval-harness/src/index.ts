@@ -2,6 +2,7 @@ export { type PublicDatasetDescriptor, SWEBENCH_VERIFIED } from './adapters/publ
 export {
   buildSwebenchPrediction,
   checkerResultsFromRunReport,
+  collectSwebenchPatch,
   type ExtractSwebenchWorkspaceOpts,
   extractSwebenchWorkspaceFromImage,
   formatPredictionsJsonl,
@@ -227,6 +228,7 @@ export {
   type SuiteRunnerDeps,
   type SuiteRunResult,
 } from './suite-runner';
+export type { BatchGrader, PendingGrade } from './suite-runner-batch';
 export { parseSummaryScores, type SummaryScore, suiteHeadline } from './summary-view';
 export type {
   EvalExpected,

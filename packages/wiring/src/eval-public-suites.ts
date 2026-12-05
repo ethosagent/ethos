@@ -19,6 +19,7 @@ import {
 import type { DockerSandbox } from '@ethosagent/sandbox-docker';
 import { EthosError, type Storage } from '@ethosagent/types';
 import { z } from 'zod';
+import { DOCKER_SOCKET } from './eval-public-grader';
 import { assertHarnessImagePublished, SWEBENCH_HARNESS_IMAGE } from './eval-public-import';
 import { EVAL_DOCKER_UNAVAILABLE, type ResolvedSuite } from './eval-run';
 
@@ -39,6 +40,13 @@ export function isPublicSuiteId(suiteId: string): boolean {
 /** Where `importPublicSuite` wrote the suite (`eval-public-import.ts`, one writer). */
 function cacheDirOf(dataDir: string, entry: PublicSuiteEntry): string {
   return join(dataDir, 'evals', 'cache', entry.descriptor.suiteId, entry.descriptor.revision);
+}
+
+/** The imported `harness-dataset.json` the batch grader hands the harness (plan 02b D9). */
+export function harnessDatasetPathOf(dataDir: string, suiteId: string): string {
+  const entry = PUBLIC_SUITES[suiteId];
+  if (entry === undefined) throw new Error(`${suiteId} is not a public suite`);
+  return join(cacheDirOf(dataDir, entry), entry.descriptor.harnessDatasetName);
 }
 
 /** The slice of `import.json` this module reads; the rest is the importer's record. */
@@ -133,9 +141,6 @@ export async function resolvePublicSuite(
   };
 }
 
-/** `DOCKER_HOST` values the grading socket mount is valid for (plan 02b O8a). */
-const DEFAULT_DOCKER_HOSTS: readonly string[] = ['unix:///var/run/docker.sock'];
-
 export interface PublicPreflightInput {
   config: Pick<EthosConfig, 'evalSuite'>;
   suiteIds: readonly string[];
@@ -168,13 +173,15 @@ export async function publicSuitePreflight(input: PublicPreflightInput): Promise
   if (!(await input.sandbox()).isAvailable()) {
     throw new EthosError({ code: 'INVALID_INPUT', ...EVAL_DOCKER_UNAVAILABLE });
   }
+  // The one `DOCKER_HOST` value the grading socket mount is valid for (plan 02b O8a). Built
+  // here, not at module load: `DOCKER_SOCKET`'s module imports this one through eval-run.
+  const defaultHost = `unix://${DOCKER_SOCKET}`;
   const host = input.dockerHost?.trim();
-  if (host !== undefined && host !== '' && !DEFAULT_DOCKER_HOSTS.includes(host)) {
+  if (host !== undefined && host !== '' && host !== defaultHost) {
     throw new EthosError({
       code: 'INVALID_INPUT',
-      cause: `DOCKER_HOST is ${host}; SWE-bench grading mounts /var/run/docker.sock, so it supports only the default local socket (not rootless, colima or a remote Docker)`,
-      action:
-        'Unset DOCKER_HOST, or set it to unix:///var/run/docker.sock, then start the run again.',
+      cause: `DOCKER_HOST is ${host}; SWE-bench grading mounts ${DOCKER_SOCKET}, so it supports only the default local socket (not rootless, colima or a remote Docker)`,
+      action: `Unset DOCKER_HOST, or set it to ${defaultHost}, then start the run again.`,
     });
   }
 }

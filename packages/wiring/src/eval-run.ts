@@ -44,8 +44,10 @@ import { createPersonalityRegistry } from '@ethosagent/personalities';
 import { DockerSandbox } from '@ethosagent/sandbox-docker';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { EthosError, type ModelTierName, type Storage } from '@ethosagent/types';
+import { swebenchBatchGrader } from './eval-public-grader';
 import {
   extractPublicWorkspace,
+  harnessDatasetPathOf,
   isPublicSuiteId,
   publicSuitePreflight,
   resolvePublicSuite,
@@ -130,6 +132,8 @@ export interface EvalSuiteEnv extends RunEvalSuiteDeps {
   workspaceDocker?: SwebenchWorkspaceDocker;
   /** The host's `DOCKER_HOST`, checked by `publicSuitePreflight`; `runEvalSuite` passes the process's. */
   dockerHost?: string;
+  /** The SWE-bench harness image; absent → `SWEBENCH_HARNESS_IMAGE`. A test seam only. */
+  harnessImage?: string;
   now: () => number;
   newRunId: () => string;
   onError?: (e: unknown) => void;
@@ -518,7 +522,9 @@ export async function runEvalSuiteWith(
     suiteIds: planned.map((s) => s.id),
     sandbox: getSandbox,
     dockerHost: env.dockerHost,
+    ...(env.harnessImage !== undefined ? { harnessImage: env.harnessImage } : {}),
   });
+  const publicSuite = planned.find((s) => isPublicSuiteId(s.id));
   const sandbox = await getSandbox();
   if (sandboxed.length > 0 && !sandbox.isAvailable()) {
     // The web start's refusal text (`EvalSuiteService.start`), so CLI, cron and web say one thing.
@@ -641,6 +647,22 @@ export async function runEvalSuiteWith(
       checker: env.checker,
       now: env.now,
       ...(env.onError !== undefined ? { onError: env.onError } : {}),
+      // D7/D9: a public suite's attempts are graded in one post-pool harness batch.
+      ...(publicSuite !== undefined
+        ? {
+            batchGrader: swebenchBatchGrader({
+              sandbox,
+              storage,
+              runDir,
+              runId,
+              model,
+              graderWorkers: resolveEvalSuite(config).public.swebenchVerified.graderWorkers,
+              harnessDatasetPath: harnessDatasetPathOf(dataDir, publicSuite.id),
+              ...(env.harnessImage !== undefined ? { harnessImage: env.harnessImage } : {}),
+              ...(env.onError !== undefined ? { onError: env.onError } : {}),
+            }),
+          }
+        : {}),
     });
 
     await runner.run(
