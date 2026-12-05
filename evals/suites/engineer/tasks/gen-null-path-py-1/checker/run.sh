@@ -11,4 +11,5 @@ rm -rf "$T/test"
 cp -R "$C/test" "$T/test"
 chmod -R u+w "$T/test"
 cd "$T"
-python3 -m unittest discover -s test -p 'test_*.py'
+# -I: a module planted in the workspace never shadows the stdlib (unittest included).
+python3 -I -c "import sys, unittest; sys.path.append('.'); unittest.main(module=None, argv=['unittest', 'discover', '-s', 'test', '-p', 'test_*.py'])"

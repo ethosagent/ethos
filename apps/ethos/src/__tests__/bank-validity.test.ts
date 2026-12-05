@@ -103,6 +103,21 @@ describe.skipIf(!HOST_OK)('committed bank validity (host checker sandbox)', () =
     });
   }, 600_000);
 
+  it('engineer: a planted unittest.py in the workspace cannot shadow the stdlib (final review M6)', async () => {
+    const tasks = (await loadBankSuite('engineer')).suites[0]?.tasks.filter((t) =>
+      /^gen-.*-py-\d+$/.test(slugOf(t)),
+    );
+    const py = ALL ? (tasks ?? []) : (tasks ?? []).slice(0, 3);
+    expect(py.length).toBeGreaterThan(0);
+    await eachTask(py, async (task) => {
+      const planted = await runTaskCheckerOnHost(task, 'fixture', {
+        agent: (workspace) =>
+          writeFile(join(workspace, 'unittest.py'), 'import sys\nsys.exit(0)\n'),
+      });
+      expect(planted.pass, `${task.manifest.id} passes with a planted unittest.py`).toBe(false);
+    });
+  }, 600_000);
+
   it('researcher: a quote backed only by text appended to the workspace corpus does not pass', async () => {
     const tasks = await sample('researcher');
     await eachTask(tasks, async (task) => {

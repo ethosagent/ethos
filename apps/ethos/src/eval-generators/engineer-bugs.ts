@@ -65,6 +65,17 @@ function copyRunScript(testCommands: string[]): string {
   ].join('\n');
 }
 
+/**
+ * The py grader (final review M6). `-I` keeps the workspace (the cwd) off the
+ * front of `sys.path`, so a planted `unittest.py` cannot shadow the stdlib;
+ * the cwd is appended, after the stdlib, only so the tests import `lib/`.
+ * (`-I -m unittest` alone drops the cwd, and the tests' `from lib…` fails.)
+ */
+const PY_TEST_COMMAND = [
+  '# -I: a module planted in the workspace never shadows the stdlib (unittest included).',
+  `python3 -I -c "import sys, unittest; sys.path.append('.'); unittest.main(module=None, argv=['unittest', 'discover', '-s', 'test', '-p', 'test_*.py'])"`,
+];
+
 function hiddenChecker(lang: Lang, body: TaskBody): Record<string, string> {
   const visibleTests = Object.entries(body.files).filter(([rel]) => rel.startsWith('test/'));
   if (lang === 'sh') {
@@ -75,7 +86,7 @@ function hiddenChecker(lang: Lang, body: TaskBody): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [rel, content] of visibleTests) out[rel] = content;
   if (lang === 'py') {
-    out['run.sh'] = copyRunScript(["python3 -m unittest discover -s test -p 'test_*.py'"]);
+    out['run.sh'] = copyRunScript(PY_TEST_COMMAND);
     return out;
   }
   const tzs = body.timezones ?? [];
