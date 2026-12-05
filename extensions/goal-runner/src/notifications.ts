@@ -53,7 +53,7 @@ function awaitingHumanText(p: GoalAwaitingHumanPayload, note?: string): string {
 /**
  * Wire goal hooks to channel messages. `cards` (optional) posts an approval card for T0/T1 checks;
  * T2, a platform with no card, a failed post and a goal with no `cards` all get `awaitingHumanText`,
- * which carries no buttons. Pinned by apps/ethos/src/__tests__/gateway-goal-approval.test.ts.
+ * which carries no buttons. Pinned by apps/ethos/src/__tests__/gateway-goal-notifications.test.ts.
  */
 export function registerGoalNotifications(
   hooks: HookRegistry,
