@@ -89,6 +89,8 @@ const PRELUDE_TIMEOUT_MS = 300_000;
 const CLI_TIMEOUT_MS = 120_000;
 const INFO_TIMEOUT_MS = 10_000;
 const CP_TIMEOUT_MS = 30_000;
+/** The freeze's per-attempt floor: a tiny `cpTimeoutMs` (a test seam) must not make every freeze time out. */
+const FREEZE_MIN_TIMEOUT_MS = 2_000;
 const LISTING_CEILING = 64 * 1024 * 1024;
 const DIFF_CEILING = 16 * 1024 * 1024;
 const READ_FILES_CEILING = 32 * 1024 * 1024;
@@ -146,7 +148,8 @@ const ID_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
  * Limitations (no enforcer, stated as such):
  * - A worker can force junitCause 'limit' at will: write more than `limits.junitBytes` (default
  *   8 MiB) to /out/junit.xml, keep spawning so the freeze cannot settle (exit 97), or kill the
- *   freezer (137). D3 judges a non-zero exit first (P25 amendment 2), so 'limit' only turns an
+ *   freezer (137, 143), starve its pids (254, 126) or stop it (a timeout): `freeze` maps all of those to 'limit', and
+ *   only docker's own failure (spawn error, exit 125) to 'infra'. D3 judges a non-zero exit first (P25 amendment 2), so 'limit' only turns an
  *   exit-0 run into review (unverifiable), never into a pass. Raising `junitBytes` does not cure it.
  * - `manifest()` accepts an empty tree; a goal locked on an EMPTY workspace never captures a baseline
  *   (baseline.ts `captureBaseline` refuses it), so verifying it is unverifiable.
@@ -477,22 +480,25 @@ done`;
   }
 
   /**
-   * Stops every process of the check uid (FREEZE_SCRIPT), up to 3 attempts. Returns null when
-   * settled, else the junit cause from our own exit codes only (P26): the script's 97 (the worker
-   * keeps spawning) or 137 (a worker process killed the freezer) is 'limit', anything else (docker
-   * failed, timed out) 'infra'. A worker can therefore force 'limit', never a pass (rule-12
-   * limitation in the class header).
+   * Stops every process of the check uid (FREEZE_SCRIPT), up to 3 attempts of `max(cpTimeoutMs, 2 s)` each. Returns null
+   * when settled, else the junit cause (P26): 'infra' ONLY when the failure is docker's own (the CLI could not
+   * spawn or was killed, or exit 125, docker's daemon error); every other outcome is 'limit', because the
+   * worker can produce each of them: keep spawning (97), kill the freezer (137, 143), starve its pids (254, or
+   * 126 when the exec cannot start), or stop it (timeout). A worker can therefore force 'limit', never a pass
+   * (rule-12 limitation in the class header). Pinned by docker-sandbox-fake.test.ts "a freezer exit that is not
+   * docker's own failure is limit".
    */
   private async freeze(name: string, signal: AbortSignal): Promise<SetupCause | null> {
-    let cause: SetupCause = 'infra';
+    let cause: SetupCause = 'limit';
     for (let attempt = 0; attempt < 3; attempt++) {
       const r = await this.cli(freezeExecArgs(name, this.deps.uid, this.deps.gid), {
-        timeoutMs: CLI_TIMEOUT_MS,
+        timeoutMs: Math.max(this.deps.limits?.cpTimeoutMs ?? CP_TIMEOUT_MS, FREEZE_MIN_TIMEOUT_MS),
         signal,
       });
       if (!r.timedOut && r.spawnError === null && r.exitCode === 0) return null;
-      cause =
-        !r.timedOut && (r.exitCode === FREEZE_UNSETTLED || r.exitCode === 137) ? 'limit' : 'infra';
+      const dockerFault =
+        !r.timedOut && (r.spawnError !== null || r.exitCode === null || r.exitCode === 125);
+      cause = dockerFault ? 'infra' : 'limit';
     }
     this.deps.logger.debug('goal-verifier: could not freeze the check processes', { cause });
     return cause;

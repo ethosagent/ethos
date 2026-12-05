@@ -161,6 +161,25 @@ export function lifecycleTests(h: Harness): void {
       }
     }, 120_000);
 
+    // D1 rule 12: the freezer is a bash exec the worker can race. A watcher that SIGTERMs any process whose
+    // cmdline names the freeze used to yield exit 143 -> 'infra'. The freezer now kills first and is builtins
+    // only; whatever the watcher does, the cause is never docker's.
+    it('a SIGTERM watcher aimed at the freezer never yields infra', async () => {
+      const ws = await workspace({ 'a.txt': 'a' });
+      const watcher =
+        'while :; do for d in /proc/[0-9]*; do read -r -d "" c < $d/cmdline 2>/dev/null; case "$c" in *"kill -KILL"*) kill -TERM ${d#/proc/} 2>/dev/null;; esac; done; done';
+      for (let k = 0; k < 3; k++) {
+        const r = await sandbox.run(
+          plan(ws, {
+            wantJUnit: true,
+            run: `setsid nohup bash -c '${watcher}' </dev/null >/dev/null 2>&1 & sleep 0.3; exit 0`,
+          }),
+          signal,
+        );
+        expect(r.junitCause).not.toBe('infra');
+      }
+    }, 120_000);
+
     it('a blind toggler of the report is frozen with the rest: never infra', async () => {
       const ws = await workspace({ 'a.txt': 'a' });
       for (let k = 0; k < 6; k++) {

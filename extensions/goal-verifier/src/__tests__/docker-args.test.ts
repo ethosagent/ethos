@@ -358,4 +358,11 @@ describe('the freeze exec (P19 amendment: stop every check process before output
     expect(FREEZE_SCRIPT).toContain(`exit ${FREEZE_UNSETTLED}`);
     expect(FREEZE_UNSETTLED).toBe(97);
   });
+  // D1 rule 12: a freezer that must fork can be starved of pids by the worker (zombies under a PID 1 that
+  // never reaps), so the kill comes first and the script forks nothing: bash builtins and $EUID only.
+  it('kills FIRST and forks nothing itself (no id, no sleep)', () => {
+    expect(FREEZE_SCRIPT.trimStart().startsWith('kill -KILL -1')).toBe(true);
+    expect(FREEZE_SCRIPT).toContain('$EUID');
+    expect(FREEZE_SCRIPT).not.toMatch(/\$\((?!\()|`|\bid -u\b|\bsleep\b/);
+  });
 });

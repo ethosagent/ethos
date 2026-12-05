@@ -85,14 +85,20 @@ export function setupExecArgs(name: string, script: string, asRoot: boolean): st
  * before any output read. `kill -KILL -1` signals every process of that uid except itself (and
  * PID 1, which ignores signals from inside its namespace); the loop then scans /proc until no live
  * (non-zombie) process of the uid remains, so nothing the check started can still write `/out`.
- * Exit 0 settled; 97 still not settled after 50 rounds (a worker that keeps spawning). Builtins
- * only, no stderr or file name is read. `docker pause` was rejected: cp works on a paused
- * container but the exit-code probe (an exec) does not.
+ * Exit 0 settled; 97 still not settled after 300 rounds (a worker that keeps spawning). Bash builtins
+ * only (no `id`, no `sleep`: the delay is a bounded spin) and the kill is the very first statement, so
+ * a worker that has filled the pids cgroup with orphan zombies (PID 1 is `sleep`, which never reaps)
+ * cannot starve the freezer of the fork it would need. A worker can still kill, stop or starve the
+ * freezer (exit 143, 254, 126, a timeout): those are cause 'limit', see `DockerCheckSandbox.freeze`.
+ * No `--init`: tini would make the keep-alive `sleep` a killable child of the check uid, and the
+ * freeze would stop the container. `docker pause` was rejected: cp works on a paused container but the
+ * exit-code probe (an exec) does not.
  */
 export const FREEZE_UNSETTLED = 97;
-export const FREEZE_SCRIPT = `uid=$(id -u)
+export const FREEZE_SCRIPT = `kill -KILL -1 2>/dev/null
+uid=$EUID
 i=0
-while [ "$i" -lt 50 ]; do
+while [ "$i" -lt 300 ]; do
   kill -KILL -1 2>/dev/null
   left=0
   for d in /proc/[0-9]*; do
@@ -113,7 +119,8 @@ while [ "$i" -lt 50 ]; do
     [ "\${1:-}" = "$uid" ] && left=1
   done
   [ "$left" = 0 ] && exit 0
-  sleep 0.05
+  k=0
+  while [ "$k" -lt 20000 ]; do k=$((k + 1)); done
   i=$((i + 1))
 done
 exit ${FREEZE_UNSETTLED}

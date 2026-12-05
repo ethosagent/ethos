@@ -28,7 +28,8 @@ case "$sub" in
   cp) log cp; exit "\${DOCKER_FAKE_CP_EXIT:-1}" ;;
   exec)
     case "$*" in
-      *"kill -KILL -1"*) log "freeze \${*:1:8}"; exit "\${DOCKER_FAKE_FREEZE_EXIT:-0}" ;;
+      *"kill -KILL -1"*) [ -n "\${DOCKER_FAKE_FREEZE_HANG:-}" ] && { log "freeze hang"; exec sleep 30; }
+        log "freeze \${*:1:8}"; exit "\${DOCKER_FAKE_FREEZE_EXIT:-0}" ;;
       *"[ -f /out/junit.xml ]"*)
         log probe
         [ -n "\${DOCKER_FAKE_PROBE_HANG:-}" ] && exec sleep 30
@@ -148,6 +149,24 @@ describe('DockerCheckSandbox.run against a fake docker CLI', () => {
     expect((await run({ FREEZE_EXIT: '137' })).r.junitCause).toBe('limit');
     expect((await run({ FREEZE_EXIT: '125' })).r.junitCause).toBe('infra');
   });
+
+  // D1 rule 12: a worker can SIGTERM the freezer (143), fill the pids cgroup so bash fails (254) or so the
+  // exec cannot start (126). None of those is docker's fault, so the cause is the honest worker-forcible
+  // 'limit'; only docker's own failure (125, a spawn error) is 'infra'.
+  it("a freezer exit that is not docker's own failure is limit, not infra", async () => {
+    for (const code of ['143', '254', '126', '1']) {
+      expect((await run({ FREEZE_EXIT: code })).r.junitCause, `exit ${code}`).toBe('limit');
+    }
+    expect((await run({ FREEZE_EXIT: '125' })).r.junitCause).toBe('infra');
+  });
+
+  it('a freezer the worker stops is bounded per attempt by cpTimeoutMs (2 s floor), and is limit', async () => {
+    const started = Date.now();
+    const { r, log } = await run({ FREEZE_HANG: '1' }, { cpTimeoutMs: 300 });
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(tags(log).filter((t) => t === 'freeze')).toHaveLength(3);
+    expect(r.junitCause).toBe('limit');
+  }, 30_000);
 
   it('K25: a probe that finds a regular file we could not copy is infra', async () => {
     expect((await run({ PROBE_EXIT: '0' })).r.junitCause).toBe('infra');
