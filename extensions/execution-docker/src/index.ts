@@ -1054,6 +1054,74 @@ export function inspectDockerImage(ref: string): Promise<ImagePresence> {
   });
 }
 
+/** Longest `docker pull` may run (plan actionable-failures §4.8). */
+const IMAGE_PULL_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * `docker pull <ref>` on the host that runs Ethos, for `apply_remedy` (plan §4.8). Digest-pinned refs
+ * only: an unpinned ref is refused before any process spawns. Streams each output line to
+ * `onProgress`, honours `signal`, and is capped at 10 minutes. Never throws: failure is
+ * `{ ok: false, output }` carrying the (capped) stderr, so the tool can show why.
+ */
+export function pullDockerImage(
+  ref: string,
+  io: { signal?: AbortSignal; onProgress?: (line: string) => void } = {},
+): Promise<{ ok: boolean; output: string }> {
+  return new Promise((resolve) => {
+    if (!ref.includes('@sha256:') || ref.startsWith('-')) {
+      resolve({
+        ok: false,
+        output: `Refusing to pull ${ref}: it is not a digest-pinned image reference.`,
+      });
+      return;
+    }
+    let settled = false;
+    let child: ChildProcess | undefined;
+    let out = '';
+    const finish = (ok: boolean, extra = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      io.signal?.removeEventListener('abort', onAbort);
+      resolve({ ok, output: `${out}${extra}`.trim().slice(-DOCKER_RUN_STDERR_MAX) });
+    };
+    const onAbort = () => {
+      child?.kill();
+      finish(false, '\npull aborted');
+    };
+    const timer = setTimeout(() => {
+      child?.kill();
+      finish(false, '\npull timed out');
+    }, IMAGE_PULL_TIMEOUT_MS);
+    if (io.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    io.signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      child = spawn('docker', ['pull', '--', ref], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let pending = '';
+      const take = (b: Buffer) => {
+        const text = b.toString('utf-8');
+        out = (out + text).slice(-DOCKER_RUN_STDERR_READ_MAX);
+        pending += text;
+        const lines = pending.split(/\r?\n/);
+        pending = lines.pop() ?? '';
+        for (const l of lines) if (l.trim() !== '') io.onProgress?.(l.trim());
+      };
+      child.stdout?.on('data', take);
+      child.stderr?.on('data', take);
+      child.on('close', (code) => {
+        if (pending.trim() !== '') io.onProgress?.(pending.trim());
+        finish(code === 0);
+      });
+      child.on('error', (e) => finish(false, e.message));
+    } catch (e) {
+      finish(false, e instanceof Error ? e.message : String(e));
+    }
+  });
+}
+
 /** Longest `docker info` is allowed to run before the probe gives up. */
 const DOCKER_INFO_TIMEOUT_MS = 10_000;
 

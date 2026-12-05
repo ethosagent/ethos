@@ -86,6 +86,7 @@ import {
   createProjectContextInjector,
   createSessionStore,
   declaredWorkdirProjectContext,
+  describeRemedyFix,
   IdentityMap,
   OtlpPollLoop,
   resolveMcpExportScope,
@@ -299,6 +300,8 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
               goals: lateGoals,
               web: created,
               tools: lazyToolRegistry,
+              describeRemedyFix: (id) =>
+                describeRemedyFix(id, agentConfig.execution?.docker?.image),
               dangerPredicate: (loop) =>
                 buildServeDangerPredicate(
                   loop,
@@ -2261,6 +2264,8 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
       model: config.model,
       provider: config.provider,
     },
+    // `apply_remedy`'s modal text, from the config the loop's fixer runs from.
+    describeRemedyFix: (id) => describeRemedyFix(id, config.execution?.docker?.image),
     // The approval modal's danger check — built by the same function the
     // onboarding boot uses (`buildServeDangerPredicate`).
     dangerPredicate: buildServeDangerPredicate(

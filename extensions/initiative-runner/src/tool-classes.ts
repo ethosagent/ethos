@@ -202,6 +202,8 @@ export const INITIATIVE_NEVER_TOOLS: ReadonlySet<string> = new FrozenSet<string>
   'get_observability',
   'get_session_events',
   'diagnose',
+  // Applies a host fix on a human's approval; an initiative run has nobody to ask.
+  'apply_remedy',
   'gsc_queries',
   'gsc_sites',
   'video_analyze',

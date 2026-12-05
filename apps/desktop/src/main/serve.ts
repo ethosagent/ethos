@@ -18,6 +18,7 @@ import {
   createLearningReplayer,
   createLLM,
   createSessionStore,
+  describeRemedyFix,
   IdentityMap,
   SqliteShareLinkStore,
   shareLinksDbPath,
@@ -472,6 +473,8 @@ async function bootRuntime(port: number, rt: DesktopRuntime): Promise<number> {
   } = await createAgentLoop(wiringConfig, {
     dataDir,
     profile: 'web',
+    // Offers `apply_remedy`: the web approval hook shows the command and forces hardline.
+    remedyApply: true,
     disableDocker: true,
     ...(builtinPersonalitiesDir ? { builtinPersonalitiesDir } : {}),
     ...(callCaptureNativeDir ? { callCaptureNativeDir } : {}),
@@ -574,6 +577,8 @@ async function bootRuntime(port: number, rt: DesktopRuntime): Promise<number> {
     // `session_start`) so `approvalMode` is enforced, plus a
     // lazy provider handle for `approvalMode: 'smart'` — nothing is
     // constructed unless a flagged call actually reaches the reviewer.
+    // `apply_remedy`'s modal text, from the config the loop's fixer runs from.
+    describeRemedyFix: (id) => describeRemedyFix(id, wiringConfig.execution?.docker?.image),
     dangerPredicate: createApprovalDangerPredicate({
       hooks: [loop.hooks],
       personalities,

@@ -130,6 +130,40 @@ describe('ApprovalsService — hardline calls are never decided by a stored answ
     expect(rows.at(-1)).toMatchObject({ decision: 'auto', details: { decidedBy: 'allowlist' } });
   });
 
+  it('(d2) createWebApprovalHook + an active apply_remedy lease and allowlist grant: still prompts, hardline, with the fix', async () => {
+    await leases.grant(
+      { toolName: 'apply_remedy', sessionId: 'sess_1', personalityId: 'A', grantedBy: 'tab-A' },
+      3_600_000,
+    );
+    await allowlist.add({
+      personalityId: 'A',
+      toolName: 'apply_remedy',
+      scope: 'any-args',
+      args: null,
+    });
+    const hook = createWebApprovalHook({
+      approvals,
+      isDangerous: async () => 'apply_remedy requires explicit approval',
+      isHardline: () => false,
+      describeFix: () => ({ summary: 's', command: 'docker pull x@sha256:1' }),
+    });
+    const pending = nextPending();
+    const decision = hook({
+      sessionId: 'sess_1',
+      toolCallId: 'tc_fix',
+      toolName: 'apply_remedy',
+      args: { id: 'DOCKER_IMAGE_NOT_PULLED' },
+      personalityId: 'A',
+    });
+    const first = await Promise.race([decision.then(() => 'settled' as const), pending]);
+    expect(first).not.toBe('settled');
+    const req = first as ApprovalRequest;
+    expect(req.hardline).toBe(true);
+    expect(req.fix?.command).toBe('docker pull x@sha256:1');
+    await approvals.deny(req.approvalId, undefined, 'tab-A');
+    expect(await decision).toMatchObject({ error: expect.stringContaining('denied') });
+  });
+
   it('(d) an active terminal lease does not approve a hardline request', async () => {
     await leases.grant(
       { toolName: 'terminal', sessionId: 'sess_1', personalityId: 'A', grantedBy: 'tab-A' },

@@ -212,6 +212,7 @@ describe('audience module (unit)', () => {
         'get_session_events',
         'get_observability',
         'diagnose',
+        'apply_remedy',
         'team_memory_read',
         'team_memory_write',
         'team_memory_search',

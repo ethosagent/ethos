@@ -654,6 +654,14 @@ export interface CreateAgentLoopOptions extends JobAffinityOptions {
    * for every other caller.
    */
   callCaptureNativeDir?: string;
+  /**
+   * Offer `apply_remedy` (plan actionable-failures §4.8). Opt-in: set ONLY by hosts whose web approval
+   * hook shows the exact command and forces hardline (`ethos serve`, the desktop serve). Unset
+   * (CLI/TUI, gateway bots, cron, MCP/ACP, eval rigs, embedders) -> the tool is not registered at all,
+   * so no surface that cannot show the command is ever asked to approve it. Pinned by
+   * __tests__/apply-remedy-wiring.test.ts.
+   */
+  remedyApply?: boolean;
   /** Surface label surfaced to tools/hooks as `AgentLoop.options.platform`.
    *  Pure metadata — no behavioral branches keyed on it. */
   profile?: WiringProfile;
@@ -2227,6 +2235,7 @@ export {
   notPermittedRefusal,
 } from './approval-seams';
 export {
+  ALWAYS_HUMAN_TOOLS,
   APPROVAL_SURFACE_ALWAYS_ASK,
   approvalRequiredReason,
   type CreateDangerPredicateOptions,
@@ -2301,6 +2310,15 @@ export {
   type ProbeProviderOutcome,
   probeProvider,
 } from './probe-provider';
+export {
+  describeRemedyFix,
+  planRemedyFix,
+  REMEDY_FIXERS,
+  type RemedyFixerDeps,
+  type RemedyFixIO,
+  type RemedyFixPlan,
+  type RemedyFixResult,
+} from './remedy-fixers';
 export {
   type CreateSmartApproverOptions,
   createSmartApprover,

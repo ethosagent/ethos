@@ -7,7 +7,7 @@ import {
   privateChatSetFrom,
   SessionManager,
 } from '@ethosagent/core';
-import { inspectDockerImage, probeDockerInfo } from '@ethosagent/execution-docker';
+import { inspectDockerImage, probeDockerInfo, pullDockerImage } from '@ethosagent/execution-docker';
 import type { GoalRunner } from '@ethosagent/goal-runner';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import { autonomyTier, KanbanStore } from '@ethosagent/kanban-store';
@@ -44,7 +44,7 @@ import type { CredentialFillAuditEvent } from '@ethosagent/tools-browser';
 import { compose as composeBrowser } from '@ethosagent/tools-browser/compose';
 import { compose as composeCode } from '@ethosagent/tools-code/compose';
 import { compose as composeCron } from '@ethosagent/tools-cron/compose';
-import { buildDebugTools, buildDiagnoseTool } from '@ethosagent/tools-debug';
+import { buildApplyRemedyTool, buildDebugTools, buildDiagnoseTool } from '@ethosagent/tools-debug';
 import { createFileTools } from '@ethosagent/tools-file';
 import { createGoalTools } from '@ethosagent/tools-goals';
 import { createImageTools } from '@ethosagent/tools-image';
@@ -145,6 +145,7 @@ import { loadMessagingAllowlist } from './messaging-allowlist';
 import { MODEL_CATALOG } from './model-catalog';
 import { fetchManifest, loadModelCatalog, manifestToEntries } from './model-catalog-loader';
 import { processNodeHub, registerNodeTools } from './nodes';
+import { planRemedyFix } from './remedy-fixers';
 import {
   type ContainerizedDetectionInput,
   constitutionForbidsLocal,
@@ -2296,6 +2297,35 @@ export async function composeAllTools(
         }),
     }),
   );
+
+  // `apply_remedy` (plan actionable-failures §4.8, D8) is OPT-IN: registered only when the host passes
+  // `remedyApply` (`ethos serve`, desktop serve). The "a human approves every call" guarantee is the
+  // pair (a) the danger predicate flags it in every mode (`ALWAYS_HUMAN_TOOLS`, danger-predicate.ts) and
+  // (b) the web approval hook forces `hardline: true` and shows the command (approval-hook.ts), so no
+  // lease, allowlist, smart reviewer or unattended opt-in decides it. It depends on the host gating
+  // `before_tool_call`: core does not enforce `requiresApproval` (plan K11). A plugin cannot take the name
+  // (`DefaultToolRegistry.register`). The command is rebuilt from `config.execution.docker.image`, never
+  // from tool args. `alwaysInclude`, like `diagnose`; excluded from initiative and shared turns
+  // (tool-classes.ts, audience.ts). Pinned by __tests__/apply-remedy-wiring.test.ts.
+  if (opts.remedyApply === true) {
+    tools.register(
+      buildApplyRemedyTool({
+        apply: async (id, io) => {
+          const plan = planRemedyFix(id, {
+            dockerImage: config.execution?.docker?.image,
+            pullImage: (ref, pio) =>
+              pullDockerImage(ref, { signal: pio.signal, onProgress: pio.onProgress }),
+          });
+          if (!plan.ok) return { ok: false, refused: true, output: plan.refusal };
+          try {
+            return { ok: true, output: await plan.plan.run(io) };
+          } catch (err) {
+            return { ok: false, output: err instanceof Error ? err.message : String(err) };
+          }
+        },
+      }),
+    );
+  }
 
   if (wiringCtx.isDebugSession) {
     const debugTools = buildDebugTools({

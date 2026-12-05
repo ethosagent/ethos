@@ -16,3 +16,11 @@ describe('serveLoopFields jobAffinity', () => {
     ).toBe('serve:alice');
   });
 });
+
+describe('serveLoopFields remedyApply', () => {
+  // `apply_remedy` is opt-in (plan actionable-failures §4.8): only the web hosts, whose approval hook
+  // shows the command and forces hardline, offer it. Every serve loop, onboarding included, shares this.
+  it('opts the serve loop into apply_remedy', () => {
+    expect(serveLoopFields({ meshRegistryPath: '/tmp/mesh.json' }).remedyApply).toBe(true);
+  });
+});

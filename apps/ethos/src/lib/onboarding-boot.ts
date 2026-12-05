@@ -35,6 +35,7 @@ export interface AdoptionSeams {
       extras: {
         notificationRouter: NotificationRouter;
         dangerPredicate: DangerPredicate;
+        describeRemedyFix?: (id: string) => { summary: string; command: string } | null;
         mcpManager?: McpManager;
         executionBackends?: ExecutionBackendRegistry;
         sandbox?: import('@ethosagent/wiring').SandboxRuntime;
@@ -48,6 +49,11 @@ export interface AdoptionSeams {
   tools: { setInner(registry: ToolRegistry): void };
   /** The approval danger check for this loop (`buildServeDangerPredicate`). */
   dangerPredicate: (loop: AgentLoop) => DangerPredicate;
+  /**
+   * `apply_remedy`'s modal text over the booted loop's config (`describeRemedyFix` from wiring). The
+   * onboarding web API was built without a config, so without this every Fix is refused after boot.
+   */
+  describeRemedyFix?: (id: string) => { summary: string; command: string } | null;
 }
 
 /**
@@ -81,6 +87,7 @@ export async function adoptBootedLoop(booted: BootedLoop, seams: AdoptionSeams):
     unbindWeb = seams.web.bindAgentLoop(booted.loop, {
       notificationRouter: booted.notificationRouter,
       dangerPredicate: seams.dangerPredicate(booted.loop),
+      ...(seams.describeRemedyFix ? { describeRemedyFix: seams.describeRemedyFix } : {}),
       ...(booted.mcpManager ? { mcpManager: booted.mcpManager } : {}),
       ...(booted.executionBackends ? { executionBackends: booted.executionBackends } : {}),
       ...(booted.sandbox ? { sandbox: booted.sandbox } : {}),

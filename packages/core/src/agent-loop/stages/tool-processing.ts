@@ -34,7 +34,7 @@ import { recordSkillInvoked } from '../skill-telemetry';
 import { drainSteerEntries, persistSteer, type SteerVision, steerContentBlocks } from '../steer';
 import { recordEscalation, type TierEscalationRef } from '../tier-escalation';
 import { toolCostFields } from '../tool-cost';
-import { neutraliseRemedyHeader, renderRemedyBlock } from '../tool-remedy';
+import { APPLY_REMEDY_TOOL, neutraliseRemedyHeader, renderRemedyBlock } from '../tool-remedy';
 import type { WatcherTap } from '../turn-context';
 import { approverSinkOf, type TurnDecisions } from '../turn-decisions';
 import type { TurnUsageCharges } from '../usage-charges';
@@ -814,7 +814,12 @@ export async function* processTools(
     // outside `</untrusted>`, and persisted below so replay bytes equal what the model saw.
     // Absent remedy: no change.
     if (!result.ok) {
-      const remedyBlock = renderRemedyBlock(p.name, result);
+      const remedyBlock = renderRemedyBlock(p.name, result, {
+        applyRemedyOffered: () =>
+          deps.tools
+            .toDefinitions(ctx.allowedTools, ctx.filterOpts)
+            .some((d) => d.name === APPLY_REMEDY_TOOL),
+      });
       if (remedyBlock !== undefined) finalContent = `${finalContent}\n${remedyBlock}`;
     }
 

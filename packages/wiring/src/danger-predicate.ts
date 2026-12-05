@@ -177,6 +177,18 @@ export const APPROVAL_SURFACE_ALWAYS_ASK: ReadonlyArray<string> = [
   'call',
 ];
 
+/**
+ * Tools whose every call needs a HUMAN, with no stand-in (plan actionable-failures D8, K5).
+ *
+ * Flagged in every mode, like a command substitution: `approvalMode: 'off'` with
+ * `allowAutoApproveDangerousTools` and a smart reviewer `approve` do NOT pre-authorize them, so an
+ * unattended gate (cron, initiative, a gateway bot with no approval card) refuses the call instead of
+ * applying it. The web hook also sends them `hardline: true`, so no lease or allowlist entry decides
+ * them (`createWebApprovalHook`, apps/web-api/src/services/approval-hook.ts). Pinned by
+ * __tests__/danger-predicate-always-human.test.ts.
+ */
+export const ALWAYS_HUMAN_TOOLS: ReadonlyArray<string> = ['apply_remedy'];
+
 export interface CreateDangerPredicateOptions {
   /**
    * Tools that always require approval, in every mode. Unioned with
@@ -450,10 +462,13 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
     // An approval-required command (command substitution) is flagged in every
     // mode, whatever the tool's own flag status, and its reason is named.
     const commandReason = approvalRequiredReason(payload);
+    // A human-only tool is flagged with a named reason and never auto-approved (see below).
+    const humanOnly = ALWAYS_HUMAN_TOOLS.includes(payload.toolName);
     let dangerReason: string | null = null;
     if (commandReason) {
       dangerReason = `${payload.toolName} requires explicit approval (${commandReason})`;
     } else if (
+      humanOnly ||
       flagged.has(payload.toolName) ||
       opts.requiresApproval?.(payload.toolName) === true ||
       onHostShell(payload, personality)
@@ -476,10 +491,15 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
     // The `off` capability pre-authorizes flagged TOOLS. It never covers
     // command substitution: what that call runs is hidden from every check,
     // so it is asked where a human can answer and refused where none can.
-    if (mode === 'off' && opts.allowAutoApproveDangerousTools === true && !commandReason) {
+    if (
+      mode === 'off' &&
+      opts.allowAutoApproveDangerousTools === true &&
+      !commandReason &&
+      !humanOnly
+    ) {
       return null;
     }
-    if (mode === 'smart' && opts.smartApprove) {
+    if (mode === 'smart' && opts.smartApprove && !humanOnly) {
       const verdict = await opts.smartApprove(payload, dangerReason, personality);
       if (verdict.decision === 'approve') return null;
       // A reviewer `deny` carries a concrete, actionable reason — surface it

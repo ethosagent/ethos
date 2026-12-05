@@ -69,16 +69,27 @@ function probe(result: ToolResult, untrusted = true): Tool {
 
 async function run(
   result: ToolResult,
-  opts: { untrusted?: boolean; delimiters?: boolean } = {},
+  opts: {
+    untrusted?: boolean;
+    delimiters?: boolean;
+    /** Extra tools registered beside `probe` (e.g. a stand-in `apply_remedy`). */
+    extra?: Tool[];
+    /** The personality's toolset; absent = unrestricted. */
+    toolset?: string[];
+    /** `RunOptions.roomAudience`; 'shared' drops SHARED_AUDIENCE_EXCLUDED_TOOLS from the turn. */
+    roomAudience?: 'shared' | 'private';
+  } = {},
 ): Promise<{ sent: string; stored: string }> {
   const seen: Message[][] = [];
   const session = new InMemorySessionStore();
   const tools = new DefaultToolRegistry();
   tools.register(probe(result, opts.untrusted ?? true));
+  for (const t of opts.extra ?? []) tools.register(t);
   const personalities = new DefaultPersonalityRegistry();
   personalities.define({
     id: 'default',
     name: 'Default',
+    ...(opts.toolset ? { toolset: opts.toolset } : {}),
     ...(opts.delimiters === false
       ? { safety: { injectionDefense: { toolResultDelimiters: false } } }
       : {}),
@@ -93,6 +104,7 @@ async function run(
   });
   for await (const _e of loop.run('go', {
     sessionKey: 'cli:remedy',
+    ...(opts.roomAudience ? { roomAudience: opts.roomAudience } : {}),
   }) as AsyncGenerator<AgentEvent>) {
     // drain
   }
@@ -197,6 +209,42 @@ describe('tool remedy render (core)', () => {
   it('6. the Auto-apply line is absent while no apply_remedy tool is registered', async () => {
     const { sent } = await run(failed(REMEDY));
     expect(sent).not.toContain('Auto-apply');
+  });
+
+  describe("Auto-apply line (Phase 3: only when apply_remedy is in THIS TURN's tool set)", () => {
+    const applyRemedy: Tool = {
+      name: 'apply_remedy',
+      description: 'applies a remedy',
+      schema: { type: 'object' },
+      capabilities: {},
+      alwaysInclude: true,
+      requiresApproval: true,
+      async execute(): Promise<ToolResult> {
+        return { ok: true, value: 'x' };
+      },
+    };
+    const LINE =
+      'Auto-apply: you can call apply_remedy with id DOCKER_IMAGE_NOT_PULLED; the user must approve it first';
+
+    it('7. present when apply_remedy is offered this turn and the remedy is safeToAutoApply', async () => {
+      const { sent, stored } = await run(failed(REMEDY), { extra: [applyRemedy] });
+      expect(sent.endsWith(`\n${LINE}`)).toBe(true);
+      expect(sent.split('\n').slice(-2, -1)[0]).toBe(`Why: ${REMEDY.summary}`);
+      expect(stored).toBe(sent);
+    });
+
+    it('8. absent when the remedy is not safeToAutoApply', async () => {
+      const { sent } = await run(failed({ ...REMEDY, safeToAutoApply: false }), {
+        extra: [applyRemedy],
+      });
+      expect(sent).not.toContain('Auto-apply');
+    });
+
+    it('9. absent when apply_remedy is registered but not in the turn (shared audience)', async () => {
+      const { sent } = await run(failed(REMEDY), { extra: [applyRemedy], roomAudience: 'shared' });
+      expect(sent).toContain('[ethos remedy ');
+      expect(sent).not.toContain('Auto-apply');
+    });
   });
 
   describe('forged remedy headers in tool output', () => {

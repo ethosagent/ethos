@@ -48,6 +48,17 @@ function seams(overrides: { bindAgentLoop?: () => () => Promise<void>; setInner?
 }
 
 describe('adoptBootedLoop', () => {
+  it('passes the config-derived Fix describer to the web bind (the onboarding createWebApi has none)', async () => {
+    const b = booted();
+    const s = seams({});
+    const describeRemedyFix = vi.fn(() => ({ summary: 's', command: 'docker pull x' }));
+    await adoptBootedLoop(b, { ...s.adopt, describeRemedyFix });
+    expect(s.web.bindAgentLoop).toHaveBeenCalledWith(
+      b.loop,
+      expect.objectContaining({ describeRemedyFix }),
+    );
+  });
+
   it('hands the loop to every consumer when nothing fails', async () => {
     const b = booted();
     const s = seams({});
