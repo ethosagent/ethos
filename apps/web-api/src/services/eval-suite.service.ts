@@ -59,9 +59,9 @@ import { requireStorage } from '../repositories/require-storage';
 //   state `error`, never an unhandled rejection.
 // Limitation (D-f): a web-api restart mid-run loses the registry and kills the
 // run; its `eval_runs` row stays as the runner left it (`running`). No
-// recovery path exists. Another limitation: the run writes under
-// `ethosDir()` (wiring's `runEvalSuite`), the reads use `dataDir`; the two
-// are the same directory under `ethos serve`.
+// recovery path exists. The run is given `dataDir`, so it records where
+// these reads look (pinned by eval-suite-run.service.test.ts 'passes the
+// service's dataDir …').
 
 /** `ethos eval trend`'s default window. */
 const DEFAULT_TREND_RUNS = 10;
@@ -259,6 +259,7 @@ export class EvalSuiteService {
     const settled = deps
       .runEvalSuite(config, spec, {
         ethosVersion: deps.ethosVersion,
+        dataDir: this.opts.dataDir,
         signal: abort.signal,
         onStart: (s) => {
           progress.runId = s.runId;

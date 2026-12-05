@@ -148,6 +148,12 @@ describe('EvalSuiteService.start → progress → finish', () => {
     expect((await svc.runState()).active).toBeNull();
   });
 
+  it("passes the service's dataDir to the runner, so the run lands where the reads look (G1b review)", async () => {
+    const r = controllableRunner();
+    await service({ runEvalSuite: r.runEvalSuite }).start({ suites: [SUITE], split: 'all' });
+    expect(r.calls[0]?.deps.dataDir).toBe(dataDir);
+  });
+
   it('carries every option the dialog sets, and a sample with the CLI seed', async () => {
     const r = controllableRunner();
     await service({ runEvalSuite: r.runEvalSuite }).start({

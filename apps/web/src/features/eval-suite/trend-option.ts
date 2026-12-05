@@ -113,9 +113,13 @@ export function buildTrendOption(
     tooltip: {
       trigger: 'axis',
       formatter: (params: unknown) => {
-        const first = Array.isArray(params) ? params[0] : params;
+        // The pass@1 param: with one run the CI error bar comes first and has two items.
+        const list: unknown[] = Array.isArray(params) ? params : [params];
+        const own = list.find(
+          (p) => typeof p === 'object' && p !== null && Reflect.get(p, 'seriesName') === 'pass@1',
+        );
         const index =
-          typeof first === 'object' && first !== null ? Reflect.get(first, 'dataIndex') : null;
+          typeof own === 'object' && own !== null ? Reflect.get(own, 'dataIndex') : null;
         const run = typeof index === 'number' ? points[index] : undefined;
         return run === undefined ? '' : formatTrendTooltip(run);
       },

@@ -142,6 +142,20 @@ describe('buildTrendOption edge cases (G1a minor 3)', () => {
     expect(byName.has('CI low')).toBe(false);
   });
 
+  it('one run: the tooltip reads the pass@1 param, not the error bar listed first (G1b review)', () => {
+    const option = buildTrendOption([run({ runId: 'only', pass1: 0.8, ci95: [0.7, 0.9] })], colors);
+    const tooltip = option.tooltip;
+    const formatter =
+      typeof tooltip === 'object' && tooltip !== null ? Reflect.get(tooltip, 'formatter') : null;
+    if (typeof formatter !== 'function') throw new Error('no tooltip formatter');
+    const text = formatter([
+      { seriesName: '95% CI', dataIndex: 1 },
+      { seriesName: 'pass@1', dataIndex: 0 },
+    ]);
+    expect(text).toContain('only');
+    expect(text).toContain('pass@1 80.0%');
+  });
+
   it('a changed run with an unreadable score is skipped: no point, so no marker', () => {
     const option = buildTrendOption(
       [

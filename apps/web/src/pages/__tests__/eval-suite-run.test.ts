@@ -326,6 +326,15 @@ describe('Run suite: progress and result (D-d, D-e)', () => {
     expect(host.querySelector('.eval-suite-run')).toBeNull();
   });
 
+  it('a run the server no longer tracks says so, without guessing why (G1b review)', async () => {
+    runState.mockResolvedValue({ defaults, docker: dockerUp, active: running });
+    progress.mockResolvedValue({ progress: null });
+    await mount();
+    const panel = host.querySelector('.eval-suite-run')?.textContent ?? '';
+    expect(panel).toContain('no longer tracked');
+    expect(panel).not.toContain('restart');
+  });
+
   it('a cancelled run reads as cancelled', async () => {
     runState.mockResolvedValue({ defaults, docker: dockerUp, active: running });
     progress.mockResolvedValue({

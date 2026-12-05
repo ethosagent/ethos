@@ -101,7 +101,6 @@ export function SuitesTab() {
         onRow={(s) => ({
           // Keyboard-selectable: focusable, Enter or Space picks the suite.
           tabIndex: 0,
-          'aria-selected': s.suiteId === current,
           onClick: () => setSelected(s.suiteId),
           onKeyDown: (e) => {
             if (e.key !== 'Enter' && e.key !== ' ') return;

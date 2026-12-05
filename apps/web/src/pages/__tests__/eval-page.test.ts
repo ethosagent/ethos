@@ -234,20 +234,24 @@ describe('Suites tab', () => {
       [...host.querySelectorAll<HTMLElement>('tr.ant-table-row')].find((tr) =>
         tr.textContent?.includes(id),
       );
+    const selected = (id: string) =>
+      rowOf(id)?.classList.contains('eval-suite-row-selected') === true;
     const coach = rowOf('coach');
     expect(coach?.tabIndex).toBe(0);
-    expect(rowOf('engineer')?.getAttribute('aria-selected')).toBe('true');
+    // A plain <tr> takes no aria-selected (G1b review): the selection is the row class.
+    expect(coach?.hasAttribute('aria-selected')).toBe(false);
+    expect(selected('engineer')).toBe(true);
     await act(async () => {
       coach?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     await settle();
     expect(trend).toHaveBeenCalledWith({ suiteId: 'coach', last: 30 });
-    expect(rowOf('coach')?.getAttribute('aria-selected')).toBe('true');
+    expect(selected('coach')).toBe(true);
     await act(async () => {
       rowOf('engineer')?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
     });
     await settle();
-    expect(rowOf('engineer')?.getAttribute('aria-selected')).toBe('true');
+    expect(selected('engineer')).toBe(true);
   });
 
   it('with no runs yet points to Settings → Automation → Eval suite', async () => {

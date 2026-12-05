@@ -250,7 +250,8 @@ export function RunPanel({ runId, onDismiss }: { runId: string; onDismiss: () =>
     return (
       <div className="eval-suite-run">
         <span className="eval-suite-dim">
-          Run {runId} is not tracked by this server (a restart ends a web run).
+          Run {runId} is no longer tracked by this server; its recorded result, if any, is in the
+          trend.
         </span>
         <Button size="small" onClick={onDismiss}>
           Dismiss

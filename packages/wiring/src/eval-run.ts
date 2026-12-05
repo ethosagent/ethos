@@ -89,6 +89,12 @@ export interface RunEvalSuiteDeps {
    * inspection. Held-out homes are deleted all the same (U17, D8).
    */
   keepHomes?: boolean;
+  /**
+   * Where `evals/evals.db`, the eval homes and user suites live; absent →
+   * `ethosDir()`. The web host passes its own data dir, so a web run is
+   * recorded where `EvalSuiteService` reads.
+   */
+  dataDir?: string;
 }
 
 type EvalSandbox = Pick<DockerSandbox, 'run' | 'isAvailable'>;
@@ -719,7 +725,7 @@ export async function runEvalSuite(
   return runEvalSuiteWith(config, spec, {
     ...deps,
     storage,
-    dataDir: ethosDir(),
+    dataDir: deps.dataDir ?? ethosDir(),
     ...(builtin !== undefined ? { builtinSuitesDir: builtin } : {}),
     sandbox: probedDockerSandbox,
     createLoop: async (cfg, home, task) => {
