@@ -195,7 +195,9 @@ Notes:
 
 - **The weekly run owns its day.** When `evalSuite.weekly.enabled` is `true` and the weekly cron's day-of-week field is a single number from 0 to 7, the nightly job does nothing on that weekday and its cron output says so (`nightlyYieldsToWeekly`, `packages/wiring/src/eval-schedule.ts`). Any other day-of-week field (`*`, a list, a range, a name such as `SUN`) does not skip, so the nightly run also runs that day.
 - Each run's cron output is a markdown report: pass@1 with its 95% interval per suite, spend, infra error rate and any regression alert.
-- The alert channel keys are read and kept, but delivery to a channel is not wired yet; today the report is in the cron output only.
+- **The alert channel gets a short message, not the report.** With `evalSuite.alert.origin` set, a run with a regression alert posts one block per alerted suite; an invalid run posts one line per invalid suite naming its cause; a clean run posts only with `evalSuite.alert.onClean: true` (`runScheduledEval`, `apps/ethos/src/lib/eval-cron.ts`). The full report stays in the cron output. The bot is `botKey` if set, otherwise the platform's only bot; a missing bot, or several bots and no `botKey`, refuses the delivery and records it as the job's `lastError` (`createCronDeliver`, `apps/ethos/src/lib/cron-deliver.ts`).
+- **Under `ethos serve` nothing is posted.** `serve` runs no channel adapters, so its scheduler has no delivery path and eval alerts are only written to the cron output file. Run `ethos gateway` or `ethos boot` for channel delivery.
+- Each alert is also written to observability as an `eval.regression` event.
 - Both runs spend real model money, up to their budget caps.
 - These keys are operator settings in `config.yaml`. They are not fields of `PersonalityConfig`.
 

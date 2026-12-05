@@ -91,6 +91,8 @@ export interface AttemptRow {
 
 export interface RunFinish {
   status: RunStatus;
+  /** Set when the budget stopped the run, whatever `status` became (U9). */
+  stopReason?: 'budget_stopped';
   spentUsd: number;
   graderCostUsd: number;
   completedAttempts: number;
@@ -498,6 +500,7 @@ export class SuiteRunner {
 
     this.deps.sink.finishRun(spec.runId, {
       status,
+      ...(summary.stopReason !== undefined ? { stopReason: summary.stopReason } : {}),
       spentUsd,
       graderCostUsd,
       completedAttempts,

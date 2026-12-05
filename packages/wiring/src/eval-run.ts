@@ -466,6 +466,7 @@ export async function runEvalSuiteWith(
         summary = {
           runId: id,
           status: fin.status,
+          ...(fin.stopReason !== undefined ? { stopReason: fin.stopReason } : {}),
           fingerprintKey: runFingerprintKey,
           perSuite: perSuiteScores({
             suites: planned,

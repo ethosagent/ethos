@@ -260,7 +260,10 @@ export function buildSystemTaskHandlers(config: EthosConfig): Record<string, Sys
     },
     // Scheduled eval runs (plan 02 F2, F3). The output is the run's markdown
     // report, persisted to `cron/output/eval-*/<ts>.md`; `delivery` is the
-    // short channel text sent to `evalSuite.alert.origin` (R23). The
+    // short channel text sent to `evalSuite.alert.origin` (R23). Under
+    // `ethos serve` there is no delivery: serve runs no channel adapters and
+    // its scheduler gets no `deliver`, so the output file is all there is
+    // (documented in docs/content/using/reference/config-yaml/learning.md). The
     // fingerprint carries this build's version (`buildVersionInfo`); there is
     // no git sha source in this app, so `gitSha` stays unset.
     'eval-nightly': () => runScheduledEvalJob('nightly', config),

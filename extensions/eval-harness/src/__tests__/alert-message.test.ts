@@ -190,9 +190,10 @@ describe('renderRunNotice', () => {
       'eval-nightly: engineer invalid — infra 12% (check Docker)',
     ],
     [
-      'a suite under 80% coverage names the share that ran (U6)',
+      'a budget-stopped suite under 80% coverage says budget stop (U6, U9)',
       summary({
         status: 'invalid',
+        stopReason: 'budget_stopped',
         perSuite: [
           score({ suiteId: 'researcher', status: 'invalid', infraErrorRate: 0, coverage: 0.64 }),
         ],
@@ -200,9 +201,20 @@ describe('renderRunNotice', () => {
       'eval-nightly: researcher budget stop — 64% of planned attempts ran',
     ],
     [
+      'low coverage without a budget stop says low coverage (U9)',
+      summary({
+        status: 'invalid',
+        perSuite: [
+          score({ suiteId: 'researcher', status: 'invalid', infraErrorRate: 0, coverage: 0.64 }),
+        ],
+      }),
+      'eval-nightly: researcher low coverage — 64% of planned attempts ran',
+    ],
+    [
       'two suites, two causes: one line each',
       summary({
         status: 'invalid',
+        stopReason: 'budget_stopped',
         perSuite: [
           score({ status: 'invalid', infraErrorRate: 0.125, coverage: 1 }),
           score({ suiteId: 'researcher', status: 'invalid', infraErrorRate: 0, coverage: 0.5 }),

@@ -476,14 +476,19 @@ export function renderAlertMessage(input: AlertMessageInput): string {
   return capped(lines.join('\n'), `Full report: ${input.reportRef}`);
 }
 
-/** U6: why one invalid suite is invalid, from its own numbers; `null` when they are absent. */
-function suiteCause(s: SuiteScore): string | null {
+/**
+ * U6: why one invalid suite is invalid, from its own numbers; `null` when they
+ * are absent. U9: low coverage is a "budget stop" only when the budget stopped
+ * the run (`stopReason`; a suite's own status is only valid/invalid).
+ */
+function suiteCause(s: SuiteScore, summary: RunSummary): string | null {
   if (s.infraErrorRate === undefined || s.coverage === undefined) return null;
   if (s.infraErrorRate > INFRA_INVALID_RATE) {
     return `invalid — infra ${pctShort(s.infraErrorRate)} (check Docker)`;
   }
   if (s.coverage < COVERAGE_THRESHOLD) {
-    return `budget stop — ${pctShort(s.coverage)} of planned attempts ran`;
+    const budget = summary.stopReason === 'budget_stopped' || summary.status === 'budget_stopped';
+    return `${budget ? 'budget stop' : 'low coverage'} — ${pctShort(s.coverage)} of planned attempts ran`;
   }
   return null;
 }
@@ -515,7 +520,7 @@ export function renderRunNotice(job: string, summary: RunSummary): string | null
   const lines: string[] = [];
   const unexplained: string[] = [];
   for (const s of invalid) {
-    const cause = suiteCause(s);
+    const cause = suiteCause(s, summary);
     if (cause === null) unexplained.push(s.suiteId);
     else lines.push(`${job}: ${s.suiteId} ${cause}`);
   }

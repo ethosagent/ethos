@@ -297,6 +297,16 @@ describe('runEvalSuite — run budget (D15) with no cost history', () => {
     );
     expect(summary.spentUsd).toBeLessThanOrEqual(0.5);
     expect(summary.status).toBe('invalid');
+    // U9: the summary says the budget stopped it, so the notice can say so.
+    expect(summary.stopReason).toBe('budget_stopped');
+    const store = openStore();
+    try {
+      expect(JSON.parse(store.run(summary.runId)?.summaryJson ?? '{}').stopReason).toBe(
+        'budget_stopped',
+      );
+    } finally {
+      store.close();
+    }
   });
 });
 
@@ -344,6 +354,7 @@ describe('runEvalSuite — per-suite validity and fingerprint (R11)', () => {
       vi.useRealTimers();
     }
     expect(summary.status).toBe('invalid');
+    expect(summary.stopReason).toBeUndefined();
     const bySuite = new Map(summary.perSuite.map((s) => [s.suiteId, s]));
     expect(bySuite.get('demo')?.status).toBe('valid');
     expect(bySuite.get('infra')?.status).toBe('invalid');

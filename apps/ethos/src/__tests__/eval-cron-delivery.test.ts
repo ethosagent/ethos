@@ -2,10 +2,12 @@ import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EthosConfig } from '@ethosagent/config';
-import { CronScheduler } from '@ethosagent/cron';
+import { type CronJob, CronScheduler } from '@ethosagent/cron';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { type RunSummary, renderRunMarkdown, seedAllSystemJobs } from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildChannelSpeakers } from '../commands/gateway-voice';
+import { createCronDeliver } from '../lib/cron-deliver';
 import { type EvalCronDeps, runScheduledEval } from '../lib/eval-cron';
 
 // Plan 02 F3 end to end: config → `seedAllSystemJobs` (origin from
@@ -55,7 +57,13 @@ function config(evalSuite: EthosConfig['evalSuite']): EthosConfig {
 
 async function setup(
   cfg: EthosConfig,
-  opts: { today: Date; summary?: RunSummary; alerts?: (typeof ALERT)[] },
+  opts: {
+    today: Date;
+    summary?: RunSummary;
+    alerts?: (typeof ALERT)[];
+    /** The real delivery path instead of the recording one. */
+    deliver?: (job: CronJob, text: string) => Promise<void>;
+  },
 ): Promise<{ s: CronScheduler; sent: string[] }> {
   const sent: string[] = [];
   const deps: EvalCronDeps = {
@@ -77,9 +85,11 @@ async function setup(
       output: '',
       sessionKey: `cron:${job.id}`,
     }),
-    deliver: async (_job, text) => {
-      sent.push(text);
-    },
+    deliver:
+      opts.deliver ??
+      (async (_job, text) => {
+        sent.push(text);
+      }),
     systemTasks: {
       'eval-nightly': () => runScheduledEval('nightly', cfg, deps),
       'eval-weekly': () => runScheduledEval('weekly', cfg, deps),
@@ -143,6 +153,35 @@ describe('eval cron channel delivery (F3)', () => {
     await s.runJobNow('eval-nightly');
     expect(sent).toEqual([]);
     expect(await persisted('eval-nightly')).toMatch(/skipped/i);
+  });
+
+  // The recording `deliver` above hid that `createCronDeliver` refused every
+  // system job (no bot is bound to personality "system"). This case runs the
+  // real factory, with the real config-derived speakers, over a fake gateway.
+  it('delivers through the real createCronDeliver as the configured bot', async () => {
+    const cfg = config({
+      weekly: { enabled: true },
+      alert: { origin: { ...ORIGIN, botKey: 'ops' } },
+    });
+    const tracked: Array<{ target: unknown; text: string }> = [];
+    const gateway = {
+      sendTo: async () => ({ ok: false, error: 'not a web origin' }),
+      notifyTracked: async (target: unknown, text: string) => {
+        tracked.push({ target, text });
+        return true;
+      },
+      listAdapters: () => [{ id: 'telegram:ops' }, { id: 'telegram:sales' }],
+    };
+    const { s } = await setup(cfg, {
+      today: SUNDAY,
+      alerts: [ALERT],
+      deliver: createCronDeliver({ gateway, speaksFor: buildChannelSpeakers(cfg) }),
+    });
+    await s.runJobNow('eval-weekly');
+    expect((await s.getJob('eval-weekly'))?.lastError).toBeUndefined();
+    expect(tracked).toHaveLength(1);
+    expect(tracked[0]?.target).toEqual({ platform: 'telegram', chatId: '42', botKey: 'ops' });
+    expect(tracked[0]?.text).toMatch(/^eval-weekly: 1 regression alert/);
   });
 
   it('a job with no origin delivers nothing', async () => {

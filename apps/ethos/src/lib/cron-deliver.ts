@@ -38,6 +38,8 @@ import { EthosError } from '@ethosagent/types';
  *  it, and a test does not have to build one. */
 export interface CronDeliverJob {
   personalityId: string;
+  /** `'system'`: a config-declared job (`reconcileSystemJob`); see U8 below. */
+  source?: 'system' | 'user';
   /** Channel origin captured at create time; absent means file-only. A
    *  `threadId` (UBP-024) sends the output back into that thread or topic. */
   origin?: { platform: string; chatId: string; botKey?: string; threadId?: string };
@@ -100,6 +102,25 @@ function legacyBotKey(
 }
 
 /**
+ * A system job's named bot must be one this process runs on `platform`. A
+ * single-bot deployment whose adapter id is the bare platform carries no key
+ * to compare, so the gateway's own `notifyTracked` check decides there.
+ */
+function assertBotOnPlatform(
+  adapters: ReadonlyArray<{ id: string }>,
+  platform: string,
+  botKey: string,
+): void {
+  const ids = adapters.map((a) => a.id);
+  if (ids.includes(`${platform}:${botKey}`) || ids.includes(platform)) return;
+  throw new EthosError({
+    code: 'CRON_TARGET_NOT_ALLOWED',
+    cause: `bot "${botKey}" is not a ${platform} bot running here — output was not delivered`,
+    action: `Set evalSuite.alert.origin.botKey to a configured ${platform} bot, or remove it to use the platform's only bot.`,
+  });
+}
+
+/**
  * The `deliver` callback both gateway-role commands hand `CronScheduler`.
  *
  * A job with no origin delivers nothing — it is file-only, and its output is
@@ -124,12 +145,26 @@ export function createCronDeliver(
       }
       return;
     }
-    if (!deps.speaksFor(platform, job.personalityId)) {
+    // U8 (plan 02 F3): a `source: 'system'` job skips the personality binding.
+    // Safe because its origin is operator config, never an agent's or a chat
+    // user's choice: `reconcileSystemJob` (extensions/cron) is the only writer
+    // of a system job's origin, from config.yaml via `systemJobSpecs`
+    // (`evalSuite.alert.origin`), and its personality is the placeholder
+    // `'system'`, which no bot is bound to. The bot rules still apply: a named
+    // bot must be configured on the platform (`assertBotOnPlatform`), and with
+    // none named the platform's only bot is used (`legacyBotKey`). Pinned by
+    // "createCronDeliver — system jobs (U8)" in __tests__/cron-deliver.test.ts,
+    // whose last case keeps the check for every non-system job.
+    const isSystem = job.source === 'system';
+    if (!isSystem && !deps.speaksFor(platform, job.personalityId)) {
       throw new EthosError({
         code: 'CRON_TARGET_NOT_ALLOWED',
         cause: `no ${platform} bot is bound to personality "${job.personalityId}" — output was not delivered`,
         action: `Re-add a ${platform} bot bound to "${job.personalityId}", or point the job somewhere else.`,
       });
+    }
+    if (isSystem && job.origin.botKey !== undefined) {
+      assertBotOnPlatform(deps.gateway.listAdapters(), platform, job.origin.botKey);
     }
     const botKey =
       job.origin.botKey ?? legacyBotKey(deps.gateway.listAdapters(), platform, job.personalityId);

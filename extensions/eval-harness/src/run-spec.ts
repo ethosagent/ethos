@@ -20,6 +20,11 @@ export interface RunSpec {
 export interface RunSummary {
   runId: string;
   status: RunStatus;
+  /**
+   * The budget stopped the run (U9). `status` is then `budget_stopped`, or
+   * `invalid` when under 80% of planned attempts ran. Absent on older rows.
+   */
+  stopReason?: 'budget_stopped';
   /** Key of the run's `RunFingerprint` (fingerprint.ts). */
   fingerprintKey: string;
   /** Per suite: one entry for the spec's split, or train, heldout and all for `split: 'all'`. */
