@@ -7,7 +7,6 @@ import {
   CHECKER_CPU_CAP,
   CHECKER_MEMORY_MB_CAP,
   checkerRunOptions,
-  classifySandboxOutcome,
   containerCommandLine,
   isCheckerCommandTimeout,
   isDaemonInfraFailure,
@@ -313,18 +312,71 @@ describe('state checker', () => {
 describe('sandbox infra classification', () => {
   it('distinguishes checker command timeout from daemon connection timed out', () => {
     expect(isCheckerCommandTimeout('Docker command timed out after 1000ms')).toBe(true);
-    expect(
-      classifySandboxOutcome('', 'Cannot connect to the Docker daemon: connection timed out'),
-    ).toEqual({ timedOut: false, infra: true });
-    expect(classifySandboxOutcome('', 'Docker command timed out after 5ms')).toEqual({
-      timedOut: true,
-      infra: false,
-    });
+    expect(isDaemonInfraFailure('Cannot connect to the Docker daemon: connection timed out')).toBe(
+      true,
+    );
+    expect(isDaemonInfraFailure('', 'Docker command timed out after 5ms')).toBe(false);
   });
 
   it('marks pull and daemon errors as infra', () => {
     expect(isDaemonInfraFailure('Error response from daemon: pull access denied')).toBe(true);
     expect(isDaemonInfraFailure('failed to pull image xyz')).toBe(true);
+  });
+});
+
+describe('infra comes from the docker layer, never container stderr (final review I2)', () => {
+  const DAEMON = 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock';
+  const command = (run: () => Promise<ExecResult>) =>
+    runChecker(
+      { kind: 'command', run: 'sh checker/check.sh' },
+      baseCtx({ sandbox: stubSandbox(run) }),
+    );
+
+  it('a container exiting 1 that prints the daemon message is a fail, not infra', async () => {
+    const r = await command(async () => ({ stdout: '', stderr: DAEMON, exitCode: 1 }));
+    expect(r.infra).toBe(false);
+    expect(r.pass).toBe(false);
+  });
+
+  it('an exit-0 run that prints the daemon message is a pass', async () => {
+    const r = await command(async () => ({ stdout: '', stderr: DAEMON, exitCode: 0 }));
+    expect(r.infra).toBe(false);
+    expect(r.pass).toBe(true);
+  });
+
+  it('a container exiting 125, 126 or 127 without a daemon message is a fail', async () => {
+    for (const exitCode of [125, 126, 127]) {
+      const r = await command(async () => ({
+        stdout: '',
+        stderr: 'sh: nope: not found',
+        exitCode,
+      }));
+      expect(r.infra).toBe(false);
+    }
+  });
+
+  it('exit 125 with a daemon error (a pull or digest failure) is infra', async () => {
+    const r = await command(async () => ({
+      stdout: '',
+      stderr: 'docker: Error response from daemon: manifest unknown.',
+      exitCode: 125,
+    }));
+    expect(r.infra).toBe(true);
+  });
+
+  it('a thrown spawn ENOENT is infra', async () => {
+    const r = await command(async () => {
+      throw Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' });
+    });
+    expect(r.infra).toBe(true);
+  });
+
+  it('a sandbox timeout stays a timeout, not infra', async () => {
+    const r = await command(async () => {
+      throw new Error('Docker command timed out after 5ms');
+    });
+    expect(r.infra).toBe(false);
+    expect(r.detail).toMatch(/timed out/);
   });
 });
 
@@ -382,12 +434,12 @@ describe('command checker infra (stub sandbox)', () => {
     expect(r.infra).toBe(true);
   });
 
-  it('Cannot connect to the Docker daemon → infra true', async () => {
+  it('docker run exiting 125 with Cannot connect to the Docker daemon → infra true', async () => {
     const r = await runCommandWith(
       stubSandbox(async () => ({
         stdout: '',
-        stderr: 'Cannot connect to the Docker daemon',
-        exitCode: 1,
+        stderr: 'docker: Cannot connect to the Docker daemon',
+        exitCode: 125,
       })),
     );
     expect(r.infra).toBe(true);

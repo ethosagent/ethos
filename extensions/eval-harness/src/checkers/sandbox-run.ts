@@ -59,17 +59,17 @@ export function isDaemonInfraFailure(stderr: string, extra = ''): boolean {
   return false;
 }
 
-export function classifySandboxOutcome(
-  stderr: string,
-  message: string,
-): { timedOut: boolean; infra: boolean } {
-  if (isCheckerCommandTimeout(message)) {
-    return { timedOut: true, infra: false };
-  }
-  if (isDaemonInfraFailure(stderr, message)) {
-    return { timedOut: false, infra: true };
-  }
-  return { timedOut: false, infra: false };
+/**
+ * `docker run`'s reserved exit codes: 125 the daemon or the run itself failed
+ * (pull, missing digest), 126 the command cannot be invoked, 127 not found.
+ * A container process can exit with them too, so each counts as infra only
+ * beside a daemon message (`isDaemonInfraFailure`).
+ */
+const DOCKER_CLI_EXIT_CODES: ReadonlySet<number> = new Set([125, 126, 127]);
+
+/** Whether a finished `docker run` failed in docker, not in the container. */
+export function isDockerLayerFailure(result: { exitCode: number; stderr: string }): boolean {
+  return DOCKER_CLI_EXIT_CODES.has(result.exitCode) && isDaemonInfraFailure(result.stderr);
 }
 
 export async function runInCheckerSandbox(
@@ -94,23 +94,20 @@ export async function runInCheckerSandbox(
   }
   try {
     const result = await ctx.sandbox.run(ctx.image, cmd, checkerRunOptions(ctx, timeoutMs));
-    const { timedOut, infra } = classifySandboxOutcome(result.stderr, result.stderr);
-    if (infra) {
-      return { ...result, timedOut, infra: true };
-    }
-    if (result.exitCode !== 0 && isDaemonInfraFailure(result.stderr)) {
-      return { ...result, timedOut: false, infra: true };
-    }
-    return { ...result, timedOut, infra: false };
+    // The container ran: its stderr is the agent's to write, so it alone never
+    // makes infra (final review I2). Only docker's own exit codes do.
+    return { ...result, timedOut: false, infra: isDockerLayerFailure(result) };
   } catch (err) {
+    // A throw is the docker CLI layer (spawn ENOENT, a refused run), never the
+    // container; the sandbox's own timeout stays a timeout.
     const message = err instanceof Error ? err.message : String(err);
-    const { timedOut, infra } = classifySandboxOutcome('', message);
+    const timedOut = isCheckerCommandTimeout(message);
     return {
       exitCode: 1,
       stdout: '',
       stderr: message,
       timedOut,
-      infra,
+      infra: !timedOut,
     };
   }
 }
