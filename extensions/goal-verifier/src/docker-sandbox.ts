@@ -45,6 +45,7 @@ import {
   tail,
   WORK_DIR,
 } from './docker-sandbox-scripts';
+import { JUNIT_DEFAULT_MAX_BYTES } from './junit';
 import { compareListings, type ListingChange } from './manifest-listing';
 import type {
   CheckRunPlan,
@@ -79,8 +80,8 @@ export {
 
 /** Per-container stdout+stderr ceiling (decisions D1: captured bytes are capped at 1 MiB). */
 const OUTPUT_CEILING = 1024 * 1024;
-/** Default cap of `/out/junit.xml` (`limits.junitBytes`); over it the cause is 'limit'. */
-const JUNIT_MAX_BYTES = 8 * 1024 * 1024;
+/** Default cap of `/out/junit.xml` (`limits.junitBytes`); over it the cause is 'limit'. The ONE value: `parseJUnit` defaults to it too. */
+const JUNIT_MAX_BYTES = JUNIT_DEFAULT_MAX_BYTES;
 const DIFF_TEXT_CAP = 256 * 1024;
 const UTILITY_TIMEOUT_MS = 120_000;
 /** Apparent size (bytes) above which one file makes the listing fail with cause 'workspace'. */

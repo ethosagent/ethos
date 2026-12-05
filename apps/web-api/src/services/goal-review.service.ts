@@ -61,7 +61,6 @@ export const REVIEW_ERROR_HTTP: Record<
   conflict: { orpcCode: 'CONFLICT', status: 409 },
   bad_state: { orpcCode: 'CONFLICT', status: 409 },
   lock_mismatch: { orpcCode: 'CONFLICT', status: 409 },
-  resume_failed: { orpcCode: 'CONFLICT', status: 409 },
   forbidden: { orpcCode: 'FORBIDDEN', status: 403 },
   weak_spec: { orpcCode: 'UNPROCESSABLE_CONTENT', status: 422 },
   not_found: { orpcCode: 'NOT_FOUND', status: 404 },

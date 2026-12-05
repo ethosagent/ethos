@@ -67,7 +67,6 @@ export function goalChecksExitCode(code: ReviewErrorCode): number {
     case 'conflict':
     case 'bad_state':
     case 'lock_mismatch':
-    case 'resume_failed':
       return 2;
     case 'forbidden':
       return 3;
@@ -201,5 +200,5 @@ export async function approveShownDraft(
 
 export function lockedLine(lock: GoalCheckLock): string {
   const h = lock.payloadSha256;
-  return `Locked ${h.slice(0, 4)}…${h.slice(-2)} (${lock.tier}, ${lock.approvedVia}). Approved: a running Ethos host starts the goal.`;
+  return `Locked ${h.slice(0, 4)}…${h.slice(-2)} (${lock.tier}, ${lock.approvedVia}). Approved: the goal starts when a running Ethos host (ethos serve or the gateway) picks it up.`;
 }

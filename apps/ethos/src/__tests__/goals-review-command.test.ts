@@ -202,6 +202,17 @@ describe('ethos goals reopen', () => {
     expect(reopen).not.toHaveBeenCalled();
   });
 
+  it('a stray positional (an unquoted multi-word reason) is a usage error, nothing is recorded', async () => {
+    const { deps, reopen } = setup({ status: 'completed' });
+    await expect(
+      runGoalsCommand(['reopen', 'g_01', '--reason', 'tests', 'were', 'skipped'], deps),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(
+      runGoalsCommand(['reopen', 'g_01', 'junk', '--reason', 'tests were skipped'], deps),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(reopen).not.toHaveBeenCalled();
+  });
+
   it('a goal that is not completed, or was already reopened, exits 2 with the reason', async () => {
     const { deps, errs, reopen } = setup({ status: 'completed' });
     reopen.mockRejectedValueOnce(

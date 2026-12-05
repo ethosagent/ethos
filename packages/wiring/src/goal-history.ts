@@ -11,17 +11,14 @@
 //   - evidence bytes use the same CAS root as the full composition ............ `goals/evidence` through the
 //       compose-time Storage; pinned by "reads evidence written under goals/evidence".
 
-import { join } from 'node:path';
-import { FsContentStore } from '@ethosagent/cas-fs';
 import type { SQLiteGoalStore } from '@ethosagent/goal-store';
 import {
   type EvidenceStore,
   GoalReviewService,
   ReviewServiceError,
-  terminalGoals,
 } from '@ethosagent/goal-verifier';
 import type { Storage } from '@ethosagent/types';
-import { goalEvidenceLockPath, LockedEvidenceStore } from './goal-evidence-lock';
+import { createLockedEvidenceStore } from './goal-evidence-lock';
 
 /** `LoopGoals.history`: what hosts read to show and reopen goals that were verified before the verifier was turned off. */
 export interface GoalHistory {
@@ -47,15 +44,7 @@ export function createGoalHistory(i: {
   storage: Storage;
   goalStore: SQLiteGoalStore;
 }): GoalHistory {
-  const evidence = new LockedEvidenceStore(
-    {
-      cas: new FsContentStore(join(i.dataDir, 'goals', 'evidence'), i.storage),
-      rows: i.goalStore,
-      allGoalIds: () => i.goalStore.list().map((g) => g.id),
-      terminalGoalIds: () => terminalGoals(i.goalStore.list()).map((g) => g.id),
-    },
-    { path: goalEvidenceLockPath(i.dataDir) },
-  );
+  const evidence = createLockedEvidenceStore(i);
   const review = new HistoryReviewService({
     store: i.goalStore,
     runner: {

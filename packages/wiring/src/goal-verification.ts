@@ -16,7 +16,7 @@
 //       unavailable sandbox and warns naming `goals.verifier.image`; pinned by "no image degrades" in goal-verification.test.ts.
 //   - one review service ........................................................... the verifier's `autoLock` is
 //       `review.autoLock`; no second service is built. Pinned by "the verifier's autoLock is the review service's".
-//   - evidence bytes live under `<dataDir>/goals/evidence` through the compose-time Storage ... `FsContentStore`;
+//   - evidence bytes live under `<dataDir>/goals/evidence` through the compose-time Storage ... `createLockedEvidenceStore`;
 //       pinned by "evidence is stored under goals/evidence through the compose-time storage".
 //   - a put and a prune never overlap across processes ............................ `LockedEvidenceStore`
 //       (goal-evidence-lock.ts); `allGoalIds` is the whole goals table.
@@ -47,7 +47,6 @@
 //     workspace between the two makes the goal a `lock_violation` (review), by design (P24).
 
 import { join } from 'node:path';
-import { FsContentStore } from '@ethosagent/cas-fs';
 import { type GoalVerifierSettings, resolveGoalVerifier } from '@ethosagent/config';
 import { DockerExecutionBackend } from '@ethosagent/execution-docker';
 import type { SQLiteGoalStore } from '@ethosagent/goal-store';
@@ -66,7 +65,6 @@ import {
   pickCrossFamilyJudge,
   ReviewServiceError,
   sha256Hex,
-  terminalGoals,
 } from '@ethosagent/goal-verifier';
 import { safeFetch } from '@ethosagent/safety-network';
 import type {
@@ -79,7 +77,7 @@ import type {
   SecretsResolver,
   Storage,
 } from '@ethosagent/types';
-import { goalEvidenceLockPath, LockedEvidenceStore } from './goal-evidence-lock';
+import { createLockedEvidenceStore } from './goal-evidence-lock';
 import { judgeCandidates, type ModelsConfig } from './goal-verification-models';
 import type { WiringConfig } from './index';
 import type { UsageMeter } from './usage-meter';
@@ -91,6 +89,7 @@ export interface ReviewRunner {
   rejectAwaitingApproval(id: string, opts: { runUnverified: boolean }): Promise<boolean>;
   resume(id: string): Promise<boolean>;
   steer(id: string, m: string): boolean;
+  /** `GoalRunner.finishReview`: the new status; null when the goal was not in review; 'unsupported' when the store cannot decide a review. */
   finishReview(
     id: string,
     d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
@@ -337,19 +336,12 @@ export async function createGoalVerification(
   }
 
   // ---- evidence ------------------------------------------------------------------------------
-  const cas = new FsContentStore(join(i.dataDir, 'goals', 'evidence'), i.storage);
-  const evidence = new LockedEvidenceStore(
-    {
-      cas,
-      rows: i.goalStore,
-      allGoalIds: () => i.goalStore.list().map((g) => g.id),
-      terminalGoalIds: () => terminalGoals(i.goalStore.list()).map((g) => g.id),
-    },
-    {
-      path: goalEvidenceLockPath(i.dataDir),
-      ...(i.evidenceLockWaitMs !== undefined ? { waitMs: i.evidenceLockWaitMs } : {}),
-    },
-  );
+  const evidence = createLockedEvidenceStore({
+    dataDir: i.dataDir,
+    storage: i.storage,
+    goalStore: i.goalStore,
+    ...(i.evidenceLockWaitMs !== undefined ? { waitMs: i.evidenceLockWaitMs } : {}),
+  });
 
   // ---- the judge panel -----------------------------------------------------------------------
   const personalityIds = [

@@ -18,7 +18,10 @@
 // Limitation: the lock is advisory, so a process running a build without it is not excluded.
 
 import { join } from 'node:path';
-import { EvidenceStore, type EvidenceStoreDeps } from '@ethosagent/goal-verifier';
+import { FsContentStore } from '@ethosagent/cas-fs';
+import type { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { EvidenceStore, type EvidenceStoreDeps, terminalGoals } from '@ethosagent/goal-verifier';
+import type { Storage } from '@ethosagent/types';
 import { acquireSentinelLock } from './backup/sentinel-lock';
 
 const LOCK_WAIT_MS = 120_000;
@@ -83,4 +86,30 @@ export class LockedEvidenceStore extends EvidenceStore {
   override prune(i: Parameters<EvidenceStore['prune']>[0]): ReturnType<EvidenceStore['prune']> {
     return this.guarded(() => super.prune(i));
   }
+}
+
+/**
+ * The ONE construction of the goal evidence store: bytes under `<dataDir>/goals/evidence` through the
+ * compose-time Storage, rows in the goal store, behind the cross-process lock. The full verifier composition
+ * and the history face (mode off) both build it here, so they cannot disagree on the CAS root. Pinned by
+ * __tests__/goal-history.test.ts "reads evidence written under goals/evidence".
+ */
+export function createLockedEvidenceStore(i: {
+  dataDir: string;
+  storage: Storage;
+  goalStore: SQLiteGoalStore;
+  waitMs?: number;
+}): LockedEvidenceStore {
+  return new LockedEvidenceStore(
+    {
+      cas: new FsContentStore(join(i.dataDir, 'goals', 'evidence'), i.storage),
+      rows: i.goalStore,
+      allGoalIds: () => i.goalStore.list().map((g) => g.id),
+      terminalGoalIds: () => terminalGoals(i.goalStore.list()).map((g) => g.id),
+    },
+    {
+      path: goalEvidenceLockPath(i.dataDir),
+      ...(i.waitMs !== undefined ? { waitMs: i.waitMs } : {}),
+    },
+  );
 }

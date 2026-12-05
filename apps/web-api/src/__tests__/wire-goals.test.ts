@@ -177,6 +177,38 @@ describe('reviewFace', () => {
     );
   });
 
+  it('history face (verifier off) does not warn docker_unavailable: no probe ran, and nothing can be approved', async () => {
+    const store = new InMemoryGoalStore();
+    const g = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'x',
+    });
+    const web = reviewFace({
+      store,
+      executor: recordingExecutor({ canExecute: true }),
+      history: {
+        verification: {
+          latestDraft: () => ({ ...draft, goalId: g.id }),
+          getLock: () => null,
+          listEvidence: () => [],
+          saveDraft: vi.fn() as never,
+        },
+        review: {
+          approveDraft: vi.fn(),
+          rejectDraft: vi.fn(),
+          decideReview: vi.fn(),
+          markReviewStarted: vi.fn(),
+          reopen: vi.fn(),
+        },
+        evidence: { read: vi.fn() },
+      },
+    });
+    expect((await web?.get(g.id))?.warnings).not.toContain('docker_unavailable');
+  });
+
   // The page's reads reach the browser only through this spread; a lost `composed.evidence` is a silent 503.
   describe('evidence and reopen', () => {
     const evRow = {

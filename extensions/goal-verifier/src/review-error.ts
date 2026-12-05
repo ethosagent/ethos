@@ -7,7 +7,6 @@ export type ReviewErrorCode =
   | 'not_found'
   | 'bad_state'
   | 'lock_mismatch'
-  | 'resume_failed'
   /** The host cannot decide a review at all (its store lacks the review transitions): a fault, not a state. */
   | 'unavailable';
 

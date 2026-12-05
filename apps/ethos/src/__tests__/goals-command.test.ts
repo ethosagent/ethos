@@ -309,7 +309,6 @@ describe('ethos goals approve exit codes', () => {
     ['conflict', 2],
     ['bad_state', 2],
     ['lock_mismatch', 2],
-    ['resume_failed', 2],
     ['forbidden', 3],
     ['weak_spec', 4],
   ] as const)('%s exits %i', async (code, exit) => {

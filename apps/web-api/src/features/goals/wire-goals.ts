@@ -34,10 +34,10 @@ export function reviewFace(goals: GoalsBackend | undefined): GoalReviewWebServic
   const verification = full ? goals.verification : history?.verification;
   const saveDraft = verification?.saveDraft?.bind(verification);
   if (!review || !verification || !saveDraft) return undefined;
-  const dockerAvailable = full ? goals.dockerAvailable : async () => false;
+  // History (verifier off) ran no probe and approves nothing, so it must not warn `docker_unavailable`.
+  const dockerAvailable = (full && goals.dockerAvailable) || (async () => true);
   const evidence = full ? composed.evidence : history?.evidence;
   const pruneRun = evidence?.prune?.bind(evidence);
-  if (!dockerAvailable) return undefined;
   return new GoalReviewWebService({
     store: {
       get: (id) => store.get(id),

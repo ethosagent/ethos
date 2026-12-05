@@ -1,6 +1,6 @@
 import type { TestCheck } from '@ethosagent/types';
 
-/** Default cap on a report: the same 8 MiB the sandbox returns at most (`limits.junitBytes`, docker-sandbox.ts). */
+/** Default cap on a report and the sandbox's default `limits.junitBytes` (docker-sandbox.ts imports this, so there is one value). */
 export const JUNIT_DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 
 export interface JUnitSummary {

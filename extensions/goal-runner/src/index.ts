@@ -766,12 +766,15 @@ export class GoalRunner {
     }
 
     // run_start is emitted once by startGoal; every attempt, the first included, opens with attempt_start
-    // (pinned by __tests__/execution.test.ts: attempt_start for attempts 1 and 2).
-    this.store.appendEvent(goal.id, 'attempt_start', {
-      attemptN: n,
-      sessionKey,
-      strategy: strategy ?? 'first',
-    });
+    // (pinned by __tests__/execution.test.ts: attempt_start for attempts 1 and 2). A resume re-enters an
+    // attempt that already opened, so it records no second one (__tests__/resume-attempt-start.test.ts).
+    if (!existing) {
+      this.store.appendEvent(goal.id, 'attempt_start', {
+        attemptN: n,
+        sessionKey,
+        strategy: strategy ?? 'first',
+      });
+    }
 
     // Inject the goal spec into the system prompt for THIS attempt's session only.
     let cleanupInjector: (() => void) | undefined;

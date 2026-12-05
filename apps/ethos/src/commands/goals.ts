@@ -137,6 +137,9 @@ async function runReopen(
 ): Promise<number> {
   const reason = flagValue(rest, '--reason');
   if (!reason?.trim()) throw usageError('reopen needs --reason <text>');
+  // `rest` is the reason flag and its one value; anything else (an unquoted multi-word reason) is refused,
+  // not silently cut. Pinned by goals-review-command.test.ts "a stray positional".
+  if (rest.length !== 2) throw usageError('reopen takes only --reason "<text>" (quote the reason)');
   const goal = await d.review.reopen({ goalId, reason, actor: 'cli', via: 'cli' });
   d.out(
     json
