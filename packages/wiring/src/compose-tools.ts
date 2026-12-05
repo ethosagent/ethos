@@ -1675,9 +1675,9 @@ export async function composeAllTools(
         ? { profilesEnabled: config.browser.profiles.enabled }
         : {}),
       ...(config.browser?.proxy ? { proxy: config.browser.proxy } : {}),
-      // B1 — the bridge is what makes `browser_request_takeover` registrable,
-      // and registering it is what lets the bot-wall hint name it.
+      // B1 — the bridge makes `browser_request_takeover` registrable, so the bot-wall hint names it.
       clarifyBridge,
+      writeRoots: (id?: string) => capabilityBackends.personalityFsReach?.(id).write ?? [],
       // D4-8 — `browser_fill_credential` audits every call here, and reports
       // itself unavailable when this is absent: no sink, no fill.
       ...(opts.observability

@@ -193,6 +193,7 @@ export const INITIATIVE_NEVER_TOOLS: ReadonlySet<string> = new FrozenSet<string>
   'render_file',
   'render_html',
   'render_image',
+  'render_pdf', // writes a PDF file
   'render_ui',
   'emit_card',
   // decisions, debug, search console, vision, tiering
