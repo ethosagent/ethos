@@ -4,6 +4,9 @@ import {
   EvalSuiteCompareOutputSchema,
   EvalSuiteGetRunOutputSchema,
   EvalSuiteListOutputSchema,
+  EvalSuiteProgressOutputSchema,
+  EvalSuiteRunStateOutputSchema,
+  EvalSuiteStartInputSchema,
   EvalSuiteTrendInputSchema,
   EvalSuiteTrendOutputSchema,
 } from '../schemas';
@@ -25,8 +28,17 @@ const alert = {
 const counts = { flaky: 1, saturated: 2, retired: 0 };
 
 describe('evalSuite contract', () => {
-  it('exposes list, trend, getRun and compare (read only; starting a run is not here)', () => {
-    expect(Object.keys(contract.evalSuite).sort()).toEqual(['compare', 'getRun', 'list', 'trend']);
+  it('exposes the reads plus runState, start, progress and cancel (T9b)', () => {
+    expect(Object.keys(contract.evalSuite).sort()).toEqual([
+      'cancel',
+      'compare',
+      'getRun',
+      'list',
+      'progress',
+      'runState',
+      'start',
+      'trend',
+    ]);
   });
 
   it('list: a suite with and without a scheduled run', () => {
@@ -137,5 +149,111 @@ describe('evalSuite contract', () => {
     expect(
       EvalSuiteCompareOutputSchema.safeParse({ runA: 'a', runB: 'b', suites: null }).success,
     ).toBe(true);
+  });
+});
+
+// T9b: the only write-ish routes. Input bounds mirror `ethos eval suite run`'s
+// flag parser (`parseSuiteRunArgs`): positive integers, a positive USD budget,
+// train|heldout|all, suite ids or `all` (never mixed). No keep-homes (D-g).
+describe('evalSuite.start input bounds (mirror the CLI)', () => {
+  const ok = (input: unknown) => EvalSuiteStartInputSchema.safeParse(input).success;
+
+  it('takes all or a non-empty list of suite ids, and a split', () => {
+    expect(ok({ suites: 'all', split: 'all' })).toBe(true);
+    expect(ok({ suites: ['engineer', 'coach'], split: 'heldout' })).toBe(true);
+    expect(ok({ suites: [], split: 'all' })).toBe(false);
+    expect(ok({ suites: ['all'], split: 'all' })).toBe(true); // a suite literally named all is just an id
+    expect(ok({ suites: ['../x'], split: 'all' })).toBe(false);
+    expect(ok({ suites: 'all', split: 'test' })).toBe(false);
+    expect(ok({ suites: 'all' })).toBe(false);
+  });
+
+  it('sample, attempts and concurrency are positive integers; budget a positive amount', () => {
+    for (const key of ['sample', 'attempts', 'concurrency']) {
+      expect(ok({ suites: 'all', split: 'all', [key]: 1 })).toBe(true);
+      expect(ok({ suites: 'all', split: 'all', [key]: 0 })).toBe(false);
+      expect(ok({ suites: 'all', split: 'all', [key]: 1.5 })).toBe(false);
+      expect(ok({ suites: 'all', split: 'all', [key]: -2 })).toBe(false);
+    }
+    expect(ok({ suites: 'all', split: 'all', budgetUsd: 0.5 })).toBe(true);
+    expect(ok({ suites: 'all', split: 'all', budgetUsd: 0 })).toBe(false);
+    expect(ok({ suites: 'all', split: 'all', budgetUsd: Number.POSITIVE_INFINITY })).toBe(false);
+  });
+
+  it('refuses keys the UI has no control for (keepHomes, trigger, model)', () => {
+    expect(ok({ suites: 'all', split: 'all', keepHomes: true })).toBe(false);
+    expect(ok({ suites: 'all', split: 'all', trigger: 'nightly' })).toBe(false);
+    expect(ok({ suites: 'all', split: 'all', modelOverride: 'x' })).toBe(false);
+  });
+});
+
+describe('evalSuite.runState and progress', () => {
+  const progress = {
+    runId: 'a1',
+    state: 'cancelled',
+    cancelRequested: true,
+    spec: {
+      suites: ['engineer'],
+      split: 'all',
+      attempts: 1,
+      budgetUsd: 3,
+      concurrency: 4,
+      sample: null,
+    },
+    plannedAttempts: 10,
+    completedAttempts: 4,
+    spentUsd: 0.8,
+    startedAt: 1,
+    finishedAt: 2,
+    result: { run: null, invalid: true, comparison: [] },
+    error: null,
+  };
+
+  it('runState: the CLI defaults, Docker and the active run', () => {
+    expect(
+      EvalSuiteRunStateOutputSchema.safeParse({
+        defaults: {
+          suites: ['engineer'],
+          split: 'all',
+          attempts: 1,
+          budgetUsd: 3,
+          concurrency: 4,
+          maxConcurrency: 16,
+          sampleSeed: 'ethos-eval-cli-v1',
+        },
+        docker: { available: false, cause: 'Docker is not available', action: 'Start Docker.' },
+        active: null,
+      }).success,
+    ).toBe(true);
+  });
+
+  it('progress: a cancelled run with its result; null for an unknown run', () => {
+    expect(EvalSuiteProgressOutputSchema.safeParse({ progress }).success).toBe(true);
+    expect(EvalSuiteProgressOutputSchema.safeParse({ progress: null }).success).toBe(true);
+    expect(
+      EvalSuiteProgressOutputSchema.safeParse({
+        progress: {
+          ...progress,
+          state: 'finished',
+          result: {
+            run: null,
+            invalid: false,
+            comparison: [
+              {
+                suiteId: 'engineer',
+                baselineRunId: 'w1',
+                paired: { tasks: 10, delta: -0.2, ci95: [-0.3, -0.1], before: 1, now: 0.8 },
+                severity: 'hard',
+                changed: ['model'],
+                verdict: 'would alert (hard)',
+              },
+            ],
+          },
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      EvalSuiteProgressOutputSchema.safeParse({ progress: { ...progress, state: 'done' } }).success,
+    ).toBe(false);
   });
 });

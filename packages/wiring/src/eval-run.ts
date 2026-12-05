@@ -66,11 +66,19 @@ export interface EvalSuiteProgress {
   runId: string;
   plannedAttempts: number;
   completedAttempts: number;
+  /** Agent plus grader cost of the attempts recorded so far, as the runner's budget counts it (D15). */
+  spentUsd: number;
   taskId: string;
   outcome: AttemptOutcome;
 }
 
 export interface RunEvalSuiteDeps {
+  /**
+   * Called once the spec is accepted and the attempts are planned, before
+   * Docker is probed or any attempt starts; never for a refused spec. The web
+   * `evalSuite.start` answers its caller with this run id.
+   */
+  onStart?: (s: { runId: string; plannedAttempts: number }) => void;
   onProgress?: (p: EvalSuiteProgress) => void;
   signal?: AbortSignal;
   /** Recorded in the fingerprint (D13); the CLI passes its build version. Absent → `dev`. */
@@ -530,6 +538,13 @@ export async function runEvalSuiteWith(
   const firstSnap = snaps.values().next().value;
   if (!firstSnap) throw new Error('no personality snapshot');
 
+  try {
+    env.onStart?.({ runId, plannedAttempts: attempts.length });
+  } catch (err) {
+    // A start listener's failure is not the run's: it goes on.
+    env.onError?.(err);
+  }
+
   const sandbox = await env.sandbox();
   const runDir = join(dataDir, 'evals', 'homes', runId);
   const store = new SQLiteEvalStore(evalsDbPath(dataDir));
@@ -553,17 +568,20 @@ export async function runEvalSuiteWith(
     });
 
     let completed = 0;
+    let spentUsd = 0;
     let summary: RunSummary | undefined;
     const sink: EvalResultSink = {
       startRun: (row) => store.startRun(row),
       recordAttempt: (row) => {
         store.recordAttempt(row);
         completed += 1;
+        spentUsd += row.costUsd + row.graderCostUsd;
         try {
           env.onProgress?.({
             runId,
             plannedAttempts: attempts.length,
             completedAttempts: completed,
+            spentUsd,
             taskId: row.taskId,
             outcome: row.outcome,
           });
@@ -665,6 +683,28 @@ export async function runEvalSuiteWith(
   }
 }
 
+/** A `DockerSandbox` probed with `docker info` (5 s cap): the check every suite run's sandbox makes. */
+async function probedDockerSandbox(): Promise<DockerSandbox> {
+  const sandbox = new DockerSandbox();
+  await sandbox.init();
+  return sandbox;
+}
+
+/**
+ * Whether the Docker daemon answers, by the same probe `runEvalSuite`'s
+ * sandbox makes. Without it every attempt's checker reports `infra_error`
+ * ("Docker not available", `runInCheckerSandbox`), so the run would be invalid.
+ */
+export async function evalDockerAvailable(): Promise<boolean> {
+  return (await probedDockerSandbox()).isAvailable();
+}
+
+/** The refusal when `evalDockerAvailable()` is false; the cause is `ethos eval validate --docker`'s. */
+export const EVAL_DOCKER_UNAVAILABLE = {
+  cause: 'Docker is not available',
+  action: 'Start Docker, then start the run again.',
+} as const;
+
 /**
  * Run the named suites against the operator's config and record the run in
  * `<ethosDir>/evals/evals.db` (plan 02, "Interfaces offered to other plans").
@@ -681,11 +721,7 @@ export async function runEvalSuite(
     storage,
     dataDir: ethosDir(),
     ...(builtin !== undefined ? { builtinSuitesDir: builtin } : {}),
-    sandbox: async () => {
-      const sandbox = new DockerSandbox();
-      await sandbox.init();
-      return sandbox;
-    },
+    sandbox: probedDockerSandbox,
     createLoop: async (cfg, home, task) => {
       const result = await createEvalLoop(cfg, home, task);
       return { loop: result.loop, dispose: result.dispose };

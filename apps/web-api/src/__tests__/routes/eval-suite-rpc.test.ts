@@ -9,6 +9,7 @@ import {
   EvalSuiteCompareOutputSchema,
   EvalSuiteGetRunOutputSchema,
   EvalSuiteListOutputSchema,
+  EvalSuiteProgressOutputSchema,
   EvalSuiteTrendOutputSchema,
 } from '@ethosagent/web-contracts';
 import { compareRuns, evalsDbPath, SQLiteEvalStore } from '@ethosagent/wiring';
@@ -126,6 +127,69 @@ describe('evalSuite RPC (G1)', () => {
       expect(cmp.suites).toEqual(compareRuns('w1', 'n1', { store }));
     } finally {
       store.close();
+    }
+  });
+});
+
+// T9b: the write-ish routes over HTTP. No config.yaml in the temp data dir, so
+// `start` is refused before Docker is probed or a runner is called.
+describe('evalSuite start/progress/cancel RPC (T9b)', () => {
+  let dataDir: string;
+
+  beforeEach(async () => {
+    dataDir = await mkdtemp(join(tmpdir(), 'ethos-eval-suite-run-rpc-'));
+  });
+
+  afterEach(async () => {
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  async function post(route: string, input: unknown) {
+    const app = createWebApi({
+      dataDir,
+      sessionStore: new InMemorySessionStore(),
+      memoryBundle: makeStubMemoryBundle(),
+      agentLoop: makeStubAgentLoop(),
+      personalities: makeStubPersonalityRegistry(),
+      chatDefaults: { model: 'claude-test', provider: 'anthropic' },
+    }).app;
+    const token = await new WebTokenRepository({ dataDir, storage: new FsStorage() }).getOrCreate();
+    const exchange = await app.request(`/auth/exchange?t=${token}`, {
+      headers: { origin: 'http://localhost:3000', host: 'localhost:3000' },
+    });
+    const cookie = (exchange.headers.get('set-cookie') ?? '').split(/;\s*/)[0] ?? '';
+    const res = await app.request(`/rpc/evalSuite/${route}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie,
+        origin: 'http://localhost:3000',
+        host: 'localhost:3000',
+      },
+      body: JSON.stringify({ json: input }),
+    });
+    return { status: res.status, body: JSON.stringify(await res.json()) };
+  }
+
+  it('start without config.yaml: a 400 EthosError-shaped answer with the action', async () => {
+    const res = await post('start', { suites: 'all', split: 'all' });
+    expect(res.status).toBe(400);
+    expect(res.body).toContain('CONFIG_MISSING');
+    expect(res.body).toContain('Run ethos setup first.');
+  });
+
+  it('start refuses input outside the CLI bounds', async () => {
+    const res = await post('start', { suites: 'all', split: 'all', attempts: 0 });
+    expect(res.status).toBe(400);
+  });
+
+  it('progress and cancel of an unknown run answer null', async () => {
+    for (const route of ['progress', 'cancel']) {
+      const res = await post(route, { runId: 'nope' });
+      expect(res.status).toBe(200);
+      expect(EvalSuiteProgressOutputSchema.parse(JSON.parse(res.body).json)).toEqual({
+        progress: null,
+      });
     }
   });
 });

@@ -7,6 +7,8 @@
 import {
   alertChangedFields,
   parseSummaryScores,
+  previewRegression,
+  type RegressionPreview,
   type SummaryScore,
   suiteFingerprintChanges,
   suiteHeadline,
@@ -302,4 +304,39 @@ function infraErrorRateOf(summaryJson: string | undefined): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * U14: an operator-started run (`ethos eval suite run`, the web
+ * `evalSuite.start`) compared with each suite's last valid weekly run, the D11
+ * rule `analyzeRun` applies, over a reader: it writes no alert row and no task
+ * status (R17). `[]` with no `evals.db`.
+ */
+export function previewRunRegression(
+  open: () => Promise<EvalSuiteReader | null>,
+  runId: string,
+): Promise<RegressionPreview[]> {
+  return withEvalReader(
+    open,
+    (reader) => previewRegression(runId, { store: reader }),
+    () => [],
+  );
+}
+
+/** The U14 verdict both surfaces print for one suite. */
+export function regressionVerdict(p: RegressionPreview): string {
+  if (p.paired === null) return 'no weekly baseline yet';
+  return p.severity === null ? 'no regression' : `would alert (${p.severity})`;
+}
+
+/** D20 exit 2: a run whose numbers cannot be trusted (failed, invalid, or an invalid suite). */
+export function runIsInvalid(summary: {
+  status: string;
+  perSuite: readonly { status: string }[];
+}): boolean {
+  return (
+    summary.status === 'invalid' ||
+    summary.status === 'failed' ||
+    summary.perSuite.some((s) => s.status === 'invalid')
+  );
 }

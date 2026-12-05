@@ -2409,13 +2409,20 @@ export {
   evalTasksForLearning,
 } from './eval-learning';
 export {
+  EVAL_DOCKER_UNAVAILABLE,
   type EvalSuiteListing,
   type EvalSuiteProgress,
+  evalDockerAvailable,
   listEvalSuites,
   type RunEvalSuiteDeps,
   runEvalSuite,
 } from './eval-run';
 export {
+  AD_HOC_SAMPLE_SEED,
+  type AdHocSuiteDefaults,
+  type AdHocSuiteRunInput,
+  adHocSuiteDefaults,
+  adHocSuiteSpec,
   nightlySpec,
   nightlyYieldsToWeekly,
   weeklySpec,
@@ -2453,7 +2460,10 @@ export {
   latestScheduledRun,
   listEvalSuitesIn,
   openEvalReader,
+  previewRunRegression,
+  regressionVerdict,
   runAgeMs,
+  runIsInvalid,
   suiteTaskCounts,
   withEvalReader,
 } from './eval-views';

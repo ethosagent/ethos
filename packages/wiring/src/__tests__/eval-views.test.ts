@@ -17,7 +17,10 @@ import {
   evalTrend,
   latestScheduledRun,
   openEvalReader,
+  previewRunRegression,
+  regressionVerdict,
   runAgeMs,
+  runIsInvalid,
   suiteTaskCounts,
 } from '../eval-views';
 
@@ -276,5 +279,56 @@ describe('evalRunView', () => {
     expect(view?.perSuite[0]).toMatchObject({ suiteId: SUITE, pass1: 0.8 });
     expect(view?.alerts.map((a) => a.severity)).toEqual(['hard']);
     expect(evalRunView(store, 'nope')).toBeNull();
+  });
+});
+
+// U14 for an operator-started run (CLI `suite run`, web `evalSuite.start`): one preview, one verdict text.
+describe('previewRunRegression, regressionVerdict and runIsInvalid', () => {
+  it('previews against the weekly baseline and writes no alert row', async () => {
+    seedRun({ runId: 'w1', trigger: 'weekly', startedAt: NOW - HOUR, outcomes: tasks(10, 0) });
+    seedRun({ runId: 'a1', trigger: 'api', startedAt: NOW, outcomes: tasks(10, 2) });
+    const preview = await previewRunRegression(
+      async () => openEvalReader(root, new FsStorage()),
+      'a1',
+    );
+    expect(preview).toHaveLength(1);
+    expect(preview[0]).toMatchObject({ suiteId: SUITE, baselineRunId: 'w1', severity: 'hard' });
+    expect(
+      regressionVerdict(
+        preview[0] ?? {
+          suiteId: SUITE,
+          baselineRunId: null,
+          paired: null,
+          severity: null,
+          changed: [],
+        },
+      ),
+    ).toBe('would alert (hard)');
+    expect(store.alerts('a1')).toEqual([]);
+  });
+
+  it('is [] with no evals.db; the verdict text names a missing baseline and a clean run', async () => {
+    expect(await previewRunRegression(async () => null, 'a1')).toEqual([]);
+    const base = { suiteId: SUITE, baselineRunId: null, paired: null, severity: null, changed: [] };
+    expect(regressionVerdict(base)).toBe('no weekly baseline yet');
+    expect(
+      regressionVerdict({
+        ...base,
+        baselineRunId: 'w1',
+        paired: { tasks: 10, delta: 0, ci95: [-0.1, 0.1], before: 1, now: 1 },
+      }),
+    ).toBe('no regression');
+  });
+
+  it('runIsInvalid: failed, invalid, or any invalid suite (D20 exit 2)', () => {
+    const summary = (status: string, suiteStatus = 'valid') => ({
+      status,
+      perSuite: [{ status: suiteStatus }],
+    });
+    expect(runIsInvalid(summary('completed'))).toBe(false);
+    expect(runIsInvalid(summary('budget_stopped'))).toBe(false);
+    expect(runIsInvalid(summary('failed'))).toBe(true);
+    expect(runIsInvalid(summary('invalid'))).toBe(true);
+    expect(runIsInvalid(summary('completed', 'invalid'))).toBe(true);
   });
 });

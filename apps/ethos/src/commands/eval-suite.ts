@@ -11,6 +11,8 @@
 import { type EthosConfig, ethosDir, resolveEvalSuite } from '@ethosagent/config';
 import { EthosError } from '@ethosagent/types';
 import {
+  AD_HOC_SAMPLE_SEED,
+  adHocSuiteSpec,
   compareRuns,
   type EvalScheduledRun,
   type EvalSuiteListing,
@@ -21,25 +23,25 @@ import {
   latestScheduledRun,
   listEvalSuites,
   openEvalReader,
-  previewRegression,
+  previewRunRegression,
   type RegressionPreview,
   type RunComparison,
   type RunEvalSuiteDeps,
   type RunSpec,
   type RunSummary,
+  regressionVerdict,
   renderRunMarkdown,
   runAgeMs,
   runEvalSuite,
+  runIsInvalid,
   withEvalReader,
 } from '@ethosagent/wiring';
 import { buildVersionInfo } from '../version-info';
 import { getStorage } from '../wiring';
 
-/** The `--sample` draw's seed: fixed, so two CLI runs with the same N draw the same tasks. */
-export const CLI_SAMPLE_SEED = 'ethos-eval-cli-v1';
+/** The `--sample` draw's seed: wiring's `AD_HOC_SAMPLE_SEED`, shared with the web `evalSuite.start`. */
+export const CLI_SAMPLE_SEED = AD_HOC_SAMPLE_SEED;
 
-/** D19: the local default concurrency, capped by `evalSuite.maxConcurrency`. */
-const LOCAL_CONCURRENCY = 4;
 const DEFAULT_TREND_RUNS = 10;
 
 /** The reads these commands make (wiring's `EvalSuiteReader`, shared with the web RPCs). Never a writer. */
@@ -120,15 +122,18 @@ function positiveInt(flag: string, value: string | undefined, help = RUN_USAGE):
   return n;
 }
 
-/** D20 flags → a `RunSpec` with trigger `cli`. `--keep-homes` and `--json` are read by the caller. */
+/**
+ * D20 flags → a `RunSpec` with trigger `cli`, built by wiring's `adHocSuiteSpec`
+ * (the web `evalSuite.start` builds its spec there too). `--keep-homes` and
+ * `--json` are read by the caller.
+ */
 export function parseSuiteRunArgs(args: readonly string[], config: EthosConfig): RunSpec {
-  const settings = resolveEvalSuite(config);
   const named: string[] = [];
-  let split: RunSpec['split'] = 'all';
+  let split: RunSpec['split'] | undefined;
   let sample: number | undefined;
-  let attempts = 1;
-  let budgetUsd = settings.nightly.budgetUsd;
-  let concurrency = Math.min(LOCAL_CONCURRENCY, settings.maxConcurrency);
+  let attempts: number | undefined;
+  let budgetUsd: number | undefined;
+  let concurrency: number | undefined;
   let modelOverride: string | undefined;
   let tierOverride: RunSpec['tierOverride'];
   for (let i = 0; i < args.length; i++) {
@@ -188,21 +193,17 @@ export function parseSuiteRunArgs(args: readonly string[], config: EthosConfig):
       `pass either all or suite names. ${RUN_USAGE}`,
     );
   }
-  const suites = named.includes('all') ? settings.suites : [...new Set(named)];
-  if (suites.length === 0) {
-    throw usage('evalSuite.suites is empty, so "all" names no suite', 'Name the suites to run.');
-  }
-  return {
-    suites,
-    split,
-    ...(sample !== undefined ? { sample: { perPersonality: sample, seed: CLI_SAMPLE_SEED } } : {}),
-    attempts,
-    budgetUsd,
-    concurrency,
+  return adHocSuiteSpec(config, {
+    suites: named.includes('all') ? 'all' : named,
+    ...(split !== undefined ? { split } : {}),
+    ...(sample !== undefined ? { sample } : {}),
+    ...(attempts !== undefined ? { attempts } : {}),
+    ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+    ...(concurrency !== undefined ? { concurrency } : {}),
     ...(modelOverride !== undefined ? { modelOverride } : {}),
     ...(tierOverride !== undefined ? { tierOverride } : {}),
     trigger: 'cli',
-  };
+  });
 }
 
 /** A paired diff as two lines: both pass rates over the shared tasks, then Δ with its 95% CI. */
@@ -216,21 +217,14 @@ function pairedLines(paired: RunComparison['paired']): [string, string] {
 
 /** U14 text: the comparison lines for one suite. */
 function comparisonLines(p: RegressionPreview): string[] {
-  if (p.paired === null) return [`${p.suiteId}: no weekly baseline yet`];
+  if (p.paired === null) return [`${p.suiteId}: ${regressionVerdict(p)}`];
   const [rates, delta] = pairedLines(p.paired);
-  const verdict = p.severity === null ? 'no regression' : `would alert (${p.severity})`;
-  const lines = [`${p.suiteId}: vs weekly baseline: ${rates}`, `${delta}  → ${verdict}`];
+  const lines = [
+    `${p.suiteId}: vs weekly baseline: ${rates}`,
+    `${delta}  → ${regressionVerdict(p)}`,
+  ];
   if (p.severity !== null && p.changed.length > 0) lines.push(`  changed: ${p.changed.join(', ')}`);
   return lines;
-}
-
-/** D20: 2 for a run whose numbers cannot be trusted (failed, invalid, or an invalid suite). */
-function runIsInvalid(summary: RunSummary): boolean {
-  return (
-    summary.status === 'invalid' ||
-    summary.status === 'failed' ||
-    summary.perSuite.some((s) => s.status === 'invalid')
-  );
 }
 
 async function suiteRun(
@@ -269,11 +263,7 @@ async function suiteRun(
   });
   if (onProgress) process.stderr.write('\n');
 
-  const comparison = await withEvalReader(
-    deps.openReader,
-    (reader) => previewRegression(summary.runId, { store: reader }),
-    (): RegressionPreview[] => [],
-  );
+  const comparison = await previewRunRegression(deps.openReader, summary.runId);
   const wouldAlert = comparison.some((p) => p.severity !== null);
   const exitCode = runIsInvalid(summary) ? 2 : wouldAlert ? 1 : 0;
 

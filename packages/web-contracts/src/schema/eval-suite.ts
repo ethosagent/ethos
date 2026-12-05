@@ -296,3 +296,114 @@ export const EvalSuiteCompareOutputSchema = z.object({
   suites: z.array(EvalSuiteComparisonSchema).nullable(),
 });
 export type EvalSuiteCompare = z.infer<typeof EvalSuiteCompareOutputSchema>;
+
+// ---------------------------------------------------------------------------
+// `evalSuite.{runState,start,progress,cancel}` (plan 02 Task G1, T9b; U25): start, watch and cancel
+// a suite run from the web, as `ethos eval suite run` does from a terminal. The run executes in the
+// web-api process with trigger `api` (no alert row, R17), at most one web-started run at a time. The
+// spec is built by wiring's `adHocSuiteSpec`, the CLI's builder, so an option left out takes the CLI
+// default. Only scores reach the browser (D8): `result.run` is the `getRun` view.
+// ---------------------------------------------------------------------------
+
+/** A positive integer, as the CLI's `positiveInt` reads its flags. */
+const runCount = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+const EvalSplitSchema = z.enum(['train', 'heldout', 'all']);
+
+/** `ethos eval suite run <suite…|all> --split --sample --attempts --budget --concurrency`, minus --keep-homes (D-g). */
+export const EvalSuiteStartInputSchema = z
+  .object({
+    /** Suite ids, or `all` = `evalSuite.suites`. Mixing is impossible by shape (U19). */
+    suites: z.union([z.literal('all'), z.array(SuiteId).min(1)]),
+    split: EvalSplitSchema,
+    /** Tasks per personality, drawn with the CLI's fixed seed. */
+    sample: runCount.optional(),
+    attempts: runCount.optional(),
+    /** USD, positive and finite (the CLI's `--budget`). */
+    budgetUsd: z.number().positive().finite().optional(),
+    /** Capped by `evalSuite.maxConcurrency` in the runner (D19). */
+    concurrency: runCount.optional(),
+  })
+  .strict();
+export type EvalSuiteStartInput = z.infer<typeof EvalSuiteStartInputSchema>;
+
+export const EvalSuiteStartOutputSchema = z.object({ runId: z.string() });
+
+export const EvalSuiteRunIdInputSchema = z.object({ runId: z.string().min(1) });
+
+/** U14: the suite's would-be verdict against its last valid weekly run. No alert row is written. */
+export const EvalSuitePreviewSchema = z.object({
+  suiteId: z.string(),
+  baselineRunId: z.string().nullable(),
+  paired: EvalSuiteComparisonSchema.shape.paired.nullable(),
+  severity: z.enum(['soft', 'hard']).nullable(),
+  changed: z.array(z.string()),
+  /** `no weekly baseline yet` | `no regression` | `would alert (soft|hard)`, as the CLI prints it. */
+  verdict: z.string(),
+});
+export type EvalSuitePreview = z.infer<typeof EvalSuitePreviewSchema>;
+
+/**
+ * `running` until the run settles; then `finished`, `cancelled` (a cancel was asked and the runner
+ * recorded the aborted run — as `failed`, its status for a caller abort) or `error` (the run threw:
+ * a refused spec, a store failure).
+ */
+export const EvalSuiteRunStateSchema = z.enum(['running', 'finished', 'cancelled', 'error']);
+
+export const EvalSuiteProgressSchema = z.object({
+  runId: z.string(),
+  state: EvalSuiteRunStateSchema,
+  cancelRequested: z.boolean(),
+  /** The spec the run was started with, after defaults. */
+  spec: z.object({
+    suites: z.array(z.string()),
+    split: EvalSplitSchema,
+    attempts: z.number().int(),
+    budgetUsd: z.number(),
+    concurrency: z.number().int(),
+    sample: z.number().int().nullable(),
+  }),
+  plannedAttempts: z.number().int(),
+  completedAttempts: z.number().int(),
+  /** Agent plus grader cost so far (D15), USD. */
+  spentUsd: z.number(),
+  startedAt: z.number(),
+  finishedAt: z.number().nullable(),
+  /** Set once the run settled without throwing. `invalid` is the CLI's exit-2 rule. */
+  result: z
+    .object({
+      run: EvalSuiteRunSchema.nullable(),
+      invalid: z.boolean(),
+      comparison: z.array(EvalSuitePreviewSchema),
+    })
+    .nullable(),
+  /** Set when the run threw. */
+  error: z.object({ cause: z.string(), action: z.string().nullable() }).nullable(),
+});
+export type EvalSuiteProgress = z.infer<typeof EvalSuiteProgressSchema>;
+
+/** `progress` is null for a run this web-api process did not start (or no longer remembers). */
+export const EvalSuiteProgressOutputSchema = z.object({
+  progress: EvalSuiteProgressSchema.nullable(),
+});
+
+/** What the Run suite control needs before it can open: the CLI defaults, Docker, the active run. */
+export const EvalSuiteRunStateOutputSchema = z.object({
+  defaults: z.object({
+    /** What `all` names (`evalSuite.suites`). */
+    suites: z.array(z.string()),
+    split: EvalSplitSchema,
+    attempts: z.number().int(),
+    budgetUsd: z.number(),
+    concurrency: z.number().int(),
+    maxConcurrency: z.number().int(),
+    sampleSeed: z.string(),
+  }),
+  docker: z.object({
+    available: z.boolean(),
+    cause: z.string().nullable(),
+    action: z.string().nullable(),
+  }),
+  /** The web-started run in flight, or null. */
+  active: EvalSuiteProgressSchema.nullable(),
+});
+export type EvalSuiteRunState = z.infer<typeof EvalSuiteRunStateOutputSchema>;

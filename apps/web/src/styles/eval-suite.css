@@ -86,3 +86,44 @@
   flex-direction: column;
   gap: 2px;
 }
+.eval-suite-run-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.eval-suite-run {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.eval-suite-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.eval-suite-run-head .ant-btn {
+  margin-left: auto;
+}
+.eval-suite-run-result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.eval-suite-run-form {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  gap: 12px 16px;
+}
+.eval-suite-run-form .ant-select,
+.eval-suite-run-form .ant-input-number {
+  width: 200px;
+}
+.eval-suite-run-budget {
+  margin: 16px 0 4px;
+  font-weight: 500;
+}

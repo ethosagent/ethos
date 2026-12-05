@@ -2129,6 +2129,8 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
   } = opts;
   return createWebApi({
     dataDir: dir,
+    // Recorded in a web-started eval run's fingerprint, as `ethos eval suite run` records it (D13).
+    ethosVersion: buildVersionInfo().version,
     funnelTracker: getFunnelTracker(),
     attachmentCache,
     sessionStore: session,

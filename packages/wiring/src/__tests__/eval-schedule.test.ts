@@ -1,7 +1,15 @@
 import type { EthosConfig } from '@ethosagent/config';
 import { nightlySeed } from '@ethosagent/eval-harness';
+import { EthosError } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
-import { nightlySpec, nightlyYieldsToWeekly, weeklySpec } from '../eval-schedule';
+import {
+  AD_HOC_SAMPLE_SEED,
+  adHocSuiteDefaults,
+  adHocSuiteSpec,
+  nightlySpec,
+  nightlyYieldsToWeekly,
+  weeklySpec,
+} from '../eval-schedule';
 
 // The RunSpecs the `eval-nightly` / `eval-weekly` system jobs run (plan 02 F2,
 // D11, D15, D19), and the R22 rule that the weekly run owns its day.
@@ -130,5 +138,73 @@ describe('local time, not UTC', () => {
     expect(nightlyYieldsToWeekly(config, instant)).toBe(false);
     process.env.TZ = 'UTC';
     expect(nightlyYieldsToWeekly(config, instant)).toBe(true);
+  });
+});
+
+// An operator-started run (`ethos eval suite run`, trigger cli; the web UI's
+// `evalSuite.start`, trigger api): ONE spec builder, so both surfaces default the same.
+describe('adHocSuiteSpec / adHocSuiteDefaults (D20, T9b)', () => {
+  it('defaults: split all, 1 attempt, the nightly budget, min(4, maxConcurrency)', () => {
+    expect(adHocSuiteDefaults(makeConfig())).toEqual({
+      suites: ['engineer', 'researcher', 'reviewer'],
+      split: 'all',
+      attempts: 1,
+      budgetUsd: 3,
+      concurrency: 4,
+      maxConcurrency: 16,
+      sampleSeed: AD_HOC_SAMPLE_SEED,
+    });
+    expect(adHocSuiteDefaults(makeConfig({ evalSuite: { maxConcurrency: 2 } })).concurrency).toBe(
+      2,
+    );
+    expect(AD_HOC_SAMPLE_SEED).toBe('ethos-eval-cli-v1');
+  });
+
+  it('builds the spec from the defaults with the caller trigger', () => {
+    expect(adHocSuiteSpec(makeConfig(), { suites: ['engineer'], trigger: 'api' })).toEqual({
+      suites: ['engineer'],
+      split: 'all',
+      attempts: 1,
+      budgetUsd: 3,
+      concurrency: 4,
+      trigger: 'api',
+    });
+  });
+
+  it('all = evalSuite.suites; names are de-duplicated; every option is carried', () => {
+    expect(
+      adHocSuiteSpec(makeConfig({ evalSuite: { suites: ['coach'] } }), {
+        suites: 'all',
+        split: 'heldout',
+        sample: 5,
+        attempts: 3,
+        budgetUsd: 1.25,
+        concurrency: 2,
+        modelOverride: 'm2',
+        tierOverride: 'deep',
+        trigger: 'cli',
+      }),
+    ).toEqual({
+      suites: ['coach'],
+      split: 'heldout',
+      sample: { perPersonality: 5, seed: AD_HOC_SAMPLE_SEED },
+      attempts: 3,
+      budgetUsd: 1.25,
+      concurrency: 2,
+      modelOverride: 'm2',
+      tierOverride: 'deep',
+      trigger: 'cli',
+    });
+    expect(
+      adHocSuiteSpec(makeConfig(), { suites: ['a', 'b', 'a'], trigger: 'api' }).suites,
+    ).toEqual(['a', 'b']);
+  });
+
+  it('refuses no suite, or all over an empty evalSuite.suites, with an EthosError', () => {
+    expect(() => adHocSuiteSpec(makeConfig(), { suites: [], trigger: 'api' })).toThrow(EthosError);
+    // `buildEvalSuiteConfig` refuses an empty list, so reach the guard through a resolved config.
+    expect(() =>
+      adHocSuiteSpec(makeConfig({ evalSuite: { suites: [] } }), { suites: 'all', trigger: 'api' }),
+    ).toThrow(/names no suite/);
   });
 });

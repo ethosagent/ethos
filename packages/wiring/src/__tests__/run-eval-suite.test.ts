@@ -252,6 +252,34 @@ describe('runEvalSuite — summary (D9) and store rows', () => {
     expect(progress.sort()).toEqual([1, 2, 3]);
   });
 
+  it('onStart names the run and its planned attempts before any attempt; progress carries spentUsd (T9b)', async () => {
+    const events: string[] = [];
+    const spent: number[] = [];
+    const summary = await runEvalSuiteWith(
+      config,
+      spec({ split: 'all' }),
+      env({
+        onStart: (s) => events.push(`start ${s.runId} ${s.plannedAttempts}`),
+        onProgress: (p) => {
+          events.push('progress');
+          spent.push(p.spentUsd);
+        },
+      }),
+    );
+    expect(events[0]).toBe(`start ${summary.runId} 3`);
+    expect(events.filter((e) => e === 'progress')).toHaveLength(3);
+    expect(spent.at(-1)).toBeCloseTo(summary.spentUsd, 12);
+    expect(spent).toEqual([...spent].sort((a, b) => a - b));
+  });
+
+  it('a refused run never calls onStart (T9b)', async () => {
+    const onStart = vi.fn();
+    await expect(
+      runEvalSuiteWith(config, spec({ suites: ['nope'] }), env({ onStart })),
+    ).rejects.toThrow();
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
   it('uses the clustered bootstrap when every task has 2 attempts', async () => {
     const summary = await runEvalSuiteWith(config, spec({ attempts: 2 }), env());
     const train = summary.perSuite[0];

@@ -40,7 +40,29 @@ const compare = vi.fn();
 vi.mock('../../rpc', () => ({
   rpc: {
     eval: { list: evalList, start: vi.fn(), get: vi.fn(), output: vi.fn() },
-    evalSuite: { list: suiteList, trend, compare, getRun: vi.fn() },
+    evalSuite: {
+      list: suiteList,
+      trend,
+      compare,
+      getRun: vi.fn(),
+      // The Run suite control (T9b; eval-suite-run.test.ts): Docker up, no run in flight.
+      runState: vi.fn(async () => ({
+        defaults: {
+          suites: ['engineer'],
+          split: 'all',
+          attempts: 1,
+          budgetUsd: 3,
+          concurrency: 4,
+          maxConcurrency: 16,
+          sampleSeed: 'ethos-eval-cli-v1',
+        },
+        docker: { available: true, cause: null, action: null },
+        active: null,
+      })),
+      progress: vi.fn(),
+      start: vi.fn(),
+      cancel: vi.fn(),
+    },
   },
 }));
 // The chart itself is echarts on a canvas; the option builder is tested on its own.

@@ -31,3 +31,8 @@ export function ageText(ms: number): string {
 export function runTimeLabel(ms: number): string {
   return new Date(ms).toISOString().slice(5, 16).replace('T', ' ');
 }
+
+/** 2.5 → "$2.50", as the run dialog and the progress panel show spend. */
+export function usd(x: number): string {
+  return `$${x.toFixed(2)}`;
+}

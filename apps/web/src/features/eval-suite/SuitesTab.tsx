@@ -13,16 +13,17 @@ import { rpc } from '../../rpc';
 import { chartPalette } from '../renderers/chart-theme';
 import { type ComparePicks, comparePicks } from './compare-picks';
 import { ageText, ciText, pct, runTimeLabel, signedPts } from './format';
+import { RunPanel, RunSuiteButton, useRunState } from './RunSuite';
 import { buildTrendOption } from './trend-option';
 
-// Lab → Eval → Suites (plan 02 Task G1, U25/U26). Read only: the suite list,
-// the selected suite's trend with its CI band and config-change markers, the
+// Lab → Eval → Suites (plan 02 Task G1, U25/U26): the suite list, the
+// selected suite's trend with its CI band and config-change markers, the
 // latest alert, and a Compare of two of its runs. Every number comes from the
 // `evalSuite.*` RPCs, which serve the same views `ethos eval trend|compare`
 // print, and is formatted the way the CLI formats it (./format).
 //
-// Starting a run from here is a later task (T9b): its control goes in the
-// `.eval-suite-actions` slot of the detail header, left empty until then.
+// The detail header's `.eval-suite-actions` slot starts a run (./RunSuite,
+// T9b); the run being watched sits below the header until it is dismissed.
 
 // The chart is the module the fence renderers already lazy-load — same
 // specifier, so one echarts chunk and one theme. `lazy()` at module scope.
@@ -61,6 +62,13 @@ export function SuitesTab() {
     queryFn: () => rpc.evalSuite.list(),
   });
   const [selected, setSelected] = useState<string | null>(null);
+  // The web run being watched: the one started here, or the server's active run
+  // (a tab opened mid-run). Held until dismissed, so its result outlives `active`.
+  const [runId, setWatched] = useState<string | null>(null);
+  const activeRunId = useRunState().data?.active?.runId ?? null;
+  useEffect(() => {
+    if (activeRunId !== null) setWatched((w) => w ?? activeRunId);
+  }, [activeRunId]);
   const suites = listQuery.data?.suites ?? [];
   // Default selection: the first suite with a scheduled run, else the first suite.
   const current =
@@ -188,12 +196,30 @@ export function SuitesTab() {
           },
         ]}
       />
-      {current !== null ? <SuiteDetail key={current} suiteId={current} /> : null}
+      {current !== null ? (
+        <SuiteDetail
+          key={current}
+          suiteId={current}
+          runId={runId}
+          onStarted={setWatched}
+          onDismiss={() => setWatched(null)}
+        />
+      ) : null}
     </div>
   );
 }
 
-function SuiteDetail({ suiteId }: { suiteId: string }) {
+function SuiteDetail({
+  suiteId,
+  runId,
+  onStarted,
+  onDismiss,
+}: {
+  suiteId: string;
+  runId: string | null;
+  onStarted: (runId: string) => void;
+  onDismiss: () => void;
+}) {
   const trendQuery = useQuery({
     queryKey: ['evalSuite', 'trend', suiteId, TREND_RUNS],
     queryFn: () => rpc.evalSuite.trend({ suiteId, last: TREND_RUNS }),
@@ -208,9 +234,11 @@ function SuiteDetail({ suiteId }: { suiteId: string }) {
         <span className="eval-suite-dim">
           {runs.length} valid run{runs.length === 1 ? '' : 's'}, newest {TREND_RUNS} at most
         </span>
-        {/* T9b: the start-a-run control goes here. */}
-        <div className="eval-suite-actions" />
+        <div className="eval-suite-actions">
+          <RunSuiteButton suiteId={suiteId} onStarted={onStarted} />
+        </div>
       </header>
+      {runId !== null ? <RunPanel key={runId} runId={runId} onDismiss={onDismiss} /> : null}
       {trendQuery.isLoading ? (
         <Spin />
       ) : trendQuery.error ? (

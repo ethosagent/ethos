@@ -2,7 +2,12 @@ import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { SessionStreamBuffer } from '@ethosagent/agent-bridge';
 import { AgentMesh, defaultRegistryPath } from '@ethosagent/agent-mesh';
-import { parseConfigYaml, resolveSecretRef, type VoiceBargeInTuning } from '@ethosagent/config';
+import {
+  parseConfigYaml,
+  readConfig,
+  resolveSecretRef,
+  type VoiceBargeInTuning,
+} from '@ethosagent/config';
 import { type AgentLoop, privateChatSetFrom, satelliteLaneKey } from '@ethosagent/core';
 import type { CronScheduler } from '@ethosagent/cron';
 import {
@@ -33,6 +38,7 @@ import {
   createLearningInbox,
   createWorldChangesSource,
   DisposerStack,
+  evalDockerAvailable,
   type FunnelTracker,
   hardlineReason,
   type IdentityMap,
@@ -41,6 +47,7 @@ import {
   type MemoryBundle,
   notPermittedRefusal,
   type ReplayAndResolveResult,
+  runEvalSuite,
 } from '@ethosagent/wiring';
 import type { NodeHub } from '@ethosagent/wiring/nodes';
 import type { Hono } from 'hono';
@@ -438,6 +445,12 @@ export interface CreateWebApiOptions {
    * Defaults to a FileSecretsResolver rooted at `<dataDir>/secrets`.
    */
   secrets?: SecretsResolver;
+  /**
+   * The ethos build version, recorded in the fingerprint of an eval suite run
+   * started from the web (`evalSuite.start`, D13), as `ethos eval suite run`
+   * records it. Absent → the runner's `dev`.
+   */
+  ethosVersion?: string;
   /**
    * Bearer-token store backing the OpenAI-compat `/v1/*` surface and the
    * `/rpc/*` dual-auth path (cookie OR bearer). When omitted, `/v1/*` is
@@ -1708,7 +1721,20 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     dataDir: opts.dataDir,
   });
   const labService = new LabService({ dataDir: opts.dataDir, loop: agentLoop, storage });
-  const evalSuiteService = new EvalSuiteService({ dataDir: opts.dataDir, storage });
+  const evalSuiteLogger = new ConsoleLogger({ component: 'eval-suite' });
+  const evalSuiteService = new EvalSuiteService({
+    dataDir: opts.dataDir,
+    storage,
+    // `evalSuite.start` (T9b): the CLI's config load (secrets resolved) and wiring's runner.
+    run: {
+      loadConfig: () => readConfig(storage, secrets, { dir: opts.dataDir }),
+      runEvalSuite: (config, spec, deps) => runEvalSuite(config, spec, deps),
+      dockerAvailable: evalDockerAvailable,
+      ethosVersion: opts.ethosVersion ?? 'dev',
+      onError: (err) =>
+        evalSuiteLogger.error(`eval run: ${err instanceof Error ? err.message : String(err)}`),
+    },
+  });
   // F3+F4 — drives `POST /v1/chat/completions`. Shares the AgentLoop with
   // the web chat surface so personality reloads + tool wiring reach both.
   const completionsService = new CompletionsService({

@@ -1,10 +1,11 @@
-// The RunSpecs the scheduled eval jobs run (plan 02 F2; D11, D15, D19), and the
-// R22 rule that the weekly run owns its day. Pure: config and a date in, a spec
-// out. The `eval-nightly` / `eval-weekly` handlers in apps/ethos call these;
-// pinned by `__tests__/eval-schedule.test.ts`.
+// The RunSpecs the scheduled eval jobs run (plan 02 F2; D11, D15, D19), the
+// R22 rule that the weekly run owns its day, and the spec of an operator-started
+// run (`ethos eval suite run`, the web `evalSuite.start`). Pure: config and
+// input in, a spec out. Pinned by `__tests__/eval-schedule.test.ts`.
 
 import { type EthosConfig, resolveEvalSuite } from '@ethosagent/config';
 import { nightlySeed, type RunSpec } from '@ethosagent/eval-harness';
+import { EthosError } from '@ethosagent/types';
 
 /**
  * `YYYY-MM-DD` of `date` in LOCAL time. Cron fires in the host's local time
@@ -66,4 +67,86 @@ export function nightlyYieldsToWeekly(
   const dow = weekly.cron.trim().split(/\s+/)[4];
   if (dow === undefined || !/^[0-7]$/.test(dow)) return false;
   return Number(dow) % 7 === today.getDay();
+}
+
+/** The `sample` draw's seed for an operator-started run: fixed, so two runs with the same N draw the same tasks. */
+export const AD_HOC_SAMPLE_SEED = 'ethos-eval-cli-v1';
+
+/** D19: the local default concurrency, capped by `evalSuite.maxConcurrency`. */
+const AD_HOC_CONCURRENCY = 4;
+
+/** What an operator-started run uses for each option it is not given (D20). */
+export interface AdHocSuiteDefaults {
+  /** What `all` names: `evalSuite.suites` (U19). */
+  suites: string[];
+  split: RunSpec['split'];
+  attempts: number;
+  /** `evalSuite.nightly.budgetUsd`. */
+  budgetUsd: number;
+  /** `min(4, evalSuite.maxConcurrency)`. */
+  concurrency: number;
+  /** The runner's cap on any concurrency asked for (D19). */
+  maxConcurrency: number;
+  sampleSeed: string;
+}
+
+export function adHocSuiteDefaults(config: Pick<EthosConfig, 'evalSuite'>): AdHocSuiteDefaults {
+  const s = resolveEvalSuite(config);
+  return {
+    suites: s.suites,
+    split: 'all',
+    attempts: 1,
+    budgetUsd: s.nightly.budgetUsd,
+    concurrency: Math.min(AD_HOC_CONCURRENCY, s.maxConcurrency),
+    maxConcurrency: s.maxConcurrency,
+    sampleSeed: AD_HOC_SAMPLE_SEED,
+  };
+}
+
+/** An operator-started run: absent options take `adHocSuiteDefaults`. Values are validated by the caller's parser. */
+export interface AdHocSuiteRunInput {
+  /** Suite ids, or `all` (= `evalSuite.suites`). */
+  suites: readonly string[] | 'all';
+  split?: RunSpec['split'];
+  /** Tasks per personality, drawn with `AD_HOC_SAMPLE_SEED`. */
+  sample?: number;
+  attempts?: number;
+  budgetUsd?: number;
+  concurrency?: number;
+  modelOverride?: string;
+  tierOverride?: RunSpec['tierOverride'];
+  /** `cli` for `ethos eval suite run`, `api` for the web; neither raises an alert row (R17). */
+  trigger: 'cli' | 'api';
+}
+
+/** The one spec builder behind `ethos eval suite run` and the web `evalSuite.start`. */
+export function adHocSuiteSpec(
+  config: Pick<EthosConfig, 'evalSuite'>,
+  input: AdHocSuiteRunInput,
+): RunSpec {
+  const d = adHocSuiteDefaults(config);
+  const suites = input.suites === 'all' ? d.suites : [...new Set(input.suites)];
+  if (suites.length === 0) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause:
+        input.suites === 'all'
+          ? 'evalSuite.suites is empty, so "all" names no suite'
+          : 'the run names no suite',
+      action: 'Name the suites to run.',
+    });
+  }
+  return {
+    suites,
+    split: input.split ?? d.split,
+    ...(input.sample !== undefined
+      ? { sample: { perPersonality: input.sample, seed: d.sampleSeed } }
+      : {}),
+    attempts: input.attempts ?? d.attempts,
+    budgetUsd: input.budgetUsd ?? d.budgetUsd,
+    concurrency: input.concurrency ?? d.concurrency,
+    ...(input.modelOverride !== undefined ? { modelOverride: input.modelOverride } : {}),
+    ...(input.tierOverride !== undefined ? { tierOverride: input.tierOverride } : {}),
+    trigger: input.trigger,
+  };
 }
