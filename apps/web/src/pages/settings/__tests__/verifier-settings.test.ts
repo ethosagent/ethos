@@ -11,6 +11,8 @@ import {
   goalVerifierFormValues,
   imageRefError,
   keyValueLinesError,
+  PRUNE_MAX_DAYS,
+  PRUNE_MIN_DAYS,
   personalitiesSummary,
   pruneAgeError,
   pruneControls,
@@ -357,6 +359,14 @@ describe('restart notice, status and prune', () => {
     expect(pruneAgeError(36_500)).toBeNull();
     expect(pruneAgeError(null)).toBeNull();
     expect(paneSource).toContain('pruneAgeError(age)');
+  });
+
+  it('pruneAgeError agrees with pruneState at and around the bounds', () => {
+    for (const days of [null, -1, 0, 0.5, PRUNE_MIN_DAYS, 30, PRUNE_MAX_DAYS, PRUNE_MAX_DAYS + 1]) {
+      expect(pruneAgeError(days) === null).toBe(
+        pruneState({ days, preview: null }).canPreview || days === null,
+      );
+    }
   });
 
   it('the buttons: no real prune without a preview for the same age, none while pending', () => {

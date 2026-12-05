@@ -207,3 +207,95 @@ describe('ReviewGoalStore.lockChecksWithDecision', () => {
     expect(store.listReviews(goal.id)).toEqual([]);
   });
 });
+
+// m-A (FINAL-FIX-2): a deny cancels the goal and records the decision in one transaction.
+describe('ReviewGoalStore.cancelWithDecision', () => {
+  const rec = { kind: 'reject_checks', note: 'no', decidedBy: 'u', via: 'web' } as const;
+  const awaiting = (store: ReviewGoalStore) => {
+    const goal = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'g',
+    });
+    store.updateStatus(goal.id, 'awaiting_approval');
+    return goal;
+  };
+
+  it('cancels the goal and writes the row and event together', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = awaiting(store);
+    expect(
+      store.cancelWithDecision(goal.id, {
+        attemptN: null,
+        record: rec,
+        payload: { kind: 'reject_checks' },
+      }),
+    ).toBe(true);
+    expect(store.get(goal.id)?.status).toBe('cancelled');
+    expect(store.listReviews(goal.id).map((r) => r.kind)).toEqual(['reject_checks']);
+    expect(store.getEvents(goal.id).some((e) => e.eventType === 'review_decided')).toBe(true);
+  });
+
+  it('leaves the goal awaiting_approval when the review event cannot be written', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = awaiting(store);
+    const real = store.appendEvent.bind(store);
+    vi.spyOn(store, 'appendEvent').mockImplementation((id, t, p) => {
+      if (t === 'review_decided') throw new Error('disk full');
+      real(id, t, p);
+    });
+    expect(() =>
+      store.cancelWithDecision(goal.id, { attemptN: null, record: rec, payload: {} }),
+    ).toThrow('disk full');
+    expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+    expect(store.listReviews(goal.id)).toEqual([]);
+  });
+
+  it('returns false and writes nothing when the goal is not awaiting_approval', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = parked(store);
+    expect(store.cancelWithDecision(goal.id, { attemptN: null, record: rec, payload: {} })).toBe(
+      false,
+    );
+    expect(store.get(goal.id)?.status).toBe('needs_review');
+    expect(store.listReviews(goal.id)).toEqual([]);
+  });
+});
+
+// m-B (FINAL-FIX-2): run-unverified checks for a lock inside the transaction that records it.
+describe('ReviewGoalStore.recordReviewDecision requireUnlocked', () => {
+  it('writes nothing and throws GoalAlreadyLockedError when the goal has a lock', () => {
+    const store = new ReviewGoalStore(':memory:');
+    const goal = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'g',
+    });
+    store.updateStatus(goal.id, 'awaiting_approval');
+    store.lockChecks(
+      {
+        goalId: goal.id,
+        payload: { goalId: goal.id } as never,
+        payloadSha256: 'sha',
+        approvedBy: 'u',
+        approvedVia: 'cli',
+        tier: 'T0',
+      },
+      {},
+    );
+    expect(() =>
+      store.recordReviewDecision(
+        goal.id,
+        null,
+        { kind: 'reject_checks', note: '', decidedBy: 'u', via: 'cli' },
+        { kind: 'reject_checks', runUnverified: true },
+        { requireStatus: 'awaiting_approval', requireUnlocked: true },
+      ),
+    ).toThrow(expect.objectContaining({ name: 'GoalAlreadyLockedError' }));
+    expect(store.listReviews(goal.id)).toEqual([]);
+  });
+});

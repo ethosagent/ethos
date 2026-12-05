@@ -1,4 +1,4 @@
-import { ReviewGoalStore } from '@ethosagent/goal-store/review';
+import { type CancelDecision, ReviewGoalStore } from '@ethosagent/goal-store/review';
 import type { ExecutableCheck, Goal, GoalCheckDraft, VerifierSpec } from '@ethosagent/types';
 import { beforeEach, type Mock, vi } from 'vitest';
 import { canonicalJson, sha256Hex } from '../canonical';
@@ -81,7 +81,9 @@ export let cas: MemCas;
 
 export let resume: Resume;
 
-export let reject: Mock<(id: string, o: { runUnverified: boolean }) => Promise<boolean>>;
+export let reject: Mock<
+  (id: string, o: { runUnverified: boolean; decision?: CancelDecision }) => Promise<boolean>
+>;
 
 export let approvers: Record<string, string[]>;
 
@@ -198,7 +200,10 @@ export function useReviewHarness(): void {
     store = new ReviewGoalStore(':memory:');
     cas = new MemCas();
     resume = vi.fn(async (_id: string) => true);
-    reject = vi.fn(async (_id: string, _o: { runUnverified: boolean }) => true);
+    // Emulates `GoalRunner.rejectAwaitingApproval`: the same conditional cancel of a parked goal.
+    reject = vi.fn(async (id: string, o: { runUnverified: boolean; decision?: CancelDecision }) =>
+      o.decision ? store.cancelWithDecision(id, o.decision) : store.cancelAwaitingApproval(id),
+    );
     approvers = { slack: ['U1'] };
     built = goodBuild;
     duringBuild = undefined;

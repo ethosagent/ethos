@@ -88,6 +88,18 @@ describe('goal-checks cards on the gateway approval flow', () => {
     );
   });
 
+  it('a malformed goal-checks card id still reaches the review service and names no goal on the card', async () => {
+    const decideApproval = vi.fn(async () => ({ ok: true as const }));
+    const a = cardAdapter();
+    flowWith(a.adapter, { decideApproval });
+    a.click(click({ approvalId: 'goal-checks:garbage' }));
+    await settle();
+    expect(decideApproval).toHaveBeenCalledTimes(1);
+    expect(a.updateApprovalCard).toHaveBeenCalledWith(
+      expect.objectContaining({ toolName: 'lock checks ' }),
+    );
+  });
+
   it('R3: an id that only resembles the prefix goes to the coordinator', async () => {
     const approve = vi.spyOn(ApprovalCoordinator.prototype, 'approve');
     const decideApproval = vi.fn(async () => ({ ok: true as const }));

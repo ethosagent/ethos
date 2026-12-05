@@ -40,12 +40,18 @@
 //       weakened approval); pinned by review-service-lock.test.ts "m1", "approves the shown draft" and
 //       "autoApprove t0 records auto_t0 and an audit note".
 //   - a reopen and a run-unverified decision are one transaction ... `reopen` and `rejectDraft` use
-//       `recordReviewDecision` (the latter with `requireStatus: 'awaiting_approval'`, so a cancel between the
-//       parked check and the write records nothing); pinned by review-service-lock.test.ts "m2" and "m8".
+//       `recordReviewDecision` (the latter with `requireStatus: 'awaiting_approval'` and `requireUnlocked`, so a
+//       cancel or an approval between the checks and the write records nothing); pinned by review-service-lock.test.ts
+//       "m2", "m8" and "m-B".
+//   - a deny cancels and records in one transaction ............ `rejectDraft` -> `runner.rejectAwaitingApproval` with a
+//       `decision` -> `ReviewGoalStore.cancelWithDecision`; pinned by "m-A" and review-store.test.ts.
 //   - auto_t0 approves only a strong T0 agent draft ................ `evaluateApproval`; pinned by "auto_t0 never
 //       approves T1, T2 or a weak draft".
 //
 // Limitations (no enforcer; do not read the guarantees above as stronger):
+//   - An approval that commits AFTER a recorded run-unverified decision is not refused: the audit then holds both
+//     decisions, and the lock wins (`decisionRecorded` in goal-runner short-circuits on `getLock`), so execution is
+//     correct and only the history is contradictory.
 //   - Locked files are put into the CAS before `lockChecks`. A crash or a `lockChecks` status refusal
 //     (`GoalStatusChangedError`) leaves content-addressed `baseline` rows for a goal with no lock; a losing
 //     concurrent approval leaves duplicate rows of the same content on a goal the winner locked. `baseline` is
@@ -102,7 +108,7 @@ export type ReviewStore = GoalStore &
       attemptN: number | null,
       r: GoalReviewRecord,
       payload: Record<string, unknown>,
-      opts?: { requireStatus?: GoalStatus },
+      opts?: { requireStatus?: GoalStatus; requireUnlocked?: boolean },
     ): void;
     /** `ReviewGoalStore.lockChecksWithDecision`: the lock, the approval row and its event in one transaction. */
     lockChecksWithDecision(
@@ -116,7 +122,18 @@ export type ReviewStore = GoalStore &
 export interface GoalReviewServiceDeps {
   store: ReviewStore;
   runner: {
-    rejectAwaitingApproval(id: string, opts: { runUnverified: boolean }): Promise<boolean>;
+    /** With `decision`, the cancel and the deny's audit commit together (`ReviewGoalStore.cancelWithDecision`). */
+    rejectAwaitingApproval(
+      id: string,
+      opts: {
+        runUnverified: boolean;
+        decision?: {
+          attemptN: number | null;
+          record: GoalReviewRecord;
+          payload: Record<string, unknown>;
+        };
+      },
+    ): Promise<boolean>;
     /** `GoalRunner.finishReview`: the one write that ends a `needs_review` goal; null when it was not in review, 'unsupported' when the store cannot decide a review at all. */
     finishReview(
       id: string,
@@ -442,28 +459,48 @@ export class GoalReviewService {
     if (i.runUnverified && store.getLock(i.goalId)) {
       throw new ReviewServiceError('bad_state', 'the checks are already locked; approve to resume');
     }
-    if (
-      !i.runUnverified &&
-      !(await runner.rejectAwaitingApproval(i.goalId, { runUnverified: false }))
-    ) {
-      throw new ReviewServiceError('bad_state', `goal ${i.goalId} is no longer awaiting approval`);
-    }
-    // Row and event are one transaction (`recordReviewDecision`; the pin is review-service.test.ts "leaves no
-    // review row when the event cannot be written"). The event is what a host sweep orders against the park
-    // (goal-runner `decisionRecorded`, by seq).
+    // Row and event are one transaction with the write that settles the goal. A deny: the runner's conditional cancel
+    // and the audit commit together (`ReviewGoalStore.cancelWithDecision`). Run unverified: `recordReviewDecision`,
+    // re-checking the park AND the lock inside it. The event is what a host sweep orders against the park by seq
+    // (goal-runner `decisionRecorded`). Pins: review-service-lock.test.ts "m-A", "m-B", "m8".
+    const record = {
+      kind: 'reject_checks',
+      note: i.reason,
+      decidedBy: i.actor,
+      via: i.via,
+    } as const;
+    const payload = {
+      kind: 'reject_checks',
+      via: i.via,
+      actor: i.actor,
+      runUnverified: i.runUnverified,
+    };
     try {
-      store.recordReviewDecision(
-        i.goalId,
-        null,
-        { kind: 'reject_checks', note: i.reason, decidedBy: i.actor, via: i.via },
-        { kind: 'reject_checks', via: i.via, actor: i.actor, runUnverified: i.runUnverified },
-        // Run-unverified leaves the goal parked, so the park is re-checked inside the write. A deny already
-        // cancelled it (the runner's conditional UPDATE above), so there is nothing left to require.
-        i.runUnverified ? { requireStatus: 'awaiting_approval' } : undefined,
-      );
+      if (i.runUnverified) {
+        store.recordReviewDecision(i.goalId, null, record, payload, {
+          requireStatus: 'awaiting_approval',
+          requireUnlocked: true,
+        });
+      } else if (
+        !(await runner.rejectAwaitingApproval(i.goalId, {
+          runUnverified: false,
+          decision: { attemptN: null, record, payload },
+        }))
+      ) {
+        throw new ReviewServiceError(
+          'bad_state',
+          `goal ${i.goalId} is no longer awaiting approval`,
+        );
+      }
     } catch (err) {
       if (err instanceof Error && 'code' in err && err.code === 'goal_status_changed') {
         throw new ReviewServiceError('bad_state', err.message);
+      }
+      if (err instanceof Error && err.name === 'GoalAlreadyLockedError') {
+        throw new ReviewServiceError(
+          'bad_state',
+          'the checks are already locked; approve to resume',
+        );
       }
       throw err;
     }

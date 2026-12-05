@@ -269,5 +269,52 @@ describe('GoalReviewService', () => {
       expect(store.listReviews(goal.id)).toEqual([]);
       expect(store.getEvents(goal.id).some((e) => e.eventType === 'review_decided')).toBe(false);
     });
+
+    it('m-A: a deny leaves the goal awaiting_approval and no row when the audit event cannot be written', async () => {
+      const { goal } = goalWith(spec(STRONG));
+      failEventsOf('review_decided');
+      await expect(
+        service().rejectDraft({
+          goalId: goal.id,
+          reason: 'no',
+          runUnverified: false,
+          actor: 'U1',
+          via: 'web',
+        }),
+      ).rejects.toThrow('disk full');
+      expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+      expect(store.listReviews(goal.id)).toEqual([]);
+    });
+
+    it('m-B: run-unverified records nothing when an approval locks the goal after the lock check', async () => {
+      const { goal, draft } = goalWith(spec(STRONG));
+      // The approval lands between the service's lock check and the write: the check saw no lock.
+      vi.spyOn(store, 'getLock').mockImplementationOnce(() => {
+        const b = goodBuild(goal, draft);
+        store.lockChecks(
+          {
+            goalId: goal.id,
+            payload: b.payload,
+            payloadSha256: b.sha256,
+            approvedBy: 'U1',
+            approvedVia: 'cli',
+            tier: 'T0',
+          },
+          {},
+        );
+        return null;
+      });
+      await expect(
+        service().rejectDraft({
+          goalId: goal.id,
+          reason: 'run it',
+          runUnverified: true,
+          actor: 'U1',
+          via: 'cli',
+        }),
+      ).rejects.toMatchObject({ code: 'bad_state' });
+      expect(store.listReviews(goal.id)).toEqual([]);
+      expect(store.getEvents(goal.id).some((e) => e.eventType === 'review_decided')).toBe(false);
+    });
   });
 });

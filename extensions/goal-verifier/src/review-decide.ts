@@ -26,7 +26,8 @@ import { ReviewServiceError } from './review-error';
 //   - every surface shows the same review ............. `readReview` (web, CLI, slash); pinned by its tests.
 //
 // Limitation (no enforcer): the status write and the review row / event / evidence are separate writes; a
-// crash between them leaves a decided goal with no `review_decided` event.
+// crash between the status write and the row leaves a decided goal with no review row or `review_decided` event
+// (the row and the event are one transaction, `ReviewGoalStore.recordReviewDecision`; pinned by review-decide.test.ts "m-C").
 
 export type ReviewErrorCodeLike = 'bad_state' | 'not_found' | 'forbidden' | 'unavailable';
 
@@ -44,6 +45,13 @@ export interface ReviewDecisionInput {
 export interface ReviewDecideDeps {
   store: GoalStore &
     Pick<GoalVerificationStore, 'recordReview'> & {
+      /** `ReviewGoalStore.recordReviewDecision`: the review row and its `review_decided` event in one transaction. */
+      recordReviewDecision(
+        goalId: string,
+        attemptN: number | null,
+        record: GoalReviewRecord,
+        payload: Record<string, unknown>,
+      ): void;
       /** `ReviewGoalStore.recordRetry`: the retry's row and event in one conditional transaction. Absent: the host cannot queue a retry. */
       recordRetry?(
         goalId: string,
@@ -113,8 +121,7 @@ export async function decideReview(d: ReviewDecideDeps, i: ReviewDecisionInput):
       );
     }
   } else {
-    store.recordReview(i.goalId, attemptN, record);
-    store.appendEvent(i.goalId, 'review_decided', payload);
+    store.recordReviewDecision(i.goalId, attemptN, record, payload);
   }
   await d.evidence.put({
     goalId: i.goalId,

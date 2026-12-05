@@ -308,7 +308,7 @@ describe('export fix round 1', () => {
 
     // I-R1: the any-scheme regex was quadratic on a long run of scheme characters with no "://".
     // The input is big enough that a quadratic scan (200k starts x up to 200k steps) takes many seconds, and
-    // the bound is generous enough that a loaded CI box does not trip a linear one (a few ms here).
+    // the bound is generous enough that a loaded CI box does not trip a linear one (a linear run measured 50-400 ms here on a machine loaded by other test runs; the quadratic regression took about two minutes).
     it.each(['a-', 'a.', 'a+'])('I-R1: a long %s run is masked in linear time', (unit) => {
       const run = unit.repeat(100_000);
       const t0 = performance.now();

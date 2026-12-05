@@ -52,7 +52,7 @@
 import { join } from 'node:path';
 import { type GoalVerifierSettings, resolveGoalVerifier } from '@ethosagent/config';
 import { DockerExecutionBackend } from '@ethosagent/execution-docker';
-import type { ReviewGoalStore } from '@ethosagent/goal-store/review';
+import type { CancelDecision, ReviewGoalStore } from '@ethosagent/goal-store/review';
 import {
   type BuiltLock,
   buildLockPayload,
@@ -93,7 +93,10 @@ export type GoalVerificationConfig = Pick<WiringConfig, 'goals'> & ModelsConfig;
 
 /** The runner calls the review service makes; `GoalRunner` satisfies it, bound late (the runner needs this module's verifier first). */
 export interface ReviewRunner {
-  rejectAwaitingApproval(id: string, opts: { runUnverified: boolean }): Promise<boolean>;
+  rejectAwaitingApproval(
+    id: string,
+    opts: { runUnverified: boolean; decision?: CancelDecision },
+  ): Promise<boolean>;
   resume(id: string): Promise<boolean>;
   steer(id: string, m: string): boolean;
   /** `GoalRunner.finishReview`: the new status; null when the goal was not in review; 'unsupported' when the store cannot decide a review. */
@@ -188,9 +191,10 @@ const NO_DISK_CAP =
 
 /**
  * A goal still alive that already has a lock: it must keep verifying whatever the mode says. One store query
- * (`listLockedGoalIds`), then the first by `NON_TERMINAL` status order (ties keep approval order).
+ * (`listLockedGoalIds`), then the first by `NON_TERMINAL` status order (ties keep approval order). Exported for
+ * goal-verification.test.ts "lockedLiveGoal prefers running work over a parked goal approved earlier".
  */
-function lockedLiveGoal(store: ReviewGoalStore): Goal | undefined {
+export function lockedLiveGoal(store: ReviewGoalStore): Goal | undefined {
   const live = store
     .listLockedGoalIds({ nonTerminalOnly: true })
     .flatMap((id) => store.get(id) ?? []);

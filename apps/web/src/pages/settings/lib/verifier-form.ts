@@ -291,12 +291,20 @@ export function buildGoalVerifierPatch(v: GoalVerifierFormValues): GoalVerifierC
   };
 }
 
+/** The age bounds `goals.evidence.prune` accepts, in whole days (web-contracts `GoalEvidencePruneInput`). */
+export const PRUNE_MIN_DAYS = 1;
+export const PRUNE_MAX_DAYS = 36_500;
+
 /** Prune needs a dry-run preview for the SAME age before it can be confirmed; a changed age voids the preview. */
 export function pruneState(i: { days: number | null; preview: { days: number } | null }): {
   canPreview: boolean;
   canConfirm: boolean;
 } {
-  const canPreview = i.days !== null && Number.isInteger(i.days) && i.days >= 1 && i.days <= 36_500;
+  const canPreview =
+    i.days !== null &&
+    Number.isInteger(i.days) &&
+    i.days >= PRUNE_MIN_DAYS &&
+    i.days <= PRUNE_MAX_DAYS;
   return { canPreview, canConfirm: canPreview && i.preview !== null && i.preview.days === i.days };
 }
 
@@ -304,8 +312,9 @@ export function pruneState(i: { days: number | null; preview: { days: number } |
 export function pruneAgeError(days: number | null): string | null {
   if (days === null) return null;
   if (!Number.isInteger(days)) return 'Prune needs a whole number of days.';
-  if (days < 1 || days > 36_500)
-    return 'Prune accepts 1 to 36,500 days; pick an age in that range.';
+  if (days < PRUNE_MIN_DAYS || days > PRUNE_MAX_DAYS) {
+    return `Prune accepts ${PRUNE_MIN_DAYS} to ${PRUNE_MAX_DAYS.toLocaleString('en-US')} days; pick an age in that range.`;
+  }
   return null;
 }
 

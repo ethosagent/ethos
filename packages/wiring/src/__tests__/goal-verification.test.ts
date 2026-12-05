@@ -1,13 +1,18 @@
 import { join } from 'node:path';
 import { ethosDir, readRawConfig } from '@ethosagent/config';
-import { canonicalJson, sha256Hex } from '@ethosagent/goal-verifier';
+import { buildLockPayload, canonicalJson, sha256Hex } from '@ethosagent/goal-verifier';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import { describe, expect, it, vi } from 'vitest';
-import { createGoalVerification, type GoalVerificationInput } from '../goal-verification';
+import {
+  createGoalVerification,
+  type GoalVerificationInput,
+  lockedLiveGoal,
+} from '../goal-verification';
 import {
   baseConfig,
   IMG,
   input,
+  LISTING,
   llmFor,
   lock,
   logs,
@@ -359,5 +364,49 @@ describe('the judge panel', () => {
     expect(seen.sort()).toEqual(['coder', 'p']);
     // gpt is openai = a worker family of `coder`, so no cross judge.
     expect(llmFor).not.toHaveBeenCalled();
+  });
+});
+
+describe('lockedLiveGoal', () => {
+  const lockWithImage = (
+    goalId: string,
+    image: string,
+    status: 'running' | 'awaiting_approval',
+  ) => {
+    const built = buildLockPayload({
+      goalId,
+      goalTextSha256: sha256Hex('x'),
+      spec: SPEC,
+      lockedFiles: [],
+      baseline: { gitHead: null, manifestSha256: sha256Hex(LISTING) },
+      sandbox: { image, imagesByDriver: {} },
+      judge: { panel: [] },
+    });
+    store.lockChecks(
+      {
+        goalId,
+        payload: built.payload,
+        payloadSha256: built.sha256,
+        approvedBy: 'u',
+        approvedVia: 'creator',
+        tier: 'T0',
+      },
+      { requireStatus: status },
+    );
+  };
+
+  it('lockedLiveGoal prefers running work over a parked goal approved earlier', () => {
+    const parked = mkGoal('parked');
+    store.updateStatus(parked.id, 'awaiting_approval');
+    lockWithImage(parked.id, `a@sha256:${'a'.repeat(64)}`, 'awaiting_approval');
+    store.updateStatus(parked.id, 'needs_review');
+    const running = mkGoal('running');
+    store.updateStatus(running.id, 'running');
+    lockWithImage(running.id, `r@sha256:${'e'.repeat(64)}`, 'running');
+    const picked = lockedLiveGoal(store);
+    expect(picked?.id).toBe(running.id);
+    expect(store.getLock(picked?.id ?? '')?.payload.sandbox.image).toBe(
+      `r@sha256:${'e'.repeat(64)}`,
+    );
   });
 });

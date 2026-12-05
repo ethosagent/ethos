@@ -4,7 +4,7 @@ import type {
   GoalStatus,
   VerificationLevel,
 } from '@ethosagent/types';
-import { GoalStatusChangedError } from './errors';
+import { GoalAlreadyLockedError, GoalStatusChangedError } from './errors';
 import { SQLiteGoalStore, statusAssignments } from './index';
 
 // The two status writes a person's decision on a `needs_review` goal makes, kept out of index.ts (size
@@ -20,6 +20,13 @@ export interface LeaveReviewExtra {
   outputPartial?: string;
   errorText?: string;
   verificationLevel?: VerificationLevel;
+}
+
+/** A deny's audit: the review row (`recordReview`) and its `review_decided` payload. */
+export interface CancelDecision {
+  attemptN: number | null;
+  record: GoalReviewRecord;
+  payload: Record<string, unknown>;
 }
 
 export class ReviewGoalStore extends SQLiteGoalStore {
@@ -93,7 +100,7 @@ export class ReviewGoalStore extends SQLiteGoalStore {
     attemptN: number | null,
     r: GoalReviewRecord,
     payload: Record<string, unknown>,
-    opts?: { requireStatus?: GoalStatus },
+    opts?: { requireStatus?: GoalStatus; requireUnlocked?: boolean },
   ): void {
     this.db
       .transaction(() => {
@@ -105,8 +112,26 @@ export class ReviewGoalStore extends SQLiteGoalStore {
             throw new GoalStatusChangedError(goalId, opts.requireStatus, row?.status ?? null);
           }
         }
+        // Read inside the transaction: an approval that commits after a caller's own check is still seen.
+        if (opts?.requireUnlocked && this.getLock(goalId)) throw new GoalAlreadyLockedError(goalId);
         this.recordReview(goalId, attemptN, r);
         this.appendEvent(goalId, 'review_decided', payload);
+      })
+      .immediate();
+  }
+
+  /**
+   * A deny: the conditional cancel of a parked goal (`cancelAwaitingApproval`) and its audit
+   * (`recordReviewDecision`) in ONE immediate transaction, so a cancelled goal never lacks its `reject_checks` row
+   * and `review_decided` event. False (nothing written) when the goal is not `awaiting_approval`. Pinned by
+   * __tests__/review-store.test.ts ("cancelWithDecision") and review-service-lock.test.ts ("m-A").
+   */
+  cancelWithDecision(goalId: string, d: CancelDecision): boolean {
+    return this.db
+      .transaction(() => {
+        if (!this.cancelAwaitingApproval(goalId)) return false;
+        this.recordReviewDecision(goalId, d.attemptN, d.record, d.payload);
+        return true;
       })
       .immediate();
   }

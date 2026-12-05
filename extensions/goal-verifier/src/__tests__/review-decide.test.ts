@@ -106,6 +106,17 @@ describe('GoalReviewService.decideReview', () => {
   ) => service.decideReview({ goalId, kind, note, actor: 'me', via });
   const status = (id: string): GoalStatus | undefined => store.get(id)?.status;
 
+  it('m-C: a decision leaves no review row when the review_decided event cannot be written', async () => {
+    const goal = parked();
+    const real = store.appendEvent.bind(store);
+    vi.spyOn(store, 'appendEvent').mockImplementation((id, t, p) => {
+      if (t === 'review_decided') throw new Error('disk full');
+      real(id, t, p);
+    });
+    await expect(decide(goal.id, 'accept')).rejects.toThrow('disk full');
+    expect(store.listReviews(goal.id)).toEqual([]);
+  });
+
   it('accept stamps human and records human_decision evidence', async () => {
     const goal = parked();
     const out = await decide(goal.id, 'accept', 'verified by hand');

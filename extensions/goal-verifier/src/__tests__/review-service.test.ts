@@ -207,7 +207,7 @@ describe('GoalReviewService', () => {
     expect(await svc.decideApproval(card(goal.id, draft, { decision: 'deny' }))).toEqual({
       ok: true,
     });
-    expect(reject).toHaveBeenCalledWith(goal.id, { runUnverified: false });
+    expect(reject).toHaveBeenCalledWith(goal.id, expect.objectContaining({ runUnverified: false }));
   });
 
   it('P18: a channel deny always cancels, whatever the note says', async () => {
@@ -216,7 +216,10 @@ describe('GoalReviewService', () => {
       const { goal, draft } = goalWith(spec(STRONG));
       const res = await service().decideApproval(card(goal.id, draft, { decision: 'deny', note }));
       expect(res).toEqual({ ok: true });
-      expect(reject).toHaveBeenCalledWith(goal.id, { runUnverified: false });
+      expect(reject).toHaveBeenCalledWith(
+        goal.id,
+        expect.objectContaining({ runUnverified: false }),
+      );
       expect(store.listReviews(goal.id).map((r) => r.kind)).toEqual(['reject_checks']);
     }
   });
@@ -359,7 +362,10 @@ describe('GoalReviewService', () => {
       actor: 'U1',
       via: 'web',
     });
-    expect(reject).toHaveBeenCalledWith(a.goal.id, { runUnverified: false });
+    expect(reject).toHaveBeenCalledWith(
+      a.goal.id,
+      expect.objectContaining({ runUnverified: false }),
+    );
     expect(goal.id).toBe(a.goal.id);
     expect(store.listReviews(a.goal.id).map((r) => r.kind)).toEqual(['reject_checks']);
 

@@ -5,6 +5,7 @@ import type {
   AgentEvent,
   GoalCheckLock,
   GoalOrigin,
+  GoalReviewRecord,
   GoalStatus,
   GoalStore,
   HookRegistry,
@@ -26,6 +27,13 @@ export const DEFAULT_STALE_MS = 90_000;
  * (extensions/goal-store) implements it; declared here, by its one consumer,
  * rather than widening the shared contract.
  */
+/** A deny's audit, written in the same transaction as the cancel: the review row and its `review_decided` payload. */
+export interface CancelDecision {
+  attemptN: number | null;
+  record: GoalReviewRecord;
+  payload: Record<string, unknown>;
+}
+
 export interface LeasedGoalStore extends GoalStore {
   // `owner` below is ONE RUN's lease (`<runnerId>:<runSeq>`, see `RunController`),
   // not the runner's: a run superseded by a resume on the same runner must fail
@@ -48,6 +56,8 @@ export interface LeasedGoalStore extends GoalStore {
   parkGoal(goalId: string, owner: string, parkEvent?: Record<string, unknown>): boolean;
   /** Cancel a goal only while it is `awaiting_approval`; false for any other status. */
   cancelAwaitingApproval(goalId: string): boolean;
+  /** `cancelAwaitingApproval` plus the deny's review row and `review_decided` event in one transaction (`ReviewGoalStore`). Optional: without it a deny that carries a decision is refused. */
+  cancelWithDecision?(goalId: string, d: CancelDecision): boolean;
   /** Refresh `owner`'s heartbeat. False — and nothing written — when the goal was
    *  cancelled (by anyone) or another run holds its lease: the run must stop. */
   heartbeatGoal(goalId: string, owner: string): boolean;

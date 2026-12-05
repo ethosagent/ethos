@@ -15,6 +15,7 @@ import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
 import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
 import {
   type AcceptanceCheckExecutor,
+  type CancelDecision,
   DEFAULT_HEARTBEAT_MS,
   DEFAULT_STALE_MS,
   type GoalRunnerConfig,
@@ -625,9 +626,19 @@ export class GoalRunner {
    * cancelled. Both are conditional on the goal still being `awaiting_approval`, so false means
    * nothing changed (it was approved, cancelled or already resumed by someone else).
    */
-  async rejectAwaitingApproval(goalId: string, opts: { runUnverified: boolean }): Promise<boolean> {
+  async rejectAwaitingApproval(
+    goalId: string,
+    opts: { runUnverified: boolean; decision?: CancelDecision },
+  ): Promise<boolean> {
     if (opts.runUnverified) return this.resumeAfterApproval(goalId);
-    if (!this.store.cancelAwaitingApproval(goalId)) return false;
+    // A deny's audit commits with the cancel (`cancelWithDecision`); a store that cannot do that is refused, not half-recorded.
+    if (opts.decision && !this.store.cancelWithDecision) {
+      throw new Error('this goal store cannot record a deny atomically with its cancel');
+    }
+    const cancelled = opts.decision
+      ? this.store.cancelWithDecision?.(goalId, opts.decision)
+      : this.store.cancelAwaitingApproval(goalId);
+    if (!cancelled) return false;
     this.ws.parked(goalId, 'cancelled');
     return true;
   }
