@@ -28,6 +28,7 @@ import {
   throwIfAborted,
   toolCallsFromEvents,
 } from './suite-runner-attempt';
+import { attemptRow, errorAttemptRow } from './suite-runner-rows';
 
 export { attemptSeedUint32 } from './suite-runner-attempt';
 
@@ -313,7 +314,7 @@ export class SuiteRunner {
         } catch (err) {
           if (workerError === undefined) {
             this.deps.onError?.(err);
-            const row = this.errorAttemptRow(spec, work, err);
+            const row = errorAttemptRow(spec, work, err, this.deps.now);
             applyCost(row);
             try {
               this.deps.sink.recordAttempt(row);
@@ -387,33 +388,6 @@ export class SuiteRunner {
     return summary;
   }
 
-  private errorAttemptRow(spec: ResolvedRunSpec, work: ResolvedAttempt, err: unknown): AttemptRow {
-    const task = work.task;
-    const detail = err instanceof Error ? err.message : String(err);
-    return {
-      attemptId: work.attemptId,
-      runId: spec.runId,
-      suiteId: work.suiteId,
-      taskId: task.manifest.id,
-      split: task.split,
-      source: task.manifest.source.kind,
-      attempt: work.attempt,
-      outcome: 'agent_error',
-      score: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      costUsd: 0,
-      graderCostUsd: 0,
-      latencyMs: 0,
-      toolCalls: 0,
-      infraRetries: 0,
-      escalations: 0,
-      seed: attemptSeedUint32(spec.runSeed, task.manifest.id, work.attempt),
-      checkerDetail: detail,
-      createdAt: this.deps.now(),
-    };
-  }
-
   /**
    * D10 infra retries, at most `MAX_INFRA_RETRIES` per attempt (final review I1):
    * - the agent phase hit infra (setup failure, provider error event): the
@@ -466,7 +440,7 @@ export class SuiteRunner {
           disposeHome,
         );
       }
-      const built = this.attemptRow(spec, work, agent, NO_CHECK, charged);
+      const built = attemptRow(spec, work, agent, NO_CHECK, charged, this.deps.now);
       const row = { ...built.row, infraRetries };
       if (infraRetries >= MAX_INFRA_RETRIES) {
         return { row, disposeHome };
@@ -520,7 +494,7 @@ export class SuiteRunner {
       const check = await this.runCheckPhase(spec, work, callerSignal, agent);
       charged.graderCostUsd += check.result.graderCostUsd;
       applyCost({ costUsd: 0, graderCostUsd: check.result.graderCostUsd });
-      const built = this.attemptRow(spec, work, agent, check, charged);
+      const built = attemptRow(spec, work, agent, check, charged, this.deps.now);
       const row = { ...built.row, infraRetries };
       if (built.cancelled) {
         return { row, disposeHome, cancelled: true };
@@ -717,55 +691,6 @@ export class SuiteRunner {
       };
     }
     return { result, ran };
-  }
-
-  private attemptRow(
-    spec: ResolvedRunSpec,
-    work: ResolvedAttempt,
-    agent: AgentPhase,
-    check: CheckPhase,
-    charged: ChargedUsage,
-  ): { row: AttemptRow; cancelled: boolean } {
-    const task = work.task;
-    const { collect } = agent;
-    const checkerResult = check.result;
-    const cancelled = collect.outcome === undefined && agent.callerSignal.aborted && !check.ran;
-
-    let outcome: AttemptOutcome;
-    if (collect.outcome !== undefined && collect.outcome !== 'pass' && collect.outcome !== 'fail') {
-      outcome = collect.outcome;
-    } else if (checkerResult.infra) {
-      outcome = 'infra_error';
-    } else if (checkerResult.pass) {
-      outcome = 'pass';
-    } else {
-      outcome = 'fail';
-    }
-
-    const row: AttemptRow = {
-      attemptId: work.attemptId,
-      runId: spec.runId,
-      suiteId: work.suiteId,
-      taskId: task.manifest.id,
-      split: task.split,
-      source: task.manifest.source.kind,
-      attempt: work.attempt,
-      outcome,
-      score: checkerResult.score,
-      inputTokens: charged.inputTokens,
-      outputTokens: charged.outputTokens,
-      costUsd: charged.costUsd,
-      graderCostUsd: charged.graderCostUsd,
-      latencyMs: Math.max(0, this.deps.now() - agent.started),
-      toolCalls: collect.toolCalls,
-      infraRetries: 0,
-      escalations: collect.escalations,
-      seed: agent.seed,
-      checkerDetail: collect.outcomeDetail ?? checkerResult.detail,
-      finalText: collect.text,
-      createdAt: this.deps.now(),
-    };
-    return { row, cancelled };
   }
 }
 
