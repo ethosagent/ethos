@@ -33,6 +33,8 @@ export interface EvalSuiteListing {
   personalityInstalled: boolean;
   /** The first load error, when the suite does not load. */
   loadError?: string;
+  /** Facts that do not stop the suite loading or running, e.g. an ignored colliding directory. */
+  notes?: string[];
   /** Import state of a `public` suite. */
   public?: { imported: boolean; revision: string; instances: number; importedAt: string | null };
 }
@@ -126,16 +128,15 @@ async function publicListing(
     personalityInstalled: false,
     public: pub,
   };
-  // Colliding dir: the note is always shown, so the operator renames the dir. The suite itself
-  // still resolves from the import and runs (`resolveSuite` checks public ids first).
+  // Colliding dir: the note goes in `notes`, not `loadError`: the suite still resolves from the
+  // import and runs (`resolveSuite` checks public ids first); pinned by eval-public-suites.test.ts.
   const note = dirIgnored
     ? 'a user directory with this id is ignored (reserved public suite id)'
     : undefined;
-  const withNote = (err: string | undefined): { loadError?: string } => {
-    const msg = [err, note].filter((m): m is string => m !== undefined).join('; ');
-    return msg === '' ? {} : { loadError: msg };
-  };
-  if (!status.imported) return { ...empty, ...withNote(notImportedMessage(suiteId)) };
+  const notes = note === undefined ? {} : { notes: [note] };
+  if (!status.imported) {
+    return { ...empty, ...notes, loadError: notImportedMessage(suiteId) };
+  }
   try {
     const loaded = await resolvePublicSuite(env, suiteId, 'all');
     return {
@@ -144,10 +145,10 @@ async function publicListing(
       version: loaded.manifest.version,
       tasks: { train: 0, heldout: loaded.tasks.length },
       personalityInstalled: Boolean(registry.describe(loaded.manifest.personality)),
-      ...withNote(undefined),
+      ...notes,
     };
   } catch (err) {
-    return { ...empty, ...withNote(err instanceof Error ? err.message : String(err)) };
+    return { ...empty, ...notes, loadError: err instanceof Error ? err.message : String(err) };
   }
 }
 

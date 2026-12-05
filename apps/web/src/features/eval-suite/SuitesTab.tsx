@@ -129,6 +129,11 @@ export function SuitesTab() {
                 ) : !s.personalityInstalled ? (
                   <div className="eval-suite-dim">{s.personality} not installed</div>
                 ) : null}
+                {s.notes?.map((n) => (
+                  <div key={n} className="eval-suite-dim">
+                    {n}
+                  </div>
+                ))}
               </div>
             ),
           },

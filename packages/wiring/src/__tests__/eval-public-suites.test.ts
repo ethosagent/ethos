@@ -85,10 +85,25 @@ describe('public suite resolution', () => {
     expect(rows[0]).toMatchObject({
       source: 'public',
       tasks: { train: 0, heldout: 2 },
-      loadError: 'a user directory with this id is ignored (reserved public suite id)',
+      notes: ['a user directory with this id is ignored (reserved public suite id)'],
     });
+    expect(rows[0]?.loadError).toBeUndefined();
     // The public suite of that id still resolves from the import, not from the dir.
     expect((await resolveSuite(env(), 'swebench-verified', 'all')).tasks).toHaveLength(2);
+  });
+});
+
+describe('a colliding dir on a not-imported public suite', () => {
+  it('keeps "not imported" as the loadError and puts the collision in notes', async () => {
+    const dir = join(dataDir, 'evals', 'suites', 'swebench-verified');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'suite.yaml'), 'id: swebench-verified\n');
+    const rows = (await listEvalSuitesWith(env())).filter((r) => r.suiteId === 'swebench-verified');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.loadError).toContain('ethos eval import swebench-verified');
+    expect(rows[0]?.notes).toEqual([
+      'a user directory with this id is ignored (reserved public suite id)',
+    ]);
   });
 });
 

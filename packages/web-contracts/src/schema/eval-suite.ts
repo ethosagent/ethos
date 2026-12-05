@@ -193,6 +193,8 @@ export const EvalSuiteSummarySchema = z.object({
   personalityInstalled: z.boolean(),
   /** Why the suite does not load, or null. */
   loadError: z.string().nullable(),
+  /** Facts that do not stop the suite running (e.g. an ignored colliding directory). */
+  notes: z.array(z.string()).optional(),
   /** Import state of a `public` suite (`ethos eval import`); absent for built-in and user suites. */
   public: z
     .object({

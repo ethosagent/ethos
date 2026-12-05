@@ -56,6 +56,25 @@ describe('ethos eval suite list', () => {
     );
   });
 
+  it('text appends notes after the real state of an imported public suite', async () => {
+    const h = harness();
+    const pub = {
+      suiteId: 'swebench-verified',
+      source: 'public' as const,
+      personality: 'engineer',
+      version: '1',
+      tasks: { train: 0, heldout: 5 },
+      personalityInstalled: true,
+      notes: ['a user directory with this id is ignored (reserved public suite id)'],
+      public: { imported: true, revision: 'r', instances: 5, importedAt: 'x' },
+    };
+    const deps = { ...h.deps, listSuites: async () => [pub] };
+    await runEvalSuiteCli(['suite', 'list'], config, { json: false, deps });
+    const text = h.out.join('');
+    expect(text).toMatch(/installed \(a user directory with this id is ignored/);
+    expect(text).not.toContain('does not load');
+  });
+
   it('an unknown subcommand or flag is an EthosError', async () => {
     const h = harness();
     await expect(

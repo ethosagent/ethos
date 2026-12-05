@@ -330,13 +330,15 @@ async function suiteList(
     s.suiteId,
     s.personality ?? '-',
     `${s.tasks.train} train · ${s.tasks.heldout} held-out`,
-    s.source === 'public' && s.public?.imported !== true
-      ? 'not imported'
-      : s.loadError !== undefined
-        ? `does not load: ${s.loadError}`
-        : s.personalityInstalled
-          ? 'installed'
-          : 'not installed',
+    `${
+      s.source === 'public' && s.public?.imported !== true
+        ? 'not imported'
+        : s.loadError !== undefined
+          ? `does not load: ${s.loadError}`
+          : s.personalityInstalled
+            ? 'installed'
+            : 'not installed'
+    }${s.notes?.length ? ` (${s.notes.join('; ')})` : ''}`,
     s.source,
   ]);
   const header = ['SUITE', 'PERSONALITY', 'TASKS', 'PERSONALITY STATE', 'SOURCE'];
