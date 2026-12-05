@@ -47,7 +47,7 @@ export function VerificationBadge({
         display: 'inline-flex',
         alignItems: 'center',
         padding: '2px 8px',
-        borderRadius: 9999,
+        borderRadius: 'var(--radius-full)',
         fontSize: 11,
         fontWeight: 500,
         color: tone,

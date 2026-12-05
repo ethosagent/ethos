@@ -68,7 +68,7 @@ export function GoalVerifierFields(p: GoalVerifierFieldsProps): ReactNode {
           background: 'var(--bg-secondary)',
           color: 'var(--text-primary)',
           border: '1px solid var(--border-subtle)',
-          borderRadius: 4,
+          borderRadius: 'var(--radius-sm)',
           padding: 8,
         }}
       />

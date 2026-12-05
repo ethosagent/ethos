@@ -64,7 +64,7 @@ function Chip({ children, tone }: { children: ReactNode; tone: string }) {
       style={{
         display: 'inline-flex',
         padding: '1px 8px',
-        borderRadius: 4,
+        borderRadius: 'var(--radius-sm)',
         fontSize: 11,
         fontWeight: 500,
         color: tone,
@@ -228,7 +228,7 @@ export function EvidencePage(p: EvidencePageProps): ReactNode {
             style={{
               padding: '8px 12px',
               marginBottom: 8,
-              borderRadius: 8,
+              borderRadius: 'var(--radius-md)',
               fontSize: 13,
               color: 'var(--warning)',
               background: 'color-mix(in srgb, var(--warning) 12%, transparent)',

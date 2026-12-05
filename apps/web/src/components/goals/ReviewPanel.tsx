@@ -50,7 +50,7 @@ function Chip({ children, tone }: { children: ReactNode; tone: string }) {
       style={{
         display: 'inline-flex',
         padding: '1px 8px',
-        borderRadius: 9999,
+        borderRadius: 'var(--radius-full)',
         fontSize: 11,
         fontWeight: 500,
         color: tone,
@@ -150,7 +150,7 @@ export function ReviewPanel(p: ReviewPanelProps): ReactNode {
               background: 'var(--bg-secondary)',
               color: 'var(--text-primary)',
               border: '1px solid var(--border-subtle)',
-              borderRadius: 4,
+              borderRadius: 'var(--radius-sm)',
             }}
           />
           {noAttemptsLeft && (

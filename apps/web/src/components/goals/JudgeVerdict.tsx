@@ -15,7 +15,7 @@ export function JudgeVerdict({
       <div
         style={{
           padding: '12px 14px',
-          borderRadius: 8,
+          borderRadius: 'var(--radius-md)',
           border: '1px solid var(--border-subtle)',
           background: 'var(--bg-elevated)',
         }}

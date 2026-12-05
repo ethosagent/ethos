@@ -67,7 +67,7 @@ function Chip({ children, tone, testId }: { children: ReactNode; tone: string; t
         display: 'inline-flex',
         alignItems: 'center',
         padding: '1px 8px',
-        borderRadius: 9999,
+        borderRadius: 'var(--radius-full)',
         fontSize: 11,
         fontWeight: 500,
         color: tone,
@@ -208,7 +208,7 @@ function CheckApprovalCard(p: CheckApprovalProps): ReactNode {
               background: 'var(--bg-secondary)',
               color: 'var(--text-primary)',
               border: '1px solid var(--border-subtle)',
-              borderRadius: 4,
+              borderRadius: 'var(--radius-sm)',
               padding: 8,
             }}
           />
@@ -303,7 +303,7 @@ function CheckApprovalCard(p: CheckApprovalProps): ReactNode {
             background: 'var(--bg-secondary)',
             color: 'var(--text-primary)',
             border: '1px solid var(--border-subtle)',
-            borderRadius: 4,
+            borderRadius: 'var(--radius-sm)',
           }}
         />
       )}

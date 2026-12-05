@@ -67,7 +67,7 @@ export function MetricsStrip({ metrics: m }: { metrics: VerifierMetricsWire }): 
         padding: '12px 16px',
         marginBottom: 16,
         border: '1px solid var(--border-subtle)',
-        borderRadius: 8,
+        borderRadius: 'var(--radius-md)',
         background: 'var(--bg-elevated)',
       }}
     >
