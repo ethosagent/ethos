@@ -144,6 +144,27 @@ describe('GoalDetail draft checks', () => {
       'g1:interrupted',
     );
   });
+
+  it('shows "No checks were proposed" from the goal events after a drafting turn that proposed nothing (I1)', () => {
+    detail.status = 'interrupted';
+    detail.events = [
+      { id: 1, goalId: 'g1', seq: 1, eventType: 'plan_start', payload: {}, createdAt: 1 },
+      {
+        id: 2,
+        goalId: 'g1',
+        seq: 2,
+        eventType: 'checks_drafted',
+        payload: { skipped: 'none_proposed' },
+        createdAt: 2,
+      },
+    ] as never;
+    checks.mockReturnValue({ isError: false, error: null, data: { draft: null } });
+    render();
+    expect(container.querySelector('[data-testid="no-checks-proposed"]')).not.toBeNull();
+    detail.events = [];
+    render();
+    expect(container.querySelector('[data-testid="no-checks-proposed"]')).toBeNull();
+  });
 });
 
 // The evidence page is mounted by GoalDetail itself; the hooks are stubbed, the page is real.

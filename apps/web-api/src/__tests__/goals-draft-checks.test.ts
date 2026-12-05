@@ -23,7 +23,10 @@ function setup() {
 describe('GoalsService.draftChecks', () => {
   it("draftChecks forwards to the executor of the goal's own backend", async () => {
     const { store, goal } = setup();
-    const mainDraft = vi.fn(async () => ({ ok: true as const }));
+    const mainDraft = vi.fn(async () => ({
+      ok: true as const,
+      outcome: Promise.resolve('parked' as const),
+    }));
     const teamDraft = vi.fn(async () => ({ ok: false as const, reason: 'locked' as const }));
     const main: GoalsBackend = {
       store,
@@ -42,19 +45,37 @@ describe('GoalsService.draftChecks', () => {
     expect(mainDraft).not.toHaveBeenCalled();
   });
 
-  it("draftChecks passes the executor's no_checks_proposed through unchanged (U7)", async () => {
+  it('draftChecks answers before the planning turn ends, and a failing turn is not an unhandled rejection (I1)', async () => {
     const { store, goal } = setup();
-    const draftChecks = vi.fn(async () => ({
-      ok: false as const,
-      reason: 'no_checks_proposed' as const,
-    }));
+    let settle: (o: 'parked') => void = () => {};
+    const outcome = new Promise<'parked'>((resolve) => {
+      settle = resolve;
+    });
+    const draftChecks = vi.fn(async () => ({ ok: true as const, outcome }));
     const service = new GoalsService({
       goals: { store, executor: { ...recordingExecutor({ canExecute: true }), draftChecks } },
     });
-    expect(await service.draftChecks(goal.id)).toEqual({
-      ok: false,
-      reason: 'no_checks_proposed',
+    // Resolves while the turn is still pending: awaiting the outcome would hang here.
+    expect(await service.draftChecks(goal.id)).toEqual({ ok: true });
+    settle('parked');
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    const failing = vi.fn(async () => ({
+      ok: true as const,
+      outcome: Promise.reject<'parked'>(new Error('SQLITE_BUSY')),
+    }));
+    const svc = new GoalsService({
+      goals: {
+        store,
+        executor: { ...recordingExecutor({ canExecute: true }), draftChecks: failing },
+      },
     });
+    expect(await svc.draftChecks(goal.id)).toEqual({ ok: true });
+    await new Promise((r) => setTimeout(r, 20));
+    process.off('unhandledRejection', onUnhandled);
+    expect(unhandled).toEqual([]);
   });
 
   it('draftChecks without the executor member answers ok:false unavailable', async () => {
@@ -86,17 +107,5 @@ describe('goals.checks.draft route', () => {
       reason: 'locked',
     });
     expect(draftChecks).toHaveBeenCalledWith('g_7');
-  });
-
-  it('the handler accepts no_checks_proposed on the wire (U7)', async () => {
-    const draftChecks = vi.fn(async (_id: string) => ({
-      ok: false as const,
-      reason: 'no_checks_proposed' as const,
-    }));
-    const context = { goals: { draftChecks } } as unknown as RpcContext;
-    expect(await call(goalsRouter.checks.draft, { id: 'g_7' }, { context })).toEqual({
-      ok: false,
-      reason: 'no_checks_proposed',
-    });
   });
 });

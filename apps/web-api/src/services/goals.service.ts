@@ -16,6 +16,7 @@ import {
   type CreatorSkipReason,
   checkCreatorSpec,
   type DraftChecksResult,
+  type DraftChecksStart,
   formatSpecIssues,
   type VerifierMetrics,
 } from '@ethosagent/wiring';
@@ -58,7 +59,7 @@ export interface GoalExecutor {
   /** `GoalRunner.resumeApproved` (P28): start the parked goals whose approval is recorded and `owns` accepts. */
   resumeApproved?(owns?: (goal: Goal) => boolean): Promise<string[]>;
   /** `GoalRunner.draftChecks` (D13): plan an interrupted / needs_clarification goal with drafting, then park it for approval. */
-  draftChecks?(goalId: string): Promise<DraftChecksResult>;
+  draftChecks?(goalId: string): Promise<DraftChecksStart>;
 }
 
 /**
@@ -255,10 +256,19 @@ export class GoalsService {
     return { ok: await this.requireExecution(await this.backendOf(id)).executor.resume(id) };
   }
 
-  /** The "Draft checks" action: asks the goal's own backend; a backend without the member answers `unavailable`. */
+  /**
+   * The "Draft checks" action: asks the goal's own backend; a backend without the member answers `unavailable`.
+   * Answers once the goal is claimed, never when the planning turn ends (a turn takes minutes): the outcome is read from
+   * the goal's events by the 3 s `goals.get` poll. Pinned by goals-draft-checks.test.ts "answers before the planning turn ends".
+   */
   async draftChecks(id: string): Promise<DraftChecksResult> {
     const { executor } = this.requireExecution(await this.backendOf(id));
-    return (await executor.draftChecks?.(id)) ?? { ok: false, reason: 'unavailable' };
+    const start = await executor.draftChecks?.(id);
+    if (!start) return { ok: false, reason: 'unavailable' };
+    if (!start.ok) return start;
+    // A turn that fails is the run's to record (its goal status); nobody here awaits it, so it must not go unhandled.
+    start.outcome.catch(() => undefined);
+    return { ok: true };
   }
 
   /** Settings the goal creation form needs before it renders. */

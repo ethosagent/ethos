@@ -20,6 +20,12 @@ async function waitFor(cond: () => boolean, what: string): Promise<void> {
   throw new Error(`timed out waiting for ${what}`);
 }
 
+/** `draftChecks` answers on the claim; this awaits the turn's outcome too (what the CLI does). */
+async function drafted(r: GoalRunner, id: string) {
+  const start = await r.draftChecks(id);
+  return start.ok ? { ok: true as const, outcome: await start.outcome } : start;
+}
+
 /** The draft rev the fake verifier reports; the planning turn below raises it when it "proposes" checks (U7). */
 let draftRev = 0;
 
@@ -120,7 +126,7 @@ describe('GoalRunner.draftChecks', () => {
     const parkGoal = vi.spyOn(store, 'parkGoal');
     const r = runner(port({ outcome: 'park', tier: 'T1' }));
 
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: true });
+    expect(await drafted(r, goal.id)).toEqual({ ok: true, outcome: 'parked' });
     await r.whenIdle();
 
     expect(store.get(goal.id)?.status).toBe('awaiting_approval');
@@ -150,7 +156,7 @@ describe('GoalRunner.draftChecks', () => {
       const restore = vi.spyOn(store, 'restoreAfterDrafting');
       const r = runner(port({ outcome: 'park' }));
 
-      expect(await r.draftChecks(goal.id)).toEqual({ ok: false, reason: 'no_checks_proposed' });
+      expect(await drafted(r, goal.id)).toEqual({ ok: true, outcome: 'no_checks_proposed' });
       await r.whenIdle();
 
       expect(store.get(goal.id)?.status).toBe(prior);
@@ -170,7 +176,7 @@ describe('GoalRunner.draftChecks', () => {
     proposes = false;
     const goal = make('interrupted', { judged: 1 });
     const r = runner(port({ outcome: 'park' }));
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: false, reason: 'no_checks_proposed' });
+    expect(await drafted(r, goal.id)).toEqual({ ok: true, outcome: 'no_checks_proposed' });
     expect(store.get(goal.id)?.status).toBe('interrupted');
   });
 
@@ -178,7 +184,7 @@ describe('GoalRunner.draftChecks', () => {
     draftRev = 3;
     const goal = make('interrupted', { judged: 1 });
     const r = runner(port({ outcome: 'park' }));
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: true });
+    expect(await drafted(r, goal.id)).toEqual({ ok: true, outcome: 'parked' });
     expect(store.get(goal.id)?.status).toBe('awaiting_approval');
   });
 
@@ -191,14 +197,14 @@ describe('GoalRunner.draftChecks', () => {
         yield { type: 'done', text: 'PLAN', turnCount: 1 };
       },
     });
-    await r.draftChecks(goal.id);
+    expect(await drafted(r, goal.id)).toEqual({ ok: true, outcome: 'ended' });
     expect(store.get(goal.id)?.status).toBe('cancelled');
   });
 
   it('draftChecks parks a needs_clarification goal', async () => {
     const goal = make('needs_clarification', { judged: 1 });
     const r = runner(port({ outcome: 'park' }));
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: true });
+    expect(await drafted(r, goal.id)).toEqual({ ok: true, outcome: 'parked' });
     await r.whenIdle();
     expect(store.get(goal.id)?.status).toBe('awaiting_approval');
     expect(attempts).toHaveLength(0);
@@ -208,7 +214,7 @@ describe('GoalRunner.draftChecks', () => {
     const autoLock = vi.fn(async () => true);
     const goal = make('interrupted', { judged: 1 });
     const r = runner(port({ outcome: 'auto_approve', via: 'auto_t0' }, { autoLock }));
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: true });
+    expect(await drafted(r, goal.id)).toEqual({ ok: true, outcome: 'parked' });
     await r.whenIdle();
     expect(autoLock).not.toHaveBeenCalled();
     expect(store.get(goal.id)?.status).toBe('awaiting_approval');
@@ -218,7 +224,7 @@ describe('GoalRunner.draftChecks', () => {
   it('draftChecks overrides a small-goal skip but refuses verifier_off', async () => {
     const small = make('interrupted', { judged: 1 });
     const r = runner(port({ outcome: 'skip', reason: 'small' }));
-    expect(await r.draftChecks(small.id)).toEqual({ ok: true });
+    expect(await drafted(r, small.id)).toEqual({ ok: true, outcome: 'parked' });
     await r.whenIdle();
     expect(store.get(small.id)?.status).toBe('awaiting_approval');
 
@@ -226,7 +232,7 @@ describe('GoalRunner.draftChecks', () => {
     const off = make('interrupted', { judged: 1 });
     const before = store.getEvents(off.id).length;
     const r2 = runner(port({ outcome: 'skip' }));
-    expect(await r2.draftChecks(off.id)).toEqual({ ok: false, reason: 'verifier_off' });
+    expect(await drafted(r2, off.id)).toEqual({ ok: false, reason: 'verifier_off' });
     expect(store.get(off.id)?.status).toBe('interrupted');
     expect(store.get(off.id)?.resumeCount).toBe(0);
     expect(store.getEvents(off.id)).toHaveLength(before);
@@ -238,12 +244,12 @@ describe('GoalRunner.draftChecks', () => {
 
     const locked = make('interrupted', { judged: 1 });
     vi.spyOn(store, 'getLock').mockReturnValue({ goalId: locked.id } as never);
-    expect(await r.draftChecks(locked.id)).toEqual({ ok: false, reason: 'locked' });
+    expect(await drafted(r, locked.id)).toEqual({ ok: false, reason: 'locked' });
     vi.restoreAllMocks();
 
     const running = make('running', { judged: 1 });
-    expect(await r.draftChecks(running.id)).toEqual({ ok: false, reason: 'wrong_status' });
-    expect(await r.draftChecks('missing')).toEqual({ ok: false, reason: 'not_found' });
+    expect(await drafted(r, running.id)).toEqual({ ok: false, reason: 'wrong_status' });
+    expect(await drafted(r, 'missing')).toEqual({ ok: false, reason: 'not_found' });
 
     for (const g of [locked, running]) {
       expect(store.get(g.id)?.resumeCount).toBe(0);
@@ -256,7 +262,7 @@ describe('GoalRunner.draftChecks', () => {
   it('draftChecks refuses when no attempt is left', async () => {
     const goal = make('interrupted', { judged: 2, maxAttempts: 2 });
     const r = runner(port({ outcome: 'park' }));
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: false, reason: 'no_attempts_left' });
+    expect(await drafted(r, goal.id)).toEqual({ ok: false, reason: 'no_attempts_left' });
     expect(store.get(goal.id)?.status).toBe('interrupted');
     expect(planCalls).toHaveLength(0);
   });
@@ -264,7 +270,7 @@ describe('GoalRunner.draftChecks', () => {
   it('draftChecks allows the last attempt: the next attempt equal to maxAttempts is not refused', async () => {
     const goal = make('interrupted', { judged: 1, maxAttempts: 2 });
     const r = runner(port({ outcome: 'park' }));
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: true });
+    expect(await drafted(r, goal.id)).toEqual({ ok: true, outcome: 'parked' });
     await r.whenIdle();
     expect(store.get(goal.id)?.status).toBe('awaiting_approval');
   });
@@ -273,7 +279,7 @@ describe('GoalRunner.draftChecks', () => {
     const goal = make('interrupted', { judged: 1 });
     vi.spyOn(store, 'resumeForDrafting').mockReturnValue(false);
     const r = runner(port({ outcome: 'park' }));
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: false, reason: 'wrong_status' });
+    expect(await drafted(r, goal.id)).toEqual({ ok: false, reason: 'wrong_status' });
     await r.whenIdle();
     expect(store.getEvents(goal.id).map((e) => e.eventType)).not.toContain('plan_start');
     expect(planCalls).toHaveLength(0);
@@ -283,15 +289,15 @@ describe('GoalRunner.draftChecks', () => {
 
   it('draftChecks is unavailable without a planning turn, a verifier or a shutdown-free runner', async () => {
     const goal = make('interrupted', { judged: 1 });
-    expect(await runner(undefined).draftChecks(goal.id)).toEqual({
+    expect(await drafted(runner(undefined), goal.id)).toEqual({
       ok: false,
       reason: 'unavailable',
     });
     const noPlan = runner(port({ outcome: 'park' }), { runPlan: undefined });
-    expect(await noPlan.draftChecks(goal.id)).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await drafted(noPlan, goal.id)).toEqual({ ok: false, reason: 'unavailable' });
     const r = runner(port({ outcome: 'park' }));
     await r.shutdown();
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await drafted(r, goal.id)).toEqual({ ok: false, reason: 'unavailable' });
     expect(store.get(goal.id)?.status).toBe('interrupted');
   });
 });
@@ -362,7 +368,7 @@ describe('approval after an upgrade', () => {
   it('approval after an upgrade continues at the next attempt, not attempt 1', async () => {
     const goal = seed(false);
     const r = runner(port({ outcome: 'park' }));
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: true });
+    expect(await drafted(r, goal.id)).toEqual({ ok: true, outcome: 'parked' });
     await r.whenIdle();
     expect(await r.resumeAfterApproval(goal.id)).toBe(true);
     await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
@@ -378,7 +384,7 @@ describe('approval after an upgrade', () => {
   it('approval after an upgrade re-enters an interrupted attempt without a duplicate row', async () => {
     const goal = seed(true);
     const r = runner(port({ outcome: 'park' }));
-    expect(await r.draftChecks(goal.id)).toEqual({ ok: true });
+    expect(await drafted(r, goal.id)).toEqual({ ok: true, outcome: 'parked' });
     await r.whenIdle();
     expect(await r.resumeAfterApproval(goal.id)).toBe(true);
     await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');

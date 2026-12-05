@@ -159,6 +159,16 @@ describe('computeVerifierMetrics', () => {
     expect(m.executableCheckShare).toBeCloseTo(1 / 3);
   });
 
+  it('a goal whose drafting turn proposed nothing is not eligible and not an approval wait (U7)', async () => {
+    at(1);
+    const none = goal();
+    store.appendEvent(none.id, 'checks_drafted', { skipped: 'none_proposed' });
+    lock(goal().id, [strong]);
+    const m = await run();
+    expect(m.eligibleGoals).toBe(1);
+    expect(m.approvalMinutes.count).toBe(0);
+  });
+
   it('weak-spec share counts locks with no strong check', async () => {
     at(1);
     lock(goal().id, [strong]);

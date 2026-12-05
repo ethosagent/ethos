@@ -3,7 +3,7 @@ import {
   type CreatorGoalLimits,
   type CreatorSkipReason,
   checkCreatorSpec,
-  type DraftChecksResult,
+  type DraftChecksStart,
   formatSpecIssues,
   ReviewServiceError,
   readReview,
@@ -107,7 +107,7 @@ export interface GoalsRunFace {
   startGoal(goalId: string): Promise<void>;
   whenIdle(): Promise<void>;
   /** `GoalRunner.draftChecks`; absent: `checks draft` is NOT_CONFIGURED. */
-  draftChecks?(goalId: string): Promise<DraftChecksResult>;
+  draftChecks?(goalId: string): Promise<DraftChecksStart>;
   /** Reads a user-supplied path; throws `EthosError` past `maxBytes` or when unreadable. */
   readFile(path: string, maxBytes: number): Promise<string>;
 }

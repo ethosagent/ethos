@@ -39,6 +39,20 @@ describe('createGoalVerifier', () => {
         notes: null,
       });
 
+    it('latestDraftRev is 0 with no draft, tracks each save, and is per goal (I2)', () => {
+      const a = goalOf();
+      const b = goalOf();
+      expect(verifier.latestDraftRev(a.id)).toBe(0);
+      const first = draft(a.id);
+      expect(first.rev).toBeGreaterThan(0);
+      expect(verifier.latestDraftRev(a.id)).toBe(first.rev);
+      expect(verifier.latestDraftRev(b.id)).toBe(0);
+      const second = draft(a.id, 'creator');
+      expect(second.rev).toBe(first.rev + 1);
+      expect(verifier.latestDraftRev(a.id)).toBe(second.rev);
+      expect(verifier.latestDraftRev(b.id)).toBe(0);
+    });
+
     it('mode off skips with no reason', () => {
       build({ mode: 'off' });
       expect(verifier.needsApproval(goalOf())).toEqual({ outcome: 'skip' });

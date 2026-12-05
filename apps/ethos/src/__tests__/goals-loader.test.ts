@@ -186,7 +186,7 @@ describe('createGoalsLoader', () => {
   it("the run face carries the executor's draftChecks, bound to it", async () => {
     const draftChecks = vi.fn(async function (this: unknown, _id: string) {
       return this === executor
-        ? { ok: true as const }
+        ? { ok: true as const, outcome: Promise.resolve('parked' as const) }
         : { ok: false as const, reason: 'unavailable' as const };
     });
     const executor = { canExecute: () => true, startGoal: vi.fn(), whenIdle: vi.fn(), draftChecks };
@@ -198,7 +198,7 @@ describe('createGoalsLoader', () => {
       verification: { latestDraft: () => draft, getLock: () => lock, listEvidence: () => [] },
     });
     const cmd = await createGoalsLoader(deps(rt)).load();
-    expect(await cmd?.run?.draftChecks?.('g1')).toEqual({ ok: true });
+    expect(await cmd?.run?.draftChecks?.('g1')).toMatchObject({ ok: true });
     expect(draftChecks).toHaveBeenCalledWith('g1');
     const bare = fakeRuntime({
       store: { get: () => goal, create: vi.fn() },

@@ -15,7 +15,9 @@ const draft = {
   createdAt: 1,
 } as unknown as GoalCheckDraft;
 
-type DraftResult = { ok: true } | { ok: false; reason: string };
+type DraftResult =
+  | { ok: true; outcome?: 'parked' | 'no_checks_proposed' | 'ended' }
+  | { ok: false; reason: string };
 
 function setup(
   o: {
@@ -30,14 +32,23 @@ function setup(
   const order: string[] = [];
   let status = 'interrupted';
   let rev = o.preexisting ? 2 : 0;
-  const draftChecks = vi.fn(async (_id: string): Promise<DraftResult> => {
+  const draftChecks = vi.fn(async (_id: string) => {
     order.push('draftChecks');
-    const r = o.result ?? { ok: true };
-    if (r.ok) {
-      status = o.status ?? 'awaiting_approval';
-      rev = 2;
-    }
-    return r;
+    const r: DraftResult = o.result ?? { ok: true };
+    if (!r.ok) return r;
+    const outcome = r.outcome ?? 'parked';
+    // The planning turn is still running when `draftChecks` answers: the goal only changes once `outcome` settles.
+    return {
+      ok: true as const,
+      outcome: (async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        if (outcome === 'parked') {
+          status = o.status ?? 'awaiting_approval';
+          rev = 2;
+        } else if (outcome === 'ended') status = o.status ?? 'failed';
+        return outcome;
+      })(),
+    };
   });
   const whenIdle = vi.fn(async () => {
     order.push('whenIdle');
@@ -107,7 +118,7 @@ describe('ethos goals checks draft', () => {
   });
 
   it('checks draft with no new proposal reports it, exits 1 and says the goal is back where it was (U7)', async () => {
-    const { deps, lines } = setup({ result: { ok: false, reason: 'no_checks_proposed' } });
+    const { deps, lines } = setup({ result: { ok: true, outcome: 'no_checks_proposed' } });
     expect(await runGoalsCommand(['checks', 'draft', 'g_01'], deps)).toBe(1);
     expect(lines.join('\n')).toContain('No checks were proposed');
     expect(lines.join('\n')).toContain('interrupted');
@@ -115,10 +126,10 @@ describe('ethos goals checks draft', () => {
   });
 
   it('checks draft with no new proposal does not show an older draft as just drafted, in text or JSON (U7)', async () => {
-    const t = setup({ result: { ok: false, reason: 'no_checks_proposed' }, preexisting: true });
+    const t = setup({ result: { ok: true, outcome: 'no_checks_proposed' }, preexisting: true });
     expect(await runGoalsCommand(['checks', 'draft', 'g_01'], t.deps)).toBe(1);
     expect(t.lines.join('\n')).not.toContain('Checks drafted for');
-    const j = setup({ result: { ok: false, reason: 'no_checks_proposed' }, preexisting: true });
+    const j = setup({ result: { ok: true, outcome: 'no_checks_proposed' }, preexisting: true });
     expect(await runGoalsCommand(['checks', 'draft', 'g_01', '--json'], j.deps)).toBe(1);
     expect(JSON.parse(j.lines.join(''))).toEqual({
       ok: false,
@@ -129,7 +140,7 @@ describe('ethos goals checks draft', () => {
   });
 
   it('checks draft ending in another status exits 1', async () => {
-    const { deps, lines } = setup({ status: 'failed' });
+    const { deps, lines } = setup({ result: { ok: true, outcome: 'ended' }, status: 'failed' });
     expect(await runGoalsCommand(['checks', 'draft', 'g_01'], deps)).toBe(1);
     expect(lines.join('\n')).toContain('Planning ended failed.');
   });

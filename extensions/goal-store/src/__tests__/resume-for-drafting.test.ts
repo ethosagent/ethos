@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SQLiteGoalStore } from '../index';
 
 // `resumeForDrafting` (task GAPS-2, D13): the operator's opt-in check drafting claims an interrupted or
@@ -86,5 +86,36 @@ describe('SQLiteGoalStore.restoreAfterDrafting', () => {
     store.updateStatus(goal.id, 'cancelled');
     expect(store.restoreAfterDrafting(goal.id, 'runner-a:1', 'interrupted')).toBe(false);
     expect(store.get(goal.id)?.status).toBe('cancelled');
+  });
+
+  it('restoreAfterDrafting appends checks_drafted { skipped: none_proposed } after the plan_start, in the same write', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.updateStatus(goal.id, 'interrupted');
+    store.resumeForDrafting(goal.id, 'runner-a:1');
+    store.appendEvent(goal.id, 'plan_start', {});
+    expect(store.restoreAfterDrafting(goal.id, 'runner-a:1', 'interrupted')).toBe(true);
+    const events = store.getEvents(goal.id);
+    const last = events[events.length - 1];
+    expect(last?.eventType).toBe('checks_drafted');
+    expect(last?.payload).toEqual({ skipped: 'none_proposed' });
+    expect(events.map((e) => e.eventType).indexOf('plan_start')).toBeLessThan(events.length - 1);
+  });
+
+  it('a refused restoreAfterDrafting appends no event, and a failed append rolls the status back', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = makeGoal(store);
+    store.updateStatus(goal.id, 'interrupted');
+    store.resumeForDrafting(goal.id, 'runner-a:1');
+    const before = store.getEvents(goal.id).length;
+    expect(store.restoreAfterDrafting(goal.id, 'runner-b:1', 'interrupted')).toBe(false);
+    expect(store.getEvents(goal.id)).toHaveLength(before);
+    vi.spyOn(store, 'appendEvent').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    expect(() => store.restoreAfterDrafting(goal.id, 'runner-a:1', 'interrupted')).toThrow(
+      'disk full',
+    );
+    expect(store.get(goal.id)?.status).toBe('running');
   });
 });

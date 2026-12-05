@@ -2,7 +2,11 @@
 // extensions only through wiring (archcheck l5-apps-through-wiring), so they import these from
 // `@ethosagent/wiring`; nothing here adds behaviour.
 // The runner's `draftChecks` answer, for the CLI and the web-api (apps never name the runner package).
-export type { DraftChecksResult } from '@ethosagent/goal-runner';
+export type {
+  DraftChecksOutcome,
+  DraftChecksResult,
+  DraftChecksStart,
+} from '@ethosagent/goal-runner';
 export type {
   ApproveDraftInput,
   CreatorGoalLimits,

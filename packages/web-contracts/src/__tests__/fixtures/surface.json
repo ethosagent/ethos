@@ -887,7 +887,7 @@
         "approve": "74a6f85615a07b16a73e13652e0e0f5a869bfc5e4c015f9fdf127b002d07f55b",
         "edit": "8ac129fe0f21584fa2b72fb8b5fc70125022a6cb177dc22196cbcbb941ee62b3",
         "reject": "5a9531c0cd373d438f9a5ea22df171892e6041b455fae47208727e51c2c3baae",
-        "draft": "5a53be3108d9306ad2aad9f4911c509baaec8aa0dcb99a544f7b9f5aa9a7194c"
+        "draft": "dfa326119db4bbcf4f2d8ffcc3a22cf97b77c40b4635c9a0f1f971efae6d848f"
       },
       "review": {
         "get": "a123272d5d9ebe030e5ede022eb76f9c4cdd01f1fd0ef8e9112c66339235b424",
@@ -1211,7 +1211,7 @@
     "DesktopVncHelloSchema": "2602c71677cfbefec5faae00ab9b9107811ca44df22249b66f2fe701813f6df7",
     "DetailCardPayloadSchema": "ba4357cccc2d0b16e56ddf3e47ff18260cebfde4bb7d2804350393548cbb0dfc",
     "DigestLatestSchema": "89d1a371afe8be9ce92ef6a1da81b67611217a450bf1c655fa716b0ab285f952",
-    "DraftChecksReasonSchema": "68bbe96e910def5f9b979209d0540e8053ceb3bf1ff158b14101294ef63518f7",
+    "DraftChecksReasonSchema": "15ec6e2bfab156790478e021c4cec7ebcb7bbcea79100367539fb62a1f307515",
     "DryRunSummaryEventSchema": "a209d5d550b311a22e0ba82581ad1729e71304ed869047a14cbbb9bc3659bcb2",
     "DryRunToolPlanSchema": "a827256b39ddf22aec70ccfe47fd0cf2ec733024cad3cadfd7265cafa1b2ea36",
     "EvalRunInfoSchema": "4c13da1d23370f61f34d68f0793d5533bd20ef40a16d7c39d057222f0a9129ef",

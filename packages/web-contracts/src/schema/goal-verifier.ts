@@ -63,7 +63,6 @@ export const DraftChecksReasonSchema = z.enum([
   'verifier_off',
   'no_attempts_left',
   'unavailable',
-  'no_checks_proposed',
 ]);
 export type DraftChecksReasonWire = z.infer<typeof DraftChecksReasonSchema>;
 

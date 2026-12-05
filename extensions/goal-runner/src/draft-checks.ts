@@ -14,11 +14,19 @@
 //       reason (mode off, the finish-only kill switch, an unlisted personality) is `verifier_off`.
 //   - no proposal, no park ........................... a planning turn that saved no draft newer than the one before it (by
 //       `GoalVerifierPort.latestDraftRev`) restores the goal's prior status in ONE conditional write
-//       (`LeasedGoalStore.restoreAfterDrafting`) and answers `no_checks_proposed`; pinned by "draftChecks with no new
-//       proposal restores a ... goal instead of parking it" and resume-for-drafting.test.ts (restoreAfterDrafting).
+//       (`LeasedGoalStore.restoreAfterDrafting`, which also appends `checks_drafted { skipped: 'none_proposed' }` in the
+//       same transaction) and settles `no_checks_proposed`; pinned by "draftChecks with no new proposal restores a ...
+//       goal instead of parking it", "no proposal records checks_drafted ..." and resume-for-drafting.test.ts.
+//   - the claim answers at once ....................... `GoalRunner.draftChecks` returns after preflight + claim with the
+//       turn's `outcome` as a promise, so a web request is never held open for the planning turn; pinned by "draftChecks
+//       answers on the claim, before the planning turn ends" and goals-draft-checks.test.ts (web-api).
+//   - the run is always released ...................... `settleDrafting` releases in a `finally`; pinned by "a
+//       restoreAfterDrafting|parkGoal that throws still releases the run".
+//   - a refused restore is `ended`, not a proposal result ... pinned by "a restore the store refuses is outcome ended".
+//   - the drafting turn replaces the goal's `planMd` (`runPlanningPhase` writes the fresh plan); a restore keeps it.
 //   - approval continues where the goal left off .... `nextAttemptN` (`GoalRunner.baselineThenRun`); pinned by "approval after
 //       an upgrade continues at the next attempt, not attempt 1" and "... re-enters an interrupted attempt without a duplicate row".
-import type { Goal, GoalAttempt } from '@ethosagent/types';
+import type { ApprovalTier, Goal, GoalAttempt, GoalStatus } from '@ethosagent/types';
 import type { LeasedGoalStore } from './config';
 import type { GoalVerifierPort } from './verifier-port';
 
@@ -32,11 +40,18 @@ export type DraftChecksRefusal =
   | 'locked'
   | 'verifier_off'
   | 'no_attempts_left'
-  | 'unavailable'
-  /** The planning turn saved no new draft (U7): the goal is back in its prior status, not parked. */
-  | 'no_checks_proposed';
+  | 'unavailable';
 
-/** `draftChecks` answers after the planning turn: `ok` when it ran (parked, or ended some other way), else why not. */
+/** How the planning turn ended: parked for approval, saved no new draft (goal restored), or ended some other way
+ *  (failed, cancelled, interrupted, or the restore/park was refused: read the goal's status). */
+export type DraftChecksOutcome = 'parked' | 'no_checks_proposed' | 'ended';
+
+/** What `GoalRunner.draftChecks` answers on the claim: the turn's `outcome` settles later, or why drafting did not start. */
+export type DraftChecksStart =
+  | { ok: true; outcome: Promise<DraftChecksOutcome> }
+  | { ok: false; reason: DraftChecksRefusal };
+
+/** The wire answer of `goals.checks.draft`: `ok` once drafting started (the outcome is read from the goal's events), else why not. */
 export type DraftChecksResult = { ok: true } | { ok: false; reason: DraftChecksRefusal };
 
 /** The attempt a goal continues at: its latest attempt when that has no verdict (interrupted), else the next one; 1 when none ran. */
@@ -78,4 +93,43 @@ export function preflightDraft(
   const attempts = d.store.getAttempts(goalId);
   if (nextAttemptN(attempts) > goal.maxAttempts) return { ok: false, reason: 'no_attempts_left' };
   return { ok: true, goal, verifier: d.verifier, attemptCount: attempts.length };
+}
+
+export interface SettleDraftingDeps {
+  store: Pick<LeasedGoalStore, 'get' | 'restoreAfterDrafting'>;
+  verifier: GoalVerifierPort;
+  goal: Goal;
+  lease: string;
+  attemptCount: number;
+  /** The newest draft rev before the turn started. */
+  revBefore: number;
+  /** The planning turn; false when it ended the goal itself (failed, cancelled, interrupted). */
+  plan(): Promise<boolean>;
+  /** The workspace port's note of a status write that applied. */
+  statusWritten(status: GoalStatus): void;
+  /** Park the goal for approval (`GoalRunner.parkGoal`: one write, the park event, the hook). */
+  park(fresh: Goal, info: { tier?: ApprovalTier; reason: string }): void;
+  /** Forget the run's bookkeeping; idempotent. */
+  release(): void;
+}
+
+/** The detached drafting run, after the claim. `release` runs in a `finally`, so a throwing store write never leaves the run registered. */
+export async function settleDrafting(d: SettleDraftingDeps): Promise<DraftChecksOutcome> {
+  try {
+    if (!(await d.plan())) return 'ended';
+    if (d.verifier.latestDraftRev(d.goal.id) <= d.revBefore) {
+      if (!d.store.restoreAfterDrafting?.(d.goal.id, d.lease, d.goal.status)) return 'ended';
+      d.statusWritten(d.goal.status);
+      return 'no_checks_proposed';
+    }
+    const fresh = d.store.get(d.goal.id) ?? d.goal;
+    const decision = d.verifier.needsApproval(fresh);
+    d.park(fresh, {
+      ...(decision.outcome === 'park' && decision.tier ? { tier: decision.tier } : {}),
+      reason: `Checks drafted after ${d.attemptCount} attempt(s); the workspace was already modified. Approve them before the goal continues.`,
+    });
+    return d.store.get(d.goal.id)?.status === 'awaiting_approval' ? 'parked' : 'ended';
+  } finally {
+    d.release();
+  }
 }

@@ -467,17 +467,17 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
     return this.resumeFrom(goalId, owner, ['interrupted', 'needs_clarification'], true);
   }
 
-  /** End `owner`'s drafting run without parking: `status` (one drafting starts from) back and the lease dropped in ONE
-   *  conditional UPDATE, refused once cancelled or held by another run. Pinned by __tests__/resume-for-drafting.test.ts. */
+  /** End `owner`'s drafting run without parking: `status` back, lease dropped, `checks_drafted { skipped: 'none_proposed' }`
+   *  appended (a polling UI reads it; metrics ignore it), in ONE transaction. Pinned by __tests__/resume-for-drafting.test.ts. */
   restoreAfterDrafting(goalId: string, owner: string, status: GoalStatus): boolean {
     if (status !== 'interrupted' && status !== 'needs_clarification') return false;
-    const result = this.db
-      .prepare(
-        `UPDATE goals SET status = ?, lease_owner = NULL, heartbeat_at = NULL
-         WHERE id = ? AND status != 'cancelled' AND lease_owner = ?`,
-      )
-      .run(status, goalId, owner);
-    return result.changes === 1;
+    const sql = `UPDATE goals SET status = ?, lease_owner = NULL, heartbeat_at = NULL WHERE id = ? AND status != 'cancelled' AND lease_owner = ?`;
+    const restore = this.db.transaction(() => {
+      if (this.db.prepare(sql).run(status, goalId, owner).changes !== 1) return false;
+      this.appendEvent(goalId, 'checks_drafted', { skipped: 'none_proposed' });
+      return true;
+    });
+    return restore.immediate();
   }
 
   protected resumeFrom(

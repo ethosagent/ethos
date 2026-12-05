@@ -24,9 +24,10 @@ import {
 } from './config';
 import {
   CONTINUE_AFTER_UPGRADE,
-  type DraftChecksResult,
+  type DraftChecksStart,
   nextAttemptN,
   preflightDraft,
+  settleDrafting,
 } from './draft-checks';
 import { GoalHookEmitter } from './goal-hooks';
 import { type CheckJudge, isConverged, judge, unlockedLevel } from './judge';
@@ -67,7 +68,11 @@ export type {
   GoalRunnerVerifierMode,
   LeasedGoalStore,
 } from './config';
-export type { DraftChecksResult } from './draft-checks';
+export type {
+  DraftChecksOutcome,
+  DraftChecksResult,
+  DraftChecksStart,
+} from './draft-checks';
 export {
   type CheckJudge,
   type CheckJudgeInput,
@@ -517,11 +522,10 @@ export class GoalRunner {
   }
 
   /**
-   * An operator's opt-in upgrade (D13): plan an `interrupted` / `needs_clarification` goal with drafting, then park it
-   * (never `autoLock`, never an attempt). Resolves when the turn ends: `no_checks_proposed` when no new draft was saved
-   * and the goal went back to its prior status (U7); refusals precede any write (`preflightDraft`).
+   * An operator's opt-in upgrade (D13): plan an interrupted / needs_clarification goal with drafting, then park it
+   * (never `autoLock`, never an attempt). Answers on the claim; `outcome` settles with the turn (`settleDrafting`).
    */
-  async draftChecks(goalId: string): Promise<DraftChecksResult> {
+  async draftChecks(goalId: string): Promise<DraftChecksStart> {
     const pre = preflightDraft(
       { store: this.store, verifier: this.verifier, canRun: this.canExecute() && !!this.runPlan },
       goalId,
@@ -534,27 +538,23 @@ export class GoalRunner {
     this.activeRuns.set(goalId, controller);
     this.ensureHeartbeat();
     this.ws.prefetch(goalId, controller.lease);
-    const revBefore = pre.verifier.latestDraftRev(goalId);
-    const run = this.detached(async (): Promise<DraftChecksResult> => {
-      if (!(await this.runPlanningPhase(pre.goal, controller))) return { ok: true };
-      if (pre.verifier.latestDraftRev(goalId) <= revBefore) {
-        if (this.store.restoreAfterDrafting?.(goalId, controller.lease, pre.goal.status)) {
-          this.ws.statusWritten(goalId, pre.goal.status, undefined, this.shuttingDown);
-        }
-        this.release(goalId, controller);
-        return { ok: false, reason: 'no_checks_proposed' };
-      }
-      const fresh = this.store.get(goalId) ?? pre.goal;
-      const decision = pre.verifier.needsApproval(fresh);
-      this.parkGoal(fresh, controller, {
-        ...(decision.outcome === 'park' && decision.tier ? { tier: decision.tier } : {}),
-        reason: `Checks drafted after ${pre.attemptCount} attempt(s); the workspace was already modified. Approve them before the goal continues.`,
-      });
-      return { ok: true };
-    });
-    const settled = run.then(() => undefined);
+    const outcome = this.detached(() =>
+      settleDrafting({
+        store: this.store,
+        verifier: pre.verifier,
+        goal: pre.goal,
+        lease: controller.lease,
+        attemptCount: pre.attemptCount,
+        revBefore: pre.verifier.latestDraftRev(goalId),
+        plan: () => this.runPlanningPhase(pre.goal, controller),
+        statusWritten: (st) => this.ws.statusWritten(goalId, st, undefined, this.shuttingDown),
+        park: (fresh, info) => this.parkGoal(fresh, controller, info),
+        release: () => this.release(goalId, controller),
+      }),
+    );
+    const settled = outcome.then(() => undefined);
     this.track(settled, controller);
-    return run;
+    return { ok: true, outcome };
   }
 
   /**

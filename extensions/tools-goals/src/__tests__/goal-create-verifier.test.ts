@@ -136,6 +136,26 @@ describe('goal_create verifier_spec', () => {
     expect(saveDraft).not.toHaveBeenCalled();
   });
 
+  it('goal_create lists at most 20 issues, one per line, then a "more" line (M9)', async () => {
+    const { make, deps } = setup();
+    // 20 checks (the most a spec may hold), two bad env names each: 40 issues.
+    const bad = {
+      checks: Array.from({ length: 20 }, (_, i) => ({
+        id: `s${i}`,
+        kind: 'command',
+        description: 'd',
+        run: 'true',
+        env: { 'bad one': 'v', 'bad two': 'v' },
+      })),
+      rubric: [],
+    };
+    const res = await make(deps).execute({ ...base, verifier_spec: bad }, ctx);
+    const text = res.ok === false ? res.error : '';
+    const lines = text.split('\n').filter((l) => l.includes('checks['));
+    expect(lines).toHaveLength(20);
+    expect(text).toMatch(/\d+ more/);
+  });
+
   it('a saveDraft failure returns execution_failed and starts nothing', async () => {
     const { make, deps, onCreated } = setup({ saveDraftThrows: true });
     const res = await make(deps).execute({ ...base, verifier_spec: SPEC }, ctx);

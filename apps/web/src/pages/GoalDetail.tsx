@@ -8,6 +8,7 @@ import { ExecutionGraph } from '../components/goals/ExecutionGraph';
 import { GoalChecks } from '../components/goals/GoalChecks';
 import { GoalOutputModal } from '../components/goals/GoalOutputModal';
 import { JudgeVerdict } from '../components/goals/JudgeVerdict';
+import { NoChecksProposedNote } from '../components/goals/NoChecksProposedNote';
 import { ReviewPanel } from '../components/goals/ReviewPanel';
 import { VerificationBadge } from '../components/goals/VerificationBadge';
 import { useEvidenceBlob, useGoalEvidence, wasReopened } from '../features/goals/api/evidence';
@@ -328,6 +329,7 @@ export function GoalDetail() {
             </Button>
           )}
           <DraftChecksButton goal={goal} />
+          <NoChecksProposedNote goal={goal} events={events} />
         </div>
       </div>
 

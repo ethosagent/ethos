@@ -295,6 +295,17 @@ describe('GoalReviewWebService.edit', () => {
     expect(saveDraft).not.toHaveBeenCalled();
   });
 
+  it('lists at most 5 issues of an invalid spec, joined by "; " (M9)', async () => {
+    const { svc } = setup();
+    const bad = spec(
+      ...Array.from({ length: 12 }, (_, i) => ({ ...STRONG, id: `c${i}`, run: '' })),
+    );
+    const err = await svc.edit({ id: 'g1', spec: bad }).catch((e: unknown) => e);
+    const message = String((err as Error).message);
+    expect(message).toMatch(/^checks are invalid: /);
+    expect(message.slice('checks are invalid: '.length).split('; ')).toHaveLength(5);
+  });
+
   it('refuses once the goal is not parked, and once it is locked', async () => {
     const running = setup({ status: 'running' });
     await expect(running.svc.edit({ id: 'g1', spec: spec(STRONG) })).rejects.toMatchObject({

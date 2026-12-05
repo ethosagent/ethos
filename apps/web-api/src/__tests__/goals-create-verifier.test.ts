@@ -132,6 +132,29 @@ describe('GoalsService.create with a creator spec', () => {
   });
 });
 
+describe('GoalsService.create issue listing', () => {
+  it('create lists at most 5 issues, joined by "; " (M9)', async () => {
+    const { service } = setup();
+    const bad = {
+      ...SPEC,
+      checks: Array.from({ length: 12 }, (_, i) => ({
+        id: `s${i}`,
+        kind: 'sql' as const,
+        description: 'd',
+        driver: 'sqlite',
+        dsn: 'postgres://u:p@h/db',
+      })),
+    };
+    const err = await service
+      .create({ ...base, verifierSpec: bad as never })
+      .catch((e: unknown) => e);
+    const cause = String((err as { cause?: unknown }).cause);
+    expect(cause.slice(cause.indexOf(': ', cause.indexOf('invalid')) + 2).split('; ')).toHaveLength(
+      5,
+    );
+  });
+});
+
 describe('GoalsService.create verify and settings', () => {
   it('create stores verify:false', async () => {
     const { service, create } = setup();

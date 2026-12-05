@@ -21,8 +21,6 @@ const REASON_TEXT: Record<Reason, string> = {
     'The verifier is off for this goal. Set goals.verifier.mode to optional or required.',
   no_attempts_left: 'No attempt is left to verify: the goal has used its attempts.',
   unavailable: 'Drafting checks is not available on this server right now.',
-  no_checks_proposed:
-    'The planning turn proposed no checks, so the goal went back to its previous status. Author the checks yourself, or try again.',
 };
 
 export function draftRefusalText(reason: Reason): string {
@@ -45,19 +43,17 @@ export function DraftChecksButton({ goal }: { goal: { id: string; status: string
         // A rejected call already raised its notification (`useChecksMutation` onError); nothing more to say here.
         const out = await draft.mutateAsync().catch(() => null);
         if (!out) return;
+        // `ok` means drafting STARTED: the turn takes minutes, and its outcome reaches the page through the goal's events.
         if (out.ok) {
           notification.success({
-            message: 'Planning finished',
+            message: 'Drafting started',
             description:
-              'If the planning turn drafted checks, the goal is waiting for your approval; otherwise see its status.',
+              'The planning turn is running. The goal will wait for your approval when it drafts checks.',
             placement: 'topRight',
           });
         } else if (out.reason) {
           notification.warning({
-            message:
-              out.reason === 'no_checks_proposed'
-                ? 'No checks were proposed'
-                : 'Checks not drafted',
+            message: 'Checks not drafted',
             description: draftRefusalText(out.reason),
             placement: 'topRight',
           });

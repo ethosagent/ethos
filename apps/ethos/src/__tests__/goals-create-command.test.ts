@@ -126,6 +126,32 @@ describe('ethos goals create', () => {
     expect(invalid.create).not.toHaveBeenCalled();
   });
 
+  it('create --checks lists at most 10 issues, joined by "; " on one line (M9)', async () => {
+    const bad = {
+      version: 1,
+      checks: [
+        // An issue path that carries a newline: the CLI prints one line per refusal.
+        { id: 'c0', kind: 'command', description: 'd', run: 'true', env: { 'BAD\nNAME': 'v' } },
+        ...Array.from({ length: 11 }, (_, i) => ({
+          id: `s${i}`,
+          kind: 'sql',
+          description: 'd',
+          driver: 'sqlite',
+          dsn: 'postgres://u:p@h/db',
+        })),
+      ],
+      rubric: [],
+    };
+    const { deps } = setup({ readFile: async () => JSON.stringify(bad) });
+    const err = await runGoalsCommand(['create', 'x', '--checks', 'a.json'], deps).catch(
+      (e: unknown) => e,
+    );
+    const cause = String((err as EthosError).cause);
+    const issues = cause.slice(cause.indexOf(': ') + 2);
+    expect(issues).not.toContain('\n');
+    expect(issues.split('; ')).toHaveLength(10);
+  });
+
   it('create --checks with the verifier off is NOT_CONFIGURED', async () => {
     const { deps, create } = setup({ verifies: () => false });
     await expect(
