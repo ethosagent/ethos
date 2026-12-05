@@ -49,6 +49,13 @@ describe('remedyOf', () => {
     }
   });
 
+  it('rejects Unicode line separators and C1 controls in summary and command', () => {
+    for (const c of ['\u2028', '\u2029', '\u0085', '\u0080', '\u009f']) {
+      expect(remedyOf({ remedy: { ...valid, summary: `a${c}b` } })).toBeUndefined();
+      expect(remedyOf({ remedy: { ...valid, command: `a${c}b` } })).toBeUndefined();
+    }
+  });
+
   it('requires id to be SCREAMING_SNAKE', () => {
     for (const id of ['docker_image', 'Docker', '1ABC', 'A-B', 'A B']) {
       expect(remedyOf({ remedy: { ...valid, id } })).toBeUndefined();

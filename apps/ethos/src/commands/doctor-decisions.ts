@@ -181,16 +181,27 @@ export interface DockerSandboxReport {
   routed?: string[];
   /** `sandboxNotRouted` hints: a sandbox is configured, this personality is not in it, and it cannot run. */
   notRouted?: string[];
+  /**
+   * Whether `image` is in the local Docker cache (plan actionable-failures §4.6). Set only when an
+   * image is configured, at least one personality is docker, and the caller passed an inspector;
+   * `unknown` (daemon down, odd stderr) never warns. Pinned by `__tests__/doctor-docker-image.test.ts`.
+   */
+  imagePulled?: 'present' | 'missing' | 'unknown';
 }
 
 export async function checkDockerSandbox(
   config: EthosConfig | null,
   personalities: readonly PersonalityConfig[],
-  containerized?: ContainerizedDetectionInput,
+  opts: {
+    containerized?: ContainerizedDetectionInput;
+    /** `inspectDockerImage` (re-exported by `@ethosagent/wiring`); omitted → presence is not probed. */
+    inspectImage?: (ref: string) => Promise<'present' | 'missing' | 'unknown'>;
+  } = {},
 ): Promise<DockerSandboxReport> {
   const image = config?.execution?.docker?.image;
   // The same explicit `execution.containerized` signal the compose path and
   // the character sheet forward, so doctor agrees with where exec runs.
+  const { containerized, inspectImage } = opts;
   const detect: ContainerizedDetectionInput | undefined =
     config?.execution?.containerized === true
       ? { ...containerized, containerizedConfig: true }
@@ -228,9 +239,12 @@ export async function checkDockerSandbox(
     missingMessage ??= posture.dockerImageMissing?.message;
   }
   ids.sort();
+  const imagePulled =
+    image && ids.length > 0 && inspectImage ? await inspectImage(image) : undefined;
   return {
     ...(image ? { image } : {}),
     dockerPersonalities: ids,
+    ...(imagePulled ? { imagePulled } : {}),
     ...(missingMessage ? { missingMessage } : {}),
     ...(routed.length > 0 ? { routed: routed.sort() } : {}),
     ...(notRouted.length > 0 ? { notRouted } : {}),
@@ -245,8 +259,16 @@ export function dockerSandboxLines(report: DockerSandboxReport): string[] {
   ];
   if (report.dockerPersonalities.length === 0) return routing;
   const who = report.dockerPersonalities.join(', ');
-  if (report.image)
-    return [`     docker:      ${report.image} ${c.dim}(${who})${c.reset}`, ...routing];
+  if (report.image) {
+    const pull =
+      report.imagePulled === 'missing'
+        ? [
+            `  ${c.yellow}⚠${c.reset}  docker image not pulled → exec tools will fail for: ${who}`,
+            `     ${c.dim}docker pull ${report.image}${c.reset}`,
+          ]
+        : [];
+    return [`     docker:      ${report.image} ${c.dim}(${who})${c.reset}`, ...pull, ...routing];
+  }
   return [
     `  ${c.yellow}⚠${c.reset}  docker posture, no image configured → exec tools will fail for: ${who}`,
     `     ${c.dim}${report.missingMessage ?? ''}${c.reset}`,

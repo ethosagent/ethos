@@ -121,6 +121,7 @@ import { composeDesktop } from './compose-desktop';
 import { composeInitiativeChat } from './compose-initiatives';
 import { hasHostApprovalGate, TERMINAL_CHECKED_TOOLS } from './danger-predicate';
 import type { DisposerStack } from './disposer-stack';
+import { dockerNoteInjector } from './docker-prompt-note';
 import { resolveExecRefusal, withSandboxRoutingHint } from './exec-refusal';
 import { ensureFsReachDirs } from './fs-reach-dirs';
 import { goalRoomAudience } from './goal-audience';
@@ -154,6 +155,7 @@ import { createSandboxInspectPort } from './sandbox-inspect';
 import { sandboxNoteInjector } from './sandbox-prompt-note';
 import { sandboxRouteBackend } from './sandbox-workload-router';
 import { applySkillPassthrough, deriveSkillPassthrough } from './skill-passthrough';
+import { toolFailureGuidanceInjector } from './tool-failure-guidance';
 import type { WiringContext } from './types';
 import { scanUiTemplates } from './ui-templates';
 import type { UsageMeter } from './usage-meter';
@@ -2211,6 +2213,13 @@ export async function composeAllTools(
 
   // The cloud sandbox twin (plan 08 Wave 1): exec tools in the sandbox, file tools on host.
   if (infra.sandboxRuntime) injectors.push(sandboxNoteInjector(routing, infra.sandboxRuntime));
+
+  // The docker twin (actionable-failures D10): where the exec tools run, and what is unreachable by
+  // design. Reads the same `resolveTurn`; null for every non-docker posture.
+  // Not installed when docker is disabled in this process: no per-prompt `resolveTurn` for a note that cannot fire.
+  if (opts.disableDocker !== true) injectors.push(dockerNoteInjector(routing));
+  // How to treat tool failures and `[ethos remedy]` blocks — every personality, fixed text.
+  injectors.push(toolFailureGuidanceInjector());
 
   // -------------------------------------------------------------------------
   // Personality files injector

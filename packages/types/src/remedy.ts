@@ -9,9 +9,9 @@
 export const REMEDY_SUMMARY_MAX = 300;
 export const REMEDY_COMMAND_MAX = 500;
 
-/** C0 control characters and DEL. Any in `summary` or `command` is refused. */
+/** C0 and C1 controls (incl. NEL U+0085), DEL, and U+2028/U+2029. Any in `summary` or `command` is refused. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
-const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const REMEDY_ID = /^[A-Z][A-Z0-9_]*$/;
 
 export interface ToolRemedy {
