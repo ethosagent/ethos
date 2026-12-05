@@ -18,6 +18,7 @@ import {
 } from '@ethosagent/core';
 import {
   type Constitution,
+  DOCKER_UNAVAILABLE_REMEDY,
   type ExecChunk,
   type ExecOpts,
   type ExecRpcResponse,
@@ -193,13 +194,7 @@ export class DockerRunError extends Error {
 
 export class DockerUnavailableError extends Error {
   readonly code = 'DOCKER_UNAVAILABLE';
-  readonly remedy: ToolRemedy = {
-    id: 'DOCKER_UNAVAILABLE',
-    summary:
-      'The Docker daemon is not reachable from the Ethos process; start Docker on the host that runs Ethos.',
-    where: 'host',
-    safeToAutoApply: false,
-  };
+  readonly remedy: ToolRemedy = DOCKER_UNAVAILABLE_REMEDY;
   constructor() {
     super('Docker is not available; refusing to fall back to local execution');
     this.name = 'DockerUnavailableError';
@@ -1059,17 +1054,44 @@ export function inspectDockerImage(ref: string): Promise<ImagePresence> {
   });
 }
 
-function defaultDockerInfoCheck(): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
+/** Longest `docker info` is allowed to run before the probe gives up. */
+const DOCKER_INFO_TIMEOUT_MS = 10_000;
+
+/**
+ * Run `docker info` and keep its stderr (plan actionable-failures D13 / K4), so `diagnose` can say
+ * WHY the daemon is unreachable (stopped, socket permission, no CLI) instead of only that it is.
+ * Read-only: one `docker info`, nothing else. Never throws; stderr is capped.
+ */
+export function probeDockerInfo(): Promise<{ ok: boolean; stderr: string }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let child: ChildProcess | undefined;
+    let err = '';
+    const done = (ok: boolean, extra = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ ok, stderr: `${err}${extra}`.trim().slice(0, DOCKER_RUN_STDERR_MAX) });
+    };
+    const timer = setTimeout(() => {
+      child?.kill();
+      done(false, ' (docker info timed out)');
+    }, DOCKER_INFO_TIMEOUT_MS);
     try {
-      // best-effort: KNOWN LIMIT K4 — stderr is discarded, so DockerUnavailableError cannot say why (plan D13)
-      const child = spawn('docker', ['info'], { stdio: 'ignore' });
-      child.on('close', (exitCode) => resolve(exitCode === 0));
-      child.on('error', () => resolve(false));
-    } catch {
-      resolve(false);
+      child = spawn('docker', ['info'], { stdio: ['ignore', 'ignore', 'pipe'] });
+      child.stderr?.on('data', (b: Buffer) => {
+        err = (err + b.toString('utf-8')).slice(0, DOCKER_RUN_STDERR_READ_MAX);
+      });
+      child.on('close', (code) => done(code === 0));
+      child.on('error', (e) => done(false, e.message));
+    } catch (e) {
+      done(false, e instanceof Error ? e.message : String(e));
     }
   });
+}
+
+function defaultDockerInfoCheck(): Promise<boolean> {
+  return probeDockerInfo().then((r) => r.ok);
 }
 
 /**

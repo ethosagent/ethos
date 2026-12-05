@@ -170,8 +170,8 @@ register_anchors:
   # and G-FS and a kernel path is cited by exactly one row, so the register
   # names them in prose without a line anchor.
   G-MEM:
-    - { path: packages/core/src/agent-loop/audience.ts, line: 130, contains: "export function resolveTurnAudience" }
-    - { path: packages/core/src/agent-loop/audience.ts, line: 233, contains: "export function sharedTurnDenyFor" }
+    - { path: packages/core/src/agent-loop/audience.ts, line: 132, contains: "export function resolveTurnAudience" }
+    - { path: packages/core/src/agent-loop/audience.ts, line: 235, contains: "export function sharedTurnDenyFor" }
     - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 178, contains: "resolveTurnAudience(requestedAudience" }
     - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 299, contains: "sharedTurnDenyFor(" }
     - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 547, contains: "withSharedAudienceExclusions(" }

@@ -7,6 +7,7 @@ import {
   privateChatSetFrom,
   SessionManager,
 } from '@ethosagent/core';
+import { inspectDockerImage, probeDockerInfo } from '@ethosagent/execution-docker';
 import type { GoalRunner } from '@ethosagent/goal-runner';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import { autonomyTier, KanbanStore } from '@ethosagent/kanban-store';
@@ -43,7 +44,7 @@ import type { CredentialFillAuditEvent } from '@ethosagent/tools-browser';
 import { compose as composeBrowser } from '@ethosagent/tools-browser/compose';
 import { compose as composeCode } from '@ethosagent/tools-code/compose';
 import { compose as composeCron } from '@ethosagent/tools-cron/compose';
-import { buildDebugTools } from '@ethosagent/tools-debug';
+import { buildDebugTools, buildDiagnoseTool } from '@ethosagent/tools-debug';
 import { createFileTools } from '@ethosagent/tools-file';
 import { createGoalTools } from '@ethosagent/tools-goals';
 import { createImageTools } from '@ethosagent/tools-image';
@@ -151,6 +152,7 @@ import {
   hasExecTool,
   resolveExecutionPosture,
 } from './resolve-execution-posture';
+import { diagnoseRuntime } from './runtime-diagnostics';
 import { createSandboxInspectPort } from './sandbox-inspect';
 import { sandboxNoteInjector } from './sandbox-prompt-note';
 import { sandboxRouteBackend } from './sandbox-workload-router';
@@ -2278,6 +2280,22 @@ export async function composeAllTools(
   // -------------------------------------------------------------------------
   // Debug tools (debug sessions only)
   // -------------------------------------------------------------------------
+
+  // `diagnose` (plan actionable-failures D9) is NOT debug-gated: the personality that needs it is the
+  // one whose commands just failed, and it is `alwaysInclude`. Read-only; the checks are
+  // `diagnoseRuntime` over the same `resolveTurn` the exec tools use. Pinned by
+  // __tests__/diagnose-wiring.test.ts.
+  tools.register(
+    buildDiagnoseTool({
+      diagnose: (personalityId) =>
+        diagnoseRuntime(personalityId, {
+          resolveTurn: (id) => routing.resolveTurn(id),
+          dockerImage: config.execution?.docker?.image,
+          probeDockerInfo,
+          inspectImage: inspectDockerImage,
+        }),
+    }),
+  );
 
   if (wiringCtx.isDebugSession) {
     const debugTools = buildDebugTools({

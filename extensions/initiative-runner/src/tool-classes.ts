@@ -201,7 +201,7 @@ export const INITIATIVE_NEVER_TOOLS: ReadonlySet<string> = new FrozenSet<string>
   'get_error_log',
   'get_observability',
   'get_session_events',
-  'run_doctor',
+  'diagnose',
   'gsc_queries',
   'gsc_sites',
   'video_analyze',

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Self-diagnosis tools for an agent: read its own session events, observability traces, recent errors and a doctor health check. Data sources are injected, so the package holds formatting and the shared-session read rule, not storage.
+Self-diagnosis tools for an agent: read its own session events, observability traces, recent errors and a runtime diagnosis of where its commands run (`diagnose`). Data sources are injected, so the package holds formatting and the shared-session read rule, not storage.
 
 ## Public surface
 
@@ -10,12 +10,12 @@ Exported from `src/index.ts` (single entry, no subpaths).
 
 | Export | Kind | One line |
 |---|---|---|
-| `buildDebugTools` | function | Returns the four debug tools for the given deps. |
-| `DebugToolsDeps` | interface | `SessionStore`, optional `ObservabilityStore`, error reader, health check, private-chat set. |
+| `buildDebugTools` | function | Returns the three debug-session tools (`diagnose` is registered separately, outside the debug gate). |
+| `DebugToolsDeps` | interface | `SessionStore`, optional `ObservabilityStore`, error reader, private-chat set. |
 | `buildGetSessionEvents` | function | Builds `get_session_events`. |
 | `buildGetObservability` | function | Builds `get_observability`. |
 | `buildGetErrorLog` | function | Builds `get_error_log`. |
-| `buildRunDoctor` | function | Builds `run_doctor`. |
+| `buildDiagnoseTool` | function | Builds `diagnose` (`alwaysInclude`, read-only); takes `DiagnoseToolDeps.diagnose(personalityId)` from wiring. |
 
 ## Seam
 

@@ -38,7 +38,7 @@ import { callCaptureHealthPath } from '@ethosagent/platform-callcapture';
 import { bundledSkillsSource, UniversalScanner } from '@ethosagent/skills';
 import { REF_TO_ENV } from '@ethosagent/storage-fs';
 import type { PersonalityConfig, SecretsResolver } from '@ethosagent/types';
-import { inspectDockerImage } from '@ethosagent/wiring';
+import { inspectDockerImage, probeDockerInfo } from '@ethosagent/wiring';
 import { buildVersionInfo } from '../version-info';
 import { getSecretsResolver, getStorage } from '../wiring';
 import { checkDecisionLayer, checkDockerSandbox, decisionLayerLines } from './doctor-decisions';
@@ -726,6 +726,7 @@ export async function runDoctor(args: string[] = [], options?: DoctorOptions): P
       ),
       dockerSandbox: await checkDockerSandbox(config, await loadDoctorPersonalities(storage), {
         inspectImage: inspectDockerImage,
+        probeDaemon: probeDockerInfo,
       }),
       sandbox: await checkSandbox(config),
       callCapture: {

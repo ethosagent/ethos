@@ -2,5 +2,5 @@
 - get_session_events
 - get_observability
 - get_error_log
-- run_doctor
+- diagnose
 - memory_read

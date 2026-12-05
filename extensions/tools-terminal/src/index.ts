@@ -10,6 +10,7 @@ import {
   type Tool,
   type ToolRemedy,
   type ToolResult,
+  unavailableBackendRemedy,
 } from '@ethosagent/types';
 import { EXIT_SUFFIX } from './exit-code';
 import { ERROR_WRAPPER_RESERVE, spillOversizedOutput } from './spill';
@@ -54,6 +55,7 @@ function backendUnavailable(backend: ExecutionBackend): ToolResult {
       ? `Command execution backend is not available: ${detail}`
       : 'Command execution backend is not available',
     code: 'not_available',
+    ...unavailableBackendRemedy(backend.name),
   };
 }
 

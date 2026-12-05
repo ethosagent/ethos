@@ -24,10 +24,14 @@ export interface DebugToolsDeps {
   readRecentErrors?: (
     limit: number,
   ) => Array<{ ts: string; message: string; stack?: string; context?: string }>;
-  checkHealth?: () => Promise<{
-    ok: boolean;
-    checks: Array<{ name: string; status: string; detail?: string }>;
-  }>;
+}
+
+export interface DiagnoseToolDeps {
+  /**
+   * The runtime diagnosis for ONE personality (`diagnoseRuntime`, packages/wiring/src/runtime-diagnostics.ts,
+   * injected by wiring: extensions cannot import it). Opaque here: the tool only serialises it.
+   */
+  diagnose(personalityId: string): Promise<unknown>;
 }
 
 function summarizeContent(content: string, maxLen = 200): string {
@@ -268,27 +272,36 @@ function buildGetErrorLog(deps: DebugToolsDeps): Tool {
 }
 
 // ---------------------------------------------------------------------------
-// run_doctor
+// diagnose (plan actionable-failures §4.7, D9) — replaces the dead `run_doctor`
 // ---------------------------------------------------------------------------
 
-function buildRunDoctor(deps: DebugToolsDeps): Tool {
+/**
+ * Read-only: it calls the injected function and nothing else, and reports only the CALLING
+ * personality's runtime (`ctx.personalityId`, never an argument). `alwaysInclude` so a personality
+ * whose toolset omits `debug` (the incident's swing-trader) still has it. Registered by
+ * packages/wiring/src/compose-tools.ts outside the `isDebugSession` gate; pinned by
+ * extensions/tools-debug/src/__tests__/diagnose.test.ts and
+ * packages/wiring/src/__tests__/diagnose-wiring.test.ts.
+ */
+function buildDiagnoseTool(deps: DiagnoseToolDeps): Tool {
   return {
-    name: 'run_doctor',
-    description: 'Run a health check on the system. Returns status of all subsystem checks.',
+    name: 'diagnose',
+    description:
+      'Diagnose where your commands run and whether the sandbox works: execution backend, visible mounts, ' +
+      'Docker daemon and image checks, each with the fix when Ethos knows it. Read-only; takes no arguments. ' +
+      'Call it when a tool fails with a sandbox or Docker error.',
     toolset: 'debug',
+    alwaysInclude: true,
+    // Relays `docker info` stderr and backend error text, which Ethos did not author.
+    outputIsUntrusted: true,
     maxResultChars: 10_000,
     capabilities: {},
-    async execute(_args, _ctx): Promise<ToolResult> {
-      if (!deps.checkHealth) {
-        return {
-          ok: false,
-          error: 'Health check not available',
-          code: 'not_available',
-        };
+    async execute(_args, ctx): Promise<ToolResult> {
+      if (!ctx.personalityId) {
+        return { ok: false, error: 'No calling personality to diagnose', code: 'input_invalid' };
       }
-
       try {
-        const result = await deps.checkHealth();
+        const result = await deps.diagnose(ctx.personalityId);
         return { ok: true, value: JSON.stringify(result, null, 2) };
       } catch (err) {
         return {
@@ -311,12 +324,7 @@ function buildRunDoctor(deps: DebugToolsDeps): Tool {
 // ---------------------------------------------------------------------------
 
 export function buildDebugTools(deps: DebugToolsDeps): Tool[] {
-  return [
-    buildGetSessionEvents(deps),
-    buildGetObservability(deps),
-    buildGetErrorLog(deps),
-    buildRunDoctor(deps),
-  ];
+  return [buildGetSessionEvents(deps), buildGetObservability(deps), buildGetErrorLog(deps)];
 }
 
-export { buildGetErrorLog, buildGetObservability, buildGetSessionEvents, buildRunDoctor };
+export { buildDiagnoseTool, buildGetErrorLog, buildGetObservability, buildGetSessionEvents };

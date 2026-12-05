@@ -86,3 +86,32 @@ describe('terminal remedy passthrough', () => {
     expect((result as { remedy?: ToolRemedy }).remedy).toEqual(remedy);
   });
 });
+
+// plan actionable-failures K8 — the `isAvailable()` gate returns `not_available`; for a routed
+// DOCKER backend it carries the same DOCKER_UNAVAILABLE remedy `DockerUnavailableError` does.
+describe('terminal not_available gate remedy (K8)', () => {
+  const unavailable = (name: string): ExecutionBackend => ({
+    ...throwingBackend(new Error('unused')),
+    name,
+    isAvailable: () => Promise.resolve(false),
+  });
+  const runWith = async (backend: ExecutionBackend) => {
+    const [terminal] = createTerminalTools({ backend });
+    if (!terminal) throw new Error('no terminal tool');
+    return terminal.execute({ command: 'echo hi' }, ctx);
+  };
+
+  it('a docker backend that is down carries the DOCKER_UNAVAILABLE remedy', async () => {
+    const result = await runWith(unavailable('docker'));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('not_available');
+    expect((result as { remedy?: ToolRemedy }).remedy?.id).toBe('DOCKER_UNAVAILABLE');
+  });
+
+  it('a non-docker backend that is down adds no remedy', async () => {
+    const result = await runWith(unavailable('ssh'));
+    expect(result.ok).toBe(false);
+    expect('remedy' in result).toBe(false);
+  });
+});

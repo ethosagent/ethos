@@ -12,6 +12,7 @@ import {
   type Tool,
   type ToolRemedy,
   type ToolResult,
+  unavailableBackendRemedy,
 } from '@ethosagent/types';
 import { buildShimCommand, type ShimRuntime } from './shim';
 
@@ -57,6 +58,7 @@ function backendUnavailable(backend: ExecutionBackend): ToolResult {
       ? `Code execution backend is not available: ${detail}`
       : 'Code execution backend is not available',
     code: 'not_available',
+    ...unavailableBackendRemedy(backend.name),
   };
 }
 

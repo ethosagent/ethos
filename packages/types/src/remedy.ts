@@ -28,6 +28,27 @@ export interface ToolRemedy {
 }
 
 /**
+ * The remedy for an unreachable Docker daemon. One source for `DockerUnavailableError`
+ * (extensions/execution-docker) and for the `not_available` gate of the exec tools (plan
+ * actionable-failures K8), which attach it only when the routed backend is named `docker`.
+ * Pinned by extensions/tools-terminal and tools-code `remedy-passthrough`/`run-code` tests.
+ */
+export const DOCKER_UNAVAILABLE_REMEDY: ToolRemedy = {
+  id: 'DOCKER_UNAVAILABLE',
+  summary:
+    'The Docker daemon is not reachable from the Ethos process; start Docker on the host that runs Ethos.',
+  where: 'host',
+  safeToAutoApply: false,
+};
+
+/** `{ remedy: DOCKER_UNAVAILABLE_REMEDY }` for a routed backend named `docker`, else `{}` (K8). */
+export function unavailableBackendRemedy(
+  backendName: string,
+): { remedy: ToolRemedy } | Record<string, never> {
+  return backendName === 'docker' ? { remedy: DOCKER_UNAVAILABLE_REMEDY } : {};
+}
+
+/**
  * Structural read of `err.remedy`. Returns a fresh object holding only the
  * known fields, or undefined unless every field validates and fits its cap.
  * Pinned by packages/types/src/__tests__/remedy.test.ts.

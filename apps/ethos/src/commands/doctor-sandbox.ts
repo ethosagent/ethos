@@ -22,6 +22,7 @@ import type { PersonalityConfig } from '@ethosagent/types';
 import {
   formatProviderMetrics,
   inspectDockerImage,
+  probeDockerInfo,
   type SandboxCatalogItem,
   type SandboxDoctorReport,
   type SandboxProviderHealth,
@@ -176,7 +177,10 @@ export async function executionDoctorLines(
   const deps = await realDeps();
   return [
     ...dockerSandboxLines(
-      await checkDockerSandbox(config, personalities, { inspectImage: inspectDockerImage }),
+      await checkDockerSandbox(config, personalities, {
+        inspectImage: inspectDockerImage,
+        probeDaemon: probeDockerInfo,
+      }),
     ),
     ...sandboxDoctorLines(await checkSandbox(config, deps)),
     ...executionTrustLines(config, (await deps.pluginExecutionBackends?.(config)) ?? []),

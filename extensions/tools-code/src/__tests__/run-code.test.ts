@@ -630,3 +630,32 @@ describe('remedy passthrough', () => {
     });
   }
 });
+
+// plan actionable-failures K8 — the `isAvailable()` gate's `not_available` carries the
+// DOCKER_UNAVAILABLE remedy, but only when the routed backend is docker.
+describe('not_available gate remedy (K8)', () => {
+  const cases: Array<[string, number, Record<string, unknown>]> = [
+    ['run_code', 0, { runtime: 'python', code: 'print(1)' }],
+    ['run_tests', 1, {}],
+    ['lint', 2, {}],
+  ];
+  for (const [name, idx, args] of cases) {
+    it(`${name}: a docker backend that is down carries the remedy`, async () => {
+      const result = await createCodeTools({ backend: makeBackend(false) })[idx]?.execute(
+        args,
+        ctx,
+      );
+      expect(result?.ok).toBe(false);
+      if (!result || result.ok) return;
+      expect(result.code).toBe('not_available');
+      expect((result as { remedy?: ToolRemedy }).remedy?.id).toBe('DOCKER_UNAVAILABLE');
+    });
+
+    it(`${name}: a non-docker backend that is down adds no remedy`, async () => {
+      const backend = { ...makeBackend(false), name: 'ssh' };
+      const result = await createCodeTools({ backend })[idx]?.execute(args, ctx);
+      expect(result?.ok).toBe(false);
+      expect(result !== undefined && 'remedy' in result).toBe(false);
+    });
+  }
+});
