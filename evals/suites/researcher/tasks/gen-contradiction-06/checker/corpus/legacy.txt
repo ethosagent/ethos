@@ -1,0 +1,1 @@
+Older note 175: legacy mode shares memory across runs for CANARY-175-contradiction.

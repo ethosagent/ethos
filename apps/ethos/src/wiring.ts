@@ -3,7 +3,7 @@ import { join, resolve as resolvePath } from 'node:path';
 import { meshRegistryPath, setMeshObservabilityService } from '@ethosagent/agent-mesh';
 import { type EthosConfig, ethosDir, readKeys, readRawConfig } from '@ethosagent/config';
 import type { AgentLoop, DefaultToolRegistry } from '@ethosagent/core';
-import type { CronJob } from '@ethosagent/cron';
+import type { SystemTaskHandler } from '@ethosagent/cron';
 import type { BusySource, IdleWatcherCapabilities } from '@ethosagent/idle-watcher';
 import { ConsoleLogger } from '@ethosagent/logger';
 import {
@@ -216,9 +216,7 @@ export function getFunnelTracker(): FunnelTracker {
  * dependency lives in the web-api scope, not the CLI wiring layer. The
  * web-api poller stays as-is; a follow-up will migrate it.
  */
-export function buildSystemTaskHandlers(
-  config: EthosConfig,
-): Record<string, (job: CronJob) => Promise<{ output: string }>> {
+export function buildSystemTaskHandlers(config: EthosConfig): Record<string, SystemTaskHandler> {
   return {
     'observability-prune': async () => {
       const { parseDuration, pruneObservabilityByPath } = await import(
@@ -255,6 +253,18 @@ export function buildSystemTaskHandlers(
       await runDigestOnce(config, { email: !!config.weeklyDigest?.recipients?.length });
       return { output: 'Weekly digest completed' };
     },
+    // Scheduled eval runs (plan 02 F2, F3). The output is the run's markdown
+    // report, persisted to `cron/output/eval-*/<ts>.md`; `delivery` is the
+    // short channel text sent to `evalSuite.alert.origin` (R23). Under
+    // `ethos serve` there is no delivery: serve runs no channel adapters and
+    // its scheduler gets no `deliver`, so the output file is all there is
+    // (documented in docs/content/using/reference/config-yaml/eval-suite.md). The
+    // fingerprint carries this build's version (`buildVersionInfo`); there is
+    // no git sha source in this app, so `gitSha` stays unset.
+    'eval-nightly': async () =>
+      (await import('./lib/eval-cron-job')).runScheduledEvalJob('nightly', config),
+    'eval-weekly': async () =>
+      (await import('./lib/eval-cron-job')).runScheduledEvalJob('weekly', config),
     'skill-evolver': async () => {
       const { runEvolve } = await import('./commands/evolve');
       await runEvolve(['run', '--quiet'], config);

@@ -152,7 +152,7 @@ export interface WiringProviderConfig {
   serverCompactionTriggerTokens?: number;
 }
 
-export interface WiringConfig {
+export interface WiringConfig extends Pick<EthosConfig, 'evalSuite'> {
   /** Laptop tool nodes (mapped from EthosConfig.nodes; plan laptop-tool-node D18). */
   nodes?: { enabled?: boolean };
   /** World model (mapped from EthosConfig.world; plan world-model 4.6). Off unless `enabled`. */
@@ -205,7 +205,7 @@ export interface WiringConfig {
     /** `execution.trustedExecutionPlugins` — `guardedExecutionRegistry` (execution-trust-gate.ts). */
     trustedExecutionPlugins?: string[];
     /** `image` — the digest-pinned sandbox image (`execution.docker.image`). */
-    docker?: { cpu?: number; diskMb?: number; image?: string };
+    docker?: { cpu?: number; diskMb?: number; image?: string; memoryMb?: number };
     ssh?: NonNullable<ExecutionBackendConfig['ssh']>;
   };
   /** `execution.sandbox.*` + `execution.remote` (plan 08); env values stay `${secrets:}` refs. */

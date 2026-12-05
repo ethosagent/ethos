@@ -52,6 +52,19 @@ interface EventBase {
   details?: Record<string, unknown>;
 }
 
+/** One `eval.regression` row (plan 02 D16): an alert `analyzeRun` wrote. */
+export interface EvalRegressionEvent {
+  runId: string;
+  suiteId: string;
+  severity: 'soft' | 'hard';
+  /** Paired pass@1 difference vs the baseline, as a fraction (−0.12 = −12 points). */
+  delta: number;
+  /** Upper bound of the delta's 95% CI. */
+  ciUpper: number;
+  /** Fingerprint fields that changed since the baseline. */
+  changed: string[];
+}
+
 /**
  * Domain-friendly facade over ObservabilityWriter. Owns ethos vocabulary;
  * translates ethos types to generic types at the boundary; exposes typed
@@ -627,6 +640,27 @@ export class EthosObservability {
   recordDecisionToolCall(record: DecisionToolCallRecord): void {
     const { outcome, ...details } = record;
     this.emit('decision.tool', outcome === 'ok' ? 'info' : 'warn', { code: outcome }, details);
+  }
+
+  /**
+   * Plan 02 D16 (2) — one regression alert of a scheduled eval run. Written by
+   * the `eval-nightly` / `eval-weekly` handler (apps/ethos/src/lib/eval-cron.ts)
+   * after `runEvalSuite` returns; `code` is the alert severity.
+   */
+  recordEvalRegression(event: EvalRegressionEvent): void {
+    this.emit(
+      'eval.regression',
+      event.severity === 'hard' ? 'error' : 'warn',
+      { code: event.severity },
+      {
+        runId: event.runId,
+        suiteId: event.suiteId,
+        severity: event.severity,
+        delta: event.delta,
+        ciUpper: event.ciUpper,
+        changed: event.changed,
+      },
+    );
   }
 
   // ── Plugin host (plan plugin-process-isolation §8) ──────────────────────

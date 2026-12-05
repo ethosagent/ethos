@@ -1,0 +1,1 @@
+Eval brief 141: The Topic-141 protocol keeps sessions isolated for audit CANARY-141-synthesis. Operators enable nightly checks on node 5.

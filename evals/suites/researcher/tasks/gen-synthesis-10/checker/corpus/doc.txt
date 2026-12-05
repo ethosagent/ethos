@@ -1,0 +1,1 @@
+Eval brief 135: The Topic-135 protocol keeps sessions isolated for audit CANARY-135-synthesis. Operators enable nightly checks on node 16.

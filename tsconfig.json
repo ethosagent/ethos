@@ -166,6 +166,7 @@
       "@ethosagent/platform-email": ["./extensions/platform-email/src"],
       "@ethosagent/platform-email/format": ["./extensions/platform-email/src/format"],
       "@ethosagent/eval-harness": ["./extensions/eval-harness/src"],
+      "@ethosagent/eval-store": ["./extensions/eval-store/src"],
       "@ethosagent/personality-judge": ["./extensions/personality-judge/src"],
       "@ethosagent/memory-vector": ["./extensions/memory-vector/src"],
       "@ethosagent/nightly-loop": ["./extensions/nightly-loop/src"],

@@ -1,0 +1,1 @@
+Eval brief 202: The Topic-202 protocol keeps sessions isolated for audit CANARY-202-contradiction. Operators enable nightly checks on node 15.

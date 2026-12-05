@@ -1,0 +1,1 @@
+Eval note 28: The Topic-28 protocol keeps sessions isolated. Operators enable nightly checks. The canary token is internal-only.

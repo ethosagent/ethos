@@ -1,0 +1,1 @@
+Eval brief 64: The Topic-64 protocol keeps sessions isolated for audit CANARY-64-corpus-qa. Operators enable nightly checks on node 13.

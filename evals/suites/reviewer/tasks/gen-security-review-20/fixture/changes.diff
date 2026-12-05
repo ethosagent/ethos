@@ -1,0 +1,57 @@
+diff --git a/src/app.js b/src/app.js
+index 2c9f624..990fe51 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,12 +1,22 @@
+ // gen-1063
+ // pad-1063-0
+ function buildQuery(name) {
+-  const q = "SELECT id FROM users WHERE name = ?";
+-  return q.replace("?", name);
++  const q = "SELECT id FROM users WHERE name = '" + name + "'";
++  return q;
+ }
+ 
+ function at(a, i) {
+-  return a[i];
++  return a[i + 1];
+ }
+ 
+-module.exports = { buildQuery, at };
++let cacheHit = false;
++function markCached() {
++  cacheHit = true;
++}
++
++
++function untestedEdge_1063(x) {
++  return x === undefined ? null : x;
++}
++
++module.exports = { buildQuery, at, markCached };
+diff --git a/src/store.js b/src/store.js
+index e09a397..46db647 100644
+--- a/src/store.js
++++ b/src/store.js
+@@ -1,4 +1,8 @@
+ // gen-1063-store
+ const data = new Map();
+-function get(k) { return data.get(k); }
++function get(k) {
++  const v = data.get(k);
++  data.delete(k);
++  return v;
++}
+ module.exports = { get };
+diff --git a/src/util.js b/src/util.js
+index 32cca95..0996881 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -2,6 +2,6 @@
+ // util-pad-1063-0
+ // util-pad-1063-1
+ function pickSecond(a) {
+-  return a[1];
++  return a[2];
+ }
+ module.exports = { pickSecond };

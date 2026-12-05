@@ -753,6 +753,17 @@ tiers:
     tier: 2
     assigned: 2026-08-12
 
+  # Single-owner STRICT SQLite store for eval run history (runs, attempts,
+  # task status, alerts) at ~/.ethos/evals/evals.db. It makes no enforcement
+  # decision of its own: the held-out rule is enforced in eval-harness
+  # learning-export.ts (learningTasks / trainingRows) and isolation by
+  # wiring's eval homes. Same standing as the other SQLite stores (job-store,
+  # channel-transcript-sqlite).
+  extensions/eval-store:
+    package: "@ethosagent/eval-store"
+    tier: 2
+    assigned: 2026-12-04
+
   # Reads only the already-redacted observability.db (extensions/observability-sqlite,
   # Tier 1 — that store is the redaction boundary) and ships it to an operator-configured
   # third-party endpoint. Same shape as extensions/llm-anthropic and

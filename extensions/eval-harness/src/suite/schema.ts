@@ -38,7 +38,7 @@ const InputSchema = z
   .strict();
 
 type CheckerShape = {
-  kind?: 'command' | 'files' | 'state' | 'answer' | 'tool' | 'rubric';
+  kind?: 'command' | 'files' | 'state' | 'answer' | 'tool' | 'rubric' | 'external';
   run?: string;
   timeoutSec?: number;
   all?: CheckerShape[];
@@ -47,11 +47,14 @@ type CheckerShape = {
 const CheckerSchema: z.ZodType<CheckerShape> = z.lazy(() =>
   z
     .object({
-      kind: z.enum(['command', 'files', 'state', 'answer', 'tool', 'rubric']).optional(),
+      kind: z
+        .enum(['command', 'files', 'state', 'answer', 'tool', 'rubric', 'external'])
+        .optional(),
       run: z.string().optional(),
       timeoutSec: z.number().optional(),
       all: z.array(CheckerSchema).optional(),
     })
+    .strict()
     .superRefine((val, ctx) => {
       const hasAll = val.all !== undefined && val.all.length > 0;
       if (!hasAll && val.kind === undefined) {
@@ -111,8 +114,22 @@ export const SuiteManifestSchema = z
         budget: BudgetSchema,
       })
       .strict(),
+    executableFloor: z.number().min(0).max(1).optional(),
+    executableFloorReason: z.string().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.executableFloor !== undefined && val.executableFloor < 0.8) {
+      const reason = val.executableFloorReason?.trim() ?? '';
+      if (reason.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'executableFloor below 0.8 requires a non-empty executableFloorReason',
+          path: ['executableFloorReason'],
+        });
+      }
+    }
+  });
 
 export type EvalTask = z.infer<typeof EvalTaskSchema>;
 export type SuiteManifest = z.infer<typeof SuiteManifestSchema>;

@@ -1,6 +1,7 @@
 import { SECRET_NAME_RE } from '@ethosagent/types';
 import { channelsToLines } from './builders/channels';
 import { backgroundToLines } from './builders/cron-background';
+import { evalSuiteLines } from './builders/eval-suite';
 import { experienceLines } from './builders/experience';
 import { goalVerifierLines } from './builders/goal-verifier';
 import type { BotBudgetConfig } from './builders/platforms';
@@ -743,6 +744,7 @@ export function serializeConfigLines(config: EthosConfig): string[] {
     }
   }
   if (config.experience) lines.push(...experienceLines(config.experience));
+  if (config.evalSuite) lines.push(...evalSuiteLines(config.evalSuite));
   if (config.toolLoop) {
     if (config.toolLoop.maxToolCallsWarnAt !== undefined)
       lines.push(`toolLoop.maxToolCallsWarnAt: ${config.toolLoop.maxToolCallsWarnAt}`);

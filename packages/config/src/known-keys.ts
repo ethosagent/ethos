@@ -107,6 +107,7 @@ export const KNOWN_KEY_PREFIXES: readonly string[] = [
   'desktop.',
   'discord.',
   'display.',
+  'evalSuite.',
   'evolution.',
   'evolver.',
   'execution.',

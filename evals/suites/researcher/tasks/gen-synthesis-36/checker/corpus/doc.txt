@@ -1,0 +1,1 @@
+Eval brief 159: The Topic-159 protocol keeps sessions isolated for audit CANARY-159-synthesis. Operators enable nightly checks on node 6.

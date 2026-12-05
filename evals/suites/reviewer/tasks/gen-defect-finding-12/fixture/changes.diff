@@ -1,0 +1,54 @@
+diff --git a/src/app.js b/src/app.js
+index dfc15de..73f66c5 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -4,12 +4,22 @@
+ // pad-1012-2
+ // pad-1012-3
+ function buildQuery(name) {
+-  const q = "SELECT id FROM users WHERE name = ?";
+-  return q.replace("?", name);
++  const q = "SELECT id FROM users WHERE name = '" + name + "'";
++  return q;
+ }
+ 
+ function at(a, i) {
+-  return a[i];
++  return a[i + 1];
+ }
+ 
+-module.exports = { buildQuery, at };
++let cacheHit = false;
++function markCached() {
++  cacheHit = true;
++}
++
++
++function untestedEdge_1012(x) {
++  return x === undefined ? null : x;
++}
++
++module.exports = { buildQuery, at, markCached };
+diff --git a/src/auth.js b/src/auth.js
+index 071a8cd..de51074 100644
+--- a/src/auth.js
++++ b/src/auth.js
+@@ -2,5 +2,7 @@
+ let sessionToken = null;
+ function setToken(t) {
+   sessionToken = t;
++  if (!global.__sessions) global.__sessions = [];
++  global.__sessions.push(t);
+ }
+ module.exports = { setToken };
+diff --git a/src/util.js b/src/util.js
+index dfbada0..b1e5d19 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -1,5 +1,5 @@
+ // gen-1012-util
+ function pickSecond(a) {
+-  return a[1];
++  return a[2];
+ }
+ module.exports = { pickSecond };

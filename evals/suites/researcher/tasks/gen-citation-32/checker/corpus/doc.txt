@@ -1,0 +1,1 @@
+Eval brief 113: The Topic-113 protocol keeps sessions isolated for audit CANARY-113-citation. Operators enable nightly checks on node 11.

@@ -180,6 +180,24 @@ export function configGetFixture(): ConfigGetData {
       evidenceRetentionDays: 180,
       limits: {},
     },
+    evalSuite: {
+      suites: ['engineer', 'researcher', 'reviewer'],
+      suiteOptions: ['engineer', 'researcher', 'reviewer'],
+      maxConcurrency: 16,
+      nightly: { enabled: false, cron: '0 2 * * *', samplePerPersonality: 40, budgetUsd: 3 },
+      weekly: { enabled: false, cron: '0 2 * * 0', attempts: 2, budgetUsd: 40 },
+      public: {
+        swebenchVerified: {
+          enabled: false,
+          cron: '0 4 1 * *',
+          budgetUsd: 60,
+          registry: '',
+          graderWorkers: 4,
+        },
+      },
+      alert: { origin: null, onClean: false },
+      originError: null,
+    },
     evolution: {
       enabled: false,
       personalities: [],

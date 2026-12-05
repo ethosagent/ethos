@@ -1,0 +1,1 @@
+Eval brief 147: The Topic-147 protocol keeps sessions isolated for audit CANARY-147-synthesis. Operators enable nightly checks on node 11.

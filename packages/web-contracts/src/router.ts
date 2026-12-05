@@ -6,6 +6,7 @@ import { cron, debug, evolver, skills } from './routes/cron-skills';
 import { a2a, amendments, channels, deliveries, learning, outbox, usage } from './routes/delivery';
 import { desktop } from './routes/desktop';
 import { documents, recipes } from './routes/docs-recipes';
+import { evalSuite } from './routes/eval-suite';
 import { evolution } from './routes/evolution';
 import { experience } from './routes/experience';
 import { constitution, initiatives } from './routes/initiatives';
@@ -190,6 +191,7 @@ export const contract = {
   platforms,
   batch,
   eval: evalNs,
+  evalSuite,
   kanban,
   teams,
   apiKeys,

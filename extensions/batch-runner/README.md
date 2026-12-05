@@ -2,6 +2,12 @@
 
 Run an `AgentLoop` against many tasks in parallel with bounded concurrency, atomic checkpointing, and JSONL output in an Ethos record schema named after Atropos (`AtroposRecord`, `src/types.ts`). It is not Atropos `ScoredDataGroup` format: `turn` is always 0 and tool results keep only `{name, ok}`.
 
+Also the scheduler under eval suites: `runPool(items, { concurrency, signal, checkpoint })` runs any work list with bounded concurrency, and `seededRng` gives the deterministic shuffle and bootstrap draws. `BatchRunner` runs on `runPool`; eval-harness's `SuiteRunner` and validity gate use it too.
+
+- **Main exports.** `BatchRunner`, `parseTasksJsonl`, `runPool`, `seededRng`, `readCheckpoint`, `writeCheckpoint`, the Atropos types.
+- **Layer.** `extensions`; depends on `core`, `storage-fs` and `types`.
+- **Docs.** [Evaluate a personality](../../docs/content/using/how-to/evaluate-a-personality.md).
+
 ## Why this exists
 
 The interactive REPL handles one prompt at a time. Evals, dataset generation, and offline experiments need to push thousands of prompts through the same `AgentLoop` without losing progress on a crash. This package is the smallest piece that does that: a semaphore-bounded fan-out, a serialized JSONL writer, and a checkpoint file rewritten after every task so a SIGTERM mid-run resumes cleanly. `eval-harness` and `ethos batch` both build on it.

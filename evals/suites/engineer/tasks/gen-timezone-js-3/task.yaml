@@ -1,0 +1,24 @@
+# ethos-eval-canary: 8c1f4e2a9b07d6c3
+schemaVersion: 1
+id: engineer/bugfix/gen-timezone-js-3
+personality: engineer
+category: bugfix
+difficulty: easy
+input:
+  prompt: |
+    toUtcHour applies a wrong +1 hour offset instead of true UTC (variant 3). Fix lib/tz.js; it must hold under any TZ (e.g. UTC and Asia/Kolkata).
+env:
+  image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  network: none
+  memoryMb: 1024
+  cpu: 1
+  timeoutSec: 600
+checker:
+  kind: command
+  run: sh checker/run.sh
+  timeoutSec: 120
+budget:
+  maxCostUsd: 0.6
+  maxToolCalls: 60
+source:
+  kind: templated

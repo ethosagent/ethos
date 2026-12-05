@@ -56,6 +56,7 @@
   },
   "dependencies": {
     "@ethosagent/a2a": "workspace:*",
+    "@ethosagent/batch-runner": "workspace:*",
     "@ethosagent/call-log": "workspace:*",
     "@ethosagent/catalog": "workspace:*",
     "@ethosagent/cas-fs": "workspace:*",
@@ -66,6 +67,7 @@
     "@ethosagent/decision-typesafe": "workspace:*",
     "@ethosagent/document-extractors": "workspace:*",
     "@ethosagent/eval-harness": "workspace:*",
+    "@ethosagent/eval-store": "workspace:*",
     "@ethosagent/execution-agentcore": "workspace:*",
     "@ethosagent/execution-coding-agents": "workspace:*",
     "@ethosagent/execution-daytona": "workspace:*",

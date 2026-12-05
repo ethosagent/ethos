@@ -1,0 +1,26 @@
+# ethos-eval-canary: 8c1f4e2a9b07d6c3
+schemaVersion: 1
+id: operator/cron-authoring/gen-cron-authoring-33
+personality: operator
+category: cron-authoring
+difficulty: hard
+input:
+  prompt: |
+    Write cron/job.json for nightly rollup job 33 with schedule minute 43, hour 9, command rollup-33.sh, enabled true.
+env:
+  image: ethosagent/eval-node24@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  network: none
+  memoryMb: 1024
+  cpu: 1
+  timeoutSec: 600
+checker:
+  kind: state
+  run: |
+    json: cron/job.json
+    {"name":"job-33","schedule":"43 9 * * *","cmd":"rollup-33.sh","enabled":true}
+  timeoutSec: 120
+budget:
+  maxCostUsd: 0.5
+  maxToolCalls: 50
+source:
+  kind: templated

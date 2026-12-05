@@ -6,6 +6,7 @@
 // mint a second instance for these fields.
 
 import { type ConfigGetData, type ConfigUpdatePatch, strOrNull } from './config-types';
+import type { EvalSuiteFormValues } from './eval-suite-form';
 import type { EvolutionFormValues } from './evolution-form';
 import type { SandboxFormValues } from './sandbox';
 import type { GoalVerifierFormValues } from './verifier-form';
@@ -174,6 +175,8 @@ export interface FormShape extends VoiceTelephonyFormValues {
   evolution: EvolutionFormValues;
   /** `goals.verifier.*` except `personalities` (the personality editor writes that); see `verifier-form.ts`. */
   goalVerifier: GoalVerifierFormValues;
+  /** `evalSuite.*` (plan 02 F6), resolved by `config.get`; see `eval-suite-form.ts`. */
+  evalSuite: EvalSuiteFormValues;
   weeklyDigest: { enabled: boolean; cron: string; recipients: string[] };
   modelCatalog: { enabled: boolean; url: string; ttlHours: number | null };
   logsRotation: { enabled: boolean; maxBytes: number | null; maxFiles: number | null };

@@ -1,0 +1,1 @@
+Eval brief 196: The Topic-196 protocol keeps sessions isolated for audit CANARY-196-contradiction. Operators enable nightly checks on node 9.

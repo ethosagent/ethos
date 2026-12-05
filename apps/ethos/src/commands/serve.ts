@@ -2153,6 +2153,8 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
   } = opts;
   return createWebApi({
     dataDir: dir,
+    // Recorded in a web-started eval run's fingerprint, as `ethos eval suite run` records it (D13).
+    ethosVersion: buildVersionInfo().version,
     funnelTracker: getFunnelTracker(),
     attachmentCache,
     sessionStore: session,
@@ -2179,11 +2181,9 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     amendments,
     identityMap,
     agentLoop: loop,
-    // The same registry the agent loop loaded above is reused so mtime
-    // hot-reloads of personality files reach both surfaces in one tick.
+    // The loop's own registry, so mtime hot-reloads of personality files reach both surfaces.
     personalities,
-    // Loop-registry refresh — chat/completions await it before a turn so a
-    // hot-dropped/edited personality resolves without a restart.
+    // Loop-registry refresh: chat/completions await it so a hot-edited personality resolves.
     ...(refreshLoopPersonalities ? { refreshPersonalities: refreshLoopPersonalities } : {}),
     // Renderer-capability seam for `personalities.renderers` — the loop's own
     // SkillsInjector, so the derivation reuses one scanner + mtime cache.

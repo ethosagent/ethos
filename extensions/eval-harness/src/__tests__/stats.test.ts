@@ -122,9 +122,13 @@ describe('pairedDiff', () => {
       ['t2', 0.9],
       ['t4', 0.0],
     ]);
-    const { tasks, delta } = pairedDiff(a, b, 'pair-shared');
+    const { tasks, delta, before, now } = pairedDiff(a, b, 'pair-shared');
     expect(tasks).toBe(2);
     expect(delta).toBeCloseTo(0.3, 10);
+    // Both pass rates over the same shared tasks: they subtract to the delta.
+    expect(before).toBeCloseTo(0.5, 10);
+    expect(now).toBeCloseTo(0.8, 10);
+    expect(now - before).toBeCloseTo(delta, 10);
   });
 
   it('gives CI [0, 0] for identical runs', () => {

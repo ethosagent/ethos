@@ -114,6 +114,14 @@ export const WAL_STORES: readonly WalStoreRecord[] = [
     reason: 'Operator-authored dashboards; nothing else can reconstruct them.',
   },
   {
+    source: 'extensions/eval-store/src/index.ts',
+    sites: 1,
+    database: 'evals/evals.db',
+    scope: 'state',
+    reason:
+      'Eval run history, scores and regression alerts; trend and nightly compare depend on it surviving a move.',
+  },
+  {
     source: 'extensions/goal-store/src/index.ts',
     sites: 1,
     database: 'goals.db',

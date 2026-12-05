@@ -104,6 +104,7 @@ export {
   type AssertionKind,
   CASE_CONTEXT_MESSAGES,
   CASE_FREEZE_BATCH,
+  CASE_FREEZE_EVAL_MAX,
   CASE_PINNING_STATUSES,
   CASE_POOL_CAP,
   type CaptureCasesOptions,

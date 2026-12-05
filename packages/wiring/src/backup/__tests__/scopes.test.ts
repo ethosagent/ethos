@@ -123,10 +123,10 @@ describe('backup scopes: WAL store drift gate', () => {
     expect(WAL_STORES.some((s) => s.database === EXPERIENCE_DB_RELATIVE)).toBe(true);
   });
 
-  it('resolves the 31 sites to 24 distinct database files', () => {
+  it('resolves the 32 sites to 25 distinct database files', () => {
     const files = new Set(WAL_STORES.map((s) => s.database));
-    expect(WAL_STORES.reduce((n, s) => n + s.sites, 0)).toBe(31);
-    expect(files.size).toBe(24);
+    expect(WAL_STORES.reduce((n, s) => n + s.sites, 0)).toBe(32);
+    expect(files.size).toBe(25);
   });
 });
 

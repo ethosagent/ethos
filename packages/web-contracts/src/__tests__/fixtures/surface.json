@@ -119,8 +119,34 @@
     "EMIT_CARD_PAYLOAD_SCHEMAS",
     "EVOLUTION_CONFIG_DEFAULTS",
     "EVOLUTION_REFUSAL_CODES",
+    "EvalAlertOriginSchema",
     "EvalRunInfoSchema",
     "EvalScorerSchema",
+    "EvalSuiteAlertSchema",
+    "EvalSuiteCompareInputSchema",
+    "EvalSuiteCompareOutputSchema",
+    "EvalSuiteComparisonSchema",
+    "EvalSuiteConfigPatchSchema",
+    "EvalSuiteConfigSchema",
+    "EvalSuiteGetRunInputSchema",
+    "EvalSuiteGetRunOutputSchema",
+    "EvalSuiteListOutputSchema",
+    "EvalSuitePreviewSchema",
+    "EvalSuiteProgressOutputSchema",
+    "EvalSuiteProgressSchema",
+    "EvalSuiteRunIdInputSchema",
+    "EvalSuiteRunSchema",
+    "EvalSuiteRunStateOutputSchema",
+    "EvalSuiteRunStateSchema",
+    "EvalSuiteScheduledRunSchema",
+    "EvalSuiteScoreSchema",
+    "EvalSuiteStartInputSchema",
+    "EvalSuiteStartOutputSchema",
+    "EvalSuiteSummarySchema",
+    "EvalSuiteTaskCountsSchema",
+    "EvalSuiteTrendInputSchema",
+    "EvalSuiteTrendOutputSchema",
+    "EvalSuiteTrendRunSchema",
     "EvidenceRowSchema",
     "EvolutionConfigPatchSchema",
     "EvolutionConfigSchema",
@@ -647,8 +673,8 @@
       "namePersonality": "4810a2a6d80821dfa4de6ad1e24a498af01fa78e9e2c45c3e86008e45c400988"
     },
     "config": {
-      "get": "0904ca184bb2bd48b8f379797584c96ed722102aee93bc2358ce0f280f88d080",
-      "update": "24fa88423112360618529854f5c359a2e8ce7971217a0517e671d59c6946a144"
+      "get": "cfba4684054568106c7b1dc79a94a3c47008712ec80e3d89f8a377fd9691fb88",
+      "update": "348e3108a4ba56535f4c9c213d53d08e87ae63324666fb7a12dc5bd617b5ff5c"
     },
     "debug": {
       "chat": "e5425dec33917445ead78aca61fe1f98f67517b00e9987ccc15b3528f60fbfed"
@@ -775,6 +801,16 @@
       "start": "88f94cdf45498c7eef1961f17beca4fa54fa1b08d3ec26c3be538888f20cc4b0",
       "get": "50751efc123d3e313fb9b45072c74b63b700eb93f0c0a54d77f6501f3d08ab66",
       "output": "491a5f1251e5b9bc56c1e2f117a8d5115ffa1c87710b3844d698e61aa7d5033a"
+    },
+    "evalSuite": {
+      "list": "013586d85b1b65a1069251c863fa4a697c4c7580e66e35e71d54bc23f5ac03d0",
+      "trend": "4963d7bfb69f38f79ea94c1c8aa049a8362bd7fe5293fe4dfc5ac61a6bf83ab6",
+      "getRun": "95ecc995b57ac132205e02f94e021087f823cbb8386f36d8110fca1adef181cb",
+      "compare": "8b2d1a001820840797ea9b9cfb90eed1021d5cb293e304d6792831f5b619736b",
+      "runState": "6810353737fdce5df4635efa902cf7942972981543cb6aabfdcfe49710b46140",
+      "start": "c939de51c4566011a83e754cc76dd103d23440a3330cfe9539d21769c9232a24",
+      "progress": "bf8ce91e9989f5c0c090deaafe70c947129a6adc38377d0a064d76ff0693f07a",
+      "cancel": "bf8ce91e9989f5c0c090deaafe70c947129a6adc38377d0a064d76ff0693f07a"
     },
     "kanban": {
       "list": "a0a60756b896397aa406252b8986a7094620046e646280f1a2e8d883ea042460",
@@ -1214,8 +1250,34 @@
     "DraftChecksReasonSchema": "15ec6e2bfab156790478e021c4cec7ebcb7bbcea79100367539fb62a1f307515",
     "DryRunSummaryEventSchema": "a209d5d550b311a22e0ba82581ad1729e71304ed869047a14cbbb9bc3659bcb2",
     "DryRunToolPlanSchema": "a827256b39ddf22aec70ccfe47fd0cf2ec733024cad3cadfd7265cafa1b2ea36",
+    "EvalAlertOriginSchema": "587a179a74a3d40788f2848e00483a488b48f0fd10a70b39e09fda1dba1ee07e",
     "EvalRunInfoSchema": "4c13da1d23370f61f34d68f0793d5533bd20ef40a16d7c39d057222f0a9129ef",
     "EvalScorerSchema": "dcd04faaf4f044c035ea4c0603b4d28ea4cd5c580e23b9c0df506f815a9f9dab",
+    "EvalSuiteAlertSchema": "94a1d75db1288de90fa74a676e5c2d9cb29d70618ca4dcc8d9faf7651d66ac54",
+    "EvalSuiteCompareInputSchema": "bfddaf1ca6b33f8dec963ad900cdaf254c8509ca0d1245e8f0edac1b488d5081",
+    "EvalSuiteCompareOutputSchema": "5ed06a4a9fe8ef0d3820be053f8e0584f1949f8d3349795db9586e4d18191e78",
+    "EvalSuiteComparisonSchema": "9a7f43a398be7090a25017b334fb9fcd62731a75a90f39f4fc872e295e4dbf4d",
+    "EvalSuiteConfigPatchSchema": "5030c80a16a2070cf9933df74fa6895b6cc1476cf8f42b42a49f9d6196cf8cdc",
+    "EvalSuiteConfigSchema": "bb927414b4df1bfcb08027cabb24e624329e7547c7f3e4d946bbd01aab3f3829",
+    "EvalSuiteGetRunInputSchema": "36df830c1f185f5310c1822d5c1c34c3ac1c47c3d32e0111815d6bb72a7f4dde",
+    "EvalSuiteGetRunOutputSchema": "213eb854d17e83dff09b78e9fa0be9bea5be9f47ac332097de8aff1cf7de9ac6",
+    "EvalSuiteListOutputSchema": "91d0a8c7ad1456f16e237372e085884a8e21b498caf4d8ee8858ec8547de5367",
+    "EvalSuitePreviewSchema": "257e594fb913596999d3d8ce9ba811e74f597d1cec9057cf3bed456b8ba939f0",
+    "EvalSuiteProgressOutputSchema": "6784046b2c1dfabc40d53e752db8128d2cabd246c9393216a6d42017274cbbc1",
+    "EvalSuiteProgressSchema": "6530f1a74eefa8f75e83591bd014b96da053b246032c8bdace27c05b0d19d4de",
+    "EvalSuiteRunIdInputSchema": "36df830c1f185f5310c1822d5c1c34c3ac1c47c3d32e0111815d6bb72a7f4dde",
+    "EvalSuiteRunSchema": "bdb30640e71e72656a3aae6148b545cc9a9d3ba139cdecc5958b4c15f7e48cfc",
+    "EvalSuiteRunStateOutputSchema": "25ac81ff6136c2fca8640f820cbde22d76b2021bcbd161269638cd939f382c8f",
+    "EvalSuiteRunStateSchema": "356bc26fa16b96b55467bad18352ec32cf2fc5d110c8112f732312a75a7312ed",
+    "EvalSuiteScheduledRunSchema": "ccad1c05d68c990658ef2c34f7c8db0635865e11747f7376e41251037aaac6e8",
+    "EvalSuiteScoreSchema": "56bc80a2f2c618a31cce6de89845cd58cec2f0ad492984c2ee8a14d4b3bd9214",
+    "EvalSuiteStartInputSchema": "32e72e0ddda564962885cbf0499b10e5d655d0de83a64ec21ce2d3eb50c8b7b1",
+    "EvalSuiteStartOutputSchema": "f1686481f0b01a68a5ec838c0a9cd12a0c8b2f059316215670883cb8f380a91f",
+    "EvalSuiteSummarySchema": "94d9d6f47e2d10ae9bdd7ba255c16ce671d4002342032d322b5021d796a23556",
+    "EvalSuiteTaskCountsSchema": "b1ee31fc43d2a50f00d5a551b0bde03328184f14ef5c7cd7159961384ed73a61",
+    "EvalSuiteTrendInputSchema": "c50f211684dd48cadefbcce93e39328c88fb80495bb72398e340c79e1ee4e851",
+    "EvalSuiteTrendOutputSchema": "2889d051a957675808ec57bf01a6bf65262da220aacf537c891f69f13f18e43c",
+    "EvalSuiteTrendRunSchema": "19540c7723dc6152841182af5c32cc340e6b31fdcb1efffc5534124244cce5a1",
     "EvidenceRowSchema": "f8e84546ee5334e94649f1c85ea3e6d2f5c211ae4b9d98cfcc014ff497079f65",
     "EvolutionConfigPatchSchema": "deb5fe52b68bd9d9d47bc7d1acf4980f10c59800ba82e607e7c3c8dd53592628",
     "EvolutionConfigSchema": "e6f1a92c2d80f188013270d03b6de7515746157805f1f73ae7bfe8eba402db52",
@@ -1602,5 +1664,7 @@
     "WorldsTreeOutputSchema": "465edf85323513db2a336032b771041339069ad5844884dc71ca6ee3d3f97ace"
   },
   "skippedSchemas": [],
-  "skippedProcedures": ["apiKeys.create#input"]
+  "skippedProcedures": [
+    "apiKeys.create#input"
+  ]
 }

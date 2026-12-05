@@ -26,6 +26,7 @@ import {
   type VoiceSttProviderPatch,
   type VoiceTtsProviderPatch,
 } from './config-types';
+import { buildEvalSuitePatch } from './eval-suite-form';
 import { buildEvolutionPatch } from './evolution-form';
 import { auxPatchFromForm, type FormShape } from './form-shape';
 import type { ChannelToolsetRow, QuickCommandRow, RetentionRow } from './rows';
@@ -281,6 +282,10 @@ export function buildConfigPatch(
   if (!telephony.ok) return fail(telephony.error);
   const voiceBots = voiceBotsPatchFromRows(voiceBotRows);
   if (!voiceBots.ok) return fail(voiceBots.error);
+  // A store without the block (the pane never hydrated) builds nothing; the absent-field guard at
+  // the bottom then drops the key, so it is never sent as `null`.
+  const evalSuite = values.evalSuite ? buildEvalSuitePatch(values.evalSuite) : undefined;
+  if (evalSuite && !evalSuite.ok) return fail(evalSuite.error);
 
   const retention: Partial<Record<RetentionSubkey, string>> = {};
   const personalityRetention: Record<string, Partial<Record<RetentionSubkey, string>>> = {};
@@ -490,6 +495,7 @@ export function buildConfigPatch(
     },
     evolution: buildEvolutionPatch(values.evolution),
     ...goalVerifierIfDirty(values.goalVerifier, saved),
+    evalSuite: evalSuite?.patch,
     nightlyPass: {
       enabled: values.nightlyPass.enabled,
       cron: strOrNull(values.nightlyPass.cron),

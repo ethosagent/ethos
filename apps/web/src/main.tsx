@@ -4,6 +4,7 @@ import './styles/team-structure.css';
 import './styles/team-chat.css';
 import './styles/initiatives.css';
 import './styles/lineage.css';
+import './styles/eval-suite.css';
 import { isLightSurface, tokensToAntd, tokensToCssVariables } from '@ethosagent/design-tokens/antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App as AntApp, ConfigProvider, type ThemeConfig } from 'antd';

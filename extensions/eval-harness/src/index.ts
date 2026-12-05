@@ -1,4 +1,64 @@
 export {
+  buildSwebenchPrediction,
+  checkerResultsFromRunReport,
+  type ExtractSwebenchWorkspaceOpts,
+  extractSwebenchWorkspaceFromImage,
+  formatPredictionsJsonl,
+  type GradeSwebenchOpts,
+  gradeSwebenchWithExec,
+  materializeSwebenchVerified,
+  parseSwebenchRunReport,
+  SWEBENCH_ADAPTER_ID,
+  SWEBENCH_CONTAINER_WORKDIR,
+  SWEBENCH_HARNESS_COMMIT,
+  SWEBENCH_HARNESS_RELEASE,
+  SWEBENCH_NO_RESULTS_DETAIL,
+  SWEBENCH_RUN_EVALUATION_LOG_DIR,
+  SWEBENCH_VERIFIED_DATASET,
+  type SwebenchGradeExec,
+  type SwebenchPrediction,
+  type SwebenchRunReport,
+  swebenchPerInstanceLogDir,
+  swebenchVerifiedAdapter,
+} from './adapters/swebench';
+export type {
+  AttemptArtefact,
+  PublicGradeExecResult,
+  PublicGradeSandbox,
+  PublicSuiteAdapter,
+} from './adapters/types';
+export {
+  type AlertDecision,
+  type AnalysisAlertRow,
+  type AnalysisAttemptRow,
+  type AnalysisReader,
+  type AnalysisRunRow,
+  type AnalysisStore,
+  type AnalysisTaskStatus,
+  type AnalysisTaskStatusRow,
+  type AnalyzeDeps,
+  analyzeRun,
+  type CategoryMove,
+  compareRuns,
+  type PairedComparison,
+  previewRegression,
+  type RegressionPreview,
+  type RunAnalysis,
+  type RunComparison,
+  type SplitScores,
+  type SuiteAnalysis,
+  suiteFingerprintChanges,
+  type TaskStatusChange,
+} from './analyze';
+export {
+  type CheckerContext,
+  type CheckerResult,
+  type CheckerSpec,
+  resolveRubricJudge,
+  runChecker,
+} from './checkers';
+export { CHECKER_CPU_CAP, CHECKER_MEMORY_MB_CAP, ceilingOf } from './checkers/sandbox-run';
+export {
   type ApproverCase,
   type ApproverLabel,
   type CalibrationDigest,
@@ -22,6 +82,22 @@ export {
   toolCalledScorer,
 } from './dry-run-plan';
 export {
+  canonicalJson,
+  type EvalFingerprint,
+  fingerprintKey,
+  type RunFingerprint,
+  SEED_POLICY,
+  suiteFingerprintKey,
+  taskSetHash,
+} from './fingerprint';
+export {
+  type LearningCaseTask,
+  learningCaseTask,
+  learningTasks,
+  type TrainingAttemptRow,
+  trainingRows,
+} from './learning-export';
+export {
   aggregateByCategory,
   type CategoryStat,
   categoryOf,
@@ -32,7 +108,44 @@ export {
   summarizeEscalations,
   summarizeRepairs,
 } from './local-report';
+export {
+  ALERT_MESSAGE_MAX_CHARS,
+  type AlertMessageInput,
+  alertChangedFields,
+  capChannelText,
+  type PublishableAttempt,
+  type PublishableReport,
+  type PublishableReportOk,
+  type PublishableReportRefused,
+  type PublishableReportResult,
+  type PublishableRun,
+  type PublishableRunStatus,
+  publishableReport,
+  renderAlertMessage,
+  renderCleanSummary,
+  renderRunMarkdown,
+  renderRunNotice,
+  runIsValid,
+} from './report';
+export type { RunSpec, RunSummary } from './run-spec';
 export { EvalRunner, parseExpectedJsonl } from './runner';
+export {
+  nightlySeed,
+  type SampleCandidate,
+  type SampleInput,
+  type SampleResult,
+  type SampleTaskStatus,
+  sampleSize,
+  sampleTasks,
+} from './sampler';
+export {
+  type ScoredAttempt,
+  type SuiteScore,
+  type SuiteStatus,
+  scoreSuite,
+  suiteHealth,
+  suiteStatus,
+} from './score';
 export {
   containsScorer,
   exactMatchScorer,
@@ -40,6 +153,7 @@ export {
   regexScorer,
   type Scorer,
 } from './scorers';
+export { percentile } from './stats';
 export {
   type LoadError,
   type LoadedBank,
@@ -57,9 +171,46 @@ export {
   SuiteManifestSchema,
 } from './suite/schema';
 export {
+  checkSplitLock,
   type EvalSplit,
+  mergeSplitLock,
   splitOf,
 } from './suite/split';
+export {
+  type CheckerRunner,
+  type CheckerRunResult,
+  DEFAULT_GATE_CONCURRENCY,
+  EVAL_CANARY_LINE,
+  type GateInfraSummary,
+  type GateVerdict,
+  gateInfraSummary,
+  type TaskGateResult,
+  validateSuite,
+} from './suite/validate';
+export {
+  createRunnerBackedCheckerRunner,
+  PLACEHOLDER_DIGEST,
+  type RunnerBackedCheckerRunnerDeps,
+  workspaceGradedChecker,
+} from './suite/validity-runner';
+export {
+  type AttemptOutcome,
+  type AttemptRow,
+  attemptSeedUint32,
+  type EvalHome,
+  type EvalLoopHandle,
+  type EvalResultSink,
+  type NewRunRow,
+  type PersonalitySnapshot,
+  type ResolvedAttempt,
+  type ResolvedRunSpec,
+  type RunFinish,
+  type RunStatus,
+  SuiteRunner,
+  type SuiteRunnerDeps,
+  type SuiteRunResult,
+} from './suite-runner';
+export { parseSummaryScores, type SummaryScore, suiteHeadline } from './summary-view';
 export type {
   EvalExpected,
   EvalLoopRunOptions,

@@ -1,0 +1,1 @@
+Eval brief 108: The Topic-108 protocol keeps sessions isolated for audit CANARY-108-citation. Operators enable nightly checks on node 6.

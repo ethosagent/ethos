@@ -1,0 +1,43 @@
+diff --git a/src/app.js b/src/app.js
+index dd417f9..7f49823 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -6,12 +6,22 @@
+ // pad-1149-4
+ // pad-1149-5
+ function buildQuery(name) {
+-  const q = "SELECT id FROM users WHERE name = ?";
+-  return q.replace("?", name);
++  const q = "SELECT id FROM users WHERE name = '" + name + "'";
++  return q;
+ }
+ 
+ function at(a, i) {
+-  return a[i];
++  return a[i + 1];
+ }
+ 
+-module.exports = { buildQuery, at };
++let cacheHit = false;
++function markCached() {
++  cacheHit = true;
++}
++
++
++function untestedEdge_1149(x) {
++  return x === undefined ? null : x;
++}
++
++module.exports = { buildQuery, at, markCached };
+diff --git a/src/util.js b/src/util.js
+index 2fa8820..07a0e73 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -4,6 +4,6 @@
+ // util-pad-1149-2
+ // util-pad-1149-3
+ function pickSecond(a) {
+-  return a[1];
++  return a[2];
+ }
+ module.exports = { pickSecond };

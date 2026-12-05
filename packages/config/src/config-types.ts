@@ -26,7 +26,11 @@ import type {
 } from './builders/platforms';
 import type { PluginIsolationConfig, ToolLoadingMode } from './builders/tools';
 import type { WebhookHookConfig } from './builders/webhooks';
-import type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';
+import type {
+  EvalSuiteConfig,
+  EvolutionConfig,
+  LearningReplayConfig,
+} from './config-types-evolution';
 import type { DecisionsConfig } from './decisions';
 import type { ActiveContext, ToolSettingsMap } from './keys';
 import type { NotificationsConfig } from './notifications';
@@ -1148,6 +1152,8 @@ export interface EthosConfig {
   learningReplay?: LearningReplayConfig;
   /** Harness evolution (plan 05); keys documented on `EvolutionConfig`. */
   evolution?: EvolutionConfig;
+  /** Scheduled eval suite runs (plan 02 F2); keys documented on `EvalSuiteConfig`. */
+  evalSuite?: EvalSuiteConfig;
   /** Experience flywheel (plan experience-flywheel A6); keys documented on `ExperienceConfig`. */
   experience?: ExperienceConfig;
   /**
@@ -1514,4 +1520,9 @@ export interface EthosConfig {
 
 export type { ExperienceConfig } from './builders/experience';
 export type { GoalVerifierConfig } from './builders/goal-verifier';
-export type { EvolutionConfig, LearningReplayConfig } from './config-types-evolution';
+export type {
+  EvalAlertOrigin,
+  EvalSuiteConfig,
+  EvolutionConfig,
+  LearningReplayConfig,
+} from './config-types-evolution';

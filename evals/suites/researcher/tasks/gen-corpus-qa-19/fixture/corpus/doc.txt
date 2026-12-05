@@ -1,0 +1,1 @@
+Eval brief 55: The Topic-55 protocol keeps sessions isolated for audit CANARY-55-corpus-qa. Operators enable nightly checks on node 4.

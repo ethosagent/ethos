@@ -15,6 +15,7 @@ import { buildChannels, createChannelsCollector } from './builders/channels';
 import { buildBackgroundConfig, buildCronConfig } from './builders/cron-background';
 import { buildDesktop, DESKTOP_LINE } from './builders/desktop';
 import { buildWeeklyDigest } from './builders/digest';
+import { buildEvalSuiteConfig, collectEvalSuiteLine } from './builders/eval-suite';
 import { buildEvolutionConfig } from './builders/evolution';
 import { buildExecutionConfig, takeExecutionLine } from './builders/execution';
 import { buildExperienceConfig, experienceNotices } from './builders/experience';
@@ -1018,6 +1019,7 @@ export function parseConfigYaml(src: string): EthosConfig {
       kv[`learningReplay.${lrp[1]}`] = parseConfigScalar(lrp[2]);
       continue;
     }
+    if (collectEvalSuiteLine(line, kv)) continue;
     // evolution.<field>, evolution.heldout.<field>, experience.<field>: <value>
     const ev = line.match(/^(evolution|experience)\.(\w+(?:\.\w+)?):\s*(.+)$/);
     if (ev) {
@@ -1796,6 +1798,7 @@ export function parseConfigYaml(src: string): EthosConfig {
     channelDigest: buildChannelDigestConfig(kv),
     learningReplay: buildLearningReplayConfig(kv),
     evolution: buildEvolutionConfig(kv),
+    evalSuite: buildEvalSuiteConfig(kv),
     experience: buildExperienceConfig(kv),
     toolLoop: buildToolLoop(toolLoopKv),
     mcp: mcpResult.mcp,

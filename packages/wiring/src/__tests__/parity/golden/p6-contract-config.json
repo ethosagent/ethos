@@ -711,6 +711,187 @@
           ],
           "type": "string"
         },
+        "evalSuite": {
+          "additionalProperties": false,
+          "properties": {
+            "alert": {
+              "additionalProperties": false,
+              "properties": {
+                "onClean": {
+                  "type": "boolean"
+                },
+                "origin": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "botKey": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "chatId": {
+                          "type": "string"
+                        },
+                        "platform": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "platform",
+                        "chatId",
+                        "botKey"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "origin",
+                "onClean"
+              ],
+              "type": "object"
+            },
+            "maxConcurrency": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "nightly": {
+              "additionalProperties": false,
+              "properties": {
+                "budgetUsd": {
+                  "type": "number"
+                },
+                "cron": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "samplePerPersonality": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "enabled",
+                "cron",
+                "samplePerPersonality",
+                "budgetUsd"
+              ],
+              "type": "object"
+            },
+            "originError": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "public": {
+              "additionalProperties": false,
+              "properties": {
+                "swebenchVerified": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "budgetUsd": {
+                      "type": "number"
+                    },
+                    "cron": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "graderWorkers": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "registry": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "cron",
+                    "budgetUsd",
+                    "registry",
+                    "graderWorkers"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "swebenchVerified"
+              ],
+              "type": "object"
+            },
+            "suiteOptions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "suites": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "weekly": {
+              "additionalProperties": false,
+              "properties": {
+                "attempts": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "budgetUsd": {
+                  "type": "number"
+                },
+                "cron": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "enabled",
+                "cron",
+                "attempts",
+                "budgetUsd"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "suites",
+            "suiteOptions",
+            "maxConcurrency",
+            "nightly",
+            "weekly",
+            "public",
+            "alert",
+            "originError"
+          ],
+          "type": "object"
+        },
         "evolution": {
           "additionalProperties": false,
           "properties": {
@@ -3411,6 +3592,7 @@
         "nightlyPass",
         "evolution",
         "goalVerifier",
+        "evalSuite",
         "weeklyDigest",
         "modelCatalog",
         "logsRotation",
@@ -4454,6 +4636,253 @@
               "type": "null"
             }
           ]
+        },
+        "evalSuite": {
+          "additionalProperties": false,
+          "properties": {
+            "alert": {
+              "additionalProperties": false,
+              "properties": {
+                "onClean": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "origin": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "botKey": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "chatId": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "platform": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "platform",
+                        "chatId"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "maxConcurrency": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "nightly": {
+              "additionalProperties": false,
+              "properties": {
+                "budgetUsd": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "cron": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "enabled": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "samplePerPersonality": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "public": {
+              "additionalProperties": false,
+              "properties": {
+                "swebenchVerified": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "budgetUsd": {
+                      "anyOf": [
+                        {
+                          "exclusiveMinimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "cron": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "enabled": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "graderWorkers": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "registry": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "suites": {
+              "anyOf": [
+                {
+                  "items": {
+                    "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "weekly": {
+              "additionalProperties": false,
+              "properties": {
+                "attempts": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "budgetUsd": {
+                  "anyOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "cron": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "enabled": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
         },
         "evolution": {
           "additionalProperties": false,

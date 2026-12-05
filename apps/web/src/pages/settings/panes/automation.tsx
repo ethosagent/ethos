@@ -34,12 +34,18 @@ import { SettingRow } from '../components/setting-row';
 import { nextRowId } from '../lib/row-id';
 import type { ChannelToolsetRow, QuickCommandRow } from '../lib/rows';
 import { useSettingsPane } from '../pane-context';
+import { EvalSuiteSection } from './automation-eval-suite';
 import { EvolutionSection } from './automation-evolution';
 import { InitiativesSection } from './automation-initiatives';
 
 export function AutomationPane() {
-  const { quickCommandRows, setQuickCommandRows, channelToolsetRows, setChannelToolsetRows } =
-    useSettingsPane();
+  const {
+    config,
+    quickCommandRows,
+    setQuickCommandRows,
+    channelToolsetRows,
+    setChannelToolsetRows,
+  } = useSettingsPane();
 
   return (
     <>
@@ -58,6 +64,10 @@ export function AutomationPane() {
 
       <InitiativesSection />
       <EvolutionSection />
+      <EvalSuiteSection
+        suiteOptions={config?.evalSuite.suiteOptions ?? []}
+        originError={config?.evalSuite.originError ?? null}
+      />
     </>
   );
 }

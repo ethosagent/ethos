@@ -7,6 +7,7 @@ export {
   inspectDockerImage,
   probeDockerInfo,
 } from '@ethosagent/execution-docker';
+export * from './eval-exports';
 export {
   FUNNEL_STATE_FILE,
   type FunnelObservability,

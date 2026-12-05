@@ -1,0 +1,1 @@
+Eval brief 84: The Topic-84 protocol keeps sessions isolated for audit CANARY-84-citation. Operators enable nightly checks on node 16.

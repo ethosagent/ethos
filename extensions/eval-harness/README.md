@@ -2,6 +2,16 @@
 
 Score an `AgentLoop` against a labeled dataset using one of four scorers (exact, contains, regex, llm-judge), emitting Atropos records compatible with the batch-runner pipeline.
 
+## Eval suites
+
+The same package runs graded task suites: a bank of tasks with hidden, executable checkers, scored with pass@1, pass@k and confidence intervals, compared run to run, and alerted on when a nightly or weekly run regresses. A personality's score comes with an interval and a baseline, not a bare number.
+
+- **Main exports.** `EvalTaskSchema` and `SuiteManifestSchema` (`src/suite/schema.ts`), `loadSuite`, `validateSuite`, `splitOf`, `runChecker` (kinds `command`, `files`, `state`, `answer`, `tool`, `rubric`, `external`), `SuiteRunner` (`src/suite-runner.ts`), `scoreSuite` (`src/score.ts`), `analyzeRun`, `compareRuns` and `previewRegression` (`src/analyze.ts`), `learningTasks` (train-only export), `sampleTasks`, the fingerprint helpers. The pure statistics (`wilson`, `pairedDiff`, `passAtK`, `passHatK`) live in `src/stats.ts` and are not part of the barrel.
+- **Layer.** `extensions`. Imports `batch-runner` (pool), `sandbox-docker` (checker container), `core`, `types`, `safety-redact`, `safety-groundtruth`. It never imports `learning-inbox` (that package imports this one) and never touches SQLite: it writes through the structural `AnalysisStore` port, which wiring binds to [`eval-store`](../eval-store/README.md).
+- **Docs.** [Evaluate a personality](../../docs/content/using/how-to/evaluate-a-personality.md), [Eval task format](../../docs/content/using/reference/eval-task-format.md), [How eval scores are computed](../../docs/content/using/explanation/how-eval-scores-are-computed.md).
+
+The sections below describe the original dataset scorers (`EvalRunner`), which `ethos eval run` and `ethos eval local` still use.
+
 ## Why this exists
 
 Once a personality is wired up, the only honest question is "does it actually answer correctly". This package pairs prompts with expected outputs, runs them through the same `AgentLoop` the CLI uses, applies a scorer, and writes results to JSONL. Downstream `skill-evolver` reads that output to decide what to rewrite. Without this layer, evaluating a personality means eyeballing chat logs.

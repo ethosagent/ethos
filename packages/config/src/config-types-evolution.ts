@@ -83,3 +83,53 @@ export interface EvolutionConfig {
     maxCostRatio?: number;
   };
 }
+
+/**
+ * The eval suite's scheduled runs (plan 02 F2, "Config surfaces"). Operator
+ * settings, not identity. Every field is optional; the defaults are
+ * `EVAL_SUITE_DEFAULTS` and readers go through `resolveEvalSuite`. Config keys:
+ *   evalSuite.suites: engineer, researcher, reviewer
+ *   evalSuite.maxConcurrency: 16
+ *   evalSuite.nightly.enabled: false
+ *   evalSuite.nightly.cron: 0 2 * * *
+ *   evalSuite.nightly.samplePerPersonality: 40
+ *   evalSuite.nightly.budgetUsd: 3
+ *   evalSuite.weekly.enabled: false
+ *   evalSuite.weekly.cron: 0 2 * * 0
+ *   evalSuite.weekly.attempts: 2
+ *   evalSuite.weekly.budgetUsd: 40
+ *   evalSuite.public.swebenchVerified.enabled: false
+ *   evalSuite.public.swebenchVerified.cron: 0 4 1 * *
+ *   evalSuite.public.swebenchVerified.budgetUsd: 60
+ *   evalSuite.public.swebenchVerified.registry: ""
+ *   evalSuite.public.swebenchVerified.graderWorkers: 4
+ *   evalSuite.alert.origin.platform: telegram   (with chatId; absent → no channel)
+ *   evalSuite.alert.origin.chatId: -100123
+ *   evalSuite.alert.origin.botKey: ops          (optional)
+ *   evalSuite.alert.onClean: false
+ */
+export interface EvalSuiteConfig {
+  /** Suite ids the scheduled runs cover. */
+  suites?: string[];
+  /** Upper bound on a run's attempt concurrency (D15, D19). */
+  maxConcurrency?: number;
+  nightly?: { enabled?: boolean; cron?: string; samplePerPersonality?: number; budgetUsd?: number };
+  weekly?: { enabled?: boolean; cron?: string; attempts?: number; budgetUsd?: number };
+  public?: {
+    swebenchVerified?: {
+      enabled?: boolean;
+      cron?: string;
+      budgetUsd?: number;
+      registry?: string;
+      graderWorkers?: number;
+    };
+  };
+  alert?: { origin?: EvalAlertOrigin; onClean?: boolean };
+}
+
+/** Where eval alerts are delivered (F3). Both `platform` and `chatId` are required. */
+export interface EvalAlertOrigin {
+  platform: string;
+  chatId: string;
+  botKey?: string;
+}

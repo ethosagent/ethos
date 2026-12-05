@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { hostTimeZone } from '@ethosagent/config';
 import { LocalExecutionBackend } from '@ethosagent/execution-local';
 import { noopLogger } from '@ethosagent/logger';
 import { sanitize, wrapUntrusted } from '@ethosagent/safety-injection';
-import { redactString } from '@ethosagent/safety-redact';
 import type {
   ExecutionBackend,
   Logger,
@@ -22,6 +21,13 @@ import {
   progressPathFor,
 } from './progress';
 import { isOneShotSchedule, isValidSchedule, nextRunForSchedule } from './schedule';
+import {
+  PRECHECK_SKIP_EXIT_CODE,
+  resolveScriptFile,
+  runScriptFile,
+  type ScriptRef,
+  type ScriptRunOutcome,
+} from './script-run';
 
 export { type ActiveHoursWindow, isActiveAt, parseActiveHours } from './active-hours';
 export {
@@ -36,6 +42,15 @@ export {
   parseRunProgress,
   progressPathFor,
 } from './progress';
+export {
+  DEFAULT_SCRIPT_TIMEOUT_SECONDS,
+  MAX_SCRIPT_TIMEOUT_SECONDS,
+  PRECHECK_SKIP_EXIT_CODE,
+  type RunScriptFileOpts,
+  runScriptFile,
+  type ScriptRef,
+  type ScriptRunOutcome,
+} from './script-run';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -69,21 +84,6 @@ export interface JobOrigin {
    * `Gateway.notifyTracked`). Absent → the chat root.
    */
   threadId?: string;
-}
-
-/**
- * Reference to an operator-authored script under the scripts directory
- * (`<state dir>/scripts/`, `~/.ethos/scripts/` by default). `file` is relative to that directory —
- * absolute paths and `..` traversal are rejected at create AND run time.
- * The interpreter is fixed by extension (`.sh` → bash, `.py` → python3);
- * shebangs are deliberately not honored. The file must already exist at
- * create time — an agent cannot write-then-schedule its own script.
- */
-export interface ScriptRef {
-  /** Path relative to the scripts directory. Only .sh and .py are allowed. */
-  file: string;
-  /** Wall-clock limit in seconds. Default 60, max 600. */
-  timeoutSeconds?: number;
 }
 
 export interface CronJob {
@@ -222,6 +222,20 @@ export interface CronJobUpdate {
   activeHours?: string | null;
 }
 
+/**
+ * What a `source:'system'` handler returns. `output` is persisted as the run
+ * file. `delivery`, when present, is what the origin channel is sent instead
+ * of `output` (judged by `decideEscalation`; an empty string is silent), so a
+ * handler can keep a full report on disk and send a short message (plan 02
+ * F3, R23). Absent → `output` is both persisted and delivered, as before.
+ */
+export interface SystemTaskResult {
+  output: string;
+  delivery?: string;
+}
+
+export type SystemTaskHandler = (job: CronJob) => Promise<SystemTaskResult>;
+
 export interface CronRunResult {
   jobId: string;
   ranAt: string;
@@ -244,6 +258,17 @@ export interface CronRunResult {
    * The persisted run file keeps this full stream (`persistAndDeliver`).
    */
   transcript?: string;
+}
+
+/** Field-wise origin equality; `undefined` on both sides is equal. */
+function sameOrigin(a: JobOrigin | undefined, b: JobOrigin | undefined): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.platform === b.platform &&
+    a.chatId === b.chatId &&
+    a.botKey === b.botKey &&
+    a.threadId === b.threadId
+  );
 }
 
 export interface CronRunInfo {
@@ -339,7 +364,7 @@ export interface CronSchedulerConfig {
   /** Optional callback to deliver run output back to the originating channel. */
   deliver?: (job: CronJob, output: string) => Promise<void>;
   /** source:'system' jobs dispatch here by systemTask name instead of runJob. */
-  systemTasks?: Record<string, (job: CronJob) => Promise<{ output: string }>>;
+  systemTasks?: Record<string, SystemTaskHandler>;
   /** Directory holding operator-authored scripts referenced by `script`/
    *  `precheck` blocks. Required, for the same reason as `cronDir`: hosts
    *  pass `ethosScriptsDir()` from `@ethosagent/config`. */
@@ -390,167 +415,6 @@ export interface CronDecision {
   action: CronDecisionAction;
   /** The run output (delivered verbatim when action === 'escalate'). */
   output: string;
-}
-
-// ---------------------------------------------------------------------------
-// Script execution — zero-LLM `script:` jobs and `precheck` gates. All
-// execution flows through an ExecutionBackend (never raw child_process) so
-// the operator's sandbox posture applies to cron scripts too.
-// ---------------------------------------------------------------------------
-
-export const DEFAULT_SCRIPT_TIMEOUT_SECONDS = 60;
-export const MAX_SCRIPT_TIMEOUT_SECONDS = 600;
-/** A precheck exiting with this code skips the LLM turn entirely. */
-export const PRECHECK_SKIP_EXIT_CODE = 78;
-
-/** Interpreter fixed by extension — shebangs deliberately NOT honored. */
-const SCRIPT_INTERPRETERS: Record<string, string> = {
-  '.sh': 'bash',
-  '.py': 'python3',
-};
-
-export interface ScriptRunOutcome {
-  /** True when the script ran to completion (any exit code). False on
-   *  timeout, spawn failure, or a missing/invalid script file. */
-  ok: boolean;
-  exitCode: number | null;
-  /** Secret-redacted stdout. */
-  stdout: string;
-  /** Secret-redacted stderr. */
-  stderr: string;
-  /** Human-readable reason, set only when ok === false. */
-  failure?: string;
-}
-
-function shellQuote(p: string): string {
-  return `'${p.replace(/'/g, `'\\''`)}'`;
-}
-
-function errorCode(err: unknown): string | undefined {
-  if (err && typeof err === 'object' && 'code' in err) {
-    const code = (err as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return undefined;
-}
-
-/** Resolve a script ref against the scripts directory with hard guards:
- *  no absolute paths, no `..` traversal, interpreter fixed by extension. */
-function resolveScriptFile(
-  ref: ScriptRef,
-  scriptsDir: string,
-  label: string,
-): { absPath: string; interpreter: string } {
-  if (!ref.file) throw new Error(`${label}.file is required`);
-  if (ref.timeoutSeconds !== undefined) {
-    if (
-      !Number.isInteger(ref.timeoutSeconds) ||
-      ref.timeoutSeconds < 1 ||
-      ref.timeoutSeconds > MAX_SCRIPT_TIMEOUT_SECONDS
-    ) {
-      throw new Error(
-        `${label}.timeoutSeconds must be an integer between 1 and ${MAX_SCRIPT_TIMEOUT_SECONDS}`,
-      );
-    }
-  }
-  if (isAbsolute(ref.file)) {
-    throw new Error(`${label} path must be relative to the scripts directory: "${ref.file}"`);
-  }
-  const absPath = resolve(scriptsDir, ref.file);
-  const rel = relative(scriptsDir, absPath);
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-    throw new Error(`${label} path escapes the scripts directory: "${ref.file}"`);
-  }
-  const interpreter = SCRIPT_INTERPRETERS[extname(absPath)];
-  if (!interpreter) {
-    throw new Error(
-      `${label} "${ref.file}" has an unsupported extension — only .sh (bash) and .py (python3) scripts are allowed`,
-    );
-  }
-  return { absPath, interpreter };
-}
-
-export interface RunScriptFileOpts {
-  storage: Storage;
-  executionBackend: ExecutionBackend;
-  /** Directory the script ref resolves against. Required — hosts pass
-   *  `ethosScriptsDir()` from `@ethosagent/config`. */
-  scriptsDir: string;
-  /** Raw text piped to the script's stdin (e.g. a webhook request body). */
-  stdin?: string;
-  /** Label used in error messages: 'script' | 'precheck' | 'prefilter'. */
-  label?: string;
-}
-
-/**
- * Run an operator-authored script from the scripts directory through an
- * ExecutionBackend. Shared by cron `script:` jobs / `precheck` gates and the
- * webhook prefilter — same path guards, same fixed-interpreter rule, same
- * secret redaction. Never throws — outcomes (including timeout and missing
- * file) are returned for the caller to apply its own semantics.
- */
-export async function runScriptFile(
-  ref: ScriptRef,
-  opts: RunScriptFileOpts,
-): Promise<ScriptRunOutcome> {
-  const scriptsDir = opts.scriptsDir;
-  const label = opts.label ?? 'script';
-  let absPath: string;
-  let interpreter: string;
-  try {
-    ({ absPath, interpreter } = resolveScriptFile(ref, scriptsDir, label));
-  } catch (err) {
-    return {
-      ok: false,
-      exitCode: null,
-      stdout: '',
-      stderr: '',
-      failure: err instanceof Error ? err.message : String(err),
-    };
-  }
-  if (!(await opts.storage.exists(absPath))) {
-    return {
-      ok: false,
-      exitCode: null,
-      stdout: '',
-      stderr: '',
-      failure: `script "${ref.file}" not found in ${scriptsDir}`,
-    };
-  }
-
-  const timeoutSeconds = ref.timeoutSeconds ?? DEFAULT_SCRIPT_TIMEOUT_SECONDS;
-  let stdout = '';
-  let stderr = '';
-  let exitCode: number | null = null;
-  try {
-    const cmd = `${interpreter} ${shellQuote(absPath)}`;
-    for await (const chunk of opts.executionBackend.exec(cmd, {
-      timeoutMs: timeoutSeconds * 1000,
-      ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
-    })) {
-      if (chunk.stream === 'stdout') stdout += chunk.data;
-      else if (chunk.stream === 'stderr') stderr += chunk.data;
-      else if (chunk.stream === 'exit') exitCode = chunk.code;
-    }
-  } catch (err) {
-    const timedOut = errorCode(err) === 'EXEC_TIMEOUT';
-    return {
-      ok: false,
-      exitCode: null,
-      stdout: redactString(stdout),
-      stderr: redactString(stderr),
-      failure: timedOut
-        ? `script "${ref.file}" timed out after ${timeoutSeconds}s`
-        : `script "${ref.file}" failed: ${err instanceof Error ? err.message : String(err)}`,
-    };
-  }
-
-  return {
-    ok: true,
-    exitCode: exitCode ?? -1,
-    stdout: redactString(stdout),
-    stderr: redactString(stderr),
-  };
 }
 
 /** The local backend ignores its construction context entirely — this noop
@@ -621,7 +485,7 @@ export class CronScheduler {
   private readonly storage: Storage;
   private readonly logger: Logger;
   private readonly deliver?: (job: CronJob, output: string) => Promise<void>;
-  private readonly systemTasks: Record<string, (job: CronJob) => Promise<{ output: string }>>;
+  private readonly systemTasks: Record<string, SystemTaskHandler>;
   private readonly scriptsDir: string;
   private executionBackend: ExecutionBackend | null;
   private readonly onDecision?: (
@@ -842,6 +706,21 @@ export class CronScheduler {
         'At least one of name, schedule, prompt, script, precheck, or activeHours is required',
       );
     }
+    // Only `reconcileSystemJob` may change an origin. Pinned by "updateJob
+    // ignores an origin key" in __tests__/reconcile-system-job.test.ts.
+    const { origin: _origin, ...publicPatch } = patch as CronJobUpdate & { origin?: unknown };
+    return this.writeUpdate(id, publicPatch);
+  }
+
+  /**
+   * The body of `updateJob`, plus `origin` for `reconcileSystemJob` only: an
+   * object sets it, `null` clears it. One `withJobsLock` write, so a schedule
+   * and an origin change land together or not at all.
+   */
+  private async writeUpdate(
+    id: string,
+    patch: CronJobUpdate & { origin?: JobOrigin | null },
+  ): Promise<CronJob> {
     if (typeof patch.activeHours === 'string') assertActiveHours(patch.activeHours);
 
     // Path/extension/existence guards run before the lock — same rules as create.
@@ -921,6 +800,10 @@ export class CronScheduler {
       if (patch.activeHours !== undefined) {
         if (patch.activeHours === null) delete existing.activeHours;
         else existing.activeHours = patch.activeHours;
+      }
+      if (patch.origin !== undefined) {
+        if (patch.origin === null) delete existing.origin;
+        else existing.origin = patch.origin;
       }
 
       jobs[idx] = existing;
@@ -1081,6 +964,11 @@ export class CronScheduler {
     personalityId?: string;
     /** `false` removes the job. Defaults to true. */
     enabled?: boolean;
+    /**
+     * Where the job's output is delivered (plan 02 F3). An object sets it,
+     * `null` clears it, `undefined` leaves whatever the job has.
+     */
+    origin?: JobOrigin | null;
   }): Promise<{
     action: 'created' | 'patched' | 'removed' | 'unchanged' | 'conflict';
     job: CronJob | null;
@@ -1106,6 +994,7 @@ export class CronScheduler {
         source: 'system' as const,
         systemTask: params.systemTask,
         missedRunPolicy: 'skip' as const,
+        ...(params.origin ? { origin: params.origin } : {}),
       }),
     });
 
@@ -1115,13 +1004,18 @@ export class CronScheduler {
       await this.removeSystemJob(id);
       return create();
     }
-    const patch: CronJobUpdate = {};
+    const patch: CronJobUpdate & { origin?: JobOrigin | null } = {};
     if (existing.schedule !== params.schedule) patch.schedule = params.schedule;
     // `name` is mutable presentation data. Without this the display drifts from
     // config the moment a spec is renamed, and never converges.
     if (existing.name !== params.name) patch.name = params.name;
+    // `origin` is not on `CronJobUpdate` (no user-facing path changes where a
+    // job delivers); `writeUpdate` takes it beside the public fields.
+    if (params.origin !== undefined && !sameOrigin(existing.origin, params.origin ?? undefined)) {
+      patch.origin = params.origin;
+    }
     if (Object.keys(patch).length > 0) {
-      return { action: 'patched', job: await this.updateJob(id, patch) };
+      return { action: 'patched', job: await this.writeUpdate(id, patch) };
     }
     return { action: 'unchanged', job: existing };
   }
@@ -1595,9 +1489,12 @@ export class CronScheduler {
           `System task handler "${job.systemTask}" not registered for job "${job.id}"`,
         );
       }
-      const { output } = await handler(job);
+      const { output, delivery } = await handler(job);
       const ranAt = new Date().toISOString();
-      await this.persistAndDeliver(job, output, ranAt);
+      // R23: with `delivery`, the run file keeps `output` (the transcript slot)
+      // and only `delivery` is judged and sent.
+      if (delivery === undefined) await this.persistAndDeliver(job, output, ranAt);
+      else await this.persistAndDeliver(job, delivery, ranAt, undefined, output);
       return { jobId: job.id, ranAt, output, sessionKey: `cron:system:${job.id}` };
     }
 
@@ -1853,6 +1750,9 @@ export class CronScheduler {
   // Storage helpers
   // ---------------------------------------------------------------------------
 
+  /** Limitation: the parsed file is not validated, so a hand-edited
+   *  `source: 'system'` is trusted as is (see the bypass in
+   *  apps/ethos/src/lib/cron-deliver.ts). */
   private async readJobs(): Promise<CronJob[]> {
     const raw = await this.storage.read(this.jobsPath);
     if (!raw) return [];

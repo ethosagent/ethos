@@ -1,0 +1,1 @@
+Eval brief 137: The Topic-137 protocol keeps sessions isolated for audit CANARY-137-synthesis. Operators enable nightly checks on node 1.

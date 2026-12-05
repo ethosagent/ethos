@@ -33,6 +33,7 @@ import { rpc } from '../../rpc';
 import { CategoryRail } from './CategoryRail';
 import { buildConfigPatch, type SettingsRows } from './lib/build-config-patch';
 import type { ConfigUpdatePatch } from './lib/config-types';
+import { evalSuiteFormValues } from './lib/eval-suite-form';
 import { evolutionFormValues } from './lib/evolution-form';
 import { auxFormFromConfig, type FormShape } from './lib/form-shape';
 import { modelRegistryKeys } from './lib/model-registry';
@@ -231,6 +232,7 @@ export function SettingsShell() {
         nightlyPass: { ...configQuery.data.nightlyPass },
         evolution: evolutionFormValues(configQuery.data.evolution),
         goalVerifier: goalVerifierFormValues(configQuery.data.goalVerifier),
+        evalSuite: evalSuiteFormValues(configQuery.data.evalSuite),
         weeklyDigest: { ...configQuery.data.weeklyDigest },
         modelCatalog: {
           enabled: configQuery.data.modelCatalog.enabled,

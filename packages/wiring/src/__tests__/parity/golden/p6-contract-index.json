@@ -149,6 +149,16 @@
     "eval.output",
     "eval.start"
   ],
+  "evalSuite": [
+    "evalSuite.cancel",
+    "evalSuite.compare",
+    "evalSuite.getRun",
+    "evalSuite.list",
+    "evalSuite.progress",
+    "evalSuite.runState",
+    "evalSuite.start",
+    "evalSuite.trend"
+  ],
   "evolution": [
     "evolution.diff",
     "evolution.metrics",

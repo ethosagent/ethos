@@ -13,6 +13,7 @@ export * from './schema/catalog';
 export * from './schema/communications';
 export * from './schema/cron';
 export * from './schema/desktop';
+export * from './schema/eval-suite';
 export * from './schema/evolution';
 export * from './schema/experience';
 export * from './schema/goal-verifier';

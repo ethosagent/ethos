@@ -1,0 +1,1 @@
+Eval brief 209: The Topic-209 protocol keeps sessions isolated for audit CANARY-209-contradiction. Operators enable nightly checks on node 5.
