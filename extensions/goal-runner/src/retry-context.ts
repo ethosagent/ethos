@@ -1,4 +1,12 @@
-import type { AcceptanceSpec, CriterionResult, GoalAttempt, Verdict } from '@ethosagent/types';
+import type {
+  AcceptanceSpec,
+  CriterionResult,
+  Goal,
+  GoalAttempt,
+  GoalCheckLock,
+  GoalStore,
+  Verdict,
+} from '@ethosagent/types';
 
 /** A check the runner's sandbox ran and failed (verifier-first goals). */
 function isSandboxFailure(cr: CriterionResult): boolean {
@@ -132,4 +140,54 @@ export function isPlateau(attempts: GoalAttempt[], attemptN: number, verdict: Ve
     (a) =>
       a.verdict !== null && !usesSubstringFallback(a.verdict) && a.verdict.score >= verdict.score,
   );
+}
+
+/** No criteria is judged as an empty spec: the implicit goal check, fail-closed
+ *  (judge.ts IMPLICIT_GOAL_CHECK; __tests__/null-criteria.test.ts). */
+export function judgedSpec(goal: Goal): AcceptanceSpec {
+  return goal.acceptanceCriteria ?? { checks: [], rubric: [], threshold: 1 };
+}
+
+/** The locked criteria as the retry context lists them (descriptions only; the lock is the contract). */
+export function lockedAcceptance(lock: GoalCheckLock): AcceptanceSpec {
+  const { spec } = lock.payload;
+  return {
+    checks: spec.checks.map((c) => ({ id: c.id, description: c.description })),
+    rubric: spec.rubric.map((r) => ({ id: r.id, description: r.description, weight: r.weight })),
+    threshold: spec.threshold,
+  };
+}
+
+/**
+ * The retry context for a goal's next attempt, or null when it has no judged attempt yet. A goal with a lock
+ * (only when a verifier is wired) lists the locked criteria; any other goal lists its own acceptance spec.
+ * Read-only: it never writes goal status.
+ */
+export function retryContextFor(
+  store: Pick<GoalStore, 'get' | 'getAttempts'> & {
+    getLock?(goalId: string): GoalCheckLock | null;
+  },
+  hasVerifier: boolean,
+  goalId: string,
+): string | null {
+  const goal = store.get(goalId);
+  if (!goal) return null;
+
+  const lock = hasVerifier ? (store.getLock?.(goalId) ?? null) : null;
+  const spec = lock ? lockedAcceptance(lock) : judgedSpec(goal);
+
+  const attempts = store.getAttempts(goalId);
+  const lastAttempt = attempts[attempts.length - 1];
+  if (!lastAttempt?.verdict) return null;
+
+  const strategy = classifyFailure(attempts, lastAttempt.verdict);
+
+  return buildRetryContext({
+    goalText: goal.goalText,
+    spec,
+    attempts,
+    latestVerdict: lastAttempt.verdict,
+    strategy,
+    planMd: goal.planMd,
+  });
 }

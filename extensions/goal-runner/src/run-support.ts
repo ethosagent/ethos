@@ -1,0 +1,98 @@
+// Small pure helpers of the attempt loop: transient-error classification, the stop cause, the steer queue.
+//
+// Split out of index.ts to hold the source-size gate; the code is unchanged.
+import type { SteerSink } from '@ethosagent/types';
+
+/** Consecutive same-tool failures before the run is treated as a compounding
+ *  failure. Mirrors `compoundingErrorRule`'s default threshold in
+ *  packages/safety/watcher — this runner-level streak catches failure loops
+ *  the loop-level guards miss (e.g. a tool that keeps erroring cheaply). */
+export const COMPOUNDING_FAILURE_THRESHOLD = 3;
+
+/** A mid-run stop that must be recovered from (or fail the goal) instead of
+ *  letting the judge score truncated output as if the attempt finished clean.
+ *  `budget` / `watcher` come from structured `halt` AgentEvents; `failure-streak`
+ *  is the runner's own consecutive-tool-failure tracking on `tool_end`. */
+export interface StopCause {
+  kind: 'budget' | 'watcher' | 'failure-streak';
+  tool: string;
+  count: number;
+  reason: string;
+}
+
+/** Error codes/messages treated as transient: the attempt is retried in place
+ *  with backoff instead of terminally failing the goal. Covers rate limits
+ *  (429/rate_limit), provider overload (529/overloaded), timeouts (including
+ *  the loop's `streaming_timeout` code), and network-level failures. */
+export const TRANSIENT_ERROR_RE =
+  /rate[ _-]?limit|\b429\b|overloaded|timed?[ _-]?out|timeout|econnreset|etimedout|econnrefused|enotfound|fetch failed|socket hang up|network|\b(?:500|502|503|504|529)\b/i;
+
+/** Backoff schedule for transient-error retries — max 3 retries per attempt. */
+export const TRANSIENT_RETRY_DELAYS_MS = [2_000, 8_000, 20_000];
+
+/** Resolves once `signal` aborts (at once if it already has). */
+export function abortedPromise(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    signal.addEventListener('abort', () => resolve(), { once: true });
+  });
+}
+
+export function isTransientError(error: string, code: string): boolean {
+  // Aborts are deliberate; watcher terminations are safety decisions. Never retry.
+  if (code === 'aborted' || code.startsWith('watcher_')) return false;
+  return TRANSIENT_ERROR_RE.test(code) || TRANSIENT_ERROR_RE.test(error);
+}
+
+/** Minimal in-memory SteerSink — an array-backed FIFO queue. */
+export class ArraySteerSink implements SteerSink {
+  private queue: string[] = [];
+
+  push(text: string): boolean {
+    this.queue.push(text);
+    return true;
+  }
+
+  drain(): string[] {
+    return this.queue.splice(0, this.queue.length);
+  }
+
+  depth(): number {
+    return this.queue.length;
+  }
+}
+
+/** Journey marker (a `turn_text` event) shown when a mid-run stop is recovered from. */
+export function recoveryJourneyText(stop: StopCause, recoveryCount: number, max: number): string {
+  const what =
+    stop.kind === 'budget'
+      ? `hit a tool-call budget (${stop.reason})`
+      : `detected a loop on \`${stop.tool}\``;
+  return `↻ Recovering: ${what}, reflecting and trying a different approach (recovery ${recoveryCount}/${max})`;
+}
+
+/** The continuation message that asks the agent to change approach after a stop. */
+export function recoveryReflection(stop: StopCause, lastToolError: string): string {
+  const { kind, tool, count, reason } = stop;
+  const loopDesc =
+    kind === 'failure-streak'
+      ? `you called \`${tool}\` ${count} times and it kept failing with: ${lastToolError || 'repeated failures'}`
+      : reason;
+  return kind === 'budget'
+    ? `⚠ You hit a tool-call budget mid-run: ${reason}. The turn was stopped ` +
+        `before you finished. Work more efficiently: batch related work into fewer ` +
+        `calls, vary your tool calls instead of repeating them, and avoid re-doing ` +
+        `work you already completed. Continue toward the goal from where you left off.`
+    : `⚠ You are stuck in a loop: ${loopDesc}. STOP repeating that exact ` +
+        `call. Step back and reason explicitly: what is actually going wrong, and why? Then ` +
+        `take a genuinely DIFFERENT approach — a different tool, different parameters, or a ` +
+        `revised plan. If a sub-goal is impossible, work around it and continue toward the ` +
+        `overall goal. Do not give up.`;
+}
+
+/** The terminal error text when recovery attempts are used up. */
+export function recoveryExhaustedText(stop: StopCause, recoveryCount: number): string {
+  return stop.kind === 'budget'
+    ? `Stuck: couldn't recover after ${recoveryCount} recovery attempts — kept hitting tool-call budgets (${stop.reason})`
+    : `Stuck: couldn't recover after ${recoveryCount} recovery attempts — ${stop.tool} kept failing`;
+}

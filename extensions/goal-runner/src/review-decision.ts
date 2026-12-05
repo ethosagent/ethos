@@ -84,7 +84,7 @@ export function finishReview(
   const transitions = reviewTransitions(store);
   if (!transitions) return 'unsupported';
   const goal = store.get(goalId);
-  if (!goal || goal.status !== 'needs_review') return null;
+  if (goal?.status !== 'needs_review') return null;
   const attempts = store.getAttempts(goalId);
   const last = attempts.at(-1);
   const output = last?.outputMd ?? goal.outputPartial ?? '';
