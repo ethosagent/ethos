@@ -75,6 +75,7 @@ const sidebars: SidebarsConfig = {
             ]),
             'using/how-to/configure-local-serving',
             'using/how-to/qualify-a-local-model',
+            'using/how-to/evaluate-a-personality',
             'using/how-to/use-chatgpt-subscription-via-codex',
           ],
         },
@@ -263,6 +264,7 @@ const sidebars: SidebarsConfig = {
               '/maintenance',
               '/initiatives',
             ]),
+            'using/reference/eval-task-format',
             'using/reference/initiatives-config',
             'using/reference/initiatives-budget-and-delivery',
             splitDoc('using/reference/config-yaml', 'config.yaml reference', [
@@ -314,6 +316,7 @@ const sidebars: SidebarsConfig = {
               ['/evolution-and-gating'],
             ),
             'using/explanation/learning-inbox',
+            'using/explanation/how-eval-scores-are-computed',
             splitDoc(
               'using/explanation/memory-model',
               'Why MEMORY.md and USER.md, not a vector store?',

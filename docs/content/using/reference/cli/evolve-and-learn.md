@@ -3,7 +3,7 @@ title: "CLI: batch, eval, evolve, learning and plugin commands"
 description: "ethos batch, eval, evolve, learning, skills, keys and team commands."
 kind: reference
 audience: user
-updated: 2026-11-28
+updated: 2026-12-05
 ---
 
 ## Synopsis {#synopsis}
@@ -21,6 +21,56 @@ Synopsis: `ethos batch <tasks.jsonl> [--concurrency <n>] [--output <out>] [--che
 Score the agent's output against expected answers. Required: `--expected <file>` (JSONL keyed by `id`). Optional: `--scorer` (`exact` / `contains` / `regex` / `llm`, default `contains`), `--concurrency` (default `3`), `--output` (default `<input>.eval.jsonl`), `--evolve` to chain skill evolution after scoring, `--auto-approve` (with `--evolve`) to replay each evolved candidate inside the command so one that passes can promote under the [auto-promotion rules](../../explanation/learning-inbox.md#when-a-candidate-promotes-itself). Without `--auto-approve`, candidates wait in the learning inbox.
 
 Synopsis: `ethos eval run <tasks.jsonl> --expected <expected.jsonl> [--scorer <name>] [--concurrency <n>] [--output <out>] [--evolve [--auto-approve]]`
+
+## ethos eval suite, trend, compare and validate {#ethos-eval-suite}
+
+Run graded task suites against a [personality](../../../getting-started/glossary.md#personality) and read the results. Needs Docker for `run` and `validate --docker`. Scores are stored in `~/.ethos/evals/evals.db`. Task and suite files: [Eval task format](../eval-task-format.md). Walkthrough: [Evaluate a personality](../../how-to/evaluate-a-personality.md). Source: `apps/ethos/src/commands/eval-suite.ts` and `eval.ts`.
+
+Synopsis:
+
+```
+ethos eval suite list [--json]
+ethos eval suite run <suite…|all> [--split train|heldout|all] [--sample N] [--attempts K] [--budget USD] [--concurrency N] [--model ID] [--tier fast|deep] [--keep-homes] [--json]
+ethos eval trend <suite> [--last N] [--json]
+ethos eval compare <runA> <runB> [--json]
+ethos eval validate [<suite…|all>] [--write-lock] [--docker] [--json]
+```
+
+### Flags of `ethos eval suite run` {#ethos-eval-suite-run}
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `<suite…>` or `all` | suite ids | required | `all` means `evalSuite.suites`. Mixing `all` with names is an error. |
+| `--split` | `train`, `heldout` or `all` | `all` | Which tasks run. |
+| `--sample N` | integer ≥ 1 | every task | Draw N tasks per personality with a fixed seed (`ethos-eval-cli-v1`), so a repeat draws the same tasks. |
+| `--attempts K` | integer ≥ 1 | `1` | Attempts per task. pass@k needs at least 2. |
+| `--budget USD` | number > 0 | `evalSuite.nightly.budgetUsd` (`3`) | Run cap. Past it no new attempt starts and the run ends `budget_stopped`. |
+| `--concurrency N` | integer ≥ 1 | `min(4, evalSuite.maxConcurrency)` | Attempts in flight. Cut to `evalSuite.maxConcurrency`. |
+| `--model ID` | string | configured model | Model override for this run. |
+| `--tier fast\|deep` | enum | none | Force every task onto one tier. |
+| `--keep-homes` | flag | off | Keep the eval homes of train attempts. Held-out homes are always deleted. |
+| `--json` | flag | off | One JSON document on stdout. |
+
+The run uses trigger `cli`. It is scored and recorded, then compared with each suite's last valid weekly run. It never writes an alert row or posts to a channel.
+
+### Other commands {#ethos-eval-suite-others}
+
+| Command | Description |
+|---|---|
+| `suite list` | Suites from `evals/suites` and `~/.ethos/evals/suites`, with train and held-out counts and whether the personality is installed. |
+| `trend <suite> [--last N]` | The last N valid runs, newest first (default `10`): pass@1, 95% interval, flaky count, status, and a `*` where the fingerprint changed. Ends with the latest alert. |
+| `compare <runA> <runB>` | Per shared suite: both pass rates over shared tasks, the delta with its 95% interval, and the changed fingerprint fields. |
+| `validate` | Checks task files, lint rules and `evals/splits.lock.json`. `--write-lock` adds missing split entries. `--docker` runs each checker on the untouched fixture (must fail) and on the solution (must pass). |
+
+### Exit codes {#ethos-eval-suite-exit-codes}
+
+| Code | `suite run` | `validate` | `trend`, `compare`, `list` |
+|---|---|---|---|
+| `0` | Valid run, no would-be alert. | Everything passes. | Success. |
+| `1` | The run would raise an alert (a soft or hard regression against the weekly baseline). | The bank has errors. | Not used. |
+| `2` | Invalid run (over 5% infra errors, or under 80% of planned attempts), or a usage or config error. | A usage error, or `--docker` infra errors over 5% of graded tasks. | A usage error, or an unknown run id. |
+
+`ethos status` and the weekly digest carry one eval line for scheduled runs (nightly and weekly) only.
 
 ## ethos evolve {#ethos-evolve}
 

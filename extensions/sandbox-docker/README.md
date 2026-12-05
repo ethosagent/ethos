@@ -2,6 +2,12 @@
 
 Runs commands inside ephemeral Docker containers with capabilities dropped, network disabled by default, and memory capped — the isolation primitive used by tools that execute untrusted code.
 
+Eval suites use it twice: the agent's tools run through the Docker execution backend, and each task's hidden checker runs in a fresh `DockerSandbox.run` container with `--network none`, the workspace mounted read-only at `/workspace` and the checker folder read-only at `/checker`. `RunOptions` carries `mounts`, `workdir`, `cpu`, `signal` and `requireDigest` for that, and `buildRunArgs` assembles the `docker run` line.
+
+- **Main exports.** `DockerSandbox`, `buildRunArgs`, `ExecResult`, `RunOptions`, `SandboxMount`.
+- **Layer.** `extensions`; depends on `types` only.
+- **Docs.** [Evaluate a personality](../../docs/content/using/how-to/evaluate-a-personality.md) (Docker requirement), [Eval task format](../../docs/content/using/reference/eval-task-format.md).
+
 ## Why this exists
 
 Some tools (`bash`, code interpreters, build runners) need to execute arbitrary input. Running them on the host risks the agent damaging the developer's machine or exfiltrating data. `DockerSandbox` is the smallest possible wrapper around `docker run --rm` that gives those tools a contained execution environment without pulling in any orchestration framework.
