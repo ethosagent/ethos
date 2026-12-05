@@ -34,11 +34,6 @@ export {
 } from './builders/cron-background';
 export { DESKTOP_DEFAULTS, resolveDesktop } from './builders/desktop';
 export {
-  EVAL_SUITE_DEFAULTS,
-  type EvalSuiteSettings,
-  resolveEvalSuite,
-} from './builders/eval-suite';
-export {
   EVOLUTION_DEFAULTS,
   type EvolutionSettings,
   resolveEvolution,
@@ -50,13 +45,6 @@ export {
   experienceEnabledFor,
   resolveExperience,
 } from './builders/experience';
-export {
-  buildGoalVerifierConfig,
-  GOAL_VERIFIER_DEFAULTS,
-  type GoalVerifierConfig,
-  type GoalVerifierSettings,
-  resolveGoalVerifier,
-} from './builders/goal-verifier';
 export {
   LEARNING_REPLAY_DEFAULTS,
   type LearningReplaySettings,
@@ -283,6 +271,7 @@ export {
   type TelemetryOtlpExportConfig,
   type WebConfig,
 } from './section-types';
+export * from './settings-exports';
 export {
   isVoiceChannelPlatform,
   VOICE_CHANNEL_PLATFORMS,
