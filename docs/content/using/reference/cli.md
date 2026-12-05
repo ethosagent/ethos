@@ -80,7 +80,7 @@ Errors land on stderr formatted by `formatError(toEthosError(err))` and are appe
 | <a id="ethos-node"></a>[ethos node](cli/gateway-and-serve.md#ethos-node) | [CLI: gateway, listen, cron, serve and status commands](cli/gateway-and-serve.md) |
 | <a id="ethos-batch"></a>[ethos batch](cli/evolve-and-learn.md#ethos-batch) | [CLI: batch, eval, evolve, learning and plugin commands](cli/evolve-and-learn.md) |
 | <a id="ethos-eval"></a>[ethos eval](cli/evolve-and-learn.md#ethos-eval) | [CLI: batch, eval, evolve, learning and plugin commands](cli/evolve-and-learn.md) |
-| <a id="ethos-eval-suite"></a>[ethos eval suite](cli/evolve-and-learn.md#ethos-eval-suite) | [CLI: batch, eval, evolve, learning and plugin commands](cli/evolve-and-learn.md) |
+| <a id="ethos-eval-suite"></a>[ethos eval suite](cli/eval.md#ethos-eval-suite) | [CLI: eval suite commands](cli/eval.md) |
 | <a id="ethos-evolve"></a>[ethos evolve](cli/evolve-and-learn.md#ethos-evolve) | [CLI: batch, eval, evolve, learning and plugin commands](cli/evolve-and-learn.md) |
 | <a id="ethos-evolve-subcommands"></a>[Subcommands](cli/evolve-and-learn.md#ethos-evolve-subcommands) | [CLI: batch, eval, evolve, learning and plugin commands](cli/evolve-and-learn.md) |
 | <a id="ethos-evolve-legacy-flags"></a>[Legacy flags](cli/evolve-and-learn.md#ethos-evolve-legacy-flags) | [CLI: batch, eval, evolve, learning and plugin commands](cli/evolve-and-learn.md) |

@@ -257,6 +257,7 @@ const sidebars: SidebarsConfig = {
               '/setup-and-chat',
               '/gateway-and-serve',
               '/evolve-and-learn',
+              '/eval',
               '/skills-history',
               '/harness',
               '/operations',

@@ -51,7 +51,7 @@ Running engineer (split all, 1 attempt, budget $1)
   10/10 attempts
 ```
 
-Then the run report prints. `--sample N` draws N tasks per personality with a fixed seed, so a repeat run draws the same tasks. The full flag list is in the [CLI reference](../reference/cli/evolve-and-learn.md#ethos-eval-suite).
+Then the run report prints. `--sample N` draws N tasks per personality with a fixed seed, so a repeat run draws the same tasks. The full flag list is in the [CLI reference](../reference/cli/eval.md#ethos-eval-suite).
 
 Use `all` to run every suite in `evalSuite.suites`.
 
@@ -59,7 +59,7 @@ Use `all` to run every suite in `evalSuite.suites`.
 
 Open Lab, then Eval, then the Suites tab. Pick a suite and select Run suite. A dialog shows split, attempts, sample, concurrency and the budget ("This run can spend up to $X"). Select Start run. A progress panel shows attempts and spend, with Cancel run. A cancelled run is recorded as `failed` and shown as cancelled.
 
-Web runs use trigger `api`. They are scored and compared with the weekly baseline but never raise an alert.
+Web runs use trigger `api`. They are scored and compared with the weekly baseline but never raise an alert (trigger gate: `analyzeRun`, `extensions/eval-harness/src/analyze.ts`; pinned by `analyze.test.ts`, "an ad hoc cli run writes no alert").
 
 ### 4. Read the trend, alerts and Compare
 
@@ -99,7 +99,7 @@ Open Settings, then Automation, then Eval suite.
 4. Under Alert destination, pick the platform and chat that receive alerts. Alert bot is optional.
 5. Save the page.
 
-The keys and defaults are in the [`evalSuite.*` reference](../reference/config-yaml/learning.md#eval-suite). A serving process (`ethos serve`, `ethos gateway start`, `ethos boot`) creates the `eval-nightly` and `eval-weekly` cron jobs. Only nightly and weekly runs raise alerts. `ethos status` and the weekly digest carry one eval line for scheduled runs.
+The keys and defaults are in the [`evalSuite.*` reference](../reference/config-yaml/learning.md#eval-suite). A serving process (`ethos serve`, `ethos gateway start`, `ethos boot`) creates the `eval-nightly` and `eval-weekly` cron jobs. Only nightly and weekly runs raise alerts. The nightly job skips the day the weekly run fires, when the weekly cron's day-of-week field is a single number (`nightlyYieldsToWeekly`, `packages/wiring/src/eval-schedule.ts`). `ethos status` and the weekly digest carry one eval line for scheduled runs.
 
 ### 6. Add a task
 
@@ -117,13 +117,11 @@ Add `--write-lock` to record the new task's split in `evals/splits.lock.json`, a
 
 ## Budgets
 
-Three caps apply. A task's `budget.maxCostUsd` aborts one attempt (outcome `budget_exceeded`). A run's `--budget` stops new attempts, and the run ends `budget_stopped`. The personality's own `budgetCapUsd` still applies inside the loop. A `budget_stopped` run counts only if at least 80% of its planned attempts ran.
+Three caps bound spend: per attempt, per run and per personality. See [Budgets and coverage](../explanation/how-eval-scores-are-computed.md#budgets-and-coverage).
 
 ## Train and held-out
 
-Each task's split comes from a hash of its id: about 30% are held-out, the rest train (`splitOf`, `extensions/eval-harness/src/suite/split.ts`). `evals/splits.lock.json` freezes the result, and `checkSplitLock` fails on any hand edit. Held-out scores are reported next to train scores, never merged away.
-
-Held-out tasks never reach learning. `learningTasks` (`extensions/eval-harness/src/learning-export.ts`) keeps only `train` tasks, and `packages/wiring/src/__tests__/heldout-never-reaches-learning.test.ts` pins that no frozen replay case names a held-out id. `--keep-homes` keeps train homes only. Held-out homes are always deleted.
+About 30% of tasks are held-out and never reach learning. See [Held-out, and why it exists](../explanation/how-eval-scores-are-computed.md#held-out).
 
 ## Verify
 
@@ -141,7 +139,7 @@ Held-out tasks never reach learning. `learningTasks` (`extensions/eval-harness/s
 | The web run says a run is already in progress | One web-started run at a time, per web-api process. | Wait for it or select Cancel run. |
 | A web run stays `running` after a restart | A web-api restart loses the in-memory run; its `eval_runs` row stays `running` (`apps/web-api/src/services/eval-suite.service.ts`). | Start a new run. The old row is not cleaned up. |
 | SWE-bench Verified never runs on schedule | `evalSuite.public.swebenchVerified.*` is saved but no scheduled job reads it yet. | None yet. |
-| No alert after a drop | Only nightly and weekly runs raise alerts, and only against a valid weekly baseline. `ethos eval suite run` and web runs never write an alert. | Enable the schedules and let one weekly run finish to create the baseline. |
+| No alert after a drop | Only nightly and weekly runs raise alerts, and only against a valid weekly baseline. `ethos eval suite run` and web runs never write an alert (`analyzeRun` returns before the comparison for triggers other than nightly and weekly). | Enable the schedules and let one weekly run finish to create the baseline. |
 
 ## See also
 

@@ -44,7 +44,7 @@ With two or more attempts per task, attempts of one task are not independent: a 
 
 Comparing two runs by laying their intervals side by side throws away the best information: both runs saw the same tasks. The comparison instead takes each shared task's rate in run B minus its rate in run A, averages those differences, and bootstraps that average (`pairedDiff`, `stats.ts`). Task difficulty cancels out, so the paired interval is far tighter than two independent ones.
 
-Worked case: 100 tasks shared by both runs, 80% before and 76% now. The delta is −4.0 points with a 95% interval of −8.0 to −1.0. Both bounds are below zero, so the drop is unlikely to be noise. `ethos eval compare` and the Compare control in Lab print exactly this, plus the fingerprint fields that changed.
+Worked case (illustrative numbers): 100 tasks shared by both runs, 80% before and 76% now. The delta is −4.0 points with a 95% interval of −8.0 to −1.0. Both bounds are below zero, so the drop is unlikely to be noise. `ethos eval compare` and the Compare control in Lab print exactly this, plus the fingerprint fields that changed.
 
 ### Flaky, saturated and retired tasks
 
@@ -68,25 +68,27 @@ A regression alert compares a nightly or weekly run with the last valid weekly r
 | soft | The paired 95% interval's upper bound is below 0 **and** the delta is −3 points or worse. |
 | hard | The delta is −10 points or worse, whatever the interval. |
 
-The worked case above (−4.0, interval −8.0 to −1.0) is a soft alert. A −2 point delta with the same interval is not: the drop is real but small. Float slack of 1e-9 keeps a delta of exactly −3 points counting.
+The illustrative case above (−4.0, interval −8.0 to −1.0) is a soft alert. A −2 point delta with the same interval is not: the drop is real but small. Float slack of 1e-9 keeps a delta of exactly −3 points counting.
 
-Only `nightly` and `weekly` triggers raise alerts. A run from `ethos eval suite run` (trigger `cli`) or the web Run suite button (trigger `api`) is scored, and the CLI prints whether it would alert, but neither writes an alert row or posts to a channel. An ad hoc run with a different `--model` would otherwise page you for a change you asked for. Without a valid weekly baseline there is nothing to compare, so the first weekly run never alerts.
+Only `nightly` and `weekly` triggers raise alerts. A run from `ethos eval suite run` (trigger `cli`) or the web Run suite button (trigger `api`) is scored, and the CLI prints whether it would alert, but neither writes an alert row or posts to a channel (`analyzeRun` returns before the comparison for them, `extensions/eval-harness/src/analyze.ts`; pinned by `analyze.test.ts`, "an ad hoc cli run writes no alert"). An ad hoc run with a different `--model` would otherwise page you for a change you asked for. Without a valid weekly baseline there is nothing to compare, so the first weekly run never alerts.
 
 An alert names the categories that fell the most (up to 3) and the fingerprint fields that changed, so "model changed" and "nothing changed" read differently.
 
-### Infra errors and coverage
+### Infra errors and coverage {#budgets-and-coverage}
 
 An `infra_error` means the host failed: Docker, an image pull, a crashed checker, or a rubric checker with no judge. It is retried up to 2 times, after 5 s and 30 s. If it still fails, it is excluded from the score and always counted and shown.
 
-A suite is invalid when more than 5% of its attempts are `infra_error`, when it has no attempt, or when fewer than 80% of its planned attempts ran (`suiteStatus`, `score.ts`). An invalid suite is skipped by trend, status updates and alerts. A run that stops on its budget with under 80% coverage is invalid for the same reason. Coverage keeps a cheap, half-finished run from posing as a score.
+A suite is invalid when its run `failed` (a cancelled web run is recorded as `failed`), when more than 5% of its attempts are `infra_error`, when it has no attempt, or when fewer than 80% of its planned attempts ran (`suiteStatus`, `score.ts`). An invalid suite is skipped by trend, status updates and alerts. A run that stops on its budget with under 80% coverage is invalid for the same reason. Coverage keeps a cheap, half-finished run from posing as a score.
+
+Three caps bound spend. A task's `budget.maxCostUsd` aborts one attempt with outcome `budget_exceeded`. A run's `--budget` stops new attempts and the run ends `budget_stopped`. The personality's own `budgetCapUsd` still applies inside the loop.
 
 ### The fingerprint
 
 Each suite in a run records a fingerprint (`EvalFingerprint`, `fingerprint.ts`): Ethos version, git sha, provider, model, tier override, personality id and hash, toolset hash, suite version, a hash of the task set, image digests, temperature and seed policy. Its sha256 over canonical JSON is the fingerprint key. When two runs have different keys, `changed` lists the fields that differ. This is what lets a trend say "dropped from 78% to 74% after the model switch" instead of leaving you to guess.
 
-### Held-out, and why it exists
+### Held-out, and why it exists {#held-out}
 
-About 30% of tasks are held-out, chosen by a hash of the task id. A personality that learns from its own evals can learn the answers. So learning reads train tasks only (`learningTasks`, `learning-export.ts`), eval attempts run in isolated homes whose sessions never enter the operator's session store, and held-out scores are reported separately from train. A held-out score that sits well below the train score is the signal that something overfit.
+About 30% of tasks are held-out: `splitOf` (`extensions/eval-harness/src/suite/split.ts`) hashes the task id, and `evals/splits.lock.json` freezes the result, with `checkSplitLock` failing on a hand edit. A personality that learns from its own evals can learn the answers. So learning reads train tasks only (`learningTasks`, `learning-export.ts`), eval attempts run in isolated homes, and `heldout-never-reaches-learning.test.ts` (`packages/wiring/src/__tests__`) pins that a held-out attempt leaves the operator's `sessions.db` untouched and that no frozen replay case names a held-out id, and held-out scores are reported separately from train. `--keep-homes` keeps train homes only: `prepareHome` in `packages/wiring/src/eval-run.ts` disposes held-out homes, pinned by `run-eval-suite.test.ts` ("keeps train homes and deletes held-out homes"). A held-out score that sits well below the train score is the signal that something overfit.
 
 ## Trade-offs
 
@@ -99,5 +101,5 @@ About 30% of tasks are held-out, chosen by a hash of the task id. A personality 
 
 - [Evaluate a personality](../how-to/evaluate-a-personality.md)
 - [Eval task format](../reference/eval-task-format.md)
-- [CLI: eval suite commands](../reference/cli/evolve-and-learn.md#ethos-eval-suite)
+- [CLI: eval suite commands](../reference/cli/eval.md#ethos-eval-suite)
 - [Why does a learned change need a replay before it goes live?](learning-inbox.md)
