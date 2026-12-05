@@ -1,4 +1,4 @@
-import { type CreateAgentLoopResult, GOAL_CHECKS_CARD_PREFIX } from '@ethosagent/wiring';
+import { type CreateAgentLoopResult, parseGoalCardId } from '@ethosagent/wiring';
 import type { GoalCardReview } from '../commands/gateway-approval';
 
 // Finds a loop's composed goal verification again (`CreateAgentLoopResult.goals`, built by wiring's
@@ -76,8 +76,7 @@ export function routeGoalCardReview(host: GoalHostLoops): GoalCardReview {
   return {
     async decideApproval(event) {
       const received = host.bots.find((b) => b.botKey === event.botKey);
-      const goalId =
-        (event.approvalId ?? '').slice(GOAL_CHECKS_CARD_PREFIX.length).split(':')[0] ?? '';
+      const goalId = parseGoalCardId(event.approvalId ?? '')?.goalId ?? '';
       const personalityId = [received?.loop, host.systemLoop]
         .map((l) => (l ? goalGoalsForLoop(l)?.store.get(goalId)?.personalityId : undefined))
         .find((p) => p !== undefined);

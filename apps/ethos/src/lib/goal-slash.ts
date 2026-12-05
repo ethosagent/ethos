@@ -297,8 +297,9 @@ export async function runGoalSlash(arg: string, deps: GoalSlashDeps): Promise<vo
     return;
   }
   // `--quick`: skip verification for this goal (`CreateGoalInput.verify: false`).
-  const quick = /^--quick(?:\s+|$)/.test(arg);
-  const text = quick ? arg.replace(/^--quick(?:\s+|$)/, '').trim() : arg;
+  const stripped = arg.replace(/^--quick(?:\s+|$)/, '');
+  const quick = stripped !== arg;
+  const text = quick ? stripped.trim() : arg;
   if (!text) {
     out(`${c.yellow}Usage: /goal --quick <description>${c.reset}\n`);
     return;

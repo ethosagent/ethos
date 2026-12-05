@@ -12,9 +12,9 @@ import {
   approvalWarnings,
   canonicalJson,
   checkStrength,
+  classifyTier,
   describeCheck,
   type EvidencePruneResult,
-  evaluateApproval,
   type ReviewErrorCode,
   ReviewServiceError,
   type ReviewView,
@@ -260,7 +260,7 @@ export class GoalReviewWebService {
       alreadyPassing: this.deps.alreadyPassing?.(id) ?? [],
     });
     const strengths = Object.fromEntries(draft.spec.checks.map((c) => [c.id, checkStrength(c)]));
-    const tier = lock?.tier ?? evaluateApproval(draft, 'never').tier;
+    const tier = lock?.tier ?? classifyTier(draft.spec);
     return { draft, lock, tier, strengths, warnings, facts, t2Triggers: [...T2_TRIGGERS] };
   }
 

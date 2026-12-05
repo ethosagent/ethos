@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { GoalMetricsStrip } from '../components/goals/MetricsStrip';
 import { VerificationBadge } from '../components/goals/VerificationBadge';
 import { useGoalsList } from '../features/goals/api/queries';
+import { PARKED_STATUS_CONFIG, TERMINAL_STATUSES } from '../features/goals/lib/status';
 import { filterGoalsByPersonality } from '../lib/workspaceScope';
 
 const STATUS_CONFIG: Record<string, { color: string; label: string; icon: string }> = {
@@ -28,11 +29,8 @@ const STATUS_CONFIG: Record<string, { color: string; label: string; icon: string
     icon: '✗',
   },
   exhausted: { color: 'var(--warning)', label: 'Exhausted', icon: '✗' },
-  awaiting_approval: { color: 'var(--warning)', label: 'Awaiting approval', icon: '!' },
-  needs_review: { color: 'var(--warning)', label: 'Needs review', icon: '!' },
+  ...PARKED_STATUS_CONFIG,
 };
-
-const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'interrupted', 'exhausted']);
 
 const ACTIVE_STATUSES = new Set([
   'planning',

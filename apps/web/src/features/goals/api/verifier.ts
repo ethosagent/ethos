@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App as AntApp } from 'antd';
 import { rpc } from '../../../rpc';
 import { goalsKeys } from './keys';
+import { surfaceError } from './mutations';
 
 /** The drafted checks of a goal, their tier, strengths and up-front warnings. */
 export function useGoalChecks(id: string, enabled: boolean) {
@@ -22,12 +23,7 @@ function useChecksMutation<V, R>(title: string, run: (v: V) => Promise<R>) {
     mutationFn: run,
     // A refused approval (409 stale, 403, 422) leaves the card as is; refetch so the person sees the newer draft.
     onSettled: () => void queryClient.invalidateQueries({ queryKey: goalsKeys.all() }),
-    onError: (err) =>
-      notification.error({
-        message: title,
-        description: err instanceof Error ? err.message : String(err),
-        placement: 'topRight',
-      }),
+    onError: (err) => surfaceError(notification, title, err),
   });
 }
 
@@ -92,11 +88,6 @@ export function usePruneEvidence() {
     onSuccess: (_out, v) => {
       if (!v.dryRun) void queryClient.invalidateQueries({ queryKey: goalsKeys.all() });
     },
-    onError: (err) =>
-      notification.error({
-        message: 'Prune failed',
-        description: err instanceof Error ? err.message : String(err),
-        placement: 'topRight',
-      }),
+    onError: (err) => surfaceError(notification, 'Prune failed', err),
   });
 }

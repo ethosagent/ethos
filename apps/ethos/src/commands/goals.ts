@@ -122,11 +122,15 @@ async function runReview(
   const goal = await d.review.decideReview({ goalId, kind: word, note, actor: 'cli', via: 'cli' });
   d.out(
     json
-      ? JSON.stringify({ ok: true, goal: { id: goal.id, status: goal.status } })
+      ? goalJson(goal)
       : [reviewOutcome(goal, word), word === 'retry' ? hostNote(d) : ''].filter(Boolean).join('\n'),
   );
   return 0;
 }
+
+/** The `--json` body of a decision that returns the goal. */
+const goalJson = (g: { id: string; status: string }): string =>
+  JSON.stringify({ ok: true, goal: { id: g.id, status: g.status } });
 
 /** `reopen <id> --reason <text>`: a completed goal was not done (once per goal; a refusal is exit 2). */
 async function runReopen(
@@ -143,7 +147,7 @@ async function runReopen(
   const goal = await d.review.reopen({ goalId, reason, actor: 'cli', via: 'cli' });
   d.out(
     json
-      ? JSON.stringify({ ok: true, goal: { id: goal.id, status: goal.status } })
+      ? goalJson(goal)
       : `Reopen recorded for goal ${goal.id}: it stays ${goal.status} and counts as not done.`,
   );
   return 0;
@@ -318,17 +322,17 @@ export async function runGoalsCommand(
       d.out(json ? JSON.stringify({ ok: true, lock }) : [lockedLine(lock), hostNote(d)].join('\n'));
       return 0;
     }
+    const unverified = rest.includes('--unverified');
     const goal = await d.review.rejectDraft({
       goalId,
       reason: flagValue(rest, '--reason') ?? '',
-      runUnverified: rest.includes('--unverified'),
+      runUnverified: unverified,
       actor: 'cli',
       via: 'cli',
     });
-    const unverified = rest.includes('--unverified');
     d.out(
       json
-        ? JSON.stringify({ ok: true, goal: { id: goal.id, status: goal.status } })
+        ? goalJson(goal)
         : `Checks rejected. Goal ${goal.id} is ${goal.status}.${unverified ? `\n${hostNote(d)}` : ''}`,
     );
     return 0;

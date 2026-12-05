@@ -23,6 +23,7 @@ import {
   hardlineReason,
   markHostApprovalGate,
   notPermittedRefusal,
+  parseGoalCardId,
   platformOfAdapterId,
   type SmartApproverDecisionSite,
 } from '@ethosagent/wiring';
@@ -75,8 +76,7 @@ export interface GoalCardReview {
 }
 
 /** Card title, read in the adapter's "`<name>` wants to run." template: a command, as in the CLI. */
-const goalIdOf = (approvalId: string): string =>
-  approvalId.slice(GOAL_CHECKS_CARD_PREFIX.length).split(':')[0] ?? '';
+const goalIdOf = (approvalId: string): string => parseGoalCardId(approvalId)?.goalId ?? '';
 const goalCardToolName = (goalId: string): string => `lock checks ${goalId}`;
 
 /**

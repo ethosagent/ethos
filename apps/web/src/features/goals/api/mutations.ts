@@ -3,7 +3,7 @@ import { App as AntApp } from 'antd';
 import { rpc } from '../../../rpc';
 import { goalsKeys } from './keys';
 
-function surfaceError(
+export function surfaceError(
   notification: ReturnType<typeof AntApp.useApp>['notification'],
   title: string,
   err: unknown,

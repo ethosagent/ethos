@@ -57,6 +57,7 @@ export {
   GOAL_CHECKS_CARD_PREFIX,
   GoalReviewService,
   goalChecksCardId,
+  parseGoalCardId,
   ReviewServiceError,
 } from './review-service';
 export type {

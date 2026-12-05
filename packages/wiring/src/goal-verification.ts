@@ -155,12 +155,7 @@ export interface PanelWarning {
   message: string;
 }
 
-const TERMINAL: ReadonlySet<GoalStatus> = new Set([
-  'completed',
-  'exhausted',
-  'failed',
-  'cancelled',
-]);
+/** Every status a goal can still leave, in the order `lockedLiveGoal` prefers (running work before parked). */
 const NON_TERMINAL: readonly GoalStatus[] = [
   'planning',
   'running',
@@ -170,18 +165,22 @@ const NON_TERMINAL: readonly GoalStatus[] = [
   'interrupted',
   'awaiting_approval',
   'needs_review',
-].filter((s): s is GoalStatus => !TERMINAL.has(s as GoalStatus));
+];
 
 const LOCK_BUILD_MS = 5 * 60_000;
 const NO_DISK_CAP =
   'No disk cap: this docker daemon cannot enforce --storage-opt size, so a check can fill the container layer until its timeout.';
 
-/** A goal still alive that already has a lock: it must keep verifying whatever the mode says. */
+/**
+ * A goal still alive that already has a lock: it must keep verifying whatever the mode says. One store query
+ * (`listLockedGoalIds`), then the first by `NON_TERMINAL` status order (ties keep approval order).
+ */
 function lockedLiveGoal(store: ReviewGoalStore): Goal | undefined {
-  for (const status of NON_TERMINAL) {
-    for (const g of store.list({ status })) if (store.getLock(g.id)) return g;
-  }
-  return undefined;
+  const live = store
+    .listLockedGoalIds({ nonTerminalOnly: true })
+    .flatMap((id) => store.get(id) ?? []);
+  const rank = (g: Goal) => NON_TERMINAL.indexOf(g.status);
+  return live.sort((x, y) => rank(x) - rank(y))[0];
 }
 
 /** A sandbox for a deployment with no usable image: nothing can run, and `isAvailable` says so (checks go to review). */

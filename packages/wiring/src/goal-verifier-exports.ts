@@ -17,6 +17,7 @@ export {
   evaluateApproval,
   GOAL_CHECKS_CARD_PREFIX,
   goalChecksCardId,
+  parseGoalCardId,
   ReviewServiceError,
   readReview,
   sha256Hex,

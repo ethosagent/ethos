@@ -479,7 +479,7 @@ export class GoalReviewService {
   async decideApproval(
     event: ApprovalDecisionEvent & { platform: string },
   ): Promise<{ ok: true } | { ok: false; reason: string }> {
-    const parsed = parseCardId(event.approvalId);
+    const parsed = parseGoalCardId(event.approvalId);
     if (!parsed) return { ok: false, reason: 'not a goal-checks approval id' };
     try {
       const draft = this.latestDraft(parsed.goalId);
@@ -592,7 +592,8 @@ export function goalChecksCardId(goalId: string, draft: GoalCheckDraft): string 
   return `${CARD_PREFIX}${goalId}:${draft.rev}:${draft.draftSha256.slice(0, SHA_PREFIX_LEN)}`;
 }
 
-function parseCardId(id: string): { goalId: string; rev: number; sha12: string } | null {
+/** The inverse of `goalChecksCardId`; null for anything that is not a well-formed goal-checks card id. */
+export function parseGoalCardId(id: string): { goalId: string; rev: number; sha12: string } | null {
   if (!id.startsWith(CARD_PREFIX)) return null;
   const parts = id.slice(CARD_PREFIX.length).split(':');
   if (parts.length !== 3) return null;

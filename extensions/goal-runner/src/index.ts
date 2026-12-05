@@ -529,9 +529,9 @@ export class GoalRunner {
     }
     // A retry a person recorded on a `needs_review` goal is started here too (same single start, same owner filter).
     for (const goal of this.store.list({ status: 'needs_review' })) {
-      const retry = pendingRetry(this.store, goal);
-      if (retry && owns(goal) && (await this.retryReviewed(goal, retry.note)))
-        resumed.push(goal.id);
+      // `owns` first: `pendingRetry` reads every event of the goal, and k loops each run this sweep.
+      const retry = owns(goal) ? pendingRetry(this.store, goal) : null;
+      if (retry && (await this.retryReviewed(goal, retry.note))) resumed.push(goal.id);
     }
     return resumed;
   }

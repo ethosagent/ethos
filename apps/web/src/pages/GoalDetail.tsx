@@ -23,6 +23,7 @@ import {
 } from '../features/goals/api/verifier';
 import { GoalAskPanel } from '../features/goals/components/GoalAskPanel';
 import { GoalSpend } from '../features/goals/components/GoalSpend';
+import { PARKED_STATUS_CONFIG, TERMINAL_STATUSES } from '../features/goals/lib/status';
 import { useSandboxExists } from '../features/sandboxes/api/queries';
 import { ActivityPanel } from '../features/sandboxes/components/ActivityPanel';
 
@@ -51,8 +52,7 @@ const STATUS_CONFIG: Record<string, { color: string; label: string; icon: string
     icon: '✗',
   },
   exhausted: { color: 'var(--warning)', label: 'Exhausted', icon: '✗' },
-  awaiting_approval: { color: 'var(--warning)', label: 'Awaiting approval', icon: '!' },
-  needs_review: { color: 'var(--warning)', label: 'Needs review', icon: '!' },
+  ...PARKED_STATUS_CONFIG,
 };
 
 const ACTIVE_STATUSES = new Set([
@@ -62,7 +62,6 @@ const ACTIVE_STATUSES = new Set([
   'retrying',
   'needs_clarification',
 ]);
-const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'interrupted', 'exhausted']);
 
 // --- Helpers --------------------------------------------------------------
 

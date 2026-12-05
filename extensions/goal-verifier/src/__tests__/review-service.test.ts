@@ -1,7 +1,7 @@
 import type { GoalCheckDraft, VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from '../canonical';
-import { evaluateApproval } from '../review-service';
+import { evaluateApproval, goalChecksCardId, parseGoalCardId } from '../review-service';
 import {
   approve,
   card,
@@ -47,6 +47,29 @@ describe('evaluateApproval', () => {
     // creator drafts: T0 and T1 are approved by the author, T2 is not.
     expect(evaluateApproval(draft(spec(T1_CHECK), 'creator'), 'never').needs).toBe('creator');
     expect(evaluateApproval(draft(spec(T2_CHECK), 'creator'), 't0').needs).toBe('person');
+  });
+});
+
+describe('parseGoalCardId', () => {
+  const sha = 'a'.repeat(64);
+  const id = goalChecksCardId('g-1', { rev: 3, draftSha256: sha } as GoalCheckDraft);
+
+  it('reads back what goalChecksCardId wrote', () => {
+    expect(parseGoalCardId(id)).toEqual({ goalId: 'g-1', rev: 3, sha12: 'a'.repeat(12) });
+  });
+
+  it.each([
+    ['another prefix', 'tool:g-1:3:aaaaaaaaaaaa'],
+    ['no parts', 'goal-checks:'],
+    ['too few parts', 'goal-checks:g-1:3'],
+    ['too many parts', 'goal-checks:g-1:3:aaaaaaaaaaaa:x'],
+    ['empty goal id', 'goal-checks::3:aaaaaaaaaaaa'],
+    ['a short hash', 'goal-checks:g-1:3:aaaa'],
+    ['rev 0', 'goal-checks:g-1:0:aaaaaaaaaaaa'],
+    ['a fractional rev', 'goal-checks:g-1:1.5:aaaaaaaaaaaa'],
+    ['a non-numeric rev', 'goal-checks:g-1:x:aaaaaaaaaaaa'],
+  ])('is null for %s', (_name, bad) => {
+    expect(parseGoalCardId(bad)).toBeNull();
   });
 });
 
