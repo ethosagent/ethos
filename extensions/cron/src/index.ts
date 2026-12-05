@@ -867,7 +867,10 @@ export class CronScheduler {
         'At least one of name, schedule, prompt, script, precheck, or activeHours is required',
       );
     }
-    return this.writeUpdate(id, patch);
+    // Only `reconcileSystemJob` may change an origin. Pinned by "updateJob
+    // ignores an origin key" in __tests__/reconcile-system-job.test.ts.
+    const { origin: _origin, ...publicPatch } = patch as CronJobUpdate & { origin?: unknown };
+    return this.writeUpdate(id, publicPatch);
   }
 
   /**
@@ -1908,6 +1911,9 @@ export class CronScheduler {
   // Storage helpers
   // ---------------------------------------------------------------------------
 
+  /** Limitation: the parsed file is not validated, so a hand-edited
+   *  `source: 'system'` is trusted as is (see the bypass in
+   *  apps/ethos/src/lib/cron-deliver.ts). */
   private async readJobs(): Promise<CronJob[]> {
     const raw = await this.storage.read(this.jobsPath);
     if (!raw) return [];

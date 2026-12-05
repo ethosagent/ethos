@@ -155,6 +155,10 @@ export function createCronDeliver(
     // none named the platform's only bot is used (`legacyBotKey`). Pinned by
     // "createCronDeliver — system jobs (U8)" in __tests__/cron-deliver.test.ts,
     // whose last case keeps the check for every non-system job.
+    // Limitation, accepted and not enforced: `jobs.json` is read without
+    // validation (`readJobs` in extensions/cron/src/index.ts), so a hand-edited
+    // `source: 'system'` gets this bypass. Anyone who can write that file can
+    // also edit config.yaml.
     const isSystem = job.source === 'system';
     if (!isSystem && !deps.speaksFor(platform, job.personalityId)) {
       throw new EthosError({

@@ -50,6 +50,17 @@ const spec = {
 };
 
 describe('CronScheduler.reconcileSystemJob', () => {
+  it('updateJob ignores an origin key: only reconcileSystemJob changes origin', async () => {
+    const s = makeScheduler();
+    const origin = { platform: 'telegram', chatId: '1' };
+    await s.reconcileSystemJob({ ...spec, origin });
+    const hostile = { name: 'Renamed', origin: { platform: 'telegram', chatId: '999' } };
+    await s.updateJob('weekly-digest', hostile as unknown as { name: string });
+    const job = await s.getJob('weekly-digest');
+    expect(job?.name).toBe('Renamed');
+    expect(job?.origin).toEqual(origin);
+  });
+
   it('creates a job that does not exist yet', async () => {
     const s = makeScheduler();
     const { action, job } = await s.reconcileSystemJob(spec);
