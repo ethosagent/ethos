@@ -140,6 +140,40 @@ describe('the lock the review service builds', () => {
     expect(runnerStub.rejectAwaitingApproval).not.toHaveBeenCalled();
   });
 
+  // D4 minor: with no image the sandbox is unavailable; approving must refuse with a TYPED review error
+  // (web 503 / CLI exit 1 through REVIEW_ERROR_HTTP and goalChecksExitCode), never a plain Error (web 500).
+  it('no image: approving refuses with the typed unavailable error', async () => {
+    const v = await createGoalVerification(
+      input({
+        sandbox: undefined,
+        config: baseConfig({ goals: { verifier: { mode: 'required' } } }),
+      }),
+    );
+    if (!v) throw new Error('composed nothing');
+    const g = mkGoal();
+    store.saveDraft({
+      goalId: g.id,
+      spec: SPEC,
+      draftSha256: sha256Hex(canonicalJson(SPEC)),
+      draftedBy: 'creator',
+      notes: null,
+    });
+    store.updateStatus(g.id, 'awaiting_approval');
+    const d = store.latestDraft(g.id);
+    if (!d) throw new Error('no draft');
+    await expect(
+      v.review.approveDraft({
+        goalId: g.id,
+        rev: d.rev,
+        draftSha256: d.draftSha256,
+        actor: 'u',
+        via: 'cli',
+        operator: true,
+        acknowledgeWeak: false,
+      }),
+    ).rejects.toMatchObject({ name: 'ReviewServiceError', code: 'unavailable' });
+  });
+
   it('a locked file the workspace cannot supply refuses the approval', async () => {
     const v = await createGoalVerification(input());
     if (!v) throw new Error('composed nothing');

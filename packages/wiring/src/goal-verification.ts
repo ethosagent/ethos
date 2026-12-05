@@ -187,8 +187,10 @@ function lockedLiveGoal(store: SQLiteGoalStore): Goal | undefined {
 
 /** A sandbox for a deployment with no usable image: nothing can run, and `isAvailable` says so (checks go to review). */
 function unavailableSandbox(why: string): CheckSandbox {
+  // Typed, so an approval that needs the workspace is a 503 / CLI exit 1, not a 500. Pinned by
+  // goal-verification-evidence.test.ts "no image: approving refuses with the typed unavailable error".
   const refuse = (): never => {
-    throw new Error(why);
+    throw new ReviewServiceError('unavailable', why);
   };
   return {
     isAvailable: async () => false,
