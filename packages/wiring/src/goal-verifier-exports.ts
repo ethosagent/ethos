@@ -3,6 +3,7 @@
 // `@ethosagent/wiring`; nothing here adds behaviour.
 export type {
   ApproveDraftInput,
+  CreatorSpecRefusal,
   EvidencePruneResult,
   ReviewErrorCode,
   ReviewView,
@@ -11,6 +12,7 @@ export type {
 export {
   approvalWarnings,
   canonicalJson,
+  checkCreatorSpec,
   checkStrength,
   classifyTier,
   describeCheck,

@@ -605,6 +605,68 @@ export function validateCheckSpec(
   return { ok: true, spec: normalizeSpec({ version: 1, checks, rubric, threshold }) };
 }
 
+/** Why a create carrying a spec is refused; each surface maps these to its own error shape. */
+export type CreatorSpecRefusal =
+  | { code: 'verifier_off'; message: string }
+  | { code: 'conflict'; message: string }
+  | { code: 'invalid'; message: string; issues: SpecIssue[] };
+
+/**
+ * The one gate for a spec a creator supplies at goal creation (web form, `ethos goals create
+ * --checks`, `goal_create`). A create is refused whole, never trimmed: the verifier must apply
+ * to the personality, the spec must not be combined with acceptance criteria or `verify: false`,
+ * and it must pass `validateCheckSpec`, the same validator a drafted spec goes through. Callers
+ * save only the returned `spec`, never raw input. Enforced for each surface by
+ * __tests__/creator-spec.test.ts, goal-create-verifier.test.ts (tool),
+ * goals-create-verifier.test.ts (web-api) and goals-create-command.test.ts (CLI).
+ */
+export function checkCreatorSpec(
+  raw: unknown,
+  o: {
+    configuredDrivers: ReadonlySet<string>;
+    verifies: boolean;
+    hasAcceptanceCriteria: boolean;
+    verify: boolean | undefined;
+  },
+): { ok: true; spec: VerifierSpec } | { ok: false; refusal: CreatorSpecRefusal } {
+  if (!o.verifies) {
+    return {
+      ok: false,
+      refusal: {
+        code: 'verifier_off',
+        message:
+          'goal verification is off for this personality: set goals.verifier.mode to optional or required (and list the personality in goals.verifier.personalities)',
+      },
+    };
+  }
+  if (o.hasAcceptanceCriteria) {
+    return {
+      ok: false,
+      refusal: {
+        code: 'conflict',
+        message: 'a goal carries either acceptance criteria or verifier checks, not both',
+      },
+    };
+  }
+  if (o.verify === false) {
+    return {
+      ok: false,
+      refusal: {
+        code: 'conflict',
+        message: 'verifier checks cannot be combined with verify: false (skip verification)',
+      },
+    };
+  }
+  const v = validateCheckSpec(raw, { configuredDrivers: o.configuredDrivers });
+  if (!v.ok) {
+    return {
+      ok: false,
+      refusal: { code: 'invalid', message: 'the verifier checks are invalid', issues: v.issues },
+    };
+  }
+  return { ok: true, spec: v.spec };
+}
+
 /** Fills defaults on an already-valid spec. Pure; returns a new object. Idempotent. */
 export function normalizeSpec(spec: VerifierSpec): VerifierSpec {
   return {

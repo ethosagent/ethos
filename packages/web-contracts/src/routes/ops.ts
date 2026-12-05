@@ -16,6 +16,7 @@ import {
   GoalEvidencePruneOutputSchema,
   GoalSchema,
   GoalStatusSchema,
+  GoalVerifierModeSchema,
   GoalVerifierStatusSchema,
   VerdictSchema,
   VerifierMetricsSchema,
@@ -439,6 +440,10 @@ const GoalCreateInput = z.object({
       threshold: z.number().optional(),
     })
     .optional(),
+  // `false` skips check verification under goals.verifier.mode optional (GoalsService.create).
+  verify: z.boolean().optional(),
+  // A creator-written spec, validated by checkCreatorSpec server-side before any row is written.
+  verifierSpec: VerifierSpecSchema.optional(),
   maxAttempts: z.number().int().min(1).optional(),
   maxCostUsd: z.number().optional(),
   maxToolCallsPerTurn: z.number().int().min(1).optional(),
@@ -449,7 +454,11 @@ const GoalCreateInput = z.object({
 });
 const GoalCreateOutput = z.object({ goal: GoalSchema });
 
-const GoalSettingsOutput = z.object({ allowCheckCommands: z.boolean() });
+const GoalSettingsOutput = z.object({
+  allowCheckCommands: z.boolean(),
+  // `off` when no verifier is composed: the create form shows its verifier fields only for optional/required.
+  verifierMode: GoalVerifierModeSchema,
+});
 
 const GoalToolResultInput = z.object({
   goalId: z.string().min(1),

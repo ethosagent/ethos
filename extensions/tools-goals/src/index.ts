@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  checkCreatorSpec,
   checkStrength,
   classifyTier,
   sha256Hex,
@@ -14,6 +15,7 @@ import type {
   Tool,
   ToolResult,
   TurnAudience,
+  VerifierSpec,
 } from '@ethosagent/types';
 
 // ---------------------------------------------------------------------------
@@ -80,9 +82,38 @@ interface CreateArgs {
     rubric?: unknown[];
     threshold?: number;
   };
+  verify?: boolean;
+  verifier_spec?: { checks?: unknown; rubric?: unknown; threshold?: unknown };
   max_attempts?: number;
   max_cost_usd?: number;
   deadline?: string;
+}
+
+/** Item descriptions shared by `goal_propose_checks` and `goal_create`'s `verifier_spec`. */
+const CHECKS_DESC =
+  'Executable checks. Each has id (lowercase slug), description, kind ' +
+  "(test | command | http | sql | file) and the kind's fields, e.g. " +
+  '{ id, kind: "test", description, run, lockFiles, report: "junit" } or ' +
+  '{ id, kind: "command", description, run, stdout: { op: "contains", value } }.';
+const RUBRIC_DESC =
+  'Judged items for what a script cannot check: { id, description, weight, evidence: ' +
+  '["diff" | "check_results" | "worker_summary" | "files:<path>"] }.';
+const THRESHOLD_DESC = 'Weighted pass score, 0 to 1. Default 0.8.';
+
+/** Issues listed in an `input_invalid` result, and the longest path shown for each. */
+const MAX_ISSUES_SHOWN = 20;
+const MAX_ISSUE_PATH = 120;
+
+/** The `path: message` lines of a failed `validateCheckSpec`, capped. */
+function formatIssues(issues: readonly { path: string; message: string }[]): string {
+  const lines = issues.slice(0, MAX_ISSUES_SHOWN).map((i) => {
+    const path = i.path || '(spec)';
+    const shown = path.length > MAX_ISSUE_PATH ? `${path.slice(0, MAX_ISSUE_PATH)}\u2026` : path;
+    return `${shown}: ${i.message}`;
+  });
+  const more = issues.length - lines.length;
+  if (more > 0) lines.push(`\u2026${more} more`);
+  return lines.join('\n');
 }
 
 /**
@@ -96,6 +127,7 @@ function createGoalCreate(
   store: GoalStore,
   onCreated?: (goalId: string) => void,
   originAudience?: GoalOriginAudience,
+  verifier?: ProposeChecksDeps,
 ): Tool {
   return {
     name: 'goal_create',
@@ -137,6 +169,24 @@ function createGoalCreate(
             threshold: { type: 'number' },
           },
         },
+        verify: {
+          type: 'boolean',
+          description:
+            'false skips check verification for this goal under goals.verifier.mode optional. ' +
+            'Set it only when the user asked to skip verification.',
+        },
+        verifier_spec: {
+          type: 'object',
+          required: ['checks', 'rubric'],
+          description:
+            'Executable checks and rubric items for this goal. A person approves them before work ' +
+            'starts. Do not combine with acceptance_spec or verify: false.',
+          properties: {
+            checks: { type: 'array', description: CHECKS_DESC, items: { type: 'object' } },
+            rubric: { type: 'array', description: RUBRIC_DESC, items: { type: 'object' } },
+            threshold: { type: 'number', description: THRESHOLD_DESC },
+          },
+        },
         max_attempts: { type: 'number', description: 'Max retry attempts. Default 3.' },
         max_cost_usd: { type: 'number', description: 'Cost ceiling in USD.' },
         deadline: { type: 'string', description: 'ISO timestamp deadline.' },
@@ -165,6 +215,9 @@ function createGoalCreate(
       if (args.deadline !== undefined && typeof args.deadline !== 'string') {
         return errorResult('deadline must be a string', 'input_invalid');
       }
+      if (args.verify !== undefined && typeof args.verify !== 'boolean') {
+        return errorResult('verify must be a boolean', 'input_invalid');
+      }
       const checksInvalid = checksError(args.acceptance_spec?.checks);
       if (checksInvalid) return errorResult(checksInvalid, 'input_invalid');
       // G1-6 (plan personality-memory-boundary): any turn a shared turn causes
@@ -181,6 +234,38 @@ function createGoalCreate(
             'from it would run with private memory. Ask for the goal in a private chat.',
           'not_available',
         );
+      }
+      // A spec passed here is the AGENT's draft, never the creator's: an LLM writes these arguments,
+      // so it must not lock checks no person saw. It is saved as `draftedBy: 'agent'` and follows the
+      // normal approval path (evaluateApproval: parks for a person unless autoApprove t0 admits a strong
+      // T0 spec). checkCreatorSpec validates it, the same validateCheckSpec a proposed draft passes,
+      // before any write. Pinned by goal-create-verifier.test.ts and goal-verifier
+      // creator-spec.test.ts "an agent draft of a strong T0 spec still needs a person".
+      let draftSpec: VerifierSpec | undefined;
+      const rawSpec: unknown = args.verifier_spec;
+      if (rawSpec !== undefined) {
+        if (typeof rawSpec !== 'object' || rawSpec === null || Array.isArray(rawSpec)) {
+          return errorResult('verifier_spec must be an object', 'input_invalid');
+        }
+        if (!verifier) {
+          return errorResult('goal verification is off for this deployment', 'not_available');
+        }
+        const checked = checkCreatorSpec(
+          { version: 1, ...rawSpec },
+          {
+            configuredDrivers: verifier.configuredDrivers,
+            verifies: verifier.verifies?.(ctx.personalityId ?? 'default') ?? false,
+            hasAcceptanceCriteria: args.acceptance_spec !== undefined,
+            verify: args.verify,
+          },
+        );
+        if (!checked.ok) {
+          const r = checked.refusal;
+          if (r.code === 'verifier_off') return errorResult(r.message, 'not_available');
+          const detail = r.code === 'invalid' ? `:\n${formatIssues(r.issues)}` : '';
+          return errorResult(`${r.message}${detail}`, 'input_invalid');
+        }
+        draftSpec = checked.spec;
       }
       try {
         // ALWAYS the fallback today: nothing in the framework writes `userId`
@@ -202,10 +287,23 @@ function createGoalCreate(
           ...(args.acceptance_spec !== undefined
             ? { acceptanceCriteria: args.acceptance_spec as AcceptanceSpec }
             : {}),
+          ...(args.verify !== undefined ? { verify: args.verify } : {}),
           ...(args.max_attempts !== undefined ? { maxAttempts: args.max_attempts } : {}),
           ...(args.max_cost_usd !== undefined ? { maxCostUsd: args.max_cost_usd } : {}),
           ...(args.deadline !== undefined ? { deadline: args.deadline } : {}),
         });
+        // The draft is written before the runner starts (`onCreated`). If saveDraft throws, the goal row
+        // exists with no run: recoverOrphans marks it `interrupted`, the user sees it, and nothing runs
+        // unverified. Pinned by goal-create-verifier.test.ts "a saveDraft failure ...".
+        if (draftSpec !== undefined && verifier) {
+          verifier.verification.saveDraft({
+            goalId: goal.id,
+            spec: draftSpec,
+            draftSha256: sha256Hex(canonicalJson(draftSpec)),
+            draftedBy: 'agent',
+            notes: 'drafted at creation (goal_create)',
+          });
+        }
         onCreated?.(goal.id);
         return jsonResult(goal);
       } catch (err) {
@@ -351,14 +449,12 @@ export interface ProposeChecksDeps {
   mode: () => GoalVerifierMode;
   /** SQL drivers the deployment has configured (`validateCheckSpec`). */
   configuredDrivers: ReadonlySet<string>;
+  /** Whether the verifier applies to a personality (wiring `GoalVerification.verifies`); false when absent. */
+  verifies?: (personalityId: string) => boolean;
 }
 
 /** Same bound as a check description (goal-verifier spec.ts MAX_DESCRIPTION). */
 const MAX_NOTES = 300;
-/** Issues listed in an `input_invalid` result, and the longest path shown for each. */
-const MAX_ISSUES_SHOWN = 20;
-const MAX_ISSUE_PATH = 120;
-
 const PLAN_SESSION_RE = /^goal:([^:]+):plan$/;
 
 /**
@@ -396,21 +492,15 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
       properties: {
         checks: {
           type: 'array',
-          description:
-            'Executable checks. Each has id (lowercase slug), description, kind ' +
-            "(test | command | http | sql | file) and the kind's fields, e.g. " +
-            '{ id, kind: "test", description, run, lockFiles, report: "junit" } or ' +
-            '{ id, kind: "command", description, run, stdout: { op: "contains", value } }.',
+          description: CHECKS_DESC,
           items: { type: 'object' },
         },
         rubric: {
           type: 'array',
-          description:
-            'Judged items for what a script cannot check: { id, description, weight, evidence: ' +
-            '["diff" | "check_results" | "worker_summary" | "files:<path>"] }.',
+          description: RUBRIC_DESC,
           items: { type: 'object' },
         },
-        threshold: { type: 'number', description: 'Weighted pass score, 0 to 1. Default 0.8.' },
+        threshold: { type: 'number', description: THRESHOLD_DESC },
         notes: { type: 'string', description: 'Why these checks; shown to the approver.' },
       },
     },
@@ -455,15 +545,10 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
           { configuredDrivers: deps.configuredDrivers },
         );
         if (!checked.ok) {
-          const lines = checked.issues.slice(0, MAX_ISSUES_SHOWN).map((i) => {
-            const path = i.path || '(spec)';
-            const shown =
-              path.length > MAX_ISSUE_PATH ? `${path.slice(0, MAX_ISSUE_PATH)}\u2026` : path;
-            return `${shown}: ${i.message}`;
-          });
-          const more = checked.issues.length - lines.length;
-          if (more > 0) lines.push(`\u2026${more} more`);
-          return errorResult(`checks are invalid:\n${lines.join('\n')}`, 'input_invalid');
+          return errorResult(
+            `checks are invalid:\n${formatIssues(checked.issues)}`,
+            'input_invalid',
+          );
         }
         const { spec } = checked;
         const saved = deps.verification.saveDraft({
@@ -506,7 +591,7 @@ export function createGoalTools(
   proposeChecks?: ProposeChecksDeps,
 ): Tool<unknown>[] {
   return [
-    createGoalCreate(store, onCreated, originAudience),
+    createGoalCreate(store, onCreated, originAudience, proposeChecks),
     createGoalStatus(store, originAudience),
     createGoalComplete(),
     ...(proposeChecks ? [createGoalProposeChecks(proposeChecks)] : []),

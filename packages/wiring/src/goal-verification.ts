@@ -133,6 +133,12 @@ export interface GoalVerification {
   mode: 'off' | 'optional' | 'required';
   finishOnly: boolean;
   settings: GoalVerifierSettings;
+  /**
+   * Whether the verifier applies to a personality's goals: mode is on, not the finish-only kill switch,
+   * and the personality is listed (or the list is `all`). The same test `needsApproval` applies, from the
+   * same `settings`; pinned by goal-verification-verifies.test.ts.
+   */
+  verifies(personalityId: string): boolean;
   /** Docker reachable now. */
   dockerAvailable(): Promise<boolean>;
   /** Set when the daemon cannot enforce a disk cap; surfaces show it beside the checks. */
@@ -484,6 +490,10 @@ export async function createGoalVerification(
     mode: settings.mode,
     finishOnly,
     settings,
+    verifies: (personalityId) =>
+      settings.mode !== 'off' &&
+      !finishOnly &&
+      (settings.personalities === 'all' || settings.personalities.has(personalityId)),
     dockerAvailable: () => sandbox.isAvailable(),
     diskCapNote: async () => (lazy ? lazy.diskCapNote() : null),
     configuredDrivers: () => new Set(Object.keys(settings.images.byDriver)),

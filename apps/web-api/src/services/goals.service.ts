@@ -8,9 +8,10 @@ import {
   type GoalVerificationStore,
   RETURNED_DIRECT_TOOL_RESULT,
   type SessionStore,
+  type VerifierSpec,
 } from '@ethosagent/types';
-import type { GoalVerifierStatus } from '@ethosagent/web-contracts';
-import type { VerifierMetrics } from '@ethosagent/wiring';
+import type { GoalVerifierStatus, VerifierSpecWire } from '@ethosagent/web-contracts';
+import { checkCreatorSpec, type VerifierMetrics } from '@ethosagent/wiring';
 import type { EvidenceFace, GoalReviewPort } from './goal-review.service';
 import { readVerifierStatus } from './goal-verifier-status';
 
@@ -68,6 +69,8 @@ export interface GoalsBackend {
   dockerAvailable?: () => Promise<boolean>;
   composed?: {
     configuredDrivers(): ReadonlySet<string>;
+    /** Whether the verifier applies to a personality (`GoalVerification.verifies`): the gate for a creator spec. */
+    verifies(personalityId: string): boolean;
     evidence?: EvidenceFace;
     /** The rest of wiring's `GoalVerification` that `goals.verifierStatus` reads. */
     mode: 'off' | 'optional' | 'required';
@@ -114,6 +117,9 @@ export interface GoalsServiceOptions {
    */
   allowCheckCommands?: () => Promise<boolean>;
 }
+
+/** Issues quoted in a refused creator spec's `cause` (same cap as goal-review.service `edit`). */
+const MAX_SPEC_ISSUES = 5;
 
 /** The refusal `create` throws for a command check while the key is off. */
 function checkCommandsDisabled(): EthosError {
@@ -239,8 +245,14 @@ export class GoalsService {
   }
 
   /** Settings the goal creation form needs before it renders. */
-  async settings(): Promise<{ allowCheckCommands: boolean }> {
-    return { allowCheckCommands: await this.allowCheckCommands() };
+  async settings(): Promise<{
+    allowCheckCommands: boolean;
+    verifierMode: 'off' | 'optional' | 'required';
+  }> {
+    return {
+      allowCheckCommands: await this.allowCheckCommands(),
+      verifierMode: this.goals?.composed?.mode ?? 'off',
+    };
   }
 
   async create(input: {
@@ -252,6 +264,8 @@ export class GoalsService {
       rubric?: Array<{ description: string; weight: number }>;
       threshold?: number;
     };
+    verify?: boolean;
+    verifierSpec?: VerifierSpecWire;
     maxAttempts?: number;
     maxCostUsd?: number;
     deadline?: string;
@@ -260,13 +274,19 @@ export class GoalsService {
     allowDangerousToolCalls?: boolean;
     maxRecoveryAttempts?: number;
   }): Promise<{ goal: Goal }> {
-    const { store, executor } = this.requireExecution(await this.backendFor(input.personalityId));
+    const backend = this.requireExecution(await this.backendFor(input.personalityId));
+    const { store, executor } = backend;
     // Refuse the WHOLE create rather than drop the command: a check the user
     // wrote as "run this" must never be silently judged some other way.
     const hasCommand = (input.acceptanceCriteria?.checks ?? []).some(
       (c) => (c.command ?? '').trim() !== '',
     );
     if (hasCommand && !(await this.allowCheckCommands())) throw checkCommandsDisabled();
+    // A creator spec is validated like a drafted one (checkCreatorSpec runs validateCheckSpec) and the
+    // whole create is refused, no row written, on any refusal. Only the validated output is saved.
+    // Pinned by __tests__/goals-create-verifier.test.ts "create refuses an invalid spec with its issues".
+    const verifierSpec =
+      input.verifierSpec === undefined ? undefined : this.checkSpec(backend, input).spec;
     const acceptanceCriteria: AcceptanceSpec | undefined = input.acceptanceCriteria
       ? {
           checks: (input.acceptanceCriteria.checks ?? []).map((c, i) => {
@@ -293,6 +313,8 @@ export class GoalsService {
       title: input.title ?? input.goalText.slice(0, 80),
       goalText: input.goalText,
       ...(acceptanceCriteria !== undefined ? { acceptanceCriteria } : {}),
+      ...(verifierSpec !== undefined ? { verifierSpec } : {}),
+      ...(input.verify !== undefined ? { verify: input.verify } : {}),
       ...(input.maxAttempts !== undefined ? { maxAttempts: input.maxAttempts } : {}),
       ...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
       ...(input.deadline !== undefined ? { deadline: input.deadline } : {}),
@@ -311,6 +333,45 @@ export class GoalsService {
     });
     await executor.startGoal(goal.id);
     return { goal };
+  }
+
+  /** `checkCreatorSpec` for a web create; a refusal becomes the `EthosError` the route answers with. */
+  private checkSpec(
+    backend: GoalsBackend,
+    input: {
+      personalityId: string;
+      verifierSpec?: VerifierSpecWire;
+      acceptanceCriteria?: unknown;
+      verify?: boolean;
+    },
+  ): { spec: VerifierSpec } {
+    const checked = checkCreatorSpec(input.verifierSpec, {
+      configuredDrivers: backend.composed?.configuredDrivers() ?? new Set<string>(),
+      verifies: backend.composed?.verifies(input.personalityId) ?? false,
+      hasAcceptanceCriteria: input.acceptanceCriteria !== undefined,
+      verify: input.verify,
+    });
+    if (checked.ok) return { spec: checked.spec };
+    const r = checked.refusal;
+    if (r.code === 'verifier_off') {
+      throw new EthosError({
+        code: 'FORBIDDEN',
+        cause: r.message,
+        action: 'Remove the verifier checks, or turn on goals.verifier.mode for this personality.',
+      });
+    }
+    const issues =
+      r.code === 'invalid'
+        ? `: ${r.issues
+            .slice(0, MAX_SPEC_ISSUES)
+            .map((i) => `${i.path || '(spec)'}: ${i.message}`)
+            .join('; ')}`
+        : '';
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: `${r.message}${issues}`,
+      action: 'Fix the verifier checks, or create the goal without them.',
+    });
   }
 
   async getGoal(id: string): Promise<Goal | null> {

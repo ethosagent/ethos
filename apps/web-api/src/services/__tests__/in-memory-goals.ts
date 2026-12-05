@@ -133,6 +133,7 @@ export function recordingExecutor(opts: { canExecute: boolean }): GoalExecutor &
 export const composedStatus = {
   mode: 'optional' as const,
   finishOnly: false,
+  verifies: () => true,
   diskCapNote: async () => null,
   judgeSlots: [],
   settings: { judge: { sameFamily: 'review' as const } },

@@ -67,8 +67,9 @@ export type {
   SetupCause,
   WorkspaceManifest,
 } from './sandbox';
-export type { SpecIssue } from './spec';
+export type { CreatorSpecRefusal, SpecIssue } from './spec';
 export {
+  checkCreatorSpec,
   checkStrength,
   DEFAULT_TIMEOUT_SEC,
   MAX_CHECKS,

@@ -1,0 +1,125 @@
+import type { GoalCheckDraft } from '@ethosagent/types';
+import { describe, expect, it } from 'vitest';
+import { sha256Hex } from '../canonical';
+import { evaluateApproval } from '../review-service';
+import { checkCreatorSpec, validateCheckSpec } from '../spec';
+import { build, STRONG, spec, store, useVerifierHarness, verifier } from './verifier-fixtures';
+
+const drivers = new Set<string>(['sqlite']);
+const RAW = {
+  version: 1,
+  checks: [STRONG],
+  rubric: [],
+};
+const OK = { configuredDrivers: drivers, verifies: true, hasAcceptanceCriteria: false } as const;
+
+describe('checkCreatorSpec', () => {
+  it('checkCreatorSpec refuses when the verifier does not apply', () => {
+    const r = checkCreatorSpec(RAW, { ...OK, verifies: false, verify: undefined });
+    expect(r).toMatchObject({ ok: false, refusal: { code: 'verifier_off' } });
+  });
+
+  it('checkCreatorSpec refuses a spec with acceptance criteria', () => {
+    const r = checkCreatorSpec(RAW, { ...OK, hasAcceptanceCriteria: true, verify: undefined });
+    expect(r).toMatchObject({ ok: false, refusal: { code: 'conflict' } });
+  });
+
+  it('checkCreatorSpec refuses a spec with verify:false', () => {
+    const r = checkCreatorSpec(RAW, { ...OK, verify: false });
+    expect(r).toMatchObject({ ok: false, refusal: { code: 'conflict' } });
+  });
+
+  it("checkCreatorSpec returns validateCheckSpec's issues", () => {
+    const bad = {
+      version: 1,
+      checks: [
+        {
+          id: 's1',
+          kind: 'sql',
+          description: 'row',
+          driver: 'sqlite',
+          dsn: 'postgres://u:p@h/db',
+          query: 'select 1',
+          expect: { op: 'equals', value: '1' },
+        },
+      ],
+      rubric: [],
+    };
+    const r = checkCreatorSpec(bad, { ...OK, verify: undefined });
+    expect(r.ok).toBe(false);
+    if (!r.ok && r.refusal.code === 'invalid') {
+      expect(r.refusal.issues.length).toBeGreaterThan(0);
+    } else {
+      throw new Error('expected an invalid refusal');
+    }
+  });
+
+  it('checkCreatorSpec returns the validated spec', () => {
+    const r = checkCreatorSpec(RAW, { ...OK, verify: undefined });
+    const direct = validateCheckSpec(RAW, { configuredDrivers: drivers });
+    expect(r.ok && direct.ok && r.spec).toEqual(direct.ok ? direct.spec : null);
+    expect(r.ok).toBe(true);
+  });
+
+  it('checkCreatorSpec refuses more than the check cap', () => {
+    const many = {
+      version: 1,
+      checks: Array.from({ length: 21 }, (_, i) => ({ ...STRONG, id: `c${i}` })),
+      rubric: [],
+    };
+    const r = checkCreatorSpec(many, { ...OK, verify: undefined });
+    expect(r).toMatchObject({ ok: false, refusal: { code: 'invalid' } });
+  });
+});
+
+describe('a creator spec keeps the approval tiers', () => {
+  useVerifierHarness();
+
+  const T2 = {
+    id: 'h1',
+    kind: 'http' as const,
+    description: 'secret header',
+    method: 'GET' as const,
+    url: 'https://example.com',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference, not a template
+    headers: { Authorization: '${secrets:TOKEN}' },
+    expectStatus: 200,
+  };
+
+  it('a creator T2 spec parks for an operator', () => {
+    build({ mode: 'optional' });
+    const t2 = spec([T2]);
+    const goal = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'g',
+      verifierSpec: t2,
+    });
+    const latest = store.latestDraft(goal.id) as GoalCheckDraft;
+    expect(latest.draftedBy).toBe('creator');
+    expect(evaluateApproval(latest, 'never')).toMatchObject({ tier: 'T2', needs: 'person' });
+    expect(verifier.needsApproval(goal)).toEqual({ outcome: 'park', tier: 'T2' });
+  });
+
+  it('an agent draft of a strong T0 spec still needs a person under autoApprove never', () => {
+    const goal = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'g',
+    });
+    const s = spec([STRONG]);
+    store.saveDraft({
+      goalId: goal.id,
+      spec: s,
+      draftSha256: sha256Hex(JSON.stringify(s)),
+      draftedBy: 'agent',
+      notes: null,
+    });
+    const latest = store.latestDraft(goal.id) as GoalCheckDraft;
+    expect(evaluateApproval(latest, 'never').needs).toBe('person');
+  });
+});

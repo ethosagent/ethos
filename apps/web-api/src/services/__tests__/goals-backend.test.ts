@@ -236,7 +236,10 @@ describe('GoalsService — check commands', () => {
       goals: { store, executor: recordingExecutor({ canExecute: true }) },
     });
     await expect(service.create(withCommand)).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    expect(await service.settings()).toEqual({ allowCheckCommands: false });
+    expect(await service.settings()).toEqual({
+      allowCheckCommands: false,
+      verifierMode: 'off',
+    });
   });
 
   it('ignores a blank command while off', async () => {
@@ -266,7 +269,10 @@ describe('GoalsService — check commands', () => {
       { id: 'check-0', description: 'tests pass', command: 'pnpm test' },
       { id: 'check-1', description: 'no cmd' },
     ]);
-    expect(await service.settings()).toEqual({ allowCheckCommands: true });
+    expect(await service.settings()).toEqual({
+      allowCheckCommands: true,
+      verifierMode: 'off',
+    });
   });
 });
 

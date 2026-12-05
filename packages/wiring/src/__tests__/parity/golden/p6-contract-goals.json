@@ -6652,6 +6652,1084 @@
         },
         "title": {
           "type": "string"
+        },
+        "verifierSpec": {
+          "properties": {
+            "checks": {
+              "items": {
+                "oneOf": [
+                  {
+                    "properties": {
+                      "baseline": {
+                        "enum": [
+                          "fail_to_pass",
+                          "pass_to_pass",
+                          "any"
+                        ],
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "test",
+                        "type": "string"
+                      },
+                      "lockFiles": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "minPassed": {
+                        "type": "number"
+                      },
+                      "report": {
+                        "enum": [
+                          "junit",
+                          "exit_code"
+                        ],
+                        "type": "string"
+                      },
+                      "requiredTests": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "run": {
+                        "type": "string"
+                      },
+                      "timeoutSec": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "description",
+                      "kind",
+                      "run",
+                      "lockFiles",
+                      "report"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "baseline": {
+                        "enum": [
+                          "fail_to_pass",
+                          "pass_to_pass",
+                          "any"
+                        ],
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "env": {
+                        "additionalProperties": {
+                          "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                          "type": "string"
+                        },
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "expectExit": {
+                        "type": "number"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "command",
+                        "type": "string"
+                      },
+                      "lockFiles": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "network": {
+                        "enum": [
+                          "none",
+                          "egress"
+                        ],
+                        "type": "string"
+                      },
+                      "run": {
+                        "type": "string"
+                      },
+                      "stderr": {
+                        "oneOf": [
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "equals",
+                                "type": "string"
+                              },
+                              "trim": {
+                                "type": "boolean"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "contains",
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "not_contains",
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "flags": {
+                                "enum": [
+                                  "i",
+                                  "m",
+                                  "im"
+                                ],
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "regex",
+                                "type": "string"
+                              },
+                              "pattern": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "pattern"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "json_equals",
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "path",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "cmp": {
+                                "enum": [
+                                  "==",
+                                  "!=",
+                                  "<",
+                                  "<=",
+                                  ">",
+                                  ">="
+                                ],
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "number",
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "cmp",
+                              "value"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "stdout": {
+                        "oneOf": [
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "equals",
+                                "type": "string"
+                              },
+                              "trim": {
+                                "type": "boolean"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "contains",
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "not_contains",
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "flags": {
+                                "enum": [
+                                  "i",
+                                  "m",
+                                  "im"
+                                ],
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "regex",
+                                "type": "string"
+                              },
+                              "pattern": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "pattern"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "json_equals",
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "path",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "cmp": {
+                                "enum": [
+                                  "==",
+                                  "!=",
+                                  "<",
+                                  "<=",
+                                  ">",
+                                  ">="
+                                ],
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "number",
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "cmp",
+                              "value"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "timeoutSec": {
+                        "type": "number"
+                      },
+                      "workspace": {
+                        "enum": [
+                          "snapshot",
+                          "readonly"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "description",
+                      "kind",
+                      "run"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "allowPrivateNetwork": {
+                        "type": "boolean"
+                      },
+                      "baseline": {
+                        "enum": [
+                          "fail_to_pass",
+                          "pass_to_pass",
+                          "any"
+                        ],
+                        "type": "string"
+                      },
+                      "body": {
+                        "type": "string"
+                      },
+                      "body_match": {
+                        "oneOf": [
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "equals",
+                                "type": "string"
+                              },
+                              "trim": {
+                                "type": "boolean"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "contains",
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "not_contains",
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "flags": {
+                                "enum": [
+                                  "i",
+                                  "m",
+                                  "im"
+                                ],
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "regex",
+                                "type": "string"
+                              },
+                              "pattern": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "pattern"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "json_equals",
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "path",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "cmp": {
+                                "enum": [
+                                  "==",
+                                  "!=",
+                                  "<",
+                                  "<=",
+                                  ">",
+                                  ">="
+                                ],
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "number",
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "cmp",
+                              "value"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "expectStatus": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "items": {
+                              "type": "number"
+                            },
+                            "type": "array"
+                          }
+                        ]
+                      },
+                      "headers": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "http",
+                        "type": "string"
+                      },
+                      "method": {
+                        "enum": [
+                          "GET",
+                          "HEAD",
+                          "POST"
+                        ],
+                        "type": "string"
+                      },
+                      "timeoutSec": {
+                        "type": "number"
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "description",
+                      "kind",
+                      "method",
+                      "url",
+                      "expectStatus"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "baseline": {
+                        "enum": [
+                          "fail_to_pass",
+                          "pass_to_pass",
+                          "any"
+                        ],
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "driver": {
+                        "enum": [
+                          "postgres",
+                          "sqlite",
+                          "clickhouse",
+                          "mysql"
+                        ],
+                        "type": "string"
+                      },
+                      "dsn": {
+                        "pattern": "^\\$\\{secrets:[^}\\s]+\\}$",
+                        "type": "string"
+                      },
+                      "expect": {
+                        "oneOf": [
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "equals",
+                                "type": "string"
+                              },
+                              "trim": {
+                                "type": "boolean"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "contains",
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "not_contains",
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "flags": {
+                                "enum": [
+                                  "i",
+                                  "m",
+                                  "im"
+                                ],
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "regex",
+                                "type": "string"
+                              },
+                              "pattern": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "pattern"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "json_equals",
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "path",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "cmp": {
+                                "enum": [
+                                  "==",
+                                  "!=",
+                                  "<",
+                                  "<=",
+                                  ">",
+                                  ">="
+                                ],
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "number",
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "cmp",
+                              "value"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "sql",
+                        "type": "string"
+                      },
+                      "query": {
+                        "type": "string"
+                      },
+                      "timeoutSec": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "description",
+                      "kind",
+                      "driver",
+                      "dsn",
+                      "query",
+                      "expect"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "baseline": {
+                        "enum": [
+                          "fail_to_pass",
+                          "pass_to_pass",
+                          "any"
+                        ],
+                        "type": "string"
+                      },
+                      "content": {
+                        "oneOf": [
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "equals",
+                                "type": "string"
+                              },
+                              "trim": {
+                                "type": "boolean"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "contains",
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "not_contains",
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "flags": {
+                                "enum": [
+                                  "i",
+                                  "m",
+                                  "im"
+                                ],
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "regex",
+                                "type": "string"
+                              },
+                              "pattern": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "pattern"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "const": "json_equals",
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "path",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "cmp": {
+                                "enum": [
+                                  "==",
+                                  "!=",
+                                  "<",
+                                  "<=",
+                                  ">",
+                                  ">="
+                                ],
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "number",
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "cmp",
+                              "value"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "exists": {
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "file",
+                        "type": "string"
+                      },
+                      "maxBytes": {
+                        "type": "number"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "timeoutSec": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "description",
+                      "kind",
+                      "path",
+                      "exists"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "rubric": {
+              "items": {
+                "properties": {
+                  "description": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "diff",
+                            "check_results",
+                            "worker_summary"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "pattern": "^files:",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "weight": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "id",
+                  "description",
+                  "weight",
+                  "evidence"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "threshold": {
+              "type": "number"
+            },
+            "version": {
+              "const": 1,
+              "type": "number"
+            }
+          },
+          "required": [
+            "version",
+            "checks",
+            "rubric",
+            "threshold"
+          ],
+          "type": "object"
+        },
+        "verify": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -9433,10 +10511,19 @@
       "properties": {
         "allowCheckCommands": {
           "type": "boolean"
+        },
+        "verifierMode": {
+          "enum": [
+            "off",
+            "optional",
+            "required"
+          ],
+          "type": "string"
         }
       },
       "required": [
-        "allowCheckCommands"
+        "allowCheckCommands",
+        "verifierMode"
       ],
       "type": "object"
     },

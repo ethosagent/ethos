@@ -36,6 +36,10 @@ export function registerGoalTools(i: {
           goals: i.goalStore,
           mode: () => verifier.mode,
           configuredDrivers: new Set(Object.keys(verifier.images.byDriver)),
+          // The same membership test as GoalVerification.verifies and the verifier's needsApproval, from the
+          // same resolveGoalVerifier read (mode is not off in this branch).
+          verifies: (personalityId: string) =>
+            verifier.personalities === 'all' || verifier.personalities.has(personalityId),
         };
   for (const tool of createGoalTools(
     i.goalStore,
