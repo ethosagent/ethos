@@ -151,13 +151,11 @@ export interface WiringProviderConfig {
   serverCompactionTriggerTokens?: number;
 }
 
-export interface WiringConfig {
+export interface WiringConfig extends Pick<EthosConfig, 'evalSuite'> {
   /** Laptop tool nodes (mapped from EthosConfig.nodes; plan laptop-tool-node D18). */
   nodes?: { enabled?: boolean };
   /** World model (mapped from EthosConfig.world; plan world-model 4.6). Off unless `enabled`. */
   world?: EthosConfig['world'];
-  /** Eval suite settings (plan 02 F2); `runEvalSuite` reads `maxConcurrency` from it. */
-  evalSuite?: EthosConfig['evalSuite'];
   provider: string;
   model: string;
   apiKey: string;
@@ -204,7 +202,6 @@ export interface WiringConfig {
     /** `execution.trustedExecutionPlugins` — `guardedExecutionRegistry` (execution-trust-gate.ts). */
     trustedExecutionPlugins?: string[];
     /** `image` — the digest-pinned sandbox image (`execution.docker.image`). */
-    /** `memoryMb` is set only by `evalWiringConfig` (D10 eval ceiling); absent → the backend default. */
     docker?: { cpu?: number; diskMb?: number; image?: string; memoryMb?: number };
     ssh?: NonNullable<ExecutionBackendConfig['ssh']>;
   };
@@ -2391,7 +2388,6 @@ export {
   type EthosEventCategory,
   EthosObservability,
   type EthosTraceKind,
-  type EvalRegressionEvent,
 } from './observability/ethos-observability';
 export * from './posture-exports';
 export { resolveActiveLlmName, resolveCharacterSheetRouting } from './tier-diagnostics';
@@ -2400,7 +2396,6 @@ export { resolveActiveLlmName, resolveCharacterSheetRouting } from './tier-diagn
 // OAuth service factory
 // ---------------------------------------------------------------------------
 
-export * from './eval-exports';
 export { createOAuthService } from './oauth-factory';
 
 // ---------------------------------------------------------------------------

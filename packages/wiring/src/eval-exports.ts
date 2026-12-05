@@ -88,3 +88,4 @@ export {
   suiteTaskCounts,
   withEvalReader,
 } from './eval-views';
+export type { EvalRegressionEvent } from './observability/ethos-observability';
