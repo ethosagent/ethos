@@ -51,7 +51,7 @@ import {
 import type { WiringConfig } from './index';
 
 /** Built-in suites in the source tree (D2); absent in a bundled build, then user suites only. */
-const BUILTIN_SUITES_DIR = join(import.meta.dirname, '..', '..', '..', 'evals', 'suites');
+export const BUILTIN_SUITES_DIR = join(import.meta.dirname, '..', '..', '..', 'evals', 'suites');
 
 /**
  * `RunSpec.tierOverride` → the loop's `ModelTierName`. The spec names `fast`,
@@ -95,7 +95,7 @@ export interface EvalSuiteEnv extends RunEvalSuiteDeps {
   onError?: (e: unknown) => void;
 }
 
-interface ResolvedSuite {
+export interface ResolvedSuite {
   id: string;
   manifest: SuiteManifest;
   tasks: LoadedTask[];
@@ -109,17 +109,34 @@ function invalidSpec(cause: string, action: string): EthosError {
   return new EthosError({ code: 'INVALID_INPUT', cause, action });
 }
 
-async function resolveSuite(
-  env: EvalSuiteEnv,
-  suiteId: string,
-  split: RunSpec['split'],
-): Promise<ResolvedSuite> {
-  // Built-in first: a reviewed, CI-validated bank wins over a user copy of the same id (D2).
+/** Where suites are looked up: built-in first, then `<dataDir>/evals/suites`. */
+export type SuiteRoots = Pick<EvalSuiteEnv, 'storage' | 'dataDir' | 'builtinSuitesDir'>;
+
+/** The built-in suites dir when it exists on `storage`, for `SuiteRoots.builtinSuitesDir`. */
+export async function builtinSuitesDirOn(storage: Storage): Promise<string | undefined> {
+  return (await storage.exists(BUILTIN_SUITES_DIR)) ? BUILTIN_SUITES_DIR : undefined;
+}
+
+/** The root holding `<suiteId>/suite.yaml`, built-in first (D2); undefined when none does. */
+export async function suiteRootOf(env: SuiteRoots, suiteId: string): Promise<string | undefined> {
   const roots = [env.builtinSuitesDir, join(env.dataDir, 'evals', 'suites')].filter(
     (r): r is string => r !== undefined,
   );
   for (const root of roots) {
-    if (!(await env.storage.exists(join(root, suiteId, 'suite.yaml')))) continue;
+    if (await env.storage.exists(join(root, suiteId, 'suite.yaml'))) return root;
+  }
+  return undefined;
+}
+
+/** Load one suite through `loadSuite`; throws when it is missing or does not load. */
+export async function resolveSuite(
+  env: SuiteRoots,
+  suiteId: string,
+  split: RunSpec['split'],
+): Promise<ResolvedSuite> {
+  // Built-in first: a reviewed, CI-validated bank wins over a user copy of the same id (D2).
+  const root = await suiteRootOf(env, suiteId);
+  if (root !== undefined) {
     const bank = await loadSuite({ kind: 'dir', root, storage: env.storage }, suiteId, { split });
     const first = bank.errors[0];
     const loaded = bank.suites[0];
@@ -559,7 +576,7 @@ export async function runEvalSuite(
   deps: RunEvalSuiteDeps = {},
 ): Promise<RunSummary> {
   const storage = new FsStorage();
-  const builtin = (await storage.exists(BUILTIN_SUITES_DIR)) ? BUILTIN_SUITES_DIR : undefined;
+  const builtin = await builtinSuitesDirOn(storage);
   return runEvalSuiteWith(config, spec, {
     ...deps,
     storage,

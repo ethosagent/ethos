@@ -378,6 +378,8 @@ function buildDeps(args: {
             sessions: store,
             kanbanDbPath: resolveKanbanDbPath({}, ethosDir),
             privateChats: privateChatSetFrom(config.gateway?.privateChats),
+            // U11: eval train tasks join only when a scheduled eval run is on.
+            config,
           }),
         );
         return nightlyCaseFreeze(result);

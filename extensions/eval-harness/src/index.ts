@@ -84,6 +84,8 @@ export {
   taskSetHash,
 } from './fingerprint';
 export {
+  type LearningCaseTask,
+  learningCaseTask,
   learningTasks,
   type TrainingAttemptRow,
   trainingRows,

@@ -26,6 +26,7 @@
 //                               target and regression cases (L-T2's builders)
 
 import { basename, join } from 'node:path';
+import type { EthosConfig } from '@ethosagent/config';
 import {
   InMemorySessionStore,
   type PrivateChatSet,
@@ -92,6 +93,7 @@ import {
   type StoredMessage,
   type TurnAudience,
 } from '@ethosagent/types';
+import { evalLearningSuites, evalTasksForLearning } from './eval-learning';
 import { type VariantPromoteContext, variantPromotePorts } from './harness-promote';
 import type { WiringConfig } from './index';
 import { createReplayLoop, REPLAY_RUN_OPTIONS, shadowForCandidate } from './learning-replay';
@@ -720,8 +722,14 @@ export async function freezeRecentSessionCases(
 
 /**
  * The nightly freeze pass for one personality (Design section 2): done kanban
- * tickets assigned to it first, then recent session turns. At most 10 new
- * cases; the pool is trimmed to 40 (`captureCases`).
+ * tickets assigned to it first, then eval train tasks, then recent session
+ * turns. At most 10 new cases; the pool is trimmed to 40 (`captureCases`).
+ *
+ * Eval tasks (plan 02 F4) join only through the U11 gate: `opts.config` given,
+ * `evalSuite.nightly.enabled` or `evalSuite.weekly.enabled` on
+ * (`evalLearningSuites`), and only the listed suites read
+ * (`evalTasksForLearning`, train split only). Otherwise no `evalTasks` is
+ * passed and the pass is what it was before F4.
  *
  * The board is opened only when its file already exists — `new KanbanStore`
  * creates the database, and a freeze pass must not leave a `board.db` on every
@@ -735,9 +743,12 @@ export async function freezeNightlyCases(
     kanbanDbPath?: string;
     /** `gateway.private_chats`: a listed room's sessions are not shared (G1-8). */
     privateChats?: PrivateChatSet;
+    /** The operator config, read only for the U11 eval gate. Absent → no eval tasks. */
+    config?: Pick<EthosConfig, 'evalSuite'>;
   },
 ): Promise<CaptureCasesResult> {
   const { personalityId } = opts;
+  const evalSuites = opts.config ? evalLearningSuites(opts.config) : null;
   return captureCases({
     storage: ctx.storage,
     dataDir: ctx.dataDir,
@@ -760,6 +771,15 @@ export async function freezeNightlyCases(
         board.close();
       }
     },
+    ...(evalSuites !== null
+      ? {
+          evalTasks: evalTasksForLearning(personalityId, {
+            storage: ctx.storage,
+            dataDir: ctx.dataDir,
+            suites: evalSuites,
+          }),
+        }
+      : {}),
     sessionTurns: async () =>
       opts.sessions ? recentSessionTurns(opts.sessions, personalityId, opts.privateChats) : [],
   });

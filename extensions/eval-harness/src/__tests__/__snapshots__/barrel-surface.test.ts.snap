@@ -50,6 +50,7 @@ exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1
   "gateInfraSummary",
   "gradeSwebenchWithExec",
   "groupOf",
+  "learningCaseTask",
   "learningTasks",
   "legacyJsonlSuite",
   "llmJudgeScorer",

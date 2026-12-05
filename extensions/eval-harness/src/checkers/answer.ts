@@ -9,7 +9,7 @@ import {
   passResult,
 } from './types';
 
-const AnswerRunSchema = z
+export const AnswerRunSchema = z
   .object({
     match: z.enum(['exact', 'contains', 'regex']),
     expected: z.string(),

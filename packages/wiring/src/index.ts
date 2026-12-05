@@ -2396,6 +2396,13 @@ export {
 } from '@ethosagent/eval-harness';
 export { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 export {
+  type EvalLearningEnv,
+  type EvalSignalReader,
+  evalLearningSuites,
+  evalOutcomeSignals,
+  evalTasksForLearning,
+} from './eval-learning';
+export {
   type EvalSuiteProgress,
   type RunEvalSuiteDeps,
   runEvalSuite,
