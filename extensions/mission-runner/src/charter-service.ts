@@ -19,6 +19,7 @@ import {
   parseCharter,
 } from './charter';
 import { type PreflightCheck, type PreflightProbes, preflightMission } from './preflight';
+import type { MissionAudit } from './tell/audit';
 
 /** Who is saving: the audit actor written on events. Owner-ness is derived from the id alone. */
 export interface CharterActor {
@@ -63,16 +64,15 @@ export type RevalidateResult =
   | { ok: true; charter: MissionCharter }
   | { ok: false; code: string; message: string };
 
-type ServiceStore = Pick<
-  MissionStore,
-  'insertMission' | 'getMission' | 'updateMission' | 'appendEvent'
->;
+type ServiceStore = Pick<MissionStore, 'insertMission' | 'getMission' | 'updateMission'>;
 
 export interface MissionCharterServiceDeps {
   /** Compose-time Storage; the only writer of `missions/<id>/charter.yaml`. */
   storage: Storage;
   dataDir: string;
   store: ServiceStore;
+  /** The single writer of mission events; the service never appends to the store itself. */
+  audit: Pick<MissionAudit, 'append'>;
   constitution: () => Promise<Constitution>;
   probes: PreflightProbes;
   defaultSandboxProvider: () => Promise<string | undefined>;
@@ -101,8 +101,8 @@ const OUTSIDE = 'charter_changed_outside_service';
  * events. Saves are serialized per mission id (in process) and may carry `expectedCharterSha256`.
  * `revalidate` is the load-time check the tick runs; it also pauses a mission whose file no longer
  * matches the row (`charter_changed_outside_service`).
- * Limitations: events go through `MissionStore.appendEvent` directly until `MissionAudit.append`
- * exists (Task 1.4); the mutex is per process, so two processes rely on `expectedCharterSha256`.
+ * Events go through `MissionAudit.append` (the single writer; payloads are redacted there).
+ * Limitation: the mutex is per process, so two processes rely on `expectedCharterSha256`.
  * Pinned by `charter-schema`, `charter-yolo-gate`, `charter-widening-owner`, `charter-review-fixes`
  * and `mission-preflight` tests.
  */
@@ -304,15 +304,7 @@ export class MissionCharterService {
     kind: MissionEventKind,
     payload: unknown,
   ): void {
-    this.deps.store.appendEvent({
-      id: this.newId(),
-      missionId: mission.id,
-      traceId: mission.traceId,
-      kind,
-      actor,
-      payloadJson: JSON.stringify(payload),
-      redacted: false,
-    });
+    this.deps.audit.append({ missionId: mission.id, kind, actor, payload });
   }
 
   /**

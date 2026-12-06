@@ -30,3 +30,13 @@ export {
   type PreflightResult,
   preflightMission,
 } from './preflight';
+export {
+  type AppendEventInput,
+  type AuditLineage,
+  type AuditRefReader,
+  type AuditRefReaders,
+  type AuditStore,
+  MissionAudit,
+  type MissionAuditOptions,
+  type TimelineEntry,
+} from './tell/audit';

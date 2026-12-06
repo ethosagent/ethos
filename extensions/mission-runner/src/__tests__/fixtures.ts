@@ -11,6 +11,7 @@ import type {
 import { parse, stringify } from 'yaml';
 import { MissionCharterService, type MissionCharterServiceDeps } from '../charter-service';
 import type { PreflightProbes } from '../preflight';
+import { MissionAudit } from '../tell/audit';
 
 export const DATA_DIR = '/home/.ethos';
 
@@ -68,9 +69,13 @@ export function fakeProbes(over: Partial<PreflightProbes> = {}): PreflightProbes
   };
 }
 
-/** The four store methods the charter service uses, in memory. */
+/** The store methods the charter service and the audit use, in memory. */
 export class FakeStore
-  implements Pick<MissionStore, 'insertMission' | 'getMission' | 'updateMission' | 'appendEvent'>
+  implements
+    Pick<
+      MissionStore,
+      'insertMission' | 'getMission' | 'updateMission' | 'appendEvent' | 'listEvents' | 'lineage'
+    >
 {
   missions = new Map<string, Mission>();
   events: MissionEvent[] = [];
@@ -125,6 +130,20 @@ export class FakeStore
     this.events.push(e);
     return e;
   }
+  listEvents(missionId: string, opts: { limit?: number } = {}): MissionEvent[] {
+    const all = this.events.filter((e) => e.missionId === missionId);
+    return opts.limit === undefined ? all : all.slice(-opts.limit);
+  }
+  /** The event, then its descendants through parentId, oldest first. */
+  lineage(eventId: string): MissionEvent[] {
+    const root = this.events.find((e) => e.id === eventId);
+    if (!root) return [];
+    const out = [root];
+    for (let i = 0; i < out.length; i++) {
+      for (const e of this.events) if (e.parentId === out[i]?.id && !out.includes(e)) out.push(e);
+    }
+    return out;
+  }
 }
 
 export function makeService(
@@ -138,19 +157,23 @@ export function makeService(
   const probes = fakeProbes();
   let n = 0;
   let constitution = initial ?? OPEN_CONSTITUTION;
+  const newId = over.newId ?? (() => `evt-${++n}`);
+  const audit = new MissionAudit(store, { newId });
   const service = new MissionCharterService({
     storage,
     dataDir: DATA_DIR,
     store,
+    audit,
     constitution: async () => constitution,
     probes,
     defaultSandboxProvider: async () => undefined,
-    newId: () => `evt-${++n}`,
     now: () => CLOCK,
     ...over,
+    newId,
   });
   return {
     service,
+    audit,
     storage,
     store,
     probes,
