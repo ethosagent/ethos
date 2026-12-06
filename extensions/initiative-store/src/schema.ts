@@ -78,6 +78,14 @@ export const SCHEMA = `
   ) STRICT;
 `;
 
+/**
+ * Serves `listBriefsForMission`. Not in `SCHEMA`: the baseline runs on old files before migration 4
+ * adds the column. Created by migration 4 and, for a fresh file (which skips migrations), by the store
+ * constructor after `migrate`. Idempotent.
+ */
+export const MISSION_ID_INDEX_SQL =
+  'CREATE INDEX IF NOT EXISTS idx_initiatives_mission_id ON initiatives (mission_id)';
+
 /** Version 3: a version 2 table lacks `exploration_id`; a version 1 file got the full table from the baseline. */
 export const INITIATIVE_STORE_MIGRATIONS: Record<number, (db: Database.Database) => void> = {
   3: (db) => {
@@ -98,5 +106,6 @@ export const INITIATIVE_STORE_MIGRATIONS: Record<number, (db: Database.Database)
     if (!cols.some((c) => c.name === 'mission_id')) {
       db.exec('ALTER TABLE initiatives ADD COLUMN mission_id TEXT');
     }
+    db.exec(MISSION_ID_INDEX_SQL);
   },
 };

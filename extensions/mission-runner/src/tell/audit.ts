@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { redactJson } from '@ethosagent/safety-redact';
+import { redactJson, redactString } from '@ethosagent/safety-redact';
 import type {
   MissionActor,
   MissionEvent,
@@ -7,6 +7,21 @@ import type {
   MissionEventRefStore,
   MissionStore,
 } from '@ethosagent/types';
+
+/** Largest serialized payload kept whole; above it the payload becomes a stub. */
+export const MAX_PAYLOAD_BYTES = 64 * 1024;
+const PREVIEW_CHARS = 1024;
+
+/** Redacts every object key of a plain JSON value, recursively. */
+function redactKeys(value: unknown, extra: string[] | undefined): unknown {
+  if (Array.isArray(value)) return value.map((v) => redactKeys(v, extra));
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[redactString(k, extra)] = redactKeys(v, extra);
+    return out;
+  }
+  return value;
+}
 
 /** The store methods the audit uses. `MissionStore` satisfies it structurally. */
 export type AuditStore = Pick<
@@ -65,8 +80,14 @@ export interface AuditLineage {
  *   (`mission-audit-lineage.test.ts`, "every event carries the mission trace id").
  * - `payload` is run through `redactJson` before the INSERT, so no secret the redactor knows is
  *   stored (`mission-audit-redaction.test.ts`). `redacted` is true when redaction changed the
- *   payload. Limitation: only the payload VALUES are redacted; object keys, `actor`, `refId` and `kind`
- *   are stored as given, so a secret placed in one of them is stored as is.
+ *   payload. Object KEYS are redacted too, recursively (`mission-audit-review-fixes.test.ts`, "redacts
+ *   object keys"). `actor`, `kind`, `refStore` and `refId` are set by code, never taken from model
+ *   text, and are stored as given.
+ * - A parent must be an existing event of the SAME mission, else `parent_not_in_mission`; `lineage`
+ *   never returns another mission's events (`mission-audit-review-fixes.test.ts`). The parent check
+ *   reads the mission's events (linear in the timeline) because the store port has no point lookup.
+ * - A serialized payload over `MAX_PAYLOAD_BYTES` is stored as a stub `{ truncated, bytes, preview }`
+ *   (`mission-audit-review-fixes.test.ts`, "truncates an oversized payload").
  * - `timeline` joins rows from other stores at read time through the injected read-only readers
  *   and never copies their content (`mission-audit-lineage.test.ts`, "timeline joins ...").
  * Limitation: a second process writing the same db through another `MissionAudit` is not
@@ -91,10 +112,22 @@ export class MissionAudit {
     const mission = this.store.getMission(input.missionId);
     if (mission === null) throw new Error(`mission_not_found: ${input.missionId}`);
     // Round-trip first so Dates, class instances and undefined reach the redactor as plain JSON.
+    if (input.parentId !== undefined) {
+      const parent = this.store.listEvents(mission.id).some((e) => e.id === input.parentId);
+      if (!parent) throw new Error(`parent_not_in_mission: ${input.parentId}`);
+    }
     const plain: unknown = JSON.parse(JSON.stringify(input.payload ?? null) ?? 'null');
     const raw = JSON.stringify({ payload: plain });
-    const clean = redactJson({ payload: plain }, this.extra);
-    const payloadJson = JSON.stringify(clean.payload);
+    const clean = redactJson({ payload: redactKeys(plain, this.extra) }, this.extra);
+    let payloadJson = JSON.stringify(clean.payload);
+    const bytes = Buffer.byteLength(payloadJson);
+    if (bytes > MAX_PAYLOAD_BYTES) {
+      payloadJson = JSON.stringify({
+        truncated: true,
+        bytes,
+        preview: payloadJson.slice(0, PREVIEW_CHARS),
+      });
+    }
     return this.store.appendEvent({
       id: this.newId(),
       missionId: mission.id,
@@ -152,7 +185,9 @@ export class MissionAudit {
       ancestors.unshift(at);
       at = at.parentId === null ? undefined : byId.get(at.parentId);
     }
-    const descendants = this.store.lineage(eventId).filter((e) => e.id !== eventId);
+    const descendants = this.store
+      .lineage(eventId)
+      .filter((e) => e.id !== eventId && e.missionId === missionId);
     return { event, ancestors, descendants };
   }
 }

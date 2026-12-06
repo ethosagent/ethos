@@ -45,6 +45,7 @@ describe('initiatives.mission_id', () => {
     expect(cols(a)).toContain('mission_id');
     expect(version(a)).toBe(4);
     // Pretend a version 3 file that lacks the column but holds rows.
+    rawDb(a).prepare('DROP INDEX idx_initiatives_mission_id').all();
     rawDb(a).prepare('ALTER TABLE initiatives DROP COLUMN mission_id').all();
     rawDb(a).pragma('user_version = 3');
     a.close();
@@ -60,6 +61,28 @@ describe('initiatives.mission_id', () => {
     const d = new SQLiteInitiativeStore(path);
     expect(version(d)).toBe(4);
     d.close();
+  });
+
+  it('indexes mission_id on a fresh file and after migration 4, idempotently', () => {
+    const indexes = (s: SQLiteInitiativeStore) =>
+      rawDb(s)
+        .prepare("SELECT name FROM pragma_index_list('initiatives')")
+        .all()
+        .map((r) => r.name);
+    const path = tmpDb();
+    const a = new SQLiteInitiativeStore(path);
+    expect(indexes(a)).toContain('idx_initiatives_mission_id');
+    // A version 3 file: no column, no index.
+    rawDb(a).prepare('DROP INDEX idx_initiatives_mission_id').all();
+    rawDb(a).prepare('ALTER TABLE initiatives DROP COLUMN mission_id').all();
+    rawDb(a).pragma('user_version = 3');
+    a.close();
+    const b = new SQLiteInitiativeStore(path);
+    expect(indexes(b)).toContain('idx_initiatives_mission_id');
+    b.close();
+    const c = new SQLiteInitiativeStore(path);
+    expect(indexes(c).filter((n) => n === 'idx_initiatives_mission_id')).toHaveLength(1);
+    c.close();
   });
 
   it('InitiativeRow is unchanged: the runner never sees mission_id', () => {

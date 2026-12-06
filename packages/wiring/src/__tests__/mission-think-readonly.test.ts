@@ -4,13 +4,23 @@
 // (`initiatives.mission_id`); the runner neither reads nor writes it. Lives in wiring, not
 // mission-runner, because it needs initiative-store and the e2e helpers, which mission-runner may not import.
 
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DefaultPersonalityRegistry } from '@ethosagent/core';
 import { InitiativeConfigService, loadInitiativeSettings } from '@ethosagent/initiative-runner';
+import { initiativesDbPath } from '@ethosagent/initiative-store';
 import { MarkdownFileMemoryProvider } from '@ethosagent/memory-markdown';
 import { SQLiteSessionStore } from '@ethosagent/session-sqlite';
+import Database from '@ethosagent/sqlite';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestSafety } from '../../../core/src/__tests__/helpers/test-safety';
@@ -67,12 +77,43 @@ describe('a mission-linked initiative stays read-only', () => {
       memory,
       session,
     });
+    const readme = { name: 'read_file', input: { path: join(repo, 'README.md') } };
     const { llm } = scriptedLLM([
+      // survey: read, then propose one exploration the autonomy starts (EXP-0001)
       [
-        { name: 'read_file', input: { path: join(repo, 'README.md') } },
+        readme,
         {
           name: 'initiative_propose',
           input: { question: 'Where do trial users stall?', estimate_usd: 0.5, days: 3 },
+        },
+      ],
+      [],
+      // scan: a new-initiative draft that stays a suggestion (self-start is off)
+      [
+        readme,
+        {
+          name: 'initiative_propose',
+          input: {
+            kind: 'new_initiative',
+            draft_yaml: 'title: Invite funnel\noutcome: Find the slow step\nsources:\n  - web\n',
+            why: 'invites look slow',
+          },
+        },
+      ],
+      [],
+      // window: read, then submit the brief
+      [
+        readme,
+        {
+          name: 'initiative_brief',
+          input: {
+            exploration_id: 'EXP-0001',
+            options: ['Ship the wizard', 'Cut the form'],
+            evidence: ['F-1'],
+            cost: '$0.12',
+            risk: 'low',
+            recommendation: 'Cut the form',
+          },
         },
       ],
       [],
@@ -135,21 +176,42 @@ describe('a mission-linked initiative stays read-only', () => {
 
     const before = hashTree(home, [home]);
     const survey = await runner.runSurvey(PARENT);
-    const after = hashTree(home, [home]);
-
     expect(survey).toMatchObject({ kind: 'survey', endReason: 'done' });
     expect(survey.started).toHaveLength(1);
+    const scan = await runner.runScan(PARENT);
+    expect(scan).toMatchObject({ kind: 'scan', endReason: 'done' });
+    expect(scan.drafts.map((d) => d.status)).toEqual(['suggested']);
+    const window = await runner.runWindow(PARENT, survey.proposals[0]?.id ?? '');
+    expect(window).toMatchObject({ kind: 'window', endReason: 'done' });
+    expect(window.toolsUsed).toContain('initiative_brief');
+    const after = hashTree(home, [home]);
+
     const changed = diffHashes(before, after).filter((p) => !isLedgerFile(p) && !isShm(p));
     expect(changed).toEqual([]);
     expect(readdirSync(dir).sort()).toEqual(yamlsBefore);
-    // The link survived the run, and the runner's rows carry no mission field.
-    expect(ledger.store.listBriefsForMission('habit-coach')).toEqual([]);
+    // The link survived survey, scan and window, and the brief is readable through it.
+    const briefs = ledger.store.listBriefsForMission('habit-coach');
+    expect(briefs).toHaveLength(1);
+    expect(briefs[0]).toMatchObject({
+      explorationId: 'EXP-0001',
+      recommendedOption: 'Cut the form',
+    });
+    expect(statSync(initiativesDbPath(dataDir)).isFile()).toBe(true);
+    const raw = new Database(initiativesDbPath(dataDir), { readonly: true });
+    try {
+      const row = raw.prepare('SELECT mission_id FROM initiatives WHERE id = ?').get(PARENT) as
+        | { mission_id: string | null }
+        | undefined;
+      expect(row?.mission_id).toBe('habit-coach');
+    } finally {
+      raw.close();
+    }
     expect(Object.keys(ledger.store.getInitiative(PARENT) ?? {})).not.toContain('missionId');
   }, 60_000);
 
   it('the initiative runner source never mentions the mission link', () => {
     const src = join(__dirname, '..', '..', '..', '..', 'extensions', 'initiative-runner', 'src');
-    const offenders = readdirSync(src)
+    const offenders = readdirSync(src, { recursive: true, encoding: 'utf8' })
       .filter((f) => f.endsWith('.ts'))
       .filter((f) =>
         /mission_id|setMissionLink|listBriefsForMission/.test(readFileSync(join(src, f), 'utf8')),

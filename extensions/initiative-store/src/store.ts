@@ -58,7 +58,12 @@ import {
   toWindow,
   type WindowDbRow,
 } from './rows';
-import { INITIATIVE_STORE_MIGRATIONS, INITIATIVE_STORE_SCHEMA_VERSION, SCHEMA } from './schema';
+import {
+  INITIATIVE_STORE_MIGRATIONS,
+  INITIATIVE_STORE_SCHEMA_VERSION,
+  MISSION_ID_INDEX_SQL,
+  SCHEMA,
+} from './schema';
 
 export type { SQLiteInitiativeStoreOptions } from './options';
 
@@ -114,6 +119,7 @@ export class SQLiteInitiativeStore implements InitiativeStore {
       baseline: SCHEMA,
       migrations: INITIATIVE_STORE_MIGRATIONS,
     });
+    this.db.exec(MISSION_ID_INDEX_SQL);
   }
 
   close(): void {
@@ -171,9 +177,11 @@ export class SQLiteInitiativeStore implements InitiativeStore {
   }
 
   /**
-   * The mission that owns an initiative's briefs (or null to unlink). Called by `composeMissions`
-   * when a charter that lists the initiative is saved; the initiative runner never calls or reads
-   * it (`initiative-no-writes` suites). Returns false for an unknown initiative.
+   * The mission that owns an initiative's briefs (or null to unlink). Its caller, `composeMissions`
+   * on a successful charter save, is *(proposed, Task 1.7)*; no code calls it yet. The initiative
+   * runner never calls or reads it (`packages/wiring/src/__tests__/mission-think-readonly.test.ts`,
+   * "the initiative runner source never mentions the mission link"). Returns false for an unknown
+   * initiative.
    */
   setMissionLink(initiativeId: string, missionId: string | null): boolean {
     return this.write(
@@ -184,7 +192,11 @@ export class SQLiteInitiativeStore implements InitiativeStore {
     );
   }
 
-  /** Briefs of the initiatives linked to `missionId`, oldest first, rowid tie-break. */
+  /**
+   * Briefs of the initiatives linked to `missionId`, oldest first, rowid tie-break. Uses
+   * `idx_initiatives_mission_id` for the link; the briefs and explorations joins are by primary key
+   * and `exploration_id`, so the cost grows with the mission's briefs, not the ledger.
+   */
   listBriefsForMission(missionId: string): BriefRow[] {
     const rows = this.db
       .prepare(
