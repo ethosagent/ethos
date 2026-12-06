@@ -257,10 +257,12 @@ export interface SwebenchWorkspaceDocker {
     image: string,
     opts?: { timeoutMs?: number },
   ): Promise<{ exitCode: number; stdout: string }>;
+  /** `allowedRoot`: the sandbox refuses a `hostDest` outside it (`DockerSandbox.cpOut`). */
   cpOut(
     container: string,
     srcPath: string,
     hostDest: string,
+    allowedRoot: string,
   ): Promise<{ exitCode: number; stdout: string }>;
   removeContainer(container: string): Promise<{ exitCode: number; stdout: string }>;
 }
@@ -276,6 +278,8 @@ export type ExtractSwebenchWorkspaceOpts = {
   image: string;
   containerName: string;
   workspaceDir: string;
+  /** The directory `workspaceDir` must resolve inside (the run dir); passed to `cpOut`. */
+  allowedRoot: string;
 };
 
 /**
@@ -302,6 +306,7 @@ export async function extractSwebenchWorkspaceFromImage(
       containerRef,
       `${SWEBENCH_CONTAINER_WORKDIR}/.`,
       opts.workspaceDir,
+      opts.allowedRoot,
     );
   } catch (err) {
     await removeContainer(opts.docker, containerRef);

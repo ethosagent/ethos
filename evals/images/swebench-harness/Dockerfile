@@ -5,7 +5,9 @@
 # rebuild can differ; what pins grading is the published image's digest in source
 # (SWEBENCH_HARNESS_IMAGE, packages/wiring/src/eval-public-import.ts).
 # `datasets` (a swebench dependency) brings pyarrow, which the import reads parquet with.
-FROM python:3.11-slim
+# The base is pinned by its multi-arch index digest (registry HEAD and `docker buildx imagetools
+# inspect python:3.11-slim`, 2026-12-06); apt packages are not pinned.
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates \

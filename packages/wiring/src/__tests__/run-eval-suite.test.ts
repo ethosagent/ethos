@@ -290,7 +290,8 @@ describe('runEvalSuite — a public suite is batch graded (plan 02b D7)', () => 
         harnessImage: `ethosagent/eval-swebench-harness@sha256:${'1'.repeat(64)}`,
         workspaceDocker: {
           createContainer: async () => ({ exitCode: 0, stdout: 'cid' }),
-          cpOut: async (_c, _src, dest) => {
+          cpOut: async (_c, _src, dest, allowedRoot) => {
+            expect(dest.startsWith(`${allowedRoot}/`)).toBe(true);
             mkdirSync(join(dest, '.git'), { recursive: true });
             return { exitCode: 0, stdout: '' };
           },

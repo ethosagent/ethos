@@ -116,8 +116,8 @@ describe('extractPublicWorkspace', () => {
       calls.push(`create ${name} ${image}`);
       return { exitCode: 0, stdout: 'cid\n' };
     },
-    cpOut: async (c: string, src: string, dest: string) => {
-      calls.push(`cp ${c}:${src}`);
+    cpOut: async (c: string, src: string, dest: string, allowedRoot: string) => {
+      calls.push(`cp ${c}:${src} within ${allowedRoot}`);
       if (opts.git !== false) mkdirSync(join(dest, '.git'), { recursive: true });
       return { exitCode: opts.cpExit ?? 0, stdout: '' };
     },
@@ -127,7 +127,7 @@ describe('extractPublicWorkspace', () => {
     },
   });
 
-  it('extracts /testbed into the workspace and removes the container', async () => {
+  it('extracts /testbed into the workspace, confined to the run dir, and removes the container', async () => {
     const calls: string[] = [];
     const workspaceDir = join(root, 'ws');
     await extractPublicWorkspace({
@@ -135,11 +135,12 @@ describe('extractPublicWorkspace', () => {
       storage,
       task: task(PINNED),
       workspaceDir,
+      allowedRoot: root,
       attemptId: 'run-1--engineer--swebench--x--1',
     });
     expect(calls).toEqual([
       `create ethos-eval-run-1--engineer--swebench--x--1 ${PINNED}`,
-      'cp cid:/testbed/.',
+      `cp cid:/testbed/. within ${root}`,
       'rm cid',
     ]);
     expect(await storage.exists(join(workspaceDir, '.git'))).toBe(true);
@@ -153,6 +154,7 @@ describe('extractPublicWorkspace', () => {
         storage,
         task: task('swebench/sweb.eval.x86_64.x:latest'),
         workspaceDir: join(root, 'ws'),
+        allowedRoot: root,
         attemptId: 'a',
       }),
     ).rejects.toThrow(/not digest-pinned/);
@@ -170,6 +172,7 @@ describe('extractPublicWorkspace', () => {
         storage,
         task: task(PINNED),
         workspaceDir: join(root, 'ws'),
+        allowedRoot: root,
         attemptId: 'a',
       }),
     ).rejects.toThrow(re);

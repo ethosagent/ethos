@@ -212,7 +212,7 @@ function containerNameOf(attemptId: string): string {
 /**
  * Seed an attempt's workspace from the task's instance image (plan 02b D6): `docker create` +
  * `docker cp`, the container always removed by `extractSwebenchWorkspaceFromImage`. The image
- * must be digest-pinned (asserted here: `DockerSandbox.createContainer` only checks its shape).
+ * must be digest-pinned (asserted here, and again by `DockerSandbox.createContainer`).
  * A non-zero exit or a copy with no `.git` throws, which `SuiteRunner` records as infra
  * (`setup failed`), pinned by `eval-public-suites.test.ts`.
  */
@@ -221,6 +221,8 @@ export async function extractPublicWorkspace(input: {
   storage: Storage;
   task: LoadedTask;
   workspaceDir: string;
+  /** The run dir; the sandbox refuses a copy into anything outside it. */
+  allowedRoot: string;
   attemptId: string;
 }): Promise<void> {
   const image = input.task.manifest.env.image;
@@ -237,6 +239,7 @@ export async function extractPublicWorkspace(input: {
     image,
     containerName: containerNameOf(input.attemptId),
     workspaceDir: input.workspaceDir,
+    allowedRoot: input.allowedRoot,
   });
   if (r.createExitCode !== 0 || r.cpExitCode !== 0) {
     throw new Error(

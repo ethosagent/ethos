@@ -11,6 +11,11 @@ export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 const DOCKER_HUB_HOST = 'registry-1.docker.io';
 
+/** Token hosts a registry may send its bearer realm to besides itself; pinned by 'resolveImageDigest realm'. */
+const KNOWN_AUTH_HOSTS: Readonly<Record<string, readonly string[]>> = {
+  [DOCKER_HUB_HOST]: ['auth.docker.io'],
+};
+
 /** Each registry request (HEAD or token) gives up after this; pinned by `eval-registry-digest.test.ts`. */
 export const REGISTRY_TIMEOUT_MS = 30_000;
 const MANIFEST_ACCEPT = [
@@ -62,13 +67,30 @@ export function parseImageRef(ref: string): ImageRef {
   };
 }
 
-function lookupError(ref: string, cause: string): EthosError {
+function lookupError(ref: string, cause: string, details?: unknown): EthosError {
   return new EthosError({
     code: 'INVALID_INPUT',
     cause: `cannot resolve a digest for ${ref}: ${cause}`,
     action:
       'Check the network and evalSuite.public.swebenchVerified.registry, then re-run the import.',
+    ...(details !== undefined ? { details } : {}),
   });
+}
+
+/** The token URL a challenge names, refused unless https on the registry host or its known auth host. */
+function realmUrl(ref: string, host: string, realm: string): URL {
+  const url = new URL(realm);
+  if (url.protocol !== 'https:') {
+    throw lookupError(ref, `bearer realm ${url.origin} is not https`);
+  }
+  const allowed = [host, ...(KNOWN_AUTH_HOSTS[host] ?? [])];
+  if (!allowed.includes(url.host)) {
+    throw lookupError(
+      ref,
+      `bearer realm host ${url.host} is neither registry ${host} nor its auth host`,
+    );
+  }
+  return url;
 }
 
 function parseChallenge(header: string | null): z.infer<typeof Challenge> | null {
@@ -92,14 +114,13 @@ export async function resolveImageDigest(
       return await fetch(target, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
       const timedOut = err instanceof Error && err.name === 'TimeoutError';
-      throw lookupError(
-        ref,
-        timedOut
-          ? `request timed out after ${timeoutMs} ms`
-          : err instanceof Error
-            ? err.message
-            : String(err),
-      );
+      const why = timedOut
+        ? `request timed out after ${timeoutMs} ms`
+        : err instanceof Error
+          ? err.message
+          : String(err);
+      // EthosError.cause is the message string, so the original error rides in `details`.
+      throw lookupError(ref, `registry ${host}: ${why}`, { original: err });
     }
   };
   const head = (auth?: string) =>
@@ -113,7 +134,7 @@ export async function resolveImageDigest(
     const challenge = parseChallenge(res.headers.get('www-authenticate'));
     if (challenge === null)
       throw lookupError(ref, 'registry answered 401 without a bearer challenge');
-    const tokenUrl = new URL(challenge.realm);
+    const tokenUrl = realmUrl(ref, host, challenge.realm);
     if (challenge.service !== undefined) tokenUrl.searchParams.set('service', challenge.service);
     tokenUrl.searchParams.set('scope', challenge.scope ?? `repository:${repo}:pull`);
     const tokenRes = await timed(tokenUrl.toString());

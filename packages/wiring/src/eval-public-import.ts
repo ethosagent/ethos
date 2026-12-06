@@ -42,6 +42,9 @@ export const HF_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const DIGEST_CONCURRENCY = 8;
 const PARSE_TIMEOUT_MS = 300_000;
 const PARSE_MEMORY_MB = 2048;
+/** A `.import-*` temp dir older than this is a crashed import's leftover and is swept. */
+const STALE_TEMP_MS = 60 * 60_000;
+const TEMP_PREFIX = '.import-';
 
 /** Public datasets `ethos eval import` knows; a new one is a descriptor constant (plan 02b D1). */
 export const PUBLIC_DATASETS: Readonly<Record<string, PublicDatasetDescriptor>> = {
@@ -194,20 +197,47 @@ async function parseParquet(
         'Check that Docker can run the harness image, then re-run the import.',
       );
     }
+    let parsed: unknown;
     try {
-      return JSON.parse(result.stdout);
+      parsed = JSON.parse(result.stdout);
     } catch {
       throw importError(
         'the harness image returned output that is not JSON',
         'Re-run the import; if it persists the harness image is wrong.',
       );
     }
-  } finally {
+    await removeTemp(storage, tmpDir);
+    return parsed;
+  } catch (err) {
+    // The parse error wins; a leftover dir is swept by the next import (`sweepStaleTemps`).
     await storage.remove(tmpDir, { recursive: true }).catch(() => undefined);
+    throw err;
   }
 }
 
-function validateRows(raw: unknown): UpstreamRow[] {
+async function removeTemp(storage: Storage, dir: string): Promise<void> {
+  try {
+    await storage.remove(dir, { recursive: true });
+  } catch (err) {
+    throw importError(
+      `cannot remove the import temp dir ${dir}: ${err instanceof Error ? err.message : String(err)}`,
+      'Delete the directory by hand, then re-run the import.',
+    );
+  }
+}
+
+/** Remove `.import-*` dirs under `cacheRoot` older than `STALE_TEMP_MS`; a younger one may be a live import. */
+async function sweepStaleTemps(storage: Storage, cacheRoot: string, now: number): Promise<void> {
+  for (const name of await storage.list(cacheRoot)) {
+    if (!name.startsWith(TEMP_PREFIX)) continue;
+    const dir = join(cacheRoot, name);
+    const mtime = await storage.mtime(dir);
+    if (mtime !== null && now - mtime > STALE_TEMP_MS) await removeTemp(storage, dir);
+  }
+}
+
+/** The upstream rows, and each row's harness `image` as `harnessColumnsSchema` parsed it. */
+function validateRows(raw: unknown): { rows: UpstreamRow[]; images: Map<string, string> } {
   const parsed = upstreamRowsSchema.safeParse(raw);
   if (!parsed.success) {
     throw importError(
@@ -215,6 +245,7 @@ function validateRows(raw: unknown): UpstreamRow[] {
       'The pinned dataset changed shape; do not use this file.',
     );
   }
+  const images = new Map<string, string>();
   for (const row of parsed.data) {
     const cols = harnessColumnsSchema.safeParse(row);
     if (!cols.success) {
@@ -224,8 +255,9 @@ function validateRows(raw: unknown): UpstreamRow[] {
         'This dataset revision cannot be graded by harness v5.0.1; use the SWE-bench/ dataset.',
       );
     }
+    images.set(row.instance_id, cols.data.image);
   }
-  return parsed.data;
+  return { rows: parsed.data, images };
 }
 
 /**
@@ -274,6 +306,7 @@ export async function importPublicSuite(
   const cacheRoot = join(dataDir, 'evals', 'cache');
   const cacheDir = join(cacheRoot, descriptor.suiteId, descriptor.revision);
 
+  await sweepStaleTemps(storage, cacheRoot, now());
   progress({ phase: 'fetch' });
   const url = `https://huggingface.co/datasets/${descriptor.hfDataset}/resolve/${descriptor.revision}/${file.path}`;
   const bytes = await download(fetch, url, options.downloadTimeoutMs ?? HF_DOWNLOAD_TIMEOUT_MS);
@@ -281,8 +314,8 @@ export async function importPublicSuite(
   verifySha256(bytes, file.sha256);
 
   progress({ phase: 'parse' });
-  const tmpDir = join(cacheRoot, `.import-${randomUUID()}`);
-  const all = validateRows(
+  const tmpDir = join(cacheRoot, `${TEMP_PREFIX}${randomUUID()}`);
+  const { rows: all, images } = validateRows(
     await parseParquet(storage, sandbox, harnessImage, tmpDir, basename(file.path), bytes),
   );
   const kept = options.limit === undefined ? all : all.slice(0, options.limit);
@@ -290,7 +323,9 @@ export async function importPublicSuite(
   // The harness v5.0.1 reads each row's own `image`; a configured registry
   // replaces it in both files (adapters/README.md, O3 ii).
   const imageOf = (row: UpstreamRow): string =>
-    registry.trim() === '' ? String(row.image) : instanceImageName(registry, row.instance_id);
+    registry.trim() === ''
+      ? (images.get(row.instance_id) ?? '')
+      : instanceImageName(registry, row.instance_id);
   let resolved = 0;
   progress({ phase: 'resolve', done: 0, total: kept.length });
   const digests = new Map<string, string>();

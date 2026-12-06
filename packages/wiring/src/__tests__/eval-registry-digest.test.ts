@@ -1,3 +1,4 @@
+import { EthosError } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import {
   type FetchLike,
@@ -70,7 +71,7 @@ describe('resolveImageDigest', () => {
 
   it('follows a bearer challenge with an anonymous token, then retries with it', async () => {
     const { fetch, calls } = recordingFetch((call) => {
-      if (call.url.startsWith('https://auth.example/token')) {
+      if (call.url.startsWith('https://auth.docker.io/token')) {
         return Response.json({ token: 'tok-1' });
       }
       if (call.headers.authorization === 'Bearer tok-1') {
@@ -80,7 +81,7 @@ describe('resolveImageDigest', () => {
         status: 401,
         headers: {
           'WWW-Authenticate':
-            'Bearer realm="https://auth.example/token",service="registry.example",scope="repository:swebench/x:pull"',
+            'Bearer realm="https://auth.docker.io/token",service="registry.example",scope="repository:swebench/x:pull"',
         },
       });
     });
@@ -94,13 +95,14 @@ describe('resolveImageDigest', () => {
 
   it('accepts access_token in the token response', async () => {
     const { fetch } = recordingFetch((call) => {
-      if (call.url.startsWith('https://auth.example/')) return Response.json({ access_token: 'a' });
+      if (call.url.startsWith('https://auth.docker.io/'))
+        return Response.json({ access_token: 'a' });
       if (call.headers.authorization === 'Bearer a') {
         return new Response(null, { status: 200, headers: { 'docker-content-digest': DIGEST } });
       }
       return new Response(null, {
         status: 401,
-        headers: { 'www-authenticate': 'Bearer realm="https://auth.example/t"' },
+        headers: { 'www-authenticate': 'Bearer realm="https://auth.docker.io/t"' },
       });
     });
     await expect(resolveImageDigest(fetch, 'swebench/x:latest')).resolves.toContain(DIGEST);
@@ -124,11 +126,11 @@ describe('resolveImageDigest', () => {
 
   it('refuses a malformed token response and a 401 with no bearer challenge', async () => {
     const badToken = recordingFetch((call) =>
-      call.url.startsWith('https://auth.example/')
+      call.url.startsWith('https://auth.docker.io/')
         ? Response.json({ nope: 1 })
         : new Response(null, {
             status: 401,
-            headers: { 'www-authenticate': 'Bearer realm="https://auth.example/t"' },
+            headers: { 'www-authenticate': 'Bearer realm="https://auth.docker.io/t"' },
           }),
     );
     await expect(resolveImageDigest(badToken.fetch, 'swebench/x:latest')).rejects.toThrow(/token/);
@@ -152,5 +154,65 @@ describe('resolveImageDigest timeout', () => {
     await expect(resolveImageDigest(hang, 'acme/x:v1', 20)).rejects.toThrow(
       /cannot resolve a digest for acme\/x:v1: .*timed out after 20 ms/,
     );
+  });
+});
+
+describe('resolveImageDigest realm', () => {
+  const challengeFetch = (realm: string) =>
+    recordingFetch((call) =>
+      call.method === 'GET'
+        ? Response.json({ token: 't' })
+        : new Response(null, {
+            status: 401,
+            headers: { 'www-authenticate': `Bearer realm="${realm}"` },
+          }),
+    );
+
+  it('refuses an http realm without requesting a token', async () => {
+    const { fetch, calls } = challengeFetch('http://auth.docker.io/token');
+    await expect(resolveImageDigest(fetch, 'swebench/x:latest')).rejects.toThrow(/https/);
+    expect(calls.map((c) => c.method)).toEqual(['HEAD']);
+  });
+
+  it('refuses a realm on a host that is neither the registry nor its auth host', async () => {
+    const { fetch, calls } = challengeFetch('https://evil.example/token');
+    await expect(resolveImageDigest(fetch, 'swebench/x:latest')).rejects.toThrow(
+      /realm host evil\.example/,
+    );
+    expect(calls.map((c) => c.method)).toEqual(['HEAD']);
+    const ghcr = challengeFetch('https://auth.docker.io/token');
+    await expect(resolveImageDigest(ghcr.fetch, 'ghcr.io/acme/x:latest')).rejects.toThrow(
+      /realm host auth\.docker\.io/,
+    );
+  });
+
+  it('accepts a realm on the registry host itself', async () => {
+    const { fetch } = recordingFetch((call) => {
+      if (call.method === 'GET') return Response.json({ token: 'g' });
+      if (call.headers.authorization === 'Bearer g') {
+        return new Response(null, { status: 200, headers: { 'docker-content-digest': DIGEST } });
+      }
+      return new Response(null, {
+        status: 401,
+        headers: { 'www-authenticate': 'Bearer realm="https://ghcr.io/token"' },
+      });
+    });
+    await expect(resolveImageDigest(fetch, 'ghcr.io/acme/x:latest')).resolves.toContain(DIGEST);
+  });
+});
+
+describe('resolveImageDigest fetch rejection', () => {
+  it('wraps a rejected fetch in an EthosError naming the image and registry, keeping the original', async () => {
+    const original = new TypeError('fetch failed');
+    const failing: FetchLike = async () => {
+      throw original;
+    };
+    const err = await resolveImageDigest(failing, 'ghcr.io/acme/x:v1').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(EthosError);
+    if (!(err instanceof EthosError)) return;
+    expect(err.cause).toMatch(/ghcr\.io\/acme\/x:v1/);
+    expect(err.cause).toMatch(/registry ghcr\.io/);
+    expect(err.cause).toMatch(/fetch failed/);
+    expect(err.details).toEqual({ original });
   });
 });

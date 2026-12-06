@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { resolve, sep } from 'node:path';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -73,6 +74,17 @@ function assertAbsolutePath(value: string, what: string): void {
   }
 }
 
+/** `hostDest`, resolved lexically, must be `allowedRoot` or below it. */
+function assertWithinRoot(hostDest: string, allowedRoot: string): void {
+  const root = resolve(allowedRoot);
+  const dest = resolve(hostDest);
+  if (dest !== root && !dest.startsWith(root.endsWith(sep) ? root : root + sep)) {
+    throw new Error(
+      `Refusing hostDest ${JSON.stringify(hostDest)}: outside the allowed root ${JSON.stringify(root)}`,
+    );
+  }
+}
+
 function assertMountHostPath(hostPath: string): void {
   if (hostPath.includes(':') || hostPath.includes('\n') || hostPath.includes('\r')) {
     throw new Error(`Invalid mount hostPath: ${JSON.stringify(hostPath)}`);
@@ -143,6 +155,14 @@ export function buildRunArgs(
 export class DockerSandbox {
   private _available = false;
 
+  /**
+   * Names and ids of containers this instance created, each mapped to both refs of its create;
+   * cpOut and removeContainer accept these.
+   */
+  private readonly created = new Map<string, readonly string[]>();
+  /** Names this instance's listContainerNames reported for its filter; removeContainer accepts these. */
+  private readonly listed = new Set<string>();
+
   constructor(private readonly spawnFn?: SpawnFn) {}
 
   async init(): Promise<void> {
@@ -183,25 +203,41 @@ export class DockerSandbox {
   async createContainer(name: string, image: string, opts: CliOptions = {}): Promise<ExecResult> {
     assertDockerName(name, 'container name');
     assertImageRef(image);
-    return this.spawnRaw(
+    // Defence in depth: callers already pass digest refs (extractPublicWorkspace checks too).
+    assertDigestPinned(image);
+    const result = await this.spawnRaw(
       ['docker', 'create', '--network', 'none', '--name', name, image],
       undefined,
       opts.timeoutMs ?? CLI_DEFAULT_TIMEOUT_MS,
       undefined,
       opts.signal,
     );
+    if (result.exitCode === 0) {
+      const id = result.stdout.trim();
+      const refs = DOCKER_NAME.test(id) ? [name, id] : [name];
+      for (const ref of refs) this.created.set(ref, refs);
+    }
+    return result;
   }
 
-  /** `docker cp <container>:<srcPath> <hostDest>`: container to host only. */
+  /**
+   * `docker cp <container>:<srcPath> <hostDest>`: container to host only, from a container this
+   * instance created, into `allowedRoot` or below it (resolved lexically: a symlink under the
+   * root is not followed here). Pinned by `__tests__/container-confinement.test.ts`.
+   */
   async cpOut(
     container: string,
     srcPath: string,
     hostDest: string,
+    allowedRoot: string,
     opts: CliOptions = {},
   ): Promise<ExecResult> {
     assertDockerName(container, 'container');
     assertAbsolutePath(srcPath, 'srcPath');
     assertAbsolutePath(hostDest, 'hostDest');
+    assertAbsolutePath(allowedRoot, 'allowedRoot');
+    this.assertOwned(container, false);
+    assertWithinRoot(hostDest, allowedRoot);
     return this.spawnRaw(
       ['docker', 'cp', `${container}:${srcPath}`, hostDest],
       undefined,
@@ -211,32 +247,58 @@ export class DockerSandbox {
     );
   }
 
+  /**
+   * `docker rm -f` of a container this instance created, or one its own `listContainerNames`
+   * reported (the harness's sibling containers). A removed container is forgotten. Pinned by
+   * `__tests__/container-confinement.test.ts`.
+   */
   async removeContainer(container: string, opts: CliOptions = {}): Promise<ExecResult> {
     assertDockerName(container, 'container');
-    return this.spawnRaw(
+    this.assertOwned(container, true);
+    const result = await this.spawnRaw(
       ['docker', 'rm', '-f', container],
       undefined,
       opts.timeoutMs ?? CLI_DEFAULT_TIMEOUT_MS,
       undefined,
       opts.signal,
     );
+    this.forget(container);
+    return result;
+  }
+
+  private assertOwned(container: string, allowListed: boolean): void {
+    if (this.created.has(container) || (allowListed && this.listed.has(container))) return;
+    throw new Error(`Refusing container ${JSON.stringify(container)}: not created by this sandbox`);
+  }
+
+  /** Drop `container` and, for a created one, the other ref of the same create. */
+  private forget(container: string): void {
+    this.listed.delete(container);
+    for (const ref of this.created.get(container) ?? []) this.created.delete(ref);
   }
 
   /**
    * `docker ps -a --filter name=<nameFilter> --format {{.Names}}`: the names of
    * containers whose name contains `nameFilter`, one per line. The filter is a
    * container-name shape (no `=`, `,` or leading `-`), so it cannot add a
-   * second filter or a flag; pinned by `__tests__/cli.test.ts`.
+   * second filter or a flag; pinned by `__tests__/cli.test.ts`. Each listed name containing the
+   * filter becomes removable by `removeContainer`.
    */
   async listContainerNames(nameFilter: string, opts: CliOptions = {}): Promise<ExecResult> {
     assertDockerName(nameFilter, 'container name filter');
-    return this.spawnRaw(
+    const result = await this.spawnRaw(
       ['docker', 'ps', '-a', '--filter', `name=${nameFilter}`, '--format', '{{.Names}}'],
       undefined,
       opts.timeoutMs ?? CLI_DEFAULT_TIMEOUT_MS,
       undefined,
       opts.signal,
     );
+    if (result.exitCode === 0) {
+      for (const listed of result.stdout.split('\n').map((n) => n.trim())) {
+        if (listed.includes(nameFilter) && DOCKER_NAME.test(listed)) this.listed.add(listed);
+      }
+    }
+    return result;
   }
 
   async cleanup(): Promise<void> {

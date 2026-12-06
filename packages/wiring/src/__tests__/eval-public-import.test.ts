@@ -359,3 +359,57 @@ describe('importPublicSuite', () => {
     );
   });
 });
+
+describe('importPublicSuite temp dirs', () => {
+  const CACHE_ROOT = `${DATA_DIR}/evals/cache`;
+  const temps = async (storage: InMemoryStorage) =>
+    (await storage.list(CACHE_ROOT)).filter((n) => n.startsWith('.import-'));
+
+  it('leaves evals/cache with no .import-* dir after a success and after a failure', async () => {
+    const ok = harness([row(1)]);
+    await importPublicSuite(config(), 'swebench-verified', ok.opts);
+    expect(await temps(ok.storage)).toEqual([]);
+    const failed = harness([], { sandboxResult: { stdout: '', stderr: 'boom', exitCode: 1 } });
+    await expect(importPublicSuite(config(), 'swebench-verified', failed.opts)).rejects.toThrow();
+    expect(await temps(failed.storage)).toEqual([]);
+  });
+
+  it('surfaces a temp dir that cannot be removed instead of swallowing it', async () => {
+    const h = harness([row(1)]);
+    const real = h.storage.remove.bind(h.storage);
+    h.storage.remove = async (path, o) => {
+      if (path.includes('/.import-')) throw new Error('EBUSY');
+      await real(path, o);
+    };
+    await expect(importPublicSuite(config(), 'swebench-verified', h.opts)).rejects.toThrow(
+      /cannot remove the import temp dir .*\.import-.*EBUSY/,
+    );
+  });
+
+  it('sweeps .import-* dirs older than 1 h at the start, and keeps younger ones', async () => {
+    const h = harness([row(1)]);
+    const now = 1_700_000_000_000;
+    await h.storage.mkdir(`${CACHE_ROOT}/.import-stale`);
+    await h.storage.mkdir(`${CACHE_ROOT}/.import-fresh`);
+    await h.storage.mkdir(`${CACHE_ROOT}/keep-me`);
+    const realMtime = h.storage.mtime.bind(h.storage);
+    h.storage.mtime = async (path) => {
+      if (path.endsWith('.import-stale')) return now - 60 * 60_000 - 1;
+      if (path.endsWith('.import-fresh')) return now - 60 * 60_000 + 1_000;
+      return realMtime(path);
+    };
+    let sweptBeforeFetch = false;
+    const fetch = h.opts.fetch;
+    h.opts.fetch = async (url, init) => {
+      sweptBeforeFetch ||= !(await h.storage.exists(`${CACHE_ROOT}/.import-stale`));
+      return (fetch ?? globalThis.fetch)(url, init);
+    };
+    await importPublicSuite(config(), 'swebench-verified', h.opts);
+    expect(sweptBeforeFetch).toBe(true);
+    expect((await h.storage.list(CACHE_ROOT)).sort()).toEqual([
+      '.import-fresh',
+      'keep-me',
+      'swebench-verified',
+    ]);
+  });
+});

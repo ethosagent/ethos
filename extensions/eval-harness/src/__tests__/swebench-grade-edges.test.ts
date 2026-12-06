@@ -161,6 +161,7 @@ describe('workspace extraction timeout', () => {
       image: IMAGE,
       containerName: 'n',
       workspaceDir: '/w',
+      allowedRoot: '/w',
     });
     expect(SWEBENCH_FIRST_PULL_TIMEOUT_MS).toBe(15 * 60_000);
     expect(seen).toEqual([{ timeoutMs: SWEBENCH_FIRST_PULL_TIMEOUT_MS }]);

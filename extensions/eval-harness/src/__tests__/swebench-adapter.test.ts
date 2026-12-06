@@ -263,8 +263,8 @@ describe('swebenchVerifiedAdapter', () => {
         log.push(`create ${name} ${image}`);
         return { exitCode: over.create ?? 0, stdout: 'container-abc123\n' };
       },
-      cpOut: async (container, src, dest) => {
-        log.push(`cp ${container}:${src} ${dest}`);
+      cpOut: async (container, src, dest, allowedRoot) => {
+        log.push(`cp ${container}:${src} ${dest} within ${allowedRoot}`);
         if (over.cp === 'throw') throw new Error('docker gone');
         return { exitCode: over.cp ?? 0, stdout: '' };
       },
@@ -275,19 +275,25 @@ describe('swebenchVerifiedAdapter', () => {
       },
     };
   }
-  const extractOpts = { image: FIXTURE_IMAGE, containerName: 'n', workspaceDir: '/w' };
+  const extractOpts = {
+    image: FIXTURE_IMAGE,
+    containerName: 'n',
+    workspaceDir: '/w/a/workspace',
+    allowedRoot: '/w',
+  };
 
-  it('extractSwebenchWorkspaceFromImage runs create, cp out of /testbed, then rm', async () => {
+  it('extractSwebenchWorkspaceFromImage runs create, cp out of /testbed into the allowed root, then rm', async () => {
     const log: string[] = [];
     await extractSwebenchWorkspaceFromImage({
       docker: fakeDocker(log),
       image: FIXTURE_IMAGE,
       containerName: 'ethos-swebench-sympy',
       workspaceDir: '/homes/run1/workspace',
+      allowedRoot: '/homes',
     });
     expect(log).toEqual([
       `create ethos-swebench-sympy ${FIXTURE_IMAGE}`,
-      `cp container-abc123:${SWEBENCH_CONTAINER_WORKDIR}/. /homes/run1/workspace`,
+      `cp container-abc123:${SWEBENCH_CONTAINER_WORKDIR}/. /homes/run1/workspace within /homes`,
       'rm container-abc123',
     ]);
   });

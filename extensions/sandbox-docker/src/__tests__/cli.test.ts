@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DockerSandbox, type ExecResult, type SpawnFn } from '../index';
 
+const PINNED = `swebench/img@sha256:${'a'.repeat(64)}`;
+
 type SpawnCall = {
   args: string[];
   stdin: string | undefined;
@@ -21,7 +23,7 @@ function recording(): { sandbox: DockerSandbox; calls: SpawnCall[] } {
 describe('DockerSandbox typed container calls', () => {
   it('createContainer builds a fixed argv: no mounts, no privileges, network none', async () => {
     const { sandbox, calls } = recording();
-    await sandbox.createContainer('ethos-x', 'swebench/img@sha256:abc');
+    await sandbox.createContainer('ethos-x', PINNED);
     expect(calls[0]?.args).toEqual([
       'docker',
       'create',
@@ -29,20 +31,22 @@ describe('DockerSandbox typed container calls', () => {
       'none',
       '--name',
       'ethos-x',
-      'swebench/img@sha256:abc',
+      PINNED,
     ]);
   });
 
   it('cpOut builds docker cp container:src host-dest and nothing else', async () => {
     const { sandbox, calls } = recording();
-    await sandbox.cpOut('cid1', '/testbed/.', '/homes/w');
-    expect(calls[0]?.args).toEqual(['docker', 'cp', 'cid1:/testbed/.', '/homes/w']);
+    await sandbox.createContainer('cid1', PINNED);
+    await sandbox.cpOut('cid1', '/testbed/.', '/homes/w', '/homes');
+    expect(calls[1]?.args).toEqual(['docker', 'cp', 'cid1:/testbed/.', '/homes/w']);
   });
 
   it('removeContainer builds docker rm -f', async () => {
     const { sandbox, calls } = recording();
+    await sandbox.createContainer('cid1', PINNED);
     await sandbox.removeContainer('cid1');
-    expect(calls[0]?.args).toEqual(['docker', 'rm', '-f', 'cid1']);
+    expect(calls[1]?.args).toEqual(['docker', 'rm', '-f', 'cid1']);
   });
 
   it('listContainerNames builds docker ps -a with one name filter and a names-only format', async () => {
@@ -67,14 +71,14 @@ describe('DockerSandbox typed container calls', () => {
     ['flag as container name', () => recording().sandbox.createContainer('--privileged', 'img')],
     [
       'cp with a host-to-container destination',
-      () => recording().sandbox.cpOut('c', '/a', 'c2:/etc'),
+      () => recording().sandbox.cpOut('c', '/a', 'c2:/etc', '/'),
     ],
-    ['cp with a relative host destination', () => recording().sandbox.cpOut('c', '/a', '-r')],
+    ['cp with a relative host destination', () => recording().sandbox.cpOut('c', '/a', '-r', '/')],
     [
       'cp with a source naming another container',
-      () => recording().sandbox.cpOut('c', 'c2:/etc', '/d'),
+      () => recording().sandbox.cpOut('c', 'c2:/etc', '/d', '/'),
     ],
-    ['cp with a flag as container', () => recording().sandbox.cpOut('-L', '/a', '/d')],
+    ['cp with a flag as container', () => recording().sandbox.cpOut('-L', '/a', '/d', '/')],
     ['rm with a flag', () => recording().sandbox.removeContainer('-v')],
     ['rm with spaces', () => recording().sandbox.removeContainer('a b')],
     ['ps with a flag as filter', () => recording().sandbox.listContainerNames('--all')],
@@ -99,12 +103,13 @@ describe('DockerSandbox typed container calls', () => {
   it('passes the timeout and abort signal through, with a default timeout', async () => {
     const { sandbox, calls } = recording();
     const controller = new AbortController();
-    await sandbox.cpOut('c', '/a', '/d', { timeoutMs: 1234, signal: controller.signal });
+    await sandbox.createContainer('c', PINNED);
+    await sandbox.cpOut('c', '/a', '/d', '/d', { timeoutMs: 1234, signal: controller.signal });
     await sandbox.removeContainer('c');
-    expect(calls[0]?.timeoutMs).toBe(1234);
-    expect(calls[0]?.signal).toBe(controller.signal);
-    expect(calls[0]?.stdin).toBeUndefined();
-    expect(calls[1]?.timeoutMs).toBe(120_000);
-    expect(calls[1]?.signal).toBeUndefined();
+    expect(calls[1]?.timeoutMs).toBe(1234);
+    expect(calls[1]?.signal).toBe(controller.signal);
+    expect(calls[1]?.stdin).toBeUndefined();
+    expect(calls[2]?.timeoutMs).toBe(120_000);
+    expect(calls[2]?.signal).toBeUndefined();
   });
 });

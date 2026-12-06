@@ -636,6 +636,7 @@ export async function runEvalSuiteWith(
               storage,
               task,
               workspaceDir: home.workspace,
+              allowedRoot: runDir,
               attemptId,
             });
           } catch (err) {
