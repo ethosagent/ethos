@@ -11,10 +11,15 @@ import {
   MissionsListOutputSchema,
   MissionsPreflightOutputSchema,
   MissionsSettingsOutputSchema,
+  MissionsSettingsSaveOutputSchema,
   MissionsStateChangeOutputSchema,
   MissionsTimelineOutputSchema,
 } from '@ethosagent/web-contracts';
-import { createStandaloneMissions, type MissionsRuntime } from '@ethosagent/wiring';
+import {
+  createStandaloneMissions,
+  type MissionsRuntime,
+  saveMissionsSettings,
+} from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createWebApi, WebTokenRepository } from '../../index';
@@ -60,6 +65,23 @@ describe('missions RPC', () => {
 
   const personalities = () =>
     makeStubPersonalityRegistry([{ id: 'pm', name: 'PM' } as PersonalityConfig]);
+
+  /** A DRAFT mission `m2`, saved but never confirmed. */
+  async function seedDraft(): Promise<void> {
+    await seedMission();
+    const standalone = createStandaloneMissions({
+      storage: new FsStorage(),
+      dataDir,
+      personalities: personalities(),
+      probes: { personalityExists: async () => true, llmKeyPresent: async () => true },
+    });
+    const saved = await standalone.missions.save({
+      yaml: charterYaml({ id: 'm2' }),
+      actor: { id: 'cli' },
+    });
+    if (!saved.ok) throw new Error(`seed draft failed: ${saved.code}`);
+    await standalone.dispose();
+  }
 
   /** Seeds an ACTIVE mission `m1` the way the CLI would (actor `cli`), then closes that runtime. */
   async function seedMission(): Promise<void> {
@@ -144,6 +166,7 @@ describe('missions RPC', () => {
     ['missions/list', {}],
     ['missions/get', { id: 'm1' }],
     ['missions/timeline', { id: 'm1' }],
+    ['missions/activate', { id: 'm1', expectedCharterSha256: 'x' }],
     ['missions/pause', { id: 'm1' }],
     ['missions/resume', { id: 'm1' }],
     ['missions/stop', { id: 'm1' }],
@@ -286,6 +309,59 @@ describe('missions RPC', () => {
       expect(got.mission.state).toBe('active');
     });
 
+    it('activate starts a draft on the sha missions.get showed (200), attributed to web:admin', async () => {
+      await seedDraft();
+      await boot();
+      const got = await bodyAs(
+        await call('missions/get', { id: 'm2' }, as()),
+        MissionsGetOutputSchema,
+      );
+      expect(got.mission.state).toBe('draft');
+      const res = await call(
+        'missions/activate',
+        { id: 'm2', expectedCharterSha256: got.charterSha256 },
+        as(),
+      );
+      expect(res.status).toBe(200);
+      expect(await bodyAs(res, MissionsStateChangeOutputSchema)).toMatchObject({
+        mission: { id: 'm2', state: 'active' },
+      });
+      const { events } = await bodyAs(
+        await call('missions/timeline', { id: 'm2' }, as()),
+        MissionsTimelineOutputSchema,
+      );
+      expect(events.some((e) => e.kind === 'state_changed' && e.actor === 'web:admin')).toBe(true);
+    });
+
+    it('activate on a stale sha is 409 charter_conflict and the draft stays a draft; unknown id is 404', async () => {
+      await seedDraft();
+      await boot();
+      const res = await call(
+        'missions/activate',
+        { id: 'm2', expectedCharterSha256: 'stale' },
+        as(),
+      );
+      expect(res.status).toBe(409);
+      expect((await errorOf(res)).data?.reason).toBe('charter_conflict');
+      const got = await bodyAs(
+        await call('missions/get', { id: 'm2' }, as()),
+        MissionsGetOutputSchema,
+      );
+      expect(got.mission.state).toBe('draft');
+      const ghost = await call(
+        'missions/activate',
+        { id: 'ghost', expectedCharterSha256: 'x' },
+        as(),
+      );
+      expect(ghost.status).toBe(404);
+      const extra = await call(
+        'missions/activate',
+        { id: 'm2', expectedCharterSha256: 'x', actor: 'cli' },
+        as(),
+      );
+      expect(extra.status).toBe(400);
+    });
+
     it('an illegal move is 409; an unknown id is 404', async () => {
       await seedMission();
       await boot();
@@ -361,6 +437,50 @@ describe('missions RPC', () => {
       expect((await errorOf(res)).data?.reason).toBe('charter_id_mismatch');
     });
 
+    it('get returns the file sha; a save on it works, a second save on the old sha is 409', async () => {
+      await seedMission();
+      await boot();
+      const got = await bodyAs(
+        await call('missions/get', { id: 'm1' }, as()),
+        MissionsGetOutputSchema,
+      );
+      expect(got.charterFileSha256).toMatch(/^[0-9a-f]{64}$/);
+      const edited = charterYaml().replace('more signups', 'many more signups');
+      const first = await call(
+        'missions/charterSave',
+        { id: 'm1', yaml: edited, expectedCharterSha256: got.charterFileSha256 },
+        as(),
+      );
+      expect(first.status).toBe(200);
+      const second = await call(
+        'missions/charterSave',
+        { id: 'm1', yaml: edited, expectedCharterSha256: got.charterFileSha256 },
+        as(),
+      );
+      expect(second.status).toBe(409);
+      expect((await errorOf(second)).data?.reason).toBe('charter_conflict');
+    });
+
+    it('after a hand edit the file sha differs from the row sha, and the file sha still saves', async () => {
+      await seedMission();
+      await writeFile(
+        join(dataDir, 'missions', 'm1', 'charter.yaml'),
+        `${charterYaml()}# edited by hand\n`,
+      );
+      await boot();
+      const got = await bodyAs(
+        await call('missions/get', { id: 'm1' }, as()),
+        MissionsGetOutputSchema,
+      );
+      expect(got.charterFileSha256).not.toBe(got.charterSha256);
+      const stale = await call(
+        'missions/charterSave',
+        { id: 'm1', yaml: charterYaml(), expectedCharterSha256: got.charterSha256 },
+        as(),
+      );
+      expect(stale.status).toBe(409);
+    });
+
     it('a stale expectedCharterSha256 is 409 charter_conflict', async () => {
       await seedMission();
       await boot();
@@ -390,9 +510,11 @@ describe('missions RPC', () => {
 
       const saved = await call('missions/settingsSave', { settings: SETTINGS_BLOCK }, as());
       expect(saved.status).toBe(200);
-      expect(await body(saved)).toEqual({
+      const savedBody = await body(saved);
+      expect(savedBody).toEqual({
         ok: true,
         settings: { enabled: true, allowYolo: false, maxUsdPerDay: 5, maxLevel: 2 },
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
       });
       const after = await bodyAs(
         await call('missions/settings', undefined, as()),
@@ -404,9 +526,77 @@ describe('missions RPC', () => {
       for (const key of Object.keys(after.settings)) {
         expect(MISSIONS_SETTINGS_FIELD_KEYS).toContain(key);
       }
+      // The sha a save answers is the sha the next read shows, so the page can save again at once.
+      expect(after.sha256).toBe(MissionsSettingsSaveOutputSchema.parse(savedBody).sha256);
       const text = await new FsStorage().read(join(dataDir, 'constitution.yaml'));
       expect(text).toContain('# operator ceiling');
       expect(text).toContain('maxUsdPerSession: 5   # keep this comment');
+    });
+
+    it('settings returns the sha; a stale enabled:true save after a CLI disable is 409 and writes nothing', async () => {
+      await mkdir(dataDir, { recursive: true });
+      await writeFile(join(dataDir, 'constitution.yaml'), 'missions:\n  enabled: true\n');
+      await boot();
+      const shown = await bodyAs(
+        await call('missions/settings', undefined, as()),
+        MissionsSettingsOutputSchema,
+      );
+      expect(shown.sha256).toMatch(/^[0-9a-f]{64}$/);
+      // `ethos missions settings set enabled false` lands after the page loaded.
+      await saveMissionsSettings(new FsStorage(), dataDir, { enabled: false });
+      const stale = await call(
+        'missions/settingsSave',
+        { settings: { ...SETTINGS_BLOCK, enabled: true }, expectedSha256: shown.sha256 },
+        as(),
+      );
+      expect(stale.status).toBe(409);
+      expect((await errorOf(stale)).data?.reason).toBe('settings_conflict');
+      expect(await new FsStorage().read(join(dataDir, 'constitution.yaml'))).toBe(
+        'missions:\n  enabled: false\n',
+      );
+      const fresh = await bodyAs(
+        await call('missions/settings', undefined, as()),
+        MissionsSettingsOutputSchema,
+      );
+      const ok = await call(
+        'missions/settingsSave',
+        { settings: SETTINGS_BLOCK, expectedSha256: fresh.sha256 },
+        as(),
+      );
+      expect(ok.status).toBe(200);
+    });
+
+    it('a missions save and an initiatives save landing together lose neither block', async () => {
+      await mkdir(dataDir, { recursive: true });
+      await writeFile(
+        join(dataDir, 'constitution.yaml'),
+        '# keep\nbudget:\n  maxUsdPerSession: 5\n',
+      );
+      await boot();
+      const [a, b] = await Promise.all([
+        call('missions/settingsSave', { settings: SETTINGS_BLOCK }, as()),
+        call(
+          'constitution/initiativesSave',
+          {
+            initiatives: {
+              enabled: true,
+              maxUsdPerDay: 3,
+              maxUsdPerDayPerPersonality: null,
+              selfStartPoolUsdPerDay: 0.5,
+              maxSelfStarted: 2,
+            },
+          },
+          as(),
+        ),
+      ]);
+      expect(a.status).toBe(200);
+      expect(b.status).toBe(200);
+      const text = (await new FsStorage().read(join(dataDir, 'constitution.yaml'))) ?? '';
+      expect(text).toContain('missions:');
+      expect(text).toContain('maxLevel: 2');
+      expect(text).toContain('initiatives:');
+      expect(text).toContain('maxUsdPerDay: 3');
+      expect(text).toContain('# keep');
     });
 
     it('a partial body, an unknown key or an out-of-range level is 400', async () => {
@@ -420,6 +610,79 @@ describe('missions RPC', () => {
         expect((await call('missions/settingsSave', { settings }, as())).status).toBe(400);
       }
       expect(existsSync(join(dataDir, 'constitution.yaml'))).toBe(false);
+    });
+  });
+
+  describe('timeline', () => {
+    it('takes a limit up to 1000 and refuses more', async () => {
+      await seedMission();
+      await boot();
+      expect((await call('missions/timeline', { id: 'm1', limit: 1000 }, as())).status).toBe(200);
+      expect((await call('missions/timeline', { id: 'm1', limit: 1001 }, as())).status).toBe(400);
+      const one = await bodyAs(
+        await call('missions/timeline', { id: 'm1', limit: 1 }, as()),
+        MissionsTimelineOutputSchema,
+      );
+      expect(one.events).toHaveLength(1);
+    });
+
+    it('with no limit it answers the newest 200', async () => {
+      await seedMission();
+      let seen: number | undefined;
+      const standalone = createStandaloneMissions({
+        storage: new FsStorage(),
+        dataDir,
+        personalities: personalities(),
+      });
+      await boot({
+        missions: {
+          ...standalone.missions,
+          open: async () => {
+            const opened = await standalone.missions.open();
+            return {
+              ...opened,
+              view: {
+                ...opened.view,
+                listEvents: (id, opts) => {
+                  seen = opts?.limit;
+                  return opened.view.listEvents(id, opts);
+                },
+              },
+            };
+          },
+        },
+      });
+      expect((await call('missions/timeline', { id: 'm1' }, as())).status).toBe(200);
+      expect(seen).toBe(200);
+      await standalone.dispose();
+    });
+  });
+
+  describe('session check', () => {
+    it('a request with no auth method marked cookie is 403 on every procedure', async () => {
+      const { missionsRouter } = await import('../../rpc/missions');
+      const { call: callProc } = await import('@orpc/server');
+      for (const method of [undefined, 'bearer', 'anything']) {
+        const context = {
+          missions: { list: () => ({}) },
+          ...(method ? { _authMethod: method } : {}),
+        };
+        await expect(
+          callProc(missionsRouter.list, {}, { context: context as never }),
+        ).rejects.toMatchObject({
+          status: 403,
+        });
+      }
+      const cookie = {
+        missions: { list: async () => ({ enabled: false, missions: [] }) },
+        _authMethod: 'cookie',
+      };
+      await expect(
+        callProc(missionsRouter.list, {}, { context: cookie as never }),
+      ).resolves.toEqual({
+        enabled: false,
+        missions: [],
+      });
     });
   });
 

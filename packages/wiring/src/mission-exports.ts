@@ -33,6 +33,7 @@ export {
   missionErrorOf,
   readMissionCharterFile,
   readMissionsSettings,
+  readMissionsSettingsSha256,
   runMissionPreflight,
   type SaveMissionsSettingsResult,
   type StandaloneMissions,

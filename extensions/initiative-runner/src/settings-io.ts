@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { validateInitiatives } from '@ethosagent/constitution';
 import { sensitiveDenyPaths } from '@ethosagent/storage-fs';
-import type { Constitution } from '@ethosagent/types';
+import type { Constitution, Storage } from '@ethosagent/types';
 import { isMap, isNode, isScalar, parse, parseDocument, stringify, visit } from 'yaml';
 import { z } from 'zod';
 import { type InitiativeSettings, InitiativeSettingsSchema } from './config-schema';
@@ -163,4 +164,90 @@ function verifyOthersUnchanged(
     };
   }
   return { ok: true, text: after };
+}
+
+/** The raw top-level `key` block of a constitution file as parsed (`undefined` when absent or unparseable). */
+export function readConstitutionBlock(raw: string | null, key: BlockKey): unknown {
+  if (raw === null) return undefined;
+  const doc = parseDocument(raw);
+  if (doc.errors.length > 0) return undefined;
+  const top = z.record(z.string(), z.unknown()).safeParse(doc.toJS());
+  return top.success ? top.data[key] : undefined;
+}
+
+/** SHA-256 of a block with its keys sorted: the compare-and-set token of a block (flat blocks only). */
+export function constitutionBlockSha256(block: unknown): string {
+  const sorted =
+    block !== null && typeof block === 'object' && !Array.isArray(block)
+      ? Object.fromEntries(Object.entries(block).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : (block ?? {});
+  return createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
+}
+
+export type WriteConstitutionBlockResult =
+  | { ok: true; text: string }
+  | { ok: false; error: string; conflict?: true };
+
+/** In-process tail per constitution path: the one queue every block writer in this process joins. */
+const constitutionTails = new Map<string, Promise<void>>();
+
+/**
+ * The ONLY writer of a constitution block (`missions` from `saveMissionsSettings`, `initiatives` from
+ * the web `constitutionSave`). Writers of the two blocks share one file, so:
+ *  1. in process, writes queue on one promise chain per path (no interleaving, `constitutionTails`);
+ *  2. every attempt is a compare-and-set on the SHA-256 of the raw file read before the splice: the
+ *     file is read again just before `writeAtomic` and, if it changed, the splice is redone once on
+ *     the new text; a second change is a `conflict`;
+ *  3. `precondition(rawBeforeSplice)` runs inside both, so a caller's own token (the settings
+ *     sha it showed the owner) is checked against the very text the splice is built from; false is a
+ *     `conflict` with no retry.
+ * Pinned by `__tests__/settings-io.test.ts` ("concurrent writers of two blocks lose neither").
+ * Limitation: across processes the re-read and `writeAtomic` are not one atomic step, so a writer in
+ * another process landing in that window is lost; there is no cross-process lock on this file.
+ */
+export async function writeConstitutionBlock(
+  storage: Storage,
+  path: string,
+  key: BlockKey,
+  block: object,
+  precondition?: (raw: string | null) => boolean,
+): Promise<WriteConstitutionBlockResult> {
+  const prev = constitutionTails.get(path) ?? Promise.resolve();
+  let release = () => {};
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const tail = prev.then(() => gate);
+  constitutionTails.set(path, tail);
+  await prev;
+  try {
+    const sha = (raw: string | null) =>
+      createHash('sha256')
+        .update(raw ?? '')
+        .digest('hex');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const raw = await storage.read(path);
+      if (precondition !== undefined && !precondition(raw)) {
+        return {
+          ok: false,
+          conflict: true,
+          error: `constitution ${key} changed since it was read`,
+        };
+      }
+      const next = renderConstitutionWithBlock(raw, key, block);
+      if (!next.ok) return next;
+      if (sha(await storage.read(path)) === sha(raw)) {
+        await storage.writeAtomic(path, next.text);
+        return next;
+      }
+    }
+    return {
+      ok: false,
+      conflict: true,
+      error: 'constitution.yaml kept changing while it was saved; try again',
+    };
+  } finally {
+    release();
+    if (constitutionTails.get(path) === tail) constitutionTails.delete(path);
+  }
 }

@@ -245,6 +245,18 @@ export type AmendmentSubmitResult =
 export const TOOL_PROCESS_ENV_VAR = 'ETHOS_TOOL_PROCESS';
 
 /**
+ * Set to `1` on every command the `terminal` tool runs on this host or inside a local container.
+ * `ethos missions` refuses the owner-only writes (activate, resume, a charter save, a widening
+ * `settings set`) when it sees it (`apps/ethos/src/commands/missions.ts`, `agentShellGuard`;
+ * `missions-cli.test.ts`), and `tools-terminal` sets it (`extensions/tools-terminal/src/index.ts`;
+ * `tools-terminal.test.ts`).
+ * LIMITATION: a tripwire, not a boundary. A shell that runs `env -u ETHOS_AGENT_SHELL` bypasses
+ * it, and a remote backend (ssh, a cloud sandbox) is not given it (ssh cannot deliver env, and that
+ * host's `~/.ethos` is not the owner's). The sandbox is the real boundary.
+ */
+export const AGENT_SHELL_ENV_VAR = 'ETHOS_AGENT_SHELL';
+
+/**
  * The only thing the `propose_self_amendment` tool holds: it can FILE, never
  * apply (G2-1 (b)). Implemented by the intake in wiring.
  */

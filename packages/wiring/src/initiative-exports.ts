@@ -1,5 +1,6 @@
 export {
   clampInitiativeSettings,
+  constitutionBlockSha256,
   effectiveEnabled,
   INITIATIVE_FILE_KEYS,
   INITIATIVE_SETTINGS_KEYS,
@@ -11,11 +12,14 @@ export {
   loadInitiativeSettings,
   mapGuidance,
   parseInitiativeFile,
+  readConstitutionBlock,
   renderBriefMarkdown,
   renderConstitutionWithInitiatives,
   renderInitiativeSettings,
   validateConstitutionInitiatives,
   validateInitiativeSettings,
+  type WriteConstitutionBlockResult,
+  writeConstitutionBlock,
 } from '@ethosagent/initiative-runner';
 export { initiativesDbPath, SQLiteInitiativeStore } from '@ethosagent/initiative-store';
 export { createInitiativeCliPort, type InitiativeCliPort } from './initiative-cli';

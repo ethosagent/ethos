@@ -9,10 +9,13 @@
 // section hides itself when that refusal comes back (pinned by `missions-settings-section.test.ts`).
 
 import type { MissionsSettings, MissionsSettingsSaveBlock } from '@ethosagent/web-contracts';
+import { useQueryClient } from '@tanstack/react-query';
 import { App as AntApp, Button, InputNumber, Select, Switch, Typography } from 'antd';
 import { useEffect, useState } from 'react';
+import { missionsKeys } from '../../../features/missions/api/keys';
 import { useMissionsSettingsSave } from '../../../features/missions/api/mutations';
 import { useMissionsSettings } from '../../../features/missions/api/queries';
+import { isConflictError, SETTINGS_RELOAD_TEXT } from '../../../features/missions/conflict';
 import { SectionHeading } from '../components/section-heading';
 import { SelfSaveMarker } from '../components/self-save-marker';
 import { SettingRow } from '../components/setting-row';
@@ -53,6 +56,8 @@ export function isNonOwnerError(err: unknown): boolean {
 export function MissionsSection() {
   const query = useMissionsSettings();
   const save = useMissionsSettingsSave();
+  const qc = useQueryClient();
+  const [stale, setStale] = useState(false);
   const { notification } = AntApp.useApp();
   const [draft, setDraft] = useState<Draft | null>(null);
   const data = query.data;
@@ -64,13 +69,16 @@ export function MissionsSection() {
   // Nothing until the answer arrives, so an owner never sees the section flash in and out.
   if (!data) return null;
 
+  const sha = data.sha256;
   const d = draft ?? toDraft(data.settings);
   const patch = (next: Partial<Draft>) => setDraft({ ...d, ...next });
   const dirty = JSON.stringify(d) !== JSON.stringify(toDraft(data.settings));
 
   function onSave() {
+    setStale(false);
+    // `data.sha256` is the block as this page read it: a CLI or other-tab change since is a 409.
     save.mutate(
-      { settings: toBlock(d) },
+      { settings: toBlock(d), expectedSha256: sha },
       {
         onSuccess: () =>
           notification?.success({
@@ -78,7 +86,10 @@ export function MissionsSection() {
             description: 'A running host reads them on its next tick.',
             placement: 'topRight',
           }),
-        onError: (err) => notification?.error({ message: 'Save failed', description: err.message }),
+        onError: (err) => {
+          if (isConflictError(err)) setStale(true);
+          else notification?.error({ message: 'Save failed', description: err.message });
+        },
       },
     );
   }
@@ -159,6 +170,20 @@ export function MissionsSection() {
         </Button>
         <SelfSaveMarker />
       </div>
+      {stale ? (
+        <div role="alert" data-mission-settings-conflict style={{ marginTop: 8 }}>
+          <Typography.Text type="danger">{SETTINGS_RELOAD_TEXT}</Typography.Text>{' '}
+          <Button
+            size="small"
+            onClick={() => {
+              setStale(false);
+              void qc.invalidateQueries({ queryKey: missionsKeys.settings() });
+            }}
+          >
+            Reload limits
+          </Button>
+        </div>
+      ) : null}
     </>
   );
 }

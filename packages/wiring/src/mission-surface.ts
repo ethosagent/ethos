@@ -25,7 +25,11 @@ import {
 } from '@ethosagent/execution-coding-agents';
 import { probeDockerInfo } from '@ethosagent/execution-docker';
 import { pickCrossFamilyJudge } from '@ethosagent/goal-verifier';
-import { renderConstitutionWithBlock } from '@ethosagent/initiative-runner';
+import {
+  constitutionBlockSha256,
+  readConstitutionBlock,
+  writeConstitutionBlock,
+} from '@ethosagent/initiative-runner';
 import { NoopLogger } from '@ethosagent/logger';
 import {
   type MissionRuntimePorts,
@@ -233,28 +237,55 @@ export async function readMissionsSettings(
   return (await readMissionsConstitution(storage, dataDir)).missions ?? {};
 }
 
+/**
+ * The compare-and-set token of the `missions` block: SHA-256 of the block as written in
+ * constitution.yaml (keys sorted; an absent block hashes as `{}`). Settings → Missions and
+ * `ethos missions settings` show it with the block and send it back with a save.
+ */
+export async function readMissionsSettingsSha256(
+  storage: Storage,
+  dataDir: string,
+): Promise<string> {
+  const raw = await storage.read(join(dataDir, 'constitution.yaml'));
+  return constitutionBlockSha256(readConstitutionBlock(raw, 'missions'));
+}
+
 export type SaveMissionsSettingsResult =
-  | { ok: true; settings: NonNullable<Constitution['missions']> }
-  | { ok: false; error: string };
+  | { ok: true; settings: NonNullable<Constitution['missions']>; sha256: string }
+  | { ok: false; error: string; conflict?: true };
 
 /**
  * The only writer of the constitution `missions` block (Settings → Missions, `ethos missions
- * settings`): validates with `validateMissions` (an unknown key fails), then splices the block into
- * constitution.yaml with `Storage.writeAtomic`, leaving every other byte as written.
- * Limitation: a CLI and a web save landing together are last-write-wins on that one block.
+ * settings`): validates with `validateMissions` (an unknown key fails), then writes the block
+ * through `writeConstitutionBlock` (the one writer of constitution.yaml blocks, shared with the
+ * web `constitutionSave` for `initiatives`: queued in process, compare-and-set on the file's SHA-256,
+ * every other byte as written). With `expectedSha256` the save is refused as a `conflict` unless the
+ * block on disk still hashes to it, checked on the same text the splice is built from. Pinned by
+ * `__tests__/mission-surface.test.ts` and the settings tests in `missions-rpc.test.ts`.
+ * Limitation: without `expectedSha256` a save is last-write-wins on the block; a writer in another
+ * process landing between the re-read and the rename is lost (`writeConstitutionBlock`).
  */
 export async function saveMissionsSettings(
   storage: Storage,
   dataDir: string,
   raw: unknown,
+  opts: { expectedSha256?: string } = {},
 ): Promise<SaveMissionsSettingsResult> {
   const block = validateMissions(raw);
   if ('error' in block) return { ok: false, error: block.error };
-  const path = join(dataDir, 'constitution.yaml');
-  const next = renderConstitutionWithBlock(await storage.read(path), 'missions', block);
-  if (!next.ok) return next;
-  await storage.writeAtomic(path, next.text);
-  return { ok: true, settings: block };
+  const { expectedSha256 } = opts;
+  const written = await writeConstitutionBlock(
+    storage,
+    join(dataDir, 'constitution.yaml'),
+    'missions',
+    block,
+    expectedSha256 === undefined
+      ? undefined
+      : (text) =>
+          constitutionBlockSha256(readConstitutionBlock(text, 'missions')) === expectedSha256,
+  );
+  if (!written.ok) return written;
+  return { ok: true, settings: block, sha256: constitutionBlockSha256(block) };
 }
 
 /** A goal port for a process that only surfaces missions: it never creates a goal. */

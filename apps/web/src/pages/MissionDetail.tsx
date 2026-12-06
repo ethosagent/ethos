@@ -9,6 +9,7 @@ import {
   useMissionTimeline,
 } from '../features/missions/api/queries';
 import { draftFromCharter } from '../features/missions/charter-form';
+import { ACTIVATE_RELOAD_TEXT, isConflictError } from '../features/missions/conflict';
 
 type Tab = 'ideas' | 'timeline' | 'charter';
 const TABS: ReadonlyArray<{ key: Tab; label: string }> = [
@@ -51,8 +52,10 @@ export function MissionDetail() {
       </div>
     );
   }
-  const { mission, runsOn, ideas, charter, charterYaml } = detail.data;
-  const failure = control.pause.error ?? control.resume.error ?? control.stop.error;
+  const { mission, runsOn, ideas, charter, charterYaml, charterSha256, charterFileSha256 } =
+    detail.data;
+  const failure =
+    control.activate.error ?? control.pause.error ?? control.resume.error ?? control.stop.error;
   const events = timeline.data?.events ?? [];
 
   return (
@@ -66,8 +69,13 @@ export function MissionDetail() {
         </span>
         <span>{mission.modeLabel}</span>
       </div>
-      {mission.pausedReason ? (
-        <div className="mission-muted">Paused: {mission.pausedReason}</div>
+      {mission.pausedReason || mission.pausedReasonCode ? (
+        <div className="mission-muted" data-mission-paused-code={mission.pausedReasonCode ?? ''}>
+          Paused: {mission.pausedReason ?? mission.pausedReasonCode}
+          {mission.pausedReason && mission.pausedReasonCode ? (
+            <span className="mission-mono"> ({mission.pausedReasonCode})</span>
+          ) : null}
+        </div>
       ) : null}
       {mission.stopReason ? (
         <div className="mission-muted">Stopped: {mission.stopReason}</div>
@@ -77,10 +85,23 @@ export function MissionDetail() {
       </div>
       {failure ? (
         <div role="alert" className="mission-error">
-          {errorText(failure)}
+          {control.activate.error === failure && isConflictError(failure)
+            ? ACTIVATE_RELOAD_TEXT
+            : errorText(failure)}
         </div>
       ) : null}
       <div className="mission-actions">
+        {mission.state === 'draft' ? (
+          <button
+            type="button"
+            className="mission-primary"
+            data-mission-verb="activate"
+            disabled={control.activate.isPending}
+            onClick={() => control.activate.mutate({ id, expectedCharterSha256: charterSha256 })}
+          >
+            Activate
+          </button>
+        ) : null}
         {mission.state === 'active' ? (
           <button
             type="button"
@@ -167,8 +188,9 @@ export function MissionDetail() {
       ) : null}
       {tab === 'charter' ? (
         <CharterEditor
-          key={mission.updatedAt}
+          key={`${mission.updatedAt}:${charterFileSha256 ?? ''}`}
           initial={draftFromCharter(charter)}
+          expectedFileSha256={charterFileSha256}
           choices={{ levels: settings.data?.levels ?? [], modes: settings.data?.modes ?? [] }}
           lockedId={mission.id}
         />

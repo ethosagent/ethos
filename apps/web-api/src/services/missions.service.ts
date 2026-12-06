@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   EthosError,
   type Mission,
@@ -31,6 +32,7 @@ import {
   parseCharter,
   readMissionCharterFile,
   readMissionsSettings,
+  readMissionsSettingsSha256,
   resolveMissionRuntime,
   runMissionPreflight,
   saveMissionsSettings,
@@ -48,8 +50,9 @@ import type { z } from 'zod';
 // `MissionsRuntime.save` / `transition`, which take `missions.write.lock`; a held lock answers
 // 503 DB_BUSY, which clients retry. Nothing here opens a ledger while missions are off and none
 // exists (the runtime's own rule).
-// Limitation: a Settings save and a CLI settings save landing together are last-write-wins on the
-// `missions` block (`saveMissionsSettings`).
+// Settings: `settingsSave` carries the sha the page read (`settings().sha256`) and a changed block is
+// 409 `settings_conflict` (`saveMissionsSettings`, pinned by `missions-rpc.test.ts`). Limitation: a
+// caller that omits `expectedSha256` saves last-write-wins on the block.
 
 /** The audit actor for every write this service makes. `web:admin` is an owner id (`isOwnerActor`). */
 export const WEB_ADMIN_ACTOR: MissionActor = 'web:admin';
@@ -68,6 +71,9 @@ export interface MissionsServiceOptions {
   /** Test seam: the environment probes. */
   environment?: MissionEnvironment;
 }
+
+/** Events a timeline answers when the caller names no limit (the newest N; the contract caps it at 1000). */
+export const DEFAULT_TIMELINE_LIMIT = 200;
 
 const notFound = (id: string): ORPCError<'NOT_FOUND', undefined> =>
   new ORPCError('NOT_FOUND', { status: 404, message: `mission "${id}" does not exist` });
@@ -146,7 +152,9 @@ export class MissionsService {
       levelMeans: level.means,
       modeLabel: mode.label,
       pausedReason: m.pausedReason,
+      pausedReasonCode: m.pausedReasonCode,
       stopReason: m.stopReason,
+      stopReasonCode: m.stopReasonCode,
       updatedAt: m.updatedAt,
       ideasProposed,
     };
@@ -184,6 +192,8 @@ export class MissionsService {
       charterYaml: file?.yaml ?? null,
       charter: file?.charter ?? null,
       charterSha256: m.charterSha256,
+      charterFileSha256:
+        file === null ? null : createHash('sha256').update(file.yaml).digest('hex'),
       runsOn,
       ideas: ideas.map((i) => ({
         id: i.id,
@@ -204,7 +214,7 @@ export class MissionsService {
     const { view } = await this.opts.runtime().open();
     if (view.getMission(input.id) === null) throw notFound(input.id);
     const events = view.listEvents(input.id, {
-      ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      limit: input.limit ?? DEFAULT_TIMELINE_LIMIT,
       ...(input.sinceAt !== undefined ? { sinceAt: input.sinceAt } : {}),
     });
     return MissionsTimelineOutputSchema.parse({
@@ -246,6 +256,14 @@ export class MissionsService {
         stopReason: moved.stopReason,
       },
     });
+  }
+
+  /** Confirms a draft: the state machine needs the row's SHA-256 the owner read (`charter_conflict`, 409). */
+  activate(
+    id: string,
+    expectedCharterSha256: string,
+  ): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
+    return this.change(id, { state: 'active', expectedCharterSha256 });
   }
 
   pause(id: string, reason?: string): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
@@ -300,6 +318,7 @@ export class MissionsService {
   async settings(): Promise<Out<typeof MissionsSettingsOutputSchema>> {
     return MissionsSettingsOutputSchema.parse({
       settings: await readMissionsSettings(this.opts.storage, this.opts.dataDir),
+      sha256: await readMissionsSettingsSha256(this.opts.storage, this.opts.dataDir),
       levels: ([0, 1, 2, 3, 4] as const).map((level) => ({ level, ...LEVEL_LABELS[level] })),
       modes: (['standard', 'yolo'] as const).map((mode) => ({ mode, ...MODE_LABELS[mode] })),
     });
@@ -307,12 +326,31 @@ export class MissionsService {
 
   async settingsSave(
     block: z.infer<typeof MissionsSettingsSaveBlockSchema>,
+    expectedSha256?: string,
   ): Promise<Out<typeof MissionsSettingsSaveOutputSchema>> {
     const raw: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(block)) if (value !== null) raw[key] = value;
-    const saved = await saveMissionsSettings(this.opts.storage, this.opts.dataDir, raw);
-    if (!saved.ok) throw invalid('settings_invalid', saved.error);
-    return MissionsSettingsSaveOutputSchema.parse({ ok: true, settings: saved.settings });
+    const saved = await saveMissionsSettings(
+      this.opts.storage,
+      this.opts.dataDir,
+      raw,
+      expectedSha256 === undefined ? {} : { expectedSha256 },
+    );
+    if (!saved.ok) {
+      if (saved.conflict === true) {
+        throw new ORPCError('CONFLICT', {
+          status: 409,
+          message: `settings_conflict: ${saved.error}; reload the page and apply the change again`,
+          data: { reason: 'settings_conflict' },
+        });
+      }
+      throw invalid('settings_invalid', saved.error);
+    }
+    return MissionsSettingsSaveOutputSchema.parse({
+      ok: true,
+      settings: saved.settings,
+      sha256: saved.sha256,
+    });
   }
 
   async preflight(yaml: string): Promise<Out<typeof MissionsPreflightOutputSchema>> {

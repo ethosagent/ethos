@@ -1,4 +1,5 @@
 import {
+  AGENT_SHELL_ENV_VAR,
   deriveWorkspaceKey,
   type ExecChunk,
   type ExecutionBackend,
@@ -219,7 +220,10 @@ function makeTerminalTool(route: ExecutionRouter): Tool {
             backend.exec(command, {
               cwd: workDir,
               timeoutMs: timeout,
-              env: {},
+              // `ETHOS_AGENT_SHELL=1` (`AGENT_SHELL_ENV_VAR`) except on a remote backend: ssh
+              // refuses any env (`SshEnvUnsupportedError`) and a remote host's `~/.ethos` is not
+              // the owner's, so the missions CLI guard has nothing to protect there.
+              env: remoteBackend ? {} : { [AGENT_SHELL_ENV_VAR]: '1' },
               personality,
               sessionId: ctx.sessionId,
               // Which cloud workspace the command runs in; only the sandbox backend reads it.
@@ -302,7 +306,7 @@ function makeTerminalTool(route: ExecutionRouter): Tool {
             timeout,
             // The self-amendment CLI tripwire (`TOOL_PROCESS_ENV_VAR`, D32) —
             // a tripwire, not a boundary (`env -u` defeats it).
-            env: { [TOOL_PROCESS_ENV_VAR]: '1' },
+            env: { [TOOL_PROCESS_ENV_VAR]: '1', [AGENT_SHELL_ENV_VAR]: '1' },
             // UBP-042 — aborting kills the command's whole process group
             // (`ScopedProcessImpl` in packages/core/src/scoped/scoped-process.ts).
             signal: ctx.abortSignal,

@@ -42,7 +42,10 @@ export const MissionSummarySchema = z.object({
   /** "Asks you" or "Decides without asking". */
   modeLabel: z.string(),
   pausedReason: z.string().nullable(),
+  /** Why it paused, as a code (`owner_paused`, `charter_changed_outside_service`, ...). */
+  pausedReasonCode: z.string().nullable(),
   stopReason: z.string().nullable(),
+  stopReasonCode: z.string().nullable(),
   updatedAt: z.string(),
   /** Ideas waiting for the owner's review. */
   ideasProposed: z.number().int().nonnegative(),
@@ -97,7 +100,14 @@ export const MissionsGetOutputSchema = z.object({
   charterYaml: z.string().nullable(),
   /** The charter parsed (defaults applied) for the editor's controls; null when the file is missing or invalid. */
   charter: z.record(z.string(), z.unknown()).nullable(),
+  /** The SHA-256 the mission row carries. `missions.activate` sends it back. */
   charterSha256: z.string(),
+  /**
+   * The SHA-256 of `charterYaml` exactly as read here (null when the file is missing). It differs
+   * from `charterSha256` after the file was edited by hand. The editor sends it as
+   * `expectedCharterSha256` on `charterSave`.
+   */
+  charterFileSha256: z.string().nullable(),
   runsOn: MissionRunsOnSchema,
   ideas: z.array(MissionIdeaSchema),
 });
@@ -105,7 +115,8 @@ export const MissionsGetOutputSchema = z.object({
 export const MissionsTimelineInputSchema = z
   .object({
     id: z.string().min(1),
-    limit: z.number().int().positive().max(500).optional(),
+    /** The newest N events, oldest first. The server defaults to 200 and allows up to 1000. */
+    limit: z.number().int().positive().max(1000).optional(),
     sinceAt: z.string().min(1).optional(),
   })
   .strict();
@@ -142,6 +153,13 @@ export const MissionsPauseInputSchema = z
   .object({ id: z.string().min(1), reason: z.string().min(1).max(500).optional() })
   .strict();
 export const MissionsResumeInputSchema = z.object({ id: z.string().min(1) }).strict();
+/**
+ * Confirm a draft: `expectedCharterSha256` is the row's `charterSha256` from `missions.get`, so the
+ * owner starts the charter they read. Another value is 409 `charter_conflict`.
+ */
+export const MissionsActivateInputSchema = z
+  .object({ id: z.string().min(1), expectedCharterSha256: z.string().min(1) })
+  .strict();
 export const MissionsStopInputSchema = z
   .object({ id: z.string().min(1), reason: z.string().min(1).max(500).optional() })
   .strict();
@@ -152,7 +170,7 @@ export const MissionsCharterSaveInputSchema = z
     yaml: z.string().min(1),
     /** The owner confirms a reassign and taking an initiative another mission holds. */
     confirm: z.boolean().optional(),
-    /** Refuse with a conflict when the saved file has another SHA-256. */
+    /** Refuse with 409 `charter_conflict` when the saved file has another SHA-256 (`charterFileSha256`). */
     expectedCharterSha256: z.string().min(1).optional(),
   })
   .strict();
@@ -203,6 +221,8 @@ export const MissionsSettingsSchema = z
 export type MissionsSettings = z.infer<typeof MissionsSettingsSchema>;
 export const MissionsSettingsOutputSchema = z.object({
   settings: MissionsSettingsSchema,
+  /** SHA-256 of the block on disk: send it back as `expectedSha256` so a stale page cannot overwrite a newer save. */
+  sha256: z.string(),
   /** The five levels in the server's words, for the ceiling's choices. */
   levels: z.array(z.object({ level: MissionLevelSchema, label: z.string(), means: z.string() })),
   /** Who decides, in the server's words. */
@@ -224,11 +244,20 @@ export const MissionsSettingsSaveBlockSchema = z
   .strict();
 export type MissionsSettingsSaveBlock = z.infer<typeof MissionsSettingsSaveBlockSchema>;
 export const MissionsSettingsSaveInputSchema = z
-  .object({ settings: MissionsSettingsSaveBlockSchema })
+  .object({
+    settings: MissionsSettingsSaveBlockSchema,
+    /**
+     * `sha256` from `missions.settings`; the save is 409 `settings_conflict` when the block changed.
+     * Optional on the wire (additive); the Settings pane and the CLI always send it, and a caller
+     * that omits it saves last-write-wins.
+     */
+    expectedSha256: z.string().min(1).optional(),
+  })
   .strict();
 export const MissionsSettingsSaveOutputSchema = z.object({
   ok: z.literal(true),
   settings: MissionsSettingsSchema,
+  sha256: z.string(),
 });
 
 // -- Key lists the parity test and the drift test read --------------------------
@@ -283,6 +312,7 @@ export const MISSION_CLI_VERBS: readonly string[] = [
   'list',
   'show',
   'pause',
+  'activate',
   'resume',
   'stop',
   'trace',

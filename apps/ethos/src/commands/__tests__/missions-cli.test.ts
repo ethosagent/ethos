@@ -2,6 +2,7 @@
 // real ledger in a temp dir, with fakes only for the host (docker, the claude binary, ports).
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FsStorage, InMemorySecretsResolver } from '@ethosagent/storage-fs';
@@ -10,7 +11,9 @@ import {
   createMissionEnvironment,
   createStandaloneMissions,
   type MissionEnvironment,
+  readMissionsSettingsSha256,
   type StandaloneMissions,
+  saveMissionsSettings,
   tryAcquireMissionWriteLock,
 } from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -70,6 +73,15 @@ function build(over: Partial<Parameters<typeof createMissionEnvironment>[0]> = {
 
 const run = (...args: string[]) =>
   runMissionsCommand(args, { missions: standalone.missions, storage, dataDir, env });
+/** The same command started from an agent's shell (`tools-terminal` sets ETHOS_AGENT_SHELL=1). */
+const runAgent = (...args: string[]) =>
+  runMissionsCommand(args, {
+    missions: standalone.missions,
+    storage,
+    dataDir,
+    env,
+    shellEnv: { ETHOS_AGENT_SHELL: '1' },
+  });
 
 async function seed(id = 'habit-coach'): Promise<void> {
   const saved = await standalone.missions.save({ yaml: charter(id), actor: { id: 'cli' } });
@@ -186,7 +198,114 @@ describe('ethos missions pause / resume / stop', () => {
   });
 });
 
+describe('ethos missions activate', () => {
+  it('starts a draft on the row sha it prints, or on the sha given', async () => {
+    await seed();
+    const { view } = await standalone.missions.open();
+    const sha = view.getMission('habit-coach')?.charterSha256 as string;
+    const started = await run('activate', 'habit-coach');
+    expect(started.lines[0]).toContain(sha);
+    expect(started.data).toMatchObject({ mission: { state: 'active' }, charterSha256: sha });
+
+    await seed('second');
+    const second = (await standalone.missions.open()).view.getMission('second');
+    const explicit = await run('activate', 'second', '--sha', second?.charterSha256 as string);
+    expect(explicit.data).toMatchObject({ mission: { id: 'second', state: 'active' } });
+  });
+
+  it('a wrong --sha is a typed refusal that changes nothing; an unknown id is NOT_FOUND', async () => {
+    await seed();
+    const err = await errorOf(run('activate', 'habit-coach', '--sha', 'deadbeef'));
+    expect(err.code).toBe('INVALID_INPUT');
+    expect(err.cause).toContain('charter_conflict');
+    expect((await standalone.missions.open()).view.getMission('habit-coach')?.state).toBe('draft');
+    expect((await errorOf(run('activate', 'ghost'))).code).toBe('NOT_FOUND');
+    expect((await errorOf(run('activate'))).code).toBe('INVALID_INPUT');
+  });
+});
+
+describe('ethos missions from an agent shell (ETHOS_AGENT_SHELL=1)', () => {
+  it('refuses activate and resume as owner_terminal_required and changes nothing', async () => {
+    await seed();
+    const activateErr = await errorOf(runAgent('activate', 'habit-coach'));
+    expect(activateErr.code).toBe('FORBIDDEN');
+    expect(activateErr.cause).toContain('owner_terminal_required');
+    expect(activateErr.action).toContain('own terminal');
+    expect((await standalone.missions.open()).view.getMission('habit-coach')?.state).toBe('draft');
+
+    await activate();
+    await run('pause', 'habit-coach');
+    expect((await errorOf(runAgent('resume', 'habit-coach'))).cause).toContain(
+      'owner_terminal_required',
+    );
+    expect((await standalone.missions.open()).view.getMission('habit-coach')?.state).toBe('paused');
+  });
+
+  it('refuses a settings change that widens and allows one that narrows', async () => {
+    const before = await readFile(join(dataDir, 'constitution.yaml'), 'utf8');
+    const widenings: string[][] = [
+      ['set', 'maxLevel', '5'],
+      ['set', 'maxUsdPerDay', '51'],
+      ['unset', 'maxUsdPerDay'],
+      ['unset', 'maxLevel'],
+    ];
+    for (const args of widenings) {
+      const err = await errorOf(runAgent('settings', ...args));
+      expect(err.cause, args.join(' ')).toContain('owner_terminal_required');
+    }
+    expect(await readFile(join(dataDir, 'constitution.yaml'), 'utf8')).toBe(before);
+
+    await run('settings', 'set', 'enabled', 'false');
+    for (const args of [
+      ['set', 'enabled', 'true'],
+      ['set', 'allowYolo', 'true'],
+    ]) {
+      await run('settings', 'set', 'allowYolo', 'false');
+      expect((await errorOf(runAgent('settings', ...args))).cause).toContain(
+        'owner_terminal_required',
+      );
+    }
+    // Narrowing, and reading, stay allowed.
+    await run('settings', 'set', 'enabled', 'true');
+    expect((await runAgent('settings', 'set', 'maxLevel', '2')).data).toMatchObject({
+      settings: { maxLevel: 2 },
+    });
+    expect((await runAgent('settings', 'set', 'enabled', 'false')).data).toMatchObject({
+      settings: { enabled: false },
+    });
+    expect((await runAgent('settings')).lines.join('\n')).toContain('maxLevel');
+  });
+
+  it('pause, stop, show, list, trace and export stay allowed', async () => {
+    await seed();
+    await activate();
+    await runAgent('list');
+    await runAgent('show', 'habit-coach');
+    await runAgent('trace', 'habit-coach');
+    await runAgent('export', 'habit-coach');
+    expect((await runAgent('pause', 'habit-coach')).data).toMatchObject({
+      mission: { state: 'paused' },
+    });
+    expect((await runAgent('stop', 'habit-coach')).data).toMatchObject({
+      mission: { state: 'stopped' },
+    });
+  });
+});
+
 describe('ethos missions trace and export', () => {
+  it('trace defaults to the newest 200 events and takes --limit', async () => {
+    await seed();
+    await activate();
+    await run('pause', 'habit-coach');
+    await run('resume', 'habit-coach');
+    const all = (await run('trace', 'habit-coach')).data.events as unknown[];
+    expect(all.length).toBeGreaterThan(1);
+    const one = (await run('trace', 'habit-coach', '--limit', '1')).data.events as unknown[];
+    expect(one).toHaveLength(1);
+    expect((await errorOf(run('trace', 'habit-coach', '--limit', '0'))).code).toBe('INVALID_INPUT');
+    expect((await errorOf(run('trace', 'habit-coach', '--limit', 'x'))).code).toBe('INVALID_INPUT');
+  });
+
   it('trace prints the events with actor and lineage ids; export prints one JSON document', async () => {
     await seed();
     await activate();
@@ -223,6 +342,21 @@ describe('ethos missions settings', () => {
     );
     expect((await errorOf(run('settings', 'set', 'maxLevel', '9'))).code).toBe('INVALID_INPUT');
     expect((await errorOf(run('settings', 'set', 'enabled', 'maybe'))).code).toBe('INVALID_INPUT');
+  });
+});
+
+describe('ethos missions settings: compare-and-set', () => {
+  it('a stale enabled:true save after a CLI disable is refused', async () => {
+    const staleSha = await readMissionsSettingsSha256(storage, dataDir);
+    await run('settings', 'set', 'enabled', 'false');
+    const stale = await saveMissionsSettings(
+      storage,
+      dataDir,
+      { enabled: true, maxLevel: 4 },
+      { expectedSha256: staleSha },
+    );
+    expect(stale).toMatchObject({ ok: false, conflict: true });
+    expect((await run('settings')).data).toMatchObject({ settings: { enabled: false } });
   });
 });
 

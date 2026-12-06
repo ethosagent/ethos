@@ -74,6 +74,15 @@
   display: flex;
   gap: 8px;
 }
+.mission-primary {
+  padding: 4px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-overlay);
+  color: var(--text-primary);
+  font-weight: 500;
+  cursor: pointer;
+}
 .missions-tab {
   padding: 4px 12px;
   border: 1px solid var(--border-subtle);

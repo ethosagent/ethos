@@ -2,11 +2,16 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { rpc } from '../../../rpc';
 import { missionsKeys } from './keys';
 
-/** Pause, resume and stop: one call each, then every missions read is stale. */
+/** Activate, pause, resume and stop: one call each, then every missions read is stale. */
 export function useMissionControl() {
   const qc = useQueryClient();
   const done = () => void qc.invalidateQueries({ queryKey: missionsKeys.all() });
   return {
+    activate: useMutation({
+      mutationFn: (input: { id: string; expectedCharterSha256: string }) =>
+        rpc.missions.activate(input),
+      onSuccess: done,
+    }),
     pause: useMutation({
       mutationFn: (input: { id: string; reason?: string }) => rpc.missions.pause(input),
       onSuccess: done,

@@ -1,5 +1,6 @@
 import { type EthosConfig, ethosDir } from '@ethosagent/config';
 import {
+  AGENT_SHELL_ENV_VAR,
   CONSTITUTION_MISSIONS_KEYS,
   EthosError,
   type Mission,
@@ -18,6 +19,7 @@ import {
   type PreflightResult,
   readMissionCharterFile,
   readMissionsSettings,
+  readMissionsSettingsSha256,
   resolveMissionRuntime,
   runMissionPreflight,
   saveMissionsSettings,
@@ -25,9 +27,9 @@ import {
 import { splitJson, writeJson } from '../json-output';
 import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiring';
 
-// ethos missions list | show <id> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>]
-//               | trace <id> | export <id> | settings [set <key> <value> | unset <key>]
-//               | preflight <charter.yaml>
+// ethos missions list | show <id> | activate <id> [--sha <sha>] | pause <id> [--reason <text>]
+//               | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id>
+//               | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>
 //
 // The P1 verbs (plan missions Task 1.9). Every verb is the same operation the web page runs
 // (`apps/web-api/src/services/missions.service.ts`): reads go through `MissionsRuntime.open()`
@@ -35,10 +37,19 @@ import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiri
 // `missions.write.lock`. A write is made as actor `cli`, set HERE and nowhere else on this surface:
 // there is no flag or argument that names an actor. A held lock is `DB_BUSY` (retryable).
 // `preflight` saves nothing and ticks nothing, and exits 1 when any check fails.
+// Agent shell guard: `activate`, `resume` and a `settings` change that widens refuse with
+// FORBIDDEN `owner_terminal_required` when `ETHOS_AGENT_SHELL=1` is in the environment
+// (`agentShellGuard`; `missions-cli.test.ts` "agent shell"). `tools-terminal` sets it on every
+// command it runs (`extensions/tools-terminal/src/index.ts`, `tools-terminal.test.ts`). There is no
+// CLI charter save verb; one added here must call `agentShellGuard` first.
+// LIMITATION: a tripwire, not a boundary. A shell that runs `env -u ETHOS_AGENT_SHELL ethos missions
+// activate ...` bypasses it, and so does a process the sandbox does not start through
+// `tools-terminal`; the sandbox is the real boundary. `ethos initiatives` has the same gap.
+// `pause`, `stop` and a narrowing `settings` change stay allowed from an agent shell.
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | trace <id> | export <id> | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
+  'Usage: ethos missions (list | show <id> | activate <id> [--sha <sha>] | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id> | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -55,6 +66,40 @@ export interface MissionsCommandDeps {
   storage: Storage;
   dataDir: string;
   env: MissionEnvironment;
+  /** The process environment the agent shell guard reads; the entry passes `process.env`. Default: none set. */
+  shellEnv?: Readonly<Record<string, string | undefined>>;
+}
+
+/** What `trace` prints when `--limit` is absent: the newest 200 events, oldest first. */
+export const DEFAULT_TRACE_LIMIT = 200;
+
+/**
+ * Refuses an owner-only write when the process was started from an agent's shell
+ * (`ETHOS_AGENT_SHELL=1`, set by `tools-terminal`). The error code is `owner_terminal_required`.
+ */
+export function agentShellGuard(deps: Pick<MissionsCommandDeps, 'shellEnv'>, what: string): void {
+  if (deps.shellEnv?.[AGENT_SHELL_ENV_VAR] !== '1') return;
+  throw new EthosError({
+    code: 'FORBIDDEN',
+    cause: `owner_terminal_required: ${what} is for the owner, and this command was started from an agent's shell (${AGENT_SHELL_ENV_VAR}=1)`,
+    action: 'Run it yourself in your own terminal, or use the web admin session.',
+    details: { reason: 'owner_terminal_required' },
+  });
+}
+
+/** True when `next` lets missions do more than `current`: switch on, allow yolo, raise or drop a ceiling. */
+export function settingsWiden(
+  current: Record<string, unknown>,
+  next: Record<string, unknown>,
+): boolean {
+  for (const key of BOOLEAN_KEYS) if (next[key] === true && current[key] !== true) return true;
+  for (const key of ['maxUsdPerDay', 'maxConcurrent', 'maxLevel']) {
+    const was = current[key];
+    const now = next[key];
+    if (typeof was !== 'number') continue; // no ceiling before: any value is the same or narrower
+    if (typeof now !== 'number' || now > was) return true;
+  }
+  return false;
 }
 
 export interface MissionsOutput {
@@ -72,7 +117,7 @@ const MISSION_COLUMNS = (m: Mission): string =>
 const positional = (rest: readonly string[]): string | undefined => {
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i] as string;
-    if (a === '--reason') {
+    if (a === '--reason' || a === '--sha' || a === '--limit') {
       i++;
       continue;
     }
@@ -86,6 +131,14 @@ function reasonOf(rest: readonly string[]): string | undefined {
   if (at === -1) return undefined;
   const text = rest[at + 1];
   if (text === undefined || text.startsWith('--')) throw invalid('--reason needs a text');
+  return text;
+}
+
+function optionOf(rest: readonly string[], flag: string): string | undefined {
+  const at = rest.indexOf(flag);
+  if (at === -1) return undefined;
+  const text = rest[at + 1];
+  if (text === undefined || text.startsWith('--')) throw invalid(`${flag} needs a value`);
   return text;
 }
 
@@ -161,7 +214,7 @@ async function change(
   deps: MissionsCommandDeps,
   id: string,
   change: MissionChange,
-  verb: 'paused' | 'resumed' | 'stopped',
+  verb: 'paused' | 'resumed' | 'stopped' | 'started',
 ): Promise<MissionsOutput> {
   const { view } = await deps.missions.open();
   if (view.getMission(id) === null) throw notFound(id);
@@ -276,7 +329,29 @@ export async function runMissionsCommand(
       );
     }
 
+    case 'activate': {
+      const missionId = needId();
+      agentShellGuard(deps, 'activating a mission');
+      const { view } = await deps.missions.open();
+      const m = view.getMission(missionId);
+      if (m === null) throw notFound(missionId);
+      // Without --sha the row's own sha is used and printed, so the owner sees which charter started.
+      const sha = optionOf(rest, '--sha') ?? m.charterSha256;
+      const out = await change(
+        deps,
+        missionId,
+        { state: 'active', expectedCharterSha256: sha },
+        'started',
+      );
+      return {
+        ...out,
+        lines: [`${missionId}: started (charter ${sha})`],
+        data: { ...out.data, charterSha256: sha },
+      };
+    }
+
     case 'resume':
+      agentShellGuard(deps, 'resuming a mission');
       return change(deps, needId(), { state: 'active' }, 'resumed');
 
     case 'stop': {
@@ -294,7 +369,12 @@ export async function runMissionsCommand(
       const missionId = needId();
       const { view } = await deps.missions.open();
       if (view.getMission(missionId) === null) throw notFound(missionId);
-      const events = view.listEvents(missionId);
+      const limitText = optionOf(rest, '--limit');
+      const limit = limitText === undefined ? DEFAULT_TRACE_LIMIT : Number(limitText);
+      if (!Number.isInteger(limit) || limit < 1) {
+        throw invalid(`--limit is a whole number of 1 or more, not "${limitText ?? ''}"`);
+      }
+      const events = view.listEvents(missionId, { limit });
       const lines = events.map((e) => {
         const parent = e.parentId === null ? '' : `  <- ${e.parentId}`;
         const payload =
@@ -327,6 +407,7 @@ export async function runMissionsCommand(
 
     case 'settings': {
       const current = { ...(await readMissionsSettings(deps.storage, deps.dataDir)) };
+      const sha = await readMissionsSettingsSha256(deps.storage, deps.dataDir);
       const [op, key, value] = rest;
       if (op === undefined) {
         return { lines: renderSettings(current), data: { settings: current } };
@@ -342,8 +423,21 @@ export async function runMissionsCommand(
       if (op === 'unset') delete next[key];
       else if (value === undefined) throw invalid(`settings set ${key} needs a value`);
       else next[key] = settingValue(key, value);
-      const saved = await saveMissionsSettings(deps.storage, deps.dataDir, next);
-      if (!saved.ok) throw invalid(saved.error, 'Nothing was changed.');
+      if (settingsWiden(current, next)) agentShellGuard(deps, 'widening a mission limit');
+      // Same check as the web pane: the block must still be the one this command read.
+      const saved = await saveMissionsSettings(deps.storage, deps.dataDir, next, {
+        expectedSha256: sha,
+      });
+      if (!saved.ok) {
+        throw invalid(
+          saved.conflict === true
+            ? 'settings_conflict: the missions settings changed while this command ran'
+            : saved.error,
+          saved.conflict === true
+            ? 'Nothing was changed. Run the command again.'
+            : 'Nothing was changed.',
+        );
+      }
       return {
         lines: [
           ...renderSettings(saved.settings),
@@ -405,6 +499,7 @@ export async function runMissions(argv: string[], config: EthosConfig): Promise<
       storage,
       dataDir,
       env,
+      shellEnv: process.env,
     });
     if (out.raw !== undefined) process.stdout.write(out.raw);
     else if (json) writeJson({ ok: true, ...out.data });

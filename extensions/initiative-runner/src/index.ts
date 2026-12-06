@@ -78,12 +78,16 @@ export {
 } from './self-start';
 export {
   clampInitiativeSettings,
+  constitutionBlockSha256,
   initiativeSettingsPath,
+  readConstitutionBlock,
   renderConstitutionWithBlock,
   renderConstitutionWithInitiatives,
   renderInitiativeSettings,
   validateConstitutionInitiatives,
   validateInitiativeSettings,
+  type WriteConstitutionBlockResult,
+  writeConstitutionBlock,
 } from './settings-io';
 export { nextSlotAfter, slotsOnDay } from './slots';
 export {

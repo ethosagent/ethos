@@ -1,4 +1,82 @@
 {
+  "missions.activate": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "expectedCharterSha256": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "expectedCharterSha256"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "mission": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "pausedReason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "enum": [
+                "draft",
+                "active",
+                "paused",
+                "stopped",
+                "ended"
+              ],
+              "type": "string"
+            },
+            "stopReason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "state",
+            "pausedReason",
+            "stopReason"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "mission"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
   "missions.charterSave": {
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -98,6 +176,16 @@
                 }
               ]
             },
+            "pausedReasonCode": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "personalityId": {
               "type": "string"
             },
@@ -112,6 +200,16 @@
               "type": "string"
             },
             "stopReason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "stopReasonCode": {
               "anyOf": [
                 {
                   "type": "string"
@@ -139,7 +237,9 @@
             "levelMeans",
             "modeLabel",
             "pausedReason",
+            "pausedReasonCode",
             "stopReason",
+            "stopReasonCode",
             "updatedAt",
             "ideasProposed"
           ],
@@ -183,6 +283,16 @@
                 "type": "string"
               },
               "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "charterFileSha256": {
+          "anyOf": [
+            {
+              "type": "string"
             },
             {
               "type": "null"
@@ -333,6 +443,16 @@
                 }
               ]
             },
+            "pausedReasonCode": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "personalityId": {
               "type": "string"
             },
@@ -347,6 +467,16 @@
               "type": "string"
             },
             "stopReason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "stopReasonCode": {
               "anyOf": [
                 {
                   "type": "string"
@@ -374,7 +504,9 @@
             "levelMeans",
             "modeLabel",
             "pausedReason",
+            "pausedReasonCode",
             "stopReason",
+            "stopReasonCode",
             "updatedAt",
             "ideasProposed"
           ],
@@ -511,6 +643,7 @@
         "charterYaml",
         "charter",
         "charterSha256",
+        "charterFileSha256",
         "runsOn",
         "ideas"
       ],
@@ -610,6 +743,16 @@
                   }
                 ]
               },
+              "pausedReasonCode": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "personalityId": {
                 "type": "string"
               },
@@ -624,6 +767,16 @@
                 "type": "string"
               },
               "stopReason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "stopReasonCode": {
                 "anyOf": [
                   {
                     "type": "string"
@@ -651,7 +804,9 @@
               "levelMeans",
               "modeLabel",
               "pausedReason",
+              "pausedReasonCode",
               "stopReason",
+              "stopReasonCode",
               "updatedAt",
               "ideasProposed"
             ],
@@ -1017,10 +1172,14 @@
             }
           },
           "type": "object"
+        },
+        "sha256": {
+          "type": "string"
         }
       },
       "required": [
         "settings",
+        "sha256",
         "levels",
         "modes"
       ],
@@ -1033,6 +1192,10 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "expectedSha256": {
+          "minLength": 1,
+          "type": "string"
+        },
         "settings": {
           "additionalProperties": false,
           "properties": {
@@ -1165,11 +1328,15 @@
             }
           },
           "type": "object"
+        },
+        "sha256": {
+          "type": "string"
         }
       },
       "required": [
         "ok",
-        "settings"
+        "settings",
+        "sha256"
       ],
       "type": "object"
     },
@@ -1264,7 +1431,7 @@
         },
         "limit": {
           "exclusiveMinimum": 0,
-          "maximum": 500,
+          "maximum": 1000,
           "type": "integer"
         },
         "sinceAt": {

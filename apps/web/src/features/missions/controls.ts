@@ -87,6 +87,7 @@ export const CHARTER_CONTROLS: readonly CharterControl[] = [
 export const VERB_CONTROLS: Readonly<Record<string, { id: string; where: string }>> = {
   list: { id: 'list', where: 'Missions page' },
   show: { id: 'show', where: 'Mission page, head' },
+  activate: { id: 'activate', where: 'Mission page, head (a draft)' },
   pause: { id: 'pause', where: 'Mission page, head' },
   resume: { id: 'resume', where: 'Mission page, head' },
   stop: { id: 'stop', where: 'Mission page, head' },

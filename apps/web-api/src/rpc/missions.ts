@@ -7,10 +7,13 @@ import { os } from './context';
 // The actor of every write is the service's constant `web:admin`; the body never names one.
 // All logic lives in MissionsService. Pinned by __tests__/routes/missions-rpc.test.ts.
 
-/** Same `_authMethod` read as `rpc/cron.ts`: absent means cookie. */
+/**
+ * Fails closed: only a request the cookie middleware marked `_authMethod === 'cookie'` passes
+ * (as `features/chat/rpc/send.ts` reads it); absent, `bearer` or anything else is 403.
+ */
 function requireAdminSession(context: unknown): void {
   const method = (context as { _authMethod?: unknown })._authMethod;
-  if (method === undefined || method === 'cookie') return;
+  if (method === 'cookie') return;
   throw new ORPCError('FORBIDDEN', {
     status: 403,
     message: 'missions are controlled from the owner session only',
@@ -29,6 +32,10 @@ export const missionsRouter = {
   timeline: os.missions.timeline.handler(({ input, context }) => {
     requireAdminSession(context);
     return context.missions.timeline(input);
+  }),
+  activate: os.missions.activate.handler(({ input, context }) => {
+    requireAdminSession(context);
+    return context.missions.activate(input.id, input.expectedCharterSha256);
   }),
   pause: os.missions.pause.handler(({ input, context }) => {
     requireAdminSession(context);
@@ -52,7 +59,7 @@ export const missionsRouter = {
   }),
   settingsSave: os.missions.settingsSave.handler(({ input, context }) => {
     requireAdminSession(context);
-    return context.missions.settingsSave(input.settings);
+    return context.missions.settingsSave(input.settings, input.expectedSha256);
   }),
   preflight: os.missions.preflight.handler(({ input, context }) => {
     requireAdminSession(context);

@@ -40,7 +40,9 @@ const SUMMARY = {
   levelMeans: 'Nothing is shipped.',
   modeLabel: 'Asks you',
   pausedReason: null,
+  pausedReasonCode: null,
   stopReason: null,
+  stopReasonCode: null,
   updatedAt: '2026-12-06T00:00:00.000Z',
   ideasProposed: 2,
 };
@@ -52,6 +54,7 @@ function seeded(): QueryClient {
   qc.setQueryData(missionsKeys.list(), { enabled: true, missions: [SUMMARY] });
   qc.setQueryData(missionsKeys.settings(), {
     settings: { enabled: true, maxLevel: 1 },
+    sha256: 'settingsha',
     levels: LEVELS,
     modes: MODES,
   });
@@ -60,6 +63,7 @@ function seeded(): QueryClient {
     charterYaml: '{}',
     charter: { id: 'm1' },
     charterSha256: 'abc',
+    charterFileSha256: 'filesha',
     runsOn: {
       model: null,
       sandbox: { provider: null, source: 'none' },
@@ -115,6 +119,31 @@ function pausedDetailPage(): string {
   });
   return detailPage(qc);
 }
+/** The same mission as a draft: the page offers Activate. */
+function draftDetailPage(): string {
+  const qc = seeded();
+  const detail = qc.getQueryData<{ mission: typeof SUMMARY }>(missionsKeys.detail('m1'));
+  qc.setQueryData(missionsKeys.detail('m1'), {
+    ...detail,
+    mission: { ...SUMMARY, state: 'draft' },
+  });
+  return detailPage(qc);
+}
+/** Paused by the engine because the charter file was edited by hand. */
+function changedOutsidePage(): string {
+  const qc = seeded();
+  const detail = qc.getQueryData<{ mission: typeof SUMMARY }>(missionsKeys.detail('m1'));
+  qc.setQueryData(missionsKeys.detail('m1'), {
+    ...detail,
+    mission: {
+      ...SUMMARY,
+      state: 'paused',
+      pausedReason: 'the charter file changed outside Ethos',
+      pausedReasonCode: 'charter_changed_outside_service',
+    },
+  });
+  return detailPage(qc);
+}
 const editor = () =>
   render(
     seeded(),
@@ -161,9 +190,14 @@ describe('missions parity: CLI verbs', () => {
   });
 
   it('every verb has a rendered control', () => {
-    const html = [missionsPage(), detailPage(), pausedDetailPage(), editor(), settingsPane()].join(
-      '\n',
-    );
+    const html = [
+      missionsPage(),
+      detailPage(),
+      draftDetailPage(),
+      pausedDetailPage(),
+      editor(),
+      settingsPane(),
+    ].join('\n');
     for (const verb of MISSION_CLI_VERBS) {
       expect(html, `no web control for verb ${verb}`).toContain(`data-mission-verb="${verb}"`);
     }
@@ -177,6 +211,23 @@ describe('missions parity: CLI verbs', () => {
     expect(paused).toContain('data-mission-verb="resume"');
     expect(paused).not.toContain('data-mission-verb="pause"');
     expect(paused).toContain('Paused: holiday');
+  });
+});
+
+describe('missions detail: activate and the pause reason', () => {
+  it('a draft offers Activate, an active mission does not', () => {
+    const draft = draftDetailPage();
+    expect(draft).toContain('data-mission-verb="activate"');
+    expect(draft).toContain('mission-primary');
+    expect(draft).not.toContain('data-mission-verb="pause"');
+    expect(detailPage()).not.toContain('data-mission-verb="activate"');
+  });
+
+  it('shows the pause code with the human reason', () => {
+    const html = changedOutsidePage();
+    expect(html).toContain('Paused: the charter file changed outside Ethos');
+    expect(html).toContain('(charter_changed_outside_service)');
+    expect(html).toContain('data-mission-paused-code="charter_changed_outside_service"');
   });
 });
 

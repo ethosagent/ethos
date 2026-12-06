@@ -293,6 +293,7 @@
     "meta.capabilities"
   ],
   "missions": [
+    "missions.activate",
     "missions.charterSave",
     "missions.get",
     "missions.list",

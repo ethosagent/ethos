@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useCharterSave, usePreflight } from '../../features/missions/api/mutations';
 import { buildCharterYaml, type CharterDraft } from '../../features/missions/charter-form';
+import { CHARTER_RELOAD_TEXT, isConflictError } from '../../features/missions/conflict';
 import { CHARTER_CONTROLS, type CharterControl } from '../../features/missions/controls';
 import { PreflightRows } from './PreflightRows';
 
@@ -62,6 +63,12 @@ export function CharterEditor(props: {
   initial: CharterDraft;
   choices: CharterChoices;
   lockedId?: string;
+  /**
+   * `charterFileSha256` from `missions.get`, for an existing mission: sent as `expectedCharterSha256`
+   * so a save over a file changed since this page loaded is 409 and shows the reload message.
+   * Absent for a new mission (nothing to compare).
+   */
+  expectedFileSha256?: string | null;
 }) {
   const [draft, setDraft] = useState<CharterDraft>(props.initial);
   const [formError, setFormError] = useState<string | null>(null);
@@ -81,7 +88,13 @@ export function CharterEditor(props: {
     const yaml = built();
     if (yaml === null) return;
     const id = (props.lockedId ?? draft.id ?? '').trim();
-    save.mutate({ id, yaml });
+    save.mutate({
+      id,
+      yaml,
+      ...(props.lockedId !== undefined && props.expectedFileSha256
+        ? { expectedCharterSha256: props.expectedFileSha256 }
+        : {}),
+    });
   };
 
   return (
@@ -129,8 +142,12 @@ export function CharterEditor(props: {
       ) : null}
       {check.data ? <PreflightRows checks={check.data.checks} ok={check.data.ok} /> : null}
       {save.error ? (
-        <div role="alert" className="mission-error">
-          {errorText(save.error)}
+        <div
+          role="alert"
+          className="mission-error"
+          data-mission-conflict={isConflictError(save.error)}
+        >
+          {isConflictError(save.error) ? CHARTER_RELOAD_TEXT : errorText(save.error)}
         </div>
       ) : null}
       {save.data ? (

@@ -19,6 +19,13 @@ export interface CharterActor {
  * cookie session (`requireAdminSession` in `apps/web-api/src/rpc/missions.ts`; a bearer key is 403),
  * and no input schema has an `actor` key (`packages/web-contracts/src/schema/missions.ts`, strict),
  * pinned by `missions-rpc.test.ts` "an actor in the body is refused".
+ * An agent-started CLI is kept from minting `cli` for owner-only writes by `agentShellGuard`
+ * (`apps/ethos/src/commands/missions.ts`: activate, resume, a widening `settings` change), which
+ * reads `ETHOS_AGENT_SHELL=1` that `extensions/tools-terminal/src/index.ts` sets on every command it
+ * runs; pinned by `missions-cli.test.ts` "from an agent shell" and `tools-terminal.test.ts`
+ * "agent-shell marker". LIMITATION: a tripwire, not a boundary. A shell that unsets the variable
+ * (`env -u ETHOS_AGENT_SHELL`) bypasses it, and a remote backend is not given it; the sandbox is the
+ * real boundary. `ethos initiatives` has the same gap (not changed here).
  * Limitation: the owner tap from a chat channel (`owner:<platform>:<id>`) is checked against the
  * channel owner by the Task 1.10 surface, which does not exist yet; until then only the CLI and the
  * web mint an owner actor. A caller that lies about the id is not caught here.

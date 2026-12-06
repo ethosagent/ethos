@@ -1,11 +1,15 @@
+import type { Storage } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
   clampInitiativeSettings,
+  constitutionBlockSha256,
+  readConstitutionBlock,
   renderConstitutionWithBlock,
   renderConstitutionWithInitiatives,
   validateConstitutionInitiatives,
   validateInitiativeSettings,
+  writeConstitutionBlock,
 } from '../settings-io';
 
 const BASE = `# top comment
@@ -96,5 +100,82 @@ describe('renderConstitutionWithBlock (missions)', () => {
     const raw = `${BASE}missions: &m\n  enabled: true\n`;
     const r = renderConstitutionWithBlock(raw, 'missions', { enabled: false });
     expect(r.ok).toBe(false);
+  });
+});
+
+/** A one-file Storage with a delay on every read, so unserialised writers would interleave. */
+function slowFile(initial: string | null) {
+  const state = { text: initial, onSecondRead: undefined as undefined | (() => void), reads: 0 };
+  const storage = {
+    read: async () => {
+      state.reads++;
+      await new Promise((r) => setTimeout(r, 5));
+      if (state.reads % 2 === 0) state.onSecondRead?.();
+      return state.text;
+    },
+    writeAtomic: async (_p: string, text: string) => {
+      state.text = text;
+    },
+  } as unknown as Storage;
+  return { state, storage };
+}
+
+describe('writeConstitutionBlock', () => {
+  it('concurrent writers of two blocks lose neither', async () => {
+    const { state, storage } = slowFile(BASE);
+    const [a, b] = await Promise.all([
+      writeConstitutionBlock(storage, '/c.yaml', 'missions', { enabled: true }),
+      writeConstitutionBlock(storage, '/c.yaml', 'initiatives', { maxUsdPerDay: 3 }),
+    ]);
+    expect(a.ok && b.ok).toBe(true);
+    const doc = parse(state.text ?? '') as Record<string, unknown>;
+    expect(doc.missions).toEqual({ enabled: true });
+    expect(doc.initiatives).toEqual({ maxUsdPerDay: 3 });
+    expect(state.text).toContain('# top comment');
+  });
+
+  it('a change by another process between the read and the write is redone once, then a conflict', async () => {
+    const once = slowFile(BASE);
+    let fired = 0;
+    once.state.onSecondRead = () => {
+      if (fired++ === 0) once.state.text = `${BASE}network:\n  x: 1\n`;
+    };
+    const r = await writeConstitutionBlock(once.storage, '/c.yaml', 'missions', { enabled: true });
+    expect(r.ok).toBe(true);
+    const doc = parse(once.state.text ?? '') as Record<string, unknown>;
+    expect(doc.network).toEqual({ x: 1 });
+    expect(doc.missions).toEqual({ enabled: true });
+
+    const always = slowFile(BASE);
+    let n = 0;
+    always.state.onSecondRead = () => {
+      always.state.text = `${BASE}# edit ${n++}\n`;
+    };
+    const c = await writeConstitutionBlock(always.storage, '/c.yaml', 'missions', {
+      enabled: true,
+    });
+    expect(c).toMatchObject({ ok: false, conflict: true });
+  });
+
+  it('a failed precondition is a conflict and writes nothing', async () => {
+    const { state, storage } = slowFile(BASE);
+    const r = await writeConstitutionBlock(
+      storage,
+      '/c.yaml',
+      'missions',
+      { enabled: true },
+      () => false,
+    );
+    expect(r).toMatchObject({ ok: false, conflict: true });
+    expect(state.text).toBe(BASE);
+  });
+
+  it('block sha ignores key order; an absent block hashes as empty', () => {
+    expect(constitutionBlockSha256({ a: 1, b: 2 })).toBe(constitutionBlockSha256({ b: 2, a: 1 }));
+    expect(constitutionBlockSha256(undefined)).toBe(constitutionBlockSha256({}));
+    expect(readConstitutionBlock('missions:\n  enabled: true\n', 'missions')).toEqual({
+      enabled: true,
+    });
+    expect(readConstitutionBlock(null, 'missions')).toBeUndefined();
   });
 });

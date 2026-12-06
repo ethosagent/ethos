@@ -4,6 +4,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeConstitutionBlock } from '@ethosagent/initiative-runner';
 import { FsStorage, InMemorySecretsResolver } from '@ethosagent/storage-fs';
 import type { PersonalityConfig } from '@ethosagent/types';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,6 +14,7 @@ import {
   type MissionEnvironmentDeps,
   readMissionCharterFile,
   readMissionsSettings,
+  readMissionsSettingsSha256,
   runMissionPreflight,
   saveMissionsSettings,
 } from '../mission-surface';
@@ -169,6 +171,51 @@ describe('missions settings and charter reads', () => {
     const level = await saveMissionsSettings(storage, dataDir, { maxLevel: 9 });
     expect(level.ok).toBe(false);
     expect(await storage.exists(join(dataDir, 'constitution.yaml'))).toBe(false);
+  });
+
+  it('a stale expected sha is a conflict and writes nothing; the current sha saves', async () => {
+    const storage = new FsStorage();
+    const path = join(dataDir, 'constitution.yaml');
+    writeFileSync(path, 'missions:\n  enabled: true\n');
+    const shown = await readMissionsSettingsSha256(storage, dataDir);
+    // The CLI disables missions after the owner's page loaded the block.
+    const cli = await saveMissionsSettings(
+      storage,
+      dataDir,
+      { enabled: false },
+      { expectedSha256: shown },
+    );
+    expect(cli.ok).toBe(true);
+    const stale = await saveMissionsSettings(
+      storage,
+      dataDir,
+      { enabled: true },
+      { expectedSha256: shown },
+    );
+    expect(stale).toMatchObject({ ok: false, conflict: true });
+    expect(readFileSync(path, 'utf8')).toBe('missions:\n  enabled: false\n');
+    const fresh = await readMissionsSettingsSha256(storage, dataDir);
+    expect(fresh).not.toBe(shown);
+    expect(
+      await saveMissionsSettings(storage, dataDir, { enabled: true }, { expectedSha256: fresh }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it('a missions save and an initiatives save landing together lose neither block', async () => {
+    const storage = new FsStorage();
+    const path = join(dataDir, 'constitution.yaml');
+    writeFileSync(path, '# keep\nbudget:\n  maxUsdPerSession: 5\n');
+    for (let i = 0; i < 20; i++) {
+      const [a, b] = await Promise.all([
+        saveMissionsSettings(storage, dataDir, { enabled: true, maxLevel: i % 5 }),
+        writeConstitutionBlock(storage, path, 'initiatives', { maxUsdPerDay: i + 1 }),
+      ]);
+      expect(a.ok && b.ok).toBe(true);
+      const text = readFileSync(path, 'utf8');
+      expect(text).toContain(`maxLevel: ${i % 5}`);
+      expect(text).toContain(`maxUsdPerDay: ${i + 1}`);
+      expect(text).toContain('# keep');
+    }
   });
 
   it('readMissionCharterFile returns the text and the parsed charter, or null charter when it is invalid', async () => {

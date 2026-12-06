@@ -26,7 +26,12 @@ function markup(qc: QueryClient): string {
 describe('Settings Missions section', () => {
   it('missions are off by default and an unset ceiling is empty', () => {
     const qc = client();
-    qc.setQueryData(missionsKeys.settings(), { settings: {}, levels: LEVELS, modes: [] });
+    qc.setQueryData(missionsKeys.settings(), {
+      settings: {},
+      sha256: 'x',
+      levels: LEVELS,
+      modes: [],
+    });
     const html = markup(qc);
     expect(html).toMatch(/aria-label="Missions enabled"[^>]*aria-checked="false"/);
     expect(html).toContain('Limits apply on the next tick.');
@@ -37,6 +42,7 @@ describe('Settings Missions section', () => {
     const qc = client();
     qc.setQueryData(missionsKeys.settings(), {
       settings: { enabled: true, maxUsdPerDay: 12 },
+      sha256: 'x',
       levels: LEVELS,
       modes: [],
     });

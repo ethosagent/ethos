@@ -1,5 +1,6 @@
 import { oc } from '@orpc/contract';
 import {
+  MissionsActivateInputSchema,
   MissionsCharterSaveInputSchema,
   MissionsCharterSaveOutputSchema,
   MissionsGetInputSchema,
@@ -31,6 +32,7 @@ export const missions = {
   list: oc.input(MissionsListInputSchema).output(MissionsListOutputSchema),
   get: oc.input(MissionsGetInputSchema).output(MissionsGetOutputSchema),
   timeline: oc.input(MissionsTimelineInputSchema).output(MissionsTimelineOutputSchema),
+  activate: oc.input(MissionsActivateInputSchema).output(MissionsStateChangeOutputSchema),
   pause: oc.input(MissionsPauseInputSchema).output(MissionsStateChangeOutputSchema),
   resume: oc.input(MissionsResumeInputSchema).output(MissionsStateChangeOutputSchema),
   stop: oc.input(MissionsStopInputSchema).output(MissionsStateChangeOutputSchema),

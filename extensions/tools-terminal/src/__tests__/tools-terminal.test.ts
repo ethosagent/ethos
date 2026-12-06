@@ -127,6 +127,26 @@ function makeBackend(out: string): FakeBackend {
   return be;
 }
 
+describe('terminal agent-shell marker (ETHOS_AGENT_SHELL)', () => {
+  it('a host command sees ETHOS_AGENT_SHELL=1', async () => {
+    const result = await terminalTool.execute({ command: 'printf "%s" "$ETHOS_AGENT_SHELL"' }, ctx);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.startsWith('1')).toBe(true);
+  });
+
+  it('a routed local-container exec carries it; a remote backend gets an empty env', async () => {
+    const personality = { id: 'p', name: 'p' } as unknown as PersonalityConfig;
+    const local = makeBackend('ok');
+    await createTerminalTools({ backend: local, personality })[0]?.execute({ command: 'ls' }, ctx);
+    expect(local.lastOpts?.env).toEqual({ ETHOS_AGENT_SHELL: '1' });
+
+    const remote = makeBackend('ok');
+    remote.isRemote = () => true;
+    await createTerminalTools({ backend: remote, personality })[0]?.execute({ command: 'ls' }, ctx);
+    expect(remote.lastOpts?.env).toEqual({});
+  });
+});
+
 describe('terminal self-amendment tripwire (D32)', () => {
   it('a host command sees ETHOS_TOOL_PROCESS=1', async () => {
     const result = await terminalTool.execute(
@@ -158,7 +178,7 @@ describe('terminal routing', () => {
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value).toContain('routed out');
     expect(backend.lastCmd).toBe('whoami');
-    expect(backend.lastOpts?.env).toEqual({});
+    expect(backend.lastOpts?.env).toEqual({ ETHOS_AGENT_SHELL: '1' });
     expect(backend.lastOpts?.personality).toBe(personality);
     // The local path must NOT be used when routed.
     expect(spawn).not.toHaveBeenCalled();
