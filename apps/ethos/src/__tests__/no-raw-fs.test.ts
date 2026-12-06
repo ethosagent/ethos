@@ -329,6 +329,7 @@ const ALLOWED_PREFIXES = [
   'extensions/job-store/',
   'extensions/delivery-ledger/',
   'extensions/eval-store/',
+  'extensions/mission-store/',
   'extensions/session-cards/',
   'extensions/call-log/',
   'extensions/notify-queue/',

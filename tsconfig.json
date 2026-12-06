@@ -37,6 +37,7 @@
       "@ethosagent/goal-runner": ["./extensions/goal-runner/src"],
       "@ethosagent/goal-verifier": ["./extensions/goal-verifier/src"],
       "@ethosagent/initiative-store": ["./extensions/initiative-store/src"],
+      "@ethosagent/mission-store": ["./extensions/mission-store/src"],
       "@ethosagent/initiative-runner": ["./extensions/initiative-runner/src"],
       "@ethosagent/job-store": ["./extensions/job-store/src"],
       "@ethosagent/job-runner": ["./extensions/job-runner/src"],

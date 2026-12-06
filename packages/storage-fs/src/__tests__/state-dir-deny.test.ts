@@ -42,6 +42,11 @@ describe('always-deny floor — Ethos state dir (PST-001)', () => {
     'initiatives.db',
     'initiatives.db-wal',
     'initiatives.db-shm',
+    // plan missions Task 1.2: the mission ledger and charters are the runner's, not a turn's.
+    'missions.db',
+    'missions.db-wal',
+    'missions.db-shm',
+    'missions',
     // plan personality-memory-boundary G2-pre B — read AND write.
     'learning',
     // plan channel-prompts D15 — operator-written room prompts, write-denied.

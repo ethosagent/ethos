@@ -15,7 +15,7 @@ Scope is defined by **what we published as a guarantee**, not by which directory
           G-WORLD-WRITE, G-WORLD-AUD, G-INIT-RO, G-INIT-CFG
 -->
 - **The guarantee register** — seventeen named guarantees, each with the `file:line` that enforces it, in [docs/content/security/security-boundary.md](docs/content/security/security-boundary.md#register). Anything not in the register is not guaranteed.
-- **The tier roster** — every workspace package carries a tier in [`.architecture-state.yaml`](.architecture-state.yaml), committed and dated before any report arrives. 173 packages: 11 at Tier 0, 39 at Tier 1, 123 at Tier 2.
+- **The tier roster** — every workspace package carries a tier in [`.architecture-state.yaml`](.architecture-state.yaml), committed and dated before any report arrives. 174 packages: 11 at Tier 0, 39 at Tier 1, 124 at Tier 2.
 
 | Tier | What we promise | Disclosure treatment |
 |---|---|---|
