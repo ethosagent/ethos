@@ -39,6 +39,7 @@ export * from './mcp';
 export * from './memory';
 export * from './memory-paths';
 export * from './mission';
+export * from './mission-act';
 export * from './model-catalog';
 export * from './model-registry';
 export * from './monitor';

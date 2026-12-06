@@ -1,0 +1,269 @@
+import type {
+  BeforeToolCallPayload,
+  BeforeToolCallResult,
+  MissionActor,
+  MissionCallEffect,
+  MissionGateClass,
+  MissionGrant,
+  MissionLevel,
+  MissionToolMetaTable,
+} from '@ethosagent/types';
+import { IRREVERSIBLE_CLASSES } from '../charter';
+import type { MissionAudit } from '../tell/audit';
+import type { MissionActGuard } from './guard';
+
+/**
+ * Maps the hook payload's `sessionId` (the session row id, not its key) to the mission that owns it,
+ * or `null` (not a mission session). Bound in Task 2.5: id to key (`goal:<goalId>:<n>`) to goal to
+ * `MissionStore.findBacklogByGoalId`, never from the goal row's `origin` (plan D-P2-3).
+ */
+export type MissionSessionResolver = (sessionId: string) => string | null | Promise<string | null>;
+
+const L1: readonly MissionGateClass[] = ['workspace', 'pr_open', 'git_push', 'undo'];
+const L2: readonly MissionGateClass[] = [...L1, 'pr_merge', 'git_merge'];
+const L3: readonly MissionGateClass[] = [...L2, 'deploy', 'rollback'];
+const L4: readonly MissionGateClass[] = [
+  ...L3,
+  'repo_create',
+  'service_create',
+  'spend',
+  ...IRREVERSIBLE_CLASSES,
+];
+
+/**
+ * Which classes of effect each level may perform at all (plan D7: the level bounds KINDS of effect,
+ * the grant bounds WHERE). L0 executes nothing. The five irreversible classes need level 4 AND a
+ * `hardline_allowed` entry. Enforcer: `grantCovers`; pinned by `mission-level-classes.test.ts`
+ * and `mission-irreversible.test.ts`.
+ */
+export const LEVEL_ACTION_CLASSES: Readonly<Record<MissionLevel, readonly MissionGateClass[]>> = {
+  0: [],
+  1: L1,
+  2: L2,
+  3: L3,
+  4: L4,
+};
+
+const IRREVERSIBLE = new Set<string>(IRREVERSIBLE_CLASSES);
+
+/** The class when it is one of the five irreversible ones, else `null`. */
+export function irreversibleClassOf(
+  cls: MissionGateClass,
+): (typeof IRREVERSIBLE_CLASSES)[number] | null {
+  return IRREVERSIBLE.has(cls) ? (cls as (typeof IRREVERSIBLE_CLASSES)[number]) : null;
+}
+
+export type GrantVerdict = { ok: true } | { ok: false; code: string };
+const no = (code: string): GrantVerdict => ({ ok: false, code });
+const OK: GrantVerdict = { ok: true };
+
+/**
+ * `*` matches within ONE path segment (never `/`), the whole value must match, and the comparison is
+ * case-insensitive (GitHub names are). `habit-*` matches `habit-a`, not `habitx`, not `habit-a/b`.
+ */
+function globMatches(pattern: string, value: string): boolean {
+  const source = pattern
+    .split('*')
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[^/]*');
+  return new RegExp(`^${source}$`, 'i').test(value);
+}
+
+const GITHUB_TARGET = /^github:([^/\s]+)\/([^/\s]+)$/;
+
+function githubCovers(grant: MissionGrant, target: string, create: boolean): GrantVerdict {
+  const m = GITHUB_TARGET.exec(target);
+  const gh = grant.github;
+  if (m === null || gh === undefined) return no('out_of_grant');
+  const [, org = '', repo = ''] = m;
+  if (org.toLowerCase() !== gh.org.toLowerCase()) return no('out_of_grant');
+  if (create && gh.create !== true) return no('out_of_grant');
+  return gh.repos.some((p) => globMatches(p, repo)) ? OK : no('out_of_grant');
+}
+
+/**
+ * Is `action` inside `grant` at `level`? Pure. Codes: `above_level` (class not allowed at this
+ * level), `irreversible_not_granted` (class not named in `hardline_allowed`), `over_cap`,
+ * `out_of_grant` (the target is not named). Git paths are compared exactly: the caller normalizes
+ * them (Task 2.7).
+ * Enforcer of "a mission tool call runs only inside the grant at its level"; pinned by
+ * `mission-grant-gate.test.ts`, `mission-level-classes.test.ts`, `mission-irreversible.test.ts`.
+ */
+export function grantCovers(
+  grant: MissionGrant,
+  level: MissionLevel,
+  action: MissionCallEffect,
+): GrantVerdict {
+  if (!LEVEL_ACTION_CLASSES[level].includes(action.class)) return no('above_level');
+  const cls = action.class;
+  if (irreversibleClassOf(cls) !== null) {
+    const entry = grant.hardline_allowed?.find((h) => h.class === cls);
+    if (entry === undefined) return no('irreversible_not_granted');
+    // An amount we were not given cannot be shown to be under the cap.
+    const needsAmount = cls === 'payment' || cls === 'domain_purchase';
+    if (action.usd === undefined ? needsAmount : action.usd > entry.max_usd) return no('over_cap');
+    return OK;
+  }
+  switch (cls) {
+    case 'workspace':
+      return OK;
+    case 'spend': {
+      if (grant.spend === undefined) return no('out_of_grant');
+      const cap = grant.spend.one_off_max_usd ?? grant.spend.usd_per_day;
+      return (action.usd ?? Number.POSITIVE_INFINITY) > cap ? no('over_cap') : OK;
+    }
+    case 'deploy':
+    case 'rollback': {
+      const vercel = /^deploy:vercel:([^/\s]+)$/.exec(action.target);
+      if (vercel) {
+        const project = vercel[1] ?? '';
+        const ok = (grant.deploy ?? []).some(
+          (d) => 'vercel' in d && d.vercel.projects.some((p) => globMatches(p, project)),
+        );
+        return ok ? OK : no('out_of_grant');
+      }
+      const local = /^deploy:local:(\d{1,5})$/.exec(action.target);
+      if (local) {
+        const ok = (grant.deploy ?? []).some(
+          (d) => 'local' in d && String(d.local.port) === local[1],
+        );
+        return ok ? OK : no('out_of_grant');
+      }
+      return no('out_of_grant');
+    }
+    case 'service_create': {
+      const m = /^service:([^/\s]+)$/.exec(action.target);
+      return m && (grant.services ?? []).some((p) => globMatches(p, m[1] ?? ''))
+        ? OK
+        : no('out_of_grant');
+    }
+    case 'repo_create':
+      if (action.target.startsWith('git:')) {
+        return grant.git?.create === true && action.target === `git:${grant.git.remote}`
+          ? OK
+          : no('out_of_grant');
+      }
+      return githubCovers(grant, action.target, true);
+    default:
+      // pr_open, pr_merge, git_push, git_merge, undo, workspace-adjacent classes: the target names the repo.
+      if (action.target.startsWith('git:')) {
+        return grant.git !== undefined && action.target === `git:${grant.git.remote}`
+          ? OK
+          : no('out_of_grant');
+      }
+      return githubCovers(grant, action.target, false);
+  }
+}
+
+/** `mission:<id>`; the type needs a non-empty id, which `Mission.id` always is (charter schema). */
+const missionActor = (id: string): MissionActor => `mission:${id}` as MissionActor;
+
+export type MissionCallDecision =
+  | { verdict: 'pass' }
+  | { verdict: 'allow'; missionId: string; class?: MissionGateClass; target?: string }
+  | {
+      verdict: 'refuse';
+      missionId: string;
+      code: string;
+      class?: MissionGateClass;
+      target?: string;
+    };
+
+export interface DecideMissionCallDeps {
+  sessionMission: MissionSessionResolver;
+  guard: Pick<MissionActGuard, 'check'>;
+  /** The merged table: `STATIC_TOOL_META` plus the mission tools' own (wiring merges). */
+  meta: MissionToolMetaTable;
+}
+
+/**
+ * The one pure-ish decision about a tool call in a mission session (plan D-P2-4): `pass` for a
+ * session that is not a mission's, otherwise `allow` or `refuse` with a code. Order: guard (the
+ * mission must be actionable) then the tool's declared effect (`tool_unclassified` when it has none)
+ * then `grantCovers`. Effect `none` is sandbox-local work: allowed at level 1+, refused at level 0
+ * (a level-0 mission executes nothing). It never writes: the grant gate logs the refusal and later
+ * deciders reuse this answer without a second event.
+ */
+export async function decideMissionCall(
+  deps: DecideMissionCallDeps,
+  call: { sessionId: string; toolName: string; args: unknown },
+): Promise<MissionCallDecision> {
+  const missionId = await deps.sessionMission(call.sessionId);
+  if (missionId === null) return { verdict: 'pass' };
+  const refuse = (
+    code: string,
+    extra: { class?: MissionGateClass; target?: string } = {},
+  ): MissionCallDecision => ({ verdict: 'refuse', missionId, code, ...extra });
+  const guarded = await deps.guard.check(missionId);
+  if (!guarded.ok) return refuse(`mission_not_actionable:${guarded.code}`);
+  const { mission, charter } = guarded;
+  const entry = Object.hasOwn(deps.meta, call.toolName) ? deps.meta[call.toolName] : undefined;
+  if (entry === undefined) return refuse('tool_unclassified');
+  if (entry.effect === 'refuse') return refuse(entry.code);
+  if (entry.effect === 'none') {
+    return mission.level >= 1 ? { verdict: 'allow', missionId } : refuse('above_level');
+  }
+  const args =
+    call.args !== null && typeof call.args === 'object' && !Array.isArray(call.args)
+      ? (call.args as Record<string, unknown>)
+      : {};
+  const effect = entry.classOf(args);
+  if ('refuse' in effect) return refuse(effect.refuse);
+  const covered = grantCovers(charter.grant, mission.level, effect);
+  const meta = { class: effect.class, target: effect.target };
+  return covered.ok ? { verdict: 'allow', missionId, ...meta } : refuse(covered.code, meta);
+}
+
+export interface MissionGrantGateDeps extends DecideMissionCallDeps {
+  audit: Pick<MissionAudit, 'append'>;
+}
+
+/**
+ * The `before_tool_call` modifying handler that keeps a mission goal's tool calls inside its grant.
+ * On a refusal it appends ONE `tool_blocked` event (actor `mission:<id>`, payload tool, class,
+ * target, code, `gate: 'grant'`) BEFORE it returns `{ error }`, and the loop then skips execution
+ * and persists an error `tool_result` (`mission-blocked-audit.test.ts`, which drives a real
+ * AgentLoop). A call from a session that is not a mission's gets `{}` and no audit call.
+ * It never writes a ledger row: handlers do not short-circuit (`fireModifying` runs every one), so
+ * a later refusal could orphan an `intent`; only the code that performs an effect records it
+ * (plan D-P2-1). A throw inside the decision (guard, audit) refuses: fail closed.
+ * Register it FIRST on the loop that runs goal sessions so its error text wins the merge.
+ * Enforcer: this function plus `grantCovers`; pinned by `mission-grant-gate.test.ts`.
+ */
+export function createMissionGrantGate(
+  deps: MissionGrantGateDeps,
+): (payload: BeforeToolCallPayload) => Promise<BeforeToolCallResult> {
+  return async (payload) => {
+    let decision: MissionCallDecision;
+    try {
+      decision = await decideMissionCall(deps, {
+        sessionId: payload.sessionId,
+        toolName: payload.toolName,
+        args: payload.args,
+      });
+    } catch (err) {
+      return {
+        error: `out of mission grant: gate_error (${err instanceof Error ? err.message : 'unknown'})`,
+      };
+    }
+    if (decision.verdict !== 'refuse') return {};
+    try {
+      deps.audit.append({
+        missionId: decision.missionId,
+        kind: 'tool_blocked',
+        actor: missionActor(decision.missionId),
+        payload: {
+          tool: payload.toolName,
+          class: decision.class ?? null,
+          target: decision.target ?? null,
+          code: decision.code,
+          gate: 'grant',
+        },
+      });
+    } catch {
+      // The call is refused either way; say the record is missing rather than lose the refusal.
+      return { error: `out of mission grant: ${decision.code} (audit_failed)` };
+    }
+    return { error: `out of mission grant: ${decision.code}` };
+  };
+}

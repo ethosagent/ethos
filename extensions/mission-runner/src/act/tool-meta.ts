@@ -1,0 +1,129 @@
+import type { MissionToolEffect, MissionToolMetaTable } from '@ethosagent/types';
+
+const NONE: MissionToolEffect = { effect: 'none' };
+const refuse = (code: string): MissionToolEffect => ({ effect: 'refuse', code });
+
+const SHELL_TARGET = 'workspace:local';
+
+// Every alternative is one regex so a command cannot pick the first and slip past the second.
+const EXTERNAL_COMMANDS: RegExp[] = [
+  /(^|[;&|(\s'"])git(\s+-[a-zA-Z]\s+\S+|\s+--?\S+)*\s+(push|remote\s+(set-url|add))\b/,
+  /(^|[;&|(\s'"])gh\s/,
+  /(^|[;&|(\s])(curl|wget)\b[^;&|]*(\s-X\s*(POST|PUT|PATCH|DELETE)\b|\s--data|\s-d\s|\s--upload-file|\s-T\s|\s--form|\s-F\s)/i,
+  /(^|[;&|(\s])(npm|pnpm|yarn)\s+publish\b/,
+  /(^|[;&|(\s])docker\s+push\b/,
+  /(^|[;&|(\s])(ssh|scp|sftp)\s/,
+  /(^|[;&|(\s])rsync\b[^;&|]*\S+:\S/,
+];
+
+/**
+ * Classifies a shell command: `{ refuse: 'use_mission_tool' }` for one that pushes, opens or merges a
+ * change, publishes, uploads or logs in somewhere, otherwise sandbox-local work.
+ *
+ * This is a TRIPWIRE, not the boundary: a shell can reach the network in more ways than a regex
+ * lists (`python -c`, `node -e`, a script it wrote a line earlier). The boundary is the box: no
+ * credential is placed inside it and no remote except the granted local bare repo is writable from
+ * it (plan D-P2-6, Task 2.4/2.7). The tripwire exists so the common honest mistake is refused with
+ * a message that names the mission tool to use. Pinned by `mission-grant-gate.test.ts`, "terminal".
+ */
+export function terminalEffect(command: string): { refuse: string } | { local: true } {
+  for (const re of EXTERNAL_COMMANDS) if (re.test(command)) return { refuse: 'use_mission_tool' };
+  return { local: true };
+}
+
+const shellTool = (field: string): MissionToolEffect => ({
+  effect: 'class',
+  classOf(args) {
+    const raw = args[field];
+    // A command we cannot read is not known to be local.
+    if (typeof raw !== 'string') return { refuse: 'command_unreadable' };
+    const verdict = terminalEffect(raw);
+    return 'refuse' in verdict ? verdict : { class: 'workspace', target: SHELL_TARGET };
+  },
+});
+
+function table(entries: Record<string, MissionToolEffect>): MissionToolMetaTable {
+  return entries;
+}
+
+const none = (names: string): Record<string, MissionToolEffect> =>
+  Object.fromEntries(
+    names
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((n) => [n, NONE]),
+  );
+const refused = (code: string, names: string): Record<string, MissionToolEffect> =>
+  Object.fromEntries(
+    names
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((n) => [n, refuse(code)]),
+  );
+
+/**
+ * What a mission goal's call to each existing tool does, by name. A tool that is not here, nor in
+ * the mission-tool table wiring merges in, is refused `tool_unclassified`: a new tool cannot reach a
+ * mission goal until someone classifies it. Enforcer: `decideMissionCall`
+ * (`act/grant-gate.ts`); pinned by `packages/wiring/src/__tests__/mission-tool-census.test.ts`
+ * (every tool of a fully built registry has an entry) and `mission-grant-gate.test.ts`.
+ *
+ * `none` means sandbox-local or read-only. `refuse` means an effect on the outside world or on
+ * Ethos's own state that a mission must reach through a mission tool (or never): outbound messages,
+ * browser interaction, spend, scheduling, delegation, self-modification, shared state.
+ * Limitation: MCP tools (`mcp__*`) are named by the operator's servers, appear in no table, and are
+ * therefore refused.
+ */
+export const STATIC_TOOL_META: MissionToolMetaTable = table({
+  ...none(`
+    read_file write_file patch_file search_files lint run_tests run_code
+    todo_add todo_clear todo_list todo_set todo_update
+    memory_read memory_write team_memory_read team_memory_search
+    session_list_by_date session_search skill_view skill_read get_skill skills_list
+    list_available_models list_available_skills list_available_tools list_personalities
+    list_team list_team_patterns get_error_log get_observability get_session_events
+    diagnose sandbox_inspect think_deeper clarify decide engine_ask emit_card
+    web_search web_extract browse_url browser_navigate browser_back browser_scroll
+    browser_screenshot browser_computed_style browser_console browser_get_images
+    reddit_search reddit_thread reddit_web_search quora_search linkedin_search x_search
+    youtube_search youtube_comments gsc_queries gsc_sites video_analyze vision_analyze
+    render_file render_html render_image render_pdf render_ui
+    process_list process_logs process_wait process_watch process_stop
+    watcher_list task_status task_logs task_result goal_status kanban_list kanban_show
+    dashboard_list_panels dashboard_export initiative_get initiative_list initiative_search
+    initiative_brief world_query world_neighbours world_history world_export
+  `),
+  terminal: shellTool('command'),
+  process_start: shellTool('command'),
+  ...refused(
+    'external_interaction',
+    `browser_click browser_type browser_press browser_dialog browser_fill_credential
+     browser_request_takeover browser_vision_click browser_vision_type meet_join voice_session call`,
+  ),
+  ...refused('outbound_message', 'a2a_send send_message broadcast_to_agents'),
+  ...refused('spend_tool', 'image_generate'),
+  ...refused('human_only', 'apply_remedy'),
+  ...refused(
+    'scheduling_not_allowed',
+    'cron watcher_create watcher_delete watcher_pause watcher_resume',
+  ),
+  ...refused(
+    'delegation_not_allowed',
+    'delegate_task dispatch_team route_to_agent agent_consult mixture_of_agents task_cancel task_steer',
+  ),
+  ...refused(
+    'self_modification',
+    `skill_propose skills_pending_approve skills_pending_list skills_pending_reject
+     skills_pending_view propose_self_amendment scaffold_personality scaffold_team`,
+  ),
+  ...refused(
+    'shared_state',
+    `team_memory_write goal_create goal_complete kanban_archive kanban_assign kanban_block
+     kanban_comment kanban_complete kanban_create kanban_create_goal kanban_create_swarm
+     kanban_decompose kanban_heartbeat kanban_link kanban_unblock kanban_update_status
+     dashboard_add_panel dashboard_create dashboard_import dashboard_save dashboard_set_params
+     dashboard_update_panel dashboard_update_panel_layout initiative_add_ideas initiative_budget
+     initiative_define initiative_ideas initiative_note initiative_propose
+     world_assert world_build world_close world_import world_propose world_schema_change`,
+  ),
+});

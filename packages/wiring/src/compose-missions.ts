@@ -635,6 +635,14 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           if (moved.state === 'stopped' || moved.state === 'ended') {
             await reconcileQuietly(missionId, []);
           }
+          // Activating or resuming revalidates in the same lock, so a mission whose charter no
+          // longer validates (or whose file changed while it was paused) is back to `paused`
+          // before this call returns, not at the next tick. Pinned by compose-missions.test.ts,
+          // "activation and resume revalidate synchronously".
+          if (moved.state === 'active') {
+            await revalidateHeld(missionId);
+            return build().view.getMission(missionId) ?? moved;
+          }
           return moved;
         });
         return done.held ? done.value : null;

@@ -1,4 +1,47 @@
+export {
+  type ActGuardResult,
+  type ActionLedgerDeps,
+  type ActionProbe,
+  type ActionProbes,
+  type EffectOutcome,
+  MissionActionLedger,
+  type ReconcileOutcome,
+  type RecordInput,
+  type RecordResult,
+  type RunResult,
+  type SettleInput,
+  type UndoOutcome,
+  type UndoPort,
+  type UndoPorts,
+  type UndoResult,
+  type UndoSinceOutcome,
+} from './act/action-ledger';
 export { type MissionGoalPort, ShadowBridge, type ShadowBridgeDeps } from './act/bridge';
+export {
+  type BudgetDeps,
+  MissionBudget,
+  type ReserveInput,
+  type ReserveOutcome,
+} from './act/budget';
+export {
+  createMissionGrantGate,
+  type DecideMissionCallDeps,
+  decideMissionCall,
+  type GrantVerdict,
+  grantCovers,
+  irreversibleClassOf,
+  LEVEL_ACTION_CLASSES,
+  type MissionCallDecision,
+  type MissionGrantGateDeps,
+  type MissionSessionResolver,
+} from './act/grant-gate';
+export {
+  type GuardResult,
+  MissionActGuard,
+  type MissionActGuardDeps,
+  type PostureResult,
+} from './act/guard';
+export { STATIC_TOOL_META, terminalEffect } from './act/tool-meta';
 export { type CharterActor, isOwnerActor, WIDENING_REQUIRES_OWNER } from './actor';
 export {
   type CharterDiff,
@@ -55,7 +98,11 @@ export {
   STOP_CODES,
   type StopReason,
 } from './state-machine';
-export { createMissionAuditView, createMissionStoreView } from './store-view';
+export {
+  createMissionAuditView,
+  createMissionLedgerView,
+  createMissionStoreView,
+} from './store-view';
 export {
   type AppendEventInput,
   type AuditLineage,

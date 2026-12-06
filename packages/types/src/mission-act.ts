@@ -1,0 +1,36 @@
+/**
+ * Mission Act metadata: what a tool call does to the outside world, declared as a table keyed by
+ * tool name so no field is added to the frozen `Tool` contract (plan missions, D-P2-11). Zero
+ * dependencies (contracts layer). Not on the section VII roster.
+ */
+import type { MissionActionClass } from './mission';
+
+/**
+ * The classes the grant gate reasons about. `git_push` and `git_merge` join `MissionActionClass`
+ * with the store's v3 migration (Task 2.2); until then the gate carries them here.
+ */
+export type MissionGateClass = MissionActionClass | 'git_push' | 'git_merge';
+
+/** What the grant gate learns from a call's arguments: the class of effect, its target, its cost. */
+export interface MissionCallEffect {
+  class: MissionGateClass;
+  /**
+   * `github:<org>/<repo>`, `git:<abs-path>`, `deploy:vercel:<project>`, `deploy:local:<port>`,
+   * `service:<name>` or `workspace:<goalId>`.
+   */
+  target: string;
+  usd?: number;
+}
+
+export type MissionToolEffect =
+  /** Sandbox-local or read-only: allowed at level 1 and above, refused at level 0. */
+  | { effect: 'none' }
+  /** Always refused inside a mission, with this code (the action goes through a mission tool). */
+  | { effect: 'refuse'; code: string }
+  /** Judged against the grant: the call's own arguments name the class and the target. */
+  | {
+      effect: 'class';
+      classOf(args: Record<string, unknown>): MissionCallEffect | { refuse: string };
+    };
+
+export type MissionToolMetaTable = Readonly<Record<string, MissionToolEffect>>;

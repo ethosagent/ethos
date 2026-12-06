@@ -918,3 +918,64 @@ describe('ends_on, level cap and maxConcurrent through the runtime', () => {
     ).rejects.toThrow(/^max_concurrent_reached/);
   });
 });
+
+describe('activation and resume revalidate synchronously (Task 2.1, F11)', () => {
+  /** Edits the saved charter file outside the service: its SHA-256 no longer matches the row. */
+  async function editOutside(rt: MissionsRuntime, id: string): Promise<void> {
+    const { view } = await rt.open();
+    const path = view.getMission(id)?.charterPath ?? '';
+    const storage = new FsStorage();
+    const text = (await storage.read(path)) ?? '';
+    await storage.writeAtomic(path, `${text}# edited by hand\n`);
+  }
+
+  it('resume of a mission whose charter no longer validates returns paused in the same call', async () => {
+    setConstitution(ENABLED);
+    const rt = build();
+    const res = await savedActive(rt, 'habit');
+    await rt.transition(
+      'habit',
+      { state: 'paused', pausedReason: { code: 'owner_paused', message: 'brb' } },
+      'cli',
+    );
+    await editOutside(rt, 'habit');
+    const resumed = await rt.transition(
+      'habit',
+      { state: 'active', expectedCharterSha256: res.charterSha256 },
+      'cli',
+    );
+    expect(resumed).toMatchObject({
+      state: 'paused',
+      pausedReasonCode: 'charter_changed_outside_service',
+    });
+    const { view } = await rt.open();
+    expect(view.getMission('habit')?.state).toBe('paused');
+  });
+
+  it('activation revalidates under the same lock: a draft edited outside never stays active', async () => {
+    setConstitution(ENABLED);
+    const rt = build();
+    const res = await rt.save({ yaml: charter('habit'), actor: { id: 'cli' } });
+    if (!res.ok) throw new Error(res.message);
+    await editOutside(rt, 'habit');
+    const activated = await rt.transition(
+      'habit',
+      { state: 'active', expectedCharterSha256: res.charterSha256 },
+      'cli',
+    );
+    expect(activated?.state).toBe('paused');
+  });
+
+  it('a mission that still validates comes back active', async () => {
+    setConstitution(ENABLED);
+    const rt = build();
+    const res = await rt.save({ yaml: charter('habit'), actor: { id: 'cli' } });
+    if (!res.ok) throw new Error(res.message);
+    const activated = await rt.transition(
+      'habit',
+      { state: 'active', expectedCharterSha256: res.charterSha256 },
+      'cli',
+    );
+    expect(activated?.state).toBe('active');
+  });
+});

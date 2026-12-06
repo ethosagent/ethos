@@ -2030,6 +2030,9 @@ importers:
         specifier: ^4.3.6
         version: 4.4.3
     devDependencies:
+      '@ethosagent/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@ethosagent/mission-store':
         specifier: workspace:*
         version: link:../mission-store
