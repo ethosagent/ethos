@@ -58,6 +58,7 @@ function rig(constitution: () => Constitution = () => OPEN_CONSTITUTION) {
   });
   const mk = (storage: typeof s.storage) =>
     new MissionCharterService({
+      maxAvailableLevel: 4,
       storage,
       dataDir: DATA_DIR,
       store: s.view,
@@ -103,6 +104,7 @@ describe('SF-3: a refused save restores the old file only while the row still ca
     });
     const mk = (storage: typeof s.storage) =>
       new MissionCharterService({
+        maxAvailableLevel: 4,
         storage,
         dataDir: DATA_DIR,
         store: s.view,
@@ -278,6 +280,7 @@ describe('N-2: expected_sha_required comes before a reassign pause', () => {
   it('a non-owner save without a sha for another personality is refused and pauses nothing', async () => {
     const s = realSetup();
     const service = new MissionCharterService({
+      maxAvailableLevel: 4,
       storage: s.storage,
       dataDir: DATA_DIR,
       store: s.view,

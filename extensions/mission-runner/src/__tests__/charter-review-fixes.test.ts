@@ -302,7 +302,8 @@ describe('reassign is audited', () => {
       confirmReassign: true,
     });
     expect(r.ok && r.events).toContain('fyi');
-    const ev = store.events.find((e) => e.kind === 'fyi');
+    // The machine's own `fyi` (charter columns) comes first; the service's carries `resumed`.
+    const ev = store.events.find((e) => e.kind === 'fyi' && e.payloadJson.includes('"resumed"'));
     expect(JSON.parse(ev?.payloadJson ?? '{}')).toEqual({
       personality: { from: 'engineer', to: 'writer' },
       resumed: true,

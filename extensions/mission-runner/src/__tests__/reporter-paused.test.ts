@@ -59,7 +59,7 @@ describe('Tell: paused, stopped and ended missions', () => {
     expect(s.reports()[0]?.state).toBe('sent');
   });
 
-  it('a tampered charter names no channel: nothing is sent for the paused mission', async () => {
+  it('a tampered charter names no channel: the report goes to local only', async () => {
     const s = await reporterSetup();
     s.shipped('Opened PR 1');
     s.at(0, '09:00'); // after the mission row, so the pause counts as a move
@@ -75,9 +75,9 @@ describe('Tell: paused, stopped and ended missions', () => {
     expect(await s.service.load('m1')).toBeNull();
     s.at(0, '10:00');
     await s.runner({ reporter: s.reporter }).tick();
-    expect(s.turns).toHaveLength(0);
+    // The owner still hears about the pause, but nothing leaves the machine.
     expect(s.sent).toEqual([]);
-    // The report it owes is not silently stranded: the runner reports a typed reason.
+    expect(s.reports().map((r) => [r.state, r.deliveryRef])).toEqual([['sent', 'local']]);
     expect(s.errors.map((e) => (e instanceof Error ? e.message : ''))).toEqual([
       expect.stringContaining('report_charter_unavailable: m1 (paused)'),
     ]);
@@ -123,5 +123,28 @@ describe('Tell: report kinds and the default time', () => {
     s.at(0, '12:00');
     await s.reporter.maybeReport(s.row(), { ...s.charter, cadence: { timezone: 'UTC' } });
     expect(s.reports()).toHaveLength(0);
+  });
+
+  it('an unreadable charter reports to local only, and says so once per process', async () => {
+    const s = await reporterSetup({
+      channel: 'telegram:42',
+      events: (n) =>
+        n === 1 ? [{ type: 'error', error: 'model down' }] : [{ type: 'done', text: 'Stopped.' }],
+    });
+    s.shipped('Opened PR 1');
+    s.at(0, '10:00');
+    s.machine.transition('m1', { state: 'stopped' }, OWNER.id);
+    // Tamper: the file no longer matches the row, so `load` returns null.
+    await s.storage.writeAtomic('/home/.ethos/missions/m1/charter.yaml', 'id: m1\n# edited\n');
+    const runner = s.runner({ reporter: s.reporter, charters: s.service });
+    s.at(0, '10:05');
+    await runner.tick(); // the first turn fails, so the row waits
+    await runner.tick(); // the second composes and delivers
+    expect(s.sent).toEqual([]); // nothing went to the external channel
+    expect(s.reports().map((r) => [r.state, r.deliveryRef, r.ownerChannel])).toEqual([
+      ['sent', 'local', 'local'],
+    ]);
+    const unavailable = s.errors.filter((e) => String(e).includes('report_charter_unavailable'));
+    expect(unavailable).toHaveLength(1);
   });
 });

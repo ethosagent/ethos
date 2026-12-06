@@ -202,8 +202,13 @@ const constitutionTails = new Map<string, Promise<void>>();
  *     sha it showed the owner) is checked against the very text the splice is built from; false is a
  *     `conflict` with no retry.
  * Pinned by `__tests__/settings-io.test.ts` ("concurrent writers of two blocks lose neither").
- * Limitation: across processes the re-read and `writeAtomic` are not one atomic step, so a writer in
- * another process landing in that window is lost; there is no cross-process lock on this file.
+ * Across processes: `withLock`, when a caller passes it, runs the whole read-splice-write inside a
+ * cross-process lock the caller owns (extensions cannot import wiring, which has the lock primitive;
+ * `writeConstitutionBlockLocked` in `packages/wiring/src/constitution-write-lock.ts` supplies it and
+ * is what the web and the missions settings save call; pinned by
+ * `packages/wiring/src/__tests__/constitution-write-lock.test.ts`).
+ * Limitation: a caller that omits `withLock` has no cross-process exclusion: a writer in another
+ * process landing between the re-read and the rename is lost.
  */
 export async function writeConstitutionBlock(
   storage: Storage,
@@ -211,6 +216,7 @@ export async function writeConstitutionBlock(
   key: BlockKey,
   block: object,
   precondition?: (raw: string | null) => boolean,
+  withLock?: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<WriteConstitutionBlockResult> {
   const prev = constitutionTails.get(path) ?? Promise.resolve();
   let release = () => {};
@@ -221,31 +227,34 @@ export async function writeConstitutionBlock(
   constitutionTails.set(path, tail);
   await prev;
   try {
-    const sha = (raw: string | null) =>
-      createHash('sha256')
-        .update(raw ?? '')
-        .digest('hex');
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const raw = await storage.read(path);
-      if (precondition !== undefined && !precondition(raw)) {
-        return {
-          ok: false,
-          conflict: true,
-          error: `constitution ${key} changed since it was read`,
-        };
+    const locked = withLock ?? (<T>(fn: () => Promise<T>) => fn());
+    return await locked(async (): Promise<WriteConstitutionBlockResult> => {
+      const sha = (raw: string | null) =>
+        createHash('sha256')
+          .update(raw ?? '')
+          .digest('hex');
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const raw = await storage.read(path);
+        if (precondition !== undefined && !precondition(raw)) {
+          return {
+            ok: false,
+            conflict: true,
+            error: `constitution ${key} changed since it was read`,
+          };
+        }
+        const next = renderConstitutionWithBlock(raw, key, block);
+        if (!next.ok) return next;
+        if (sha(await storage.read(path)) === sha(raw)) {
+          await storage.writeAtomic(path, next.text);
+          return next;
+        }
       }
-      const next = renderConstitutionWithBlock(raw, key, block);
-      if (!next.ok) return next;
-      if (sha(await storage.read(path)) === sha(raw)) {
-        await storage.writeAtomic(path, next.text);
-        return next;
-      }
-    }
-    return {
-      ok: false,
-      conflict: true,
-      error: 'constitution.yaml kept changing while it was saved; try again',
-    };
+      return {
+        ok: false,
+        conflict: true,
+        error: 'constitution.yaml kept changing while it was saved; try again',
+      };
+    });
   } finally {
     release();
     if (constitutionTails.get(path) === tail) constitutionTails.delete(path);

@@ -14,7 +14,7 @@ export interface CharterActor {
  * `state-machine-hardening.test.ts` (malformed owner ids).
  * That an actor id is genuine is enforced by the calling surface, not here: the CLI passes the
  * literal `cli` and has no flag that names an actor (`apps/ethos/src/commands/missions.ts`,
- * `missions-cli.test.ts` "moves the mission as actor cli"); the web passes `web:admin` from the
+ * `missions-cli.test.ts` "moves the mission as actor \"cli\""); the web passes `web:admin` from the
  * constant `WEB_ADMIN_ACTOR` (`apps/web-api/src/services/missions.service.ts`), only for the owner
  * cookie session (`requireAdminSession` in `apps/web-api/src/rpc/missions.ts`; a bearer key is 403),
  * and no input schema has an `actor` key (`packages/web-contracts/src/schema/missions.ts`, strict),
@@ -26,9 +26,9 @@ export interface CharterActor {
  * "agent-shell marker". LIMITATION: a tripwire, not a boundary. A shell that unsets the variable
  * (`env -u ETHOS_AGENT_SHELL`) bypasses it, and a remote backend is not given it; the sandbox is the
  * real boundary. `ethos initiatives` has the same gap (not changed here).
- * Limitation: the owner tap from a chat channel (`owner:<platform>:<id>`) is checked against the
- * channel owner by the Task 1.10 surface, which does not exist yet; until then only the CLI and the
- * web mint an owner actor. A caller that lies about the id is not caught here.
+ * Limitation: no chat-channel surface mints `owner:<platform>:<id>` yet; when one does, it must check
+ * the sender against the channel owner itself. Until then only the CLI and the web mint an owner
+ * actor. A caller that lies about the id is not caught here.
  */
 export const WIDENING_REQUIRES_OWNER: readonly string[] = ['owner:*', 'web:admin', 'cli'];
 

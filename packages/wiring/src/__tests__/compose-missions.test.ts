@@ -802,3 +802,119 @@ describe('report turns run outside the write lock (review S3)', () => {
     await ticking;
   });
 });
+
+describe('Think intake (review B1)', () => {
+  const BRIEF = '# Brief\n\n## Options\n\n- Add a streak counter\n- Send a weekly recap\n';
+
+  function seedThink(): void {
+    seedInitiative('scan');
+    const e = lazy.store.propose({
+      initiativeId: 'scan',
+      ideaId: null,
+      question: 'what do users want',
+      estimateUsd: 1,
+      days: 1,
+    });
+    lazy.store.addFinding({
+      explorationId: e.id,
+      claim: 'Users ask for streaks',
+      sourceRef: 'issue:12',
+      confidence: 0.8,
+    });
+    lazy.store.submitBrief({
+      explorationId: e.id,
+      bodyMd: BRIEF,
+      recommendedOption: 'Add a streak counter',
+      partial: false,
+    });
+  }
+
+  it('a tick turns a linked initiative brief into suggestions and its findings into backlog items, once', async () => {
+    setConstitution(ENABLED);
+    seedThink();
+    const rt = build();
+    await savedActive(rt, 'habit', ['scan']);
+    expect((await rt.tick()).result?.missions[0]?.outcome).toBe('shadow');
+    const { view } = await rt.open();
+    const kinds = () => view.listEvents('habit').map((e) => e.kind);
+    expect(kinds().filter((k) => k === 'suggestion')).toHaveLength(2);
+    expect(kinds().filter((k) => k === 'backlog_item')).toHaveLength(1);
+    const items = view.listBacklog('habit');
+    expect(items).toMatchObject([
+      { sourceKind: 'discovery', title: 'Users ask for streaks', state: 'proposed' },
+    ]);
+    // Idempotent: another tick adds nothing.
+    await rt.tick();
+    expect(kinds().filter((k) => k === 'suggestion')).toHaveLength(2);
+    expect(kinds().filter((k) => k === 'backlog_item')).toHaveLength(1);
+    expect(view.listBacklog('habit')).toHaveLength(1);
+  });
+
+  it('a tick never creates the initiative ledger', async () => {
+    setConstitution(ENABLED);
+    const rt = build();
+    await savedActive(rt, 'habit');
+    await rt.tick();
+    expect(existsSync(join(dataDir, 'initiatives.db'))).toBe(false);
+  });
+
+  it('the owner adopts an idea: one decision event, the item adopted, and would_build has a parent', async () => {
+    setConstitution(ENABLED);
+    seedThink();
+    const rt = build();
+    await savedActive(rt, 'habit', ['scan']);
+    await rt.tick();
+    const { view } = await rt.open();
+    const item = view.listBacklog('habit')[0];
+    if (item === undefined) throw new Error('no backlog item');
+    await expect(rt.decideIdea('habit', item.id, 'adopt', 'mission:habit')).rejects.toThrow(
+      /^owner_required/,
+    );
+    const adopted = await rt.decideIdea('habit', item.id, 'adopt', 'cli', 'fits the outcome');
+    expect(adopted).toMatchObject({ state: 'adopted' });
+    await rt.tick();
+    const events = view.listEvents('habit');
+    const decision = events.find((e) => e.kind === 'decision');
+    expect(decision?.id).toBe(adopted?.decisionEventId);
+    expect(events.find((e) => e.kind === 'would_build')?.parentId).toBe(decision?.id);
+  });
+});
+
+describe('ends_on, level cap and maxConcurrent through the runtime', () => {
+  it('a tick ends a mission past its end date and releases its initiative', async () => {
+    setConstitution(ENABLED);
+    seedInitiative('scan');
+    const rt = build({ now: () => new Date(Date.now() + 90 * 86_400_000) });
+    await savedActive(rt, 'habit', ['scan']);
+    expect(lazy.missionLinks.linkOf('scan')).toBe('habit');
+    const res = await rt.tick();
+    expect(res.result?.missions).toEqual([{ id: 'habit', outcome: 'ended' }]);
+    const { view } = await rt.open();
+    expect(view.getMission('habit')).toMatchObject({
+      state: 'ended',
+      stopReasonCode: 'stop_condition',
+    });
+    expect(lazy.missionLinks.linkOf('scan')).toBeNull();
+  });
+
+  it('save refuses level 1 with level_not_available', async () => {
+    setConstitution(ENABLED);
+    const rt = build();
+    const res = await rt.save({
+      yaml: charter('habit').replace('level: 0', 'level: 1\nworkspace: { provider: e2b }'),
+      actor: { id: 'cli' },
+    });
+    expect(res).toMatchObject({ ok: false, code: 'level_not_available' });
+  });
+
+  it('activating past missions.maxConcurrent throws max_concurrent_reached', async () => {
+    setConstitution(`${ENABLED}  maxConcurrent: 1\n`);
+    const rt = build();
+    await savedActive(rt, 'one');
+    const two = await rt.save({ yaml: charter('two'), actor: { id: 'cli' } });
+    if (!two.ok) throw new Error(two.message);
+    await expect(
+      rt.transition('two', { state: 'active', expectedCharterSha256: two.charterSha256 }, 'cli'),
+    ).rejects.toThrow(/^max_concurrent_reached/);
+  });
+});

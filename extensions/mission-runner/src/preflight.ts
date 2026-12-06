@@ -61,6 +61,8 @@ export interface PreflightInput {
   defaultSandboxProvider?: string | undefined;
   /** Save-time clock for the `stop.ends_on` window; unset skips that check. */
   now?: Date | undefined;
+  /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
+  maxAvailableLevel?: number | undefined;
 }
 
 /**
@@ -201,6 +203,7 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
   const ceilings = checkCharterAgainstConstitution(charter, input.constitution, {
     defaultSandboxProvider: input.defaultSandboxProvider,
     now: input.now,
+    maxAvailableLevel: input.maxAvailableLevel,
   });
   if (ceilings.length > 0) {
     checks.push({

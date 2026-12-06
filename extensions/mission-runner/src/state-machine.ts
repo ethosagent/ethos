@@ -1,5 +1,6 @@
 import { redactString } from '@ethosagent/safety-redact';
 import type {
+  BacklogItem,
   Mission,
   MissionActor,
   MissionEventKind,
@@ -13,7 +14,16 @@ import type {
 import { isOwnerActor } from './actor';
 import type { MissionAudit } from './tell/audit';
 
-type MachineStore = Pick<MissionStore, 'getMission' | 'updateMission' | 'atomic'>;
+type MachineStore = Pick<
+  MissionStore,
+  | 'getMission'
+  | 'listMissions'
+  | 'updateMission'
+  | 'atomic'
+  | 'listBacklog'
+  | 'setBacklogState'
+  | 'listEvents'
+>;
 
 /** Longest pause or stop message kept; a longer one is cut (the code carries the meaning). */
 export const MAX_REASON_CHARS = 500;
@@ -57,6 +67,14 @@ export interface MissionChange {
   mode?: MissionMode;
   pausedReason?: PauseReason | null;
   stopReason?: StopReason | null;
+  /**
+   * The constitution's `missions.maxConcurrent`, read by the caller. A move into `active` (draft
+   * activation, resume) refuses `max_concurrent_reached` when that many missions are already
+   * active. Counted inside the move's transaction, so two processes cannot both take the last
+   * slot. Unset means no ceiling. Callers: `composeMissions.transition`, `MissionRunner`'s kill
+   * switch resume and `MissionCharterService.save` (a resume); pinned by `max-concurrent.test.ts`.
+   */
+  maxActive?: number | undefined;
 }
 
 /** The columns a charter save owns besides state, level and mode; written in the same update. */
@@ -81,6 +99,8 @@ export interface ApplyCharterInput {
   mode: MissionMode;
   /** Move a `paused` mission back to `active` in the same update (the charter save resolved the pause). */
   resume?: boolean;
+  /** The `maxActive` of the resume (`MissionChange.maxActive`). */
+  maxActive?: number | undefined;
 }
 
 /**
@@ -172,6 +192,18 @@ function checkReason<C extends string>(
   return { code: reason.code, message: clip(redactString(reason.message, patterns)) };
 }
 
+/** `payload.backlogItemId` of a `backlog_item` event, or null when the payload is not that shape. */
+function backlogIdOf(payloadJson: string): string | null {
+  try {
+    const raw: unknown = JSON.parse(payloadJson);
+    if (raw === null || typeof raw !== 'object') return null;
+    const id = (raw as { backlogItemId?: unknown }).backlogItemId;
+    return typeof id === 'string' ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 
 /**
@@ -197,6 +229,12 @@ function validateChange(
   }
   if (change.mode !== undefined && change.mode !== 'standard' && change.mode !== 'yolo') {
     throw new Error(`invalid_mode: ${String(change.mode)}`);
+  }
+  if (
+    change.maxActive !== undefined &&
+    !(Number.isInteger(change.maxActive) && change.maxActive >= 0)
+  ) {
+    throw new Error(`invalid_column: maxActive ${String(change.maxActive)}`);
   }
   if (
     change.expectedCharterSha256 !== undefined &&
@@ -284,7 +322,7 @@ function validateChange(
  *   (a state move, or a pause or stop reason that changed with the state unchanged) and, whenever a
  *   charter column changes, `grant_changed` (the grant version moved) or `fyi` (sha, personality or
  *   title only), with the old and new `charterSha256`, personality and grant version. Property test:
- *   `state-machine-hardening.test.ts` and `real-store.test.ts`, "no row change without an event".
+ *   `state-machine-property.test.ts`, "N4 property: no row change without an event".
  *   The machine's keys come first; caller data is nested under `context`, capped at
  *   `MAX_EXTRA_BYTES`, and may not use `RESERVED_EXTRA` keys.
  * - ONE transaction: the row read, every check, the events and the update run inside
@@ -318,6 +356,65 @@ export class MissionStateMachine {
     this.#deps = deps;
   }
 
+  /**
+   * The owner adopts or rejects one `proposed` backlog item: ONE transaction that appends a
+   * `decision` event (child of the item's `backlog_item` event when there is one, `payload.reason`
+   * clipped and redacted) and moves the item, storing that event as its `decision_event_id`, so a
+   * later `would_build` has a parent. Owner actors only (`owner_required`); the mission must exist
+   * and not be stopped or ended; an item that is not `proposed` is refused (`illegal_transition`).
+   * Pinned by `decide-idea.test.ts`.
+   */
+  decideIdea(
+    missionId: string,
+    itemId: string,
+    decision: 'adopt' | 'reject',
+    actor: MissionActor,
+    reason?: string,
+  ): BacklogItem {
+    if (typeof actor !== 'string') throw new Error('invalid_actor: actor must be a string');
+    if (decision !== 'adopt' && decision !== 'reject') {
+      throw new Error(`invalid_decision: ${String(decision)}`);
+    }
+    if (!isOwnerActor({ id: actor })) {
+      throw ownerRequired('only an owner actor can adopt or reject an idea');
+    }
+    const note =
+      reason === undefined ? undefined : clip(redactString(reason, this.#deps.redactPatterns));
+    const { store, audit } = this.#deps;
+    return store.atomic(() => {
+      const mission = store.getMission(missionId);
+      if (mission === null) throw new Error(`mission_not_found: ${missionId}`);
+      if (isTerminal(mission.state)) throw illegal(`${mission.state} is terminal`);
+      const item = store.listBacklog(missionId).find((i) => i.id === itemId);
+      if (item === undefined) throw new Error(`backlog_item_not_found: ${itemId}`);
+      if (item.state !== 'proposed') throw illegal(`item ${itemId} is ${item.state}, not proposed`);
+      const announced = store
+        .listEvents(missionId)
+        .find((e) => e.kind === 'backlog_item' && backlogIdOf(e.payloadJson) === itemId);
+      const event = audit.append({
+        missionId,
+        kind: 'decision',
+        actor,
+        refStore: 'missions',
+        refId: itemId,
+        ...(announced !== undefined ? { parentId: announced.id } : {}),
+        payload: {
+          decision,
+          item_id: itemId,
+          title: item.title,
+          ...(note !== undefined && note !== '' ? { reason: note } : {}),
+        },
+      });
+      const moved = store.setBacklogState(
+        itemId,
+        decision === 'adopt' ? 'adopted' : 'rejected',
+        event.id,
+      );
+      if (moved === null) throw new Error(`backlog_item_not_found: ${itemId}`);
+      return moved;
+    });
+  }
+
   /** Moves a mission's state, level, mode or reasons. Throws `mission_not_found` or `illegal_transition`. */
   transition(
     missionId: string,
@@ -340,6 +437,7 @@ export class MissionStateMachine {
       level: input.level,
       mode: input.mode,
       ...(input.resume === true ? { state: 'active' as const } : {}),
+      ...(input.maxActive !== undefined ? { maxActive: input.maxActive } : {}),
     };
     return this.#commit(missionId, change, input.actor, {}, { raise: true, input });
   }
@@ -382,6 +480,16 @@ export class MissionStateMachine {
     const to = change.state ?? mission.state;
     const moves = to !== mission.state;
     if (moves) this.#checkMove(mission.state, to, actor);
+    if (
+      moves &&
+      to === 'active' &&
+      change.maxActive !== undefined &&
+      store.listMissions({ state: 'active' }).length >= change.maxActive
+    ) {
+      throw new Error(
+        `max_concurrent_reached: ${change.maxActive} missions are already active (missions.maxConcurrent)`,
+      );
+    }
     if (mission.state === 'draft' && to === 'active') {
       if (change.expectedCharterSha256 !== mission.charterSha256) {
         throw conflict('activating a draft needs expectedCharterSha256 equal to the row');

@@ -178,7 +178,7 @@ export function isIanaZone(zone: string): boolean {
 }
 
 /** `YYYY-MM-DD` of `now` on the wall clock of `timeZone`: the once-a-day key. */
-function localDay(now: Date, timeZone: string): string {
+export function localDay(now: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
@@ -212,6 +212,9 @@ interface SettleTo {
   held?: boolean;
   attempts?: number;
   bodyMd?: string;
+  /** The channel and audience a freshly composed body is bound to. */
+  ownerChannel?: string;
+  audience?: 'private' | 'shared';
   /** Keep the claim, with this lease end (a turn that stored its body goes on to the send). */
   renewUntil?: string;
   /** Names why a `failed` row was dropped rather than tried; goes into the event payload. */
@@ -223,7 +226,7 @@ type TurnOutcome = { ok: true; body: string } | { ok: false; failure: string; di
 /**
  * Tell: composes a mission's report and delivers it. The single owner of `reports` rows
  * (`reporter.test.ts`, "single owner: reports"). Work happens in three phases so no LLM turn or send
- * holds the missions write lock (`MissionRunner.flushReports`; `reporter-lock.test.ts`):
+ * holds the missions write lock (`MissionRunner.flushReports`; `packages/wiring/src/__tests__/compose-missions.test.ts`, "report turns run outside the write lock"):
  * 1. `plan`, under the lock (the tick's): decides what is due, collects facts, inserts or reuses the
  *    row, renders the turn text. No LLM call, no send.
  * 2. `run`, lock released: the turn (aborted by `ctx.signal` or the per-turn timeout), then the send
@@ -267,6 +270,12 @@ type TurnOutcome = { ok: true; body: string } | { ok: false; failure: string; di
  *   `superseded_by_final_report`) so the final report, whose facts roll that period in, is the one
  *   the owner reads ("a turn finished after a stop is dropped").
  * - Audience: `private` for `local` and the owner's own DM, `shared` otherwise (`reporter-audience.test.ts`).
+ * - Channel binding: the row stores the `owner_channel` and audience its body was composed for. `plan`
+ *   resumes a stored body only for that same channel and never from `private` to `shared`; otherwise
+ *   it drops the body and composes again from the stored facts (the claim counts an attempt as
+ *   usual), so a private DM body is never sent to a group after a channel change
+ *   (`reporter-channel-binding.test.ts`). Limitation: the check runs at `plan`; a channel change in
+ *   the instant between `plan` and the send is not caught.
  * Limitations: delivery is at-least-once: a crash between `notify` and the settle, or a settle that
  * could not take the lock, re-sends the stored body once the lease has expired (bounded by the attempt
  * cap). A disposed turn gives its claim back; a disposed send, and jobs `flushReports` never started, leave
@@ -274,7 +283,10 @@ type TurnOutcome = { ok: true; body: string } | { ok: false; failure: string; di
  * settle and its event are two writes, not one transaction: the reporter's store view has no `atomic`
  * (`private-deps.test.ts`), the write lock serializes hosts, and a crash between them leaves a settled
  * row with no `report` event. Report turns are metered in
- * `messages` like any turn but their spend is not charged to `grant.spend`. A mission with neither
+ * `messages` like any turn, attributable by session key `mission:<id>`, but their spend is not
+ * charged to `grant.spend`, and there is deliberately no `mission_report` usage kind: a ledger row
+ * beside the `messages` row would count the spend twice (`usage-no-double-count.test.ts`, which
+ * covers the same single-meter rule for other model calls). A mission with neither
  * `cadence.report` nor a linked initiative digest time has no scheduled report.
  */
 export class MissionReporter {
@@ -295,6 +307,14 @@ export class MissionReporter {
   ): Promise<MissionReport | null> {
     const job = await this.plan(mission, charter);
     return job === null ? null : this.run(job);
+  }
+
+  /** `private` for `local` and the owner's own DM, `shared` for any other chat. */
+  #audienceOf(channel: MissionOwnerChannel): 'private' | 'shared' {
+    return channel.kind === 'local' ||
+      this.#deps.ownerDm?.(channel.platform, channel.chatId) === true
+      ? 'private'
+      : 'shared';
   }
 
   /** Lease length: the turn, the send and a margin. */
@@ -399,8 +419,16 @@ export class MissionReporter {
   ): ReportJob | null {
     // A live lease is somebody's work in flight (this process or another host): leave it alone.
     if (row.claimedUntil !== null && row.claimedUntil > this.#deps.now().toISOString()) return null;
-    const facts = row.bodyMd ? null : parseMissionFacts(row.factsJson);
-    if (!row.bodyMd && facts === null) {
+    // A body is delivered only to the channel and audience it was composed for. If the owner
+    // moved the report (a DM to a group, another chat) since, the body is dropped and composed
+    // again from the stored facts for the current target: a private body is never re-sent to a
+    // wider audience (`reporter-channel-binding.test.ts`).
+    const audience = this.#audienceOf(channel);
+    const rebind =
+      !!row.bodyMd &&
+      (row.ownerChannel !== channelRaw || (row.audience === 'private' && audience === 'shared'));
+    const facts = row.bodyMd && !rebind ? null : parseMissionFacts(row.factsJson);
+    if ((!row.bodyMd || rebind) && facts === null) {
       this.#fail(row, 'its stored facts are unreadable');
       return null;
     }
@@ -411,7 +439,20 @@ export class MissionReporter {
     const claimToken = randomUUID();
     const claimed = this.#claim(row, claimToken, true);
     if (claimed === null) return null;
-    const base = { mission, row: claimed, channelRaw, channel, claimToken };
+    let held = claimed;
+    if (rebind) {
+      // An empty body is "no body" everywhere the reporter reads one; the claim and its attempt stay.
+      const cleared = this.#deps.store.settleReport(row.id, {
+        state: 'composed',
+        bodyMd: '',
+        attempts: claimed.attempts,
+        claimToken,
+        renewUntil: new Date(this.#deps.now().getTime() + this.#leaseMs()).toISOString(),
+      });
+      if (cleared === null) return null;
+      held = cleared;
+    }
+    const base = { mission, row: held, channelRaw, channel, claimToken };
     return facts === null
       ? { ...base, kind: 'deliver' }
       : { ...base, kind: 'turn', text: renderMissionFacts(facts) };
@@ -446,6 +487,8 @@ export class MissionReporter {
       factsJson,
       factsSha256: sha256(factsJson),
       state: empty ? 'skipped_empty' : 'composed',
+      ownerChannel: channelRaw,
+      audience: this.#audienceOf(channel),
     });
     if (empty) return null;
     const claimToken = randomUUID();
@@ -537,6 +580,8 @@ export class MissionReporter {
         {
           state: 'composed',
           bodyMd: outcome.body,
+          ownerChannel: job.channelRaw,
+          audience: this.#audienceOf(job.channel),
           attempts: 1,
           renewUntil: new Date(this.#deps.now().getTime() + this.#leaseMs()).toISOString(),
         },
@@ -575,11 +620,7 @@ export class MissionReporter {
   ): Promise<TurnOutcome> {
     const timeout = AbortSignal.timeout(this.#deps.turnTimeoutMs ?? REPORT_TURN_TIMEOUT_MS);
     const signal = disposeSignal ? AbortSignal.any([timeout, disposeSignal]) : timeout;
-    const audience =
-      job.channel.kind === 'local' ||
-      this.#deps.ownerDm?.(job.channel.platform, job.channel.chatId) === true
-        ? 'private'
-        : 'shared';
+    const audience = this.#audienceOf(job.channel);
     let streamed = '';
     let done: string | undefined;
     let failure: string | undefined;
@@ -749,6 +790,8 @@ export class MissionReporter {
       state: to.state,
       ...(token !== null ? { claimToken: token } : {}),
       ...(to.bodyMd !== undefined ? { bodyMd: to.bodyMd } : {}),
+      ...(to.ownerChannel !== undefined ? { ownerChannel: to.ownerChannel } : {}),
+      ...(to.audience !== undefined ? { audience: to.audience } : {}),
       ...(to.renewUntil !== undefined ? { renewUntil: to.renewUntil } : {}),
       ...(to.deliveryRef !== undefined ? { deliveryRef: to.deliveryRef } : {}),
       ...(to.attempts !== undefined ? { attempts: to.attempts } : {}),

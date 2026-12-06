@@ -263,9 +263,20 @@ export interface ConstitutionCheckEnv {
    * Left unset on load (`revalidate`): an elapsed `ends_on` is the mission's end, not an invalid charter.
    */
   now?: Date | undefined;
+  /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code never sets it. */
+  maxAvailableLevel?: number | undefined;
 }
 
 const MAX_YEARS_AHEAD = 5;
+
+/**
+ * The highest charter level this release can run. Level 0 plans and reports; the runner does
+ * nothing at level 1 and up until Act ships (P2), so a charter that asks for it is refused at save,
+ * on load and in preflight instead of saved as a promise nothing keeps. P2 raises this constant.
+ * Enforcer: `checkCharterAgainstConstitution`; pinned by `charter-level-cap.test.ts`.
+ */
+export const MAX_AVAILABLE_LEVEL = 0;
+const LEVEL_NOT_AVAILABLE_MESSAGE = 'only planning (level 0) is available in this release';
 
 /**
  * Checks a valid charter against the operator's ceilings. Runs in `MissionCharterService.save`
@@ -283,6 +294,9 @@ export function checkCharterAgainstConstitution(
   if (m?.enabled !== true) add('missions.enabled', 'missions_disabled', 'missions are disabled');
   if (charter.mode === 'yolo' && m?.allowYolo !== true) {
     add('mode', 'yolo_not_allowed', 'mode yolo needs constitution missions.allowYolo: true');
+  }
+  if (charter.level > (env.maxAvailableLevel ?? MAX_AVAILABLE_LEVEL)) {
+    add('level', 'level_not_available', LEVEL_NOT_AVAILABLE_MESSAGE);
   }
   if (m?.maxLevel !== undefined && charter.level > m.maxLevel) {
     add(

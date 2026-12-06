@@ -77,14 +77,14 @@ export interface AuditLineage {
  *   (`mission-audit-lineage.test.ts`, "every event carries the mission trace id").
  * - `payload` is run through `redactJson` before the INSERT, so no secret the redactor knows is
  *   stored (`mission-audit-redaction.test.ts`). `redacted` is true when redaction changed the
- *   payload. Object KEYS are redacted too, recursively (`mission-audit-review-fixes.test.ts`, "redacts
+ *   payload. Object KEYS are redacted too, recursively (`audit-review-fixes.test.ts`, "redacts
  *   object keys"). `actor`, `kind`, `refStore` and `refId` are set by code, never taken from model
  *   text, and are stored as given.
  * - A parent must be an existing event of the SAME mission, else `parent_not_in_mission`; `lineage`
- *   never returns another mission's events (`mission-audit-review-fixes.test.ts`). The parent check
+ *   never returns another mission's events (`audit-review-fixes.test.ts`). The parent check
  *   is a point lookup (`MissionStore.getEvent`), not a timeline scan (`audit-parent-lookup.test.ts`).
  * - A serialized payload over `MAX_PAYLOAD_BYTES` is stored as a stub `{ truncated, bytes, preview }`
- *   (`mission-audit-review-fixes.test.ts`, "truncates an oversized payload").
+ *   (`audit-review-fixes.test.ts`, "truncates an oversized payload").
  * - `timeline` joins rows from other stores at read time through the injected read-only readers
  *   and never copies their content (`mission-audit-lineage.test.ts`, "timeline joins ...").
  * Limitation: a second process writing the same db through another `MissionAudit` is not

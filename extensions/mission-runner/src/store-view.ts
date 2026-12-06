@@ -24,7 +24,7 @@ export function createMissionStoreView(store: MissionStore): MissionStoreNoUpdat
     setMilestoneState: (id, s) => store.setMilestoneState(id, s),
     insertBacklogItem: (i) => store.insertBacklogItem(i),
     listBacklog: (m, s) => store.listBacklog(m, s),
-    setBacklogState: (id, s) => store.setBacklogState(id, s),
+    setBacklogState: (id, s, d) => store.setBacklogState(id, s, d),
     recordActionIntent: (i) => store.recordActionIntent(i),
     settleAction: (id, o) => store.settleAction(id, o),
     listActions: (m) => store.listActions(m),

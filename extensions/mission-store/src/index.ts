@@ -220,7 +220,7 @@ export class SQLiteMissionStore implements MissionStore {
     }
     if (sets.length > 0) {
       // Compare-and-set: with a guard the row changes only while its charter SHA-256 is still the
-      // one the caller read (pinned by `store.test.ts`, "updateMission guard").
+      // one the caller read (pinned by `mission-update-guard.test.ts`, "updateMission guard").
       const where = guard === undefined ? 'id = ?' : 'id = ? AND charter_sha256 IS ?';
       const args = guard === undefined ? [id] : [id, guard.charterSha256];
       const changes = this.write(
@@ -403,11 +403,13 @@ export class SQLiteMissionStore implements MissionStore {
     );
   }
 
-  setBacklogState(id: string, state: BacklogState): BacklogItem | null {
+  setBacklogState(id: string, state: BacklogState, decisionEventId?: string): BacklogItem | null {
     this.write(() =>
       this.db
-        .prepare('UPDATE backlog_items SET state = ?, updated_at = ? WHERE id = ?')
-        .run(state, this.iso(), id),
+        .prepare(
+          'UPDATE backlog_items SET state = ?, decision_event_id = COALESCE(?, decision_event_id), updated_at = ? WHERE id = ?',
+        )
+        .run(state, decisionEventId ?? null, this.iso(), id),
     );
     return this.selectOne<BacklogItem>(BACKLOG_COLS, 'backlog_items', 'id = ?', [id]);
   }
@@ -623,7 +625,7 @@ export class SQLiteMissionStore implements MissionStore {
       this.db
         .prepare(
           `INSERT INTO reports (id, mission_id, kind, period_start, period_end, facts_json, facts_sha256,
-             body_md, delivery_ref, state, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+             body_md, delivery_ref, state, owner_channel, audience, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           i.id,
@@ -636,6 +638,8 @@ export class SQLiteMissionStore implements MissionStore {
           i.bodyMd ?? null,
           i.deliveryRef ?? null,
           i.state,
+          i.ownerChannel ?? null,
+          i.audience ?? null,
           this.iso(),
         ),
     );
@@ -652,6 +656,7 @@ export class SQLiteMissionStore implements MissionStore {
             `UPDATE reports SET state = ?, body_md = COALESCE(?, body_md),
                delivery_ref = COALESCE(?, delivery_ref), sent_at = COALESCE(?, sent_at),
                attempts = COALESCE(?, attempts),
+               owner_channel = COALESCE(?, owner_channel), audience = COALESCE(?, audience),
                claim_token = CASE WHEN ? IS NULL THEN NULL ELSE claim_token END, claimed_until = ?
              WHERE id = ? AND state = 'composed' AND (? IS NULL OR claim_token = ?)`,
           )
@@ -661,6 +666,8 @@ export class SQLiteMissionStore implements MissionStore {
             patch.deliveryRef ?? null,
             patch.sentAt ?? null,
             patch.attempts ?? null,
+            patch.ownerChannel ?? null,
+            patch.audience ?? null,
             patch.renewUntil ?? null,
             patch.renewUntil ?? null,
             id,

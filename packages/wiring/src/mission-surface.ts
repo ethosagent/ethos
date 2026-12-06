@@ -25,11 +25,7 @@ import {
 } from '@ethosagent/execution-coding-agents';
 import { probeDockerInfo } from '@ethosagent/execution-docker';
 import { pickCrossFamilyJudge } from '@ethosagent/goal-verifier';
-import {
-  constitutionBlockSha256,
-  readConstitutionBlock,
-  writeConstitutionBlock,
-} from '@ethosagent/initiative-runner';
+import { constitutionBlockSha256, readConstitutionBlock } from '@ethosagent/initiative-runner';
 import { NoopLogger } from '@ethosagent/logger';
 import {
   type MissionRuntimePorts,
@@ -57,6 +53,7 @@ import {
   type MissionsRuntime,
   readMissionsConstitution,
 } from './compose-missions';
+import { writeConstitutionBlockLocked } from './constitution-write-lock';
 import { DisposerStack } from './disposer-stack';
 import {
   judgeCandidates,
@@ -302,12 +299,12 @@ export type SaveMissionsSettingsResult =
  * The only writer of the constitution `missions` block (Settings → Missions, `ethos missions
  * settings`): validates with `validateMissions` (an unknown key fails), then writes the block
  * through `writeConstitutionBlock` (the one writer of constitution.yaml blocks, shared with the
- * web `constitutionSave` for `initiatives`: queued in process, compare-and-set on the file's SHA-256,
- * every other byte as written). With `expectedSha256` the save is refused as a `conflict` unless the
+ * web `constitutionSave` for `initiatives`: queued in process, held under a cross-process lock,
+ * compare-and-set on the file's SHA-256, every other byte as written). With `expectedSha256` the save is refused as a `conflict` unless the
  * block on disk still hashes to it, checked on the same text the splice is built from. Pinned by
  * `__tests__/mission-surface.test.ts` and the settings tests in `missions-rpc.test.ts`.
- * Limitation: without `expectedSha256` a save is last-write-wins on the block; a writer in another
- * process landing between the re-read and the rename is lost (`writeConstitutionBlock`).
+ * Limitation: without `expectedSha256` a save is last-write-wins on the block (another process's
+ * write is excluded for the splice itself by `writeConstitutionBlockLocked`, not merged).
  */
 export async function saveMissionsSettings(
   storage: Storage,
@@ -318,7 +315,7 @@ export async function saveMissionsSettings(
   const block = validateMissions(raw);
   if ('error' in block) return { ok: false, error: block.error };
   const { expectedSha256 } = opts;
-  const written = await writeConstitutionBlock(
+  const written = await writeConstitutionBlockLocked(
     storage,
     join(dataDir, 'constitution.yaml'),
     'missions',

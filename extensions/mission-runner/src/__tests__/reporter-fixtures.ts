@@ -59,6 +59,7 @@ export async function reporterSetup(opts: ReporterSetupOptions = {}) {
     probes: fakeProbes(),
     defaultSandboxProvider: async () => 'e2b',
     now: () => new Date(clock.ms),
+    maxAvailableLevel: 4,
   });
   const doc = charterDoc({
     id: 'm1',

@@ -13,7 +13,13 @@ import {
 } from './fixtures';
 
 const run = (yaml: string, probes: PreflightProbes = fakeProbes(), environment = true) =>
-  preflightMission({ yaml, constitution: OPEN_CONSTITUTION, probes, environment });
+  preflightMission({
+    yaml,
+    constitution: OPEN_CONSTITUTION,
+    probes,
+    environment,
+    maxAvailableLevel: 4,
+  });
 const status = (r: Awaited<ReturnType<typeof run>>, id: string) =>
   r.checks.find((c) => c.id === id)?.status;
 
@@ -43,6 +49,7 @@ describe('preflightMission', () => {
 
   it('schema: a ceiling breach fails with its code', async () => {
     const r = await preflightMission({
+      maxAvailableLevel: 4,
       yaml: acceptanceYaml(),
       constitution: { missions: { enabled: true, maxLevel: 1 } },
       probes: fakeProbes(),
@@ -132,6 +139,7 @@ describe('sandbox provider, coding agent and owner channel checks', () => {
 
   it('sandbox: the charter provider, else the machine default; neither is skipped, not passed', async () => {
     const fallback = await preflightMission({
+      maxAvailableLevel: 4,
       yaml: yamlOf(charterDoc({ level: 1 })),
       constitution: OPEN_CONSTITUTION,
       probes: fakeProbes({ sandboxReachable: async (p) => p === 'e2b' }),

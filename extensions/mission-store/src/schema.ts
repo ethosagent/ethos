@@ -124,12 +124,13 @@ export const SCHEMA = `
     state TEXT NOT NULL CHECK (state IN ('composed','sent','skipped_empty','owed','failed')),
     attempts INTEGER NOT NULL DEFAULT 0,
     claimed_until TEXT, claim_token TEXT,
+    owner_channel TEXT, audience TEXT CHECK (audience IN ('private','shared')),
     created_at TEXT NOT NULL, sent_at TEXT
   ) STRICT;
 `;
 
 /**
- * v2: `reports` gains `attempts`, the claim lease (`claimed_until`, `claim_token`) and the `failed` state. SQLite cannot alter a CHECK, so the table is
+ * v2: `reports` gains `attempts`, the claim lease (`claimed_until`, `claim_token`), the channel binding (`owner_channel`, `audience`) and the `failed` state. SQLite cannot alter a CHECK, so the table is
  * rebuilt in the migration's transaction (`migrate`, packages/sqlite). Pinned by
  * `__tests__/report-migration.test.ts`.
  */
@@ -143,6 +144,7 @@ export const REPORTS_V2_MIGRATION = `
     state TEXT NOT NULL CHECK (state IN ('composed','sent','skipped_empty','owed','failed')),
     attempts INTEGER NOT NULL DEFAULT 0,
     claimed_until TEXT, claim_token TEXT,
+    owner_channel TEXT, audience TEXT CHECK (audience IN ('private','shared')),
     created_at TEXT NOT NULL, sent_at TEXT
   ) STRICT;
   INSERT INTO reports (id, mission_id, kind, period_start, period_end, facts_json, facts_sha256,

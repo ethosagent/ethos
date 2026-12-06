@@ -246,8 +246,8 @@ export const TOOL_PROCESS_ENV_VAR = 'ETHOS_TOOL_PROCESS';
 
 /**
  * Set to `1` on every command the `terminal` tool runs on this host or inside a local container.
- * `ethos missions` refuses the owner-only writes (activate, resume, a charter save, a widening
- * `settings set`) when it sees it (`apps/ethos/src/commands/missions.ts`, `agentShellGuard`;
+ * `ethos missions` refuses the owner-only writes (activate, resume, a widening
+ * `settings set`; there is no CLI charter-save verb, and one added later must call `agentShellGuard` first) when it sees it (`apps/ethos/src/commands/missions.ts`, `agentShellGuard`;
  * `missions-cli.test.ts`), and `tools-terminal` sets it (`extensions/tools-terminal/src/index.ts`;
  * `tools-terminal.test.ts`).
  * LIMITATION: a tripwire, not a boundary. A shell that runs `env -u ETHOS_AGENT_SHELL` bypasses

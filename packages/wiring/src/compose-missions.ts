@@ -10,6 +10,7 @@ import {
   type MissionChange,
   MissionCharterService,
   type MissionGoalPort,
+  type MissionIdeaPort,
   type MissionNotify,
   MissionReporter,
   type MissionReportTurnPort,
@@ -80,6 +81,8 @@ export interface ComposeMissionsDeps {
   timeZone?: () => string;
   /** How long a write path (save, revalidate, transition) waits for the mission write lock. Default 15 s. */
   writeLockWaitMs?: number;
+  /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
+  maxAvailableLevel?: number;
 }
 
 export interface LinkSummary {
@@ -166,8 +169,21 @@ export interface MissionsRuntime {
    * host calls it once it has a gateway, the way `InitiativeRuntime.setNotify` does.
    */
   setNotify(notify: MissionNotify | undefined): void;
+  /**
+   * The owner adopts or rejects one proposed backlog item (`MissionStateMachine.decideIdea`: one
+   * `decision` event and the item's new state in one transaction), under the write lock. `null`
+   * when the lock stayed busy. Throws like the machine (`owner_required`, `illegal_transition`,
+   * `backlog_item_not_found`) and `missions_disabled` / `missions_disposed`.
+   */
+  decideIdea(
+    missionId: string,
+    itemId: string,
+    decision: 'adopt' | 'reject',
+    actor: MissionActor,
+    reason?: string,
+  ): Promise<BacklogItem | null>;
   /** The ports bound to the initiative and goal stores. */
-  ports: { briefs: MissionBriefPort; goals: MissionGoalPort };
+  ports: { briefs: MissionBriefPort; goals: MissionGoalPort; ideas: MissionIdeaPort };
   /** Refuses every entry point from now on, waits for the ones in flight, then closes the store. Idempotent. */
   dispose(): Promise<void>;
 }
@@ -255,7 +271,7 @@ function readView(view: MissionsReadView): MissionsReadView {
  *   `fyi` each. Limitation: a crash between the machine's commit and that release leaves the links
  *   until the initiative is next claimed (the check above treats them as free); an initiative that
  *   is not in the ledger is skipped (`initiative_unknown`) and linked on a later reconcile once it
- *   exists. `setMissionLink` is called from this file only (`mission-link-owner.test.ts`).
+ *   exists. `setMissionLink` is called from this file only (`compose-missions.test.ts`, "N6").
  */
 export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   const { storage, dataDir, log, initiatives } = deps;
@@ -311,6 +327,24 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     },
   };
 
+  /**
+   * Think's ideas for a mission: each finding of the initiatives linked to it, keyed by finding id.
+   * Only called after `initiatives.ready()` (the runner's `think.available`), so it never opens the ledger.
+   */
+  const briefs: MissionBriefPort = {
+    listBriefsForMission: (missionId) => initiatives.store.listBriefsForMission(missionId),
+  };
+  const ideas: MissionIdeaPort = {
+    ideasForMission: (missionId) =>
+      initiatives.missionLinks.linkedTo(missionId).flatMap((initiativeId) =>
+        (initiatives.store.get(initiativeId)?.findings ?? []).map((f) => ({
+          sourceRef: `finding:${f.id}`,
+          title: f.claim.length > 120 ? `${f.claim.slice(0, 117)}...` : f.claim,
+          bodyMd: `${f.claim}\n\nSource: ${f.sourceRef} (confidence ${f.confidence})`,
+        })),
+      ),
+  };
+
   /** Opens the ledger. The disposer already exists, so a built store is always closed by it. */
   const build = (): Built => {
     if (disposed) throw new Error('missions_disposed: the missions runtime was disposed');
@@ -341,6 +375,9 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         constitution: readConstitution,
         probes,
         defaultSandboxProvider: deps.defaultSandboxProvider ?? (async () => undefined),
+        ...(deps.maxAvailableLevel !== undefined
+          ? { maxAvailableLevel: deps.maxAvailableLevel }
+          : {}),
       });
       const reporter =
         deps.reportTurn === undefined
@@ -373,6 +410,13 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         },
         constitution: readConstitution,
         goals,
+        think: {
+          available: () => initiatives.ready(),
+          briefs,
+          ideas,
+        },
+        ...(deps.now ? { now: deps.now } : {}),
+        ...(deps.timeZone ? { timeZone: deps.timeZone } : {}),
         estimateUsd: deps.estimateUsd ?? (() => DEFAULT_ESTIMATE_USD),
         onError: (missionId, err) =>
           log.warn(`mission ${missionId}: ${err instanceof Error ? err.message : String(err)}`),
@@ -541,6 +585,10 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           runner = build().runner;
           // Phase 1, under the lock: decide, collect facts, write the report rows.
           result = await runner.tick({ deferReports: true });
+          // A mission the tick ended (`stop.ends_on`) holds no initiative, like any ended mission.
+          for (const m of result.missions) {
+            if (m.outcome === 'ended') await reconcileQuietly(m.id, []);
+          }
         } finally {
           lock.release();
         }
@@ -573,7 +621,16 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         if (disposed) throw new Error(`${DISPOSED.code}: ${DISPOSED.message}`);
         if (await inert()) throw new Error(`${DISABLED.code}: ${DISABLED.message}`);
         const done = await withWriteLock(async () => {
-          const moved = build().machine.transition(missionId, change, actor, extra);
+          // The ceiling is read inside the lock, so it is the one the machine's count is compared to.
+          const maxActive = (await readConstitution()).missions?.maxConcurrent;
+          const moved = build().machine.transition(
+            missionId,
+            change.state === 'active' && maxActive !== undefined && change.maxActive === undefined
+              ? { ...change, maxActive }
+              : change,
+            actor,
+            extra,
+          );
           // A stopped or ended mission holds no initiative: release its links, one `fyi` each.
           if (moved.state === 'stopped' || moved.state === 'ended') {
             await reconcileQuietly(missionId, []);
@@ -589,14 +646,22 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         if (await inert()) return { view: EMPTY_VIEW };
         return { view: readView(build().view) };
       }),
+    decideIdea: (missionId, itemId, decision, actor, reason) =>
+      guarded(async () => {
+        if (disposed) throw new Error(`${DISPOSED.code}: ${DISPOSED.message}`);
+        if (await inert()) throw new Error(`${DISABLED.code}: ${DISABLED.message}`);
+        const done = await withWriteLock(async () =>
+          build().machine.decideIdea(missionId, itemId, decision, actor, reason),
+        );
+        return done.held ? done.value : null;
+      }),
     setNotify(next) {
       notify = next;
     },
     ports: {
-      briefs: {
-        listBriefsForMission: (missionId) => initiatives.store.listBriefsForMission(missionId),
-      },
+      briefs,
       goals,
+      ideas,
     },
     dispose() {
       disposed = true;

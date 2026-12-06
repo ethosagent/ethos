@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQLiteMissionStore } from '@ethosagent/mission-store';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
-import type { Mission } from '@ethosagent/types';
+import type { Constitution, Mission } from '@ethosagent/types';
 import { MissionCharterService } from '../charter-service';
 import { MissionRunner } from '../runner';
 import { createMissionStateMachine } from '../state-machine';
@@ -14,7 +14,8 @@ import { DATA_DIR, fakeProbes, OPEN_CONSTITUTION } from './fixtures';
 const CLOCK = new Date('2026-12-01T00:00:00Z');
 
 /** The whole stack over a real in-memory SQLite store; the service, runner and audit get the view. */
-export function realSetup() {
+export function realSetup(opts: { constitution?: Constitution } = {}) {
+  const constitution = opts.constitution ?? OPEN_CONSTITUTION;
   const store = new SQLiteMissionStore(':memory:');
   let n = 0;
   const audit = new MissionAudit(createMissionAuditView(store), { newId: () => `e${++n}` });
@@ -28,17 +29,18 @@ export function realSetup() {
     audit,
     machine,
     charterPort,
-    constitution: async () => OPEN_CONSTITUTION,
+    constitution: async () => constitution,
     probes: fakeProbes(),
     defaultSandboxProvider: async () => 'e2b',
     now: () => CLOCK,
+    maxAvailableLevel: 4,
   });
   const runner = new MissionRunner({
     store: view,
     machine,
     audit,
     charters: service,
-    constitution: async () => OPEN_CONSTITUTION,
+    constitution: async () => constitution,
     goals: { create: async () => ({ id: 'g' }) },
     estimateUsd: () => 1,
     onError: () => {},
@@ -93,6 +95,12 @@ export function twoHandles() {
     },
     updateMission: (...args: Parameters<SQLiteMissionStore['updateMission']>) =>
       a.updateMission(...args),
+    listMissions: (...args: Parameters<SQLiteMissionStore['listMissions']>) =>
+      a.listMissions(...args),
+    listBacklog: (...args: Parameters<SQLiteMissionStore['listBacklog']>) => a.listBacklog(...args),
+    setBacklogState: (...args: Parameters<SQLiteMissionStore['setBacklogState']>) =>
+      a.setBacklogState(...args),
+    listEvents: (...args: Parameters<SQLiteMissionStore['listEvents']>) => a.listEvents(...args),
     atomic: <T>(fn: () => T): T => a.atomic(fn),
   };
   const A = createMissionStateMachine({

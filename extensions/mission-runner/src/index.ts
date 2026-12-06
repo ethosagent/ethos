@@ -12,6 +12,7 @@ export {
   describeWidening,
   EMPTY_BASELINE,
   IRREVERSIBLE_CLASSES,
+  MAX_AVAILABLE_LEVEL,
   MissionCharterSchema,
   type ParsedCharter,
   parseCharter,
@@ -36,6 +37,7 @@ export {
   MISSIONS_DISABLED,
   MissionRunner,
   type MissionRunnerDeps,
+  type MissionThinkPorts,
   type TickOutcome,
   type TickResult,
 } from './runner';

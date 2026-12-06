@@ -522,8 +522,9 @@ describe('missions RPC', () => {
   });
 
   describe('widening needs the owner to confirm (D16, Task 1.10)', () => {
+    // P1 refuses level 1 (`level_not_available`), so the widening here is a spend grant.
     const wider = (): string =>
-      charterYaml().replace('level: 0', 'level: 1\nworkspace: { provider: e2b }');
+      charterYaml().replace('grant: {}', 'grant: { spend: { usd_per_day: 2 } }');
 
     it('is 409 widening_needs_confirmation with the diff, and nothing is saved', async () => {
       await seedMission();
@@ -534,12 +535,25 @@ describe('missions RPC', () => {
       expect(err.code).toBe('CONFLICT');
       expect(err.data?.reason).toBe('widening_needs_confirmation');
       const refusal = MissionWidenRefusalSchema.parse(err.data);
-      expect(refusal.diff.widens).toEqual(['level 0 -> 1']);
+      expect(refusal.diff.widens).toEqual(['grant.spend']);
       expect(refusal.diff.rows[0]).toEqual({
-        label: 'What it may do',
-        before: 'Plans only',
-        after: 'Opens pull requests',
+        label: 'Spend per day',
+        before: 'none',
+        after: '$2 a day',
       });
+      const got = await bodyAs(
+        await call('missions/get', { id: 'm1' }, as()),
+        MissionsGetOutputSchema,
+      );
+      expect(got.mission.level).toBe(0);
+    });
+
+    it('a level 1 save is refused 422 level_not_available and nothing is saved', async () => {
+      await seedMission();
+      await boot();
+      const yaml = charterYaml().replace('level: 0', 'level: 1\nworkspace: { provider: e2b }');
+      const res = await call('missions/charterSave', { id: 'm1', yaml, confirmWiden: true }, as());
+      expect(res.status).toBe(422);
       const got = await bodyAs(
         await call('missions/get', { id: 'm1' }, as()),
         MissionsGetOutputSchema,
@@ -569,8 +583,8 @@ describe('missions RPC', () => {
       );
       expect(res.status).toBe(200);
       const saved = await bodyAs(res, MissionsCharterSaveOutputSchema);
-      expect(saved.diff.widens).toEqual(['level 0 -> 1']);
-      expect(saved.mission.level).toBe(1);
+      expect(saved.diff.widens).toEqual(['grant.spend']);
+      expect(saved.mission.level).toBe(0);
     });
   });
 

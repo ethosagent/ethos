@@ -18,6 +18,7 @@ const fileOf = async (s: Setup) => (await s.storage.read(row(s).charterPath)) ??
 /** A second service over the same row store, with its own storage handle (a second process). */
 const secondService = (s: Setup, storage: Setup['storage']) =>
   new MissionCharterService({
+    maxAvailableLevel: 4,
     storage,
     dataDir: '/home/.ethos',
     store: s.store,

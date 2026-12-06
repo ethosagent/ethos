@@ -85,6 +85,8 @@ export class FakeStore
       | 'updateMission'
       | 'atomic'
       | 'listBacklog'
+      | 'setBacklogState'
+      | 'insertBacklogItem'
       | 'appendEvent'
       | 'listEvents'
       | 'lineage'
@@ -100,11 +102,13 @@ export class FakeStore
   atomic<T>(fn: () => T): T {
     const missions = new Map(this.missions);
     const events = [...this.events];
+    const backlog = [...this.backlog];
     try {
       return fn();
     } catch (err) {
       this.missions = missions;
       this.events = events;
+      this.backlog = backlog;
       throw err;
     }
   }
@@ -113,6 +117,29 @@ export class FakeStore
     return [...this.missions.values()].filter(
       (m) => filter.state === undefined || m.state === filter.state,
     );
+  }
+  insertBacklogItem(i: Parameters<MissionStore['insertBacklogItem']>[0]): BacklogItem {
+    const item: BacklogItem = {
+      versionId: null,
+      milestoneId: null,
+      sourceRef: null,
+      ...i,
+      state: 'proposed',
+      decisionEventId: null,
+      goalId: null,
+      createdAt: 't',
+      updatedAt: 't',
+    };
+    this.backlog.push(item);
+    return item;
+  }
+  setBacklogState(id: string, state: BacklogItem['state'], decisionEventId?: string) {
+    const i = this.backlog.findIndex((b) => b.id === id);
+    const item = this.backlog[i];
+    if (item === undefined) return null;
+    const next = { ...item, state, decisionEventId: decisionEventId ?? item.decisionEventId };
+    this.backlog[i] = next;
+    return next;
   }
   listBacklog(missionId: string, state?: BacklogItem['state']): BacklogItem[] {
     return this.backlog.filter(
@@ -226,6 +253,8 @@ export function makeService(
     probes,
     defaultSandboxProvider: async () => undefined,
     now: () => CLOCK,
+    // P1 caps charters at level 0 (`MAX_AVAILABLE_LEVEL`); these suites exercise levels the machine still models.
+    maxAvailableLevel: 4,
     ...over,
     newId,
   });

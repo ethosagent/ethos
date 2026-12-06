@@ -85,6 +85,8 @@ export interface MissionCharterServiceDeps {
   newId?: () => string;
   /** Save-time clock for the `stop.ends_on` window. */
   now?: () => Date;
+  /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
+  maxAvailableLevel?: number;
 }
 
 const refuse = (
@@ -168,13 +170,15 @@ export class MissionCharterService {
   private async saveLocked(input: SaveCharterInput): Promise<SaveCharterResult> {
     const { storage, store } = this.#deps;
     const owner = isOwnerActor(input.actor);
+    const constitution = await this.#deps.constitution();
     const pf = await preflightMission({
       yaml: input.yaml,
-      constitution: await this.#deps.constitution(),
+      constitution,
       probes: this.#deps.probes,
       environment: false,
       defaultSandboxProvider: await this.#deps.defaultSandboxProvider(),
       now: this.now(),
+      maxAvailableLevel: this.#deps.maxAvailableLevel,
     });
     if (!pf.ok || pf.charter === undefined) {
       const failed = pf.checks.find((c) => c.status === 'fail');
@@ -377,12 +381,9 @@ export class MissionCharterService {
       });
       emitAll(mission, true);
     } else {
-      // Reassign context first, then ONE row update through the port: the machine appends
-      // `grant_changed` or `fyi`, `level_changed` and `mode_changed` before it writes the row.
-      emitAll(existing, false);
-      if (grantChanged) events.unshift('grant_changed');
-      if (existing.level !== charter.level) events.push('level_changed');
-      if (existing.mode !== charter.mode) events.push('mode_changed');
+      // ONE row update through the port: the machine appends `grant_changed` or `fyi`,
+      // `level_changed` and `mode_changed` in its transaction. The reassign `fyi` is ours and is
+      // appended only after that update lands, so a refused save leaves no event behind.
       try {
         mission = this.#deps.charterPort.applyCharter(existing.id, {
           actor: input.actor.id,
@@ -400,6 +401,7 @@ export class MissionCharterService {
           level: charter.level,
           mode: charter.mode,
           resume: resumed,
+          ...(resumed ? { maxActive: constitution.missions?.maxConcurrent } : {}),
         });
       } catch (err) {
         // Whatever the machine refused, the row is unchanged: put the old file back, but only while
@@ -407,14 +409,21 @@ export class MissionCharterService {
         await this.restoreIfOurs(path, currentText, charterSha256, existing.id);
         const code =
           err instanceof Error
-            ? /^(illegal_transition|owner_required|charter_conflict)/.exec(err.message)
+            ? /^(illegal_transition|owner_required|charter_conflict|max_concurrent_reached)/.exec(
+                err.message,
+              )
             : null;
         if (code === null) throw err;
         const message = err instanceof Error ? err.message : String(err);
         if (code[1] === 'owner_required') return refuse('owner_required', message);
         if (code[1] === 'charter_conflict') return refuse('charter_conflict', message);
+        if (code[1] === 'max_concurrent_reached') return refuse('max_concurrent_reached', message);
         return refuse('mission_terminal', message);
       }
+      emitAll(existing, false);
+      if (grantChanged) events.unshift('grant_changed');
+      if (existing.level !== charter.level) events.push('level_changed');
+      if (existing.mode !== charter.mode) events.push('mode_changed');
     }
 
     return { ok: true, mission, charterSha256, created: existing === null, events, diff };
@@ -530,6 +539,7 @@ export class MissionCharterService {
         issues.push(
           ...checkCharterAgainstConstitution(charter, constitution, {
             defaultSandboxProvider: await this.#deps.defaultSandboxProvider(),
+            maxAvailableLevel: this.#deps.maxAvailableLevel,
           }),
         );
         // A row BELOW the charter is a brake (a system demote) and keeps running; a row above it

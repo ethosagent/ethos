@@ -156,6 +156,8 @@ export const REPORT_COLS = alias({
   attempts: 'attempts',
   claimed_until: 'claimedUntil',
   claim_token: 'claimToken',
+  owner_channel: 'ownerChannel',
+  audience: 'audience',
   created_at: 'createdAt',
   sent_at: 'sentAt',
 });

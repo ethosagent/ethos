@@ -7,6 +7,9 @@ const codes = (yaml: string) => {
   return r.ok ? [] : r.issues.map((i) => i.code);
 };
 
+/** P1 caps charters at level 0; these cases exercise the other ceilings at higher levels. */
+const SEAM = { maxAvailableLevel: 4 } as const;
+
 describe('charter schema', () => {
   it('a minimal charter parses and coding_agent defaults to claude', () => {
     const r = parseCharter(yamlOf(charterDoc()));
@@ -127,7 +130,7 @@ describe('charter schema', () => {
   it('plan/phases/missions-acceptance.yaml validates', () => {
     const r = parseCharter(acceptanceYaml());
     expect(r.ok, JSON.stringify(!r.ok && r.issues)).toBe(true);
-    expect(r.ok && checkCharterAgainstConstitution(r.charter, OPEN_CONSTITUTION)).toEqual([]);
+    expect(r.ok && checkCharterAgainstConstitution(r.charter, OPEN_CONSTITUTION, SEAM)).toEqual([]);
   });
 
   it('level >= 1 without workspace.provider fails unless a default exists', () => {
@@ -137,10 +140,11 @@ describe('charter schema', () => {
     const r = parseCharter(yaml);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    const noDefault = checkCharterAgainstConstitution(r.charter, OPEN_CONSTITUTION);
+    const noDefault = checkCharterAgainstConstitution(r.charter, OPEN_CONSTITUTION, SEAM);
     expect(noDefault.map((i) => i.code)).toContain('workspace_provider_required');
     expect(
       checkCharterAgainstConstitution(r.charter, OPEN_CONSTITUTION, {
+        ...SEAM,
         defaultSandboxProvider: 'e2b',
       }),
     ).toEqual([]);
@@ -163,7 +167,7 @@ describe('charter schema', () => {
     if (!r.ok) return;
     const c = r.charter;
     const check = (m: object) =>
-      checkCharterAgainstConstitution(c, { missions: m }).map((i) => i.code);
+      checkCharterAgainstConstitution(c, { missions: m }, SEAM).map((i) => i.code);
     expect(check({})).toContain('missions_disabled');
     expect(check({ enabled: true })).toContain('yolo_not_allowed');
     expect(check({ enabled: true, allowYolo: true, maxLevel: 1 })).toContain('level_above_ceiling');

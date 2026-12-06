@@ -19,9 +19,9 @@ export {
   validateConstitutionInitiatives,
   validateInitiativeSettings,
   type WriteConstitutionBlockResult,
-  writeConstitutionBlock,
 } from '@ethosagent/initiative-runner';
 export { initiativesDbPath, SQLiteInitiativeStore } from '@ethosagent/initiative-store';
+export { writeConstitutionBlockLocked } from './constitution-write-lock';
 export { createInitiativeCliPort, type InitiativeCliPort } from './initiative-cli';
 export {
   type DecideGate,

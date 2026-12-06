@@ -9,12 +9,37 @@ import { type MissionGoalPort, ShadowBridge } from './act/bridge';
 import type { MissionCharterService } from './charter-service';
 import type { MissionStateMachine } from './state-machine';
 import type { MissionAudit } from './tell/audit';
-import type { MissionReporter, ReportJob, ReportLock } from './tell/reporter';
+import {
+  localDay,
+  type MissionReportCharter,
+  type MissionReporter,
+  type ReportJob,
+  type ReportLock,
+} from './tell/reporter';
+import { briefIntake, type MissionBriefPort } from './think/brief-intake';
+import { featureDiscovery, type MissionIdeaPort } from './think/feature-discovery';
 
 type RunnerStore = Pick<
   MissionStoreNoUpdate,
-  'getMission' | 'listMissions' | 'listBacklog' | 'hasEvent' | 'getEvent'
+  | 'getMission'
+  | 'listMissions'
+  | 'listBacklog'
+  | 'hasEvent'
+  | 'getEvent'
+  | 'listEvents'
+  | 'insertBacklogItem'
 >;
+
+/**
+ * Think's read side as the tick uses it (D3). `available` is false while the initiative ledger does
+ * not exist, so a tick never creates it; the ports then read the linked initiatives' briefs and
+ * findings. Bound in `composeMissions`, so this package imports no ledger.
+ */
+export interface MissionThinkPorts {
+  available(): Promise<boolean>;
+  briefs: MissionBriefPort;
+  ideas: MissionIdeaPort;
+}
 
 export interface MissionRunnerDeps {
   store: RunnerStore;
@@ -36,6 +61,16 @@ export interface MissionRunnerDeps {
    */
   reporter?: Pick<MissionReporter, 'plan' | 'run'> &
     Partial<Pick<MissionReporter, 'owesFinalReport'>>;
+  /**
+   * Think intake, run for each active mission that passed its load-time check: `briefIntake` (one
+   * `suggestion` event per brief option) then `featureDiscovery` (proposed backlog items). Both
+   * dedupe, so a tick repeats nothing. Absent: no intake. Pinned by `packages/wiring/src/__tests__/compose-missions.test.ts`, "Think intake".
+   */
+  think?: MissionThinkPorts;
+  /** The clock `stop.ends_on` is read against; default the system clock. */
+  now?: () => Date;
+  /** The zone `stop.ends_on` is read in when the charter names none; default the host's zone. */
+  timeZone?: () => string;
   /** Where a mission's failure in a tick is reported; the other missions still run. Should not throw; if it does, the tick counts it in `onErrorFailures` and goes on. */
   onError: (missionId: string, err: unknown) => void;
 }
@@ -46,6 +81,7 @@ export type TickOutcome =
   | 'shadow'
   | 'idle'
   | 'stale'
+  | 'ended'
   | 'error';
 export interface TickResult {
   enabled: boolean;
@@ -65,6 +101,9 @@ export const MISSIONS_DISABLED = 'missions_disabled';
 /** Error code (message prefix) for a paused, stopped or ended mission that owes a report but whose charter cannot be read. */
 export const REPORT_CHARTER_UNAVAILABLE = 'report_charter_unavailable';
 
+/** What a final report is composed with when the charter cannot be read: nothing leaves the machine. */
+const LOCAL_ONLY: MissionReportCharter = { delivery: { owner_channel: 'local' } };
+
 /**
  * The mission tick. It owns no state: every state, level and mode change goes through
  * `MissionStateMachine` (`single-owner.test.ts` greps that no other file here writes a mission row).
@@ -80,7 +119,13 @@ export const REPORT_CHARTER_UNAVAILABLE = 'report_charter_unavailable';
  *   one that no longer validates is paused and skipped. A mission whose row sha no longer equals the
  *   sha `revalidate` validated (a save landed mid-check) is skipped this tick with outcome `stale`
  *   (`charter-cas.test.ts`).
- * - at level 0 runs the shadow bridge, which executes nothing. Levels 1 and up do nothing yet (P2).
+ * - `stop.ends_on`: once today (in `cadence.timezone`, else the host zone) is past it, an active mission
+ *   (after its check) and a paused one move to `ended` as `system` with stop code `stop_condition`;
+ *   the final report follows through `#planFinal` (`ends-on.test.ts`).
+ * - Think intake (`MissionThinkPorts`): `briefIntake` then `featureDiscovery` for each active mission
+ *   that passed its check, inside the caller's lock; a failure is reported and the tick goes on.
+ * - at level 0 runs the shadow bridge, which executes nothing. Levels 1 and up do nothing yet (P2);
+ *   `checkCharterAgainstConstitution` refuses them at save and load until then (`MAX_AVAILABLE_LEVEL`).
  * - a mission whose check is `stale` (a save landed under it) gets an `fyi` per stale tick and, after
  *   `MAX_STALE_TICKS` in a row, is paused as `system` with `charter_invalid` (`secrev3-fixes.test.ts`,
  *   SF-6; the count is in memory and resets on restart).
@@ -91,8 +136,10 @@ export const REPORT_CHARTER_UNAVAILABLE = 'report_charter_unavailable';
  *   pause that landed mid-tick is never relabelled); the machine refuses a weaker pause code anyway.
  * - one tick at a time per runner: a `tick()` while one is in flight returns that promise.
  * Limitation: the in-flight guard is per runner instance. Two processes, or two runners on one db,
- * can still overlap; exclusion across them (a lock or one designated ticker) is Task 1.7's job.
+ * can still overlap; exclusion across them is the cross-process write lock the caller holds (`tryAcquireMissionWriteLock`, `composeMissions.tick`; `compose-missions.test.ts`, "two runners on one db").
  */
+const hostZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 export class MissionRunner {
   // ES-private (not TS `private`): no property path reaches the store view, the machine or the audit.
   readonly #deps: MissionRunnerDeps;
@@ -103,6 +150,8 @@ export class MissionRunner {
   readonly #jobs: ReportJob[] = [];
   /** Consecutive stale ticks per mission. In memory only: a restart starts every count at 0. */
   readonly #staleTicks = new Map<string, number>();
+  /** Missions whose charter could not be read for a final report; logged once per process, not per tick. */
+  readonly #warnedUnavailable = new Set<string>();
 
   /** How many times `onError` itself threw, over the runner's life; each tick also reports its own count. */
   get onErrorFailures(): number {
@@ -120,7 +169,7 @@ export class MissionRunner {
 
   /**
    * `deferReports`: plan the reports but leave their turns and sends to `flushReports`, so the
-   * caller can release its write lock first (`composeMissions`, `reporter-lock.test.ts`). Without it
+   * caller can release its write lock first (`composeMissions`; `compose-missions.test.ts`, "report turns run outside the write lock"). Without it
    * the tick flushes before it returns.
    */
   tick(opts: { deferReports?: boolean } = {}): Promise<TickResult> {
@@ -138,7 +187,7 @@ export class MissionRunner {
     const enabled = constitution.missions?.enabled === true;
     const failuresBefore = this.#failures;
     const result: TickResult = { enabled, onErrorFailures: 0, missions: [] };
-    if (enabled) this.#resumeDisabled();
+    if (enabled) this.#resumeDisabled(constitution.missions?.maxConcurrent);
     for (const mission of store.listMissions({ state: 'active' })) {
       try {
         const settled = await this.#tickMission(mission, enabled, constitution);
@@ -151,7 +200,10 @@ export class MissionRunner {
         result.missions.push({ id: mission.id, outcome: 'error' });
       }
     }
-    if (enabled) await this.#planFinal();
+    if (enabled) {
+      await this.#endPausedExpired(result);
+      await this.#planFinal();
+    }
     if (!deferReports) await this.flushReports();
     result.onErrorFailures = this.#failures - failuresBefore;
     return result;
@@ -160,7 +212,7 @@ export class MissionRunner {
   /**
    * Runs the report jobs the last ticks planned: the LLM turn with `signal` and no lock, then each
    * store write under `lock` (`MissionReporter.run`). Failures are reported, never thrown. Once
-   * `signal` aborts, no further job starts (`mission-report-dispose.test.ts`); the unrun jobs' claims
+   * `signal` aborts, no further job starts (`reporter-claim.test.ts`, "flushReports starts no job ..."); the unrun jobs' claims
    * expire on their own lease (`MissionReporter`, "Limitations").
    */
   async flushReports(ctx: { signal?: AbortSignal; lock?: ReportLock } = {}): Promise<void> {
@@ -178,14 +230,18 @@ export class MissionRunner {
   }
 
   /** Resumes missions the kill switch paused; anything else paused stays paused. */
-  #resumeDisabled(): void {
+  #resumeDisabled(maxActive: number | undefined): void {
     for (const mission of this.#deps.store.listMissions({ state: 'paused' })) {
       if (mission.pausedReasonCode !== MISSIONS_DISABLED) continue;
       try {
         const current = this.#deps.store.getMission(mission.id);
         if (current?.state !== 'paused' || current.pausedReasonCode !== MISSIONS_DISABLED) continue;
         // The machine records `resumed_from` itself.
-        this.#deps.machine.transition(mission.id, { state: 'active' }, 'system');
+        this.#deps.machine.transition(
+          mission.id,
+          { state: 'active', ...(maxActive !== undefined ? { maxActive } : {}) },
+          'system',
+        );
       } catch (err) {
         this.#report(mission.id, err);
       }
@@ -193,7 +249,7 @@ export class MissionRunner {
   }
 
   /** Tell: plans the report after the tick's work. A failure is reported and never fails the tick. */
-  async #tell(mission: Mission, charter: MissionCharter): Promise<void> {
+  async #tell(mission: Mission, charter: MissionReportCharter): Promise<void> {
     const { reporter } = this.#deps;
     if (reporter === undefined) return;
     try {
@@ -222,10 +278,16 @@ export class MissionRunner {
           const charter = await charters.load(mission.id);
           if (charter !== null) await this.#tell(mission, charter);
           else {
-            this.#report(
-              mission.id,
-              new Error(`${REPORT_CHARTER_UNAVAILABLE}: ${mission.id} (${mission.state})`),
-            );
+            // An unreadable charter names no trusted channel: the owner still gets the report, but
+            // only on `local` (`reporter-paused.test.ts`, "an unreadable charter reports to local only").
+            if (!this.#warnedUnavailable.has(mission.id)) {
+              this.#warnedUnavailable.add(mission.id);
+              this.#report(
+                mission.id,
+                new Error(`${REPORT_CHARTER_UNAVAILABLE}: ${mission.id} (${mission.state})`),
+              );
+            }
+            await this.#tell(mission, LOCAL_ONLY);
           }
         } catch (err) {
           this.#report(listed.id, err);
@@ -271,6 +333,8 @@ export class MissionRunner {
     if (current === null || current.state !== 'active') return null;
     // The charter was validated against one file; act on it only while the row still carries that file.
     if (current.charterSha256 !== checked.charterSha256) return { outcome: 'stale' };
+    if (this.#endIfPast(current, checked.charter)) return { outcome: 'ended' };
+    await this.#think(current);
     let outcome: TickOutcome = 'idle';
     if (current.level === 0) {
       this.#shadow.run(current, checked.charter);
@@ -278,6 +342,61 @@ export class MissionRunner {
     }
     await this.#tell(current, checked.charter);
     return { outcome };
+  }
+
+  /** Think intake for one mission. A failure is reported and never fails the tick. */
+  async #think(mission: Mission): Promise<void> {
+    const { think, store, audit } = this.#deps;
+    if (think === undefined) return;
+    try {
+      if (!(await think.available())) return;
+      briefIntake(mission.id, { briefs: think.briefs, audit, events: store });
+      featureDiscovery(mission.id, { ideas: think.ideas, store, events: store, audit });
+    } catch (err) {
+      this.#report(mission.id, err);
+    }
+  }
+
+  /**
+   * Ends a mission whose `stop.ends_on` day has passed: `ended` as `system`, stop code
+   * `stop_condition`, through the machine. `ends_on` itself is still a live day. Returns true when
+   * it moved the mission.
+   */
+  #endIfPast(mission: Mission, charter: Pick<MissionCharter, 'stop' | 'cadence'>): boolean {
+    const zone = charter.cadence?.timezone ?? (this.#deps.timeZone ?? hostZone)();
+    const today = localDay((this.#deps.now ?? (() => new Date()))(), zone);
+    const endsOn = charter.stop.ends_on;
+    if (today <= endsOn) return false;
+    const row = this.#deps.store.getMission(mission.id);
+    if (row?.state !== 'active' && row?.state !== 'paused') return false;
+    this.#deps.machine.transition(
+      mission.id,
+      {
+        state: 'ended',
+        stopReason: { code: 'stop_condition', message: `stop.ends_on ${endsOn} has passed` },
+      },
+      'system',
+      { ends_on: endsOn },
+    );
+    return true;
+  }
+
+  /** Paused missions are not checked or ticked, but their end date still ends them. */
+  async #endPausedExpired(result: TickResult): Promise<void> {
+    const { store, charters } = this.#deps;
+    if (charters.load === undefined) return;
+    for (const listed of store.listMissions({ state: 'paused' })) {
+      try {
+        const charter = await charters.load(listed.id);
+        if (charter === null) continue;
+        const mission = store.getMission(listed.id);
+        if (mission?.state === 'paused' && this.#endIfPast(mission, charter)) {
+          result.missions.push({ id: mission.id, outcome: 'ended' });
+        }
+      } catch (err) {
+        this.#report(listed.id, err);
+      }
+    }
   }
 
   /**

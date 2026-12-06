@@ -35,7 +35,7 @@ import {
   renderInitiativeSettings,
   validateConstitutionInitiatives,
   validateInitiativeSettings,
-  writeConstitutionBlock,
+  writeConstitutionBlockLocked,
 } from '@ethosagent/wiring';
 import { ORPCError } from '@orpc/server';
 import type { z } from 'zod';
@@ -402,7 +402,7 @@ export class InitiativesService {
       const path = join(dataDir, 'constitution.yaml');
       // The same writer Settings → Missions uses: one queue and a compare-and-set on the file, so a
       // missions save landing together cannot drop this block (or the reverse).
-      const next = await writeConstitutionBlock(storage, path, 'initiatives', valid.block);
+      const next = await writeConstitutionBlockLocked(storage, path, 'initiatives', valid.block);
       if (!next.ok) {
         if (next.conflict === true) {
           throw new ORPCError('CONFLICT', {

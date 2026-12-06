@@ -125,6 +125,10 @@ describe('SF-1: a refused or failed write rolls back its events', () => {
     const lost = {
       getMission: (id: string) => p.a.getMission(id),
       updateMission: () => null,
+      listMissions: (f?: Parameters<typeof p.a.listMissions>[0]) => p.a.listMissions(f),
+      listBacklog: (m: string, s?: Parameters<typeof p.a.listBacklog>[1]) => p.a.listBacklog(m, s),
+      setBacklogState: (...a: Parameters<typeof p.a.setBacklogState>) => p.a.setBacklogState(...a),
+      listEvents: (m: string) => p.a.listEvents(m),
       atomic: <T>(fn: () => T): T => p.a.atomic(fn),
     };
     const { charterPort } = createStack(lost, p.a);
@@ -141,6 +145,10 @@ describe('SF-1: a refused or failed write rolls back its events', () => {
       updateMission: () => {
         throw new Error('disk full');
       },
+      listMissions: (f?: Parameters<typeof p.a.listMissions>[0]) => p.a.listMissions(f),
+      listBacklog: (m: string, s?: Parameters<typeof p.a.listBacklog>[1]) => p.a.listBacklog(m, s),
+      setBacklogState: (...a: Parameters<typeof p.a.setBacklogState>) => p.a.setBacklogState(...a),
+      listEvents: (m: string) => p.a.listEvents(m),
       atomic: <T>(fn: () => T): T => p.a.atomic(fn),
     };
     const { charterPort } = createStack(broken, p.a);

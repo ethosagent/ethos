@@ -335,6 +335,14 @@ export interface MissionReport {
   claimedUntil: string | null;
   /** Who holds the claim: a settle or a send must present it (`MissionReportSettle.claimToken`). */
   claimToken: string | null;
+  /**
+   * The raw `delivery.owner_channel` the body was composed for, and the memory audience its turn
+   * ran with. Set when the row is created and again when a body is composed; a body is delivered
+   * only to the channel it was composed for (`MissionReporter`, "Channel binding"). Null on rows
+   * written before the columns existed, which the reporter recomposes.
+   */
+  ownerChannel: string | null;
+  audience: 'private' | 'shared' | null;
   createdAt: string;
   sentAt: string | null;
 }
@@ -402,14 +410,23 @@ export type NewMissionReport = Pick<
   MissionReport,
   'id' | 'missionId' | 'kind' | 'factsJson' | 'factsSha256' | 'state'
 > &
-  Partial<Pick<MissionReport, 'periodStart' | 'periodEnd' | 'bodyMd' | 'deliveryRef'>>;
+  Partial<
+    Pick<
+      MissionReport,
+      'periodStart' | 'periodEnd' | 'bodyMd' | 'deliveryRef' | 'ownerChannel' | 'audience'
+    >
+  >;
 
 /** What `MissionStore.settleReport` writes onto a `composed` report row. */
 export interface MissionReportSettle {
   state: MissionReportState;
+  /** An empty string clears the body: the reporter reads an empty body as "none". */
   bodyMd?: string;
   deliveryRef?: string;
   sentAt?: string;
+  /** Rebinds the row to the channel and audience its body was composed for. */
+  ownerChannel?: string;
+  audience?: 'private' | 'shared';
   /** Replaces the row's attempt count. */
   attempts?: number;
   /** Compare-and-set on the row's `claimToken`: a row claimed by someone else is left unchanged. */
@@ -493,7 +510,8 @@ export interface MissionStore {
 
   insertBacklogItem(input: NewBacklogItem): BacklogItem;
   listBacklog(missionId: string, state?: BacklogState): BacklogItem[];
-  setBacklogState(id: string, state: BacklogState): BacklogItem | null;
+  /** `decisionEventId`, when given, is stored on the item (the `decision` event that moved it). */
+  setBacklogState(id: string, state: BacklogState, decisionEventId?: string): BacklogItem | null;
 
   /** Records the intent row (state `intent`). */
   recordActionIntent(input: NewMissionAction): MissionAction;
