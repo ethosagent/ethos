@@ -5,7 +5,7 @@ kind: how-to
 audience: user
 slug: evaluate-a-personality
 time: "20 min"
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 ## Task
@@ -146,12 +146,13 @@ About 30% of tasks are held-out and never reach learning. See [Held-out, and why
 | A rubric task reports `infra_error` | No judge provider is configurable yet (`packages/wiring/src/eval-run.ts`), so `resolveRubricJudge` reports infra, not a fail. | None yet. Prefer `command`, `files`, `state`, `answer` or `tool` checkers. |
 | The web run says a run is already in progress | One web-started run at a time, per web-api process. | Wait for it or select Cancel run. |
 | A web run stays `running` after a restart | A web-api restart loses the in-memory run; its `eval_runs` row stays `running` (`apps/web-api/src/services/eval-suite.service.ts`). | Start a new run. The old row is not cleaned up. |
-| SWE-bench Verified never runs on schedule | `evalSuite.public.swebenchVerified.*` is saved but no scheduled job reads it yet. | None yet. |
+| SWE-bench Verified does not run on schedule | `evalSuite.public.swebenchVerified.enabled` is `false`, or the suite is not imported, or the run was refused. | See [Run SWE-bench Verified](run-swe-bench-verified.md#troubleshoot). |
 | No alert after a drop | Only nightly and weekly runs raise alerts, and only against a valid weekly baseline. `ethos eval suite run` and web runs never write an alert (`analyzeRun` returns before the comparison for triggers other than nightly and weekly). | Enable the schedules and let one weekly run finish to create the baseline. |
 
 ## See also
 
 - [How eval scores are computed](../explanation/how-eval-scores-are-computed.md)
 - [Eval task format](../reference/eval-task-format.md)
+- [Run SWE-bench Verified](run-swe-bench-verified.md): the public suite, its Docker-socket opt-in and the monthly run
 - [`evalSuite.*` config keys](../reference/config-yaml/eval-suite.md#eval-suite)
 - [Qualify a local model](qualify-a-local-model.md)

@@ -4,7 +4,7 @@ description: What Ethos defends against, what's out of scope, and the single-ope
 kind: explanation
 audience: shared
 slug: threat-model
-updated: 2026-11-25
+updated: 2026-12-06
 ---
 
 A security model is only as useful as the threat model it's grounded in. This page is explicit about both halves: what Ethos defends against, and what Ethos does *not* claim to defend.
@@ -71,6 +71,7 @@ These are explicit non-promises. If your environment requires defense against an
 - **Malicious owner.** The owner of `~/.ethos/` is sovereign — they hold the API keys, they can edit `config.yaml` directly, they can disable any control by editing the file. Trying to defend the owner from themselves leads to security theater. Multi-tenant deployments need separate gateways per trust boundary.
 - **Deep transitive-dependency CVE detection** in npm packages. Ethos's own install-time controls cover the skill / plugin / MCP layer it loads (static-analysis pattern scanner, trust tiers, MCP env minimization). What we do *not* claim: continuous CVE scanning across the full npm transitive graph, or runtime detection of hijacked-after-install packages. That's `npm audit` / Snyk / Socket territory, not ours. Operators who need that should run those tools alongside Ethos.
 - **Adversarially-iterated prompt injection.** Pattern detection catches dumb attacks. The smart ones bypass any static check; only structural defenses (provenance + tool downgrade) make a dent. We document which controls are structural vs. pattern-based so you can reason about the failure modes.
+- **The SWE-bench grading socket you opt in to.** With `evalSuite.public.swebenchVerified.allowDockerSocket: true`, the grading container gets the host's Docker socket, which is root-equivalent on that machine. Ethos refuses until you opt in (`publicSuitePreflight`, `packages/wiring/src/eval-public-suites.ts`) and mounts the socket only in `swebenchBatchGrader` (`packages/wiring/src/eval-public-grader.ts`). It does not contain the harness once you do. See [Run SWE-bench Verified](../using/how-to/run-swe-bench-verified.md#the-opt-in-and-its-risk).
 - **Insider threat among multiple operators sharing a profile.** Per-personality boundaries protect across personalities, but every [personality](../getting-started/glossary.md#personality) in a profile shares the same OS process, the same `~/.ethos/` root, and the same API keys. An operator with shell access has the same authority as the agent itself.
 
 ### Trust scoping — the operator-trust assumption

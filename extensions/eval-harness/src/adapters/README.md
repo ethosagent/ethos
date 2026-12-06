@@ -102,6 +102,28 @@ Predictions input (JSONL, one object per line; written to `--predictions_path` b
 
 If the aggregate results JSON **cannot be read** from the path the caller supplies, every instance in that batch is marked `CheckerResult.infra: true` with detail `swebench harness failed without results file`. A non-zero harness exit marks every instance in the batch `infra: true` (detail `swebench harness exited <code>`) even when a report is readable, because a partial report is not trusted. An instance absent from every id list of the report is `infra: true` (detail `not in run report`). Individual ids in `infra_failure_ids` are marked `infra: true` when a results file is present. Enforced by `gradeSwebenchWithExec` and `checkerResultsFromRunReport` (adapters/swebench.ts), pinned by `swebench-adapter.test.ts`.
 
+## Grading flow
+
+How a SWE-bench Verified run is graded end to end. Operator view: [Run SWE-bench Verified](../../../../docs/content/using/how-to/run-swe-bench-verified.md).
+
+1. **Import.** `importPublicSuite` (`packages/wiring/src/eval-public-import.ts`) downloads the pinned parquet, checks its sha256, parses it offline in the harness image and writes `dataset.json`, `harness-dataset.json` and `import.json` under `~/.ethos/evals/cache/swebench-verified/<revision>/`. Pinned by `eval-public-import.test.ts`.
+2. **Preflight.** `publicSuitePreflight` (`packages/wiring/src/eval-public-suites.ts`) refuses before any spend: socket not opted in, placeholder `SWEBENCH_HARNESS_IMAGE`, Linux, Docker unavailable, `DOCKER_HOST` not the default. Pinned by `eval-public-preflight.test.ts`.
+3. **Agent attempts.** The workspace is extracted from the digest-pinned instance image (`extractSwebenchWorkspaceFromImage`). Each attempt ends with `collect`, not a checker.
+4. **Collect.** `collectSwebenchPatch` runs `git diff` in the instance image with the workspace mounted read-only at `/testbed`, `--network none` and `core.attributesFile=/dev/null`, against the row's `base_commit` (HEAD when an old import lacks it). The base-commit choice is pinned by `eval-public-grader.test.ts` ('collects against the task’s base commit'); the read-only mount and `--network none` are set in `collectSwebenchPatch` and have no dedicated test.
+5. **Grade.** After the pool, `SuiteRunner` calls `BatchGrader.grade` once (`extensions/eval-harness/src/suite-runner-batch.ts`). `swebenchBatchGrader` (`packages/wiring/src/eval-public-grader.ts`) runs `python -m swebench.harness.run_evaluation` in the harness image with the Docker socket and the grading dir mounted. It is the only code that names the socket (`eval-public-grader.test.ts`, 'names /var/run/docker.sock only in eval-public-grader.ts').
+6. **Re-grade.** Infra results are graded again at most `MAX_BATCH_REGRADES` (1) times, then recorded `infra_error`. Each wave then removes its `sweb.eval.*` sibling containers (`isSiblingOf`; `eval-public-grader.test.ts`).
+7. **Cancel.** A caller abort skips grading and records the pending attempts `infra_error` with `NOT_GRADED_CANCELLED` (`suite-runner-batch.test.ts`).
+8. **Cleanup.** The grading dir is removed after a harness or grading failure (`eval-public-grader.test.ts`, 'removes the grading dir when ...').
+
+Known limitations, with no enforcer:
+
+- The agent runs on the digest-pinned instance image and the harness grades with the tag-form image from the dataset row. A retag between import and grading can diverge the environments.
+- A repository `.gitattributes` filter driver still applies to the collected diff. `core.attributesFile=/dev/null` covers only the user-level file.
+- A `git stash` by the agent removes its changes from the patch.
+- Progress arrives as a burst at grading time; the UI shows "grading N attempts" per round.
+- A crash during grading loses the in-memory pending attempts; a resume re-runs them.
+- The harness image digest is a placeholder until a release publishes it, so import and grading refuse (`assertHarnessImagePublished`, pinned by `eval-public-import.test.ts`).
+
 ## Spikes (no adapter code yet)
 
 The τ²-bench (Task E4) and AppWorld (Task E5) spike write-ups, with their go / no-go calls, are in [spikes.md](spikes.md).

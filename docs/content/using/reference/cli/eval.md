@@ -1,9 +1,9 @@
 ---
 title: "CLI: eval suite commands"
-description: "ethos eval suite list and run, trend, compare and validate: flags, defaults and exit codes."
+description: "ethos eval import, suite list and run, trend, compare and validate: flags, defaults and exit codes."
 kind: reference
 audience: user
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 ## Synopsis {#synopsis}
@@ -50,6 +50,22 @@ The run uses trigger `cli`. It is scored and recorded, then compared with each s
 | `compare <runA> <runB>` | Per shared suite: both pass rates over shared tasks, the delta with its 95% interval, and the changed fingerprint fields. |
 | `validate` | Checks task files, lint rules and `evals/splits.lock.json`. `--write-lock` adds missing split entries. `--docker` runs each checker on the untouched fixture (must fail) and on the solution (must pass). |
 
+## ethos eval import {#ethos-eval-import}
+
+Fetch, verify and cache a public eval suite's dataset so `ethos eval suite run` can run it. The only suite id is `swebench-verified`. Source: `apps/ethos/src/commands/eval-import.ts` and `importPublicSuite` in `packages/wiring/src/eval-public-import.ts`. Walkthrough: [Run SWE-bench Verified](../../how-to/run-swe-bench-verified.md).
+
+```bash
+ethos eval import <suite-id> [--limit N] [--json]
+```
+
+| Flag | Value | Default | Description |
+|---|---|---|---|
+| `<suite-id>` | `swebench-verified` | required | Exactly one id. |
+| `--limit N` | integer ≥ 1 | every row (500) | Keep the first N rows in dataset order. |
+| `--json` | flag | off | Print one JSON document; progress lines go to stderr. |
+
+The command downloads the dataset at a pinned Hugging Face revision and checks its sha256 before parsing, so a mismatch writes nothing (`eval-public-import.test.ts`). It then resolves each instance image to a digest and writes the cache under `~/.ethos/evals/cache/swebench-verified/<revision>/`. It exits `0` on success and `2` on a usage, config or network error (`exitConfigError`, `apps/ethos/src/lib/eval-output.ts`). A placeholder harness image digest also exits `2` until a release pins the real one (`assertHarnessImagePublished`).
+
 ### Exit codes {#ethos-eval-suite-exit-codes}
 
 | Code | `suite run` | `validate` | `trend`, `compare`, `list` |
@@ -73,4 +89,5 @@ ethos eval compare <run-a> <run-b> --json
 - [Evaluate a personality](../../how-to/evaluate-a-personality.md)
 - [How eval scores are computed](../../explanation/how-eval-scores-are-computed.md)
 - [Eval task format](../eval-task-format.md)
+- [Run SWE-bench Verified](../../how-to/run-swe-bench-verified.md)
 - [CLI reference](../cli.md)
