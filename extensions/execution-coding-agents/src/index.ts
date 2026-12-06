@@ -60,7 +60,25 @@ export {
   CLAUDE_CODE_ACP_RUNNER_NAME,
 } from './capabilities';
 export { type AcpHostSpec, runAcpHost, type SpawnFn } from './host';
+export {
+  buildCleanupCommand,
+  buildInboxWriteArgv,
+  buildInboxWriteStdin,
+  buildRelayCommand,
+  parseProbeOutput,
+  RELAY_PROBE_CMD,
+  RELAY_SCRIPT,
+  seqName,
+  shQuote,
+} from './relay';
 export { AcpJobRunner, type AcpJobRunnerDeps } from './runner';
+export {
+  probeAcpRelay,
+  SandboxAcpHost,
+  type SandboxAcpHostDeps,
+  type SandboxAcpHostSpec,
+  type SandboxExecPort,
+} from './sandbox-host';
 export { AcpEventTranslator } from './translate';
 export {
   type AcpWorkspacePaths,
