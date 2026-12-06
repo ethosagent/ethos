@@ -330,6 +330,13 @@ async function removeContainer(
 }
 
 /**
+ * The largest patch kept (final review S4). The container pipes the diff through
+ * `head -c cap+1`, so the host never buffers more than one byte over the cap; a patch over
+ * it is the agent's fail, `patch too large`. Pinned by `swebench-grade-edges.test.ts`.
+ */
+export const SWEBENCH_MAX_PATCH_BYTES = 16 * 1024 * 1024;
+
+/**
  * The patch script (plan 02b D8, review I4): the worktree against the instance's base commit
  * (`$ETHOS_BASE_REV`), so changes the agent committed are in the patch too, then each
  * untracked, non-ignored file as a new-file diff. `git diff --no-index` exits 1 when the files
@@ -343,14 +350,11 @@ async function removeContainer(
  * instance image the agent already ran its own code in. Pinned by `swebench-adapter.test.ts`
  * ('mounts the workspace ro at /testbed…': ro mount, network none, digest) and
  * sandbox-docker `__tests__/mounts.test.ts` ('snapshots default hardening flags…': cap-drop).
+ *
+ * Limitation: the script reads only the worktree and HEAD's history, not `refs/stash`, so
+ * changes the agent set aside with `git stash` are not in the patch and are graded as absent.
+ * No code detects it.
  */
-/**
- * The largest patch kept (final review S4). The container pipes the diff through
- * `head -c cap+1`, so the host never buffers more than one byte over the cap; a patch over
- * it is the agent's fail, `patch too large`. Pinned by `swebench-grade-edges.test.ts`.
- */
-export const SWEBENCH_MAX_PATCH_BYTES = 16 * 1024 * 1024;
-
 const COLLECT_PATCH_SCRIPT = [
   'set -euo pipefail',
   `g() { git -c safe.directory='*' -c core.fsmonitor=false -c core.attributesFile=/dev/null -C ${SWEBENCH_CONTAINER_WORKDIR} "$@"; }`,

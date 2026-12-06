@@ -5,7 +5,7 @@
 import { join } from 'node:path';
 import { ethosDir } from '@ethosagent/config';
 import { loadSuite } from '@ethosagent/eval-harness';
-import { createPersonalityRegistry } from '@ethosagent/personalities';
+import { createPersonalityRegistry, type FilePersonalityRegistry } from '@ethosagent/personalities';
 import { FsStorage } from '@ethosagent/storage-fs';
 import type { Storage } from '@ethosagent/types';
 import {
@@ -39,6 +39,10 @@ export interface EvalSuiteListing {
   public?: { imported: boolean; revision: string; instances: number; importedAt: string | null };
 }
 
+/** The note on a public suite's row when a user directory with its id is ignored. */
+export const PUBLIC_ID_COLLISION_NOTE =
+  'a user directory with this id is ignored (reserved public suite id)';
+
 export async function suiteDirs(storage: Storage, root: string | undefined): Promise<string[]> {
   if (root === undefined || !(await storage.exists(root))) return [];
   const ids: string[] = [];
@@ -62,8 +66,16 @@ export async function listEvalSuitesWith(env: SuiteRoots): Promise<EvalSuiteList
   for (const id of await suiteDirs(storage, userRoot)) {
     if (!roots.has(id)) roots.set(id, { root: userRoot, source: 'user' });
   }
-  const registry = await createPersonalityRegistry({ storage, userPersonalitiesDir: dataDir });
-  await registry.loadFromDirectory(join(dataDir, 'personalities'));
+  // Built on first use: a listing with no loadable suite and no import never loads personalities.
+  let registryLoad: Promise<PersonalityLookup> | undefined;
+  const registry = (): Promise<PersonalityLookup> => {
+    registryLoad ??= (async () => {
+      const built = await createPersonalityRegistry({ storage, userPersonalitiesDir: dataDir });
+      await built.loadFromDirectory(join(dataDir, 'personalities'));
+      return built;
+    })();
+    return registryLoad;
+  };
   const out: EvalSuiteListing[] = [];
   const ignoredDirs = new Set<string>();
   for (const [suiteId, { root, source }] of [...roots].sort(([a], [b]) => (a < b ? -1 : 1))) {
@@ -99,7 +111,7 @@ export async function listEvalSuitesWith(env: SuiteRoots): Promise<EvalSuiteList
         train: loaded.tasks.filter((t) => t.split === 'train').length,
         heldout: loaded.tasks.filter((t) => t.split === 'heldout').length,
       },
-      personalityInstalled: Boolean(registry.describe(personality)),
+      personalityInstalled: Boolean((await registry()).describe(personality)),
       ...(first !== undefined
         ? { loadError: `${first.file} ${first.path}: ${first.message}` }
         : {}),
@@ -111,9 +123,12 @@ export async function listEvalSuitesWith(env: SuiteRoots): Promise<EvalSuiteList
   return out.sort((a, b) => (a.suiteId === b.suiteId ? 0 : a.suiteId < b.suiteId ? -1 : 1));
 }
 
+/** What a listing asks the personality registry: whether an id is known. */
+type PersonalityLookup = Pick<FilePersonalityRegistry, 'describe'>;
+
 async function publicListing(
   env: SuiteRoots,
-  registry: { describe(id: string): unknown },
+  registry: () => Promise<PersonalityLookup>,
   suiteId: string,
   dirIgnored: boolean,
 ): Promise<EvalSuiteListing> {
@@ -130,9 +145,7 @@ async function publicListing(
   };
   // Colliding dir: the note goes in `notes`, not `loadError`: the suite still resolves from the
   // import and runs (`resolveSuite` checks public ids first); pinned by eval-public-suites.test.ts.
-  const note = dirIgnored
-    ? 'a user directory with this id is ignored (reserved public suite id)'
-    : undefined;
+  const note = dirIgnored ? PUBLIC_ID_COLLISION_NOTE : undefined;
   const notes = note === undefined ? {} : { notes: [note] };
   if (!status.imported) {
     return { ...empty, ...notes, loadError: notImportedMessage(suiteId) };
@@ -144,7 +157,7 @@ async function publicListing(
       personality: loaded.manifest.personality,
       version: loaded.manifest.version,
       tasks: { train: 0, heldout: loaded.tasks.length },
-      personalityInstalled: Boolean(registry.describe(loaded.manifest.personality)),
+      personalityInstalled: Boolean((await registry()).describe(loaded.manifest.personality)),
       ...notes,
     };
   } catch (err) {

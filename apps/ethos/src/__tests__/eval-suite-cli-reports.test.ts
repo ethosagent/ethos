@@ -1,4 +1,5 @@
 import { EthosError } from '@ethosagent/types';
+import { PUBLIC_ID_COLLISION_NOTE } from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runEvalSuiteCli } from '../commands/eval-suite';
 import {
@@ -65,7 +66,7 @@ describe('ethos eval suite list', () => {
       version: '1',
       tasks: { train: 0, heldout: 5 },
       personalityInstalled: true,
-      notes: ['a user directory with this id is ignored (reserved public suite id)'],
+      notes: [PUBLIC_ID_COLLISION_NOTE],
       public: { imported: true, revision: 'r', instances: 5, importedAt: 'x' },
     };
     const deps = { ...h.deps, listSuites: async () => [pub] };
@@ -73,6 +74,25 @@ describe('ethos eval suite list', () => {
     const text = h.out.join('');
     expect(text).toMatch(/installed \(a user directory with this id is ignored/);
     expect(text).not.toContain('does not load');
+  });
+
+  it('text cuts a note longer than 80 characters to 80 and an ellipsis', async () => {
+    const h = harness();
+    const long = 'x'.repeat(81);
+    const row = {
+      suiteId: 's',
+      source: 'user' as const,
+      personality: 'engineer',
+      version: '1',
+      tasks: { train: 1, heldout: 1 },
+      personalityInstalled: true,
+      notes: [long, 'short'],
+    };
+    const deps = { ...h.deps, listSuites: async () => [row] };
+    await runEvalSuiteCli(['suite', 'list'], config, { json: false, deps });
+    const text = h.out.join('');
+    expect(text).toContain(`(${'x'.repeat(80)}…; short)`);
+    expect(text).not.toContain(long);
   });
 
   it('an unknown subcommand or flag is an EthosError', async () => {

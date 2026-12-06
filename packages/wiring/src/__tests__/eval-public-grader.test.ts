@@ -365,8 +365,25 @@ describe('no other eval sandbox call path mounts the Docker socket', () => {
     ]);
   });
 
-  it('builds a mount from DOCKER_SOCKET only in eval-public-grader.ts', () => {
-    const mounting = files.filter((f) => /hostPath:\s*DOCKER_SOCKET/.test(readFileSync(f, 'utf8')));
+  /** Names `DOCKER_SOCKET` goes by in `text`: itself and any `import { DOCKER_SOCKET as X }`. */
+  const socketNames = (text: string): string[] => [
+    'DOCKER_SOCKET',
+    ...[...text.matchAll(/\bDOCKER_SOCKET\s+as\s+(\w+)/g)].map((m) => m[1] ?? ''),
+  ];
+  const mountsSocket = (text: string): boolean =>
+    socketNames(text).some((name) => new RegExp(`hostPath:\\s*${name}\\b`).test(text));
+
+  it('catches a mount through an import alias', () => {
+    expect(
+      mountsSocket("import { DOCKER_SOCKET as S } from './x';\nconst m = { hostPath: S };"),
+    ).toBe(true);
+    expect(
+      mountsSocket("import { DOCKER_SOCKET as S } from './x';\nconst m = { hostPath: T };"),
+    ).toBe(false);
+  });
+
+  it('builds a mount from DOCKER_SOCKET (or an alias of it) only in eval-public-grader.ts', () => {
+    const mounting = files.filter((f) => mountsSocket(readFileSync(f, 'utf8')));
     expect(mounting.map((f) => relative(repo, f))).toEqual([
       'packages/wiring/src/eval-public-grader.ts',
     ]);

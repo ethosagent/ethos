@@ -9,7 +9,8 @@ import type { RunSummary } from '@ethosagent/eval-harness';
 import { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 import { EthosError } from '@ethosagent/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EVAL_DOCKER_UNAVAILABLE, type EvalSuiteEnv, runEvalSuiteWith } from '../eval-run';
+import { EVAL_DOCKER_UNAVAILABLE } from '../eval-docker-unavailable';
+import { type EvalSuiteEnv, runEvalSuiteWith } from '../eval-run';
 import {
   config,
   dataDir,

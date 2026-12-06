@@ -103,6 +103,13 @@ function ageText(ms: number): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
+/** A suite-list note longer than this is cut to it and an ellipsis, so the table stays narrow. */
+const NOTE_MAX_CHARS = 80;
+
+function cutNote(note: string): string {
+  return note.length > NOTE_MAX_CHARS ? `${note.slice(0, NOTE_MAX_CHARS)}…` : note;
+}
+
 function usage(cause: string, action: string): EthosError {
   return new EthosError({ code: 'INVALID_INPUT', cause, action });
 }
@@ -338,7 +345,7 @@ async function suiteList(
           : s.personalityInstalled
             ? 'installed'
             : 'not installed'
-    }${s.notes?.length ? ` (${s.notes.join('; ')})` : ''}`,
+    }${s.notes?.length ? ` (${s.notes.map(cutNote).join('; ')})` : ''}`,
     s.source,
   ]);
   const header = ['SUITE', 'PERSONALITY', 'TASKS', 'PERSONALITY STATE', 'SOURCE'];

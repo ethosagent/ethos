@@ -44,6 +44,7 @@ import { createPersonalityRegistry } from '@ethosagent/personalities';
 import { DockerSandbox } from '@ethosagent/sandbox-docker';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { EthosError, type ModelTierName, type Storage } from '@ethosagent/types';
+import { EVAL_DOCKER_UNAVAILABLE } from './eval-docker-unavailable';
 import { swebenchBatchGrader } from './eval-public-grader';
 import { markPublicRunActive } from './eval-public-runs';
 import {
@@ -736,12 +737,6 @@ export async function evalDockerAvailable(): Promise<boolean> {
   return (await probedDockerSandbox()).isAvailable();
 }
 
-/** The refusal when `evalDockerAvailable()` is false; the cause is `ethos eval validate --docker`'s. */
-export const EVAL_DOCKER_UNAVAILABLE = {
-  cause: 'Docker is not available',
-  action: 'Start Docker, then start the run again.',
-} as const;
-
 /**
  * Run the named suites against the operator's config and record the run in
  * `<ethosDir>/evals/evals.db` (plan 02, "Interfaces offered to other plans").
@@ -760,6 +755,8 @@ export async function runEvalSuite(
     ...(builtin !== undefined ? { builtinSuitesDir: builtin } : {}),
     sandbox: probedDockerSandbox,
     workspaceDocker: new DockerSandbox(),
+    // Read here on purpose: wiring is the composition root (ARCHITECTURE.md, Law 3), and the
+    // pre-flight takes the value injected so it stays testable without the environment.
     dockerHost: process.env.DOCKER_HOST,
     createLoop: async (cfg, home, task) => {
       const result = await createEvalLoop(cfg, home, task);

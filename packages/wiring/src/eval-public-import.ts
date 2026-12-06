@@ -23,9 +23,9 @@ import {
 import { DockerSandbox } from '@ethosagent/sandbox-docker';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { EthosError, type Storage } from '@ethosagent/types';
+import { EVAL_DOCKER_UNAVAILABLE } from './eval-docker-unavailable';
 import { publicRunActive } from './eval-public-runs';
 import { type FetchLike, resolveImageDigest } from './eval-registry-digest';
-import { EVAL_DOCKER_UNAVAILABLE } from './eval-run';
 
 /**
  * The harness image (`evals/images/swebench-harness/Dockerfile`). Images publish

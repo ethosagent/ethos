@@ -20,6 +20,7 @@ export {
   renderRunNotice,
 } from '@ethosagent/eval-harness';
 export { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
+export { EVAL_DOCKER_UNAVAILABLE } from './eval-docker-unavailable';
 export {
   createEvalSuiteCache,
   type EvalLearningEnv,
@@ -39,7 +40,6 @@ export {
 } from './eval-public-import';
 export { isPublicPreflightRefusal, publicPreflightRefusal } from './eval-public-suites';
 export {
-  EVAL_DOCKER_UNAVAILABLE,
   type EvalSuiteListing,
   type EvalSuiteProgress,
   evalDockerAvailable,
@@ -69,6 +69,7 @@ export {
   snapshotPersonality,
   type TrainingAttemptReader,
 } from './eval-suite';
+export { PUBLIC_ID_COLLISION_NOTE } from './eval-suite-list';
 export {
   DEFAULT_OUTCOME_RUNS,
   type HeldoutTaskRow,

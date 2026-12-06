@@ -15,6 +15,7 @@ import { type ComparePicks, comparePicks } from './compare-picks';
 import { ageText, ciText, pct, runTimeLabel, signedPts } from './format';
 import { ImportPublicSuite } from './ImportPublicSuite';
 import { RunPanel, RunSuiteButton, useRunState } from './RunSuite';
+import { SuiteNotes } from './SuiteNotes';
 import { TasksSection } from './TasksSection';
 import { buildTrendOption } from './trend-option';
 
@@ -131,11 +132,7 @@ export function SuitesTab() {
                   <div className="eval-suite-dim">{s.personality} not installed</div>
                 ) : null}
                 <ImportPublicSuite suite={s} />
-                {s.notes?.map((n) => (
-                  <div key={n} className="eval-suite-dim">
-                    {n}
-                  </div>
-                ))}
+                <SuiteNotes notes={s.notes} />
               </div>
             ),
           },

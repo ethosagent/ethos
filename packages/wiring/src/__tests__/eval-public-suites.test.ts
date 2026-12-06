@@ -13,6 +13,7 @@ import {
   resolvePublicSuite,
 } from '../eval-public-suites';
 import { listEvalSuitesWith, resolveSuite, suiteRootOf } from '../eval-run';
+import { PUBLIC_ID_COLLISION_NOTE } from '../eval-suite-list';
 import { writeImportedPublicSuite } from './eval-public-fixtures';
 
 const storage = new FsStorage();
@@ -85,7 +86,7 @@ describe('public suite resolution', () => {
     expect(rows[0]).toMatchObject({
       source: 'public',
       tasks: { train: 0, heldout: 2 },
-      notes: ['a user directory with this id is ignored (reserved public suite id)'],
+      notes: [PUBLIC_ID_COLLISION_NOTE],
     });
     expect(rows[0]?.loadError).toBeUndefined();
     // The public suite of that id still resolves from the import, not from the dir.
@@ -101,9 +102,7 @@ describe('a colliding dir on a not-imported public suite', () => {
     const rows = (await listEvalSuitesWith(env())).filter((r) => r.suiteId === 'swebench-verified');
     expect(rows).toHaveLength(1);
     expect(rows[0]?.loadError).toContain('ethos eval import swebench-verified');
-    expect(rows[0]?.notes).toEqual([
-      'a user directory with this id is ignored (reserved public suite id)',
-    ]);
+    expect(rows[0]?.notes).toEqual([PUBLIC_ID_COLLISION_NOTE]);
   });
 });
 

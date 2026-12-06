@@ -7472,6 +7472,7 @@
       "OverviewView": "type",
       "PERSONALITY_DELETED_REASON": "value",
       "PUBLIC_DATASETS": "value",
+      "PUBLIC_ID_COLLISION_NOTE": "value",
       "PUBLIC_MONTHLY_SEED": "value",
       "PathClassification": "type",
       "PendingEntry": "type",

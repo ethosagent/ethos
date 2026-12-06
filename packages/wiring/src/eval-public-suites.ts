@@ -19,9 +19,10 @@ import {
 import type { DockerSandbox } from '@ethosagent/sandbox-docker';
 import { EthosError, type Storage } from '@ethosagent/types';
 import { z } from 'zod';
+import { EVAL_DOCKER_UNAVAILABLE } from './eval-docker-unavailable';
 import { DOCKER_SOCKET } from './eval-public-grader';
 import { assertHarnessImagePublished, SWEBENCH_HARNESS_IMAGE } from './eval-public-import';
-import { EVAL_DOCKER_UNAVAILABLE, type ResolvedSuite } from './eval-run';
+import type { ResolvedSuite } from './eval-run';
 
 export interface PublicSuiteEntry {
   descriptor: PublicDatasetDescriptor;
@@ -222,8 +223,7 @@ async function preflightChecks(input: PublicPreflightInput): Promise<void> {
   if (!sandbox.isAvailable()) {
     throw publicPreflightRefusal(EVAL_DOCKER_UNAVAILABLE.cause, EVAL_DOCKER_UNAVAILABLE.action);
   }
-  // The one `DOCKER_HOST` value the grading socket mount is valid for (plan 02b O8a). Built
-  // here, not at module load: `DOCKER_SOCKET`'s module imports this one through eval-run.
+  // The one `DOCKER_HOST` value the grading socket mount is valid for (plan 02b O8a).
   const defaultHost = `unix://${DOCKER_SOCKET}`;
   const host = input.dockerHost?.trim();
   if (host !== undefined && host !== '' && host !== defaultHost) {
