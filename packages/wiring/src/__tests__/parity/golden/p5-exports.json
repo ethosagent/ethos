@@ -1091,6 +1091,7 @@
       "SWEBENCH_INSTANCE_IMAGE_TAG": "value",
       "SWEBENCH_NO_RESULTS_DETAIL": "value",
       "SWEBENCH_RUN_EVALUATION_LOG_DIR": "value",
+      "SWEBENCH_TASK_BUDGET": "value",
       "SWEBENCH_VERIFIED": "value",
       "SWEBENCH_VERIFIED_DATASET": "value",
       "SampleCandidate": "type",
