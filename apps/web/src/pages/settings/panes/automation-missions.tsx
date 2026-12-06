@@ -15,7 +15,12 @@ import { useEffect, useState } from 'react';
 import { missionsKeys } from '../../../features/missions/api/keys';
 import { useMissionsSettingsSave } from '../../../features/missions/api/mutations';
 import { useMissionsSettings } from '../../../features/missions/api/queries';
-import { isConflictError, SETTINGS_RELOAD_TEXT } from '../../../features/missions/conflict';
+import {
+  errorReason,
+  isConflictError,
+  MISSIONS_OFF_TEXT,
+  SETTINGS_RELOAD_TEXT,
+} from '../../../features/missions/conflict';
 import { SectionHeading } from '../components/section-heading';
 import { SelfSaveMarker } from '../components/self-save-marker';
 import { SettingRow } from '../components/setting-row';
@@ -88,7 +93,13 @@ export function MissionsSection() {
           }),
         onError: (err) => {
           if (isConflictError(err)) setStale(true);
-          else notification?.error({ message: 'Save failed', description: err.message });
+          else {
+            notification?.error({
+              message: 'Save failed',
+              description:
+                errorReason(err) === 'missions_disabled' ? MISSIONS_OFF_TEXT : err.message,
+            });
+          }
         },
       },
     );
@@ -127,18 +138,24 @@ export function MissionsSection() {
         </SettingRow>
       </div>
       <div data-mission-settings-key="maxUsdPerDay">
-        <SettingRow label="Daily spend, all missions (USD)" help="Empty means no ceiling.">
+        <SettingRow
+          label="Daily spend, per mission (USD)"
+          help="Each mission is checked against this on its own. Empty means no ceiling."
+        >
           <InputNumber
             min={0}
             step={0.5}
             value={d.maxUsdPerDay}
             onChange={(v) => patch({ maxUsdPerDay: v })}
-            aria-label="Daily spend, all missions (USD)"
+            aria-label="Daily spend, per mission (USD)"
           />
         </SettingRow>
       </div>
       <div data-mission-settings-key="maxConcurrent">
-        <SettingRow label="Missions running at once" help="Empty means no ceiling.">
+        <SettingRow
+          label="Missions running at once"
+          help="Checked when a mission starts or resumes. Empty means no ceiling."
+        >
           <InputNumber
             min={0}
             precision={0}

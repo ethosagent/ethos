@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest';
+import { eventSentence } from '../event-sentence';
+
+const ev = (kind: string, actor: string, payloadJson = '{}') => ({ kind, actor, payloadJson });
+
+describe('eventSentence', () => {
+  it('says what the owner did in the second person', () => {
+    const paused = ev('state_changed', 'cli', '{"state":{"from":"active","to":"paused"}}');
+    expect(eventSentence(paused, 'Coach')).toBe('You paused it');
+    const started = ev('state_changed', 'web:admin', '{"state":{"from":"draft","to":"active"}}');
+    expect(eventSentence(started, 'Coach')).toBe('You started it');
+  });
+
+  it('names the personality for its own events', () => {
+    expect(eventSentence(ev('suggestion', 'mission:m1abc'), 'Coach')).toBe(
+      'Coach suggested an idea',
+    );
+    expect(eventSentence(ev('report', 'mission:m1abc'), 'Coach')).toBe('Report sent');
+  });
+
+  it('falls back to a generic sentence for unknown kinds and unreadable payloads', () => {
+    expect(eventSentence(ev('tool_call', 'mission:m1abc'), 'Coach')).toBe('Coach made a change');
+    expect(eventSentence(ev('state_changed', 'system', 'not json'), 'Coach')).toBe(
+      'Ethos changed its state',
+    );
+  });
+});

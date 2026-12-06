@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CharterEditor } from '../components/missions/CharterEditor';
+import { StopConfirm } from '../components/missions/StopConfirm';
 import { LoadingState } from '../components/ui/LoadingState';
 import { PersonalityMark } from '../components/ui/PersonalityMark';
 import { useMissionControl } from '../features/missions/api/mutations';
@@ -10,7 +11,8 @@ import {
   useMissionTimeline,
 } from '../features/missions/api/queries';
 import { draftFromCharter } from '../features/missions/charter-form';
-import { ACTIVATE_RELOAD_TEXT, isConflictError } from '../features/missions/conflict';
+import { ACTIVATE_RELOAD_TEXT, missionErrorText } from '../features/missions/conflict';
+import { eventSentence } from '../features/missions/event-sentence';
 import { primaryAction, primaryVerbAttr } from '../features/missions/primary-action';
 
 type Tab = 'ideas' | 'timeline' | 'charter';
@@ -19,10 +21,6 @@ const TABS: ReadonlyArray<{ key: Tab; label: string }> = [
   { key: 'timeline', label: 'Timeline' },
   { key: 'charter', label: 'Charter' },
 ];
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : 'Something went wrong.';
-}
 
 /** Saves what this page shows as one JSON file: the web counterpart of `ethos missions export`. */
 function downloadJson(name: string, doc: unknown): void {
@@ -45,6 +43,7 @@ export function MissionDetail() {
   const settings = useMissionsSettings();
   const control = useMissionControl();
   const [tab, setTab] = useState<Tab>('ideas');
+  const [confirmingStop, setConfirmingStop] = useState(false);
 
   if (detail.isLoading) return <LoadingState label="Loading mission…" />;
   if (detail.error || !detail.data) {
@@ -122,9 +121,7 @@ export function MissionDetail() {
       )}
       {failure ? (
         <div role="alert" className="mission-error">
-          {control.activate.error === failure && isConflictError(failure)
-            ? ACTIVATE_RELOAD_TEXT
-            : errorText(failure)}
+          {missionErrorText(failure, ACTIVATE_RELOAD_TEXT)}
         </div>
       ) : null}
       <div className="mission-runs-on" data-mission-runs-on>
@@ -156,9 +153,7 @@ export function MissionDetail() {
         <div className="mission-rows" data-mission-recent>
           {recent.map((e) => (
             <div key={e.id} className="mission-row" data-recent-event={e.id}>
-              <span className="mission-row-title">
-                {e.actor.startsWith('mission:') ? name : e.actor} · {e.kind}
-              </span>
+              <span className="mission-row-title">{eventSentence(e, name)}</span>
               <span className="mission-muted">{e.at}</span>
             </div>
           ))}
@@ -199,8 +194,8 @@ export function MissionDetail() {
           <button
             type="button"
             data-mission-verb="stop"
-            disabled={control.stop.isPending}
-            onClick={() => control.stop.mutate({ id })}
+            disabled={control.stop.isPending || confirmingStop}
+            onClick={() => setConfirmingStop(true)}
           >
             Stop
           </button>
@@ -215,6 +210,16 @@ export function MissionDetail() {
           Export
         </button>
       </div>
+      {confirmingStop ? (
+        <StopConfirm
+          pending={control.stop.isPending}
+          onConfirm={() => {
+            control.stop.mutate({ id });
+            setConfirmingStop(false);
+          }}
+          onCancel={() => setConfirmingStop(false)}
+        />
+      ) : null}
       <div className="missions-tabs">
         {TABS.map((t) => (
           <button

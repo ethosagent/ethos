@@ -7,6 +7,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { StopConfirm } from '../../components/missions/StopConfirm';
 import { missionsKeys } from '../../features/missions/api/keys';
 import { personalityKeys } from '../../features/personalities/api/keys';
 import { resolveBreadcrumb } from '../../lib/scopeNav';
@@ -241,8 +242,40 @@ describe('the mission page order', () => {
     expect(html.indexOf('data-recent-event="e4"')).toBeLessThan(
       html.indexOf('data-recent-event="e3"'),
     );
-    expect(html).toContain('PM · report');
-    expect(html).toContain('web:admin · action');
+    expect(html).toContain('Report sent');
+    expect(html).toContain('You made a change');
+    expect(html).not.toContain('web:admin · action');
+  });
+
+  it('puts the Runs on line after the primary button', () => {
+    const html = detail('/missions/m1', '/missions/:id');
+    expect(html.indexOf('data-mission-runs-on')).toBeGreaterThan(
+      html.indexOf('data-mission-primary'),
+    );
+  });
+});
+
+describe('Stop asks first', () => {
+  it('the confirm says the stop is permanent and the id cannot be reused', () => {
+    const html = renderToStaticMarkup(
+      createElement(StopConfirm, { pending: false, onConfirm: () => {}, onCancel: () => {} }),
+    );
+    expect(html).toContain('Stopping is permanent');
+    expect(html).toContain('its id cannot be reused');
+    expect(html).toContain('data-mission-action="confirm-stop"');
+  });
+
+  it('the Stop button only opens the confirm; the stop RPC is called from the confirm alone', () => {
+    const source = readFileSync(join(HERE, '..', 'MissionDetail.tsx'), 'utf8');
+    expect(source.match(/control\.stop\.mutate/g)).toHaveLength(1);
+    const confirm = source.slice(source.indexOf('<StopConfirm'));
+    expect(confirm.indexOf('control.stop.mutate')).toBeGreaterThan(-1);
+    const stopButton = source.slice(
+      source.indexOf('data-mission-verb="stop"'),
+      source.indexOf('data-mission-verb="export"'),
+    );
+    expect(stopButton).toContain('setConfirmingStop(true)');
+    expect(stopButton).not.toContain('mutate');
   });
 });
 

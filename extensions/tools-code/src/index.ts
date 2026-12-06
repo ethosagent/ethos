@@ -1,5 +1,6 @@
 import { stripAnsiEscapes } from '@ethosagent/core';
 import {
+  AGENT_SHELL_ENV_VAR,
   deriveWorkspaceKey,
   type ExecChunk,
   type ExecOpts,
@@ -613,9 +614,10 @@ function makeCommandTool(
             cwd: cwd ?? ctx.workingDir,
             timeout: opts.timeoutMs,
             // The self-amendment CLI tripwire (`TOOL_PROCESS_ENV_VAR`, D32) —
-            // a tripwire, not a boundary. Host path only: run_code itself
+            // a tripwire, not a boundary. `AGENT_SHELL_ENV_VAR` refuses the missions CLI's
+            // owner-only verbs (`agentShellGuard`; `run-code.test.ts`). Host path only: run_code itself
             // never runs on the host.
-            env: { [TOOL_PROCESS_ENV_VAR]: '1' },
+            env: { [TOOL_PROCESS_ENV_VAR]: '1', [AGENT_SHELL_ENV_VAR]: '1' },
             // Aborting kills the whole process group (`ScopedProcessImpl`).
             signal: ctx.abortSignal,
           },

@@ -57,6 +57,16 @@ describe('charter form', () => {
     if (out.ok) expect(JSON.parse(out.yaml)).toEqual(charter);
   });
 
+  it('writes "Report to" as a plain string and reads it back', () => {
+    for (const value of ['local', 'telegram:12345']) {
+      const out = buildCharterYaml({ 'delivery.owner_channel': value });
+      expect(out.ok).toBe(true);
+      if (!out.ok) continue;
+      expect(JSON.parse(out.yaml).delivery).toEqual({ owner_channel: value });
+      expect(draftFromCharter(JSON.parse(out.yaml))['delivery.owner_channel']).toBe(value);
+    }
+  });
+
   it('a missing charter is a new one', () => {
     expect(draftFromCharter(null)).toEqual(NEW_CHARTER_DRAFT);
   });

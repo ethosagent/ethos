@@ -80,7 +80,7 @@ export const CHARTER_CONTROLS: readonly CharterControl[] = [
     'Failed deploys in 24 hours that pause it.',
   ),
   c('breaker.reverts_24h', 'Pause after reverts', 'number', 'Reverts in 24 hours that pause it.'),
-  c('delivery.owner_channel', 'Report to', 'json', 'Where it reaches you, as { platform, ... }.'),
+  c('delivery.owner_channel', 'Report to', 'text', 'local, or platform:chatId'),
 ];
 
 /** The control id each CLI verb has on the web (`data-mission-verb`), and where it lives. */

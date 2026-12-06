@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { useCharterSave, usePreflight } from '../../features/missions/api/mutations';
 import { buildCharterYaml, type CharterDraft } from '../../features/missions/charter-form';
-import { CHARTER_RELOAD_TEXT, isConflictError } from '../../features/missions/conflict';
+import {
+  CHARTER_RELOAD_TEXT,
+  isConflictError,
+  missionErrorText,
+} from '../../features/missions/conflict';
 import { CHARTER_CONTROLS, type CharterControl } from '../../features/missions/controls';
 import { widenRefusalDiff } from '../../features/missions/widen';
 import { PreflightRows } from './PreflightRows';
@@ -187,7 +191,7 @@ export function CharterEditor(props: {
           className="mission-error"
           data-mission-conflict={isConflictError(save.error)}
         >
-          {isConflictError(save.error) ? CHARTER_RELOAD_TEXT : errorText(save.error)}
+          {missionErrorText(save.error, CHARTER_RELOAD_TEXT)}
         </div>
       ) : null}
       {save.data ? (

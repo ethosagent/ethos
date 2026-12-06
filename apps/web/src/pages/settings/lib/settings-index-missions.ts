@@ -21,7 +21,7 @@ function row(key: string, label: string): SettingEntry {
 export const MISSIONS_SETTINGS_ENTRIES: readonly SettingEntry[] = [
   row('enabled', 'Missions enabled'),
   row('allowYolo', 'Let missions decide without asking'),
-  row('maxUsdPerDay', 'Daily spend, all missions (USD)'),
+  row('maxUsdPerDay', 'Daily spend, per mission (USD)'),
   row('maxConcurrent', 'Missions running at once'),
   row('maxLevel', 'Highest level a mission may have'),
 ];

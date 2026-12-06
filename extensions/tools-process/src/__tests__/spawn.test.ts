@@ -162,6 +162,20 @@ describe('spawnDetached env (F3)', () => {
     expect(readFileSync(out, 'utf8')).toBe('1');
   });
 
+  it('sets the agent-shell marker so the missions CLI refuses owner-only verbs, and a caller env cannot clear it', async () => {
+    const out = join(dataDir, 'env-agent-shell.txt');
+    const result = await spawnDetached(
+      'envagentshell',
+      `printf '%s' "$ETHOS_AGENT_SHELL" > ${JSON.stringify(out)}`,
+      dataDir,
+      { ETHOS_AGENT_SHELL: '0' },
+      dataDir,
+    );
+    spawnedPids.push(result.pid);
+    await waitFor(() => existsSync(out) && readFileSync(out, 'utf8').length > 0);
+    expect(readFileSync(out, 'utf8')).toBe('1');
+  });
+
   it('forwards an explicitly-opted env var to the spawned child', async () => {
     const out = join(dataDir, 'env-explicit.txt');
     const result = await spawnDetached(

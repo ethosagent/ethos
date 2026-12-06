@@ -439,7 +439,7 @@ describe('run_tests / lint exit-code evidence', () => {
     expect(spawn).toHaveBeenCalledWith(
       'bash',
       ['-c', 'biome check .'],
-      expect.objectContaining({ env: { ETHOS_TOOL_PROCESS: '1' } }),
+      expect.objectContaining({ env: { ETHOS_TOOL_PROCESS: '1', ETHOS_AGENT_SHELL: '1' } }),
     );
   });
 

@@ -215,11 +215,11 @@ describe('ethos missions pause / resume / stop', () => {
 });
 
 describe('ethos missions activate', () => {
-  it('starts a draft on the row sha it prints, or on the sha given', async () => {
+  it('starts a draft on the sha given', async () => {
     await seed();
     const { view } = await standalone.missions.open();
     const sha = view.getMission('habit-coach')?.charterSha256 as string;
-    const started = await run('activate', 'habit-coach');
+    const started = await run('activate', 'habit-coach', '--sha', sha);
     expect(started.lines[0]).toContain(sha);
     expect(started.data).toMatchObject({ mission: { state: 'active' }, charterSha256: sha });
 
@@ -238,9 +238,74 @@ describe('ethos missions activate', () => {
     expect((await errorOf(run('activate', 'ghost'))).code).toBe('NOT_FOUND');
     expect((await errorOf(run('activate'))).code).toBe('INVALID_INPUT');
   });
+
+  it('without --sha it prints the charter summary and the sha, starts nothing, and is a typed error', async () => {
+    await seed();
+    const sha = (await standalone.missions.open()).view.getMission('habit-coach')
+      ?.charterSha256 as string;
+    const err = await errorOf(run('activate', 'habit-coach'));
+    expect(err.code).toBe('INVALID_INPUT');
+    expect(err.cause).toContain('Habit Coach');
+    expect(err.cause).toContain('Personality: engineer');
+    expect(err.cause).toContain('Plans only. Nothing is shipped.');
+    expect(err.cause).toContain('Asks you');
+    expect(err.cause).toContain(`Sha: ${sha}`);
+    expect(err.action).toContain(`activate habit-coach --sha ${sha}`);
+    expect((await standalone.missions.open()).view.getMission('habit-coach')?.state).toBe('draft');
+  });
+
+  it('show prints the sha activate asks for', async () => {
+    await seed();
+    const sha = (await standalone.missions.open()).view.getMission('habit-coach')
+      ?.charterSha256 as string;
+    expect((await run('show', 'habit-coach')).lines).toContain(`Sha: ${sha}`);
+  });
 });
 
 describe('ethos missions from an agent shell (ETHOS_AGENT_SHELL=1)', () => {
+  it.each([['ETHOS_AGENT_SHELL'], ['ETHOS_TOOL_PROCESS']])(
+    '%s=1 alone refuses activate and resume',
+    async (variable) => {
+      await seed();
+      const sha = (await standalone.missions.open()).view.getMission('habit-coach')
+        ?.charterSha256 as string;
+      const asVariable = (...args: string[]) =>
+        runMissionsCommand(args, {
+          missions: standalone.missions,
+          storage,
+          dataDir,
+          env,
+          shellEnv: { [variable]: '1' },
+        });
+      const err = await errorOf(asVariable('activate', 'habit-coach', '--sha', sha));
+      expect(err.code).toBe('FORBIDDEN');
+      expect(err.cause).toContain(`${variable}=1`);
+      expect((await standalone.missions.open()).view.getMission('habit-coach')?.state).toBe(
+        'draft',
+      );
+      expect((await errorOf(asVariable('resume', 'habit-coach'))).code).toBe('FORBIDDEN');
+    },
+  );
+
+  it('records a pause from an agent shell with agent_shell: true, and not from the owner', async () => {
+    await seed();
+    await activate();
+    await runAgent('pause', 'habit-coach');
+    const { view } = await standalone.missions.open();
+    const paused = view
+      .listEvents('habit-coach', { limit: 20 })
+      .filter((e) => e.actor === 'cli' && e.payloadJson.includes('"owner_paused"'));
+    expect(paused.length).toBeGreaterThan(0);
+    expect(paused.some((e) => e.payloadJson.includes('"context":{"agent_shell":true}'))).toBe(true);
+
+    await run('resume', 'habit-coach');
+    await run('pause', 'habit-coach');
+    const latest = (await standalone.missions.open()).view
+      .listEvents('habit-coach', { limit: 1 })
+      .at(-1);
+    expect(latest?.payloadJson).not.toContain('agent_shell');
+  });
+
   it('refuses activate and resume as owner_terminal_required and changes nothing', async () => {
     await seed();
     const activateErr = await errorOf(runAgent('activate', 'habit-coach'));

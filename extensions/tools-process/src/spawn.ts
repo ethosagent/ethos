@@ -19,6 +19,7 @@ import {
 import { join } from 'node:path';
 import { minimalHostEnv } from '@ethosagent/core';
 import {
+  AGENT_SHELL_ENV_VAR,
   type ExecSession,
   type ExecutionBackend,
   type PersonalityConfig,
@@ -124,10 +125,12 @@ export async function spawnDetached(
     cwd,
     // F3 — minimal explicit env: forward only the passthrough allowlist plus the
     // caller's explicit vars, never the host's full secret-bearing process.env.
-    // The self-amendment CLI tripwire (`TOOL_PROCESS_ENV_VAR`, D32) is set
+    // The self-amendment CLI tripwire (`TOOL_PROCESS_ENV_VAR`, D32) and the
+    // agent-shell marker (`AGENT_SHELL_ENV_VAR`, read by `agentShellGuard` in
+    // `apps/ethos/src/commands/missions.ts`; pinned by `spawn.test.ts`) are set
     // last, so a caller's explicit env cannot clear it — `env -u` inside the
     // command still can: a tripwire, not a boundary.
-    env: { ...minimalHostEnv(env), [TOOL_PROCESS_ENV_VAR]: '1' },
+    env: { ...minimalHostEnv(env), [TOOL_PROCESS_ENV_VAR]: '1', [AGENT_SHELL_ENV_VAR]: '1' },
     stdio: ['ignore', outFd, errFd],
   });
 

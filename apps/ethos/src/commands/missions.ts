@@ -5,6 +5,7 @@ import {
   EthosError,
   type Mission,
   type Storage,
+  TOOL_PROCESS_ENV_VAR,
 } from '@ethosagent/types';
 import {
   createMissionEnvironment,
@@ -28,7 +29,7 @@ import {
 import { splitJson, writeJson } from '../json-output';
 import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiring';
 
-// ethos missions list | show <id> | activate <id> [--sha <sha>] | pause <id> [--reason <text>]
+// ethos missions list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>]
 //               | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id>
 //               | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>
 //
@@ -40,8 +41,10 @@ import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiri
 // `preflight` saves nothing and ticks nothing, and exits 1 when any check fails.
 // Agent shell guard: `activate`, `resume` and a `settings` change that widens refuse with
 // FORBIDDEN `owner_terminal_required` when `ETHOS_AGENT_SHELL=1` is in the environment
-// (`agentShellGuard`; `missions-cli.test.ts` "agent shell"). `tools-terminal` sets it on every
-// command it runs (`extensions/tools-terminal/src/index.ts`, `tools-terminal.test.ts`). There is no
+// (`agentShellGuard`; `missions-cli.test.ts` "agent shell"), or when `ETHOS_TOOL_PROCESS=1` is.
+// `tools-terminal` sets both on every command it runs (`extensions/tools-terminal/src/index.ts`,
+// `tools-terminal.test.ts`); `tools-process` (`spawn.ts`, `spawn.test.ts`) and `tools-code`
+// (`index.ts`, `run-code.test.ts`) set both too. There is no
 // CLI charter save verb; one added here must call `agentShellGuard` first.
 // LIMITATION: a tripwire, not a boundary. A shell that runs `env -u ETHOS_AGENT_SHELL ethos missions
 // activate ...` bypasses it, and so does a process the sandbox does not start through
@@ -50,7 +53,7 @@ import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiri
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | activate <id> [--sha <sha>] | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id> | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
+  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id> | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -74,15 +77,24 @@ export interface MissionsCommandDeps {
 /** What `trace` prints when `--limit` is absent: the newest 200 events, oldest first. */
 export const DEFAULT_TRACE_LIMIT = 200;
 
+/** The env var that marks this process as started from an agent's shell, or null. */
+function agentShellMarker(deps: Pick<MissionsCommandDeps, 'shellEnv'>): string | null {
+  if (deps.shellEnv?.[AGENT_SHELL_ENV_VAR] === '1') return AGENT_SHELL_ENV_VAR;
+  if (deps.shellEnv?.[TOOL_PROCESS_ENV_VAR] === '1') return TOOL_PROCESS_ENV_VAR;
+  return null;
+}
+
 /**
  * Refuses an owner-only write when the process was started from an agent's shell
- * (`ETHOS_AGENT_SHELL=1`, set by `tools-terminal`). The error code is `owner_terminal_required`.
+ * (`ETHOS_AGENT_SHELL=1`, set by `tools-terminal`, `tools-process` `spawnDetached` and
+ * `tools-code` `run_tests`/`run_lint`; or the older `ETHOS_TOOL_PROCESS=1` marker). The error code is `owner_terminal_required`.
  */
 export function agentShellGuard(deps: Pick<MissionsCommandDeps, 'shellEnv'>, what: string): void {
-  if (deps.shellEnv?.[AGENT_SHELL_ENV_VAR] !== '1') return;
+  const marker = agentShellMarker(deps);
+  if (marker === null) return;
   throw new EthosError({
     code: 'FORBIDDEN',
-    cause: `owner_terminal_required: ${what} is for the owner, and this command was started from an agent's shell (${AGENT_SHELL_ENV_VAR}=1)`,
+    cause: `owner_terminal_required: ${what} is for the owner, and this command was started from an agent's shell (${marker}=1)`,
     action: 'Run it yourself in your own terminal, or use the web admin session.',
     details: { reason: 'owner_terminal_required' },
   });
@@ -227,7 +239,15 @@ async function change(
   if (view.getMission(id) === null) throw notFound(id);
   let moved: Mission | null;
   try {
-    moved = await deps.missions.transition(id, change, 'cli');
+    // A pause, stop or narrowing from an agent's shell is allowed but marked in the event
+    // (`agent_shell: true`) so the trail shows it was not typed by the owner; pinned by
+    // `missions-cli.test.ts` "agent shell".
+    moved = await deps.missions.transition(
+      id,
+      change,
+      'cli',
+      agentShellMarker(deps) === null ? undefined : { agent_shell: true },
+    );
   } catch (err) {
     return refusal(err);
   }
@@ -328,6 +348,7 @@ export async function runMissionsCommand(
       if (m.state === 'paused') lines.push(`Paused: ${m.pausedReason ?? m.pausedReasonCode ?? ''}`);
       if (m.stopReason) lines.push(`Stopped: ${m.stopReason}`);
       lines.push(`Ideas: ${ideas.length} (${proposed} waiting for review)`);
+      lines.push(`Sha: ${m.charterSha256}`);
       lines.push(`Runs on: ${runsOn.line}`);
       return {
         lines,
@@ -352,8 +373,28 @@ export async function runMissionsCommand(
       const { view } = await deps.missions.open();
       const m = view.getMission(missionId);
       if (m === null) throw notFound(missionId);
-      // Without --sha the row's own sha is used and printed, so the owner sees which charter started.
-      const sha = optionOf(rest, '--sha') ?? m.charterSha256;
+      const sha = optionOf(rest, '--sha');
+      if (sha === undefined) {
+        // Starting means starting the charter the owner read: print it, then ask for its sha back.
+        const file = await readMissionCharterFile(deps.storage, deps.dataDir, m.id);
+        const grants = Object.entries(file?.charter?.grant ?? {})
+          .filter(([, v]) => v !== undefined && v !== null && JSON.stringify(v) !== '[]')
+          .filter(([, v]) => JSON.stringify(v) !== '{}')
+          .map(([k]) => k);
+        throw new EthosError({
+          code: 'INVALID_INPUT',
+          cause: [
+            `activate needs --sha: starting "${m.title}" means starting the charter you read.`,
+            `Personality: ${m.personalityId}`,
+            `Allowed: ${LEVEL_LABELS[m.level].label}. ${LEVEL_LABELS[m.level].means}`,
+            `Decides: ${MODE_LABELS[m.mode].label}. ${MODE_LABELS[m.mode].means}`,
+            `Access it is given: ${grants.length ? grants.join(', ') : 'none'}`,
+            `Sha: ${m.charterSha256}`,
+          ].join('\n'),
+          action: `Read it with "ethos missions show ${m.id}", then run "ethos missions activate ${m.id} --sha ${m.charterSha256}".`,
+          details: { reason: 'sha_required', charterSha256: m.charterSha256 },
+        });
+      }
       const out = await change(
         deps,
         missionId,
