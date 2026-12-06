@@ -62,6 +62,7 @@ describe('Tell: paused, stopped and ended missions', () => {
   it('a tampered charter names no channel: nothing is sent for the paused mission', async () => {
     const s = await reporterSetup();
     s.shipped('Opened PR 1');
+    s.at(0, '09:00'); // after the mission row, so the pause counts as a move
     s.machine.transition(
       'm1',
       { state: 'paused', pausedReason: { code: 'owner_paused', message: 'pausing' } },
@@ -76,6 +77,10 @@ describe('Tell: paused, stopped and ended missions', () => {
     await s.runner({ reporter: s.reporter }).tick();
     expect(s.turns).toHaveLength(0);
     expect(s.sent).toEqual([]);
+    // The report it owes is not silently stranded: the runner reports a typed reason.
+    expect(s.errors.map((e) => (e instanceof Error ? e.message : ''))).toEqual([
+      expect.stringContaining('report_charter_unavailable: m1 (paused)'),
+    ]);
   });
 });
 

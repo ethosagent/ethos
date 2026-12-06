@@ -40,8 +40,8 @@ describe('Tell: report retries', () => {
     ]);
     expect(s.turns[2]?.text).toContain('Opened PR 1');
     expect(s.turns[2]?.text).not.toContain('Opened PR 2');
-    // A body composed resets the count.
-    expect(row?.attempts).toBe(0);
+    // A body composed resets the count to the send's own first (claimed) attempt.
+    expect(row?.attempts).toBe(1);
   });
 
   it(`${MAX_REPORT_ATTEMPTS} failed turns settle the row failed; no more turns, and the next day reports`, async () => {
@@ -136,14 +136,19 @@ describe('Tell: report retries', () => {
     s.at(0, '08:31');
     const job = await s.reporter.plan(s.row(), s.charter);
     if (job === null) throw new Error('expected a job');
-    // The lock is free for the body settle, busy for the outcome settle.
+    // The lock is free for the body settle and the pre-send check, busy for the outcome settle.
     let calls = 0;
     await s.reporter.run(job, {
-      lock: async (fn) => (++calls === 1 ? { held: true, value: fn() } : { held: false }),
+      lock: async (fn) => (++calls <= 2 ? { held: true, value: fn() } : { held: false }),
     });
     expect(s.sent).toHaveLength(1);
     expect(s.reports().map((r) => r.state)).toEqual(['composed']);
-    s.at(0, '08:40');
+    // The lease still holds the row: the next tick does not re-send it.
+    s.at(0, '08:32');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    expect(s.sent).toHaveLength(1);
+    // Past the lease it may be sent again.
+    s.at(0, '08:50');
     await s.reporter.maybeReport(s.row(), s.charter);
     expect(s.sent).toHaveLength(2);
     expect(s.reports().map((r) => r.state)).toEqual(['sent']);

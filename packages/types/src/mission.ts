@@ -325,8 +325,16 @@ export interface MissionReport {
   bodyMd: string | null;
   deliveryRef: string | null;
   state: MissionReportState;
-  /** Failed turn or send attempts since the row last made progress (body composed resets it). */
+  /**
+   * Turn or send attempts counted since the row last made progress. Counted when a turn or send is
+   * CLAIMED (`MissionStore.claimReport`), not when it fails, so a settle that never lands (lock
+   * busy, crash) still spends one of `MAX_REPORT_ATTEMPTS`.
+   */
   attempts: number;
+  /** ISO end of the live claim on this row, or null: `claimReport` skips a row whose lease has not passed. */
+  claimedUntil: string | null;
+  /** Who holds the claim: a settle or a send must present it (`MissionReportSettle.claimToken`). */
+  claimToken: string | null;
   createdAt: string;
   sentAt: string | null;
 }
@@ -402,8 +410,26 @@ export interface MissionReportSettle {
   bodyMd?: string;
   deliveryRef?: string;
   sentAt?: string;
-  /** Replaces the row's failed-attempt count. */
+  /** Replaces the row's attempt count. */
   attempts?: number;
+  /** Compare-and-set on the row's `claimToken`: a row claimed by someone else is left unchanged. */
+  claimToken?: string;
+  /**
+   * Keeps the claim and moves its lease end here (a turn that stored its body goes on to the send).
+   * Absent, the settle clears the claim.
+   */
+  renewUntil?: string;
+}
+
+/** What `MissionStore.claimReport` takes. */
+export interface MissionReportClaim {
+  token: string;
+  /** ISO now: a lease that ends at or before it is no longer live. */
+  now: string;
+  /** ISO end of the new lease. */
+  until: string;
+  /** True for a new claim (adds 1 to `attempts`); false when the holder renews its own lease. */
+  countAttempt: boolean;
 }
 
 /**
@@ -499,10 +525,17 @@ export interface MissionStore {
   listReports(missionId: string, kind?: MissionReportKind): MissionReport[];
   /**
    * Moves a `composed` report to its outcome, and may attach its body and delivery. A report that
-   * is not `composed` (sent, owed, skipped) is final: this returns null and changes nothing.
+   * is not `composed` (sent, owed, skipped) is final, and so is a `composed` one whose `claimToken`
+   * differs from `patch.claimToken`: this returns null and changes nothing.
    * Only `MissionReporter` calls it (`reporter.test.ts`, "single owner: reports").
    */
   settleReport(id: string, patch: MissionReportSettle): MissionReport | null;
+  /**
+   * One compare-and-set statement: claims a `composed` report whose lease is absent or past (or is
+   * already `token`'s own) and returns it; `null` when the row is not `composed` or another claim is
+   * live. Two handles on one file cannot both win. Pinned by `extensions/mission-store/src/__tests__/report-claim.test.ts`.
+   */
+  claimReport(id: string, claim: MissionReportClaim): MissionReport | null;
 
   /**
    * Runs `fn` in ONE write transaction (`BEGIN IMMEDIATE`), so a read, the events and the update

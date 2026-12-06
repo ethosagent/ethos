@@ -34,7 +34,8 @@ export interface MissionRunnerDeps {
    * `flushReports`. Absent means no reports. `load` on `charters` lets a paused, stopped or ended
    * mission still report; without it only active missions do.
    */
-  reporter?: Pick<MissionReporter, 'plan' | 'run'>;
+  reporter?: Pick<MissionReporter, 'plan' | 'run'> &
+    Partial<Pick<MissionReporter, 'owesFinalReport'>>;
   /** Where a mission's failure in a tick is reported; the other missions still run. Should not throw; if it does, the tick counts it in `onErrorFailures` and goes on. */
   onError: (missionId: string, err: unknown) => void;
 }
@@ -60,6 +61,9 @@ type Settled = { outcome: TickOutcome; code?: string };
 export const MAX_STALE_TICKS = 5;
 
 export const MISSIONS_DISABLED = 'missions_disabled';
+
+/** Error code (message prefix) for a paused, stopped or ended mission that owes a report but whose charter cannot be read. */
+export const REPORT_CHARTER_UNAVAILABLE = 'report_charter_unavailable';
 
 /**
  * The mission tick. It owns no state: every state, level and mode change goes through
@@ -155,13 +159,16 @@ export class MissionRunner {
 
   /**
    * Runs the report jobs the last ticks planned: the LLM turn with `signal` and no lock, then each
-   * store write under `lock` (`MissionReporter.run`). Failures are reported, never thrown.
+   * store write under `lock` (`MissionReporter.run`). Failures are reported, never thrown. Once
+   * `signal` aborts, no further job starts (`mission-report-dispose.test.ts`); the unrun jobs' claims
+   * expire on their own lease (`MissionReporter`, "Limitations").
    */
   async flushReports(ctx: { signal?: AbortSignal; lock?: ReportLock } = {}): Promise<void> {
     const { reporter } = this.#deps;
     const jobs = this.#jobs.splice(0);
     if (reporter === undefined) return;
     for (const job of jobs) {
+      if (ctx.signal?.aborted) break;
       try {
         await reporter.run(job, ctx);
       } catch (err) {
@@ -210,8 +217,16 @@ export class MissionRunner {
         try {
           const mission = store.getMission(listed.id);
           if (mission === null || mission.state === 'active' || mission.state === 'draft') continue;
+          // Cheap store check first: a mission that owes nothing is not loaded from disk each tick.
+          if (reporter.owesFinalReport?.(mission) === false) continue;
           const charter = await charters.load(mission.id);
           if (charter !== null) await this.#tell(mission, charter);
+          else {
+            this.#report(
+              mission.id,
+              new Error(`${REPORT_CHARTER_UNAVAILABLE}: ${mission.id} (${mission.state})`),
+            );
+          }
         } catch (err) {
           this.#report(listed.id, err);
         }

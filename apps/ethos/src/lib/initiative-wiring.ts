@@ -276,7 +276,10 @@ export function bindInitiativeHostFor(
     setDigestNotify: setInitiativeDigestNotify,
   });
   // The mission reporter sends through the same gateway sender (plan missions Task 1.8).
-  setMissionReportNotify(createDigestNotify(gateway));
+  // The gateway sender takes no abort signal (its third argument is a digest): drop ours, so it is
+  // never read as one. `MissionReporter` stops waiting on the signal itself (`reporter-claim.test.ts`, "dispose with a hung notify returns").
+  const sendReport = createDigestNotify(gateway);
+  setMissionReportNotify((target, text) => sendReport(target, text));
   wire(adapters);
   return wire;
 }

@@ -6,6 +6,8 @@ import { EthosError } from '@ethosagent/types';
 import {
   createSessionStore,
   EVAL_CANARY_LINE,
+  isMissionSessionKey,
+  MISSION_SESSION_REFUSAL,
   parseEvalTaskDocument,
   redactPii,
   redactString,
@@ -104,6 +106,15 @@ export async function draftEvalFromSession(
       code: 'FILE_NOT_FOUND',
       cause: `Session not found: ${opts.sessionId}`,
       action: 'Check the session ID with `ethos sessions list`.',
+    });
+  }
+
+  // Before `turnWasShared`, which is also true for a mission key: say what the session is.
+  if (isMissionSessionKey(session.key)) {
+    throw new EthosError({
+      code: 'INVALID_INPUT',
+      cause: MISSION_SESSION_REFUSAL,
+      action: 'Pick a conversation session, not a mission report turn.',
     });
   }
 

@@ -39,6 +39,7 @@ export function createMissionStoreView(store: MissionStore): MissionStoreNoUpdat
     insertReport: (i) => store.insertReport(i),
     listReports: (m, k) => store.listReports(m, k),
     settleReport: (id, p) => store.settleReport(id, p),
+    claimReport: (id, c) => store.claimReport(id, c),
   };
 }
 

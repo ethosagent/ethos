@@ -204,11 +204,9 @@ describe('settleReport', () => {
       deliveryRef: 'local',
       sentAt: '2027-01-01T00:00:00.000Z',
     });
-    // Final: a second settle changes nothing and returns the row as it is.
-    expect(store.settleReport('rp1', { state: 'owed', bodyMd: 'Other' })).toMatchObject({
-      state: 'sent',
-      bodyMd: 'Hello',
-    });
+    // Final: a second settle changes nothing and returns null (no CAS win, no event for the caller).
+    expect(store.settleReport('rp1', { state: 'owed', bodyMd: 'Other' })).toBeNull();
+    expect(store.listReports('m1')[0]).toMatchObject({ state: 'sent', bodyMd: 'Hello' });
     expect(store.settleReport('nope', { state: 'sent' })).toBeNull();
     store.close();
   });

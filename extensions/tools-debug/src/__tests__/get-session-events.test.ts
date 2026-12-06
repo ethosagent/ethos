@@ -2,7 +2,7 @@
 // shared room's session (stamped shared, or a pre-upgrade group lane key)
 // unless it is the caller's own session.
 
-import { InMemorySessionStore } from '@ethosagent/core';
+import { InMemorySessionStore, MISSION_SESSION_REFUSAL } from '@ethosagent/core';
 import type { ToolContext } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { buildGetSessionEvents } from '../index';
@@ -66,6 +66,16 @@ describe('get_session_events — shared sessions', () => {
       code: 'not_available',
       error: 'That session is incognito; its messages are only readable from inside it.',
     });
+  });
+
+  it('refuses a mission report session with its own wording, not the shared-room one', async () => {
+    const { store, id } = await storeWith('mission:m1:report:r1:a1');
+    const res = await buildGetSessionEvents({ sessionStore: store }).execute(
+      { sessionId: id },
+      callerCtx('dream-session'),
+    );
+    expect(res).toMatchObject({ ok: false, code: 'not_available', error: MISSION_SESSION_REFUSAL });
+    if (!res.ok) expect(res.error).not.toContain('shared room');
   });
 
   it("reads the caller's own incognito session from inside it", async () => {

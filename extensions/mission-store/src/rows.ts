@@ -154,6 +154,8 @@ export const REPORT_COLS = alias({
   delivery_ref: 'deliveryRef',
   state: 'state',
   attempts: 'attempts',
+  claimed_until: 'claimedUntil',
+  claim_token: 'claimToken',
   created_at: 'createdAt',
   sent_at: 'sentAt',
 });

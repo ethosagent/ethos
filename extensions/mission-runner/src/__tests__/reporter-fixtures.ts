@@ -36,6 +36,7 @@ export interface ReporterSetupOptions {
   ownerDm?: (platform: string, chatId: string) => boolean;
   defaultReportTime?: (missionId: string) => Promise<string | undefined>;
   turnTimeoutMs?: number;
+  notifyTimeoutMs?: number;
 }
 
 /** The whole Tell stack over a real in-memory store whose clock the test moves. */
@@ -125,6 +126,7 @@ export async function reporterSetup(opts: ReporterSetupOptions = {}) {
     ...(opts.ownerDm ? { ownerDm: opts.ownerDm } : {}),
     ...(opts.defaultReportTime ? { defaultReportTime: opts.defaultReportTime } : {}),
     ...(opts.turnTimeoutMs !== undefined ? { turnTimeoutMs: opts.turnTimeoutMs } : {}),
+    ...(opts.notifyTimeoutMs !== undefined ? { notifyTimeoutMs: opts.notifyTimeoutMs } : {}),
   });
   const charter = {
     cadence: doc.cadence as { report?: string; timezone?: string } | undefined,

@@ -12,6 +12,7 @@ import type {
   MissionEvent,
   MissionEventKind,
   MissionReport,
+  MissionReportClaim,
   MissionReportKind,
   MissionReportSettle,
   MissionReservation,
@@ -644,24 +645,49 @@ export class SQLiteMissionStore implements MissionStore {
   }
 
   settleReport(id: string, patch: MissionReportSettle): MissionReport | null {
-    this.write(() =>
-      this.db
-        .prepare(
-          `UPDATE reports SET state = ?, body_md = COALESCE(?, body_md),
-             delivery_ref = COALESCE(?, delivery_ref), sent_at = COALESCE(?, sent_at),
-             attempts = COALESCE(?, attempts)
-           WHERE id = ? AND state = 'composed'`,
-        )
-        .run(
-          patch.state,
-          patch.bodyMd ?? null,
-          patch.deliveryRef ?? null,
-          patch.sentAt ?? null,
-          patch.attempts ?? null,
-          id,
-        ),
+    const changed = this.write(
+      () =>
+        this.db
+          .prepare(
+            `UPDATE reports SET state = ?, body_md = COALESCE(?, body_md),
+               delivery_ref = COALESCE(?, delivery_ref), sent_at = COALESCE(?, sent_at),
+               attempts = COALESCE(?, attempts),
+               claim_token = CASE WHEN ? IS NULL THEN NULL ELSE claim_token END, claimed_until = ?
+             WHERE id = ? AND state = 'composed' AND (? IS NULL OR claim_token = ?)`,
+          )
+          .run(
+            patch.state,
+            patch.bodyMd ?? null,
+            patch.deliveryRef ?? null,
+            patch.sentAt ?? null,
+            patch.attempts ?? null,
+            patch.renewUntil ?? null,
+            patch.renewUntil ?? null,
+            id,
+            patch.claimToken ?? null,
+            patch.claimToken ?? null,
+          ).changes,
     );
-    return this.selectOne<MissionReport>(REPORT_COLS, 'reports', 'id = ?', [id]);
+    return changed === 0
+      ? null
+      : this.selectOne<MissionReport>(REPORT_COLS, 'reports', 'id = ?', [id]);
+  }
+
+  claimReport(id: string, claim: MissionReportClaim): MissionReport | null {
+    const changed = this.write(
+      () =>
+        this.db
+          .prepare(
+            `UPDATE reports SET claim_token = ?, claimed_until = ?, attempts = attempts + ?
+             WHERE id = ? AND state = 'composed'
+               AND (claimed_until IS NULL OR claimed_until <= ? OR claim_token = ?)`,
+          )
+          .run(claim.token, claim.until, claim.countAttempt ? 1 : 0, id, claim.now, claim.token)
+          .changes,
+    );
+    return changed === 0
+      ? null
+      : this.selectOne<MissionReport>(REPORT_COLS, 'reports', 'id = ?', [id]);
   }
 
   listReports(missionId: string, kind?: MissionReportKind): MissionReport[] {

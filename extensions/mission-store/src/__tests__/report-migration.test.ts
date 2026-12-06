@@ -28,10 +28,18 @@ describe('reports v2 migration', () => {
     const store = new SQLiteMissionStore(path);
     store.insertMission(newMission());
     expect(store.listReports('m1')).toMatchObject([{ id: 'r1', state: 'composed', attempts: 0 }]);
+    // The rebuilt table carries the claim lease columns.
+    expect(
+      store.claimReport('r1', { token: 't', now: 'a', until: 'b', countAttempt: true }),
+    ).toMatchObject({
+      claimToken: 't',
+      attempts: 1,
+    });
     const settled = store.settleReport('r1', { state: 'failed', attempts: 3 });
     expect(settled).toMatchObject({ state: 'failed', attempts: 3 });
     // A final row never changes again.
-    expect(store.settleReport('r1', { state: 'sent' })).toMatchObject({ state: 'failed' });
+    expect(store.settleReport('r1', { state: 'sent' })).toBeNull();
+    expect(store.listReports('m1')[0]).toMatchObject({ state: 'failed' });
     store.close();
   });
 });

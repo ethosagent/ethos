@@ -191,6 +191,15 @@ export function isMissionSessionKey(key: string): boolean {
 }
 
 /**
+ * What a reader says when it refuses a mission session (`isMissionSessionKey`): the turn is a runner-written
+ * report, not a conversation, so "shared room" would be wrong. Pinned by
+ * `extensions/tools-debug/src/__tests__/get-session-events.test.ts` and
+ * `apps/ethos/src/commands/__tests__/eval-draft.test.ts`.
+ */
+export const MISSION_SESSION_REFUSAL =
+  'That session is a mission report turn written by the mission runner, not a conversation; it is not readable as one.';
+
+/**
  * True when a post-turn process must treat this session's conversation as NOT
  * the owner's: it is shared (`isSharedSession`), or a turn in it ran with
  * personality memory withheld (the D8 marker,
