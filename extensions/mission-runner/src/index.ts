@@ -37,12 +37,20 @@ export {
   type TickResult,
 } from './runner';
 export {
+  type ApplyCharterInput,
+  type CharterColumns,
+  createMissionStateMachine,
+  MAX_REASON_CHARS,
   type MissionChange,
+  type MissionCharterPort,
   MissionStateMachine,
   type MissionStateMachineDeps,
+  PAUSE_CODES,
   type PauseReason,
+  STOP_CODES,
   type StopReason,
 } from './state-machine';
+export { createMissionStoreView } from './store-view';
 export {
   type AppendEventInput,
   type AuditLineage,

@@ -1,7 +1,7 @@
 import type { BacklogItem, Constitution } from '@ethosagent/types';
 import type { MissionGoalPort } from '../act/bridge';
 import { MissionRunner } from '../runner';
-import { charterDoc, makeService, OPEN_CONSTITUTION, OWNER, yamlOf } from './fixtures';
+import { activation, charterDoc, makeService, OPEN_CONSTITUTION, OWNER, yamlOf } from './fixtures';
 
 export const l0Yaml = (id = 'm1') => yamlOf(charterDoc({ id, level: 0 }));
 
@@ -40,7 +40,7 @@ export function runnerSetup() {
     async activate(yaml: string, id: string) {
       const r = await made.service.save({ yaml, actor: OWNER });
       if (!r.ok) throw new Error(r.message);
-      made.machine.transition(id, { state: 'active' }, OWNER.id);
+      made.machine.transition(id, activation(made, id), OWNER.id);
     },
     addAdopted(missionId: string, id: string, title: string): BacklogItem {
       const item: BacklogItem = {

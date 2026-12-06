@@ -14,6 +14,9 @@ import type { MissionAudit } from './tell/audit';
 
 type MachineStore = Pick<MissionStore, 'getMission' | 'updateMission'>;
 
+/** Longest pause or stop message kept; a longer one is cut (the code carries the meaning). */
+export const MAX_REASON_CHARS = 500;
+
 export interface MissionStateMachineDeps {
   store: MachineStore;
   /** The single writer of events; the machine never appends to the store itself. */
@@ -36,6 +39,11 @@ export interface StopReason {
  */
 export interface MissionChange {
   state?: MissionState;
+  /**
+   * Required (and must equal the row's `charterSha256`) for `draft` to `active`: the owner activates
+   * the charter they reviewed, not whatever a later save left in the row. Else `charter_conflict`.
+   */
+  expectedCharterSha256?: string;
   level?: MissionLevel;
   mode?: MissionMode;
   pausedReason?: PauseReason | null;
@@ -53,10 +61,25 @@ export interface CharterColumns {
 export interface ApplyCharterInput {
   actor: MissionActor;
   columns: CharterColumns;
+  /**
+   * Compare-and-set: the `charterSha256` the save read from the row. A different current value
+   * refuses with `charter_conflict` and the store update itself is guarded by it.
+   */
+  expectedRowSha: string;
+  /** SHA-256 of the canonical grant JSON before and after; carried on the `grant_changed` event. */
+  grantHashes?: { from: string; to: string };
   level: MissionLevel;
   mode: MissionMode;
   /** Move a `paused` mission back to `active` in the same update (the charter save resolved the pause). */
   resume?: boolean;
+}
+
+/**
+ * The write capability only `MissionCharterService` receives (`createMissionStateMachine`). The
+ * exported class has no `applyCharter`, so a holder of the machine cannot write charter columns.
+ */
+export interface MissionCharterPort {
+  applyCharter(missionId: string, input: ApplyCharterInput): Mission;
 }
 
 const TERMINAL: readonly MissionState[] = ['stopped', 'ended'];
@@ -71,24 +94,26 @@ const MOVES: Record<MissionState, readonly MissionState[]> = {
   ended: [],
 };
 
+const conflict = (why: string): Error => new Error(`charter_conflict: ${why}`);
+let portOf: ((machine: MissionStateMachine) => MissionCharterPort) | undefined;
 const illegal = (why: string): Error => new Error(`illegal_transition: ${why}`);
 const ownerRequired = (why: string): Error => new Error(`owner_required: ${why}`);
 
 /**
- * Pause codes from strongest to weakest. A code may only be replaced by a stronger or equal one
- * unless the actor could resume the current code (`mayLeave`). Typed `Record`, so a new
- * `MissionPauseCode` fails to compile until it is ranked. Also the runtime set of valid codes.
+ * The valid pause and stop codes. Typed `Record`s, so a new `MissionPauseCode` or `MissionStopCode`
+ * fails to compile until it is listed; they are also the run-time sets (`validateChange`) and
+ * `real-store.test.ts` pins them equal to the CHECK lists in the mission-store schema.
  */
-const PAUSE_STRENGTH: Record<MissionPauseCode, number> = {
-  owner_paused: 4,
-  reassign_pending: 3,
-  charter_changed_outside_service: 2,
-  charter_row_mismatch: 2,
-  charter_invalid: 2,
-  yolo_not_allowed: 2,
-  missions_disabled: 1,
+export const PAUSE_CODES: Record<MissionPauseCode, true> = {
+  owner_paused: true,
+  reassign_pending: true,
+  charter_changed_outside_service: true,
+  charter_row_mismatch: true,
+  charter_invalid: true,
+  yolo_not_allowed: true,
+  missions_disabled: true,
 };
-const STOP_CODES: Record<MissionStopCode, true> = {
+export const STOP_CODES: Record<MissionStopCode, true> = {
   owner_stopped: true,
   stop_condition: true,
   system_stopped: true,
@@ -104,7 +129,41 @@ function mayLeave(code: MissionPauseCode | null, actor: MissionActor): boolean {
   return code === 'missions_disabled' && actor === 'system';
 }
 
-function validateChange(change: MissionChange, extra: Record<string, unknown>): void {
+type Reason<C> = { code: C; message: string };
+
+/** A reason with a valid code and a string message cut to `MAX_REASON_CHARS`; throws before any event. */
+function checkReason<C extends string>(
+  reason: Reason<C> | null | undefined,
+  codes: Record<C, true>,
+  what: 'pause' | 'stop',
+): Reason<C> | null | undefined {
+  if (reason === null || reason === undefined) return reason;
+  if (typeof reason !== 'object') throw new Error(`invalid_reason_code: ${what} reason`);
+  if (typeof reason.code !== 'string' || !Object.hasOwn(codes, reason.code)) {
+    throw new Error(`invalid_reason_code: ${what} code "${String(reason.code)}"`);
+  }
+  if (typeof reason.message !== 'string') {
+    throw new Error(`invalid_reason_message: ${what} message must be a string`);
+  }
+  return { code: reason.code, message: reason.message.slice(0, MAX_REASON_CHARS) };
+}
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+
+/**
+ * Every type and range check, BEFORE any event is appended (Q1, Q11): a bad value throws and writes
+ * nothing. Returns the change with reasons normalised.
+ */
+function validateChange(
+  change: MissionChange,
+  extra: Record<string, unknown>,
+  actor: MissionActor,
+  input?: ApplyCharterInput,
+): MissionChange {
+  if (typeof actor !== 'string') throw new Error('invalid_actor: actor must be a string');
+  if (change.state !== undefined && !Object.hasOwn(MOVES, change.state)) {
+    throw new Error(`invalid_state: ${String(change.state)}`);
+  }
   if (
     change.level !== undefined &&
     !(Number.isInteger(change.level) && change.level >= 0 && change.level <= 4)
@@ -114,51 +173,86 @@ function validateChange(change: MissionChange, extra: Record<string, unknown>): 
   if (change.mode !== undefined && change.mode !== 'standard' && change.mode !== 'yolo') {
     throw new Error(`invalid_mode: ${String(change.mode)}`);
   }
-  const pause = change.pausedReason;
-  if (pause && !Object.hasOwn(PAUSE_STRENGTH, pause.code)) {
-    throw new Error(`invalid_reason_code: pause code "${String(pause.code)}"`);
+  if (
+    change.expectedCharterSha256 !== undefined &&
+    typeof change.expectedCharterSha256 !== 'string'
+  ) {
+    throw new Error('invalid_column: expectedCharterSha256 must be a string');
   }
-  const stop = change.stopReason;
-  if (stop && !Object.hasOwn(STOP_CODES, stop.code)) {
-    throw new Error(`invalid_reason_code: stop code "${String(stop.code)}"`);
+  const pausedReason = checkReason(change.pausedReason, PAUSE_CODES, 'pause');
+  const stopReason = checkReason(change.stopReason, STOP_CODES, 'stop');
+  if (input !== undefined) {
+    const c = input.columns;
+    if (!isText(c.personalityId)) throw new Error('invalid_column: personalityId');
+    if (typeof c.title !== 'string') throw new Error('invalid_column: title');
+    if (!isText(c.charterSha256)) throw new Error('invalid_column: charterSha256');
+    if (
+      c.grantVersion !== undefined &&
+      !(Number.isInteger(c.grantVersion) && c.grantVersion >= 1)
+    ) {
+      throw new Error('invalid_column: grantVersion');
+    }
+    if (typeof input.expectedRowSha !== 'string') throw new Error('invalid_column: expectedRowSha');
   }
   const reserved = RESERVED_EXTRA.filter((k) => Object.hasOwn(extra, k));
   if (reserved.length > 0) throw new Error(`invalid_extra: reserved keys ${reserved.join(', ')}`);
   if (Buffer.byteLength(JSON.stringify(extra), 'utf8') > MAX_EXTRA_BYTES) {
     throw new Error(`invalid_extra: more than ${MAX_EXTRA_BYTES} bytes`);
   }
+  return {
+    ...change,
+    ...(pausedReason !== undefined ? { pausedReason } : {}),
+    ...(stopReason !== undefined ? { stopReason } : {}),
+  };
 }
 
 /**
- * The single owner of mission state, level, mode and the pause and stop reasons (Global
- * constraints, single owners). It is the ONLY code in `extensions/mission-runner/src` that calls
- * `MissionStore.updateMission`; `single-owner.test.ts` scans for that identifier.
+ * The single owner of mission state, level, mode, the pause and stop reasons and the charter columns
+ * (Global constraints, single owners). It is the ONLY code that calls the store's row-update method
+ * outside the store package; `single-owner.test.ts` scans every non-test source for that identifier.
+ * Everyone else gets a store view WITHOUT it (`createMissionStoreView`, `store-view.ts`).
  * ALL actor and raise rules live in `commit`; the charter service's checks are a second layer.
  *
  * - Table: `stopped` and `ended` are terminal and immutable (no state, level, mode or reason
- *   change, `state-machine-hardening.test.ts`); `draft` to `active` needs an owner actor
- *   (`isOwnerActor`); `active` and `paused` move to each other; stopping or ending is for the
- *   owner or `system`. An illegal move throws `illegal_transition` and writes nothing.
+ *   change, `state-machine-hardening.test.ts`; the store adds a BEFORE UPDATE trigger,
+ *   `real-store.test.ts`); `draft` to `active` needs an owner actor (`isOwnerActor`) AND
+ *   `expectedCharterSha256` equal to the row's (`charter_conflict`); `active` and `paused` move to
+ *   each other; stopping or ending is for the owner or `system`. An illegal move throws
+ *   `illegal_transition` and writes nothing.
+ * - Charter capability: `applyCharter` is not on this class. `createMissionStateMachine` returns
+ *   `{ machine, charterPort }` and only `MissionCharterService` is handed the port
+ *   (`single-owner.test.ts`, `charter-port.test.ts`). The port is compare-and-set: it carries the
+ *   row SHA-256 the save read, `commit` refuses `charter_conflict` when the row differs and the
+ *   store update is guarded by it. A personality change needs an owner actor in `commit`.
  * - Raises: `transition` may only LOWER the level or move `yolo` to `standard`. `applyCharter`
  *   may raise, but ONLY for an owner actor, compared with the CURRENT ROW (the row may sit below
  *   the charter after a system demote): else `owner_required` and nothing is written.
  * - Resume: leaving `paused` depends on the stored code. `missions_disabled` is resumed by
- *   `system` or an owner; every other code needs an owner actor (`mayLeave`). A reason-only change
- *   may only replace a code with a stronger or equal one (`PAUSE_STRENGTH`), unless the actor could
- *   resume the current code; clearing the reason needs that actor too. Codes are validated at
- *   run time against `PAUSE_STRENGTH` and `STOP_CODES`.
- * - Validation (level 0..4 integer, mode, codes, `extra`) runs BEFORE any event is appended.
- * - Every change is ONE `updateMission` call, made AFTER its audit events are appended, so a crash
+ *   `system` or an owner; every other code needs an owner actor (`mayLeave`). ANY reason-only change
+ *   while paused (new code, new message, or clearing it) needs that same actor.
+ * - Validation (actor and column types, level 0..4 integer, mode, codes, string messages cut to
+ *   `MAX_REASON_CHARS`, `extra`) runs BEFORE any event is appended.
+ * - Every change is ONE guarded `update` call, made AFTER its audit events are appended, so a crash
  *   between them leaves the old row and an event, never a new row without one. Events: `level_changed`
- *   and `mode_changed` whenever the row's level or mode changes (so no raise is ever eventless), and
- *   `state_changed` (a state move, or a pause or stop reason that changed with the state unchanged).
+ *   and `mode_changed` whenever the level or mode changes (no raise is eventless), `state_changed`
+ *   (a state move, or a pause or stop reason that changed with the state unchanged) and, whenever a
+ *   charter column changes, `grant_changed` (the grant version moved) or `fyi` (sha, personality or
+ *   title only), with the old and new `charterSha256`, personality and grant version. Property test:
+ *   `state-machine-hardening.test.ts` and `real-store.test.ts`, "no row change without an event".
  *   The machine's keys come first; caller data is nested under `context`, capped at
  *   `MAX_EXTRA_BYTES`, and may not use `RESERVED_EXTRA` keys.
  * Limitation: the read, the event and the write are not one SQL transaction, and the machine is not
- * safe across processes; Task 1.7 owns cross-process exclusion. That an actor id is genuine is the
+ * safe across processes; a race lost at the guarded update leaves its events behind and throws
+ * `charter_conflict`. Task 1.7 owns cross-process exclusion. That an actor id is genuine is the
  * calling surface's job (`actor.ts`).
  */
 export class MissionStateMachine {
+  static {
+    portOf = (machine) => ({
+      applyCharter: (missionId, input) => machine.#applyCharter(missionId, input),
+    });
+  }
+
   constructor(private readonly deps: MissionStateMachineDeps) {}
 
   /** Moves a mission's state, level, mode or reasons. Throws `mission_not_found` or `illegal_transition`. */
@@ -168,39 +262,53 @@ export class MissionStateMachine {
     actor: MissionActor,
     extra: Record<string, unknown> = {},
   ): Mission {
-    return this.commit(missionId, change, actor, extra, {});
+    return this.#commit(missionId, change, actor, extra, {});
   }
 
   /**
    * The charter save path: sets the charter-owned columns, level and mode (which may RAISE them)
-   * and optionally resumes, in one update. A raise (against the current row) or a resume needs an
-   * owner actor wherever `commit` says so, whoever the caller is. The caller appends `grant_changed`
-   * and `fyi` events; the machine appends `level_changed`, `mode_changed` and `state_changed`.
+   * and optionally resumes, in one update. A raise (against the current row), a personality change
+   * or a resume needs an owner actor wherever `commit` says so, whoever the caller is. The machine
+   * appends `grant_changed` or `fyi`, `level_changed`, `mode_changed` and `state_changed`; the
+   * caller appends only its own `fyi` context.
    */
-  applyCharter(missionId: string, input: ApplyCharterInput): Mission {
+  #applyCharter(missionId: string, input: ApplyCharterInput): Mission {
     const change: MissionChange = {
       level: input.level,
       mode: input.mode,
       ...(input.resume === true ? { state: 'active' as const } : {}),
     };
-    return this.commit(missionId, change, input.actor, {}, { raise: true, columns: input.columns });
+    return this.#commit(missionId, change, input.actor, {}, { raise: true, input });
   }
 
-  private commit(
+  #commit(
     missionId: string,
-    change: MissionChange,
+    rawChange: MissionChange,
     actor: MissionActor,
     extra: Record<string, unknown>,
-    opts: { raise?: boolean; columns?: CharterColumns },
+    opts: { raise?: boolean; input?: ApplyCharterInput },
   ): Mission {
     const { store, audit } = this.deps;
-    validateChange(change, extra);
+    const change = validateChange(rawChange, extra, actor, opts.input);
+    const columns = opts.input?.columns;
     const mission = store.getMission(missionId);
     if (mission === null) throw new Error(`mission_not_found: ${missionId}`);
     if (isTerminal(mission.state)) throw illegal(`${mission.state} is terminal`);
+    if (opts.input !== undefined && opts.input.expectedRowSha !== mission.charterSha256) {
+      throw conflict(`"${missionId}" changed since the save read it`);
+    }
+    const owner = isOwnerActor({ id: actor });
     const to = change.state ?? mission.state;
     const moves = to !== mission.state;
-    if (moves) this.checkMove(mission.state, to, actor);
+    if (moves) this.#checkMove(mission.state, to, actor);
+    if (mission.state === 'draft' && to === 'active') {
+      if (change.expectedCharterSha256 !== mission.charterSha256) {
+        throw conflict('activating a draft needs expectedCharterSha256 equal to the row');
+      }
+    }
+    if (columns !== undefined && columns.personalityId !== mission.personalityId && !owner) {
+      throw ownerRequired('only an owner actor can move a mission to another personality');
+    }
 
     const levelMoves = change.level !== undefined && change.level !== mission.level;
     const modeMoves = change.mode !== undefined && change.mode !== mission.mode;
@@ -213,7 +321,7 @@ export class MissionStateMachine {
           : 'standard to yolo is a raise; only a charter save raises',
       );
     }
-    if ((raisesLevel || raisesMode) && !isOwnerActor({ id: actor })) {
+    if ((raisesLevel || raisesMode) && !owner) {
       throw ownerRequired('only an owner actor can raise the level or move standard to yolo');
     }
 
@@ -223,14 +331,9 @@ export class MissionStateMachine {
     if (wasPaused && to === 'active' && !canLeave) {
       throw ownerRequired(`"${mission.pausedReasonCode}" is resumed by an owner actor`);
     }
+    // Any reason-only change (a new code, a rewritten message, a clear) is leaving that reason.
     if (wasPaused && to === 'paused' && change.pausedReason !== undefined && !canLeave) {
-      const next = change.pausedReason;
-      const current = mission.pausedReasonCode;
-      const weaker =
-        next === null ||
-        current === null ||
-        (PAUSE_STRENGTH[next.code] ?? 0) < (PAUSE_STRENGTH[current] ?? 0);
-      if (weaker) throw ownerRequired(`"${current}" cannot be weakened or cleared by this actor`);
+      throw ownerRequired(`"${mission.pausedReasonCode}" is changed by an owner actor`);
     }
     let pausedCode = mission.pausedReasonCode;
     let pausedMsg = mission.pausedReason;
@@ -258,8 +361,17 @@ export class MissionStateMachine {
     const pauseChanged =
       pausedCode !== mission.pausedReasonCode || pausedMsg !== mission.pausedReason;
     const stopChanged = stopCode !== mission.stopReasonCode || stopMsg !== mission.stopReason;
+    const shaMoves = columns !== undefined && columns.charterSha256 !== mission.charterSha256;
+    const personalityMoves =
+      columns !== undefined && columns.personalityId !== mission.personalityId;
+    const titleMoves = columns !== undefined && columns.title !== mission.title;
+    const grantMoves =
+      columns?.grantVersion !== undefined && columns.grantVersion !== mission.grantVersion;
     const patch: Parameters<MissionStore['updateMission']>[1] = {
-      ...opts.columns,
+      ...(shaMoves ? { charterSha256: columns.charterSha256 } : {}),
+      ...(personalityMoves ? { personalityId: columns.personalityId } : {}),
+      ...(titleMoves ? { title: columns.title } : {}),
+      ...(grantMoves ? { grantVersion: columns.grantVersion } : {}),
       ...(moves ? { state: to } : {}),
       ...(levelMoves ? { level: change.level } : {}),
       ...(modeMoves ? { mode: change.mode } : {}),
@@ -276,6 +388,19 @@ export class MissionStateMachine {
         actor,
         payload: { ...payload, ...(Object.keys(extra).length > 0 ? { context: extra } : {}) },
       });
+    if (columns !== undefined && (shaMoves || personalityMoves || titleMoves || grantMoves)) {
+      const hashes = opts.input?.grantHashes;
+      emit(grantMoves ? 'grant_changed' : 'fyi', {
+        ...(grantMoves ? { from: hashes?.from ?? null, to: hashes?.to ?? null } : {}),
+        charter_changed: true,
+        charter_sha256: { from: mission.charterSha256, to: columns.charterSha256 },
+        personality: { from: mission.personalityId, to: columns.personalityId },
+        grant_version: {
+          from: mission.grantVersion,
+          to: columns.grantVersion ?? mission.grantVersion,
+        },
+      });
+    }
     if (levelMoves) emit('level_changed', { from: mission.level, to: change.level });
     if (modeMoves) emit('mode_changed', { from: mission.mode, to: change.mode });
     if (moves || pauseChanged || stopChanged) {
@@ -290,12 +415,21 @@ export class MissionStateMachine {
         ...(isTerminal(to) && stopMsg !== null ? { reason: stopMsg } : {}),
       });
     }
-    const updated = store.updateMission(missionId, patch);
-    if (updated === null) throw new Error(`mission_not_found: ${missionId}`);
+    const updated =
+      opts.input === undefined
+        ? store.updateMission(missionId, patch)
+        : store.updateMission(missionId, patch, { charterSha256: mission.charterSha256 });
+    if (updated === null) {
+      // A guarded update that matched nothing: the row is still there but its sha moved.
+      if (opts.input !== undefined && store.getMission(missionId) !== null) {
+        throw conflict(`"${missionId}" changed while the save was applied`);
+      }
+      throw new Error(`mission_not_found: ${missionId}`);
+    }
     return updated;
   }
 
-  private checkMove(from: MissionState, to: MissionState, actor: MissionActor): void {
+  #checkMove(from: MissionState, to: MissionState, actor: MissionActor): void {
     if (!MOVES[from].includes(to)) throw illegal(`${from} to ${to}`);
     const owner = isOwnerActor({ id: actor });
     if (from === 'draft' && to === 'active' && !owner) {
@@ -305,4 +439,17 @@ export class MissionStateMachine {
       throw illegal(`${from} to ${to} is for the owner or system`);
     }
   }
+}
+
+/**
+ * Builds the machine and the charter capability. Hand `charterPort` to `MissionCharterService` and
+ * nobody else; hand `machine` to the runner and everything else that moves state.
+ */
+export function createMissionStateMachine(deps: MissionStateMachineDeps): {
+  machine: MissionStateMachine;
+  charterPort: MissionCharterPort;
+} {
+  const machine = new MissionStateMachine(deps);
+  if (portOf === undefined) throw new Error('state machine is not initialised');
+  return { machine, charterPort: portOf(machine) };
 }

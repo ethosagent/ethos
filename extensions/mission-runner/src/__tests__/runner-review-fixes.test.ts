@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OWNER } from './fixtures';
+import { activation, OWNER } from './fixtures';
 import { l0Yaml, runnerSetup } from './runner-fixtures';
 
 const kinds = (s: ReturnType<typeof runnerSetup>, kind: string, mission?: string) =>
@@ -135,7 +135,7 @@ describe('what a tick touches', () => {
       yaml: l0Yaml('m1').replace('level: 0', 'level: 1'),
       actor: OWNER,
     });
-    s.machine.transition('m1', { state: 'active' }, OWNER.id);
+    s.machine.transition('m1', activation(s, 'm1'), OWNER.id);
     s.addAdopted('m1', 'i1', 't');
     const r = await s.runner.tick();
     expect(r.missions[0]?.outcome).toBe('idle');

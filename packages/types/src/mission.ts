@@ -418,6 +418,12 @@ export interface MissionStore {
         | 'stopReasonCode'
       >
     >,
+    /**
+     * Compare-and-set: when `charterSha256` is given the update applies only if the row's
+     * `charter_sha256` still equals it (`UPDATE ... WHERE charter_sha256 IS ?`). A refused guard
+     * returns `null`, like a missing row; the caller re-reads to tell the two apart.
+     */
+    guard?: { charterSha256: string },
   ): Mission | null;
 
   insertVersion(input: NewMissionVersion): MissionVersion;

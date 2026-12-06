@@ -20,6 +20,7 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@ethosagent/mission-store": "workspace:*",
     "@ethosagent/storage-fs": "workspace:*"
   }
 }

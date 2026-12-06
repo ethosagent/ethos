@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptanceWith, OWNER } from './fixtures';
+import { acceptanceWith, activation, OWNER } from './fixtures';
 import { l0Yaml, runnerSetup } from './runner-fixtures';
 
 describe('MissionRunner.tick', () => {
@@ -32,7 +32,7 @@ describe('MissionRunner.tick', () => {
   it('a charter that no longer validates pauses the mission', async () => {
     const s = runnerSetup();
     await s.service.save({ yaml: acceptanceWith(() => {}), actor: OWNER });
-    s.machine.transition('auth-flow-local', { state: 'active' }, OWNER.id);
+    s.machine.transition('auth-flow-local', activation(s, 'auth-flow-local'), OWNER.id);
     s.setConstitution({
       missions: { enabled: true, allowYolo: false, maxLevel: 4, maxUsdPerDay: 100 },
     });
@@ -48,7 +48,7 @@ describe('MissionRunner.tick', () => {
     const before = s.store.events.length;
     await s.runner.tick();
     expect(s.store.events.length).toBe(before);
-    s.machine.transition('m1', { state: 'active' }, OWNER.id);
+    s.machine.transition('m1', activation(s, 'm1'), OWNER.id);
     await s.runner.tick();
     expect(s.store.getMission('m1')?.state).toBe('active');
   });
@@ -69,7 +69,7 @@ describe('MissionRunner.transition', () => {
       order.push('update');
       return realUpdate(id, p);
     };
-    s.machine.transition('m1', { state: 'active' }, 'web:admin');
+    s.machine.transition('m1', activation(s, 'm1'), 'web:admin');
     expect(order).toEqual(['event:state_changed', 'update']);
     s.machine.transition('m1', { level: 0, mode: 'standard' }, 'web:admin');
     expect(s.store.events.map((e) => e.kind)).not.toContain('level_changed');

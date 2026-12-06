@@ -196,7 +196,11 @@ export class SQLiteMissionStore implements MissionStore {
     );
   }
 
-  updateMission(id: string, patch: Parameters<MissionStore['updateMission']>[1]): Mission | null {
+  updateMission(
+    id: string,
+    patch: Parameters<MissionStore['updateMission']>[1],
+    guard?: { charterSha256: string },
+  ): Mission | null {
     const sets: string[] = [];
     const params: unknown[] = [];
     for (const [key, col] of Object.entries(MISSION_PATCH_COLS)) {
@@ -206,11 +210,17 @@ export class SQLiteMissionStore implements MissionStore {
       params.push(value);
     }
     if (sets.length > 0) {
-      this.write(() =>
-        this.db
-          .prepare(`UPDATE missions SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`)
-          .run(...params, this.iso(), id),
+      // Compare-and-set: with a guard the row changes only while its charter SHA-256 is still the
+      // one the caller read (pinned by `store.test.ts`, "updateMission guard").
+      const where = guard === undefined ? 'id = ?' : 'id = ? AND charter_sha256 IS ?';
+      const args = guard === undefined ? [id] : [id, guard.charterSha256];
+      const changes = this.write(
+        () =>
+          this.db
+            .prepare(`UPDATE missions SET ${sets.join(', ')}, updated_at = ? WHERE ${where}`)
+            .run(...params, this.iso(), ...args).changes,
       );
+      if (guard !== undefined && changes === 0) return null;
     }
     return this.getMission(id);
   }

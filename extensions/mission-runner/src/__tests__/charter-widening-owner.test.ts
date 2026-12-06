@@ -60,6 +60,7 @@ describe('charter widening needs the owner', () => {
     const narrow = await service.save({
       yaml: base({ level: 1, grant: { spend: { usd_per_day: 2 } } }),
       actor: CHAT,
+      expectedCharterSha256: store.getMission('habit-coach')?.charterSha256,
     });
     expect(narrow.ok).toBe(true);
     const wide = await service.save({

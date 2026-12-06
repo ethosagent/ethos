@@ -2027,6 +2027,9 @@ importers:
         specifier: ^4.3.6
         version: 4.4.3
     devDependencies:
+      '@ethosagent/mission-store':
+        specifier: workspace:*
+        version: link:../mission-store
       '@ethosagent/storage-fs':
         specifier: workspace:*
         version: link:../../packages/storage-fs

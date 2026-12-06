@@ -18,6 +18,13 @@ export const SCHEMA = `
     CHECK (stop_reason_code IS NULL OR stop_reason_code IN ('owner_stopped','stop_condition','system_stopped'))
   ) STRICT;
 
+  -- stopped and ended are terminal: the row never changes again (the machine refuses it first; this
+  -- is the store-level backstop). Schema stays v1: the branch is unreleased, so no migration;
+  -- a dev db created before this trigger needs to be recreated.
+  CREATE TRIGGER IF NOT EXISTS missions_terminal_immutable BEFORE UPDATE ON missions
+    WHEN OLD.state IN ('stopped','ended')
+    BEGIN SELECT RAISE(ABORT, 'mission is terminal'); END;
+
   CREATE TABLE IF NOT EXISTS mission_versions (
     mission_id TEXT NOT NULL, version_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
     title TEXT NOT NULL, done_when_md TEXT NOT NULL,

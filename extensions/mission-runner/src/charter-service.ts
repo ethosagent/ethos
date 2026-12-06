@@ -22,7 +22,7 @@ import {
   parseCharter,
 } from './charter';
 import { type PreflightCheck, type PreflightProbes, preflightMission } from './preflight';
-import type { MissionStateMachine } from './state-machine';
+import type { MissionCharterPort, MissionStateMachine } from './state-machine';
 import type { MissionAudit } from './tell/audit';
 
 export interface SaveCharterInput {
@@ -30,7 +30,10 @@ export interface SaveCharterInput {
   actor: CharterActor;
   /** The owner confirms moving an existing mission to another personality. */
   confirmReassign?: boolean;
-  /** Compare-and-set: refuse with `charter_conflict` when the file on disk has another SHA-256. */
+  /**
+   * Compare-and-set: refuse with `charter_conflict` when the file on disk has another SHA-256.
+   * MANDATORY for a non-owner save of an existing mission (`expected_sha_required`).
+   */
   expectedCharterSha256?: string;
 }
 
@@ -44,8 +47,12 @@ export type SaveCharterResult =
     }
   | { ok: false; code: string; message: string; checks?: PreflightCheck[] };
 
+/**
+ * `charterSha256` is the SHA-256 of the file text this check validated; the runner acts only while
+ * the row still carries it. `code: 'stale'` means a save landed during the check (nothing was paused).
+ */
 export type RevalidateResult =
-  | { ok: true; charter: MissionCharter }
+  | { ok: true; charter: MissionCharter; charterSha256: string }
   | { ok: false; code: string; message: string };
 
 type ServiceStore = Pick<MissionStoreNoUpdate, 'insertMission' | 'getMission'>;
@@ -58,7 +65,9 @@ export interface MissionCharterServiceDeps {
   /** The single writer of mission events; the service never appends to the store itself. */
   audit: Pick<MissionAudit, 'append'>;
   /** The single writer of mission state, level and mode; the service never updates a mission row itself. */
-  machine: Pick<MissionStateMachine, 'transition' | 'applyCharter'>;
+  machine: Pick<MissionStateMachine, 'transition'>;
+  /** The charter write capability; handed to the service alone (`createMissionStateMachine`). */
+  charterPort: MissionCharterPort;
   constitution: () => Promise<Constitution>;
   probes: PreflightProbes;
   defaultSandboxProvider: () => Promise<string | undefined>;
@@ -78,15 +87,21 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 
 const OUTSIDE = 'charter_changed_outside_service';
 const ROW_MISMATCH = 'charter_row_mismatch';
+/** How many times `revalidate` re-reads when a save lands under it before it gives up as `stale`. */
+const REVALIDATE_ATTEMPTS = 3;
 
 /**
  * The single writer of `~/.ethos/missions/<id>/charter.yaml` (Global constraints, single owners).
  * `save` validates (schema, ceilings, personality: the same `preflightMission` the CLI and web
  * "Check setup" use), refuses a widening or an owner-only field change that is not from an owner
- * actor, writes through `Storage.writeAtomic`, appends `grant_changed` (old and new grant SHA-256),
- * and reassign `fyi` events, then updates the mission row in ONE
- * `MissionStateMachine.applyCharter` call, which appends `level_changed` and `mode_changed` (a new
- * mission's are appended here) (the service never writes the row itself; `single-owner.test.ts`). Saves are serialized per mission id (in process) and may carry `expectedCharterSha256`.
+ * actor, writes through `Storage.writeAtomic`, appends reassign `fyi` events, then updates the
+ * mission row in ONE `MissionCharterPort.applyCharter` call, which appends `grant_changed` (old and
+ * new grant SHA-256), `level_changed` and `mode_changed` (a new mission's are appended here) (the
+ * service never writes the row itself; `single-owner.test.ts`, `charter-port.test.ts`). Saves are
+ * serialized per mission id (in process). The port is compare-and-set on the row's SHA-256 the save
+ * read, and a non-owner save of an existing mission must carry `expectedCharterSha256`
+ * (`expected_sha_required`); a refused save puts the old file back only while the file is still the
+ * one this save wrote (`charter-cas.test.ts`).
  * `revalidate` is the load-time check the tick runs; it also pauses a mission whose file no longer
  * matches the row (`charter_changed_outside_service`).
  * Events go through `MissionAudit.append` (the single writer; payloads are redacted there).
@@ -252,14 +267,36 @@ export class MissionCharterService {
       existing.state === 'paused' &&
       existing.pausedReasonCode === 'charter_changed_outside_service';
 
+    if (existing !== null && !owner && input.expectedCharterSha256 === undefined) {
+      return refuse(
+        'expected_sha_required',
+        'a non-owner save of an existing mission must carry expectedCharterSha256',
+      );
+    }
+
     // The mission may have been stopped since the first check; do not rewrite its file then.
     if (existing !== null && this.isTerminal(existing.id)) return this.terminalRefusal(existing.id);
+    if (existing !== null) {
+      // Another writer (a second process) may have saved since the first read: compare once more,
+      // as close to the write as `Storage` allows, so a stale save never overwrites a newer file.
+      const latest = await storage.read(path);
+      const rowNow = store.getMission(existing.id);
+      const fileMoved =
+        (latest === null ? null : sha256(latest)) !==
+        (currentText === null ? null : sha256(currentText));
+      if (rowNow?.charterSha256 !== existing.charterSha256 || fileMoved) {
+        return refuse(
+          'charter_conflict',
+          `"${charter.id}" changed since it was read; reload and re-apply the edit`,
+        );
+      }
+    }
     await storage.mkdir(join(this.deps.dataDir, 'missions', charter.id));
     await storage.writeAtomic(path, input.yaml);
     const charterSha256 = sha256(input.yaml);
     // ...or during the write. Nothing awaits between this check and the row update below.
     if (existing !== null && this.isTerminal(existing.id)) {
-      if (currentText !== null) await storage.writeAtomic(path, currentText);
+      await this.restoreIfOurs(path, currentText, charterSha256);
       return this.terminalRefusal(existing.id);
     }
 
@@ -275,14 +312,14 @@ export class MissionCharterService {
         this.append(target, input.actor.id, kind, payload);
         events.push(kind);
       };
-      if (grantChanged) {
+      // A new mission has no row for the machine to change; an existing one gets its
+      // `grant_changed`, `level_changed` and `mode_changed` from `MissionStateMachine.commit`.
+      if (levelAndMode && grantChanged) {
         emit('grant_changed', {
           from: sha256(canonicalJson(before.grant)),
           to: sha256(canonicalJson(charter.grant)),
         });
       }
-      // A new mission has no row for the machine to change; an existing one gets its
-      // `level_changed` and `mode_changed` from `MissionStateMachine.commit`.
       if (levelAndMode && before.level !== charter.level) {
         emit('level_changed', { from: before.level, to: charter.level });
       }
@@ -313,13 +350,20 @@ export class MissionCharterService {
       });
       emitAll(mission, true);
     } else {
-      // Events first, then ONE row update through the state machine (the single owner).
+      // Reassign context first, then ONE row update through the port: the machine appends
+      // `grant_changed` or `fyi`, `level_changed` and `mode_changed` before it writes the row.
       emitAll(existing, false);
+      if (grantChanged) events.unshift('grant_changed');
       if (existing.level !== charter.level) events.push('level_changed');
       if (existing.mode !== charter.mode) events.push('mode_changed');
       try {
-        mission = this.deps.machine.applyCharter(existing.id, {
+        mission = this.deps.charterPort.applyCharter(existing.id, {
           actor: input.actor.id,
+          expectedRowSha: existing.charterSha256,
+          grantHashes: {
+            from: sha256(canonicalJson(before.grant)),
+            to: sha256(canonicalJson(charter.grant)),
+          },
           columns: {
             personalityId: charter.personality,
             title: charter.title,
@@ -331,19 +375,29 @@ export class MissionCharterService {
           resume: resumed,
         });
       } catch (err) {
-        // The machine is the final judge; a refusal there leaves the old row, so put the old file back.
+        // Whatever the machine refused, the row is unchanged: put the old file back, but only while
+        // the file on disk is still the one THIS save wrote (another writer may have replaced it).
+        await this.restoreIfOurs(path, currentText, charterSha256);
         const code =
-          err instanceof Error ? /^(illegal_transition|owner_required)/.exec(err.message) : null;
+          err instanceof Error
+            ? /^(illegal_transition|owner_required|charter_conflict)/.exec(err.message)
+            : null;
         if (code === null) throw err;
-        if (currentText !== null) await storage.writeAtomic(path, currentText);
-        return refuse(
-          code[1] === 'owner_required' ? 'owner_required' : 'mission_terminal',
-          err instanceof Error ? err.message : String(err),
-        );
+        const message = err instanceof Error ? err.message : String(err);
+        if (code[1] === 'owner_required') return refuse('owner_required', message);
+        if (code[1] === 'charter_conflict') return refuse('charter_conflict', message);
+        return refuse('mission_terminal', message);
       }
     }
 
     return { ok: true, mission, charterSha256, created: existing === null, events };
+  }
+
+  /** Puts `previous` back only when the file still has `ours` (the SHA-256 this save wrote). */
+  private async restoreIfOurs(path: string, previous: string | null, ours: string): Promise<void> {
+    if (previous === null) return;
+    const now = await this.deps.storage.read(path);
+    if (now !== null && sha256(now) === ours) await this.deps.storage.writeAtomic(path, previous);
   }
 
   private isTerminal(id: string): boolean {
@@ -378,8 +432,24 @@ export class MissionCharterService {
    * The pause goes through `MissionStateMachine.transition` (event first, then the row).
    */
   async revalidate(missionId: string, snapshot?: Constitution): Promise<RevalidateResult> {
-    const { store, storage } = this.deps;
     const constitution = snapshot ?? (await this.deps.constitution());
+    for (let attempt = 0; attempt < REVALIDATE_ATTEMPTS; attempt++) {
+      const result = await this.revalidateOnce(missionId, constitution);
+      if (result !== null) return result;
+    }
+    return {
+      ok: false,
+      code: 'stale',
+      message: `"${missionId}" kept changing while it was checked`,
+    };
+  }
+
+  /** One check. `null` means the row moved under it (a save landed): nothing was paused, check again. */
+  private async revalidateOnce(
+    missionId: string,
+    constitution: Constitution,
+  ): Promise<RevalidateResult | null> {
+    const { store, storage } = this.deps;
     const mission = store.getMission(missionId);
     if (mission === null) return { ok: false, code: 'mission_not_found', message: missionId };
     const text = await storage.read(mission.charterPath);
@@ -433,11 +503,26 @@ export class MissionCharterService {
         }
       }
     }
+    // Re-read the row after the last await: a save that landed meanwhile means the file read above
+    // may belong to a newer row, so pausing it as an outside edit would be wrong.
+    const fresh = store.getMission(missionId);
+    if (fresh === null) return { ok: false, code: 'mission_not_found', message: missionId };
+    if (
+      fresh.charterSha256 !== mission.charterSha256 ||
+      fresh.personalityId !== mission.personalityId ||
+      fresh.level !== mission.level ||
+      fresh.mode !== mission.mode ||
+      fresh.state !== mission.state
+    ) {
+      return null;
+    }
     const first = issues[0];
-    if (first === undefined && charter !== undefined) return { ok: true, charter };
+    if (first === undefined && charter !== undefined && newSha !== null) {
+      return { ok: true, charter, charterSha256: newSha };
+    }
     const code = first?.code ?? 'invalid';
     const message = issues.map((i) => `${i.code}: ${i.message}`).join('; ');
-    if (mission.state === 'active') {
+    if (fresh.state === 'active') {
       const has = (c: string) => issues.some((i) => i.code === c);
       const pauseCode: MissionPauseCode = has(OUTSIDE)
         ? 'charter_changed_outside_service'

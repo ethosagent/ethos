@@ -12,7 +12,7 @@ import type {
 import { parse, stringify } from 'yaml';
 import { MissionCharterService, type MissionCharterServiceDeps } from '../charter-service';
 import type { PreflightProbes } from '../preflight';
-import { MissionStateMachine } from '../state-machine';
+import { createMissionStateMachine } from '../state-machine';
 import { MissionAudit } from '../tell/audit';
 
 export const DATA_DIR = '/home/.ethos';
@@ -128,9 +128,14 @@ export class FakeStore
   getMission(id: string): Mission | null {
     return this.missions.get(id) ?? null;
   }
-  updateMission(id: string, patch: Parameters<MissionStore['updateMission']>[1]): Mission | null {
+  updateMission(
+    id: string,
+    patch: Parameters<MissionStore['updateMission']>[1],
+    guard?: { charterSha256: string },
+  ): Mission | null {
     const m = this.missions.get(id);
     if (!m) return null;
+    if (guard !== undefined && m.charterSha256 !== guard.charterSha256) return null;
     const next = {
       ...m,
       ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)),
@@ -192,13 +197,14 @@ export function makeService(
   let constitution = initial ?? OPEN_CONSTITUTION;
   const newId = over.newId ?? (() => `evt-${++n}`);
   const audit = new MissionAudit(store, { newId });
-  const machine = new MissionStateMachine({ store, audit });
+  const { machine, charterPort } = createMissionStateMachine({ store, audit });
   const service = new MissionCharterService({
     storage,
     dataDir: DATA_DIR,
     store,
     audit,
     machine,
+    charterPort,
     constitution: async () => constitution,
     probes,
     defaultSandboxProvider: async () => undefined,
@@ -209,6 +215,7 @@ export function makeService(
   return {
     service,
     machine,
+    charterPort,
     audit,
     storage,
     store,
@@ -222,3 +229,12 @@ export function makeService(
 export const OWNER = { id: 'web:admin' } as const;
 export const CHAT = { id: 'mission:habit-coach' } as const;
 export const CLOCK = new Date('2026-12-01T00:00:00Z');
+
+/** The `draft` to `active` change for a mission, bound to the charter sha its row carries now. */
+export const activation = (
+  s: { store: { getMission(id: string): { charterSha256: string } | null } },
+  id = 'm1',
+): { state: 'active'; expectedCharterSha256: string | undefined } => ({
+  state: 'active',
+  expectedCharterSha256: s.store.getMission(id)?.charterSha256,
+});

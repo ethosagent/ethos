@@ -25,9 +25,17 @@ export interface MissionRunnerDeps {
   onError: (missionId: string, err: unknown) => void;
 }
 
-export type TickOutcome = 'paused_disabled' | 'paused_charter' | 'shadow' | 'idle' | 'error';
+export type TickOutcome =
+  | 'paused_disabled'
+  | 'paused_charter'
+  | 'shadow'
+  | 'idle'
+  | 'stale'
+  | 'error';
 export interface TickResult {
   enabled: boolean;
+  /** How many times `onError` itself threw during this tick. */
+  onErrorFailures: number;
   missions: Array<{ id: string; outcome: TickOutcome }>;
 }
 
@@ -45,7 +53,9 @@ export const MISSIONS_DISABLED = 'missions_disabled';
  *   so re-enabling the kill switch restarts what it stopped; an owner pause or a charter pause is
  *   never auto-resumed. A resumed mission is revalidated in the same tick.
  * - calls `MissionCharterService.revalidate` with the tick's constitution for each active mission;
- *   one that no longer validates is paused and skipped.
+ *   one that no longer validates is paused and skipped. A mission whose row sha no longer equals the
+ *   sha `revalidate` validated (a save landed mid-check) is skipped this tick with outcome `stale`
+ *   (`charter-cas.test.ts`).
  * - at level 0 runs the shadow bridge, which executes nothing. Levels 1 and up do nothing yet (P2).
  * - isolates missions: one that throws is reported to `onError`, gets outcome `error`, and the rest run;
  *   an `onError` that itself throws is counted in `onErrorFailures` and cannot abort the tick
@@ -59,8 +69,12 @@ export const MISSIONS_DISABLED = 'missions_disabled';
 export class MissionRunner {
   private readonly shadow: ShadowBridge;
   private inflight: Promise<TickResult> | null = null;
-  /** How many times `onError` itself threw; the tick carries on and this is the trace of it. */
-  onErrorFailures = 0;
+  private failures = 0;
+
+  /** How many times `onError` itself threw, over the runner's life; each tick also reports its own count. */
+  get onErrorFailures(): number {
+    return this.failures;
+  }
 
   constructor(private readonly deps: MissionRunnerDeps) {
     this.shadow = new ShadowBridge({
@@ -83,7 +97,8 @@ export class MissionRunner {
     const { store } = this.deps;
     const constitution = await this.deps.constitution();
     const enabled = constitution.missions?.enabled === true;
-    const result: TickResult = { enabled, missions: [] };
+    const failuresBefore = this.failures;
+    const result: TickResult = { enabled, onErrorFailures: 0, missions: [] };
     if (enabled) this.resumeDisabled();
     for (const mission of store.listMissions({ state: 'active' })) {
       try {
@@ -94,6 +109,7 @@ export class MissionRunner {
         result.missions.push({ id: mission.id, outcome: 'error' });
       }
     }
+    result.onErrorFailures = this.failures - failuresBefore;
     return result;
   }
 
@@ -117,7 +133,7 @@ export class MissionRunner {
     try {
       this.deps.onError(missionId, err);
     } catch {
-      this.onErrorFailures += 1;
+      this.failures += 1;
     }
   }
 
@@ -141,9 +157,11 @@ export class MissionRunner {
       return 'paused_disabled';
     }
     const checked = await this.deps.charters.revalidate(mission.id, constitution);
-    if (!checked.ok) return 'paused_charter';
+    if (!checked.ok) return checked.code === 'stale' ? 'stale' : 'paused_charter';
     const current = store.getMission(mission.id);
     if (current === null || current.state !== 'active') return null;
+    // The charter was validated against one file; act on it only while the row still carries that file.
+    if (current.charterSha256 !== checked.charterSha256) return 'stale';
     if (current.level === 0) {
       this.shadow.run(current, checked.charter);
       return 'shadow';

@@ -8,6 +8,10 @@ import { z } from 'zod';
  * `model` fails instead of looking like a granted capability. Custom refinements use a stable
  * refusal code as their message (`personality_required`, `network_allow_not_local`, ...).
  * Pinned by `__tests__/charter-schema.test.ts`.
+ *
+ * Absent means nothing granted: a charter with no `grant.spend` may spend nothing (the ceiling check
+ * counts it as 0, `checkCharterAgainstConstitution`) and one with no `grant.network` may reach
+ * nothing outside the sandbox. A missing key is never read as "unlimited" or "skip the check".
  */
 
 /** Action classes that cannot be undone; a grant names them with a cap (plan D12). */
@@ -299,8 +303,9 @@ export function checkCharterAgainstConstitution(
       add('stop.ends_on', 'ends_on_too_far', `${charter.stop.ends_on} is more than 5 years ahead`);
     }
   }
-  const perDay = charter.grant.spend?.usd_per_day;
-  if (m?.maxUsdPerDay !== undefined && perDay !== undefined && perDay > m.maxUsdPerDay) {
+  // An absent `spend` grants nothing, so it counts as 0 against the ceiling (never "skip").
+  const perDay = charter.grant.spend?.usd_per_day ?? 0;
+  if (m?.maxUsdPerDay !== undefined && perDay > m.maxUsdPerDay) {
     add(
       'grant.spend.usd_per_day',
       'spend_above_ceiling',

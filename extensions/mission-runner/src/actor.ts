@@ -22,5 +22,6 @@ export const WIDENING_REQUIRES_OWNER: readonly string[] = ['owner:*', 'web:admin
 const OWNER_ID = /^(?:owner:[^:\s]+:[^:\s]+|web:admin|cli)$/;
 
 export function isOwnerActor(actor: CharterActor): boolean {
-  return OWNER_ID.test(actor.id);
+  // `RegExp.test` coerces its argument, so `['cli']` would pass: only a real string can be an owner.
+  return typeof actor.id === 'string' && OWNER_ID.test(actor.id);
 }

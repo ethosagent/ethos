@@ -112,10 +112,27 @@ describe('a charter changed outside the service pauses the mission', () => {
     });
   });
 
-  it('a file written but the row update failed pauses on the next revalidate', async () => {
+  it('a row update that failed puts the file this save wrote back, so revalidate stays ok (N8)', async () => {
     const { service, store } = await setup();
     const real = store.updateMission.bind(store);
     store.updateMission = () => {
+      throw new Error('disk full');
+    };
+    await expect(service.save({ yaml: y({ title: 'Half' }), actor: OWNER })).rejects.toThrow(
+      'disk full',
+    );
+    store.updateMission = real;
+    const r = await service.revalidate('habit-coach');
+    expect(r.ok).toBe(true);
+    expect(store.getMission('habit-coach')?.state).not.toBe('paused');
+  });
+
+  it('a file written but the row update failed, and the file was then replaced, pauses on the next revalidate', async () => {
+    const { service, store, storage } = await setup();
+    const real = store.updateMission.bind(store);
+    const edited = y({ title: 'Someone else' });
+    store.updateMission = () => {
+      storage.writeAtomic(FILE, edited);
       throw new Error('disk full');
     };
     await expect(service.save({ yaml: y({ title: 'Half' }), actor: OWNER })).rejects.toThrow(
@@ -183,7 +200,7 @@ describe('non-owners may change only an allowlist of fields', () => {
   }
 
   it('chat may change title, outcome, north_star, versions and cadence', async () => {
-    const { service } = makeService();
+    const { service, store } = makeService();
     await service.save({ yaml: y(full), actor: OWNER });
     const r = await service.save({
       yaml: y({
@@ -195,6 +212,7 @@ describe('non-owners may change only an allowlist of fields', () => {
         cadence: { report: '09:00' },
       }),
       actor: CHAT,
+      expectedCharterSha256: store.getMission('habit-coach')?.charterSha256,
     });
     expect(r.ok, JSON.stringify(r)).toBe(true);
   });

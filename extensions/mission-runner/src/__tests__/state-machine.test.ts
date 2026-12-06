@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptanceWith, charterDoc, OWNER, yamlOf } from './fixtures';
+import { acceptanceWith, activation, charterDoc, OWNER, yamlOf } from './fixtures';
 import { l0Yaml, runnerSetup } from './runner-fixtures';
 
 const events = (s: ReturnType<typeof runnerSetup>, kind: string) =>
@@ -11,10 +11,10 @@ describe('MissionStateMachine transition table', () => {
     await s.activate(l0Yaml('m1'), 'm1');
     s.machine.transition('m1', { state: 'ended' }, 'system');
     const n = s.store.events.length;
-    expect(() => s.machine.transition('m1', { state: 'active' }, 'system')).toThrow(
+    expect(() => s.machine.transition('m1', activation(s, 'm1'), 'system')).toThrow(
       'illegal_transition',
     );
-    expect(() => s.machine.transition('m1', { state: 'active' }, OWNER.id)).toThrow(
+    expect(() => s.machine.transition('m1', activation(s, 'm1'), OWNER.id)).toThrow(
       'illegal_transition',
     );
     expect(s.store.getMission('m1')?.state).toBe('ended');
@@ -29,14 +29,14 @@ describe('MissionStateMachine transition table', () => {
   it('draft to active needs an owner actor', async () => {
     const s = runnerSetup();
     await s.service.save({ yaml: l0Yaml('m1'), actor: OWNER });
-    expect(() => s.machine.transition('m1', { state: 'active' }, 'system')).toThrow(
+    expect(() => s.machine.transition('m1', activation(s, 'm1'), 'system')).toThrow(
       'illegal_transition',
     );
-    expect(() => s.machine.transition('m1', { state: 'active' }, 'mission:m1')).toThrow(
+    expect(() => s.machine.transition('m1', activation(s, 'm1'), 'mission:m1')).toThrow(
       'illegal_transition',
     );
     expect(s.store.getMission('m1')?.state).toBe('draft');
-    s.machine.transition('m1', { state: 'active' }, OWNER.id);
+    s.machine.transition('m1', activation(s, 'm1'), OWNER.id);
     expect(s.store.getMission('m1')?.state).toBe('active');
   });
 
@@ -119,17 +119,24 @@ describe('MissionStateMachine reasons and events', () => {
     ).toThrow('owner_required');
     expect(events(s, 'state_changed')).toHaveLength(n);
     expect(s.store.getMission('m1')?.pausedReasonCode).toBe('owner_paused');
-    // a new message on the same code is audited; the same reason again writes nothing
+    // a rewritten message is a reason-only change: refused for system, audited for the owner
+    expect(() =>
+      s.machine.transition(
+        'm1',
+        { state: 'paused', pausedReason: why('owner_paused', 'back monday') },
+        'system',
+      ),
+    ).toThrow('owner_required');
     s.machine.transition(
       'm1',
       { state: 'paused', pausedReason: why('owner_paused', 'back monday') },
-      'system',
+      OWNER.id,
     );
     expect(events(s, 'state_changed')).toHaveLength(n + 1);
     s.machine.transition(
       'm1',
       { state: 'paused', pausedReason: why('owner_paused', 'back monday') },
-      'system',
+      OWNER.id,
     );
     expect(events(s, 'state_changed')).toHaveLength(n + 1);
   });
@@ -138,7 +145,7 @@ describe('MissionStateMachine reasons and events', () => {
     const s = runnerSetup();
     await s.activate(l0Yaml('m1'), 'm1');
     s.machine.transition('m1', { state: 'paused', pausedReason: why() }, OWNER.id);
-    s.machine.transition('m1', { state: 'active' }, OWNER.id);
+    s.machine.transition('m1', activation(s, 'm1'), OWNER.id);
     expect(s.store.getMission('m1')).toMatchObject({
       state: 'active',
       pausedReason: null,
@@ -192,7 +199,7 @@ describe('MissionStateMachine reasons and events', () => {
     expect(payload.state).toEqual({ from: 'active', to: 'paused' });
     expect(payload.context).toEqual({ note: 'x' });
     expect(() =>
-      s.machine.transition('m1', { state: 'active' }, OWNER.id, { from: 'forged', to: 'forged' }),
+      s.machine.transition('m1', activation(s, 'm1'), OWNER.id, { from: 'forged', to: 'forged' }),
     ).toThrow('invalid_extra');
   });
 
@@ -251,7 +258,7 @@ describe('revalidate pauses on row and charter divergence', () => {
       yaml: yamlOf(charterDoc({ id: 'm1', level: 2 })),
       actor: OWNER,
     });
-    s.machine.transition('m1', { state: 'active' }, OWNER.id);
+    s.machine.transition('m1', activation(s, 'm1'), OWNER.id);
     s.store.updateMission('m1', { level: 3 });
     const r = await s.service.revalidate('m1');
     expect(r.ok).toBe(false);
@@ -264,7 +271,7 @@ describe('revalidate pauses on row and charter divergence', () => {
   it('a yolo gate pause carries the yolo_not_allowed code and keeps the message', async () => {
     const s = runnerSetup();
     await s.service.save({ yaml: acceptanceWith(() => {}), actor: OWNER });
-    s.machine.transition('auth-flow-local', { state: 'active' }, OWNER.id);
+    s.machine.transition('auth-flow-local', activation(s, 'auth-flow-local'), OWNER.id);
     s.setConstitution({
       missions: { enabled: true, allowYolo: false, maxLevel: 4, maxUsdPerDay: 100 },
     });

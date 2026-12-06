@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = join(__dirname, '..', '..', '..', '..');
-const SRC = join(ROOT, 'extensions', 'mission-runner', 'src');
 
 function sources(dir: string): string[] {
   const out: string[] = [];
@@ -22,30 +21,42 @@ function sources(dir: string): string[] {
   return out;
 }
 
-/** Non-test sources of the runner, the composition root and every app. */
+/** Non-test sources of every extension, package and app. */
 function scanned(): string[] {
-  const apps = readdirSync(join(ROOT, 'apps'), { withFileTypes: true })
-    .filter((e) => e.isDirectory())
-    .map((e) => join(ROOT, 'apps', e.name, 'src'));
-  return [SRC, join(ROOT, 'packages', 'wiring', 'src'), ...apps].flatMap(sources);
+  const roots = ['extensions', 'packages', 'apps'].flatMap((group) =>
+    readdirSync(join(ROOT, group), { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => join(ROOT, group, e.name, 'src')),
+  );
+  return roots.flatMap(sources);
 }
 
 /** Files that mention the IDENTIFIER (a call, a reference, a destructuring or a string key all count). */
-const mentions = (identifier: string): string[] =>
+const mentions = (identifier: string, allow: (file: string) => boolean): string[] =>
   scanned()
     .filter((f) => new RegExp(`\\b${identifier}\\b`).test(readFileSync(f, 'utf8')))
     .map((f) => f.slice(ROOT.length + 1))
+    .filter((f) => !allow(f))
     .sort();
 
 const RUNNER = 'extensions/mission-runner/src';
 
 describe('single owner of mission state', () => {
-  it('only state-machine.ts mentions updateMission outside the store package', () => {
-    expect(mentions('updateMission')).toEqual([`${RUNNER}/state-machine.ts`]);
+  it('only the machine, the store package and the port declaration mention updateMission', () => {
+    const allowed = (f: string) =>
+      f.startsWith('extensions/mission-store/') ||
+      f === 'packages/types/src/mission.ts' ||
+      f === `${RUNNER}/state-machine.ts`;
+    expect(mentions('updateMission', allowed)).toEqual([]);
+    expect(
+      mentions('updateMission', () => false).filter((f) =>
+        f.startsWith('extensions/mission-runner/'),
+      ),
+    ).toEqual([`${RUNNER}/state-machine.ts`]);
   });
 
   it('applyCharter is mentioned only by the machine and the charter service', () => {
-    expect(mentions('applyCharter')).toEqual([
+    expect(mentions('applyCharter', () => false)).toEqual([
       `${RUNNER}/charter-service.ts`,
       `${RUNNER}/state-machine.ts`,
     ]);

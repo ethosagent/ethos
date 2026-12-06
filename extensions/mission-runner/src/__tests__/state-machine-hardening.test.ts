@@ -2,7 +2,7 @@ import type { Mission, MissionActor, MissionPauseCode } from '@ethosagent/types'
 import { describe, expect, it } from 'vitest';
 import { isOwnerActor } from '../actor';
 import { MissionRunner } from '../runner';
-import { charterDoc, OWNER, yamlOf } from './fixtures';
+import { activation, charterDoc, OWNER, yamlOf } from './fixtures';
 import { runnerSetup } from './runner-fixtures';
 
 type Setup = ReturnType<typeof runnerSetup>;
@@ -89,13 +89,26 @@ describe('B1: no silent raise after a demote', () => {
     const columns = { personalityId: 'engineer', title: 't', charterSha256: row(s).charterSha256 };
     const n = s.store.events.length;
     expect(() =>
-      s.machine.applyCharter('m1', { actor: MODEL, level: 4, mode: 'yolo', columns }),
+      s.charterPort.applyCharter('m1', {
+        actor: MODEL,
+        expectedRowSha: row(s).charterSha256,
+        level: 4,
+        mode: 'yolo',
+        columns,
+      }),
     ).toThrow('owner_required');
     expect(row(s)).toMatchObject({ level: 0, mode: 'standard', title: 'Habit Coach' });
     s.machine.transition('m1', pauseWith('owner_paused'), OWNER.id);
     const n2 = s.store.events.length;
     expect(() =>
-      s.machine.applyCharter('m1', { actor: MODEL, level: 4, mode: 'yolo', resume: true, columns }),
+      s.charterPort.applyCharter('m1', {
+        actor: MODEL,
+        expectedRowSha: row(s).charterSha256,
+        level: 4,
+        mode: 'yolo',
+        resume: true,
+        columns,
+      }),
     ).toThrow('owner_required');
     expect(row(s).state).toBe('paused');
     expect(s.store.events.length).toBe(n2);
@@ -106,7 +119,13 @@ describe('B1: no silent raise after a demote', () => {
     const s = runnerSetup();
     await s.activate(yamlOf(charterDoc({ id: 'm1', level: 3 })), 'm1');
     const columns = { personalityId: 'engineer', title: 't', charterSha256: row(s).charterSha256 };
-    s.machine.applyCharter('m1', { actor: MODEL, level: 1, mode: 'standard', columns });
+    s.charterPort.applyCharter('m1', {
+      actor: MODEL,
+      expectedRowSha: row(s).charterSha256,
+      level: 1,
+      mode: 'standard',
+      columns,
+    });
     expect(row(s).level).toBe(1);
   });
 });
@@ -140,14 +159,14 @@ describe('B2: resume depends on the stored pause code', () => {
           isOwnerActor({ id: actor }) || (code === 'missions_disabled' && actor === 'system');
         const n = s.store.events.length;
         if (allowed) {
-          s.machine.transition('m1', { state: 'active' }, actor);
+          s.machine.transition('m1', activation(s, 'm1'), actor);
           expect(row(s), `${code}/${actor}`).toMatchObject({
             state: 'active',
             pausedReasonCode: null,
           });
         } else {
           expect(
-            () => s.machine.transition('m1', { state: 'active' }, actor),
+            () => s.machine.transition('m1', activation(s, 'm1'), actor),
             `${code}/${actor}`,
           ).toThrow('owner_required');
           expect(row(s)).toMatchObject({ state: 'paused', pausedReasonCode: code });
@@ -161,7 +180,7 @@ describe('B2: resume depends on the stored pause code', () => {
     const s = runnerSetup();
     await s.activate(yamlOf(charterDoc({ id: 'm1' })), 'm1');
     s.machine.transition('m1', pauseWith('owner_paused'), OWNER.id);
-    expect(() => s.machine.transition('m1', { state: 'active' }, MODEL)).toThrow('owner_required');
+    expect(() => s.machine.transition('m1', activation(s, 'm1'), MODEL)).toThrow('owner_required');
     await s.runner.tick();
     expect(row(s).state).toBe('paused');
   });
@@ -170,7 +189,7 @@ describe('B2: resume depends on the stored pause code', () => {
     const s = runnerSetup();
     await s.activate(yamlOf(charterDoc({ id: 'm1' })), 'm1');
     s.machine.transition('m1', pauseWith('missions_disabled'), 'system');
-    s.machine.transition('m1', { state: 'active' }, 'system');
+    s.machine.transition('m1', activation(s, 'm1'), 'system');
     const ev = s.store.events.filter((e) => e.kind === 'state_changed').at(-1);
     expect(JSON.parse(ev?.payloadJson ?? '{}')).toMatchObject({
       resumed_from: 'missions_disabled',
@@ -197,7 +216,7 @@ describe('B3: reason-only changes', () => {
     expect(row(s).state).toBe('active');
   });
 
-  it('a weaker code cannot replace a stronger one (P2), a stronger one can', async () => {
+  it('a non-owner cannot change an owner pause reason in any direction (P2, Q8)', async () => {
     const s = runnerSetup();
     await s.activate(yamlOf(charterDoc({ id: 'm1' })), 'm1');
     s.machine.transition('m1', pauseWith('owner_paused'), OWNER.id);
@@ -211,11 +230,13 @@ describe('B3: reason-only changes', () => {
       'owner_required',
     );
     expect(row(s).pausedReasonCode).toBe('owner_paused');
-    // the owner may relabel; and a system pause can be strengthened by anyone
+    // the owner may relabel; no one else may, even toward a stronger code
     s.machine.transition('m1', pauseWith('charter_invalid'), OWNER.id);
     expect(row(s).pausedReasonCode).toBe('charter_invalid');
-    s.machine.transition('m1', pauseWith('owner_paused'), MODEL);
-    expect(row(s).pausedReasonCode).toBe('owner_paused');
+    expect(() => s.machine.transition('m1', pauseWith('owner_paused'), MODEL)).toThrow(
+      'owner_required',
+    );
+    expect(row(s).pausedReasonCode).toBe('charter_invalid');
   });
 
   it('the kill-switch tick skips a mission an owner paused mid-tick, and re-enabling does not resume it (P9)', async () => {
@@ -304,12 +325,12 @@ describe('S-D: extra payload', () => {
     s.machine.transition('m1', pauseWith('owner_paused'), OWNER.id);
     const n = s.store.events.length;
     for (const k of ['resumed_from', 'from', 'to', 'state', 'reason_code', 'approved_by']) {
-      expect(() => s.machine.transition('m1', { state: 'active' }, OWNER.id, { [k]: 'x' })).toThrow(
+      expect(() => s.machine.transition('m1', activation(s, 'm1'), OWNER.id, { [k]: 'x' })).toThrow(
         'invalid_extra',
       );
     }
     expect(() =>
-      s.machine.transition('m1', { state: 'active' }, OWNER.id, { a: 'A'.repeat(5000) }),
+      s.machine.transition('m1', activation(s, 'm1'), OWNER.id, { a: 'A'.repeat(5000) }),
     ).toThrow('invalid_extra');
     expect(s.store.events.length).toBe(n);
     expect(row(s).state).toBe('paused');
@@ -393,6 +414,7 @@ describe('S-F: a throwing onError cannot abort the tick (P7)', () => {
     expect(seen).toEqual(['m1', 'm2', 'm3']);
     expect(res.missions.map((m) => m.outcome)).toEqual(['error', 'shadow', 'shadow']);
     expect(runner.onErrorFailures).toBe(1);
+    expect(res.onErrorFailures).toBe(1);
   });
 });
 
@@ -423,7 +445,7 @@ describe('nits', () => {
     const s = runnerSetup();
     await s.service.save({ yaml: yamlOf(charterDoc({ id: 'm1' })), actor: OWNER });
     for (const a of ['owner:', 'owner::', 'mission:m1', 'system']) {
-      expect(() => s.machine.transition('m1', { state: 'active' }, a as MissionActor)).toThrow(
+      expect(() => s.machine.transition('m1', activation(s, 'm1'), a as MissionActor)).toThrow(
         'illegal_transition',
       );
     }
@@ -483,7 +505,7 @@ describe('property: non-owner sequences never raise or silently resume an owner 
               });
               break;
             case 1:
-              s.machine.transition('m1', { state: 'active' }, actor);
+              s.machine.transition('m1', activation(s, 'm1'), actor);
               break;
             case 2:
               s.machine.transition('m1', pauseWith(pick(ALL_CODES)), actor);
