@@ -58,6 +58,7 @@ import {
   createApprovalDangerPredicate,
   type DangerPredicate,
   LOCAL_POSTURE_CONSEQUENTIAL_TOOLS,
+  type MissionAsk,
   markHostApprovalGate,
   SMART_MODE_CONSEQUENTIAL_TOOLS,
   type SmartApproverDecisionSite,
@@ -122,6 +123,13 @@ export interface WireUnattendedApprovalGateOptions {
   /** The smart reviewer's decision site (plan decision-provider-jev §8.2),
    *  forwarded to `createApprovalDangerPredicate`. Absent → the LLM reviewer only. */
   decision?: SmartApproverDecisionSite;
+  /** Missions P2 2.3a: answers a flagged call on a TRUSTED turn from the mission's grant
+   *  (`CreateDangerPredicateOptions.missionAsk`). Deliberately absent from
+   *  `NoApprovalSurfaceGateOptions`: a remote-sender turn never consults it. Pinned by
+   *  `__tests__/unattended-approval-gate-mission-ask.test.ts`. */
+  missionAsk?: MissionAsk;
+  /** Forwarded smart-reviewer deny callback (`CreateDangerPredicateOptions.onSmartDeny`). */
+  onSmartDeny?: (payload: BeforeToolCallPayload, reason: string) => void;
   /** `CreateAgentLoopResult.executionPostureFor` of the build these loops come
    *  from, forwarded to `createApprovalDangerPredicate` (required there): under a
    *  host-local posture the shell tools are flagged, so with nobody to ask they
@@ -156,6 +164,8 @@ export function wireUnattendedApprovalGate(
     model: opts.model,
     alwaysAsk: APPROVAL_SURFACE_ALWAYS_ASK,
     allowAutoApproveDangerousTools: opts.allowUnattendedDangerousTools,
+    ...(opts.missionAsk ? { missionAsk: opts.missionAsk } : {}),
+    ...(opts.onSmartDeny ? { onSmartDeny: opts.onSmartDeny } : {}),
     ...(opts.decision ? { decision: opts.decision } : {}),
     executionPostureFor: opts.executionPostureFor,
     usageMeter: opts.usageMeter,

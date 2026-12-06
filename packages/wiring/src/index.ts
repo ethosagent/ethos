@@ -2264,6 +2264,8 @@ export {
   hardlineReason,
   hasHostApprovalGate,
   LOCAL_POSTURE_CONSEQUENTIAL_TOOLS,
+  type MissionAsk,
+  type MissionAskVerdict,
   markHostApprovalGate,
   SMART_MODE_CONSEQUENTIAL_TOOLS,
   type SmartApprovalCallback,
