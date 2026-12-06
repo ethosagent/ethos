@@ -1,9 +1,15 @@
-import type { BacklogItem, Constitution, Mission, MissionStoreNoUpdate } from '@ethosagent/types';
+import type {
+  BacklogItem,
+  Constitution,
+  Mission,
+  MissionCharter,
+  MissionStoreNoUpdate,
+} from '@ethosagent/types';
 import { type MissionGoalPort, ShadowBridge } from './act/bridge';
 import type { MissionCharterService } from './charter-service';
 import type { MissionStateMachine } from './state-machine';
 import type { MissionAudit } from './tell/audit';
-import type { MissionReporter } from './tell/reporter';
+import type { MissionReporter, ReportJob, ReportLock } from './tell/reporter';
 
 type RunnerStore = Pick<
   MissionStoreNoUpdate,
@@ -17,13 +23,18 @@ export interface MissionRunnerDeps {
   /** The single writer of events; the runner never appends to the store itself. */
   audit: Pick<MissionAudit, 'append'>;
   /** `revalidate` is the load-time charter check the tick runs for each active mission. */
-  charters: Pick<MissionCharterService, 'revalidate'>;
+  charters: Pick<MissionCharterService, 'revalidate'> &
+    Partial<Pick<MissionCharterService, 'load'>>;
   /** Read once per tick, so the kill switch takes effect at the next tick. */
   constitution: () => Promise<Constitution>;
   goals: MissionGoalPort;
   estimateUsd: (item: BacklogItem) => number;
-  /** Tell: composes and delivers the mission's report after its tick. Absent means no reports. */
-  reporter?: Pick<MissionReporter, 'maybeReport'>;
+  /**
+   * Tell: plans a mission's report during its tick (under the caller's lock) and runs it in
+   * `flushReports`. Absent means no reports. `load` on `charters` lets a paused, stopped or ended
+   * mission still report; without it only active missions do.
+   */
+  reporter?: Pick<MissionReporter, 'plan' | 'run'>;
   /** Where a mission's failure in a tick is reported; the other missions still run. Should not throw; if it does, the tick counts it in `onErrorFailures` and goes on. */
   onError: (missionId: string, err: unknown) => void;
 }
@@ -84,6 +95,8 @@ export class MissionRunner {
   readonly #shadow: ShadowBridge;
   #inflight: Promise<TickResult> | null = null;
   #failures = 0;
+  /** Report jobs planned by the tick, waiting for `flushReports`. */
+  readonly #jobs: ReportJob[] = [];
   /** Consecutive stale ticks per mission. In memory only: a restart starts every count at 0. */
   readonly #staleTicks = new Map<string, number>();
 
@@ -101,16 +114,21 @@ export class MissionRunner {
     });
   }
 
-  tick(): Promise<TickResult> {
+  /**
+   * `deferReports`: plan the reports but leave their turns and sends to `flushReports`, so the
+   * caller can release its write lock first (`composeMissions`, `reporter-lock.test.ts`). Without it
+   * the tick flushes before it returns.
+   */
+  tick(opts: { deferReports?: boolean } = {}): Promise<TickResult> {
     if (this.#inflight !== null) return this.#inflight;
-    const run = this.#run().finally(() => {
+    const run = this.#run(opts.deferReports === true).finally(() => {
       this.#inflight = null;
     });
     this.#inflight = run;
     return run;
   }
 
-  async #run(): Promise<TickResult> {
+  async #run(deferReports: boolean): Promise<TickResult> {
     const { store } = this.#deps;
     const constitution = await this.#deps.constitution();
     const enabled = constitution.missions?.enabled === true;
@@ -129,8 +147,27 @@ export class MissionRunner {
         result.missions.push({ id: mission.id, outcome: 'error' });
       }
     }
+    if (enabled) await this.#planFinal();
+    if (!deferReports) await this.flushReports();
     result.onErrorFailures = this.#failures - failuresBefore;
     return result;
+  }
+
+  /**
+   * Runs the report jobs the last ticks planned: the LLM turn with `signal` and no lock, then each
+   * store write under `lock` (`MissionReporter.run`). Failures are reported, never thrown.
+   */
+  async flushReports(ctx: { signal?: AbortSignal; lock?: ReportLock } = {}): Promise<void> {
+    const { reporter } = this.#deps;
+    const jobs = this.#jobs.splice(0);
+    if (reporter === undefined) return;
+    for (const job of jobs) {
+      try {
+        await reporter.run(job, ctx);
+      } catch (err) {
+        this.#report(job.mission.id, err);
+      }
+    }
   }
 
   /** Resumes missions the kill switch paused; anything else paused stays paused. */
@@ -148,17 +185,37 @@ export class MissionRunner {
     }
   }
 
-  /** Tell: the report after the tick's work. A failure is reported and never fails the tick. */
-  async #tell(
-    mission: Mission,
-    charter: Parameters<MissionReporter['maybeReport']>[1],
-  ): Promise<void> {
+  /** Tell: plans the report after the tick's work. A failure is reported and never fails the tick. */
+  async #tell(mission: Mission, charter: MissionCharter): Promise<void> {
     const { reporter } = this.#deps;
     if (reporter === undefined) return;
     try {
-      await reporter.maybeReport(mission, charter);
+      const job = await reporter.plan(mission, charter);
+      if (job !== null) this.#jobs.push(job);
     } catch (err) {
       this.#report(mission.id, err);
+    }
+  }
+
+  /**
+   * Paused, stopped and ended missions still deliver a pending report and owe one for the move into
+   * that state (`MissionReporter.plan`). Their charter is read without validation, and only when it
+   * is the saved file (`MissionCharterService.load`).
+   */
+  async #planFinal(): Promise<void> {
+    const { store, charters, reporter } = this.#deps;
+    if (reporter === undefined || charters.load === undefined) return;
+    for (const state of ['paused', 'stopped', 'ended'] as const) {
+      for (const listed of store.listMissions({ state })) {
+        try {
+          const mission = store.getMission(listed.id);
+          if (mission === null || mission.state === 'active' || mission.state === 'draft') continue;
+          const charter = await charters.load(mission.id);
+          if (charter !== null) await this.#tell(mission, charter);
+        } catch (err) {
+          this.#report(listed.id, err);
+        }
+      }
     }
   }
 

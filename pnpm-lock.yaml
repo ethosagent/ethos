@@ -2014,6 +2014,9 @@ importers:
 
   extensions/mission-runner:
     dependencies:
+      '@ethosagent/safety-injection':
+        specifier: workspace:*
+        version: link:../../packages/safety/injection
       '@ethosagent/safety-redact':
         specifier: workspace:*
         version: link:../../packages/safety/redact

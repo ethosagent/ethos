@@ -68,7 +68,6 @@ export {
   renderMissionFacts,
 } from './tell/facts';
 export {
-  type ComposeResult,
   type MissionNotify,
   type MissionOwnerChannel,
   type MissionReportCharter,
@@ -78,6 +77,7 @@ export {
   type MissionReportTurnInput,
   type MissionReportTurnPort,
   parseMissionOwnerChannel,
+  type ReportLock,
 } from './tell/reporter';
 export {
   type BriefIntakeDeps,

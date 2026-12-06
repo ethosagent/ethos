@@ -173,3 +173,15 @@ describe('charter schema', () => {
     expect(check({ enabled: true, allowYolo: true, maxLevel: 2, maxUsdPerDay: 50 })).toEqual([]);
   });
 });
+
+describe('charter cadence.timezone (review N8)', () => {
+  it('refuses an unknown IANA zone as charter_invalid and accepts a real one', () => {
+    expect(
+      codes(yamlOf(charterDoc({ cadence: { report: '08:30', timezone: 'Mars/Olympus' } }))),
+    ).toContain('charter_invalid');
+    expect(
+      parseCharter(yamlOf(charterDoc({ cadence: { report: '08:30', timezone: 'Asia/Kolkata' } })))
+        .ok,
+    ).toBe(true);
+  });
+});

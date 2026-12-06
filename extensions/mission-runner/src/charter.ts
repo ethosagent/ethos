@@ -1,7 +1,7 @@
 import type { Constitution, MissionCharter } from '@ethosagent/types';
 import { parse } from 'yaml';
 import { z } from 'zod';
-import { parseMissionOwnerChannel } from './tell/reporter';
+import { isIanaZone, parseMissionOwnerChannel } from './tell/reporter';
 
 /**
  * Strict schema for `~/.ethos/missions/<id>/charter.yaml`. `.strict()` on the root and every
@@ -161,7 +161,7 @@ export const MissionCharterSchema = z
           .optional(),
         milestone: z.string().min(1).optional(),
         retro: z.string().min(1).optional(),
-        timezone: z.string().min(1).optional(),
+        timezone: z.string().min(1).refine(isIanaZone, { message: 'charter_invalid' }).optional(),
       })
       .strict()
       .optional(),

@@ -1,4 +1,5 @@
 import { loadConstitution } from '@ethosagent/constitution';
+import { parseInitiativeFile } from '@ethosagent/initiative-runner';
 import {
   createMissionAuditView,
   createMissionStateMachine,
@@ -16,6 +17,7 @@ import {
   type MissionStateMachine,
   type PreflightProbes,
   parseCharter,
+  type ReportLock,
   type RevalidateResult,
   type SaveCharterInput,
   type SaveCharterResult,
@@ -64,6 +66,14 @@ export interface ComposeMissionsDeps {
    * `local` reports are stored at once.
    */
   reportTurn?: MissionReportTurnPort;
+  /**
+   * True when `chatId` is `platform`'s configured owner DM (`channel_filter.<platform>.ownerUserId`;
+   * build-agent-loop.ts binds `outbox.ownerTarget`). Absent: only `local` reports run `private`; an
+   * external chat runs `shared`, so a group never gets private memory.
+   */
+  isOwnerDm?: (platform: string, chatId: string) => boolean;
+  /** Per-turn timeout of a report turn, default `REPORT_TURN_TIMEOUT_MS` (120 s). */
+  reportTurnTimeoutMs?: number;
   /** The clock reports read; default the system clock. */
   now?: () => Date;
   /** The zone `cadence.report` is read in when the charter names none; default the host's zone. */
@@ -253,6 +263,8 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   const dbPath = missionsDbPath(dataDir);
   let disposed = false;
   let disposal: Promise<void> | undefined;
+  /** Aborted by `dispose`: cancels report turns that run outside the write lock. */
+  const disposeController = new AbortController();
   /** Settled-promises of every entry point still running, so `dispose` can wait for them. */
   const inflight = new Set<Promise<unknown>>();
   /** `mission:initiative` pairs already logged as `initiative_linked_elsewhere`. */
@@ -340,6 +352,11 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
               notify: () => notify,
               now: deps.now ?? (() => new Date()),
               timeZone: deps.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone),
+              defaultReportTime: initiativeDigestTime,
+              ...(deps.isOwnerDm ? { ownerDm: deps.isOwnerDm } : {}),
+              ...(deps.reportTurnTimeoutMs !== undefined
+                ? { turnTimeoutMs: deps.reportTurnTimeoutMs }
+                : {}),
               onError: (missionId, err) =>
                 log.warn(
                   `mission ${missionId}: report: ${err instanceof Error ? err.message : String(err)}`,
@@ -350,7 +367,10 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         store: view,
         machine,
         audit,
-        charters: { revalidate: (id, snapshot) => revalidateHeld(id, snapshot) },
+        charters: {
+          revalidate: (id, snapshot) => revalidateHeld(id, snapshot),
+          load: (id) => service.load(id),
+        },
         constitution: readConstitution,
         goals,
         estimateUsd: deps.estimateUsd ?? (() => DEFAULT_ESTIMATE_USD),
@@ -370,6 +390,24 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     if (built) return false;
     if ((await readConstitution()).missions?.enabled === true) return false;
     return !(await storage.exists(dbPath));
+  }
+
+  /**
+   * `cadence.report` default: the linked initiative's `delivery.digest_time` (its file, read through
+   * Storage). `undefined` when nothing is linked or the file has no usable time.
+   */
+  async function initiativeDigestTime(missionId: string): Promise<string | undefined> {
+    if (!(await initiatives.ready())) return undefined;
+    for (const initiativeId of initiatives.missionLinks.linkedTo(missionId)) {
+      const row = initiatives.store.getInitiative(initiativeId);
+      const text = row === null ? null : await storage.read(row.configPath);
+      if (text === null) continue;
+      const parsed = parseInitiativeFile(text);
+      if (parsed.ok && /^\d{1,2}:\d{2}$/.test(parsed.file.delivery.digest_time)) {
+        return parsed.file.delivery.digest_time;
+      }
+    }
+    return undefined;
   }
 
   /** A mission whose row is live: present and not stopped or ended. */
@@ -466,6 +504,12 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     }
   }
 
+  /** `MissionReporter`'s lock for its own store writes, after its turn: waits like any other write. */
+  const reportLock: ReportLock = async (fn) => {
+    const done = await withWriteLock(async () => fn());
+    return done.held ? { held: true, value: done.value } : { held: false };
+  };
+
   /** `revalidate` for a caller that already holds the lock (the tick). */
   async function revalidateHeld(
     missionId: string,
@@ -490,12 +534,19 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           log.warn(`mission tick skipped: ${lock.message}`);
           return { skipped: 'locked', holderPid: lock.holderPid, message: lock.message };
         }
+        let result: TickResult;
+        let runner: MissionRunner;
         try {
           if (disposed) return { skipped: 'disposed' };
-          return { result: await build().runner.tick() };
+          runner = build().runner;
+          // Phase 1, under the lock: decide, collect facts, write the report rows.
+          result = await runner.tick({ deferReports: true });
         } finally {
           lock.release();
         }
+        // Phases 2 and 3, lock released: the LLM turns and sends; each store write re-takes the lock.
+        await runner.flushReports({ signal: disposeController.signal, lock: reportLock });
+        return { result };
       }),
 
     save: (input) =>
@@ -549,6 +600,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     },
     dispose() {
       disposed = true;
+      disposeController.abort();
       disposal ??= (async () => {
         // Entry points that started before the flag keep running; wait until none is left.
         while (inflight.size > 0) await Promise.allSettled([...inflight]);

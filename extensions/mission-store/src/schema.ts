@@ -1,7 +1,7 @@
 // Mission ledger DDL (plan missions, "Data model"). Every table is STRICT;
 // ordered reads tie-break on rowid (never in SELECT *). Timestamps are ISO-8601 UTC strings.
 
-export const MISSION_STORE_SCHEMA_VERSION = 1;
+export const MISSION_STORE_SCHEMA_VERSION = 2;
 
 export const SCHEMA = `
   CREATE TABLE IF NOT EXISTS missions (
@@ -19,7 +19,7 @@ export const SCHEMA = `
   ) STRICT;
 
   -- stopped and ended are terminal: the row never changes again (the machine refuses it first; this
-  -- is the store-level backstop). Schema stays v1: the branch is unreleased, so no migration;
+  -- is the store-level backstop). Schema v1 to v2 only rebuilds reports (REPORTS_V2_MIGRATION); nothing else migrates,
   -- a dev db created before this trigger needs to be recreated.
   CREATE TRIGGER IF NOT EXISTS missions_terminal_immutable BEFORE UPDATE ON missions
     WHEN OLD.state IN ('stopped','ended')
@@ -121,7 +121,31 @@ export const SCHEMA = `
     kind TEXT NOT NULL CHECK (kind IN ('daily','milestone','retro','fyi','question')),
     period_start TEXT, period_end TEXT, facts_json TEXT NOT NULL, facts_sha256 TEXT NOT NULL, body_md TEXT,
     delivery_ref TEXT,
-    state TEXT NOT NULL CHECK (state IN ('composed','sent','skipped_empty','owed')),
+    state TEXT NOT NULL CHECK (state IN ('composed','sent','skipped_empty','owed','failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL, sent_at TEXT
   ) STRICT;
+`;
+
+/**
+ * v2: `reports` gains `attempts` and the `failed` state. SQLite cannot alter a CHECK, so the table is
+ * rebuilt in the migration's transaction (`migrate`, packages/sqlite). Pinned by
+ * `__tests__/report-migration.test.ts`.
+ */
+export const REPORTS_V2_MIGRATION = `
+  ALTER TABLE reports RENAME TO reports_v1;
+  CREATE TABLE reports (
+    id TEXT PRIMARY KEY, mission_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('daily','milestone','retro','fyi','question')),
+    period_start TEXT, period_end TEXT, facts_json TEXT NOT NULL, facts_sha256 TEXT NOT NULL, body_md TEXT,
+    delivery_ref TEXT,
+    state TEXT NOT NULL CHECK (state IN ('composed','sent','skipped_empty','owed','failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, sent_at TEXT
+  ) STRICT;
+  INSERT INTO reports (id, mission_id, kind, period_start, period_end, facts_json, facts_sha256,
+    body_md, delivery_ref, state, attempts, created_at, sent_at)
+    SELECT id, mission_id, kind, period_start, period_end, facts_json, facts_sha256,
+    body_md, delivery_ref, state, 0, created_at, sent_at FROM reports_v1 ORDER BY rowid;
+  DROP TABLE reports_v1;
 `;

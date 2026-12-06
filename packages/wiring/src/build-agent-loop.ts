@@ -1989,6 +1989,11 @@ export async function buildAgentLoop(
     initiatives: toolsResult.initiativeLedger,
     goalStore,
     disposers,
+    // Only the configured owner's own chat runs a report `private` (MissionReportTurnInput.roomAudience).
+    isOwnerDm: (platform, chatId) => {
+      const owner = opts.outbox?.ownerTarget(platform);
+      return owner !== undefined && owner === chatId;
+    },
     reportTurn: createMissionReportTurn({
       loop,
       registeredTools: () => infra.tools.getAvailable().map((t) => t.name),

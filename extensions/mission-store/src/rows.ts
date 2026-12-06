@@ -153,6 +153,7 @@ export const REPORT_COLS = alias({
   body_md: 'bodyMd',
   delivery_ref: 'deliveryRef',
   state: 'state',
+  attempts: 'attempts',
   created_at: 'createdAt',
   sent_at: 'sentAt',
 });

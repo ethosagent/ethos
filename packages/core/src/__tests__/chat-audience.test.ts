@@ -117,6 +117,13 @@ describe('isSharedSession', () => {
 });
 
 describe('turnWasShared (verification round B2)', () => {
+  it('a mission session is never the owner conversation', () => {
+    expect(turnWasShared({ key: 'mission:m1:report:r1:a1' })).toBe(true);
+    expect(
+      turnWasShared({ key: 'mission:m1:report:r1:a1', metadata: { roomAudience: 'private' } }),
+    ).toBe(true);
+  });
+
   const withheld = { [PERSONALITY_MEMORY_WITHHELD_METADATA_KEY]: true };
 
   it('is isSharedSession OR the D8 withheld marker', () => {

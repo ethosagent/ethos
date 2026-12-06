@@ -35,7 +35,6 @@ export type UsageSourceKind =
   | 'channel_digest'
   | 'plugin_monitor'
   | 'embedding'
-  | 'mission_report'
   // operator
   | 'nightly'
   | 'skill_evolver'
@@ -61,7 +60,6 @@ const SOURCE_CLASS: Readonly<Record<UsageSourceKind, UsageSourceClass>> = {
   channel_digest: 'background',
   plugin_monitor: 'background',
   embedding: 'background',
-  mission_report: 'background',
   nightly: 'operator',
   skill_evolver: 'operator',
   personality_draft: 'operator',

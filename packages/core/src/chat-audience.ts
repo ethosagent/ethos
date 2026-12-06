@@ -185,6 +185,11 @@ export function isSharedSession(
   return keyShapeShared(session.key, privateChats);
 }
 
+/** Session keys of mission-owned turns (`mission:<id>:report:<row>:a<n>`); `MissionReporter` writes them. */
+export function isMissionSessionKey(key: string): boolean {
+  return key.startsWith('mission:');
+}
+
 /**
  * True when a post-turn process must treat this session's conversation as NOT
  * the owner's: it is shared (`isSharedSession`), or a turn in it ran with
@@ -200,6 +205,9 @@ export function turnWasShared(
   session: Pick<Session, 'key' | 'metadata'>,
   privateChats?: PrivateChatSet,
 ): boolean {
+  // A mission's report turn is runner-written facts, not the owner's conversation: every learner that
+  // gates on this helper skips it (`chat-audience.test.ts`, "a mission session").
+  if (isMissionSessionKey(session.key)) return true;
   if (isIncognitoSession(session)) return true;
   if (session.metadata?.[PERSONALITY_MEMORY_WITHHELD_METADATA_KEY] === true) return true;
   return isSharedSession(session, privateChats);

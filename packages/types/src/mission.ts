@@ -92,7 +92,11 @@ export type MissionStopCode = 'owner_stopped' | 'stop_condition' | 'system_stopp
 export type MissionWakeupSource = 'cron' | 'event' | 'self';
 export type MissionWakeupState = 'pending' | 'fired' | 'skipped' | 'expired' | 'refused';
 export type MissionReportKind = 'daily' | 'milestone' | 'retro' | 'fyi' | 'question';
-export type MissionReportState = 'composed' | 'sent' | 'skipped_empty' | 'owed';
+/**
+ * `failed` is final: the turn or the send failed `MAX_REPORT_ATTEMPTS` times (`MissionReporter`,
+ * extensions/mission-runner/src/tell/reporter.ts; pinned by `reporter-retry.test.ts`).
+ */
+export type MissionReportState = 'composed' | 'sent' | 'skipped_empty' | 'owed' | 'failed';
 
 /** First character of a mission id; a template literal cannot say "non-empty", so the suffix leads with one of these. */
 type MissionIdHead =
@@ -321,6 +325,8 @@ export interface MissionReport {
   bodyMd: string | null;
   deliveryRef: string | null;
   state: MissionReportState;
+  /** Failed turn or send attempts since the row last made progress (body composed resets it). */
+  attempts: number;
   createdAt: string;
   sentAt: string | null;
 }
@@ -396,6 +402,8 @@ export interface MissionReportSettle {
   bodyMd?: string;
   deliveryRef?: string;
   sentAt?: string;
+  /** Replaces the row's failed-attempt count. */
+  attempts?: number;
 }
 
 /**
@@ -492,7 +500,7 @@ export interface MissionStore {
   /**
    * Moves a `composed` report to its outcome, and may attach its body and delivery. A report that
    * is not `composed` (sent, owed, skipped) is final: this returns null and changes nothing.
-   * Only `MissionReporter` calls it (`mission-report-owner.test.ts`).
+   * Only `MissionReporter` calls it (`reporter.test.ts`, "single owner: reports").
    */
   settleReport(id: string, patch: MissionReportSettle): MissionReport | null;
 

@@ -1,3 +1,5 @@
+import { isMissionSessionKey } from '@ethosagent/core';
+
 // Eligibility filter (§3.2) — the free, pre-LLM gate. Every exclusion here
 // runs before any model call, so an ineligible turn costs nothing.
 
@@ -5,6 +7,7 @@ export type ExclusionReason =
   | 'user-text-too-short'
   | 'tool-only'
   | 'dream-session'
+  | 'mission-session'
   | 'child-session'
   | 'wake-turn'
   | 'dry-run'
@@ -97,6 +100,9 @@ export function evaluateEligibility(input: EligibilityInput): EligibilityResult 
 
   const sessionKey = input.sessionKey;
   if (sessionKey.startsWith('dream:')) return { eligible: false, reason: 'dream-session' };
+  // A mission's report turn (`mission:<id>:report:...`, packages/wiring/src/mission-report-turn.ts) is
+  // the facts rendered by the runner, not the owner talking: nothing in it is the owner's to remember.
+  if (isMissionSessionKey(sessionKey)) return { eligible: false, reason: 'mission-session' };
   // PRIMARY guarantee: any child/background turn is excluded by the STRUCTURAL
   // shape of its derived sessionKey, independent of (attacker-influenceable)
   // content. This is what actually keeps untrusted child output out of durable

@@ -8,7 +8,7 @@ describe('Tell: cadence.report on_change (D19)', () => {
     // The activation is a change: first tick reports.
     await s.reporter.maybeReport(s.row(), s.charter);
     expect(s.turns).toHaveLength(1);
-    expect(s.reports().map((r) => r.state)).toEqual(['sent']);
+    expect(s.reports().map((r) => [r.kind, r.state])).toEqual([['fyi', 'sent']]);
 
     // An empty tick: no LLM call, no send, and no row at all.
     s.at(0, '02:00');
@@ -36,9 +36,10 @@ describe('Tell: cadence.report on_change (D19)', () => {
 
     const boom = s.runner({
       reporter: {
-        maybeReport: async () => {
+        plan: async () => {
           throw new Error('report broke');
         },
+        run: async () => null,
       },
     });
     const second = await boom.tick();

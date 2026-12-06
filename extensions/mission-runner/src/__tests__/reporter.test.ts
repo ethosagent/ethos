@@ -20,7 +20,12 @@ describe('MissionReporter delivery', () => {
     const s = await reporterSetup({ notify: async () => 'held' });
     s.at(0, '08:31');
     await s.reporter.maybeReport(s.row(), s.charter);
-    expect(s.reports()[0]).toMatchObject({ state: 'sent', deliveryRef: 'telegram:42' });
+    // Handed to the ledger's quiet hours: sent, but not yet at the owner.
+    expect(s.reports()[0]).toMatchObject({
+      state: 'sent',
+      deliveryRef: 'telegram:42',
+      sentAt: null,
+    });
   });
 
   it('a send that wrote nothing durable retries the stored body without a second LLM call', async () => {
@@ -109,11 +114,6 @@ describe('MissionReporter delivery', () => {
     expect(r?.factsSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(r?.kind).toBe('daily');
     expect(r?.bodyMd).toContain('shipped a thing');
-  });
-
-  it('an unknown mission throws mission_not_found', async () => {
-    const s = await reporterSetup();
-    await expect(s.reporter.compose('nope')).rejects.toThrow('mission_not_found');
   });
 });
 

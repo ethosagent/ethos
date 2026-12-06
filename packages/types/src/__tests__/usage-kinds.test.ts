@@ -29,7 +29,6 @@ const EXPECTED: Record<UsageSourceKind, 'turn_utility' | 'background' | 'operato
   channel_digest: 'background',
   plugin_monitor: 'background',
   embedding: 'background',
-  mission_report: 'background',
   nightly: 'operator',
   skill_evolver: 'operator',
   personality_draft: 'operator',

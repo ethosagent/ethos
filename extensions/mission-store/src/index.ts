@@ -48,7 +48,7 @@ import {
   VERSION_COLS,
   WAKEUP_COLS,
 } from './rows';
-import { MISSION_STORE_SCHEMA_VERSION, SCHEMA } from './schema';
+import { MISSION_STORE_SCHEMA_VERSION, REPORTS_V2_MIGRATION, SCHEMA } from './schema';
 
 export interface SQLiteMissionStoreOptions {
   /** Clock, epoch ms. */
@@ -102,7 +102,7 @@ export class SQLiteMissionStore implements MissionStore {
       name: 'mission-store',
       targetVersion: MISSION_STORE_SCHEMA_VERSION,
       baseline: SCHEMA,
-      migrations: {},
+      migrations: { 2: (db) => db.exec(REPORTS_V2_MIGRATION) },
     });
   }
 
@@ -648,7 +648,8 @@ export class SQLiteMissionStore implements MissionStore {
       this.db
         .prepare(
           `UPDATE reports SET state = ?, body_md = COALESCE(?, body_md),
-             delivery_ref = COALESCE(?, delivery_ref), sent_at = COALESCE(?, sent_at)
+             delivery_ref = COALESCE(?, delivery_ref), sent_at = COALESCE(?, sent_at),
+             attempts = COALESCE(?, attempts)
            WHERE id = ? AND state = 'composed'`,
         )
         .run(
@@ -656,6 +657,7 @@ export class SQLiteMissionStore implements MissionStore {
           patch.bodyMd ?? null,
           patch.deliveryRef ?? null,
           patch.sentAt ?? null,
+          patch.attempts ?? null,
           id,
         ),
     );

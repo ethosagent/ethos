@@ -123,6 +123,7 @@ export {
   INCOGNITO_REFUSAL,
   incognitoSessionMetadata,
   isIncognitoSession,
+  isMissionSessionKey,
   isSharedSession,
   PERSONALITY_MEMORY_WITHHELD_METADATA_KEY,
   type PrivateChatSet,

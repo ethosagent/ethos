@@ -717,3 +717,88 @@ describe('N6: initiative links are written from one place', () => {
     ]);
   });
 });
+
+describe('report turns run outside the write lock (review S3)', () => {
+  const withReports = (id: string): string =>
+    charter(id).replace('grant: {}', 'cadence: { report: on_change }\ngrant: {}');
+  const pause = {
+    state: 'paused',
+    pausedReason: { code: 'owner_paused', message: 'pausing' },
+  } as const;
+
+  it('a pause and a save succeed while a report turn is pending, and the report is still stored', async () => {
+    setConstitution(ENABLED);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let started: () => void = () => {};
+    const turnStarted = new Promise<void>((r) => {
+      started = r;
+    });
+    const rt = build({
+      reportTurn: {
+        runTurn: () =>
+          (async function* () {
+            started();
+            await gate;
+            yield { type: 'done', text: 'All quiet.' };
+          })(),
+      },
+    });
+    const saved = await rt.save({ yaml: withReports('habit'), actor: { id: 'cli' } });
+    if (!saved.ok) throw new Error(saved.message);
+    await rt.transition(
+      'habit',
+      { state: 'active', expectedCharterSha256: saved.charterSha256 },
+      'cli',
+    );
+    const ticking = rt.tick();
+    await turnStarted;
+    // The tick's lock is released: a state change and another save go through at once.
+    const moved = await rt.transition('habit', pause, 'cli');
+    expect(moved?.state).toBe('paused');
+    const again = await rt.save({
+      yaml: withReports('other'),
+      actor: { id: 'cli' },
+    });
+    expect(again.ok).toBe(true);
+    release();
+    expect((await ticking).skipped).toBeUndefined();
+    const { view } = await rt.open();
+    expect(view.listReports('habit').map((r) => [r.state, r.bodyMd])).toEqual([
+      ['sent', 'All quiet.'],
+    ]);
+  });
+
+  it('dispose stops waiting on a hung report turn', async () => {
+    setConstitution(ENABLED);
+    let started: () => void = () => {};
+    const turnStarted = new Promise<void>((r) => {
+      started = r;
+    });
+    const rt = build({
+      reportTurn: {
+        runTurn: () => ({
+          [Symbol.asyncIterator]: () => ({
+            next: () => {
+              started();
+              return new Promise<never>(() => undefined);
+            },
+          }),
+        }),
+      },
+    });
+    const saved = await rt.save({ yaml: withReports('habit'), actor: { id: 'cli' } });
+    if (!saved.ok) throw new Error(saved.message);
+    await rt.transition(
+      'habit',
+      { state: 'active', expectedCharterSha256: saved.charterSha256 },
+      'cli',
+    );
+    const ticking = rt.tick();
+    await turnStarted;
+    await rt.dispose();
+    await ticking;
+  });
+});

@@ -31,6 +31,11 @@ export interface ReporterSetupOptions {
   notify?: 'none' | ((text: string, n: number) => ReturnType<MissionNotify>);
   /** The reporter's fallback zone. */
   hostZone?: string;
+  /** Replaces the fake turn: `n` counts calls from 1. */
+  turn?: (n: number, input: MissionReportTurnInput) => AsyncIterable<MissionReportTurnEvent>;
+  ownerDm?: (platform: string, chatId: string) => boolean;
+  defaultReportTime?: (missionId: string) => Promise<string | undefined>;
+  turnTimeoutMs?: number;
 }
 
 /** The whole Tell stack over a real in-memory store whose clock the test moves. */
@@ -41,8 +46,9 @@ export async function reporterSetup(opts: ReporterSetupOptions = {}) {
   const audit = new MissionAudit(createMissionAuditView(store), { newId: () => `e${++n}` });
   const { machine, charterPort } = createMissionStateMachine({ store, audit });
   const view = createMissionStoreView(store);
+  const storage = new InMemoryStorage();
   const service = new MissionCharterService({
-    storage: new InMemoryStorage(),
+    storage,
     dataDir: DATA_DIR,
     store: view,
     audit,
@@ -86,6 +92,7 @@ export async function reporterSetup(opts: ReporterSetupOptions = {}) {
     runTurn(input: MissionReportTurnInput): AsyncIterable<MissionReportTurnEvent> {
       turns.push(input);
       const call = turns.length;
+      if (opts.turn) return opts.turn(call, input);
       const events = opts.events?.(call) ?? [{ type: 'done', text: bodyOf() }];
       return (async function* () {
         for (const e of events) yield e;
@@ -115,6 +122,9 @@ export async function reporterSetup(opts: ReporterSetupOptions = {}) {
       return () => `r${++r}`;
     })(),
     onError: (_m, err) => errors.push(err),
+    ...(opts.ownerDm ? { ownerDm: opts.ownerDm } : {}),
+    ...(opts.defaultReportTime ? { defaultReportTime: opts.defaultReportTime } : {}),
+    ...(opts.turnTimeoutMs !== undefined ? { turnTimeoutMs: opts.turnTimeoutMs } : {}),
   });
   const charter = {
     cadence: doc.cadence as { report?: string; timezone?: string } | undefined,
@@ -131,6 +141,7 @@ export async function reporterSetup(opts: ReporterSetupOptions = {}) {
   };
   return {
     store,
+    storage,
     view,
     audit,
     machine,

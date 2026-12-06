@@ -434,6 +434,21 @@ export class MissionCharterService {
   }
 
   /**
+   * The charter of a mission that is not active (paused, stopped, ended), for the report it still
+   * owes. Read only: no pause, no constitution check. `null` unless the file parses and its SHA-256 is
+   * the row's, so a file edited outside `save` never names a delivery channel
+   * (`reporter-paused.test.ts`, "a tampered charter").
+   */
+  async load(missionId: string): Promise<MissionCharter | null> {
+    const mission = this.#deps.store.getMission(missionId);
+    if (mission === null) return null;
+    const text = await this.#deps.storage.read(mission.charterPath);
+    if (text === null || sha256(text) !== mission.charterSha256) return null;
+    const parsed = parseCharter(text);
+    return parsed.ok && parsed.charter.id === mission.id ? parsed.charter : null;
+  }
+
+  /**
    * The load-time check (the tick calls it for each active mission). A charter that no longer
    * validates (the owner turned `allowYolo` off, the personality is gone, the file was hand-edited
    * into an invalid state) pauses the mission with the reason and appends an audit event; it never
