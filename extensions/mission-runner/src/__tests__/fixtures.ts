@@ -146,6 +146,7 @@ export function makeService(
     probes,
     defaultSandboxProvider: async () => undefined,
     newId: () => `evt-${++n}`,
+    now: () => CLOCK,
     ...over,
   });
   return {
@@ -159,5 +160,6 @@ export function makeService(
   };
 }
 
-export const OWNER = { kind: 'owner', id: 'web:admin' } as const;
-export const CHAT = { kind: 'chat', id: 'mission:habit-coach' } as const;
+export const OWNER = { id: 'web:admin' } as const;
+export const CHAT = { id: 'mission:habit-coach' } as const;
+export const CLOCK = new Date('2026-12-01T00:00:00Z');

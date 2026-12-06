@@ -45,6 +45,8 @@ export interface PreflightInput {
   /** false = only the checks a save runs (schema, ceilings, personality). */
   environment: boolean;
   defaultSandboxProvider?: string | undefined;
+  /** Save-time clock for the `stop.ends_on` window; unset skips that check. */
+  now?: Date | undefined;
 }
 
 /**
@@ -71,6 +73,7 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
   const charter = parsed.charter;
   const ceilings = checkCharterAgainstConstitution(charter, input.constitution, {
     defaultSandboxProvider: input.defaultSandboxProvider,
+    now: input.now,
   });
   if (ceilings.length > 0) {
     checks.push({

@@ -1,6 +1,8 @@
 export {
   type CharterIssue,
   type ConstitutionCheckEnv,
+  canonicalJson,
+  changedOwnerOnlyFields,
   checkCharterAgainstConstitution,
   describeWidening,
   EMPTY_BASELINE,
@@ -12,7 +14,7 @@ export {
 } from './charter';
 export {
   type CharterActor,
-  type CharterActorKind,
+  isOwnerActor,
   MissionCharterService,
   type MissionCharterServiceDeps,
   type RevalidateResult,

@@ -19,7 +19,15 @@ export const IRREVERSIBLE_CLASSES = [
   'dns_change',
 ] as const;
 
-const LOCAL_HOST_PORT = /^(localhost|127\.0\.0\.1):\d{1,5}$/;
+const LOCAL_HOST_PORT = /^(localhost|127\.0\.0\.1):([1-9]\d{0,4})$/;
+const localHostPort = (s: string): boolean => {
+  const m = LOCAL_HOST_PORT.exec(s);
+  return m !== null && Number(m[2]) <= 65535;
+};
+const isCalendarDate = (s: string): boolean => {
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
 const HH_MM = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const usd = z.number().finite().nonnegative();
 const level = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
@@ -84,9 +92,7 @@ const Grant = z
       .optional(),
     network: z
       .object({
-        allow: z.array(
-          z.string().refine((s) => LOCAL_HOST_PORT.test(s), { message: 'network_allow_not_local' }),
-        ),
+        allow: z.array(z.string().refine(localHostPort, { message: 'network_allow_not_local' })),
       })
       .strict()
       .optional(),
@@ -115,7 +121,10 @@ const Trigger = z.union([
 
 export const MissionCharterSchema = z
   .object({
-    id: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, { message: 'invalid_id' }),
+    id: z
+      .string()
+      .max(64, { message: 'invalid_id' })
+      .regex(/^[a-z0-9][a-z0-9_-]*$/, { message: 'invalid_id' }),
     title: z.string().min(1),
     personality: z
       .string({ error: 'personality_required' })
@@ -160,7 +169,10 @@ export const MissionCharterSchema = z
       .optional(),
     stop: z
       .object({
-        ends_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { message: 'must be YYYY-MM-DD' }),
+        ends_on: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/, { message: 'must be YYYY-MM-DD' })
+          .refine(isCalendarDate, { message: 'ends_on_invalid' }),
         plateau_days: z.number().int().positive().optional(),
       })
       .strict(),
@@ -175,6 +187,14 @@ export const MissionCharterSchema = z
   })
   .strict()
   .superRefine((c, ctx) => {
+    const classes = (c.grant.hardline_allowed ?? []).map((h) => h.class);
+    if (new Set(classes).size !== classes.length) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['grant', 'hardline_allowed'],
+        message: 'hardline_class_duplicate',
+      });
+    }
     const allow = c.grant.network?.allow ?? [];
     for (const d of c.grant.deploy ?? []) {
       if (!('local' in d)) continue;
@@ -234,7 +254,14 @@ export function validateCharter(doc: unknown): ParsedCharter {
 export interface ConstitutionCheckEnv {
   /** The machine's default sandbox provider, used when the charter names none. */
   defaultSandboxProvider?: string | undefined;
+  /**
+   * Save-time clock. When set, `stop.ends_on` must not be in the past and at most 5 years ahead.
+   * Left unset on load (`revalidate`): an elapsed `ends_on` is the mission's end, not an invalid charter.
+   */
+  now?: Date | undefined;
 }
+
+const MAX_YEARS_AHEAD = 5;
 
 /**
  * Checks a valid charter against the operator's ceilings. Runs in `MissionCharterService.save`
@@ -259,6 +286,18 @@ export function checkCharterAgainstConstitution(
       'level_above_ceiling',
       `level ${charter.level} is above missions.maxLevel ${m.maxLevel}`,
     );
+  }
+  if (env.now !== undefined) {
+    const ends = new Date(`${charter.stop.ends_on}T00:00:00Z`);
+    const today = new Date(env.now);
+    today.setUTCHours(0, 0, 0, 0);
+    const limit = new Date(today);
+    limit.setUTCFullYear(limit.getUTCFullYear() + MAX_YEARS_AHEAD);
+    if (ends < today) {
+      add('stop.ends_on', 'ends_on_in_past', `${charter.stop.ends_on} is in the past`);
+    } else if (ends > limit) {
+      add('stop.ends_on', 'ends_on_too_far', `${charter.stop.ends_on} is more than 5 years ahead`);
+    }
   }
   const perDay = charter.grant.spend?.usd_per_day;
   if (m?.maxUsdPerDay !== undefined && perDay !== undefined && perDay > m.maxUsdPerDay) {
@@ -308,6 +347,23 @@ function widerHardline(before: Widenable['grant'], after: Widenable['grant']): b
 }
 
 /**
+ * `spend` values are caps: a missing cap is unlimited, so removing `usd_total` or
+ * `one_off_max_usd` or raising any of the three widens; adding one or lowering it narrows.
+ * Dropping `spend` entirely grants nothing, so it narrows.
+ */
+function widerSpend(before: Widenable['grant']['spend'], after: Widenable['grant']['spend']) {
+  if (after === undefined) return false;
+  if (before === undefined) return true;
+  if (after.usd_per_day > before.usd_per_day) return true;
+  for (const k of ['usd_total', 'one_off_max_usd'] as const) {
+    const b = before[k];
+    const a = after[k];
+    if (b !== undefined && (a === undefined || a > b)) return true;
+  }
+  return false;
+}
+
+/**
  * What a save widens: level up, mode to yolo, or any grant key that reaches further. Conservative:
  * a changed list entry (a rewritten deploy project list, say) counts as wider. Limitation: a
  * pure narrowing that rewrites a list entry is also flagged and needs the owner.
@@ -316,11 +372,62 @@ export function describeWidening(before: Widenable, after: Widenable): string[] 
   const out: string[] = [];
   if (after.level > before.level) out.push(`level ${before.level} -> ${after.level}`);
   if (after.mode === 'yolo' && before.mode !== 'yolo') out.push('mode -> yolo');
-  const { hardline_allowed: _a, ...afterRest } = after.grant;
-  const { hardline_allowed: _b, ...beforeRest } = before.grant;
+  const { hardline_allowed: _a, spend: afterSpend, ...afterRest } = after.grant;
+  const { hardline_allowed: _b, spend: beforeSpend, ...beforeRest } = before.grant;
   for (const [k, v] of Object.entries(afterRest)) {
     if (widerValue(Reflect.get(beforeRest, k), v)) out.push(`grant.${k}`);
   }
+  if (widerSpend(beforeSpend, afterSpend)) out.push('grant.spend');
   if (widerHardline(before.grant, after.grant)) out.push('grant.hardline_allowed');
+  return out;
+}
+
+/** Charter keys a non-owner may change; level, mode and grant may only narrow (`describeWidening`). */
+const NON_OWNER_FREE_KEYS = new Set([
+  'title',
+  'outcome',
+  'north_star',
+  'versions',
+  'cadence',
+  'level',
+  'mode',
+  'grant',
+  'id',
+  'personality',
+]);
+
+/** Stable JSON: object keys sorted, so equal values hash equal. */
+export function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
+  if (typeof v === 'object' && v !== null) {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .sort()
+      .filter((k) => o[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
+
+/**
+ * Fields a non-owner may not touch: every charter key outside `NON_OWNER_FREE_KEYS` that differs
+ * from `before`, plus any change to `grant.hardline_allowed`. `before` is null for a new
+ * mission: then `stop` (required) and `workspace` are not counted as set (a draft does not run until the
+ * owner confirms it, D16); every other owner-only field set on creation counts. `personality`
+ * is the reassign flow's, `id` is the mission's identity.
+ */
+export function changedOwnerOnlyFields(before: MissionCharter | null, after: MissionCharter) {
+  const out: string[] = [];
+  const keys = new Set([...Object.keys(after), ...Object.keys(before ?? {})]);
+  for (const k of keys) {
+    if (NON_OWNER_FREE_KEYS.has(k)) continue;
+    let was: unknown = before === null ? undefined : Reflect.get(before, k);
+    if (before === null && k === 'stop') was = after.stop;
+    if (before === null && k === 'workspace') was = after.workspace;
+    if (canonicalJson(was) !== canonicalJson(Reflect.get(after, k))) out.push(k);
+  }
+  const hl = (c: MissionCharter | null) => canonicalJson(c?.grant.hardline_allowed ?? []);
+  if (hl(before) !== hl(after)) out.push('grant.hardline_allowed');
   return out;
 }
