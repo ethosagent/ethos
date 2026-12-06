@@ -2351,6 +2351,14 @@ export class TelegramAdapter
 export { chunkText } from './chunk';
 export { CHANNEL_MODES, type RoomModeDefault } from './config';
 export type { InitiativeActionEvent } from './initiative-card';
+export {
+  type MissionActionEvent,
+  type MissionCardAction,
+  type MissionCardMessage,
+  type MissionCardView,
+  missionCardMessage,
+  parseMissionAction,
+} from './mission-card';
 export type {
   OutboxCardBody,
   OutboxCardDestination,

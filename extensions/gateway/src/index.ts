@@ -229,6 +229,7 @@ export {
   type OutboundMediaCaps,
   type OutboundMediaSource,
 } from './media';
+export * from './mission-card';
 export {
   type GatewayQuietHours,
   inQuietHours,
