@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import type { EthosConfig } from '@ethosagent/config';
 import { EthosError, isEthosError, type Storage } from '@ethosagent/types';
 import type {
@@ -71,7 +72,8 @@ import { requireStorage } from '../repositories/require-storage';
 // (a second is refused, pinned by eval-suite-import.service.test.ts). Its state
 // is in memory like a run's: a restart loses it and the cache on disk stays
 // authoritative through `list`. A failure is shown as the EthosError message
-// and action, never a stack. Grading: wiring's `onGrading` sets
+// and action, never a stack, with the home directory as `~` and URL query
+// strings dropped (`browserSafe`). Grading: wiring's `onGrading` sets
 // `gradingAttempts` when the post-pool batch starts (the runner has no other
 // grading signal).
 // Limitation (D-f): a web-api restart mid-run loses the registry and kills the
@@ -482,6 +484,17 @@ export class EvalSuiteService {
 
 /** An EthosError reads as its cause and action; anything else as a fixed text (no stack, no raw message). */
 function errorText(err: unknown): string {
-  if (isEthosError(err)) return err.action ? `${err.cause} ${err.action}` : err.cause;
+  if (isEthosError(err)) return browserSafe(err.action ? `${err.cause} ${err.action}` : err.cause);
   return 'The import stopped with an internal error. See the ethos serve log.';
+}
+
+/**
+ * An EthosError's text as the browser may see it: the home directory becomes `~` and a URL's
+ * query string (a signed download link's token) is dropped. Pinned by
+ * eval-suite-import.service.test.ts ('redacts the home directory…').
+ */
+function browserSafe(text: string): string {
+  const home = homedir();
+  const unhomed = home.length > 1 ? text.split(home).join('~') : text;
+  return unhomed.replace(/(\bhttps?:\/\/[^\s?#]+)\?[^\s#]*/g, '$1');
 }

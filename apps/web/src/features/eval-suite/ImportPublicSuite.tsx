@@ -17,6 +17,8 @@ import { rpcErrorText } from './RunSuite';
 
 const POLL_MS = 2_000;
 const IMPORT_STATE_KEY = ['evalSuite', 'importState'] as const;
+/** SuitesTab's list query. */
+const SUITE_LIST_KEY = ['evalSuite', 'list'] as const;
 
 /** An integer of 1 or more, or null (empty or anything else = every instance). */
 export function parseLimit(text: string): number | null {
@@ -47,6 +49,23 @@ export function importStatusText(state: EvalSuiteImportState): string | null {
   }
 }
 
+/**
+ * Whether a `done` import must refresh the suite list: when it finished after the list was last
+ * fetched (`finishedAt` > the list query's `dataUpdatedAt`), so a first mount holding a `done`
+ * the list predates refreshes and one the list already reflects does not. Without `finishedAt`,
+ * only the transition to done refreshes. `finishedAt` is the server's clock and `dataUpdatedAt`
+ * the browser's; they are one machine's for the local web server.
+ */
+export function importRefreshNeeded(
+  state: EvalSuiteImportState,
+  was: EvalSuiteImportState['state'],
+  listUpdatedAt: number,
+): boolean {
+  if (state.state !== 'done') return false;
+  if (state.finishedAt !== undefined) return state.finishedAt > listUpdatedAt;
+  return was !== 'done';
+}
+
 /** The id as the contract narrows it, or null for a suite `evalSuite.importPublic` does not know. */
 function publicSuiteId(id: string): EvalSuiteImportInput['suiteId'] | null {
   const parsed = EvalPublicSuiteIdSchema.safeParse(id);
@@ -68,16 +87,19 @@ export function ImportPublicSuite({ suite }: { suite: EvalSuiteSummary }) {
   });
   const state = stateQuery.data?.state ?? { state: 'idle' as const };
 
-  // A finished import: the list (and its imported flag) and the tasks read the new cache.
-  // Only on the transition to done: a remount holding a stale `done` state must not refetch.
+  // A finished import: the list (and its imported flag) and the tasks read the new cache, once
+  // (`importRefreshNeeded`: after the refetch the list is newer than `finishedAt`).
   const previous = useRef(state.state);
+  const finishedAt = state.finishedAt;
   useEffect(() => {
     const was = previous.current;
     previous.current = state.state;
-    if (state.state === 'done' && was !== 'done') {
+    const listUpdatedAt = qc.getQueryState(SUITE_LIST_KEY)?.dataUpdatedAt ?? 0;
+    const current = { state: state.state, ...(finishedAt !== undefined ? { finishedAt } : {}) };
+    if (importRefreshNeeded(current, was, listUpdatedAt)) {
       void qc.invalidateQueries({ queryKey: ['evalSuite'] });
     }
-  }, [state.state, qc]);
+  }, [state.state, finishedAt, qc]);
 
   const suiteId = publicSuiteId(suite.suiteId);
   if (suite.source !== 'public' || suiteId === null || suite.public === undefined) return null;

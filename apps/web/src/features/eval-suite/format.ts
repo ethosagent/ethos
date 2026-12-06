@@ -41,7 +41,7 @@ export function usd(x: number): string {
  * A public suite's attempts are graded in one batch after the agent pool is done (plan 02b D7), so
  * `completed` stalls below `planned` until it ends. `gradingAttempts` is wiring's `onGrading`.
  */
-export function gradingText(gradingAttempts: number | null): string | null {
-  if (gradingAttempts === null) return null;
+export function gradingText(gradingAttempts: number | null | undefined): string | null {
+  if (gradingAttempts === null || gradingAttempts === undefined) return null;
   return `grading ${gradingAttempts} attempt${gradingAttempts === 1 ? '' : 's'}`;
 }

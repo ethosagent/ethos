@@ -4,7 +4,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { gradingText } from '../format';
-import { ImportPublicSuite, importInput, importStatusText, parseLimit } from '../ImportPublicSuite';
+import {
+  ImportPublicSuite,
+  importInput,
+  importRefreshNeeded,
+  importStatusText,
+  parseLimit,
+} from '../ImportPublicSuite';
 
 // plan 02b S6: the Import control on a public suite row. apps/web has no jsdom, so: static markup for
 // "the button shows only when not imported", pure functions for the limit sent and the status line.
@@ -105,8 +111,41 @@ describe('gradingText', () => {
     expect(gradingText(null)).toBeNull();
   });
 
+  it('is null when an older server omits the field', () => {
+    expect(gradingText(undefined)).toBeNull();
+  });
+
   it('names the batch size', () => {
     expect(gradingText(12)).toBe('grading 12 attempts');
     expect(gradingText(1)).toBe('grading 1 attempt');
+  });
+});
+
+describe('importRefreshNeeded', () => {
+  const done = (finishedAt?: number): EvalSuiteImportState => ({
+    state: 'done',
+    suiteId: 'swebench-verified',
+    imported: 1,
+    rows: 1,
+    ...(finishedAt !== undefined ? { finishedAt } : {}),
+  });
+
+  it('refreshes on the first mount when the import finished after the list was fetched', () => {
+    expect(importRefreshNeeded(done(2_000), 'done', 1_000)).toBe(true);
+  });
+
+  it('does not refresh a stale done the list already reflects', () => {
+    expect(importRefreshNeeded(done(1_000), 'done', 2_000)).toBe(false);
+    expect(importRefreshNeeded(done(1_000), 'running', 2_000)).toBe(false);
+  });
+
+  it('falls back to the transition when finishedAt is missing', () => {
+    expect(importRefreshNeeded(done(), 'running', 2_000)).toBe(true);
+    expect(importRefreshNeeded(done(), 'done', 0)).toBe(false);
+  });
+
+  it('never refreshes for a state other than done', () => {
+    expect(importRefreshNeeded({ state: 'failed', finishedAt: 9 }, 'running', 0)).toBe(false);
+    expect(importRefreshNeeded({ state: 'running' }, 'idle', 0)).toBe(false);
   });
 });

@@ -234,6 +234,11 @@ describe('evalSuite.runState and progress', () => {
     ).toBe(true);
   });
 
+  it('progress: gradingAttempts is additive, so a progress without it still parses', () => {
+    const { gradingAttempts: _g, ...older } = progress;
+    expect(EvalSuiteProgressOutputSchema.safeParse({ progress: older }).success).toBe(true);
+  });
+
   it('progress: a cancelled run with its result; null for an unknown run', () => {
     expect(EvalSuiteProgressOutputSchema.safeParse({ progress }).success).toBe(true);
     expect(EvalSuiteProgressOutputSchema.safeParse({ progress: null }).success).toBe(true);

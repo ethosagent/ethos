@@ -2,7 +2,7 @@
 // time, with its state in memory. The importer is a stub with the real signature.
 
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EthosConfig } from '@ethosagent/config';
 import { FsStorage } from '@ethosagent/storage-fs';
@@ -130,6 +130,24 @@ describe('EvalSuiteService.importPublic', () => {
     expect(state.error).toBe('the SWE-bench harness image is not published yet Publish it.');
   });
 
+  it('redacts the home directory to ~ and strips URL query strings before the browser sees them', async () => {
+    const imp = controllableImport();
+    const svc = service(imp.importPublicSuite);
+    await svc.importPublic({ suiteId: 'swebench-verified' });
+    imp.settle()?.reject(
+      new EthosError({
+        code: 'INVALID_INPUT',
+        cause: `cannot download https://hf.co/d/x.parquet?token=abc&sig=1 into ${homedir()}/.ethos/evals/cache`,
+        action: `Delete ${homedir()}/.ethos/evals/cache/.import-1 by hand.`,
+      }),
+    );
+    await flush();
+    const error = svc.importState().state.error ?? '';
+    expect(error).toBe(
+      'cannot download https://hf.co/d/x.parquet into ~/.ethos/evals/cache Delete ~/.ethos/evals/cache/.import-1 by hand.',
+    );
+  });
+
   it('hides a raw error behind a fixed text and reports it to onError', async () => {
     const imp = controllableImport();
     const onError = vi.fn();
@@ -154,9 +172,6 @@ describe('EvalSuiteService.importPublic', () => {
     expect(state.error).toBe('The import stopped with an internal error. See the ethos serve log.');
     expect(onError).toHaveBeenCalledTimes(1);
     // Not stuck on `running`: a second import is accepted.
-    const imp = controllableImport();
-    const again = service(imp.importPublicSuite);
-    await expect(again.importPublic({ suiteId: 'swebench-verified' })).resolves.toBeDefined();
     await expect(svc.importPublic({ suiteId: 'swebench-verified' })).resolves.toBeDefined();
   });
 

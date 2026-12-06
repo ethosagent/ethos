@@ -177,6 +177,23 @@ describe('the SWE-bench controls (plan 02b S6)', () => {
     const cleared = buildEvalSuitePatch(v);
     expect(cleared.ok && cleared.patch.public?.swebenchVerified?.sample).toBeNull();
   });
+
+  it('buildConfigPatch carries allowDockerSocket and sample like the other keys', () => {
+    const store = completeStore();
+    if (store.evalSuite === undefined) throw new Error('fixture has no evalSuite');
+    store.evalSuite.public.swebenchVerified.allowDockerSocket = true;
+    store.evalSuite.public.swebenchVerified.sample = 0;
+    const result = buildConfigPatch(store, emptyRows(), undefined);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.patch.evalSuite?.public?.swebenchVerified).toMatchObject({
+      allowDockerSocket: true,
+      sample: 0,
+    });
+    store.evalSuite.public.swebenchVerified.sample = null;
+    const cleared = buildConfigPatch(store, emptyRows(), undefined);
+    if (!cleared.ok) throw new Error(cleared.error);
+    expect(cleared.patch.evalSuite?.public?.swebenchVerified?.sample).toBeNull();
+  });
 });
 
 describe('the section copy', () => {
@@ -320,23 +337,6 @@ describe('a store without the block', () => {
     if (!result.ok) throw new Error(result.error);
     expect('evalSuite' in result.patch).toBe(false);
     expect(JSON.stringify(result.patch)).not.toContain('evalSuite');
-  });
-
-  it('buildConfigPatch carries allowDockerSocket and sample like the other keys', () => {
-    const store = completeStore();
-    if (store.evalSuite === undefined) throw new Error('fixture has no evalSuite');
-    store.evalSuite.public.swebenchVerified.allowDockerSocket = true;
-    store.evalSuite.public.swebenchVerified.sample = 0;
-    const result = buildConfigPatch(store, emptyRows(), undefined);
-    if (!result.ok) throw new Error(result.error);
-    expect(result.patch.evalSuite?.public?.swebenchVerified).toMatchObject({
-      allowDockerSocket: true,
-      sample: 0,
-    });
-    store.evalSuite.public.swebenchVerified.sample = null;
-    const cleared = buildConfigPatch(store, emptyRows(), undefined);
-    if (!cleared.ok) throw new Error(cleared.error);
-    expect(cleared.patch.evalSuite?.public?.swebenchVerified?.sample).toBeNull();
   });
 
   it('with the block present, sends it with the origin cleared as null', () => {

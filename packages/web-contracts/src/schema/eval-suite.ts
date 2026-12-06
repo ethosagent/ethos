@@ -382,9 +382,10 @@ export const EvalSuiteProgressSchema = z.object({
   /**
    * The size of the current public-suite grading round (the first batch, then each re-grade) once the pool is done (plan 02b D7: graded attempts
    * are recorded in one burst, so `completedAttempts` stalls until then); null before that and for
-   * runs with no public suite. Set from wiring's `onGrading`.
+   * runs with no public suite. Set from wiring's `onGrading`. Optional: additive (plan 02b D12),
+   * so a client still parses an older server's progress.
    */
-  gradingAttempts: z.number().int().nullable(),
+  gradingAttempts: z.number().int().nullable().optional(),
   /** Agent plus grader cost so far (D15), USD. */
   spentUsd: z.number(),
   startedAt: z.number(),
