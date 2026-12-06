@@ -138,21 +138,16 @@ const positional = (rest: readonly string[]): string | undefined => {
   return undefined;
 };
 
-function reasonOf(rest: readonly string[]): string | undefined {
-  const at = rest.indexOf('--reason');
-  if (at === -1) return undefined;
-  const text = rest[at + 1];
-  if (text === undefined || text.startsWith('--')) throw invalid('--reason needs a text');
-  return text;
-}
-
-function optionOf(rest: readonly string[], flag: string): string | undefined {
+function optionOf(rest: readonly string[], flag: string, what = 'a value'): string | undefined {
   const at = rest.indexOf(flag);
   if (at === -1) return undefined;
   const text = rest[at + 1];
-  if (text === undefined || text.startsWith('--')) throw invalid(`${flag} needs a value`);
+  if (text === undefined || text.startsWith('--')) throw invalid(`${flag} needs ${what}`);
   return text;
 }
+
+const reasonOf = (rest: readonly string[]): string | undefined =>
+  optionOf(rest, '--reason', 'a text');
 
 /** The check ids as a person reads them (plan missions, `preflight` sample). */
 const CHECK_LABELS: Record<PreflightCheck['id'], string> = {

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { redactString } from '@ethosagent/safety-redact';
 import type {
   Mission,
@@ -6,6 +6,7 @@ import type {
   MissionReportKind,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
+import { sha256 } from '../sha256';
 import type { MissionAudit } from './audit';
 import {
   collectMissionFacts,
@@ -443,7 +444,7 @@ export class MissionReporter {
       periodStart: since,
       periodEnd: until,
       factsJson,
-      factsSha256: createHash('sha256').update(factsJson).digest('hex'),
+      factsSha256: sha256(factsJson),
       state: empty ? 'skipped_empty' : 'composed',
     });
     if (empty) return null;

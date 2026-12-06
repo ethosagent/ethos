@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type {
   Constitution,
@@ -24,6 +24,7 @@ import {
   parseCharter,
 } from './charter';
 import { type PreflightCheck, type PreflightProbes, preflightMission } from './preflight';
+import { sha256 } from './sha256';
 import type { MissionCharterPort, MissionStateMachine } from './state-machine';
 import type { MissionAudit } from './tell/audit';
 
@@ -98,8 +99,6 @@ const refuse = (
   ...(checks ? { checks } : {}),
   ...(diff ? { diff } : {}),
 });
-
-const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 const OUTSIDE = 'charter_changed_outside_service';
 const ROW_MISMATCH = 'charter_row_mismatch';
