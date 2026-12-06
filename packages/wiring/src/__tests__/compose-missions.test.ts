@@ -1,7 +1,15 @@
 // composeMissions (plan missions Task 1.7): inert without `missions.enabled`, ports bound to the
 // initiative and goal stores, one machine, a cross-process tick lock, link reconciliation.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +23,7 @@ import {
 } from '../compose-missions';
 import { DisposerStack } from '../disposer-stack';
 import { createLazyInitiativeStore, type LazyInitiativeStore } from '../initiatives';
-import { tryAcquireMissionTickLock } from '../mission-tick-lock';
+import { tryAcquireMissionWriteLock } from '../mission-write-lock';
 
 const seen = vi.hoisted(() => ({
   rawStores: [] as unknown[],
@@ -143,8 +151,35 @@ describe('composeMissions', () => {
     setConstitution('missions:\n  enabled: false\n');
     expect(await rt.tick()).toEqual({ skipped: 'disabled' });
     expect(existsSync(join(dataDir, 'missions.db'))).toBe(false);
-    expect(existsSync(join(dataDir, 'missions.tick.lock'))).toBe(false);
+    expect(existsSync(join(dataDir, 'missions.write.lock'))).toBe(false);
     expect(existsSync(join(dataDir, 'initiatives.db'))).toBe(false);
+  });
+
+  it('while missions are off and no ledger exists, save, revalidate, transition and open build nothing', async () => {
+    const rt = build();
+    const saved = await rt.save({ yaml: charter('habit'), actor: { id: 'cli' } });
+    expect(saved).toMatchObject({ ok: false, code: 'missions_disabled' });
+    expect(await rt.revalidate('habit')).toMatchObject({ ok: false, code: 'missions_disabled' });
+    await expect(
+      rt.transition('habit', { state: 'active', expectedCharterSha256: 'x' }, 'cli'),
+    ).rejects.toThrow(/missions_disabled/);
+    const { view } = await rt.open();
+    expect(view.listMissions()).toEqual([]);
+    expect(view.getMission('habit')).toBeNull();
+    expect(view.listEvents('habit')).toEqual([]);
+    expect(existsSync(join(dataDir, 'missions.db'))).toBe(false);
+    expect(existsSync(join(dataDir, 'missions.write.lock'))).toBe(false);
+    expect(existsSync(join(dataDir, 'missions'))).toBe(false);
+    expect(seen.rawStores).toHaveLength(0);
+  });
+
+  it('a public revalidate refuses while missions are off even when a ledger exists', async () => {
+    setConstitution(ENABLED);
+    const rt = build();
+    await savedActive(rt, 'habit');
+    setConstitution('missions:\n  enabled: false\n');
+    expect(await rt.revalidate('habit')).toMatchObject({ ok: false, code: 'missions_disabled' });
+    expect(rt.log.warns).toEqual([]);
   });
 
   it('ports bind initiative-store and goal-store without the runner importing them', async () => {
@@ -186,6 +221,53 @@ describe('composeMissions', () => {
     expect(src).not.toMatch(/updateMission|applyCharter/);
   });
 
+  it('open() returns a read-only projection: no writer of any name is on it', async () => {
+    setConstitution(ENABLED);
+    const rt = build();
+    await savedActive(rt, 'habit');
+    const parts = await rt.open();
+    expect(Object.keys(parts)).toEqual(['view']);
+    const writers = [
+      'insertMission',
+      'updateMission',
+      'insertVersion',
+      'lockVersionSpec',
+      'setVersionState',
+      'insertMilestone',
+      'setMilestoneState',
+      'insertBacklogItem',
+      'setBacklogState',
+      'recordActionIntent',
+      'settleAction',
+      'appendEvent',
+      'insertWakeup',
+      'insertReservation',
+      'insertReport',
+      'atomic',
+      'close',
+    ];
+    for (const name of writers) expect(Reflect.has(parts.view, name), name).toBe(false);
+    expect(Object.keys(parts.view).sort()).toEqual(
+      [
+        'getEvent',
+        'getMission',
+        'getVersion',
+        'hasEvent',
+        'lineage',
+        'listActions',
+        'listBacklog',
+        'listEvents',
+        'listMilestones',
+        'listMissions',
+        'listReports',
+        'listReservations',
+        'listVersions',
+        'listWakeups',
+      ].sort(),
+    );
+    expect(parts.view.getMission('habit')?.id).toBe('habit');
+  });
+
   it('creates the raw store once, calls the factory once and hands consumers only the view', async () => {
     setConstitution(ENABLED);
     const rt = build();
@@ -212,6 +294,7 @@ describe('composeMissions', () => {
     const { view } = await rt.open();
     expect(Reflect.has(view, 'close')).toBe(false);
     expect(Reflect.has(view, 'updateMission')).toBe(false);
+    expect(Reflect.has(view, 'appendEvent')).toBe(false);
   });
 
   it('refuses to tick or write without the mission write lock', async () => {
@@ -220,9 +303,9 @@ describe('composeMissions', () => {
     await savedActive(rt, 'habit');
     const { view } = await rt.open();
     const before = JSON.stringify(view.listEvents('habit'));
-    const held = await tryAcquireMissionTickLock(dataDir);
-    expect(held).not.toBeNull();
-    expect(await rt.tick()).toEqual({ skipped: 'locked' });
+    const held = await tryAcquireMissionWriteLock(dataDir);
+    expect(held.ok).toBe(true);
+    expect(await rt.tick()).toMatchObject({ skipped: 'locked' });
     expect(await rt.save({ yaml: charter('habit'), actor: { id: 'cli' } })).toMatchObject({
       ok: false,
       code: 'missions_busy',
@@ -237,7 +320,7 @@ describe('composeMissions', () => {
     ).toBeNull();
     expect(view.getMission('habit')?.state).toBe('active');
     expect(JSON.stringify(view.listEvents('habit'))).toBe(before);
-    held?.();
+    if (held.ok) held.release();
     expect(
       await rt.transition(
         'habit',
@@ -312,12 +395,12 @@ describe('composeMissions', () => {
     const other = build({ probes });
     const first = slow.tick();
     await inside;
-    expect(await other.tick()).toEqual({ skipped: 'locked' });
+    expect(await other.tick()).toMatchObject({ skipped: 'locked' });
     release();
     expect((await first).result?.missions).toEqual([{ id: 'habit', outcome: 'shadow' }]);
     expect(maxInflight).toBe(1);
     expect((await other.tick()).skipped).toBeUndefined();
-    expect(existsSync(join(dataDir, 'missions.tick.lock'))).toBe(false);
+    expect(existsSync(join(dataDir, 'missions.write.lock'))).toBe(false);
   });
 });
 
@@ -351,7 +434,7 @@ describe('link reconciliation', () => {
     expect(fyis()).toHaveLength(3);
   });
 
-  it('revalidate and startup reconcile', async () => {
+  it('a passing revalidate heals drifted links', async () => {
     setConstitution(ENABLED);
     seedInitiative('ini-a');
     seedInitiative('ini-c');
@@ -363,12 +446,32 @@ describe('link reconciliation', () => {
     const checked = await rt.revalidate('habit');
     expect(checked.ok).toBe(true);
     expect(await linked(rt, 'habit')).toEqual(['ini-a']);
-    // Drift again, then a fresh runtime heals it on its first tick (startup).
+    // The tick revalidates every active mission, so it heals the same drift.
     lazy.store.setMissionLink('ini-a', null);
     lazy.store.setMissionLink('ini-c', 'habit');
-    const fresh = build();
-    await fresh.tick();
-    expect(await linked(fresh, 'habit')).toEqual(['ini-a']);
+    await build().tick();
+    expect(await linked(rt, 'habit')).toEqual(['ini-a']);
+  });
+
+  it('a charter edited outside the service is not trusted to drive links', async () => {
+    setConstitution(ENABLED);
+    seedInitiative('ini-a');
+    seedInitiative('ini-evil');
+    const rt = build();
+    await savedActive(rt, 'habit', ['ini-a']);
+    const file = join(dataDir, 'missions', 'habit', 'charter.yaml');
+    writeFileSync(file, charter('habit', ['ini-a', 'ini-evil']));
+    const checked = await rt.revalidate('habit');
+    expect(checked.ok).toBe(false);
+    expect(await linked(rt, 'habit')).toEqual(['ini-a']);
+    expect(lazy.missionLinks.linkOf('ini-evil')).toBeNull();
+    const { view } = await rt.open();
+    expect(view.getMission('habit')).toMatchObject({
+      state: 'paused',
+      pausedReasonCode: 'charter_changed_outside_service',
+    });
+    await build().tick();
+    expect(lazy.missionLinks.linkOf('ini-evil')).toBeNull();
   });
 
   it('an initiative linked elsewhere is refused without owner confirmation', async () => {
@@ -395,6 +498,66 @@ describe('link reconciliation', () => {
     expect(confirmed.ok).toBe(true);
     expect(lazy.missionLinks.linkOf('ini-a')).toBe('second');
     expect(await linked(rt, 'first')).toEqual([]);
+    // The old holder's timeline says where the initiative went.
+    const unlinked = view
+      .listEvents('first')
+      .filter((e) => e.kind === 'fyi' && e.payloadJson.includes('"change":"unlinked"'));
+    expect(unlinked).toHaveLength(1);
+    expect(JSON.parse(unlinked[0]?.payloadJson ?? '{}')).toMatchObject({
+      initiative_id: 'ini-a',
+      to_mission: 'second',
+    });
+  });
+
+  it('a holder that is missing does not block a link', async () => {
+    setConstitution(ENABLED);
+    seedInitiative('ini-b');
+    const rt = build();
+    // `ini-b` is linked to a mission that does not exist (a crash left it behind).
+    lazy.store.setMissionLink('ini-b', 'ghost');
+    const ok = await rt.save({ yaml: charter('second', ['ini-b']), actor: { id: 'cli' } });
+    expect(ok.ok).toBe(true);
+    expect(lazy.missionLinks.linkOf('ini-b')).toBe('second');
+  });
+
+  it('a holder that is stopped does not block a link', async () => {
+    setConstitution(ENABLED);
+    seedInitiative('ini-a');
+    const rt = build();
+    await savedActive(rt, 'first', ['ini-a']);
+    // Another process stopped it and crashed before releasing the link.
+    await rt.transition(
+      'first',
+      { state: 'stopped', stopReason: { code: 'owner_stopped', message: 'x' } },
+      'cli',
+    );
+    lazy.store.setMissionLink('ini-a', 'first');
+    const ok = await rt.save({ yaml: charter('second', ['ini-a']), actor: { id: 'cli' } });
+    expect(ok.ok).toBe(true);
+    expect(lazy.missionLinks.linkOf('ini-a')).toBe('second');
+  });
+
+  it('logs initiative_linked_elsewhere once per mission and initiative', async () => {
+    setConstitution(ENABLED);
+    seedInitiative('ini-a');
+    const rt = build();
+    await rt.save({ yaml: charter('first', ['ini-a']), actor: { id: 'cli' } });
+    await rt.save({
+      yaml: charter('second', ['ini-a']),
+      actor: { id: 'cli' },
+      confirmLinkElsewhere: true,
+    });
+    await rt.save({
+      yaml: charter('first', ['ini-a']),
+      actor: { id: 'cli' },
+      confirmLinkElsewhere: true,
+    });
+    // `second` still lists ini-a, `first` holds it: every revalidate of `second` is refused.
+    await rt.revalidate('second');
+    await rt.revalidate('second');
+    await rt.revalidate('second');
+    expect(rt.log.warns.filter((w) => w.includes('ini-a is linked to first'))).toHaveLength(1);
+    expect(lazy.missionLinks.linkOf('ini-a')).toBe('first');
   });
 });
 
@@ -426,24 +589,131 @@ describe('terminal missions release their initiatives', () => {
       expect(fyis()).toHaveLength(2);
     });
   }
+});
 
-  it('the first tick of a process heals a stop made by another process', async () => {
+describe('dispose lifecycle', () => {
+  it('refuses every entry point after dispose and closes the store it built', async () => {
     setConstitution(ENABLED);
-    seedInitiative('ini-a');
-    const a = build();
-    await savedActive(a, 'habit', ['ini-a']);
-    // Another process stopped it and crashed before releasing the link.
-    const { view } = await a.open();
-    expect(view.getMission('habit')?.state).toBe('active');
-    const stopper = build();
-    await stopper.transition(
-      'habit',
-      { state: 'stopped', stopReason: { code: 'owner_stopped', message: 'x' } },
-      'cli',
-    );
-    lazy.store.setMissionLink('ini-a', 'habit');
+    const stack = new DisposerStack();
+    disposers.push(stack);
+    const rt = build({ disposers: stack });
+    await savedActive(rt, 'habit');
+    await stack.dispose();
+    expect(await rt.tick()).toEqual({ skipped: 'disposed' });
+    expect(await rt.save({ yaml: charter('habit'), actor: { id: 'cli' } })).toMatchObject({
+      ok: false,
+      code: 'missions_disposed',
+    });
+    expect(await rt.revalidate('habit')).toMatchObject({ ok: false, code: 'missions_disposed' });
+    await expect(
+      rt.transition(
+        'habit',
+        { state: 'paused', pausedReason: { code: 'owner_paused', message: 'x' } },
+        'cli',
+      ),
+    ).rejects.toThrow(/missions_disposed/);
+    await expect(rt.open()).rejects.toThrow(/missions_disposed/);
+  });
+
+  it('a runtime disposed before anything was built opens no store afterwards', async () => {
+    setConstitution(ENABLED);
+    const stack = new DisposerStack();
+    disposers.push(stack);
+    const rt = build({ disposers: stack });
+    await stack.dispose();
+    expect(await rt.save({ yaml: charter('habit'), actor: { id: 'cli' } })).toMatchObject({
+      code: 'missions_disposed',
+    });
+    expect(existsSync(join(dataDir, 'missions.db'))).toBe(false);
+    expect(seen.rawStores).toHaveLength(0);
+  });
+
+  it('dispose waits for a write in flight, then closes the store', async () => {
+    setConstitution(ENABLED);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let entered: () => void = () => {};
+    const inside = new Promise<void>((r) => {
+      entered = r;
+    });
+    const stack = new DisposerStack();
+    disposers.push(stack);
+    const rt = build({
+      disposers: stack,
+      probes: {
+        personalityExists: async (id) => {
+          entered();
+          await gate;
+          return id === 'engineer';
+        },
+      },
+    });
+    const saving = rt.save({ yaml: charter('habit'), actor: { id: 'cli' } });
+    await inside;
+    const disposing = stack.dispose();
+    let disposedEarly = false;
+    void disposing.then(() => {
+      disposedEarly = true;
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(disposedEarly).toBe(false);
+    release();
+    const saved = await saving;
+    expect(saved.ok).toBe(true);
+    await disposing;
+    expect(disposedEarly).toBe(true);
+    // The row the in-flight save wrote is on disk: the store was closed after it, not under it.
     const fresh = build();
-    await fresh.tick();
-    expect(lazy.missionLinks.linkedTo('habit')).toEqual([]);
+    const { view } = await fresh.open();
+    expect(view.getMission('habit')?.id).toBe('habit');
+  });
+});
+
+describe('lock diagnostics', () => {
+  it('a busy lock names the holder and how to clear it, for a tick and for a write', async () => {
+    setConstitution(ENABLED);
+    const rt = build({ writeLockWaitMs: 50 });
+    await savedActive(rt, 'habit');
+    const held = await tryAcquireMissionWriteLock(dataDir);
+    expect(held.ok).toBe(true);
+    const tick = await rt.tick();
+    expect(tick).toMatchObject({ skipped: 'locked', holderPid: process.pid });
+    const text = tick.skipped === 'locked' ? tick.message : '';
+    expect(text).toContain(`pid ${process.pid}`);
+    expect(text).toContain('remove');
+    expect(text).toContain(join(dataDir, 'missions.write.lock'));
+    expect(text).toMatch(/tick, charter save or state change/);
+    expect(rt.log.warns.some((w) => w.includes('mission tick skipped') && w.includes('pid'))).toBe(
+      true,
+    );
+    const busy = await rt.save({ yaml: charter('habit'), actor: { id: 'cli' } });
+    expect(busy).toMatchObject({ ok: false, code: 'missions_busy' });
+    expect(!busy.ok && busy.message).toContain(`pid ${process.pid}`);
+    if (held.ok) held.release();
+  });
+});
+
+describe('N6: initiative links are written from one place', () => {
+  it('setMissionLink is called only from compose-missions.ts (and the lazy facade that forwards it)', () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (['node_modules', 'dist', '__tests__', '.git', '.claude'].includes(e.name)) continue;
+        const p = join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) {
+          if (/\.setMissionLink\(/.test(readFileSync(p, 'utf8')))
+            hits.push(p.slice(root.length + 1));
+        }
+      }
+    };
+    for (const group of ['extensions', 'packages', 'apps']) walk(join(root, group));
+    expect(hits).toEqual([
+      'packages/wiring/src/compose-missions.ts',
+      'packages/wiring/src/initiatives.ts',
+    ]);
   });
 });

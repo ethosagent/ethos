@@ -7587,6 +7587,7 @@
       "MemoryBundle": "type",
       "MessagingSendFn": "type",
       "MissionsParts": "type",
+      "MissionsReadView": "type",
       "MissionsRuntime": "type",
       "MissionsSaveInput": "type",
       "MissionsSaveResult": "type",

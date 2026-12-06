@@ -104,3 +104,45 @@ describe('preflightMission', () => {
     expect(parseCharter(acceptanceYaml()).ok).toBe(true);
   });
 });
+
+describe('N3: a probe that throws is a failed check, not a crash', () => {
+  it('an unwired probe fails its check with environment_probe_unwired and the rest still run', async () => {
+    const probes = fakeProbes({
+      llmKeyPresent: async () => {
+        throw new Error('environment_probe_unwired: llmKeyPresent is wired with the setup check');
+      },
+    });
+    const r = await run(acceptanceYaml(), probes);
+    expect(r.ok).toBe(false);
+    expect(r.checks.find((c) => c.id === 'llm_key')).toMatchObject({
+      status: 'fail',
+      code: 'environment_probe_unwired',
+    });
+    expect(status(r, 'schema')).toBe('pass');
+    expect(status(r, 'judge_family')).toBe('pass');
+    expect(status(r, 'local_deploy')).toBe('pass');
+  });
+
+  it('any other throwing probe is environment_probe_failed (docker, judge and port too)', async () => {
+    const boom = async (): Promise<never> => {
+      throw new Error('down');
+    };
+    const r = await run(
+      acceptanceYaml(),
+      fakeProbes({ hasCrossFamilyJudge: boom, dockerRunning: boom }),
+    );
+    expect(r.checks.find((c) => c.id === 'judge_family')).toMatchObject({
+      status: 'fail',
+      code: 'environment_probe_failed',
+    });
+    expect(r.checks.find((c) => c.id === 'local_deploy')).toMatchObject({
+      status: 'fail',
+      code: 'environment_probe_failed',
+    });
+    const port = await run(acceptanceYaml(), fakeProbes({ portFree: boom }));
+    expect(port.checks.find((c) => c.id === 'local_deploy')).toMatchObject({
+      status: 'fail',
+      code: 'environment_probe_failed',
+    });
+  });
+});

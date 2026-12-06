@@ -104,6 +104,7 @@ import {
 } from '../lib/gateway-inbound-durability';
 import { scrubExpiredIncognito } from '../lib/incognito-retention';
 import { bindInitiativeHostFor } from '../lib/initiative-wiring';
+import { setMissionsHost } from '../lib/mission-tick';
 import { openShareLinks } from '../lib/open-share-links';
 import {
   createOutboxApprovalSurface,
@@ -576,6 +577,8 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     jobAffinity: 'boot',
     ...(bots.length === 0 ? idleGatewayBotLoopOpts(gatewayTurnOrigin(() => gatewayRef)) : {}),
   });
+  // The cron `mission-tick` job ticks THIS loop's runtime instead of building a second loop.
+  setMissionsHost(shared.missions);
   sharedLoop = shared.loop;
   // Deliberately NOT given `wireUnattendedApprovalGate` (which `runGatewayStart`
   // registers on its systemLoop): here cron and watcher wakes share the web

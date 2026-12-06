@@ -105,6 +105,7 @@ import { closePluginHostsAndEvolution, evolutionHarnessFor } from '../lib/evolut
 import { scrubExpiredIncognito } from '../lib/incognito-retention';
 import { bumpKanbanHeartbeats, KanbanPollLoop, writeRunActivityComments } from '../lib/kanban-poll';
 import { createLateBoundGoals } from '../lib/late-goals';
+import { setMissionsHost } from '../lib/mission-tick';
 import { adoptBootedLoop } from '../lib/onboarding-boot';
 import { openShareLinks } from '../lib/open-share-links';
 import { createOutboxProposalSide } from '../lib/outbox-wiring';
@@ -851,6 +852,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     runCallCaptureFromLoop = result.runCallCapture;
     goals = result.goals;
     initiativeEnablement = result.initiativeRuntime.enablement;
+    setMissionsHost(result.missions);
     memoryBundle = result.memoryBundle;
     amendments = result.amendments;
     jobStore = result.jobStore;
@@ -931,6 +933,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     runCallCaptureFromLoop = result.runCallCapture;
     goals = result.goals;
     initiativeEnablement = result.initiativeRuntime.enablement;
+    setMissionsHost(result.missions);
     memoryBundle = result.memoryBundle;
     worlds = result.worlds;
     desktopViews = result.desktopViews;

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { loadConstitution } from '@ethosagent/constitution';
 import {
   createMissionAuditView,
@@ -27,12 +26,13 @@ import type {
   Logger,
   Mission,
   MissionActor,
+  MissionStore,
   MissionStoreNoUpdate,
   Storage,
 } from '@ethosagent/types';
 import type { DisposerStack } from './disposer-stack';
 import type { LazyInitiativeStore } from './initiatives';
-import { tryAcquireMissionTickLock } from './mission-tick-lock';
+import { tryAcquireMissionWriteLock } from './mission-write-lock';
 
 /** Default cost estimate for one backlog item until the cost model lands (Task 4.x). */
 const DEFAULT_ESTIMATE_USD = 1;
@@ -77,31 +77,59 @@ export type MissionsSaveResult =
   | Extract<SaveCharterResult, { ok: false }>;
 
 export type MissionsTickReport =
-  | { skipped: 'disabled' | 'locked' | 'disposed'; result?: undefined }
+  | { skipped: 'disabled' | 'disposed'; result?: undefined }
+  | { skipped: 'locked'; holderPid: number | null; message: string; result?: undefined }
   | { skipped?: undefined; result: TickResult };
 
 /**
- * What surfaces (Tasks 1.9+) get: the consumer view (no row update, no `appendEvent`, no `close`:
- * the composition root owns closing the store) and the single audit writer. Never the machine: a
- * state change goes through `transition`, which holds the mission write lock.
+ * The reads a surface may make. An explicit projection (`readView`), not the store: no writer of any
+ * kind, `appendEvent` included, is on it at run time (`compose-missions.test.ts`, "open() returns a
+ * read-only projection").
  */
+export type MissionsReadView = Pick<
+  MissionStore,
+  | 'getMission'
+  | 'listMissions'
+  | 'getVersion'
+  | 'listVersions'
+  | 'listMilestones'
+  | 'listBacklog'
+  | 'listActions'
+  | 'listEvents'
+  | 'getEvent'
+  | 'hasEvent'
+  | 'lineage'
+  | 'listWakeups'
+  | 'listReservations'
+  | 'listReports'
+>;
+
+/** What surfaces (Tasks 1.9+) get from `open()`: reads only. Writes go through `save` and `transition`, which hold the mission write lock. */
 export interface MissionsParts {
-  view: MissionStoreNoUpdate;
-  audit: MissionAudit;
+  view: MissionsReadView;
 }
 
 export interface MissionsRuntime {
   /** One tick under the cross-process lock; nothing opens while `missions.enabled` is absent and no ledger exists. */
   tick(): Promise<MissionsTickReport>;
-  /** The only charter write path; reconciles initiative links after the charter commits. */
+  /**
+   * The only charter write path; reconciles initiative links after the charter commits. Refuses
+   * `missions_disabled` (building nothing) while missions are off and no ledger exists, and
+   * `missions_disposed` after `dispose`.
+   */
   save(input: MissionsSaveInput): Promise<MissionsSaveResult>;
-  /** The load-time charter check; reconciles links when it passes. */
+  /** The load-time charter check; reconciles links when it passes. Refuses `missions_disabled` while missions are off. */
   revalidate(missionId: string, snapshot?: Constitution): Promise<RevalidateResult>;
-  /** Opens the ledger on first use. */
+  /**
+   * A read-only view of the ledger. Opens it on first use, except while missions are off and no
+   * ledger exists: then an empty view, and no db is created. Throws `missions_disposed` after `dispose`.
+   */
   open(): Promise<MissionsParts>;
   /**
    * The only state-change path for surfaces (pause, resume, stop, activate): `MissionStateMachine.transition`
    * under the mission write lock. `null` when the lock stayed busy (another process is ticking or saving).
+   * Throws like the machine on an illegal move, and `missions_disabled` / `missions_disposed` when
+   * the runtime cannot take it. A move to `stopped` or `ended` releases the mission's initiative links.
    */
   transition(
     missionId: string,
@@ -111,16 +139,13 @@ export interface MissionsRuntime {
   ): Promise<Mission | null>;
   /** The ports bound to the initiative and goal stores. */
   ports: { briefs: MissionBriefPort; goals: MissionGoalPort };
-  dispose(): void;
+  /** Refuses every entry point from now on, waits for the ones in flight, then closes the store. Idempotent. */
+  dispose(): Promise<void>;
 }
 
-const BUSY = {
-  ok: false,
-  code: 'missions_busy',
-  message: 'another process is writing missions; try again',
-} as const;
-
-const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+const failed = (code: string, message: string) => ({ ok: false, code, message }) as const;
+const DISABLED = failed('missions_disabled', 'missions are disabled and no ledger exists');
+const DISPOSED = failed('missions_disposed', 'the missions runtime was disposed');
 
 /** The constitution as the missions engine reads it; a malformed file means missions off (safe mode). */
 export async function readMissionsConstitution(
@@ -135,39 +160,109 @@ const unwired = (name: string) => async (): Promise<never> => {
   throw new Error(`environment_probe_unwired: ${name} is wired with the setup check (Task 1.9)`);
 };
 
+/** A read view with nothing in it: what `open()` returns while missions are off and no ledger exists. */
+const EMPTY_VIEW: MissionsReadView = {
+  getMission: () => null,
+  listMissions: () => [],
+  getVersion: () => null,
+  listVersions: () => [],
+  listMilestones: () => [],
+  listBacklog: () => [],
+  listActions: () => [],
+  listEvents: () => [],
+  getEvent: () => null,
+  hasEvent: () => false,
+  lineage: () => [],
+  listWakeups: () => [],
+  listReservations: () => [],
+  listReports: () => [],
+};
+
+/** The explicit read projection: every method delegated by name, so no writer can ride along. */
+function readView(view: MissionsReadView): MissionsReadView {
+  return {
+    getMission: (id) => view.getMission(id),
+    listMissions: (f) => view.listMissions(f),
+    getVersion: (m, v) => view.getVersion(m, v),
+    listVersions: (m) => view.listVersions(m),
+    listMilestones: (m, v) => view.listMilestones(m, v),
+    listBacklog: (m, s) => view.listBacklog(m, s),
+    listActions: (m) => view.listActions(m),
+    listEvents: (m, o) => view.listEvents(m, o),
+    getEvent: (id) => view.getEvent(id),
+    hasEvent: (m, k, r) => view.hasEvent(m, k, r),
+    lineage: (id) => view.lineage(id),
+    listWakeups: (m, s) => view.listWakeups(m, s),
+    listReservations: (m, d) => view.listReservations(m, d),
+    listReports: (m, k) => view.listReports(m, k),
+  };
+}
+
 /**
  * Missions composition root (plan missions Task 1.7). Lazy: nothing opens until a tick finds
- * `missions.enabled` or an existing `missions.db`, or a save runs (`compose-missions.test.ts`,
+ * `missions.enabled` or an existing `missions.db`, or a save runs with missions enabled or a ledger
+ * present. While missions are off and no ledger exists, `save`, `revalidate`, `transition` and
+ * `open` build nothing and create neither the db nor the lock file (`compose-missions.test.ts`,
  * "is inert ...").
  * - ONE `MissionStateMachine` for the runner and the charter service; the raw store goes to
- *   `createMissionStateMachine` alone, everyone else gets `createMissionStoreView` (pinned by
- *   "builds one MissionStateMachine ...", `single-owner.test.ts`). The charter port goes only to the service.
+ *   `createMissionStateMachine` alone, everyone else gets `createMissionStoreView` and the audit gets
+ *   `createMissionAuditView` (pinned by "builds one MissionStateMachine ...", `single-owner.test.ts`).
+ *   The charter port goes only to the service.
+ * - Lifecycle: ONE disposer is registered at compose time, before anything can be built. It marks the
+ *   runtime disposed, waits for every in-flight tick and write, then closes the store; every entry
+ *   point refuses afterwards ("dispose refuses new work ...").
  * - The constitution is read from disk on every tick, never cached ("reads the constitution fresh").
- * - A tick holds `missions.tick.lock` (`mission-tick-lock.ts`); a contended tick returns `locked`
- *   ("two runners on one db ..."). Limitation: advisory, one machine.
+ * - A tick and every other write hold `missions.write.lock` (`mission-write-lock.ts`); a contended
+ *   tick returns `locked` with the holder pid and is logged ("two runners on one db ...", "a busy lock
+ *   names the holder"). Limitation: advisory, one machine.
  * - `onError` goes to `log.warn` ("binds onError to the logger").
- * - Initiative links follow the charter: `save` reconciles after the charter commits, `revalidate`
- *   and the first tick of a process reconcile again. Linking is never driven from the initiative side.
- *   A save that would take an initiative another mission holds is refused (`initiative_linked_elsewhere`)
- *   before anything is written, unless an owner passes `confirmLinkElsewhere`. A stopped or ended mission
- *   releases every link (`transition`, and the first tick of a process for stops made elsewhere).
- *   Limitation: an initiative that is not in the ledger is
- *   skipped (`initiative_unknown`) and linked on a later reconcile once it exists.
+ * - Initiative links follow the charter: `save` reconciles after the charter commits and a passing
+ *   `revalidate` (which the tick runs for each ACTIVE mission) reconciles again. A paused mission
+ *   keeps the links it had and is reconciled by the first `revalidate` after it resumes. Linking is
+ *   never driven from the initiative side. A save that would take an initiative another LIVE
+ *   mission holds is refused (`initiative_linked_elsewhere`) before anything is written, unless an
+ *   owner passes `confirmLinkElsewhere`; a holder that is stopped, ended or missing counts as
+ *   unlinked. A stopped or ended mission releases every link inside its locked `transition`, one
+ *   `fyi` each. Limitation: a crash between the machine's commit and that release leaves the links
+ *   until the initiative is next claimed (the check above treats them as free); an initiative that
+ *   is not in the ledger is skipped (`initiative_unknown`) and linked on a later reconcile once it
+ *   exists. `setMissionLink` is called from this file only (`mission-link-owner.test.ts`).
  */
 export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   const { storage, dataDir, log, initiatives } = deps;
   const readConstitution = () => readMissionsConstitution(storage, dataDir);
   const dbPath = missionsDbPath(dataDir);
   let disposed = false;
+  let disposal: Promise<void> | undefined;
+  /** Settled-promises of every entry point still running, so `dispose` can wait for them. */
+  const inflight = new Set<Promise<unknown>>();
+  /** `mission:initiative` pairs already logged as `initiative_linked_elsewhere`. */
+  const warnedElsewhere = new Set<string>();
 
-  interface Built extends MissionsParts {
+  interface Built {
+    view: MissionStoreNoUpdate;
+    audit: MissionAudit;
     machine: MissionStateMachine;
     runner: MissionRunner;
     charters: MissionCharterService;
     close(): void;
   }
   let built: Built | undefined;
-  let startupDone = false;
+
+  /** Runs `fn` as an entry point `dispose` waits for. */
+  async function guarded<T>(fn: () => Promise<T>): Promise<T> {
+    const run = fn();
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    inflight.add(settled);
+    try {
+      return await run;
+    } finally {
+      inflight.delete(settled);
+    }
+  }
 
   const goals: MissionGoalPort = {
     create: async (input) => {
@@ -184,48 +279,67 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     },
   };
 
+  /** Opens the ledger. The disposer already exists, so a built store is always closed by it. */
   const build = (): Built => {
+    if (disposed) throw new Error('missions_disposed: the missions runtime was disposed');
     if (built) return built;
     const store = new SQLiteMissionStore(dbPath);
-    // The root owns closing the store (`built.close`); consumers get a view without `close`, and
-    // only the audit gets `appendEvent` (through the same handle as the machine, so events join
-    // the machine's transaction).
-    const view = createMissionStoreView(store);
-    const audit = new MissionAudit(createMissionAuditView(store));
-    const { machine, charterPort } = createMissionStateMachine({ store, audit });
-    const probes: PreflightProbes = {
-      personalityExists: async (id) => deps.personalities.get(id) !== undefined,
-      llmKeyPresent: unwired('llmKeyPresent'),
-      hasCrossFamilyJudge: unwired('hasCrossFamilyJudge'),
-      dockerRunning: unwired('dockerRunning'),
-      portFree: unwired('portFree'),
-      ...deps.probes,
-    };
-    const service = new MissionCharterService({
-      storage,
-      dataDir,
-      store: view,
-      audit,
-      machine,
-      charterPort,
-      constitution: readConstitution,
-      probes,
-      defaultSandboxProvider: deps.defaultSandboxProvider ?? (async () => undefined),
-    });
-    const runner = new MissionRunner({
-      store: view,
-      machine,
-      audit,
-      charters: { revalidate: (id, snapshot) => revalidateHeld(id, snapshot) },
-      constitution: readConstitution,
-      goals,
-      estimateUsd: deps.estimateUsd ?? (() => DEFAULT_ESTIMATE_USD),
-      onError: (missionId, err) =>
-        log.warn(`mission ${missionId}: ${err instanceof Error ? err.message : String(err)}`),
-    });
-    built = { view, machine, audit, runner, charters: service, close: () => store.close() };
-    deps.disposers.push('mission store', () => built?.close());
-    return built;
+    try {
+      // The root owns closing the store (`built.close`); consumers get a view without `close`, and
+      // only the audit gets `appendEvent` (through the same handle as the machine, so events join
+      // the machine's transaction).
+      const view = createMissionStoreView(store);
+      const audit = new MissionAudit(createMissionAuditView(store));
+      const { machine, charterPort } = createMissionStateMachine({ store, audit });
+      const probes: PreflightProbes = {
+        personalityExists: async (id) => deps.personalities.get(id) !== undefined,
+        llmKeyPresent: unwired('llmKeyPresent'),
+        hasCrossFamilyJudge: unwired('hasCrossFamilyJudge'),
+        dockerRunning: unwired('dockerRunning'),
+        portFree: unwired('portFree'),
+        ...deps.probes,
+      };
+      const service = new MissionCharterService({
+        storage,
+        dataDir,
+        store: view,
+        audit,
+        machine,
+        charterPort,
+        constitution: readConstitution,
+        probes,
+        defaultSandboxProvider: deps.defaultSandboxProvider ?? (async () => undefined),
+      });
+      const runner = new MissionRunner({
+        store: view,
+        machine,
+        audit,
+        charters: { revalidate: (id, snapshot) => revalidateHeld(id, snapshot) },
+        constitution: readConstitution,
+        goals,
+        estimateUsd: deps.estimateUsd ?? (() => DEFAULT_ESTIMATE_USD),
+        onError: (missionId, err) =>
+          log.warn(`mission ${missionId}: ${err instanceof Error ? err.message : String(err)}`),
+      });
+      built = { view, machine, audit, runner, charters: service, close: () => store.close() };
+      return built;
+    } catch (err) {
+      store.close();
+      throw err;
+    }
+  };
+
+  /** True while nothing is built, missions are off and no ledger exists: nothing to do, nothing to open. */
+  async function inert(): Promise<boolean> {
+    if (built) return false;
+    if ((await readConstitution()).missions?.enabled === true) return false;
+    return !(await storage.exists(dbPath));
+  }
+
+  /** A mission whose row is live: present and not stopped or ended. */
+  const isLive = (missionId: string): boolean => {
+    const state = build().view.getMission(missionId)?.state;
+    return state !== undefined && state !== 'stopped' && state !== 'ended';
   };
 
   /** Links every initiative the charter lists and unlinks the rest this mission holds; one `fyi` per change. */
@@ -258,8 +372,16 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         summary.refused.push({ initiativeId, code: 'initiative_unknown' });
         continue;
       }
-      if (owner !== null && !confirm) {
+      // A holder that is stopped, ended or missing holds nothing: its link is stale, not "elsewhere".
+      if (owner !== null && isLive(owner) && !confirm) {
         summary.refused.push({ initiativeId, code: 'initiative_linked_elsewhere' });
+        const key = `${missionId}\u0000${initiativeId}`;
+        if (!warnedElsewhere.has(key)) {
+          warnedElsewhere.add(key);
+          log.warn(
+            `mission ${missionId}: initiative ${initiativeId} is linked to ${owner}; the owner must confirm the move`,
+          );
+        }
         continue;
       }
       // Event first, then the link: a crash between them is healed by the next reconcile.
@@ -293,14 +415,18 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     }
   };
 
-  /** Runs `fn` holding the mission write lock; `null` when the lock stayed busy for `writeLockWaitMs`. */
-  async function withWriteLock<T>(fn: () => Promise<T>): Promise<T | null> {
-    const release = await tryAcquireMissionTickLock(dataDir, deps.writeLockWaitMs ?? 15_000);
-    if (release === null) return null;
+  type Locked<T> =
+    | { held: true; value: T }
+    | { held: false; holderPid: number | null; message: string };
+
+  /** Runs `fn` holding the mission write lock; `held: false` when the lock stayed busy for `writeLockWaitMs`. */
+  async function withWriteLock<T>(fn: () => Promise<T>): Promise<Locked<T>> {
+    const lock = await tryAcquireMissionWriteLock(dataDir, deps.writeLockWaitMs ?? 15_000);
+    if (!lock.ok) return { held: false, holderPid: lock.holderPid, message: lock.message };
     try {
-      return await fn();
+      return { held: true, value: await fn() };
     } finally {
-      release();
+      lock.release();
     }
   }
 
@@ -314,74 +440,68 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     return result;
   }
 
-  /** The first tick of a process: heal links from every live mission's saved charter. */
-  async function startupReconcile(): Promise<void> {
-    const { view } = build();
-    for (const mission of view.listMissions()) {
-      if (mission.state === 'stopped' || mission.state === 'ended') {
-        // Healed here when another process stopped it: a terminal mission links nothing.
-        await reconcileQuietly(mission.id, []);
-        continue;
-      }
-      const text = await storage.read(mission.charterPath);
-      // Only a charter the service saved (the row's SHA-256) may drive links.
-      if (text === null || sha256(text) !== mission.charterSha256) continue;
-      const parsed = parseCharter(text);
-      if (parsed.ok) await reconcileQuietly(mission.id, parsed.charter.initiatives ?? []);
-    }
-  }
+  const busy = (message: string) => failed('missions_busy', message);
 
   const runtime: MissionsRuntime = {
-    async tick() {
-      if (disposed) return { skipped: 'disposed' };
-      const enabled = (await readConstitution()).missions?.enabled === true;
-      // Disabled with no ledger: nothing to pause, so open nothing and take no lock.
-      if (!enabled && !built && !(await storage.exists(dbPath))) return { skipped: 'disabled' };
-      const release = await tryAcquireMissionTickLock(dataDir);
-      if (release === null) return { skipped: 'locked' };
-      try {
-        const parts = build();
-        if (!startupDone && enabled) {
-          startupDone = true;
-          await startupReconcile();
+    tick: () =>
+      guarded(async (): Promise<MissionsTickReport> => {
+        if (disposed) return { skipped: 'disposed' };
+        const enabled = (await readConstitution()).missions?.enabled === true;
+        // Disabled with no ledger: nothing to pause, so open nothing and take no lock.
+        if (!enabled && !built && !(await storage.exists(dbPath))) return { skipped: 'disabled' };
+        const lock = await tryAcquireMissionWriteLock(dataDir);
+        if (!lock.ok) {
+          log.warn(`mission tick skipped: ${lock.message}`);
+          return { skipped: 'locked', holderPid: lock.holderPid, message: lock.message };
         }
-        return { result: await parts.runner.tick() };
-      } finally {
-        release();
-      }
-    },
-
-    async save(input) {
-      const done = await withWriteLock(() => saveHeld(input));
-      return done ?? BUSY;
-    },
-
-    async revalidate(missionId, snapshot) {
-      return (
-        (await withWriteLock(() => revalidateHeld(missionId, snapshot))) ?? {
-          ok: false,
-          code: 'missions_busy',
-          message: BUSY.message,
+        try {
+          if (disposed) return { skipped: 'disposed' };
+          return { result: await build().runner.tick() };
+        } finally {
+          lock.release();
         }
-      );
-    },
+      }),
 
-    async transition(missionId, change, actor, extra) {
-      // Throws on an illegal move, like the machine; `null` means the lock was busy.
-      return withWriteLock(async () => {
-        const moved = build().machine.transition(missionId, change, actor, extra);
-        // A stopped or ended mission holds no initiative: release its links, one `fyi` each.
-        if (moved.state === 'stopped' || moved.state === 'ended') {
-          await reconcileQuietly(missionId, []);
-        }
-        return moved;
-      });
-    },
+    save: (input) =>
+      guarded(async (): Promise<MissionsSaveResult> => {
+        if (disposed) return DISPOSED;
+        if (await inert()) return DISABLED;
+        const done = await withWriteLock(() => saveHeld(input));
+        return done.held ? done.value : busy(done.message);
+      }),
 
-    open: async () => {
-      const { view, audit } = build();
-      return { view, audit };
-    },
+    revalidate: (missionId, snapshot) =>
+      guarded(async (): Promise<RevalidateResult> => {
+        if (disposed) return DISPOSED;
+        // Revalidating pauses missions and moves links; while missions are off the tick's kill
+        // switch owns that, so the public entry point does nothing.
+        if ((await readConstitution()).missions?.enabled !== true) return DISABLED;
+        const done = await withWriteLock(() => revalidateHeld(missionId, snapshot));
+        return done.held ? done.value : busy(done.message);
+      }),
+
+    transition: (missionId, change, actor, extra) =>
+      guarded(async () => {
+        // Throws on an illegal move, like the machine; `null` means the lock was busy.
+        if (disposed) throw new Error(`${DISPOSED.code}: ${DISPOSED.message}`);
+        if (await inert()) throw new Error(`${DISABLED.code}: ${DISABLED.message}`);
+        const done = await withWriteLock(async () => {
+          const moved = build().machine.transition(missionId, change, actor, extra);
+          // A stopped or ended mission holds no initiative: release its links, one `fyi` each.
+          if (moved.state === 'stopped' || moved.state === 'ended') {
+            await reconcileQuietly(missionId, []);
+          }
+          return moved;
+        });
+        return done.held ? done.value : null;
+      }),
+
+    open: () =>
+      guarded(async (): Promise<MissionsParts> => {
+        if (disposed) throw new Error(`${DISPOSED.code}: ${DISPOSED.message}`);
+        if (await inert()) return { view: EMPTY_VIEW };
+        return { view: readView(build().view) };
+      }),
     ports: {
       briefs: {
         listBriefsForMission: (missionId) => initiatives.store.listBriefsForMission(missionId),
@@ -390,18 +510,27 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     },
     dispose() {
       disposed = true;
+      disposal ??= (async () => {
+        // Entry points that started before the flag keep running; wait until none is left.
+        while (inflight.size > 0) await Promise.allSettled([...inflight]);
+        built?.close();
+        built = undefined;
+      })();
+      return disposal;
     },
   };
-  deps.disposers.push('mission runtime', () => runtime.dispose());
+  // Registered before anything can be built, so a store opened later is always closed by it.
+  deps.disposers.push('missions', () => runtime.dispose());
   return runtime;
 
   async function saveHeld(input: MissionsSaveInput): Promise<MissionsSaveResult> {
     const parsed = parseCharter(input.yaml);
     const confirm = input.confirmLinkElsewhere === true && isOwnerActor(input.actor);
+    const charters = build().charters;
     if (parsed.ok && (await initiatives.ready())) {
       const taken = (parsed.charter.initiatives ?? []).filter((id) => {
         const owner = initiatives.missionLinks.linkOf(id);
-        return owner !== null && owner !== parsed.charter.id;
+        return owner !== null && owner !== parsed.charter.id && isLive(owner);
       });
       if (taken.length > 0 && !confirm) {
         return {
@@ -411,14 +540,14 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         };
       }
     }
-    const saved = await build().charters.save(input);
+    const saved = await charters.save(input);
     if (!saved.ok) return saved;
     const listed = parsed.ok ? (parsed.charter.initiatives ?? []) : [];
     try {
       const links = await reconcile(saved.mission.id, listed, input.actor.id, confirm);
       return { ...saved, links };
     } catch (err) {
-      // The charter is committed; the next revalidate or startup reconcile completes the links.
+      // The charter is committed; the next revalidate completes the links.
       log.warn(
         `mission ${saved.mission.id}: link reconcile failed: ${err instanceof Error ? err.message : String(err)}`,
       );

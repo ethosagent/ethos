@@ -151,6 +151,7 @@ import {
 import { resumeApprovedGoals, routeGoalCardReview } from '../lib/goal-review-registry';
 import { scrubExpiredIncognito } from '../lib/incognito-retention';
 import { bindInitiativeHostFor } from '../lib/initiative-wiring';
+import { setMissionsHost } from '../lib/mission-tick';
 import {
   createOutboxApprovalSurface,
   createOutboxDispatcher,
@@ -922,6 +923,7 @@ export async function runGatewayStart(opts: GatewayStartOptions = {}): Promise<v
     jobStore: systemJobStore,
     backgroundExecutor: systemBackgroundExecutor,
     jobControl: systemJobControl,
+    missions: systemMissions,
   } = await createAgentLoop(config, {
     cronScheduler: scheduler,
     watcherManager,
@@ -935,6 +937,8 @@ export async function runGatewayStart(opts: GatewayStartOptions = {}): Promise<v
     ...(bots.length === 0 ? idleGatewayBotLoopOpts(gatewayTurnOrigin(() => gatewayRef)) : {}),
   });
   systemLoop = systemLoopReady;
+  // The cron `mission-tick` job ticks THIS loop's runtime instead of building a second loop.
+  setMissionsHost(systemMissions);
 
   // Cron, dreams, watcher wakes, call capture and SIP-inbound turns run on the
   // systemLoop, and no human is present on it to answer an approval prompt

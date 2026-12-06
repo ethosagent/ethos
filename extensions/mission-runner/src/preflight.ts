@@ -50,6 +50,33 @@ export interface PreflightInput {
 }
 
 /**
+ * Runs one environment probe. A probe that throws (an unwired one says `environment_probe_unwired`)
+ * becomes a failed check instead of aborting the whole preflight (`mission-preflight.test.ts`).
+ */
+async function probe<T>(
+  id: PreflightCheckId,
+  run: () => Promise<T>,
+): Promise<{ value: T } | { check: PreflightCheck }> {
+  try {
+    return { value: await run() };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const unwired = message.startsWith('environment_probe_unwired');
+    return {
+      check: {
+        id,
+        status: 'fail',
+        code: unwired ? 'environment_probe_unwired' : 'environment_probe_failed',
+        message,
+        fix: unwired
+          ? 'this check is wired with the setup surface'
+          : 'check the environment, then re-run',
+      },
+    };
+  }
+}
+
+/**
  * The one set of checks behind `ethos missions preflight`, the web "Check setup" button and
  * `MissionCharterService.save`, so they cannot drift. A failed schema check stops the rest (there
  * is no charter to check); an unknown personality skips the checks that need one. The posture
@@ -101,32 +128,44 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
   );
 
   if (input.environment && known) {
+    const key = await probe('llm_key', () => input.probes.llmKeyPresent(charter.personality));
     checks.push(
-      (await input.probes.llmKeyPresent(charter.personality))
-        ? { id: 'llm_key', status: 'pass' }
-        : {
-            id: 'llm_key',
-            status: 'fail',
-            code: 'llm_key_missing',
-            message: `no LLM key for "${charter.personality}"`,
-            fix: "add the key for that personality's provider",
-          },
+      'check' in key
+        ? key.check
+        : key.value
+          ? { id: 'llm_key', status: 'pass' }
+          : {
+              id: 'llm_key',
+              status: 'fail',
+              code: 'llm_key_missing',
+              message: `no LLM key for "${charter.personality}"`,
+              fix: "add the key for that personality's provider",
+            },
+    );
+    const judge = await probe('judge_family', () =>
+      input.probes.hasCrossFamilyJudge(charter.personality),
     );
     checks.push(
-      (await input.probes.hasCrossFamilyJudge(charter.personality))
-        ? { id: 'judge_family', status: 'pass' }
-        : {
-            id: 'judge_family',
-            status: 'warn',
-            message: 'no judge from a different model family; rubric items will be "unverifiable"',
-            fix: 'add a judge to goals.verifier.judge.models',
-          },
+      'check' in judge
+        ? judge.check
+        : judge.value
+          ? { id: 'judge_family', status: 'pass' }
+          : {
+              id: 'judge_family',
+              status: 'warn',
+              message:
+                'no judge from a different model family; rubric items will be "unverifiable"',
+              fix: 'add a judge to goals.verifier.judge.models',
+            },
     );
   }
 
   const ports = (charter.grant.deploy ?? []).flatMap((d) => ('local' in d ? [d.local.port] : []));
   if (input.environment && ports.length > 0) {
-    if (!(await input.probes.dockerRunning())) {
+    const docker = await probe('local_deploy', () => input.probes.dockerRunning());
+    if ('check' in docker) {
+      checks.push(docker.check);
+    } else if (!docker.value) {
       checks.push({
         id: 'local_deploy',
         status: 'fail',
@@ -136,17 +175,24 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
       });
     } else {
       const busy: number[] = [];
-      for (const p of ports) if (!(await input.probes.portFree(p))) busy.push(p);
+      let probeFailed: PreflightCheck | undefined;
+      for (const p of ports) {
+        const free = await probe('local_deploy', () => input.probes.portFree(p));
+        if ('check' in free) probeFailed ??= free.check;
+        else if (!free.value) busy.push(p);
+      }
       checks.push(
-        busy.length === 0
-          ? { id: 'local_deploy', status: 'pass' }
-          : {
-              id: 'local_deploy',
-              status: 'fail',
-              code: 'port_in_use',
-              message: `port ${busy.join(', ')} in use`,
-              fix: 'free the port, then re-run',
-            },
+        probeFailed !== undefined
+          ? probeFailed
+          : busy.length === 0
+            ? { id: 'local_deploy', status: 'pass' }
+            : {
+                id: 'local_deploy',
+                status: 'fail',
+                code: 'port_in_use',
+                message: `port ${busy.join(', ')} in use`,
+                fix: 'free the port, then re-run',
+              },
       );
     }
   }

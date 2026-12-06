@@ -112,7 +112,7 @@ export function systemJobSpecs(config: EthosConfig, surface: SystemJobSurface): 
     },
     // Carries no prompt and no toolset. The handler calls `MissionsRuntime.tick`
     // (packages/wiring/src/compose-missions.ts), which reads the constitution fresh, opens nothing
-    // while `missions.enabled` is absent and no `missions.db` exists, and takes `missions.tick.lock`
+    // while `missions.enabled` is absent and no `missions.db` exists, and takes `missions.write.lock`
     // so a gateway and `ethos serve` never tick at once. Always listed, like `initiative-tick`.
     {
       id: 'mission-tick',
