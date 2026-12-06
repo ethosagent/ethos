@@ -100,6 +100,9 @@ export const ACTION_COLS = alias({
   cost_usd: 'costUsd',
   parent_action_id: 'parentActionId',
   event_id: 'eventId',
+  idempotency_key: 'idempotencyKey',
+  result_json: 'resultJson',
+  reconcile_attempts: 'reconcileAttempts',
   created_at: 'createdAt',
   finished_at: 'finishedAt',
 });
@@ -138,6 +141,8 @@ export const RESERVATION_COLS = alias({
   day: 'day',
   reserved_usd: 'reservedUsd',
   holder: 'holder',
+  state: 'state',
+  spent_usd: 'spentUsd',
   created_at: 'createdAt',
   expires_at: 'expiresAt',
 });

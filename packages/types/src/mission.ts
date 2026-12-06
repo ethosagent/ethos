@@ -42,6 +42,8 @@ export type MissionActionClass =
   | 'delete_unowned'
   | 'domain_purchase'
   | 'dns_change'
+  | 'git_push'
+  | 'git_merge'
   | 'undo';
 export type MissionEventRefStore =
   | 'missions'
@@ -272,6 +274,12 @@ export interface MissionAction {
   costUsd: number;
   parentActionId: string | null;
   eventId: string;
+  /** Unique across the table when set: a second intent with the same key is refused by the database. */
+  idempotencyKey: string | null;
+  /** Redacted JSON outcome the settle recorded, or null while the row is an `intent`. */
+  resultJson: string | null;
+  /** How many reconcile passes found the outcome unknown. */
+  reconcileAttempts: number;
   createdAt: string;
   finishedAt: string | null;
 }
@@ -304,12 +312,17 @@ export interface MissionWakeup {
   firedAt: string | null;
 }
 
+export type MissionReservationState = 'held' | 'spent' | 'released';
+
 export interface MissionReservation {
   id: string;
   missionId: string;
   day: string;
   reservedUsd: number;
   holder: string;
+  /** `held` counts while unexpired and its holder is alive; `spent` counts `spentUsd`; `released` counts nothing. */
+  state: MissionReservationState;
+  spentUsd: number | null;
   createdAt: string;
   expiresAt: string;
 }
@@ -385,7 +398,13 @@ export type NewMissionAction = Pick<
   Partial<
     Pick<
       MissionAction,
-      'goalId' | 'attemptN' | 'toolCallId' | 'undoRecipeJson' | 'parentActionId' | 'costUsd'
+      | 'goalId'
+      | 'attemptN'
+      | 'toolCallId'
+      | 'undoRecipeJson'
+      | 'parentActionId'
+      | 'costUsd'
+      | 'idempotencyKey'
     >
   >;
 
@@ -405,6 +424,32 @@ export type NewMissionReservation = Pick<
   MissionReservation,
   'id' | 'missionId' | 'day' | 'reservedUsd' | 'holder' | 'expiresAt'
 >;
+
+/** The ceilings `reserveBudget` checks. An absent ceiling is not enforced; `dayUsd` is required (absent grant = 0). */
+export interface MissionBudgetCaps {
+  /** The mission's `grant.spend.usd_per_day`. */
+  dayUsd: number;
+  /** The mission's `grant.spend.usd_total`, across all days. */
+  totalUsd?: number;
+  /** The constitution's `missions.maxUsdPerDay`, across ALL missions on this host. */
+  globalDayUsd?: number;
+  /** The mission's `grant.spend.one_off_max_usd`, per reservation. */
+  oneOffMaxUsd?: number;
+}
+
+export type MissionBudgetRefusalCode = 'one_off_cap' | 'day_cap' | 'total_cap' | 'global_day_cap';
+
+export type NewBudgetReservation = NewMissionReservation & { caps: MissionBudgetCaps };
+
+export type ReserveBudgetResult =
+  | { ok: true; reservation: MissionReservation }
+  | { ok: false; code: MissionBudgetRefusalCode; capUsd: number; usedUsd: number };
+
+/** What `spentToday` returns: committed spend and live holds (unexpired, holder alive). */
+export interface MissionDaySpend {
+  spentUsd: number;
+  heldUsd: number;
+}
 
 export type NewMissionReport = Pick<
   MissionReport,
@@ -513,14 +558,35 @@ export interface MissionStore {
   /** `decisionEventId`, when given, is stored on the item (the `decision` event that moved it). */
   setBacklogState(id: string, state: BacklogState, decisionEventId?: string): BacklogItem | null;
 
-  /** Records the intent row (state `intent`). */
+  /**
+   * Records the intent row (state `intent`). A reused `idempotencyKey` (or id) throws: the table's
+   * UNIQUE constraint and the `mission_actions_no_replace` trigger are the enforcers
+   * (`mission-store/src/__tests__/action-immutable.test.ts`). Only `MissionActionLedger` calls it.
+   */
   recordActionIntent(input: NewMissionAction): MissionAction;
-  /** Moves an `intent` row to its outcome. Returns null (changing nothing) for an unknown or already settled id. */
+  /** Moves an `intent` row to `done` or `failed`. Returns null (changing nothing) for an unknown or already settled id. */
   settleAction(
     id: string,
-    outcome: { state: Exclude<MissionActionState, 'intent'>; costUsd?: number },
+    outcome: {
+      state: Extract<MissionActionState, 'done' | 'failed'>;
+      costUsd?: number;
+      resultJson?: string;
+    },
   ): MissionAction | null;
+  /** Moves a `done` row to `undone` or `undo_failed`; null for any other state or an unknown id. */
+  markUndone(
+    id: string,
+    state: Extract<MissionActionState, 'undone' | 'undo_failed'>,
+  ): MissionAction | null;
+  getAction(id: string): MissionAction | null;
+  findActionByKey(idempotencyKey: string): MissionAction | null;
+  /** Rows still in `intent` created strictly before `olderThanIso`, across missions, oldest first. */
+  listIntents(olderThanIso: string): MissionAction[];
+  /** Adds 1 to `reconcile_attempts` of an `intent` row and returns the new count; null for any other row. */
+  bumpReconcile(id: string): number | null;
   listActions(missionId: string): MissionAction[];
+  /** The backlog item whose goal is `goalId` (`goal_id` is UNIQUE), or null. */
+  findBacklogByGoalId(goalId: string): BacklogItem | null;
 
   /** INSERT only; the schema refuses UPDATE, DELETE and a reused id. Refuses `parentId === id`. */
   appendEvent(input: NewMissionEvent): MissionEvent;
@@ -538,6 +604,18 @@ export interface MissionStore {
 
   insertReservation(input: NewMissionReservation): MissionReservation;
   listReservations(missionId: string, day?: string): MissionReservation[];
+  /**
+   * Checks the per-mission day, per-mission total, one-off and cross-mission day ceilings against
+   * committed spend and live holds, and inserts a `held` reservation, in ONE `BEGIN IMMEDIATE`
+   * transaction (two handles on one file cannot both pass). Only `MissionBudget` calls it.
+   */
+  reserveBudget(input: NewBudgetReservation): ReserveBudgetResult;
+  /** `held` to `spent` with the actual spend; null for any other state. A hold that expired may still settle (the spend happened). */
+  settleReservation(id: string, spentUsd: number): MissionReservation | null;
+  /** `held` to `released`; null for any other state. */
+  releaseReservation(id: string): MissionReservation | null;
+  /** Spend and live holds on `day`, for one mission or (no `missionId`) every mission on this host. */
+  spentToday(day: string, missionId?: string): MissionDaySpend;
 
   insertReport(input: NewMissionReport): MissionReport;
   listReports(missionId: string, kind?: MissionReportKind): MissionReport[];
@@ -576,7 +654,42 @@ export interface MissionStore {
  */
 export type MissionStoreNoUpdate = Omit<
   MissionStore,
-  'updateMission' | 'appendEvent' | 'atomic' | 'close'
+  | 'updateMission'
+  | 'appendEvent'
+  | 'atomic'
+  | 'close'
+  | 'recordActionIntent'
+  | 'settleAction'
+  | 'markUndone'
+  | 'bumpReconcile'
+  | 'insertReservation'
+  | 'reserveBudget'
+  | 'settleReservation'
+  | 'releaseReservation'
+>;
+
+/**
+ * What `MissionActionLedger` and `MissionBudget` get: the action and reservation writers, `atomic`
+ * (so an intent and its audit event commit together on the SAME handle) and the reads they need.
+ * No mission-row writer, no `appendEvent` (events go through `MissionAudit`), no `close`.
+ */
+export type MissionLedgerStore = Pick<
+  MissionStore,
+  | 'atomic'
+  | 'getMission'
+  | 'recordActionIntent'
+  | 'settleAction'
+  | 'markUndone'
+  | 'getAction'
+  | 'findActionByKey'
+  | 'listIntents'
+  | 'bumpReconcile'
+  | 'listActions'
+  | 'reserveBudget'
+  | 'settleReservation'
+  | 'releaseReservation'
+  | 'listReservations'
+  | 'spentToday'
 >;
 
 /** What `MissionAudit` gets: event appends and the reads they need, nothing that writes a mission row. */

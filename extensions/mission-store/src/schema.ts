@@ -1,7 +1,7 @@
 // Mission ledger DDL (plan missions, "Data model"). Every table is STRICT;
 // ordered reads tie-break on rowid (never in SELECT *). Timestamps are ISO-8601 UTC strings.
 
-export const MISSION_STORE_SCHEMA_VERSION = 2;
+export const MISSION_STORE_SCHEMA_VERSION = 3;
 
 export const SCHEMA = `
   CREATE TABLE IF NOT EXISTS missions (
@@ -75,11 +75,13 @@ export const SCHEMA = `
     id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, goal_id TEXT, attempt_n INTEGER, tool_call_id TEXT,
     tool_name TEXT NOT NULL,
     action_class TEXT NOT NULL CHECK (action_class IN ('pr_open','pr_merge','deploy','rollback','repo_create',
-      'service_create','workspace','spend','payment','outbound_message','delete_unowned','domain_purchase','dns_change','undo')),
+      'service_create','workspace','spend','payment','outbound_message','delete_unowned','domain_purchase','dns_change',
+      'git_push','git_merge','undo')),
     target TEXT NOT NULL, reversible INTEGER NOT NULL CHECK (reversible IN (0,1)), undo_recipe_json TEXT,
     state TEXT NOT NULL CHECK (state IN ('intent','done','failed','undone','undo_failed')),
     cost_usd REAL NOT NULL DEFAULT 0, parent_action_id TEXT, event_id TEXT NOT NULL,
     created_at TEXT NOT NULL, finished_at TEXT,
+    idempotency_key TEXT UNIQUE, result_json TEXT, reconcile_attempts INTEGER NOT NULL DEFAULT 0,
     CHECK (reversible = 0 OR undo_recipe_json IS NOT NULL)
   ) STRICT;
 
@@ -113,7 +115,9 @@ export const SCHEMA = `
 
   CREATE TABLE IF NOT EXISTS mission_reservations (
     id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, day TEXT NOT NULL, reserved_usd REAL NOT NULL,
-    holder TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+    holder TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'held' CHECK (state IN ('held','spent','released')),
+    spent_usd REAL
   ) STRICT;
 
   CREATE TABLE IF NOT EXISTS reports (
@@ -153,3 +157,85 @@ export const REPORTS_V2_MIGRATION = `
     body_md, delivery_ref, state, 0, created_at, sent_at FROM reports_v1 ORDER BY rowid;
   DROP TABLE reports_v1;
 `;
+
+const ACTION_TRIGGERS = [
+  'mission_actions_no_delete',
+  'mission_actions_no_replace',
+  'mission_actions_immutable_cols',
+  'mission_actions_final',
+  'mission_actions_transition',
+];
+const ACTION_INDEXES = ['idx_mission_actions_mission', 'idx_mission_actions_state'];
+
+/**
+ * Indexes and triggers on `mission_actions` (v3). The database, not the ledger code, refuses: a
+ * DELETE, a reused id or idempotency key (INSERT OR REPLACE included), a change to the identity
+ * columns, any change to a `failed | undone | undo_failed` row, and an illegal state move (`intent`
+ * to done|failed, `done` to undone|undo_failed only). Pinned by `__tests__/action-immutable.test.ts`.
+ * Run by the baseline (fresh db) and again by `migrateActionsV3` after the table rebuild.
+ */
+export const ACTIONS_V3_OBJECTS = `
+  CREATE INDEX IF NOT EXISTS idx_mission_actions_mission ON mission_actions(mission_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_mission_actions_state ON mission_actions(state, created_at);
+  CREATE TRIGGER IF NOT EXISTS mission_actions_no_delete BEFORE DELETE ON mission_actions
+    BEGIN SELECT RAISE(ABORT, 'mission action is immutable'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_actions_no_replace BEFORE INSERT ON mission_actions
+    WHEN EXISTS (SELECT 1 FROM mission_actions WHERE id = NEW.id)
+      OR (NEW.idempotency_key IS NOT NULL
+        AND EXISTS (SELECT 1 FROM mission_actions WHERE idempotency_key = NEW.idempotency_key))
+    BEGIN SELECT RAISE(ABORT, 'mission action already exists'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_actions_immutable_cols BEFORE UPDATE ON mission_actions
+    WHEN NEW.id IS NOT OLD.id OR NEW.mission_id IS NOT OLD.mission_id
+      OR NEW.action_class IS NOT OLD.action_class OR NEW.target IS NOT OLD.target
+      OR NEW.reversible IS NOT OLD.reversible OR NEW.undo_recipe_json IS NOT OLD.undo_recipe_json
+      OR NEW.event_id IS NOT OLD.event_id OR NEW.idempotency_key IS NOT OLD.idempotency_key
+      OR NEW.parent_action_id IS NOT OLD.parent_action_id OR NEW.tool_name IS NOT OLD.tool_name
+      OR NEW.created_at IS NOT OLD.created_at
+    BEGIN SELECT RAISE(ABORT, 'mission action columns are immutable'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_actions_final BEFORE UPDATE ON mission_actions
+    WHEN OLD.state IN ('failed','undone','undo_failed')
+    BEGIN SELECT RAISE(ABORT, 'mission action is final'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_actions_transition BEFORE UPDATE ON mission_actions
+    WHEN (OLD.state = 'intent' AND NEW.state NOT IN ('intent','done','failed'))
+      OR (OLD.state = 'done' AND NEW.state NOT IN ('done','undone','undo_failed'))
+    BEGIN SELECT RAISE(ABORT, 'illegal mission action transition'); END;
+`;
+
+/** The baseline every open runs: the tables, then the action objects (a v2 db only gets them via the v3 step). */
+export const BASELINE_SCHEMA = SCHEMA + ACTIONS_V3_OBJECTS;
+
+const ACTIONS_V3_TABLE = SCHEMA.slice(
+  SCHEMA.indexOf('CREATE TABLE IF NOT EXISTS mission_actions ('),
+  SCHEMA.indexOf('CREATE TABLE IF NOT EXISTS mission_events ('),
+).replace('IF NOT EXISTS mission_actions', 'mission_actions');
+
+const V2_ACTION_COLS = `id, mission_id, goal_id, attempt_n, tool_call_id, tool_name, action_class, target,
+  reversible, undo_recipe_json, state, cost_usd, parent_action_id, event_id, created_at, finished_at`;
+
+type Exec = { exec(sql: string): unknown; prepare(sql: string): { all(): unknown[] } };
+
+/**
+ * v3 (additive, runs inside `migrate`'s per-step transaction, safe to run twice): `mission_actions` is
+ * rebuilt (its CHECK gains `git_push`/`git_merge` and it gains `idempotency_key UNIQUE`, `result_json`,
+ * `reconcile_attempts`; SQLite cannot alter a CHECK or add a UNIQUE column), copying every row in
+ * rowid order; `mission_reservations` gains `state` and `spent_usd`. Pinned by
+ * `__tests__/actions-v3-migration.test.ts`.
+ */
+export function migrateActionsV3(db: Exec): void {
+  const cols = (table: string): string[] =>
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+  if (!cols('mission_actions').includes('idempotency_key')) {
+    for (const t of ACTION_TRIGGERS) db.exec(`DROP TRIGGER IF EXISTS ${t}`);
+    for (const i of ACTION_INDEXES) db.exec(`DROP INDEX IF EXISTS ${i}`);
+    db.exec(`ALTER TABLE mission_actions RENAME TO mission_actions_v2;
+      ${ACTIONS_V3_TABLE}
+      INSERT INTO mission_actions (${V2_ACTION_COLS}) SELECT ${V2_ACTION_COLS} FROM mission_actions_v2 ORDER BY rowid;
+      DROP TABLE mission_actions_v2;`);
+  }
+  db.exec(ACTIONS_V3_OBJECTS);
+  if (!cols('mission_reservations').includes('state')) {
+    db.exec(`ALTER TABLE mission_reservations ADD COLUMN state TEXT NOT NULL DEFAULT 'held'
+      CHECK (state IN ('held','spent','released'));
+      ALTER TABLE mission_reservations ADD COLUMN spent_usd REAL;`);
+  }
+}

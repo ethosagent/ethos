@@ -1,4 +1,9 @@
-import type { MissionAuditStore, MissionStore, MissionStoreNoUpdate } from '@ethosagent/types';
+import type {
+  MissionAuditStore,
+  MissionLedgerStore,
+  MissionStore,
+  MissionStoreNoUpdate,
+} from '@ethosagent/types';
 
 /**
  * The mission store as every consumer gets it (runner, charter service, surfaces): a real object
@@ -25,8 +30,10 @@ export function createMissionStoreView(store: MissionStore): MissionStoreNoUpdat
     insertBacklogItem: (i) => store.insertBacklogItem(i),
     listBacklog: (m, s) => store.listBacklog(m, s),
     setBacklogState: (id, s, d) => store.setBacklogState(id, s, d),
-    recordActionIntent: (i) => store.recordActionIntent(i),
-    settleAction: (id, o) => store.settleAction(id, o),
+    getAction: (id) => store.getAction(id),
+    findActionByKey: (k) => store.findActionByKey(k),
+    listIntents: (iso) => store.listIntents(iso),
+    findBacklogByGoalId: (g) => store.findBacklogByGoalId(g),
     listActions: (m) => store.listActions(m),
     listEvents: (m, o) => store.listEvents(m, o),
     getEvent: (id) => store.getEvent(id),
@@ -34,7 +41,7 @@ export function createMissionStoreView(store: MissionStore): MissionStoreNoUpdat
     lineage: (id) => store.lineage(id),
     insertWakeup: (i) => store.insertWakeup(i),
     listWakeups: (m, s) => store.listWakeups(m, s),
-    insertReservation: (i) => store.insertReservation(i),
+    spentToday: (d, m) => store.spentToday(d, m),
     listReservations: (m, d) => store.listReservations(m, d),
     insertReport: (i) => store.insertReport(i),
     listReports: (m, k) => store.listReports(m, k),
@@ -55,5 +62,32 @@ export function createMissionAuditView(store: MissionStore): MissionAuditStore {
     getEvent: (id) => store.getEvent(id),
     listEvents: (m, o) => store.listEvents(m, o),
     lineage: (id) => store.lineage(id),
+  };
+}
+
+/**
+ * What `MissionActionLedger` and `MissionBudget` get: the action and reservation writers plus
+ * `atomic` (so an intent and its audit event commit together on the one handle), and nothing else:
+ * no mission-row writer, no `appendEvent`, no `close`. The general view above keeps none of the
+ * action or reservation writers (`mission-reservations.test.ts`, "the views"; the single-owner scan
+ * in `single-owner.test.ts` pins who may name them).
+ */
+export function createMissionLedgerView(store: MissionStore): MissionLedgerStore {
+  return {
+    atomic: (fn) => store.atomic(fn),
+    getMission: (id) => store.getMission(id),
+    recordActionIntent: (i) => store.recordActionIntent(i),
+    settleAction: (id, o) => store.settleAction(id, o),
+    markUndone: (id, s) => store.markUndone(id, s),
+    getAction: (id) => store.getAction(id),
+    findActionByKey: (k) => store.findActionByKey(k),
+    listIntents: (iso) => store.listIntents(iso),
+    bumpReconcile: (id) => store.bumpReconcile(id),
+    listActions: (m) => store.listActions(m),
+    reserveBudget: (i) => store.reserveBudget(i),
+    settleReservation: (id, usd) => store.settleReservation(id, usd),
+    releaseReservation: (id) => store.releaseReservation(id),
+    listReservations: (m, d) => store.listReservations(m, d),
+    spentToday: (d, m) => store.spentToday(d, m),
   };
 }

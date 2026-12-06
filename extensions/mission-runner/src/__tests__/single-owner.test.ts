@@ -77,8 +77,27 @@ describe('single owner of mission state', () => {
     const text = readFileSync(join(ROOT, 'packages/types/src/mission.ts'), 'utf8');
     expect(text.match(/\bupdateMission\b/g)).toHaveLength(2);
     expect(text).toMatch(/updateMission\(\n/);
-    expect(text).toMatch(/'updateMission' \| 'appendEvent' \| 'atomic' \| 'close'/);
+    expect(text).toMatch(/\| 'updateMission'\n\s+\| 'appendEvent'\n\s+\| 'atomic'\n\s+\| 'close'/);
   });
+
+  it('action writers are named only by the ledger, and reservation writers only by the budget', () => {
+    const storeSide = (f: string) =>
+      f.startsWith('extensions/mission-store/') ||
+      f === 'packages/types/src/mission.ts' ||
+      f === `${RUNNER}/store-view.ts`;
+    expect(
+      mentions(
+        '(?:recordActionIntent|settleAction|markUndone|bumpReconcile)',
+        (f) => storeSide(f) || f === `${RUNNER}/act/action-ledger.ts`,
+      ),
+    ).toEqual([]);
+    expect(
+      mentions(
+        '(?:reserveBudget|settleReservation|releaseReservation)',
+        (f) => storeSide(f) || f === `${RUNNER}/act/budget.ts`,
+      ),
+    ).toEqual([]);
+  }, 120_000);
 
   it('applyCharter is mentioned only by the machine and the charter service', () => {
     expect(mentions('applyCharter', () => false)).toEqual([

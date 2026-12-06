@@ -9,6 +9,7 @@ import type {
   Mission,
   MissionAction,
   MissionActionState,
+  MissionDaySpend,
   MissionEvent,
   MissionEventKind,
   MissionReport,
@@ -23,6 +24,7 @@ import type {
   MissionWakeup,
   MissionWakeupState,
   NewBacklogItem,
+  NewBudgetReservation,
   NewMilestone,
   NewMission,
   NewMissionAction,
@@ -31,6 +33,7 @@ import type {
   NewMissionReservation,
   NewMissionVersion,
   NewMissionWakeup,
+  ReserveBudgetResult,
 } from '@ethosagent/types';
 import {
   ACTION_COLS,
@@ -49,13 +52,20 @@ import {
   VERSION_COLS,
   WAKEUP_COLS,
 } from './rows';
-import { MISSION_STORE_SCHEMA_VERSION, REPORTS_V2_MIGRATION, SCHEMA } from './schema';
+import {
+  BASELINE_SCHEMA,
+  MISSION_STORE_SCHEMA_VERSION,
+  migrateActionsV3,
+  REPORTS_V2_MIGRATION,
+} from './schema';
 
 export interface SQLiteMissionStoreOptions {
   /** Clock, epoch ms. */
   now?: () => number;
   /** How long a write waits for another handle's lock before failing (default 5000). */
   busyTimeoutMs?: number;
+  /** Is this pid alive on this host? A `pid:N` hold whose process is gone stops counting (default `kill(pid, 0)`). */
+  isPidAlive?: (pid: number) => boolean;
 }
 
 /** `<dataDir>/missions.db`. */
@@ -64,6 +74,18 @@ export function missionsDbPath(dataDir: string): string {
 }
 
 /** Mission patch columns, in the order the UPDATE sets them. */
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+const HOLDER_PID = /^pid:(\d+)$/;
+const EPSILON = 1e-9;
+
 const MISSION_PATCH_COLS = {
   personalityId: 'personality_id',
   title: 'title',
@@ -89,9 +111,11 @@ const MISSION_PATCH_COLS = {
 export class SQLiteMissionStore implements MissionStore {
   private readonly db: Database.Database;
   private readonly now: () => number;
+  private readonly isPidAlive: (pid: number) => boolean;
 
   constructor(dbPath: string, opts: SQLiteMissionStoreOptions = {}) {
     this.now = opts.now ?? Date.now;
+    this.isPidAlive = opts.isPidAlive ?? pidAlive;
     // mkdir -p the parent: the same raw-fs carve-out the other SQLite stores use
     // (.claude/rules/fs-carveouts-sqlite.md). `:memory:` has no parent.
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
@@ -102,8 +126,8 @@ export class SQLiteMissionStore implements MissionStore {
     migrate(this.db, {
       name: 'mission-store',
       targetVersion: MISSION_STORE_SCHEMA_VERSION,
-      baseline: SCHEMA,
-      migrations: { 2: (db) => db.exec(REPORTS_V2_MIGRATION) },
+      baseline: BASELINE_SCHEMA,
+      migrations: { 2: (db) => db.exec(REPORTS_V2_MIGRATION), 3: (db) => migrateActionsV3(db) },
     });
   }
 
@@ -421,8 +445,9 @@ export class SQLiteMissionStore implements MissionStore {
       this.db
         .prepare(
           `INSERT INTO mission_actions (id, mission_id, goal_id, attempt_n, tool_call_id, tool_name, action_class,
-             target, reversible, undo_recipe_json, state, cost_usd, parent_action_id, event_id, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,'intent',?,?,?,?)`,
+             target, reversible, undo_recipe_json, state, cost_usd, parent_action_id, event_id, created_at,
+             idempotency_key)
+           VALUES (?,?,?,?,?,?,?,?,?,?,'intent',?,?,?,?,?)`,
         )
         .run(
           i.id,
@@ -439,6 +464,7 @@ export class SQLiteMissionStore implements MissionStore {
           i.parentActionId ?? null,
           i.eventId,
           this.iso(),
+          i.idempotencyKey ?? null,
         ),
     );
     const a = this.getAction(i.id);
@@ -446,25 +472,74 @@ export class SQLiteMissionStore implements MissionStore {
     return a;
   }
 
-  private getAction(id: string): MissionAction | null {
+  getAction(id: string): MissionAction | null {
     const row = this.selectOne<ActionDbRow>(ACTION_COLS, 'mission_actions', 'id = ?', [id]);
     return row ? toAction(row) : null;
   }
 
   settleAction(
     id: string,
-    outcome: { state: Exclude<MissionActionState, 'intent'>; costUsd?: number },
+    outcome: {
+      state: Extract<MissionActionState, 'done' | 'failed'>;
+      costUsd?: number;
+      resultJson?: string;
+    },
   ): MissionAction | null {
     // Only an `intent` row settles; a settled or unknown id changes nothing and returns null.
     const { changes } = this.write(() =>
       this.db
         .prepare(
-          `UPDATE mission_actions SET state = ?, cost_usd = COALESCE(?, cost_usd), finished_at = ?
+          `UPDATE mission_actions SET state = ?, cost_usd = COALESCE(?, cost_usd),
+             result_json = COALESCE(?, result_json), finished_at = ?
            WHERE id = ? AND state = 'intent'`,
         )
-        .run(outcome.state, outcome.costUsd ?? null, this.iso(), id),
+        .run(outcome.state, outcome.costUsd ?? null, outcome.resultJson ?? null, this.iso(), id),
     );
     return changes === 0 ? null : this.getAction(id);
+  }
+
+  markUndone(
+    id: string,
+    state: Extract<MissionActionState, 'undone' | 'undo_failed'>,
+  ): MissionAction | null {
+    const { changes } = this.write(() =>
+      this.db
+        .prepare("UPDATE mission_actions SET state = ? WHERE id = ? AND state = 'done'")
+        .run(state, id),
+    );
+    return changes === 0 ? null : this.getAction(id);
+  }
+
+  findActionByKey(idempotencyKey: string): MissionAction | null {
+    const row = this.selectOne<ActionDbRow>(ACTION_COLS, 'mission_actions', 'idempotency_key = ?', [
+      idempotencyKey,
+    ]);
+    return row ? toAction(row) : null;
+  }
+
+  listIntents(olderThanIso: string): MissionAction[] {
+    return this.select<ActionDbRow>(
+      ACTION_COLS,
+      'mission_actions',
+      "state = 'intent' AND created_at < ?",
+      [olderThanIso],
+      'created_at',
+    ).map(toAction);
+  }
+
+  bumpReconcile(id: string): number | null {
+    const { changes } = this.write(() =>
+      this.db
+        .prepare(
+          "UPDATE mission_actions SET reconcile_attempts = reconcile_attempts + 1 WHERE id = ? AND state = 'intent'",
+        )
+        .run(id),
+    );
+    return changes === 0 ? null : (this.getAction(id)?.reconcileAttempts ?? null);
+  }
+
+  findBacklogByGoalId(goalId: string): BacklogItem | null {
+    return this.selectOne<BacklogItem>(BACKLOG_COLS, 'backlog_items', 'goal_id = ?', [goalId]);
   }
 
   listActions(missionId: string): MissionAction[] {
@@ -618,6 +693,108 @@ export class SQLiteMissionStore implements MissionStore {
       day ? [missionId, day] : [missionId],
       'created_at',
     );
+  }
+
+  private getReservation(id: string): MissionReservation | null {
+    return this.selectOne<MissionReservation>(RESERVATION_COLS, 'mission_reservations', 'id = ?', [
+      id,
+    ]);
+  }
+
+  /** Unexpired `held` rows whose holder is alive (a non-`pid:N` holder counts until it expires). */
+  private liveHolds(now: string): Array<{ mission_id: string; day: string; reserved_usd: number }> {
+    const rows = this.db
+      .prepare(
+        "SELECT mission_id, day, reserved_usd, holder FROM mission_reservations WHERE state = 'held' AND expires_at > ? ORDER BY rowid",
+      )
+      .all(now) as Array<{ mission_id: string; day: string; reserved_usd: number; holder: string }>;
+    return rows.filter((r) => {
+      const m = HOLDER_PID.exec(r.holder);
+      return m === null || this.isPidAlive(Number(m[1]));
+    });
+  }
+
+  private spentRows(): Array<{ mission_id: string; day: string; spent_usd: number }> {
+    return this.db
+      .prepare(
+        "SELECT mission_id, day, COALESCE(spent_usd, 0) AS spent_usd FROM mission_reservations WHERE state = 'spent' ORDER BY rowid",
+      )
+      .all() as Array<{ mission_id: string; day: string; spent_usd: number }>;
+  }
+
+  reserveBudget(i: NewBudgetReservation): ReserveBudgetResult {
+    if (!Number.isFinite(i.reservedUsd) || i.reservedUsd < 0)
+      throw new Error('invalid_reservation');
+    return this.write((): ReserveBudgetResult => {
+      const now = this.iso();
+      const holds = this.liveHolds(now);
+      const spent = this.spentRows();
+      const sum = (pred: (r: { mission_id: string; day: string }) => boolean): number =>
+        holds.filter(pred).reduce((n, r) => n + r.reserved_usd, 0) +
+        spent.filter(pred).reduce((n, r) => n + r.spent_usd, 0);
+      const usd = i.reservedUsd;
+      const { caps } = i;
+      const refuse = (
+        code: 'one_off_cap' | 'day_cap' | 'total_cap' | 'global_day_cap',
+        capUsd: number,
+        usedUsd: number,
+      ): ReserveBudgetResult => ({ ok: false, code, capUsd, usedUsd });
+      if (caps.oneOffMaxUsd !== undefined && usd > caps.oneOffMaxUsd + EPSILON)
+        return refuse('one_off_cap', caps.oneOffMaxUsd, 0);
+      const dayUsed = sum((r) => r.mission_id === i.missionId && r.day === i.day);
+      if (dayUsed + usd > caps.dayUsd + EPSILON) return refuse('day_cap', caps.dayUsd, dayUsed);
+      const totalUsed = sum((r) => r.mission_id === i.missionId);
+      if (caps.totalUsd !== undefined && totalUsed + usd > caps.totalUsd + EPSILON)
+        return refuse('total_cap', caps.totalUsd, totalUsed);
+      const globalUsed = sum((r) => r.day === i.day);
+      if (caps.globalDayUsd !== undefined && globalUsed + usd > caps.globalDayUsd + EPSILON)
+        return refuse('global_day_cap', caps.globalDayUsd, globalUsed);
+      this.db
+        .prepare(
+          `INSERT INTO mission_reservations (id, mission_id, day, reserved_usd, holder, created_at, expires_at, state)
+           VALUES (?,?,?,?,?,?,?,'held')`,
+        )
+        .run(i.id, i.missionId, i.day, usd, i.holder, now, i.expiresAt);
+      const reservation = this.getReservation(i.id);
+      if (!reservation) throw new Error(`reservation not found: ${i.id}`);
+      return { ok: true, reservation };
+    });
+  }
+
+  settleReservation(id: string, spentUsd: number): MissionReservation | null {
+    if (!Number.isFinite(spentUsd) || spentUsd < 0) throw new Error('invalid_spend');
+    const { changes } = this.write(() =>
+      this.db
+        .prepare(
+          "UPDATE mission_reservations SET state = 'spent', spent_usd = ? WHERE id = ? AND state = 'held'",
+        )
+        .run(spentUsd, id),
+    );
+    return changes === 0 ? null : this.getReservation(id);
+  }
+
+  releaseReservation(id: string): MissionReservation | null {
+    const { changes } = this.write(() =>
+      this.db
+        .prepare(
+          "UPDATE mission_reservations SET state = 'released' WHERE id = ? AND state = 'held'",
+        )
+        .run(id),
+    );
+    return changes === 0 ? null : this.getReservation(id);
+  }
+
+  spentToday(day: string, missionId?: string): MissionDaySpend {
+    const pick = (r: { mission_id: string; day: string }) =>
+      r.day === day && (missionId === undefined || r.mission_id === missionId);
+    return {
+      spentUsd: this.spentRows()
+        .filter(pick)
+        .reduce((n, r) => n + r.spent_usd, 0),
+      heldUsd: this.liveHolds(this.iso())
+        .filter(pick)
+        .reduce((n, r) => n + r.reserved_usd, 0),
+    };
   }
 
   insertReport(i: NewMissionReport): MissionReport {
