@@ -1,3 +1,4 @@
+export { type MissionGoalPort, ShadowBridge, type ShadowBridgeDeps } from './act/bridge';
 export {
   type CharterIssue,
   type ConstitutionCheckEnv,
@@ -30,6 +31,14 @@ export {
   type PreflightResult,
   preflightMission,
 } from './preflight';
+export {
+  MISSIONS_DISABLED,
+  type MissionChange,
+  MissionRunner,
+  type MissionRunnerDeps,
+  type TickOutcome,
+  type TickResult,
+} from './runner';
 export {
   type AppendEventInput,
   type AuditLineage,

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import type {
+  BacklogItem,
   Constitution,
   Mission,
   MissionCharter,
@@ -74,11 +75,30 @@ export class FakeStore
   implements
     Pick<
       MissionStore,
-      'insertMission' | 'getMission' | 'updateMission' | 'appendEvent' | 'listEvents' | 'lineage'
+      | 'insertMission'
+      | 'getMission'
+      | 'listMissions'
+      | 'updateMission'
+      | 'listBacklog'
+      | 'appendEvent'
+      | 'listEvents'
+      | 'lineage'
     >
 {
   missions = new Map<string, Mission>();
   events: MissionEvent[] = [];
+  backlog: BacklogItem[] = [];
+
+  listMissions(filter: { state?: Mission['state'] } = {}): Mission[] {
+    return [...this.missions.values()].filter(
+      (m) => filter.state === undefined || m.state === filter.state,
+    );
+  }
+  listBacklog(missionId: string, state?: BacklogItem['state']): BacklogItem[] {
+    return this.backlog.filter(
+      (b) => b.missionId === missionId && (state === undefined || b.state === state),
+    );
+  }
 
   insertMission(i: Parameters<MissionStore['insertMission']>[0]): Mission {
     const m: Mission = {
