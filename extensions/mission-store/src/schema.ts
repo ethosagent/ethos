@@ -25,6 +25,14 @@ export const SCHEMA = `
   -- spec is write-once: once spec_sha256 is set, spec_json and spec_sha256 never change
   CREATE TRIGGER IF NOT EXISTS mission_versions_spec_locked BEFORE UPDATE OF spec_json, spec_sha256 ON mission_versions
     WHEN OLD.spec_sha256 IS NOT NULL BEGIN SELECT RAISE(ABORT, 'mission version spec is locked'); END;
+  -- INSERT OR REPLACE deletes the old row without firing DELETE triggers, so a REPLACE or a
+  -- DELETE-then-reinsert would bypass the lock: refuse both on a locked version.
+  CREATE TRIGGER IF NOT EXISTS mission_versions_no_replace BEFORE INSERT ON mission_versions
+    WHEN EXISTS (SELECT 1 FROM mission_versions WHERE mission_id = NEW.mission_id
+      AND version_id = NEW.version_id AND spec_sha256 IS NOT NULL)
+    BEGIN SELECT RAISE(ABORT, 'mission version spec is locked'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_versions_no_delete_locked BEFORE DELETE ON mission_versions
+    WHEN OLD.spec_sha256 IS NOT NULL BEGIN SELECT RAISE(ABORT, 'mission version spec is locked'); END;
 
   CREATE TABLE IF NOT EXISTS milestones (
     id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, version_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
@@ -65,6 +73,11 @@ export const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_mission_events_mission ON mission_events(mission_id, at);
   CREATE INDEX IF NOT EXISTS idx_mission_events_parent ON mission_events(parent_id);
   CREATE TRIGGER IF NOT EXISTS mission_events_no_update BEFORE UPDATE ON mission_events
+    BEGIN SELECT RAISE(ABORT, 'mission event is immutable'); END;
+  -- INSERT OR REPLACE deletes the old row without firing DELETE triggers: refuse any INSERT
+  -- that reuses an event id.
+  CREATE TRIGGER IF NOT EXISTS mission_events_no_replace BEFORE INSERT ON mission_events
+    WHEN EXISTS (SELECT 1 FROM mission_events WHERE id = NEW.id)
     BEGIN SELECT RAISE(ABORT, 'mission event is immutable'); END;
   CREATE TRIGGER IF NOT EXISTS mission_events_no_delete BEFORE DELETE ON mission_events
     BEGIN SELECT RAISE(ABORT, 'mission event is immutable'); END;

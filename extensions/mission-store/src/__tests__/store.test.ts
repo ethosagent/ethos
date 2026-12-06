@@ -77,6 +77,10 @@ describe('SQLiteMissionStore', () => {
       state: 'done',
       costUsd: 1.5,
     });
+    // Already settled: a second settle changes nothing and returns null.
+    expect(store.settleAction('a2', { state: 'failed' })).toBeNull();
+    expect(store.listActions('m1').find((a) => a.id === 'a2')?.state).toBe('done');
+    expect(store.settleAction('missing', { state: 'done' })).toBeNull();
     const irreversible = store.recordActionIntent({ ...base, id: 'a3', reversible: false });
     expect(irreversible.undoRecipeJson).toBeNull();
   });

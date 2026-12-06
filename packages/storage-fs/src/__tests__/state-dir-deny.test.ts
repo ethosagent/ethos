@@ -117,6 +117,21 @@ describe('always-deny floor — Ethos state dir (PST-001)', () => {
     }
   });
 
+  it('missions.db, its WAL file and a charter are denied to turns', async () => {
+    const inner = new InMemoryStorage();
+    await inner.mkdir(join(home, 'missions', 'm1'));
+    const scoped = new ScopedStorage(inner, {
+      read: [`${homedir()}/`],
+      write: [`${homedir()}/`],
+      alwaysDeny: defaultAlwaysDeny(),
+    });
+    for (const rel of ['missions.db', 'missions.db-wal', join('missions', 'm1', 'charter.yaml')]) {
+      await inner.write(join(home, rel), 'ledger');
+      await expect(scoped.read(join(home, rel))).rejects.toBeInstanceOf(BoundaryError);
+      await expect(scoped.write(join(home, rel), 'x')).rejects.toBeInstanceOf(BoundaryError);
+    }
+  });
+
   it('R3 goals state is turn-denied', async () => {
     const inner = new InMemoryStorage();
     const evidence = join(home, 'goals', 'evidence', 'ab');

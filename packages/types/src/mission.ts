@@ -399,7 +399,11 @@ export interface MissionStore {
   insertVersion(input: NewMissionVersion): MissionVersion;
   getVersion(missionId: string, versionId: string): MissionVersion | null;
   listVersions(missionId: string): MissionVersion[];
-  /** Sets the spec once; a second call on a locked spec throws. */
+  /**
+   * Sets the spec once; a second call on a locked spec throws. The store does not verify
+   * `specSha256` matches `specJson` (the caller's job, `MissionVersions.lock`, proposed), and
+   * `premortemEventId` / `lockedAt` are not frozen by the trigger.
+   */
   lockVersionSpec(
     missionId: string,
     versionId: string,
@@ -421,16 +425,18 @@ export interface MissionStore {
 
   /** Records the intent row (state `intent`). */
   recordActionIntent(input: NewMissionAction): MissionAction;
+  /** Moves an `intent` row to its outcome. Returns null (changing nothing) for an unknown or already settled id. */
   settleAction(
     id: string,
     outcome: { state: Exclude<MissionActionState, 'intent'>; costUsd?: number },
   ): MissionAction | null;
   listActions(missionId: string): MissionAction[];
 
-  /** INSERT only; the schema refuses UPDATE and DELETE. */
+  /** INSERT only; the schema refuses UPDATE, DELETE and a reused id. Refuses `parentId === id`. */
   appendEvent(input: NewMissionEvent): MissionEvent;
+  /** With `limit`, the NEWEST N events, returned oldest first (as `getMessages({ limit })`). */
   listEvents(missionId: string, opts?: { limit?: number; sinceAt?: string }): MissionEvent[];
-  /** The event, then its descendants through `parent_id`, oldest first. */
+  /** The event, then its descendants through `parent_id`, oldest first. Terminates on a parent cycle. */
   lineage(eventId: string): MissionEvent[];
 
   insertWakeup(input: NewMissionWakeup): MissionWakeup;

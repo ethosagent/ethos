@@ -38,6 +38,28 @@ describe('mission version spec lock', () => {
     expect(store.getVersion('m1', 'v0')?.specJson).toBe('{"a":1}');
   });
 
+  it('refuses INSERT OR REPLACE and DELETE-then-reinsert of a locked version', () => {
+    const store = seeded();
+    store.lockVersionSpec('m1', 'v0', { specJson: '{"a":1}', specSha256: 'b'.repeat(64) });
+    const db = rawDb(store);
+    const insert = (verb: string) =>
+      `${verb} INTO mission_versions (mission_id, version_id, ordinal, title, done_when_md, spec_json, spec_sha256, state)
+       VALUES ('m1','v0',0,'v','d','{"a":2}','${'c'.repeat(64)}','locked')`;
+    expect(() => db.exec(insert('INSERT OR REPLACE'))).toThrow(/mission version spec is locked/);
+    expect(() => db.exec(insert('INSERT OR IGNORE'))).toThrow(/mission version spec is locked/);
+    expect(() => db.exec("DELETE FROM mission_versions WHERE version_id = 'v0'")).toThrow(
+      /mission version spec is locked/,
+    );
+    expect(store.getVersion('m1', 'v0')?.specJson).toBe('{"a":1}');
+  });
+
+  it('an unlocked version can still be replaced or deleted', () => {
+    const store = seeded();
+    const db = rawDb(store);
+    db.exec("DELETE FROM mission_versions WHERE version_id = 'v0'");
+    expect(store.listVersions('m1')).toHaveLength(0);
+  });
+
   it('other columns still move after the lock', () => {
     const store = seeded();
     store.lockVersionSpec('m1', 'v0', { specJson: '{}', specSha256: 'b'.repeat(64) });

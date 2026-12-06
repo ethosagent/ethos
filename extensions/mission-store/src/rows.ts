@@ -176,12 +176,3 @@ function parseIds(text: string): string[] {
   const parsed: unknown = JSON.parse(text);
   return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
 }
-
-export type {
-  BacklogItem,
-  Mission,
-  MissionReport,
-  MissionReservation,
-  MissionVersion,
-  MissionWakeup,
-};

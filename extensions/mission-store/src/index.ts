@@ -247,7 +247,9 @@ export class SQLiteMissionStore implements MissionStore {
     versionId: string,
     spec: { specJson: string; specSha256: string; premortemEventId?: string | null },
   ): MissionVersion | null {
-    // The trigger `mission_versions_spec_locked` aborts a second call.
+    // The trigger `mission_versions_spec_locked` aborts a second call. The store does not verify
+    // `specSha256` matches `specJson` (the caller's job: MissionVersions.lock, proposed), and
+    // `premortem_event_id` / `locked_at` are not frozen by the trigger.
     this.write(() =>
       this.db
         .prepare(
@@ -417,14 +419,16 @@ export class SQLiteMissionStore implements MissionStore {
     id: string,
     outcome: { state: Exclude<MissionActionState, 'intent'>; costUsd?: number },
   ): MissionAction | null {
-    this.write(() =>
+    // Only an `intent` row settles; a settled or unknown id changes nothing and returns null.
+    const { changes } = this.write(() =>
       this.db
         .prepare(
-          'UPDATE mission_actions SET state = ?, cost_usd = COALESCE(?, cost_usd), finished_at = ? WHERE id = ?',
+          `UPDATE mission_actions SET state = ?, cost_usd = COALESCE(?, cost_usd), finished_at = ?
+           WHERE id = ? AND state = 'intent'`,
         )
         .run(outcome.state, outcome.costUsd ?? null, this.iso(), id),
     );
-    return this.getAction(id);
+    return changes === 0 ? null : this.getAction(id);
   }
 
   listActions(missionId: string): MissionAction[] {
@@ -440,6 +444,7 @@ export class SQLiteMissionStore implements MissionStore {
   // ---- events ------------------------------------------------------------
 
   appendEvent(i: NewMissionEvent): MissionEvent {
+    if (i.parentId === i.id) throw new Error(`mission event ${i.id} cannot be its own parent`);
     this.write(() =>
       this.db
         .prepare(
@@ -467,20 +472,28 @@ export class SQLiteMissionStore implements MissionStore {
 
   listEvents(missionId: string, opts: { limit?: number; sinceAt?: string } = {}): MissionEvent[] {
     const where = opts.sinceAt ? 'mission_id = ? AND at >= ?' : 'mission_id = ?';
-    const params = opts.sinceAt ? [missionId, opts.sinceAt] : [missionId];
-    const rows = this.select<EventDbRow>(EVENT_COLS, 'mission_events', where, params, 'at').map(
-      toEvent,
-    );
-    return opts.limit === undefined ? rows : rows.slice(0, opts.limit);
+    const params: unknown[] = opts.sinceAt ? [missionId, opts.sinceAt] : [missionId];
+    if (opts.limit === undefined) {
+      return this.select<EventDbRow>(EVENT_COLS, 'mission_events', where, params, 'at').map(
+        toEvent,
+      );
+    }
+    // Newest N, returned oldest first (the getMessages({ limit }) convention).
+    const rows = this.db
+      .prepare(
+        `SELECT ${EVENT_COLS} FROM mission_events WHERE ${where} ORDER BY at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(...params, opts.limit) as EventDbRow[];
+    return rows.reverse().map(toEvent);
   }
 
   lineage(eventId: string): MissionEvent[] {
     const rows = this.db
       .prepare(
-        `WITH RECURSIVE tree(id, depth) AS (
-           SELECT id, 0 FROM mission_events WHERE id = ?
-           UNION ALL
-           SELECT e.id, tree.depth + 1 FROM mission_events e JOIN tree ON e.parent_id = tree.id
+        `WITH RECURSIVE tree(id) AS (
+           SELECT id FROM mission_events WHERE id = ?
+           UNION
+           SELECT e.id FROM mission_events e JOIN tree ON e.parent_id = tree.id
          )
          SELECT ${EVENT_COLS} FROM mission_events WHERE id IN (SELECT id FROM tree)
          ORDER BY at, rowid`,
