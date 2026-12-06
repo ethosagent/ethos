@@ -380,7 +380,7 @@ export const EvalSuiteProgressSchema = z.object({
   plannedAttempts: z.number().int(),
   completedAttempts: z.number().int(),
   /**
-   * The size of the public-suite grading batch once the pool is done (plan 02b D7: graded attempts
+   * The size of the current public-suite grading round (the first batch, then each re-grade) once the pool is done (plan 02b D7: graded attempts
    * are recorded in one burst, so `completedAttempts` stalls until then); null before that and for
    * runs with no public suite. Set from wiring's `onGrading`.
    */

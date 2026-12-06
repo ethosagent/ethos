@@ -99,7 +99,7 @@ export interface RunEvalSuiteDeps {
    */
   onStart?: (s: { runId: string; plannedAttempts: number }) => void;
   onProgress?: (p: EvalSuiteProgress) => void;
-  /** A public suite's post-pool grading batch started with this many attempts (plan 02b D7). */
+  /** A public suite's post-pool grade round (first batch or a re-grade) started with this many attempts (plan 02b D7). */
   onGrading?: (attempts: number) => void;
   signal?: AbortSignal;
   /** Recorded in the fingerprint (D13); the CLI passes its build version. Absent → `dev`. */

@@ -86,6 +86,17 @@
   flex-direction: column;
   gap: 2px;
 }
+.eval-suite-import {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+.eval-suite-import-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .eval-suite-run-control {
   display: flex;
   align-items: center;

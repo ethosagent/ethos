@@ -1,5 +1,5 @@
 // SWE-bench batch grading (plan 02b D7-D10): the `BatchGrader` `SuiteRunner`
-// calls once after the pool. It collects each attempt's patch in its instance
+// calls after the pool (once per grade round: the first batch, then each re-grade). It collects each attempt's patch in its instance
 // image (`collectSwebenchPatch`, D8) and grades the batch with the pinned
 // harness image. The harness drives Docker itself, so its container gets the
 // Docker socket: that mount is built here and nowhere else in the eval paths

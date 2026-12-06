@@ -1,11 +1,12 @@
-import type {
-  EvalSuiteImportInput,
-  EvalSuiteImportState,
-  EvalSuiteSummary,
+import {
+  EvalPublicSuiteIdSchema,
+  type EvalSuiteImportInput,
+  type EvalSuiteImportState,
+  type EvalSuiteSummary,
 } from '@ethosagent/web-contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Input, Typography } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { rpc } from '../../rpc';
 import { rpcErrorText } from './RunSuite';
 
@@ -46,9 +47,10 @@ export function importStatusText(state: EvalSuiteImportState): string | null {
   }
 }
 
-/** The ids `evalSuite.importPublic` accepts, as the contract narrows them. */
+/** The id as the contract narrows it, or null for a suite `evalSuite.importPublic` does not know. */
 function publicSuiteId(id: string): EvalSuiteImportInput['suiteId'] | null {
-  return id === 'swebench-verified' ? id : null;
+  const parsed = EvalPublicSuiteIdSchema.safeParse(id);
+  return parsed.success ? parsed.data : null;
 }
 
 export function ImportPublicSuite({ suite }: { suite: EvalSuiteSummary }) {
@@ -67,8 +69,14 @@ export function ImportPublicSuite({ suite }: { suite: EvalSuiteSummary }) {
   const state = stateQuery.data?.state ?? { state: 'idle' as const };
 
   // A finished import: the list (and its imported flag) and the tasks read the new cache.
+  // Only on the transition to done: a remount holding a stale `done` state must not refetch.
+  const previous = useRef(state.state);
   useEffect(() => {
-    if (state.state === 'done') void qc.invalidateQueries({ queryKey: ['evalSuite'] });
+    const was = previous.current;
+    previous.current = state.state;
+    if (state.state === 'done' && was !== 'done') {
+      void qc.invalidateQueries({ queryKey: ['evalSuite'] });
+    }
   }, [state.state, qc]);
 
   const suiteId = publicSuiteId(suite.suiteId);

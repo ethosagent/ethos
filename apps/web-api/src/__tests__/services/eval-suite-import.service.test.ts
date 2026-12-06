@@ -141,6 +141,25 @@ describe('EvalSuiteService.importPublic', () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
+  it('a synchronous throw fails the import with the generic text and frees the slot', async () => {
+    const onError = vi.fn();
+    const throwing = (): Promise<ImportSummary> => {
+      throw new Error('boom /secret/path');
+    };
+    const svc = service(throwing, onError);
+    await svc.importPublic({ suiteId: 'swebench-verified' });
+    await flush();
+    const state = svc.importState().state;
+    expect(state.state).toBe('failed');
+    expect(state.error).toBe('The import stopped with an internal error. See the ethos serve log.');
+    expect(onError).toHaveBeenCalledTimes(1);
+    // Not stuck on `running`: a second import is accepted.
+    const imp = controllableImport();
+    const again = service(imp.importPublicSuite);
+    await expect(again.importPublic({ suiteId: 'swebench-verified' })).resolves.toBeDefined();
+    await expect(svc.importPublic({ suiteId: 'swebench-verified' })).resolves.toBeDefined();
+  });
+
   it('knows exactly the public suites wiring imports', () => {
     expect([...EvalPublicSuiteIdSchema.options].sort()).toEqual(
       Object.keys(PUBLIC_DATASETS).sort(),

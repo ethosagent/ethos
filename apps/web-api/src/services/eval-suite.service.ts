@@ -275,12 +275,16 @@ export class EvalSuiteService {
     }
     if (config === null)
       return fail('no config.yaml, so there is no registry to read. Run ethos setup first.');
-    void deps
-      .importPublicSuite(config, input.suiteId, {
-        ...(input.limit !== undefined ? { limit: input.limit } : {}),
-        dataDir: this.opts.dataDir,
-        storage: this.storage,
-      })
+    // `Promise.resolve().then` so a synchronous throw takes the same failed path as a rejection
+    // (pinned by eval-suite-import.service.test.ts 'a synchronous throw').
+    void Promise.resolve()
+      .then(() =>
+        deps.importPublicSuite(config, input.suiteId, {
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+          dataDir: this.opts.dataDir,
+          storage: this.storage,
+        }),
+      )
       .then(
         (summary) => {
           this.importing = {
