@@ -1,5 +1,4 @@
 import type { BacklogItem, Mission, MissionCharter, MissionStore } from '@ethosagent/types';
-import { z } from 'zod';
 import type { MissionAudit } from '../tell/audit';
 
 /**
@@ -19,77 +18,67 @@ export interface MissionGoalPort {
 }
 
 export interface ShadowBridgeDeps {
-  store: Pick<MissionStore, 'listBacklog' | 'listEvents'>;
+  store: Pick<MissionStore, 'listBacklog' | 'hasEvent' | 'getEvent'>;
   audit: Pick<MissionAudit, 'append'>;
   /** Estimated USD to build one item; wiring supplies it. */
   estimateUsd: (item: BacklogItem) => number;
-  /** Held for the L1 path; the shadow path never calls it. */
-  goals: MissionGoalPort;
 }
 
-const WouldPayload = z.object({ would: z.enum(['build', 'ship']), item_id: z.string() });
-
 /**
- * Shadow mode (L0): for each adopted item, one `would_build` and one `would_ship` record, written
- * as `fyi` events (actor `system`, ref the backlog item in `missions`) because `would_*` is not a
- * `MissionEventKind`; the payload's `would` field tells them apart. Executes nothing: no goal, no
- * sandbox, no ledger row. Each item is written once: dedupe reads the mission's events
- * (`shadow.test.ts`, "writes each would_build once"). Limitation: the dedupe scan is linear in the
- * timeline, and an item that is edited after its record is not re-estimated.
+ * Shadow mode (L0): for each adopted item, one `would_build` and one `would_ship` event (actor
+ * `system`, `refId` the backlog item id, `refStore` `missions` because `mission_events.ref_store`
+ * has no backlog store). Executes nothing: no goal, no sandbox, no ledger row.
+ * Dedupe is on `kind` + `refId` through `MissionStore.hasEvent` (indexed), never on payload or a
+ * timeline scan, and build and ship are checked separately: a crash between them is repaired by
+ * writing the missing ship on the next tick (`shadow-review-fixes.test.ts`, "a crash between ...";
+ * "a 70 KB title ..."; "an item id shaped like a secret ..."). In that repair the ship links to the
+ * item's decision event, since the port has no lookup of the build event's id.
+ * Limitation: an item edited after its record is not re-estimated.
  */
 export class ShadowBridge {
   constructor(private readonly deps: ShadowBridgeDeps) {}
 
-  /** Returns the ids of the items recorded by this call. */
+  /** Returns the ids of the items this call wrote at least one event for. */
   run(mission: Mission, charter: MissionCharter): string[] {
     const { store, audit } = this.deps;
-    const events = store.listEvents(mission.id);
-    const recorded = new Set<string>();
-    for (const e of events) {
-      if (e.kind !== 'fyi') continue;
-      let raw: unknown;
-      try {
-        raw = JSON.parse(e.payloadJson);
-      } catch {
-        continue;
-      }
-      const p = WouldPayload.safeParse(raw);
-      if (p.success && p.data.would === 'build') recorded.add(p.data.item_id);
-    }
-    const known = new Set(events.map((e) => e.id));
     const repos = (charter.grant.github?.repos ?? []).map(
       (r) => `${charter.grant.github?.org}/${r}`,
     );
     const out: string[] = [];
     for (const item of store.listBacklog(mission.id, 'adopted')) {
-      if (recorded.has(item.id)) continue;
-      const parentId =
-        item.decisionEventId !== null && known.has(item.decisionEventId)
-          ? item.decisionEventId
-          : undefined;
+      const hasBuild = store.hasEvent(mission.id, 'would_build', item.id);
+      const hasShip = store.hasEvent(mission.id, 'would_ship', item.id);
+      if (hasBuild && hasShip) continue;
+      const decision = item.decisionEventId === null ? null : store.getEvent(item.decisionEventId);
+      const decisionId = decision?.missionId === mission.id ? decision.id : undefined;
       const base = {
         missionId: mission.id,
-        kind: 'fyi' as const,
         actor: 'system' as const,
         refStore: 'missions' as const,
         refId: item.id,
-        ...(parentId !== undefined ? { parentId } : {}),
       };
-      const build = audit.append({
-        ...base,
-        payload: {
-          would: 'build',
-          shadow: true,
-          item_id: item.id,
-          title: item.title,
-          estimated_usd: this.deps.estimateUsd(item),
-        },
-      });
-      audit.append({
-        ...base,
-        parentId: build.id,
-        payload: { would: 'ship', shadow: true, item_id: item.id, title: item.title, repos },
-      });
+      let parentId = decisionId;
+      if (!hasBuild) {
+        parentId = audit.append({
+          ...base,
+          kind: 'would_build',
+          ...(decisionId !== undefined ? { parentId: decisionId } : {}),
+          payload: {
+            shadow: true,
+            item_id: item.id,
+            title: item.title,
+            estimated_usd: this.deps.estimateUsd(item),
+          },
+        }).id;
+      }
+      if (!hasShip) {
+        audit.append({
+          ...base,
+          kind: 'would_ship',
+          ...(parentId !== undefined ? { parentId } : {}),
+          payload: { shadow: true, item_id: item.id, title: item.title, repos },
+        });
+      }
       out.push(item.id);
     }
     return out;

@@ -6,9 +6,11 @@ import type {
   MissionActor,
   MissionCharter,
   MissionEventKind,
+  MissionPauseCode,
   MissionStore,
   Storage,
 } from '@ethosagent/types';
+import { type CharterActor, isOwnerActor } from './actor';
 import {
   type CharterIssue,
   canonicalJson,
@@ -19,27 +21,8 @@ import {
   parseCharter,
 } from './charter';
 import { type PreflightCheck, type PreflightProbes, preflightMission } from './preflight';
+import type { MissionStateMachine } from './state-machine';
 import type { MissionAudit } from './tell/audit';
-
-/** Who is saving: the audit actor written on events. Owner-ness is derived from the id alone. */
-export interface CharterActor {
-  id: MissionActor;
-}
-
-/**
- * Actor ids that are owner identities: `owner:<platform>:<id>`, `web:admin` and `cli`. Everything
- * else (`mission:*`, `reviewer`, `system`, chat ids) is not an owner and cannot widen a charter,
- * confirm a reassign, or change an owner-only field. Enforcer: `isOwnerActor`, called by
- * `MissionCharterService.save`. Test: `charter-widening-owner.test.ts`, `charter-review-fixes.test.ts`.
- * Limitation until Task 1.9: this service enforces the actor CLASS; that an actor id is genuine is
- * enforced by the calling surface (web admin session, terminal CLI, owner tap checked against the
- * channel owner; proposed `mission-wiring.test.ts`). A caller that lies about the id is not caught here.
- */
-export const WIDENING_REQUIRES_OWNER: readonly string[] = ['owner:*', 'web:admin', 'cli'];
-
-export function isOwnerActor(actor: CharterActor): boolean {
-  return actor.id === 'web:admin' || actor.id === 'cli' || actor.id.startsWith('owner:');
-}
 
 export interface SaveCharterInput {
   yaml: string;
@@ -64,7 +47,7 @@ export type RevalidateResult =
   | { ok: true; charter: MissionCharter }
   | { ok: false; code: string; message: string };
 
-type ServiceStore = Pick<MissionStore, 'insertMission' | 'getMission' | 'updateMission'>;
+type ServiceStore = Pick<MissionStore, 'insertMission' | 'getMission'>;
 
 export interface MissionCharterServiceDeps {
   /** Compose-time Storage; the only writer of `missions/<id>/charter.yaml`. */
@@ -73,6 +56,8 @@ export interface MissionCharterServiceDeps {
   store: ServiceStore;
   /** The single writer of mission events; the service never appends to the store itself. */
   audit: Pick<MissionAudit, 'append'>;
+  /** The single writer of mission state, level and mode; the service never updates a mission row itself. */
+  machine: Pick<MissionStateMachine, 'transition' | 'applyCharter'>;
   constitution: () => Promise<Constitution>;
   probes: PreflightProbes;
   defaultSandboxProvider: () => Promise<string | undefined>;
@@ -91,14 +76,15 @@ const refuse = (code: string, message: string, checks?: PreflightCheck[]): SaveC
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 const OUTSIDE = 'charter_changed_outside_service';
+const ROW_MISMATCH = 'charter_row_mismatch';
 
 /**
  * The single writer of `~/.ethos/missions/<id>/charter.yaml` (Global constraints, single owners).
  * `save` validates (schema, ceilings, personality: the same `preflightMission` the CLI and web
  * "Check setup" use), refuses a widening or an owner-only field change that is not from an owner
- * actor, writes through `Storage.writeAtomic`, then updates the mission row and appends
- * `grant_changed` (old and new grant SHA-256), `level_changed`, `mode_changed` and reassign `fyi`
- * events. Saves are serialized per mission id (in process) and may carry `expectedCharterSha256`.
+ * actor, writes through `Storage.writeAtomic`, appends `grant_changed` (old and new grant SHA-256),
+ * `level_changed`, `mode_changed` and reassign `fyi` events, then updates the mission row in ONE
+ * `MissionStateMachine.applyCharter` call (the service never writes the row itself; `single-owner.test.ts`). Saves are serialized per mission id (in process) and may carry `expectedCharterSha256`.
  * `revalidate` is the load-time check the tick runs; it also pauses a mission whose file no longer
  * matches the row (`charter_changed_outside_service`).
  * Events go through `MissionAudit.append` (the single writer; payloads are redacted there).
@@ -160,6 +146,12 @@ export class MissionCharterService {
     }
     const charter = pf.charter;
     const existing = store.getMission(charter.id);
+    if (existing !== null && (existing.state === 'stopped' || existing.state === 'ended')) {
+      return refuse(
+        'mission_terminal',
+        `"${charter.id}" is ${existing.state}; it cannot be edited`,
+      );
+    }
     const path = this.path(charter.id);
     const currentText = existing === null ? null : await storage.read(path);
 
@@ -176,12 +168,18 @@ export class MissionCharterService {
     if (existing !== null && existing.personalityId !== charter.personality) {
       if (input.confirmReassign !== true) {
         if (existing.state === 'active') {
-          store.updateMission(existing.id, { state: 'paused', pausedReason: 'reassign_pending' });
-          this.append(existing, input.actor.id, 'fyi', {
-            reassign_pending: true,
-            from: existing.personalityId,
-            to: charter.personality,
-          });
+          this.deps.machine.transition(
+            existing.id,
+            {
+              state: 'paused',
+              pausedReason: {
+                code: 'reassign_pending',
+                message: `reassign to ${charter.personality} needs the owner to confirm`,
+              },
+            },
+            input.actor.id,
+            { reassign_pending: true, from: existing.personalityId, to: charter.personality },
+          );
         }
         return refuse(
           'reassign_needs_confirmation',
@@ -231,19 +229,51 @@ export class MissionCharterService {
       existing !== null &&
       !reassigned &&
       existing.state === 'paused' &&
-      existing.pausedReason === 'reassign_pending';
+      existing.pausedReasonCode === 'reassign_pending';
     const clearsOutside =
       existing !== null &&
       existing.state === 'paused' &&
-      (existing.pausedReason ?? '').startsWith(OUTSIDE);
+      existing.pausedReasonCode === 'charter_changed_outside_service';
 
     await storage.mkdir(join(this.deps.dataDir, 'missions', charter.id));
     await storage.writeAtomic(path, input.yaml);
     const charterSha256 = sha256(input.yaml);
 
     const grantChanged = canonicalJson(before.grant) !== canonicalJson(charter.grant);
+    const resumed =
+      existing !== null &&
+      ((reassigned && existing.pausedReasonCode === 'reassign_pending') ||
+        ((clearsReassign || clearsOutside) && owner));
+
+    const events: MissionEventKind[] = [];
+    const emitAll = (target: Mission) => {
+      const emit = (kind: MissionEventKind, payload: unknown) => {
+        this.append(target, input.actor.id, kind, payload);
+        events.push(kind);
+      };
+      if (grantChanged) {
+        emit('grant_changed', {
+          from: sha256(canonicalJson(before.grant)),
+          to: sha256(canonicalJson(charter.grant)),
+        });
+      }
+      if (before.level !== charter.level) {
+        emit('level_changed', { from: before.level, to: charter.level });
+      }
+      if (before.mode !== charter.mode) {
+        emit('mode_changed', { from: before.mode, to: charter.mode });
+      }
+      if (reassigned) {
+        emit('fyi', {
+          personality: { from: existing?.personalityId, to: charter.personality },
+          resumed,
+        });
+      } else if (clearsReassign && resumed) {
+        emit('fyi', { reassign_pending: false, cleared: true, resumed: true });
+      }
+    };
+
     let mission: Mission;
-    let resumed = false;
     if (existing === null) {
       mission = store.insertMission({
         id: charter.id,
@@ -255,44 +285,22 @@ export class MissionCharterService {
         mode: charter.mode,
         traceId: this.newId(),
       });
+      emitAll(mission);
     } else {
-      resumed =
-        (reassigned && existing.pausedReason === 'reassign_pending') ||
-        ((clearsReassign || clearsOutside) && owner);
-      mission =
-        store.updateMission(existing.id, {
+      // Events first, then ONE row update through the state machine (the single owner).
+      emitAll(existing);
+      mission = this.deps.machine.applyCharter(existing.id, {
+        actor: input.actor.id,
+        columns: {
           personalityId: charter.personality,
           title: charter.title,
           charterSha256,
-          level: charter.level,
-          mode: charter.mode,
           ...(grantChanged ? { grantVersion: existing.grantVersion + 1 } : {}),
-          ...(resumed ? { state: 'active' as const, pausedReason: null } : {}),
-        }) ?? existing;
-    }
-
-    const events: MissionEventKind[] = [];
-    const emit = (kind: MissionEventKind, payload: unknown) => {
-      this.append(mission, input.actor.id, kind, payload);
-      events.push(kind);
-    };
-    if (grantChanged) {
-      emit('grant_changed', {
-        from: sha256(canonicalJson(before.grant)),
-        to: sha256(canonicalJson(charter.grant)),
+        },
+        level: charter.level,
+        mode: charter.mode,
+        resume: resumed,
       });
-    }
-    if (before.level !== charter.level) {
-      emit('level_changed', { from: before.level, to: charter.level });
-    }
-    if (before.mode !== charter.mode) emit('mode_changed', { from: before.mode, to: charter.mode });
-    if (reassigned) {
-      emit('fyi', {
-        personality: { from: existing?.personalityId, to: charter.personality },
-        resumed,
-      });
-    } else if (clearsReassign && resumed) {
-      emit('fyi', { reassign_pending: false, cleared: true, resumed: true });
     }
 
     return { ok: true, mission, charterSha256, created: existing === null, events };
@@ -314,11 +322,13 @@ export class MissionCharterService {
    * runs on a stale validation. A file whose SHA-256 differs from the row's, or whose id or
    * personality differs from the row's, was written outside `save`: it pauses with
    * `charter_changed_outside_service` until the owner re-saves through `save`.
-   * The audit event is appended BEFORE the pause, so a crash between them leaves the mission
-   * active (and re-detected on the next call), never paused without an event.
+   * A row whose level or mode differs from the charter pauses with `charter_row_mismatch`.
+   * `snapshot` is the tick's constitution read, so one tick judges every mission on one read.
+   * The pause goes through `MissionStateMachine.transition` (event first, then the row).
    */
-  async revalidate(missionId: string): Promise<RevalidateResult> {
+  async revalidate(missionId: string, snapshot?: Constitution): Promise<RevalidateResult> {
     const { store, storage } = this.deps;
+    const constitution = snapshot ?? (await this.deps.constitution());
     const mission = store.getMission(missionId);
     if (mission === null) return { ok: false, code: 'mission_not_found', message: missionId };
     const text = await storage.read(mission.charterPath);
@@ -344,10 +354,17 @@ export class MissionCharterService {
       else {
         charter = parsed.charter;
         issues.push(
-          ...checkCharterAgainstConstitution(charter, await this.deps.constitution(), {
+          ...checkCharterAgainstConstitution(charter, constitution, {
             defaultSandboxProvider: await this.deps.defaultSandboxProvider(),
           }),
         );
+        if (charter.level !== mission.level || charter.mode !== mission.mode) {
+          issues.push({
+            path: 'level',
+            code: ROW_MISMATCH,
+            message: `row is level ${mission.level} ${mission.mode}, charter is level ${charter.level} ${charter.mode}`,
+          });
+        }
         if (
           issues.length === 0 &&
           !(await this.deps.probes.personalityExists(charter.personality))
@@ -365,15 +382,25 @@ export class MissionCharterService {
     const code = first?.code ?? 'invalid';
     const message = issues.map((i) => `${i.code}: ${i.message}`).join('; ');
     if (mission.state === 'active') {
-      const yoloOff = issues.some((i) => i.code === 'yolo_not_allowed');
-      this.append(mission, 'system', yoloOff ? 'mode_changed' : 'fyi', {
-        paused: true,
-        reasons: issues.map((i) => i.code),
-        ...(issues.some((i) => i.code === OUTSIDE)
-          ? { old_sha256: mission.charterSha256, new_sha256: newSha }
-          : {}),
-      });
-      store.updateMission(mission.id, { state: 'paused', pausedReason: message });
+      const has = (c: string) => issues.some((i) => i.code === c);
+      const pauseCode: MissionPauseCode = has(OUTSIDE)
+        ? 'charter_changed_outside_service'
+        : has('yolo_not_allowed')
+          ? 'yolo_not_allowed'
+          : has(ROW_MISMATCH)
+            ? 'charter_row_mismatch'
+            : 'charter_invalid';
+      // The machine appends the event BEFORE it updates the row, so a crash between them leaves
+      // the mission active and re-detected on the next call.
+      this.deps.machine.transition(
+        mission.id,
+        { state: 'paused', pausedReason: { code: pauseCode, message } },
+        'system',
+        {
+          reasons: issues.map((i) => i.code),
+          ...(has(OUTSIDE) ? { old_sha256: mission.charterSha256, new_sha256: newSha } : {}),
+        },
+      );
     }
     return { ok: false, code, message };
   }

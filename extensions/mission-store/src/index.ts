@@ -10,6 +10,7 @@ import type {
   MissionAction,
   MissionActionState,
   MissionEvent,
+  MissionEventKind,
   MissionReport,
   MissionReportKind,
   MissionReservation,
@@ -68,7 +69,9 @@ const MISSION_PATCH_COLS = {
   mode: 'mode',
   state: 'state',
   pausedReason: 'paused_reason',
+  pausedReasonCode: 'paused_reason_code',
   stopReason: 'stop_reason',
+  stopReasonCode: 'stop_reason_code',
 } as const;
 
 /**
@@ -487,6 +490,21 @@ export class SQLiteMissionStore implements MissionStore {
       )
       .all(...params, opts.limit) as EventDbRow[];
     return rows.reverse().map(toEvent);
+  }
+
+  getEvent(id: string): MissionEvent | null {
+    const row = this.selectOne<EventDbRow>(EVENT_COLS, 'mission_events', 'id = ?', [id]);
+    return row ? toEvent(row) : null;
+  }
+
+  hasEvent(missionId: string, kind: MissionEventKind, refId: string): boolean {
+    return (
+      this.db
+        .prepare(
+          'SELECT 1 FROM mission_events WHERE mission_id = ? AND kind = ? AND ref_id = ? LIMIT 1',
+        )
+        .get(missionId, kind, refId) !== undefined
+    );
   }
 
   lineage(eventId: string): MissionEvent[] {

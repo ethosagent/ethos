@@ -22,7 +22,7 @@ describe('charter yolo gate', () => {
     expect(store.getMission('auth-flow-local')?.mode).toBe('yolo');
   });
 
-  it('flag turned off after save: the next revalidate pauses with a mode_changed event by system', async () => {
+  it('flag turned off after save: the next revalidate pauses with a state_changed event by system', async () => {
     const { service, store, setConstitution } = makeService();
     await service.save({ yaml: yolo, actor: OWNER });
     store.updateMission('auth-flow-local', { state: 'active' });
@@ -34,7 +34,7 @@ describe('charter yolo gate', () => {
     const m = store.getMission('auth-flow-local');
     expect(m?.state).toBe('paused');
     expect(m?.pausedReason).toContain('yolo_not_allowed');
-    const ev = store.events.filter((e) => e.kind === 'mode_changed' && e.actor === 'system');
+    const ev = store.events.filter((e) => e.kind === 'state_changed' && e.actor === 'system');
     expect(ev).toHaveLength(1);
   });
 

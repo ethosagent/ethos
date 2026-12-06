@@ -7,7 +7,7 @@ describe('kill switch', () => {
     await s.activate(l0Yaml('m1'), 'm1');
     s.addAdopted('m1', 'i1', 'idea');
     await s.runner.tick();
-    const wouldBefore = s.store.events.filter((e) => e.payloadJson.includes('"would"')).length;
+    const wouldBefore = s.store.events.filter((e) => e.kind === 'would_build').length;
     expect(wouldBefore).toBeGreaterThan(0);
 
     s.setConstitution({ missions: { enabled: false } });
@@ -15,7 +15,7 @@ describe('kill switch', () => {
     expect(s.store.getMission('m1')?.state).toBe('paused');
     s.addAdopted('m1', 'i2', 'another');
     await s.runner.tick();
-    const wouldAfter = s.store.events.filter((e) => e.payloadJson.includes('"would"')).length;
+    const wouldAfter = s.store.events.filter((e) => e.kind === 'would_build').length;
     expect(wouldAfter).toBe(wouldBefore);
   });
 
@@ -24,6 +24,6 @@ describe('kill switch', () => {
     await s.activate(l0Yaml('m1'), 'm1');
     s.setConstitution({});
     await s.runner.tick();
-    expect(s.store.getMission('m1')?.pausedReason).toBe('missions_disabled');
+    expect(s.store.getMission('m1')?.pausedReasonCode).toBe('missions_disabled');
   });
 });

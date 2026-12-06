@@ -71,7 +71,24 @@ export type MissionEventKind =
   | 'mode_changed'
   | 'report'
   | 'question'
-  | 'fyi';
+  | 'fyi'
+  | 'would_build'
+  | 'would_ship'
+  | 'state_changed';
+/**
+ * Why a mission is paused, as a machine-readable code beside the human message
+ * (`Mission.pausedReason`). Written only by `MissionStateMachine` (single owner).
+ */
+export type MissionPauseCode =
+  | 'missions_disabled'
+  | 'yolo_not_allowed'
+  | 'charter_changed_outside_service'
+  | 'reassign_pending'
+  | 'charter_row_mismatch'
+  | 'owner_paused'
+  | 'charter_invalid';
+/** Why a mission stopped or ended, beside the message (`Mission.stopReason`). */
+export type MissionStopCode = 'owner_stopped' | 'stop_condition' | 'system_stopped';
 export type MissionWakeupSource = 'cron' | 'event' | 'self';
 export type MissionWakeupState = 'pending' | 'fired' | 'skipped' | 'expired' | 'refused';
 export type MissionReportKind = 'daily' | 'milestone' | 'retro' | 'fyi' | 'question';
@@ -181,7 +198,9 @@ export interface Mission {
   state: MissionState;
   traceId: string;
   pausedReason: string | null;
+  pausedReasonCode: MissionPauseCode | null;
   stopReason: string | null;
+  stopReasonCode: MissionStopCode | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -372,7 +391,7 @@ export type NewMissionReport = Pick<
 
 /**
  * The mission store port. Raw row access: the single-owner rules (state moves
- * through `MissionRunner.transition`, events through `MissionAudit.append`,
+ * through `MissionStateMachine`, events through `MissionAudit.append`,
  * actions through `MissionActionLedger`) live in the classes above this port.
  * Every list is ordered with a `rowid` tie-break.
  */
@@ -393,7 +412,9 @@ export interface MissionStore {
         | 'mode'
         | 'state'
         | 'pausedReason'
+        | 'pausedReasonCode'
         | 'stopReason'
+        | 'stopReasonCode'
       >
     >,
   ): Mission | null;
@@ -438,6 +459,10 @@ export interface MissionStore {
   appendEvent(input: NewMissionEvent): MissionEvent;
   /** With `limit`, the NEWEST N events, returned oldest first (as `getMessages({ limit })`). */
   listEvents(missionId: string, opts?: { limit?: number; sinceAt?: string }): MissionEvent[];
+  /** One event by id (point lookup), or null. */
+  getEvent(id: string): MissionEvent | null;
+  /** True when the mission has an event of this kind that refs `refId` (indexed; never reads payloads). */
+  hasEvent(missionId: string, kind: MissionEventKind, refId: string): boolean;
   /** The event, then its descendants through `parent_id`, oldest first. Terminates on a parent cycle. */
   lineage(eventId: string): MissionEvent[];
 

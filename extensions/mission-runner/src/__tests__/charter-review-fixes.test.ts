@@ -104,7 +104,7 @@ describe('a charter changed outside the service pauses the mission', () => {
     const m = store.getMission('habit-coach');
     expect(m?.state).toBe('paused');
     expect(m?.pausedReason).toContain('charter_changed_outside_service');
-    const ev = store.events.find((e) => e.kind === 'fyi');
+    const ev = store.events.find((e) => e.kind === 'state_changed');
     expect(ev?.actor).toBe('system');
     expect(JSON.parse(ev?.payloadJson ?? '{}')).toMatchObject({
       paused: true,
@@ -249,12 +249,13 @@ describe('reassign is audited', () => {
     const { service, store } = await setup();
     await service.save({ yaml: y({ personality: 'writer' }), actor: CHAT });
     const ev = store.events.at(-1);
-    expect(ev?.kind).toBe('fyi');
+    expect(ev?.kind).toBe('state_changed');
     expect(ev?.actor).toBe('mission:habit-coach');
-    expect(JSON.parse(ev?.payloadJson ?? '{}')).toEqual({
+    expect(JSON.parse(ev?.payloadJson ?? '{}')).toMatchObject({
       reassign_pending: true,
       from: 'engineer',
       to: 'writer',
+      reason_code: 'reassign_pending',
     });
   });
 
@@ -278,7 +279,7 @@ describe('reassign is audited', () => {
   it('the owner re-saving the original personality clears the pause', async () => {
     const { service, store } = await setup();
     await service.save({ yaml: y({ personality: 'writer' }), actor: OWNER });
-    expect(store.getMission('habit-coach')?.pausedReason).toBe('reassign_pending');
+    expect(store.getMission('habit-coach')?.pausedReasonCode).toBe('reassign_pending');
     store.events.length = 0;
     const r = await service.save({ yaml: y(), actor: OWNER });
     expect(r.ok).toBe(true);

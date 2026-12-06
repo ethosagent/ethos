@@ -12,6 +12,7 @@ import type {
 import { parse, stringify } from 'yaml';
 import { MissionCharterService, type MissionCharterServiceDeps } from '../charter-service';
 import type { PreflightProbes } from '../preflight';
+import { MissionStateMachine } from '../state-machine';
 import { MissionAudit } from '../tell/audit';
 
 export const DATA_DIR = '/home/.ethos';
@@ -83,6 +84,8 @@ export class FakeStore
       | 'appendEvent'
       | 'listEvents'
       | 'lineage'
+      | 'getEvent'
+      | 'hasEvent'
     >
 {
   missions = new Map<string, Mission>();
@@ -113,7 +116,9 @@ export class FakeStore
       state: i.state ?? 'draft',
       traceId: i.traceId,
       pausedReason: null,
+      pausedReasonCode: null,
       stopReason: null,
+      stopReasonCode: null,
       createdAt: 't',
       updatedAt: 't',
     };
@@ -154,6 +159,14 @@ export class FakeStore
     const all = this.events.filter((e) => e.missionId === missionId);
     return opts.limit === undefined ? all : all.slice(-opts.limit);
   }
+  getEvent(id: string): MissionEvent | null {
+    return this.events.find((e) => e.id === id) ?? null;
+  }
+  hasEvent(missionId: string, kind: MissionEvent['kind'], refId: string): boolean {
+    return this.events.some(
+      (e) => e.missionId === missionId && e.kind === kind && e.refId === refId,
+    );
+  }
   /** The event, then its descendants through parentId, oldest first. */
   lineage(eventId: string): MissionEvent[] {
     const root = this.events.find((e) => e.id === eventId);
@@ -179,11 +192,13 @@ export function makeService(
   let constitution = initial ?? OPEN_CONSTITUTION;
   const newId = over.newId ?? (() => `evt-${++n}`);
   const audit = new MissionAudit(store, { newId });
+  const machine = new MissionStateMachine({ store, audit });
   const service = new MissionCharterService({
     storage,
     dataDir: DATA_DIR,
     store,
     audit,
+    machine,
     constitution: async () => constitution,
     probes,
     defaultSandboxProvider: async () => undefined,
@@ -193,6 +208,7 @@ export function makeService(
   });
   return {
     service,
+    machine,
     audit,
     storage,
     store,

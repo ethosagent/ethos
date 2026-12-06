@@ -30,7 +30,9 @@ export const MISSION_COLS = alias({
   state: 'state',
   trace_id: 'traceId',
   paused_reason: 'pausedReason',
+  paused_reason_code: 'pausedReasonCode',
   stop_reason: 'stopReason',
+  stop_reason_code: 'stopReasonCode',
   created_at: 'createdAt',
   updated_at: 'updatedAt',
 });

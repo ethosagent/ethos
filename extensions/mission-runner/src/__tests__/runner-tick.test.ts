@@ -15,16 +15,16 @@ describe('MissionRunner.tick', () => {
     const added = s.store.events.slice(before);
     expect(added).toHaveLength(2);
     for (const e of added) {
-      expect(e.kind).toBe('fyi');
+      expect(e.kind).toBe('state_changed');
       expect(e.actor).toBe('system');
       expect(JSON.parse(e.payloadJson)).toMatchObject({
         paused: true,
-        reason: 'missions_disabled',
+        reason_code: 'missions_disabled',
       });
     }
     expect(s.store.getMission('m1')).toMatchObject({
       state: 'paused',
-      pausedReason: 'missions_disabled',
+      pausedReasonCode: 'missions_disabled',
     });
     expect(s.goalCalls).toHaveLength(0);
   });
@@ -32,7 +32,7 @@ describe('MissionRunner.tick', () => {
   it('a charter that no longer validates pauses the mission', async () => {
     const s = runnerSetup();
     await s.service.save({ yaml: acceptanceWith(() => {}), actor: OWNER });
-    s.store.updateMission('auth-flow-local', { state: 'active' });
+    s.machine.transition('auth-flow-local', { state: 'active' }, OWNER.id);
     s.setConstitution({
       missions: { enabled: true, allowYolo: false, maxLevel: 4, maxUsdPerDay: 100 },
     });
@@ -48,7 +48,7 @@ describe('MissionRunner.tick', () => {
     const before = s.store.events.length;
     await s.runner.tick();
     expect(s.store.events.length).toBe(before);
-    s.store.updateMission('m1', { state: 'active' });
+    s.machine.transition('m1', { state: 'active' }, OWNER.id);
     await s.runner.tick();
     expect(s.store.getMission('m1')?.state).toBe('active');
   });
@@ -69,12 +69,9 @@ describe('MissionRunner.transition', () => {
       order.push('update');
       return realUpdate(id, p);
     };
-    s.runner.transition('m1', { state: 'active' }, 'web:admin');
-    expect(order).toEqual(['event:fyi', 'update']);
-    s.runner.transition('m1', { level: 1, mode: 'yolo' }, 'web:admin');
-    const kinds = s.store.events.map((e) => e.kind);
-    expect(kinds).toContain('level_changed');
-    expect(kinds).toContain('mode_changed');
-    expect(s.store.getMission('m1')).toMatchObject({ level: 1, mode: 'yolo' });
+    s.machine.transition('m1', { state: 'active' }, 'web:admin');
+    expect(order).toEqual(['event:state_changed', 'update']);
+    s.machine.transition('m1', { level: 0, mode: 'standard' }, 'web:admin');
+    expect(s.store.events.map((e) => e.kind)).not.toContain('level_changed');
   });
 });

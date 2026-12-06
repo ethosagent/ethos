@@ -7,9 +7,10 @@ export const l0Yaml = (id = 'm1') => yamlOf(charterDoc({ id, level: 0 }));
 
 /** A runner over the in-memory store, with a spy goal port and a flat cost estimate. */
 export function runnerSetup() {
-  const made = makeService();
+  const made = makeService({ defaultSandboxProvider: async () => 'e2b' });
   let constitution: Constitution = OPEN_CONSTITUTION;
   const goalCalls: unknown[] = [];
+  const errors: Array<{ missionId: string; err: unknown }> = [];
   const goals: MissionGoalPort = {
     create: async (input) => {
       goalCalls.push(input);
@@ -18,8 +19,10 @@ export function runnerSetup() {
   };
   const runner = new MissionRunner({
     store: made.store,
+    machine: made.machine,
     audit: made.audit,
     charters: made.service,
+    onError: (missionId, err) => errors.push({ missionId, err }),
     constitution: async () => constitution,
     goals,
     estimateUsd: () => 1.5,
@@ -28,6 +31,7 @@ export function runnerSetup() {
     ...made,
     runner,
     goalCalls,
+    errors,
     setConstitution: (c: Constitution) => {
       constitution = c;
       made.setConstitution(c);
@@ -36,7 +40,7 @@ export function runnerSetup() {
     async activate(yaml: string, id: string) {
       const r = await made.service.save({ yaml, actor: OWNER });
       if (!r.ok) throw new Error(r.message);
-      made.store.updateMission(id, { state: 'active' });
+      made.machine.transition(id, { state: 'active' }, OWNER.id);
     },
     addAdopted(missionId: string, id: string, title: string): BacklogItem {
       const item: BacklogItem = {

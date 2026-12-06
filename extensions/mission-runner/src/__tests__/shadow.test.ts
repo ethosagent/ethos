@@ -3,9 +3,8 @@ import { l0Yaml, runnerSetup } from './runner-fixtures';
 
 const payloads = (s: ReturnType<typeof runnerSetup>, would: string) =>
   s.store.events
-    .filter((e) => e.kind === 'fyi')
-    .map((e) => ({ e, p: JSON.parse(e.payloadJson) as Record<string, unknown> }))
-    .filter(({ p }) => p.would === would);
+    .filter((e) => e.kind === `would_${would}`)
+    .map((e) => ({ e, p: JSON.parse(e.payloadJson) as Record<string, unknown> }));
 
 describe('shadow mode (L0)', () => {
   it('L0 never calls MissionGoalPort.create', async () => {

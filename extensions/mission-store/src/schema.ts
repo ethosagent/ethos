@@ -10,7 +10,8 @@ export const SCHEMA = `
     level INTEGER NOT NULL CHECK (level BETWEEN 0 AND 4),
     mode TEXT NOT NULL CHECK (mode IN ('standard','yolo')),
     state TEXT NOT NULL CHECK (state IN ('draft','active','paused','stopped','ended')),
-    trace_id TEXT NOT NULL UNIQUE, paused_reason TEXT, stop_reason TEXT,
+    trace_id TEXT NOT NULL UNIQUE, paused_reason TEXT, paused_reason_code TEXT,
+    stop_reason TEXT, stop_reason_code TEXT,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
   ) STRICT;
 
@@ -72,6 +73,7 @@ export const SCHEMA = `
   ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_mission_events_mission ON mission_events(mission_id, at);
   CREATE INDEX IF NOT EXISTS idx_mission_events_parent ON mission_events(parent_id);
+  CREATE INDEX IF NOT EXISTS idx_mission_events_ref ON mission_events(mission_id, kind, ref_id);
   CREATE TRIGGER IF NOT EXISTS mission_events_no_update BEFORE UPDATE ON mission_events
     BEGIN SELECT RAISE(ABORT, 'mission event is immutable'); END;
   -- INSERT OR REPLACE deletes the old row without firing DELETE triggers: refuse any INSERT

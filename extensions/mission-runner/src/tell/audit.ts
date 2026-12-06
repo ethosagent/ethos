@@ -26,7 +26,7 @@ function redactKeys(value: unknown, extra: string[] | undefined): unknown {
 /** The store methods the audit uses. `MissionStore` satisfies it structurally. */
 export type AuditStore = Pick<
   MissionStore,
-  'getMission' | 'appendEvent' | 'listEvents' | 'lineage'
+  'getMission' | 'appendEvent' | 'getEvent' | 'listEvents' | 'lineage'
 >;
 
 export interface AppendEventInput {
@@ -85,7 +85,7 @@ export interface AuditLineage {
  *   text, and are stored as given.
  * - A parent must be an existing event of the SAME mission, else `parent_not_in_mission`; `lineage`
  *   never returns another mission's events (`mission-audit-review-fixes.test.ts`). The parent check
- *   reads the mission's events (linear in the timeline) because the store port has no point lookup.
+ *   is a point lookup (`MissionStore.getEvent`), not a timeline scan (`audit-parent-lookup.test.ts`).
  * - A serialized payload over `MAX_PAYLOAD_BYTES` is stored as a stub `{ truncated, bytes, preview }`
  *   (`mission-audit-review-fixes.test.ts`, "truncates an oversized payload").
  * - `timeline` joins rows from other stores at read time through the injected read-only readers
@@ -113,8 +113,9 @@ export class MissionAudit {
     if (mission === null) throw new Error(`mission_not_found: ${input.missionId}`);
     // Round-trip first so Dates, class instances and undefined reach the redactor as plain JSON.
     if (input.parentId !== undefined) {
-      const parent = this.store.listEvents(mission.id).some((e) => e.id === input.parentId);
-      if (!parent) throw new Error(`parent_not_in_mission: ${input.parentId}`);
+      const parent = this.store.getEvent(input.parentId);
+      if (parent === null || parent.missionId !== mission.id)
+        throw new Error(`parent_not_in_mission: ${input.parentId}`);
     }
     const plain: unknown = JSON.parse(JSON.stringify(input.payload ?? null) ?? 'null');
     const raw = JSON.stringify({ payload: plain });
