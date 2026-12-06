@@ -77,7 +77,7 @@ describe('B1: no silent raise after a demote', () => {
   it('the owner re-save after a demote raises, and the machine emits level and mode events', async () => {
     const { s, yaml } = await demoted();
     s.store.events.length = 0;
-    const r = await s.service.save({ yaml, actor: OWNER });
+    const r = await s.service.save({ yaml, actor: OWNER, confirmWiden: true });
     expect(r.ok && r.events).toEqual(expect.arrayContaining(['level_changed', 'mode_changed']));
     expect(row(s)).toMatchObject({ level: 2, mode: 'yolo' });
     const kinds = eventKinds(s);
@@ -382,6 +382,7 @@ describe('S-E: validation before any event (P6)', () => {
     const r = await s.service.save({
       yaml: yamlOf(charterDoc({ id: 'm1', level: 3, mode: 'yolo' })),
       actor: OWNER,
+      confirmWiden: true,
     });
     expect(!r.ok && r.code).toBe('mission_terminal');
     const m = row(s);

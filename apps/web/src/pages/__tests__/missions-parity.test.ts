@@ -32,6 +32,7 @@ const MODES = [
 const SUMMARY = {
   id: 'm1',
   personalityId: 'pm',
+  personalityName: 'PM',
   title: 'Grow signups',
   state: 'active',
   level: 0,
@@ -45,6 +46,10 @@ const SUMMARY = {
   stopReasonCode: null,
   updatedAt: '2026-12-06T00:00:00.000Z',
   ideasProposed: 2,
+  status: {
+    sentence: 'PM is planning Grow signups. Nothing is shipped.',
+    verb: 'Review ideas',
+  },
 };
 const RUNS_ON_LINE =
   'Model: claude-opus-4 (from PM) · Sandbox: none · Coding agent: claude · Judge: none — rubric items go to you';
@@ -115,7 +120,12 @@ function pausedDetailPage(): string {
   const detail = qc.getQueryData<{ mission: typeof SUMMARY }>(missionsKeys.detail('m1'));
   qc.setQueryData(missionsKeys.detail('m1'), {
     ...detail,
-    mission: { ...SUMMARY, state: 'paused', pausedReason: 'holiday' },
+    mission: {
+      ...SUMMARY,
+      state: 'paused',
+      pausedReason: 'holiday',
+      status: { sentence: 'Paused by you: holiday.', verb: 'Resume' },
+    },
   });
   return detailPage(qc);
 }
@@ -125,7 +135,11 @@ function draftDetailPage(): string {
   const detail = qc.getQueryData<{ mission: typeof SUMMARY }>(missionsKeys.detail('m1'));
   qc.setQueryData(missionsKeys.detail('m1'), {
     ...detail,
-    mission: { ...SUMMARY, state: 'draft' },
+    mission: {
+      ...SUMMARY,
+      state: 'draft',
+      status: { sentence: 'Grow signups is a draft. PM has not started.', verb: 'Start' },
+    },
   });
   return detailPage(qc);
 }
@@ -140,6 +154,7 @@ function changedOutsidePage(): string {
       state: 'paused',
       pausedReason: 'the charter file changed outside Ethos',
       pausedReasonCode: 'charter_changed_outside_service',
+      status: { sentence: 'Paused: the mission was edited outside Ethos.', verb: 'Review' },
     },
   });
   return detailPage(qc);
@@ -232,10 +247,11 @@ describe('missions detail: activate and the pause reason', () => {
 });
 
 describe('missions pages', () => {
-  it('the list is rows with the server words, never L0', () => {
+  it('the list is rows with the server sentence, and the detail the server words, never L0', () => {
     const html = missionsPage();
     expect(html).toContain('data-mission-id="m1"');
-    expect(html).toContain('Plans only');
+    expect(html).toContain('PM is planning Grow signups. Nothing is shipped.');
+    expect(detailPage()).toContain('Plans only');
     expect(html).toContain('2 ideas waiting for you');
     expect(html).not.toMatch(/\bL[0-4]\b/);
     expect(html).not.toContain('data-mission-off');

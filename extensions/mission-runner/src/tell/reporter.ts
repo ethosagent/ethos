@@ -13,6 +13,7 @@ import {
   parseMissionFacts,
   renderMissionFacts,
 } from './facts';
+import { nameMission } from './status';
 
 /** Where a report goes: the owner's own clients, or one external chat. */
 export type MissionOwnerChannel =
@@ -619,7 +620,7 @@ export class MissionReporter {
     if (failure !== undefined || body === '') {
       return { ok: false, failure: failure ?? 'the personality returned no text', disposed: false };
     }
-    return { ok: true, body: redactString(body) };
+    return { ok: true, body: redactString(nameMission(job.mission.title, body)) };
   }
 
   /**

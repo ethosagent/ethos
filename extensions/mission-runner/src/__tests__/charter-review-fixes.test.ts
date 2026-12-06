@@ -378,6 +378,7 @@ describe('grant_changed carries hashes, not grants', () => {
     await service.save({
       yaml: y({ grant: { spend: { usd_per_day: 2, usd_total: 9 } } }),
       actor: OWNER,
+      confirmWiden: true,
     });
     const ev = store.events.find((e) => e.kind === 'grant_changed');
     const p = JSON.parse(ev?.payloadJson ?? '{}');

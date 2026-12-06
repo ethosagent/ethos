@@ -13,10 +13,12 @@ import type {
 } from '@ethosagent/types';
 import { type CharterActor, isOwnerActor } from './actor';
 import {
+  type CharterDiff,
   type CharterIssue,
   canonicalJson,
   changedOwnerOnlyFields,
   checkCharterAgainstConstitution,
+  describeCharterDiff,
   describeWidening,
   EMPTY_BASELINE,
   parseCharter,
@@ -31,6 +33,12 @@ export interface SaveCharterInput {
   /** The owner confirms moving an existing mission to another personality. */
   confirmReassign?: boolean;
   /**
+   * The owner confirms a save that widens an EXISTING mission (D16). Without it the save is
+   * refused `widening_needs_confirmation` and carries the diff; a new draft does not tick, so
+   * creating one needs no confirm. Pinned by `charter-widen-confirm.test.ts`.
+   */
+  confirmWiden?: boolean;
+  /**
    * Compare-and-set: refuse with `charter_conflict` when the file on disk has another SHA-256.
    * MANDATORY for a non-owner save of an existing mission (`expected_sha_required`).
    */
@@ -44,8 +52,10 @@ export type SaveCharterResult =
       charterSha256: string;
       created: boolean;
       events: MissionEventKind[];
+      /** What this save changed, for the owner's record. */
+      diff: CharterDiff;
     }
-  | { ok: false; code: string; message: string; checks?: PreflightCheck[] };
+  | { ok: false; code: string; message: string; checks?: PreflightCheck[]; diff?: CharterDiff };
 
 /**
  * `charterSha256` is the SHA-256 of the file text this check validated; the runner acts only while
@@ -76,11 +86,17 @@ export interface MissionCharterServiceDeps {
   now?: () => Date;
 }
 
-const refuse = (code: string, message: string, checks?: PreflightCheck[]): SaveCharterResult => ({
+const refuse = (
+  code: string,
+  message: string,
+  checks?: PreflightCheck[],
+  diff?: CharterDiff,
+): SaveCharterResult => ({
   ok: false,
   code,
   message,
   ...(checks ? { checks } : {}),
+  ...(diff ? { diff } : {}),
 });
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -266,6 +282,15 @@ export class MissionCharterService {
         `widening needs the owner on an owner-identified surface: ${widened.join(', ')}`,
       );
     }
+    const diff = describeCharterDiff(before, charter);
+    if (widened.length > 0 && existing !== null && input.confirmWiden !== true) {
+      return refuse(
+        'widening_needs_confirmation',
+        `this widens what the mission may do (${widened.join(', ')}); the owner must confirm`,
+        undefined,
+        diff,
+      );
+    }
     const reassigned = existing !== null && existing.personalityId !== charter.personality;
     const clearsReassign =
       existing !== null &&
@@ -393,7 +418,7 @@ export class MissionCharterService {
       }
     }
 
-    return { ok: true, mission, charterSha256, created: existing === null, events };
+    return { ok: true, mission, charterSha256, created: existing === null, events, diff };
   }
 
   /**

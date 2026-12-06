@@ -85,6 +85,15 @@
         "confirm": {
           "type": "boolean"
         },
+        "confirmLinkElsewhere": {
+          "type": "boolean"
+        },
+        "confirmReassign": {
+          "type": "boolean"
+        },
+        "confirmWiden": {
+          "type": "boolean"
+        },
         "expectedCharterSha256": {
           "minLength": 1,
           "type": "string"
@@ -114,6 +123,52 @@
         },
         "created": {
           "type": "boolean"
+        },
+        "diff": {
+          "additionalProperties": false,
+          "properties": {
+            "rows": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "after": {
+                    "type": "string"
+                  },
+                  "before": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "before",
+                  "after"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "stillAsks": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "widens": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "widens",
+            "rows",
+            "stillAsks"
+          ],
+          "type": "object"
         },
         "mission": {
           "additionalProperties": false,
@@ -189,6 +244,16 @@
             "personalityId": {
               "type": "string"
             },
+            "personalityName": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "enum": [
                 "draft",
@@ -198,6 +263,41 @@
                 "ended"
               ],
               "type": "string"
+            },
+            "status": {
+              "additionalProperties": false,
+              "properties": {
+                "sentence": {
+                  "type": "string"
+                },
+                "verb": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "New mission",
+                        "Start",
+                        "Review ideas",
+                        "Pause",
+                        "Answer",
+                        "Resume",
+                        "Open settings",
+                        "Review",
+                        "Undo last",
+                        "Pick a personality"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "sentence",
+                "verb"
+              ],
+              "type": "object"
             },
             "stopReason": {
               "anyOf": [
@@ -229,6 +329,7 @@
           "required": [
             "id",
             "personalityId",
+            "personalityName",
             "title",
             "state",
             "level",
@@ -241,7 +342,8 @@
             "stopReason",
             "stopReasonCode",
             "updatedAt",
-            "ideasProposed"
+            "ideasProposed",
+            "status"
           ],
           "type": "object"
         }
@@ -249,7 +351,8 @@
       "required": [
         "mission",
         "charterSha256",
-        "created"
+        "created",
+        "diff"
       ],
       "type": "object"
     },
@@ -456,6 +559,16 @@
             "personalityId": {
               "type": "string"
             },
+            "personalityName": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "enum": [
                 "draft",
@@ -465,6 +578,41 @@
                 "ended"
               ],
               "type": "string"
+            },
+            "status": {
+              "additionalProperties": false,
+              "properties": {
+                "sentence": {
+                  "type": "string"
+                },
+                "verb": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "New mission",
+                        "Start",
+                        "Review ideas",
+                        "Pause",
+                        "Answer",
+                        "Resume",
+                        "Open settings",
+                        "Review",
+                        "Undo last",
+                        "Pick a personality"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "sentence",
+                "verb"
+              ],
+              "type": "object"
             },
             "stopReason": {
               "anyOf": [
@@ -496,6 +644,7 @@
           "required": [
             "id",
             "personalityId",
+            "personalityName",
             "title",
             "state",
             "level",
@@ -508,7 +657,8 @@
             "stopReason",
             "stopReasonCode",
             "updatedAt",
-            "ideasProposed"
+            "ideasProposed",
+            "status"
           ],
           "type": "object"
         },
@@ -756,6 +906,16 @@
               "personalityId": {
                 "type": "string"
               },
+              "personalityName": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "state": {
                 "enum": [
                   "draft",
@@ -765,6 +925,41 @@
                   "ended"
                 ],
                 "type": "string"
+              },
+              "status": {
+                "additionalProperties": false,
+                "properties": {
+                  "sentence": {
+                    "type": "string"
+                  },
+                  "verb": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "New mission",
+                          "Start",
+                          "Review ideas",
+                          "Pause",
+                          "Answer",
+                          "Resume",
+                          "Open settings",
+                          "Review",
+                          "Undo last",
+                          "Pick a personality"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "sentence",
+                  "verb"
+                ],
+                "type": "object"
               },
               "stopReason": {
                 "anyOf": [
@@ -796,6 +991,7 @@
             "required": [
               "id",
               "personalityId",
+              "personalityName",
               "title",
               "state",
               "level",
@@ -808,7 +1004,8 @@
               "stopReason",
               "stopReasonCode",
               "updatedAt",
-              "ideasProposed"
+              "ideasProposed",
+              "status"
             ],
             "type": "object"
           },

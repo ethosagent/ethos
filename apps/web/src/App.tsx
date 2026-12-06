@@ -82,6 +82,8 @@ import { Learning } from './pages/Learning';
 import { Mcp } from './pages/Mcp';
 import { Memory } from './pages/Memory';
 import { Mesh } from './pages/Mesh';
+import { MissionDetail } from './pages/MissionDetail';
+import { Missions } from './pages/Missions';
 import { OAuthCallback } from './pages/OAuthCallback';
 import { Onboarding } from './pages/Onboarding';
 import { Outbox } from './pages/Outbox';
@@ -133,6 +135,8 @@ const WORKSPACE_ROUTES: ReadonlyArray<{ path: string; element: ReactNode }> = [
   { path: 'schedule', element: <Cron /> },
   { path: 'outbox', element: <Outbox /> },
   { path: 'initiatives', element: <Initiatives /> },
+  { path: 'missions', element: <Missions /> },
+  { path: 'missions/:id', element: <MissionDetail /> },
   { path: 'goals', element: <Goals /> },
   { path: 'goals/:goalId', element: <GoalDetail /> },
   { path: 'tasks', element: <Tasks /> },
@@ -369,6 +373,8 @@ function AppShell() {
               replacement. */}
           <Route path="/skills" element={<Skills />} />
           <Route path="/learning" element={<Learning />} />
+          <Route path="/missions" element={<Missions />} />
+          <Route path="/missions/:id" element={<MissionDetail />} />
           {/* Library Advanced's "System cron" destination (P2): the SAME
               <Cron/> component, rendered with no `:personalityId` so it
               lists `source === 'system'` jobs — the old bare `/cron` above

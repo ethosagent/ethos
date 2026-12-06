@@ -767,7 +767,7 @@ describe('report turns run outside the write lock (review S3)', () => {
     expect((await ticking).skipped).toBeUndefined();
     const { view } = await rt.open();
     expect(view.listReports('habit').map((r) => [r.state, r.bodyMd])).toEqual([
-      ['sent', 'All quiet.'],
+      ['sent', 'Mission habit\n\nAll quiet.'],
     ]);
   });
 

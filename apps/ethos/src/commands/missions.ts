@@ -15,6 +15,7 @@ import {
   type MissionsRuntime,
   MODE_LABELS,
   missionErrorOf,
+  missionStatusOf,
   type PreflightCheck,
   type PreflightResult,
   readMissionCharterFile,
@@ -111,8 +112,19 @@ export interface MissionsOutput {
   exitCode?: number;
 }
 
-const MISSION_COLUMNS = (m: Mission): string =>
-  `${m.id}  ${m.personalityId}  ${m.state}  ${m.title}`;
+const MISSION_COLUMNS = (m: Mission, sentence: string): string =>
+  `${m.id}  ${m.personalityId}  ${m.state}  ${m.title}  ${sentence}`;
+
+/** The same sentence and verb the web shows (`missionStatusOf`, `renderMissionStatus`). */
+async function statusOf(
+  deps: MissionsCommandDeps,
+  view: Parameters<typeof missionStatusOf>[1],
+  m: Mission,
+) {
+  const enabled = (await readMissionsSettings(deps.storage, deps.dataDir)).enabled === true;
+  const personalityName = deps.env.runtime.personality(m.personalityId)?.name ?? null;
+  return missionStatusOf(m, view, { personalityName, enabled });
+}
 
 const positional = (rest: readonly string[]): string | undefined => {
   for (let i = 0; i < rest.length; i++) {
@@ -285,11 +297,15 @@ export async function runMissionsCommand(
     case 'list': {
       const { view } = await deps.missions.open();
       const rows = view.listMissions();
+      const statuses = await Promise.all(rows.map((m) => statusOf(deps, view, m)));
       return {
         lines: rows.length
-          ? ['id  personality  state  title', ...rows.map(MISSION_COLUMNS)]
+          ? [
+              'id  personality  state  title  status',
+              ...rows.map((m, i) => MISSION_COLUMNS(m, statuses[i]?.sentence ?? '')),
+            ]
           : ['No missions.'],
-        data: { missions: rows.map(missionWire) },
+        data: { missions: rows.map((m, i) => ({ ...missionWire(m), status: statuses[i] })) },
       };
     }
 
@@ -305,8 +321,11 @@ export async function runMissionsCommand(
       });
       const ideas = view.listBacklog(m.id);
       const proposed = ideas.filter((i) => i.state === 'proposed').length;
+      const status = await statusOf(deps, view, m);
       const lines = [
         `${m.id}  ${m.state}  ${m.title}`,
+        `Status: ${status.sentence}`,
+        ...(status.verb === null ? [] : [`Next: ${status.verb}`]),
         `Personality: ${m.personalityId}`,
         `Allowed: ${LEVEL_LABELS[m.level].label}. ${LEVEL_LABELS[m.level].means}`,
         `Decides: ${MODE_LABELS[m.mode].label}. ${MODE_LABELS[m.mode].means}`,
@@ -315,7 +334,10 @@ export async function runMissionsCommand(
       if (m.stopReason) lines.push(`Stopped: ${m.stopReason}`);
       lines.push(`Ideas: ${ideas.length} (${proposed} waiting for review)`);
       lines.push(`Runs on: ${runsOn.line}`);
-      return { lines, data: { mission: missionWire(m), runsOn, ideas: ideas.length } };
+      return {
+        lines,
+        data: { mission: { ...missionWire(m), status }, runsOn, ideas: ideas.length },
+      };
     }
 
     case 'pause': {

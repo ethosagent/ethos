@@ -137,6 +137,22 @@ describe('ethos missions list', () => {
   });
 });
 
+describe('the status sentence (Task 1.10)', () => {
+  it('list and show print the same sentence and verb as the web', async () => {
+    await seed();
+    const sentence = 'Habit Coach is a draft. Engineer has not started.';
+    const list = await run('list');
+    expect(list.lines[1]).toContain('Habit Coach is a draft. Engineer has not started.');
+    expect(list.data).toMatchObject({
+      missions: [{ status: { sentence: expect.stringContaining('is a draft.'), verb: 'Start' } }],
+    });
+    const show = await run('show', 'habit-coach');
+    expect(show.lines).toContain(`Status: ${sentence}`);
+    expect(show.lines).toContain('Next: Start');
+    expect(show.lines.join('\n')).not.toMatch(/\bL[0-4]\b|yolo|charter|grant|ledger/i);
+  });
+});
+
 describe('ethos missions show', () => {
   it('prints the state, the plain-word level and the "Runs on" line from resolveMissionRuntime', async () => {
     await seed();

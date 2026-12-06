@@ -84,7 +84,9 @@ describe('MissionReporter delivery', () => {
     expect(s.drained.count).toBe(1);
     s.at(0, '08:40');
     await s.reporter.maybeReport(s.row(), s.charter);
-    expect(s.reports().map((r) => [r.state, r.bodyMd])).toEqual([['sent', 'Recovered.']]);
+    expect(s.reports().map((r) => [r.state, r.bodyMd])).toEqual([
+      ['sent', 'Habit Coach\n\nRecovered.'],
+    ]);
   });
 
   it('redacts the body before it is stored or sent', async () => {

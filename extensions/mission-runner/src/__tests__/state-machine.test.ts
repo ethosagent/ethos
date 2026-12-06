@@ -233,6 +233,7 @@ describe('MissionStateMachine.applyCharter', () => {
     const r = await s.service.save({
       yaml: yamlOf(charterDoc({ id: 'm1', title: 'Renamed', level: 2, mode: 'yolo' })),
       actor: OWNER,
+      confirmWiden: true,
     });
     expect(r.ok).toBe(true);
     expect(updates).toBe(1);

@@ -33,14 +33,17 @@ import {
 import { NoopLogger } from '@ethosagent/logger';
 import {
   type MissionRuntimePorts,
+  type MissionStatus,
   type PreflightProbes,
   type PreflightResult,
   parseCharter,
   preflightMission,
+  renderMissionStatus,
 } from '@ethosagent/mission-runner';
 import {
   type Constitution,
   type Logger,
+  type Mission,
   type MissionCharter,
   type PersonalityConfig,
   type PersonalityRegistry,
@@ -50,6 +53,7 @@ import {
 } from '@ethosagent/types';
 import {
   composeMissions,
+  type MissionsReadView,
   type MissionsRuntime,
   readMissionsConstitution,
 } from './compose-missions';
@@ -94,6 +98,46 @@ export interface MissionEnvironmentDeps {
   dockerInfo?: () => Promise<{ ok: boolean }>;
   claudeAvailable?: () => Promise<boolean>;
   portFree?: (port: number) => Promise<boolean>;
+}
+
+/**
+ * The one status sentence and verb for a mission, with the context the read view can give it: the
+ * latest effect and the next adopted item for a mission that builds (level 1 and up). The web
+ * `missions.list/get` and the CLI `list/show` both call this, so no surface composes its own
+ * (`renderMissionStatus`, pinned by `mission-status-copy.test.ts`; the callers by
+ * `missions-rpc.test.ts` and `missions-cli.test.ts`). `personalityName` is null when the
+ * personality is missing.
+ */
+export function missionStatusOf(
+  m: Mission,
+  view: Pick<MissionsReadView, 'listEvents' | 'listBacklog'>,
+  ctx: { personalityName: string | null; enabled: boolean },
+): MissionStatus {
+  let last: string | undefined;
+  let next: string | undefined;
+  if (m.state === 'active' && m.level > 0) {
+    const lastEvent = view
+      .listEvents(m.id, { limit: 50 })
+      .reverse()
+      .find((e) => e.kind === 'action');
+    next = view.listBacklog(m.id, 'adopted')[0]?.title;
+    if (lastEvent !== undefined) {
+      try {
+        const p: unknown = JSON.parse(lastEvent.payloadJson);
+        const title = typeof p === 'object' && p !== null ? Reflect.get(p, 'title') : undefined;
+        if (typeof title === 'string' && title !== '') last = title;
+      } catch {
+        // an unreadable payload reads as no effect yet
+      }
+    }
+  }
+  return renderMissionStatus({
+    mission: m,
+    personality: ctx.personalityName === null ? null : { name: ctx.personalityName },
+    missionsEnabled: ctx.enabled,
+    ...(last !== undefined ? { last } : {}),
+    ...(next !== undefined ? { next } : {}),
+  });
 }
 
 export interface MissionEnvironment {

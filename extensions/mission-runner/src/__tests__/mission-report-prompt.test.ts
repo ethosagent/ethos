@@ -55,7 +55,7 @@ describe('Tell: the report turn (D19)', () => {
     s.at(0, '08:31');
     await s.reporter.maybeReport(s.row(), s.charter);
     expect(s.drained.count).toBe(1);
-    expect(s.reports()[0]?.bodyMd).toBe('Hello owner');
+    expect(s.reports()[0]?.bodyMd).toBe('Habit Coach\n\nHello owner');
   });
 
   it('renders facts deterministically, with no clock or random input', () => {

@@ -1,6 +1,7 @@
 import type { Constitution, MissionCharter } from '@ethosagent/types';
 import { parse } from 'yaml';
 import { z } from 'zod';
+import { LEVEL_LABELS, MODE_LABELS } from './tell/labels';
 import { isIanaZone, parseMissionOwnerChannel } from './tell/reporter';
 
 /**
@@ -384,6 +385,82 @@ export function describeWidening(before: Widenable, after: Widenable): string[] 
   if (widerSpend(beforeSpend, afterSpend)) out.push('grant.spend');
   if (widerHardline(before.grant, after.grant)) out.push('grant.hardline_allowed');
   return out;
+}
+
+const GRANT_LABELS: Readonly<Record<string, string>> = {
+  github: 'Repos',
+  git: 'Git remote',
+  deploy: 'Deploy targets',
+  services: 'Services',
+  spend: 'Spend per day',
+  hardline_allowed: 'Irreversible classes that may go ahead',
+  network: 'Network',
+};
+
+/** One row of the owner's widening diff: what changes, in words a person reads. */
+export interface CharterDiffRow {
+  label: string;
+  before: string;
+  after: string;
+}
+
+/**
+ * What a save changes, for the owner to confirm (D16): `widens` is `describeWidening`'s list (empty
+ * for a pure narrowing), `rows` every changed level, mode and permission as before and after, and
+ * `stillAsks` the irreversible classes the mission still has to ask about.
+ */
+export interface CharterDiff {
+  widens: string[];
+  rows: CharterDiffRow[];
+  stillAsks: string[];
+}
+
+function plainGrant(key: string, value: unknown): string {
+  if (value === undefined) return 'none';
+  if (key === 'spend' && typeof value === 'object' && value !== null) {
+    const s = value as { usd_per_day?: number; usd_total?: number; one_off_max_usd?: number };
+    const parts = [`$${s.usd_per_day ?? 0} a day`];
+    if (s.usd_total !== undefined) parts.push(`$${s.usd_total} in total`);
+    if (s.one_off_max_usd !== undefined) parts.push(`$${s.one_off_max_usd} at once`);
+    return parts.join(', ');
+  }
+  const text = canonicalJson(value);
+  return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+}
+
+/**
+ * The change a save makes, as rows the owner reads before confirming. Same baseline rules as the
+ * save (the caller passes the lower of file and row). Pinned by `charter-widen-confirm.test.ts`.
+ */
+export function describeCharterDiff(before: Widenable, after: Widenable): CharterDiff {
+  const rows: CharterDiffRow[] = [];
+  if (before.level !== after.level) {
+    rows.push({
+      label: 'What it may do',
+      before: LEVEL_LABELS[before.level].label,
+      after: LEVEL_LABELS[after.level].label,
+    });
+  }
+  if (before.mode !== after.mode) {
+    rows.push({
+      label: 'How it decides',
+      before: MODE_LABELS[before.mode].label,
+      after: MODE_LABELS[after.mode].label,
+    });
+  }
+  const keys = new Set([...Object.keys(before.grant), ...Object.keys(after.grant)]);
+  for (const k of [...keys].sort()) {
+    const b: unknown = Reflect.get(before.grant, k);
+    const a: unknown = Reflect.get(after.grant, k);
+    if (canonicalJson(b) === canonicalJson(a)) continue;
+    rows.push({ label: GRANT_LABELS[k] ?? k, before: plainGrant(k, b), after: plainGrant(k, a) });
+  }
+  const allowed = new Set((after.grant.hardline_allowed ?? []).map((h) => h.class));
+  return {
+    widens: describeWidening(before, after),
+    rows,
+    stillAsks: IRREVERSIBLE_CLASSES.filter((c) => !allowed.has(c)).map((c) => c.replace(/_/g, ' ')),
+  };
 }
 
 /** Charter keys a non-owner may change; level, mode and grant may only narrow (`describeWidening`). */

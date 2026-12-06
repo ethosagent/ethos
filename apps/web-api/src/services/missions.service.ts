@@ -26,9 +26,11 @@ import {
   LEVEL_LABELS,
   type MissionChange,
   type MissionEnvironment,
+  type MissionsReadView,
   type MissionsRuntime,
   MODE_LABELS,
   missionErrorOf,
+  missionStatusOf,
   parseCharter,
   readMissionCharterFile,
   readMissionsSettings,
@@ -108,6 +110,7 @@ function refusal(code: string, message: string, extra?: Record<string, unknown>)
         data: { reason: code },
       });
     case 'charter_conflict':
+    case 'widening_needs_confirmation':
     case 'reassign_pending':
     case 'illegal_transition':
     case 'missions_disabled':
@@ -115,7 +118,7 @@ function refusal(code: string, message: string, extra?: Record<string, unknown>)
       throw new ORPCError('CONFLICT', {
         status: 409,
         message: `${code}: ${message}`,
-        data: { reason: code },
+        data: { reason: code, ...extra },
       });
     default:
       throw invalid(code, message, extra);
@@ -135,15 +138,24 @@ export class MissionsService {
       });
   }
 
+  private async enabled(): Promise<boolean> {
+    return (await readMissionsSettings(this.opts.storage, this.opts.dataDir)).enabled === true;
+  }
+
   private summary(
     m: Mission,
-    ideasProposed: number,
+    view: MissionsReadView,
+    enabled: boolean,
   ): Out<typeof MissionsListOutputSchema>['missions'][number] {
     const level = LEVEL_LABELS[m.level];
     const mode = MODE_LABELS[m.mode];
+    const ideasProposed = view.listBacklog(m.id, 'proposed').length;
+    const personality = this.opts.personalities.get(m.personalityId);
     return {
       id: m.id,
       personalityId: m.personalityId,
+      personalityName: personality?.name ?? null,
+      status: missionStatusOf(m, view, { personalityName: personality?.name ?? null, enabled }),
       title: m.title,
       state: m.state,
       level: m.level,
@@ -163,8 +175,7 @@ export class MissionsService {
   async list(
     input: z.infer<typeof MissionsListInputSchema>,
   ): Promise<Out<typeof MissionsListOutputSchema>> {
-    const enabled =
-      (await readMissionsSettings(this.opts.storage, this.opts.dataDir)).enabled === true;
+    const enabled = await this.enabled();
     const { view } = await this.opts.runtime().open();
     const rows = view
       .listMissions()
@@ -173,7 +184,7 @@ export class MissionsService {
           (input.personalityId === undefined || m.personalityId === input.personalityId) &&
           (input.state === undefined || m.state === input.state),
       )
-      .map((m) => this.summary(m, view.listBacklog(m.id, 'proposed').length));
+      .map((m) => this.summary(m, view, enabled));
     return MissionsListOutputSchema.parse({ enabled, missions: rows });
   }
 
@@ -188,7 +199,7 @@ export class MissionsService {
     });
     const ideas = view.listBacklog(m.id);
     return MissionsGetOutputSchema.parse({
-      mission: this.summary(m, ideas.filter((i) => i.state === 'proposed').length),
+      mission: this.summary(m, view, await this.enabled()),
       charterYaml: file?.yaml ?? null,
       charter: file?.charter ?? null,
       charterSha256: m.charterSha256,
@@ -301,17 +312,27 @@ export class MissionsService {
     const result = await this.opts.runtime().save({
       yaml: input.yaml,
       actor: { id: WEB_ADMIN_ACTOR },
-      ...(input.confirm === true ? { confirmReassign: true, confirmLinkElsewhere: true } : {}),
+      // The legacy `confirm` is reassign + link-elsewhere only; widening has its own flag.
+      ...(input.confirmReassign === true || input.confirm === true
+        ? { confirmReassign: true }
+        : {}),
+      ...(input.confirmLinkElsewhere === true || input.confirm === true
+        ? { confirmLinkElsewhere: true }
+        : {}),
+      ...(input.confirmWiden === true ? { confirmWiden: true } : {}),
       ...(input.expectedCharterSha256 !== undefined
         ? { expectedCharterSha256: input.expectedCharterSha256 }
         : {}),
     });
-    if (!result.ok) return refusal(result.code, result.message, { checks: result.checks });
+    if (!result.ok) {
+      return refusal(result.code, result.message, { checks: result.checks, diff: result.diff });
+    }
     const { view } = await this.opts.runtime().open();
     return MissionsCharterSaveOutputSchema.parse({
-      mission: this.summary(result.mission, view.listBacklog(result.mission.id, 'proposed').length),
+      mission: this.summary(result.mission, view, await this.enabled()),
       charterSha256: result.charterSha256,
       created: result.created,
+      diff: result.diff,
     });
   }
 

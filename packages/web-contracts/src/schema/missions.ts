@@ -28,10 +28,35 @@ export const MissionModeSchema = z.enum(['standard', 'yolo']);
 
 const nonNegative = z.number().finite().nonnegative();
 
+/**
+ * The one sentence and the one primary verb for a mission (`renderMissionStatus`,
+ * extensions/mission-runner/src/tell/status.ts). The server computes it; every surface renders it
+ * as is. `verb` is null for a row with no button. Pinned by `mission-contract-drift.test.ts`.
+ */
+export const MISSION_STATUS_VERBS = [
+  'New mission',
+  'Start',
+  'Review ideas',
+  'Pause',
+  'Answer',
+  'Resume',
+  'Open settings',
+  'Review',
+  'Undo last',
+  'Pick a personality',
+] as const;
+export const MissionStatusSchema = z.object({
+  sentence: z.string(),
+  verb: z.enum(MISSION_STATUS_VERBS).nullable(),
+});
+export type MissionStatus = z.infer<typeof MissionStatusSchema>;
+
 /** One row of the list and the head of the detail. The words are the server's (`LEVEL_LABELS`), so no surface invents its own. */
 export const MissionSummarySchema = z.object({
   id: z.string(),
   personalityId: z.string(),
+  /** The personality's display name; null when it is missing or disabled. */
+  personalityName: z.string().nullable(),
   title: z.string(),
   state: MissionStateSchema,
   level: MissionLevelSchema,
@@ -49,6 +74,7 @@ export const MissionSummarySchema = z.object({
   updatedAt: z.string(),
   /** Ideas waiting for the owner's review. */
   ideasProposed: z.number().int().nonnegative(),
+  status: MissionStatusSchema,
 });
 export type MissionSummary = z.infer<typeof MissionSummarySchema>;
 
@@ -168,16 +194,40 @@ export const MissionsCharterSaveInputSchema = z
   .object({
     id: z.string().min(1),
     yaml: z.string().min(1),
-    /** The owner confirms a reassign and taking an initiative another mission holds. */
+    /**
+     * Legacy single flag: confirms a reassign AND taking an initiative another mission holds. It does
+     * NOT confirm a widening (`confirmWiden` does), so an old client cannot widen by accident.
+     */
     confirm: z.boolean().optional(),
+    /** The owner confirms a save that widens what the mission may do; without it: 409 `widening_needs_confirmation` with the diff. */
+    confirmWiden: z.boolean().optional(),
+    /** The owner confirms moving the mission to another personality. */
+    confirmReassign: z.boolean().optional(),
+    /** The owner confirms taking an initiative another mission holds. */
+    confirmLinkElsewhere: z.boolean().optional(),
     /** Refuse with 409 `charter_conflict` when the saved file has another SHA-256 (`charterFileSha256`). */
     expectedCharterSha256: z.string().min(1).optional(),
   })
   .strict();
+/** What a save changes, in rows an owner reads before confirming (D16). */
+export const MissionCharterDiffSchema = z.object({
+  /** The machine list of what widened; empty for a pure narrowing. */
+  widens: z.array(z.string()),
+  rows: z.array(z.object({ label: z.string(), before: z.string(), after: z.string() })),
+  /** Irreversible classes the mission still has to ask about. */
+  stillAsks: z.array(z.string()),
+});
+export type MissionCharterDiff = z.infer<typeof MissionCharterDiffSchema>;
+/** The `data` of the 409 `charterSave` answers when a widening was not confirmed. */
+export const MissionWidenRefusalSchema = z.object({
+  reason: z.literal('widening_needs_confirmation'),
+  diff: MissionCharterDiffSchema,
+});
 export const MissionsCharterSaveOutputSchema = z.object({
   mission: MissionSummarySchema,
   charterSha256: z.string(),
   created: z.boolean(),
+  diff: MissionCharterDiffSchema,
 });
 
 // -- preflight ("Check setup") --------------------------------------------------

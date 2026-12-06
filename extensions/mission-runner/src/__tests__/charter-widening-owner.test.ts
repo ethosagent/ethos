@@ -68,6 +68,7 @@ describe('charter widening needs the owner', () => {
     const wide = await service.save({
       yaml: base({ level: 3, grant: { spend: { usd_per_day: 9 } } }),
       actor: OWNER,
+      confirmWiden: true,
     });
     expect(wide.ok).toBe(true);
     expect(store.getMission('habit-coach')?.level).toBe(3);
@@ -80,6 +81,7 @@ describe('charter widening needs the owner', () => {
     await service.save({
       yaml: base({ level: 2, mode: 'yolo', grant: { spend: { usd_per_day: 3 } } }),
       actor: OWNER,
+      confirmWiden: true,
     });
     expect(store.events.map((e) => e.kind).sort()).toEqual([
       'grant_changed',

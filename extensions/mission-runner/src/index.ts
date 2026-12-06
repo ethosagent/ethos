@@ -1,11 +1,14 @@
 export { type MissionGoalPort, ShadowBridge, type ShadowBridgeDeps } from './act/bridge';
 export { type CharterActor, isOwnerActor, WIDENING_REQUIRES_OWNER } from './actor';
 export {
+  type CharterDiff,
+  type CharterDiffRow,
   type CharterIssue,
   type ConstitutionCheckEnv,
   canonicalJson,
   changedOwnerOnlyFields,
   checkCharterAgainstConstitution,
+  describeCharterDiff,
   describeWidening,
   EMPTY_BASELINE,
   IRREVERSIBLE_CLASSES,
@@ -88,6 +91,14 @@ export {
   renderRunsOnLine,
   resolveMissionRuntime,
 } from './tell/runtime';
+export {
+  type MissionStatus,
+  type MissionStatusInput,
+  type MissionVerb,
+  nameMission,
+  renderMissionStatus,
+  renderNoMission,
+} from './tell/status';
 export {
   type BriefIntakeDeps,
   type BriefIntakeResult,

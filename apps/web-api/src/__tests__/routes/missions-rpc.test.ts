@@ -7,6 +7,7 @@ import { FsStorage } from '@ethosagent/storage-fs';
 import type { PersonalityConfig } from '@ethosagent/types';
 import {
   MISSIONS_SETTINGS_FIELD_KEYS,
+  MissionsCharterSaveOutputSchema,
   MissionsGetOutputSchema,
   MissionsListOutputSchema,
   MissionsPreflightOutputSchema,
@@ -14,6 +15,7 @@ import {
   MissionsSettingsSaveOutputSchema,
   MissionsStateChangeOutputSchema,
   MissionsTimelineOutputSchema,
+  MissionWidenRefusalSchema,
 } from '@ethosagent/web-contracts';
 import {
   createStandaloneMissions,
@@ -491,6 +493,84 @@ describe('missions RPC', () => {
       );
       expect(res.status).toBe(409);
       expect((await errorOf(res)).data?.reason).toBe('charter_conflict');
+    });
+  });
+
+  describe('status sentence (Task 1.10)', () => {
+    it('list and get carry the server-rendered sentence and one verb', async () => {
+      await seedDraft();
+      await boot();
+      const list = await bodyAs(await call('missions/list', {}, as()), MissionsListOutputSchema);
+      const byId = new Map(list.missions.map((m) => [m.id, m]));
+      expect(byId.get('m1')).toMatchObject({
+        personalityName: 'PM',
+        status: {
+          sentence: 'PM is planning Grow signups. Nothing is shipped.',
+          verb: 'Review ideas',
+        },
+      });
+      expect(byId.get('m2')?.status).toEqual({
+        sentence: 'Grow signups is a draft. PM has not started.',
+        verb: 'Start',
+      });
+      const got = await bodyAs(
+        await call('missions/get', { id: 'm1' }, as()),
+        MissionsGetOutputSchema,
+      );
+      expect(got.mission.status).toEqual(byId.get('m1')?.status);
+    });
+  });
+
+  describe('widening needs the owner to confirm (D16, Task 1.10)', () => {
+    const wider = (): string =>
+      charterYaml().replace('level: 0', 'level: 1\nworkspace: { provider: e2b }');
+
+    it('is 409 widening_needs_confirmation with the diff, and nothing is saved', async () => {
+      await seedMission();
+      await boot();
+      const res = await call('missions/charterSave', { id: 'm1', yaml: wider() }, as());
+      expect(res.status).toBe(409);
+      const err = await errorOf(res);
+      expect(err.code).toBe('CONFLICT');
+      expect(err.data?.reason).toBe('widening_needs_confirmation');
+      const refusal = MissionWidenRefusalSchema.parse(err.data);
+      expect(refusal.diff.widens).toEqual(['level 0 -> 1']);
+      expect(refusal.diff.rows[0]).toEqual({
+        label: 'What it may do',
+        before: 'Plans only',
+        after: 'Opens pull requests',
+      });
+      const got = await bodyAs(
+        await call('missions/get', { id: 'm1' }, as()),
+        MissionsGetOutputSchema,
+      );
+      expect(got.mission.level).toBe(0);
+    });
+
+    it('the legacy confirm flag does not confirm a widening', async () => {
+      await seedMission();
+      await boot();
+      const res = await call(
+        'missions/charterSave',
+        { id: 'm1', yaml: wider(), confirm: true },
+        as(),
+      );
+      expect(res.status).toBe(409);
+      expect((await errorOf(res)).data?.reason).toBe('widening_needs_confirmation');
+    });
+
+    it('saves with confirmWiden: true (200) and returns the diff', async () => {
+      await seedMission();
+      await boot();
+      const res = await call(
+        'missions/charterSave',
+        { id: 'm1', yaml: wider(), confirmWiden: true },
+        as(),
+      );
+      expect(res.status).toBe(200);
+      const saved = await bodyAs(res, MissionsCharterSaveOutputSchema);
+      expect(saved.diff.widens).toEqual(['level 0 -> 1']);
+      expect(saved.mission.level).toBe(1);
     });
   });
 

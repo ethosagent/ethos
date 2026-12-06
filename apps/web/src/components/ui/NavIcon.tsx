@@ -34,9 +34,12 @@ export type NavIconKey =
   | 'sessions'
   | 'goals'
   | 'identity'
-  | 'initiatives';
+  | 'initiatives'
+  | 'missions';
 
 const PATHS: Record<NavIconKey, string> = {
+  // A flag on a pole: a destination the personality is working toward.
+  missions: 'M3.5 14.5v-13M3.5 2h8.5l-2 3 2 3H3.5',
   // A compass: a ring with a needle, exploring on its own time.
   initiatives: 'M14.5 8a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM10.5 5.5L9 9 5.5 10.5 7 7z',
   chat: 'M2 3h12v8H6l-3 3v-3H2z',

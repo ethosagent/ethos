@@ -391,6 +391,12 @@ export function ScopeNav({ needsYouCount = 0 }: { needsYouCount?: number }) {
             pathname={pathname}
           />
           <NavRow
+            path={`${wsPrefix}/missions`}
+            glyph="missions"
+            label="Missions"
+            pathname={pathname}
+          />
+          <NavRow
             path={`${wsPrefix}/skills`}
             glyph="skills"
             label="Skills"
@@ -466,6 +472,7 @@ export function ScopeNav({ needsYouCount = 0 }: { needsYouCount?: number }) {
               exact
               badge={learningAwaiting}
             />
+            <NavRow path="/missions" glyph="missions" label="All missions" pathname={pathname} />
             <NavRow
               path="/communications"
               glyph="platforms"

@@ -3,6 +3,7 @@ import { useCharterSave, usePreflight } from '../../features/missions/api/mutati
 import { buildCharterYaml, type CharterDraft } from '../../features/missions/charter-form';
 import { CHARTER_RELOAD_TEXT, isConflictError } from '../../features/missions/conflict';
 import { CHARTER_CONTROLS, type CharterControl } from '../../features/missions/controls';
+import { widenRefusalDiff } from '../../features/missions/widen';
 import { PreflightRows } from './PreflightRows';
 
 export interface CharterChoices {
@@ -63,6 +64,8 @@ export function CharterEditor(props: {
   initial: CharterDraft;
   choices: CharterChoices;
   lockedId?: string;
+  /** The personality the owner started from: shown filled and not editable (create from a personality's page). */
+  lockedPersonality?: string;
   /**
    * `charterFileSha256` from `missions.get`, for an existing mission: sent as `expectedCharterSha256`
    * so a save over a file changed since this page loaded is 409 and shows the reload message.
@@ -72,6 +75,8 @@ export function CharterEditor(props: {
 }) {
   const [draft, setDraft] = useState<CharterDraft>(props.initial);
   const [formError, setFormError] = useState<string | null>(null);
+  // The yaml a widening refusal was for: "Confirm and save" sends exactly this, with confirmWiden.
+  const [pending, setPending] = useState<{ id: string; yaml: string } | null>(null);
   const check = usePreflight();
   const save = useCharterSave();
 
@@ -88,14 +93,19 @@ export function CharterEditor(props: {
     const yaml = built();
     if (yaml === null) return;
     const id = (props.lockedId ?? draft.id ?? '').trim();
+    setPending({ id, yaml });
+    send(id, yaml, false);
+  };
+  const send = (id: string, yaml: string, confirmWiden: boolean) =>
     save.mutate({
       id,
       yaml,
+      ...(confirmWiden ? { confirmWiden: true } : {}),
       ...(props.lockedId !== undefined && props.expectedFileSha256
         ? { expectedCharterSha256: props.expectedFileSha256 }
         : {}),
     });
-  };
+  const diff = widenRefusalDiff(save.error);
 
   return (
     <div className="mission-editor" data-testid="charter-editor">
@@ -105,7 +115,10 @@ export function CharterEditor(props: {
           <Field
             control={control}
             value={draft[control.key] ?? ''}
-            locked={control.key === 'id' && props.lockedId !== undefined}
+            locked={
+              (control.key === 'id' && props.lockedId !== undefined) ||
+              (control.key === 'personality' && props.lockedPersonality !== undefined)
+            }
             choices={props.choices}
             onChange={(value) => setDraft({ ...draft, [control.key]: value })}
           />
@@ -141,7 +154,34 @@ export function CharterEditor(props: {
         </div>
       ) : null}
       {check.data ? <PreflightRows checks={check.data.checks} ok={check.data.ok} /> : null}
-      {save.error ? (
+      {diff !== null && pending !== null ? (
+        <div className="mission-diff" data-mission-widen-diff role="alert">
+          <div className="mission-row-title">This gives it more room. Check the change.</div>
+          {diff.rows.map((r) => (
+            <div key={r.label} className="mission-row" data-diff-row={r.label}>
+              <span className="mission-row-title">{r.label}</span>
+              <span className="mission-muted">
+                {r.before} to {r.after}
+              </span>
+            </div>
+          ))}
+          {diff.stillAsks.length > 0 ? (
+            <div className="mission-muted" data-diff-still-asks>
+              Still asks you first: {diff.stillAsks.join(', ')}.
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className="mission-primary"
+            data-mission-action="confirm-widen"
+            disabled={save.isPending}
+            onClick={() => send(pending.id, pending.yaml, true)}
+          >
+            Confirm and save
+          </button>
+        </div>
+      ) : null}
+      {save.error && diff === null ? (
         <div
           role="alert"
           className="mission-error"

@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { CharterEditor } from '../components/missions/CharterEditor';
 import { LoadingState } from '../components/ui/LoadingState';
+import { PersonalityMark } from '../components/ui/PersonalityMark';
 import { useMissionControl } from '../features/missions/api/mutations';
 import {
   useMissionDetail,
@@ -10,6 +11,7 @@ import {
 } from '../features/missions/api/queries';
 import { draftFromCharter } from '../features/missions/charter-form';
 import { ACTIVATE_RELOAD_TEXT, isConflictError } from '../features/missions/conflict';
+import { primaryAction, primaryVerbAttr } from '../features/missions/primary-action';
 
 type Tab = 'ideas' | 'timeline' | 'charter';
 const TABS: ReadonlyArray<{ key: Tab; label: string }> = [
@@ -57,32 +59,67 @@ export function MissionDetail() {
   const failure =
     control.activate.error ?? control.pause.error ?? control.resume.error ?? control.stop.error;
   const events = timeline.data?.events ?? [];
+  const name = mission.personalityName ?? mission.personalityId;
+  const primary =
+    mission.status.verb === null ? null : primaryAction(mission.status.verb, mission.personalityId);
+  /** The last three changes, newest first, each attributed to the personality that made them. */
+  const recent = events.slice(-3).reverse();
+  const pending = (kind: string): boolean =>
+    kind === 'activate'
+      ? control.activate.isPending
+      : kind === 'pause'
+        ? control.pause.isPending
+        : kind === 'resume'
+          ? control.resume.isPending
+          : false;
+  const run = (action: ReturnType<typeof primaryAction>): void => {
+    if (action.kind === 'activate') {
+      control.activate.mutate({ id, expectedCharterSha256: charterSha256 });
+    } else if (action.kind === 'pause') control.pause.mutate({ id });
+    else if (action.kind === 'resume') control.resume.mutate({ id });
+    else if (action.kind === 'tab') setTab(action.tab);
+  };
 
   return (
     <div className="mission-detail" data-mission-verb="show" data-testid="mission-detail">
+      {/* Page order (plan missions, "What the page shows"): mark, name, title, the status sentence,
+          one primary button, then everything else. No tab comes before the button. */}
+      <div className="mission-personality" data-mission-personality={mission.personalityId}>
+        <PersonalityMark personalityId={mission.personalityId} size={28} />
+        <span className="mission-personality-name">{name}</span>
+      </div>
       <h2 className="mission-title">{mission.title}</h2>
-      <div className="mission-head">
+      <div className="mission-status" data-mission-status>
         <span className={`mission-state mission-state-${mission.state}`}>{mission.state}</span>
-        <span>{mission.personalityId}</span>
-        <span>
-          {mission.levelLabel}. {mission.levelMeans}
+        <span className="mission-sentence" data-mission-sentence>
+          {mission.status.sentence}
         </span>
-        <span>{mission.modeLabel}</span>
       </div>
-      {mission.pausedReason || mission.pausedReasonCode ? (
-        <div className="mission-muted" data-mission-paused-code={mission.pausedReasonCode ?? ''}>
-          Paused: {mission.pausedReason ?? mission.pausedReasonCode}
-          {mission.pausedReason && mission.pausedReasonCode ? (
-            <span className="mission-mono"> ({mission.pausedReasonCode})</span>
-          ) : null}
+      {primary === null ? null : (
+        <div className="mission-actions" data-mission-primary-row>
+          {primary.kind === 'link' ? (
+            <Link
+              to={primary.to}
+              className="mission-primary"
+              data-mission-verb={primaryVerbAttr(primary)}
+              data-mission-primary
+            >
+              {mission.status.verb}
+            </Link>
+          ) : (
+            <button
+              type="button"
+              className="mission-primary"
+              data-mission-verb={primaryVerbAttr(primary)}
+              data-mission-primary
+              disabled={pending(primary.kind)}
+              onClick={() => run(primary)}
+            >
+              {mission.status.verb}
+            </button>
+          )}
         </div>
-      ) : null}
-      {mission.stopReason ? (
-        <div className="mission-muted">Stopped: {mission.stopReason}</div>
-      ) : null}
-      <div className="mission-runs-on" data-mission-runs-on>
-        Runs on: {runsOn.line}
-      </div>
+      )}
       {failure ? (
         <div role="alert" className="mission-error">
           {control.activate.error === failure && isConflictError(failure)
@@ -90,34 +127,70 @@ export function MissionDetail() {
             : errorText(failure)}
         </div>
       ) : null}
-      <div className="mission-actions">
-        {mission.state === 'draft' ? (
+      <div className="mission-runs-on" data-mission-runs-on>
+        Runs on: {runsOn.line}
+      </div>
+      <div className="mission-head">
+        <span>
+          {mission.levelLabel}. {mission.levelMeans}
+        </span>
+        <span>{mission.modeLabel}</span>
+      </div>
+      {mission.pausedReason || mission.pausedReasonCode || mission.stopReason ? (
+        <details className="mission-why" data-mission-paused-code={mission.pausedReasonCode ?? ''}>
+          <summary>Details</summary>
+          {mission.pausedReason || mission.pausedReasonCode ? (
+            <div className="mission-muted">
+              Paused: {mission.pausedReason ?? mission.pausedReasonCode}
+              {mission.pausedReason && mission.pausedReasonCode ? (
+                <span className="mission-mono"> ({mission.pausedReasonCode})</span>
+              ) : null}
+            </div>
+          ) : null}
+          {mission.stopReason ? (
+            <div className="mission-muted">Stopped: {mission.stopReason}</div>
+          ) : null}
+        </details>
+      ) : null}
+      {recent.length > 0 ? (
+        <div className="mission-rows" data-mission-recent>
+          {recent.map((e) => (
+            <div key={e.id} className="mission-row" data-recent-event={e.id}>
+              <span className="mission-row-title">
+                {e.actor.startsWith('mission:') ? name : e.actor} · {e.kind}
+              </span>
+              <span className="mission-muted">{e.at}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="mission-actions mission-secondary">
+        {mission.state === 'draft' && primary?.kind !== 'activate' ? (
           <button
             type="button"
-            className="mission-primary"
             data-mission-verb="activate"
             disabled={control.activate.isPending}
-            onClick={() => control.activate.mutate({ id, expectedCharterSha256: charterSha256 })}
+            onClick={() => run({ kind: 'activate' })}
           >
             Activate
           </button>
         ) : null}
-        {mission.state === 'active' ? (
+        {mission.state === 'active' && primary?.kind !== 'pause' ? (
           <button
             type="button"
             data-mission-verb="pause"
             disabled={control.pause.isPending}
-            onClick={() => control.pause.mutate({ id })}
+            onClick={() => run({ kind: 'pause' })}
           >
             Pause
           </button>
         ) : null}
-        {mission.state === 'paused' ? (
+        {mission.state === 'paused' && primary?.kind !== 'resume' ? (
           <button
             type="button"
             data-mission-verb="resume"
             disabled={control.resume.isPending}
-            onClick={() => control.resume.mutate({ id })}
+            onClick={() => run({ kind: 'resume' })}
           >
             Resume
           </button>
