@@ -1,0 +1,446 @@
+/**
+ * Mission contracts: the top-level object that owns a charter, a grant, a
+ * level and a mode, plus the rows the mission store keeps and the port the
+ * mission runner reads through. Zero dependencies (contracts layer). Plan
+ * missions, "Data model" and "Charter schema".
+ */
+
+/** 0 shadow, 1 builder, 2 maintainer, 3 operator, 4 owner. */
+export type MissionLevel = 0 | 1 | 2 | 3 | 4;
+export type MissionMode = 'standard' | 'yolo';
+export type MissionState = 'draft' | 'active' | 'paused' | 'stopped' | 'ended';
+export type MissionVersionState =
+  | 'draft'
+  | 'scoped'
+  | 'locked'
+  | 'in_progress'
+  | 'achieved'
+  | 'parked';
+export type MilestoneState = 'pending' | 'running' | 'validating' | 'passed' | 'failed' | 'parked';
+export type BacklogSourceKind = 'brief' | 'discovery' | 'premortem' | 'event' | 'owner';
+export type BacklogKind = 'code' | 'other';
+export type BacklogState =
+  | 'proposed'
+  | 'adopted'
+  | 'rejected'
+  | 'parked'
+  | 'in_goal'
+  | 'done'
+  | 'failed';
+export type MissionActionState = 'intent' | 'done' | 'failed' | 'undone' | 'undo_failed';
+export type MissionActionClass =
+  | 'pr_open'
+  | 'pr_merge'
+  | 'deploy'
+  | 'rollback'
+  | 'repo_create'
+  | 'service_create'
+  | 'workspace'
+  | 'spend'
+  | 'payment'
+  | 'outbound_message'
+  | 'delete_unowned'
+  | 'domain_purchase'
+  | 'dns_change'
+  | 'undo';
+export type MissionEventRefStore =
+  | 'missions'
+  | 'initiatives'
+  | 'goals'
+  | 'observability'
+  | 'evidence';
+export type MissionEventKind =
+  | 'suggestion'
+  | 'decision'
+  | 'backlog_item'
+  | 'goal'
+  | 'attempt'
+  | 'tool_call'
+  | 'tool_blocked'
+  | 'action'
+  | 'evidence'
+  | 'wakeup'
+  | 'premortem'
+  | 'version_locked'
+  | 'milestone'
+  | 'validator_passed'
+  | 'validator_failed'
+  | 'breaker'
+  | 'grant_changed'
+  | 'level_changed'
+  | 'mode_changed'
+  | 'report'
+  | 'question'
+  | 'fyi';
+export type MissionWakeupSource = 'cron' | 'event' | 'self';
+export type MissionWakeupState = 'pending' | 'fired' | 'skipped' | 'expired' | 'refused';
+export type MissionReportKind = 'daily' | 'milestone' | 'retro' | 'fyi' | 'question';
+export type MissionReportState = 'composed' | 'sent' | 'skipped_empty' | 'owed';
+
+/** First character of a mission id; a template literal cannot say "non-empty", so the suffix leads with one of these. */
+type MissionIdHead =
+  | 'a'
+  | 'b'
+  | 'c'
+  | 'd'
+  | 'e'
+  | 'f'
+  | 'g'
+  | 'h'
+  | 'i'
+  | 'j'
+  | 'k'
+  | 'l'
+  | 'm'
+  | 'n'
+  | 'o'
+  | 'p'
+  | 'q'
+  | 'r'
+  | 's'
+  | 't'
+  | 'u'
+  | 'v'
+  | 'w'
+  | 'x'
+  | 'y'
+  | 'z'
+  | '0'
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '7'
+  | '8'
+  | '9';
+
+/**
+ * Who did a thing: `owner:<platform>:<id>`, `web:admin`, `cli`, `mission:auto`,
+ * `mission:<id>`, `reviewer` or `system`. `mission:` alone has no suffix and is refused.
+ */
+export type MissionActor =
+  | `owner:${string}:${string}`
+  | 'web:admin'
+  | 'cli'
+  | `mission:${MissionIdHead}${string}`
+  | 'reviewer'
+  | 'system';
+
+export interface MissionGrant {
+  github?: { org: string; repos: string[]; create?: boolean };
+  git?: { remote: string; create?: boolean };
+  deploy?: Array<{ vercel: { projects: string[] } } | { local: { compose: string; port: number } }>;
+  services?: string[];
+  spend?: { usd_per_day: number; usd_total?: number; one_off_max_usd?: number };
+  hardline_allowed?: Array<{ class: MissionActionClass; max_usd: number }>;
+  network?: { allow: string[] };
+}
+
+export interface MissionCharterVersion {
+  id: string;
+  done_when: string;
+}
+
+export type MissionTrigger =
+  | { github: { hook: string; events: string[] } }
+  | { git: string[] }
+  | { watch: { url: string; every_minutes?: number; after?: 'first_deploy' } };
+
+/** The parsed `charter.yaml`. The zod schema (mission-runner) is `.strict()` over this shape. */
+export interface MissionCharter {
+  id: string;
+  title: string;
+  personality: string;
+  outcome: string;
+  north_star?: { metric: string; target: number };
+  level: MissionLevel;
+  mode: MissionMode;
+  workspace?: { provider?: string; coding_agent?: string };
+  versions: MissionCharterVersion[];
+  initiatives?: string[];
+  grant: MissionGrant;
+  cadence?: { report?: string; milestone?: string; retro?: string; timezone?: string };
+  triggers?: MissionTrigger[];
+  self_schedule?: { max_pending: number };
+  stop: { ends_on: string; plateau_days?: number };
+  breaker?: { failed_deploys_24h?: number; reverts_24h?: number };
+  delivery?: { owner_channel: string };
+}
+
+export interface Mission {
+  id: string;
+  personalityId: string;
+  title: string;
+  charterPath: string;
+  charterSha256: string;
+  grantVersion: number;
+  level: MissionLevel;
+  mode: MissionMode;
+  state: MissionState;
+  traceId: string;
+  pausedReason: string | null;
+  stopReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MissionVersion {
+  missionId: string;
+  versionId: string;
+  ordinal: number;
+  title: string;
+  doneWhenMd: string;
+  specJson: string | null;
+  specSha256: string | null;
+  premortemEventId: string | null;
+  state: MissionVersionState;
+  scopeDecidedBy: string | null;
+  lockedAt: string | null;
+  achievedAt: string | null;
+}
+
+export interface Milestone {
+  id: string;
+  missionId: string;
+  versionId: string;
+  ordinal: number;
+  scopeJson: string;
+  state: MilestoneState;
+  attempts: number;
+  summaryMd: string | null;
+  validatorVerdictJson: string | null;
+  demoEvidenceIds: string[];
+  createdAt: string;
+  closedAt: string | null;
+}
+
+export interface BacklogItem {
+  id: string;
+  missionId: string;
+  versionId: string | null;
+  milestoneId: string | null;
+  sourceKind: BacklogSourceKind;
+  sourceRef: string | null;
+  title: string;
+  bodyMd: string;
+  kind: BacklogKind;
+  rank: number;
+  state: BacklogState;
+  decisionEventId: string | null;
+  goalId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MissionAction {
+  id: string;
+  missionId: string;
+  goalId: string | null;
+  attemptN: number | null;
+  toolCallId: string | null;
+  toolName: string;
+  actionClass: MissionActionClass;
+  target: string;
+  reversible: boolean;
+  undoRecipeJson: string | null;
+  state: MissionActionState;
+  costUsd: number;
+  parentActionId: string | null;
+  eventId: string;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface MissionEvent {
+  id: string;
+  missionId: string;
+  traceId: string;
+  parentId: string | null;
+  kind: MissionEventKind;
+  actor: MissionActor;
+  refStore: MissionEventRefStore | null;
+  refId: string | null;
+  payloadJson: string;
+  redacted: boolean;
+  at: string;
+}
+
+export interface MissionWakeup {
+  id: string;
+  missionId: string;
+  source: MissionWakeupSource;
+  reason: string;
+  fireAt: string;
+  eventRef: string | null;
+  reservationId: string | null;
+  state: MissionWakeupState;
+  createdByEventId: string;
+  createdAt: string;
+  firedAt: string | null;
+}
+
+export interface MissionReservation {
+  id: string;
+  missionId: string;
+  day: string;
+  reservedUsd: number;
+  holder: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface MissionReport {
+  id: string;
+  missionId: string;
+  kind: MissionReportKind;
+  periodStart: string | null;
+  periodEnd: string | null;
+  factsJson: string;
+  factsSha256: string;
+  bodyMd: string | null;
+  deliveryRef: string | null;
+  state: MissionReportState;
+  createdAt: string;
+  sentAt: string | null;
+}
+
+/** Input shapes: the store mints ids (where it owns them) and timestamps. */
+export interface NewMission {
+  id: string;
+  personalityId: string;
+  title: string;
+  charterPath: string;
+  charterSha256: string;
+  grantVersion?: number;
+  level: MissionLevel;
+  mode: MissionMode;
+  state?: MissionState;
+  traceId: string;
+}
+
+export type NewMissionVersion = Pick<
+  MissionVersion,
+  'missionId' | 'versionId' | 'ordinal' | 'title' | 'doneWhenMd'
+>;
+
+export type NewMilestone = Pick<
+  Milestone,
+  'id' | 'missionId' | 'versionId' | 'ordinal' | 'scopeJson'
+>;
+
+export type NewBacklogItem = Pick<
+  BacklogItem,
+  'id' | 'missionId' | 'sourceKind' | 'title' | 'bodyMd' | 'kind' | 'rank'
+> &
+  Partial<Pick<BacklogItem, 'versionId' | 'milestoneId' | 'sourceRef'>>;
+
+export type NewMissionAction = Pick<
+  MissionAction,
+  'id' | 'missionId' | 'toolName' | 'actionClass' | 'target' | 'reversible' | 'eventId'
+> &
+  Partial<
+    Pick<
+      MissionAction,
+      'goalId' | 'attemptN' | 'toolCallId' | 'undoRecipeJson' | 'parentActionId' | 'costUsd'
+    >
+  >;
+
+export type NewMissionEvent = Pick<
+  MissionEvent,
+  'id' | 'missionId' | 'traceId' | 'kind' | 'actor' | 'payloadJson' | 'redacted'
+> &
+  Partial<Pick<MissionEvent, 'parentId' | 'refStore' | 'refId'>>;
+
+export type NewMissionWakeup = Pick<
+  MissionWakeup,
+  'id' | 'missionId' | 'source' | 'reason' | 'fireAt' | 'createdByEventId'
+> &
+  Partial<Pick<MissionWakeup, 'eventRef' | 'reservationId'>>;
+
+export type NewMissionReservation = Pick<
+  MissionReservation,
+  'id' | 'missionId' | 'day' | 'reservedUsd' | 'holder' | 'expiresAt'
+>;
+
+export type NewMissionReport = Pick<
+  MissionReport,
+  'id' | 'missionId' | 'kind' | 'factsJson' | 'factsSha256' | 'state'
+> &
+  Partial<Pick<MissionReport, 'periodStart' | 'periodEnd' | 'bodyMd' | 'deliveryRef'>>;
+
+/**
+ * The mission store port. Raw row access: the single-owner rules (state moves
+ * through `MissionRunner.transition`, events through `MissionAudit.append`,
+ * actions through `MissionActionLedger`) live in the classes above this port.
+ * Every list is ordered with a `rowid` tie-break.
+ */
+export interface MissionStore {
+  insertMission(input: NewMission): Mission;
+  getMission(id: string): Mission | null;
+  listMissions(filter?: { state?: MissionState; personalityId?: string }): Mission[];
+  updateMission(
+    id: string,
+    patch: Partial<
+      Pick<
+        Mission,
+        | 'charterSha256'
+        | 'grantVersion'
+        | 'level'
+        | 'mode'
+        | 'state'
+        | 'pausedReason'
+        | 'stopReason'
+      >
+    >,
+  ): Mission | null;
+
+  insertVersion(input: NewMissionVersion): MissionVersion;
+  getVersion(missionId: string, versionId: string): MissionVersion | null;
+  listVersions(missionId: string): MissionVersion[];
+  /** Sets the spec once; a second call on a locked spec throws. */
+  lockVersionSpec(
+    missionId: string,
+    versionId: string,
+    spec: { specJson: string; specSha256: string; premortemEventId?: string | null },
+  ): MissionVersion | null;
+  setVersionState(
+    missionId: string,
+    versionId: string,
+    state: MissionVersionState,
+  ): MissionVersion | null;
+
+  insertMilestone(input: NewMilestone): Milestone;
+  listMilestones(missionId: string, versionId?: string): Milestone[];
+  setMilestoneState(id: string, state: MilestoneState): Milestone | null;
+
+  insertBacklogItem(input: NewBacklogItem): BacklogItem;
+  listBacklog(missionId: string, state?: BacklogState): BacklogItem[];
+  setBacklogState(id: string, state: BacklogState): BacklogItem | null;
+
+  /** Records the intent row (state `intent`). */
+  recordActionIntent(input: NewMissionAction): MissionAction;
+  settleAction(
+    id: string,
+    outcome: { state: Exclude<MissionActionState, 'intent'>; costUsd?: number },
+  ): MissionAction | null;
+  listActions(missionId: string): MissionAction[];
+
+  /** INSERT only; the schema refuses UPDATE and DELETE. */
+  appendEvent(input: NewMissionEvent): MissionEvent;
+  listEvents(missionId: string, opts?: { limit?: number; sinceAt?: string }): MissionEvent[];
+  /** The event, then its descendants through `parent_id`, oldest first. */
+  lineage(eventId: string): MissionEvent[];
+
+  insertWakeup(input: NewMissionWakeup): MissionWakeup;
+  listWakeups(missionId: string, state?: MissionWakeupState): MissionWakeup[];
+
+  insertReservation(input: NewMissionReservation): MissionReservation;
+  listReservations(missionId: string, day?: string): MissionReservation[];
+
+  insertReport(input: NewMissionReport): MissionReport;
+  listReports(missionId: string, kind?: MissionReportKind): MissionReport[];
+
+  close(): void;
+}

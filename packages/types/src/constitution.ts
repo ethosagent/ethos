@@ -42,6 +42,13 @@ export interface Constitution {
     maxSelfStarted?: number; // default 2
     readableRoots?: string[]; // empty/absent = no source outside the personality's own reach
   };
+  missions?: {
+    enabled?: boolean; // default false; missions are opt-in
+    allowYolo?: boolean;
+    maxUsdPerDay?: number;
+    maxConcurrent?: number;
+    maxLevel?: 0 | 1 | 2 | 3 | 4;
+  };
 }
 
 /** Every key allowed inside `Constitution['initiatives']`; the loader rejects any other. */
@@ -53,6 +60,15 @@ export const CONSTITUTION_INITIATIVES_KEYS = [
   'maxSelfStarted',
   'readableRoots',
 ] as const satisfies readonly (keyof NonNullable<Constitution['initiatives']>)[];
+
+/** Every key allowed inside `Constitution['missions']`; the loader rejects any other. */
+export const CONSTITUTION_MISSIONS_KEYS = [
+  'enabled',
+  'allowYolo',
+  'maxUsdPerDay',
+  'maxConcurrent',
+  'maxLevel',
+] as const satisfies readonly (keyof NonNullable<Constitution['missions']>)[];
 
 export const PERMISSIVE_DEFAULT_CONSTITUTION: Constitution = {};
 
