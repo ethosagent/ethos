@@ -12,9 +12,16 @@ export interface CharterActor {
  * `isOwnerActor`, called by `MissionCharterService.save` and `MissionStateMachine.transition`.
  * Tests: `charter-widening-owner.test.ts`, `charter-review-fixes.test.ts`, `state-machine.test.ts`,
  * `state-machine-hardening.test.ts` (malformed owner ids).
- * Limitation until Task 1.9: this enforces the actor CLASS; that an actor id is genuine is
- * enforced by the calling surface (web admin session, terminal CLI, owner tap checked against the
- * channel owner; proposed `mission-wiring.test.ts`). A caller that lies about the id is not caught here.
+ * That an actor id is genuine is enforced by the calling surface, not here: the CLI passes the
+ * literal `cli` and has no flag that names an actor (`apps/ethos/src/commands/missions.ts`,
+ * `missions-cli.test.ts` "moves the mission as actor cli"); the web passes `web:admin` from the
+ * constant `WEB_ADMIN_ACTOR` (`apps/web-api/src/services/missions.service.ts`), only for the owner
+ * cookie session (`requireAdminSession` in `apps/web-api/src/rpc/missions.ts`; a bearer key is 403),
+ * and no input schema has an `actor` key (`packages/web-contracts/src/schema/missions.ts`, strict),
+ * pinned by `missions-rpc.test.ts` "an actor in the body is refused".
+ * Limitation: the owner tap from a chat channel (`owner:<platform>:<id>`) is checked against the
+ * channel owner by the Task 1.10 surface, which does not exist yet; until then only the CLI and the
+ * web mint an owner actor. A caller that lies about the id is not caught here.
  */
 export const WIDENING_REQUIRES_OWNER: readonly string[] = ['owner:*', 'web:admin', 'cli'];
 

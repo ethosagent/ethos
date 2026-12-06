@@ -1,0 +1,457 @@
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SQLiteSessionStore, SqliteApiKeyStore } from '@ethosagent/session-sqlite';
+import { FsStorage } from '@ethosagent/storage-fs';
+import type { PersonalityConfig } from '@ethosagent/types';
+import {
+  MISSIONS_SETTINGS_FIELD_KEYS,
+  MissionsGetOutputSchema,
+  MissionsListOutputSchema,
+  MissionsPreflightOutputSchema,
+  MissionsSettingsOutputSchema,
+  MissionsStateChangeOutputSchema,
+  MissionsTimelineOutputSchema,
+} from '@ethosagent/web-contracts';
+import { createStandaloneMissions, type MissionsRuntime } from '@ethosagent/wiring';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { createWebApi, WebTokenRepository } from '../../index';
+import { SCOPE_MAP } from '../../middleware/dual-auth';
+import {
+  makeStubAgentLoop,
+  makeStubMemoryBundle,
+  makeStubPersonalityRegistry,
+} from '../test-helpers';
+
+// plan missions Task 1.9: `missions.*` is cookie-only (not a SCOPE_MAP namespace), every write
+// passes CSRF, the actor is the server's `web:admin` and never the body's, and each refusal has
+// its documented status.
+
+const SAME = { origin: 'http://localhost:3000', host: 'localhost:3000' };
+const DAY = 86_400_000;
+
+const charterYaml = (over: { id?: string; mode?: string } = {}): string => `id: ${over.id ?? 'm1'}
+title: Grow signups
+personality: pm
+outcome: more signups
+level: 0
+mode: ${over.mode ?? 'standard'}
+versions: [{ id: v0, done_when: works }]
+grant: {}
+stop: { ends_on: ${new Date(Date.now() + 30 * DAY).toISOString().slice(0, 10)} }
+`;
+
+const SETTINGS_BLOCK = {
+  enabled: true,
+  allowYolo: false,
+  maxUsdPerDay: 5,
+  maxConcurrent: null,
+  maxLevel: 2,
+};
+
+describe('missions RPC', () => {
+  let dataDir: string;
+  let sessions: SQLiteSessionStore;
+  let apiKeys: SqliteApiKeyStore;
+  let app: ReturnType<typeof createWebApi>['app'];
+  let cookie: string;
+
+  const personalities = () =>
+    makeStubPersonalityRegistry([{ id: 'pm', name: 'PM' } as PersonalityConfig]);
+
+  /** Seeds an ACTIVE mission `m1` the way the CLI would (actor `cli`), then closes that runtime. */
+  async function seedMission(): Promise<void> {
+    await writeFile(
+      join(dataDir, 'constitution.yaml'),
+      'missions:\n  enabled: true\n  maxLevel: 4\n  maxUsdPerDay: 10\n',
+    );
+    const standalone = createStandaloneMissions({
+      storage: new FsStorage(),
+      dataDir,
+      personalities: personalities(),
+      probes: { personalityExists: async () => true, llmKeyPresent: async () => true },
+    });
+    const saved = await standalone.missions.save({ yaml: charterYaml(), actor: { id: 'cli' } });
+    if (!saved.ok) throw new Error(`seed save failed: ${saved.code}`);
+    await standalone.missions.transition(
+      'm1',
+      { state: 'active', expectedCharterSha256: saved.charterSha256 },
+      'cli',
+    );
+    await standalone.dispose();
+  }
+
+  async function boot(extra: { missions?: MissionsRuntime } = {}): Promise<void> {
+    ({ app } = createWebApi({
+      dataDir,
+      sessionStore: sessions,
+      memoryBundle: makeStubMemoryBundle(),
+      agentLoop: makeStubAgentLoop(),
+      personalities: personalities(),
+      chatDefaults: { model: 'claude-test', provider: 'anthropic' },
+      apiKeys,
+      ...extra,
+    }));
+    const token = await new WebTokenRepository({ dataDir, storage: new FsStorage() }).getOrCreate();
+    const exchange = await app.request(`/auth/exchange?t=${token}`, { headers: SAME });
+    cookie = (exchange.headers.get('set-cookie') ?? '').split(/;\s*/)[0] ?? '';
+    expect(cookie).toBeTruthy();
+  }
+
+  beforeEach(async () => {
+    dataDir = await mkdtemp(join(tmpdir(), 'ethos-missions-rpc-'));
+    sessions = new SQLiteSessionStore(':memory:');
+    apiKeys = new SqliteApiKeyStore(':memory:');
+  });
+
+  afterEach(async () => {
+    sessions.close();
+    apiKeys.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const call = (path: string, input: unknown, headers: Record<string, string>) =>
+    app.request(`/rpc/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ json: input }),
+    });
+  const as = (): Record<string, string> => ({ cookie, ...SAME });
+  const envelope = z.object({ json: z.unknown() });
+  const body = async (res: Response): Promise<unknown> => {
+    const parsed = envelope.safeParse(await res.json());
+    if (!parsed.success) throw new Error(`unexpected response envelope: ${parsed.error.message}`);
+    return parsed.data.json;
+  };
+  const bodyAs = async <T extends z.ZodType>(res: Response, schema: T): Promise<z.infer<T>> => {
+    const parsed = schema.safeParse(await body(res));
+    if (!parsed.success) throw new Error(`unexpected response shape: ${parsed.error.message}`);
+    return parsed.data;
+  };
+  const errorOf = async (res: Response) =>
+    z
+      .object({
+        code: z.string(),
+        status: z.number(),
+        message: z.string(),
+        data: z.object({ reason: z.string().optional() }).passthrough().optional(),
+      })
+      .parse(await body(res));
+
+  const PROCEDURES: Array<[string, unknown]> = [
+    ['missions/list', {}],
+    ['missions/get', { id: 'm1' }],
+    ['missions/timeline', { id: 'm1' }],
+    ['missions/pause', { id: 'm1' }],
+    ['missions/resume', { id: 'm1' }],
+    ['missions/stop', { id: 'm1' }],
+    ['missions/charterSave', { id: 'm1', yaml: charterYaml() }],
+    ['missions/settings', undefined],
+    ['missions/settingsSave', { settings: SETTINGS_BLOCK }],
+    ['missions/preflight', { charterYaml: charterYaml() }],
+  ];
+
+  it('missions is not a SCOPE_MAP namespace', () => {
+    expect(Object.keys(SCOPE_MAP)).not.toContain('missions');
+  });
+
+  it.each(PROCEDURES)('bearer key is refused on %s and nothing is written', async (path, input) => {
+    await boot();
+    for (const scopes of [['sessions:read'], ['personalities:read', 'sessions:read']]) {
+      const { secret } = await apiKeys.create({ name: 'k', scopes });
+      const res = await call(path, input, { authorization: `Bearer ${secret}`, ...SAME });
+      expect(res.status).toBe(403);
+    }
+    expect(existsSync(join(dataDir, 'constitution.yaml'))).toBe(false);
+    expect(existsSync(join(dataDir, 'missions'))).toBe(false);
+  });
+
+  it.each(PROCEDURES)('missing or cross-origin CSRF is refused on %s', async (path, input) => {
+    await boot();
+    expect((await call(path, input, { cookie })).status).toBe(401);
+    const cross = await call(path, input, {
+      cookie,
+      origin: 'http://localhost:5999',
+      host: 'localhost:3000',
+    });
+    expect(cross.status).toBe(401);
+    expect(existsSync(join(dataDir, 'constitution.yaml'))).toBe(false);
+  });
+
+  describe('reads', () => {
+    it('list with missions off and no ledger is empty and creates nothing', async () => {
+      await boot();
+      const res = await call('missions/list', {}, as());
+      expect(res.status).toBe(200);
+      expect(await bodyAs(res, MissionsListOutputSchema)).toEqual({ enabled: false, missions: [] });
+      expect(existsSync(join(dataDir, 'missions.db'))).toBe(false);
+    });
+
+    it('list returns the rows with the server words, and filters by state', async () => {
+      await seedMission();
+      await boot();
+      const all = await bodyAs(await call('missions/list', {}, as()), MissionsListOutputSchema);
+      expect(all.enabled).toBe(true);
+      expect(all.missions).toHaveLength(1);
+      expect(all.missions[0]).toMatchObject({
+        id: 'm1',
+        personalityId: 'pm',
+        state: 'active',
+        level: 0,
+        levelLabel: 'Plans only',
+        modeLabel: 'Asks you',
+        ideasProposed: 0,
+      });
+      const none = await bodyAs(
+        await call('missions/list', { state: 'paused' }, as()),
+        MissionsListOutputSchema,
+      );
+      expect(none.missions).toEqual([]);
+    });
+
+    it('get returns the charter, the Runs on line and the ideas; an unknown id is 404', async () => {
+      await seedMission();
+      await boot();
+      const res = await call('missions/get', { id: 'm1' }, as());
+      expect(res.status).toBe(200);
+      const got = await bodyAs(res, MissionsGetOutputSchema);
+      expect(got.mission.id).toBe('m1');
+      expect(got.charterYaml).toContain('id: m1');
+      expect(got.runsOn.line).toMatch(/^Model: /);
+      expect(got.runsOn.line).toContain('Judge: ');
+      expect(got.ideas).toEqual([]);
+
+      const missing = await call('missions/get', { id: 'ghost' }, as());
+      expect(missing.status).toBe(404);
+      expect((await errorOf(missing)).code).toBe('NOT_FOUND');
+      expect((await call('missions/timeline', { id: 'ghost' }, as())).status).toBe(404);
+    });
+  });
+
+  describe('controls', () => {
+    it('pause, resume and stop change the state and are attributed to web:admin', async () => {
+      await seedMission();
+      await boot();
+      const paused = await call('missions/pause', { id: 'm1', reason: 'holiday' }, as());
+      expect(paused.status).toBe(200);
+      expect(await bodyAs(paused, MissionsStateChangeOutputSchema)).toMatchObject({
+        mission: { id: 'm1', state: 'paused', pausedReason: 'holiday' },
+      });
+      const resumed = await bodyAs(
+        await call('missions/resume', { id: 'm1' }, as()),
+        MissionsStateChangeOutputSchema,
+      );
+      expect(resumed.mission.state).toBe('active');
+      const stopped = await bodyAs(
+        await call('missions/stop', { id: 'm1', reason: 'done' }, as()),
+        MissionsStateChangeOutputSchema,
+      );
+      expect(stopped.mission).toMatchObject({ state: 'stopped', stopReason: 'done' });
+
+      const { events } = await bodyAs(
+        await call('missions/timeline', { id: 'm1' }, as()),
+        MissionsTimelineOutputSchema,
+      );
+      const webEvents = events.filter((e) => e.actor === 'web:admin');
+      expect(webEvents.length).toBeGreaterThanOrEqual(3);
+      expect(events.some((e) => e.actor === 'cli')).toBe(true);
+    });
+
+    it('an actor in the body is refused (400) and changes nothing', async () => {
+      await seedMission();
+      await boot();
+      for (const path of ['missions/pause', 'missions/resume', 'missions/stop']) {
+        const res = await call(path, { id: 'm1', actor: 'owner:telegram:1' }, as());
+        expect(res.status).toBe(400);
+      }
+      const save = await call(
+        'missions/charterSave',
+        { id: 'm1', yaml: charterYaml(), actor: 'cli' },
+        as(),
+      );
+      expect(save.status).toBe(400);
+      const { events } = await bodyAs(
+        await call('missions/timeline', { id: 'm1' }, as()),
+        MissionsTimelineOutputSchema,
+      );
+      expect(events.some((e) => e.actor === 'web:admin' || e.actor.startsWith('owner:'))).toBe(
+        false,
+      );
+      const got = await bodyAs(
+        await call('missions/get', { id: 'm1' }, as()),
+        MissionsGetOutputSchema,
+      );
+      expect(got.mission.state).toBe('active');
+    });
+
+    it('an illegal move is 409; an unknown id is 404', async () => {
+      await seedMission();
+      await boot();
+      expect((await call('missions/stop', { id: 'm1' }, as())).status).toBe(200);
+      const resume = await call('missions/resume', { id: 'm1' }, as());
+      expect(resume.status).toBe(409);
+      expect((await errorOf(resume)).data?.reason).toBe('illegal_transition');
+      expect((await call('missions/pause', { id: 'ghost' }, as())).status).toBe(404);
+    });
+
+    it('a busy write lock is a retryable 503', async () => {
+      await seedMission();
+      const standalone = createStandaloneMissions({
+        storage: new FsStorage(),
+        dataDir,
+        personalities: personalities(),
+      });
+      await boot({ missions: { ...standalone.missions, transition: async () => null } });
+      const res = await call('missions/pause', { id: 'm1' }, as());
+      expect(res.status).toBe(503);
+      expect((await errorOf(res)).code).toBe('DB_BUSY');
+      await standalone.dispose();
+    });
+  });
+
+  describe('charterSave', () => {
+    it('saves a new charter (200) and answers the row', async () => {
+      await seedMission();
+      await boot();
+      const res = await call(
+        'missions/charterSave',
+        { id: 'm2', yaml: charterYaml({ id: 'm2' }) },
+        as(),
+      );
+      expect(res.status).toBe(200);
+      expect(await body(res)).toMatchObject({
+        created: true,
+        mission: { id: 'm2', state: 'draft' },
+      });
+    });
+
+    it('yolo without allowYolo is 422 INVALID with reason yolo_not_allowed', async () => {
+      await seedMission();
+      await boot();
+      const res = await call(
+        'missions/charterSave',
+        { id: 'm3', yaml: charterYaml({ id: 'm3', mode: 'yolo' }) },
+        as(),
+      );
+      expect(res.status).toBe(422);
+      const err = await errorOf(res);
+      expect(err.code).toBe('INVALID');
+      expect(err.data?.reason).toBe('yolo_not_allowed');
+    });
+
+    it('YAML that does not parse is 400 charter_unparseable', async () => {
+      await seedMission();
+      await boot();
+      const res = await call('missions/charterSave', { id: 'm1', yaml: 'id: [x' }, as());
+      expect(res.status).toBe(400);
+      expect((await errorOf(res)).data?.reason).toBe('charter_unparseable');
+    });
+
+    it('a charter for another id than the request is 422', async () => {
+      await seedMission();
+      await boot();
+      const res = await call(
+        'missions/charterSave',
+        { id: 'm1', yaml: charterYaml({ id: 'other' }) },
+        as(),
+      );
+      expect(res.status).toBe(422);
+      expect((await errorOf(res)).data?.reason).toBe('charter_id_mismatch');
+    });
+
+    it('a stale expectedCharterSha256 is 409 charter_conflict', async () => {
+      await seedMission();
+      await boot();
+      const res = await call(
+        'missions/charterSave',
+        { id: 'm1', yaml: charterYaml(), expectedCharterSha256: 'deadbeef' },
+        as(),
+      );
+      expect(res.status).toBe(409);
+      expect((await errorOf(res)).data?.reason).toBe('charter_conflict');
+    });
+  });
+
+  describe('settings', () => {
+    it('reads the block, saves it through the one writer, and keeps the other bytes', async () => {
+      await mkdir(dataDir, { recursive: true });
+      await writeFile(
+        join(dataDir, 'constitution.yaml'),
+        '# operator ceiling\nbudget:\n  maxUsdPerSession: 5   # keep this comment\n',
+      );
+      await boot();
+      const before = await bodyAs(
+        await call('missions/settings', undefined, as()),
+        MissionsSettingsOutputSchema,
+      );
+      expect(before.settings).toEqual({});
+
+      const saved = await call('missions/settingsSave', { settings: SETTINGS_BLOCK }, as());
+      expect(saved.status).toBe(200);
+      expect(await body(saved)).toEqual({
+        ok: true,
+        settings: { enabled: true, allowYolo: false, maxUsdPerDay: 5, maxLevel: 2 },
+      });
+      const after = await bodyAs(
+        await call('missions/settings', undefined, as()),
+        MissionsSettingsOutputSchema,
+      );
+      expect(Object.keys(after.settings).sort()).toEqual(
+        ['allowYolo', 'enabled', 'maxLevel', 'maxUsdPerDay'].sort(),
+      );
+      for (const key of Object.keys(after.settings)) {
+        expect(MISSIONS_SETTINGS_FIELD_KEYS).toContain(key);
+      }
+      const text = await new FsStorage().read(join(dataDir, 'constitution.yaml'));
+      expect(text).toContain('# operator ceiling');
+      expect(text).toContain('maxUsdPerSession: 5   # keep this comment');
+    });
+
+    it('a partial body, an unknown key or an out-of-range level is 400', async () => {
+      await boot();
+      const { maxLevel: _drop, ...partial } = SETTINGS_BLOCK;
+      for (const settings of [
+        partial,
+        { ...SETTINGS_BLOCK, surprise: true },
+        { ...SETTINGS_BLOCK, maxLevel: 9 },
+      ]) {
+        expect((await call('missions/settingsSave', { settings }, as())).status).toBe(400);
+      }
+      expect(existsSync(join(dataDir, 'constitution.yaml'))).toBe(false);
+    });
+  });
+
+  describe('preflight', () => {
+    it('answers 200 with per-check results even when a check fails; saves nothing', async () => {
+      await seedMission();
+      await boot();
+      const res = await call('missions/preflight', { charterYaml: charterYaml() }, as());
+      expect(res.status).toBe(200);
+      const out = await bodyAs(res, MissionsPreflightOutputSchema);
+      expect(out.checks.map((c) => c.id)).toContain('schema');
+      expect(out.checks.find((c) => c.id === 'schema')?.status).toBe('pass');
+      // The stub host has no API key and no second model family: a real fail, still a 200.
+      expect(out.ok).toBe(out.checks.every((c) => c.status !== 'fail'));
+
+      const failing = await call(
+        'missions/preflight',
+        { charterYaml: charterYaml({ id: 'm9', mode: 'yolo' }) },
+        as(),
+      );
+      expect(failing.status).toBe(200);
+      const bad = await bodyAs(failing, MissionsPreflightOutputSchema);
+      expect(bad.ok).toBe(false);
+      expect(bad.checks.find((c) => c.id === 'schema')?.status).toBe('fail');
+      expect(existsSync(join(dataDir, 'missions', 'm9'))).toBe(false);
+    });
+
+    it('YAML that does not parse is 400 charter_unparseable', async () => {
+      await boot();
+      const res = await call('missions/preflight', { charterYaml: 'id: [x' }, as());
+      expect(res.status).toBe(400);
+      expect((await errorOf(res)).data?.reason).toBe('charter_unparseable');
+    });
+  });
+});

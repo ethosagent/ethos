@@ -66,6 +66,7 @@ import { buildEvolutionService } from './lib/evolution-service';
 import { buildExperienceService } from './lib/experience-service';
 import { buildInitiativesService } from './lib/initiatives-service';
 import { lateDelegate, lateFn } from './lib/late-slot';
+import { buildMissionsService } from './lib/missions-service';
 import { createPendingLoop } from './lib/pending-loop';
 import { buildPlatformServices } from './lib/platform-services';
 import { buildWorldsService } from './lib/worlds-service';
@@ -338,6 +339,12 @@ export interface CreateWebApiOptions {
   evolutionHarness?: import('./services/evolution.service').EvolutionHarnessFactory;
   /** The loop's initiative enablement cache; see lib/initiatives-service.ts. */
   initiativeEnablement?: Pick<import('@ethosagent/wiring').InitiativeEnablement, 'reload'>;
+  /**
+   * The loop's missions runtime (`CreateAgentLoopResult.missions`). Absent, the web builds a
+   * standalone one over the same `missions.write.lock` (lib/missions-service.ts), so a state
+   * change from here still serialises with a host that ticks.
+   */
+  missions?: import('@ethosagent/wiring').MissionsRuntime;
   /**
    * Auto-deny window for a pending approval, in ms. Omitted → the
    * `ApprovalsService` default (10 minutes); `0` disables the timeout so a
@@ -1070,6 +1077,13 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // Self-amendments, read-only (D30): resolved per call, so `bindAgentLoop`'s reader is picked up.
   const amendmentsService = new AmendmentsService(() => bound.amendments ?? opts.amendments);
   const initiativesService = buildInitiativesService(opts, storage);
+  const missionsService = buildMissionsService({
+    opts,
+    storage,
+    secrets,
+    disposers,
+    readConfig: async () => readConfigYaml(),
+  });
   const evolutionService = buildEvolutionService(opts, storage, learningService);
   const readConfigYaml = async () => {
     const src = await storage.read(join(opts.dataDir, 'config.yaml'));
@@ -2215,6 +2229,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       learning: learningService,
       amendments: amendmentsService,
       initiatives: initiativesService,
+      missions: missionsService,
       evolution: evolutionService,
       calls: callsService,
       observedChats: observedChatsService,

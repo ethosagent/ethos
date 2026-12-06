@@ -1,0 +1,48 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { rpc } from '../../../rpc';
+import { missionsKeys } from './keys';
+
+/** Pause, resume and stop: one call each, then every missions read is stale. */
+export function useMissionControl() {
+  const qc = useQueryClient();
+  const done = () => void qc.invalidateQueries({ queryKey: missionsKeys.all() });
+  return {
+    pause: useMutation({
+      mutationFn: (input: { id: string; reason?: string }) => rpc.missions.pause(input),
+      onSuccess: done,
+    }),
+    resume: useMutation({
+      mutationFn: (input: { id: string }) => rpc.missions.resume(input),
+      onSuccess: done,
+    }),
+    stop: useMutation({
+      mutationFn: (input: { id: string; reason?: string }) => rpc.missions.stop(input),
+      onSuccess: done,
+    }),
+  };
+}
+
+export function useCharterSave() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Parameters<typeof rpc.missions.charterSave>[0]) =>
+      rpc.missions.charterSave(input),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: missionsKeys.all() }),
+  });
+}
+
+/** "Check setup": saves nothing, so nothing is invalidated. */
+export function usePreflight() {
+  return useMutation({
+    mutationFn: (charterYaml: string) => rpc.missions.preflight({ charterYaml }),
+  });
+}
+
+export function useMissionsSettingsSave() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Parameters<typeof rpc.missions.settingsSave>[0]) =>
+      rpc.missions.settingsSave(input),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: missionsKeys.all() }),
+  });
+}

@@ -12,6 +12,7 @@ import { experience } from './routes/experience';
 import { constitution, initiatives } from './routes/initiatives';
 import { apiKeys, credentials, keys, namedSecrets, toolSettings } from './routes/keys';
 import { batch, evalNs, kanban, memory, mesh, teams } from './routes/memory-lab';
+import { missions } from './routes/missions';
 import { decisions, meta, modelRegistry, models } from './routes/models';
 import {
   admin,
@@ -229,6 +230,7 @@ export const contract = {
   shares,
   initiatives,
   constitution,
+  missions,
   worlds,
   evolution,
 };

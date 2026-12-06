@@ -343,6 +343,7 @@ describe('contract router', () => {
       'memory',
       'mesh',
       'meta',
+      'missions',
       'modelRegistry',
       'models',
       'namedSecrets',

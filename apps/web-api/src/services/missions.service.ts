@@ -1,0 +1,334 @@
+import {
+  EthosError,
+  type Mission,
+  type MissionActor,
+  type PersonalityRegistry,
+  type Storage,
+} from '@ethosagent/types';
+import {
+  MissionPreflightCheckSchema,
+  type MissionsCharterSaveInputSchema,
+  MissionsCharterSaveOutputSchema,
+  MissionsGetOutputSchema,
+  type MissionsListInputSchema,
+  MissionsListOutputSchema,
+  MissionsPreflightOutputSchema,
+  MissionsSettingsOutputSchema,
+  type MissionsSettingsSaveBlockSchema,
+  MissionsSettingsSaveOutputSchema,
+  MissionsStateChangeOutputSchema,
+  type MissionsTimelineInputSchema,
+  MissionsTimelineOutputSchema,
+} from '@ethosagent/web-contracts';
+import {
+  createMissionEnvironment,
+  LEVEL_LABELS,
+  type MissionChange,
+  type MissionEnvironment,
+  type MissionsRuntime,
+  MODE_LABELS,
+  missionErrorOf,
+  parseCharter,
+  readMissionCharterFile,
+  readMissionsSettings,
+  resolveMissionRuntime,
+  runMissionPreflight,
+  saveMissionsSettings,
+} from '@ethosagent/wiring';
+import { ORPCError } from '@orpc/server';
+import type { z } from 'zod';
+
+// The web side of missions (plan missions Task 1.9). Every state change and charter save made here
+// is attributed to WEB_ADMIN_ACTOR, a constant: no method takes an actor, and no input schema has
+// an `actor` key (web-contracts `.strict()`), so a request body cannot name one. The RPC layer
+// (`rpc/missions.ts`) refuses any session that is not the owner's cookie before calling in.
+// Pinned by `__tests__/routes/missions-rpc.test.ts` ("a body actor is refused").
+//
+// Reads go through `MissionsRuntime.open()` (a read-only projection) and writes through
+// `MissionsRuntime.save` / `transition`, which take `missions.write.lock`; a held lock answers
+// 503 DB_BUSY, which clients retry. Nothing here opens a ledger while missions are off and none
+// exists (the runtime's own rule).
+// Limitation: a Settings save and a CLI settings save landing together are last-write-wins on the
+// `missions` block (`saveMissionsSettings`).
+
+/** The audit actor for every write this service makes. `web:admin` is an owner id (`isOwnerActor`). */
+export const WEB_ADMIN_ACTOR: MissionActor = 'web:admin';
+
+type Out<T extends z.ZodType> = z.infer<T>;
+type MissionsConfig = Parameters<typeof createMissionEnvironment>[0]['config'];
+
+export interface MissionsServiceOptions {
+  storage: Storage;
+  dataDir: string;
+  personalities: Pick<PersonalityRegistry, 'get'>;
+  /** The runtime of the process hosting the loop, or a standalone one; resolved per call. */
+  runtime: () => MissionsRuntime;
+  config: MissionsConfig;
+  secrets: Parameters<typeof createMissionEnvironment>[0]['secrets'];
+  /** Test seam: the environment probes. */
+  environment?: MissionEnvironment;
+}
+
+const notFound = (id: string): ORPCError<'NOT_FOUND', undefined> =>
+  new ORPCError('NOT_FOUND', { status: 404, message: `mission "${id}" does not exist` });
+
+const invalid = (reason: string, message: string, extra?: Record<string, unknown>) =>
+  new ORPCError('INVALID', {
+    status: 422,
+    message: `${reason}: ${message}`,
+    data: { reason, ...extra },
+  });
+
+const busy = (): EthosError =>
+  new EthosError({
+    code: 'DB_BUSY',
+    cause: 'another Ethos process is writing missions (a tick, a save or a state change)',
+    action: 'Wait a few seconds and try again.',
+  });
+
+/** What a refusal code from the charter service or the state machine is on the wire. */
+function refusal(code: string, message: string, extra?: Record<string, unknown>): never {
+  switch (code) {
+    case 'missions_busy':
+      throw busy();
+    case 'mission_not_found':
+      throw new ORPCError('NOT_FOUND', { status: 404, message: message || code });
+    case 'owner_required':
+      throw new ORPCError('FORBIDDEN', { status: 403, message: message || code });
+    case 'charter_unparseable':
+      throw new ORPCError('BAD_REQUEST', {
+        status: 400,
+        message: `charter_unparseable: ${message}`,
+        data: { reason: code },
+      });
+    case 'charter_conflict':
+    case 'reassign_pending':
+    case 'illegal_transition':
+    case 'missions_disabled':
+    case 'missions_disposed':
+      throw new ORPCError('CONFLICT', {
+        status: 409,
+        message: `${code}: ${message}`,
+        data: { reason: code },
+      });
+    default:
+      throw invalid(code, message, extra);
+  }
+}
+
+export class MissionsService {
+  private readonly env: MissionEnvironment;
+
+  constructor(private readonly opts: MissionsServiceOptions) {
+    this.env =
+      opts.environment ??
+      createMissionEnvironment({
+        personalities: opts.personalities,
+        config: opts.config,
+        secrets: opts.secrets,
+      });
+  }
+
+  private summary(
+    m: Mission,
+    ideasProposed: number,
+  ): Out<typeof MissionsListOutputSchema>['missions'][number] {
+    const level = LEVEL_LABELS[m.level];
+    const mode = MODE_LABELS[m.mode];
+    return {
+      id: m.id,
+      personalityId: m.personalityId,
+      title: m.title,
+      state: m.state,
+      level: m.level,
+      mode: m.mode,
+      levelLabel: level.label,
+      levelMeans: level.means,
+      modeLabel: mode.label,
+      pausedReason: m.pausedReason,
+      stopReason: m.stopReason,
+      updatedAt: m.updatedAt,
+      ideasProposed,
+    };
+  }
+
+  async list(
+    input: z.infer<typeof MissionsListInputSchema>,
+  ): Promise<Out<typeof MissionsListOutputSchema>> {
+    const enabled =
+      (await readMissionsSettings(this.opts.storage, this.opts.dataDir)).enabled === true;
+    const { view } = await this.opts.runtime().open();
+    const rows = view
+      .listMissions()
+      .filter(
+        (m) =>
+          (input.personalityId === undefined || m.personalityId === input.personalityId) &&
+          (input.state === undefined || m.state === input.state),
+      )
+      .map((m) => this.summary(m, view.listBacklog(m.id, 'proposed').length));
+    return MissionsListOutputSchema.parse({ enabled, missions: rows });
+  }
+
+  async get(id: string): Promise<Out<typeof MissionsGetOutputSchema>> {
+    const { view } = await this.opts.runtime().open();
+    const m = view.getMission(id);
+    if (m === null) throw notFound(id);
+    const file = await readMissionCharterFile(this.opts.storage, this.opts.dataDir, m.id);
+    const runsOn = await resolveMissionRuntime(this.env.runtime, {
+      personalityId: m.personalityId,
+      charter: file?.charter ?? null,
+    });
+    const ideas = view.listBacklog(m.id);
+    return MissionsGetOutputSchema.parse({
+      mission: this.summary(m, ideas.filter((i) => i.state === 'proposed').length),
+      charterYaml: file?.yaml ?? null,
+      charter: file?.charter ?? null,
+      charterSha256: m.charterSha256,
+      runsOn,
+      ideas: ideas.map((i) => ({
+        id: i.id,
+        title: i.title,
+        bodyMd: i.bodyMd,
+        kind: i.kind,
+        state: i.state,
+        sourceKind: i.sourceKind,
+        rank: i.rank,
+        versionId: i.versionId,
+      })),
+    });
+  }
+
+  async timeline(
+    input: z.infer<typeof MissionsTimelineInputSchema>,
+  ): Promise<Out<typeof MissionsTimelineOutputSchema>> {
+    const { view } = await this.opts.runtime().open();
+    if (view.getMission(input.id) === null) throw notFound(input.id);
+    const events = view.listEvents(input.id, {
+      ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      ...(input.sinceAt !== undefined ? { sinceAt: input.sinceAt } : {}),
+    });
+    return MissionsTimelineOutputSchema.parse({
+      events: events.map((e) => ({
+        id: e.id,
+        parentId: e.parentId,
+        kind: e.kind,
+        actor: e.actor,
+        at: e.at,
+        refStore: e.refStore,
+        refId: e.refId,
+        redacted: e.redacted,
+        payloadJson: e.payloadJson,
+      })),
+    });
+  }
+
+  private async change(
+    id: string,
+    change: MissionChange,
+  ): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
+    const runtime = this.opts.runtime();
+    const { view } = await runtime.open();
+    if (view.getMission(id) === null) throw notFound(id);
+    let moved: Mission | null;
+    try {
+      moved = await runtime.transition(id, change, WEB_ADMIN_ACTOR);
+    } catch (err) {
+      const coded = missionErrorOf(err);
+      if (coded === null) throw err;
+      return refusal(coded.code, coded.message);
+    }
+    if (moved === null) throw busy();
+    return MissionsStateChangeOutputSchema.parse({
+      mission: {
+        id: moved.id,
+        state: moved.state,
+        pausedReason: moved.pausedReason,
+        stopReason: moved.stopReason,
+      },
+    });
+  }
+
+  pause(id: string, reason?: string): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
+    return this.change(id, {
+      state: 'paused',
+      pausedReason: { code: 'owner_paused', message: reason ?? 'paused from the web' },
+    });
+  }
+
+  resume(id: string): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
+    return this.change(id, { state: 'active' });
+  }
+
+  stop(id: string, reason?: string): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
+    return this.change(id, {
+      state: 'stopped',
+      stopReason: { code: 'owner_stopped', message: reason ?? 'stopped from the web' },
+    });
+  }
+
+  async charterSave(
+    input: z.infer<typeof MissionsCharterSaveInputSchema>,
+  ): Promise<Out<typeof MissionsCharterSaveOutputSchema>> {
+    const parsed = parseCharter(input.yaml);
+    if (!parsed.ok) {
+      const first = parsed.issues[0];
+      return refusal(first?.code ?? 'invalid', first?.message ?? 'charter is invalid');
+    }
+    if (parsed.charter.id !== input.id) {
+      throw invalid(
+        'charter_id_mismatch',
+        `the charter is for "${parsed.charter.id}", not "${input.id}"`,
+      );
+    }
+    const result = await this.opts.runtime().save({
+      yaml: input.yaml,
+      actor: { id: WEB_ADMIN_ACTOR },
+      ...(input.confirm === true ? { confirmReassign: true, confirmLinkElsewhere: true } : {}),
+      ...(input.expectedCharterSha256 !== undefined
+        ? { expectedCharterSha256: input.expectedCharterSha256 }
+        : {}),
+    });
+    if (!result.ok) return refusal(result.code, result.message, { checks: result.checks });
+    const { view } = await this.opts.runtime().open();
+    return MissionsCharterSaveOutputSchema.parse({
+      mission: this.summary(result.mission, view.listBacklog(result.mission.id, 'proposed').length),
+      charterSha256: result.charterSha256,
+      created: result.created,
+    });
+  }
+
+  async settings(): Promise<Out<typeof MissionsSettingsOutputSchema>> {
+    return MissionsSettingsOutputSchema.parse({
+      settings: await readMissionsSettings(this.opts.storage, this.opts.dataDir),
+      levels: ([0, 1, 2, 3, 4] as const).map((level) => ({ level, ...LEVEL_LABELS[level] })),
+      modes: (['standard', 'yolo'] as const).map((mode) => ({ mode, ...MODE_LABELS[mode] })),
+    });
+  }
+
+  async settingsSave(
+    block: z.infer<typeof MissionsSettingsSaveBlockSchema>,
+  ): Promise<Out<typeof MissionsSettingsSaveOutputSchema>> {
+    const raw: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(block)) if (value !== null) raw[key] = value;
+    const saved = await saveMissionsSettings(this.opts.storage, this.opts.dataDir, raw);
+    if (!saved.ok) throw invalid('settings_invalid', saved.error);
+    return MissionsSettingsSaveOutputSchema.parse({ ok: true, settings: saved.settings });
+  }
+
+  async preflight(yaml: string): Promise<Out<typeof MissionsPreflightOutputSchema>> {
+    const result = await runMissionPreflight({
+      storage: this.opts.storage,
+      dataDir: this.opts.dataDir,
+      env: this.env,
+      yaml,
+    });
+    const schema = result.checks.find((c) => c.id === 'schema');
+    if (schema?.status === 'fail' && schema.code === 'charter_unparseable') {
+      return refusal('charter_unparseable', schema.message ?? 'the charter is not valid YAML');
+    }
+    return MissionsPreflightOutputSchema.parse({
+      ok: result.ok,
+      checks: result.checks.map((c) => MissionPreflightCheckSchema.parse(c)),
+    });
+  }
+}

@@ -296,7 +296,7 @@ function validateChange(
  * - Reason text is redacted, then cut on code points, BEFORE it reaches the row or an event
  *   (`secrev3-fixes.test.ts`, SF-5).
  * Limitation: the in-memory fakes used by unit tests roll back by snapshot, not by SQL. That an
- * actor id is genuine is the calling surface's job (`actor.ts`).
+ * actor id is genuine is the calling surface's job; the enforcers are named in `actor.ts`.
  */
 export class MissionStateMachine {
   static {

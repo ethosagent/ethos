@@ -759,6 +759,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     cronTriggers,
     goals: shared.goals,
     initiativeEnablement: shared.initiativeRuntime.enablement,
+    missions: shared.missions,
     memoryBundle: shared.memoryBundle,
     ...(shared.worlds ? { worlds: shared.worlds } : {}),
     ...(shared.desktopViews ? { desktopViews: shared.desktopViews } : {}),

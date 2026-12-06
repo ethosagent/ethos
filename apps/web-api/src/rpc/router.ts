@@ -52,6 +52,7 @@ import { mcpRouter } from './mcp';
 import { memoryRouter } from './memory';
 import { meshRouter } from './mesh';
 import { metaRouter } from './meta';
+import { missionsRouter } from './missions';
 import { modelRegistryRouter } from './model-registry';
 import { modelsRouter } from './models';
 import { namedSecretsRouter } from './named-secrets';
@@ -147,6 +148,7 @@ export const apiRouter = {
   experience: experienceRouter,
   amendments: amendmentsRouter,
   initiatives: initiativesRouter,
+  missions: missionsRouter,
   evolution: evolutionRouter,
   constitution: constitutionRouter,
   channels: channelsRouter,

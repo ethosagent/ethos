@@ -1,0 +1,292 @@
+import { z } from 'zod';
+import { flattenObjectKeys } from './initiatives';
+
+// ---------------------------------------------------------------------------
+// Missions wire contracts (plan/phases/missions.md, Task 1.9).
+//
+// web-contracts must not import extensions/mission-runner, so the shapes are redefined here in Zod,
+// `.strict()` on every INPUT: an unknown key is a 400, and in particular there is no `actor` field
+// anywhere. Who is acting is decided by the server from the session (`web:admin` for the owner
+// cookie, never from the body); `apps/web-api/src/__tests__/routes/missions-rpc.test.ts` pins that
+// a body-supplied actor is refused. Sources of truth these mirror:
+//   state, level, mode  -> packages/types/src/mission.ts
+//   preflight checks    -> extensions/mission-runner/src/preflight.ts (PreflightCheck)
+//   settings            -> packages/types/src/constitution.ts `missions` + CONSTITUTION_MISSIONS_KEYS
+//   charter keys        -> extensions/mission-runner/src/charter.ts MissionCharterSchema
+// Drift of the key lists is pinned by packages/wiring/src/__tests__/mission-contract-drift.test.ts.
+// ---------------------------------------------------------------------------
+
+export const MissionStateSchema = z.enum(['draft', 'active', 'paused', 'stopped', 'ended']);
+export const MissionLevelSchema = z.union([
+  z.literal(0),
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+]);
+export const MissionModeSchema = z.enum(['standard', 'yolo']);
+
+const nonNegative = z.number().finite().nonnegative();
+
+/** One row of the list and the head of the detail. The words are the server's (`LEVEL_LABELS`), so no surface invents its own. */
+export const MissionSummarySchema = z.object({
+  id: z.string(),
+  personalityId: z.string(),
+  title: z.string(),
+  state: MissionStateSchema,
+  level: MissionLevelSchema,
+  mode: MissionModeSchema,
+  /** "Plans only", "Opens pull requests", ... never `L0`. */
+  levelLabel: z.string(),
+  levelMeans: z.string(),
+  /** "Asks you" or "Decides without asking". */
+  modeLabel: z.string(),
+  pausedReason: z.string().nullable(),
+  stopReason: z.string().nullable(),
+  updatedAt: z.string(),
+  /** Ideas waiting for the owner's review. */
+  ideasProposed: z.number().int().nonnegative(),
+});
+export type MissionSummary = z.infer<typeof MissionSummarySchema>;
+
+// -- reads --------------------------------------------------------------------
+
+export const MissionsListInputSchema = z
+  .object({ personalityId: z.string().min(1).optional(), state: MissionStateSchema.optional() })
+  .strict();
+export const MissionsListOutputSchema = z.object({
+  /** `missions.enabled` in the constitution: false is the kill switch ("Missions are off."). */
+  enabled: z.boolean(),
+  missions: z.array(MissionSummarySchema),
+});
+
+export const MissionRunsOnSchema = z.object({
+  model: z
+    .object({
+      model: z.string(),
+      provider: z.string().nullable(),
+      from: z.string(),
+      inherited: z.boolean(),
+    })
+    .nullable(),
+  sandbox: z.object({
+    provider: z.string().nullable(),
+    source: z.enum(['charter', 'machine default', 'none']),
+  }),
+  codingAgent: z.object({ name: z.string(), source: z.enum(['charter', 'machine default']) }),
+  judge: z.object({ alias: z.string(), family: z.string() }).nullable(),
+  /** The whole "Runs on" line, as `ethos missions show` prints it. */
+  line: z.string(),
+});
+
+export const MissionIdeaSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  bodyMd: z.string(),
+  kind: z.enum(['code', 'other']),
+  state: z.enum(['proposed', 'adopted', 'rejected', 'parked', 'in_goal', 'done', 'failed']),
+  sourceKind: z.enum(['brief', 'discovery', 'premortem', 'event', 'owner']),
+  rank: z.number(),
+  versionId: z.string().nullable(),
+});
+
+export const MissionsGetInputSchema = z.object({ id: z.string().min(1) }).strict();
+export const MissionsGetOutputSchema = z.object({
+  mission: MissionSummarySchema,
+  /** The charter file as saved; null when it is missing. */
+  charterYaml: z.string().nullable(),
+  /** The charter parsed (defaults applied) for the editor's controls; null when the file is missing or invalid. */
+  charter: z.record(z.string(), z.unknown()).nullable(),
+  charterSha256: z.string(),
+  runsOn: MissionRunsOnSchema,
+  ideas: z.array(MissionIdeaSchema),
+});
+
+export const MissionsTimelineInputSchema = z
+  .object({
+    id: z.string().min(1),
+    limit: z.number().int().positive().max(500).optional(),
+    sinceAt: z.string().min(1).optional(),
+  })
+  .strict();
+export const MissionTimelineEventSchema = z.object({
+  id: z.string(),
+  /** The event this one follows from; the chain is the lineage. */
+  parentId: z.string().nullable(),
+  kind: z.string(),
+  /** Who did it: `owner:*`, `web:admin`, `cli`, `mission:*`, `reviewer`, `system`. */
+  actor: z.string(),
+  at: z.string(),
+  refStore: z.string().nullable(),
+  refId: z.string().nullable(),
+  redacted: z.boolean(),
+  /** The stored payload as JSON text (already redacted by the audit). */
+  payloadJson: z.string(),
+});
+export const MissionsTimelineOutputSchema = z.object({
+  events: z.array(MissionTimelineEventSchema),
+});
+
+// -- controls -----------------------------------------------------------------
+
+/** What a state change answers: enough for a page to redraw its head. */
+export const MissionStateChangeSchema = z.object({
+  id: z.string(),
+  state: MissionStateSchema,
+  pausedReason: z.string().nullable(),
+  stopReason: z.string().nullable(),
+});
+export const MissionsStateChangeOutputSchema = z.object({ mission: MissionStateChangeSchema });
+
+export const MissionsPauseInputSchema = z
+  .object({ id: z.string().min(1), reason: z.string().min(1).max(500).optional() })
+  .strict();
+export const MissionsResumeInputSchema = z.object({ id: z.string().min(1) }).strict();
+export const MissionsStopInputSchema = z
+  .object({ id: z.string().min(1), reason: z.string().min(1).max(500).optional() })
+  .strict();
+
+export const MissionsCharterSaveInputSchema = z
+  .object({
+    id: z.string().min(1),
+    yaml: z.string().min(1),
+    /** The owner confirms a reassign and taking an initiative another mission holds. */
+    confirm: z.boolean().optional(),
+    /** Refuse with a conflict when the saved file has another SHA-256. */
+    expectedCharterSha256: z.string().min(1).optional(),
+  })
+  .strict();
+export const MissionsCharterSaveOutputSchema = z.object({
+  mission: MissionSummarySchema,
+  charterSha256: z.string(),
+  created: z.boolean(),
+});
+
+// -- preflight ("Check setup") --------------------------------------------------
+
+export const MissionPreflightCheckSchema = z.object({
+  id: z.enum([
+    'schema',
+    'personality',
+    'llm_key',
+    'judge_family',
+    'sandbox_provider',
+    'coding_agent',
+    'local_deploy',
+    'owner_channel',
+  ]),
+  /** `skipped`: this host could not honestly run the check; `message` says why. */
+  status: z.enum(['pass', 'fail', 'warn', 'skipped']),
+  code: z.string().optional(),
+  message: z.string().optional(),
+  fix: z.string().optional(),
+});
+export type MissionPreflightCheck = z.infer<typeof MissionPreflightCheckSchema>;
+export const MissionsPreflightInputSchema = z.object({ charterYaml: z.string().min(1) }).strict();
+/** 200 even when a check fails: `ok` is false then. An unparseable charter is a 400 `charter_unparseable`. */
+export const MissionsPreflightOutputSchema = z.object({
+  ok: z.boolean(),
+  checks: z.array(MissionPreflightCheckSchema),
+});
+
+// -- Settings → Missions (constitution `missions` block) ------------------------
+
+export const MissionsSettingsSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    allowYolo: z.boolean().optional(),
+    maxUsdPerDay: nonNegative.optional(),
+    maxConcurrent: z.number().int().nonnegative().optional(),
+    maxLevel: MissionLevelSchema.optional(),
+  })
+  .strict();
+export type MissionsSettings = z.infer<typeof MissionsSettingsSchema>;
+export const MissionsSettingsOutputSchema = z.object({
+  settings: MissionsSettingsSchema,
+  /** The five levels in the server's words, for the ceiling's choices. */
+  levels: z.array(z.object({ level: MissionLevelSchema, label: z.string(), means: z.string() })),
+  /** Who decides, in the server's words. */
+  modes: z.array(z.object({ mode: MissionModeSchema, label: z.string(), means: z.string() })),
+});
+
+/**
+ * Save body: every key is required, so a partial body cannot silently drop an operator ceiling.
+ * `null` means "no ceiling" (the service removes it before validating).
+ */
+export const MissionsSettingsSaveBlockSchema = z
+  .object({
+    enabled: z.boolean(),
+    allowYolo: z.boolean(),
+    maxUsdPerDay: nonNegative.nullable(),
+    maxConcurrent: z.number().int().nonnegative().nullable(),
+    maxLevel: MissionLevelSchema.nullable(),
+  })
+  .strict();
+export type MissionsSettingsSaveBlock = z.infer<typeof MissionsSettingsSaveBlockSchema>;
+export const MissionsSettingsSaveInputSchema = z
+  .object({ settings: MissionsSettingsSaveBlockSchema })
+  .strict();
+export const MissionsSettingsSaveOutputSchema = z.object({
+  ok: z.literal(true),
+  settings: MissionsSettingsSchema,
+});
+
+// -- Key lists the parity test and the drift test read --------------------------
+
+/** One key per Settings → Missions control (`missions-parity.test.ts`). */
+export const MISSIONS_SETTINGS_FIELD_KEYS: readonly string[] =
+  flattenObjectKeys(MissionsSettingsSchema);
+
+/**
+ * Every control key of `charter.yaml`, dotted: scalars and arrays at the top level, and one level
+ * into each top-level object (`north_star`, `workspace`, `grant`, `cadence`, `self_schedule`,
+ * `stop`, `breaker`, `delivery`); anything deeper (a `grant.deploy` list, `grant.network`) is one
+ * key, edited as a block. The web charter
+ * editor has a control for each (`apps/web/src/features/missions/controls.ts`). Drift against
+ * `MissionCharterSchema`: `mission-contract-drift.test.ts`.
+ */
+export const MISSION_CHARTER_FIELD_KEYS: readonly string[] = [
+  'id',
+  'title',
+  'personality',
+  'outcome',
+  'north_star.metric',
+  'north_star.target',
+  'level',
+  'mode',
+  'workspace.provider',
+  'workspace.coding_agent',
+  'versions',
+  'initiatives',
+  'grant.github',
+  'grant.git',
+  'grant.deploy',
+  'grant.services',
+  'grant.spend',
+  'grant.hardline_allowed',
+  'grant.network',
+  'cadence.report',
+  'cadence.milestone',
+  'cadence.retro',
+  'cadence.timezone',
+  'triggers',
+  'self_schedule.max_pending',
+  'stop.ends_on',
+  'stop.plateau_days',
+  'breaker.failed_deploys_24h',
+  'breaker.reverts_24h',
+  'delivery.owner_channel',
+];
+
+/** The P1 CLI verbs (`apps/ethos/src/commands/missions.ts`); the web has a control for each. */
+export const MISSION_CLI_VERBS: readonly string[] = [
+  'list',
+  'show',
+  'pause',
+  'resume',
+  'stop',
+  'trace',
+  'export',
+  'settings',
+  'preflight',
+];

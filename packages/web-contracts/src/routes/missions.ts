@@ -1,0 +1,41 @@
+import { oc } from '@orpc/contract';
+import {
+  MissionsCharterSaveInputSchema,
+  MissionsCharterSaveOutputSchema,
+  MissionsGetInputSchema,
+  MissionsGetOutputSchema,
+  MissionsListInputSchema,
+  MissionsListOutputSchema,
+  MissionsPauseInputSchema,
+  MissionsPreflightInputSchema,
+  MissionsPreflightOutputSchema,
+  MissionsResumeInputSchema,
+  MissionsSettingsOutputSchema,
+  MissionsSettingsSaveInputSchema,
+  MissionsSettingsSaveOutputSchema,
+  MissionsStateChangeOutputSchema,
+  MissionsStopInputSchema,
+  MissionsTimelineInputSchema,
+  MissionsTimelineOutputSchema,
+} from '../schemas';
+
+// ---------------------------------------------------------------------------
+// Missions (plan missions Task 1.9). Owner cookie + CSRF only: `missions` is not in SCOPE_MAP, so a
+// bearer API key gets 403 (middleware/dual-auth.ts), and every handler also refuses a session that
+// is not the owner's (apps/web-api/src/rpc/missions.ts). Pinned by
+// apps/web-api/src/__tests__/routes/missions-rpc.test.ts.
+// ---------------------------------------------------------------------------
+
+/** @experimental */
+export const missions = {
+  list: oc.input(MissionsListInputSchema).output(MissionsListOutputSchema),
+  get: oc.input(MissionsGetInputSchema).output(MissionsGetOutputSchema),
+  timeline: oc.input(MissionsTimelineInputSchema).output(MissionsTimelineOutputSchema),
+  pause: oc.input(MissionsPauseInputSchema).output(MissionsStateChangeOutputSchema),
+  resume: oc.input(MissionsResumeInputSchema).output(MissionsStateChangeOutputSchema),
+  stop: oc.input(MissionsStopInputSchema).output(MissionsStateChangeOutputSchema),
+  charterSave: oc.input(MissionsCharterSaveInputSchema).output(MissionsCharterSaveOutputSchema),
+  settings: oc.output(MissionsSettingsOutputSchema),
+  settingsSave: oc.input(MissionsSettingsSaveInputSchema).output(MissionsSettingsSaveOutputSchema),
+  preflight: oc.input(MissionsPreflightInputSchema).output(MissionsPreflightOutputSchema),
+};

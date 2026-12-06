@@ -535,6 +535,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // No `| undefined`: definite assignment makes a branch that forgets it a compile error.
   let memoryBundle: import('@ethosagent/wiring').MemoryBundle;
   let initiativeEnablement: BuildServeWebApiOptions['initiativeEnablement'];
+  let missionsRuntime: BuildServeWebApiOptions['missions'];
   // The loop's world runtime services (plan world-model 7.2). Set on the main-loop branch only: a
   // coordinator-mode team loop does not expose them, so `worlds.*` answers NOT_CONFIGURED there.
   let worlds: import('@ethosagent/wiring').CreateAgentLoopResult['worlds'];
@@ -853,6 +854,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     goals = result.goals;
     initiativeEnablement = result.initiativeRuntime.enablement;
     setMissionsHost(result.missions);
+    missionsRuntime = result.missions;
     memoryBundle = result.memoryBundle;
     amendments = result.amendments;
     jobStore = result.jobStore;
@@ -934,6 +936,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     goals = result.goals;
     initiativeEnablement = result.initiativeRuntime.enablement;
     setMissionsHost(result.missions);
+    missionsRuntime = result.missions;
     memoryBundle = result.memoryBundle;
     worlds = result.worlds;
     desktopViews = result.desktopViews;
@@ -1451,6 +1454,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     goals,
     memoryBundle,
     ...(initiativeEnablement ? { initiativeEnablement } : {}),
+    ...(missionsRuntime ? { missions: missionsRuntime } : {}),
     ...(worlds ? { worlds } : {}),
     ...(desktopViews ? { desktopViews } : {}),
     amendments,
@@ -2174,6 +2178,8 @@ export function buildServeWebApi(opts: BuildServeWebApiOptions): ReturnType<type
     memoryBundle,
     // A settings save reloads the loop's initiative enablement, so a toggle applies at once.
     ...(initiativeEnablement ? { initiativeEnablement } : {}),
+    // The loop's missions runtime, borrowed: a web write takes the same `missions.write.lock`.
+    ...(opts.missions ? { missions: opts.missions } : {}),
     // The loop's ONE world runtime, borrowed (never a second); absent unless `world.enabled`.
     ...(worlds ? { worlds } : {}),
     // The loop's desktop manager, borrowed (plan 08 D18): the live view and `desktop.*` ask the one

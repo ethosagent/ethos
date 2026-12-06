@@ -26,6 +26,7 @@ export * from './schema/learning';
 export * from './schema/mcp';
 export * from './schema/mcp-export';
 export * from './schema/memory';
+export * from './schema/missions';
 export * from './schema/onboarding';
 export * from './schema/outbox';
 export * from './schema/personalities';

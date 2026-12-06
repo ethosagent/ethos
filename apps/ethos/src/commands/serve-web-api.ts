@@ -88,6 +88,8 @@ export interface BuildServeWebApiOptions {
   amendments: import('@ethosagent/web-api').AmendmentReader;
   /** The loop's `initiativeEnablement`: a settings save reloads it so a toggle applies at once. */
   initiativeEnablement?: Pick<import('@ethosagent/wiring').InitiativeEnablement, 'reload'>;
+  /** The loop's missions runtime, so web state changes and saves share its write lock and ledger. */
+  missions?: import('@ethosagent/wiring').MissionsRuntime;
   jobStore: import('@ethosagent/types').JobStore | undefined;
   jobRunners: import('@ethosagent/types').JobRunnerRegistry | undefined;
   jobControl: import('@ethosagent/wiring').CreateAgentLoopResult['jobControl'] | undefined;

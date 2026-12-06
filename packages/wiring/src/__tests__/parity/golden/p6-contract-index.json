@@ -292,6 +292,18 @@
   "meta": [
     "meta.capabilities"
   ],
+  "missions": [
+    "missions.charterSave",
+    "missions.get",
+    "missions.list",
+    "missions.pause",
+    "missions.preflight",
+    "missions.resume",
+    "missions.settings",
+    "missions.settingsSave",
+    "missions.stop",
+    "missions.timeline"
+  ],
   "modelRegistry": [
     "modelRegistry.addProvider",
     "modelRegistry.importChain",

@@ -1,0 +1,209 @@
+import {
+  MISSION_CHARTER_FIELD_KEYS,
+  MISSION_CLI_VERBS,
+  MISSIONS_SETTINGS_FIELD_KEYS,
+} from '@ethosagent/web-contracts';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { App as AntApp } from 'antd';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import { CharterEditor } from '../../components/missions/CharterEditor';
+import { missionsKeys } from '../../features/missions/api/keys';
+import { NEW_CHARTER_DRAFT } from '../../features/missions/charter-form';
+import { CHARTER_CONTROLS, VERB_CONTROLS } from '../../features/missions/controls';
+import { MissionDetail } from '../MissionDetail';
+import { Missions } from '../Missions';
+import { MISSIONS_SETTINGS_ENTRIES } from '../settings/lib/settings-index-missions';
+import { MissionsSection } from '../settings/panes/automation-missions';
+
+// The parity rule (plan missions Task 1.9): every charter key, every constitution `missions` key and
+// every CLI verb has a control on the web. Static markup, like `initiatives-section.test.ts`.
+
+const LEVELS = [
+  { level: 0, label: 'Plans only', means: 'Nothing is shipped.' },
+  { level: 1, label: 'Opens pull requests', means: 'You merge.' },
+];
+const MODES = [
+  { mode: 'standard', label: 'Asks you', means: 'It asks before it acts.' },
+  { mode: 'yolo', label: 'Decides without asking', means: 'It acts on its own.' },
+];
+const SUMMARY = {
+  id: 'm1',
+  personalityId: 'pm',
+  title: 'Grow signups',
+  state: 'active',
+  level: 0,
+  mode: 'standard',
+  levelLabel: 'Plans only',
+  levelMeans: 'Nothing is shipped.',
+  modeLabel: 'Asks you',
+  pausedReason: null,
+  stopReason: null,
+  updatedAt: '2026-12-06T00:00:00.000Z',
+  ideasProposed: 2,
+};
+const RUNS_ON_LINE =
+  'Model: claude-opus-4 (from PM) · Sandbox: none · Coding agent: claude · Judge: none — rubric items go to you';
+
+function seeded(): QueryClient {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc.setQueryData(missionsKeys.list(), { enabled: true, missions: [SUMMARY] });
+  qc.setQueryData(missionsKeys.settings(), {
+    settings: { enabled: true, maxLevel: 1 },
+    levels: LEVELS,
+    modes: MODES,
+  });
+  qc.setQueryData(missionsKeys.detail('m1'), {
+    mission: SUMMARY,
+    charterYaml: '{}',
+    charter: { id: 'm1' },
+    charterSha256: 'abc',
+    runsOn: {
+      model: null,
+      sandbox: { provider: null, source: 'none' },
+      codingAgent: { name: 'claude', source: 'machine default' },
+      judge: null,
+      line: RUNS_ON_LINE,
+    },
+    ideas: [
+      {
+        id: 'i1',
+        title: 'Shorter signup form',
+        bodyMd: '',
+        kind: 'code',
+        state: 'proposed',
+        sourceKind: 'brief',
+        rank: 1,
+        versionId: null,
+      },
+    ],
+  });
+  qc.setQueryData(missionsKeys.timeline('m1'), { events: [] });
+  return qc;
+}
+
+function render(qc: QueryClient, node: ReturnType<typeof createElement>): string {
+  return renderToStaticMarkup(
+    createElement(QueryClientProvider, { client: qc }, createElement(AntApp, null, node)),
+  );
+}
+
+const missionsPage = (qc = seeded()) =>
+  render(qc, createElement(MemoryRouter, null, createElement(Missions)));
+const detailPage = (qc = seeded()) =>
+  render(
+    qc,
+    createElement(
+      MemoryRouter,
+      { initialEntries: ['/missions/m1'] },
+      createElement(
+        Routes,
+        null,
+        createElement(Route, { path: '/missions/:id', element: createElement(MissionDetail) }),
+      ),
+    ),
+  );
+/** The same mission, paused: the page offers Resume instead of Pause. */
+function pausedDetailPage(): string {
+  const qc = seeded();
+  const detail = qc.getQueryData<{ mission: typeof SUMMARY }>(missionsKeys.detail('m1'));
+  qc.setQueryData(missionsKeys.detail('m1'), {
+    ...detail,
+    mission: { ...SUMMARY, state: 'paused', pausedReason: 'holiday' },
+  });
+  return detailPage(qc);
+}
+const editor = () =>
+  render(
+    seeded(),
+    createElement(CharterEditor, {
+      initial: NEW_CHARTER_DRAFT,
+      choices: { levels: LEVELS, modes: MODES },
+    }),
+  );
+const settingsPane = () => render(seeded(), createElement(MissionsSection));
+
+describe('missions parity: charter keys', () => {
+  it('the control table is exactly the contract key list', () => {
+    expect(CHARTER_CONTROLS.map((c) => c.key).sort()).toEqual(
+      [...MISSION_CHARTER_FIELD_KEYS].sort(),
+    );
+  });
+
+  it('the editor renders a control for every charter key', () => {
+    const html = editor();
+    for (const key of MISSION_CHARTER_FIELD_KEYS) {
+      expect(html, `no control for charter key ${key}`).toContain(`data-mission-key="${key}"`);
+    }
+  });
+});
+
+describe('missions parity: constitution missions keys', () => {
+  it('Settings renders a control for every key, and the index has one row per key', () => {
+    const html = settingsPane();
+    expect(html).toContain('id="missions"');
+    for (const key of MISSIONS_SETTINGS_FIELD_KEYS) {
+      expect(html, `no Settings control for missions key ${key}`).toContain(
+        `data-mission-settings-key="${key}"`,
+      );
+    }
+    expect(MISSIONS_SETTINGS_ENTRIES.map((e) => e.key?.split('.').pop()).sort()).toEqual(
+      [...MISSIONS_SETTINGS_FIELD_KEYS].sort(),
+    );
+  });
+});
+
+describe('missions parity: CLI verbs', () => {
+  it('the verb table is exactly the CLI verbs', () => {
+    expect(Object.keys(VERB_CONTROLS).sort()).toEqual([...MISSION_CLI_VERBS].sort());
+  });
+
+  it('every verb has a rendered control', () => {
+    const html = [missionsPage(), detailPage(), pausedDetailPage(), editor(), settingsPane()].join(
+      '\n',
+    );
+    for (const verb of MISSION_CLI_VERBS) {
+      expect(html, `no web control for verb ${verb}`).toContain(`data-mission-verb="${verb}"`);
+    }
+  });
+
+  it('pause shows for an active mission and resume for a paused one', () => {
+    const active = detailPage();
+    expect(active).toContain('data-mission-verb="pause"');
+    expect(active).not.toContain('data-mission-verb="resume"');
+    const paused = pausedDetailPage();
+    expect(paused).toContain('data-mission-verb="resume"');
+    expect(paused).not.toContain('data-mission-verb="pause"');
+    expect(paused).toContain('Paused: holiday');
+  });
+});
+
+describe('missions pages', () => {
+  it('the list is rows with the server words, never L0', () => {
+    const html = missionsPage();
+    expect(html).toContain('data-mission-id="m1"');
+    expect(html).toContain('Plans only');
+    expect(html).toContain('2 ideas waiting for you');
+    expect(html).not.toMatch(/\bL[0-4]\b/);
+    expect(html).not.toContain('data-mission-off');
+  });
+
+  it('says Missions are off when the kill switch is off', () => {
+    const qc = seeded();
+    qc.setQueryData(missionsKeys.list(), { enabled: false, missions: [] });
+    const html = missionsPage(qc);
+    expect(html).toContain('Missions are off.');
+    expect(html).toContain('No missions yet.');
+  });
+
+  it('the detail shows the Runs on line, the ideas tab and the three tabs', () => {
+    const html = detailPage();
+    expect(html).toContain(`Runs on: ${RUNS_ON_LINE}`);
+    expect(html).toContain('data-idea-id="i1"');
+    for (const tab of ['ideas', 'timeline', 'charter']) {
+      expect(html).toContain(`data-mission-tab="${tab}"`);
+    }
+  });
+});

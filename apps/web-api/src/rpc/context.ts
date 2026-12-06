@@ -36,6 +36,7 @@ import type { LearningService } from '../services/learning.service';
 import type { McpService } from '../services/mcp.service';
 import type { MemoryService } from '../services/memory.service';
 import type { MeshService } from '../services/mesh.service';
+import type { MissionsService } from '../services/missions.service';
 import type { ModelRegistryService } from '../services/model-registry.service';
 import type { NamedSecretsService } from '../services/named-secrets.service';
 import type { ObservedChatsService } from '../services/observed-chats.service';
@@ -95,6 +96,8 @@ export interface RpcContext {
   roomPolicies: RoomPolicyService;
   /** Initiative engine: settings.yaml, the constitution block, ledger reads and decisions. */
   initiatives: InitiativesService;
+  /** Missions: ledger reads, state changes, charter save, settings, setup check. Owner cookie only. */
+  missions: MissionsService;
   /** Harness evolution (plan 05 F2): the tree, metrics, send and restore. */
   evolution: EvolutionService;
   lab: LabService;

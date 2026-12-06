@@ -1,0 +1,143 @@
+import { useState } from 'react';
+import { useCharterSave, usePreflight } from '../../features/missions/api/mutations';
+import { buildCharterYaml, type CharterDraft } from '../../features/missions/charter-form';
+import { CHARTER_CONTROLS, type CharterControl } from '../../features/missions/controls';
+import { PreflightRows } from './PreflightRows';
+
+export interface CharterChoices {
+  levels: Array<{ level: number; label: string; means: string }>;
+  modes: Array<{ mode: string; label: string; means: string }>;
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : 'Something went wrong.';
+}
+
+function Field(props: {
+  control: CharterControl;
+  value: string;
+  locked: boolean;
+  choices: CharterChoices;
+  onChange: (value: string) => void;
+}) {
+  const { control, value, locked, choices, onChange } = props;
+  const common = {
+    'aria-label': control.label,
+    disabled: locked,
+    value,
+    onChange: (e: { target: { value: string } }) => onChange(e.target.value),
+  };
+  if (control.kind === 'level') {
+    return (
+      <select {...common}>
+        {choices.levels.map((l) => (
+          <option key={l.level} value={String(l.level)}>
+            {l.label}. {l.means}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  if (control.kind === 'mode') {
+    return (
+      <select {...common}>
+        {choices.modes.map((m) => (
+          <option key={m.mode} value={m.mode}>
+            {m.label}. {m.means}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  if (control.kind === 'json') return <textarea rows={2} spellCheck={false} {...common} />;
+  return <input type={control.kind === 'number' ? 'number' : 'text'} {...common} />;
+}
+
+/**
+ * The charter as controls, one per key (`MISSION_CHARTER_FIELD_KEYS`). "Check setup" runs the same
+ * checks as `ethos missions preflight` and saves nothing; "Save charter" is `missions.charterSave`.
+ * `lockedId` pins the id of an existing mission (a charter cannot be renamed).
+ */
+export function CharterEditor(props: {
+  initial: CharterDraft;
+  choices: CharterChoices;
+  lockedId?: string;
+}) {
+  const [draft, setDraft] = useState<CharterDraft>(props.initial);
+  const [formError, setFormError] = useState<string | null>(null);
+  const check = usePreflight();
+  const save = useCharterSave();
+
+  const built = () => {
+    const out = buildCharterYaml(draft);
+    setFormError(out.ok ? null : out.error);
+    return out.ok ? out.yaml : null;
+  };
+  const onCheck = () => {
+    const yaml = built();
+    if (yaml !== null) check.mutate(yaml);
+  };
+  const onSave = () => {
+    const yaml = built();
+    if (yaml === null) return;
+    const id = (props.lockedId ?? draft.id ?? '').trim();
+    save.mutate({ id, yaml });
+  };
+
+  return (
+    <div className="mission-editor" data-testid="charter-editor">
+      {CHARTER_CONTROLS.map((control) => (
+        <div key={control.key} className="mission-field" data-mission-key={control.key}>
+          <span className="mission-field-label">{control.label}</span>
+          <Field
+            control={control}
+            value={draft[control.key] ?? ''}
+            locked={control.key === 'id' && props.lockedId !== undefined}
+            choices={props.choices}
+            onChange={(value) => setDraft({ ...draft, [control.key]: value })}
+          />
+          <span className="mission-muted">{control.help}</span>
+        </div>
+      ))}
+      {formError ? (
+        <div role="alert" className="mission-error">
+          {formError}
+        </div>
+      ) : null}
+      <div className="mission-actions">
+        <button
+          type="button"
+          data-mission-verb="preflight"
+          disabled={check.isPending}
+          onClick={onCheck}
+        >
+          Check setup
+        </button>
+        <button
+          type="button"
+          data-mission-action="save-charter"
+          disabled={save.isPending}
+          onClick={onSave}
+        >
+          Save charter
+        </button>
+      </div>
+      {check.error ? (
+        <div role="alert" className="mission-error">
+          {errorText(check.error)}
+        </div>
+      ) : null}
+      {check.data ? <PreflightRows checks={check.data.checks} ok={check.data.ok} /> : null}
+      {save.error ? (
+        <div role="alert" className="mission-error">
+          {errorText(save.error)}
+        </div>
+      ) : null}
+      {save.data ? (
+        <div className="mission-muted" data-mission-saved={save.data.mission.id}>
+          Saved {save.data.mission.title}.
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -23,6 +23,7 @@ import { KEY_CATEGORIES } from './keys-categories';
 import { EVOLUTION_AND_EVAL_SUITE_ENTRIES } from './settings-index-eval-suite';
 import { EXECUTION_EXTRA_ENTRIES } from './settings-index-execution';
 import { INITIATIVES_SETTINGS_ENTRIES } from './settings-index-initiatives';
+import { MISSIONS_SETTINGS_ENTRIES } from './settings-index-missions';
 
 /** Which Save writes this control: the page's Save bar, or the control itself. */
 export type SettingSaves = 'page' | 'self';
@@ -858,6 +859,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
     },
   ]),
   ...INITIATIVES_SETTINGS_ENTRIES,
+  ...MISSIONS_SETTINGS_ENTRIES,
   ...EVOLUTION_AND_EVAL_SUITE_ENTRIES,
   ...group('jobs', 'limits', [
     {
