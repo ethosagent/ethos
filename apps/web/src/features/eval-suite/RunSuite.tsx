@@ -9,7 +9,7 @@ import { Button, InputNumber, Modal, Progress, Radio, Select, Tag, Typography } 
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { rpc } from '../../rpc';
-import { pct, usd } from './format';
+import { gradingText, pct, usd } from './format';
 
 // Lab → Eval → Suites: start, watch and cancel a suite run (plan 02 G1, T9b,
 // U25), the web's `ethos eval suite run`. The run executes in the web-api
@@ -294,6 +294,9 @@ export function RunPanel({ runId, onDismiss }: { runId: string; onDismiss: () =>
       <div className="eval-suite-mono">
         {p.completedAttempts}/{p.plannedAttempts} attempts · {usd(p.spentUsd)} of{' '}
         {usd(p.spec.budgetUsd)}
+        {p.state === 'running' && gradingText(p.gradingAttempts) !== null
+          ? ` · ${gradingText(p.gradingAttempts)}`
+          : ''}
       </div>
       {p.error !== null ? (
         <Typography.Text type="danger">

@@ -174,6 +174,28 @@ describe('swebenchBatchGrader', () => {
     expect(existsSync(gradingDir)).toBe(false);
   });
 
+  it('reports the batch size when grading starts', async () => {
+    const f = fakeSandbox(reportFor);
+    const sizes: number[] = [];
+    const g = swebenchBatchGrader({
+      sandbox: f.sandbox,
+      containers: fakeContainers().containers,
+      storage: new FsStorage(),
+      runDir,
+      runId: RUN_ID,
+      model: MODEL,
+      graderWorkers: 2,
+      harnessImage: HARNESS,
+      harnessDatasetPath: datasetPath,
+      onGrading: (n) => sizes.push(n),
+    });
+    await g.grade(
+      [item('proj__proj-1', 'a1', 'P1'), item('proj__proj-2', 'a2', 'P2')],
+      new AbortController().signal,
+    );
+    expect(sizes).toEqual([2]);
+  });
+
   it('reads the report from <model with / → __>.<runId>.json', async () => {
     const f = fakeSandbox(() => ({
       name: `org/model-x.${RUN_ID}.json`.replace('/', '-'),

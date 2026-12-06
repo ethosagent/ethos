@@ -1,7 +1,7 @@
 import { readConfig } from '@ethosagent/config';
 import { ConsoleLogger } from '@ethosagent/logger';
 import type { SecretsResolver, Storage } from '@ethosagent/types';
-import { evalDockerAvailable, runEvalSuite } from '@ethosagent/wiring';
+import { evalDockerAvailable, importPublicSuite, runEvalSuite } from '@ethosagent/wiring';
 import { EvalSuiteService } from './eval-suite.service';
 
 /**
@@ -22,6 +22,7 @@ export function createEvalSuiteService(input: {
     run: {
       loadConfig: () => readConfig(input.storage, input.secrets, { dir: input.dataDir }),
       runEvalSuite: (config, spec, deps) => runEvalSuite(config, spec, deps),
+      importPublicSuite: (config, suiteId, options) => importPublicSuite(config, suiteId, options),
       dockerAvailable: evalDockerAvailable,
       ethosVersion: input.ethosVersion ?? 'dev',
       onError: (err) =>

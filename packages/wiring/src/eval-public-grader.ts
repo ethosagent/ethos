@@ -48,6 +48,8 @@ export interface SwebenchBatchGraderInput {
   harnessDatasetPath: string;
   /** Default: `SWEBENCH_HARNESS_IMAGE`. */
   harnessImage?: string;
+  /** Called with the batch size when a `grade` call starts, so a host can show "grading N attempts". */
+  onGrading?: (attempts: number) => void;
   onError?: (e: unknown) => void;
 }
 
@@ -176,6 +178,7 @@ export function swebenchBatchGrader(input: SwebenchBatchGraderInput): BatchGrade
     async grade(items, signal) {
       // Defence in depth: the pre-flight refused a placeholder already.
       assertHarnessImagePublished(image);
+      input.onGrading?.(items.length);
       const base = gradeCalls === 0 ? input.runId : `${input.runId}-r${gradeCalls}`;
       gradeCalls += 1;
       const out = new Map<string, CheckerResult>();

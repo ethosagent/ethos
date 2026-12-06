@@ -3,6 +3,8 @@ import { contract } from '../router';
 import {
   EvalSuiteCompareOutputSchema,
   EvalSuiteGetRunOutputSchema,
+  EvalSuiteImportInputSchema,
+  EvalSuiteImportOutputSchema,
   EvalSuiteListOutputSchema,
   EvalSuiteProgressOutputSchema,
   EvalSuiteRunStateOutputSchema,
@@ -33,6 +35,8 @@ describe('evalSuite contract', () => {
       'cancel',
       'compare',
       'getRun',
+      'importPublic',
+      'importState',
       'list',
       'progress',
       'runState',
@@ -203,6 +207,7 @@ describe('evalSuite.runState and progress', () => {
       sample: null,
     },
     plannedAttempts: 10,
+    gradingAttempts: null,
     completedAttempts: 4,
     spentUsd: 0.8,
     startedAt: 1,
@@ -257,5 +262,36 @@ describe('evalSuite.runState and progress', () => {
     expect(
       EvalSuiteProgressOutputSchema.safeParse({ progress: { ...progress, state: 'done' } }).success,
     ).toBe(false);
+  });
+});
+
+describe('evalSuite.importPublic / importState (plan 02b S6)', () => {
+  it('input: a public suite id and an optional integer limit of 1 or more', () => {
+    expect(EvalSuiteImportInputSchema.safeParse({ suiteId: 'swebench-verified' }).success).toBe(
+      true,
+    );
+    expect(
+      EvalSuiteImportInputSchema.safeParse({ suiteId: 'swebench-verified', limit: 5 }).success,
+    ).toBe(true);
+    for (const bad of [
+      { suiteId: 'engineer' },
+      { suiteId: 'swebench-verified', limit: 0 },
+      { suiteId: 'swebench-verified', limit: 1.5 },
+      { suiteId: 'swebench-verified', extra: 1 },
+    ]) {
+      expect(EvalSuiteImportInputSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it('output: idle, running, done and failed states', () => {
+    for (const state of [
+      { state: 'idle' },
+      { state: 'running', suiteId: 'swebench-verified', limit: 3, startedAt: 1 },
+      { state: 'done', suiteId: 'swebench-verified', imported: 3, rows: 500, finishedAt: 2 },
+      { state: 'failed', suiteId: 'swebench-verified', error: 'not published yet' },
+    ]) {
+      expect(EvalSuiteImportOutputSchema.safeParse({ state }).success).toBe(true);
+    }
+    expect(EvalSuiteImportOutputSchema.safeParse({ state: { state: 'busy' } }).success).toBe(false);
   });
 });

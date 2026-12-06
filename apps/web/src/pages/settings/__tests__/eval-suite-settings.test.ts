@@ -35,6 +35,8 @@ const KEYS = [
   'public.swebenchVerified.budgetUsd',
   'public.swebenchVerified.registry',
   'public.swebenchVerified.graderWorkers',
+  'public.swebenchVerified.allowDockerSocket',
+  'public.swebenchVerified.sample',
   // `evalSuite.alert.origin` is three fields: platform, chat id, optional bot key.
   'alert.origin.platform',
   'alert.origin.chatId',
@@ -126,11 +128,54 @@ describe('the section renders the builder defaults when the block is absent', ()
 
   it('keeps the SWE-bench controls in a collapsed group, with the note', () => {
     expect(out).toContain('Public suites');
-    expect(out).toContain('Saved to config.yaml; not scheduled yet (SWE-bench follow-up).');
+    expect(out).toContain('Runs monthly when enabled.');
+    expect(out).not.toContain('not scheduled yet');
     // Rendered (so search and the patch see them) but collapsed.
     expect(out).toContain('ant-collapse-item');
     expect(out).not.toContain('ant-collapse-item-active');
     expect(out).toContain('evalSuite.public.swebenchVerified.registry');
+  });
+});
+
+describe('the SWE-bench controls (plan 02b S6)', () => {
+  const out = html();
+
+  it('has the Docker socket switch with the root-equivalent danger help', () => {
+    expect(out).toContain(
+      'Mounts the Docker socket into the SWE-bench grader; this is root-equivalent on this machine.',
+    );
+    expect(out).toContain('evalSuite.public.swebenchVerified.allowDockerSocket');
+  });
+
+  it('has a sample input where 0 means every imported instance', () => {
+    expect(out).toContain('evalSuite.public.swebenchVerified.sample');
+    expect(out).toContain('0 = every imported instance');
+    expect(paneSource).toMatch(/'sample'\]\}[\s\S]*?min=\{0\}/);
+  });
+
+  it('keeps public suite ids out of the suites checklist (D5)', () => {
+    const config = configGetFixture().evalSuite;
+    const withPublic = html({
+      ...config,
+      suites: [...config.suites, 'swebench-verified'],
+      suiteOptions: [...config.suiteOptions, 'swebench-verified'],
+    });
+    expect(withPublic).not.toContain('value="swebench-verified"');
+    for (const id of config.suiteOptions) expect(withPublic).toContain(`value="${id}"`);
+  });
+
+  it('saves both keys in the patch, and null clears sample', () => {
+    const v = evalSuiteFormValues(configGetFixture().evalSuite);
+    v.public.swebenchVerified.allowDockerSocket = true;
+    v.public.swebenchVerified.sample = 0;
+    const built = buildEvalSuitePatch(v);
+    expect(built.ok && built.patch.public?.swebenchVerified).toMatchObject({
+      allowDockerSocket: true,
+      sample: 0,
+    });
+    v.public.swebenchVerified.sample = null;
+    const cleared = buildEvalSuitePatch(v);
+    expect(cleared.ok && cleared.patch.public?.swebenchVerified?.sample).toBeNull();
   });
 });
 

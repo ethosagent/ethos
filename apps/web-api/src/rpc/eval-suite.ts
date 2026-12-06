@@ -54,6 +54,12 @@ export const evalSuiteRouter = {
 
   start: os.evalSuite.start.handler(({ input, context }) => context.evalSuite.start(input)),
 
+  importPublic: os.evalSuite.importPublic.handler(({ input, context }) =>
+    context.evalSuite.importPublic(input),
+  ),
+
+  importState: os.evalSuite.importState.handler(({ context }) => context.evalSuite.importState()),
+
   progress: os.evalSuite.progress.handler(({ input, context }) =>
     context.evalSuite.progress({ runId: input.runId }),
   ),

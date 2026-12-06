@@ -94,6 +94,9 @@ function service(run: Partial<EvalSuiteRunDeps> & Pick<EvalSuiteRunDeps, 'runEva
     listSuites: async () => [],
     run: {
       loadConfig: async () => config,
+      importPublicSuite: async () => {
+        throw new Error('unused');
+      },
       dockerAvailable: async () => true,
       ethosVersion: '9.9.9',
       ...run,

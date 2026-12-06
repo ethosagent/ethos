@@ -36,3 +36,12 @@ export function runTimeLabel(ms: number): string {
 export function usd(x: number): string {
   return `$${x.toFixed(2)}`;
 }
+
+/**
+ * A public suite's attempts are graded in one batch after the agent pool is done (plan 02b D7), so
+ * `completed` stalls below `planned` until it ends. `gradingAttempts` is wiring's `onGrading`.
+ */
+export function gradingText(gradingAttempts: number | null): string | null {
+  if (gradingAttempts === null) return null;
+  return `grading ${gradingAttempts} attempt${gradingAttempts === 1 ? '' : 's'}`;
+}

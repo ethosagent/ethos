@@ -41,6 +41,8 @@ export const EVAL_SUITE_SETTINGS_ENTRIES: readonly SettingEntry[] = [
   row('public.swebenchVerified.budgetUsd', 'SWE-bench budget', true),
   row('public.swebenchVerified.registry', 'SWE-bench image registry', true),
   row('public.swebenchVerified.graderWorkers', 'SWE-bench grader workers', true),
+  row('public.swebenchVerified.allowDockerSocket', 'SWE-bench Docker socket access', true),
+  row('public.swebenchVerified.sample', 'SWE-bench instances per run', true),
 ];
 
 /** The Evolution rows then the eval-suite rows: the one spread `SETTINGS_INDEX` carries for both. */

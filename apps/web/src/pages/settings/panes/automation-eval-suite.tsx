@@ -8,10 +8,10 @@
 // operator has configured (plus None), that platform's bots, and a chat id. None clears the whole
 // destination (`buildEvalSuitePatch` sends `origin: null`).
 //
-// The SWE-bench controls (decision U21) are real and saved, but nothing schedules that run yet, so
-// they sit in a collapsed group that says so. `forceRender` keeps them mounted while collapsed:
+// The SWE-bench controls (decision U21, plan 02b S6) sit in a collapsed group. `forceRender` keeps them mounted while collapsed:
 // settings search can still land on a row, and the page Save reads their values like any other.
 
+import { EvalPublicSuiteIdSchema } from '@ethosagent/web-contracts';
 import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
@@ -31,6 +31,8 @@ import { SectionHeading } from '../components/section-heading';
 import { SettingRow } from '../components/setting-row';
 import { BOT_PLATFORMS, botOptions, originErrors, platformOptions } from '../lib/eval-origin';
 
+/** Public suites have their own schedule and budget, so the nightly/weekly checklist never offers them (plan 02b D5). */
+const PUBLIC_IDS: readonly string[] = EvalPublicSuiteIdSchema.options;
 const MONO = { fontFamily: 'Geist Mono, monospace' } as const;
 const WIDE = { width: '100%' } as const;
 const NONE = { marginBottom: 0 } as const;
@@ -135,7 +137,7 @@ function PublicSuiteRows() {
   return (
     <>
       <Typography.Paragraph type="secondary" style={{ marginTop: 0, fontSize: 13 }}>
-        Saved to config.yaml; not scheduled yet (SWE-bench follow-up).
+        Runs monthly when enabled. Import the dataset first in Lab → Eval → Suites.
       </Typography.Paragraph>
       <SettingRow
         label="SWE-bench Verified"
@@ -191,6 +193,30 @@ function PublicSuiteRows() {
           <InputNumber min={1} precision={0} style={WIDE} />
         </Form.Item>
       </SettingRow>
+      <SettingRow
+        label="SWE-bench Docker socket access"
+        formName="evalSuite.public.swebenchVerified.allowDockerSocket"
+        advanced
+        help="Mounts the Docker socket into the SWE-bench grader; this is root-equivalent on this machine."
+      >
+        <Form.Item
+          name={['evalSuite', 'public', 'swebenchVerified', 'allowDockerSocket']}
+          valuePropName="checked"
+          style={NONE}
+        >
+          <Switch />
+        </Form.Item>
+      </SettingRow>
+      <SettingRow
+        label="SWE-bench instances per run"
+        formName="evalSuite.public.swebenchVerified.sample"
+        advanced
+        help="Instances drawn per run, with a fixed seed so months compare. 0 = every imported instance."
+      >
+        <Form.Item name={['evalSuite', 'public', 'swebenchVerified', 'sample']} style={NONE}>
+          <InputNumber min={0} precision={0} style={WIDE} />
+        </Form.Item>
+      </SettingRow>
     </>
   );
 }
@@ -225,7 +251,7 @@ export function EvalSuiteSection({
         help="Which suites the scheduled runs cover. Pick at least one."
       >
         <Form.Item name={['evalSuite', 'suites']} style={NONE}>
-          <Checkbox.Group options={[...suiteOptions]} />
+          <Checkbox.Group options={suiteOptions.filter((id) => !PUBLIC_IDS.includes(id))} />
         </Form.Item>
       </SettingRow>
       <SettingRow

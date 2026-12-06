@@ -213,6 +213,8 @@ export const SETTING_APPLIES: Readonly<Record<string, SettingApplies>> = {
   'evalSuite.public.swebenchVerified.budgetUsd': 'gateway-restart',
   'evalSuite.public.swebenchVerified.registry': 'gateway-restart',
   'evalSuite.public.swebenchVerified.graderWorkers': 'gateway-restart',
+  'evalSuite.public.swebenchVerified.allowDockerSocket': 'gateway-restart',
+  'evalSuite.public.swebenchVerified.sample': 'gateway-restart',
   'evalSuite.alert.origin.platform': 'gateway-restart',
   'evalSuite.alert.origin.chatId': 'gateway-restart',
   'evalSuite.alert.origin.botKey': 'gateway-restart',

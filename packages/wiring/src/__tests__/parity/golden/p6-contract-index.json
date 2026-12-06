@@ -153,6 +153,8 @@
     "evalSuite.cancel",
     "evalSuite.compare",
     "evalSuite.getRun",
+    "evalSuite.importPublic",
+    "evalSuite.importState",
     "evalSuite.list",
     "evalSuite.progress",
     "evalSuite.runState",

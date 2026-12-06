@@ -379,6 +379,12 @@ export const EvalSuiteProgressSchema = z.object({
   }),
   plannedAttempts: z.number().int(),
   completedAttempts: z.number().int(),
+  /**
+   * The size of the public-suite grading batch once the pool is done (plan 02b D7: graded attempts
+   * are recorded in one burst, so `completedAttempts` stalls until then); null before that and for
+   * runs with no public suite. Set from wiring's `onGrading`.
+   */
+  gradingAttempts: z.number().int().nullable(),
   /** Agent plus grader cost so far (D15), USD. */
   spentUsd: z.number(),
   startedAt: z.number(),
@@ -422,3 +428,39 @@ export const EvalSuiteRunStateOutputSchema = z.object({
   active: EvalSuiteProgressSchema.nullable(),
 });
 export type EvalSuiteRunState = z.infer<typeof EvalSuiteRunStateOutputSchema>;
+
+// ---------------------------------------------------------------------------
+// `evalSuite.{importPublic,importState}` (plan 02b S6): `ethos eval import <suite>` from the web.
+// The import runs in the web-api process, one at a time, and its state is in memory (a restart
+// loses it; the cache on disk stays authoritative through `list`). A failure carries the
+// EthosError message, never a stack.
+// ---------------------------------------------------------------------------
+
+/** The public suite ids `importPublicSuite` knows (wiring's `PUBLIC_DATASETS`, pinned by eval-suite-import.service.test.ts). */
+export const EvalPublicSuiteIdSchema = z.enum(['swebench-verified']);
+
+export const EvalSuiteImportInputSchema = z
+  .object({
+    suiteId: EvalPublicSuiteIdSchema,
+    /** Keep the first N dataset rows; absent = all. */
+    limit: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+  })
+  .strict();
+export type EvalSuiteImportInput = z.infer<typeof EvalSuiteImportInputSchema>;
+
+export const EvalSuiteImportStateSchema = z.object({
+  state: z.enum(['idle', 'running', 'done', 'failed']),
+  suiteId: EvalPublicSuiteIdSchema.optional(),
+  limit: z.number().int().optional(),
+  /** Rows written (`done`). */
+  imported: z.number().int().optional(),
+  /** Rows in the upstream file (`done`). */
+  rows: z.number().int().optional(),
+  /** `failed`: the error message and its action. */
+  error: z.string().optional(),
+  startedAt: z.number().optional(),
+  finishedAt: z.number().optional(),
+});
+export type EvalSuiteImportState = z.infer<typeof EvalSuiteImportStateSchema>;
+
+export const EvalSuiteImportOutputSchema = z.object({ state: EvalSuiteImportStateSchema });

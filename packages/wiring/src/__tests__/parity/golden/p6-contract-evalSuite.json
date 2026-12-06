@@ -71,6 +71,18 @@
                     }
                   ]
                 },
+                "gradingAttempts": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "plannedAttempts": {
                   "maximum": 9007199254740991,
                   "minimum": -9007199254740991,
@@ -489,6 +501,7 @@
                 "spec",
                 "plannedAttempts",
                 "completedAttempts",
+                "gradingAttempts",
                 "spentUsd",
                 "startedAt",
                 "finishedAt",
@@ -860,6 +873,152 @@
     },
     "route": {}
   },
+  "evalSuite.importPublic": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "suiteId": {
+          "enum": [
+            "swebench-verified"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "suiteId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "additionalProperties": false,
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "finishedAt": {
+              "type": "number"
+            },
+            "imported": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "limit": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "rows": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "startedAt": {
+              "type": "number"
+            },
+            "state": {
+              "enum": [
+                "idle",
+                "running",
+                "done",
+                "failed"
+              ],
+              "type": "string"
+            },
+            "suiteId": {
+              "enum": [
+                "swebench-verified"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "evalSuite.importState": {
+    "input": null,
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "additionalProperties": false,
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "finishedAt": {
+              "type": "number"
+            },
+            "imported": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "limit": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "rows": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "startedAt": {
+              "type": "number"
+            },
+            "state": {
+              "enum": [
+                "idle",
+                "running",
+                "done",
+                "failed"
+              ],
+              "type": "string"
+            },
+            "suiteId": {
+              "enum": [
+                "swebench-verified"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
   "evalSuite.list": {
     "input": null,
     "meta": {},
@@ -1221,6 +1380,18 @@
                     }
                   ]
                 },
+                "gradingAttempts": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "plannedAttempts": {
                   "maximum": 9007199254740991,
                   "minimum": -9007199254740991,
@@ -1639,6 +1810,7 @@
                 "spec",
                 "plannedAttempts",
                 "completedAttempts",
+                "gradingAttempts",
                 "spentUsd",
                 "startedAt",
                 "finishedAt",
@@ -1720,6 +1892,18 @@
                     }
                   ]
                 },
+                "gradingAttempts": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "plannedAttempts": {
                   "maximum": 9007199254740991,
                   "minimum": -9007199254740991,
@@ -2138,6 +2322,7 @@
                 "spec",
                 "plannedAttempts",
                 "completedAttempts",
+                "gradingAttempts",
                 "spentUsd",
                 "startedAt",
                 "finishedAt",

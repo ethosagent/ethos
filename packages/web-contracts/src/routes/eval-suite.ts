@@ -4,6 +4,8 @@ import {
   EvalSuiteCompareOutputSchema,
   EvalSuiteGetRunInputSchema,
   EvalSuiteGetRunOutputSchema,
+  EvalSuiteImportInputSchema,
+  EvalSuiteImportOutputSchema,
   EvalSuiteListOutputSchema,
   EvalSuiteProgressOutputSchema,
   EvalSuiteRunIdInputSchema,
@@ -36,6 +38,10 @@ export const evalSuite = {
   runState: oc.output(EvalSuiteRunStateOutputSchema),
   start: oc.input(EvalSuiteStartInputSchema).output(EvalSuiteStartOutputSchema),
   progress: oc.input(EvalSuiteRunIdInputSchema).output(EvalSuiteProgressOutputSchema),
+  /** Starts `ethos eval import <suite>` in the background; a second import while one runs is refused. */
+  importPublic: oc.input(EvalSuiteImportInputSchema).output(EvalSuiteImportOutputSchema),
+  /** The in-memory import state; `idle` when none ran in this process. */
+  importState: oc.output(EvalSuiteImportOutputSchema),
   /** Aborts the run; it ends as the runner records a caller abort. Answers like `progress`. */
   cancel: oc.input(EvalSuiteRunIdInputSchema).output(EvalSuiteProgressOutputSchema),
 };

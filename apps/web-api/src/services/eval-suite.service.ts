@@ -3,6 +3,8 @@ import { EthosError, isEthosError, type Storage } from '@ethosagent/types';
 import type {
   EvalSuiteCompare,
   EvalSuiteGetRunOutput,
+  EvalSuiteImportInput,
+  EvalSuiteImportState,
   EvalSuiteProgress,
   EvalSuiteRunState,
   EvalSuiteStartInput,
@@ -22,6 +24,8 @@ import {
   evalRunView,
   evalSuiteOverview,
   evalTrend,
+  type ImportPublicSuiteOptions,
+  type ImportSummary,
   listEvalSuitesIn,
   listSuiteTasks,
   openEvalReader,
@@ -62,6 +66,14 @@ import { requireStorage } from '../repositories/require-storage';
 // - Homes are always deleted: no keep-homes option (D-g).
 // - The run promise is always drained into the registry: a throw becomes
 //   state `error`, never an unhandled rejection.
+// Public-suite import (plan 02b S6): `importPublic` runs wiring's `importPublicSuite`
+// (what `ethos eval import` runs) in the background, one at a time per process
+// (a second is refused, pinned by eval-suite-import.service.test.ts). Its state
+// is in memory like a run's: a restart loses it and the cache on disk stays
+// authoritative through `list`. A failure is shown as the EthosError message
+// and action, never a stack. Grading: wiring's `onGrading` sets
+// `gradingAttempts` when the post-pool batch starts (the runner has no other
+// grading signal).
 // Limitation (D-f): a web-api restart mid-run loses the registry and kills the
 // run; its `eval_runs` row stays as the runner left it (`running`). No
 // recovery path exists. The run is given `dataDir`, so it records where
@@ -84,6 +96,12 @@ export interface EvalSuiteRunDeps {
     spec: RunSpec,
     deps: RunEvalSuiteDeps & { ethosVersion: string },
   ): Promise<RunSummary>;
+  /** wiring's `importPublicSuite`; it uses the real fetch and Docker sandbox unless `options` override them. */
+  importPublicSuite(
+    config: EthosConfig,
+    suiteId: string,
+    options: ImportPublicSuiteOptions,
+  ): Promise<ImportSummary>;
   /** wiring's `evalDockerAvailable`. */
   dockerAvailable(): Promise<boolean>;
   /** Recorded in the run fingerprint (D13); the CLI passes its build version. */
@@ -117,6 +135,8 @@ export class EvalSuiteService {
   private readonly runs = new Map<string, WebRun>();
   /** True from a start's first await until its run is registered or refused. */
   private starting = false;
+  /** The latest public import in this process; at most one is `running`. */
+  private importing: EvalSuiteImportState = { state: 'idle' };
 
   constructor(private readonly opts: EvalSuiteServiceOptions) {
     this.storage = requireStorage(opts.storage, 'EvalSuiteService');
@@ -213,6 +233,77 @@ export class EvalSuiteService {
     }
   }
 
+  importState(): { state: EvalSuiteImportState } {
+    return { state: this.importing };
+  }
+
+  /** Start a public-suite import in the background; refused while another runs. */
+  async importPublic(input: EvalSuiteImportInput): Promise<{ state: EvalSuiteImportState }> {
+    const deps = this.opts.run;
+    if (deps === undefined) {
+      throw new EthosError({
+        code: 'NOT_CONFIGURED',
+        cause: 'this server cannot import public suites',
+        action: 'Import with ethos eval import.',
+      });
+    }
+    if (this.importing.state === 'running') {
+      throw new EthosError({
+        code: 'JOB_DUPLICATE',
+        cause: `an import of ${this.importing.suiteId ?? 'a public suite'} is already in progress`,
+        action: 'Wait for it to finish.',
+      });
+    }
+    const running: EvalSuiteImportState = {
+      state: 'running',
+      suiteId: input.suiteId,
+      ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      startedAt: this.now(),
+    };
+    // Set before the first await, so two calls in the same tick cannot both pass the check above.
+    this.importing = running;
+    const fail = (error: string): { state: EvalSuiteImportState } => {
+      this.importing = { ...running, state: 'failed', error, finishedAt: this.now() };
+      return { state: this.importing };
+    };
+    let config: EthosConfig | null;
+    try {
+      config = await deps.loadConfig();
+    } catch (err) {
+      if (!isEthosError(err)) deps.onError?.(err);
+      return fail(errorText(err));
+    }
+    if (config === null)
+      return fail('no config.yaml, so there is no registry to read. Run ethos setup first.');
+    void deps
+      .importPublicSuite(config, input.suiteId, {
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+        dataDir: this.opts.dataDir,
+        storage: this.storage,
+      })
+      .then(
+        (summary) => {
+          this.importing = {
+            ...running,
+            state: 'done',
+            imported: summary.imported,
+            rows: summary.rows,
+            finishedAt: this.now(),
+          };
+        },
+        (err: unknown) => {
+          if (!isEthosError(err)) deps.onError?.(err);
+          this.importing = {
+            ...running,
+            state: 'failed',
+            error: errorText(err),
+            finishedAt: this.now(),
+          };
+        },
+      );
+    return { state: this.importing };
+  }
+
   progress(input: { runId: string }): { progress: EvalSuiteProgress | null } {
     return { progress: this.runs.get(input.runId)?.progress ?? null };
   }
@@ -267,6 +358,7 @@ export class EvalSuiteService {
       },
       plannedAttempts: 0,
       completedAttempts: 0,
+      gradingAttempts: null,
       spentUsd: 0,
       startedAt: this.now(),
       finishedAt: null,
@@ -286,6 +378,9 @@ export class EvalSuiteService {
           progress.runId = s.runId;
           progress.plannedAttempts = s.plannedAttempts;
           started(s.runId);
+        },
+        onGrading: (attempts) => {
+          progress.gradingAttempts = attempts;
         },
         onProgress: (p) => {
           progress.completedAttempts = p.completedAttempts;
@@ -379,4 +474,10 @@ export class EvalSuiteService {
   private withReader<T>(read: (reader: EvalSuiteReader) => T, empty: () => T): Promise<T> {
     return withEvalReader(() => this.openReader(), read, empty);
   }
+}
+
+/** An EthosError reads as its cause and action; anything else as a fixed text (no stack, no raw message). */
+function errorText(err: unknown): string {
+  if (isEthosError(err)) return err.action ? `${err.cause} ${err.action}` : err.cause;
+  return 'The import stopped with an internal error. See the ethos serve log.';
 }
