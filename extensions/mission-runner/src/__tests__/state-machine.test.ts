@@ -101,7 +101,7 @@ describe('MissionStateMachine reasons and events', () => {
     });
   });
 
-  it('a new pause reason on an already paused mission is audited, never silently overwritten', async () => {
+  it('a weaker pause reason cannot replace an owner pause; an equal one is audited once', async () => {
     const s = runnerSetup();
     await s.activate(l0Yaml('m1'), 'm1');
     s.machine.transition(
@@ -110,17 +110,25 @@ describe('MissionStateMachine reasons and events', () => {
       OWNER.id,
     );
     const n = events(s, 'state_changed').length;
+    expect(() =>
+      s.machine.transition(
+        'm1',
+        { state: 'paused', pausedReason: why('missions_disabled', 'kill switch') },
+        'system',
+      ),
+    ).toThrow('owner_required');
+    expect(events(s, 'state_changed')).toHaveLength(n);
+    expect(s.store.getMission('m1')?.pausedReasonCode).toBe('owner_paused');
+    // a new message on the same code is audited; the same reason again writes nothing
     s.machine.transition(
       'm1',
-      { state: 'paused', pausedReason: why('missions_disabled', 'kill switch') },
+      { state: 'paused', pausedReason: why('owner_paused', 'back monday') },
       'system',
     );
     expect(events(s, 'state_changed')).toHaveLength(n + 1);
-    expect(s.store.getMission('m1')?.pausedReasonCode).toBe('missions_disabled');
-    // the same reason again writes nothing
     s.machine.transition(
       'm1',
-      { state: 'paused', pausedReason: why('missions_disabled', 'kill switch') },
+      { state: 'paused', pausedReason: why('owner_paused', 'back monday') },
       'system',
     );
     expect(events(s, 'state_changed')).toHaveLength(n + 1);
@@ -177,13 +185,15 @@ describe('MissionStateMachine reasons and events', () => {
       return realUpdate(id, p);
     };
     s.machine.transition('m1', { state: 'paused', pausedReason: why(), level: 0 }, OWNER.id, {
-      state: 'forged',
-      from: 'forged',
+      note: 'x',
     });
     expect(order).toEqual(['event:state_changed', 'update']);
     const payload = JSON.parse(events(s, 'state_changed').at(-1)?.payloadJson ?? '{}');
     expect(payload.state).toEqual({ from: 'active', to: 'paused' });
-    s.machine.transition('m1', { state: 'active' }, OWNER.id, { from: 'forged', to: 'forged' });
+    expect(payload.context).toEqual({ note: 'x' });
+    expect(() =>
+      s.machine.transition('m1', { state: 'active' }, OWNER.id, { from: 'forged', to: 'forged' }),
+    ).toThrow('invalid_extra');
   });
 
   it('level and mode events carry the real from and to, whatever extra says', async () => {
@@ -193,8 +203,7 @@ describe('MissionStateMachine reasons and events', () => {
       actor: OWNER,
     });
     s.machine.transition('m1', { level: 1, mode: 'standard' }, 'system', {
-      from: 'forged',
-      to: 'forged',
+      context_from: 'forged',
     });
     for (const kind of ['level_changed', 'mode_changed']) {
       const p = JSON.parse(events(s, kind).at(-1)?.payloadJson ?? '{}');
@@ -236,14 +245,14 @@ describe('MissionStateMachine.applyCharter', () => {
 });
 
 describe('revalidate pauses on row and charter divergence', () => {
-  it('a row whose level differs from the charter pauses with charter_row_mismatch', async () => {
+  it('a row whose level is above the charter pauses with charter_row_mismatch', async () => {
     const s = runnerSetup();
     await s.service.save({
       yaml: yamlOf(charterDoc({ id: 'm1', level: 2 })),
       actor: OWNER,
     });
     s.machine.transition('m1', { state: 'active' }, OWNER.id);
-    s.machine.transition('m1', { level: 1 }, OWNER.id);
+    s.store.updateMission('m1', { level: 3 });
     const r = await s.service.revalidate('m1');
     expect(r.ok).toBe(false);
     expect(s.store.getMission('m1')).toMatchObject({

@@ -108,8 +108,7 @@ describe('a charter changed outside the service pauses the mission', () => {
     expect(ev?.actor).toBe('system');
     expect(JSON.parse(ev?.payloadJson ?? '{}')).toMatchObject({
       paused: true,
-      new_sha256: sha(edited),
-      old_sha256: m?.charterSha256,
+      context: { new_sha256: sha(edited), old_sha256: m?.charterSha256 },
     });
   });
 
@@ -252,9 +251,7 @@ describe('reassign is audited', () => {
     expect(ev?.kind).toBe('state_changed');
     expect(ev?.actor).toBe('mission:habit-coach');
     expect(JSON.parse(ev?.payloadJson ?? '{}')).toMatchObject({
-      reassign_pending: true,
-      from: 'engineer',
-      to: 'writer',
+      context: { reassign_pending: true, personality_from: 'engineer', personality_to: 'writer' },
       reason_code: 'reassign_pending',
     });
   });

@@ -3040,7 +3040,6 @@
     "entry": "extensions/mission-runner/src/index.ts",
     "exports": {
       "AppendEventInput": "type",
-      "ApplyCharterInput": "type",
       "AuditLineage": "type",
       "AuditRefReader": "type",
       "AuditRefReaders": "type",
@@ -3048,7 +3047,6 @@
       "BriefIntakeDeps": "type",
       "BriefIntakeResult": "type",
       "CharterActor": "type",
-      "CharterColumns": "type",
       "CharterIssue": "type",
       "ConstitutionCheckEnv": "type",
       "DiscoveredIdea": "type",
@@ -5761,6 +5759,7 @@
       "MissionState": "type",
       "MissionStopCode": "type",
       "MissionStore": "type",
+      "MissionStoreNoUpdate": "type",
       "MissionTrigger": "type",
       "MissionVersion": "type",
       "MissionVersionState": "type",

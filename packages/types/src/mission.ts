@@ -335,7 +335,8 @@ export interface NewMission {
   grantVersion?: number;
   level: MissionLevel;
   mode: MissionMode;
-  state?: MissionState;
+  /** A mission is born `draft`; every later move goes through `MissionStateMachine`. */
+  state?: 'draft';
   traceId: string;
 }
 
@@ -477,3 +478,10 @@ export interface MissionStore {
 
   close(): void;
 }
+
+/**
+ * The store port as every caller except `MissionStateMachine` sees it: no `updateMission`, so the
+ * row's state, level, mode and reasons cannot be written around the machine
+ * (`extensions/mission-runner/src/__tests__/single-owner.test.ts`).
+ */
+export type MissionStoreNoUpdate = Omit<MissionStore, 'updateMission'>;

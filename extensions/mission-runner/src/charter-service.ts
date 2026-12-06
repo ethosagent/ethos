@@ -6,8 +6,9 @@ import type {
   MissionActor,
   MissionCharter,
   MissionEventKind,
+  MissionLevel,
   MissionPauseCode,
-  MissionStore,
+  MissionStoreNoUpdate,
   Storage,
 } from '@ethosagent/types';
 import { type CharterActor, isOwnerActor } from './actor';
@@ -47,7 +48,7 @@ export type RevalidateResult =
   | { ok: true; charter: MissionCharter }
   | { ok: false; code: string; message: string };
 
-type ServiceStore = Pick<MissionStore, 'insertMission' | 'getMission'>;
+type ServiceStore = Pick<MissionStoreNoUpdate, 'insertMission' | 'getMission'>;
 
 export interface MissionCharterServiceDeps {
   /** Compose-time Storage; the only writer of `missions/<id>/charter.yaml`. */
@@ -83,8 +84,9 @@ const ROW_MISMATCH = 'charter_row_mismatch';
  * `save` validates (schema, ceilings, personality: the same `preflightMission` the CLI and web
  * "Check setup" use), refuses a widening or an owner-only field change that is not from an owner
  * actor, writes through `Storage.writeAtomic`, appends `grant_changed` (old and new grant SHA-256),
- * `level_changed`, `mode_changed` and reassign `fyi` events, then updates the mission row in ONE
- * `MissionStateMachine.applyCharter` call (the service never writes the row itself; `single-owner.test.ts`). Saves are serialized per mission id (in process) and may carry `expectedCharterSha256`.
+ * and reassign `fyi` events, then updates the mission row in ONE
+ * `MissionStateMachine.applyCharter` call, which appends `level_changed` and `mode_changed` (a new
+ * mission's are appended here) (the service never writes the row itself; `single-owner.test.ts`). Saves are serialized per mission id (in process) and may carry `expectedCharterSha256`.
  * `revalidate` is the load-time check the tick runs; it also pauses a mission whose file no longer
  * matches the row (`charter_changed_outside_service`).
  * Events go through `MissionAudit.append` (the single writer; payloads are redacted there).
@@ -178,7 +180,11 @@ export class MissionCharterService {
               },
             },
             input.actor.id,
-            { reassign_pending: true, from: existing.personalityId, to: charter.personality },
+            {
+              reassign_pending: true,
+              personality_from: existing.personalityId,
+              personality_to: charter.personality,
+            },
           );
         }
         return refuse(
@@ -203,7 +209,18 @@ export class MissionCharterService {
     if (existing !== null) {
       const prev = parseCharter(currentText ?? '');
       if (prev.ok) prevCharter = prev.charter;
-      before = prev.ok ? prev.charter : { level: existing.level, mode: existing.mode, grant: {} };
+      // The widening baseline is the LOWER of the file and the row: a system demote leaves the row
+      // below the file, and raising it back is a widening only an owner may make.
+      before = prev.ok
+        ? {
+            level: Math.min(prev.charter.level, existing.level) as MissionLevel,
+            mode:
+              prev.charter.mode === 'standard' || existing.mode === 'standard'
+                ? 'standard'
+                : 'yolo',
+            grant: prev.charter.grant,
+          }
+        : { level: existing.level, mode: existing.mode, grant: {} };
     }
     if (!owner) {
       if (existing !== null && prevCharter === null) {
@@ -235,9 +252,16 @@ export class MissionCharterService {
       existing.state === 'paused' &&
       existing.pausedReasonCode === 'charter_changed_outside_service';
 
+    // The mission may have been stopped since the first check; do not rewrite its file then.
+    if (existing !== null && this.isTerminal(existing.id)) return this.terminalRefusal(existing.id);
     await storage.mkdir(join(this.deps.dataDir, 'missions', charter.id));
     await storage.writeAtomic(path, input.yaml);
     const charterSha256 = sha256(input.yaml);
+    // ...or during the write. Nothing awaits between this check and the row update below.
+    if (existing !== null && this.isTerminal(existing.id)) {
+      if (currentText !== null) await storage.writeAtomic(path, currentText);
+      return this.terminalRefusal(existing.id);
+    }
 
     const grantChanged = canonicalJson(before.grant) !== canonicalJson(charter.grant);
     const resumed =
@@ -246,7 +270,7 @@ export class MissionCharterService {
         ((clearsReassign || clearsOutside) && owner));
 
     const events: MissionEventKind[] = [];
-    const emitAll = (target: Mission) => {
+    const emitAll = (target: Mission, levelAndMode: boolean) => {
       const emit = (kind: MissionEventKind, payload: unknown) => {
         this.append(target, input.actor.id, kind, payload);
         events.push(kind);
@@ -257,10 +281,12 @@ export class MissionCharterService {
           to: sha256(canonicalJson(charter.grant)),
         });
       }
-      if (before.level !== charter.level) {
+      // A new mission has no row for the machine to change; an existing one gets its
+      // `level_changed` and `mode_changed` from `MissionStateMachine.commit`.
+      if (levelAndMode && before.level !== charter.level) {
         emit('level_changed', { from: before.level, to: charter.level });
       }
-      if (before.mode !== charter.mode) {
+      if (levelAndMode && before.mode !== charter.mode) {
         emit('mode_changed', { from: before.mode, to: charter.mode });
       }
       if (reassigned) {
@@ -285,25 +311,49 @@ export class MissionCharterService {
         mode: charter.mode,
         traceId: this.newId(),
       });
-      emitAll(mission);
+      emitAll(mission, true);
     } else {
       // Events first, then ONE row update through the state machine (the single owner).
-      emitAll(existing);
-      mission = this.deps.machine.applyCharter(existing.id, {
-        actor: input.actor.id,
-        columns: {
-          personalityId: charter.personality,
-          title: charter.title,
-          charterSha256,
-          ...(grantChanged ? { grantVersion: existing.grantVersion + 1 } : {}),
-        },
-        level: charter.level,
-        mode: charter.mode,
-        resume: resumed,
-      });
+      emitAll(existing, false);
+      if (existing.level !== charter.level) events.push('level_changed');
+      if (existing.mode !== charter.mode) events.push('mode_changed');
+      try {
+        mission = this.deps.machine.applyCharter(existing.id, {
+          actor: input.actor.id,
+          columns: {
+            personalityId: charter.personality,
+            title: charter.title,
+            charterSha256,
+            ...(grantChanged ? { grantVersion: existing.grantVersion + 1 } : {}),
+          },
+          level: charter.level,
+          mode: charter.mode,
+          resume: resumed,
+        });
+      } catch (err) {
+        // The machine is the final judge; a refusal there leaves the old row, so put the old file back.
+        const code =
+          err instanceof Error ? /^(illegal_transition|owner_required)/.exec(err.message) : null;
+        if (code === null) throw err;
+        if (currentText !== null) await storage.writeAtomic(path, currentText);
+        return refuse(
+          code[1] === 'owner_required' ? 'owner_required' : 'mission_terminal',
+          err instanceof Error ? err.message : String(err),
+        );
+      }
     }
 
     return { ok: true, mission, charterSha256, created: existing === null, events };
+  }
+
+  private isTerminal(id: string): boolean {
+    const state = this.deps.store.getMission(id)?.state;
+    return state === 'stopped' || state === 'ended';
+  }
+
+  private terminalRefusal(id: string): SaveCharterResult {
+    const state = this.deps.store.getMission(id)?.state ?? 'ended';
+    return refuse('mission_terminal', `"${id}" is ${state}; it cannot be edited`);
   }
 
   private append(
@@ -322,7 +372,8 @@ export class MissionCharterService {
    * runs on a stale validation. A file whose SHA-256 differs from the row's, or whose id or
    * personality differs from the row's, was written outside `save`: it pauses with
    * `charter_changed_outside_service` until the owner re-saves through `save`.
-   * A row whose level or mode differs from the charter pauses with `charter_row_mismatch`.
+   * A row whose level is above the charter's, or that is `yolo` under a `standard` charter, pauses with
+   * `charter_row_mismatch`; a row below the charter (a system demote) keeps running.
    * `snapshot` is the tick's constitution read, so one tick judges every mission on one read.
    * The pause goes through `MissionStateMachine.transition` (event first, then the row).
    */
@@ -358,7 +409,12 @@ export class MissionCharterService {
             defaultSandboxProvider: await this.deps.defaultSandboxProvider(),
           }),
         );
-        if (charter.level !== mission.level || charter.mode !== mission.mode) {
+        // A row BELOW the charter is a brake (a system demote) and keeps running; a row above it
+        // was raised without the charter and pauses.
+        if (
+          mission.level > charter.level ||
+          (mission.mode === 'yolo' && charter.mode === 'standard')
+        ) {
           issues.push({
             path: 'level',
             code: ROW_MISMATCH,

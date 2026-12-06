@@ -134,6 +134,13 @@ export class SQLiteMissionStore implements MissionStore {
   // ---- missions ----------------------------------------------------------
 
   insertMission(i: NewMission): Mission {
+    // A mission is born `draft` (the type says so; this is the run-time enforcer). Every later
+    // move is `MissionStateMachine`'s.
+    if (i.state !== undefined && i.state !== 'draft') {
+      throw new Error(
+        `insert_state_invalid: a mission is inserted as draft, not "${String(i.state)}"`,
+      );
+    }
     const at = this.iso();
     this.write(() =>
       this.db
@@ -150,7 +157,7 @@ export class SQLiteMissionStore implements MissionStore {
           i.grantVersion ?? 1,
           i.level,
           i.mode,
-          i.state ?? 'draft',
+          'draft',
           i.traceId,
           at,
           at,

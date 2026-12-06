@@ -1,11 +1,11 @@
-import type { BacklogItem, Constitution, Mission, MissionStore } from '@ethosagent/types';
+import type { BacklogItem, Constitution, Mission, MissionStoreNoUpdate } from '@ethosagent/types';
 import { type MissionGoalPort, ShadowBridge } from './act/bridge';
 import type { MissionCharterService } from './charter-service';
 import type { MissionStateMachine } from './state-machine';
 import type { MissionAudit } from './tell/audit';
 
 type RunnerStore = Pick<
-  MissionStore,
+  MissionStoreNoUpdate,
   'getMission' | 'listMissions' | 'listBacklog' | 'hasEvent' | 'getEvent'
 >;
 
@@ -21,7 +21,7 @@ export interface MissionRunnerDeps {
   constitution: () => Promise<Constitution>;
   goals: MissionGoalPort;
   estimateUsd: (item: BacklogItem) => number;
-  /** Where a mission's failure in a tick is reported; the other missions still run. Must not throw. */
+  /** Where a mission's failure in a tick is reported; the other missions still run. Should not throw; if it does, the tick counts it in `onErrorFailures` and goes on. */
   onError: (missionId: string, err: unknown) => void;
 }
 
@@ -47,7 +47,11 @@ export const MISSIONS_DISABLED = 'missions_disabled';
  * - calls `MissionCharterService.revalidate` with the tick's constitution for each active mission;
  *   one that no longer validates is paused and skipped.
  * - at level 0 runs the shadow bridge, which executes nothing. Levels 1 and up do nothing yet (P2).
- * - isolates missions: one that throws is reported to `onError`, gets outcome `error`, and the rest run.
+ * - isolates missions: one that throws is reported to `onError`, gets outcome `error`, and the rest run;
+ *   an `onError` that itself throws is counted in `onErrorFailures` and cannot abort the tick
+ *   (`state-machine-hardening.test.ts`, S-F).
+ * - the kill-switch pass re-reads each row and skips a mission that is no longer `active` (an owner
+ *   pause that landed mid-tick is never relabelled); the machine refuses a weaker pause code anyway.
  * - one tick at a time per runner: a `tick()` while one is in flight returns that promise.
  * Limitation: the in-flight guard is per runner instance. Two processes, or two runners on one db,
  * can still overlap; exclusion across them (a lock or one designated ticker) is Task 1.7's job.
@@ -55,6 +59,8 @@ export const MISSIONS_DISABLED = 'missions_disabled';
 export class MissionRunner {
   private readonly shadow: ShadowBridge;
   private inflight: Promise<TickResult> | null = null;
+  /** How many times `onError` itself threw; the tick carries on and this is the trace of it. */
+  onErrorFailures = 0;
 
   constructor(private readonly deps: MissionRunnerDeps) {
     this.shadow = new ShadowBridge({
@@ -84,7 +90,7 @@ export class MissionRunner {
         const outcome = await this.tickMission(mission, enabled, constitution);
         if (outcome !== null) result.missions.push({ id: mission.id, outcome });
       } catch (err) {
-        this.deps.onError(mission.id, err);
+        this.report(mission.id, err);
         result.missions.push({ id: mission.id, outcome: 'error' });
       }
     }
@@ -96,12 +102,22 @@ export class MissionRunner {
     for (const mission of this.deps.store.listMissions({ state: 'paused' })) {
       if (mission.pausedReasonCode !== MISSIONS_DISABLED) continue;
       try {
-        this.deps.machine.transition(mission.id, { state: 'active' }, 'system', {
-          resumed_from: MISSIONS_DISABLED,
-        });
+        const current = this.deps.store.getMission(mission.id);
+        if (current?.state !== 'paused' || current.pausedReasonCode !== MISSIONS_DISABLED) continue;
+        // The machine records `resumed_from` itself.
+        this.deps.machine.transition(mission.id, { state: 'active' }, 'system');
       } catch (err) {
-        this.deps.onError(mission.id, err);
+        this.report(mission.id, err);
       }
+    }
+  }
+
+  /** Calls `onError`; a throwing reporter is counted, never propagated. */
+  private report(missionId: string, err: unknown): void {
+    try {
+      this.deps.onError(missionId, err);
+    } catch {
+      this.onErrorFailures += 1;
     }
   }
 
@@ -112,6 +128,8 @@ export class MissionRunner {
   ): Promise<TickOutcome | null> {
     const { store } = this.deps;
     if (!enabled) {
+      // The tick's list is a snapshot; the row may have moved (an owner pause) since.
+      if (store.getMission(mission.id)?.state !== 'active') return null;
       this.deps.machine.transition(
         mission.id,
         {

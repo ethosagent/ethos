@@ -12,7 +12,10 @@ export const SCHEMA = `
     state TEXT NOT NULL CHECK (state IN ('draft','active','paused','stopped','ended')),
     trace_id TEXT NOT NULL UNIQUE, paused_reason TEXT, paused_reason_code TEXT,
     stop_reason TEXT, stop_reason_code TEXT,
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    CHECK (paused_reason_code IS NULL OR paused_reason_code IN ('missions_disabled','yolo_not_allowed',
+      'charter_changed_outside_service','reassign_pending','charter_row_mismatch','owner_paused','charter_invalid')),
+    CHECK (stop_reason_code IS NULL OR stop_reason_code IN ('owner_stopped','stop_condition','system_stopped'))
   ) STRICT;
 
   CREATE TABLE IF NOT EXISTS mission_versions (
