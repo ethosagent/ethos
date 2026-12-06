@@ -1,5 +1,6 @@
 import type { Constitution, MissionCharter } from '@ethosagent/types';
 import { checkCharterAgainstConstitution, parseCharter } from './charter';
+import { parseMissionOwnerChannel } from './tell/reporter';
 
 /**
  * Environment ports for the preflight checks. Wiring binds them (personality registry, key
@@ -13,6 +14,15 @@ export interface PreflightProbes {
   hasCrossFamilyJudge(personalityId: string): Promise<boolean>;
   dockerRunning(): Promise<boolean>;
   portFree(port: number): Promise<boolean>;
+  /**
+   * The sandbox provider answers. `null` means this host cannot tell (the check is reported
+   * `skipped` with a reason, never as a pass). Absent: no probe is wired (also `skipped`).
+   */
+  sandboxReachable?(provider: string): Promise<boolean | null>;
+  /** The coding agent's runner is registered and its binary answers. `null`: cannot tell. */
+  codingAgentInstalled?(name: string): Promise<boolean | null>;
+  /** The owner-channel platform has an adapter configured. `null`: cannot tell. */
+  ownerChannelConfigured?(platform: string): Promise<boolean | null>;
 }
 
 export type PreflightCheckId =
@@ -20,11 +30,15 @@ export type PreflightCheckId =
   | 'personality'
   | 'llm_key'
   | 'judge_family'
-  | 'local_deploy';
+  | 'sandbox_provider'
+  | 'coding_agent'
+  | 'local_deploy'
+  | 'owner_channel';
 
 export interface PreflightCheck {
   id: PreflightCheckId;
-  status: 'pass' | 'fail' | 'warn';
+  /** `skipped`: this host could not honestly run the check; `message` says why. Never counts as a pass or a fail. */
+  status: 'pass' | 'fail' | 'warn' | 'skipped';
   code?: string;
   message?: string;
   fix?: string;
@@ -76,11 +90,97 @@ async function probe<T>(
   }
 }
 
+const skipped = (id: PreflightCheckId, message: string): PreflightCheck => ({
+  id,
+  status: 'skipped',
+  message,
+});
+
+/** Runs a three-valued probe: `true` pass, `false` fail, `null` or an unwired probe `skipped` with the reason. */
+async function threeValued(
+  id: PreflightCheckId,
+  run: (() => Promise<boolean | null>) | undefined,
+  messages: { unwired: string; cannotTell: string; fail: PreflightCheck },
+): Promise<PreflightCheck> {
+  if (run === undefined) return skipped(id, messages.unwired);
+  const result = await probe(id, run);
+  if ('check' in result) return result.check;
+  if (result.value === null) return skipped(id, messages.cannotTell);
+  return result.value ? { id, status: 'pass' } : messages.fail;
+}
+
+async function sandboxCheck(
+  charter: MissionCharter,
+  input: PreflightInput,
+): Promise<PreflightCheck> {
+  if (charter.level === 0) {
+    return skipped('sandbox_provider', 'level 0 plans only: no sandbox runs');
+  }
+  const provider = charter.workspace?.provider ?? input.defaultSandboxProvider;
+  if (provider === undefined) {
+    return skipped('sandbox_provider', 'no sandbox provider is set on the charter or the machine');
+  }
+  const reachable = input.probes.sandboxReachable;
+  return threeValued('sandbox_provider', reachable && (() => reachable(provider)), {
+    unwired: `no probe is wired for sandbox providers, so "${provider}" was not checked`,
+    cannotTell: `this host cannot check whether "${provider}" is reachable; "ethos doctor" can`,
+    fail: {
+      id: 'sandbox_provider',
+      status: 'fail',
+      code: 'sandbox_unreachable',
+      message: `sandbox provider "${provider}" is not reachable`,
+      fix: 'configure the provider or start it, then re-run',
+    },
+  });
+}
+
+async function codingAgentCheck(
+  charter: MissionCharter,
+  input: PreflightInput,
+): Promise<PreflightCheck> {
+  if (charter.level === 0) {
+    return skipped('coding_agent', 'level 0 plans only: no coding agent runs');
+  }
+  const name = charter.workspace?.coding_agent ?? 'claude';
+  const installed = input.probes.codingAgentInstalled;
+  return threeValued('coding_agent', installed && (() => installed(name)), {
+    unwired: `no probe is wired for coding agents, so "${name}" was not checked`,
+    cannotTell: `this host cannot tell whether the "${name}" runner is installed`,
+    fail: {
+      id: 'coding_agent',
+      status: 'fail',
+      code: 'coding_agent_unknown',
+      message: `coding agent "${name}": runner not installed`,
+      fix: `install the "${name}" runner (for claude: install Claude Code), then re-run`,
+    },
+  });
+}
+
+async function ownerChannelCheck(platform: string, input: PreflightInput): Promise<PreflightCheck> {
+  const configured = input.probes.ownerChannelConfigured;
+  return threeValued('owner_channel', configured && (() => configured(platform)), {
+    unwired: `no probe is wired for channels, so "${platform}" was not checked`,
+    cannotTell: `this host cannot tell whether a "${platform}" adapter is configured`,
+    fail: {
+      id: 'owner_channel',
+      status: 'fail',
+      code: 'owner_channel_not_configured',
+      message: `no "${platform}" adapter is configured, so reports to it cannot be sent`,
+      fix: `configure ${platform} (ethos setup), or set delivery.owner_channel to local`,
+    },
+  });
+}
+
+const ownerChannelOf = (charter: MissionCharter) =>
+  charter.delivery === undefined ? null : parseMissionOwnerChannel(charter.delivery.owner_channel);
+
 /**
  * The one set of checks behind `ethos missions preflight`, the web "Check setup" button and
  * `MissionCharterService.save`, so they cannot drift. A failed schema check stops the rest (there
- * is no charter to check); an unknown personality skips the checks that need one. The posture
- * and coding-agent checks arrive with Task 2.4.
+ * is no charter to check); an unknown personality skips the checks that need one. A check this
+ * host cannot honestly run is `skipped` with its reason (never a pass). `assertMissionPosture` and
+ * the registry-backed `resolveMissionCodingAgent` arrive with Task 2.4; until then `sandbox_provider`
+ * and `coding_agent` are the environment probes' answer.
  * Pinned by `__tests__/mission-preflight.test.ts`.
  */
 export async function preflightMission(input: PreflightInput): Promise<PreflightResult> {
@@ -160,6 +260,10 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
     );
   }
 
+  if (input.environment && known) {
+    checks.push(await sandboxCheck(charter, input), await codingAgentCheck(charter, input));
+  }
+
   const ports = (charter.grant.deploy ?? []).flatMap((d) => ('local' in d ? [d.local.port] : []));
   if (input.environment && ports.length > 0) {
     const docker = await probe('local_deploy', () => input.probes.dockerRunning());
@@ -195,6 +299,11 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
               },
       );
     }
+  }
+
+  const channel = input.environment ? ownerChannelOf(charter) : null;
+  if (channel !== null && channel.kind === 'external') {
+    checks.push(await ownerChannelCheck(channel.platform, input));
   }
 
   const ok = checks.every((c) => c.status !== 'fail');

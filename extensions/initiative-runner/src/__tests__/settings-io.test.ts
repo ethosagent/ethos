@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
   clampInitiativeSettings,
+  renderConstitutionWithBlock,
   renderConstitutionWithInitiatives,
   validateConstitutionInitiatives,
   validateInitiativeSettings,
@@ -73,5 +74,27 @@ describe('settings-io', () => {
       clampInitiativeSettings({ ...s.settings, dailyBudgetUsd: 0 }, { maxUsdPerDay: 1 }).clamps,
     ).toEqual([]);
     expect(validateInitiativeSettings({ allowWrites: true }).ok).toBe(false);
+  });
+});
+
+describe('renderConstitutionWithBlock (missions)', () => {
+  it('splices only the missions block and leaves initiatives and every other byte alone', () => {
+    const raw = `${BASE}initiatives:\n  enabled: true\n\nmissions:\n  enabled: true\n  maxLevel: 3\n\nnetwork:  # tail\n  x: 1\n`;
+    const r = renderConstitutionWithBlock(raw, 'missions', { enabled: false, maxLevel: 1 });
+    expect(r).toEqual({
+      ok: true,
+      text: `${BASE}initiatives:\n  enabled: true\n\nmissions:\n  enabled: false\n  maxLevel: 1\n\nnetwork:  # tail\n  x: 1\n`,
+    });
+  });
+  it('appends a missions block to a file that has none', () => {
+    expect(renderConstitutionWithBlock(BASE, 'missions', { enabled: true })).toEqual({
+      ok: true,
+      text: `${BASE}missions:\n  enabled: true\n`,
+    });
+  });
+  it('refuses a missions block that carries a YAML anchor', () => {
+    const raw = `${BASE}missions: &m\n  enabled: true\n`;
+    const r = renderConstitutionWithBlock(raw, 'missions', { enabled: false });
+    expect(r.ok).toBe(false);
   });
 });

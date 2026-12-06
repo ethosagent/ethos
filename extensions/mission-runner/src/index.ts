@@ -67,6 +67,7 @@ export {
   missionReportIsEmpty,
   renderMissionFacts,
 } from './tell/facts';
+export { LEVEL_LABELS, MODE_LABELS } from './tell/labels';
 export {
   type MissionNotify,
   type MissionOwnerChannel,
@@ -79,6 +80,14 @@ export {
   parseMissionOwnerChannel,
   type ReportLock,
 } from './tell/reporter';
+export {
+  JUDGE_NONE_TEXT,
+  type MissionRuntimePersonality,
+  type MissionRuntimePorts,
+  type MissionRuntimeView,
+  renderRunsOnLine,
+  resolveMissionRuntime,
+} from './tell/runtime';
 export {
   type BriefIntakeDeps,
   type BriefIntakeResult,

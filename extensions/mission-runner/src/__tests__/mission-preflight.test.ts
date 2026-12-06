@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCharter } from '../charter';
-import { preflightMission } from '../preflight';
+import { type PreflightProbes, preflightMission } from '../preflight';
 import {
   acceptanceWith,
   acceptanceYaml,
@@ -12,7 +12,7 @@ import {
   yamlOf,
 } from './fixtures';
 
-const run = (yaml: string, probes = fakeProbes(), environment = true) =>
+const run = (yaml: string, probes: PreflightProbes = fakeProbes(), environment = true) =>
   preflightMission({ yaml, constitution: OPEN_CONSTITUTION, probes, environment });
 const status = (r: Awaited<ReturnType<typeof run>>, id: string) =>
   r.checks.find((c) => c.id === id)?.status;
@@ -26,6 +26,8 @@ describe('preflightMission', () => {
       ['personality', 'pass'],
       ['llm_key', 'pass'],
       ['judge_family', 'pass'],
+      ['sandbox_provider', 'pass'],
+      ['coding_agent', 'pass'],
       ['local_deploy', 'pass'],
     ]);
   });
@@ -102,6 +104,140 @@ describe('preflightMission', () => {
     expect(probes.calls.personalityExists).toBe(1);
     expect(probes.calls.dockerRunning ?? 0).toBe(0);
     expect(parseCharter(acceptanceYaml()).ok).toBe(true);
+  });
+});
+
+describe('sandbox provider, coding agent and owner channel checks', () => {
+  const external = (over: Record<string, unknown> = {}) =>
+    yamlOf(charterDoc({ level: 1, delivery: { owner_channel: 'telegram:42' }, ...over }));
+
+  it('sandbox: unreachable fails with the fix, reachable passes, the provider named is probed', async () => {
+    const seen: string[] = [];
+    const down = await run(
+      acceptanceYaml(),
+      fakeProbes({
+        sandboxReachable: async (p) => {
+          seen.push(p);
+          return false;
+        },
+      }),
+    );
+    expect(seen).toEqual(['sandbox-docker']);
+    expect(down.checks.find((c) => c.id === 'sandbox_provider')).toMatchObject({
+      status: 'fail',
+      code: 'sandbox_unreachable',
+    });
+    expect(down.ok).toBe(false);
+  });
+
+  it('sandbox: the charter provider, else the machine default; neither is skipped, not passed', async () => {
+    const fallback = await preflightMission({
+      yaml: yamlOf(charterDoc({ level: 1 })),
+      constitution: OPEN_CONSTITUTION,
+      probes: fakeProbes({ sandboxReachable: async (p) => p === 'e2b' }),
+      environment: true,
+      defaultSandboxProvider: 'e2b',
+    });
+    expect(status(fallback, 'sandbox_provider')).toBe('pass');
+    const none = await run(yamlOf(charterDoc({ level: 1 })));
+    expect(none.checks.find((c) => c.id === 'sandbox_provider')).toMatchObject({
+      status: 'skipped',
+      message: expect.stringContaining('no sandbox provider'),
+    });
+    // Level 1 with no provider anywhere is also refused by the ceiling check (`schema`); the
+    // sandbox check still says why it did not probe.
+    expect(status(none, 'schema')).toBe('fail');
+  });
+
+  it('level 0 skips the sandbox and coding agent checks with a reason', async () => {
+    const probes = fakeProbes();
+    const r = await run(yamlOf(charterDoc({ level: 0 })), probes);
+    expect(status(r, 'sandbox_provider')).toBe('skipped');
+    expect(status(r, 'coding_agent')).toBe('skipped');
+    expect(probes.calls.sandboxReachable ?? 0).toBe(0);
+    expect(probes.calls.codingAgentInstalled ?? 0).toBe(0);
+  });
+
+  it('a probe that cannot tell (null) or is not wired reports skipped with its reason, never a pass', async () => {
+    const cannot = await run(
+      acceptanceYaml(),
+      fakeProbes({ sandboxReachable: async () => null, codingAgentInstalled: async () => null }),
+    );
+    expect(status(cannot, 'sandbox_provider')).toBe('skipped');
+    expect(cannot.checks.find((c) => c.id === 'coding_agent')?.message).toContain('cannot tell');
+    const bare = fakeProbes();
+    const unwired = await run(acceptanceYaml(), {
+      personalityExists: bare.personalityExists,
+      llmKeyPresent: bare.llmKeyPresent,
+      hasCrossFamilyJudge: bare.hasCrossFamilyJudge,
+      dockerRunning: bare.dockerRunning,
+      portFree: bare.portFree,
+    });
+    expect(status(unwired, 'sandbox_provider')).toBe('skipped');
+    expect(status(unwired, 'coding_agent')).toBe('skipped');
+    expect(unwired.ok).toBe(true);
+  });
+
+  it('coding agent: not installed fails with coding_agent_unknown and the fix', async () => {
+    const r = await run(
+      acceptanceWith((d) => (d.workspace = { provider: 'sandbox-docker', coding_agent: 'codex' })),
+      fakeProbes({ codingAgentInstalled: async (n) => n === 'claude' }),
+    );
+    expect(r.checks.find((c) => c.id === 'coding_agent')).toMatchObject({
+      status: 'fail',
+      code: 'coding_agent_unknown',
+      fix: expect.stringContaining('install'),
+    });
+  });
+
+  it('owner channel: local needs no adapter; an external platform is probed', async () => {
+    const local = fakeProbes();
+    const a = await run(acceptanceYaml(), local);
+    expect(a.checks.some((c) => c.id === 'owner_channel')).toBe(false);
+    expect(local.calls.ownerChannelConfigured ?? 0).toBe(0);
+    const seen: string[] = [];
+    const ok = await run(
+      external(),
+      fakeProbes({
+        ownerChannelConfigured: async (p) => {
+          seen.push(p);
+          return true;
+        },
+      }),
+    );
+    expect(seen).toEqual(['telegram']);
+    expect(status(ok, 'owner_channel')).toBe('pass');
+    const missing = await run(
+      external(),
+      fakeProbes({ ownerChannelConfigured: async () => false }),
+    );
+    expect(missing.checks.find((c) => c.id === 'owner_channel')).toMatchObject({
+      status: 'fail',
+      code: 'owner_channel_not_configured',
+    });
+  });
+
+  it('environment: false runs none of the three', async () => {
+    const probes = fakeProbes();
+    await run(external(), probes, false);
+    expect(probes.calls.sandboxReachable ?? 0).toBe(0);
+    expect(probes.calls.codingAgentInstalled ?? 0).toBe(0);
+    expect(probes.calls.ownerChannelConfigured ?? 0).toBe(0);
+  });
+
+  it('a throwing probe is a failed check, not a crash', async () => {
+    const r = await run(
+      acceptanceYaml(),
+      fakeProbes({
+        codingAgentInstalled: async () => {
+          throw new Error('boom');
+        },
+      }),
+    );
+    expect(r.checks.find((c) => c.id === 'coding_agent')).toMatchObject({
+      status: 'fail',
+      code: 'environment_probe_failed',
+    });
   });
 });
 

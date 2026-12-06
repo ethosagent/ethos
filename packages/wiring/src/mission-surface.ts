@@ -1,0 +1,316 @@
+// What the missions surfaces (CLI `ethos missions`, web `missions.*`) share (plan missions Task 1.9).
+//
+// One place binds the environment, so the two surfaces cannot drift (DT26):
+//  - `createMissionEnvironment`: the real preflight probes and the "Runs on" ports, read live from
+//    the config and the personality registry (no copy of either is kept).
+//  - `runMissionPreflight`: `preflightMission` with `environment: true`, the constitution read
+//    fresh from disk and those probes. The same function `MissionCharterService.save` runs a
+//    subset of.
+//  - `readMissionCharter` / `readMissionsSettings` / `saveMissionsSettings`: Storage reads and the
+//    one atomic write of the constitution `missions` block (Settings → Missions, the CLI `settings`).
+//  - `createStandaloneMissions`: a missions runtime for a process that is not a loop host (the CLI).
+//    It is the same `composeMissions`, so a write takes `missions.write.lock` and answers
+//    `missions_busy` when a host holds it.
+//
+// Every probe answers `null` (reported `skipped` with a reason) when this host cannot honestly tell;
+// none returns a fake pass. Pinned by `__tests__/mission-surface.test.ts`.
+
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { type EthosConfig, resolveGoalVerifier } from '@ethosagent/config';
+import { validateMissions } from '@ethosagent/constitution';
+import {
+  CLAUDE_CODE_ACP_RUNNER_NAME,
+  claudeCliAvailable,
+} from '@ethosagent/execution-coding-agents';
+import { probeDockerInfo } from '@ethosagent/execution-docker';
+import { pickCrossFamilyJudge } from '@ethosagent/goal-verifier';
+import { renderConstitutionWithBlock } from '@ethosagent/initiative-runner';
+import { NoopLogger } from '@ethosagent/logger';
+import {
+  type MissionRuntimePorts,
+  type PreflightProbes,
+  type PreflightResult,
+  parseCharter,
+  preflightMission,
+} from '@ethosagent/mission-runner';
+import {
+  type Constitution,
+  type Logger,
+  type MissionCharter,
+  type PersonalityConfig,
+  type PersonalityRegistry,
+  resolveModelDisplay,
+  type SecretsResolver,
+  type Storage,
+} from '@ethosagent/types';
+import {
+  composeMissions,
+  type MissionsRuntime,
+  readMissionsConstitution,
+} from './compose-missions';
+import { DisposerStack } from './disposer-stack';
+import {
+  judgeCandidates,
+  providerJudgeCandidates,
+  workerFamilies,
+} from './goal-verification-models';
+import { createLazyInitiativeStore } from './initiatives';
+import { providerCredentialStatus, providerEntries } from './model-test';
+
+type MissionConfig = Pick<
+  EthosConfig,
+  | 'provider'
+  | 'model'
+  | 'apiKey'
+  | 'providers'
+  | 'baseUrl'
+  | 'apiVersion'
+  | 'region'
+  | 'awsProfile'
+  | 'modelRegistry'
+  | 'modelRouting'
+  | 'goals'
+  | 'executionSandbox'
+  | 'telegramToken'
+  | 'telegram'
+  | 'discordToken'
+  | 'slackBotToken'
+  | 'slack'
+  | 'emailImapHost'
+  | 'emailUser'
+>;
+
+export interface MissionEnvironmentDeps {
+  personalities: Pick<PersonalityRegistry, 'get'>;
+  /** The loaded config, read per call so an edit shows on the next check. Null: no config file yet. */
+  config: () => Promise<MissionConfig | null>;
+  secrets: SecretsResolver;
+  /** Test seams; production uses `probeDockerInfo`, `claudeCliAvailable` and a localhost bind. */
+  dockerInfo?: () => Promise<{ ok: boolean }>;
+  claudeAvailable?: () => Promise<boolean>;
+  portFree?: (port: number) => Promise<boolean>;
+}
+
+export interface MissionEnvironment {
+  probes: PreflightProbes;
+  runtime: MissionRuntimePorts;
+  defaultSandboxProvider(): Promise<string | undefined>;
+}
+
+const DOCKER_PROVIDERS: ReadonlySet<string> = new Set(['sandbox-docker', 'docker']);
+
+/** True when nothing listens on `port` at localhost: a bind either succeeds (free) or says EADDRINUSE. */
+function localPortFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.once('error', () => resolve(false));
+    server.once('listening', () => server.close(() => resolve(true)));
+    server.listen(port, '127.0.0.1');
+  });
+}
+
+export function createMissionEnvironment(deps: MissionEnvironmentDeps): MissionEnvironment {
+  const dockerInfo = deps.dockerInfo ?? probeDockerInfo;
+  const claudeAvailable = deps.claudeAvailable ?? claudeCliAvailable;
+
+  /** The cross-family judge the goal verifier would pick for `personalityId` (same rules as `goal-verification.ts`). */
+  async function judgeFor(
+    personalityId: string,
+  ): Promise<{ alias: string; family: string } | null> {
+    const config = await deps.config();
+    if (config === null) return null;
+    const settings = resolveGoalVerifier(config);
+    const personality = deps.personalities.get(personalityId);
+    const families = workerFamilies(config, personality, personalityId, settings.families);
+    const fallback = settings.judge.models.length === 0;
+    const { candidates } = fallback
+      ? { candidates: providerJudgeCandidates(config) }
+      : judgeCandidates(config, settings.judge.models);
+    const pick = pickCrossFamilyJudge(families.families, candidates, settings.families);
+    return pick.pick ? { alias: pick.pick.alias, family: pick.pick.family } : null;
+  }
+
+  const probes: PreflightProbes = {
+    personalityExists: async (id) => deps.personalities.get(id) !== undefined,
+    llmKeyPresent: async (personalityId) => {
+      const config = await deps.config();
+      if (config === null) return false;
+      const provider = deps.personalities.get(personalityId)?.provider ?? config.provider;
+      if (provider === undefined) return false;
+      const entries = providerEntries(config).filter((e) => e.entry.provider === provider);
+      for (const ref of entries) {
+        const status = await providerCredentialStatus(ref.entry, deps.secrets);
+        if (status === 'set' || status === 'not_needed') return true;
+      }
+      return false;
+    },
+    hasCrossFamilyJudge: async (personalityId) => (await judgeFor(personalityId)) !== null,
+    dockerRunning: async () => (await dockerInfo()).ok,
+    portFree: deps.portFree ?? localPortFree,
+    sandboxReachable: async (provider) =>
+      DOCKER_PROVIDERS.has(provider) ? (await dockerInfo()).ok : null,
+    codingAgentInstalled: async (name) =>
+      name === CLAUDE_CODE_ACP_RUNNER_NAME ? claudeAvailable() : false,
+    ownerChannelConfigured: async (platform) => {
+      const config = await deps.config();
+      if (config === null) return false;
+      switch (platform) {
+        case 'telegram':
+          return (config.telegram?.bots?.length ?? 0) > 0 || Boolean(config.telegramToken);
+        case 'slack':
+          return (config.slack?.apps?.length ?? 0) > 0 || Boolean(config.slackBotToken);
+        case 'discord':
+          return Boolean(config.discordToken);
+        case 'email':
+          return Boolean(config.emailImapHost && config.emailUser);
+        default:
+          return null;
+      }
+    },
+  };
+
+  const defaultSandboxProvider = async (): Promise<string | undefined> =>
+    (await deps.config())?.executionSandbox?.provider;
+
+  const runtime: MissionRuntimePorts = {
+    personality: (id) => {
+      const p: PersonalityConfig | undefined = deps.personalities.get(id);
+      return p === undefined
+        ? undefined
+        : { id: p.id, name: p.name, model: resolveModelDisplay(p.model, ''), provider: p.provider };
+    },
+    machineModel: async () => {
+      const config = await deps.config();
+      return config?.model && config.provider
+        ? { model: config.model, provider: config.provider }
+        : undefined;
+    },
+    defaultSandboxProvider,
+    judge: judgeFor,
+  };
+  return { probes, runtime, defaultSandboxProvider };
+}
+
+/**
+ * Every check a save runs plus the environment checks, on the constitution as it is on disk now.
+ * The surfaces call this and nothing else (CLI `preflight`, web `missions.preflight`).
+ */
+export async function runMissionPreflight(deps: {
+  storage: Storage;
+  dataDir: string;
+  env: MissionEnvironment;
+  yaml: string;
+  now?: Date;
+}): Promise<PreflightResult> {
+  return preflightMission({
+    yaml: deps.yaml,
+    constitution: await readMissionsConstitution(deps.storage, deps.dataDir),
+    probes: deps.env.probes,
+    environment: true,
+    defaultSandboxProvider: await deps.env.defaultSandboxProvider(),
+    now: deps.now ?? new Date(),
+  });
+}
+
+/** `~/.ethos/missions/<id>/charter.yaml` through Storage; null when absent or unparseable. */
+export async function readMissionCharterFile(
+  storage: Storage,
+  dataDir: string,
+  missionId: string,
+): Promise<{ yaml: string; charter: MissionCharter | null } | null> {
+  const yaml = await storage.read(join(dataDir, 'missions', missionId, 'charter.yaml'));
+  if (yaml === null) return null;
+  const parsed = parseCharter(yaml);
+  return { yaml, charter: parsed.ok ? parsed.charter : null };
+}
+
+/** The constitution `missions` block as the engine reads it (a malformed file reads as off). */
+export async function readMissionsSettings(
+  storage: Storage,
+  dataDir: string,
+): Promise<NonNullable<Constitution['missions']>> {
+  return (await readMissionsConstitution(storage, dataDir)).missions ?? {};
+}
+
+export type SaveMissionsSettingsResult =
+  | { ok: true; settings: NonNullable<Constitution['missions']> }
+  | { ok: false; error: string };
+
+/**
+ * The only writer of the constitution `missions` block (Settings → Missions, `ethos missions
+ * settings`): validates with `validateMissions` (an unknown key fails), then splices the block into
+ * constitution.yaml with `Storage.writeAtomic`, leaving every other byte as written.
+ * Limitation: a CLI and a web save landing together are last-write-wins on that one block.
+ */
+export async function saveMissionsSettings(
+  storage: Storage,
+  dataDir: string,
+  raw: unknown,
+): Promise<SaveMissionsSettingsResult> {
+  const block = validateMissions(raw);
+  if ('error' in block) return { ok: false, error: block.error };
+  const path = join(dataDir, 'constitution.yaml');
+  const next = renderConstitutionWithBlock(await storage.read(path), 'missions', block);
+  if (!next.ok) return next;
+  await storage.writeAtomic(path, next.text);
+  return { ok: true, settings: block };
+}
+
+/** A goal port for a process that only surfaces missions: it never creates a goal. */
+const NO_GOALS = {
+  create: (): { id: string } => {
+    throw new Error('mission_surface_only: a surface process does not create goals');
+  },
+};
+
+export interface StandaloneMissions {
+  missions: MissionsRuntime;
+  /** Closes the ledger. Idempotent. */
+  dispose(): Promise<void>;
+}
+
+/**
+ * The missions runtime for a process that does not host the loop (the CLI): the same
+ * `composeMissions`, so saves and state changes take `missions.write.lock` and answer
+ * `missions_busy` while a host ticks. It never ticks and never creates a goal, and nothing opens
+ * (no `missions.db`, no lock file) while missions are off and no ledger exists.
+ */
+export function createStandaloneMissions(deps: {
+  storage: Storage;
+  dataDir: string;
+  personalities: Pick<PersonalityRegistry, 'get'>;
+  log?: Logger;
+  probes?: Partial<PreflightProbes>;
+  defaultSandboxProvider?: () => Promise<string | undefined>;
+  /** How long a write waits for `missions.write.lock` before it answers `missions_busy`; default 15 s. */
+  writeLockWaitMs?: number;
+}): StandaloneMissions {
+  const disposers = new DisposerStack();
+  const initiatives = createLazyInitiativeStore({ storage: deps.storage, dataDir: deps.dataDir });
+  disposers.push('initiatives', () => initiatives.close());
+  const missions = composeMissions({
+    storage: deps.storage,
+    dataDir: deps.dataDir,
+    log: deps.log ?? new NoopLogger(),
+    personalities: deps.personalities,
+    initiatives,
+    goalStore: NO_GOALS,
+    disposers,
+    ...(deps.probes ? { probes: deps.probes } : {}),
+    ...(deps.defaultSandboxProvider ? { defaultSandboxProvider: deps.defaultSandboxProvider } : {}),
+    ...(deps.writeLockWaitMs !== undefined ? { writeLockWaitMs: deps.writeLockWaitMs } : {}),
+  });
+  return { missions, dispose: () => disposers.dispose() };
+}
+
+/**
+ * The state machine and the charter service refuse with `Error("<code>: <why>")` (the code is the
+ * contract; `state-machine.ts`). Surfaces turn that into their own typed error through this one
+ * parse, so the CLI and the web map the same codes. `null` for an error that carries none.
+ */
+export function missionErrorOf(err: unknown): { code: string; message: string } | null {
+  if (!(err instanceof Error)) return null;
+  const m = /^([a-z][a-z0-9_]*): ([\s\S]*)$/.exec(err.message);
+  return m?.[1] === undefined ? null : { code: m[1], message: m[2] ?? '' };
+}

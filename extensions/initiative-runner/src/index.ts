@@ -79,6 +79,7 @@ export {
 export {
   clampInitiativeSettings,
   initiativeSettingsPath,
+  renderConstitutionWithBlock,
   renderConstitutionWithInitiatives,
   renderInitiativeSettings,
   validateConstitutionInitiatives,

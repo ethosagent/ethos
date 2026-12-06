@@ -67,6 +67,9 @@ export function fakeProbes(over: Partial<PreflightProbes> = {}): PreflightProbes
     hasCrossFamilyJudge: count('hasCrossFamilyJudge', async () => true),
     dockerRunning: count('dockerRunning', async () => true),
     portFree: count('portFree', async () => true),
+    sandboxReachable: count('sandboxReachable', async () => true),
+    codingAgentInstalled: count('codingAgentInstalled', async () => true),
+    ownerChannelConfigured: count('ownerChannelConfigured', async () => true),
     ...over,
   };
 }

@@ -13,6 +13,8 @@ import { checkSources } from './sources';
 // calls. Pinned by __tests__/settings-io.test.ts and apps/web-api/src/__tests__/routes/initiatives-rpc.test.ts.
 
 type Block = NonNullable<Constitution['initiatives']>;
+/** The constitution blocks this splice writer owns: one top-level key each. */
+type BlockKey = 'initiatives' | 'missions';
 
 export function initiativeSettingsPath(dataDir: string, personalityId: string): string {
   return join(dataDir, 'personalities', personalityId, 'initiatives', 'settings.yaml');
@@ -83,12 +85,25 @@ export function renderConstitutionWithInitiatives(
   raw: string | null,
   block: Block,
 ): { ok: true; text: string } | { ok: false; error: string } {
+  return renderConstitutionWithBlock(raw, 'initiatives', block);
+}
+
+/**
+ * The same splice for one named top-level block (`initiatives`, or `missions` for Settings →
+ * Missions): every other byte of constitution.yaml stays as written, and a splice that would change
+ * another top-level key is refused. Pinned by __tests__/settings-io.test.ts.
+ */
+export function renderConstitutionWithBlock(
+  raw: string | null,
+  key: BlockKey,
+  block: object,
+): { ok: true; text: string } | { ok: false; error: string } {
   const source = raw ?? '';
   const doc = parseDocument(source);
   if (doc.errors.length > 0) {
     return { ok: false, error: `constitution.yaml is not valid YAML: ${doc.errors[0]?.message}` };
   }
-  const added = stringify({ initiatives: block }).trimEnd();
+  const added = stringify({ [key]: block }).trimEnd();
   if (doc.contents === null)
     return {
       ok: true,
@@ -97,14 +112,14 @@ export function renderConstitutionWithInitiatives(
   if (!isMap(doc.contents) || doc.contents.flow === true) {
     return { ok: false, error: 'constitution must be a YAML block mapping' };
   }
-  const pair = doc.contents.items.find((p) => isScalar(p.key) && p.key.value === 'initiatives');
+  const pair = doc.contents.items.find((p) => isScalar(p.key) && p.key.value === key);
   const start = isScalar(pair?.key) ? pair.key.range?.[0] : undefined;
   const end = isNode(pair?.value) ? pair.value.range?.[1] : undefined;
   if (pair === undefined) {
     return { ok: true, text: `${source}${source.endsWith('\n') ? '' : '\n'}${added}\n` };
   }
   if (start === undefined || end === undefined) {
-    return { ok: false, error: 'could not locate the initiatives block in constitution.yaml' };
+    return { ok: false, error: `could not locate the ${key} block in constitution.yaml` };
   }
   const anchors = new Set<string>();
   visit(pair.value, (_k, node) => {
@@ -113,8 +128,7 @@ export function renderConstitutionWithInitiatives(
   if (anchors.size > 0) {
     return {
       ok: false,
-      error:
-        'the initiatives block carries a YAML anchor (an alias may point into it); edit it by hand',
+      error: `the ${key} block carries a YAML anchor (an alias may point into it); edit it by hand`,
     };
   }
   // The node's range swallows the blank lines that follow it; give them back.
@@ -122,29 +136,30 @@ export function renderConstitutionWithInitiatives(
   const rest = source.slice(end);
   const sep = tail !== '' || rest.startsWith('\n') ? tail : '\n';
   const text = `${source.slice(0, start)}${added}${sep}${rest}`;
-  return verifyOthersUnchanged(source, text);
+  return verifyOthersUnchanged(source, text, key);
 }
 
 /**
- * Re-parse the spliced text and require every top-level key but `initiatives` to deep-equal its
+ * Re-parse the spliced text and require every top-level key but the written one to deep-equal its
  * value before the splice; a mismatch refuses the write (pinned by settings-io.test.ts).
  */
 function verifyOthersUnchanged(
   before: string,
   after: string,
+  key: BlockKey,
 ): { ok: true; text: string } | { ok: false; error: string } {
   const a: unknown = parse(before);
   const b: unknown = parse(after);
   const rest = (v: unknown): Record<string, unknown> => {
     const r = z.record(z.string(), z.unknown()).safeParse(v);
     if (!r.success) return {};
-    const { initiatives: _drop, ...others } = r.data;
+    const { [key]: _drop, ...others } = r.data;
     return others;
   };
   if (!isDeepStrictEqual(rest(a), rest(b))) {
     return {
       ok: false,
-      error: 'writing the initiatives block would change other constitution blocks',
+      error: `writing the ${key} block would change other constitution blocks`,
     };
   }
   return { ok: true, text: after };
