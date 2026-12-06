@@ -1,5 +1,5 @@
 import type { SessionStore } from '@ethosagent/types';
-import { isIncognitoSession } from '@ethosagent/wiring';
+import { isIncognitoSession, isMissionSessionKey } from '@ethosagent/wiring';
 
 export async function searchSessions(
   sessionStore: SessionStore,
@@ -19,7 +19,12 @@ export async function searchSessions(
   await Promise.all(
     [...new Set(results.map((r) => r.sessionId))].map(async (id) => {
       const session = await sessionStore.getSession(id).catch(() => null);
-      if (session && !isIncognitoSession(session)) visible.add(id);
+      // Mission report turns are not conversations (isMissionSessionKey,
+      // packages/core/src/chat-audience.ts); pinned by
+      // apps/mcp-server/src/__tests__/sessions-hide-mission.test.ts.
+      if (session && !isIncognitoSession(session) && !isMissionSessionKey(session.key)) {
+        visible.add(id);
+      }
     }),
   );
   return results

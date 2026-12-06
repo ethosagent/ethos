@@ -36,6 +36,9 @@ import { type CandidateStatus, listCandidates } from './store';
  *  - `mcp-console:`      the MCP console's turns, same rationale
  *  - `outbox-review:`    Part 2's advisory reviewer turns
  *  - `pack-check:`       Part 5's pack scenario runs
+ *  - `mission:`          mission report turns, runner-written (`isMissionSessionKey`,
+ *                        packages/core/src/chat-audience.ts); belt-and-braces beside
+ *                        `memory-capture`'s own refusal. Pinned by `__tests__/cases.test.ts`.
  */
 export const LEARNING_EXCLUDED_KEY_PREFIXES: readonly string[] = [
   'eval:',
@@ -47,6 +50,7 @@ export const LEARNING_EXCLUDED_KEY_PREFIXES: readonly string[] = [
   'mcp-console:',
   'outbox-review:',
   'pack-check:',
+  'mission:',
 ];
 
 export function isExcludedSessionKey(sessionKey: string): boolean {

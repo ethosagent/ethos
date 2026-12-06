@@ -185,9 +185,12 @@ export function isSharedSession(
   return keyShapeShared(session.key, privateChats);
 }
 
-/** Session keys of mission-owned turns (`mission:<id>:report:<row>:a<n>`); `MissionReporter` writes them. */
+/** Key prefix of mission-owned turns (`mission:<id>:report:<row>:a<n>`); `MissionReporter` writes them. */
+export const MISSION_SESSION_KEY_PREFIX = 'mission:';
+
+/** True for a mission-owned session key (`MISSION_SESSION_KEY_PREFIX`). */
 export function isMissionSessionKey(key: string): boolean {
-  return key.startsWith('mission:');
+  return key.startsWith(MISSION_SESSION_KEY_PREFIX);
 }
 
 /**

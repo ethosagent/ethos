@@ -11,7 +11,9 @@ import {
   incognitoAncestorKeys,
   incognitoSessionMetadata,
   isIncognitoSession,
+  isMissionSessionKey,
   isSharedSession,
+  MISSION_SESSION_KEY_PREFIX,
   PERSONALITY_MEMORY_WITHHELD_METADATA_KEY,
   type PrivateChatSet,
   privateChatSetFrom,
@@ -299,5 +301,14 @@ describe('incognitoAncestorKeys', () => {
     ]);
     expect(incognitoAncestorKeys('cli')).toEqual([]);
     expect(incognitoAncestorKeys(':a')).toEqual([]);
+  });
+});
+
+describe('isMissionSessionKey', () => {
+  it('matches the exported prefix and nothing else', () => {
+    expect(MISSION_SESSION_KEY_PREFIX).toBe('mission:');
+    expect(isMissionSessionKey('mission:m1:report:r1:a1')).toBe(true);
+    expect(isMissionSessionKey('cli:mission:x')).toBe(false);
+    expect(isMissionSessionKey('goal:g1')).toBe(false);
   });
 });

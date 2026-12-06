@@ -10,7 +10,13 @@ import type { CardStore } from '@ethosagent/session-cards';
 import { EthosError } from '@ethosagent/types';
 import type { ActivityEvent, CardEnvelope, SseEvent } from '@ethosagent/web-contracts';
 import { ACTIVITY_EVENT_TYPES } from '@ethosagent/web-contracts';
-import { familyRootKey, incognitoSessionMetadata, isIncognitoSession } from '@ethosagent/wiring';
+import {
+  familyRootKey,
+  incognitoSessionMetadata,
+  isIncognitoSession,
+  isMissionSessionKey,
+  MISSION_SESSION_REFUSAL,
+} from '@ethosagent/wiring';
 import type { SystemEventBus } from '../../services/system-event-bus';
 import { gateStructuredCard } from './card-gate';
 import type { ChatRepository } from './repository';
@@ -224,6 +230,25 @@ export class ChatService {
           ...(this.opts.defaults.workingDir ? { workingDir: this.opts.defaults.workingDir } : {}),
           ...(input.incognito ? { metadata: incognitoSessionMetadata() } : {}),
         });
+
+    // Runner-written turns are not conversations (isMissionSessionKey,
+    // packages/core/src/chat-audience.ts; `goal:` keys are the goal runner's); a send would
+    // interleave a person's text into a report or attempt. Pinned by
+    // apps/web-api/src/__tests__/sessions-hide-mission.test.ts.
+    if (isMissionSessionKey(session.key)) {
+      throw new EthosError({
+        code: 'INVALID_INPUT',
+        cause: MISSION_SESSION_REFUSAL,
+        action: 'Start a new chat instead of sending into a mission report.',
+      });
+    }
+    if (session.key.startsWith('goal:')) {
+      throw new EthosError({
+        code: 'INVALID_INPUT',
+        cause: 'That session is a goal attempt written by the goal runner, not a conversation.',
+        action: 'Start a new chat instead of sending into a goal attempt.',
+      });
+    }
 
     this.sessionPersonalityIds.set(session.id, session.personalityId ?? null);
 

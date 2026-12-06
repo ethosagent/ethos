@@ -889,6 +889,7 @@ export {
   isMissionSessionKey,
   isSharedSession,
   laneKeyChatId,
+  MISSION_SESSION_KEY_PREFIX,
   MISSION_SESSION_REFUSAL,
   type PrivateChatSet,
   privateChatSetFrom,

@@ -1,5 +1,5 @@
 import type { SessionStore } from '@ethosagent/types';
-import { isIncognitoSession } from '@ethosagent/wiring';
+import { isIncognitoSession, isMissionSessionKey } from '@ethosagent/wiring';
 
 export async function listSessions(
   sessionStore: SessionStore,
@@ -10,20 +10,26 @@ export async function listSessions(
   const sinceDate = sinceBound && !Number.isNaN(sinceBound.getTime()) ? sinceBound : undefined;
   const sessions = await sessionStore.listSessions({ limit, since: sinceDate });
   // D11 (plan incognito-sessions): incognito sessions are never handed to an external client.
-  return sessions
-    .filter((s) => !isIncognitoSession(s))
-    .map((s) => ({
-      id: s.id,
-      key: s.key,
-      platform: s.platform,
-      model: s.model,
-      provider: s.provider,
-      personalityId: s.personalityId,
-      title: s.title,
-      usage: s.usage,
-      createdAt: s.createdAt.toISOString(),
-      updatedAt: s.updatedAt.toISOString(),
-    }));
+  return (
+    sessions
+      .filter((s) => !isIncognitoSession(s))
+      // Mission report turns are not conversations (isMissionSessionKey,
+      // packages/core/src/chat-audience.ts); pinned by
+      // apps/mcp-server/src/__tests__/sessions-hide-mission.test.ts.
+      .filter((s) => !isMissionSessionKey(s.key))
+      .map((s) => ({
+        id: s.id,
+        key: s.key,
+        platform: s.platform,
+        model: s.model,
+        provider: s.provider,
+        personalityId: s.personalityId,
+        title: s.title,
+        usage: s.usage,
+        createdAt: s.createdAt.toISOString(),
+        updatedAt: s.updatedAt.toISOString(),
+      }))
+  );
 }
 
 export const listSessionsToolDef = {

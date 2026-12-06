@@ -100,4 +100,22 @@ describe('session_list_by_date personality scoping', () => {
     expect(text).not.toContain('incognito other');
     expect(text).not.toContain(other.id);
   });
+
+  it('drops mission report sessions (runner-written, not conversations)', async () => {
+    const store = await seed();
+    await store.createSession({
+      key: 'mission:m1:report:r1:a1',
+      platform: 'cli',
+      model: 'm',
+      provider: 'p',
+      personalityId: 'alpha',
+      title: 'mission report turn',
+      usage: USAGE,
+    });
+    const tool = createSessionListByDateTool(store);
+    const result = await tool.execute({ limit: 50 }, makeCtx({ personalityId: 'alpha' }));
+    const text = result.ok ? result.value : '';
+    expect(text).toContain('alpha session 1');
+    expect(text).not.toContain('mission report turn');
+  });
 });
