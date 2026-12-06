@@ -4,8 +4,12 @@ import { join } from 'node:path';
 import type { EthosConfig } from '@ethosagent/config';
 import { type CronJob, CronScheduler } from '@ethosagent/cron';
 import { FsStorage } from '@ethosagent/storage-fs';
-import { EthosError } from '@ethosagent/types';
-import { type RunSummary, renderRunMarkdown, seedAllSystemJobs } from '@ethosagent/wiring';
+import {
+  publicPreflightRefusal,
+  type RunSummary,
+  renderRunMarkdown,
+  seedAllSystemJobs,
+} from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildChannelSpeakers } from '../commands/gateway-voice';
 import { createCronDeliver } from '../lib/cron-deliver';
@@ -212,11 +216,10 @@ describe('monthly SWE-bench job delivery (plan 02b D11)', () => {
     const { s, sent } = await setup(config(MONTHLY), {
       today: MONDAY,
       run: async () => {
-        throw new EthosError({
-          code: 'INVALID_INPUT',
-          cause: 'SWE-bench grading mounts the Docker socket',
-          action: 'Set evalSuite.public.swebenchVerified.allowDockerSocket: true.',
-        });
+        throw publicPreflightRefusal(
+          'SWE-bench grading mounts the Docker socket',
+          'Set evalSuite.public.swebenchVerified.allowDockerSocket: true.',
+        );
       },
     });
     await s.runJobNow('eval-public-swebench-verified');

@@ -63,6 +63,18 @@ describe('DockerSandbox typed container calls', () => {
     ]);
   });
 
+  it('contextEndpoint builds docker context inspect with the endpoint host format', async () => {
+    const { sandbox, calls } = recording();
+    await sandbox.contextEndpoint();
+    expect(calls[0]?.args).toEqual([
+      'docker',
+      'context',
+      'inspect',
+      '--format',
+      '{{.Endpoints.docker.Host}}',
+    ]);
+  });
+
   it.each([
     ['flag smuggled as the image', () => recording().sandbox.createContainer('n', '--privileged')],
     ['flag in the image', () => recording().sandbox.createContainer('n', 'img -v /:/h')],

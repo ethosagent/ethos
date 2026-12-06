@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { publishableReport, type SuiteScore, splitOf } from '@ethosagent/eval-harness';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { publicRunActive } from '../eval-public-runs';
 import { runEvalSuiteWith } from '../eval-run';
 import { publicCacheDir, writeImportedPublicSuite } from './eval-public-fixtures';
 import {
@@ -264,11 +265,18 @@ describe('runEvalSuite — a public suite is batch graded (plan 02b D7)', () => 
     const ids = writeImportedPublicSuite(dataDir, 2);
     writeFileSync(join(publicCacheDir(dataDir), 'harness-dataset.json'), '[]');
     const harnessCalls: string[][] = [];
+    const activeDuringRun: boolean[] = [];
     const sandbox = {
       isAvailable: () => true,
+      contextEndpoint: async () => ({
+        exitCode: 0,
+        stdout: 'unix:///var/run/docker.sock',
+        stderr: '',
+      }),
       run: async (_image: string, cmd: string[], opts: { workdir?: string } = {}) => {
         if (cmd[0] === 'bash') return { exitCode: 0, stdout: 'diff --git a/x b/x', stderr: '' };
         harnessCalls.push(cmd);
+        activeDuringRun.push(publicRunActive('swebench-verified'));
         const runId = cmd[cmd.indexOf('--run_id') + 1];
         writeFileSync(
           join(opts.workdir ?? '', `model-a.${runId}.json`),
@@ -300,6 +308,9 @@ describe('runEvalSuite — a public suite is batch graded (plan 02b D7)', () => 
       }),
     );
     expect(harnessCalls).toHaveLength(1);
+    // A re-import is refused while grading reads harness-dataset.json, and allowed after.
+    expect(activeDuringRun).toEqual([true]);
+    expect(publicRunActive('swebench-verified')).toBe(false);
     expect(summary.status).toBe('completed');
     const heldout = summary.perSuite.find((s) => s.split === 'heldout');
     expect(heldout).toMatchObject({

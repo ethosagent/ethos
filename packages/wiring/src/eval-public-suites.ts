@@ -141,11 +141,35 @@ export async function resolvePublicSuite(
   };
 }
 
+/** The `details.refusal` marker every `publicSuitePreflight` refusal carries. */
+const PUBLIC_PREFLIGHT_REFUSAL = 'public-preflight';
+
+/** An `INVALID_INPUT` marked as a public-suite pre-flight refusal (`isPublicPreflightRefusal`). */
+export function publicPreflightRefusal(cause: string, action: string): EthosError {
+  return new EthosError({
+    code: 'INVALID_INPUT',
+    cause,
+    action,
+    details: { refusal: PUBLIC_PREFLIGHT_REFUSAL },
+  });
+}
+
+/**
+ * Whether `err` is a `publicSuitePreflight` refusal, not some other `INVALID_INPUT`; the
+ * monthly cron delivers only these as a notice (`eval-cron.ts`). Pinned by
+ * `eval-public-preflight.test.ts` ('refuses %s, marked as a pre-flight refusal').
+ */
+export function isPublicPreflightRefusal(err: unknown): err is EthosError {
+  if (!(err instanceof EthosError) || err.code !== 'INVALID_INPUT') return false;
+  const details = z.object({ refusal: z.literal(PUBLIC_PREFLIGHT_REFUSAL) }).safeParse(err.details);
+  return details.success;
+}
+
 export interface PublicPreflightInput {
   config: Pick<EthosConfig, 'evalSuite'>;
   suiteIds: readonly string[];
   /** Resolved lazily so every refusal that needs no Docker never probes it. */
-  sandbox: () => Promise<Pick<DockerSandbox, 'isAvailable'>>;
+  sandbox: () => Promise<Pick<DockerSandbox, 'isAvailable' | 'contextEndpoint'>>;
   /** The host's `DOCKER_HOST`; injected so tests need no environment. */
   dockerHost: string | undefined;
   /** Default: `SWEBENCH_HARNESS_IMAGE`. */
@@ -157,19 +181,29 @@ export interface PublicPreflightInput {
 /**
  * The refusals a public run needs before it starts, in one place (plan 02b D9): the Docker
  * socket opt-in, a published harness image (`assertHarnessImagePublished`, the same predicate the
- * import uses), a reachable Docker and a default `DOCKER_HOST`. `runEvalSuiteWith` calls it
- * before `onStart`, so CLI, cron and web refuse alike with no store row; pinned by
- * `__tests__/eval-public-preflight.test.ts`.
+ * import uses), a reachable Docker, a default `DOCKER_HOST` and, with `DOCKER_HOST` unset, an
+ * active `docker context` on a local unix socket. `runEvalSuiteWith` calls it before `onStart`,
+ * so CLI, cron and web refuse alike with no store row. Every refusal is marked
+ * (`publicPreflightRefusal`). Pinned by `__tests__/eval-public-preflight.test.ts`.
  */
 export async function publicSuitePreflight(input: PublicPreflightInput): Promise<void> {
   if (!input.suiteIds.some(isPublicSuiteId)) return;
+  try {
+    await preflightChecks(input);
+  } catch (err) {
+    if (err instanceof EthosError && err.code === 'INVALID_INPUT') {
+      throw publicPreflightRefusal(err.cause, err.action);
+    }
+    throw err;
+  }
+}
+
+async function preflightChecks(input: PublicPreflightInput): Promise<void> {
   if (!resolveEvalSuite(input.config).public.swebenchVerified.allowDockerSocket) {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause:
-        'SWE-bench grading mounts the Docker socket, which is root on this host; set evalSuite.public.swebenchVerified.allowDockerSocket: true to allow it',
-      action: 'Set evalSuite.public.swebenchVerified.allowDockerSocket: true in config.yaml.',
-    });
+    throw publicPreflightRefusal(
+      'SWE-bench grading mounts the Docker socket, which is root on this host; set evalSuite.public.swebenchVerified.allowDockerSocket: true to allow it',
+      'Set evalSuite.public.swebenchVerified.allowDockerSocket: true in config.yaml.',
+    );
   }
   assertHarnessImagePublished(input.harnessImage ?? SWEBENCH_HARNESS_IMAGE);
   // Limitation: Linux grading is not supported yet. `DockerSandbox.run` always passes
@@ -179,27 +213,46 @@ export async function publicSuitePreflight(input: PublicPreflightInput): Promise
   // `__tests__/eval-public-preflight.test.ts` ('refuses Linux'). Follow-up: a `user` option
   // in sandbox-docker so the harness runs as the host uid.
   if (input.platform === 'linux') {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause:
-        'SWE-bench grading is not supported on Linux yet: the harness container runs as root with no capabilities (--cap-drop ALL) and cannot write the grading dir owned by your user',
-      action:
-        'Run public suites on macOS (Docker Desktop) for now; Linux needs the planned sandbox-docker user option (follow-up to plan 02b).',
-    });
+    throw publicPreflightRefusal(
+      'SWE-bench grading is not supported on Linux yet: the harness container runs as root with no capabilities (--cap-drop ALL) and cannot write the grading dir owned by your user',
+      'Run public suites on macOS (Docker Desktop) for now; Linux needs the planned sandbox-docker user option (follow-up to plan 02b).',
+    );
   }
-  if (!(await input.sandbox()).isAvailable()) {
-    throw new EthosError({ code: 'INVALID_INPUT', ...EVAL_DOCKER_UNAVAILABLE });
+  const sandbox = await input.sandbox();
+  if (!sandbox.isAvailable()) {
+    throw publicPreflightRefusal(EVAL_DOCKER_UNAVAILABLE.cause, EVAL_DOCKER_UNAVAILABLE.action);
   }
   // The one `DOCKER_HOST` value the grading socket mount is valid for (plan 02b O8a). Built
   // here, not at module load: `DOCKER_SOCKET`'s module imports this one through eval-run.
   const defaultHost = `unix://${DOCKER_SOCKET}`;
   const host = input.dockerHost?.trim();
   if (host !== undefined && host !== '' && host !== defaultHost) {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: `DOCKER_HOST is ${host}; SWE-bench grading mounts ${DOCKER_SOCKET}, so it supports only the default local socket (not rootless, colima or a remote Docker)`,
-      action: `Unset DOCKER_HOST, or set it to ${defaultHost}, then start the run again.`,
-    });
+    throw publicPreflightRefusal(
+      `DOCKER_HOST is ${host}; SWE-bench grading mounts ${DOCKER_SOCKET}, so it supports only the default local socket (not rootless, colima or a remote Docker)`,
+      `Unset DOCKER_HOST, or set it to ${defaultHost}, then start the run again.`,
+    );
+  }
+  // DOCKER_HOST overrides the docker context, so the context matters only when it is unset.
+  if (host === undefined || host === '') await assertLocalDockerContext(sandbox);
+}
+
+/** Refuse an active `docker context` whose endpoint is not a local unix socket (tcp, ssh, …). */
+async function assertLocalDockerContext(
+  sandbox: Pick<DockerSandbox, 'contextEndpoint'>,
+): Promise<void> {
+  const inspected = await sandbox.contextEndpoint();
+  if (inspected.exitCode !== 0) {
+    throw publicPreflightRefusal(
+      `cannot read the active docker context (docker context inspect exited ${inspected.exitCode}): ${inspected.stderr.trim().slice(-300)}`,
+      'Check `docker context ls`, switch to a local context with `docker context use default`, then start the run again.',
+    );
+  }
+  const endpoint = inspected.stdout.trim();
+  if (!endpoint.startsWith('unix://')) {
+    throw publicPreflightRefusal(
+      `the active docker context endpoint is ${endpoint || '(empty)'}, not a local unix socket; SWE-bench grading mounts ${DOCKER_SOCKET} into the harness, which only a local daemon serves`,
+      'Switch to a local context with `docker context use default`, then start the run again.',
+    );
   }
 }
 

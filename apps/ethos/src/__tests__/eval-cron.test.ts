@@ -3,6 +3,7 @@ import { EthosError } from '@ethosagent/types';
 import {
   ALERT_MESSAGE_MAX_CHARS,
   type EvalRegressionEvent,
+  publicPreflightRefusal,
   type RunSpec,
   type RunSummary,
   renderAlertMessage,
@@ -352,11 +353,10 @@ describe('runScheduledEval — monthly (plan 02b D11)', () => {
   it('a refused pre-flight becomes a delivered notice, not a thrown error', async () => {
     const deps = stubDeps(MONDAY);
     deps.run = async () => {
-      throw new EthosError({
-        code: 'INVALID_INPUT',
-        cause: 'SWE-bench grading mounts the Docker socket',
-        action: 'Set evalSuite.public.swebenchVerified.allowDockerSocket: true in config.yaml.',
-      });
+      throw publicPreflightRefusal(
+        'SWE-bench grading mounts the Docker socket',
+        'Set evalSuite.public.swebenchVerified.allowDockerSocket: true in config.yaml.',
+      );
     };
     const out = await runScheduledEval('monthly', makeConfig(), deps);
     expect(out.delivery).toBe(
@@ -365,6 +365,14 @@ describe('runScheduledEval — monthly (plan 02b D11)', () => {
     );
     expect(out.output).toContain(out.delivery);
     expect(deps.alertReads).toEqual([]);
+  });
+
+  it('an INVALID_INPUT that is not a pre-flight refusal throws for the cron tick to log', async () => {
+    const deps = stubDeps(MONDAY);
+    deps.run = async () => {
+      throw new EthosError({ code: 'INVALID_INPUT', cause: 'bad spec', action: 'fix it' });
+    };
+    await expect(runScheduledEval('monthly', makeConfig(), deps)).rejects.toThrow('bad spec');
   });
 
   it('any other failure of the monthly run still throws for the cron tick to log', async () => {

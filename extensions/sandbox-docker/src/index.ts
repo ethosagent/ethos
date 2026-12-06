@@ -301,6 +301,21 @@ export class DockerSandbox {
     return result;
   }
 
+  /**
+   * `docker context inspect --format {{.Endpoints.docker.Host}}`: the active context's daemon
+   * endpoint (a `unix://` socket path, `tcp://…`, `ssh://…`). Fixed argv; pinned by
+   * `__tests__/cli.test.ts`.
+   */
+  async contextEndpoint(opts: CliOptions = {}): Promise<ExecResult> {
+    return this.spawnRaw(
+      ['docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+      undefined,
+      opts.timeoutMs ?? CLI_DEFAULT_TIMEOUT_MS,
+      undefined,
+      opts.signal,
+    );
+  }
+
   async cleanup(): Promise<void> {
     // Nothing to clean up for ephemeral containers (--rm)
   }

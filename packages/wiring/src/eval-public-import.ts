@@ -23,6 +23,7 @@ import {
 import { DockerSandbox } from '@ethosagent/sandbox-docker';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { EthosError, type Storage } from '@ethosagent/types';
+import { publicRunActive } from './eval-public-runs';
 import { type FetchLike, resolveImageDigest } from './eval-registry-digest';
 import { EVAL_DOCKER_UNAVAILABLE } from './eval-run';
 
@@ -111,6 +112,16 @@ const PARSE_SCRIPT = [
 
 function importError(cause: string, action: string): EthosError {
   return new EthosError({ code: 'INVALID_INPUT', cause, action });
+}
+
+/** Grading reads harness-dataset.json, which an import replaces (`eval-public-runs.ts`). */
+function refuseDuringRun(suiteId: string): void {
+  if (publicRunActive(suiteId)) {
+    throw importError(
+      `a run of ${suiteId} is in progress; re-importing now would replace the dataset its grading reads`,
+      'Wait for the run to finish, then re-run the import.',
+    );
+  }
 }
 
 async function mapPool<T, R>(
@@ -284,6 +295,7 @@ export async function importPublicSuite(
       'Fix the descriptor.',
     );
   }
+  refuseDuringRun(descriptor.suiteId);
   const harnessImage = options.harnessImage ?? SWEBENCH_HARNESS_IMAGE;
   assertHarnessImagePublished(harnessImage);
   const sandbox =
@@ -351,6 +363,7 @@ export async function importPublicSuite(
     importedAt: new Date(now()).toISOString(),
   };
 
+  refuseDuringRun(descriptor.suiteId);
   progress({ phase: 'write' });
   await storage.mkdir(cacheDir);
   const metaPath = join(cacheDir, 'import.json');

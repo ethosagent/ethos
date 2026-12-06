@@ -129,6 +129,11 @@ export function env(overrides: Partial<EvalSuiteEnv> = {}): EvalSuiteEnv {
     sandbox: async () => ({
       run: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
       isAvailable: () => true,
+      contextEndpoint: async () => ({
+        exitCode: 0,
+        stdout: 'unix:///var/run/docker.sock\n',
+        stderr: '',
+      }),
     }),
     createLoop: async () => ({ loop: stubLoop(), dispose: async () => {} }),
     checker: async (_spec, ctx) => {

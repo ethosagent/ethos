@@ -45,6 +45,7 @@ import { DockerSandbox } from '@ethosagent/sandbox-docker';
 import { FsStorage } from '@ethosagent/storage-fs';
 import { EthosError, type ModelTierName, type Storage } from '@ethosagent/types';
 import { swebenchBatchGrader } from './eval-public-grader';
+import { markPublicRunActive } from './eval-public-runs';
 import {
   extractPublicWorkspace,
   harnessDatasetPathOf,
@@ -118,7 +119,7 @@ export interface RunEvalSuiteDeps {
   dataDir?: string;
 }
 
-type EvalSandbox = Pick<DockerSandbox, 'run' | 'isAvailable'>;
+type EvalSandbox = Pick<DockerSandbox, 'run' | 'isAvailable' | 'contextEndpoint'>;
 
 /** Every collaborator `runEvalSuite` builds, injectable for tests. */
 export interface EvalSuiteEnv extends RunEvalSuiteDeps {
@@ -547,6 +548,7 @@ export async function runEvalSuiteWith(
 
   const runDir = join(dataDir, 'evals', 'homes', runId);
   const store = new SQLiteEvalStore(evalsDbPath(dataDir));
+  const releasePublic = publicSuite ? markPublicRunActive(publicSuite.id) : () => {};
   try {
     store.setRunMeta(runId, {
       specJson: JSON.stringify({
@@ -713,6 +715,7 @@ export async function runEvalSuiteWith(
     }
     return summary;
   } finally {
+    releasePublic();
     store.close();
   }
 }

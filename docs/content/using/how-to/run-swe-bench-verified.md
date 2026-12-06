@@ -137,8 +137,9 @@ This removes every unused image, not only SWE-bench ones. Prune on a machine whe
 | A `.gitattributes` filter driver in the repository can change the collected diff. | Ethos sets `core.attributesFile=/dev/null`, which does not stop the repo's own `.gitattributes`. |
 | A `git stash` by the agent hides its changes. | The patch is a diff of the working tree, so stashed work is lost from the patch. |
 | A crash during grading loses ungraded attempts. | No on-disk queue exists, and no command resumes a run. A new run pays for its attempts again. |
-| The preflight checks `DOCKER_HOST` only, not the active `docker context`. | A remote context passes the preflight, then every grade is `infra_error` after the agent spend. Use the default local context. |
-| Re-importing replaces `harness-dataset.json` before grading reads it. | Grading reads whatever the newest import wrote, such as another `--limit` or registry. Do not re-import while a run is in progress. |
+| With `DOCKER_HOST` unset, the preflight accepts any local `unix://` docker context. | A tcp or ssh context is refused (`assertLocalDockerContext`, `eval-public-suites.ts`; `eval-public-preflight.test.ts`, 'refuses a remote docker context endpoint…'). A local socket other than `/var/run/docker.sock`, such as colima's, passes, and grading still mounts `/var/run/docker.sock`. |
+| A re-import during a run is refused only in the same process. | `importPublicSuite` refuses while a run of the suite is in progress (`refuseDuringRun`, `eval-public-import.ts`, over `eval-public-runs.ts`; `eval-public-import.test.ts`). The CLI and the web service are separate processes, so an import in one during a run in the other still replaces `harness-dataset.json`. |
+| The 16 MiB cap is per patch, not per batch. | `SWEBENCH_MAX_PATCH_BYTES` bounds each patch, but pending patches stay in host memory until batch grading: about 800 MiB at the default sample of 50, about 8 GiB at `sample: 0` (all 500). |
 
 ## Verify
 

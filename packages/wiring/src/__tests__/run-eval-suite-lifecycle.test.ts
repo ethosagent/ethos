@@ -86,6 +86,7 @@ describe('runEvalSuite — pre-flight before any paid attempt (final review I1)'
     return async () => ({
       run: async () => ({ exitCode: 1, stdout: '', stderr: 'Docker not available' }),
       isAvailable: () => false,
+      contextEndpoint: async () => ({ exitCode: 1, stdout: '', stderr: 'Docker not available' }),
     });
   }
 

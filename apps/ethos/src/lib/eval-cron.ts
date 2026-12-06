@@ -5,11 +5,11 @@
 // stubs.
 
 import { type EthosConfig, resolveEvalSuite } from '@ethosagent/config';
-import { EthosError } from '@ethosagent/types';
 import {
   alertChangedFields,
   capChannelText,
   type EvalRegressionEvent,
+  isPublicPreflightRefusal,
   nightlySpec,
   nightlyYieldsToWeekly,
   publicMonthlySpec,
@@ -66,8 +66,9 @@ const JOB_IDS = {
  *
  * The `monthly` public run never reads or delivers an alert (plan 02b D11;
  * `analyzeRun` writes none for it, pinned by `analyze-regression.test.ts`). A
- * refused pre-flight (`INVALID_INPUT` from `runEvalSuite`) is delivered as a
- * notice instead of thrown, so the operator hears of it (`eval-cron.test.ts`).
+ * refused pre-flight (`isPublicPreflightRefusal`: the marker `publicSuitePreflight`
+ * sets) is delivered as a notice instead of thrown, so the operator hears of it;
+ * any other error, `INVALID_INPUT` included, throws (`eval-cron.test.ts`).
  */
 export async function runScheduledEval(
   kind: 'nightly' | 'weekly' | 'monthly',
@@ -92,7 +93,7 @@ export async function runScheduledEval(
   try {
     summary = await deps.run(spec);
   } catch (err) {
-    if (kind === 'monthly' && err instanceof EthosError && err.code === 'INVALID_INPUT') {
+    if (kind === 'monthly' && isPublicPreflightRefusal(err)) {
       const refused = capChannelText(
         `${job} refused: ${bounded(err.cause)}. ${bounded(err.action)}`,
       );

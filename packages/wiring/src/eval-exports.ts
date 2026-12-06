@@ -37,6 +37,7 @@ export {
   PUBLIC_DATASETS,
   SWEBENCH_HARNESS_IMAGE,
 } from './eval-public-import';
+export { isPublicPreflightRefusal, publicPreflightRefusal } from './eval-public-suites';
 export {
   EVAL_DOCKER_UNAVAILABLE,
   type EvalSuiteListing,

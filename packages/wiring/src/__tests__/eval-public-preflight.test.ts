@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWEBENCH_HARNESS_IMAGE } from '../eval-public-import';
-import { publicSuitePreflight } from '../eval-public-suites';
+import { isPublicPreflightRefusal, publicSuitePreflight } from '../eval-public-suites';
 import { runEvalSuiteWith } from '../eval-run';
 import { writeImportedPublicSuite } from './eval-public-fixtures';
 import {
@@ -22,8 +22,16 @@ afterEach(fixtureAfterEach);
 
 const allowed = { evalSuite: { public: { swebenchVerified: { allowDockerSocket: true } } } };
 const PUBLISHED = `ethosagent/eval-swebench-harness@sha256:${'1'.repeat(64)}`;
-const up = async () => ({ isAvailable: () => true });
-const down = async () => ({ isAvailable: () => false });
+const context =
+  (stdout: string, exitCode = 0) =>
+  async () => ({ exitCode, stdout, stderr: '' });
+const LOCAL_CONTEXT = context('unix:///var/run/docker.sock\n');
+const up = async () => ({ isAvailable: () => true, contextEndpoint: LOCAL_CONTEXT });
+const down = async () => ({ isAvailable: () => false, contextEndpoint: LOCAL_CONTEXT });
+const withContext = (endpoint: ReturnType<typeof context>) => async () => ({
+  isAvailable: () => true,
+  contextEndpoint: endpoint,
+});
 
 describe('publicSuitePreflight', () => {
   const base = {
@@ -61,11 +69,48 @@ describe('publicSuitePreflight', () => {
       { dockerHost: 'unix:///run/user/1000/docker.sock', harnessImage: PUBLISHED },
       /default local socket/,
     ],
-  ])('refuses %s', async (_name, over, re) => {
-    await expect(publicSuitePreflight({ ...base, ...over })).rejects.toMatchObject({
-      code: 'INVALID_INPUT',
-      cause: expect.stringMatching(re),
-    });
+    [
+      'a remote docker context endpoint',
+      { sandbox: withContext(context('tcp://10.0.0.1:2376\n')), harnessImage: PUBLISHED },
+      /docker context endpoint is tcp:\/\/10\.0\.0\.1:2376/,
+    ],
+    [
+      'an ssh docker context endpoint',
+      { sandbox: withContext(context('ssh://me@box\n')), harnessImage: PUBLISHED },
+      /not a local unix socket/,
+    ],
+    [
+      'an unreadable docker context',
+      { sandbox: withContext(context('', 1)), harnessImage: PUBLISHED },
+      /cannot read the active docker context/,
+    ],
+  ])('refuses %s, marked as a pre-flight refusal', async (_name, over, re) => {
+    const err = await publicSuitePreflight({ ...base, ...over }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'INVALID_INPUT', cause: expect.stringMatching(re) });
+    expect(isPublicPreflightRefusal(err)).toBe(true);
+  });
+
+  it('accepts a local unix-socket docker context, and skips it when DOCKER_HOST is set', async () => {
+    const colimaLike = vi.fn(context('unix:///Users/me/.docker/run/docker.sock'));
+    await expect(
+      publicSuitePreflight({ ...base, sandbox: withContext(colimaLike), harnessImage: PUBLISHED }),
+    ).resolves.toBeUndefined();
+    expect(colimaLike).toHaveBeenCalledTimes(1);
+    const remote = vi.fn(context('tcp://10.0.0.1:2376'));
+    await expect(
+      publicSuitePreflight({
+        ...base,
+        sandbox: withContext(remote),
+        dockerHost: 'unix:///var/run/docker.sock',
+        harnessImage: PUBLISHED,
+      }),
+    ).resolves.toBeUndefined();
+    expect(remote).not.toHaveBeenCalled();
+  });
+
+  it('an INVALID_INPUT that is not a pre-flight refusal is not marked', () => {
+    expect(isPublicPreflightRefusal(new Error('x'))).toBe(false);
+    expect(isPublicPreflightRefusal({ details: { refusal: 'public-preflight' } })).toBe(false);
   });
 
   it('refuses Linux before probing Docker (cap-drop ALL root cannot write the grading dir)', async () => {

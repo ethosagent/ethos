@@ -9,6 +9,7 @@ import {
   importPublicSuite,
   SWEBENCH_HARNESS_IMAGE,
 } from '../eval-public-import';
+import { markPublicRunActive } from '../eval-public-runs';
 
 const PARQUET = new TextEncoder().encode('pretend-parquet-bytes');
 const REAL_HARNESS = `ethosagent/eval-swebench-harness@sha256:${'1'.repeat(64)}`;
@@ -411,5 +412,39 @@ describe('importPublicSuite temp dirs', () => {
       'keep-me',
       'swebench-verified',
     ]);
+  });
+});
+
+describe('importPublicSuite during a run', () => {
+  it('refuses a re-import while a run of the suite is in progress in this process', async () => {
+    const release = markPublicRunActive('swebench-verified');
+    const h = harness([row(1)]);
+    try {
+      await expect(importPublicSuite(config(), 'swebench-verified', h.opts)).rejects.toThrow(
+        /a run of swebench-verified is in progress/,
+      );
+      expect(h.urls).toHaveLength(0);
+    } finally {
+      release();
+    }
+    await expect(importPublicSuite(config(), 'swebench-verified', h.opts)).resolves.toMatchObject({
+      imported: 1,
+    });
+  });
+
+  it('refuses at the write phase when a run started during the download', async () => {
+    const h = harness([row(1)]);
+    let release = () => {};
+    h.opts.onProgress = (p) => {
+      if (p.phase === 'resolve' && p.done === 0) release = markPublicRunActive('swebench-verified');
+    };
+    try {
+      await expect(importPublicSuite(config(), 'swebench-verified', h.opts)).rejects.toThrow(
+        /in progress/,
+      );
+      expect(await h.storage.exists(CACHE)).toBe(false);
+    } finally {
+      release();
+    }
   });
 });

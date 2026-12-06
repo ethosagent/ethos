@@ -107,12 +107,12 @@ If the aggregate results JSON **cannot be read** from the path the caller suppli
 How a SWE-bench Verified run is graded end to end. Operator view: [Run SWE-bench Verified](../../../../docs/content/using/how-to/run-swe-bench-verified.md).
 
 1. **Import.** `importPublicSuite` (`packages/wiring/src/eval-public-import.ts`) downloads the pinned parquet, checks its sha256, parses it offline in the harness image and writes `dataset.json`, `harness-dataset.json` and `import.json` under `~/.ethos/evals/cache/swebench-verified/<revision>/`. Pinned by `eval-public-import.test.ts`.
-2. **Preflight.** `publicSuitePreflight` (`packages/wiring/src/eval-public-suites.ts`) refuses before any spend: socket not opted in, placeholder `SWEBENCH_HARNESS_IMAGE`, Linux, Docker unavailable, `DOCKER_HOST` not the default. Pinned by `eval-public-preflight.test.ts`.
+2. **Preflight.** `publicSuitePreflight` (`packages/wiring/src/eval-public-suites.ts`) refuses before any spend: socket not opted in, placeholder `SWEBENCH_HARNESS_IMAGE`, Linux, Docker unavailable, `DOCKER_HOST` not the default, or (with `DOCKER_HOST` unset) an active `docker context` endpoint that is not a `unix://` socket. Pinned by `eval-public-preflight.test.ts`.
 3. **Agent attempts.** The workspace is extracted from the digest-pinned instance image (`extractSwebenchWorkspaceFromImage`). Each attempt ends with `collect`, not a checker.
 4. **Collect.** `collectSwebenchPatch` runs `git diff` in the instance image with the workspace mounted read-only at `/testbed`, `--network none` and `core.attributesFile=/dev/null`, against the row's `base_commit` (HEAD when an old import lacks it). The base-commit choice is pinned by `eval-public-grader.test.ts` ('collects against the task’s base commit'); the read-only mount and `--network none` are pinned by `swebench-adapter.test.ts` ('mounts the workspace ro at /testbed…'). The diff passes through `head -c` in the container, and a patch over `SWEBENCH_MAX_PATCH_BYTES` (16 MiB) is a fail, `patch too large` (`swebench-grade-edges.test.ts`).
 5. **Grade.** After the pool, `SuiteRunner` calls `BatchGrader.grade` once (`extensions/eval-harness/src/suite-runner-batch.ts`). `swebenchBatchGrader` (`packages/wiring/src/eval-public-grader.ts`) runs `python -m swebench.harness.run_evaluation` in the harness image with the Docker socket and the grading dir mounted. It is the only code that names the socket (`eval-public-grader.test.ts`, 'names /var/run/docker.sock only in eval-public-grader.ts').
 6. **Re-grade.** Infra results are graded again at most `MAX_BATCH_REGRADES` (1) times, then recorded `infra_error`. Each wave then removes its `sweb.eval.*` sibling containers (`isSiblingOf`; `eval-public-grader.test.ts`).
-7. **Cancel.** A caller abort skips grading and records the pending attempts `infra_error` with `NOT_GRADED_CANCELLED` (`suite-runner-batch.test.ts`).
+7. **Cancel.** A caller abort skips grading and records the pending attempts `infra_error` with `NOT_GRADED_CANCELLED`. An abort during grading keeps the verdicts already returned and records the rest the same way (`gradePending`; `suite-runner-batch.test.ts`, 'an abort during grading …').
 8. **Cleanup.** The grading dir is removed after a harness or grading failure (`eval-public-grader.test.ts`, 'removes the grading dir when ...').
 
 Known limitations, with no enforcer:
@@ -122,8 +122,9 @@ Known limitations, with no enforcer:
 - A `git stash` by the agent removes its changes from the patch.
 - Progress arrives as a burst at grading time; the UI shows "grading N attempts" per round.
 - A crash during grading loses the in-memory pending attempts. No entry point resumes a run (`runEvalSuite` mints a new run id), so a new run pays for them again.
-- `publicSuitePreflight` checks `DOCKER_HOST` only, not the active `docker context`: a remote context passes, then every grade is infra after the agent spend.
-- A re-import during a run replaces `harness-dataset.json` before grading reads it. Do not re-import while a run is in progress.
+- `publicSuitePreflight` accepts any `unix://` context endpoint, so a local daemon other than the one behind `/var/run/docker.sock` (colima, a rootless socket) passes; grading still mounts `/var/run/docker.sock`.
+- A re-import during a run is refused only in the same process (`refuseDuringRun` in `packages/wiring/src/eval-public-import.ts`, over `publicRunActive` in `eval-public-runs.ts`; `eval-public-import.test.ts`, 'importPublicSuite during a run'). The CLI and the web service are separate processes, so an import from one during a run in the other still replaces `harness-dataset.json`.
+- `SWEBENCH_MAX_PATCH_BYTES` (16 MiB) caps each patch, not the batch. Pending patches stay in host memory until batch grading, so the worst case is about 16 MiB × attempts: ~800 MiB at the default sample of 50, ~8 GiB at `sample: 0` (all 500).
 - The harness image digest is a placeholder until a release publishes it, so import and grading refuse (`assertHarnessImagePublished`, pinned by `eval-public-import.test.ts`).
 
 ## Spikes (no adapter code yet)
