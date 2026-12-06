@@ -11,9 +11,14 @@ export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 const DOCKER_HUB_HOST = 'registry-1.docker.io';
 
-/** Token hosts a registry may send its bearer realm to besides itself; pinned by 'resolveImageDigest realm'. */
+/**
+ * Token hosts a registry may send its bearer realm to besides itself; pinned by
+ * 'resolveImageDigest realm' and 'resolveImageDigest docker.io alias'. A registry whose realm
+ * host differs and is not listed (GitLab: registry.gitlab.com -> gitlab.com) is refused by `realmUrl`.
+ */
 const KNOWN_AUTH_HOSTS: Readonly<Record<string, readonly string[]>> = {
   [DOCKER_HUB_HOST]: ['auth.docker.io'],
+  'index.docker.io': ['auth.docker.io'],
 };
 
 /** Each registry request (HEAD or token) gives up after this; pinned by `eval-registry-digest.test.ts`. */

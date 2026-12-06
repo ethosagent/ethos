@@ -394,6 +394,21 @@ export async function runEvalSuiteWith(
   spec: RunSpec,
   env: EvalSuiteEnv,
 ): Promise<RunSummary> {
+  // The re-import guard is taken before any suite loads and released on every exit, a pre-flight
+  // refusal included; pinned by `eval-public-preflight.test.ts` ('the public run mark spans ...').
+  const releases = spec.suites.filter(isPublicSuiteId).map((id) => markPublicRunActive(id));
+  try {
+    return await runMarkedEvalSuite(config, spec, env);
+  } finally {
+    for (const release of releases) release();
+  }
+}
+
+async function runMarkedEvalSuite(
+  config: WiringConfig,
+  spec: RunSpec,
+  env: EvalSuiteEnv,
+): Promise<RunSummary> {
   if (spec.suites.length === 0) {
     throw invalidSpec('eval run names no suite', 'Pass at least one suite id.');
   }
@@ -549,7 +564,6 @@ export async function runEvalSuiteWith(
 
   const runDir = join(dataDir, 'evals', 'homes', runId);
   const store = new SQLiteEvalStore(evalsDbPath(dataDir));
-  const releasePublic = publicSuite ? markPublicRunActive(publicSuite.id) : () => {};
   try {
     store.setRunMeta(runId, {
       specJson: JSON.stringify({
@@ -716,7 +730,6 @@ export async function runEvalSuiteWith(
     }
     return summary;
   } finally {
-    releasePublic();
     store.close();
   }
 }

@@ -201,6 +201,41 @@ describe('resolveImageDigest realm', () => {
   });
 });
 
+describe('resolveImageDigest docker.io alias', () => {
+  it('accepts index.docker.io with the auth.docker.io realm', async () => {
+    const { fetch } = recordingFetch((call) => {
+      if (call.method === 'GET') return Response.json({ token: 'g' });
+      if (call.headers.authorization === 'Bearer g') {
+        return new Response(null, { status: 200, headers: { 'docker-content-digest': DIGEST } });
+      }
+      return new Response(null, {
+        status: 401,
+        headers: { 'www-authenticate': 'Bearer realm="https://auth.docker.io/token"' },
+      });
+    });
+    await expect(resolveImageDigest(fetch, 'index.docker.io/acme/x:latest')).resolves.toContain(
+      DIGEST,
+    );
+  });
+
+  it('refuses a registry whose realm host differs from its own (GitLab)', async () => {
+    const { fetch } = challengeFetchFor('https://gitlab.com/jwt/auth');
+    await expect(resolveImageDigest(fetch, 'registry.gitlab.com/acme/x:latest')).rejects.toThrow(
+      /realm host gitlab\.com/,
+    );
+  });
+});
+
+function challengeFetchFor(realm: string) {
+  return recordingFetch(
+    () =>
+      new Response(null, {
+        status: 401,
+        headers: { 'www-authenticate': `Bearer realm="${realm}"` },
+      }),
+  );
+}
+
 describe('resolveImageDigest fetch rejection', () => {
   it('wraps a rejected fetch in an EthosError naming the image and registry, keeping the original', async () => {
     const original = new TypeError('fetch failed');

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { EthosConfig } from '@ethosagent/config';
 import { EthosError } from '@ethosagent/types';
 import {
@@ -8,6 +11,7 @@ import {
   type RunSummary,
   renderAlertMessage,
   renderRunMarkdown,
+  runEvalSuite,
 } from '@ethosagent/wiring';
 import { describe, expect, it } from 'vitest';
 import { type EvalCronDeps, runScheduledEval } from '../lib/eval-cron';
@@ -365,6 +369,20 @@ describe('runScheduledEval — monthly (plan 02b D11)', () => {
     );
     expect(out.output).toContain(out.delivery);
     expect(deps.alertReads).toEqual([]);
+  });
+
+  // The real `runEvalSuite` over an empty data dir: the suite was never imported.
+  it('a monthly run of a never-imported suite delivers the refused notice', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'eval-cron-'));
+    try {
+      const deps = stubDeps(MONDAY);
+      deps.run = (spec) => runEvalSuite(makeConfig(), spec, { dataDir: home });
+      const out = await runScheduledEval('monthly', makeConfig(), deps);
+      expect(out.delivery).toContain(`${JOB} refused: suite swebench-verified is not imported.`);
+      expect(out.delivery).toContain('ethos eval import swebench-verified');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('an INVALID_INPUT that is not a pre-flight refusal throws for the cron tick to log', async () => {

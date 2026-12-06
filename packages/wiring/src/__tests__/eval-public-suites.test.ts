@@ -9,6 +9,7 @@ import { FsStorage } from '@ethosagent/storage-fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   extractPublicWorkspace,
+  isPublicPreflightRefusal,
   publicSuiteStatus,
   resolvePublicSuite,
 } from '../eval-public-suites';
@@ -47,6 +48,11 @@ describe('public suite resolution', () => {
       cause: 'suite swebench-verified is not imported',
       action: expect.stringContaining('ethos eval import swebench-verified'),
     });
+  });
+
+  it('not imported: the refusal is marked as a pre-flight refusal', async () => {
+    const err = await resolveSuite(env(), 'swebench-verified', 'all').catch((e: unknown) => e);
+    expect(isPublicPreflightRefusal(err)).toBe(true);
   });
 
   it('imported: five held-out tasks, listed as public with its import state', async () => {

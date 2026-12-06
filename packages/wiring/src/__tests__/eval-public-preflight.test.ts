@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { evalsDbPath, SQLiteEvalStore } from '@ethosagent/eval-store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWEBENCH_HARNESS_IMAGE } from '../eval-public-import';
+import { publicRunActive } from '../eval-public-runs';
 import { isPublicPreflightRefusal, publicSuitePreflight } from '../eval-public-suites';
 import { runEvalSuiteWith } from '../eval-run';
 import { writeImportedPublicSuite } from './eval-public-fixtures';
@@ -187,5 +188,51 @@ describe('runEvalSuiteWith public pre-flight', () => {
       ),
     ).rejects.toThrow(/not imported/);
     expect(onStart).not.toHaveBeenCalled();
+  });
+});
+
+// The re-import guard (`markPublicRunActive`) covers the whole run: it is taken before the suite
+// is loaded and released on every exit, a pre-flight refusal included.
+describe('the public run mark spans load and pre-flight', () => {
+  const watched = (seen: boolean[]) =>
+    new Proxy(env().storage, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          seen.push(publicRunActive('swebench-verified'));
+          return Reflect.apply(value, target, args);
+        };
+      },
+    });
+
+  it('is marked while the suite loads, and released after a pre-flight refusal', async () => {
+    writeImportedPublicSuite(dataDir);
+    const seen: boolean[] = [];
+    // allowDockerSocket is off: the pre-flight refuses after the suite loaded.
+    const err = await runEvalSuiteWith(
+      config,
+      spec({ suites: ['swebench-verified'], split: 'all' }),
+      {
+        ...env(),
+        storage: watched(seen),
+      },
+    ).catch((e: unknown) => e);
+    expect(isPublicPreflightRefusal(err)).toBe(true);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(Boolean)).toBe(true);
+    expect(publicRunActive('swebench-verified')).toBe(false);
+  });
+
+  it('is released when the suite is not imported', async () => {
+    const seen: boolean[] = [];
+    await expect(
+      runEvalSuiteWith(config, spec({ suites: ['swebench-verified'], split: 'all' }), {
+        ...env(),
+        storage: watched(seen),
+      }),
+    ).rejects.toThrow(/not imported/);
+    expect(seen.every(Boolean)).toBe(true);
+    expect(publicRunActive('swebench-verified')).toBe(false);
   });
 });

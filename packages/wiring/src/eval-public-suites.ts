@@ -119,11 +119,8 @@ export async function resolvePublicSuite(
   const entry = PUBLIC_SUITES[suiteId];
   if (entry === undefined) throw new Error(`${suiteId} is not a public suite`);
   if (!(await publicSuiteStatus(env, suiteId)).imported) {
-    throw new EthosError({
-      code: 'INVALID_INPUT',
-      cause: `suite ${suiteId} is not imported`,
-      action: importAction(suiteId),
-    });
+    // Marked, so the monthly cron delivers it as a notice instead of throwing (`eval-cron.ts`).
+    throw publicPreflightRefusal(`suite ${suiteId} is not imported`, importAction(suiteId));
   }
   const bank = await entry.adapter.materialize(env.storage, cacheDirOf(env.dataDir, entry), {});
   const first = bank.errors[0];
