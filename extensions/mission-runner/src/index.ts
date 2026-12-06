@@ -40,3 +40,17 @@ export {
   type MissionAuditOptions,
   type TimelineEntry,
 } from './tell/audit';
+export {
+  type BriefIntakeDeps,
+  type BriefIntakeResult,
+  briefIntake,
+  briefOptions,
+  type IntakeBrief,
+  type MissionBriefPort,
+} from './think/brief-intake';
+export {
+  type DiscoveredIdea,
+  type FeatureDiscoveryDeps,
+  featureDiscovery,
+  type MissionIdeaPort,
+} from './think/feature-discovery';

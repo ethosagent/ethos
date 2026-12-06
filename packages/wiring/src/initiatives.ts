@@ -390,6 +390,8 @@ export function createLazyInitiativeStore(deps: {
     recordDecision: (d) => open().recordDecision(d),
     upsertInitiative: (row) => open().upsertInitiative(row),
     appendConfigVersion: (v) => open().appendConfigVersion(v),
+    setMissionLink: (id, missionId) => open().setMissionLink(id, missionId),
+    listBriefsForMission: (missionId) => open().listBriefsForMission(missionId),
     openWindow: (w) => open().openWindow(w),
     reserveAndOpenWindow: (w) => open().reserveAndOpenWindow(w),
     touchReservation: (id, ttlMs) => open().touchReservation(id, ttlMs),

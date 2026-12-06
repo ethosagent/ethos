@@ -229,6 +229,13 @@ export interface InitiativeStore extends InitiativeLedgerPort {
   recordDecision(d: Omit<DecisionRow, 'id' | 'at'>): DecisionRow;
   /** Called by InitiativeConfigService only. */
   upsertInitiative(row: InitiativeRow): void;
+  /**
+   * Missions bookkeeping: links an initiative to the mission that reads its briefs (null unlinks).
+   * False for an unknown initiative. The initiative runner never calls or reads it.
+   */
+  setMissionLink(initiativeId: string, missionId: string | null): boolean;
+  /** Briefs of the initiatives linked to `missionId`, oldest first (rowid tie-break). */
+  listBriefsForMission(missionId: string): BriefRow[];
   appendConfigVersion(v: {
     initiativeId: string;
     version: number;

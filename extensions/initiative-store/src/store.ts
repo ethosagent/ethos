@@ -170,6 +170,34 @@ export class SQLiteInitiativeStore implements InitiativeStore {
       );
   }
 
+  /**
+   * The mission that owns an initiative's briefs (or null to unlink). Called by `composeMissions`
+   * when a charter that lists the initiative is saved; the initiative runner never calls or reads
+   * it (`initiative-no-writes` suites). Returns false for an unknown initiative.
+   */
+  setMissionLink(initiativeId: string, missionId: string | null): boolean {
+    return this.write(
+      () =>
+        this.db
+          .prepare('UPDATE initiatives SET mission_id = ? WHERE id = ?')
+          .run(missionId, initiativeId).changes > 0,
+    );
+  }
+
+  /** Briefs of the initiatives linked to `missionId`, oldest first, rowid tie-break. */
+  listBriefsForMission(missionId: string): BriefRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT b.id, b.exploration_id, b.version, b.body_md, b.recommended_option, b.partial
+         FROM briefs b
+         JOIN explorations e ON e.id = b.exploration_id
+         JOIN initiatives i ON i.id = e.initiative_id
+         WHERE i.mission_id = ? ORDER BY b.created_at, b.rowid`,
+      )
+      .all(missionId) as BriefDbRow[];
+    return rows.map(toBrief);
+  }
+
   getInitiative(id: string): InitiativeRow | null {
     const r = this.db.prepare(`SELECT ${INITIATIVE_COLS} FROM initiatives WHERE id = ?`).get(id) as
       | InitiativeDbRow

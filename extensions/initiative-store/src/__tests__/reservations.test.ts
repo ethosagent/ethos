@@ -185,7 +185,7 @@ describe('SQLiteInitiativeStore: cross-process window reservations', () => {
     expect(b.reserveAndOpenWindow(req()).ok).toBe(true);
     expect(
       (rawDb(b).pragma('user_version') as Array<{ user_version: number }>)[0]?.user_version,
-    ).toBe(3);
+    ).toBe(4);
     b.close();
   });
 
@@ -211,7 +211,7 @@ describe('SQLiteInitiativeStore: cross-process window reservations', () => {
     expect(cols).toContain('exploration_id');
     expect(
       (rawDb(b).pragma('user_version') as Array<{ user_version: number }>)[0]?.user_version,
-    ).toBe(3);
+    ).toBe(4);
     expect(b.reserveAndOpenWindow(req({ kind: 'window', explorationId: 'EXP-0001' })).ok).toBe(
       true,
     );
