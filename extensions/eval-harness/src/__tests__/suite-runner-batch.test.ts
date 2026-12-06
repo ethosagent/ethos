@@ -247,6 +247,40 @@ describe('SuiteRunner deferred batch grading (D7)', () => {
     expect(result.status).toBe('failed');
   });
 
+  it('an abort during grading records the harness infra as "not graded: run cancelled", keeping verdicts', async () => {
+    const ctrl = new AbortController();
+    const h = harness({
+      grade: (items) => {
+        ctrl.abort();
+        return byId(items, (id) => (id === 'a1' ? PASS : INFRA));
+      },
+    });
+    await h.runner.run(
+      baseSpec([work('a1'), work('a2'), work('a3')], { attemptOrder: 'listed' }),
+      ctrl.signal,
+    );
+    expect(h.grades).toHaveLength(1);
+    expect(h.rows.map((r) => [r.attemptId, r.outcome, r.checkerDetail])).toEqual([
+      ['a1', 'pass', 'resolved'],
+      ['a2', 'infra_error', NOT_GRADED_CANCELLED],
+      ['a3', 'infra_error', NOT_GRADED_CANCELLED],
+    ]);
+  });
+
+  it('a grade that throws on an abort records "not graded: run cancelled", not a harness failure', async () => {
+    const ctrl = new AbortController();
+    const h = harness({
+      grade: () => {
+        ctrl.abort();
+        throw new DOMException('Aborted', 'AbortError');
+      },
+    });
+    await h.runner.run(baseSpec([work('a1')]), ctrl.signal);
+    expect(h.rows.map((r) => [r.outcome, r.checkerDetail])).toEqual([
+      ['infra_error', NOT_GRADED_CANCELLED],
+    ]);
+  });
+
   it('appends a collect note to the graded row’s detail', async () => {
     const h = harness({ grade: (items) => byId(items, () => FAIL) });
     await h.runner.run(baseSpec([work('noted')]));

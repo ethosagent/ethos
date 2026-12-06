@@ -59,6 +59,8 @@ async function gradeOnce(
   try {
     return await grader.grade(items, signal);
   } catch (err) {
+    // A cancel is not a harness failure; `gradePending` records it as NOT_GRADED_CANCELLED.
+    if (signal.aborted) return new Map();
     onError?.(err);
     const detail = `batch grade failed: ${err instanceof Error ? err.message : String(err)}`;
     return new Map(items.map((item) => [item.row.attemptId, infraResult(detail)]));
@@ -69,8 +71,11 @@ async function gradeOnce(
  * Grade `pending` in one batch, then re-grade the infra ids at most
  * `MAX_BATCH_REGRADES` times. A caller abort before grading skips `grade`
  * entirely: every pending attempt comes back `infra_error` with
- * `NOT_GRADED_CANCELLED`, so its paid agent turn is visible and a resume does
- * not pay for it again. Returns one row per pending attempt, in input order.
+ * `NOT_GRADED_CANCELLED`, so its paid agent turn is visible. An abort during
+ * grading keeps the verdicts the grader returned and records every infra or
+ * missing result as `NOT_GRADED_CANCELLED`, not a harness failure (pinned by
+ * `suite-runner-batch.test.ts`, 'an abort during grading …'). Returns one row
+ * per pending attempt, in input order.
  */
 export async function gradePending(
   pending: readonly PendingGrade[],
@@ -87,10 +92,13 @@ export async function gradePending(
       if (round > 0 && signal.aborted) break;
       const got = await gradeOnce(grader, batch, signal, onError);
       for (const item of batch) {
-        results.set(
-          item.row.attemptId,
-          got.get(item.row.attemptId) ?? infraResult('batch grader returned no result'),
-        );
+        const result = got.get(item.row.attemptId);
+        // Aborted mid-grade: an infra or missing result is the cancel's doing, a verdict stands.
+        if (signal.aborted && (result === undefined || result.infra)) {
+          results.set(item.row.attemptId, infraResult(NOT_GRADED_CANCELLED));
+          continue;
+        }
+        results.set(item.row.attemptId, result ?? infraResult('batch grader returned no result'));
       }
       batch = batch.filter((item) => results.get(item.row.attemptId)?.infra === true);
     }
