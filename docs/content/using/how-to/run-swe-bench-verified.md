@@ -21,7 +21,7 @@ An imported `swebench-verified` suite, one graded run in `~/.ethos/evals/evals.d
 - Docker Desktop on macOS, running. Linux is refused for now (see [Limitations](#limitations)).
 - About 30 GiB of free disk for the instance images of all 500 instances. A `--limit` import pulls fewer.
 - `evalSuite.public.swebenchVerified.allowDockerSocket: true` in `config.yaml`, after you read [the risk](#the-opt-in-and-its-risk).
-- Model spend. The default budget is `evalSuite.public.swebenchVerified.budgetUsd` (`60`).
+- Model spend. The default monthly budget is `evalSuite.public.swebenchVerified.budgetUsd` (`100`). Each task is capped at $2 (`SWEBENCH_TASK_BUDGET`, `extensions/eval-harness/src/adapters/swebench.ts`).
 - An x86_64 host for speed. The instance images are x86_64 (`instanceImageName`, `extensions/eval-harness/src/adapters/swebench-import.ts`), so Apple silicon runs them emulated, which is slower and can make tests flaky.
 
 Evaluating your own tasks instead? Use [Evaluate a personality](evaluate-a-personality.md).
@@ -72,8 +72,10 @@ In Lab, open Eval, then the Suites tab. The not-imported `swebench-verified` row
 ### 3. Run it from the CLI
 
 ```bash
-ethos eval suite run swebench-verified --sample 5 --attempts 1
+ethos eval suite run swebench-verified --sample 5 --attempts 1 --budget 10
 ```
+
+The sample shrinks to what the budget covers at $2 per task. Without `--budget`, a CLI run takes `evalSuite.nightly.budgetUsd` (`3`, `adHocSuiteDefaults`, `packages/wiring/src/eval-schedule.ts`), which covers one instance.
 
 Agent attempts run first, in the pool. When the pool finishes, one batch grades every patch. The output ends with the pass rate, spend and run status, as in [Evaluate a personality](evaluate-a-personality.md#2-run-a-small-sample-first).
 
@@ -95,7 +97,9 @@ evalSuite.public.swebenchVerified.sample: 50
 
 The monthly run draws `sample` instances with the fixed seed `swebench-verified-monthly-v1`, so the same instances run each month and the months compare. `sample: 0` runs every imported instance. One attempt each, up to four at once, within `budgetUsd` (`publicMonthlySpec`, `packages/wiring/src/eval-schedule.ts`, pinned by `eval-schedule.test.ts`).
 
-Monthly runs never alert. About 50 instances at one attempt give a wide interval (roughly plus or minus 13 points), so an alert would be noise. The job's summary says the run was scored but not compared (`runScheduledEval`, `apps/ethos/src/lib/eval-cron.ts`, pinned by `apps/ethos/src/__tests__/eval-cron.test.ts`).
+The effective sample is `min(sample, floor(budgetUsd / 2))`, because the sampler divides the budget by the $2 per-task cap (`sampleSize`, `extensions/eval-harness/src/sampler.ts`). The defaults give 50 (`eval-schedule.test.ts`, 'the default config samples 50'). `sample: 0` (all 500) needs `budgetUsd` of at least `1000`, or the run stops at its budget.
+
+Monthly runs never alert. About 50 instances at one attempt give a wide interval (about ±14 points, the 95% CI at p=0.5, n=50), so an alert would be noise. The job's summary says the run was scored but not compared (`runScheduledEval`, `apps/ethos/src/lib/eval-cron.ts`; the text is built by `renderCleanSummary`, `extensions/eval-harness/src/report.ts`; pinned by `apps/ethos/src/__tests__/eval-cron.test.ts`).
 
 ### 6. Read the trend
 
@@ -116,11 +120,11 @@ This removes every unused image, not only SWE-bench ones. Prune on a machine whe
 ## How grading works
 
 1. The agent edits a copy of the repository, extracted from the instance image at its pinned digest.
-2. `collectSwebenchPatch` (`extensions/eval-harness/src/adapters/swebench.ts`) runs `git diff` in that image with the workspace mounted read-only, `--network none`, against the dataset's `base_commit` (HEAD if an old import lacks it).
-3. After the pool, `swebenchBatchGrader` runs `python -m swebench.harness.run_evaluation` once for all patches.
+2. `collectSwebenchPatch` (`extensions/eval-harness/src/adapters/swebench.ts`) runs `git diff` in that image with the workspace mounted read-only, `--network none`, against the dataset's `base_commit` (HEAD if an old import lacks it). `swebench-adapter.test.ts` ('mounts the workspace ro at /testbed…') pins the mount and network. A patch over 16 MiB is a fail, `patch too large` (`SWEBENCH_MAX_PATCH_BYTES`, `swebench-grade-edges.test.ts`).
+3. After the pool, `swebenchBatchGrader` runs `python -m swebench.harness.run_evaluation` once for all patches. An empty patch is a fail, not `infra_error`: the harness lists it in `empty_patch_ids` (`checkerResultsFromRunReport`, `swebench-grade-edges.test.ts`).
 4. An attempt the harness could not grade is re-graded once (`MAX_BATCH_REGRADES = 1`, `suite-runner-batch.ts`), then recorded `infra_error`.
-5. After each batch, containers named `sweb.eval.*` for that run are removed (`isSiblingOf`, `eval-public-grader.ts`; `eval-public-grader.test.ts`).
-6. If you cancel during the pool, ungraded attempts are recorded `infra_error` with `not graded: run cancelled` (`NOT_GRADED_CANCELLED`). A resume does not pay for them again.
+5. After each batch, containers named `sweb.eval.*` for that run are removed. Each is tried even when one fails (`isSiblingOf`, `eval-public-grader.ts`; `eval-public-grader.test.ts`).
+6. If you cancel during the pool, ungraded attempts are recorded `infra_error` with `not graded: run cancelled` (`NOT_GRADED_CANCELLED`). No command resumes a run: `runEvalSuite` mints a new run id each time, so a new run pays for its attempts again.
 
 ## Limitations
 
@@ -132,7 +136,9 @@ This removes every unused image, not only SWE-bench ones. Prune on a machine whe
 | The agent runs on the digest-pinned instance image. The harness grades with the tag-form image. | A retag between import and grading can make the two environments differ. No code detects it. |
 | A `.gitattributes` filter driver in the repository can change the collected diff. | Ethos sets `core.attributesFile=/dev/null`, which does not stop the repo's own `.gitattributes`. |
 | A `git stash` by the agent hides its changes. | The patch is a diff of the working tree, so stashed work is lost from the patch. |
-| A crash during grading loses ungraded attempts. | No on-disk queue exists. A resume re-runs those attempts and pays again. |
+| A crash during grading loses ungraded attempts. | No on-disk queue exists, and no command resumes a run. A new run pays for its attempts again. |
+| The preflight checks `DOCKER_HOST` only, not the active `docker context`. | A remote context passes the preflight, then every grade is `infra_error` after the agent spend. Use the default local context. |
+| Re-importing replaces `harness-dataset.json` before grading reads it. | Grading reads whatever the newest import wrote, such as another `--limit` or registry. Do not re-import while a run is in progress. |
 
 ## Verify
 
