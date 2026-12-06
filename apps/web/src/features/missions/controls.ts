@@ -93,6 +93,7 @@ export const VERB_CONTROLS: Readonly<Record<string, { id: string; where: string 
   stop: { id: 'stop', where: 'Mission page, head' },
   trace: { id: 'trace', where: 'Mission page, Timeline tab' },
   export: { id: 'export', where: 'Mission page, head' },
+  idea: { id: 'idea', where: 'Mission page, Ideas tab (Adopt, Reject)' },
   settings: { id: 'settings', where: 'Settings, Automation, Missions' },
   preflight: { id: 'preflight', where: 'Charter editor, Check setup' },
 };

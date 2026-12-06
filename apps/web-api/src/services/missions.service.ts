@@ -11,9 +11,13 @@ import {
   type MissionsCharterSaveInputSchema,
   MissionsCharterSaveOutputSchema,
   MissionsGetOutputSchema,
+  type MissionsIdeaDecideInputSchema,
+  MissionsIdeaDecideOutputSchema,
   type MissionsListInputSchema,
   MissionsListOutputSchema,
   MissionsPreflightOutputSchema,
+  type MissionsReportsInputSchema,
+  MissionsReportsOutputSchema,
   MissionsSettingsOutputSchema,
   type MissionsSettingsSaveBlockSchema,
   MissionsSettingsSaveOutputSchema,
@@ -24,6 +28,7 @@ import {
 import {
   createMissionEnvironment,
   LEVEL_LABELS,
+  listLocalReports,
   type MissionChange,
   type MissionEnvironment,
   type MissionsReadView,
@@ -76,6 +81,9 @@ export interface MissionsServiceOptions {
 
 /** Events a timeline answers when the caller names no limit (the newest N; the contract caps it at 1000). */
 export const DEFAULT_TIMELINE_LIMIT = 200;
+
+/** Reports `missions.get` carries: the newest N of the mission. */
+export const REPORTS_ON_DETAIL = 20;
 
 const notFound = (id: string): ORPCError<'NOT_FOUND', undefined> =>
   new ORPCError('NOT_FOUND', { status: 404, message: `mission "${id}" does not exist` });
@@ -198,6 +206,12 @@ export class MissionsService {
       charter: file?.charter ?? null,
     });
     const ideas = view.listBacklog(m.id);
+    const reports = view
+      .listReports(m.id)
+      .sort((a, b) =>
+        a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1,
+      )
+      .slice(0, REPORTS_ON_DETAIL);
     return MissionsGetOutputSchema.parse({
       mission: this.summary(m, view, await this.enabled()),
       charterYaml: file?.yaml ?? null,
@@ -216,7 +230,62 @@ export class MissionsService {
         rank: i.rank,
         versionId: i.versionId,
       })),
+      reports: reports.map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        state: r.state,
+        bodyMd: r.bodyMd,
+        sentAt: r.sentAt,
+        ownerChannel: r.ownerChannel,
+        deliveryRef: r.deliveryRef,
+        attempts: r.attempts,
+      })),
     });
+  }
+
+  /**
+   * The local inbox for chat (`listLocalReports`). Missions off with no ledger: the runtime's
+   * `open()` gives an empty view and creates no db, so this answers `{ reports: [] }`.
+   */
+  async reports(
+    input: z.infer<typeof MissionsReportsInputSchema>,
+  ): Promise<Out<typeof MissionsReportsOutputSchema>> {
+    const { view } = await this.opts.runtime().open();
+    return MissionsReportsOutputSchema.parse({
+      reports: listLocalReports(view, {
+        personalityId: input.personalityId,
+        ...(input.since !== undefined ? { since: input.since } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      }),
+    });
+  }
+
+  /** The owner adopts or rejects a proposed idea, as `web:admin`, under the write lock. */
+  async ideaDecide(
+    input: z.infer<typeof MissionsIdeaDecideInputSchema>,
+  ): Promise<Out<typeof MissionsIdeaDecideOutputSchema>> {
+    const runtime = this.opts.runtime();
+    const { view } = await runtime.open();
+    if (view.getMission(input.id) === null) throw notFound(input.id);
+    let item: Awaited<ReturnType<MissionsRuntime['decideIdea']>>;
+    try {
+      item = await runtime.decideIdea(
+        input.id,
+        input.itemId,
+        input.decision,
+        WEB_ADMIN_ACTOR,
+        input.reason,
+      );
+    } catch (err) {
+      const coded = missionErrorOf(err);
+      if (coded === null) throw err;
+      if (coded.code === 'backlog_item_not_found') {
+        throw new ORPCError('NOT_FOUND', { status: 404, message: coded.message || coded.code });
+      }
+      return refusal(coded.code, coded.message);
+    }
+    if (item === null) throw busy();
+    return MissionsIdeaDecideOutputSchema.parse({ item: { id: item.id, state: item.state } });
   }
 
   async timeline(

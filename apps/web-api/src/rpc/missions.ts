@@ -33,6 +33,14 @@ export const missionsRouter = {
     requireAdminSession(context);
     return context.missions.timeline(input);
   }),
+  reports: os.missions.reports.handler(({ input, context }) => {
+    requireAdminSession(context);
+    return context.missions.reports(input);
+  }),
+  ideaDecide: os.missions.ideaDecide.handler(({ input, context }) => {
+    requireAdminSession(context);
+    return context.missions.ideaDecide(input);
+  }),
   activate: os.missions.activate.handler(({ input, context }) => {
     requireAdminSession(context);
     return context.missions.activate(input.id, input.expectedCharterSha256);

@@ -4,6 +4,7 @@ import {
   CONSTITUTION_MISSIONS_KEYS,
   EthosError,
   type Mission,
+  type MissionReport,
   type Storage,
   TOOL_PROCESS_ENV_VAR,
 } from '@ethosagent/types';
@@ -31,6 +32,7 @@ import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiri
 
 // ethos missions list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>]
 //               | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id>
+//               | idea <id> <itemId> (adopt | reject) [--reason <text>]
 //               | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>
 //
 // The P1 verbs (plan missions Task 1.9). Every verb is the same operation the web page runs
@@ -39,7 +41,8 @@ import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiri
 // `missions.write.lock`. A write is made as actor `cli`, set HERE and nowhere else on this surface:
 // there is no flag or argument that names an actor. A held lock is `DB_BUSY` (retryable).
 // `preflight` saves nothing and ticks nothing, and exits 1 when any check fails.
-// Agent shell guard: `activate`, `resume` and a `settings` change that widens refuse with
+// Agent shell guard: `activate`, `resume`, `idea ... adopt` (it widens what the mission plans) and a
+// `settings` change that widens refuse with
 // FORBIDDEN `owner_terminal_required` when `ETHOS_AGENT_SHELL=1` is in the environment
 // (`agentShellGuard`; `missions-cli.test.ts` "agent shell"), or when `ETHOS_TOOL_PROCESS=1` is.
 // `tools-terminal` sets both on every command it runs (`extensions/tools-terminal/src/index.ts`,
@@ -49,11 +52,11 @@ import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiri
 // LIMITATION: a tripwire, not a boundary. A shell that runs `env -u ETHOS_AGENT_SHELL ethos missions
 // activate ...` bypasses it, and so does a process the sandbox does not start through
 // `tools-terminal`; the sandbox is the real boundary. `ethos initiatives` has the same gap.
-// `pause`, `stop` and a narrowing `settings` change stay allowed from an agent shell.
+// `pause`, `stop`, `idea ... reject` and a narrowing `settings` change stay allowed from an agent shell.
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id> | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
+  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -66,7 +69,7 @@ const notFound = (id: string): EthosError =>
   });
 
 export interface MissionsCommandDeps {
-  missions: Pick<MissionsRuntime, 'open' | 'transition'>;
+  missions: Pick<MissionsRuntime, 'open' | 'transition' | 'decideIdea'>;
   storage: Storage;
   dataDir: string;
   env: MissionEnvironment;
@@ -150,6 +153,38 @@ const positional = (rest: readonly string[]): string | undefined => {
   return undefined;
 };
 
+/** Every argument that is not a flag or a flag's value, in order. */
+function positionals(rest: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i] as string;
+    if (a === '--reason' || a === '--sha' || a === '--limit') {
+      i++;
+      continue;
+    }
+    if (!a.startsWith('-')) out.push(a);
+  }
+  return out;
+}
+
+/** The newest report that has a body, in any state and on any channel. */
+function newestReportWithBody(
+  reports: readonly MissionReport[],
+): (MissionReport & { bodyMd: string }) | null {
+  let best: (MissionReport & { bodyMd: string }) | null = null;
+  for (const r of reports) {
+    if (!r.bodyMd) continue;
+    if (
+      best === null ||
+      r.createdAt > best.createdAt ||
+      (r.createdAt === best.createdAt && r.id > best.id)
+    ) {
+      best = { ...r, bodyMd: r.bodyMd };
+    }
+  }
+  return best;
+}
+
 function optionOf(rest: readonly string[], flag: string, what = 'a value'): string | undefined {
   const at = rest.indexOf(flag);
   if (at === -1) return undefined;
@@ -198,11 +233,11 @@ export function renderPreflight(result: PreflightResult): string[] {
 function refusal(err: unknown): never {
   if (err instanceof EthosError) throw err;
   const coded = missionErrorOf(err);
-  if (coded?.code === 'mission_not_found') {
+  if (coded?.code === 'mission_not_found' || coded?.code === 'backlog_item_not_found') {
     throw new EthosError({
       code: 'NOT_FOUND',
-      cause: coded.message || 'mission does not exist',
-      action: 'Check the id with "ethos missions list".',
+      cause: coded.message || 'mission or idea does not exist',
+      action: 'Check the ids with "ethos missions list" and "ethos missions show <id>".',
     });
   }
   if (coded?.code === 'owner_required') {
@@ -337,10 +372,17 @@ export async function runMissionsCommand(
       const ideas = view.listBacklog(m.id);
       const proposed = ideas.filter((i) => i.state === 'proposed').length;
       const status = await statusOf(deps, view, m);
+      const latest = newestReportWithBody(view.listReports(m.id));
       const lines = [
         `${m.id}  ${m.state}  ${m.title}`,
         `Status: ${status.sentence}`,
         ...(status.verb === null ? [] : [`Next: ${status.verb}`]),
+        ...(latest === null
+          ? []
+          : [
+              `Latest report (${latest.kind}, ${latest.sentAt ?? latest.createdAt}):`,
+              latest.bodyMd,
+            ]),
         `Personality: ${m.personalityId}`,
         `Allowed: ${LEVEL_LABELS[m.level].label}. ${LEVEL_LABELS[m.level].means}`,
         `Decides: ${MODE_LABELS[m.mode].label}. ${MODE_LABELS[m.mode].means}`,
@@ -352,7 +394,12 @@ export async function runMissionsCommand(
       lines.push(`Runs on: ${runsOn.line}`);
       return {
         lines,
-        data: { mission: { ...missionWire(m), status }, runsOn, ideas: ideas.length },
+        data: {
+          mission: { ...missionWire(m), status },
+          runsOn,
+          ideas: ideas.length,
+          latestReport: latest,
+        },
       };
     }
 
@@ -457,10 +504,37 @@ export async function runMissionsCommand(
         versions: view.listVersions(m.id),
         milestones: view.listMilestones(m.id),
         backlog: view.listBacklog(m.id),
+        reports: view.listReports(m.id),
         actions: view.listActions(m.id),
         events: view.listEvents(m.id),
       };
       return { lines: [], data: doc, raw: `${JSON.stringify(doc, null, 2)}\n` };
+    }
+
+    case 'idea': {
+      const [missionId, itemId, decision] = positionals(rest);
+      if (missionId === undefined || itemId === undefined) {
+        throw invalid('idea needs a mission id, an idea id and adopt or reject');
+      }
+      if (decision !== 'adopt' && decision !== 'reject') {
+        throw invalid(`idea decision is adopt or reject, not "${decision ?? ''}"`);
+      }
+      // Adopting widens what the mission plans; rejecting only narrows it.
+      if (decision === 'adopt') agentShellGuard(deps, 'adopting an idea');
+      const reason = reasonOf(rest);
+      const { view } = await deps.missions.open();
+      if (view.getMission(missionId) === null) throw notFound(missionId);
+      let item: Awaited<ReturnType<MissionsRuntime['decideIdea']>>;
+      try {
+        item = await deps.missions.decideIdea(missionId, itemId, decision, 'cli', reason);
+      } catch (err) {
+        return refusal(err);
+      }
+      if (item === null) throw busy();
+      return {
+        lines: [`${missionId}: idea ${item.id} ${item.state}`],
+        data: { item: { id: item.id, state: item.state } },
+      };
     }
 
     case 'settings': {

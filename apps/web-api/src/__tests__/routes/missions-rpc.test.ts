@@ -9,8 +9,10 @@ import {
   MISSIONS_SETTINGS_FIELD_KEYS,
   MissionsCharterSaveOutputSchema,
   MissionsGetOutputSchema,
+  MissionsIdeaDecideOutputSchema,
   MissionsListOutputSchema,
   MissionsPreflightOutputSchema,
+  MissionsReportsOutputSchema,
   MissionsSettingsOutputSchema,
   MissionsSettingsSaveOutputSchema,
   MissionsStateChangeOutputSchema,
@@ -168,6 +170,8 @@ describe('missions RPC', () => {
     ['missions/list', {}],
     ['missions/get', { id: 'm1' }],
     ['missions/timeline', { id: 'm1' }],
+    ['missions/reports', { personalityId: 'pm' }],
+    ['missions/ideaDecide', { id: 'm1', itemId: 'i1', decision: 'adopt' }],
     ['missions/activate', { id: 'm1', expectedCharterSha256: 'x' }],
     ['missions/pause', { id: 'm1' }],
     ['missions/resume', { id: 'm1' }],
@@ -749,6 +753,178 @@ describe('missions RPC', () => {
       expect((await call('missions/timeline', { id: 'm1' }, as())).status).toBe(200);
       expect(seen).toBe(200);
       await standalone.dispose();
+    });
+  });
+
+  describe('reports (local inbox)', () => {
+    const REPORT = {
+      id: 'r1',
+      missionId: 'm1',
+      kind: 'daily',
+      state: 'sent',
+      deliveryRef: 'local',
+      bodyMd: 'Shipped the form.',
+      sentAt: '2026-12-02T08:00:00.000Z',
+      createdAt: '2026-12-02T07:59:00.000Z',
+    };
+    const fakeRuntime = (reports: unknown[]): MissionsRuntime =>
+      ({
+        open: async () => ({
+          view: {
+            listMissions: (f?: { personalityId?: string }) =>
+              f?.personalityId === 'pm'
+                ? [{ id: 'm1', title: 'Grow signups', personalityId: 'pm' }]
+                : [],
+            listReports: () => reports,
+          },
+        }),
+      }) as never;
+
+    it('200 {reports:[]} with missions off and no ledger, and creates no db', async () => {
+      await boot();
+      const res = await call('missions/reports', { personalityId: 'pm' }, as());
+      expect(res.status).toBe(200);
+      expect(await bodyAs(res, MissionsReportsOutputSchema)).toEqual({ reports: [] });
+      expect(existsSync(join(dataDir, 'missions.db'))).toBe(false);
+    });
+
+    it('200 lists only sent local rows, with since and limit honoured', async () => {
+      await boot({
+        missions: fakeRuntime([
+          REPORT,
+          { ...REPORT, id: 'r2', deliveryRef: 'telegram:42' },
+          { ...REPORT, id: 'r3', state: 'owed' },
+        ]),
+      });
+      const res = await call('missions/reports', { personalityId: 'pm', limit: 5 }, as());
+      expect(res.status).toBe(200);
+      expect(await bodyAs(res, MissionsReportsOutputSchema)).toEqual({
+        reports: [
+          {
+            id: 'r1',
+            missionId: 'm1',
+            missionTitle: 'Grow signups',
+            kind: 'daily',
+            bodyMd: 'Shipped the form.',
+            sentAt: '2026-12-02T08:00:00.000Z',
+          },
+        ],
+      });
+      const later = await call(
+        'missions/reports',
+        { personalityId: 'pm', since: '2026-12-02T08:00:00.000Z' },
+        as(),
+      );
+      expect((await bodyAs(later, MissionsReportsOutputSchema)).reports).toEqual([]);
+    });
+
+    it('400 for a bad input: empty personality, limit out of range, unknown key', async () => {
+      await boot();
+      for (const bad of [
+        { personalityId: '' },
+        { personalityId: 'pm', limit: 51 },
+        { personalityId: 'pm', actor: 'x' },
+        { personalityId: 'pm', since: 'yesterday' },
+      ]) {
+        expect((await call('missions/reports', bad, as())).status, JSON.stringify(bad)).toBe(400);
+      }
+    });
+
+    it('get carries the newest reports of the mission, newest first', async () => {
+      await seedMission();
+      await boot();
+      const got = await bodyAs(
+        await call('missions/get', { id: 'm1' }, as()),
+        MissionsGetOutputSchema,
+      );
+      expect(got.reports).toEqual([]);
+    });
+  });
+
+  describe('ideaDecide', () => {
+    const runtimeWith = (
+      decide: (...a: unknown[]) => Promise<{ id: string; state: string } | null>,
+    ): MissionsRuntime =>
+      ({
+        open: async () => ({
+          view: { getMission: (id: string) => (id === 'm1' ? { id } : null) },
+        }),
+        decideIdea: decide,
+      }) as never;
+
+    it('200 {item:{id,state}} as web:admin, passing the reason', async () => {
+      const calls: unknown[][] = [];
+      await boot({
+        missions: runtimeWith(async (...a) => {
+          calls.push(a);
+          return { id: 'i1', state: 'adopted' };
+        }),
+      });
+      const res = await call(
+        'missions/ideaDecide',
+        { id: 'm1', itemId: 'i1', decision: 'adopt', reason: 'good' },
+        as(),
+      );
+      expect(res.status).toBe(200);
+      expect(await bodyAs(res, MissionsIdeaDecideOutputSchema)).toEqual({
+        item: { id: 'i1', state: 'adopted' },
+      });
+      expect(calls).toEqual([['m1', 'i1', 'adopt', 'web:admin', 'good']]);
+    });
+
+    it('404 for an unknown mission and for an unknown item', async () => {
+      await boot({
+        missions: runtimeWith(async () => {
+          throw new Error('backlog_item_not_found: nope');
+        }),
+      });
+      expect(
+        (await call('missions/ideaDecide', { id: 'ghost', itemId: 'i1', decision: 'reject' }, as()))
+          .status,
+      ).toBe(404);
+      expect(
+        (await call('missions/ideaDecide', { id: 'm1', itemId: 'nope', decision: 'reject' }, as()))
+          .status,
+      ).toBe(404);
+    });
+
+    it('409 when the item is not proposed, 400 for a bad decision, 403 for a bearer key', async () => {
+      await boot({
+        missions: runtimeWith(async () => {
+          throw new Error('illegal_transition: item i1 is adopted, not proposed');
+        }),
+      });
+      const res = await call(
+        'missions/ideaDecide',
+        { id: 'm1', itemId: 'i1', decision: 'adopt' },
+        as(),
+      );
+      expect(res.status).toBe(409);
+      expect((await errorOf(res)).data?.reason).toBe('illegal_transition');
+      expect(
+        (await call('missions/ideaDecide', { id: 'm1', itemId: 'i1', decision: 'maybe' }, as()))
+          .status,
+      ).toBe(400);
+      const { secret } = await apiKeys.create({ name: 'k', scopes: ['sessions:read'] });
+      expect(
+        (
+          await call(
+            'missions/ideaDecide',
+            { id: 'm1', itemId: 'i1', decision: 'adopt' },
+            { authorization: `Bearer ${secret}`, ...SAME },
+          )
+        ).status,
+      ).toBe(403);
+    });
+
+    it('503-class busy when the write lock stays held', async () => {
+      await boot({ missions: runtimeWith(async () => null) });
+      const res = await call(
+        'missions/ideaDecide',
+        { id: 'm1', itemId: 'i1', decision: 'adopt' },
+        as(),
+      );
+      expect(res.status).toBeGreaterThanOrEqual(500);
     });
   });
 

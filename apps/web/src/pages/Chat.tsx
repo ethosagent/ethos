@@ -16,6 +16,7 @@ import { ContextMeter } from '../components/chat/ContextMeter';
 import { CredentialCard } from '../components/chat/CredentialCard';
 import { GoalIntakeModal } from '../components/chat/GoalIntakeModal';
 import { MessageList } from '../components/chat/MessageList';
+import { MissionReportRows } from '../components/chat/MissionReportRows';
 import {
   PersonalityBar,
   type PersonalityBarCoordinatorOf,
@@ -1205,6 +1206,7 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
             }
           : {})}
       />
+      <MissionReportRows personalityId={personalityId} />
       <StatusLine
         phase={state.phase}
         label={state.currentOp}

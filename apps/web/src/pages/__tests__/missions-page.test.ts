@@ -80,6 +80,7 @@ function client(missions: unknown[]): QueryClient {
       line: 'Model: x',
     },
     ideas: [],
+    reports: [],
   });
   qc.setQueryData(missionsKeys.timeline('m1'), {
     events: [

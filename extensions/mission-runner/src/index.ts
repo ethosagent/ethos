@@ -74,6 +74,14 @@ export {
 } from './tell/facts';
 export { LEVEL_LABELS, MODE_LABELS } from './tell/labels';
 export {
+  type ListLocalReportsInput,
+  LOCAL_INBOX_DEFAULT_LIMIT,
+  LOCAL_INBOX_MAX_LIMIT,
+  type LocalInboxView,
+  type LocalReport,
+  listLocalReports,
+} from './tell/local-inbox';
+export {
   type MissionNotify,
   type MissionOwnerChannel,
   type MissionReportCharter,

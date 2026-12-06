@@ -2,6 +2,9 @@
 export {
   JUDGE_NONE_TEXT,
   LEVEL_LABELS,
+  type ListLocalReportsInput,
+  type LocalReport,
+  listLocalReports,
   type MissionChange,
   MissionCharterSchema,
   type MissionRuntimeView,

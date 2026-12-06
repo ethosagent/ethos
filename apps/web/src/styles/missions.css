@@ -169,3 +169,54 @@
   border-top: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
 }
+
+/* Report rows under the chat conversation: rows, not cards. */
+.mission-report-rows {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-subtle);
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.mission-report-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mission-report-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.mission-report-title {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.mission-report-body {
+  white-space: pre-wrap;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.mission-report-actions {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+}
+.mission-report-actions button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.mission-idea-actions {
+  display: flex;
+  gap: 8px;
+}
+.mission-report-detail-body {
+  white-space: pre-wrap;
+}

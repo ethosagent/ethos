@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { listLocalReports } from '../tell/local-inbox';
 import { parseMissionOwnerChannel } from '../tell/reporter';
 import { reporterSetup } from './reporter-fixtures';
 
@@ -50,5 +51,26 @@ describe('Tell: owner_channel local (D19)', () => {
     for (const bad of ['', 'telegram', 'telegram:', ':123', 'Local', ' local', 'web']) {
       expect(parseMissionOwnerChannel(bad), JSON.stringify(bad)).toBeNull();
     }
+  });
+});
+
+describe('Tell: a local report is listed by the inbox', () => {
+  it('sets sent_at and is listed by listLocalReports for its personality only', async () => {
+    const s = await reporterSetup({ channel: 'local', notify: 'none' });
+    s.at(0, '08:31');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    const [report] = s.reports();
+    expect(report?.sentAt).not.toBeNull();
+    const mine = listLocalReports(s.view, { personalityId: s.row().personalityId });
+    expect(mine.map((r) => r.id)).toEqual([report?.id]);
+    expect(mine[0]?.bodyMd).toContain('shipped a thing');
+    expect(listLocalReports(s.view, { personalityId: 'someone-else' })).toEqual([]);
+  });
+
+  it('an external report is not listed', async () => {
+    const s = await reporterSetup({ channel: 'telegram:42' });
+    s.at(0, '08:31');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    expect(listLocalReports(s.view, { personalityId: s.row().personalityId })).toEqual([]);
   });
 });

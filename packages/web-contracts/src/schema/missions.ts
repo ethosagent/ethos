@@ -119,6 +119,20 @@ export const MissionIdeaSchema = z.object({
   versionId: z.string().nullable(),
 });
 
+/** One report row as the detail page and `missions export` show it. */
+export const MissionReportKindSchema = z.enum(['daily', 'milestone', 'retro', 'fyi', 'question']);
+export const MissionReportRowSchema = z.object({
+  id: z.string(),
+  kind: MissionReportKindSchema,
+  state: z.enum(['composed', 'sent', 'skipped_empty', 'owed', 'failed']),
+  bodyMd: z.string().nullable(),
+  sentAt: z.string().nullable(),
+  ownerChannel: z.string().nullable(),
+  deliveryRef: z.string().nullable(),
+  attempts: z.number().int().nonnegative(),
+});
+export type MissionReportRow = z.infer<typeof MissionReportRowSchema>;
+
 export const MissionsGetInputSchema = z.object({ id: z.string().min(1) }).strict();
 export const MissionsGetOutputSchema = z.object({
   mission: MissionSummarySchema,
@@ -136,6 +150,8 @@ export const MissionsGetOutputSchema = z.object({
   charterFileSha256: z.string().nullable(),
   runsOn: MissionRunsOnSchema,
   ideas: z.array(MissionIdeaSchema),
+  /** The newest 20 reports of this mission, newest first, any channel and state. */
+  reports: z.array(MissionReportRowSchema),
 });
 
 export const MissionsTimelineInputSchema = z
@@ -164,6 +180,31 @@ export const MissionsTimelineOutputSchema = z.object({
   events: z.array(MissionTimelineEventSchema),
 });
 
+// -- local inbox ----------------------------------------------------------------
+
+/**
+ * The reports a personality left for the owner on the `local` channel, for chat to show under the
+ * conversation (`listLocalReports`, extensions/mission-runner/src/tell/local-inbox.ts). `since` is
+ * exclusive. 200 `{ reports: [] }` while missions are off. Nothing here enters a session.
+ */
+export const MissionsReportsInputSchema = z
+  .object({
+    personalityId: z.string().min(1),
+    since: z.string().datetime().optional(),
+    limit: z.number().int().min(1).max(50).optional(),
+  })
+  .strict();
+export const MissionLocalReportSchema = z.object({
+  id: z.string(),
+  missionId: z.string(),
+  missionTitle: z.string(),
+  kind: MissionReportKindSchema,
+  bodyMd: z.string(),
+  sentAt: z.string(),
+});
+export type MissionLocalReport = z.infer<typeof MissionLocalReportSchema>;
+export const MissionsReportsOutputSchema = z.object({ reports: z.array(MissionLocalReportSchema) });
+
 // -- controls -----------------------------------------------------------------
 
 /** What a state change answers: enough for a page to redraw its head. */
@@ -186,6 +227,22 @@ export const MissionsResumeInputSchema = z.object({ id: z.string().min(1) }).str
 export const MissionsActivateInputSchema = z
   .object({ id: z.string().min(1), expectedCharterSha256: z.string().min(1) })
   .strict();
+/**
+ * The owner adopts or rejects one proposed idea (`MissionsRuntime.decideIdea`). 404 for an unknown
+ * mission or item, 409 `illegal_transition` when the item is not `proposed` or the mission is
+ * terminal. The actor is `web:admin`, never read from the body.
+ */
+export const MissionsIdeaDecideInputSchema = z
+  .object({
+    id: z.string().min(1),
+    itemId: z.string().min(1),
+    decision: z.enum(['adopt', 'reject']),
+    reason: z.string().min(1).max(500).optional(),
+  })
+  .strict();
+export const MissionsIdeaDecideOutputSchema = z.object({
+  item: z.object({ id: z.string(), state: MissionIdeaSchema.shape.state }),
+});
 export const MissionsStopInputSchema = z
   .object({ id: z.string().min(1), reason: z.string().min(1).max(500).optional() })
   .strict();
@@ -369,4 +426,5 @@ export const MISSION_CLI_VERBS: readonly string[] = [
   'export',
   'settings',
   'preflight',
+  'idea',
 ];

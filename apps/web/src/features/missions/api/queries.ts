@@ -28,3 +28,21 @@ export function useMissionsSettings() {
     retry: false,
   });
 }
+
+/** How often chat looks for new local reports. */
+export const MISSION_REPORTS_REFETCH_MS = 30_000;
+
+/**
+ * The reports a personality left for the owner on the `local` channel (`missions.reports`). Polled
+ * and refetched on focus; never written to the chat reducer or a session. A non-owner refusal is
+ * final, so no retry.
+ */
+export function useMissionReports(personalityId: string) {
+  return useQuery({
+    queryKey: missionsKeys.reports(personalityId),
+    queryFn: () => rpc.missions.reports({ personalityId }),
+    refetchInterval: MISSION_REPORTS_REFETCH_MS,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+}

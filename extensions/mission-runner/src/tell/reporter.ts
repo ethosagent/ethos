@@ -259,7 +259,10 @@ type TurnOutcome = { ok: true; body: string } | { ok: false; failure: string; di
  *   durable, each count one attempt (counted when claimed); at `MAX_REPORT_ATTEMPTS` the row settles
  *   `failed` (final). A body composed resets the count to the send's own first attempt. A `failed` row is skipped when
  *   the next period starts, so its facts roll into the next report.
- * - Delivery: `local` stores the report as sent with `delivery_ref = 'local'` and calls no adapter;
+ * - Delivery: `local` stores the report as sent with `delivery_ref = 'local'` and calls no adapter. A local
+ *   report is displayed only through `listLocalReports` (`tell/local-inbox.ts`) behind the web RPC
+ *   `missions.reports` (chat's report rows); it never enters a session or a prompt
+ *   (`packages/wiring/src/__tests__/mission-report-no-session-write.test.ts`);
  *   an external channel goes through `notify`. `'owed'` keeps the report `owed` (the delivery ledger
  *   owns the retry); `'held'` is `sent` with no `sent_at`. The body is redacted before it is stored or sent.
  * - Every non-draft mission delivers a pending row. A mission that moves to paused, stopped or ended

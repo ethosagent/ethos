@@ -51,3 +51,13 @@ export function useMissionsSettingsSave() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: missionsKeys.all() }),
   });
 }
+
+/** Adopt or reject one proposed idea (`ethos missions idea`); every missions read is stale after. */
+export function useIdeaDecide() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Parameters<typeof rpc.missions.ideaDecide>[0]) =>
+      rpc.missions.ideaDecide(input),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: missionsKeys.all() }),
+  });
+}

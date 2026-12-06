@@ -662,6 +662,93 @@
           ],
           "type": "object"
         },
+        "reports": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "attempts": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "bodyMd": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "deliveryRef": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "daily",
+                  "milestone",
+                  "retro",
+                  "fyi",
+                  "question"
+                ],
+                "type": "string"
+              },
+              "ownerChannel": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sentAt": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "enum": [
+                  "composed",
+                  "sent",
+                  "skipped_empty",
+                  "owed",
+                  "failed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "state",
+              "bodyMd",
+              "sentAt",
+              "ownerChannel",
+              "deliveryRef",
+              "attempts"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "runsOn": {
           "additionalProperties": false,
           "properties": {
@@ -795,7 +882,79 @@
         "charterSha256",
         "charterFileSha256",
         "runsOn",
-        "ideas"
+        "ideas",
+        "reports"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "missions.ideaDecide": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "enum": [
+            "adopt",
+            "reject"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "itemId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "itemId",
+        "decision"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "item": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "proposed",
+                "adopted",
+                "rejected",
+                "parked",
+                "in_goal",
+                "done",
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "state"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "item"
       ],
       "type": "object"
     },
@@ -1169,6 +1328,86 @@
       "required": [
         "ok",
         "checks"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "missions.reports": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "personalityId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "since": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "personalityId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "reports": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bodyMd": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "daily",
+                  "milestone",
+                  "retro",
+                  "fyi",
+                  "question"
+                ],
+                "type": "string"
+              },
+              "missionId": {
+                "type": "string"
+              },
+              "missionTitle": {
+                "type": "string"
+              },
+              "sentAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "missionId",
+              "missionTitle",
+              "kind",
+              "bodyMd",
+              "sentAt"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "reports"
       ],
       "type": "object"
     },

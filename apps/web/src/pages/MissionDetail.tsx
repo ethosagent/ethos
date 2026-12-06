@@ -4,7 +4,7 @@ import { CharterEditor } from '../components/missions/CharterEditor';
 import { StopConfirm } from '../components/missions/StopConfirm';
 import { LoadingState } from '../components/ui/LoadingState';
 import { PersonalityMark } from '../components/ui/PersonalityMark';
-import { useMissionControl } from '../features/missions/api/mutations';
+import { useIdeaDecide, useMissionControl } from '../features/missions/api/mutations';
 import {
   useMissionDetail,
   useMissionsSettings,
@@ -15,9 +15,10 @@ import { ACTIVATE_RELOAD_TEXT, missionErrorText } from '../features/missions/con
 import { eventSentence } from '../features/missions/event-sentence';
 import { primaryAction, primaryVerbAttr } from '../features/missions/primary-action';
 
-type Tab = 'ideas' | 'timeline' | 'charter';
+type Tab = 'ideas' | 'reports' | 'timeline' | 'charter';
 const TABS: ReadonlyArray<{ key: Tab; label: string }> = [
   { key: 'ideas', label: 'Ideas' },
+  { key: 'reports', label: 'Reports' },
   { key: 'timeline', label: 'Timeline' },
   { key: 'charter', label: 'Charter' },
 ];
@@ -42,6 +43,7 @@ export function MissionDetail() {
   const timeline = useMissionTimeline(id);
   const settings = useMissionsSettings();
   const control = useMissionControl();
+  const decide = useIdeaDecide();
   const [tab, setTab] = useState<Tab>('ideas');
   const [confirmingStop, setConfirmingStop] = useState(false);
 
@@ -53,10 +55,22 @@ export function MissionDetail() {
       </div>
     );
   }
-  const { mission, runsOn, ideas, charter, charterYaml, charterSha256, charterFileSha256 } =
-    detail.data;
+  const {
+    mission,
+    runsOn,
+    ideas,
+    reports,
+    charter,
+    charterYaml,
+    charterSha256,
+    charterFileSha256,
+  } = detail.data;
   const failure =
-    control.activate.error ?? control.pause.error ?? control.resume.error ?? control.stop.error;
+    control.activate.error ??
+    control.pause.error ??
+    control.resume.error ??
+    control.stop.error ??
+    decide.error;
   const events = timeline.data?.events ?? [];
   const name = mission.personalityName ?? mission.personalityId;
   const primary =
@@ -204,7 +218,7 @@ export function MissionDetail() {
           type="button"
           data-mission-verb="export"
           onClick={() =>
-            downloadJson(`${mission.id}.json`, { mission, charterYaml, ideas, events })
+            downloadJson(`${mission.id}.json`, { mission, charterYaml, ideas, reports, events })
           }
         >
           Export
@@ -245,7 +259,49 @@ export function MissionDetail() {
                 {i.state} · {i.sourceKind} · {i.kind}
               </span>
               {i.bodyMd ? <span className="mission-muted">{i.bodyMd}</span> : null}
+              {i.state === 'proposed' ? (
+                <span className="mission-idea-actions">
+                  <button
+                    type="button"
+                    data-mission-verb="idea"
+                    data-idea-decision="adopt"
+                    disabled={decide.isPending}
+                    onClick={() => decide.mutate({ id, itemId: i.id, decision: 'adopt' })}
+                  >
+                    Adopt
+                  </button>
+                  <button
+                    type="button"
+                    data-mission-verb="idea"
+                    data-idea-decision="reject"
+                    disabled={decide.isPending}
+                    onClick={() => decide.mutate({ id, itemId: i.id, decision: 'reject' })}
+                  >
+                    Reject
+                  </button>
+                </span>
+              ) : null}
             </div>
+          ))}
+        </div>
+      ) : null}
+      {tab === 'reports' ? (
+        <div className="mission-rows" data-mission-panel="reports">
+          {reports.length === 0 ? <div className="mission-muted">No reports yet.</div> : null}
+          {reports.map((r) => (
+            <details key={r.id} className="mission-row" data-report-id={r.id}>
+              <summary>
+                <span className="mission-row-title">{r.kind}</span>{' '}
+                <span className="mission-muted">
+                  {r.sentAt ?? 'not sent'} · {r.state}
+                </span>
+              </summary>
+              {r.bodyMd ? (
+                <div className="mission-report-detail-body">{r.bodyMd}</div>
+              ) : (
+                <div className="mission-muted">No text.</div>
+              )}
+            </details>
           ))}
         </div>
       ) : null}

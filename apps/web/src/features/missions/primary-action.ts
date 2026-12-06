@@ -7,7 +7,7 @@ import type { MissionStatus } from '@ethosagent/web-contracts';
  */
 export type PrimaryAction =
   | { kind: 'activate' | 'pause' | 'resume' }
-  | { kind: 'tab'; tab: 'ideas' | 'timeline' | 'charter' }
+  | { kind: 'tab'; tab: 'ideas' | 'reports' | 'timeline' | 'charter' }
   | { kind: 'link'; to: string };
 
 export function primaryAction(

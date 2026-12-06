@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   MISSION_CHARTER_FIELD_KEYS,
   MISSION_CLI_VERBS,
@@ -13,10 +16,13 @@ import { CharterEditor } from '../../components/missions/CharterEditor';
 import { missionsKeys } from '../../features/missions/api/keys';
 import { NEW_CHARTER_DRAFT } from '../../features/missions/charter-form';
 import { CHARTER_CONTROLS, VERB_CONTROLS } from '../../features/missions/controls';
+import { primaryAction } from '../../features/missions/primary-action';
 import { MissionDetail } from '../MissionDetail';
 import { Missions } from '../Missions';
 import { MISSIONS_SETTINGS_ENTRIES } from '../settings/lib/settings-index-missions';
 import { MissionsSection } from '../settings/panes/automation-missions';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
 
 // The parity rule (plan missions Task 1.9): every charter key, every constitution `missions` key and
 // every CLI verb has a control on the web. Static markup, like `initiatives-section.test.ts`.
@@ -86,6 +92,18 @@ function seeded(): QueryClient {
         sourceKind: 'brief',
         rank: 1,
         versionId: null,
+      },
+    ],
+    reports: [
+      {
+        id: 'r1',
+        kind: 'daily',
+        state: 'sent',
+        bodyMd: 'Shipped the shorter form.',
+        sentAt: '2026-12-06T08:00:00.000Z',
+        ownerChannel: 'local',
+        deliveryRef: 'local',
+        attempts: 1,
       },
     ],
   });
@@ -263,6 +281,21 @@ describe('missions pages', () => {
     const html = missionsPage(qc);
     expect(html).toContain('Missions are off.');
     expect(html).toContain('No missions yet.');
+  });
+
+  it('Review ideas lands on the Ideas tab, where each proposed idea has Adopt and Reject', () => {
+    const html = detailPage();
+    expect(html).toContain('data-mission-panel="ideas"');
+    expect(html).toContain('data-idea-decision="adopt"');
+    expect(html).toContain('data-idea-decision="reject"');
+    expect(primaryAction('Review ideas', 'pm')).toEqual({ kind: 'tab', tab: 'ideas' });
+  });
+
+  it('the Reports tab exists and export carries the reports', () => {
+    expect(detailPage()).toContain('data-mission-tab="reports"');
+    expect(readFileSync(join(HERE, '..', 'MissionDetail.tsx'), 'utf8')).toContain(
+      '{ mission, charterYaml, ideas, reports, events }',
+    );
   });
 
   it('the detail shows the Runs on line, the ideas tab and the three tabs', () => {
