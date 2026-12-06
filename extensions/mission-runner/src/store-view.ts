@@ -1,12 +1,13 @@
-import type { MissionStore, MissionStoreNoUpdate } from '@ethosagent/types';
+import type { MissionAuditStore, MissionStore, MissionStoreNoUpdate } from '@ethosagent/types';
 
 /**
- * The mission store as every consumer except `MissionStateMachine` gets it: a real object that has
- * NO row-update method at run time, not just a narrower type. A caller that reaches for it through a
- * cast, a computed key or `Reflect` finds nothing (`single-owner.test.ts`, "the view has no row
- * update"). Each method is delegated explicitly, so a new `MissionStore` method fails to compile
- * here until it is listed. Hand the runner, the charter service and the audit this view; only the
- * machine gets the real store.
+ * The mission store as every consumer gets it (runner, charter service, surfaces): a real object
+ * with NO row-update method, `appendEvent`, `atomic` or `close` at run time, not just a narrower type.
+ * A caller that reaches for one through a cast, a computed key or `Reflect` finds nothing
+ * (`real-store.test.ts`, "the store view"; `private-deps.test.ts`). Each method is delegated
+ * explicitly, so a new `MissionStore` method fails to compile here until it is listed (or omitted
+ * from `MissionStoreNoUpdate`). Only the machine gets the real store, and only `MissionAudit` gets
+ * `createMissionAuditView`.
  */
 export function createMissionStoreView(store: MissionStore): MissionStoreNoUpdate {
   return {
@@ -27,7 +28,6 @@ export function createMissionStoreView(store: MissionStore): MissionStoreNoUpdat
     recordActionIntent: (i) => store.recordActionIntent(i),
     settleAction: (id, o) => store.settleAction(id, o),
     listActions: (m) => store.listActions(m),
-    appendEvent: (i) => store.appendEvent(i),
     listEvents: (m, o) => store.listEvents(m, o),
     getEvent: (id) => store.getEvent(id),
     hasEvent: (m, k, r) => store.hasEvent(m, k, r),
@@ -38,6 +38,20 @@ export function createMissionStoreView(store: MissionStore): MissionStoreNoUpdat
     listReservations: (m, d) => store.listReservations(m, d),
     insertReport: (i) => store.insertReport(i),
     listReports: (m, k) => store.listReports(m, k),
-    close: () => store.close(),
+  };
+}
+
+/**
+ * What `MissionAudit` (the single event writer) gets: `appendEvent` and the reads it needs, and
+ * nothing that writes a mission row or closes the store. Never hand it to anything but the audit
+ * (`private-deps.test.ts`, "the audit view").
+ */
+export function createMissionAuditView(store: MissionStore): MissionAuditStore {
+  return {
+    getMission: (id) => store.getMission(id),
+    appendEvent: (i) => store.appendEvent(i),
+    getEvent: (id) => store.getEvent(id),
+    listEvents: (m, o) => store.listEvents(m, o),
+    lineage: (id) => store.lineage(id),
   };
 }

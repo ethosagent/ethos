@@ -36,11 +36,15 @@ export interface ShadowBridgeDeps {
  * Limitation: an item edited after its record is not re-estimated.
  */
 export class ShadowBridge {
-  constructor(private readonly deps: ShadowBridgeDeps) {}
+  readonly #deps: ShadowBridgeDeps;
+
+  constructor(deps: ShadowBridgeDeps) {
+    this.#deps = deps;
+  }
 
   /** Returns the ids of the items this call wrote at least one event for. */
   run(mission: Mission, charter: MissionCharter): string[] {
-    const { store, audit } = this.deps;
+    const { store, audit } = this.#deps;
     const repos = (charter.grant.github?.repos ?? []).map(
       (r) => `${charter.grant.github?.org}/${r}`,
     );
@@ -67,7 +71,7 @@ export class ShadowBridge {
             shadow: true,
             item_id: item.id,
             title: item.title,
-            estimated_usd: this.deps.estimateUsd(item),
+            estimated_usd: this.#deps.estimateUsd(item),
           },
         }).id;
       }

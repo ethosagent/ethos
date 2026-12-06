@@ -100,8 +100,9 @@ const REVALIDATE_ATTEMPTS = 3;
  * service never writes the row itself; `single-owner.test.ts`, `charter-port.test.ts`). Saves are
  * serialized per mission id (in process). The port is compare-and-set on the row's SHA-256 the save
  * read, and a non-owner save of an existing mission must carry `expectedCharterSha256`
- * (`expected_sha_required`); a refused save puts the old file back only while the file is still the
- * one this save wrote (`charter-cas.test.ts`).
+ * (`expected_sha_required`, checked before any reassign pause); a refused save puts the old file back
+ * only while the file is still the one this save wrote AND the row still carries the old file's
+ * SHA-256 (`charter-cas.test.ts`, `secrev3-fixes.test.ts` SF-3).
  * `revalidate` is the load-time check the tick runs; it also pauses a mission whose file no longer
  * matches the row (`charter_changed_outside_service`).
  * Events go through `MissionAudit.append` (the single writer; payloads are redacted there).
@@ -110,17 +111,20 @@ const REVALIDATE_ATTEMPTS = 3;
  * and `mission-preflight` tests.
  */
 export class MissionCharterService {
+  // ES-private (not TS `private`): the charter port in here is reachable by no property path.
+  readonly #deps: MissionCharterServiceDeps;
   private readonly newId: () => string;
   private readonly now: () => Date;
   private readonly tails = new Map<string, Promise<void>>();
 
-  constructor(private readonly deps: MissionCharterServiceDeps) {
+  constructor(deps: MissionCharterServiceDeps) {
+    this.#deps = deps;
     this.newId = deps.newId ?? randomUUID;
     this.now = deps.now ?? (() => new Date());
   }
 
   private path(id: string): string {
-    return join(this.deps.dataDir, 'missions', id, 'charter.yaml');
+    return join(this.#deps.dataDir, 'missions', id, 'charter.yaml');
   }
 
   private async withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
@@ -147,14 +151,14 @@ export class MissionCharterService {
   }
 
   private async saveLocked(input: SaveCharterInput): Promise<SaveCharterResult> {
-    const { storage, store } = this.deps;
+    const { storage, store } = this.#deps;
     const owner = isOwnerActor(input.actor);
     const pf = await preflightMission({
       yaml: input.yaml,
-      constitution: await this.deps.constitution(),
-      probes: this.deps.probes,
+      constitution: await this.#deps.constitution(),
+      probes: this.#deps.probes,
       environment: false,
-      defaultSandboxProvider: await this.deps.defaultSandboxProvider(),
+      defaultSandboxProvider: await this.#deps.defaultSandboxProvider(),
       now: this.now(),
     });
     if (!pf.ok || pf.charter === undefined) {
@@ -167,6 +171,12 @@ export class MissionCharterService {
       return refuse(
         'mission_terminal',
         `"${charter.id}" is ${existing.state}; it cannot be edited`,
+      );
+    }
+    if (existing !== null && !owner && input.expectedCharterSha256 === undefined) {
+      return refuse(
+        'expected_sha_required',
+        'a non-owner save of an existing mission must carry expectedCharterSha256',
       );
     }
     const path = this.path(charter.id);
@@ -185,7 +195,7 @@ export class MissionCharterService {
     if (existing !== null && existing.personalityId !== charter.personality) {
       if (input.confirmReassign !== true) {
         if (existing.state === 'active') {
-          this.deps.machine.transition(
+          this.#deps.machine.transition(
             existing.id,
             {
               state: 'paused',
@@ -267,13 +277,6 @@ export class MissionCharterService {
       existing.state === 'paused' &&
       existing.pausedReasonCode === 'charter_changed_outside_service';
 
-    if (existing !== null && !owner && input.expectedCharterSha256 === undefined) {
-      return refuse(
-        'expected_sha_required',
-        'a non-owner save of an existing mission must carry expectedCharterSha256',
-      );
-    }
-
     // The mission may have been stopped since the first check; do not rewrite its file then.
     if (existing !== null && this.isTerminal(existing.id)) return this.terminalRefusal(existing.id);
     if (existing !== null) {
@@ -291,12 +294,12 @@ export class MissionCharterService {
         );
       }
     }
-    await storage.mkdir(join(this.deps.dataDir, 'missions', charter.id));
+    await storage.mkdir(join(this.#deps.dataDir, 'missions', charter.id));
     await storage.writeAtomic(path, input.yaml);
     const charterSha256 = sha256(input.yaml);
     // ...or during the write. Nothing awaits between this check and the row update below.
     if (existing !== null && this.isTerminal(existing.id)) {
-      await this.restoreIfOurs(path, currentText, charterSha256);
+      await this.restoreIfOurs(path, currentText, charterSha256, existing.id);
       return this.terminalRefusal(existing.id);
     }
 
@@ -357,7 +360,7 @@ export class MissionCharterService {
       if (existing.level !== charter.level) events.push('level_changed');
       if (existing.mode !== charter.mode) events.push('mode_changed');
       try {
-        mission = this.deps.charterPort.applyCharter(existing.id, {
+        mission = this.#deps.charterPort.applyCharter(existing.id, {
           actor: input.actor.id,
           expectedRowSha: existing.charterSha256,
           grantHashes: {
@@ -377,7 +380,7 @@ export class MissionCharterService {
       } catch (err) {
         // Whatever the machine refused, the row is unchanged: put the old file back, but only while
         // the file on disk is still the one THIS save wrote (another writer may have replaced it).
-        await this.restoreIfOurs(path, currentText, charterSha256);
+        await this.restoreIfOurs(path, currentText, charterSha256, existing.id);
         const code =
           err instanceof Error
             ? /^(illegal_transition|owner_required|charter_conflict)/.exec(err.message)
@@ -393,20 +396,31 @@ export class MissionCharterService {
     return { ok: true, mission, charterSha256, created: existing === null, events };
   }
 
-  /** Puts `previous` back only when the file still has `ours` (the SHA-256 this save wrote). */
-  private async restoreIfOurs(path: string, previous: string | null, ours: string): Promise<void> {
+  /**
+   * Puts `previous` back only when (a) the file still has `ours` (the SHA-256 this save wrote) and
+   * (b) the row's CURRENT `charterSha256` is the previous file's: a refusal because another writer
+   * moved the row must not roll the file back over what that writer saved. Otherwise the file stays
+   * and `revalidate` pauses the row/file mismatch (`secrev3-fixes.test.ts`, SF-3).
+   */
+  private async restoreIfOurs(
+    path: string,
+    previous: string | null,
+    ours: string,
+    missionId: string,
+  ): Promise<void> {
     if (previous === null) return;
-    const now = await this.deps.storage.read(path);
-    if (now !== null && sha256(now) === ours) await this.deps.storage.writeAtomic(path, previous);
+    if (this.#deps.store.getMission(missionId)?.charterSha256 !== sha256(previous)) return;
+    const now = await this.#deps.storage.read(path);
+    if (now !== null && sha256(now) === ours) await this.#deps.storage.writeAtomic(path, previous);
   }
 
   private isTerminal(id: string): boolean {
-    const state = this.deps.store.getMission(id)?.state;
+    const state = this.#deps.store.getMission(id)?.state;
     return state === 'stopped' || state === 'ended';
   }
 
   private terminalRefusal(id: string): SaveCharterResult {
-    const state = this.deps.store.getMission(id)?.state ?? 'ended';
+    const state = this.#deps.store.getMission(id)?.state ?? 'ended';
     return refuse('mission_terminal', `"${id}" is ${state}; it cannot be edited`);
   }
 
@@ -416,7 +430,7 @@ export class MissionCharterService {
     kind: MissionEventKind,
     payload: unknown,
   ): void {
-    this.deps.audit.append({ missionId: mission.id, kind, actor, payload });
+    this.#deps.audit.append({ missionId: mission.id, kind, actor, payload });
   }
 
   /**
@@ -432,7 +446,7 @@ export class MissionCharterService {
    * The pause goes through `MissionStateMachine.transition` (event first, then the row).
    */
   async revalidate(missionId: string, snapshot?: Constitution): Promise<RevalidateResult> {
-    const constitution = snapshot ?? (await this.deps.constitution());
+    const constitution = snapshot ?? (await this.#deps.constitution());
     for (let attempt = 0; attempt < REVALIDATE_ATTEMPTS; attempt++) {
       const result = await this.revalidateOnce(missionId, constitution);
       if (result !== null) return result;
@@ -449,7 +463,7 @@ export class MissionCharterService {
     missionId: string,
     constitution: Constitution,
   ): Promise<RevalidateResult | null> {
-    const { store, storage } = this.deps;
+    const { store, storage } = this.#deps;
     const mission = store.getMission(missionId);
     if (mission === null) return { ok: false, code: 'mission_not_found', message: missionId };
     const text = await storage.read(mission.charterPath);
@@ -476,7 +490,7 @@ export class MissionCharterService {
         charter = parsed.charter;
         issues.push(
           ...checkCharterAgainstConstitution(charter, constitution, {
-            defaultSandboxProvider: await this.deps.defaultSandboxProvider(),
+            defaultSandboxProvider: await this.#deps.defaultSandboxProvider(),
           }),
         );
         // A row BELOW the charter is a brake (a system demote) and keeps running; a row above it
@@ -493,7 +507,7 @@ export class MissionCharterService {
         }
         if (
           issues.length === 0 &&
-          !(await this.deps.probes.personalityExists(charter.personality))
+          !(await this.#deps.probes.personalityExists(charter.personality))
         ) {
           issues.push({
             path: 'personality',
@@ -533,7 +547,7 @@ export class MissionCharterService {
             : 'charter_invalid';
       // The machine appends the event BEFORE it updates the row, so a crash between them leaves
       // the mission active and re-detected on the next call.
-      this.deps.machine.transition(
+      this.#deps.machine.transition(
         mission.id,
         { state: 'paused', pausedReason: { code: pauseCode, message } },
         'system',

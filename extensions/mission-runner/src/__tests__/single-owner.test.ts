@@ -21,14 +21,28 @@ function sources(dir: string): string[] {
   return out;
 }
 
-/** Non-test sources of every extension, package and app. */
+/** Every `src` directory under `dir`, nested packages included (`packages/safety/*`, ...). */
+function srcDirs(dir: string): string[] {
+  let entries: import('node:fs').Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const e of entries) {
+    if (!e.isDirectory() || ['node_modules', 'dist', '.git', '__tests__'].includes(e.name))
+      continue;
+    const p = join(dir, e.name);
+    if (e.name === 'src') out.push(p);
+    else out.push(...srcDirs(p));
+  }
+  return out;
+}
+
+/** Non-test sources of every extension, package and app, at any depth. */
 function scanned(): string[] {
-  const roots = ['extensions', 'packages', 'apps'].flatMap((group) =>
-    readdirSync(join(ROOT, group), { withFileTypes: true })
-      .filter((e) => e.isDirectory())
-      .map((e) => join(ROOT, group, e.name, 'src')),
-  );
-  return roots.flatMap(sources);
+  return ['extensions', 'packages', 'apps'].flatMap((g) => srcDirs(join(ROOT, g))).flatMap(sources);
 }
 
 /** Files that mention the IDENTIFIER (a call, a reference, a destructuring or a string key all count). */
@@ -53,6 +67,17 @@ describe('single owner of mission state', () => {
         f.startsWith('extensions/mission-runner/'),
       ),
     ).toEqual([`${RUNNER}/state-machine.ts`]);
+  });
+
+  it('scans nested packages too (packages/safety/*/src is in the scan)', () => {
+    expect(scanned().some((f) => f.includes(join('packages', 'safety')))).toBe(true);
+  });
+
+  it('the port declaration names updateMission exactly twice: the method and its omission from the consumer view', () => {
+    const text = readFileSync(join(ROOT, 'packages/types/src/mission.ts'), 'utf8');
+    expect(text.match(/\bupdateMission\b/g)).toHaveLength(2);
+    expect(text).toMatch(/updateMission\(\n/);
+    expect(text).toMatch(/'updateMission' \| 'appendEvent' \| 'atomic' \| 'close'/);
   });
 
   it('applyCharter is mentioned only by the machine and the charter service', () => {

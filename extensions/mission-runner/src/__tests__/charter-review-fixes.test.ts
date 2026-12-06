@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { checkCharterAgainstConstitution, describeWidening, parseCharter } from '../charter';
-import { CHAT, charterDoc, makeService, OWNER, yamlOf } from './fixtures';
+import { CHAT, charterDoc, makeService, OWNER, shaOf, yamlOf } from './fixtures';
 
 const FILE = '/home/.ethos/missions/habit-coach/charter.yaml';
 const y = (over: Record<string, unknown> = {}) =>
@@ -12,17 +12,22 @@ const g = (grant: Record<string, unknown>) =>
 
 describe('save is serialized per mission and can carry a compare-and-set sha', () => {
   it('an owner narrowing and a stale chat save in flight: the owner value survives', async () => {
-    const { service, storage } = makeService();
+    const ctx = makeService();
+    const { service, storage } = ctx;
     const wide = y({ grant: { spend: { usd_per_day: 50 } } });
     await service.save({ yaml: wide, actor: OWNER });
     const owner = service.save({
       yaml: y({ grant: { spend: { usd_per_day: 1 } } }),
       actor: OWNER,
     });
-    const stale = service.save({ yaml: wide.replace('Habit Coach', 'Chat edit'), actor: CHAT });
+    const stale = service.save({
+      yaml: wide.replace('Habit Coach', 'Chat edit'),
+      actor: CHAT,
+      ...shaOf(ctx),
+    });
     const [a, b] = await Promise.all([owner, stale]);
     expect(a.ok).toBe(true);
-    expect(!b.ok && b.code).toBe('widening_requires_owner');
+    expect(!b.ok && b.code).toBe('charter_conflict');
     const f = parseCharter((await storage.read(FILE)) ?? '');
     expect(f.ok && f.charter.grant.spend?.usd_per_day).toBe(1);
   });
@@ -72,7 +77,8 @@ describe('spend caps: removing or raising one widens, adding or lowering narrows
     expect(describeWidening(s({}), g({}))).toEqual([]);
   });
   it('a chat save that removes a cap is refused', async () => {
-    const { service } = makeService();
+    const ctx = makeService();
+    const { service } = ctx;
     await service.save({
       yaml: y({ grant: { spend: { usd_per_day: 5, usd_total: 50 } } }),
       actor: OWNER,
@@ -80,6 +86,7 @@ describe('spend caps: removing or raising one widens, adding or lowering narrows
     const r = await service.save({
       yaml: y({ grant: { spend: { usd_per_day: 5 } } }),
       actor: CHAT,
+      ...shaOf(ctx),
     });
     expect(!r.ok && r.code).toBe('widening_requires_owner');
   });
@@ -155,7 +162,13 @@ describe('a charter changed outside the service pauses the mission', () => {
     const { service, store, storage } = await setup();
     await storage.writeAtomic(FILE, y({ level: 4 }));
     await service.revalidate('habit-coach');
-    const byChat = await service.save({ yaml: y({ level: 4 }), actor: CHAT });
+    const byChat = await service.save({
+      yaml: y({ level: 4 }),
+      actor: CHAT,
+      expectedCharterSha256: createHash('sha256')
+        .update(y({ level: 4 }))
+        .digest('hex'),
+    });
     expect(!byChat.ok && byChat.code).toBe('owner_required');
     const byOwner = await service.save({ yaml: y(), actor: OWNER });
     expect(byOwner.ok).toBe(true);
@@ -190,9 +203,14 @@ describe('non-owners may change only an allowlist of fields', () => {
   ];
   for (const [name, over] of cases) {
     it(`${name}: refused for chat, accepted for the owner`, async () => {
-      const { service } = makeService();
+      const ctx = makeService();
+      const { service } = ctx;
       await service.save({ yaml: y(full), actor: OWNER });
-      const chat = await service.save({ yaml: y({ ...full, ...over }), actor: CHAT });
+      const chat = await service.save({
+        yaml: y({ ...full, ...over }),
+        actor: CHAT,
+        ...shaOf(ctx),
+      });
       expect(!chat.ok && chat.code).toBe('owner_required');
       const owner = await service.save({ yaml: y({ ...full, ...over }), actor: OWNER });
       expect(owner.ok, JSON.stringify(owner)).toBe(true);
@@ -264,7 +282,7 @@ describe('reassign is audited', () => {
 
   it('pausing for a reassign appends an event', async () => {
     const { service, store } = await setup();
-    await service.save({ yaml: y({ personality: 'writer' }), actor: CHAT });
+    await service.save({ yaml: y({ personality: 'writer' }), actor: CHAT, ...shaOf({ store }) });
     const ev = store.events.at(-1);
     expect(ev?.kind).toBe('state_changed');
     expect(ev?.actor).toBe('mission:habit-coach');
@@ -366,5 +384,24 @@ describe('grant_changed carries hashes, not grants', () => {
     expect(p.from).toBe(sha('{"spend":{"usd_per_day":1}}'));
     expect(p.to).toBe(sha('{"spend":{"usd_per_day":2,"usd_total":9}}'));
     expect(ev?.payloadJson).not.toContain('usd_total');
+  });
+});
+
+describe('N-12: spend semantics (absent block = nothing granted; absent cap = no extra cap)', () => {
+  const s = (spend?: Record<string, number>) => ({
+    level: 0 as const,
+    mode: 'standard' as const,
+    grant: spend === undefined ? {} : { spend: { usd_per_day: 5, ...spend } },
+  });
+  it('adding a spend block widens, dropping it narrows', () => {
+    expect(describeWidening(s(), s({}))).toContain('grant.spend');
+    expect(describeWidening(s({}), s())).toEqual([]);
+  });
+  it('inside a block, adding a cap narrows and removing one widens', () => {
+    expect(describeWidening(s({}), s({ usd_total: 10 }))).toEqual([]);
+    expect(describeWidening(s({}), s({ one_off_max_usd: 1 }))).toEqual([]);
+    expect(describeWidening(s({ usd_total: 10 }), s({}))).toContain('grant.spend');
+    expect(describeWidening(s({ one_off_max_usd: 1 }), s({}))).toContain('grant.spend');
+    expect(describeWidening(s({ usd_total: 10 }), s({ usd_total: 11 }))).toContain('grant.spend');
   });
 });

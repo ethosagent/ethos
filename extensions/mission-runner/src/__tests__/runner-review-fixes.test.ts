@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MissionRunner } from '../runner';
 import { activation, OWNER } from './fixtures';
 import { l0Yaml, runnerSetup } from './runner-fixtures';
 
@@ -45,13 +46,20 @@ describe('tick overlap', () => {
 
   it('a tick that throws frees the slot for the next one', async () => {
     const s = runnerSetup();
-    const real = s.runner;
-    (real as unknown as { deps: { constitution: () => Promise<never> } }).deps.constitution =
-      async () => {
+    const broken = new MissionRunner({
+      store: s.store,
+      machine: s.machine,
+      audit: s.audit,
+      charters: s.service,
+      onError: () => {},
+      constitution: async () => {
         throw new Error('constitution unreadable');
-      };
-    await expect(s.runner.tick()).rejects.toThrow('constitution unreadable');
-    await expect(s.runner.tick()).rejects.toThrow('constitution unreadable');
+      },
+      goals: { create: async () => ({ id: 'g' }) },
+      estimateUsd: () => 1,
+    });
+    await expect(broken.tick()).rejects.toThrow('constitution unreadable');
+    await expect(broken.tick()).rejects.toThrow('constitution unreadable');
   });
 });
 
@@ -147,13 +155,7 @@ describe('what a tick touches', () => {
     const s = runnerSetup();
     await s.activate(l0Yaml('m1'), 'm1');
     await s.activate(l0Yaml('m2'), 'm2');
-    let reads = 0;
-    const deps = (s.runner as unknown as { deps: { constitution: () => Promise<unknown> } }).deps;
-    const real = deps.constitution;
-    deps.constitution = async () => {
-      reads++;
-      return real();
-    };
+    s.reads.count = 0;
     const seen: unknown[] = [];
     const orig = s.service.revalidate.bind(s.service);
     s.service.revalidate = async (id, c) => {
@@ -161,7 +163,7 @@ describe('what a tick touches', () => {
       return orig(id, c);
     };
     await s.runner.tick();
-    expect(reads).toBe(1);
+    expect(s.reads.count).toBe(1);
     expect(seen).toHaveLength(2);
     expect(seen[0]).toBeDefined();
     expect(seen[0]).toBe(seen[1]);

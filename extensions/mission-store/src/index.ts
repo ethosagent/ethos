@@ -52,6 +52,8 @@ import { MISSION_STORE_SCHEMA_VERSION, SCHEMA } from './schema';
 export interface SQLiteMissionStoreOptions {
   /** Clock, epoch ms. */
   now?: () => number;
+  /** How long a write waits for another handle's lock before failing (default 5000). */
+  busyTimeoutMs?: number;
 }
 
 /** `<dataDir>/missions.db`. */
@@ -94,7 +96,7 @@ export class SQLiteMissionStore implements MissionStore {
     this.db = new Database(dbPath);
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('synchronous = FULL');
-    this.db.pragma('busy_timeout = 5000');
+    this.db.pragma(`busy_timeout = ${Math.max(0, Math.trunc(opts.busyTimeoutMs ?? 5000))}`);
     migrate(this.db, {
       name: 'mission-store',
       targetVersion: MISSION_STORE_SCHEMA_VERSION,
@@ -105,6 +107,11 @@ export class SQLiteMissionStore implements MissionStore {
 
   close(): void {
     this.db.close();
+  }
+
+  /** One `BEGIN IMMEDIATE` transaction; calls on this handle inside `fn` join it (savepoints). */
+  atomic<T>(fn: () => T): T {
+    return this.write(fn);
   }
 
   private iso(): string {
@@ -221,6 +228,9 @@ export class SQLiteMissionStore implements MissionStore {
             .run(...params, this.iso(), ...args).changes,
       );
       if (guard !== undefined && changes === 0) return null;
+    } else if (guard !== undefined && this.getMission(id)?.charterSha256 !== guard.charterSha256) {
+      // An empty patch is still compare-and-set: a stale guard is a refusal, not a silent success.
+      return null;
     }
     return this.getMission(id);
   }

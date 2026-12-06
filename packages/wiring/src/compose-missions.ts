@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { loadConstitution } from '@ethosagent/constitution';
 import {
+  createMissionAuditView,
   createMissionStateMachine,
   createMissionStoreView,
   isOwnerActor,
@@ -80,12 +81,12 @@ export type MissionsTickReport =
   | { skipped?: undefined; result: TickResult };
 
 /**
- * What surfaces (Tasks 1.9+) get: a read view WITHOUT `close` (the composition root owns closing the
- * store) and the single audit writer. Never the machine: a state change goes through `transition`,
- * which holds the mission write lock.
+ * What surfaces (Tasks 1.9+) get: the consumer view (no row update, no `appendEvent`, no `close`:
+ * the composition root owns closing the store) and the single audit writer. Never the machine: a
+ * state change goes through `transition`, which holds the mission write lock.
  */
 export interface MissionsParts {
-  view: Omit<MissionStoreNoUpdate, 'close'>;
+  view: MissionStoreNoUpdate;
   audit: MissionAudit;
 }
 
@@ -148,8 +149,9 @@ const unwired = (name: string) => async (): Promise<never> => {
  * - Initiative links follow the charter: `save` reconciles after the charter commits, `revalidate`
  *   and the first tick of a process reconcile again. Linking is never driven from the initiative side.
  *   A save that would take an initiative another mission holds is refused (`initiative_linked_elsewhere`)
- *   before anything is written, unless an owner passes `confirmLinkElsewhere`. Limitations: links of
- *   a stopped or ended mission are left as they are; an initiative that is not in the ledger is
+ *   before anything is written, unless an owner passes `confirmLinkElsewhere`. A stopped or ended mission
+ *   releases every link (`transition`, and the first tick of a process for stops made elsewhere).
+ *   Limitation: an initiative that is not in the ledger is
  *   skipped (`initiative_unknown`) and linked on a later reconcile once it exists.
  */
 export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
@@ -185,9 +187,11 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   const build = (): Built => {
     if (built) return built;
     const store = new SQLiteMissionStore(dbPath);
-    // `close` stays here: the root owns closing the store (`built.close`), no consumer gets it.
-    const { close: _close, ...view } = createMissionStoreView(store);
-    const audit = new MissionAudit(view);
+    // The root owns closing the store (`built.close`); consumers get a view without `close`, and
+    // only the audit gets `appendEvent` (through the same handle as the machine, so events join
+    // the machine's transaction).
+    const view = createMissionStoreView(store);
+    const audit = new MissionAudit(createMissionAuditView(store));
     const { machine, charterPort } = createMissionStateMachine({ store, audit });
     const probes: PreflightProbes = {
       personalityExists: async (id) => deps.personalities.get(id) !== undefined,
@@ -314,7 +318,11 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   async function startupReconcile(): Promise<void> {
     const { view } = build();
     for (const mission of view.listMissions()) {
-      if (mission.state === 'stopped' || mission.state === 'ended') continue;
+      if (mission.state === 'stopped' || mission.state === 'ended') {
+        // Healed here when another process stopped it: a terminal mission links nothing.
+        await reconcileQuietly(mission.id, []);
+        continue;
+      }
       const text = await storage.read(mission.charterPath);
       // Only a charter the service saved (the row's SHA-256) may drive links.
       if (text === null || sha256(text) !== mission.charterSha256) continue;
@@ -360,7 +368,14 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
 
     async transition(missionId, change, actor, extra) {
       // Throws on an illegal move, like the machine; `null` means the lock was busy.
-      return withWriteLock(async () => build().machine.transition(missionId, change, actor, extra));
+      return withWriteLock(async () => {
+        const moved = build().machine.transition(missionId, change, actor, extra);
+        // A stopped or ended mission holds no initiative: release its links, one `fyi` each.
+        if (moved.state === 'stopped' || moved.state === 'ended') {
+          await reconcileQuietly(missionId, []);
+        }
+        return moved;
+      });
     },
 
     open: async () => {

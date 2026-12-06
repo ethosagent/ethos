@@ -1,3 +1,4 @@
+import { redactString } from '@ethosagent/safety-redact';
 import type {
   Mission,
   MissionActor,
@@ -12,15 +13,23 @@ import type {
 import { isOwnerActor } from './actor';
 import type { MissionAudit } from './tell/audit';
 
-type MachineStore = Pick<MissionStore, 'getMission' | 'updateMission'>;
+type MachineStore = Pick<MissionStore, 'getMission' | 'updateMission' | 'atomic'>;
 
 /** Longest pause or stop message kept; a longer one is cut (the code carries the meaning). */
 export const MAX_REASON_CHARS = 500;
 
 export interface MissionStateMachineDeps {
+  /** The RAW store (not a view): the machine is the only holder of its row update. */
   store: MachineStore;
-  /** The single writer of events; the machine never appends to the store itself. */
+  /**
+   * The single writer of events; the machine never appends to the store itself. It MUST append
+   * through the same store handle as `store`, so its events join the machine's transaction
+   * (`store.atomic`): wiring builds both from one `SQLiteMissionStore` (`compose-missions.ts`,
+   * `real-fixtures.ts`).
+   */
   audit: Pick<MissionAudit, 'append'>;
+  /** Extra redaction patterns for reason text (the same shape `MissionAudit` takes). */
+  redactPatterns?: string[];
 }
 
 export interface PauseReason {
@@ -131,11 +140,26 @@ function mayLeave(code: MissionPauseCode | null, actor: MissionActor): boolean {
 
 type Reason<C> = { code: C; message: string };
 
-/** A reason with a valid code and a string message cut to `MAX_REASON_CHARS`; throws before any event. */
+/** First `MAX_REASON_CHARS` code points of `text`; never splits a surrogate pair. */
+function clip(text: string): string {
+  const points = Array.from(text);
+  const cut = points.length <= MAX_REASON_CHARS ? text : points.slice(0, MAX_REASON_CHARS).join('');
+  return cut.replace(LONE_SURROGATE, '\uFFFD');
+}
+
+/** A high surrogate without its low half, or a low one without its high half. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * A reason with a valid code and a string message REDACTED first, then cut to `MAX_REASON_CHARS`
+ * code points (cutting first would leave half a secret the redactor no longer recognises).
+ * Throws before any event.
+ */
 function checkReason<C extends string>(
   reason: Reason<C> | null | undefined,
   codes: Record<C, true>,
   what: 'pause' | 'stop',
+  patterns: string[] | undefined,
 ): Reason<C> | null | undefined {
   if (reason === null || reason === undefined) return reason;
   if (typeof reason !== 'object') throw new Error(`invalid_reason_code: ${what} reason`);
@@ -145,7 +169,7 @@ function checkReason<C extends string>(
   if (typeof reason.message !== 'string') {
     throw new Error(`invalid_reason_message: ${what} message must be a string`);
   }
-  return { code: reason.code, message: reason.message.slice(0, MAX_REASON_CHARS) };
+  return { code: reason.code, message: clip(redactString(reason.message, patterns)) };
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
@@ -156,10 +180,11 @@ const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 
  */
 function validateChange(
   change: MissionChange,
-  extra: Record<string, unknown>,
+  rawExtra: Record<string, unknown>,
   actor: MissionActor,
+  patterns: string[] | undefined,
   input?: ApplyCharterInput,
-): MissionChange {
+): { change: MissionChange; extra: Record<string, unknown> } {
   if (typeof actor !== 'string') throw new Error('invalid_actor: actor must be a string');
   if (change.state !== undefined && !Object.hasOwn(MOVES, change.state)) {
     throw new Error(`invalid_state: ${String(change.state)}`);
@@ -179,8 +204,8 @@ function validateChange(
   ) {
     throw new Error('invalid_column: expectedCharterSha256 must be a string');
   }
-  const pausedReason = checkReason(change.pausedReason, PAUSE_CODES, 'pause');
-  const stopReason = checkReason(change.stopReason, STOP_CODES, 'stop');
+  const pausedReason = checkReason(change.pausedReason, PAUSE_CODES, 'pause', patterns);
+  const stopReason = checkReason(change.stopReason, STOP_CODES, 'stop', patterns);
   if (input !== undefined) {
     const c = input.columns;
     if (!isText(c.personalityId)) throw new Error('invalid_column: personalityId');
@@ -194,15 +219,33 @@ function validateChange(
     }
     if (typeof input.expectedRowSha !== 'string') throw new Error('invalid_column: expectedRowSha');
   }
-  const reserved = RESERVED_EXTRA.filter((k) => Object.hasOwn(extra, k));
-  if (reserved.length > 0) throw new Error(`invalid_extra: reserved keys ${reserved.join(', ')}`);
-  if (Buffer.byteLength(JSON.stringify(extra), 'utf8') > MAX_EXTRA_BYTES) {
+  // ONE serialisation: the size check and the stored context see the same bytes, so a `toJSON`
+  // that answers differently the second time cannot slip past the cap.
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(rawExtra);
+  } catch {
+    throw new Error('invalid_extra: not JSON-serialisable');
+  }
+  if (text === undefined) throw new Error('invalid_extra: not JSON-serialisable');
+  if (Buffer.byteLength(text, 'utf8') > MAX_EXTRA_BYTES) {
     throw new Error(`invalid_extra: more than ${MAX_EXTRA_BYTES} bytes`);
   }
+  const parsed: unknown = JSON.parse(text);
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('invalid_extra: must be an object');
+  }
+  const extra = parsed as Record<string, unknown>;
+  if (Object.hasOwn(extra, '__proto__')) throw new Error('invalid_extra: key "__proto__"');
+  const reserved = RESERVED_EXTRA.filter((k) => Object.hasOwn(extra, k));
+  if (reserved.length > 0) throw new Error(`invalid_extra: reserved keys ${reserved.join(', ')}`);
   return {
-    ...change,
-    ...(pausedReason !== undefined ? { pausedReason } : {}),
-    ...(stopReason !== undefined ? { stopReason } : {}),
+    change: {
+      ...change,
+      ...(pausedReason !== undefined ? { pausedReason } : {}),
+      ...(stopReason !== undefined ? { stopReason } : {}),
+    },
+    extra,
   };
 }
 
@@ -211,7 +254,10 @@ function validateChange(
  * (Global constraints, single owners). It is the ONLY code that calls the store's row-update method
  * outside the store package; `single-owner.test.ts` scans every non-test source for that identifier.
  * Everyone else gets a store view WITHOUT it (`createMissionStoreView`, `store-view.ts`).
- * ALL actor and raise rules live in `commit`; the charter service's checks are a second layer.
+ * `commit` owns the state, level, mode, personality and reason rules (who may move, raise, resume
+ * or relabel). Widening a GRANT or the spend caps is not decided here: `MissionCharterService.save`
+ * enforces it (`describeWidening`), and the charter port that writes charter columns is reachable
+ * only from the service (the machine's dependencies are ES-private, `private-deps.test.ts`).
  *
  * - Table: `stopped` and `ended` are terminal and immutable (no state, level, mode or reason
  *   change, `state-machine-hardening.test.ts`; the store adds a BEFORE UPDATE trigger,
@@ -232,8 +278,8 @@ function validateChange(
  *   while paused (new code, new message, or clearing it) needs that same actor.
  * - Validation (actor and column types, level 0..4 integer, mode, codes, string messages cut to
  *   `MAX_REASON_CHARS`, `extra`) runs BEFORE any event is appended.
- * - Every change is ONE guarded `update` call, made AFTER its audit events are appended, so a crash
- *   between them leaves the old row and an event, never a new row without one. Events: `level_changed`
+ * - Every change is ONE guarded `update` call in the same transaction as its audit events: all of
+ *   them commit or none do, never a new row without its events. Events: `level_changed`
  *   and `mode_changed` whenever the level or mode changes (no raise is eventless), `state_changed`
  *   (a state move, or a pause or stop reason that changed with the state unchanged) and, whenever a
  *   charter column changes, `grant_changed` (the grant version moved) or `fyi` (sha, personality or
@@ -241,10 +287,16 @@ function validateChange(
  *   `state-machine-hardening.test.ts` and `real-store.test.ts`, "no row change without an event".
  *   The machine's keys come first; caller data is nested under `context`, capped at
  *   `MAX_EXTRA_BYTES`, and may not use `RESERVED_EXTRA` keys.
- * Limitation: the read, the event and the write are not one SQL transaction, and the machine is not
- * safe across processes; a race lost at the guarded update leaves its events behind and throws
- * `charter_conflict`. Task 1.7 owns cross-process exclusion. That an actor id is genuine is the
- * calling surface's job (`actor.ts`).
+ * - ONE transaction: the row read, every check, the events and the update run inside
+ *   `store.atomic` (`BEGIN IMMEDIATE`), so the row the machine decides on is the row it writes
+ *   even with another process on the same db file, and a refusal or a failed write rolls the
+ *   events back (`cross-process.test.ts`: owner pause vs tick pause, system resume vs owner
+ *   relabel, a lost port write leaves no events). The audit must append through the same store
+ *   handle (`MissionStateMachineDeps.audit`).
+ * - Reason text is redacted, then cut on code points, BEFORE it reaches the row or an event
+ *   (`secrev3-fixes.test.ts`, SF-5).
+ * Limitation: the in-memory fakes used by unit tests roll back by snapshot, not by SQL. That an
+ * actor id is genuine is the calling surface's job (`actor.ts`).
  */
 export class MissionStateMachine {
   static {
@@ -253,7 +305,18 @@ export class MissionStateMachine {
     });
   }
 
-  constructor(private readonly deps: MissionStateMachineDeps) {}
+  readonly #deps: MissionStateMachineDeps;
+
+  constructor(deps: MissionStateMachineDeps) {
+    // A store VIEW (no row update, no transaction) would let events land with no row write.
+    if (
+      typeof deps.store?.updateMission !== 'function' ||
+      typeof deps.store.atomic !== 'function'
+    ) {
+      throw new Error('raw_store_required: the machine needs the raw mission store, not a view');
+    }
+    this.#deps = deps;
+  }
 
   /** Moves a mission's state, level, mode or reasons. Throws `mission_not_found` or `illegal_transition`. */
   transition(
@@ -285,11 +348,29 @@ export class MissionStateMachine {
     missionId: string,
     rawChange: MissionChange,
     actor: MissionActor,
+    rawExtra: Record<string, unknown>,
+    opts: { raise?: boolean; input?: ApplyCharterInput },
+  ): Mission {
+    const { store } = this.#deps;
+    const checked = validateChange(
+      rawChange,
+      rawExtra,
+      actor,
+      this.#deps.redactPatterns,
+      opts.input,
+    );
+    return store.atomic(() => this.#decide(missionId, checked.change, actor, checked.extra, opts));
+  }
+
+  /** The body of one commit; runs inside `store.atomic`, so a throw rolls back every event it appended. */
+  #decide(
+    missionId: string,
+    change: MissionChange,
+    actor: MissionActor,
     extra: Record<string, unknown>,
     opts: { raise?: boolean; input?: ApplyCharterInput },
   ): Mission {
-    const { store, audit } = this.deps;
-    const change = validateChange(rawChange, extra, actor, opts.input);
+    const { store, audit } = this.#deps;
     const columns = opts.input?.columns;
     const mission = store.getMission(missionId);
     if (mission === null) throw new Error(`mission_not_found: ${missionId}`);

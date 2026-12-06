@@ -56,3 +56,29 @@ describe('terminal rows are immutable in the store (BEFORE UPDATE trigger)', () 
     expect(store.updateMission('m2', { title: 'fine' })?.title).toBe('fine');
   });
 });
+
+describe('N-3: an empty patch still honours the guard', () => {
+  it('returns null on a stale guard and the row on a matching one', () => {
+    const store = open();
+    const sha = store.getMission('m1')?.charterSha256 ?? '';
+    expect(store.updateMission('m1', {}, { charterSha256: 'stale' })).toBeNull();
+    expect(store.updateMission('m1', {}, { charterSha256: sha })?.id).toBe('m1');
+    expect(store.updateMission('nope', {}, { charterSha256: sha })).toBeNull();
+  });
+});
+
+describe('N-5: a terminal mission cannot be deleted or replaced', () => {
+  it('refuses DELETE of a terminal row and INSERT OR REPLACE over any existing id', () => {
+    const store = open();
+    const db = rawDb(store);
+    const replace = `INSERT OR REPLACE INTO missions (id, personality_id, title, charter_path, charter_sha256,
+      grant_version, level, mode, state, trace_id, created_at, updated_at)
+      SELECT id, personality_id, title, charter_path, charter_sha256, grant_version, 4, 'yolo', 'active',
+      trace_id, created_at, updated_at FROM missions WHERE id = 'm1'`;
+    expect(() => db.exec(replace)).toThrow(/already exists/);
+    store.updateMission('m1', { state: 'stopped', stopReasonCode: 'owner_stopped' });
+    expect(() => db.exec("DELETE FROM missions WHERE id = 'm1'")).toThrow(/terminal/);
+    expect(() => db.exec(replace)).toThrow(/already exists/);
+    expect(store.getMission('m1')).toMatchObject({ state: 'stopped', level: 1, mode: 'standard' });
+  });
+});

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Mission, MissionActor, MissionEvent, MissionPauseCode } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { isOwnerActor } from '../actor';
+import { parseCharter } from '../charter';
 import { charterDoc, yamlOf } from './fixtures';
 import { realSetup } from './real-fixtures';
 import { runnerSetup } from './runner-fixtures';
@@ -70,6 +71,10 @@ function sqliteStack(): Stack {
   };
 }
 
+/** Refusals the machine and the service throw on purpose; anything else (a TypeError, say) is a bug. */
+const REFUSAL =
+  /^(mission_not_found|illegal_transition|owner_required|charter_conflict|reason_required|invalid_[a-z_]+):/;
+
 /** The row without its timestamp, as a comparable string. */
 const snapshot = (m: Mission): string => JSON.stringify({ ...m, updatedAt: '' });
 
@@ -109,11 +114,23 @@ async function run(makeStack: () => Stack, sequences: number, seed: number): Pro
         switch (Math.floor(rnd() * 9)) {
           case 0: {
             const file = (await st.storage.read(before.charterPath)) ?? '';
-            await st.service.save({
+            const saved = await st.service.save({
               yaml: doc(),
               actor: { id: actor },
               ...(rnd() < 0.8 ? { expectedCharterSha256: sha(file) } : {}),
             });
+            if (saved.ok) {
+              // An accepted save leaves the row at the charter it wrote: never above the file,
+              // and the file's sha is the row's.
+              const written = (await st.storage.read(st.row().charterPath)) ?? '';
+              const parsed = parseCharter(written);
+              expect(parsed.ok).toBe(true);
+              if (parsed.ok) {
+                expect(st.row().level).toBeLessThanOrEqual(parsed.charter.level);
+                if (parsed.charter.mode === 'standard') expect(st.row().mode).toBe('standard');
+              }
+              expect(sha(written)).toBe(st.row().charterSha256);
+            }
             break;
           }
           case 1:
@@ -174,8 +191,9 @@ async function run(makeStack: () => Stack, sequences: number, seed: number): Pro
               actor,
             );
         }
-      } catch {
-        // refusals are expected; the invariants below are what matter
+      } catch (err) {
+        // Refusals are expected; the invariants below are what matter. Anything else is a bug.
+        if (!(err instanceof Error) || !REFUSAL.test(err.message)) throw err;
       }
       const after = st.row();
       const fresh = st.events().slice(evBefore);
@@ -189,6 +207,8 @@ async function run(makeStack: () => Stack, sequences: number, seed: number): Pro
       if (before.pausedReasonCode === 'owner_paused' && after.state === 'active') {
         expect(byOwner).toBe(true);
       }
+      // 2b. a draft is activated by an owner actor only
+      if (before.state === 'draft' && after.state === 'active') expect(byOwner).toBe(true);
       // 3. a charter column change is always in an event; a grant version bump is a grant_changed
       if (after.charterSha256 !== before.charterSha256) {
         expect(fresh.some((e) => e.kind === 'grant_changed' || e.kind === 'fyi')).toBe(true);
@@ -212,4 +232,74 @@ describe('N4 property: no row change without an event, owner steps interleaved',
   it('80 seeded sequences on the real SQLite store', async () => {
     await run(sqliteStack, 80, 0xf00d);
   });
+});
+
+describe('N-13: owner-class codes and drafts, on both stores', () => {
+  const OWNER_CLASS = CODES.filter((c) => c !== 'missions_disabled');
+  for (const [name, makeStack] of [
+    ['in-memory', fakeStack],
+    ['sqlite', sqliteStack],
+  ] as const) {
+    it(`${name}: a non-owner cannot resume any owner-class pause, by transition or port`, async () => {
+      for (const code of OWNER_CLASS) {
+        const st = makeStack();
+        const doc = yamlOf(charterDoc({ id: 'm1', workspace: { provider: 'e2b' } }));
+        const first = await st.service.save({ yaml: doc, actor: { id: 'web:admin' } });
+        expect(first.ok).toBe(true);
+        st.machine.transition(
+          'm1',
+          { state: 'active', expectedCharterSha256: st.row().charterSha256 },
+          'web:admin',
+        );
+        st.machine.transition(
+          'm1',
+          { state: 'paused', pausedReason: { code, message: 'm' } },
+          'web:admin',
+        );
+        for (const actor of NON_OWNERS) {
+          expect(() => st.machine.transition('m1', { state: 'active' }, actor), code).toThrow(
+            /owner_required/,
+          );
+          expect(
+            () =>
+              st.charterPort.applyCharter('m1', {
+                actor,
+                level: st.row().level,
+                mode: st.row().mode,
+                expectedRowSha: st.row().charterSha256,
+                columns: {
+                  personalityId: st.row().personalityId,
+                  title: st.row().title,
+                  charterSha256: st.row().charterSha256,
+                },
+                resume: true,
+              }),
+            code,
+          ).toThrow(/owner_required/);
+          expect(st.row()).toMatchObject({ state: 'paused', pausedReasonCode: code });
+        }
+      }
+    });
+
+    it(`${name}: only an owner actor activates a draft, and only against the row's sha`, async () => {
+      const st = makeStack();
+      const first = await st.service.save({
+        yaml: yamlOf(charterDoc({ id: 'm1', workspace: { provider: 'e2b' } })),
+        actor: { id: 'web:admin' },
+      });
+      expect(first.ok).toBe(true);
+      const good = st.row().charterSha256;
+      for (const actor of NON_OWNERS) {
+        expect(() =>
+          st.machine.transition('m1', { state: 'active', expectedCharterSha256: good }, actor),
+        ).toThrow(/illegal_transition/);
+      }
+      expect(() =>
+        st.machine.transition('m1', { state: 'active', expectedCharterSha256: 'stale' }, 'cli'),
+      ).toThrow(/charter_conflict/);
+      expect(st.row().state).toBe('draft');
+      st.machine.transition('m1', { state: 'active', expectedCharterSha256: good }, 'cli');
+      expect(st.row().state).toBe('active');
+    });
+  }
 });

@@ -25,6 +25,15 @@ export const SCHEMA = `
     WHEN OLD.state IN ('stopped','ended')
     BEGIN SELECT RAISE(ABORT, 'mission is terminal'); END;
 
+  -- A terminal row cannot be deleted, and INSERT OR REPLACE (which deletes the old row without firing
+  -- DELETE triggers) cannot overwrite an existing id: refuse both, like mission_events.
+  CREATE TRIGGER IF NOT EXISTS missions_terminal_no_delete BEFORE DELETE ON missions
+    WHEN OLD.state IN ('stopped','ended')
+    BEGIN SELECT RAISE(ABORT, 'mission is terminal'); END;
+  CREATE TRIGGER IF NOT EXISTS missions_no_replace BEFORE INSERT ON missions
+    WHEN EXISTS (SELECT 1 FROM missions WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'mission already exists'); END;
+
   CREATE TABLE IF NOT EXISTS mission_versions (
     mission_id TEXT NOT NULL, version_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
     title TEXT NOT NULL, done_when_md TEXT NOT NULL,

@@ -9,9 +9,12 @@ import { z } from 'zod';
  * refusal code as their message (`personality_required`, `network_allow_not_local`, ...).
  * Pinned by `__tests__/charter-schema.test.ts`.
  *
- * Absent means nothing granted: a charter with no `grant.spend` may spend nothing (the ceiling check
- * counts it as 0, `checkCharterAgainstConstitution`) and one with no `grant.network` may reach
- * nothing outside the sandbox. A missing key is never read as "unlimited" or "skip the check".
+ * Spend semantics (decided, N-12): an ABSENT `grant.spend` block means nothing is granted (the ceiling
+ * check counts it as 0, `checkCharterAgainstConstitution`), so dropping the block narrows and adding
+ * one widens. WITHIN a present block, `usd_per_day` is the cap and an absent `usd_total` or
+ * `one_off_max_usd` means no extra cap beyond `usd_per_day`: adding one narrows, removing one or
+ * raising any widens (`widerSpend`; `charter-review-fixes.test.ts`). A missing `grant.network` may
+ * reach nothing outside the sandbox. No missing key is ever read as "skip the check".
  */
 
 /** Action classes that cannot be undone; a grant names them with a cap (plan D12). */
@@ -352,9 +355,9 @@ function widerHardline(before: Widenable['grant'], after: Widenable['grant']): b
 }
 
 /**
- * `spend` values are caps: a missing cap is unlimited, so removing `usd_total` or
- * `one_off_max_usd` or raising any of the three widens; adding one or lowering it narrows.
- * Dropping `spend` entirely grants nothing, so it narrows.
+ * See the header: an absent `spend` block grants nothing (dropping it narrows, adding one widens);
+ * inside a block, removing `usd_total` or `one_off_max_usd` or raising any of the three widens, and
+ * adding or lowering one narrows.
  */
 function widerSpend(before: Widenable['grant']['spend'], after: Widenable['grant']['spend']) {
   if (after === undefined) return false;

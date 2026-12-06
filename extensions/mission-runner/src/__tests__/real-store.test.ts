@@ -161,6 +161,8 @@ describe('Q7: the store view', () => {
     expect('updateMission' in s.view).toBe(false);
     expect(Object.keys(s.view)).not.toContain('updateMission');
     expect(Reflect.get(s.view, 'update' + 'Mission')).toBeUndefined();
+    expect(Reflect.get(s.view, 'append' + 'Event')).toBeUndefined();
+    expect(Reflect.get(s.view, 'close')).toBeUndefined();
     expect(s.view.getMission('m1')?.id).toBe('m1');
     expect(s.view.listMissions({ state: 'active' }).map((m) => m.id)).toEqual(['m1']);
   });

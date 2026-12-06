@@ -245,6 +245,7 @@ describe('MissionStateMachine.applyCharter', () => {
     const r = await s.service.save({
       yaml: yamlOf(charterDoc({ id: 'm1', level: 3 })),
       actor: { id: 'mission:m1' },
+      expectedCharterSha256: s.store.getMission('m1')?.charterSha256,
     });
     expect(!r.ok && r.code).toBe('widening_requires_owner');
     expect(s.store.getMission('m1')?.level).toBe(0);

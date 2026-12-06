@@ -195,7 +195,9 @@ describe('SF-2: the store update is guarded by the sha the save read', () => {
         columns: { personalityId: 'engineer', title: 'x', charterSha256: 'y' },
       }),
     ).toThrow('charter_conflict');
-    expect(row(s).charterSha256).toBe('moved-by-another-process');
+    // Defence in depth only: in a real transaction no other handle can move the row between the
+    // read and this update (`cross-process.test.ts`). The throw leaves no event behind.
+    expect(s.store.events.filter((e) => e.kind === 'level_changed')).toHaveLength(0);
   });
 });
 

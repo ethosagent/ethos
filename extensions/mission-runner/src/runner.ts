@@ -36,8 +36,14 @@ export interface TickResult {
   enabled: boolean;
   /** How many times `onError` itself threw during this tick. */
   onErrorFailures: number;
-  missions: Array<{ id: string; outcome: TickOutcome }>;
+  /** `code` is set on outcome `error` when the cause is known (`mission_not_found`). */
+  missions: Array<{ id: string; outcome: TickOutcome; code?: string }>;
 }
+
+type Settled = { outcome: TickOutcome; code?: string };
+
+/** Consecutive `stale` ticks after which a mission is paused (a save landed under every check). */
+export const MAX_STALE_TICKS = 5;
 
 export const MISSIONS_DISABLED = 'missions_disabled';
 
@@ -57,6 +63,9 @@ export const MISSIONS_DISABLED = 'missions_disabled';
  *   sha `revalidate` validated (a save landed mid-check) is skipped this tick with outcome `stale`
  *   (`charter-cas.test.ts`).
  * - at level 0 runs the shadow bridge, which executes nothing. Levels 1 and up do nothing yet (P2).
+ * - a mission whose check is `stale` (a save landed under it) gets an `fyi` per stale tick and, after
+ *   `MAX_STALE_TICKS` in a row, is paused as `system` with `charter_invalid` (`secrev3-fixes.test.ts`,
+ *   SF-6; the count is in memory and resets on restart).
  * - isolates missions: one that throws is reported to `onError`, gets outcome `error`, and the rest run;
  *   an `onError` that itself throws is counted in `onErrorFailures` and cannot abort the tick
  *   (`state-machine-hardening.test.ts`, S-F).
@@ -67,17 +76,22 @@ export const MISSIONS_DISABLED = 'missions_disabled';
  * can still overlap; exclusion across them (a lock or one designated ticker) is Task 1.7's job.
  */
 export class MissionRunner {
-  private readonly shadow: ShadowBridge;
-  private inflight: Promise<TickResult> | null = null;
-  private failures = 0;
+  // ES-private (not TS `private`): no property path reaches the store view, the machine or the audit.
+  readonly #deps: MissionRunnerDeps;
+  readonly #shadow: ShadowBridge;
+  #inflight: Promise<TickResult> | null = null;
+  #failures = 0;
+  /** Consecutive stale ticks per mission. In memory only: a restart starts every count at 0. */
+  readonly #staleTicks = new Map<string, number>();
 
   /** How many times `onError` itself threw, over the runner's life; each tick also reports its own count. */
   get onErrorFailures(): number {
-    return this.failures;
+    return this.#failures;
   }
 
-  constructor(private readonly deps: MissionRunnerDeps) {
-    this.shadow = new ShadowBridge({
+  constructor(deps: MissionRunnerDeps) {
+    this.#deps = deps;
+    this.#shadow = new ShadowBridge({
       store: deps.store,
       audit: deps.audit,
       estimateUsd: deps.estimateUsd,
@@ -85,68 +99,71 @@ export class MissionRunner {
   }
 
   tick(): Promise<TickResult> {
-    if (this.inflight !== null) return this.inflight;
-    const run = this.run().finally(() => {
-      this.inflight = null;
+    if (this.#inflight !== null) return this.#inflight;
+    const run = this.#run().finally(() => {
+      this.#inflight = null;
     });
-    this.inflight = run;
+    this.#inflight = run;
     return run;
   }
 
-  private async run(): Promise<TickResult> {
-    const { store } = this.deps;
-    const constitution = await this.deps.constitution();
+  async #run(): Promise<TickResult> {
+    const { store } = this.#deps;
+    const constitution = await this.#deps.constitution();
     const enabled = constitution.missions?.enabled === true;
-    const failuresBefore = this.failures;
+    const failuresBefore = this.#failures;
     const result: TickResult = { enabled, onErrorFailures: 0, missions: [] };
-    if (enabled) this.resumeDisabled();
+    if (enabled) this.#resumeDisabled();
     for (const mission of store.listMissions({ state: 'active' })) {
       try {
-        const outcome = await this.tickMission(mission, enabled, constitution);
-        if (outcome !== null) result.missions.push({ id: mission.id, outcome });
+        const settled = await this.#tickMission(mission, enabled, constitution);
+        if (settled !== null) {
+          const outcome = this.#trackStale(mission.id, settled.outcome);
+          result.missions.push({ id: mission.id, ...settled, outcome });
+        }
       } catch (err) {
-        this.report(mission.id, err);
+        this.#report(mission.id, err);
         result.missions.push({ id: mission.id, outcome: 'error' });
       }
     }
-    result.onErrorFailures = this.failures - failuresBefore;
+    result.onErrorFailures = this.#failures - failuresBefore;
     return result;
   }
 
   /** Resumes missions the kill switch paused; anything else paused stays paused. */
-  private resumeDisabled(): void {
-    for (const mission of this.deps.store.listMissions({ state: 'paused' })) {
+  #resumeDisabled(): void {
+    for (const mission of this.#deps.store.listMissions({ state: 'paused' })) {
       if (mission.pausedReasonCode !== MISSIONS_DISABLED) continue;
       try {
-        const current = this.deps.store.getMission(mission.id);
+        const current = this.#deps.store.getMission(mission.id);
         if (current?.state !== 'paused' || current.pausedReasonCode !== MISSIONS_DISABLED) continue;
         // The machine records `resumed_from` itself.
-        this.deps.machine.transition(mission.id, { state: 'active' }, 'system');
+        this.#deps.machine.transition(mission.id, { state: 'active' }, 'system');
       } catch (err) {
-        this.report(mission.id, err);
+        this.#report(mission.id, err);
       }
     }
   }
 
   /** Calls `onError`; a throwing reporter is counted, never propagated. */
-  private report(missionId: string, err: unknown): void {
+  #report(missionId: string, err: unknown): void {
     try {
-      this.deps.onError(missionId, err);
+      this.#deps.onError(missionId, err);
     } catch {
-      this.failures += 1;
+      this.#failures += 1;
     }
   }
 
-  private async tickMission(
+  async #tickMission(
     mission: Mission,
     enabled: boolean,
     constitution: Constitution,
-  ): Promise<TickOutcome | null> {
-    const { store } = this.deps;
+  ): Promise<Settled | null> {
+    const { store } = this.#deps;
     if (!enabled) {
       // The tick's list is a snapshot; the row may have moved (an owner pause) since.
       if (store.getMission(mission.id)?.state !== 'active') return null;
-      this.deps.machine.transition(
+      this.#deps.machine.transition(
         mission.id,
         {
           state: 'paused',
@@ -154,18 +171,59 @@ export class MissionRunner {
         },
         'system',
       );
-      return 'paused_disabled';
+      return { outcome: 'paused_disabled' };
     }
-    const checked = await this.deps.charters.revalidate(mission.id, constitution);
-    if (!checked.ok) return checked.code === 'stale' ? 'stale' : 'paused_charter';
+    const checked = await this.#deps.charters.revalidate(mission.id, constitution);
+    if (!checked.ok) {
+      if (checked.code === 'mission_not_found') return { outcome: 'error', code: checked.code };
+      return { outcome: checked.code === 'stale' ? 'stale' : 'paused_charter' };
+    }
     const current = store.getMission(mission.id);
     if (current === null || current.state !== 'active') return null;
     // The charter was validated against one file; act on it only while the row still carries that file.
-    if (current.charterSha256 !== checked.charterSha256) return 'stale';
+    if (current.charterSha256 !== checked.charterSha256) return { outcome: 'stale' };
     if (current.level === 0) {
-      this.shadow.run(current, checked.charter);
-      return 'shadow';
+      this.#shadow.run(current, checked.charter);
+      return { outcome: 'shadow' };
     }
-    return 'idle';
+    return { outcome: 'idle' };
+  }
+
+  /**
+   * A mission whose checks keep losing to saves is not being checked: each stale tick leaves an
+   * `fyi` (`stale_tick`), and after `MAX_STALE_TICKS` in a row it is paused as `charter_invalid`
+   * so a stream of harmless saves cannot dodge a pause the checks would have made.
+   */
+  #trackStale(missionId: string, outcome: TickOutcome): TickOutcome {
+    if (outcome !== 'stale') {
+      this.#staleTicks.delete(missionId);
+      return outcome;
+    }
+    const count = (this.#staleTicks.get(missionId) ?? 0) + 1;
+    this.#deps.audit.append({
+      missionId,
+      kind: 'fyi',
+      actor: 'system',
+      payload: { reason: 'stale_tick', consecutive: count },
+    });
+    if (count < MAX_STALE_TICKS) {
+      this.#staleTicks.set(missionId, count);
+      return outcome;
+    }
+    this.#staleTicks.delete(missionId);
+    if (this.#deps.store.getMission(missionId)?.state !== 'active') return outcome;
+    this.#deps.machine.transition(
+      missionId,
+      {
+        state: 'paused',
+        pausedReason: {
+          code: 'charter_invalid',
+          message: `the charter changed during ${MAX_STALE_TICKS} consecutive checks; it was not validated`,
+        },
+      },
+      'system',
+      { reasons: ['stale_ticks'] },
+    );
+    return 'paused_charter';
   }
 }

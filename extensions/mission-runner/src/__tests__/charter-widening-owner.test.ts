@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHAT, charterDoc, makeService, OWNER, yamlOf } from './fixtures';
+import { CHAT, charterDoc, makeService, OWNER, shaOf, yamlOf } from './fixtures';
 
 const base = (over: Record<string, unknown> = {}) =>
   yamlOf(charterDoc({ workspace: { provider: 'e2b' }, ...over }));
@@ -21,7 +21,8 @@ describe('charter widening needs the owner', () => {
   });
 
   it('a chat actor cannot widen: level, mode, spend, repos, new grant keys', async () => {
-    const { service } = makeService();
+    const ctx = makeService();
+    const { service } = ctx;
     await service.save({
       yaml: base({
         level: 1,
@@ -46,6 +47,7 @@ describe('charter widening needs the owner', () => {
           ...over,
         }),
         actor: CHAT,
+        ...shaOf(ctx),
       });
       expect(!r.ok && r.code, JSON.stringify(over)).toBe('widening_requires_owner');
     }
@@ -101,6 +103,7 @@ describe('charter widening needs the owner', () => {
       yaml: base({ personality: 'writer' }),
       actor: CHAT,
       confirmReassign: true,
+      ...shaOf({ store }),
     });
     expect(!byChat.ok && byChat.code).toBe('owner_required');
     const ok = await service.save({

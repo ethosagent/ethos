@@ -397,3 +397,53 @@ describe('link reconciliation', () => {
     expect(await linked(rt, 'first')).toEqual([]);
   });
 });
+
+describe('terminal missions release their initiatives', () => {
+  for (const [state, stopReason] of [
+    ['stopped', { code: 'owner_stopped', message: 'done' }],
+    ['ended', undefined],
+  ] as const) {
+    it(`a ${state} mission unlinks every initiative, one fyi each`, async () => {
+      setConstitution(ENABLED);
+      seedInitiative('ini-a');
+      seedInitiative('ini-b');
+      const rt = build();
+      await savedActive(rt, 'habit', ['ini-a', 'ini-b']);
+      expect(lazy.missionLinks.linkedTo('habit').sort()).toEqual(['ini-a', 'ini-b']);
+      const { view } = await rt.open();
+      const fyis = () =>
+        view
+          .listEvents('habit')
+          .filter((e) => e.kind === 'fyi' && e.payloadJson.includes('"change":"unlinked"'));
+      expect(fyis()).toHaveLength(0);
+      const moved = await rt.transition(
+        'habit',
+        { state, ...(stopReason ? { stopReason } : {}) },
+        'cli',
+      );
+      expect(moved?.state).toBe(state);
+      expect(lazy.missionLinks.linkedTo('habit')).toEqual([]);
+      expect(fyis()).toHaveLength(2);
+    });
+  }
+
+  it('the first tick of a process heals a stop made by another process', async () => {
+    setConstitution(ENABLED);
+    seedInitiative('ini-a');
+    const a = build();
+    await savedActive(a, 'habit', ['ini-a']);
+    // Another process stopped it and crashed before releasing the link.
+    const { view } = await a.open();
+    expect(view.getMission('habit')?.state).toBe('active');
+    const stopper = build();
+    await stopper.transition(
+      'habit',
+      { state: 'stopped', stopReason: { code: 'owner_stopped', message: 'x' } },
+      'cli',
+    );
+    lazy.store.setMissionLink('ini-a', 'habit');
+    const fresh = build();
+    await fresh.tick();
+    expect(lazy.missionLinks.linkedTo('habit')).toEqual([]);
+  });
+});

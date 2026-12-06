@@ -11,6 +11,7 @@ export function runnerSetup() {
   let constitution: Constitution = OPEN_CONSTITUTION;
   const goalCalls: unknown[] = [];
   const errors: Array<{ missionId: string; err: unknown }> = [];
+  const reads = { count: 0 };
   const goals: MissionGoalPort = {
     create: async (input) => {
       goalCalls.push(input);
@@ -23,7 +24,10 @@ export function runnerSetup() {
     audit: made.audit,
     charters: made.service,
     onError: (missionId, err) => errors.push({ missionId, err }),
-    constitution: async () => constitution,
+    constitution: async () => {
+      reads.count++;
+      return constitution;
+    },
     goals,
     estimateUsd: () => 1.5,
   });
@@ -32,6 +36,7 @@ export function runnerSetup() {
     runner,
     goalCalls,
     errors,
+    reads,
     setConstitution: (c: Constitution) => {
       constitution = c;
       made.setConstitution(c);

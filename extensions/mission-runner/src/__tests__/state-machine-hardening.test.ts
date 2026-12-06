@@ -29,7 +29,11 @@ describe('B1: no silent raise after a demote', () => {
   it('a non-owner re-save of the unchanged charter is refused and writes nothing (P3)', async () => {
     const { s, yaml } = await demoted();
     const n = s.store.events.length;
-    const r = await s.service.save({ yaml, actor: { id: MODEL } });
+    const r = await s.service.save({
+      yaml,
+      actor: { id: MODEL },
+      expectedCharterSha256: row(s).charterSha256,
+    });
     expect(!r.ok && r.code).toBe('widening_requires_owner');
     expect(row(s)).toMatchObject({ level: 0, mode: 'standard', state: 'active' });
     expect(s.store.events.length).toBe(n);

@@ -50,7 +50,7 @@ export {
   STOP_CODES,
   type StopReason,
 } from './state-machine';
-export { createMissionStoreView } from './store-view';
+export { createMissionAuditView, createMissionStoreView } from './store-view';
 export {
   type AppendEventInput,
   type AuditLineage,

@@ -80,6 +80,7 @@ export class FakeStore
       | 'getMission'
       | 'listMissions'
       | 'updateMission'
+      | 'atomic'
       | 'listBacklog'
       | 'appendEvent'
       | 'listEvents'
@@ -91,6 +92,19 @@ export class FakeStore
   missions = new Map<string, Mission>();
   events: MissionEvent[] = [];
   backlog: BacklogItem[] = [];
+
+  /** Rolls back by snapshot on a throw (the real store does it by SQL transaction). */
+  atomic<T>(fn: () => T): T {
+    const missions = new Map(this.missions);
+    const events = [...this.events];
+    try {
+      return fn();
+    } catch (err) {
+      this.missions = missions;
+      this.events = events;
+      throw err;
+    }
+  }
 
   listMissions(filter: { state?: Mission['state'] } = {}): Mission[] {
     return [...this.missions.values()].filter(
@@ -236,5 +250,13 @@ export const activation = (
   id = 'm1',
 ): { state: 'active'; expectedCharterSha256: string | undefined } => ({
   state: 'active',
+  expectedCharterSha256: s.store.getMission(id)?.charterSha256,
+});
+
+/** The `expectedCharterSha256` a non-owner save of an existing mission must carry: the row's sha now. */
+export const shaOf = (
+  s: { store: { getMission(id: string): { charterSha256: string } | null } },
+  id = 'habit-coach',
+): { expectedCharterSha256: string | undefined } => ({
   expectedCharterSha256: s.store.getMission(id)?.charterSha256,
 });

@@ -482,12 +482,32 @@ export interface MissionStore {
   insertReport(input: NewMissionReport): MissionReport;
   listReports(missionId: string, kind?: MissionReportKind): MissionReport[];
 
+  /**
+   * Runs `fn` in ONE write transaction (`BEGIN IMMEDIATE`), so a read, the events and the update
+   * made inside it are all-or-nothing and no other handle on the same file writes in between: a
+   * throw rolls back every row `fn` wrote. `fn` must be synchronous (a returned promise would
+   * commit before it settles) and calls on the SAME store handle join the transaction. Pinned by
+   * `extensions/mission-store/src/__tests__/atomic.test.ts`.
+   */
+  atomic<T>(fn: () => T): T;
+
   close(): void;
 }
 
 /**
- * The store port as every caller except `MissionStateMachine` sees it: no `updateMission`, so the
- * row's state, level, mode and reasons cannot be written around the machine
- * (`extensions/mission-runner/src/__tests__/single-owner.test.ts`).
+ * The store port as every consumer (runner, charter service, surfaces) sees it: no row-update
+ * method, so the row's state, level, mode and reasons cannot be written around the machine
+ * (`extensions/mission-runner/src/__tests__/single-owner.test.ts`); no `appendEvent`, so events are
+ * written only through `MissionAudit`; no `atomic` and no `close`, which belong to the composition
+ * root and the machine (`extensions/mission-runner/src/__tests__/private-deps.test.ts`).
  */
-export type MissionStoreNoUpdate = Omit<MissionStore, 'updateMission'>;
+export type MissionStoreNoUpdate = Omit<
+  MissionStore,
+  'updateMission' | 'appendEvent' | 'atomic' | 'close'
+>;
+
+/** What `MissionAudit` gets: event appends and the reads they need, nothing that writes a mission row. */
+export type MissionAuditStore = Pick<
+  MissionStore,
+  'getMission' | 'appendEvent' | 'getEvent' | 'listEvents' | 'lineage'
+>;

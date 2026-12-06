@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { redactJson, redactString } from '@ethosagent/safety-redact';
 import type {
   MissionActor,
+  MissionAuditStore,
   MissionEvent,
   MissionEventKind,
   MissionEventRefStore,
-  MissionStore,
 } from '@ethosagent/types';
 
 /** Largest serialized payload kept whole; above it the payload becomes a stub. */
@@ -24,10 +24,7 @@ function redactKeys(value: unknown, extra: string[] | undefined): unknown {
 }
 
 /** The store methods the audit uses. `MissionStore` satisfies it structurally. */
-export type AuditStore = Pick<
-  MissionStore,
-  'getMission' | 'appendEvent' | 'getEvent' | 'listEvents' | 'lineage'
->;
+export type AuditStore = MissionAuditStore;
 
 export interface AppendEventInput {
   missionId: string;
@@ -94,32 +91,32 @@ export interface AuditLineage {
  *   coordinated; ids are unique by primary key and the store refuses a reused id.
  */
 export class MissionAudit {
-  private readonly newId: () => string;
-  private readonly extra: string[] | undefined;
-  private readonly refs: AuditRefReaders;
+  // ES-private (not TS `private`): no property path from a holder of the audit reaches the store.
+  readonly #store: AuditStore;
+  readonly #newId: () => string;
+  readonly #extra: string[] | undefined;
+  readonly #refs: AuditRefReaders;
 
-  constructor(
-    private readonly store: AuditStore,
-    opts: MissionAuditOptions = {},
-  ) {
-    this.newId = opts.newId ?? randomUUID;
-    this.extra = opts.redactPatterns;
-    this.refs = opts.refs ?? {};
+  constructor(store: AuditStore, opts: MissionAuditOptions = {}) {
+    this.#store = store;
+    this.#newId = opts.newId ?? randomUUID;
+    this.#extra = opts.redactPatterns;
+    this.#refs = opts.refs ?? {};
   }
 
   /** Appends one event and returns the stored row. Throws when the mission does not exist. */
   append(input: AppendEventInput): MissionEvent {
-    const mission = this.store.getMission(input.missionId);
+    const mission = this.#store.getMission(input.missionId);
     if (mission === null) throw new Error(`mission_not_found: ${input.missionId}`);
     // Round-trip first so Dates, class instances and undefined reach the redactor as plain JSON.
     if (input.parentId !== undefined) {
-      const parent = this.store.getEvent(input.parentId);
+      const parent = this.#store.getEvent(input.parentId);
       if (parent === null || parent.missionId !== mission.id)
         throw new Error(`parent_not_in_mission: ${input.parentId}`);
     }
     const plain: unknown = JSON.parse(JSON.stringify(input.payload ?? null) ?? 'null');
     const raw = JSON.stringify({ payload: plain });
-    const clean = redactJson({ payload: redactKeys(plain, this.extra) }, this.extra);
+    const clean = redactJson({ payload: redactKeys(plain, this.#extra) }, this.#extra);
     let payloadJson = JSON.stringify(clean.payload);
     const bytes = Buffer.byteLength(payloadJson);
     if (bytes > MAX_PAYLOAD_BYTES) {
@@ -129,8 +126,8 @@ export class MissionAudit {
         preview: payloadJson.slice(0, PREVIEW_CHARS),
       });
     }
-    return this.store.appendEvent({
-      id: this.newId(),
+    return this.#store.appendEvent({
+      id: this.#newId(),
       missionId: mission.id,
       traceId: mission.traceId,
       kind: input.kind,
@@ -148,11 +145,11 @@ export class MissionAudit {
     missionId: string,
     opts: { limit?: number; sinceAt?: string } = {},
   ): Promise<TimelineEntry[]> {
-    const events = this.store.listEvents(missionId, opts);
+    const events = this.#store.listEvents(missionId, opts);
     const cache = new Map<string, Promise<unknown>>();
     const out: TimelineEntry[] = [];
     for (const event of events) {
-      const reader = event.refStore === null ? undefined : this.refs[event.refStore];
+      const reader = event.refStore === null ? undefined : this.#refs[event.refStore];
       if (reader === undefined || event.refStore === null || event.refId === null) {
         out.push({ event });
         continue;
@@ -174,7 +171,7 @@ export class MissionAudit {
 
   /** The chain through `event`: its ancestors up to the root, and its descendants. Null for an unknown event. */
   lineage(missionId: string, eventId: string): AuditLineage | null {
-    const all = this.store.listEvents(missionId);
+    const all = this.#store.listEvents(missionId);
     const byId = new Map(all.map((e) => [e.id, e]));
     const event = byId.get(eventId);
     if (event === undefined) return null;
@@ -186,7 +183,7 @@ export class MissionAudit {
       ancestors.unshift(at);
       at = at.parentId === null ? undefined : byId.get(at.parentId);
     }
-    const descendants = this.store
+    const descendants = this.#store
       .lineage(eventId)
       .filter((e) => e.id !== eventId && e.missionId === missionId);
     return { event, ancestors, descendants };
