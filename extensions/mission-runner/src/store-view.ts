@@ -38,6 +38,7 @@ export function createMissionStoreView(store: MissionStore): MissionStoreNoUpdat
     listReservations: (m, d) => store.listReservations(m, d),
     insertReport: (i) => store.insertReport(i),
     listReports: (m, k) => store.listReports(m, k),
+    settleReport: (id, p) => store.settleReport(id, p),
   };
 }
 

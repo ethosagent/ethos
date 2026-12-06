@@ -390,6 +390,14 @@ export type NewMissionReport = Pick<
 > &
   Partial<Pick<MissionReport, 'periodStart' | 'periodEnd' | 'bodyMd' | 'deliveryRef'>>;
 
+/** What `MissionStore.settleReport` writes onto a `composed` report row. */
+export interface MissionReportSettle {
+  state: MissionReportState;
+  bodyMd?: string;
+  deliveryRef?: string;
+  sentAt?: string;
+}
+
 /**
  * The mission store port. Raw row access: the single-owner rules (state moves
  * through `MissionStateMachine`, events through `MissionAudit.append`,
@@ -481,6 +489,12 @@ export interface MissionStore {
 
   insertReport(input: NewMissionReport): MissionReport;
   listReports(missionId: string, kind?: MissionReportKind): MissionReport[];
+  /**
+   * Moves a `composed` report to its outcome, and may attach its body and delivery. A report that
+   * is not `composed` (sent, owed, skipped) is final: this returns null and changes nothing.
+   * Only `MissionReporter` calls it (`mission-report-owner.test.ts`).
+   */
+  settleReport(id: string, patch: MissionReportSettle): MissionReport | null;
 
   /**
    * Runs `fn` in ONE write transaction (`BEGIN IMMEDIATE`), so a read, the events and the update

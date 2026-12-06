@@ -173,3 +173,43 @@ describe('updateMission personality and title', () => {
     store.close();
   });
 });
+
+describe('settleReport', () => {
+  const composed = (store: ReturnType<typeof open>, id: string) =>
+    store.insertReport({
+      id,
+      missionId: 'm1',
+      kind: 'daily',
+      factsJson: '{}',
+      factsSha256: 'f'.repeat(64),
+      state: 'composed',
+    });
+
+  it('attaches the body and moves a composed report on; a settled report is final', () => {
+    const store = open();
+    composed(store, 'rp1');
+    expect(store.settleReport('rp1', { state: 'composed', bodyMd: 'Hello' })).toMatchObject({
+      state: 'composed',
+      bodyMd: 'Hello',
+      deliveryRef: null,
+    });
+    const sent = store.settleReport('rp1', {
+      state: 'sent',
+      deliveryRef: 'local',
+      sentAt: '2027-01-01T00:00:00.000Z',
+    });
+    expect(sent).toMatchObject({
+      state: 'sent',
+      bodyMd: 'Hello',
+      deliveryRef: 'local',
+      sentAt: '2027-01-01T00:00:00.000Z',
+    });
+    // Final: a second settle changes nothing and returns the row as it is.
+    expect(store.settleReport('rp1', { state: 'owed', bodyMd: 'Other' })).toMatchObject({
+      state: 'sent',
+      bodyMd: 'Hello',
+    });
+    expect(store.settleReport('nope', { state: 'sent' })).toBeNull();
+    store.close();
+  });
+});

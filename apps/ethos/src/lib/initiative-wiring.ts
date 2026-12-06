@@ -11,6 +11,7 @@ import {
 import { getStorage } from '../wiring';
 import { latestBrief } from './initiative-briefs';
 import { setInitiativeDigestNotify } from './initiative-tick';
+import { setMissionReportNotify } from './mission-tick';
 
 // The app layer's half of the channel buttons on the initiative digest and options brief
 // (plan Task 6.5). The adapters (`platform-telegram`, `platform-slack`) parse a tap with
@@ -274,6 +275,8 @@ export function bindInitiativeHostFor(
     ownerTarget: (platform) => config.channelFilter?.[platform]?.ownerUserId,
     setDigestNotify: setInitiativeDigestNotify,
   });
+  // The mission reporter sends through the same gateway sender (plan missions Task 1.8).
+  setMissionReportNotify(createDigestNotify(gateway));
   wire(adapters);
   return wire;
 }

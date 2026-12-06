@@ -27,6 +27,18 @@ export function setMissionsHost(missions: MissionsRuntime | undefined): void {
   host = missions;
 }
 
+type MissionNotify = NonNullable<Parameters<MissionsRuntime['setNotify']>[0]>;
+let reportNotify: MissionNotify | undefined;
+
+/**
+ * The gateway host calls this once it has a gateway (`bindInitiativeHostFor`); each tick hands it
+ * to the missions runtime, which sends reports for a chat owner channel through it. A host with no
+ * gateway still stores `local` reports and sends none to a chat.
+ */
+export function setMissionReportNotify(notify: MissionNotify | undefined): void {
+  reportNotify = notify;
+}
+
 export async function runMissionTickOnce(config: EthosConfig): Promise<string> {
   let missions = host;
   if (!missions) {
@@ -44,6 +56,7 @@ export async function runMissionTickOnce(config: EthosConfig): Promise<string> {
     }
     missions = (await runtime).missions;
   }
+  missions.setNotify(reportNotify);
   const report = await missions.tick();
   if (report.skipped === 'locked') return `Mission tick skipped (locked): ${report.message}`;
   if (report.skipped) return `Mission tick skipped (${report.skipped})`;

@@ -62,6 +62,24 @@ export {
   type TimelineEntry,
 } from './tell/audit';
 export {
+  collectMissionFacts,
+  type MissionReportFacts,
+  missionReportIsEmpty,
+  renderMissionFacts,
+} from './tell/facts';
+export {
+  type ComposeResult,
+  type MissionNotify,
+  type MissionOwnerChannel,
+  type MissionReportCharter,
+  MissionReporter,
+  type MissionReporterDeps,
+  type MissionReportTurnEvent,
+  type MissionReportTurnInput,
+  type MissionReportTurnPort,
+  parseMissionOwnerChannel,
+} from './tell/reporter';
+export {
   type BriefIntakeDeps,
   type BriefIntakeResult,
   briefIntake,

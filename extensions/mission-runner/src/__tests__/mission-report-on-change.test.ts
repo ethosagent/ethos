@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { reporterSetup } from './reporter-fixtures';
+
+describe('Tell: cadence.report on_change (D19)', () => {
+  it('composes once for a tick with facts and never for an empty tick', async () => {
+    const s = await reporterSetup({ cadence: { report: 'on_change' } });
+    s.at(0, '01:00');
+    // The activation is a change: first tick reports.
+    await s.reporter.maybeReport(s.row(), s.charter);
+    expect(s.turns).toHaveLength(1);
+    expect(s.reports().map((r) => r.state)).toEqual(['sent']);
+
+    // An empty tick: no LLM call, no send, and no row at all.
+    s.at(0, '02:00');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    expect(s.turns).toHaveLength(1);
+    expect(s.reports()).toHaveLength(1);
+
+    // A tick with a new fact reports once; the same tick again reports nothing more.
+    s.shipped('Opened PR 1');
+    s.at(0, '03:00');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    await s.reporter.maybeReport(s.row(), s.charter);
+    expect(s.turns).toHaveLength(2);
+    expect(s.sent).toHaveLength(2);
+    expect(s.reports()).toHaveLength(2);
+  });
+
+  it('a runner tick reports an active mission and a failing reporter does not abort the tick', async () => {
+    const s = await reporterSetup({ cadence: { report: 'on_change' } });
+    s.at(0, '01:00');
+    const runner = s.runner({ reporter: s.reporter });
+    const first = await runner.tick();
+    expect(first.missions.map((m) => m.outcome)).toEqual(['shadow']);
+    expect(s.turns).toHaveLength(1);
+
+    const boom = s.runner({
+      reporter: {
+        maybeReport: async () => {
+          throw new Error('report broke');
+        },
+      },
+    });
+    const second = await boom.tick();
+    expect(second.missions.map((m) => m.outcome)).toEqual(['shadow']);
+    expect(s.errors.map(String).join()).toContain('report broke');
+  });
+});

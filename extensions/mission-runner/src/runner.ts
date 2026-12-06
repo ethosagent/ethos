@@ -3,6 +3,7 @@ import { type MissionGoalPort, ShadowBridge } from './act/bridge';
 import type { MissionCharterService } from './charter-service';
 import type { MissionStateMachine } from './state-machine';
 import type { MissionAudit } from './tell/audit';
+import type { MissionReporter } from './tell/reporter';
 
 type RunnerStore = Pick<
   MissionStoreNoUpdate,
@@ -21,6 +22,8 @@ export interface MissionRunnerDeps {
   constitution: () => Promise<Constitution>;
   goals: MissionGoalPort;
   estimateUsd: (item: BacklogItem) => number;
+  /** Tell: composes and delivers the mission's report after its tick. Absent means no reports. */
+  reporter?: Pick<MissionReporter, 'maybeReport'>;
   /** Where a mission's failure in a tick is reported; the other missions still run. Should not throw; if it does, the tick counts it in `onErrorFailures` and goes on. */
   onError: (missionId: string, err: unknown) => void;
 }
@@ -145,6 +148,20 @@ export class MissionRunner {
     }
   }
 
+  /** Tell: the report after the tick's work. A failure is reported and never fails the tick. */
+  async #tell(
+    mission: Mission,
+    charter: Parameters<MissionReporter['maybeReport']>[1],
+  ): Promise<void> {
+    const { reporter } = this.#deps;
+    if (reporter === undefined) return;
+    try {
+      await reporter.maybeReport(mission, charter);
+    } catch (err) {
+      this.#report(mission.id, err);
+    }
+  }
+
   /** Calls `onError`; a throwing reporter is counted, never propagated. */
   #report(missionId: string, err: unknown): void {
     try {
@@ -182,11 +199,13 @@ export class MissionRunner {
     if (current === null || current.state !== 'active') return null;
     // The charter was validated against one file; act on it only while the row still carries that file.
     if (current.charterSha256 !== checked.charterSha256) return { outcome: 'stale' };
+    let outcome: TickOutcome = 'idle';
     if (current.level === 0) {
       this.#shadow.run(current, checked.charter);
-      return { outcome: 'shadow' };
+      outcome = 'shadow';
     }
-    return { outcome: 'idle' };
+    await this.#tell(current, checked.charter);
+    return { outcome };
   }
 
   /**

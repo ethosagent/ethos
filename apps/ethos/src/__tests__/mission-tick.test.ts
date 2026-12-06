@@ -21,12 +21,13 @@ vi.mock('@ethosagent/wiring', async (importOriginal) => ({
 
 import type { EthosConfig } from '@ethosagent/config';
 import type { MissionsRuntime } from '@ethosagent/wiring';
-import { runMissionTickOnce, setMissionsHost } from '../lib/mission-tick';
+import { runMissionTickOnce, setMissionReportNotify, setMissionsHost } from '../lib/mission-tick';
 
 const config = {} as EthosConfig;
 const fakeRuntime = (report: Awaited<ReturnType<MissionsRuntime['tick']>>) =>
-  ({ tick: vi.fn(async () => report) }) as unknown as MissionsRuntime & {
+  ({ tick: vi.fn(async () => report), setNotify: vi.fn() }) as unknown as MissionsRuntime & {
     tick: ReturnType<typeof vi.fn>;
+    setNotify: ReturnType<typeof vi.fn>;
   };
 
 beforeEach(() => {
@@ -45,6 +46,19 @@ describe('mission-tick system task', () => {
     expect(await runMissionTickOnce(config)).toBe('Mission tick: 0 mission(s)');
     expect(missions.tick).toHaveBeenCalledTimes(1);
     expect(h.createAgentLoop).not.toHaveBeenCalled();
+  });
+
+  it('hands the gateway sender to the runtime before each tick (plan missions Task 1.8)', async () => {
+    const missions = fakeRuntime({ result: { enabled: true, onErrorFailures: 0, missions: [] } });
+    setMissionsHost(missions);
+    h.enabled = true;
+    const notify = vi.fn(async () => true as const);
+    setMissionReportNotify(notify);
+    await runMissionTickOnce(config);
+    expect(missions.setNotify).toHaveBeenCalledWith(notify);
+    setMissionReportNotify(undefined);
+    await runMissionTickOnce(config);
+    expect(missions.setNotify).toHaveBeenLastCalledWith(undefined);
   });
 
   it('with no host and missions off, builds no loop at all', async () => {

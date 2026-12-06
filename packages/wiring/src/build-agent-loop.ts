@@ -97,6 +97,7 @@ import {
   privateMemoryExtraRoots,
 } from './memory-backend';
 import { closeMemoryProvider, readOnlyMemory } from './memory-provider-helpers';
+import { createMissionReportTurn } from './mission-report-turn';
 import {
   lookupContextWindow,
   lookupLegacyCatalogModelId,
@@ -1988,6 +1989,10 @@ export async function buildAgentLoop(
     initiatives: toolsResult.initiativeLedger,
     goalStore,
     disposers,
+    reportTurn: createMissionReportTurn({
+      loop,
+      registeredTools: () => infra.tools.getAvailable().map((t) => t.name),
+    }),
   });
 
   return {

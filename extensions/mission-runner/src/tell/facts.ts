@@ -1,0 +1,168 @@
+import { redactString } from '@ethosagent/safety-redact';
+import type { MissionEvent, MissionState, MissionStoreNoUpdate } from '@ethosagent/types';
+
+/** Longest fact line kept; a longer one is cut so a report turn never swallows a payload. */
+const MAX_FACT_CHARS = 200;
+/** Most lines kept per fact list. */
+const MAX_FACTS = 20;
+
+/**
+ * What changed for one mission over `[since, until]`. Plain JSON: it is stored on the report row
+ * (`facts_json`) and rendered into the report turn's first user message by `renderMissionFacts`.
+ */
+export interface MissionReportFacts {
+  missionId: string;
+  title: string;
+  state: MissionState;
+  since: string;
+  until: string;
+  /** Effects that left the mission (`action` events). */
+  shipped: string[];
+  /** Moves of the mission's state (`state_changed` events), as short sentences. */
+  stateChanges: string[];
+  questions: string[];
+  /** Milestones reached or checked (`milestone`, `validator_passed`, `validator_failed`). */
+  milestones: string[];
+  breakerTrips: string[];
+  /** Settled action cost in the period, in USD. */
+  spendUsd: number;
+  /** Goals running now (`in_goal` backlog items). Context only: it never makes a report. */
+  inProgress: string[];
+  /** Adopted backlog items waiting to be built. Context only. */
+  next: string[];
+}
+
+/**
+ * True when nothing worth a report happened: no shipped item, no state change, no new question, no
+ * milestone and no breaker trip (D19). Spend, what is running and what is next alone never make a
+ * report. Extends the idea of `digestIsEmpty` (packages/types/src/initiative-digest.ts).
+ */
+export function missionReportIsEmpty(facts: MissionReportFacts): boolean {
+  return (
+    facts.shipped.length === 0 &&
+    facts.stateChanges.length === 0 &&
+    facts.questions.length === 0 &&
+    facts.milestones.length === 0 &&
+    facts.breakerTrips.length === 0
+  );
+}
+
+const section = (heading: string, lines: readonly string[]): string =>
+  lines.length === 0
+    ? `${heading}: none.`
+    : `${heading}:\n${lines.map((l) => `- ${l}`).join('\n')}`;
+
+/**
+ * The report turn's first user message. Deterministic: the same facts render the same bytes, and
+ * nothing here reads a clock or a random source (`mission-report-prompt.test.ts`). It is a USER
+ * message, never an injector, so the personality's static prompt prefix is untouched
+ * (`packages/wiring/src/__tests__/mission-report-turn.test.ts` pins the prefix; D19).
+ */
+export function renderMissionFacts(facts: MissionReportFacts): string {
+  return [
+    `Facts for a report on the mission "${facts.title}" (state: ${facts.state}).`,
+    `Period: ${facts.since} to ${facts.until}.`,
+    '',
+    section('Shipped', facts.shipped),
+    section('State changes', facts.stateChanges),
+    section('Questions waiting on the owner', facts.questions),
+    section('Milestones', facts.milestones),
+    section('Breaker trips', facts.breakerTrips),
+    `Spend in the period: $${facts.spendUsd.toFixed(2)}.`,
+    section('In progress', facts.inProgress),
+    section('Next', facts.next),
+    '',
+    'Write the report for the owner, in your own voice, from these facts only. Keep it short. Do not invent anything that is not listed. Do not call tools.',
+  ].join('\n');
+}
+
+type FactsStore = Pick<
+  MissionStoreNoUpdate,
+  'getMission' | 'listEvents' | 'listActions' | 'listBacklog'
+>;
+
+function payloadOf(event: MissionEvent): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(event.payloadJson);
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+const clip = (raw: string): string => {
+  const one = redactString(raw.replace(/\s+/g, ' ').trim());
+  return one.length > MAX_FACT_CHARS ? `${one.slice(0, MAX_FACT_CHARS)}…` : one;
+};
+
+/** The first short string among the payload's `title`, `summary`, `text`, `question`; else the event kind. */
+function lineOf(event: MissionEvent): string {
+  const p = payloadOf(event);
+  for (const key of ['title', 'summary', 'text', 'question']) {
+    const v = p[key];
+    if (typeof v === 'string' && v.trim() !== '') return clip(v);
+  }
+  return event.kind;
+}
+
+function stateLine(event: MissionEvent): string {
+  const p = payloadOf(event);
+  const state = p.state;
+  const to =
+    state !== null && typeof state === 'object' && 'to' in state && typeof state.to === 'string'
+      ? state.to
+      : 'changed';
+  const reason = typeof p.reason === 'string' && p.reason !== '' ? ` (${clip(p.reason)})` : '';
+  return `now ${to}${reason}`;
+}
+
+/**
+ * Reads the facts for one mission over `(since, until]` from the audit trail, the action rows and the
+ * backlog. Reads only. Events at exactly `since` belong to the previous report.
+ */
+export function collectMissionFacts(
+  store: FactsStore,
+  missionId: string,
+  since: string,
+  until: string,
+): MissionReportFacts | null {
+  const mission = store.getMission(missionId);
+  if (mission === null) return null;
+  const events = store
+    .listEvents(missionId, { sinceAt: since })
+    .filter((e) => e.at > since && e.at <= until);
+  const lines = (kinds: readonly string[], render: (e: MissionEvent) => string): string[] =>
+    events
+      .filter((e) => kinds.includes(e.kind))
+      .map(render)
+      .slice(0, MAX_FACTS);
+  const spendUsd = store
+    .listActions(missionId)
+    .filter((a) => a.finishedAt !== null && a.finishedAt > since && a.finishedAt <= until)
+    .reduce((sum, a) => sum + a.costUsd, 0);
+  return {
+    missionId,
+    title: clip(mission.title),
+    state: mission.state,
+    since,
+    until,
+    shipped: lines(['action'], lineOf),
+    stateChanges: lines(['state_changed'], stateLine),
+    questions: lines(['question'], lineOf),
+    milestones: lines(['milestone', 'validator_passed', 'validator_failed'], (e) =>
+      e.kind === 'validator_failed' ? `${lineOf(e)} (check failed)` : lineOf(e),
+    ),
+    breakerTrips: lines(['breaker'], lineOf),
+    spendUsd: Math.round(spendUsd * 100) / 100,
+    inProgress: store
+      .listBacklog(missionId, 'in_goal')
+      .map((b) => clip(b.title))
+      .slice(0, MAX_FACTS),
+    next: store
+      .listBacklog(missionId, 'adopted')
+      .map((b) => clip(b.title))
+      .slice(0, 3),
+  };
+}

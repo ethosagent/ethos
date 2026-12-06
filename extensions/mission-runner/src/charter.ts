@@ -1,6 +1,7 @@
 import type { Constitution, MissionCharter } from '@ethosagent/types';
 import { parse } from 'yaml';
 import { z } from 'zod';
+import { parseMissionOwnerChannel } from './tell/reporter';
 
 /**
  * Strict schema for `~/.ethos/missions/<id>/charter.yaml`. `.strict()` on the root and every
@@ -39,14 +40,9 @@ const HH_MM = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const usd = z.number().finite().nonnegative();
 const level = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
 
-const OwnerChannel = z.string().refine(
-  (s) => {
-    if (s === 'local') return true;
-    const at = s.indexOf(':');
-    return at > 0 && at < s.length - 1;
-  },
-  { message: "must be 'local' or <platform>:<chatId>, e.g. telegram:12345" },
-);
+const OwnerChannel = z.string().refine((s) => parseMissionOwnerChannel(s) !== null, {
+  message: "must be 'local' or <platform>:<chatId>, e.g. telegram:12345",
+});
 
 const Grant = z
   .object({

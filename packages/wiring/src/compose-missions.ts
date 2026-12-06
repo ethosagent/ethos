@@ -9,6 +9,9 @@ import {
   type MissionChange,
   MissionCharterService,
   type MissionGoalPort,
+  type MissionNotify,
+  MissionReporter,
+  type MissionReportTurnPort,
   MissionRunner,
   type MissionStateMachine,
   type PreflightProbes,
@@ -54,6 +57,17 @@ export interface ComposeMissionsDeps {
   probes?: Partial<PreflightProbes>;
   defaultSandboxProvider?: () => Promise<string | undefined>;
   estimateUsd?: (item: BacklogItem) => number;
+  /**
+   * Tell: the report turn (`createMissionReportTurn`). Absent means no reports are composed. The
+   * send is bound later, with `MissionsRuntime.setNotify`: until then a mission whose
+   * `delivery.owner_channel` names a chat reports nothing and tries again at the next tick, while
+   * `local` reports are stored at once.
+   */
+  reportTurn?: MissionReportTurnPort;
+  /** The clock reports read; default the system clock. */
+  now?: () => Date;
+  /** The zone `cadence.report` is read in when the charter names none; default the host's zone. */
+  timeZone?: () => string;
   /** How long a write path (save, revalidate, transition) waits for the mission write lock. Default 15 s. */
   writeLockWaitMs?: number;
 }
@@ -137,6 +151,11 @@ export interface MissionsRuntime {
     actor: MissionActor,
     extra?: Record<string, unknown>,
   ): Promise<Mission | null>;
+  /**
+   * Binds (or, with `undefined`, unbinds) the sender for reports to an external chat. The gateway
+   * host calls it once it has a gateway, the way `InitiativeRuntime.setNotify` does.
+   */
+  setNotify(notify: MissionNotify | undefined): void;
   /** The ports bound to the initiative and goal stores. */
   ports: { briefs: MissionBriefPort; goals: MissionGoalPort };
   /** Refuses every entry point from now on, waits for the ones in flight, then closes the store. Idempotent. */
@@ -248,6 +267,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     close(): void;
   }
   let built: Built | undefined;
+  let notify: MissionNotify | undefined;
 
   /** Runs `fn` as an entry point `dispose` waits for. */
   async function guarded<T>(fn: () => Promise<T>): Promise<T> {
@@ -310,7 +330,23 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         probes,
         defaultSandboxProvider: deps.defaultSandboxProvider ?? (async () => undefined),
       });
+      const reporter =
+        deps.reportTurn === undefined
+          ? undefined
+          : new MissionReporter({
+              store: view,
+              audit,
+              turn: deps.reportTurn,
+              notify: () => notify,
+              now: deps.now ?? (() => new Date()),
+              timeZone: deps.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone),
+              onError: (missionId, err) =>
+                log.warn(
+                  `mission ${missionId}: report: ${err instanceof Error ? err.message : String(err)}`,
+                ),
+            });
       const runner = new MissionRunner({
+        ...(reporter ? { reporter } : {}),
         store: view,
         machine,
         audit,
@@ -502,6 +538,9 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         if (await inert()) return { view: EMPTY_VIEW };
         return { view: readView(build().view) };
       }),
+    setNotify(next) {
+      notify = next;
+    },
     ports: {
       briefs: {
         listBriefsForMission: (missionId) => initiatives.store.listBriefsForMission(missionId),

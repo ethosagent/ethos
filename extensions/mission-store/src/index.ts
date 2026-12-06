@@ -13,6 +13,7 @@ import type {
   MissionEventKind,
   MissionReport,
   MissionReportKind,
+  MissionReportSettle,
   MissionReservation,
   MissionState,
   MissionStore,
@@ -640,6 +641,25 @@ export class SQLiteMissionStore implements MissionStore {
     const r = this.selectOne<MissionReport>(REPORT_COLS, 'reports', 'id = ?', [i.id]);
     if (!r) throw new Error(`report not found: ${i.id}`);
     return r;
+  }
+
+  settleReport(id: string, patch: MissionReportSettle): MissionReport | null {
+    this.write(() =>
+      this.db
+        .prepare(
+          `UPDATE reports SET state = ?, body_md = COALESCE(?, body_md),
+             delivery_ref = COALESCE(?, delivery_ref), sent_at = COALESCE(?, sent_at)
+           WHERE id = ? AND state = 'composed'`,
+        )
+        .run(
+          patch.state,
+          patch.bodyMd ?? null,
+          patch.deliveryRef ?? null,
+          patch.sentAt ?? null,
+          id,
+        ),
+    );
+    return this.selectOne<MissionReport>(REPORT_COLS, 'reports', 'id = ?', [id]);
   }
 
   listReports(missionId: string, kind?: MissionReportKind): MissionReport[] {
