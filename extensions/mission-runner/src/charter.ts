@@ -1,0 +1,326 @@
+import type { Constitution, MissionCharter } from '@ethosagent/types';
+import { parse } from 'yaml';
+import { z } from 'zod';
+
+/**
+ * Strict schema for `~/.ethos/missions/<id>/charter.yaml`. `.strict()` on the root and every
+ * nested object, like `InitiativeFileSchema`, so a key such as `allowWrites`, `skipChecks` or
+ * `model` fails instead of looking like a granted capability. Custom refinements use a stable
+ * refusal code as their message (`personality_required`, `network_allow_not_local`, ...).
+ * Pinned by `__tests__/charter-schema.test.ts`.
+ */
+
+/** Action classes that cannot be undone; a grant names them with a cap (plan D12). */
+export const IRREVERSIBLE_CLASSES = [
+  'payment',
+  'outbound_message',
+  'delete_unowned',
+  'domain_purchase',
+  'dns_change',
+] as const;
+
+const LOCAL_HOST_PORT = /^(localhost|127\.0\.0\.1):\d{1,5}$/;
+const HH_MM = /^([01]?\d|2[0-3]):[0-5]\d$/;
+const usd = z.number().finite().nonnegative();
+const level = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
+
+const OwnerChannel = z.string().refine(
+  (s) => {
+    if (s === 'local') return true;
+    const at = s.indexOf(':');
+    return at > 0 && at < s.length - 1;
+  },
+  { message: "must be 'local' or <platform>:<chatId>, e.g. telegram:12345" },
+);
+
+const Grant = z
+  .object({
+    github: z
+      .object({
+        org: z.string().min(1),
+        repos: z.array(z.string().min(1)),
+        create: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    git: z
+      .object({ remote: z.string().min(1), create: z.boolean().optional() })
+      .strict()
+      .optional(),
+    deploy: z
+      .array(
+        z.union([
+          z
+            .object({ vercel: z.object({ projects: z.array(z.string().min(1)) }).strict() })
+            .strict(),
+          z
+            .object({
+              local: z
+                .object({
+                  compose: z.string().min(1),
+                  port: z.number().int().min(1).max(65535),
+                })
+                .strict(),
+            })
+            .strict(),
+        ]),
+      )
+      .optional(),
+    services: z.array(z.string().min(1)).optional(),
+    spend: z
+      .object({
+        usd_per_day: usd,
+        usd_total: usd.optional(),
+        one_off_max_usd: usd.optional(),
+      })
+      .strict()
+      .optional(),
+    hardline_allowed: z
+      .array(
+        z
+          .object({ class: z.enum(IRREVERSIBLE_CLASSES), max_usd: z.number().finite().positive() })
+          .strict(),
+      )
+      .optional(),
+    network: z
+      .object({
+        allow: z.array(
+          z.string().refine((s) => LOCAL_HOST_PORT.test(s), { message: 'network_allow_not_local' }),
+        ),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+const Trigger = z.union([
+  z
+    .object({
+      github: z.object({ hook: z.string().min(1), events: z.array(z.string().min(1)) }).strict(),
+    })
+    .strict(),
+  z.object({ git: z.array(z.literal('ci_failed')) }).strict(),
+  z
+    .object({
+      watch: z
+        .object({
+          url: z.string().min(1),
+          every_minutes: z.number().int().positive().optional(),
+          after: z.literal('first_deploy').optional(),
+        })
+        .strict(),
+    })
+    .strict(),
+]);
+
+export const MissionCharterSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, { message: 'invalid_id' }),
+    title: z.string().min(1),
+    personality: z
+      .string({ error: 'personality_required' })
+      .min(1, { error: 'personality_required' }),
+    outcome: z.string().min(1),
+    north_star: z
+      .object({ metric: z.string().min(1), target: z.number().finite() })
+      .strict()
+      .optional(),
+    level,
+    mode: z.enum(['standard', 'yolo']),
+    workspace: z
+      .object({
+        provider: z.string().min(1).optional(),
+        coding_agent: z.string().min(1).default('claude'),
+      })
+      .strict()
+      .prefault({}),
+    versions: z
+      .array(z.object({ id: z.string().min(1), done_when: z.string().min(1) }).strict())
+      .min(1),
+    initiatives: z.array(z.string().min(1)).optional(),
+    grant: Grant,
+    cadence: z
+      .object({
+        report: z
+          .string()
+          .refine((s) => s === 'on_change' || HH_MM.test(s), {
+            message: 'must be HH:MM or on_change',
+          })
+          .optional(),
+        milestone: z.string().min(1).optional(),
+        retro: z.string().min(1).optional(),
+        timezone: z.string().min(1).optional(),
+      })
+      .strict()
+      .optional(),
+    triggers: z.array(Trigger).optional(),
+    self_schedule: z
+      .object({ max_pending: z.number().int().min(1).max(20) })
+      .strict()
+      .optional(),
+    stop: z
+      .object({
+        ends_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { message: 'must be YYYY-MM-DD' }),
+        plateau_days: z.number().int().positive().optional(),
+      })
+      .strict(),
+    breaker: z
+      .object({
+        failed_deploys_24h: z.number().int().positive().optional(),
+        reverts_24h: z.number().int().positive().optional(),
+      })
+      .strict()
+      .optional(),
+    delivery: z.object({ owner_channel: OwnerChannel }).strict().optional(),
+  })
+  .strict()
+  .superRefine((c, ctx) => {
+    const allow = c.grant.network?.allow ?? [];
+    for (const d of c.grant.deploy ?? []) {
+      if (!('local' in d)) continue;
+      const port = d.local.port;
+      if (!allow.includes(`localhost:${port}`) && !allow.includes(`127.0.0.1:${port}`)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['grant', 'deploy'],
+          message: 'deploy_port_not_in_network_allow',
+        });
+      }
+    }
+  });
+
+/** The parsed shape must stay assignable to the contract in `@ethosagent/types`. */
+type Parsed = z.infer<typeof MissionCharterSchema>;
+export const asContract = (c: Parsed): MissionCharter => c;
+
+export interface CharterIssue {
+  path: string;
+  /** A refusal code (`yolo_not_allowed`, ...) or `invalid` for a plain schema failure. */
+  code: string;
+  message: string;
+}
+
+export type ParsedCharter =
+  | { ok: true; charter: MissionCharter }
+  | { ok: false; issues: CharterIssue[] };
+
+const CODE = /^[a-z][a-z0-9_]*$/;
+
+/** Parse YAML text and validate it against `MissionCharterSchema`. */
+export function parseCharter(text: string): ParsedCharter {
+  let doc: unknown;
+  try {
+    doc = parse(text);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, issues: [{ path: '(root)', code: 'charter_unparseable', message }] };
+  }
+  return validateCharter(doc);
+}
+
+export function validateCharter(doc: unknown): ParsedCharter {
+  const r = MissionCharterSchema.safeParse(doc);
+  if (r.success) return { ok: true, charter: asContract(r.data) };
+  return {
+    ok: false,
+    issues: r.error.issues.map((i) => ({
+      path: i.path.map(String).join('.') || '(root)',
+      code: CODE.test(i.message) ? i.message : 'invalid',
+      message: i.message,
+    })),
+  };
+}
+
+export interface ConstitutionCheckEnv {
+  /** The machine's default sandbox provider, used when the charter names none. */
+  defaultSandboxProvider?: string | undefined;
+}
+
+/**
+ * Checks a valid charter against the operator's ceilings. Runs in `MissionCharterService.save`
+ * before any write and on every load (`revalidate`). Pinned by `charter-schema.test.ts` and
+ * `charter-yolo-gate.test.ts`.
+ */
+export function checkCharterAgainstConstitution(
+  charter: MissionCharter,
+  constitution: Constitution,
+  env: ConstitutionCheckEnv = {},
+): CharterIssue[] {
+  const m = constitution.missions;
+  const out: CharterIssue[] = [];
+  const add = (path: string, code: string, message: string) => out.push({ path, code, message });
+  if (m?.enabled !== true) add('missions.enabled', 'missions_disabled', 'missions are disabled');
+  if (charter.mode === 'yolo' && m?.allowYolo !== true) {
+    add('mode', 'yolo_not_allowed', 'mode yolo needs constitution missions.allowYolo: true');
+  }
+  if (m?.maxLevel !== undefined && charter.level > m.maxLevel) {
+    add(
+      'level',
+      'level_above_ceiling',
+      `level ${charter.level} is above missions.maxLevel ${m.maxLevel}`,
+    );
+  }
+  const perDay = charter.grant.spend?.usd_per_day;
+  if (m?.maxUsdPerDay !== undefined && perDay !== undefined && perDay > m.maxUsdPerDay) {
+    add(
+      'grant.spend.usd_per_day',
+      'spend_above_ceiling',
+      `${perDay} is above missions.maxUsdPerDay ${m.maxUsdPerDay}`,
+    );
+  }
+  if (
+    charter.level >= 1 &&
+    charter.workspace?.provider === undefined &&
+    env.defaultSandboxProvider === undefined
+  ) {
+    add(
+      'workspace.provider',
+      'workspace_provider_required',
+      'level 1 and up needs workspace.provider or a default sandbox provider',
+    );
+  }
+  return out;
+}
+
+type Widenable = Pick<MissionCharter, 'level' | 'mode' | 'grant'>;
+/** Baseline for a new mission: nothing granted. */
+export const EMPTY_BASELINE: Widenable = { level: 0, mode: 'standard', grant: {} };
+
+function widerValue(before: unknown, after: unknown): boolean {
+  if (after === undefined) return false;
+  if (before === undefined) return true;
+  if (typeof after === 'number') return typeof before !== 'number' || after > before;
+  if (typeof after === 'boolean') return after && before !== true;
+  if (Array.isArray(after)) {
+    const had = new Set((Array.isArray(before) ? before : []).map((x) => JSON.stringify(x)));
+    return after.some((x) => !had.has(JSON.stringify(x)));
+  }
+  if (typeof after === 'object' && after !== null) {
+    const b = typeof before === 'object' && before !== null ? before : {};
+    return Object.entries(after).some(([k, v]) => widerValue(Reflect.get(b, k), v));
+  }
+  return JSON.stringify(before) !== JSON.stringify(after);
+}
+
+function widerHardline(before: Widenable['grant'], after: Widenable['grant']): boolean {
+  const caps = new Map((before.hardline_allowed ?? []).map((h) => [h.class, h.max_usd]));
+  return (after.hardline_allowed ?? []).some((h) => h.max_usd > (caps.get(h.class) ?? 0));
+}
+
+/**
+ * What a save widens: level up, mode to yolo, or any grant key that reaches further. Conservative:
+ * a changed list entry (a rewritten deploy project list, say) counts as wider. Limitation: a
+ * pure narrowing that rewrites a list entry is also flagged and needs the owner.
+ */
+export function describeWidening(before: Widenable, after: Widenable): string[] {
+  const out: string[] = [];
+  if (after.level > before.level) out.push(`level ${before.level} -> ${after.level}`);
+  if (after.mode === 'yolo' && before.mode !== 'yolo') out.push('mode -> yolo');
+  const { hardline_allowed: _a, ...afterRest } = after.grant;
+  const { hardline_allowed: _b, ...beforeRest } = before.grant;
+  for (const [k, v] of Object.entries(afterRest)) {
+    if (widerValue(Reflect.get(beforeRest, k), v)) out.push(`grant.${k}`);
+  }
+  if (widerHardline(before.grant, after.grant)) out.push('grant.hardline_allowed');
+  return out;
+}

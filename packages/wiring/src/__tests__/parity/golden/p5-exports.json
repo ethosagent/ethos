@@ -484,7 +484,8 @@
       "enforceConstitution": "value",
       "isReachWithinAllowedRoots": "value",
       "loadConstitution": "value",
-      "validateInitiatives": "value"
+      "validateInitiatives": "value",
+      "validateMissions": "value"
     }
   },
   "@ethosagent/core": {
@@ -3033,6 +3034,35 @@
       "VECTOR_DB_FILE": "value",
       "VectorMemoryConfig": "type",
       "VectorMemoryProvider": "value"
+    }
+  },
+  "@ethosagent/mission-runner": {
+    "entry": "extensions/mission-runner/src/index.ts",
+    "exports": {
+      "CharterActor": "type",
+      "CharterActorKind": "type",
+      "CharterIssue": "type",
+      "ConstitutionCheckEnv": "type",
+      "EMPTY_BASELINE": "value",
+      "IRREVERSIBLE_CLASSES": "value",
+      "MissionCharterSchema": "value",
+      "MissionCharterService": "value",
+      "MissionCharterServiceDeps": "type",
+      "ParsedCharter": "type",
+      "PreflightCheck": "type",
+      "PreflightCheckId": "type",
+      "PreflightInput": "type",
+      "PreflightProbes": "type",
+      "PreflightResult": "type",
+      "RevalidateResult": "type",
+      "SaveCharterInput": "type",
+      "SaveCharterResult": "type",
+      "WIDENING_REQUIRES_OWNER": "value",
+      "checkCharterAgainstConstitution": "value",
+      "describeWidening": "value",
+      "parseCharter": "value",
+      "preflightMission": "value",
+      "validateCharter": "value"
     }
   },
   "@ethosagent/mission-store": {

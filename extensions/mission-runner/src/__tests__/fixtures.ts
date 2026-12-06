@@ -1,0 +1,163 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { InMemoryStorage } from '@ethosagent/storage-fs';
+import type {
+  Constitution,
+  Mission,
+  MissionCharter,
+  MissionEvent,
+  MissionStore,
+} from '@ethosagent/types';
+import { parse, stringify } from 'yaml';
+import { MissionCharterService, type MissionCharterServiceDeps } from '../charter-service';
+import type { PreflightProbes } from '../preflight';
+
+export const DATA_DIR = '/home/.ethos';
+
+export const OPEN_CONSTITUTION: Constitution = {
+  missions: { enabled: true, allowYolo: true, maxLevel: 4, maxUsdPerDay: 100 },
+};
+
+export function acceptanceYaml(): string {
+  return readFileSync(join(__dirname, 'fixtures', 'acceptance-charter.yaml'), 'utf8');
+}
+
+/** A valid charter as a plain object; override any key. */
+export function charterDoc(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const base: MissionCharter = {
+    id: 'habit-coach',
+    title: 'Habit Coach',
+    personality: 'engineer',
+    outcome: 'A habit-coaching web app people pay for',
+    level: 0,
+    mode: 'standard',
+    versions: [{ id: 'v0', done_when: 'sign-up works' }],
+    grant: {},
+    stop: { ends_on: '2027-03-01' },
+  };
+  return { ...base, ...over };
+}
+
+export const yamlOf = (doc: Record<string, unknown>): string => stringify(doc);
+
+/** Parsed acceptance charter with overrides, as YAML. */
+export function acceptanceWith(over: (doc: Record<string, unknown>) => void): string {
+  const doc = parse(acceptanceYaml()) as Record<string, unknown>;
+  over(doc);
+  return stringify(doc);
+}
+
+export function fakeProbes(over: Partial<PreflightProbes> = {}): PreflightProbes & {
+  calls: Record<string, number>;
+} {
+  const calls: Record<string, number> = {};
+  const count =
+    <A extends unknown[], R>(name: string, fn: (...a: A) => R) =>
+    (...a: A): R => {
+      calls[name] = (calls[name] ?? 0) + 1;
+      return fn(...a);
+    };
+  return {
+    calls,
+    personalityExists: count('personalityExists', async (id: string) => id === 'engineer'),
+    llmKeyPresent: count('llmKeyPresent', async () => true),
+    hasCrossFamilyJudge: count('hasCrossFamilyJudge', async () => true),
+    dockerRunning: count('dockerRunning', async () => true),
+    portFree: count('portFree', async () => true),
+    ...over,
+  };
+}
+
+/** The four store methods the charter service uses, in memory. */
+export class FakeStore
+  implements Pick<MissionStore, 'insertMission' | 'getMission' | 'updateMission' | 'appendEvent'>
+{
+  missions = new Map<string, Mission>();
+  events: MissionEvent[] = [];
+
+  insertMission(i: Parameters<MissionStore['insertMission']>[0]): Mission {
+    const m: Mission = {
+      id: i.id,
+      personalityId: i.personalityId,
+      title: i.title,
+      charterPath: i.charterPath,
+      charterSha256: i.charterSha256,
+      grantVersion: i.grantVersion ?? 1,
+      level: i.level,
+      mode: i.mode,
+      state: i.state ?? 'draft',
+      traceId: i.traceId,
+      pausedReason: null,
+      stopReason: null,
+      createdAt: 't',
+      updatedAt: 't',
+    };
+    this.missions.set(m.id, m);
+    return m;
+  }
+  getMission(id: string): Mission | null {
+    return this.missions.get(id) ?? null;
+  }
+  updateMission(id: string, patch: Parameters<MissionStore['updateMission']>[1]): Mission | null {
+    const m = this.missions.get(id);
+    if (!m) return null;
+    const next = {
+      ...m,
+      ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)),
+    };
+    this.missions.set(id, next);
+    return next;
+  }
+  appendEvent(i: Parameters<MissionStore['appendEvent']>[0]): MissionEvent {
+    const e: MissionEvent = {
+      id: i.id,
+      missionId: i.missionId,
+      traceId: i.traceId,
+      parentId: i.parentId ?? null,
+      kind: i.kind,
+      actor: i.actor,
+      refStore: i.refStore ?? null,
+      refId: i.refId ?? null,
+      payloadJson: i.payloadJson,
+      redacted: i.redacted,
+      at: 't',
+    };
+    this.events.push(e);
+    return e;
+  }
+}
+
+export function makeService(
+  opts: Omit<Partial<MissionCharterServiceDeps>, 'constitution'> & {
+    constitution?: Constitution;
+  } = {},
+) {
+  const { constitution: initial, ...over } = opts;
+  const storage = new InMemoryStorage();
+  const store = new FakeStore();
+  const probes = fakeProbes();
+  let n = 0;
+  let constitution = initial ?? OPEN_CONSTITUTION;
+  const service = new MissionCharterService({
+    storage,
+    dataDir: DATA_DIR,
+    store,
+    constitution: async () => constitution,
+    probes,
+    defaultSandboxProvider: async () => undefined,
+    newId: () => `evt-${++n}`,
+    ...over,
+  });
+  return {
+    service,
+    storage,
+    store,
+    probes,
+    setConstitution: (c: Constitution) => {
+      constitution = c;
+    },
+  };
+}
+
+export const OWNER = { kind: 'owner', id: 'web:admin' } as const;
+export const CHAT = { kind: 'chat', id: 'mission:habit-coach' } as const;

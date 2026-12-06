@@ -60,6 +60,8 @@ export function missionsDbPath(dataDir: string): string {
 
 /** Mission patch columns, in the order the UPDATE sets them. */
 const MISSION_PATCH_COLS = {
+  personalityId: 'personality_id',
+  title: 'title',
   charterSha256: 'charter_sha256',
   grantVersion: 'grant_version',
   level: 'level',

@@ -163,3 +163,13 @@ describe('SQLiteMissionStore', () => {
     expect(store.listReports('m1', 'daily')[0]).toMatchObject({ bodyMd: null, state: 'composed' });
   });
 });
+
+describe('updateMission personality and title', () => {
+  it('patches personalityId and title', () => {
+    const store = open();
+    const m = store.updateMission('m1', { personalityId: 'writer', title: 'Renamed' });
+    expect(m?.personalityId).toBe('writer');
+    expect(m?.title).toBe('Renamed');
+    store.close();
+  });
+});

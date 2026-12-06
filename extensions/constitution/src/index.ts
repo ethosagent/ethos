@@ -13,6 +13,7 @@
 import { join } from 'node:path';
 import {
   CONSTITUTION_INITIATIVES_KEYS,
+  CONSTITUTION_MISSIONS_KEYS,
   type Constitution,
   type ConstitutionClamp,
   type ConstitutionEnforcement,
@@ -160,7 +161,58 @@ function validateConstitution(obj: object): Constitution | { error: string } {
     result.initiatives = initiatives;
   }
 
+  if (o.missions !== undefined) {
+    const missions = validateMissions(o.missions);
+    if ('error' in missions) return missions;
+    result.missions = missions;
+  }
+
   return result;
+}
+
+/**
+ * Validate `missions`. Like `initiatives`, an unknown key INSIDE the block fails,
+ * so a typo cannot silently look like a granted capability (`allowYolo` spelled
+ * `allowYOLO` must not leave yolo looking off while the owner believes it is on).
+ * Pinned by `__tests__/missions-block.test.ts`.
+ */
+export function validateMissions(
+  raw: unknown,
+): NonNullable<Constitution['missions']> | { error: string } {
+  if (!isPlainObject(raw)) return { error: 'missions must be a mapping' };
+  const known: readonly string[] = CONSTITUTION_MISSIONS_KEYS;
+  for (const key of Object.keys(raw)) {
+    if (!known.includes(key)) return { error: `missions.${key} is not a known key` };
+  }
+  const out: NonNullable<Constitution['missions']> = {};
+  for (const key of ['enabled', 'allowYolo'] as const) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v !== 'boolean') return { error: `missions.${key} must be a boolean` };
+    out[key] = v;
+  }
+  if (raw.maxUsdPerDay !== undefined) {
+    const v = raw.maxUsdPerDay;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+      return { error: 'missions.maxUsdPerDay must be a finite non-negative number' };
+    }
+    out.maxUsdPerDay = v;
+  }
+  if (raw.maxConcurrent !== undefined) {
+    const v = raw.maxConcurrent;
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
+      return { error: 'missions.maxConcurrent must be a non-negative integer' };
+    }
+    out.maxConcurrent = v;
+  }
+  if (raw.maxLevel !== undefined) {
+    const v = raw.maxLevel;
+    if (v !== 0 && v !== 1 && v !== 2 && v !== 3 && v !== 4) {
+      return { error: 'missions.maxLevel must be an integer from 0 to 4' };
+    }
+    out.maxLevel = v;
+  }
+  return out;
 }
 
 const INITIATIVE_NUMBER_KEYS = [

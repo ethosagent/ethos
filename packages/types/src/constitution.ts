@@ -62,8 +62,9 @@ export const CONSTITUTION_INITIATIVES_KEYS = [
 ] as const satisfies readonly (keyof NonNullable<Constitution['initiatives']>)[];
 
 /**
- * Every key allowed inside `Constitution['missions']`: the list the loader will validate against
- * in Task 1.3 (`validateMissions`, proposed). Until then the block is not validated.
+ * Every key allowed inside `Constitution['missions']`; the loader rejects any other.
+ * Enforcer: `validateMissions` (extensions/constitution/src/index.ts), pinned by
+ * `extensions/constitution/src/__tests__/missions-block.test.ts`.
  */
 export const CONSTITUTION_MISSIONS_KEYS = [
   'enabled',

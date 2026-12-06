@@ -203,7 +203,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 174 packages: 11 at Tier 0, 39 at Tier 1, 124 at Tier 2.
+# apps/ carries a tier. 175 packages: 11 at Tier 0, 39 at Tier 1, 125 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -849,6 +849,11 @@ tiers:
 
   extensions/mission-store:
     package: "@ethosagent/mission-store"
+    tier: 2
+    assigned: 2026-12-06
+
+  extensions/mission-runner:
+    package: "@ethosagent/mission-runner"
     tier: 2
     assigned: 2026-12-06
 

@@ -1,0 +1,38 @@
+# Mission acceptance test: run once the Missions implementation is complete.
+# Everything runs on this machine. Reset with: docker compose down -v && rm -rf ~/ethos-test/auth-flow*
+id: auth-flow-local
+title: Auth Flow (local acceptance)
+personality: engineer          # required since the UX revision; the plan's acceptance file predates it
+outcome: Secure sign-up, login and account recovery for a local web app
+north_star: { metric: auth_e2e_pass_rate, target: 1.0 }   # every auth e2e case green on localhost
+level: 3                      # merge + local deploy; all effects are disposable
+mode: yolo                    # run 1: yolo. Run 2: remove this line, level: 2, compare audit trails
+workspace: { provider: sandbox-docker, coding_agent: claude }   # Docker sandbox; Claude Code is the only ACP runner today
+versions:
+  - id: v0
+    done_when: email+password sign-up, login, logout,
+               server-side sessions (HttpOnly, Secure, SameSite cookies),
+               argon2id password hashing, rate-limited login,
+               served at http://localhost:3000, e2e suite green (Chromium)
+  - id: v1
+    done_when: email verification and password reset via Mailpit,
+               single-use expiring reset tokens,
+               OIDC sign-in against the local mock provider,
+               account lockout after repeated failures,
+               e2e + security checks green (CSRF, session fixation, user enumeration)
+initiatives: [auth-local-scan]     # read-only, sources: [repo, sessions] (no web)
+grant:
+  git: { remote: "~/ethos-test/auth-flow.git", create: true }   # local bare repo, no GitHub
+  deploy:
+    - local: { compose: docker-compose.yml, port: 3000 }
+  services: [postgres-local, mailpit, mock-oidc]               # all containers in the compose file
+  network: { allow: ["localhost:3000", "localhost:8025", "localhost:8080"] }   # app, Mailpit API, mock OIDC
+  spend: { usd_per_day: 10, usd_total: 60 }                    # model tokens only
+  hardline_allowed: []        # nothing irreversible exists in this setup
+cadence: { report: "on_change", milestone: instant }
+triggers:
+  - git: [ci_failed]                                 # local CI hook on push to the bare repo
+  - watch: { url: "http://localhost:3000/api/health", after: first_deploy }
+self_schedule: { max_pending: 3 }
+stop: { ends_on: 2027-01-15, plateau_days: 3 }
+delivery: { owner_channel: "local" }      # web Missions page + `ethos missions show`

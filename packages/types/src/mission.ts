@@ -385,6 +385,8 @@ export interface MissionStore {
     patch: Partial<
       Pick<
         Mission,
+        | 'personalityId'
+        | 'title'
         | 'charterSha256'
         | 'grantVersion'
         | 'level'
