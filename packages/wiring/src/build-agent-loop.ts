@@ -71,6 +71,7 @@ import { createAcceptanceCheckExecutor } from './acceptance-check-executor';
 import { amendmentPersonalityLoader, createAmendmentService } from './amendments';
 import { createBirthRitualInjector } from './birth-ritual';
 import type { InfrastructureResult } from './build-infrastructure';
+import { composeMissions } from './compose-missions';
 import type { ComposeToolsResult, GatewaySendRef } from './compose-tools';
 import { buildCredentialCheck } from './credential-check';
 import { cwdReachWarning } from './cwd-reach-warning';
@@ -1979,12 +1980,22 @@ export async function buildAgentLoop(
   });
   if (voiceStack) disposers.push('voice stack', () => voiceStack.close());
   const initiatives = buildInitiativeRuntime(wiringCtx, config, deps, { safety, memory, session });
+  const missions = composeMissions({
+    storage: wiringCtx.storage,
+    dataDir,
+    log,
+    personalities,
+    initiatives: toolsResult.initiativeLedger,
+    goalStore,
+    disposers,
+  });
 
   return {
     loop,
     usageMeter,
     initiativeRunner: initiatives.runner,
     initiativeRuntime: initiatives,
+    missions,
     dispose: () => disposers.dispose(),
     drain: async () => {
       // Jobs first: a running job can start a goal run, never the reverse

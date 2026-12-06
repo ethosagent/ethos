@@ -193,6 +193,25 @@ export class SQLiteInitiativeStore implements InitiativeStore {
   }
 
   /**
+   * The mission an initiative is linked to, or null when it is unlinked or unknown. Read-only; the
+   * link reconciler in `composeMissions` uses it to refuse stealing a link (`compose-missions.test.ts`).
+   */
+  missionLinkOf(initiativeId: string): string | null {
+    const row = this.db
+      .prepare('SELECT mission_id FROM initiatives WHERE id = ?')
+      .get(initiativeId) as { mission_id: string | null } | undefined;
+    return row?.mission_id ?? null;
+  }
+
+  /** Ids of the initiatives linked to `missionId`, by `idx_initiatives_mission_id`, rowid order. */
+  initiativesLinkedTo(missionId: string): string[] {
+    const rows = this.db
+      .prepare('SELECT id FROM initiatives WHERE mission_id = ? ORDER BY rowid')
+      .all(missionId) as Array<{ id: string }>;
+    return rows.map((r) => r.id);
+  }
+
+  /**
    * Briefs of the initiatives linked to `missionId`, oldest first, rowid tie-break. Uses
    * `idx_initiatives_mission_id` for the link; the briefs and explorations joins are by primary key
    * and `exploration_id`, so the cost grows with the mission's briefs, not the ledger.

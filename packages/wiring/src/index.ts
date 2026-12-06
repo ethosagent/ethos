@@ -36,6 +36,7 @@ import type { LoopGoals } from './goal-verification-loop';
 export { platformOfAdapterId } from '@ethosagent/gateway';
 export * from './goal-verifier-exports';
 export * from './initiative-exports';
+export * from './mission-exports';
 export type { WiringContext } from './types';
 
 import {
@@ -48,6 +49,7 @@ import { buildAgentLoop, type JobAffinityOptions } from './build-agent-loop';
 import { buildWiringContext } from './build-context';
 import { buildInfrastructure } from './build-infrastructure';
 import { selectServingProviderEntries } from './chain-hops';
+import type { MissionsRuntime } from './compose-missions';
 import { composeAllTools, type OutboxWiring } from './compose-tools';
 import { DisposerStack } from './disposer-stack';
 import type { InitiativeResult } from './initiative-runtime';
@@ -1601,6 +1603,8 @@ export { complementExclude } from './tool-scope';
 
 export interface CreateAgentLoopResult extends InitiativeResult {
   loop: AgentLoop;
+  /** The missions engine (plan missions Task 1.7): the tick, the charter save path, the bound ports. Lazy and inert until `missions.enabled`. */
+  missions: MissionsRuntime;
   /**
    * The ONE owner of how a model call outside a turn's own `streamStep` is
    * recorded (plan background-usage-accounting §5.4, D4): `meter(provider,

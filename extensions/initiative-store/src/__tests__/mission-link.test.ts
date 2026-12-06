@@ -126,3 +126,21 @@ describe('initiatives.mission_id', () => {
     s.close();
   });
 });
+
+describe('mission link reads', () => {
+  it('missionLinkOf and initiativesLinkedTo read the link; unknown ids read as unlinked', () => {
+    const s = new SQLiteInitiativeStore(':memory:');
+    seed(s, 'ini-a', []);
+    seed(s, 'ini-b', []);
+    s.setMissionLink('ini-a', 'm1');
+    s.setMissionLink('ini-b', 'm1');
+    expect(s.missionLinkOf('ini-a')).toBe('m1');
+    expect(s.missionLinkOf('nope')).toBeNull();
+    expect(s.initiativesLinkedTo('m1')).toEqual(['ini-a', 'ini-b']);
+    s.setMissionLink('ini-a', null);
+    expect(s.missionLinkOf('ini-a')).toBeNull();
+    expect(s.initiativesLinkedTo('m1')).toEqual(['ini-b']);
+    expect(s.initiativesLinkedTo('none')).toEqual([]);
+    s.close();
+  });
+});

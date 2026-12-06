@@ -3540,6 +3540,12 @@ importers:
       '@ethosagent/memory-vector':
         specifier: workspace:*
         version: link:../../extensions/memory-vector
+      '@ethosagent/mission-runner':
+        specifier: workspace:*
+        version: link:../../extensions/mission-runner
+      '@ethosagent/mission-store':
+        specifier: workspace:*
+        version: link:../../extensions/mission-store
       '@ethosagent/nightly-loop':
         specifier: workspace:*
         version: link:../../extensions/nightly-loop

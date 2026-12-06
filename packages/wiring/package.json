@@ -108,6 +108,8 @@
     "@ethosagent/memory-markdown": "workspace:*",
     "@ethosagent/memory-vault": "workspace:*",
     "@ethosagent/memory-vector": "workspace:*",
+    "@ethosagent/mission-runner": "workspace:*",
+    "@ethosagent/mission-store": "workspace:*",
     "@ethosagent/nightly-loop": "workspace:*",
     "@ethosagent/notify-queue": "workspace:*",
     "@ethosagent/oauth": "workspace:*",

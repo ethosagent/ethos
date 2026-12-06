@@ -249,6 +249,11 @@ export function buildSystemTaskHandlers(config: EthosConfig): Record<string, Sys
       const { runInitiativeTickOnce } = await import('./lib/initiative-tick');
       return { output: await runInitiativeTickOnce(config) };
     },
+    // Cron grants nothing here either: no prompt, no toolset (packages/wiring/src/compose-missions.ts).
+    'mission-tick': async () => {
+      const { runMissionTickOnce } = await import('./lib/mission-tick');
+      return { output: await runMissionTickOnce(config) };
+    },
     'weekly-digest': async () => {
       const { runDigestOnce } = await import('./commands/digest');
       await runDigestOnce(config, { email: !!config.weeklyDigest?.recipients?.length });

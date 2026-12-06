@@ -53,6 +53,16 @@ describe('buildSystemTaskHandlers', () => {
     expect(handlers[spec?.systemTask ?? '']).toBeTypeOf('function');
   });
 
+  it('the mission-tick job has a handler on every surface', () => {
+    const handlers = buildSystemTaskHandlers(config);
+    for (const surface of ['serve', 'gateway'] as const) {
+      const spec = systemJobSpecs(config, surface).find((s) => s.id === 'mission-tick');
+      expect(spec?.systemTask).toBe('mission-tick');
+      expect(spec?.enabled).toBe(true);
+      expect(handlers['mission-tick']).toBeTypeOf('function');
+    }
+  });
+
   it('registers the scheduled backup handler', () => {
     expect(buildSystemTaskHandlers(config).backup).toBeTypeOf('function');
   });
