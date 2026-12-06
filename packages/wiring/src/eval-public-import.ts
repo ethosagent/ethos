@@ -35,6 +35,9 @@ import { EVAL_DOCKER_UNAVAILABLE } from './eval-run';
  */
 export const SWEBENCH_HARNESS_IMAGE = `ethosagent/eval-swebench-harness@sha256:${'f'.repeat(64)}`;
 
+/** The dataset download (headers and body) gives up after this; pinned by `eval-public-import.test.ts`. */
+export const HF_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+
 /** Digest lookups in flight at once (plan 02b D3). */
 const DIGEST_CONCURRENCY = 8;
 const PARSE_TIMEOUT_MS = 300_000;
@@ -70,6 +73,8 @@ export interface ImportPublicSuiteOptions {
   limit?: number;
   /** Default: global `fetch`. */
   fetch?: FetchLike;
+  /** Default: `HF_DOWNLOAD_TIMEOUT_MS`. */
+  downloadTimeoutMs?: number;
   /** Default: a `DockerSandbox` probed with `docker info`. */
   sandbox?: ImportSandbox;
   /** Default: `FsStorage`. */
@@ -128,15 +133,24 @@ async function mapPool<T, R>(
   return out;
 }
 
-async function download(fetch: FetchLike, url: string): Promise<Uint8Array> {
-  let res: Response;
-  try {
-    res = await fetch(url);
-  } catch (err) {
-    throw importError(
-      `cannot download ${url}: ${err instanceof Error ? err.message : String(err)}`,
+async function download(fetch: FetchLike, url: string, timeoutMs: number): Promise<Uint8Array> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const failed = (err: unknown): EthosError =>
+    importError(
+      `cannot download ${url}: ${
+        err instanceof Error && err.name === 'TimeoutError'
+          ? `timed out after ${timeoutMs} ms`
+          : err instanceof Error
+            ? err.message
+            : String(err)
+      }`,
       'Check the network connection, then re-run the import.',
     );
+  let res: Response;
+  try {
+    res = await fetch(url, { signal });
+  } catch (err) {
+    throw failed(err);
   }
   if (!res.ok) {
     throw importError(
@@ -144,7 +158,11 @@ async function download(fetch: FetchLike, url: string): Promise<Uint8Array> {
       'Check the network connection, then re-run the import.',
     );
   }
-  return new Uint8Array(await res.arrayBuffer());
+  try {
+    return new Uint8Array(await res.arrayBuffer());
+  } catch (err) {
+    throw failed(err);
+  }
 }
 
 /** Parse the verified parquet offline: `--network none`, the file mounted read-only. */
@@ -258,7 +276,7 @@ export async function importPublicSuite(
 
   progress({ phase: 'fetch' });
   const url = `https://huggingface.co/datasets/${descriptor.hfDataset}/resolve/${descriptor.revision}/${file.path}`;
-  const bytes = await download(fetch, url);
+  const bytes = await download(fetch, url, options.downloadTimeoutMs ?? HF_DOWNLOAD_TIMEOUT_MS);
   progress({ phase: 'verify' });
   verifySha256(bytes, file.sha256);
 

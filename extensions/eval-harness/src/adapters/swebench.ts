@@ -24,6 +24,13 @@ export const SWEBENCH_CONTAINER_WORKDIR = '/testbed';
 
 const DATASET_BASENAME = 'dataset.json';
 
+/**
+ * Every imported task's budget. `maxCostUsd` is the per-task cap the sampler divides the run
+ * budget by, so the effective monthly sample is `min(sample, floor(budgetUsd / 2))` (pinned
+ * by `packages/wiring/src/__tests__/eval-schedule.test.ts`, 'the default config samples 50').
+ */
+export const SWEBENCH_TASK_BUDGET = { maxCostUsd: 2, maxToolCalls: 120 } as const;
+
 const DEFAULT_DIGEST =
   'ghcr.io/ethos/eval-swebench-default@sha256:0000000000000000000000000000000000000000000000000000000000000000';
 
@@ -46,6 +53,8 @@ const RunReportSchema = z.object({
   error_ids: z.array(z.string()).default([]),
   infra_failure_ids: z.array(z.string()).default([]),
   completed_ids: z.array(z.string()).default([]),
+  /** v5.0.1 drops an empty prediction before grading and lists it only here (reporting.py). */
+  empty_patch_ids: z.array(z.string()).default([]),
   failure_reasons: z.record(z.string(), z.string()).optional(),
   schema_version: z.number().optional(),
   total_instances: z.number().optional(),
@@ -124,6 +133,7 @@ export function checkerResultsFromRunReport(
   const unresolved = new Set(report.unresolved_ids);
   const errors = new Set(report.error_ids);
   const infra = new Set(report.infra_failure_ids);
+  const empty = new Set(report.empty_patch_ids);
   const out = new Map<string, CheckerResult>();
 
   for (const instanceId of instanceIds) {
@@ -155,6 +165,17 @@ export function checkerResultsFromRunReport(
         detail: 'error_ids',
         graderCostUsd: 0,
         infra: isInfra,
+      });
+      continue;
+    }
+    if (empty.has(instanceId)) {
+      // Plan 02b D8: an empty patch is the agent's fail; the harness never runs it.
+      out.set(instanceId, {
+        pass: false,
+        score: 0,
+        detail: 'empty patch',
+        graderCostUsd: 0,
+        infra: false,
       });
       continue;
     }
@@ -231,7 +252,11 @@ export function swebenchPerInstanceLogDir(
 
 /** Typed docker operations for workspace seeding (wiring binds `DockerSandbox`'s methods). */
 export interface SwebenchWorkspaceDocker {
-  createContainer(name: string, image: string): Promise<{ exitCode: number; stdout: string }>;
+  createContainer(
+    name: string,
+    image: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<{ exitCode: number; stdout: string }>;
   cpOut(
     container: string,
     srcPath: string,
@@ -239,6 +264,12 @@ export interface SwebenchWorkspaceDocker {
   ): Promise<{ exitCode: number; stdout: string }>;
   removeContainer(container: string): Promise<{ exitCode: number; stdout: string }>;
 }
+
+/**
+ * `docker create` pulls the instance image on its first use, which can take minutes; the
+ * sandbox's 120 s CLI default is too short for that (pinned by `swebench-grade-edges.test.ts`).
+ */
+export const SWEBENCH_FIRST_PULL_TIMEOUT_MS = 15 * 60_000;
 
 export type ExtractSwebenchWorkspaceOpts = {
   docker: SwebenchWorkspaceDocker;
@@ -261,7 +292,9 @@ export async function extractSwebenchWorkspaceFromImage(
   rmExitCode: number;
   containerIdStdout: string;
 }> {
-  const create = await opts.docker.createContainer(opts.containerName, opts.image);
+  const create = await opts.docker.createContainer(opts.containerName, opts.image, {
+    timeoutMs: SWEBENCH_FIRST_PULL_TIMEOUT_MS,
+  });
   const containerRef = create.stdout.trim().length > 0 ? create.stdout.trim() : opts.containerName;
   let cp: { exitCode: number; stdout: string };
   try {
@@ -306,13 +339,23 @@ async function removeContainer(
  * ('mounts the workspace ro at /testbed…': ro mount, network none, digest) and
  * sandbox-docker `__tests__/mounts.test.ts` ('snapshots default hardening flags…': cap-drop).
  */
+/**
+ * The largest patch kept (final review S4). The container pipes the diff through
+ * `head -c cap+1`, so the host never buffers more than one byte over the cap; a patch over
+ * it is the agent's fail, `patch too large`. Pinned by `swebench-grade-edges.test.ts`.
+ */
+export const SWEBENCH_MAX_PATCH_BYTES = 16 * 1024 * 1024;
+
 const COLLECT_PATCH_SCRIPT = [
   'set -euo pipefail',
   `g() { git -c safe.directory='*' -c core.fsmonitor=false -c core.attributesFile=/dev/null -C ${SWEBENCH_CONTAINER_WORKDIR} "$@"; }`,
-  'g diff --no-ext-diff --no-textconv --binary "$ETHOS_BASE_REV"',
-  "g ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do",
-  '  g diff --no-ext-diff --no-textconv --no-index --binary /dev/null "$f" || [ $? -eq 1 ]',
-  'done',
+  'collect() {',
+  '  g diff --no-ext-diff --no-textconv --binary "$ETHOS_BASE_REV"',
+  "  g ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do",
+  '    g diff --no-ext-diff --no-textconv --no-index --binary /dev/null "$f" || [ $? -eq 1 ]',
+  '  done',
+  '}',
+  `collect | head -c ${SWEBENCH_MAX_PATCH_BYTES + 1}`,
 ].join('\n');
 
 const COLLECT_TIMEOUT_MS = 300_000;
@@ -324,8 +367,9 @@ const COLLECT_MEMORY_MB = 1024;
  * write it, and `GIT_OPTIONAL_LOCKS=0` keeps git from refreshing the index.
  * Every read goes through git in the container, never the host, so a symlink
  * the agent left pointing outside the workspace is diffed as a link. An empty
- * patch is a valid prediction (the harness reports it unresolved); a failed
- * git run is infra. Pinned by `swebench-adapter.test.ts`.
+ * patch is a valid prediction (the harness lists it in `empty_patch_ids`, graded a fail by
+ * `checkerResultsFromRunReport`); a patch over `SWEBENCH_MAX_PATCH_BYTES` is a fail; a failed
+ * git run is infra. Pinned by `swebench-adapter.test.ts` and `swebench-grade-edges.test.ts`.
  */
 export async function collectSwebenchPatch(opts: {
   sandbox: Pick<PublicGradeSandbox, 'run'>;
@@ -356,6 +400,10 @@ export async function collectSwebenchPatch(opts: {
     timeoutMs: COLLECT_TIMEOUT_MS,
     ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
   });
+  // Before the exit code: an over-cap diff makes `head` close the pipe, so git exits SIGPIPE.
+  if (Buffer.byteLength(r.stdout, 'utf8') > SWEBENCH_MAX_PATCH_BYTES) {
+    return { pass: false, score: 0, detail: 'patch too large', graderCostUsd: 0, infra: false };
+  }
   if (r.exitCode !== 0) {
     return {
       pass: false,
@@ -431,7 +479,7 @@ function buildSuiteManifest(descriptor: PublicDatasetDescriptor, revision: strin
     defaults: {
       timeoutSec: 1800,
       image: DEFAULT_DIGEST,
-      budget: { maxCostUsd: 2, maxToolCalls: 120 },
+      budget: { ...SWEBENCH_TASK_BUDGET },
     },
     executableFloor: 1,
     executableFloorReason: 'SWE-bench tasks use checker.kind external (harness grading only)',
@@ -458,7 +506,7 @@ function buildTaskManifest(
       timeoutSec: 1800,
     },
     checker: { kind: 'external' as const },
-    budget: { maxCostUsd: 2, maxToolCalls: 120 },
+    budget: { ...SWEBENCH_TASK_BUDGET },
     source: { kind: 'public' as const },
   };
   const parsed = EvalTaskSchema.safeParse(candidate);

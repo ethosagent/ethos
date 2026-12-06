@@ -282,6 +282,38 @@ describe('swebenchBatchGrader', () => {
     expect(c.listed).toEqual([RUN_ID, `${RUN_ID}-2`]);
   });
 
+  it('tries every sibling when an rm fails, and reports the failures once', async () => {
+    const names = ['a', 'b', 'c'].map((p) => `sweb.eval.${p}__${p}-1.${RUN_ID}`);
+    const attempted: string[] = [];
+    const errors: unknown[] = [];
+    await swebenchBatchGrader({
+      sandbox: fakeSandbox(reportFor).sandbox,
+      containers: {
+        listContainerNames: async () => ({ exitCode: 0, stdout: names.join('\n'), stderr: '' }),
+        removeContainer: async (name: string) => {
+          attempted.push(name);
+          if (name === names[0]) return { exitCode: 1, stdout: '', stderr: 'busy' };
+          if (name === names[1]) throw new Error('docker gone');
+          return { exitCode: 0, stdout: '', stderr: '' };
+        },
+      },
+      storage: new FsStorage(),
+      runDir,
+      runId: RUN_ID,
+      model: MODEL,
+      graderWorkers: 4,
+      harnessImage: HARNESS,
+      harnessDatasetPath: datasetPath,
+      onError: (e) => errors.push(e),
+    }).grade([item('proj__proj-1', 'a1', 'P1')], new AbortController().signal);
+    expect(attempted).toEqual(names);
+    expect(errors).toHaveLength(1);
+    const message = errors[0] instanceof Error ? errors[0].message : '';
+    expect(message).toContain(`${names[0]} exited 1`);
+    expect(message).toContain(`${names[1]}: docker gone`);
+    expect(message).not.toContain(names[2] as string);
+  });
+
   it('gives a re-grade its own harness run id and report path', async () => {
     const f = fakeSandbox(reportFor);
     const g = grader(f.sandbox);

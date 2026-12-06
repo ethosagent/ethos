@@ -25,6 +25,7 @@ exports[`eval-harness barrel surface > matches the sorted export-name snapshot 1
   "SWEBENCH_INSTANCE_IMAGE_TAG",
   "SWEBENCH_NO_RESULTS_DETAIL",
   "SWEBENCH_RUN_EVALUATION_LOG_DIR",
+  "SWEBENCH_TASK_BUDGET",
   "SWEBENCH_VERIFIED",
   "SWEBENCH_VERIFIED_DATASET",
   "SuiteManifestSchema",

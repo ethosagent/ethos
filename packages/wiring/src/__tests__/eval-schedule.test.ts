@@ -1,5 +1,5 @@
 import type { EthosConfig } from '@ethosagent/config';
-import { nightlySeed } from '@ethosagent/eval-harness';
+import { nightlySeed, SWEBENCH_TASK_BUDGET, sampleSize } from '@ethosagent/eval-harness';
 import { EthosError } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -83,11 +83,23 @@ describe('publicMonthlySpec (plan 02b D11)', () => {
       split: 'all',
       attempts: 1,
       sample: { perPersonality: 50, seed: 'swebench-verified-monthly-v1' },
-      budgetUsd: 60,
+      budgetUsd: 100,
       concurrency: 4,
       trigger: 'monthly',
     });
     expect(PUBLIC_MONTHLY_SEED).toBe('swebench-verified-monthly-v1');
+  });
+
+  it('the default config samples 50: min(sample, floor(budgetUsd / per-task cap $2))', () => {
+    const spec = publicMonthlySpec(makeConfig());
+    expect(SWEBENCH_TASK_BUDGET.maxCostUsd).toBe(2);
+    expect(
+      sampleSize({
+        samplePerPersonality: spec.sample?.perPersonality ?? 0,
+        budgetUsdLeft: spec.budgetUsd,
+        perTaskBudgetCapUsd: SWEBENCH_TASK_BUDGET.maxCostUsd * spec.attempts,
+      }),
+    ).toBe(50);
   });
 
   it('draws the same seed whatever the date, so months are comparable', () => {

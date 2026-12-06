@@ -94,7 +94,7 @@ describe('evalSuite config', () => {
         swebenchVerified: {
           enabled: false,
           cron: '0 4 1 * *',
-          budgetUsd: 60,
+          budgetUsd: 100,
           registry: '',
           graderWorkers: 4,
           allowDockerSocket: false,

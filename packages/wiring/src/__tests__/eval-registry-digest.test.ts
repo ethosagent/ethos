@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { type FetchLike, parseImageRef, resolveImageDigest } from '../eval-registry-digest';
+import {
+  type FetchLike,
+  parseImageRef,
+  REGISTRY_TIMEOUT_MS,
+  resolveImageDigest,
+} from '../eval-registry-digest';
 
 const DIGEST = `sha256:${'c'.repeat(64)}`;
 
@@ -131,5 +136,21 @@ describe('resolveImageDigest', () => {
       () => new Response(null, { status: 401, headers: { 'www-authenticate': 'Basic realm="r"' } }),
     );
     await expect(resolveImageDigest(basic.fetch, 'swebench/x:latest')).rejects.toThrow(/401/);
+  });
+});
+
+describe('resolveImageDigest timeout', () => {
+  it('defaults each registry request to a 30 s timeout', () => {
+    expect(REGISTRY_TIMEOUT_MS).toBe(30_000);
+  });
+
+  it('gives up on a registry that never answers', async () => {
+    const hang: FetchLike = (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      });
+    await expect(resolveImageDigest(hang, 'acme/x:v1', 20)).rejects.toThrow(
+      /cannot resolve a digest for acme\/x:v1: .*timed out after 20 ms/,
+    );
   });
 });

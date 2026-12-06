@@ -10,6 +10,9 @@ import { z } from 'zod';
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 const DOCKER_HUB_HOST = 'registry-1.docker.io';
+
+/** Each registry request (HEAD or token) gives up after this; pinned by `eval-registry-digest.test.ts`. */
+export const REGISTRY_TIMEOUT_MS = 30_000;
 const MANIFEST_ACCEPT = [
   'application/vnd.oci.image.index.v1+json',
   'application/vnd.docker.distribution.manifest.list.v2+json',
@@ -76,12 +79,31 @@ function parseChallenge(header: string | null): z.infer<typeof Challenge> | null
   return parsed.success ? parsed.data : null;
 }
 
-/** `name@sha256:…` of the manifest (or index) `ref` points at. */
-export async function resolveImageDigest(fetch: FetchLike, ref: string): Promise<string> {
+/** `name@sha256:…` of the manifest (or index) `ref` points at; each request times out after `timeoutMs`. */
+export async function resolveImageDigest(
+  fetch: FetchLike,
+  ref: string,
+  timeoutMs: number = REGISTRY_TIMEOUT_MS,
+): Promise<string> {
   const { host, repo, name, tag } = parseImageRef(ref);
   const url = `https://${host}/v2/${repo}/manifests/${tag}`;
+  const timed = async (target: string, init: RequestInit = {}): Promise<Response> => {
+    try {
+      return await fetch(target, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    } catch (err) {
+      const timedOut = err instanceof Error && err.name === 'TimeoutError';
+      throw lookupError(
+        ref,
+        timedOut
+          ? `request timed out after ${timeoutMs} ms`
+          : err instanceof Error
+            ? err.message
+            : String(err),
+      );
+    }
+  };
   const head = (auth?: string) =>
-    fetch(url, {
+    timed(url, {
       method: 'HEAD',
       headers: { Accept: MANIFEST_ACCEPT, ...(auth !== undefined ? { Authorization: auth } : {}) },
     });
@@ -94,7 +116,7 @@ export async function resolveImageDigest(fetch: FetchLike, ref: string): Promise
     const tokenUrl = new URL(challenge.realm);
     if (challenge.service !== undefined) tokenUrl.searchParams.set('service', challenge.service);
     tokenUrl.searchParams.set('scope', challenge.scope ?? `repository:${repo}:pull`);
-    const tokenRes = await fetch(tokenUrl.toString());
+    const tokenRes = await timed(tokenUrl.toString());
     if (!tokenRes.ok) throw lookupError(ref, `token endpoint answered ${tokenRes.status}`);
     const token = TokenResponse.safeParse(await tokenRes.json().catch(() => null));
     if (!token.success) throw lookupError(ref, 'token endpoint returned no token');

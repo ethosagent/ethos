@@ -100,7 +100,7 @@ export interface EvolutionConfig {
  *   evalSuite.weekly.budgetUsd: 40
  *   evalSuite.public.swebenchVerified.enabled: false
  *   evalSuite.public.swebenchVerified.cron: 0 4 1 * *
- *   evalSuite.public.swebenchVerified.budgetUsd: 60
+ *   evalSuite.public.swebenchVerified.budgetUsd: 100              (effective sample = min(sample, floor(budgetUsd / 2)))
  *   evalSuite.public.swebenchVerified.registry: ""
  *   evalSuite.public.swebenchVerified.graderWorkers: 4
  *   evalSuite.public.swebenchVerified.allowDockerSocket: false   (true = grading may mount the Docker socket)

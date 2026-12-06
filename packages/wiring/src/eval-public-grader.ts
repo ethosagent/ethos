@@ -140,7 +140,11 @@ export function swebenchBatchGrader(input: SwebenchBatchGraderInput): BatchGrade
     );
   };
 
-  /** Remove the wave's sibling containers, whatever the harness did; failures are reported. */
+  /**
+   * Remove the wave's sibling containers, whatever the harness did. Best effort: every
+   * sibling is tried, and the failures are reported once (`eval-public-grader.test.ts`,
+   * 'tries every sibling when an rm fails').
+   */
   const sweepSiblings = async (harnessRunId: string): Promise<void> => {
     try {
       const listed = await input.containers.listContainerNames(harnessRunId);
@@ -148,10 +152,16 @@ export function swebenchBatchGrader(input: SwebenchBatchGraderInput): BatchGrade
         throw new Error(`docker ps exited ${listed.exitCode}: ${listed.stderr.trim()}`);
       }
       const names = listed.stdout.split('\n').map((n) => n.trim());
+      const failures: string[] = [];
       for (const name of names.filter((n) => isSiblingOf(n, harnessRunId))) {
-        const rm = await input.containers.removeContainer(name);
-        if (rm.exitCode !== 0) throw new Error(`docker rm -f ${name} exited ${rm.exitCode}`);
+        try {
+          const rm = await input.containers.removeContainer(name);
+          if (rm.exitCode !== 0) failures.push(`${name} exited ${rm.exitCode}`);
+        } catch (err) {
+          failures.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
+      if (failures.length > 0) throw new Error(`docker rm -f failed: ${failures.join('; ')}`);
     } catch (err) {
       input.onError?.(err);
     }

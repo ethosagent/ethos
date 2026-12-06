@@ -4,6 +4,7 @@ import type { ExecResult, RunOptions } from '@ethosagent/sandbox-docker';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import { describe, expect, it } from 'vitest';
 import {
+  HF_DOWNLOAD_TIMEOUT_MS,
   type ImportPublicSuiteOptions,
   importPublicSuite,
   SWEBENCH_HARNESS_IMAGE,
@@ -210,6 +211,29 @@ describe('importPublicSuite', () => {
     );
     expect(await h.storage.exists(CACHE)).toBe(false);
     expect(h.sandboxCalls).toHaveLength(0);
+  });
+
+  it('times out a dataset download that never answers, writing nothing', async () => {
+    const h = harness([row(1)]);
+    let signalled = false;
+    const opts: ImportPublicSuiteOptions = {
+      ...h.opts,
+      downloadTimeoutMs: 20,
+      fetch: (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          signalled = init?.signal instanceof AbortSignal;
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        }),
+    };
+    await expect(importPublicSuite(config(), 'swebench-verified', opts)).rejects.toThrow(
+      /timed out after 20 ms/,
+    );
+    expect(signalled).toBe(true);
+    expect(await h.storage.exists(CACHE)).toBe(false);
+  });
+
+  it('defaults the dataset download timeout to 10 minutes', () => {
+    expect(HF_DOWNLOAD_TIMEOUT_MS).toBe(10 * 60_000);
   });
 
   it('keeps the first N rows with --limit and resolves only their digests', async () => {

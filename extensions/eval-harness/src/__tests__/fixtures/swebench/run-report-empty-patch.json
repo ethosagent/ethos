@@ -1,0 +1,20 @@
+{
+  "schema_version": 2,
+  "total_instances": 500,
+  "submitted_instances": 3,
+  "completed_instances": 2,
+  "resolved_instances": 1,
+  "unresolved_instances": 1,
+  "error_instances": 0,
+  "infra_failure_instances": 0,
+  "ambiguous_failure_instances": 0,
+  "empty_patch_instances": 1,
+  "resolved_ids": ["sympy__sympy-20590"],
+  "unresolved_ids": ["django__django-11299"],
+  "error_ids": [],
+  "infra_failure_ids": [],
+  "completed_ids": ["sympy__sympy-20590", "django__django-11299"],
+  "incomplete_ids": [],
+  "empty_patch_ids": ["astropy__astropy-12907"],
+  "failure_reasons": {}
+}
