@@ -98,11 +98,10 @@ const unwired = (name: string) => async (): Promise<never> => {
  * - Lifecycle: ONE disposer is registered at compose time, before anything can be built. It marks the
  *   runtime disposed, waits for every in-flight tick and write, then closes the store; every entry
  *   point refuses afterwards ("dispose refuses new work ...").
- * - The constitution is read from disk on every tick, never cached ("reads the constitution fresh").
- * - A tick and every other write hold `missions.write.lock` (`mission-write-lock.ts`); a contended
+ * - The constitution is read on every tick, never cached ("reads the constitution fresh"). A tick and every other write hold `missions.write.lock` (`mission-write-lock.ts`); a contended
  *   tick returns `locked` with the holder pid and is logged ("two runners on one db ...", "a busy lock
- *   names the holder"). Limitation: advisory, one machine.
- * - `onError` goes to `log.warn` ("binds onError to the logger").
+ *   names the holder"). Limitation: advisory, one machine. The tick drains due wakes under that lock
+ *   (`wake.claimDue`) and runs their turns after it. `onError` goes to `log.warn` ("binds onError to the logger").
  * - Initiative links follow the charter: `save` reconciles after the charter commits and a passing
  *   `revalidate` (which the tick runs for each ACTIVE mission) reconciles again. A paused mission
  *   keeps the links it had and is reconciled by the first `revalidate` after it resumes. Linking is
@@ -111,11 +110,11 @@ const unwired = (name: string) => async (): Promise<never> => {
  *   owner passes `confirmLinkElsewhere`; a holder that is stopped, ended or missing counts as
  *   unlinked. A stopped or ended mission releases every link inside its locked `transition`, one
  *   `fyi` each. Limitation: a crash between the machine's commit and that release leaves the links
- *   until the initiative is next claimed (the check above treats them as free); an initiative that
- *   is not in the ledger is skipped (`initiative_unknown`) and linked on a later reconcile once it
- *   exists. An initiative of another personality than the mission's is refused
- *   (`initiative_wrong_personality`, `reconcile`) and an existing such link feeds Think nothing
- *   (`ownLinkedInitiatives`). `setMissionLink` is called from this file only (`compose-missions-links.test.ts`, "N6").
+ *   until the initiative is next claimed (the check above treats them as free); an initiative not in
+ *   the ledger is skipped (`initiative_unknown`) and linked on a later reconcile. Another
+ *   personality's initiative is refused (`initiative_wrong_personality`, `reconcile`) and an existing
+ *   such link feeds Think nothing (`ownLinkedInitiatives`). `setMissionLink` is called from this file
+ *   only (`compose-missions-links.test.ts`, "N6").
  */
 export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   const { storage, dataDir, log, initiatives } = deps;
@@ -401,7 +400,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     }
   };
 
-  /** The circuit breaker's tick pass (Task 3.3), built once here; it reads `build()` lazily. */
+  /** The circuit breaker's tick pass (Task 3.3), built once; reads `build()` lazily. */
   const breakerPass = createBreakerPass({
     built: build,
     constitution: readConstitution,
@@ -544,13 +543,12 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
    * runner has its coding agent. A mission with no readable charter is left to the revalidation that
    * follows activation. Enforcer of "L1 with a local posture is refused at transition"; pinned by
    * `compose-missions-posture.test.ts`.
-   * Limitation: this runs only on a move TO `active` (activate, resume). A level raise on an already
-   * active mission, a charter save, and a kill-switch resume do not pass through it; they are covered
-   * by the tick (`MissionRunner.#actingRefusal`: 'the tick pauses an active mission whose posture
-   * turned local', `mission-posture.test.ts`; 'save refuses an unregistered runner; activation and
-   * the tick re-check it', `compose-missions-posture.test.ts`) and by the per-call guard
-   * (`MissionActGuard.check`, `mission-act-guard.test.ts`), so the gap is a tick of delay, not an
-   * unchecked act.
+   * Limitation: this runs only on a move TO `active` (activate, resume). A level raise on an active
+   * mission, a charter save and a kill-switch resume do not pass through it; the tick covers them
+   * (`MissionRunner.#actingRefusal`: 'the tick pauses an active mission whose posture turned local',
+   * `mission-posture.test.ts`; 'save refuses an unregistered runner; activation and the tick
+   * re-check it', `compose-missions-posture.test.ts`) and so does the per-call guard
+   * (`MissionActGuard.check`, `mission-act-guard.test.ts`): a tick of delay, not an unchecked act.
    */
   async function assertMayAct(missionId: string): Promise<void> {
     const b = build();
@@ -582,6 +580,9 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     guarded,
     withLock: withWriteLock,
     estimateUsd: () => DEFAULT_ESTIMATE_USD,
+    turn: deps.wakeTurn,
+    signal: disposeController.signal,
+    warn: (m) => log.warn(m),
   });
   const runtime: MissionsRuntime = {
     tick: () =>
@@ -598,14 +599,15 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         let result: TickResult;
         let runner: MissionRunner;
         let sendBreakerCards: BreakerSends;
+        let runWakes: () => Promise<void>;
         try {
           if (disposed) return { skipped: 'disposed' };
           runner = build().runner;
           // Phase 1, under the lock: decide, collect facts, write the report rows.
           result = await runner.tick({ deferReports: true });
-          // Task 3.3: trip the circuit breaker for failures that settled since the last tick; its
-          // cards are queued here and sent below, after the lock.
+          // Task 3.3: trip the breaker for failures settled since the last tick; cards go out below.
           sendBreakerCards = await breakerPass();
+          runWakes = await wake.claimDue(); // claims under the lock; the turns run below
           // A mission the tick ended (`stop.ends_on`) holds no initiative, like any ended mission.
           for (const m of result.missions) {
             if (m.outcome === 'ended') await reconcileQuietly(m.id, []);
@@ -615,6 +617,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         }
         // Phases 2 and 3, lock released: the LLM turns and sends; each store write re-takes the lock.
         await sendBreakerCards();
+        await runWakes();
         await runner.flushReports({ signal: disposeController.signal, lock: reportLock });
         return { result };
       }),

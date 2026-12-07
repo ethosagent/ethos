@@ -31,6 +31,9 @@ afterEach(() => {
   server = undefined;
 });
 
+const eventRefOf = (r: MissionWakeRequest | undefined) =>
+  r?.source === 'event' ? r.eventRef : undefined;
+
 async function rig(
   over: {
     result?: MissionWakeEnqueueResult;
@@ -130,15 +133,15 @@ describe('webhook mission route', () => {
     await call({ 'x-github-delivery': 'd-1' });
     await call({ 'x-github-delivery': 'd-2' });
     expect(enqueued).toHaveLength(2);
-    expect(enqueued[0]?.eventRef).toMatch(/^sha256:[0-9a-f]{64}$/);
-    expect(enqueued[1]?.eventRef).toBe(enqueued[0]?.eventRef);
+    expect(eventRefOf(enqueued[0])).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(eventRefOf(enqueued[1])).toBe(eventRefOf(enqueued[0]));
   });
 
   it('the delivery header is not covered by the signature, so it never reaches the dedupe key', async () => {
     const { call, enqueued } = await rig();
     await call({ 'x-github-delivery': '' });
     await call({ 'x-github-delivery': 'anything' });
-    expect(enqueued[1]?.eventRef).toBe(enqueued[0]?.eventRef);
+    expect(eventRefOf(enqueued[1])).toBe(eventRefOf(enqueued[0]));
   });
 
   it('an event outside the hook list is filtered; an unclassifiable one is refused; neither enqueues', async () => {

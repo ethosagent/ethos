@@ -13,6 +13,7 @@ import type {
   MissionWakeTrigger,
 } from '@ethosagent/types';
 import type { ActParts } from './compose-missions-act';
+import { createWakeDrain, type WakeTurnPort } from './compose-missions-wake-drain';
 
 /**
  * The charter's `triggers` as the flat list `WakeQueue.enqueue` checks an event against: a `github`
@@ -55,6 +56,13 @@ export interface WakeRuntime {
   enqueue(req: MissionWakeRequest, actor: MissionActor): Promise<MissionWakeEnqueueResult | null>;
   /** The wake-ups a mission has seen, newest first (reads only; empty while missions are off). */
   recent(missionId: string): Promise<WakeSummary[]>;
+  /**
+   * The drain's claim half (`createWakeDrain`): claims the due wakes of every active mission and
+   * returns the function that runs their turns. The CALLER holds the write lock (the mission tick,
+   * compose-missions.ts) for the claim and calls the returned function after releasing it. Claims
+   * nothing, and returns a no-op, when no turn port is wired.
+   */
+  claimDue(): Promise<() => Promise<void>>;
 }
 
 export interface WakeRuntimeDeps {
@@ -68,6 +76,11 @@ export interface WakeRuntimeDeps {
   guarded<T>(fn: () => Promise<T>): Promise<T>;
   withLock<T>(fn: () => Promise<T>): Promise<{ held: true; value: T } | { held: false }>;
   estimateUsd: (missionId: string) => number;
+  /** Runs a woken turn (`createMissionWakeTurn`); absent, `claimDue` claims nothing. */
+  turn?: WakeTurnPort | undefined;
+  /** Aborts on runtime disposal. */
+  signal: AbortSignal;
+  warn(message: string): void;
 }
 
 export function createWakeRuntime(d: WakeRuntimeDeps): WakeRuntime {
@@ -105,5 +118,15 @@ export function createWakeRuntime(d: WakeRuntimeDeps): WakeRuntime {
         if (await d.inert()) return [];
         return (await queue().recent(missionId)).slice(0, 20);
       }),
+    claimDue: async () => {
+      if (d.turn === undefined) return async () => {};
+      return createWakeDrain({
+        view: () => d.built().view,
+        queue,
+        turn: d.turn,
+        signal: d.signal,
+        warn: d.warn,
+      }).claimDue();
+    },
   };
 }

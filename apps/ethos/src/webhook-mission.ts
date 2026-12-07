@@ -33,11 +33,13 @@ export interface MissionRoute {
   rejected?: 'unclassifiable_event';
 }
 
-const REFUSAL_STATUS = {
+// Keyed by string: the queue's refusal codes also include the self-wake ones, which a webhook
+// never gets; those answer 422.
+const REFUSAL_STATUS: Readonly<Record<string, number>> = {
   mission_not_found: 404,
   mission_not_active: 409,
   event_not_in_charter: 403,
-} as const;
+};
 
 export const DEFAULT_EVENT_HEADER = 'x-event-type';
 export const DEFAULT_EVENT_FIELD = 'event';
@@ -99,6 +101,6 @@ export async function routeMissionWebhook(
     .catch(() => null);
   // The write lock stayed busy or the queue threw: the sender may retry (the same body dedupes).
   if (r === null) return { status: 503, body: { error: 'missions_busy' } };
-  if (!r.ok) return { status: REFUSAL_STATUS[r.code], body: { error: r.code } };
+  if (!r.ok) return { status: REFUSAL_STATUS[r.code] ?? 422, body: { error: r.code } };
   return { status: 202, body: { queued: true, wakeupId: r.wakeupId, duplicate: r.duplicate } };
 }

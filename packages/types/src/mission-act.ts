@@ -97,6 +97,9 @@ export type MissionWakeEnqueueResult =
         | 'scheduling_not_enabled'
         | 'max_pending'
         | 'past_ends_on'
+        | 'bad_at'
+        | 'at_in_past'
+        | 'at_too_far'
         | 'budget_refused';
     };
 

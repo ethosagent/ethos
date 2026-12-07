@@ -19,10 +19,25 @@ import { refuseIfTainted } from './taint';
  *   packages/core/src/agent-loop/stages/per-call-enforcement.ts, pinned by
  *   packages/core/src/__tests__/downgrade-derived-runs.test.ts, "refuses mission_schedule ...");
  *   this tool also calls `refuseIfTainted` (pinned by "refuses in a tainted run").
- * Limitations: the hold counts against the day it was made, not the day the wake fires, and lives
- * until one hour past `at`; a wake whose hold has expired by then is claimed with a fresh
- * reservation, which can be refused (`WakeQueue.claim` records `refused`).
+ * - `at` is a full ISO instant, at most 7 days ahead, and the reason loses control and format
+ *   characters: checked here first and again by the queue, which is the boundary
+ *   (`WakeQueue.#enqueueSelf`, `cleanReason`; pinned by mission-self-wake-bounds.test.ts).
+ * Limitations: the hold is made at booking, so its spend counts against the day it was BOOKED, not
+ * the day the wake fires (a week of bookings can sit on one day's cap), and it lives until one hour
+ * past `at`. A claim never trusts a hold that has expired or been released: it reserves afresh,
+ * which can be refused (`WakeQueue.claim` records `refused`; mission-self-wake-bounds.test.ts,
+ * "an expired hold is not reused").
  */
+
+/**
+ * The furthest `at` may be. A copy of `MAX_SELF_WAKE_AHEAD_MS` in the mission-runner's wake queue
+ * (this package does not import it); the queue enforces its own copy.
+ */
+const MAX_SELF_WAKE_AHEAD_MS = 7 * 24 * 60 * 60 * 1000;
+/** A full ISO 8601 date-time with seconds and an offset or `Z`. */
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+/** Control, format (bidi marks, zero-width), line and paragraph separator characters. */
+const UNSAFE_REASON_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
 
 export interface MissionSchedulePort {
   /**
@@ -70,15 +85,22 @@ export function createMissionScheduleTool(
       const tainted = refuseIfTainted();
       if (tainted !== null) return tainted;
       const { at, reason } = args;
-      const when = typeof at === 'string' ? new Date(at) : null;
+      const when = typeof at === 'string' && ISO_INSTANT.test(at) ? new Date(at) : null;
       if (when === null || Number.isNaN(when.getTime())) {
-        return inputInvalid('at is not a valid date and time', 'at');
+        return inputInvalid(
+          'at must be a full ISO 8601 date and time with an offset or Z, like 2027-01-12T09:00:00Z',
+          'at',
+        );
       }
-      if (typeof reason !== 'string' || reason.trim() === '' || reason.length > 500) {
+      const clean =
+        typeof reason === 'string' ? reason.replace(UNSAFE_REASON_CHARS, ' ').trim() : '';
+      if (clean === '' || (reason as string).length > 500) {
         return inputInvalid('reason must be 1 to 500 characters', 'reason');
       }
-      if (when.getTime() <= (deps.now ?? Date.now)()) {
-        return inputInvalid('at must be in the future', 'at');
+      const now = (deps.now ?? Date.now)();
+      if (when.getTime() <= now) return inputInvalid('at must be in the future', 'at');
+      if (when.getTime() > now + MAX_SELF_WAKE_AHEAD_MS) {
+        return inputInvalid('at must be within 7 days from now', 'at');
       }
       const mission = await deps.resolveMission(ctx);
       if (mission === null) return refuse('no_mission');
@@ -87,7 +109,7 @@ export function createMissionScheduleTool(
         missionId: mission.missionId,
         actor: missionActor(mission.missionId),
         at: iso,
-        reason: reason.trim(),
+        reason: clean,
       });
       if (!queued.ok) return refuse(queued.code);
       return { ok: true, value: `Scheduled a wake for ${iso}.`, structured: { at: iso } };

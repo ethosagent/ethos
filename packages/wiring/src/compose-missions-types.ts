@@ -35,6 +35,7 @@ import type {
 } from '@ethosagent/types';
 import type { MissionActRuntime } from './compose-missions-act';
 import type { SendQuestionCard, UndoneAction } from './compose-missions-questions';
+import type { WakeTurnPort } from './compose-missions-wake-drain';
 import type { DisposerStack } from './disposer-stack';
 import type { LazyInitiativeStore } from './initiatives';
 
@@ -92,6 +93,12 @@ export interface ComposeMissionsDeps {
    * API): the goal is only created, and whichever host owns a runner starts it.
    */
   startGoal?: (goalId: string) => Promise<void>;
+  /**
+   * Runs a woken mission turn (`createMissionWakeTurn`), bound by the loop host. The tick drains the
+   * wake queue only with it (`createWakeDrain`); absent (the CLI, the web API), wakes stay queued
+   * for the host that has a loop.
+   */
+  wakeTurn?: WakeTurnPort;
   /**
    * Tell: the report turn (`createMissionReportTurn`). Absent means no reports are composed. The
    * send is bound later, with `MissionsRuntime.setNotify`: until then a mission whose

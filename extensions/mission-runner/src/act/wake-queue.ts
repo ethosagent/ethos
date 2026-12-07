@@ -16,6 +16,28 @@ import type { MissionBudget } from './budget';
 /** How long a claim's budget hold lives (a self wake's hold lives this long past its `at`). */
 const WAKE_HOLD_TTL_MS = 60 * 60 * 1000;
 
+/**
+ * How far ahead a self wake's `at` may be. Its budget hold lives until `at` plus an hour, so the
+ * horizon bounds how long a hold is parked. Enforced by `WakeQueue.#enqueueSelf`
+ * (`mission-self-wake-bounds.test.ts`, "refuses an `at` more than 7 days ahead") and, first, by
+ * `mission_schedule` (its own copy of this number, extensions/tools-missions/src/schedule.ts).
+ */
+export const MAX_SELF_WAKE_AHEAD_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A full ISO 8601 date-time with seconds and an offset or `Z`. */
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** Control, format (bidi marks, zero-width), line and paragraph separators: runs become one space. */
+const UNSAFE_REASON_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
+
+/** A wake reason as the queue stores it: one line, no control or format characters. */
+export function cleanReason(reason: string): string {
+  return reason.replace(UNSAFE_REASON_CHARS, ' ').trim();
+}
+
+/** How many `wake:<id>:<n>` holds a claim tries before it gives up (each expired one burns an id). */
+const MAX_HOLD_TRIES = 20;
+
 /** The charter's self-scheduling limits, as the queue needs them. */
 export interface SelfScheduleLimits {
   /** `self_schedule.max_pending`. */
@@ -140,7 +162,11 @@ function listedIn(listed: MissionWakeTrigger[], t: MissionWakeTrigger): boolean 
  *   propagates (same file, "an error that is not a duplicate hold ...").
  * - A `self` wake (`mission_schedule`) is held to the charter at enqueue and reserves its budget
  *   then, as `wake:<id>`; `claim` reserves under the same id, hits the duplicate-hold path and
- *   settles that hold, so a claimed self wake holds one reservation. `pending` and `claim` leave a
+ *   settles that hold, so a claimed self wake holds one reservation, but only a hold that is still
+ *   `held` and unexpired: a dead one is skipped and `claim` reserves under `wake:<id>:<n>`, which can
+ *   be refused (`mission-self-wake-bounds.test.ts`, "an expired hold is not reused"). `at` is a full
+ *   ISO instant, in the future, at most `MAX_SELF_WAKE_AHEAD_MS` ahead, and a reason is stored
+ *   without control or format characters (same file). `pending` and `claim` leave a
  *   wake before its `at` alone (`mission-self-wake.test.ts`). The count check, the hold and the
  *   event need the caller's write lock to be race free (`compose-missions-self-wake.test.ts`).
  * Limitations: the reservation and the `fired` event are two transactions; two live handles
@@ -189,7 +215,7 @@ export class WakeQueue implements MissionWakePort {
       state: 'pending',
       wakeupId,
       source: req.source,
-      reason: req.reason,
+      reason: cleanReason(req.reason),
       eventRef,
       ...('at' in req && req.at !== undefined ? { notBefore: req.at } : {}),
     };
@@ -211,7 +237,13 @@ export class WakeQueue implements MissionWakePort {
   ): Promise<MissionWakeEnqueueResult> {
     const limits = (await this.#d.selfSchedule?.(req.missionId)) ?? null;
     if (limits === null) return { ok: false, code: 'scheduling_not_enabled' };
+    if (!ISO_INSTANT.test(req.at) || Number.isNaN(Date.parse(req.at))) {
+      return { ok: false, code: 'bad_at' };
+    }
     const at = new Date(req.at);
+    const now = (this.#d.now ?? Date.now)();
+    if (at.getTime() <= now) return { ok: false, code: 'at_in_past' };
+    if (at.getTime() > now + MAX_SELF_WAKE_AHEAD_MS) return { ok: false, code: 'at_too_far' };
     const day = localDay(at, limits.timezone ?? hostTimeZone());
     if (day > limits.endsOn) return { ok: false, code: 'past_ends_on' };
     const waiting = (await this.pending(req.missionId, { includeNotDue: true })).filter(
@@ -219,7 +251,6 @@ export class WakeQueue implements MissionWakePort {
     ).length;
     if (waiting >= limits.maxPending) return { ok: false, code: 'max_pending' };
     const holdId = `wake:${w.wakeupId}`;
-    const now = (this.#d.now ?? Date.now)();
     const reserved = await this.#d.budget.reserve({
       id: holdId,
       missionId: req.missionId,
@@ -305,37 +336,79 @@ export class WakeQueue implements MissionWakePort {
       });
       return { ok: true, wakeupId, reservationId, reason: base.reason };
     };
-    let reserved: Awaited<ReturnType<MissionBudget['reserve']>>;
-    try {
-      reserved = await this.#d.budget.reserve({
-        id: holdId,
-        missionId,
-        actor,
-        usd: this.#d.estimateUsd(missionId),
-        ttlMs: WAKE_HOLD_TTL_MS,
-      });
-    } catch (err) {
-      if (!isDuplicateHold(err)) throw err;
-      // The hold exists but this wake has no fired/refused event: an earlier claim reserved and
-      // died before it recorded `fired`. Record it now, once; the event re-read keeps a claim that
-      // lost a race to a live handle from firing twice.
-      const hold = this.#d.store.getReservation(holdId);
-      const settledNow = this.#wakes(missionId).some(
-        (x) => x.w.wakeupId === wakeupId && x.w.state !== 'pending',
-      );
-      if (hold === null || settledNow) return { ok: false, code: 'already_settled' };
-      return fired(hold.id);
-    }
-    if (!reserved.ok) {
+    const refused = (refusal: string): WakeClaimResult => {
       this.#d.audit.append({
         missionId,
         kind: 'wakeup',
         actor,
         parentId: first.eventId,
-        payload: { ...base, state: 'refused', refusal: reserved.code },
+        payload: { ...base, state: 'refused', refusal },
       });
-      return { ok: false, code: 'refused', refusal: reserved.code };
+      return { ok: false, code: 'refused', refusal };
+    };
+    // `wake:<id>` first, then `wake:<id>:1`, `:2` ...: a hold row is never replaced, so a hold that
+    // expired or was released leaves its id burned and the claim reserves under the next one.
+    for (let n = 0; n < MAX_HOLD_TRIES; n++) {
+      const id = n === 0 ? holdId : `${holdId}:${n}`;
+      let reserved: Awaited<ReturnType<MissionBudget['reserve']>>;
+      try {
+        reserved = await this.#d.budget.reserve({
+          id,
+          missionId,
+          actor,
+          usd: this.#d.estimateUsd(missionId),
+          ttlMs: WAKE_HOLD_TTL_MS,
+        });
+      } catch (err) {
+        if (!isDuplicateHold(err)) throw err;
+        // The hold exists. A live one (held, not expired) means an earlier claim, or the self wake's
+        // own booking, reserved it: record `fired` against it once; the event re-read keeps a claim
+        // that lost a race to a live handle from firing twice. A dead one (expired, released, spent)
+        // proves nothing, so the loop reserves afresh under the next id.
+        if (
+          this.#wakes(missionId).some((x) => x.w.wakeupId === wakeupId && x.w.state !== 'pending')
+        )
+          return { ok: false, code: 'already_settled' };
+        const hold = this.#d.store.getReservation(id);
+        if (hold?.state === 'held' && Date.parse(hold.expiresAt) > (this.#d.now ?? Date.now)()) {
+          return fired(hold.id);
+        }
+        continue;
+      }
+      return reserved.ok ? fired(reserved.reservation.id) : refused(reserved.code);
     }
-    return fired(reserved.reservation.id);
+    return refused('hold_unavailable');
+  }
+
+  /**
+   * Records a due wake `refused` with `code` and frees a self wake's booking hold (`wake:<id>`), for a
+   * caller whose own re-check failed after `pending` and before `claim` (the drain,
+   * packages/wiring/src/compose-missions-wake-drain.ts). Null when the wake is not pending.
+   */
+  refuse(
+    missionId: string,
+    wakeupId: string,
+    code: string,
+    actor: MissionActor = 'system',
+  ): WakeClaimResult | null {
+    const mine = this.#wakes(missionId).filter((x) => x.w.wakeupId === wakeupId);
+    const first = mine.find((x) => x.w.state === 'pending');
+    if (!first || mine.some((x) => x.w.state !== 'pending')) return null;
+    this.#d.audit.append({
+      missionId,
+      kind: 'wakeup',
+      actor,
+      parentId: first.eventId,
+      payload: {
+        wakeupId,
+        source: first.w.source,
+        reason: first.w.reason,
+        eventRef: first.w.eventRef,
+        state: 'refused',
+        refusal: code,
+      },
+    });
+    this.#d.budget.release(`wake:${wakeupId}`, actor);
+    return { ok: false, code: 'refused', refusal: code };
   }
 }

@@ -84,10 +84,12 @@ describe('self wake: charter limits', () => {
     const tokyo = setup({
       limits: { maxPending: 2, endsOn: '2026-12-31', timezone: 'Asia/Tokyo' },
     });
+    tokyo.setNow(Date.parse('2026-12-30T00:00:00Z')); // inside the 7-day horizon
     expect(await tokyo.queue.enqueue(self(at))).toEqual({ ok: false, code: 'past_ends_on' });
     const ny = setup({
       limits: { maxPending: 2, endsOn: '2026-12-31', timezone: 'America/New_York' },
     });
+    ny.setNow(Date.parse('2026-12-30T00:00:00Z'));
     expect(await ny.queue.enqueue(self(at))).toMatchObject({ ok: true });
   });
 

@@ -176,7 +176,10 @@ describe('git ci_failed from the bare repo post-receive hook', () => {
           getReservation: () => null,
         },
         audit: { append: () => ({}) as never },
-        budget: { reserve: async () => ({ ok: false, code: 'x', capUsd: 0, usedUsd: 0 }) as never },
+        budget: {
+          reserve: async () => ({ ok: false, code: 'x', capUsd: 0, usedUsd: 0 }) as never,
+          release: () => null,
+        },
         triggers: async () => flattenTriggers([{ git: listed }]),
         estimateUsd: () => 1,
       });

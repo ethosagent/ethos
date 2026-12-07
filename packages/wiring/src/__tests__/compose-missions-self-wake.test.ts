@@ -11,7 +11,8 @@ import { createMissionStateMachine } from '../../../../extensions/mission-runner
 import { createMissionStoreView } from '../../../../extensions/mission-runner/src/store-view';
 import { createWakeRuntime, scheduleOverWake } from '../compose-missions-wake';
 
-const AT = '2027-06-01T09:00:00.000Z';
+// The runtime's queue reads the real clock, and `at` may be at most 7 days ahead of it.
+const AT = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
 function rig(opts: { serialize: boolean; maxPending?: number; selfSchedule?: boolean }) {
   const s = ledgerSetup({ caps: ROOMY });
@@ -42,6 +43,8 @@ function rig(opts: { serialize: boolean; maxPending?: number; selfSchedule?: boo
       return { held: true, value: await run };
     },
     estimateUsd: () => 1,
+    signal: new AbortController().signal,
+    warn: () => {},
   });
   const port = scheduleOverWake(wake.enqueue);
   const call = (reason: string) =>

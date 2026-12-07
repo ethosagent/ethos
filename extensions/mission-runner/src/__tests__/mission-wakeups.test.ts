@@ -27,6 +27,8 @@ function setup(opts: { listed?: MissionWakeTrigger[]; caps?: typeof ROOMY; activ
     triggers: async (id) => (id === 'm1' ? listed : null),
     estimateUsd: () => 1,
     newId: () => `w${++n}`,
+    // The store's clock: `claim` judges a hold live by it, so a hold made at T0 is live at T0.
+    now: () => s.clock.t,
   });
   const wakeEvents = () =>
     s.store
@@ -161,6 +163,7 @@ describe('WakeQueue.claim', () => {
         reserve: async () => {
           throw new Error('invalid_caps');
         },
+        release: () => null,
       },
       triggers: async () => [CI],
       estimateUsd: () => 1,

@@ -31,6 +31,7 @@ import type { MissionActBinding } from './mission-act-binding';
 import { createMissionPosturePorts, goalOfSessionKey } from './mission-act-wiring';
 import { createMissionReportTurn } from './mission-report-turn';
 import { missionStatusOf, readMissionsSettings } from './mission-surface';
+import { createMissionWakeTurn } from './mission-wake-turn';
 import { toRoutingConfig } from './resolve-execution-posture';
 
 /** What the loop host adds to `composeMissions` for the Act path (Task 2.5c). */
@@ -117,6 +118,7 @@ export function composeLoopMissions(
       const owner = host.outbox?.ownerTarget(platform);
       return owner !== undefined && owner === chatId;
     },
+    wakeTurn: createMissionWakeTurn({ loop: host.loop }),
     reportTurn: createMissionReportTurn({
       loop: host.loop,
       registeredTools: () => host.tools.getAvailable().map((t) => t.name),

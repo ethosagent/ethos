@@ -23,11 +23,14 @@ export type EventCommandDeps = { missions: Pick<MissionsRuntime, 'enqueueWake'> 
 const invalid = (cause: string, action: string): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
 
-const REFUSALS = {
+// Keyed by string: the queue's refusal codes also include the self-wake ones, which an event
+// request never gets; those take the fallback.
+const REFUSALS: Readonly<Record<string, readonly ['NOT_FOUND' | 'INVALID_INPUT', string]>> = {
   mission_not_found: ['NOT_FOUND', 'the mission does not exist'],
   mission_not_active: ['INVALID_INPUT', 'the mission is not active'],
   event_not_in_charter: ['INVALID_INPUT', "the charter's triggers do not list this event"],
-} as const;
+};
+const REFUSAL_FALLBACK = ['INVALID_INPUT', 'the queue refused the wake'] as const;
 
 export async function runEventVerb(
   positionals: readonly string[],
@@ -58,7 +61,7 @@ export async function runEventVerb(
     });
   }
   if (!r.ok) {
-    const [code, cause] = REFUSALS[r.code];
+    const [code, cause] = REFUSALS[r.code] ?? REFUSAL_FALLBACK;
     throw new EthosError({
       code,
       cause: `${r.code}: ${cause}`,
