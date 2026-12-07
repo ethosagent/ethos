@@ -13,6 +13,7 @@ the call starts. Every tool takes injected ports; the package does not import `m
 | `mission_define` | `({ charter_yaml }) → "Draft saved: <name>..."` |
 | `mission_status` | `({ mission_id? }) → one status sentence` |
 | `mission_report` | `({ mission_id }) → "Report queued..."` |
+| `mission_schedule` | `({ at, reason }) → "Scheduled a wake for <iso>."` or `not_available` with `max_pending`, `past_ends_on`, `budget_refused`, `scheduling_not_enabled`, `busy` |
 
 ### `git_push`
 

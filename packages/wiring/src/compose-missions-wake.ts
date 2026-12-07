@@ -4,6 +4,7 @@ import {
   WakeQueue,
   type WakeSummary,
 } from '@ethosagent/mission-runner';
+import type { MissionSchedulePort } from '@ethosagent/tools-missions';
 import type {
   MissionActor,
   MissionStoreNoUpdate,
@@ -32,6 +33,21 @@ export function flattenTriggers(
     } else out.push({ kind: 'watch', url: t.watch.url });
   }
   return out;
+}
+
+/**
+ * `mission_schedule`'s port over `WakeRuntime.enqueue`: one `self` request, so the count check, the
+ * budget hold and the event all run inside the runtime's write lock (`createWakeRuntime`). A busy
+ * lock reads as `busy`. Pinned by `__tests__/compose-missions-self-wake.test.ts`.
+ */
+export function scheduleOverWake(enqueue: WakeRuntime['enqueue']): MissionSchedulePort {
+  return {
+    async schedule({ missionId, actor, at, reason }) {
+      const r = await enqueue({ missionId, source: 'self', reason, at }, actor);
+      if (r === null) return { ok: false, code: 'busy' };
+      return r.ok ? { ok: true, wakeupId: r.wakeupId } : { ok: false, code: r.code };
+    },
+  };
 }
 
 export interface WakeRuntime {
@@ -64,6 +80,15 @@ export function createWakeRuntime(d: WakeRuntimeDeps): WakeRuntime {
       triggers: async (id) => {
         const c = await b.charters.load(id);
         return c ? flattenTriggers(c.triggers ?? []) : null;
+      },
+      selfSchedule: async (id) => {
+        const c = await b.charters.load(id);
+        if (!c?.self_schedule) return null;
+        return {
+          maxPending: c.self_schedule.max_pending,
+          endsOn: c.stop.ends_on,
+          timezone: c.cadence?.timezone,
+        };
       },
       estimateUsd: d.estimateUsd,
     });

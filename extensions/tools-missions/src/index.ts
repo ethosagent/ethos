@@ -71,7 +71,6 @@ export {
 export {
   createMissionScheduleTool,
   type MissionScheduleDeps,
-  type MissionScheduleLimits,
   type MissionSchedulePort,
 } from './schedule';
 export {

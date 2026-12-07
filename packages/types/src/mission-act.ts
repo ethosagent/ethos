@@ -62,7 +62,7 @@ export type MissionWakeTrigger =
   | { kind: 'watch'; url: string };
 
 /** What an event source (watcher, webhook, post-receive hook) asks the wake-up queue for. */
-export interface MissionWakeRequest {
+export interface MissionEventWakeRequest {
   missionId: string;
   source: 'event';
   reason: string;
@@ -72,9 +72,33 @@ export interface MissionWakeRequest {
   eventRef?: string;
 }
 
+/**
+ * A mission asking to be woken again (`mission_schedule`). `at` is the not-before instant (ISO 8601);
+ * the queue refuses it past the charter's `self_schedule.max_pending` and `stop.ends_on` and when
+ * the budget hold fails (`WakeQueue.enqueue`, pinned by `mission-self-wake.test.ts`).
+ */
+export interface MissionSelfWakeRequest {
+  missionId: string;
+  source: 'self';
+  reason: string;
+  at: string;
+}
+
+export type MissionWakeRequest = MissionEventWakeRequest | MissionSelfWakeRequest;
+
 export type MissionWakeEnqueueResult =
   | { ok: true; wakeupId: string; duplicate: boolean }
-  | { ok: false; code: 'mission_not_found' | 'mission_not_active' | 'event_not_in_charter' };
+  | {
+      ok: false;
+      code:
+        | 'mission_not_found'
+        | 'mission_not_active'
+        | 'event_not_in_charter'
+        | 'scheduling_not_enabled'
+        | 'max_pending'
+        | 'past_ends_on'
+        | 'budget_refused';
+    };
 
 /**
  * The only door from an event source to a mission: `WakeQueue.enqueue`

@@ -5,6 +5,7 @@ import {
   createGitPushTool,
   createMissionDefineTool,
   createMissionReportTool,
+  createMissionScheduleTool,
   createMissionStatusTool,
   createPrOpenTool,
   type MissionCallRef,
@@ -24,6 +25,7 @@ import {
   type MissionsRuntime,
 } from './compose-missions';
 import { UNBOUND_GITHUB_TOKENS } from './compose-missions-act';
+import { scheduleOverWake } from './compose-missions-wake';
 import type { AcpAttemptJobs } from './mission-acp-attempt';
 import type { MissionActBinding } from './mission-act-binding';
 import { createMissionPosturePorts, goalOfSessionKey } from './mission-act-wiring';
@@ -175,6 +177,14 @@ function missionTools(
       resolveActor: chatActorFor,
     }),
     createMissionStatusTool({ status: { statusOf } }),
+    // The queue enforces max_pending, ends_on and the budget hold under the write lock.
+    createMissionScheduleTool({
+      schedule: scheduleOverWake(runtime.enqueueWake),
+      resolveMission: async (ctx) => {
+        const ref = await resolveMission(ctx);
+        return ref === null ? null : { missionId: ref.missionId };
+      },
+    }),
     // No on-demand report path exists yet: the reporter plans reports from the cadence only.
     createMissionReportTool({
       reports: { queue: async () => ({ queued: false, code: 'not_available' }) },

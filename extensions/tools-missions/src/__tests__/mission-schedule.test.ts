@@ -1,5 +1,7 @@
-// Task 4.7: `mission_schedule` queues a later wake for the calling mission, inside the charter's
-// `self_schedule.max_pending`, before `stop.ends_on`, and only when the budget reservation holds.
+// Task 4.7: `mission_schedule` asks the queue (through one port call) to wake the calling mission
+// later. The charter limits, the budget hold and the enqueue happen behind that call, under the
+// write lock (packages/wiring/src/__tests__/compose-missions-self-wake.test.ts); this file pins the
+// tool's own checks and how it reports the queue's refusals.
 import type { Tool } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { type RunTaintLink, withRunTaint } from '../../../../packages/core/src/scoped/run-taint';
@@ -9,36 +11,13 @@ import { ctx } from './fixtures';
 const NOW = Date.parse('2027-01-10T12:00:00Z');
 
 function setup(
-  over: {
-    maxPending?: number;
-    endsOn?: string;
-    pending?: number;
-    reserve?: Awaited<ReturnType<MissionSchedulePort['reserve']>>;
-    enqueue?: Awaited<ReturnType<MissionSchedulePort['enqueue']>>;
-    mission?: boolean;
-  } = {},
+  over: { result?: Awaited<ReturnType<MissionSchedulePort['schedule']>>; mission?: boolean } = {},
 ) {
-  const calls: string[] = [];
-  const queued: Array<{ missionId: string; at: string; reason: string }> = [];
-  const released: string[] = [];
+  const calls: Array<{ missionId: string; actor: string; at: string; reason: string }> = [];
   const port: MissionSchedulePort = {
-    async limits() {
-      return { maxPending: over.maxPending ?? 3, endsOn: over.endsOn ?? '2027-01-15' };
-    },
-    async pendingCount() {
-      return over.pending ?? 0;
-    },
-    async reserve() {
-      calls.push('reserve');
-      return over.reserve ?? { ok: true, holdId: 'hold-1' };
-    },
-    async release(id) {
-      released.push(id);
-    },
-    async enqueue(input) {
-      calls.push('enqueue');
-      queued.push(input);
-      return over.enqueue ?? { ok: true, wakeupId: 'w1' };
+    async schedule(input) {
+      calls.push(input);
+      return over.result ?? { ok: true, wakeupId: 'w1' };
     },
   };
   const tool = createMissionScheduleTool({
@@ -46,48 +25,40 @@ function setup(
     resolveMission: async () => (over.mission === false ? null : { missionId: 'habit-coach' }),
     now: () => NOW,
   }) as Tool;
-  return { tool, calls, queued, released };
+  return { tool, calls };
 }
 
 const args = (at = '2027-01-12T09:00:00Z') => ({ at, reason: 'check the deploy' });
 
 describe('mission_schedule', () => {
-  it('queues a wake with the reason when every cap holds', async () => {
+  it('asks the queue for a wake with the reason', async () => {
     const s = setup();
     const r = await s.tool.execute(args(), ctx());
     expect(r.ok).toBe(true);
-    expect(s.queued).toEqual([
-      { missionId: 'habit-coach', at: '2027-01-12T09:00:00.000Z', reason: 'check the deploy' },
+    expect(s.calls).toEqual([
+      {
+        missionId: 'habit-coach',
+        actor: 'mission:habit-coach',
+        at: '2027-01-12T09:00:00.000Z',
+        reason: 'check the deploy',
+      },
     ]);
   });
 
-  it('refuses past max_pending and queues nothing', async () => {
-    const s = setup({ maxPending: 3, pending: 3 });
-    const r = await s.tool.execute(args(), ctx());
-    expect(r).toMatchObject({ ok: false, code: 'not_available', error: 'max_pending' });
-    expect(s.calls).toEqual([]);
-  });
-
-  it('refuses past ends_on and queues nothing', async () => {
-    const s = setup({ endsOn: '2027-01-15' });
-    const r = await s.tool.execute(args('2027-01-16T00:00:00Z'), ctx());
-    expect(r).toMatchObject({ ok: false, code: 'not_available', error: 'past_ends_on' });
-    expect(s.calls).toEqual([]);
-  });
-
-  it('refuses when the budget reservation fails, and queues nothing', async () => {
-    const s = setup({ reserve: { ok: false, code: 'daily_cap' } });
-    const r = await s.tool.execute(args(), ctx());
-    expect(r).toMatchObject({ ok: false, code: 'not_available', error: 'budget_refused' });
-    expect(s.calls).toEqual(['reserve']);
-    expect(s.queued).toEqual([]);
-  });
-
-  it('releases the hold when the queue refuses', async () => {
-    const s = setup({ enqueue: { ok: false, code: 'mission_not_active' } });
-    const r = await s.tool.execute(args(), ctx());
-    expect(r).toMatchObject({ ok: false, error: 'mission_not_active' });
-    expect(s.released).toEqual(['hold-1']);
+  it('reports each queue refusal by its code', async () => {
+    for (const code of [
+      'max_pending',
+      'past_ends_on',
+      'budget_refused',
+      'scheduling_not_enabled',
+    ]) {
+      const s = setup({ result: { ok: false, code } });
+      expect(await s.tool.execute(args(), ctx())).toMatchObject({
+        ok: false,
+        code: 'not_available',
+        error: code,
+      });
+    }
   });
 
   it('refuses a past or unreadable time, an empty reason and a missing mission', async () => {
@@ -105,6 +76,7 @@ describe('mission_schedule', () => {
       code: 'not_available',
     });
     expect(s.calls).toEqual([]);
+    expect(none.calls).toEqual([]);
   });
 
   it('refuses in a tainted run (second line; core refuses the call first)', async () => {

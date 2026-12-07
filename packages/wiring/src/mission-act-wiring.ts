@@ -46,6 +46,9 @@ export const MISSION_TOOL_META: MissionToolMetaTable = {
   deploy: DEPLOY_META,
   rollback: ROLLBACK_META,
   mission_status: { effect: 'none' },
+  // Books a wake for the mission itself: no outside effect. Its caps are the charter's
+  // `self_schedule.max_pending`, `stop.ends_on` and the budget hold (`WakeQueue.enqueue`).
+  mission_schedule: { effect: 'none' },
   mission_define: { effect: 'refuse', code: 'chat_only' },
   mission_report: { effect: 'refuse', code: 'chat_only' },
 };

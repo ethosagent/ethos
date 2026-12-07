@@ -1,48 +1,39 @@
-import type { Tool, ToolContext } from '@ethosagent/types';
-import { inputInvalid } from './shared';
+import type { MissionActor, Tool, ToolContext } from '@ethosagent/types';
+import { inputInvalid, missionActor } from './shared';
 import { refuseIfTainted } from './taint';
 
 /**
  * `mission_schedule`: a mission asks to be woken again at a later time (plan missions 4.7).
  *
- * Guarantees and their enforcers:
- * - "No more than `self_schedule.max_pending` self-wakes are waiting": `execute` compares
- *   `MissionSchedulePort.pendingCount` with `limits().maxPending` before anything is reserved or
- *   queued; pinned by `__tests__/mission-schedule.test.ts`, "refuses past max_pending".
- * - "No wake lands after `stop.ends_on`": the calendar date of `at` (UTC) is compared with
- *   `limits().endsOn`; pinned by "refuses past ends_on".
- * - "A wake is queued only when its budget is reserved": `reserve` runs before `enqueue`, and a
- *   refused reservation queues nothing; pinned by "refuses when the budget reservation fails". A
- *   queue refusal releases the hold ("releases the hold when the queue refuses").
+ * The tool validates its input and reports; `MissionSchedulePort.schedule` is one call that does
+ * the rest. Guarantees and their enforcers:
+ * - "No more than `self_schedule.max_pending` self-wakes are waiting", "no wake lands after
+ *   `stop.ends_on`" (read in `cadence.timezone`, else the host zone), "a wake is queued only when
+ *   its budget hold is made, once, as `wake:<id>`": `WakeQueue.enqueue` for a `self` request
+ *   (extensions/mission-runner/src/act/wake-queue.ts); pinned by
+ *   extensions/mission-runner/src/__tests__/mission-self-wake.test.ts.
+ * - "Two concurrent calls cannot both pass the count check": `createWakeRuntime.enqueue` runs the
+ *   queue under the mission write lock (packages/wiring/src/compose-missions-wake.ts); pinned by
+ *   packages/wiring/src/__tests__/compose-missions-self-wake.test.ts, "two concurrent schedules".
  * - "A tainted run cannot schedule": core refuses the call first (`RUN_SCOPED_SCHEDULERS`,
  *   packages/core/src/agent-loop/stages/per-call-enforcement.ts, pinned by
  *   packages/core/src/__tests__/downgrade-derived-runs.test.ts, "refuses mission_schedule ...");
  *   this tool also calls `refuseIfTainted` (pinned by "refuses in a tainted run").
- * Limitations: the count check, the reservation and the enqueue are separate port calls, so two
- * concurrent calls can both pass the count check; the port's owner must serialize them (the wake
- * queue's write lock). `at` is read as an absolute instant and `ends_on` against its UTC date, not
- * the charter's `cadence.timezone`. Nothing registers this tool or binds the port yet
- * (packages/wiring); until it does the tool is not callable by a mission.
+ * Limitations: the hold counts against the day it was made, not the day the wake fires, and lives
+ * until one hour past `at`; a wake whose hold has expired by then is claimed with a fresh
+ * reservation, which can be refused (`WakeQueue.claim` records `refused`).
  */
 
-export interface MissionScheduleLimits {
-  /** The charter's `self_schedule.max_pending`. */
-  maxPending: number;
-  /** The charter's `stop.ends_on`, `YYYY-MM-DD`. */
-  endsOn: string;
-}
-
 export interface MissionSchedulePort {
-  /** The charter's limits for the mission; `null` when it has no readable charter or no `self_schedule`. */
-  limits(missionId: string): Promise<MissionScheduleLimits | null>;
-  /** How many self-scheduled wakes are waiting. */
-  pendingCount(missionId: string): Promise<number>;
-  /** Reserve the budget one woken turn needs (`MissionBudget.reserve`). */
-  reserve(missionId: string): Promise<{ ok: true; holdId: string } | { ok: false; code: string }>;
-  release(holdId: string): Promise<void>;
-  /** Queue a `self` wake (`WakeQueue.enqueue`, source `self`) for `at`. */
-  enqueue(input: {
+  /**
+   * Queue a `self` wake for `at` (ISO): the charter limits, the budget hold and the enqueue, as one
+   * step under the write lock. A refusal carries the queue's code (`max_pending`, `past_ends_on`,
+   * `budget_refused`, `scheduling_not_enabled`, `mission_not_active`, ...), or `busy` when the lock
+   * stayed busy.
+   */
+  schedule(input: {
     missionId: string;
+    actor: MissionActor;
     at: string;
     reason: string;
   }): Promise<{ ok: true; wakeupId: string } | { ok: false; code: string }>;
@@ -91,25 +82,14 @@ export function createMissionScheduleTool(
       }
       const mission = await deps.resolveMission(ctx);
       if (mission === null) return refuse('no_mission');
-      const { schedule } = deps;
-      const limits = await schedule.limits(mission.missionId);
-      if (limits === null) return refuse('scheduling_not_enabled');
       const iso = when.toISOString();
-      if (iso.slice(0, 10) > limits.endsOn) return refuse('past_ends_on');
-      if ((await schedule.pendingCount(mission.missionId)) >= limits.maxPending) {
-        return refuse('max_pending');
-      }
-      const hold = await schedule.reserve(mission.missionId);
-      if (!hold.ok) return refuse('budget_refused');
-      const queued = await schedule.enqueue({
+      const queued = await deps.schedule.schedule({
         missionId: mission.missionId,
+        actor: missionActor(mission.missionId),
         at: iso,
         reason: reason.trim(),
       });
-      if (!queued.ok) {
-        await schedule.release(hold.holdId);
-        return refuse(queued.code);
-      }
+      if (!queued.ok) return refuse(queued.code);
       return { ok: true, value: `Scheduled a wake for ${iso}.`, structured: { at: iso } };
     },
   };
