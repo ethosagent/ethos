@@ -3,11 +3,10 @@
 // `MAX_AVAILABLE_LEVEL` is 1, so the silence rule is tested through the `maxAvailableLevel` seam of
 // `MissionVersionsDeps` and an injected clock. Enforcer: `MissionVersions.scope`.
 
-import type { Mission, MissionActor } from '@ethosagent/types';
+import type { Mission } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { versionWorld } from './version-fixtures';
+import { OWNER, versionWorld } from './version-fixtures';
 
-const OWNER: MissionActor = 'web:admin';
 const HOUR = 3_600_000;
 const at = (level: 0 | 1 | 2 | 3 | 4, m: Mission): Mission => ({ ...m, level });
 

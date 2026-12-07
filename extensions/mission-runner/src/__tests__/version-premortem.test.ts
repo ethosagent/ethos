@@ -1,14 +1,11 @@
 // Task 4.2: the pre-mortem. Every version after v0 needs a `premortem` event linked to it, and every
 // risk in it needs a mapped check; the risks and their checks are part of the hashed spec.
 // Enforcers: `MissionVersions.lock` (refuses `premortem_missing` and `premortem_unmapped`),
-// `writePremortem` / `parsePremortem` in `think/premortem.ts`, `specOf`.
+// `ensurePremortem` / `parsePremortem` in `think/premortem.ts`, `specOf`.
 
-import type { MissionActor } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { MissionVersions } from '../act/versions';
-import { fakeLlm, MAPPED, UNMAPPED, versionWorld } from './version-fixtures';
-
-const OWNER: MissionActor = 'web:admin';
+import { fakeLlm, MAPPED, OWNER, UNMAPPED, versionWorld } from './version-fixtures';
 
 const premortems = (w: ReturnType<typeof versionWorld>) =>
   w.h.store.listEvents('m1').filter((e) => e.kind === 'premortem');

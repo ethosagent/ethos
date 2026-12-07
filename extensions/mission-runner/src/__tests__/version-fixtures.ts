@@ -1,10 +1,13 @@
 // Shared by the Task 4.1 / 4.2 version tests: a fake premortem LLM port, a fake version verifier and
 // a world with v0 achieved and v1 a draft (the same shape `questions-binding.test.ts` seeds).
 
-import type { VerificationLevel } from '@ethosagent/types';
+import type { MissionActor, VerificationLevel } from '@ethosagent/types';
 import type { VersionVerifierPort } from '../act/versions';
 import type { PremortemPort } from '../think/premortem';
 import { type World, type WorldOptions, world } from './question-fixtures';
+
+/** The actor that answers a scope question in the version tests. */
+export const OWNER: MissionActor = 'web:admin';
 
 export const V0 = { id: 'v0', done_when: 'sign-up works' };
 export const V1 = { id: 'v1', done_when: 'payments work' };

@@ -94,7 +94,7 @@ export function describePremortem(p: Premortem): string {
 }
 
 /** How many premortem events the version has, parsed or not: a failed attempt is one too. */
-export function premortemAttempts(events: MissionEvent[], versionId: string): number {
+function premortemAttempts(events: MissionEvent[], versionId: string): number {
   return events.filter((e) => e.kind === 'premortem' && e.refId === versionId).length;
 }
 
@@ -144,16 +144,18 @@ export async function ensurePremortem(
     premortemAttempts(events, input.versionId) >= MAX_PREMORTEM_ATTEMPTS
   )
     return newest;
-  const failed = (reason: 'error' | 'unparseable') => {
-    // A premortem event that `parsePremortem` skips: it only counts toward the cap.
+  const write = (payload: Record<string, unknown>) =>
     deps.audit.append({
       missionId: input.missionId,
       kind: 'premortem',
       actor,
       refStore: 'missions',
       refId: input.versionId,
-      payload: { version_id: input.versionId, attempt_failed: reason },
+      payload: { version_id: input.versionId, ...payload },
     });
+  const failed = (reason: 'error' | 'unparseable') => {
+    // A premortem event that `parsePremortem` skips: it only counts toward the cap.
+    write({ attempt_failed: reason });
     return newest;
   };
   let raw: unknown;
@@ -164,13 +166,5 @@ export async function ensurePremortem(
   }
   const premortem = parsePremortem(raw);
   if (premortem === null) return failed('unparseable');
-  const event = deps.audit.append({
-    missionId: input.missionId,
-    kind: 'premortem',
-    actor,
-    refStore: 'missions',
-    refId: input.versionId,
-    payload: { version_id: input.versionId, ...premortem },
-  });
-  return { eventId: event.id, premortem };
+  return { eventId: write({ ...premortem }).id, premortem };
 }

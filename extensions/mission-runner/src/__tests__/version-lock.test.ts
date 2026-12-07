@@ -3,13 +3,10 @@
 // under YOLO. Enforcers: `MissionVersions.lock`, `specOf`, the store trigger
 // `mission_versions_spec_locked`.
 
-import type { MissionActor } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { canonicalJson } from '../charter';
 import { sha256 } from '../sha256';
-import { v0World } from './version-fixtures';
-
-const OWNER: MissionActor = 'web:admin';
+import { OWNER, v0World } from './version-fixtures';
 
 describe('MissionVersions.lock', () => {
   it('writes canonical JSON and its SHA-256, once', async () => {

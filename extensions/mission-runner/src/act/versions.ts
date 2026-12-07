@@ -186,15 +186,10 @@ export class MissionVersions {
     // production (its sign-off is the owner's at activation, which is not wired).
     if (current === undefined || current === versions[0]) return {};
     if (!lockable(current)) return {};
-    const { result, created } = await this.#decide(mission, current.versionId);
-    if (!result.ok) {
-      this.#noteStall(mission, current.versionId, result.code);
-      return created ? { asked: current.versionId } : {};
-    }
-    // One model call per tick: the decision above is reused, not made again by `lock`.
-    const locked = await this.#finish(mission, current, result);
-    if (!locked.ok) this.#noteStall(mission, current.versionId, locked.code);
-    return locked.ok ? { locked: current.versionId } : {};
+    // One model call per tick: `#decideAndLock` decides once and reuses the decision.
+    const { result, created } = await this.#decideAndLock(mission, current);
+    if (result.ok) return { locked: current.versionId };
+    return created ? { asked: current.versionId } : {};
   }
 
   /** Decides the version's scope (see the class comment) and records it: `scoped` plus a `version_scoped` event. */
@@ -216,14 +211,21 @@ export class MissionVersions {
     if (v === undefined) return { ok: false, code: 'not_found' };
     if (v.state === 'locked') return { ok: false, code: 'already_locked' };
     if (!lockable(v)) return { ok: false, code: 'not_lockable' };
-    const { result } = await this.#decide(mission, versionId);
-    if (!result.ok) {
-      this.#noteStall(mission, versionId, result.code);
-      return result;
-    }
-    const locked = await this.#finish(mission, v, result);
-    if (!locked.ok) this.#noteStall(mission, versionId, locked.code);
-    return locked;
+    return (await this.#decideAndLock(mission, v)).result;
+  }
+
+  /**
+   * Decides the scope, then locks on it, writing the stall FYI for either refusal. `created` is true
+   * only when the decision asked the owner a new question (and the lock therefore did not happen).
+   */
+  async #decideAndLock(
+    mission: Mission,
+    v: MissionVersion,
+  ): Promise<{ result: LockResult; created: boolean }> {
+    const { result: scope, created } = await this.#decide(mission, v.versionId);
+    const result: LockResult = scope.ok ? await this.#finish(mission, v, scope) : scope;
+    if (!result.ok) this.#noteStall(mission, v.versionId, result.code);
+    return { result, created };
   }
 
   /**
