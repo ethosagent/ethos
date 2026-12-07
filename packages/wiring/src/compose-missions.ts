@@ -9,6 +9,7 @@ import {
   MissionAudit,
   type MissionBriefAdoptPort,
   MissionCharterService,
+  type MissionDecisionService,
   type MissionGoalPort,
   type MissionIdeaPort,
   type MissionNotify,
@@ -32,6 +33,11 @@ import {
   createMissionGoalPort,
   UNBOUND_GITHUB_TOKENS,
 } from './compose-missions-act';
+import {
+  buildQuestionParts,
+  questionMethods,
+  type SendQuestionCard,
+} from './compose-missions-questions';
 import type {
   ComposeMissionsDeps,
   LinkSummary,
@@ -151,10 +157,12 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     runner: MissionRunner;
     charters: MissionCharterService;
     act: ActParts;
+    questions: MissionDecisionService;
     close(): void;
   }
   let built: Built | undefined;
   let notify: MissionNotify | undefined;
+  let sendQuestionCard: SendQuestionCard | undefined;
 
   /** Runs `fn` as an entry point `dispose` waits for. */
   async function guarded<T>(fn: () => Promise<T>): Promise<T> {
@@ -326,7 +334,18 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           : {}),
       });
       const bridge = act.bridge;
+      const asking = buildQuestionParts({
+        view,
+        audit,
+        machine,
+        constitution: readConstitution,
+        ledger: act.ledger,
+        ownerChannelOf: async (id) => (await service.load(id))?.delivery?.owner_channel ?? null,
+        notify: () => notify,
+        sendCard: () => sendQuestionCard,
+      });
       const runner = new MissionRunner({
+        versions: asking.versions,
         ...(bridge
           ? {
               act: {
@@ -363,7 +382,16 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         onError: (missionId, err) =>
           log.warn(`mission ${missionId}: ${err instanceof Error ? err.message : String(err)}`),
       });
-      built = { view, machine, audit, runner, charters: service, act, close: () => store.close() };
+      built = {
+        view,
+        machine,
+        audit,
+        runner,
+        charters: service,
+        act,
+        questions: asking.questions,
+        close: () => store.close(),
+      };
       return built;
     } catch (err) {
       store.close();
@@ -686,6 +714,17 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     setNotify(next) {
       notify = next;
     },
+    setQuestionCardSender(next) {
+      sendQuestionCard = next;
+    },
+    ...questionMethods({
+      guarded,
+      disposed: () => disposed,
+      inert,
+      locked: withWriteLock,
+      build: () => build(),
+      refusals: { disabled: DISABLED, disposed: DISPOSED },
+    }),
     ports: {
       briefs,
       goals,

@@ -25,6 +25,26 @@ let host: MissionsRuntime | undefined;
  */
 export function setMissionsHost(missions: MissionsRuntime | undefined): void {
   host = missions;
+  missions?.setQuestionCardSender(questionCardSender);
+}
+
+type QuestionCardSender = Parameters<MissionsRuntime['setQuestionCardSender']>[0];
+let questionCardSender: QuestionCardSender;
+
+/**
+ * The gateway host's sender of question and FYI cards (`createQuestionCardSender`,
+ * lib/mission-wiring.ts). A question is asked outside the tick (a goal's tool call), so it is bound
+ * to the host runtime at once and to every runtime the tick builds.
+ */
+export function setMissionQuestionCardSender(send: QuestionCardSender): void {
+  questionCardSender = send;
+  host?.setQuestionCardSender(send);
+}
+
+/** The runtime the card taps act on: the host's own, else the one a tick built. Null when none exists yet. */
+export async function missionsForTaps(): Promise<MissionsRuntime | null> {
+  if (host) return host;
+  return runtime ? (await runtime).missions : null;
 }
 
 type MissionNotify = NonNullable<Parameters<MissionsRuntime['setNotify']>[0]>;
@@ -57,6 +77,7 @@ export async function runMissionTickOnce(config: EthosConfig): Promise<string> {
     missions = (await runtime).missions;
   }
   missions.setNotify(reportNotify);
+  missions.setQuestionCardSender(questionCardSender);
   const report = await missions.tick();
   if (report.skipped === 'locked') return `Mission tick skipped (locked): ${report.message}`;
   if (report.skipped) return `Mission tick skipped (${report.skipped})`;

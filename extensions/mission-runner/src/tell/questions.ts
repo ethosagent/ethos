@@ -224,7 +224,7 @@ export class MissionDecisionService {
     }));
     if (options.length === 0) return { kind: 'refused', code: 'no_options' };
     const first = options.findIndex((o) => o.approve === true);
-    const picked = input.recommended ?? (first >= 0 ? first : 0);
+    const picked = input.recommended ?? Math.max(first, 0);
     const recommended = picked >= 0 && picked < options.length ? picked : 0;
     const text = clipText(input.text, TEXT_MAX);
     const itemTitle =
@@ -455,17 +455,22 @@ export class MissionDecisionService {
 
   /** Audit row for a tap from someone who is not the owner. The question is untouched. */
   recordRefusedTap(input: {
-    questionId: string;
+    /** The question or FYI the tap was on (answer, skip); or `missionId` for a tap on a mission (pause). */
+    questionId?: string;
+    missionId?: string;
     platform: string;
     userId: string | undefined;
   }): MissionEvent | null {
-    const event = this.#deps.store.getEvent(input.questionId);
-    if (event === null || (event.kind !== 'question' && event.kind !== 'fyi')) return null;
+    const event =
+      input.questionId === undefined ? null : this.#deps.store.getEvent(input.questionId);
+    const parent = event !== null && (event.kind === 'question' || event.kind === 'fyi');
+    const missionId = parent ? event.missionId : input.missionId;
+    if (missionId === undefined || this.#deps.store.getMission(missionId) === null) return null;
     return this.#deps.audit.append({
-      missionId: event.missionId,
+      missionId,
       kind: 'decision',
       actor: 'system',
-      parentId: event.id,
+      ...(parent ? { parentId: event.id } : {}),
       payload: {
         code: 'non_owner_tap_refused',
         platform: clipText(input.platform, 32),

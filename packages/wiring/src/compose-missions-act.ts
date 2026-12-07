@@ -12,6 +12,7 @@ import {
   type MissionBriefAdoptPort,
   MissionBudget,
   type MissionCharterService,
+  type MissionDecisionService,
   type MissionGoalPort,
   type MissionGoalRunner,
   type MissionPosturePorts,
@@ -248,6 +249,7 @@ export interface ActRuntimeDeps {
     audit: MissionAudit;
     charters: MissionCharterService;
     act: ActParts;
+    questions: MissionDecisionService;
   };
   inert(): Promise<boolean>;
   constitution: () => Promise<Constitution>;
@@ -299,7 +301,23 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
   const guard = { check: (missionId: string) => d.built().act.guard.check(missionId) };
   const audit = { append: (e: Parameters<MissionAudit['append']>[0]) => d.built().audit.append(e) };
   const decide = { sessionMission, guard, meta: MISSION_TOOL_META };
-  const decider = new MissionAutoDecider({ ...decide, audit, constitution: d.constitution });
+  // Standard mode: a call the owner would be asked about becomes a non-blocking question that parks
+  // the one item the goal works on (`MissionAutoDecider`, `MissionDecisionService.ask`).
+  const decider = new MissionAutoDecider({
+    ...decide,
+    audit,
+    constitution: d.constitution,
+    questions: {
+      ask: (input) => d.built().questions.ask(input),
+      takeApproval: (missionId, key) => d.built().questions.takeApproval(missionId, key),
+    },
+    itemOf: async (sessionId) => {
+      const tag = missionTagOf((await sessionKeyOf(sessionId)) ?? '');
+      return tag?.kind === 'goal'
+        ? (d.built().view.findBacklogByGoalId(tag.goalId)?.id ?? null)
+        : null;
+    },
+  });
   const providerOf = async (missionId: string): Promise<string | undefined> => {
     const charter = await d.built().charters.load(missionId);
     if (charter === null) return undefined;

@@ -25,7 +25,11 @@ import { runMissionTickOnce, setMissionReportNotify, setMissionsHost } from '../
 
 const config = {} as EthosConfig;
 const fakeRuntime = (report: Awaited<ReturnType<MissionsRuntime['tick']>>) =>
-  ({ tick: vi.fn(async () => report), setNotify: vi.fn() }) as unknown as MissionsRuntime & {
+  ({
+    tick: vi.fn(async () => report),
+    setNotify: vi.fn(),
+    setQuestionCardSender: vi.fn(),
+  }) as unknown as MissionsRuntime & {
     tick: ReturnType<typeof vi.fn>;
     setNotify: ReturnType<typeof vi.fn>;
   };

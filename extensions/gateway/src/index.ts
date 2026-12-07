@@ -50,7 +50,6 @@ import type {
   ClarifyResponse,
   DeliveryResult,
   InboundMessage,
-  InitiativeDigest,
   OutboundMessage,
   PersonalityVoiceConfig,
   PlatformAdapter,
@@ -151,7 +150,13 @@ import {
   transcriptTimestamp,
   type WakeReview,
 } from './gateway-pure';
-import { type NotifyOutcome, outcomeOf, sendCardOrText } from './initiative-card';
+import {
+  type NotifyExtra,
+  type NotifyOutcome,
+  type OwnerCard,
+  outcomeOf,
+  sendCardOrText,
+} from './initiative-card';
 import { activeLaneJobSummary, parseJobCommand, runJobCommand, stopJobByRef } from './job-commands';
 import { LaneManager } from './lane-manager';
 import { LaneSessionFiles } from './lane-sessions';
@@ -4853,7 +4858,7 @@ export class Gateway {
       inboundRef?: string;
     },
     message: OutboundMessage,
-    card?: InitiativeDigest,
+    card?: OwnerCard,
   ): Promise<boolean> {
     return (await this.sendTrackedDetailed(target, message, card)).confirmed;
   }
@@ -4880,7 +4885,7 @@ export class Gateway {
       inboundRef?: string;
     },
     message: OutboundMessage,
-    card?: InitiativeDigest,
+    card?: OwnerCard,
   ): Promise<{ confirmed: boolean; obligationId: string | null }> {
     const binding = this.deliveryBinding(target.botKey, target.platform, target.inboundRef);
     const obligationId = await beginDelivery(binding, {
@@ -4972,7 +4977,7 @@ export class Gateway {
     },
     text: string,
     /** The owner digest behind `text` (buttons on a card adapter; held and redelivered notices carry only `text`). */
-    extra?: { initiativeDigest?: InitiativeDigest },
+    extra?: NotifyExtra,
   ): Promise<NotifyOutcome> {
     const refuse = (cause: string): 'failed' => {
       this.observability?.recordSafetyBlock({
@@ -5024,7 +5029,7 @@ export class Gateway {
         sessionKey,
       },
       { text, ...(target.threadId ? { threadId: target.threadId } : {}) },
-      extra?.initiativeDigest,
+      extra?.initiativeDigest ?? extra?.missionCard,
     );
     return outcomeOf(sent);
   }
@@ -5033,7 +5038,7 @@ export class Gateway {
   async notifyTracked(
     target: Parameters<Gateway['notifyTrackedOutcome']>[0],
     text: string,
-    extra?: { initiativeDigest?: InitiativeDigest },
+    extra?: NotifyExtra,
   ): Promise<boolean | 'held'> {
     const outcome = await this.notifyTrackedOutcome(target, text, extra);
     return outcome === 'held' ? 'held' : outcome === 'confirmed';

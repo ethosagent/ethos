@@ -1,5 +1,7 @@
 import type {
   CodingAgentRegistry,
+  DecideInput,
+  DecideResult,
   MissionBriefAdoptPort,
   MissionChange,
   MissionGoalPort,
@@ -7,6 +9,7 @@ import type {
   MissionNotify,
   MissionPosturePorts,
   MissionReportTurnPort,
+  OpenQuestion,
   PreflightProbes,
   RevalidateResult,
   SaveCharterInput,
@@ -27,6 +30,7 @@ import type {
   Storage,
 } from '@ethosagent/types';
 import type { MissionActRuntime } from './compose-missions-act';
+import type { SendQuestionCard } from './compose-missions-questions';
 import type { DisposerStack } from './disposer-stack';
 import type { LazyInitiativeStore } from './initiatives';
 
@@ -193,6 +197,31 @@ export interface MissionsRuntime {
    * host calls it once it has a gateway, the way `InitiativeRuntime.setNotify` does.
    */
   setNotify(notify: MissionNotify | undefined): void;
+  /**
+   * Binds (or unbinds) the sender of question and FYI cards to an external owner chat (the gateway
+   * host, apps/ethos/src/lib/mission-wiring.ts). Unbound, the text goes through `setNotify` instead.
+   */
+  setQuestionCardSender(send: SendQuestionCard | undefined): void;
+  /** The open questions of a mission (reads only; empty while missions are off and no ledger exists). */
+  openQuestions(missionId: string): Promise<OpenQuestion[]>;
+  /**
+   * The owner answers a question, skips it, or overrides an FYI (`MissionDecisionService.decide`:
+   * owner actors only, `owner_required`), under the write lock. `null` when the lock stayed busy.
+   * Throws `missions_disabled` / `missions_disposed`.
+   */
+  answerQuestion(input: DecideInput): Promise<DecideResult | null>;
+  /** Audit row for a card tap by someone who is not the owner. Best effort; never throws for a disabled runtime. */
+  recordRefusedTap(input: {
+    questionId?: string;
+    missionId?: string;
+    platform: string;
+    userId: string | undefined;
+  }): Promise<void>;
+  /** Reverts one ledger action as the owner (`MissionActionLedger.undo`) under the write lock; `null` when busy. */
+  undoAction(
+    actionId: string,
+    actor: MissionActor,
+  ): Promise<{ ok: true } | { ok: false; code: string } | null>;
   /**
    * The owner adopts or rejects one proposed backlog item (`MissionStateMachine.decideIdea`: one
    * `decision` event and the item's new state in one transaction), under the write lock. `null`

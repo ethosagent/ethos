@@ -32,6 +32,7 @@ export {
   type MissionsTickReport,
   readMissionsConstitution,
 } from './compose-missions';
+export type { SendQuestionCard } from './compose-missions-questions';
 export {
   createMissionEnvironment,
   createStandaloneMissions,

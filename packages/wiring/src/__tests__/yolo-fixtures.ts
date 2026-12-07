@@ -2,7 +2,11 @@
 // REAL danger predicate (packages/wiring/src/danger-predicate.ts) with `missionAsk` bound to it.
 // Lives in wiring, not mission-runner: an extension may not import the composition root.
 
-import { MissionAutoDecider, STATIC_TOOL_META } from '@ethosagent/mission-runner';
+import {
+  MissionAutoDecider,
+  type MissionAutoDeciderDeps,
+  STATIC_TOOL_META,
+} from '@ethosagent/mission-runner';
 import type {
   BeforeToolCallPayload,
   Constitution,
@@ -43,6 +47,8 @@ export interface SetupOptions {
   allowYolo?: boolean;
   auditThrows?: boolean;
   grant?: MissionGrant;
+  /** The question port a standard-mode decider asks the owner through (Task 2.6a). */
+  questions?: MissionAutoDeciderDeps['questions'];
 }
 
 export function setup(o: SetupOptions = {}) {
@@ -61,6 +67,7 @@ export function setup(o: SetupOptions = {}) {
     stop: { ends_on: '2027-03-01' },
   } satisfies MissionCharter;
   const decider = new MissionAutoDecider({
+    ...(o.questions ? { questions: o.questions } : {}),
     sessionMission: (id) => (id.startsWith('goal:g1') ? 'habit-coach' : null),
     guard: {
       check: async () => ({
