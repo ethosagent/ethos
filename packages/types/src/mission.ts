@@ -594,6 +594,8 @@ export interface MissionStore {
     missionId: string,
     versionId: string,
     state: MissionVersionState,
+    /** Who decided the scope (`owner`, `silence`, `auto`); written with the state, never cleared. */
+    scopeDecidedBy?: string,
   ): MissionVersion | null;
 
   insertMilestone(input: NewMilestone): Milestone;

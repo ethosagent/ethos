@@ -23,7 +23,7 @@ export function createMissionStoreView(store: MissionStore): MissionStoreNoUpdat
     getVersion: (m, v) => store.getVersion(m, v),
     listVersions: (m) => store.listVersions(m),
     lockVersionSpec: (m, v, spec) => store.lockVersionSpec(m, v, spec),
-    setVersionState: (m, v, s) => store.setVersionState(m, v, s),
+    setVersionState: (m, v, s, by) => store.setVersionState(m, v, s, by),
     insertMilestone: (i) => store.insertMilestone(i),
     listMilestones: (m, v) => store.listMilestones(m, v),
     setMilestoneState: (id, s) => store.setMilestoneState(id, s),

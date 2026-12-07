@@ -129,6 +129,9 @@ export const versionKey = (versionId: string, specSha256: string): string =>
 
 const lockable = (v: MissionVersion): boolean => v.state === 'draft' || v.state === 'scoped';
 
+/** The `fyi` payload code of a version whose lock is stuck on its premortem. */
+const STALL_CODE = 'premortem_stalled';
+
 /**
  * Version progression (plan D9). The current version is the lowest-ordinal one not `achieved` or
  * `parked` (`scopeOpen` reads the same rule).
@@ -160,8 +163,8 @@ const lockable = (v: MissionVersion): boolean => v.state === 'draft' || v.state 
  *
  * Not built here, and said plainly: nothing calls `achieve` yet and `composeMissions` binds neither the
  * `PremortemPort` nor the `VersionVerifierPort`, so in production a version after v0 does not lock until
- * they are; the version suite is the spec's text, not yet a `VerifierSpec`; `mission_versions.scope_decided_by`
- * is not written (the `version_scoped` event carries who); the level-4 "24 hours of silence is consent"
+ * they are; the version suite is the spec's text, not yet a `VerifierSpec`; v0 never locks in
+ * production (`advance` skips the first version and nothing calls `lock(v0)`); the level-4 "24 hours of silence is consent"
  * sender (`renderClockSentence`) is only the sentence; the silent consent leaves the question open on the
  * web page. The version row is written once from the charter (`#ensureRows`), so an edited charter
  * done-when does not reach an existing row. Pinned by `mission-yolo-never-waits.test.ts`.
@@ -179,21 +182,32 @@ export class MissionVersions {
     this.#ensureRows(mission, charter);
     const versions = [...store.listVersions(mission.id)].sort((a, b) => a.ordinal - b.ordinal);
     const current = versions.find((v) => v.state !== 'achieved' && v.state !== 'parked');
+    // LIMITATION: the first version is skipped here and nothing calls `lock(v0)`, so v0 never locks in
+    // production (its sign-off is the owner's at activation, which is not wired).
     if (current === undefined || current === versions[0]) return {};
     if (!lockable(current)) return {};
     const { result, created } = await this.#decide(mission, current.versionId);
-    if (!result.ok) return created ? { asked: current.versionId } : {};
-    return (await this.lock(mission, current.versionId)).ok ? { locked: current.versionId } : {};
+    if (!result.ok) {
+      this.#noteStall(mission, current.versionId, result.code);
+      return created ? { asked: current.versionId } : {};
+    }
+    // One model call per tick: the decision above is reused, not made again by `lock`.
+    const locked = await this.#finish(mission, current, result);
+    if (!locked.ok) this.#noteStall(mission, current.versionId, locked.code);
+    return locked.ok ? { locked: current.versionId } : {};
   }
 
   /** Decides the version's scope (see the class comment) and records it: `scoped` plus a `version_scoped` event. */
   async scope(mission: Mission, versionId: string): Promise<ScopeResult> {
     const { result } = await this.#decide(mission, versionId);
     if (!result.ok) return result;
-    const fresh = this.#find(mission.id, versionId);
-    if (fresh === undefined || !lockable(fresh)) return { ok: false, code: 'not_lockable' };
-    this.#run(() => this.#markScoped(mission, fresh, result));
-    return result;
+    return this.#run((): ScopeResult => {
+      // Read again inside the transaction: the row may have moved while the decision awaited.
+      const fresh = this.#find(mission.id, versionId);
+      if (fresh === undefined || !lockable(fresh)) return { ok: false, code: 'not_lockable' };
+      this.#markScoped(mission, fresh, result);
+      return result;
+    });
   }
 
   /** Scopes, then freezes the spec once. See the class comment for the refusals. */
@@ -203,8 +217,58 @@ export class MissionVersions {
     if (v.state === 'locked') return { ok: false, code: 'already_locked' };
     if (!lockable(v)) return { ok: false, code: 'not_lockable' };
     const { result } = await this.#decide(mission, versionId);
-    if (!result.ok) return result;
-    return this.#lock(mission, v, result);
+    if (!result.ok) {
+      this.#noteStall(mission, versionId, result.code);
+      return result;
+    }
+    const locked = await this.#finish(mission, v, result);
+    if (!locked.ok) this.#noteStall(mission, versionId, locked.code);
+    return locked;
+  }
+
+  /**
+   * Locks on a decision, after reading YOLO again: a scope decided `auto` is only honoured while
+   * `missions.allowYolo` is still on once the premortem and question awaits are done. Pinned by
+   * `version-review-fixes.test.ts`, "allowYolo turned off during the scope step".
+   */
+  async #finish(
+    mission: Mission,
+    v: MissionVersion,
+    scope: { by: ScopeBy; specSha256: string },
+  ): Promise<LockResult> {
+    if (scope.by === 'auto' && !yoloActive(mission.mode, await this.#deps.constitution())) {
+      return { ok: false, code: 'awaiting_owner' };
+    }
+    return this.#lock(mission, v, scope);
+  }
+
+  /** One `fyi` per version when a lock is refused for want of a mapped premortem; not repeated on later ticks. */
+  #noteStall(mission: Mission, versionId: string, code: string): void {
+    if (code !== 'premortem_missing' && code !== 'premortem_unmapped') return;
+    const { store, audit } = this.#deps;
+    const seen = store.listEvents(mission.id).some((e) => {
+      if (e.kind !== 'fyi' || e.refId !== versionId) return false;
+      try {
+        return JSON.parse(e.payloadJson).code === STALL_CODE;
+      } catch {
+        return false;
+      }
+    });
+    if (seen) return;
+    audit.append({
+      missionId: mission.id,
+      kind: 'fyi',
+      actor: 'system',
+      refStore: 'missions',
+      refId: versionId,
+      payload: {
+        code: STALL_CODE,
+        version_id: versionId,
+        reason: code,
+        text: `${versionId} cannot lock: ${code === 'premortem_missing' ? 'no premortem was written' : 'a premortem risk has no check'} (${code}).`,
+        options: [],
+      },
+    });
   }
 
   /** Marks a locked version achieved once its suite passed at level `verified`; see the class comment. */
@@ -268,9 +332,14 @@ export class MissionVersions {
 
   #ensureRows(mission: Mission, charter: MissionCharter): void {
     const { store } = this.#deps;
-    const have = new Set(store.listVersions(mission.id).map((v) => v.versionId));
-    charter.versions.forEach((v, ordinal) => {
+    const rows = store.listVersions(mission.id);
+    const have = new Set(rows.map((v) => v.versionId));
+    // The first rows follow the charter order. A version added later goes LAST (max + 1), never at
+    // ordinal 0, so it is not mistaken for the first version (`#isFirst`) and cannot skip its premortem.
+    let next = rows.length === 0 ? 0 : Math.max(...rows.map((v) => v.ordinal)) + 1;
+    charter.versions.forEach((v, index) => {
       if (have.has(v.id)) return;
+      const ordinal = rows.length === 0 ? index : next++;
       try {
         store.insertVersion({
           missionId: mission.id,
@@ -293,12 +362,20 @@ export class MissionVersions {
     return this.#deps.store.listVersions(missionId).find((v) => v.versionId === versionId);
   }
 
+  /**
+   * The first version of the mission: the head of `listVersions` (ordered by ordinal, then rowid, so the
+   * earliest inserted). Never decided by `ordinal === 0` alone; the only version exempt from a premortem.
+   */
+  #isFirst(mission: Mission, v: MissionVersion): boolean {
+    return this.#deps.store.listVersions(mission.id)[0]?.versionId === v.versionId;
+  }
+
   /** The premortem a lock needs, from the events (sync, so it can run inside the lock transaction). */
   #premortemOf(
     mission: Mission,
     v: MissionVersion,
   ): { ok: true; record: PremortemRecord | null } | { ok: false; code: ScopeCode } {
-    if (v.ordinal === 0) return { ok: true, record: null };
+    if (this.#isFirst(mission, v)) return { ok: true, record: null };
     const record = premortemsOf(this.#deps.store.listEvents(mission.id), v.versionId).at(-1);
     if (record === undefined) return { ok: false, code: 'premortem_missing' };
     if (unmappedRisks(record.premortem).length > 0)
@@ -320,7 +397,7 @@ export class MissionVersions {
     if (version === undefined) return fail('not_found');
     if (!lockable(version)) return fail('not_lockable');
     const yolo = yoloActive(mission.mode, await this.#deps.constitution());
-    if (version.ordinal > 0) {
+    if (!this.#isFirst(mission, version)) {
       await ensurePremortem(
         { llm: this.#deps.premortem, store: this.#deps.store, audit: this.#deps.audit },
         {
@@ -387,7 +464,7 @@ export class MissionVersions {
     scope: { by: ScopeBy; specSha256: string },
   ): void {
     if (v.state !== 'draft') return;
-    this.#deps.store.setVersionState(mission.id, v.versionId, 'scoped');
+    this.#deps.store.setVersionState(mission.id, v.versionId, 'scoped', scope.by);
     const actor: MissionActor =
       scope.by === 'auto'
         ? 'mission:auto'
@@ -435,7 +512,6 @@ export class MissionVersions {
         ...spec,
         premortemEventId: pm.record?.eventId ?? null,
       });
-      store.setVersionState(mission.id, fresh.versionId, 'locked');
       audit.append({
         missionId: mission.id,
         kind: 'version_locked',

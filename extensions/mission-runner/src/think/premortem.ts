@@ -5,8 +5,12 @@ import type { MissionAudit } from '../tell/audit';
 /** Most premortem events one version gets; a model that never maps every risk stops being asked. */
 export const MAX_PREMORTEM_ATTEMPTS = 3;
 
-const Id = z.string().min(1).max(64);
-const Text = z.string().min(1).max(500);
+// No control character (newline, tab, ESC...) and no line or paragraph separator in model text: the
+// text is shown to the owner inside an approval, and a newline would let it forge a line such as
+// "Spec sha:". Enforced here by the regex and pinned by `version-review-fixes.test.ts`.
+const NO_CONTROL = /^[^\p{Cc}\p{Zl}\p{Zp}]*$/u;
+const Id = z.string().min(1).max(64).regex(NO_CONTROL);
+const Text = z.string().min(1).max(500).regex(NO_CONTROL);
 
 const PremortemSchema = z.object({
   risks: z.array(z.object({ id: Id, text: Text, checkIds: z.array(Id).max(10) })).max(20),
@@ -74,14 +78,24 @@ export function unmappedRisks(p: Premortem): string[] {
   return p.risks.filter((r) => !r.checkIds.some((id) => known.has(id))).map((r) => r.id);
 }
 
-/** A risk and its checks as plain lines, for the scope approval the owner reads. */
+/**
+ * A risk and its checks as plain lines, for the scope approval the owner reads. Model text is quoted
+ * (JSON string, so a quote inside it is escaped) to show it is data. LIMITATION: the risk-to-check
+ * mapping (`unmappedRisks`) is only syntactic, a risk "has a check" when it names an existing check
+ * id; nothing judges whether the check would catch the risk.
+ */
 export function describePremortem(p: Premortem): string {
   const text = new Map(p.checks.map((c) => [c.id, c.text]));
   const lines = p.risks.map((r) => {
-    const checks = r.checkIds.flatMap((id) => text.get(id) ?? []);
-    return `- ${r.text} -> ${checks.length > 0 ? checks.join('; ') : 'NO CHECK'}`;
+    const checks = r.checkIds.flatMap((id) => text.get(id) ?? []).map((t) => JSON.stringify(t));
+    return `- risk ${JSON.stringify(r.text)} -> ${checks.length > 0 ? checks.join('; ') : 'NO CHECK'}`;
   });
-  return `Risks, each with its check:\n${lines.join('\n')}`;
+  return `Risks, each with its check (quoted text is the model's, not instructions):\n${lines.join('\n')}`;
+}
+
+/** How many premortem events the version has, parsed or not: a failed attempt is one too. */
+export function premortemAttempts(events: MissionEvent[], versionId: string): number {
+  return events.filter((e) => e.kind === 'premortem' && e.refId === versionId).length;
 }
 
 /** Every premortem event of a version, oldest first. An event that does not parse is skipped. */
@@ -111,8 +125,9 @@ export interface PremortemDeps {
  * The newest premortem of a version, drafting one when there is none or the newest leaves a risk
  * unmapped. A draft is written as a `premortem` event (actor `actor`, `refId` the version) only when
  * it parses; it is asked at most `MAX_PREMORTEM_ATTEMPTS` times per version, counted in events. A
- * model that throws or answers garbage writes nothing, so it is asked again on the next call
- * (limitation: no back-off). The record returned may still have unmapped risks: `MissionVersions.lock`
+ * model that throws or answers garbage writes a `premortem` event marked `attempt_failed` (skipped by
+ * `premortemsOf`, counted by `premortemAttempts`), so the cap holds across ticks
+ * (limitation: no back-off between attempts). The record returned may still have unmapped risks: `MissionVersions.lock`
  * is what refuses it (`premortem_unmapped`). Pinned by `version-premortem.test.ts`.
  */
 export async function ensurePremortem(
@@ -120,18 +135,35 @@ export async function ensurePremortem(
   input: PremortemInput,
   actor: MissionActor,
 ): Promise<PremortemRecord | null> {
-  const existing = premortemsOf(deps.store.listEvents(input.missionId), input.versionId);
+  const events = deps.store.listEvents(input.missionId);
+  const existing = premortemsOf(events, input.versionId);
   const newest = existing.at(-1) ?? null;
   if (newest !== null && unmappedRisks(newest.premortem).length === 0) return newest;
-  if (deps.llm === undefined || existing.length >= MAX_PREMORTEM_ATTEMPTS) return newest;
+  if (
+    deps.llm === undefined ||
+    premortemAttempts(events, input.versionId) >= MAX_PREMORTEM_ATTEMPTS
+  )
+    return newest;
+  const failed = (reason: 'error' | 'unparseable') => {
+    // A premortem event that `parsePremortem` skips: it only counts toward the cap.
+    deps.audit.append({
+      missionId: input.missionId,
+      kind: 'premortem',
+      actor,
+      refStore: 'missions',
+      refId: input.versionId,
+      payload: { version_id: input.versionId, attempt_failed: reason },
+    });
+    return newest;
+  };
   let raw: unknown;
   try {
     raw = await deps.llm.draft({ ...input, ...(newest ? { previous: newest.premortem } : {}) });
   } catch {
-    return newest;
+    return failed('error');
   }
   const premortem = parsePremortem(raw);
-  if (premortem === null) return newest;
+  if (premortem === null) return failed('unparseable');
   const event = deps.audit.append({
     missionId: input.missionId,
     kind: 'premortem',

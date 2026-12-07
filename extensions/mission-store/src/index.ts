@@ -350,15 +350,17 @@ export class SQLiteMissionStore implements MissionStore {
     missionId: string,
     versionId: string,
     state: MissionVersionState,
+    scopeDecidedBy?: string,
   ): MissionVersion | null {
     this.write(() =>
       this.db
         .prepare(
           `UPDATE mission_versions SET state = ?,
+             scope_decided_by = COALESCE(?, scope_decided_by),
              achieved_at = CASE WHEN ? = 'achieved' THEN ? ELSE achieved_at END
            WHERE mission_id = ? AND version_id = ?`,
         )
-        .run(state, state, this.iso(), missionId, versionId),
+        .run(state, scopeDecidedBy ?? null, state, this.iso(), missionId, versionId),
     );
     return this.getVersion(missionId, versionId);
   }
