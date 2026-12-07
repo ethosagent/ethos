@@ -119,6 +119,7 @@ import {
   makeTuiSkillProposalSubscriber,
   makeTuiSlashCommands,
 } from '../lib/tui-capabilities';
+import { tuiMissionsCommands } from '../lib/tui-missions';
 import {
   applyVerbosityCommand,
   projectEvent,
@@ -503,15 +504,13 @@ export async function runChat(config: EthosConfig, opts: RunChatOptions = {}): P
   }
 
   if (process.stdout.isTTY && process.stdin.isTTY) {
-    const { runTUI } = await import('@ethosagent/tui');
+    const { runTUI, createMissionsSlashCommands } = await import('@ethosagent/tui');
     gateLoop(runtime, true, '');
     const inventory = await buildInventory(loop, config);
-    // Bound to the CURRENT runtime; a `/model` switch rebinds both below,
-    // since the replaced runtime's dispose unloads its plugins and drops its
-    // notification router (F06).
-    // `/goal` and `/goals` reach the TUI through this seam — the same handler
-    // the readline fallback uses (lib/goal-slash.ts).
-    const slashCommands = makeTuiSlashCommands(pluginLoader, goals);
+    // Bound to the CURRENT runtime; a `/model` switch rebinds them below (F06: the replaced
+    // runtime's dispose unloads its plugins and router). `/goal`, `/goals`, `/missions` use this seam.
+    const missionsCmds = tuiMissionsCommands(runtime, storage, config, createMissionsSlashCommands);
+    const slashCommands = makeTuiSlashCommands(pluginLoader, goals, missionsCmds);
     const onNotification = makeTuiNotificationSubscriber(notificationRouter);
     const onSkillProposed = setOnSkillProposed
       ? makeTuiSkillProposalSubscriber(setOnSkillProposed)
