@@ -9,7 +9,15 @@ import {
   type MissionAcpRequest,
 } from '../act/acp-gate';
 import { MissionActGuard } from '../act/guard';
-import { STATIC_TOOL_META } from '../act/tool-meta';
+import { HOST_FS_TOOLS, STATIC_TOOL_META } from '../act/tool-meta';
+
+// What wiring binds as `ACP_TOOL_META`: a coding agent's edits run inside its box, so the host file
+// tools (refused `host_fs` for a native mission goal) are `none` for the ACP gate.
+const ACP_META = {
+  ...STATIC_TOOL_META,
+  ...Object.fromEntries(HOST_FS_TOOLS.map((n) => [n, { effect: 'none' as const }])),
+};
+
 import { charterDoc, OPEN_CONSTITUTION, yamlOf } from './fixtures';
 import { runnerSetup } from './runner-fixtures';
 
@@ -54,7 +62,7 @@ async function setup(level: 0 | 1 = 1) {
   };
   const gate = createMissionAcpGate({
     guard,
-    meta: STATIC_TOOL_META,
+    meta: ACP_META,
     audit: s.audit,
     ethosToolsFor: (r) => (r.kind ? (KIND_TOOLS[r.kind] ?? []) : []),
   })(inner, 'm1');
@@ -156,7 +164,7 @@ describe('createMissionAcpGate', () => {
           };
         },
       },
-      meta: STATIC_TOOL_META,
+      meta: ACP_META,
       audit: s.audit,
       ethosToolsFor: () => ['read_file'],
     })(async (r) => {
@@ -189,7 +197,7 @@ describe('createMissionAcpGate', () => {
           charter: { grant: {} } as never,
         }),
       },
-      meta: STATIC_TOOL_META,
+      meta: ACP_META,
       audit: s.audit,
       ethosToolsFor: () => ['read_file'],
     })(async () => ({ outcome: 'selected', optionId: 'always' }), 'm1');
@@ -224,7 +232,7 @@ describe('createMissionAcpGate', () => {
           throw new Error('guard down');
         },
       },
-      meta: STATIC_TOOL_META,
+      meta: ACP_META,
       audit: s.audit,
       ethosToolsFor: () => ['read_file'],
     })(async () => ALLOWED, 'm1');

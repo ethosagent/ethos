@@ -53,6 +53,7 @@ import { createMarketProgress } from './compose-missions-market';
 import { createMissionNetwork, type MissionNetwork } from './compose-missions-network';
 import type { MissionAsk } from './danger-predicate';
 import {
+  ACP_TOOL_META,
   createMissionSessionResolver,
   isMissionOrigin,
   MISSION_TOOL_META,
@@ -410,7 +411,7 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
     canStart: (missionId, runnerName) =>
       createMissionCanStart({ guard, codingAgents })(missionId, runnerName),
     wrapGate: (inner, missionId) =>
-      createMissionAcpWrap({ guard, meta: MISSION_TOOL_META, audit, paused: decide.paused })(
+      createMissionAcpWrap({ guard, meta: ACP_TOOL_META, audit, paused: decide.paused })(
         inner,
         missionId,
       ),

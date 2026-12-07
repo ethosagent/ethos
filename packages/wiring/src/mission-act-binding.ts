@@ -1,6 +1,6 @@
 import type { AcpMissionDeps } from '@ethosagent/execution-coding-agents';
 import type { GoalRunnerConfig, OnGoalEnded } from '@ethosagent/goal-runner';
-import type { CodingAgentRegistry } from '@ethosagent/mission-runner';
+import { type CodingAgentRegistry, HOST_FS_TOOLS } from '@ethosagent/mission-runner';
 import type { safeFetch } from '@ethosagent/safety-network';
 import type { GitExec } from '@ethosagent/tools-missions';
 import type { AgentEvent, Goal, GoalOrigin, HookRegistry } from '@ethosagent/types';
@@ -38,7 +38,10 @@ export interface MissionActBinding {
   setCodingAgents(names: readonly string[]): readonly string[];
   /** `GoalRunnerConfig.onGoalEnded`: settles the backlog item of a mission goal; ignores every other goal. */
   readonly onGoalEnded: OnGoalEnded;
-  /** The goal toolset for an origin: a mission goal also gets `git_push` and `pr_open` (grant-gated). */
+  /**
+   * The goal toolset for an origin: a mission goal loses the host file tools (`HOST_FS_TOOLS`, they
+   * run on the host, G1) and also gets `git_push` and `pr_open` (grant-gated).
+   */
   toolset(origin: GoalOrigin | undefined, base: string[] | undefined): string[] | undefined;
   /** `GoalRunnerConfig.runAttempt`: a mission goal runs on its item's engine; every other goal runs `native`. */
   wrapAttempt(native: RunAttempt): RunAttempt;
@@ -55,6 +58,9 @@ export interface MissionActBinding {
   httpFetchFor(goal: Pick<Goal, 'id' | 'origin'>): typeof safeFetch | null;
   bind(act: MissionActRuntime, jobs: AcpAttemptJobs | undefined): void;
 }
+
+/** The tools the grant gate refuses `host_fs`; a mission goal's toolset never lists them. */
+const HOST_FS: ReadonlySet<string> = new Set(HOST_FS_TOOLS);
 
 const errorEvent = (error: string, code: string): AgentEvent => ({ type: 'error', error, code });
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -159,7 +165,9 @@ export function createMissionActBinding(deps: {
       act?.onGoalEnded(goal, status, level);
     },
     toolset: (origin, base) =>
-      isMissionOrigin(origin) && base ? [...new Set([...base, ...MISSION_GOAL_TOOLS])] : base,
+      isMissionOrigin(origin) && base
+        ? [...new Set([...base.filter((t) => !HOST_FS.has(t)), ...MISSION_GOAL_TOOLS])]
+        : base,
     wrapAttempt:
       (native) =>
       (...args) =>

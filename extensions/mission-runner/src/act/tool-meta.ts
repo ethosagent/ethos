@@ -98,6 +98,19 @@ const refused = (code: string, names: string): Record<string, MissionToolEffect>
       .map((n) => [n, refuse(code)]),
   );
 
+/** Tools that touch the HOST filesystem through `ctx.scopedFs`: refused `host_fs` for a mission goal. */
+export const HOST_FS_TOOLS = [
+  'read_file',
+  'write_file',
+  'patch_file',
+  'search_files',
+  'render_file',
+  'render_image',
+  'render_pdf',
+  'render_ui',
+  'world_export',
+] as const;
+
 /**
  * What a mission goal's call to each existing tool does, by name. A tool that is not here, nor in
  * the mission-tool table wiring merges in, is refused `tool_unclassified`: a new tool cannot reach a
@@ -113,14 +126,28 @@ const refused = (code: string, names: string): Record<string, MissionToolEffect>
  * `private_read` keeps the owner's memory and sessions out of that reach.
  * Limitation: MCP tools (`mcp__*`) are named by the operator's servers, appear in no table, and are
  * therefore refused.
- * Limitation: `write_file`, `patch_file`, `process_stop`, `render_pdf` and `world_export` are `none`
- * because they are safe only when the 2.4b posture routes them into the box. That is enforced by
+ * `host_fs` (`HOST_FS_TOOLS`) keeps the tools that read or write files through `ctx.scopedFs` away
+ * from a mission goal: `read_file`, `write_file`, `patch_file`, `search_files`, `render_file`,
+ * `render_image`, `render_pdf`, `render_ui` and `world_export` run on the HOST (`ScopedFsImpl`,
+ * `packages/core/src/capability-resolver.ts`), never in the box, whatever the sandbox posture says.
+ * A mission goal edits files with `terminal`, `run_code`, `run_tests` and `lint`, which the posture
+ * routes into the box. The goal's toolset also drops the four file tools
+ * (`MissionActBinding.toolset`, `packages/wiring/src/mission-act-binding.ts`); pinned by
+ * `mission-grant-gate.test.ts` ("host file tools are refused host_fs"), `mission-tool-census.test.ts`
+ * (every tool with `capabilities.fs_reach` is a refusal, bar the box-routed `process_*` tools) and
+ * `mission-act-wiring.test.ts`. The ACP gate reads `ACP_TOOL_META` instead: a coding agent's own
+ * edits happen inside its box, and `edit` maps to `write_file` there.
+ * Limitation: `process_stop` is `none` because it is safe only when the 2.4b posture routes the
+ * process into the box. That is enforced by
  * `assertMissionPosture` (`act/posture.ts`), called from `MissionActGuard.check` (`act/guard.ts`):
  * a mission at level 1 or above whose provider is the host (`posture_local`), absent
  * (`posture_no_sandbox`) or whose tools cannot be shown to run in the box (`posture_unknown`) is
  * refused, and one with no posture port at all is refused `posture_unchecked`; pinned by
  * `mission-posture.test.ts` and `mission-act-guard.test.ts`, "posture_unchecked". Nothing here
- * checks where an individual tool call writes; the posture is a fact about the whole box.
+ * checks where an individual tool call writes; the posture is a fact about the whole box. The
+ * posture also requires `goals` in `execution.sandbox.workloads` (`createMissionPosturePorts`,
+ * `packages/wiring/src/mission-act-wiring.ts`), else a `goal:` command would run on the
+ * personality's normal backend, which can be the host.
  * Limitation: the tools refused `network_tool` fetch arbitrary URLs or call a search service, so
  * they are refused outright; classes decided by `grant.network.allow` arrive in Task 2.5.
  * `quora_search`, `linkedin_search`, `youtube_*` and `gsc_*` call fixed services and stay `none`;
@@ -128,7 +155,7 @@ const refused = (code: string, names: string): Record<string, MissionToolEffect>
  */
 export const STATIC_TOOL_META: MissionToolMetaTable = table({
   ...none(`
-    read_file write_file patch_file search_files run_code
+    run_code
     todo_add todo_clear todo_list todo_set todo_update
     skill_view skill_read get_skill skills_list
     list_available_models list_available_skills list_available_tools list_personalities
@@ -138,12 +165,13 @@ export const STATIC_TOOL_META: MissionToolMetaTable = table({
     browser_screenshot browser_computed_style browser_console browser_get_images
     quora_search linkedin_search
     youtube_search youtube_comments gsc_queries gsc_sites
-    render_file render_html render_image render_pdf render_ui
+    render_html
     process_list process_logs process_wait process_watch process_stop
     watcher_list task_status task_logs task_result goal_status kanban_list kanban_show
     dashboard_list_panels dashboard_export initiative_get initiative_list initiative_search
-    initiative_brief world_query world_neighbours world_history world_export
+    initiative_brief world_query world_neighbours world_history
   `),
+  ...refused('host_fs', HOST_FS_TOOLS.join(' ')),
   terminal: shellTool('command'),
   process_start: shellTool('command'),
   // run_tests and lint hand `command` to `bash -c` (extensions/tools-code/src/index.ts); absent

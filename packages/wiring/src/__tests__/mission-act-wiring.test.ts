@@ -7,10 +7,16 @@ import { fileURLToPath } from 'node:url';
 import { DefaultHookRegistry } from '@ethosagent/core';
 import type { GoalRunnerConfig } from '@ethosagent/goal-runner';
 import { UnresolvedSessionError } from '@ethosagent/mission-runner';
-import type { AgentEvent, ExecutionPosture, PersonalityConfig } from '@ethosagent/types';
+import type {
+  AgentEvent,
+  ExecutionPosture,
+  PersonalityConfig,
+  SandboxWorkloadKind,
+} from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { createMissionActBinding } from '../mission-act-binding';
 import {
+  ACP_TOOL_META,
   createMissionPosturePorts,
   createMissionSessionResolver,
   createSandboxExecPort,
@@ -152,6 +158,16 @@ describe('createSandboxExecPort', () => {
   });
 });
 
+describe('ACP_TOOL_META', () => {
+  it('a coding agent edits inside its box: the host file tools stay none for the ACP gate only', () => {
+    for (const name of ['read_file', 'write_file', 'patch_file', 'search_files']) {
+      expect(MISSION_TOOL_META[name], name).toEqual({ effect: 'refuse', code: 'host_fs' });
+      expect(ACP_TOOL_META[name], name).toEqual({ effect: 'none' });
+    }
+    expect(ACP_TOOL_META.memory_read).toEqual(MISSION_TOOL_META.memory_read);
+  });
+});
+
 describe('createMissionPosturePorts', () => {
   const engineer = { id: 'engineer' } as PersonalityConfig;
   const base = {
@@ -174,6 +190,35 @@ describe('createMissionPosturePorts', () => {
     );
     expect(await ports(posture('local')).toolsInSandbox('engineer', 'e2b')).toBe(false);
     expect(await ports(undefined).toolsInSandbox('engineer', 'e2b')).toBeNull();
+  });
+
+  // G2: createWorkloadRoutedBackend sends a `goal:` exec to the personality's normal backend when
+  // `goals` is not in `execution.sandbox.workloads`, which can be the host.
+  it('goals missing from the workloads: tools are not in the box (posture_local)', async () => {
+    const mk = (
+      workloads: (() => Promise<readonly SandboxWorkloadKind[] | undefined>) | undefined,
+    ) =>
+      createMissionPosturePorts({
+        ...base,
+        routing: async () => ({}),
+        executionPostureFor: () => posture('sandbox', 'e2b'),
+        ...(workloads !== undefined ? { workloads } : {}),
+      });
+    expect(await mk(async () => ['chat', 'jobs']).toolsInSandbox('engineer', 'e2b')).toBe(false);
+    expect(await mk(async () => ['goals']).toolsInSandbox('engineer', 'e2b')).toBe(true);
+    // unset: the config default is all four kinds
+    expect(await mk(async () => undefined).toolsInSandbox('engineer', 'e2b')).toBe(true);
+    expect(await mk(undefined).toolsInSandbox('engineer', 'e2b')).toBe(true);
+  });
+
+  it('the routing branch applies the same workloads check', async () => {
+    const ports = createMissionPosturePorts({
+      ...base,
+      personalities: { get: () => ({ id: 'engineer', sandbox: true }) as never },
+      routing: async () => ({ provider: 'e2b', for: { engineer: 'sandbox' } }) as never,
+      workloads: async () => ['chat'],
+    });
+    expect(await ports.toolsInSandbox('engineer', 'e2b')).toBe(false);
   });
 
   it('without a loop host, an unknown personality or unreadable routing fails closed (null)', async () => {
@@ -219,10 +264,27 @@ describe('createMissionActBinding', () => {
     expect(b.codingAgents.has('codex')).toBe(false);
   });
 
+  it('a mission goal strips the host file tools (G1); other goals keep them', () => {
+    const b = createMissionActBinding({ sandbox, hooks: new DefaultHookRegistry() });
+    const base = ['read_file', 'write_file', 'patch_file', 'search_files', 'terminal', 'run_code'];
+    expect(b.toolset('mission:m1', base)).toEqual([
+      'terminal',
+      'run_code',
+      'git_push',
+      'pr_open',
+      'pr_merge',
+      'git_merge',
+      'deploy',
+      'rollback',
+    ]);
+    expect(b.toolset('web', base)).toEqual(base);
+    expect(b.toolset(undefined, base)).toEqual(base);
+  });
+
   it('a mission goal gets the mission tools added; other goals keep their toolset', () => {
     const b = createMissionActBinding({ sandbox, hooks: new DefaultHookRegistry() });
-    expect(b.toolset('mission:m1', ['read_file'])).toEqual([
-      'read_file',
+    expect(b.toolset('mission:m1', ['terminal'])).toEqual([
+      'terminal',
       'git_push',
       'pr_open',
       'pr_merge',

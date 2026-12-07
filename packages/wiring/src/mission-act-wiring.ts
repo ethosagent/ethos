@@ -3,6 +3,7 @@ import type { SandboxLifecycleManager } from '@ethosagent/execution-sandbox';
 import {
   GIT_MERGE_META,
   GIT_PUSH_META,
+  HOST_FS_TOOLS,
   type MissionPosturePorts,
   STATIC_TOOL_META,
   UnresolvedSessionError,
@@ -30,6 +31,7 @@ import type {
   MissionAction,
   MissionToolMetaTable,
   PersonalityConfig,
+  SandboxWorkloadKind,
 } from '@ethosagent/types';
 import { type SandboxRoutingConfig, sandboxRoutedProvider } from './resolve-execution-posture';
 
@@ -60,6 +62,18 @@ export const MISSION_TOOL_META: MissionToolMetaTable = {
   mission_schedule: { effect: 'none' },
   mission_define: { effect: 'refuse', code: 'chat_only' },
   mission_report: { effect: 'refuse', code: 'chat_only' },
+};
+
+/**
+ * The table the ACP gate reads (`createMissionAcpWrap`): `MISSION_TOOL_META` with the host file
+ * tools `none`. A coding agent's own `edit`, `delete` and `search` are mapped onto `write_file`,
+ * `patch_file` and `search_files` (`ethosToolsForAcpKind`), but the agent runs them inside the
+ * mission's box, never through `ctx.scopedFs`, so the `host_fs` refusal of the native path does not
+ * apply. Pinned by `mission-act-wiring.test.ts`, "ACP_TOOL_META".
+ */
+export const ACP_TOOL_META: MissionToolMetaTable = {
+  ...MISSION_TOOL_META,
+  ...Object.fromEntries(HOST_FS_TOOLS.map((name) => [name, { effect: 'none' as const }])),
 };
 
 /**
@@ -303,6 +317,13 @@ export interface MissionPostureDeps {
    * without a loop (the CLI, the web without a host) omits it and reads the routing config.
    */
   executionPostureFor?: (personalityId: string) => ExecutionPosture | undefined;
+  /**
+   * `execution.sandbox.workloads` as loaded; `undefined` is the config default (all four kinds).
+   * A box holds a mission's commands only when `goals` is listed: `createWorkloadRoutedBackend`
+   * (sandbox-workload-router.ts) sends any other kind's `goal:` exec to the personality's normal
+   * backend, which can be the host.
+   */
+  workloads?: () => Promise<readonly SandboxWorkloadKind[] | undefined>;
 }
 
 /**
@@ -311,18 +332,21 @@ export interface MissionPostureDeps {
  * `posture.backend === 'sandbox'` with that `sandboxProvider` (host), or the routing config sending
  * the personality to it (`sandboxRoutedProvider`, a process without a loop). `docker`, `local`,
  * `ssh` and a routed-elsewhere personality are `false`; an unknown personality, an unreadable
- * config or a posture with no backend is `null` (refused `posture_unknown`, fail closed). Pinned
- * by `mission-act-wiring.test.ts`. Limitation: a routed-but-down provider reads as in the box here;
+ * config or a posture with no backend is `null` (refused `posture_unknown`, fail closed). Both
+ * branches are `false` when `goals` is not in `execution.sandbox.workloads` (`workloads`, G2).
+ * Pinned by `mission-act-wiring.test.ts`. Limitation: a routed-but-down provider reads as in the box here;
  * the sandbox backend itself refuses the call, never falling back to the host.
  */
 export function createMissionPosturePorts(deps: MissionPostureDeps): MissionPosturePorts {
   return {
     defaultSandboxProvider: deps.defaultSandboxProvider,
     toolsInSandbox: async (personalityId, provider) => {
+      const listed = await deps.workloads?.();
+      const goalsInBox = listed === undefined || listed.includes('goals');
       if (deps.executionPostureFor !== undefined) {
         const posture = deps.executionPostureFor(personalityId);
         if (posture === undefined) return null;
-        return posture.backend === 'sandbox' && posture.sandboxProvider === provider;
+        return goalsInBox && posture.backend === 'sandbox' && posture.sandboxProvider === provider;
       }
       const personality = deps.personalities.get(personalityId);
       const routing = await deps.routing();
@@ -332,7 +356,7 @@ export function createMissionPosturePorts(deps: MissionPostureDeps): MissionPost
         for: routing.for ?? {},
         ...(routing.provider !== undefined ? { provider: routing.provider } : {}),
       };
-      return sandboxRoutedProvider(personality, cfg)?.provider === provider;
+      return goalsInBox && sandboxRoutedProvider(personality, cfg)?.provider === provider;
     },
   };
 }

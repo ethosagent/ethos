@@ -402,3 +402,20 @@ describe('terminal tripwire', () => {
     expect(bad).toMatchObject({ verdict: 'refuse', code: 'use_mission_tool' });
   });
 });
+
+// G1: the four file tools run on the HOST through `ctx.scopedFs` (ScopedFsImpl), never in the box,
+// so a mission goal may not call them. Enforcer: STATIC_TOOL_META `host_fs` (act/tool-meta.ts).
+describe('host file tools are refused host_fs', () => {
+  const FILE_TOOLS = ['read_file', 'write_file', 'patch_file', 'search_files'];
+  it.each(FILE_TOOLS)('%s is a host_fs refusal in the table', (name) => {
+    expect(STATIC_TOOL_META[name]).toEqual({ effect: 'refuse', code: 'host_fs' });
+  });
+  it.each(FILE_TOOLS)('the gate refuses %s with host_fs and audits it', async (name) => {
+    const { call, appended } = gateOf(1, GRANT);
+    expect(await call(name, { path: '/tmp/x' })).toEqual({
+      error: 'out of mission grant: host_fs',
+    });
+    expect(appended).toHaveLength(1);
+    expect(appended[0]).toMatchObject({ kind: 'tool_blocked', payload: { code: 'host_fs' } });
+  });
+});

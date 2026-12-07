@@ -170,6 +170,7 @@ export {
 export {
   GIT_MERGE_META,
   GIT_PUSH_META,
+  HOST_FS_TOOLS,
   STATIC_TOOL_META,
   terminalEffect,
 } from './act/tool-meta';

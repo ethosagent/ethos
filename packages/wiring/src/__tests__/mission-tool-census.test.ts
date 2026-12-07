@@ -50,6 +50,21 @@ const NOT_COMPOSED: Record<string, string> = {
   // so they refuse with a code and record nothing until a host binds `ComposeMissionsDeps.ports`.
 };
 
+/**
+ * `fs_reach` tools that never touch `ctx.scopedFs`: tools-process declares `fs_reach` only to
+ * derive the backend mounts, and `process_start` runs through the execution backend
+ * (`spawnViaBackend`, extensions/tools-process/src/spawn.ts), so the posture (`assertMissionPosture`)
+ * decides where it runs. Every other `fs_reach` tool reads or writes the HOST through `scopedFs`.
+ */
+const BOX_ROUTED_FS_REACH = new Set([
+  'process_list',
+  'process_logs',
+  'process_start',
+  'process_stop',
+  'process_wait',
+  'process_watch',
+]);
+
 const PROFILES: WiringProfile[] = ['cli', 'tui', 'web', 'acp', 'mcp'];
 
 /** The merged table the grant gate reads: `STATIC_TOOL_META` plus the mission tools' own entries. */
@@ -195,6 +210,31 @@ describe('mission tool census (Task 2.1)', () => {
     for (const name of ['run_tests', 'lint']) expect(META[name]?.effect, name).toBe('class');
     for (const name of ['memory_write', 'clarify', 'decide', 'think_deeper', 'web_extract']) {
       expect(META[name]?.effect, name).toBe('refuse');
+    }
+  });
+
+  // G1: a tool that declares `capabilities.fs_reach` touches the HOST filesystem through
+  // `ctx.scopedFs`, not the mission's box, so a mission goal may not call it. Enforcer:
+  // STATIC_TOOL_META `host_fs` (act/tool-meta.ts).
+  it('every tool with capabilities.fs_reach is a refusal in the mission table', () => {
+    const reach = [...tools.values()]
+      .filter((t) => t.capabilities?.fs_reach !== undefined)
+      .map((t) => t.name)
+      .sort();
+    expect(reach.length).toBeGreaterThan(0);
+    const allowed = reach.filter(
+      (n) => META[n]?.effect !== 'refuse' && !BOX_ROUTED_FS_REACH.has(n),
+    );
+    expect(allowed, `fs_reach tools: ${reach.join(', ')}`).toEqual([]);
+  });
+
+  it('the box-routed fs_reach allowlist has no stale entries and no host-fs tool', () => {
+    for (const name of BOX_ROUTED_FS_REACH) {
+      expect(tools.has(name), name).toBe(true);
+      expect(tools.get(name)?.capabilities?.fs_reach, name).toBeDefined();
+    }
+    for (const name of ['read_file', 'write_file', 'patch_file', 'search_files']) {
+      expect(BOX_ROUTED_FS_REACH.has(name), name).toBe(false);
     }
   });
 

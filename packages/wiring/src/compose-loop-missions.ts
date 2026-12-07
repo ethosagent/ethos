@@ -140,6 +140,7 @@ export function composeLoopMissions(
       personalities: host.act.personalities,
       routing: async () => toRoutingConfig(host.act.executionSandbox) ?? {},
       defaultSandboxProvider,
+      workloads: async () => host.act.executionSandbox?.workloads,
       executionPostureFor: host.act.executionPostureFor,
     }),
     codingAgents: binding.codingAgents,

@@ -386,6 +386,7 @@ export function createSurfaceMissionPosture(deps: {
       return config === null ? null : (toRoutingConfig(config.executionSandbox) ?? {});
     },
     defaultSandboxProvider: async () => (await deps.config())?.executionSandbox?.provider,
+    workloads: async () => (await deps.config())?.executionSandbox?.workloads,
   });
 }
 
