@@ -3,7 +3,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { InboundMessage, MissionWakePort, PlatformAdapter } from '@ethosagent/types';
 import { z } from 'zod';
 import { DEFAULT_HMAC_HEADER, hmacValid } from './webhook-hmac';
-import { routeMissionWebhook } from './webhook-mission';
+import {
+  DEFAULT_EVENT_FIELD,
+  DEFAULT_EVENT_HEADER,
+  lookupPath,
+  routeMissionWebhook,
+} from './webhook-mission';
 
 /** Only `prompt` / `text` are consumed; identity is server-derived from the
  *  authenticated hookId, never the body. Unknown keys are ignored. */
@@ -158,21 +163,6 @@ export type PrefilterRunner = (
  *  here — types-only import surface). */
 const PREFILTER_FILTERED_EXIT_CODE = 78;
 const DEFAULT_PREFILTER_TIMEOUT_SECONDS = 30;
-
-const DEFAULT_EVENT_HEADER = 'x-event-type';
-const DEFAULT_EVENT_FIELD = 'event';
-
-/** Dotted-path read over plain objects — `'meta.event'` walks `meta` then
- *  `event`. Returns undefined at the first segment that is not a key on a
- *  plain object, so arrays and primitives simply yield nothing. */
-function lookupPath(obj: unknown, path: string): unknown {
-  let current: unknown = obj;
-  for (const segment of path.split('.')) {
-    if (typeof current !== 'object' || current === null || Array.isArray(current)) return undefined;
-    current = (current as Record<string, unknown>)[segment];
-  }
-  return current;
-}
 
 /** Node lowercases inbound header names, and a repeated header arrives as an
  *  array — take the first value in that case. */

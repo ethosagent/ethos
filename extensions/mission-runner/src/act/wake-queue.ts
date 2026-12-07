@@ -11,34 +11,8 @@ import { z } from 'zod';
 import type { MissionAudit } from '../tell/audit';
 import type { MissionBudget } from './budget';
 
-/**
- * The per-mission wake-up queue (plan missions D17, Task 4.6): cron, event and self-scheduled wakes
- * go through `enqueue` and become a turn only through `claim`.
- *
- * Storage: `wakeup` mission events (immutable, audited, redacted), not the `wakeups` table, which
- * has no state-transition writer and whose DDL is frozen by the p3-ddl golden. A wake is `pending`
- * from its first event until a later event with the same `wakeupId` says `fired` or `refused`;
- * `pending()` reads that. Every event carries the reason, so "why did it run at 14:00?" is
- * answered from the timeline.
- *
- * Guarantees, each with its enforcer:
- * - `enqueue` refuses an unknown or non-active mission and an event the charter does not list
- *   (`mission-wakeups.test.ts`, "refuses an unknown mission ...").
- * - The same `eventRef` is queued once (`mission-wakeups.test.ts`, "a repeated event_ref ...").
- * - `claim` reserves budget BEFORE it records `fired`; a refused reservation records `refused` and
- *   starts nothing (`mission-wakeups.test.ts`, "marks the wake refused ..."). The hold's id is
- *   `wake:<wakeupId>`, a primary key, so two handles claiming one wake cannot both reserve.
- * - A crash between the reservation and the `fired` event is repaired by the next `claim`: it hits
- *   the primary-key conflict on `wake:<wakeupId>`, finds the hold and records `fired` once
- *   (`mission-wakeups.test.ts`, "a crash after the reservation ..."). Any other reserve error
- *   propagates (same file, "an error that is not a duplicate hold ...").
- * Limitations: the reservation and the `fired` event are two transactions; two live handles
- * claiming one wake concurrently can both record `fired` (the caller serializes under the write
- * lock, `compose-missions-wake.ts`); `enqueue` dedupes by scanning the mission's
- * events; no rate limit beyond the budget and the caller's own (webhook `rateLimit`, watcher
- * `maxFires`).
- */
-export const WAKE_HOLD_TTL_MS = 60 * 60 * 1000;
+/** How long a claim's budget hold lives. */
+const WAKE_HOLD_TTL_MS = 60 * 60 * 1000;
 
 export interface WakeQueueDeps {
   store: Pick<MissionStoreNoUpdate, 'getMission' | 'listEvents' | 'getReservation'>;
@@ -105,14 +79,39 @@ function isDuplicateHold(err: unknown): boolean {
   );
 }
 
-const sameTrigger = (a: MissionWakeTrigger, b: MissionWakeTrigger): boolean =>
-  JSON.stringify(a) === JSON.stringify(b);
-
-/** Whether the charter's trigger list covers the event: a `github` trigger lists several events. */
+/** Whether the charter's flat trigger list (`flattenTriggers`) covers the event. */
 function listedIn(listed: MissionWakeTrigger[], t: MissionWakeTrigger): boolean {
-  return listed.some((l) => sameTrigger(l, t));
+  const key = JSON.stringify(t);
+  return listed.some((l) => JSON.stringify(l) === key);
 }
 
+/**
+ * The per-mission wake-up queue (plan missions D17, Task 4.6): cron, event and self-scheduled wakes
+ * go through `enqueue` and become a turn only through `claim`.
+ *
+ * Storage: `wakeup` mission events (immutable, audited, redacted), not the `wakeups` table, which
+ * has no state-transition writer and whose DDL is frozen by the p3-ddl golden. A wake is `pending`
+ * from its first event until a later event with the same `wakeupId` says `fired` or `refused`;
+ * `pending()` reads that. Every event carries the reason, so "why did it run at 14:00?" is
+ * answered from the timeline.
+ *
+ * Guarantees, each with its enforcer:
+ * - `enqueue` refuses an unknown or non-active mission and an event the charter does not list
+ *   (`mission-wakeups.test.ts`, "refuses an unknown mission ...").
+ * - The same `eventRef` is queued once (`mission-wakeups.test.ts`, "a repeated event_ref ...").
+ * - `claim` reserves budget BEFORE it records `fired`; a refused reservation records `refused` and
+ *   starts nothing (`mission-wakeups.test.ts`, "marks the wake refused ..."). The hold's id is
+ *   `wake:<wakeupId>`, a primary key, so two handles claiming one wake cannot both reserve.
+ * - A crash between the reservation and the `fired` event is repaired by the next `claim`: it hits
+ *   the primary-key conflict on `wake:<wakeupId>`, finds the hold and records `fired` once
+ *   (`mission-wakeups.test.ts`, "a crash after the reservation ..."). Any other reserve error
+ *   propagates (same file, "an error that is not a duplicate hold ...").
+ * Limitations: the reservation and the `fired` event are two transactions; two live handles
+ * claiming one wake concurrently can both record `fired` (the caller serializes under the write
+ * lock, `compose-missions-wake.ts`); `enqueue` dedupes by scanning the mission's
+ * events (the store has no query by event kind); no rate limit beyond the budget and the caller's
+ * own (webhook `rateLimit`, watcher `maxFires`).
+ */
 export class WakeQueue implements MissionWakePort {
   readonly #d: WakeQueueDeps;
 
@@ -142,9 +141,10 @@ export class WakeQueue implements MissionWakePort {
       if (!listedIn(listed, req.trigger)) return { ok: false, code: 'event_not_in_charter' };
     }
     const eventRef = req.eventRef ?? null;
-    const all = this.#wakes(req.missionId);
     if (eventRef !== null) {
-      const seen = all.find((x) => x.w.eventRef === eventRef && x.w.source === req.source);
+      const seen = this.#wakes(req.missionId).find(
+        (x) => x.w.eventRef === eventRef && x.w.source === req.source,
+      );
       if (seen) return { ok: true, wakeupId: seen.w.wakeupId, duplicate: true };
     }
     const wakeupId = (this.#d.newId ?? randomUUID)();
@@ -160,7 +160,7 @@ export class WakeQueue implements MissionWakePort {
   }
 
   /** Wakes with no `fired` or `refused` event yet, oldest first. */
-  async pending(missionId: string): Promise<Array<PendingWake & { wakeupId: string }>> {
+  async pending(missionId: string): Promise<PendingWake[]> {
     const all = this.#wakes(missionId);
     const settled = new Set(all.filter((x) => x.w.state !== 'pending').map((x) => x.w.wakeupId));
     return all

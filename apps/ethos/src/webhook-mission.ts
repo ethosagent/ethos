@@ -39,18 +39,30 @@ const REFUSAL_STATUS = {
   event_not_in_charter: 403,
 } as const;
 
-function bodyField(rawBody: string, path: string): string | undefined {
-  let current: unknown;
-  try {
-    current = JSON.parse(rawBody);
-  } catch {
-    return undefined;
-  }
+export const DEFAULT_EVENT_HEADER = 'x-event-type';
+export const DEFAULT_EVENT_FIELD = 'event';
+
+/** Dotted-path read over plain objects — `'meta.event'` walks `meta` then
+ *  `event`. Returns undefined at the first segment that is not a key on a
+ *  plain object, so arrays and primitives simply yield nothing. */
+export function lookupPath(obj: unknown, path: string): unknown {
+  let current: unknown = obj;
   for (const segment of path.split('.')) {
     if (typeof current !== 'object' || current === null || Array.isArray(current)) return undefined;
     current = Reflect.get(current, segment);
   }
-  return typeof current === 'string' && current.trim() ? current.trim() : undefined;
+  return current;
+}
+
+function bodyField(rawBody: string, path: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    return undefined;
+  }
+  const value = lookupPath(parsed, path);
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 export async function routeMissionWebhook(
@@ -60,8 +72,8 @@ export async function routeMissionWebhook(
   header: (name: string) => string | undefined,
   rawBody: string,
 ): Promise<MissionRoute> {
-  const fromHeader = header(hook.eventHeader ?? 'x-event-type')?.trim();
-  const event = fromHeader || bodyField(rawBody, hook.eventField ?? 'event');
+  const fromHeader = header(hook.eventHeader ?? DEFAULT_EVENT_HEADER)?.trim();
+  const event = fromHeader || bodyField(rawBody, hook.eventField ?? DEFAULT_EVENT_FIELD);
   if (!event) {
     return {
       status: 400,

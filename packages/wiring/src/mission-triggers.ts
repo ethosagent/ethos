@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
 import type { MissionAction, MissionCharter, MissionWakeRequest } from '@ethosagent/types';
-import type { WatcherManager } from '@ethosagent/watchers';
+import { sha256, type WatcherManager } from '@ethosagent/watchers';
 import type { MissionNetwork } from './compose-missions-network';
 
 /**
@@ -74,7 +73,7 @@ function watcherIdFor(missionId: string, url: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  const tag = createHash('sha256').update(`${missionId}\n${url}`).digest('hex').slice(0, 8);
+  const tag = sha256(`${missionId}\n${url}`).slice(0, 8);
   return `m-${slug.slice(0, 30)}-${tag}`;
 }
 
