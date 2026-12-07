@@ -4,7 +4,11 @@
 
 import type { Mission, MissionCharter } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CODING_AGENT, resolveMissionCodingAgent } from '../act/posture';
+import {
+  BUILTIN_CODING_AGENT,
+  DEFAULT_CODING_AGENT,
+  resolveMissionCodingAgent,
+} from '../act/posture';
 import { parseCharter } from '../charter';
 import { MissionRunner } from '../runner';
 import { charterDoc, fakeProbes, makeService, OPEN_CONSTITUTION, OWNER, yamlOf } from './fixtures';
@@ -41,6 +45,25 @@ describe('resolveMissionCodingAgent', () => {
       ok: true,
       name: 'codex',
     });
+  });
+});
+
+describe('the built-in coder (ethos)', () => {
+  it('is accepted before the registry lookup, and the default stays claude', () => {
+    expect(BUILTIN_CODING_AGENT).toBe('ethos');
+    expect(DEFAULT_CODING_AGENT).toBe('claude');
+    expect(resolveMissionCodingAgent({ workspace: { coding_agent: 'ethos' } }, registry())).toEqual(
+      { ok: true, name: 'ethos' },
+    );
+    expect(resolveMissionCodingAgent({}, registry())).toMatchObject({ ok: false });
+  });
+
+  it('level 1 saves with coding_agent ethos though no runner of that name is registered', async () => {
+    const svc = makeService({
+      probes: fakeProbes({ codingAgentRegistered: async (n: string) => n === 'claude' }),
+    }).service;
+    const r = await svc.save({ yaml: l1('e1', { coding_agent: 'ethos' }), actor: OWNER });
+    expect(r.ok).toBe(true);
   });
 });
 

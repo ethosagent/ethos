@@ -186,6 +186,27 @@ describe('sandbox provider, coding agent and owner channel checks', () => {
     expect(unwired.ok).toBe(true);
   });
 
+  it('coding agent ethos: the probe gets the personality, and a failure says to add terminal', async () => {
+    const seen: Array<[string, string | undefined]> = [];
+    const r = await run(
+      acceptanceWith((d) => (d.workspace = { provider: 'sandbox-docker', coding_agent: 'ethos' })),
+      fakeProbes({
+        codingAgentInstalled: async (n, p) => {
+          seen.push([n, p]);
+          return false;
+        },
+      }),
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.[0]).toBe('ethos');
+    expect(seen[0]?.[1]).toEqual(expect.any(String));
+    expect(r.checks.find((c) => c.id === 'coding_agent')).toMatchObject({
+      status: 'fail',
+      code: 'coding_agent_unknown',
+      fix: expect.stringContaining('terminal'),
+    });
+  });
+
   it('coding agent: not installed fails with coding_agent_unknown and the fix', async () => {
     const r = await run(
       acceptanceWith((d) => (d.workspace = { provider: 'sandbox-docker', coding_agent: 'codex' })),

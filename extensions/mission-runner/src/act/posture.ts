@@ -95,6 +95,14 @@ export interface CodingAgentRegistry {
 
 export const DEFAULT_CODING_AGENT = 'claude';
 
+/**
+ * `workspace.coding_agent: ethos`: the built-in coder, an ordinary Ethos AgentLoop turn
+ * (`{ kind: 'native' }`: the box-bound tools, the grant gate first) rather than an ACP runner. It
+ * is never in the ACP registry (`registerAcpJobRunners` refuses an ACP runner with this name), and
+ * the default coding agent stays `claude`.
+ */
+export const BUILTIN_CODING_AGENT = 'ethos';
+
 export type CodingAgentResolution =
   | { ok: true; name: string }
   | { ok: false; code: 'coding_agent_unknown'; name: string };
@@ -112,6 +120,7 @@ export function resolveMissionCodingAgent(
   registry: CodingAgentRegistry,
 ): CodingAgentResolution {
   const name = charter.workspace?.coding_agent ?? DEFAULT_CODING_AGENT;
+  if (name === BUILTIN_CODING_AGENT) return { ok: true, name };
   return registry.has(name)
     ? { ok: true, name }
     : { ok: false, code: 'coding_agent_unknown', name };

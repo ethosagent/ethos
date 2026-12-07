@@ -28,6 +28,7 @@ import { pickCrossFamilyJudge } from '@ethosagent/goal-verifier';
 import { constitutionBlockSha256, readConstitutionBlock } from '@ethosagent/initiative-runner';
 import { NoopLogger } from '@ethosagent/logger';
 import {
+  BUILTIN_CODING_AGENT,
   breakerStatusOf,
   type CodingAgentRegistry,
   type MissionPosturePorts,
@@ -226,8 +227,14 @@ export function createMissionEnvironment(deps: MissionEnvironmentDeps): MissionE
       if (!(deps.sandboxRegistered ?? builtinRegistered)(provider)) return false;
       return (await dockerInfo()).ok;
     },
-    codingAgentInstalled: async (name) =>
-      name === CLAUDE_CODE_ACP_RUNNER_NAME ? claudeAvailable() : false,
+    // The built-in coder (`ethos`) is no runner: it works when the personality can run a shell.
+    codingAgentInstalled: async (name, personalityId) => {
+      if (name === BUILTIN_CODING_AGENT) {
+        if (personalityId === undefined) return null;
+        return deps.personalities.get(personalityId)?.toolset?.includes('terminal') === true;
+      }
+      return name === CLAUDE_CODE_ACP_RUNNER_NAME ? claudeAvailable() : false;
+    },
     ownerChannelConfigured: async (platform) => {
       const config = await deps.config();
       if (config === null) return false;

@@ -102,6 +102,22 @@ describe('createMissionEnvironment probes', () => {
     expect(await env().probes.codingAgentInstalled?.('codex')).toBe(false);
   });
 
+  it('coding agent: ethos is installed when the personality toolset has terminal', async () => {
+    PERSONALITIES.coder = { id: 'coder', name: 'Coder', toolset: ['terminal', 'run_code'] };
+    PERSONALITIES.reader = { id: 'reader', name: 'Reader', toolset: ['read_file'] };
+    try {
+      const e = env({ claudeAvailable: async () => false });
+      expect(await e.probes.codingAgentInstalled?.('ethos', 'coder')).toBe(true);
+      expect(await e.probes.codingAgentInstalled?.('ethos', 'reader')).toBe(false);
+      expect(await e.probes.codingAgentInstalled?.('ethos', 'plain')).toBe(false);
+      expect(await e.probes.codingAgentInstalled?.('ethos', 'nobody')).toBe(false);
+      expect(await e.probes.codingAgentInstalled?.('ethos')).toBeNull();
+    } finally {
+      delete PERSONALITIES.coder;
+      delete PERSONALITIES.reader;
+    }
+  });
+
   it('owner channel: configured adapters pass, missing ones fail, unknown platforms cannot be told', async () => {
     const withTelegram = env({}, { ...CONFIG, telegramToken: 'tg' });
     expect(await withTelegram.probes.ownerChannelConfigured?.('telegram')).toBe(true);

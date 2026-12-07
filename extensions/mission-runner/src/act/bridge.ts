@@ -23,7 +23,11 @@ import {
 } from './adopt-conditions';
 import type { MissionBudget } from './budget';
 import { findGoalHold, GOAL_HOLD_TTL_MS, newGoalHoldId } from './goal-hold';
-import { type CodingAgentRegistry, resolveMissionCodingAgent } from './posture';
+import {
+  BUILTIN_CODING_AGENT,
+  type CodingAgentRegistry,
+  resolveMissionCodingAgent,
+} from './posture';
 import { clipText } from './text-limits';
 
 /** Which engine runs a mission goal: the ACP coding agent for `code` items, the native loop for the rest. */
@@ -451,7 +455,7 @@ export class ActBridge {
           fyi(agent.code, `no registered runner named "${agent.name}"`);
           continue;
         }
-        runner = { kind: 'acp', agent: agent.name };
+        if (agent.name !== BUILTIN_CODING_AGENT) runner = { kind: 'acp', agent: agent.name };
       }
       // The estimate is held BEFORE the goal exists (a claim retried after a crash reuses its hold);
       // a refused hold means no goal: the item goes back to `adopted` for a later tick.

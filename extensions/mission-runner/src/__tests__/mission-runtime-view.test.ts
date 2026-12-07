@@ -79,6 +79,15 @@ describe('resolveMissionRuntime', () => {
     expect(dflt.line).toContain('Coding agent: claude');
   });
 
+  it('the built-in coder is labelled, not shown as an ACP runner', async () => {
+    const view = await resolveMissionRuntime(ports(), {
+      personalityId: 'engineer',
+      charter: charter({ provider: 'e2b', coding_agent: 'ethos' }),
+    });
+    expect(view.codingAgent).toEqual({ name: 'ethos', source: 'charter' });
+    expect(view.line).toContain('Coding agent: ethos (built-in, runs as an Ethos turn)');
+  });
+
   it('no sandbox provider anywhere says none, not an invented one', async () => {
     const view = await resolveMissionRuntime(
       ports({ defaultSandboxProvider: async () => undefined }),

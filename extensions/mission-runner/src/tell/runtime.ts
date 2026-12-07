@@ -1,4 +1,5 @@
 import type { MissionCharter } from '@ethosagent/types';
+import { BUILTIN_CODING_AGENT } from '../act/posture';
 
 /**
  * The "Runs on" line of a mission (plan missions DT27, "The mission page shows what it runs on"):
@@ -62,7 +63,7 @@ export function renderRunsOnLine(
   return [
     `Model: ${model}`,
     `Sandbox: ${view.sandbox.provider ?? 'none'}`,
-    `Coding agent: ${view.codingAgent.name}`,
+    `Coding agent: ${view.codingAgent.name}${view.codingAgent.name === BUILTIN_CODING_AGENT ? ' (built-in, runs as an Ethos turn)' : ''}`,
     `Judge: ${judge}`,
   ].join(' · ');
 }

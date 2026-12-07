@@ -4,7 +4,11 @@ import {
   type AcpMissionDeps,
   ethosToolsForAcpKind,
 } from '@ethosagent/execution-coding-agents';
-import { createMissionAcpGate, type MissionAcpGateDeps } from '@ethosagent/mission-runner';
+import {
+  BUILTIN_CODING_AGENT,
+  createMissionAcpGate,
+  type MissionAcpGateDeps,
+} from '@ethosagent/mission-runner';
 import type {
   ExecutionBackend,
   JobRunnerFactoryContext,
@@ -79,6 +83,13 @@ export function createMissionAcpWrap(
  */
 export async function registerAcpJobRunners(deps: RegisterAcpJobRunnersDeps): Promise<string[]> {
   const missionRunners: string[] = [];
+  // `ethos` is the built-in mission coder (`BUILTIN_CODING_AGENT`): an ACP runner of that name
+  // would shadow it in `workspace.coding_agent`. Pinned by `register-acp-job-runners.test.ts`.
+  if (Object.hasOwn(deps.acpAgents, BUILTIN_CODING_AGENT)) {
+    throw new Error(
+      `background.acp.agents.${BUILTIN_CODING_AGENT}: "${BUILTIN_CODING_AGENT}" is the built-in mission coder; name the runner something else`,
+    );
+  }
   for (const [name, agentConfig] of Object.entries(deps.acpAgents)) {
     deps.jobRunners.register(
       name,

@@ -146,6 +146,7 @@ export {
 } from './act/network';
 export {
   assertMissionPosture,
+  BUILTIN_CODING_AGENT,
   type CodingAgentRegistry,
   type CodingAgentResolution,
   charterPostureRefusal,

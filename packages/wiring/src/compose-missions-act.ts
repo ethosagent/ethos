@@ -1,6 +1,7 @@
 import type { AcpGatePolicy } from '@ethosagent/execution-coding-agents';
 import {
   ActBridge,
+  BUILTIN_CODING_AGENT,
   type CodingAgentRegistry,
   createMissionCanStart,
   createMissionGrantGate,
@@ -423,7 +424,10 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
       if (item.kind !== 'code') return { kind: 'native' };
       const charter = await charters.load(item.missionId);
       const agent = charter === null ? null : resolveMissionCodingAgent(charter, codingAgents);
-      return agent?.ok === true ? { kind: 'acp', agent: agent.name } : null;
+      if (agent?.ok !== true) return null;
+      return agent.name === BUILTIN_CODING_AGENT
+        ? { kind: 'native' }
+        : { kind: 'acp', agent: agent.name };
     },
     ledger: { run: (input, effect) => d.built().act.ledger.run(input, effect) },
     budget: { reserve: (input) => d.built().act.budget.reserve(input) },

@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { briefItemId } from '../act/bridge';
+import { BUILTIN_CODING_AGENT } from '../act/posture';
 import { brief, briefPort, CHARTER, goalPort, hostSetup, tmpFile } from './bridge-fixtures';
 
 type Host = ReturnType<typeof hostSetup>;
@@ -229,6 +230,19 @@ describe('goal creation', () => {
     const runners = new Map(g.calls.map((c) => [c.title, c.runner]));
     expect(runners.get('Add retries in github:acme/app')).toEqual({ kind: 'acp', agent: 'claude' });
     expect(runners.get('Research competitor pricing')).toEqual({ kind: 'native' });
+  });
+
+  it('coding_agent: ethos runs a code item on the native loop, with no ACP runner registered', async () => {
+    const g = goalPort();
+    const b = briefPort([brief({ option: 'Add retries in github:acme/app' })]);
+    const h = host({ briefs: b.port, goals: g.port, over: { codingAgents: { has: () => false } } });
+    const charter = {
+      ...CHARTER,
+      workspace: { provider: 'e2b', coding_agent: BUILTIN_CODING_AGENT },
+    };
+    await h.bridge.run(h.mission(), charter);
+    expect(g.calls).toHaveLength(1);
+    expect(g.calls[0]?.runner).toEqual({ kind: 'native' });
   });
 
   it('an owner-adopted item becomes a goal too', async () => {

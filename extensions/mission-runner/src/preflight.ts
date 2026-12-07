@@ -1,5 +1,10 @@
 import type { Constitution, MissionCharter } from '@ethosagent/types';
-import { assertMissionPosture, charterPostureRefusal, DEFAULT_CODING_AGENT } from './act/posture';
+import {
+  assertMissionPosture,
+  BUILTIN_CODING_AGENT,
+  charterPostureRefusal,
+  DEFAULT_CODING_AGENT,
+} from './act/posture';
 import { checkCharterAgainstConstitution, parseCharter } from './charter';
 import { parseMissionOwnerChannel } from './tell/reporter';
 
@@ -21,7 +26,7 @@ export interface PreflightProbes {
    */
   sandboxReachable?(provider: string): Promise<boolean | null>;
   /** The coding agent's runner is registered and its binary answers. `null`: cannot tell. */
-  codingAgentInstalled?(name: string): Promise<boolean | null>;
+  codingAgentInstalled?(name: string, personalityId?: string): Promise<boolean | null>;
   /** The owner-channel platform has an adapter configured. `null`: cannot tell. */
   ownerChannelConfigured?(platform: string): Promise<boolean | null>;
   /**
@@ -242,6 +247,8 @@ async function registryFailure(
   const registered = input.probes.codingAgentRegistered;
   if (charter.level === 0 || registered === undefined) return undefined;
   const name = charter.workspace?.coding_agent ?? DEFAULT_CODING_AGENT;
+  // The built-in coder is no ACP runner, so no registry holds it (`resolveMissionCodingAgent`).
+  if (name === BUILTIN_CODING_AGENT) return undefined;
   const result = await probe('coding_agent', () => registered(name));
   if ('check' in result) return result.check;
   if (result.value !== false) return undefined;
@@ -265,15 +272,20 @@ async function codingAgentCheck(
   if (registryFailed !== undefined) return registryFailed;
   const name = charter.workspace?.coding_agent ?? DEFAULT_CODING_AGENT;
   const installed = input.probes.codingAgentInstalled;
-  return threeValued('coding_agent', installed && (() => installed(name)), {
+  const builtin = name === BUILTIN_CODING_AGENT;
+  return threeValued('coding_agent', installed && (() => installed(name, charter.personality)), {
     unwired: `no probe is wired for coding agents, so "${name}" was not checked`,
     cannotTell: `this host cannot tell whether the "${name}" runner is installed`,
     fail: {
       id: 'coding_agent',
       status: 'fail',
       code: 'coding_agent_unknown',
-      message: `coding agent "${name}": runner not installed`,
-      fix: `install the "${name}" runner (for claude: install Claude Code), then re-run`,
+      message: builtin
+        ? `coding agent "${name}": personality "${charter.personality}" has no terminal tool`
+        : `coding agent "${name}": runner not installed`,
+      fix: builtin
+        ? `add terminal to the "${charter.personality}" toolset, or set workspace.coding_agent to an ACP runner`
+        : `install the "${name}" runner (for claude: install Claude Code), then re-run`,
     },
   });
 }
