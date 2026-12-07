@@ -294,18 +294,24 @@
   ],
   "missions": [
     "missions.activate",
+    "missions.answerQuestion",
     "missions.charterSave",
+    "missions.demote",
     "missions.get",
     "missions.ideaDecide",
     "missions.list",
     "missions.pause",
     "missions.preflight",
+    "missions.promote",
+    "missions.questions",
     "missions.reports",
     "missions.resume",
+    "missions.resumeClass",
     "missions.settings",
     "missions.settingsSave",
     "missions.stop",
-    "missions.timeline"
+    "missions.timeline",
+    "missions.undo"
   ],
   "modelRegistry": [
     "modelRegistry.addProvider",

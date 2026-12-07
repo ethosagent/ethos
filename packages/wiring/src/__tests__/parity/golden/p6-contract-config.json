@@ -3355,6 +3355,9 @@
           "additionalProperties": {
             "additionalProperties": false,
             "properties": {
+              "mission": {
+                "type": "string"
+              },
               "mode": {
                 "enum": [
                   "sync",

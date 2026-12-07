@@ -77,6 +77,59 @@
     },
     "route": {}
   },
+  "missions.answerQuestion": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "option": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "const": "skip",
+              "type": "string"
+            }
+          ]
+        },
+        "questionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "questionId",
+        "option"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "answered",
+            "skipped",
+            "overridden"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
   "missions.charterSave": {
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -267,6 +320,31 @@
             "status": {
               "additionalProperties": false,
               "properties": {
+                "pausedClasses": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "class": {
+                        "type": "string"
+                      },
+                      "failures": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "class",
+                      "label",
+                      "failures"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "sentence": {
                   "type": "string"
                 },
@@ -358,6 +436,96 @@
     },
     "route": {}
   },
+  "missions.demote": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "mission": {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "anyOf": [
+                {
+                  "const": 0,
+                  "type": "number"
+                },
+                {
+                  "const": 1,
+                  "type": "number"
+                },
+                {
+                  "const": 2,
+                  "type": "number"
+                },
+                {
+                  "const": 3,
+                  "type": "number"
+                },
+                {
+                  "const": 4,
+                  "type": "number"
+                }
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "level": {
+              "anyOf": [
+                {
+                  "const": 0,
+                  "type": "number"
+                },
+                {
+                  "const": 1,
+                  "type": "number"
+                },
+                {
+                  "const": 2,
+                  "type": "number"
+                },
+                {
+                  "const": 3,
+                  "type": "number"
+                },
+                {
+                  "const": 4,
+                  "type": "number"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "level",
+            "from"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "mission"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
   "missions.get": {
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -378,6 +546,60 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "actions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "class": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "parentActionId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "enum": [
+                  "intent",
+                  "done",
+                  "failed",
+                  "undone",
+                  "undo_failed",
+                  "unresolved"
+                ],
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "class",
+              "target",
+              "state",
+              "parentActionId",
+              "undoable",
+              "createdAt"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "charter": {
           "anyOf": [
             {
@@ -396,6 +618,37 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "charterLevel": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "const": 0,
+                  "type": "number"
+                },
+                {
+                  "const": 1,
+                  "type": "number"
+                },
+                {
+                  "const": 2,
+                  "type": "number"
+                },
+                {
+                  "const": 3,
+                  "type": "number"
+                },
+                {
+                  "const": 4,
+                  "type": "number"
+                }
+              ]
             },
             {
               "type": "null"
@@ -582,6 +835,31 @@
             "status": {
               "additionalProperties": false,
               "properties": {
+                "pausedClasses": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "class": {
+                        "type": "string"
+                      },
+                      "failures": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "class",
+                      "label",
+                      "failures"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "sentence": {
                   "type": "string"
                 },
@@ -883,7 +1161,9 @@
         "charterFileSha256",
         "runsOn",
         "ideas",
-        "reports"
+        "reports",
+        "actions",
+        "charterLevel"
       ],
       "type": "object"
     },
@@ -1088,6 +1368,31 @@
               "status": {
                 "additionalProperties": false,
                 "properties": {
+                  "pausedClasses": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "class": {
+                          "type": "string"
+                        },
+                        "failures": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "class",
+                        "label",
+                        "failures"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
                   "sentence": {
                     "type": "string"
                   },
@@ -1333,6 +1638,275 @@
     },
     "route": {}
   },
+  "missions.promote": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "mission": {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "anyOf": [
+                {
+                  "const": 0,
+                  "type": "number"
+                },
+                {
+                  "const": 1,
+                  "type": "number"
+                },
+                {
+                  "const": 2,
+                  "type": "number"
+                },
+                {
+                  "const": 3,
+                  "type": "number"
+                },
+                {
+                  "const": 4,
+                  "type": "number"
+                }
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "level": {
+              "anyOf": [
+                {
+                  "const": 0,
+                  "type": "number"
+                },
+                {
+                  "const": 1,
+                  "type": "number"
+                },
+                {
+                  "const": 2,
+                  "type": "number"
+                },
+                {
+                  "const": 3,
+                  "type": "number"
+                },
+                {
+                  "const": 4,
+                  "type": "number"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "level",
+            "from"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "mission"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "missions.questions": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fyis": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "decided": {
+                "type": "string"
+              },
+              "decidedIndex": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "overridden": {
+                "type": "boolean"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "text",
+              "decided",
+              "options",
+              "decidedIndex",
+              "overridden",
+              "at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "questions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "argsSha": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "parkedItem": {
+                "type": "string"
+              },
+              "recommended": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              },
+              "webOnly": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "text",
+              "options",
+              "at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "wakes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "eventRef": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "refusal": {
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "cron",
+                  "event",
+                  "self"
+                ],
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "pending",
+                  "fired",
+                  "refused"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "source",
+              "reason",
+              "eventRef",
+              "at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "questions",
+        "fyis"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
   "missions.reports": {
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1486,6 +2060,51 @@
     },
     "route": {}
   },
+  "missions.resumeClass": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "class"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "resumed": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "class",
+        "resumed"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
   "missions.settings": {
     "input": null,
     "meta": {},
@@ -1536,6 +2155,30 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "maxAvailableLevel": {
+          "anyOf": [
+            {
+              "const": 0,
+              "type": "number"
+            },
+            {
+              "const": 1,
+              "type": "number"
+            },
+            {
+              "const": 2,
+              "type": "number"
+            },
+            {
+              "const": 3,
+              "type": "number"
+            },
+            {
+              "const": 4,
+              "type": "number"
+            }
+          ]
         },
         "modes": {
           "items": {
@@ -1617,6 +2260,7 @@
         "settings",
         "sha256",
         "levels",
+        "maxAvailableLevel",
         "modes"
       ],
       "type": "object"
@@ -1956,6 +2600,73 @@
       },
       "required": [
         "events"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "missions.undo": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "actionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "actionId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "parentActionId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "enum": [
+                "intent",
+                "done",
+                "failed",
+                "undone",
+                "undo_failed",
+                "unresolved"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "class",
+            "parentActionId",
+            "state"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "action"
       ],
       "type": "object"
     },
