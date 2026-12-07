@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import type { Constitution, MissionCharter } from '@ethosagent/types';
 import { parse } from 'yaml';
 import { z } from 'zod';
@@ -230,8 +231,26 @@ export type ParsedCharter =
 
 const CODE = /^[a-z][a-z0-9_]*$/;
 
+export interface ParseCharterOptions {
+  /** What a leading `~` in `grant.git.remote` becomes. Default: the process owner's home. */
+  home?: string;
+}
+
+/**
+ * `~` and `~/x` in `grant.git.remote` become the owner's home. Done here, once, for every consumer of
+ * a parsed charter (save, load, revalidate): the grant gate compares normalized absolute paths and
+ * never expands anything (`gitCovers`). `~user/x` is left alone and so covers nothing. Pinned by
+ * `charter-git-remote-home.test.ts`.
+ */
+function expandGitRemoteHome(charter: MissionCharter, home: string): MissionCharter {
+  const git = charter.grant.git;
+  if (git === undefined || !(git.remote === '~' || git.remote.startsWith('~/'))) return charter;
+  const rest = git.remote.slice(1);
+  return { ...charter, grant: { ...charter.grant, git: { ...git, remote: `${home}${rest}` } } };
+}
+
 /** Parse YAML text and validate it against `MissionCharterSchema`. */
-export function parseCharter(text: string): ParsedCharter {
+export function parseCharter(text: string, opts: ParseCharterOptions = {}): ParsedCharter {
   let doc: unknown;
   try {
     doc = parse(text);
@@ -239,12 +258,14 @@ export function parseCharter(text: string): ParsedCharter {
     const message = err instanceof Error ? err.message : String(err);
     return { ok: false, issues: [{ path: '(root)', code: 'charter_unparseable', message }] };
   }
-  return validateCharter(doc);
+  return validateCharter(doc, opts);
 }
 
-export function validateCharter(doc: unknown): ParsedCharter {
+export function validateCharter(doc: unknown, opts: ParseCharterOptions = {}): ParsedCharter {
   const r = MissionCharterSchema.safeParse(doc);
-  if (r.success) return { ok: true, charter: asContract(r.data) };
+  if (r.success) {
+    return { ok: true, charter: expandGitRemoteHome(asContract(r.data), opts.home ?? homedir()) };
+  }
   return {
     ok: false,
     issues: r.error.issues.map((i) => ({
@@ -288,13 +309,15 @@ export function charterToday(
 const MAX_YEARS_AHEAD = 5;
 
 /**
- * The highest charter level this release can run. Level 0 plans and reports; the runner does
- * nothing at level 1 and up until Act ships (P2), so a charter that asks for it is refused at save,
- * on load and in preflight instead of saved as a promise nothing keeps. P2 raises this constant.
+ * The highest charter level this release can run. Level 0 plans and reports; level 1 adopts briefs
+ * into goals and opens pull requests or pushes to a granted local bare repo (P2, Task 2.5c). The
+ * runner does nothing at level 2 and up until those levels ship, so a charter that asks for them is
+ * refused at save, on load and in preflight instead of saved as a promise nothing keeps.
  * Enforcer: `checkCharterAgainstConstitution`; pinned by `charter-level-cap.test.ts`.
  */
-export const MAX_AVAILABLE_LEVEL = 0;
-const LEVEL_NOT_AVAILABLE_MESSAGE = 'only planning (level 0) is available in this release';
+export const MAX_AVAILABLE_LEVEL = 1;
+const LEVEL_NOT_AVAILABLE_MESSAGE =
+  'only planning and pull requests (levels 0 and 1) are available in this release';
 
 /**
  * Checks a valid charter against the operator's ceilings. Runs in `MissionCharterService.save`

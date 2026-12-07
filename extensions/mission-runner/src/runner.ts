@@ -5,7 +5,7 @@ import type {
   MissionCharter,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
-import { type MissionGoalPort, ShadowBridge } from './act/bridge';
+import { type ActBridge, type MissionGoalPort, ShadowBridge } from './act/bridge';
 import {
   type CodingAgentRegistry,
   type PostureResult,
@@ -78,6 +78,12 @@ export interface MissionRunnerDeps {
    * preflight still check it).
    */
   codingAgents?: CodingAgentRegistry;
+  /**
+   * Act (level 1 and up): `ActBridge.run`, called after the posture and coding-agent checks pass.
+   * Absent: a level 1+ mission adopts and starts nothing. Level 0 never reaches it
+   * (`runner-act-bridge.test.ts`).
+   */
+  act?: Pick<ActBridge, 'run'>;
   /** The clock `stop.ends_on` is read against; default the system clock. */
   now?: () => Date;
   /** The zone `stop.ends_on` is read in when the charter names none; default the host's zone. */
@@ -90,6 +96,7 @@ export type TickOutcome =
   | 'paused_disabled'
   | 'paused_charter'
   | 'shadow'
+  | 'acted'
   | 'idle'
   | 'stale'
   | 'ended'
@@ -370,6 +377,15 @@ export class MissionRunner {
     if (current.level === 0) {
       this.#shadow.run(current, checked.charter);
       outcome = 'shadow';
+    } else if (this.#deps.act !== undefined) {
+      try {
+        await this.#deps.act.run(current, checked.charter);
+        outcome = 'acted';
+      } catch (err) {
+        // The mission stays active: the next tick retries, and the bridge's claims are idempotent.
+        this.#report(mission.id, err);
+        outcome = 'error';
+      }
     }
     await this.#tell(current, checked.charter);
     return { outcome };

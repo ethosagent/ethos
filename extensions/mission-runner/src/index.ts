@@ -66,6 +66,7 @@ export {
   type MissionCallDecision,
   type MissionGrantGateDeps,
   type MissionSessionResolver,
+  UnresolvedSessionError,
 } from './act/grant-gate';
 export {
   type GuardResult,

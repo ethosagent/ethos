@@ -20,6 +20,20 @@ import type { MissionActGuard } from './guard';
  */
 export type MissionSessionResolver = (sessionId: string) => string | null | Promise<string | null>;
 
+/**
+ * Thrown by a `MissionSessionResolver` for a session that is a mission's by its tag (a goal whose
+ * origin is `mission:*`) but that no backlog link resolves to a mission. The grant gate refuses it
+ * `unresolved_session` instead of passing it through (plan 2.1 review S7); the decider lets it
+ * propagate and the predicate refuses. Pinned by `mission-grant-gate-unresolved.test.ts`.
+ */
+export class UnresolvedSessionError extends Error {
+  readonly code = 'unresolved_session';
+  constructor(detail: string) {
+    super(`unresolved_session: ${detail}`);
+    this.name = 'UnresolvedSessionError';
+  }
+}
+
 const L1: readonly MissionGateClass[] = ['workspace', 'pr_open', 'git_push', 'undo'];
 const L2: readonly MissionGateClass[] = [...L1, 'pr_merge', 'git_merge'];
 const L3: readonly MissionGateClass[] = [...L2, 'deploy', 'rollback'];
@@ -221,8 +235,9 @@ export async function decideMissionCall(
   call: { sessionId: string; toolName: string; args: unknown },
 ): Promise<MissionCallDecision> {
   const missionId = await deps.sessionMission(call.sessionId);
-  // Limitation: a `null` answer passes, so a goal session the resolver cannot map to a mission
-  // (`goal:*` with no backlog row) is ungated. Closing that needs the Task 2.5 resolver binding.
+  // A `null` answer is "not a mission's session" and passes. A goal session that carries a mission's
+  // tag but resolves to no mission is the resolver's `UnresolvedSessionError`, never a `null`
+  // (`createMissionSessionResolver`, packages/wiring/src/mission-act-wiring.ts).
   if (missionId === null) return { verdict: 'pass' };
   const refuse = (
     code: string,
@@ -276,7 +291,10 @@ export function createMissionGrantGate(
     let missionId: string | null;
     try {
       missionId = await deps.sessionMission(payload.sessionId);
-    } catch {
+    } catch (err) {
+      if (err instanceof UnresolvedSessionError) {
+        return { error: 'out of mission grant: unresolved_session' };
+      }
       return { error: 'out of mission grant: gate_error (mission gate unavailable)' };
     }
     if (missionId === null) return {};

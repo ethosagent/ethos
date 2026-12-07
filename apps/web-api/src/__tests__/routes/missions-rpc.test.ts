@@ -434,10 +434,10 @@ describe('missions RPC', () => {
       expect(got.mission.level).toBe(0);
     });
 
-    it('a level 1 save is refused 422 level_not_available and nothing is saved', async () => {
+    it('a level 2 save is refused 422 level_not_available and nothing is saved', async () => {
       await seedMission();
       await boot();
-      const yaml = charterYaml().replace('level: 0', 'level: 1\nworkspace: { provider: e2b }');
+      const yaml = charterYaml().replace('level: 0', 'level: 2\nworkspace: { provider: e2b }');
       const res = await call('missions/charterSave', { id: 'm1', yaml, confirmWiden: true }, as());
       expect(res.status).toBe(422);
       const got = await bodyAs(
