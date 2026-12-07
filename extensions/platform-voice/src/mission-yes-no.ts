@@ -14,8 +14,13 @@
 // `__tests__/missions-surface-matrix-clients.test.ts` ("a non-owner yes is refused",
 // "a non-owner is not read the question").
 //
-// A yes only answers the question this call just read, once (`heard`), so an unrelated "yes" in a
+// A yes only answers the question this call just read, once (`heard`), and only within 60 s of the
+// read (`heardAt`, `SPOKEN_ANSWER_WINDOW_MS`; later it is `expired`), so an unrelated "yes" in a
 // conversation cannot approve something the owner never heard.
+//
+// ONE INSTANCE PER CALL OR SESSION: `heard` is held in the closure, so the host must create a fresh
+// `createSpokenMissionAnswers` for each call/session and drop it at hangup; sharing one across calls
+// would let a yes on one call answer a question read on another.
 
 export type SpokenOwnerActor = `owner:voice:${string}`;
 
@@ -42,7 +47,12 @@ export interface SpokenMissionAnswersDeps {
   port: SpokenMissionPort;
   /** True only for a speaker the host has authenticated as the owner. */
   isOwnerSpeaker(speakerId: string): boolean | Promise<boolean>;
+  /** Clock in ms, injectable for tests. Default `Date.now`. */
+  now?: () => number;
 }
+
+/** A yes or no only answers a question heard this recently. Pinned by the "expired" test in `__tests__/missions-surface-matrix-clients.test.ts`. */
+export const SPOKEN_ANSWER_WINDOW_MS = 60_000;
 
 export type SpokenReadResult =
   | { kind: 'question'; speech: string }
@@ -53,6 +63,7 @@ export type SpokenAnswerResult =
   | { kind: 'answered'; answer: 'yes' | 'no'; label?: string }
   | { kind: 'refused'; reason: 'not_owner' }
   | { kind: 'not_asked' }
+  | { kind: 'expired' }
   | { kind: 'unclear' }
   | { kind: 'failed'; code: string };
 
@@ -78,11 +89,14 @@ export function createSpokenMissionAnswers(deps: SpokenMissionAnswersDeps): {
   answer(speakerId: string, utterance: string): Promise<SpokenAnswerResult>;
 } {
   let heard: SpokenMissionQuestion | null = null;
+  let heardAt = 0;
+  const now = deps.now ?? Date.now;
   return {
     async read(speakerId) {
       if (!(await deps.isOwnerSpeaker(speakerId))) return { kind: 'refused', reason: 'not_owner' };
       const q = await deps.port.openYesNo();
       heard = q;
+      heardAt = now();
       if (q === null) return { kind: 'none' };
       return { kind: 'question', speech: `${q.text} Say yes or no.` };
     },
@@ -90,6 +104,10 @@ export function createSpokenMissionAnswers(deps: SpokenMissionAnswersDeps): {
       if (!(await deps.isOwnerSpeaker(speakerId))) return { kind: 'refused', reason: 'not_owner' };
       const q = heard;
       if (q === null) return { kind: 'not_asked' };
+      if (now() - heardAt > SPOKEN_ANSWER_WINDOW_MS) {
+        heard = null;
+        return { kind: 'expired' };
+      }
       const said = parseYesNo(utterance);
       if (said === null) return { kind: 'unclear' };
       heard = null;

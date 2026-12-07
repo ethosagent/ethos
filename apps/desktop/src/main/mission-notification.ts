@@ -64,11 +64,19 @@ export function showMissionQuestionNotification(
   notification.on('click', () => {
     mainWindow.show();
     mainWindow.focus();
-    const target = new URL(
-      missionChatPath(input.mission.personalityId),
-      mainWindow.webContents.getURL(),
-    );
-    void mainWindow.loadURL(target.toString());
+    // An empty or `about:blank` window URL cannot be a base: show the window, skip navigation.
+    // Pinned by the "window URL" case in `__tests__/missions-surface-matrix-clients.test.ts`.
+    try {
+      const target = new URL(
+        missionChatPath(input.mission.personalityId),
+        mainWindow.webContents.getURL(),
+      );
+      if (target.protocol === 'http:' || target.protocol === 'https:') {
+        void mainWindow.loadURL(target.toString());
+      }
+    } catch {
+      // not navigable: the window is already in front
+    }
   });
   notification.show();
 }

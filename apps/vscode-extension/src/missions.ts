@@ -31,6 +31,32 @@ function str(v: unknown): string | null {
   return typeof v === 'string' ? v : null;
 }
 
+// Built dynamically: biome's noControlCharactersInRegex rejects a literal. Keeps \n and \t.
+const ESC_SEQ = new RegExp(
+  '\\u001b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\u0007\\u001b]*(?:\\u0007|\\u001b\\\\)|.)',
+  'g',
+);
+const CONTROL = new RegExp('[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f]', 'g');
+
+/** Text from a mission (title, sentence, question): no escape sequence and no control character. */
+const plain = (s: string): string => s.replace(ESC_SEQ, '').replace(CONTROL, '');
+
+/** `$(name)` renders a codicon in a status bar item; `\$(` shows it literally. */
+export function escapeCodicons(s: string): string {
+  return s.replaceAll('$(', '\\$(');
+}
+
+/**
+ * An id goes to the CLI as an argument. A leading `-` would be read as a flag, so only the shapes
+ * Ethos ids have are allowed (`apps/ethos/src/commands/missions.ts` has no `--` terminator to rely on).
+ * Pinned by "an id that could be read as a CLI flag" in the matrix test.
+ */
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/;
+function safeId(id: string): string {
+  if (!SAFE_ID.test(id)) throw new Error('invalid id');
+  return id;
+}
+
 function parseJson(stdout: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(stdout);
   if (!isRecord(parsed) || parsed.ok !== true) throw new Error('ethos missions failed');
@@ -49,7 +75,7 @@ export function parseMissionList(stdout: string): MissionRow[] {
     const state = str(m.state);
     const sentence = isRecord(m.status) ? str(m.status.sentence) : null;
     if (id && personalityId && title && state && sentence !== null) {
-      rows.push({ id, personalityId, title, state, sentence });
+      rows.push({ id, personalityId, title: plain(title), state, sentence: plain(sentence) });
     }
   }
   return rows;
@@ -65,9 +91,9 @@ export function parseQuestions(stdout: string): MissionQuestionRow[] {
     const text = str(q.text);
     if (!id || text === null) continue;
     const options = q.options.flatMap((o) =>
-      isRecord(o) && str(o.label) ? [String(o.label)] : [],
+      isRecord(o) && str(o.label) ? [plain(String(o.label))] : [],
     );
-    rows.push({ id, text, options });
+    rows.push({ id, text: plain(text), options });
   }
   return rows;
 }
@@ -91,16 +117,23 @@ export function createMissionsClient(run: RunEthos) {
       return parseMissionList(await run(['missions', 'list', '--json']));
     },
     async questions(missionId: string): Promise<MissionQuestionRow[]> {
-      return parseQuestions(await run(['missions', 'questions', missionId, '--json']));
+      return parseQuestions(await run(['missions', 'questions', safeId(missionId), '--json']));
     },
     async answer(missionId: string, questionId: string, optionIndex: number): Promise<void> {
-      await run(['missions', 'answer', missionId, questionId, String(optionIndex), '--json']);
+      await run([
+        'missions',
+        'answer',
+        safeId(missionId),
+        safeId(questionId),
+        String(optionIndex),
+        '--json',
+      ]);
     },
     async pause(missionId: string): Promise<void> {
-      await run(['missions', 'pause', missionId, '--json']);
+      await run(['missions', 'pause', safeId(missionId), '--json']);
     },
     async undo(missionId: string, actionId: string): Promise<void> {
-      await run(['missions', 'undo', missionId, actionId, '--json']);
+      await run(['missions', 'undo', safeId(missionId), safeId(actionId), '--json']);
     },
   };
 }

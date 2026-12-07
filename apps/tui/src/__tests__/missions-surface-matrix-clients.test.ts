@@ -26,7 +26,8 @@ const MISSION: Mission = {
   updatedAt: '2026-12-01T00:00:00Z',
 };
 
-function harness(agentShell = false) {
+function harness(agentShell = false, title: string = MISSION.title) {
+  const shown: Mission = { ...MISSION, title };
   const transition = vi.fn<TuiMissionsDeps['missions']['transition']>(async (id, change) => ({
     ...MISSION,
     id,
@@ -42,8 +43,8 @@ function harness(agentShell = false) {
     missions: {
       open: async () => ({
         view: {
-          listMissions: () => [MISSION],
-          getMission: (id) => (id === 'm1' ? MISSION : null),
+          listMissions: () => [shown],
+          getMission: (id) => (id === 'm1' ? shown : null),
           listEvents: () => [],
           listBacklog: () => [],
         },
@@ -54,7 +55,7 @@ function harness(agentShell = false) {
           id: 'q1',
           missionId: 'm1',
           text: 'Merge?',
-          options: [{ label: 'Yes', approve: true }, { label: 'No' }],
+          options: [{ label: 'Yes', approve: true }, { label: 'Do not allow' }],
           parked: false,
           at: '2026-12-01T00:00:00Z',
         },
@@ -114,6 +115,31 @@ describe('TUI missions (surface matrix, clients)', () => {
       option: 0,
       actor: 'owner:tui:local',
     });
+  });
+
+  it('answer accepts a multi-word option label', async () => {
+    const { run, answerQuestion } = harness();
+    await run('answer m1 q1 do not allow');
+    expect(answerQuestion).toHaveBeenCalledWith({
+      questionId: 'q1',
+      option: 1,
+      actor: 'owner:tui:local',
+    });
+  });
+
+  it('an undo that throws is answered with its message, not an unhandled rejection', async () => {
+    const { run, undoAction } = harness();
+    undoAction.mockRejectedValueOnce(new Error('ledger_closed: nope'));
+    expect(await run('undo act1')).toContain('ledger_closed');
+  });
+
+  it('control characters and escape sequences in a title never reach the terminal', async () => {
+    const { run } = harness(false, 'Digest\u001b[2J\u001b]0;pwned\u0007\u0000\u009b31m!');
+    for (const out of [(await run('list')) ?? '', (await run('status m1')) ?? '']) {
+      expect(out).toContain('Digest');
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting none remain
+      expect(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(out)).toBe(false);
+    }
   });
 
   it('resume, answer and undo refuse from an agent shell and call nothing', async () => {

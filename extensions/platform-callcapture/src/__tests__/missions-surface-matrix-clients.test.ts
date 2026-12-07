@@ -24,6 +24,19 @@ describe('call capture owner yes/no (surface matrix, clients)', () => {
     });
   });
 
+  it.each(['Ethos, yes.', 'ethos approve', 'ethos yeah'])(
+    'the owner mic saying %j never approves: the port is untouched',
+    async (said) => {
+      const h = harness();
+      expect(await h.a.answer('you', said)).toEqual({
+        kind: 'refused',
+        reason: 'approve_on_owner_surface',
+      });
+      expect(h.openYesNo).not.toHaveBeenCalled();
+      expect(h.answer).not.toHaveBeenCalled();
+    },
+  );
+
   it('the other participant saying "ethos yes" is refused', async () => {
     const h = harness();
     expect(await h.a.answer('other', 'ethos yes')).toEqual({

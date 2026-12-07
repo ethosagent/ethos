@@ -20,6 +20,22 @@ import type { ExternalSlashCommands } from './components/App';
 
 const ACTOR = 'owner:tui:local';
 
+// Built dynamically: biome's noControlCharactersInRegex rejects a literal (same as core's ANSI_RE).
+const ESC_SEQ = new RegExp(
+  '\\u001b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\u0007\\u001b]*(?:\\u0007|\\u001b\\\\)|.)',
+  'g',
+);
+const CONTROL_RE = new RegExp('[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f]', 'g');
+
+/**
+ * A title or sentence is owner- or agent-written text: strip escape sequences (CSI, OSC, two-byte)
+ * and any remaining C0/C1 control character before it reaches the terminal (apps may not import
+ * core's `stripAnsiEscapes`, archcheck l5-apps-through-wiring). Newlines survive (the output is
+ * multi-line). Pinned by `__tests__/missions-surface-matrix-clients.test.ts` ("control characters
+ * and escape sequences in a title").
+ */
+const plain = (text: string): string => text.replace(ESC_SEQ, '').replace(CONTROL_RE, '');
+
 type View = Pick<MissionsReadView, 'listMissions' | 'getMission' | 'listEvents' | 'listBacklog'>;
 
 export interface TuiMissionsDeps {
@@ -53,7 +69,7 @@ export function createMissionsSlashCommands(deps: TuiMissionsDeps): ExternalSlas
       personalityName: deps.personalityName(m.personalityId),
       enabled: await deps.enabled(),
     });
-    return `${m.id}  ${m.title}\n${s.sentence}${s.verb === null ? '' : `  [${s.verb}]`}`;
+    return plain(`${m.id}  ${m.title}\n${s.sentence}${s.verb === null ? '' : `  [${s.verb}]`}`);
   }
 
   async function list(): Promise<string> {
@@ -67,7 +83,7 @@ export function createMissionsSlashCommands(deps: TuiMissionsDeps): ExternalSlas
           personalityName: deps.personalityName(m.personalityId),
           enabled,
         });
-        return `${m.id}  ${m.title}  ${s.sentence}`;
+        return plain(`${m.id}  ${m.title}  ${s.sentence}`);
       })
       .join('\n');
   }
@@ -111,10 +127,14 @@ export function createMissionsSlashCommands(deps: TuiMissionsDeps): ExternalSlas
   }
 
   async function undo(actionId: string): Promise<string> {
-    const r = await deps.missions.undoAction(actionId, ACTOR);
-    if (r === null) return BUSY;
-    if (!r.ok) return `${undoRefusal(r.code).message} Nothing was changed.`;
-    return `${actionId}: undone`;
+    try {
+      const r = await deps.missions.undoAction(actionId, ACTOR);
+      if (r === null) return BUSY;
+      if (!r.ok) return `${undoRefusal(r.code).message} Nothing was changed.`;
+      return `${actionId}: undone`;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
   }
 
   return {
@@ -127,7 +147,9 @@ export function createMissionsSlashCommands(deps: TuiMissionsDeps): ExternalSlas
     ],
     async dispatch(name, args) {
       if (name !== 'missions') return null;
-      const [verb = 'list', a, b, c] = args.trim().split(/\s+/).filter(Boolean);
+      const [verb = 'list', a, b, ...rest] = args.trim().split(/\s+/).filter(Boolean);
+      // The rest of the line is the option, so a label such as "Do not allow" works unquoted.
+      const c = rest.length === 0 ? undefined : rest.join(' ');
       const guarded = (what: string): string | null =>
         deps.agentShell === true ? OWNER_ONLY(what) : null;
       switch (verb) {

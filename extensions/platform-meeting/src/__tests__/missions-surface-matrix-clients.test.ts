@@ -17,15 +17,28 @@ function harness(
 }
 
 describe('meeting owner yes/no (surface matrix, clients)', () => {
-  it('the owner saying "ethos, yes" answers the open question', async () => {
+  it('the owner saying "ethos, no" answers the decline option', async () => {
     const h = harness();
-    expect(await h.a.answer('Mitesh', 'Ethos, yes.')).toEqual({ kind: 'answered', answer: 'yes' });
+    expect(await h.a.answer('Mitesh', 'Ethos, no.')).toEqual({ kind: 'answered', answer: 'no' });
     expect(h.answer).toHaveBeenCalledWith({
       questionId: 'q1',
-      option: 0,
+      option: 1,
       actor: 'owner:meeting:Mitesh',
     });
   });
+
+  it.each(['Ethos, yes.', 'ethos approve', 'ethos yeah'])(
+    'the owner saying %j never approves: the port is untouched',
+    async (said) => {
+      const h = harness();
+      expect(await h.a.answer('Mitesh', said)).toEqual({
+        kind: 'refused',
+        reason: 'approve_on_owner_surface',
+      });
+      expect(h.openYesNo).not.toHaveBeenCalled();
+      expect(h.answer).not.toHaveBeenCalled();
+    },
+  );
 
   it('a non-owner "ethos yes" is refused and the port is untouched', async () => {
     const h = harness();

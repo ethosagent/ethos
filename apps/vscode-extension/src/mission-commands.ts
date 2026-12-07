@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
-import { chromeStatus, createMissionsClient, type RunEthos } from './missions';
+import { chromeStatus, createMissionsClient, escapeCodicons, type RunEthos } from './missions';
 import { readEthosConfig, resolveCliPath } from './panel';
 
 // Binds `missions.ts` to VS Code: a status bar item with the personality's mission sentence, and the
@@ -28,7 +28,7 @@ export function registerMissionCommands(context: vscode.ExtensionContext): void 
       const text = config === null ? null : chromeStatus(await client.list(), config.personality);
       if (text === null) item.hide();
       else {
-        item.text = `$(rocket) ${text}`;
+        item.text = `$(rocket) ${escapeCodicons(text)}`;
         item.tooltip = text;
         item.show();
       }
@@ -78,11 +78,15 @@ export function registerMissionCommands(context: vscode.ExtensionContext): void 
           { placeHolder: 'Question' },
         );
         if (q === undefined) return;
-        const option = await vscode.window.showQuickPick(
-          q.q.options.map((label, index) => ({ label, index })),
-          { placeHolder: 'Answer' },
+        // The owner decides on the whole question, not its first line: a modal whose detail is the
+        // full text, with each option a button (Escape or the close button cancels).
+        const chosen = await vscode.window.showInformationMessage(
+          'Mission question',
+          { modal: true, detail: q.q.text },
+          ...q.q.options,
         );
-        if (option !== undefined) await client.answer(id, q.q.id, option.index);
+        const index = chosen === undefined ? -1 : q.q.options.indexOf(chosen);
+        if (index >= 0) await client.answer(id, q.q.id, index);
       }),
     ),
     vscode.commands.registerCommand(

@@ -30,13 +30,13 @@ const INPUT: MissionQuestionNotificationInput = {
   parkedItem: 'Merge the docs PR',
 };
 
-function fakes(focused = false) {
+function fakes(focused = false, url = 'http://127.0.0.1:3000/p/other/memory') {
   const loaded: string[] = [];
   const win: MissionNotificationWindow = {
     show: vi.fn(),
     focus: vi.fn(),
     isFocused: () => focused,
-    webContents: { getURL: () => 'http://127.0.0.1:3000/p/other/memory' },
+    webContents: { getURL: () => url },
     loadURL: async (u) => {
       loaded.push(u);
     },
@@ -64,6 +64,17 @@ describe('desktop missions (surface matrix, clients)', () => {
     expect(f.loaded).toEqual(['http://127.0.0.1:3000/p/researcher/chat']);
     expect(f.win.show).toHaveBeenCalled();
   });
+
+  it.each(['', 'about:blank'])(
+    'a click with the window URL %j shows the window and does not throw or navigate',
+    (url) => {
+      const f = fakes(false, url);
+      showMissionQuestionNotification(f.win, INPUT, f.create);
+      expect(() => f.clickIt()).not.toThrow();
+      expect(f.loaded).toEqual([]);
+      expect(f.win.show).toHaveBeenCalled();
+    },
+  );
 
   it('the body is the renderMissionStatus sentence', () => {
     const f = fakes();

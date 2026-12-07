@@ -68,6 +68,35 @@ describe('voice owner yes/no (surface matrix, clients)', () => {
     expect(h.answer).not.toHaveBeenCalled();
   });
 
+  it('a yes more than 60s after the question was heard is expired and answers nothing', async () => {
+    let t = 1_000_000;
+    const h = harness();
+    const spoken = createSpokenMissionAnswers({
+      port: { openYesNo: h.openYesNo, answer: h.answer },
+      isOwnerSpeaker: () => true,
+      now: () => t,
+    });
+    await spoken.read(OWNER);
+    t += 60_001;
+    expect(await spoken.answer(OWNER, 'yes')).toEqual({ kind: 'expired' });
+    expect(h.answer).not.toHaveBeenCalled();
+    // Expired is spent: a later yes has nothing to answer.
+    expect(await spoken.answer(OWNER, 'yes')).toEqual({ kind: 'not_asked' });
+  });
+
+  it('a yes inside 60s still answers', async () => {
+    let t = 1_000_000;
+    const h = harness();
+    const spoken = createSpokenMissionAnswers({
+      port: { openYesNo: h.openYesNo, answer: h.answer },
+      isOwnerSpeaker: () => true,
+      now: () => t,
+    });
+    await spoken.read(OWNER);
+    t += 59_999;
+    expect((await spoken.answer(OWNER, 'yes')).kind).toBe('answered');
+  });
+
   it('a hedged reply is unclear and answers nothing', async () => {
     const h = harness();
     await h.spoken.read(OWNER);
