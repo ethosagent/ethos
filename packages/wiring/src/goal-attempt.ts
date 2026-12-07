@@ -2,6 +2,7 @@ import type { AgentLoop, PrivateChatSet } from '@ethosagent/core';
 import type { GoalRunnerConfig } from '@ethosagent/goal-runner';
 import type { GoalOrigin, PersonalityConfig } from '@ethosagent/types';
 import { goalRoomAudience, goalToolsetExclude } from './goal-audience';
+import { isMissionOrigin } from './mission-act-wiring';
 
 type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
 
@@ -45,7 +46,12 @@ export function createGoalAttempt(deps: {
         : {}),
       ...(o.allowDangerousToolCalls ? { allowDangerousToolCalls: true } : {}),
       // MSN-002: a mission's goal turn never reads personality memory (`goal-audience.test.ts`).
-      ...(o.origin?.startsWith('mission:') ? { skipMemoryPrefetch: true } : {}),
+      ...(isMissionOrigin(o.origin) ? { skipMemoryPrefetch: true } : {}),
+      // ADR 0015: forwarded only for a mission origin whose binding proved the exec is in the box;
+      // core re-checks the rest (`admitsMissionContainedExec`). `runPlan` never sets it.
+      ...(o.containedExec === true && isMissionOrigin(o.origin)
+        ? { readmitContainedExec: 'mission-goal' as const }
+        : {}),
       ...(toolsetOverride ? { toolsetOverride } : {}),
       ...(toolsetExclude ? { toolsetExclude } : {}),
     });

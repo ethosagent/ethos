@@ -6,7 +6,6 @@ import { call, predicateOf, setup } from './yolo-fixtures';
 describe('standard mode never auto-allows shell or irreversible calls (S1, S2)', () => {
   it.each([
     ['terminal', { command: 'rm -rf ./src' }],
-    ['process_start', { command: 'node server.js' }],
     ['run_tests', { command: 'pnpm test' }],
     ['lint', {}],
   ])(
@@ -19,6 +18,13 @@ describe('standard mode never auto-allows shell or irreversible calls (S1, S2)',
       );
     },
   );
+
+  it('standard + process_start is refused host_process, never asked (it acts on the HOST registry)', async () => {
+    const { decider } = setup({ mode: 'standard' });
+    expect(
+      await decider.answer(call('process_start', { command: 'node server.js' }), 'r'),
+    ).toMatchObject({ verdict: 'refuse' });
+  });
 
   it('yolo + terminal is unchanged: allowed in grant and logged', async () => {
     const { decider, appended } = setup({ mode: 'yolo' });

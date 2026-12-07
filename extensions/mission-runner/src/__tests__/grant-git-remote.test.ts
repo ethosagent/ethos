@@ -93,6 +93,7 @@ function gateOf(mode: 'standard' | 'yolo', meta: MissionToolMetaTable) {
       }),
     },
     meta,
+    contained: () => true,
     audit: {
       append: (i) => {
         appended.push({ kind: i.kind, payload: i.payload });

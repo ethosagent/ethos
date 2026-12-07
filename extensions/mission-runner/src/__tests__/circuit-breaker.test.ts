@@ -171,6 +171,7 @@ describe('circuit breaker, YOLO', () => {
       sessionMission: () => 'm1',
       guard: { check: async () => ({ ok: true, charter, mission: w.mission() }) },
       meta,
+      contained: () => true,
       paused: (missionId, cls) => isClassPaused(w.view, missionId, cls),
       audit: {
         append: (e) => {

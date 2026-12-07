@@ -292,8 +292,29 @@ export async function decideMissionCall(
   return { verdict: 'allow', missionId, ...meta };
 }
 
+/**
+ * The exec tools a native mission goal turn is readmitted to (ADR 0015, G-MSN-EXEC). Each runs a
+ * shell: with no routed backend the tool falls back to `bash -c` on the HOST, so the gate refuses
+ * them `exec_not_contained` unless the call is shown to run in the box. Mirrors core's
+ * `MISSION_CONTAINED_EXEC_TOOLS` (packages/core/src/agent-loop/audience.ts); wiring's
+ * `mission-exec-census.test.ts` pins the two equal.
+ */
+export const CONTAINED_EXEC_TOOLS: readonly string[] = [
+  'terminal',
+  'run_code',
+  'run_tests',
+  'lint',
+];
+
 export interface MissionGrantGateDeps extends DecideMissionCallDeps {
   audit: Pick<MissionAudit, 'append'>;
+  /**
+   * Does this call's exec run in the mission's box (the turn personality's posture is a sandbox and
+   * `goals` is a sandbox workload)? Asked only for {@link CONTAINED_EXEC_TOOLS}, only after the call
+   * would otherwise be allowed. Required, so a gate cannot be built without answering it; a throw
+   * refuses `gate_error`.
+   */
+  contained: (call: { sessionId: string; personalityId?: string }) => boolean | Promise<boolean>;
 }
 
 /**
@@ -338,6 +359,22 @@ export function createMissionGrantGate(
         { ...deps, sessionMission: () => known },
         { sessionId: payload.sessionId, toolName: payload.toolName, args: payload.args },
       );
+      if (
+        decision.verdict === 'allow' &&
+        CONTAINED_EXEC_TOOLS.includes(payload.toolName) &&
+        (await deps.contained({
+          sessionId: payload.sessionId,
+          ...(payload.personalityId !== undefined ? { personalityId: payload.personalityId } : {}),
+        })) !== true
+      ) {
+        decision = {
+          verdict: 'refuse',
+          missionId: known,
+          code: 'exec_not_contained',
+          ...(decision.class !== undefined ? { class: decision.class } : {}),
+          ...(decision.target !== undefined ? { target: decision.target } : {}),
+        };
+      }
     } catch {
       return {
         error: audit('gate_error')

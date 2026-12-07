@@ -117,6 +117,10 @@ export interface GoalRunnerConfig {
       /** `Goal.origin`, so the wiring can derive the attempt's room audience
        *  (plan personality-memory-boundary step 5; goals have no stamp column). */
       origin?: GoalOrigin;
+      /** ADR 0015 (G-MSN-EXEC): the attempt's exec was shown to run in the mission's box. Set only
+       *  by `MissionActBinding.attempt` (wiring), the one setter; `createGoalAttempt` forwards it
+       *  only for a mission origin. The goal runner itself never sets it. */
+      containedExec?: true;
     },
   ) => AsyncGenerator<AgentEvent>;
   /** Read-only planning turn. When wired, every goal runs a planning phase

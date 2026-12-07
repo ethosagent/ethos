@@ -5,7 +5,7 @@ import { type CodingAgentRegistry, HOST_FS_TOOLS } from '@ethosagent/mission-run
 import type { safeFetch } from '@ethosagent/safety-network';
 import type { GitBundleOf, GitExec } from '@ethosagent/tools-missions';
 import type { AgentEvent, Goal, GoalOrigin, HookRegistry } from '@ethosagent/types';
-import type { MissionActRuntime } from './compose-missions-act';
+import type { MissionActRuntime, MissionContained } from './compose-missions-act';
 import { refuseMissionFetch } from './compose-missions-network';
 import type { SandboxRuntime } from './compose-sandbox';
 import { type AcpAttemptJobs, runAcpMissionAttempt } from './mission-acp-attempt';
@@ -66,7 +66,16 @@ export interface MissionActBinding {
    * everything (`mission_act_unbound`). Pinned by `mission-network-wiring.test.ts`.
    */
   httpFetchFor(goal: Pick<Goal, 'id' | 'origin'>): typeof safeFetch | null;
-  bind(act: MissionActRuntime, jobs: AcpAttemptJobs | undefined): void;
+  /**
+   * `contained(personalityId, sessionKey)` is the one answer to "does this turn's exec run in the
+   * mission's box" (`containedInSandbox` over the execution posture, `composeLoopMissions`). It feeds
+   * the grant gate's `exec_not_contained` backstop and `attempt`'s readmit; absent means false.
+   */
+  bind(
+    act: MissionActRuntime,
+    jobs: AcpAttemptJobs | undefined,
+    contained?: MissionContained,
+  ): void;
 }
 
 /** The tools the grant gate refuses `host_fs`; a mission goal's toolset never lists them. */
@@ -96,8 +105,10 @@ export function createMissionActBinding(deps: {
   hostGit?: { stateDir: string; bin?: string | null; spawn?: HostSpawn };
 }): MissionActBinding {
   let act: MissionActRuntime | undefined;
+  // Fail closed until `bind` says otherwise: nothing is contained by default.
+  let contained: MissionContained = () => false;
   deps.hooks.registerModifying('before_tool_call', async (payload) =>
-    act === undefined ? {} : act.gate(payload),
+    act === undefined ? {} : act.gate(payload, (p, k) => contained(p, k)),
   );
   let jobs: AcpAttemptJobs | undefined;
   let names = new Set<string>();
@@ -191,7 +202,15 @@ export function createMissionActBinding(deps: {
           return;
         }
       }
-      yield* native(...args);
+      // ADR 0015 (G-MSN-EXEC): the ONE setter of `containedExec`. `runnerFor` proved the goal's
+      // origin is mission:<id> and the runner is native; the box must also be where exec runs.
+      // Core re-checks the audience, key and memory gate (`admitsMissionContainedExec`) and the
+      // grant gate re-asks per call (`exec_not_contained`).
+      yield* native(
+        sessionKey,
+        firstMessage,
+        contained(o.personalityId, sessionKey) ? { ...o, containedExec: true } : o,
+      );
       return;
     }
     if (jobs === undefined) {
@@ -240,9 +259,10 @@ export function createMissionActBinding(deps: {
           refuseMissionFetch('mission_act_unbound: the mission runtime is not up yet')
         )(url, opts);
     },
-    bind: (runtime, backgroundJobs) => {
+    bind: (runtime, backgroundJobs, containedIn) => {
       act = runtime;
       jobs = backgroundJobs;
+      contained = containedIn ?? (() => false);
     },
   };
 }

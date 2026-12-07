@@ -56,6 +56,8 @@ export interface ActRigOptions {
   githubTokens?: GitHubTokenPort;
   /** The sandbox lifecycle seam the binding's boxes resolve through (default: no box). */
   sandbox?: Parameters<typeof createMissionActBinding>[0]['sandbox'];
+  /** The personality's execution posture (`executionPostureFor`); default: a sandbox on e2b. */
+  posture?: ExecutionPosture;
 }
 
 export function actRig(opts: ActRigOptions = {}): ActRig {
@@ -83,7 +85,8 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
     hostGit: { stateDir: dataDir },
   });
   binding.setCodingAgents(['claude']);
-  const posture = { backend: 'sandbox', sandboxProvider: 'e2b' } as ExecutionPosture;
+  const posture =
+    opts.posture ?? ({ backend: 'sandbox', sandboxProvider: 'e2b' } as ExecutionPosture);
   const rt = composeLoopMissions(
     {
       storage: new FsStorage(),

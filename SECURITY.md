@@ -15,9 +15,9 @@ Scope is defined by **what we published as a guarantee**, not by which directory
           G-WORLD-WRITE, G-WORLD-AUD, G-INIT-RO, G-INIT-CFG, G-MSN-GRANT, G-MSN-SESSION, G-MSN-LEVEL,
           G-MSN-ACTIVE, G-MSN-IRREV, G-MSN-HARDLINE, G-MSN-YOLO, G-MSN-APPROVE, G-MSN-OWNER,
           G-MSN-CHARTER, G-MSN-SURFACE, G-MSN-TAP, G-MSN-LEDGER, G-MSN-BUDGET, G-MSN-WAKE, G-MSN-HOOK, G-MSN-POSTURE,
-          G-MSN-NET, G-MSN-BREAKER, G-MSN-ACP, G-MSN-GITREPO, G-MSN-GITHOST, G-MSN-CI
+          G-MSN-NET, G-MSN-BREAKER, G-MSN-ACP, G-MSN-GITREPO, G-MSN-GITHOST, G-MSN-CI, G-MSN-EXEC
 -->
-- **The guarantee register** — 40 named guarantees, each with the `file:line` that enforces it, in [docs/content/security/security-boundary.md](docs/content/security/security-boundary.md#register). Anything not in the register is not guaranteed.
+- **The guarantee register** — 41 named guarantees, each with the `file:line` that enforces it, in [docs/content/security/security-boundary.md](docs/content/security/security-boundary.md#register). Anything not in the register is not guaranteed.
 - **The tier roster** — every workspace package carries a tier in [`.architecture-state.yaml`](.architecture-state.yaml), committed and dated before any report arrives. 177 packages: 11 at Tier 0, 41 at Tier 1, 125 at Tier 2.
 
 | Tier | What we promise | Disclosure treatment |

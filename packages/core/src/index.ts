@@ -18,6 +18,7 @@ export {
   defaultEthosStateDirs,
   INCOGNITO_READ_READMITTABLE_TOOLS,
   INCOGNITO_READMITTED_TOOLS,
+  MISSION_CONTAINED_EXEC_TOOLS,
   memoryFlushForbidden,
   ROOM_AUDIENCE_METADATA_KEY,
   resolveTurnAudience,

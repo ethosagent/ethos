@@ -89,6 +89,7 @@ export {
   type MissionGoalEndStatus,
 } from './act/goal-ended';
 export {
+  CONTAINED_EXEC_TOOLS,
   createMissionGrantGate,
   type DecideMissionCallDeps,
   decideMissionCall,

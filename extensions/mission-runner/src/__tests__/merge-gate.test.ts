@@ -42,6 +42,7 @@ function gateOf(level: MissionLevel, mode: 'standard' | 'yolo') {
       }),
     },
     meta: META,
+    contained: () => true,
     audit: {
       append: (i) => {
         appended.push({ kind: i.kind, payload: i.payload });

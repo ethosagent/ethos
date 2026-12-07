@@ -75,6 +75,7 @@ async function setup() {
       },
       guard,
       meta: STATIC_TOOL_META,
+      contained: () => true,
       audit: made.audit,
     }),
   );

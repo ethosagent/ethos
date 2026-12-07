@@ -265,9 +265,20 @@ export function createMissionGoalPort(
 
 const KEY_CACHE_MAX = 500;
 
+/**
+ * Does the exec of a turn of `personalityId` on session `sessionKey` run in the mission's box? Production:
+ * `containedInSandbox` over the personality's execution posture (`composeLoopMissions`). Anything
+ * else, including no answer, is "not contained".
+ */
+export type MissionContained = (personalityId: string | undefined, sessionKey: string) => boolean;
+
 export interface MissionActRuntime {
-  /** The grant gate, for `before_tool_call`. Register it FIRST on a loop that can run mission turns. */
-  gate(payload: BeforeToolCallPayload): Promise<BeforeToolCallResult>;
+  /**
+   * The grant gate, for `before_tool_call`. Register it FIRST on a loop that can run mission turns.
+   * `contained` answers the gate's `exec_not_contained` backstop (`CONTAINED_EXEC_TOOLS`); absent,
+   * the four exec tools are refused: nothing is contained by default.
+   */
+  gate(payload: BeforeToolCallPayload, contained?: MissionContained): Promise<BeforeToolCallResult>;
   /** `MissionAutoDecider.answer`: the `missionAsk` seam of `wireUnattendedApprovalGate` on mission loops only. */
   missionAsk: MissionAsk;
   /** `MissionAutoDecider.reviewerDenied`: the `onSmartDeny` seam. */
@@ -398,7 +409,15 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
   const noAgents: CodingAgentRegistry = { has: () => false };
   const codingAgents = d.codingAgents ?? noAgents;
   return {
-    gate: createMissionGrantGate({ ...decide, audit }),
+    gate: (payload, contained) =>
+      createMissionGrantGate({
+        ...decide,
+        audit,
+        contained: async ({ sessionId, personalityId }) => {
+          const key = await sessionKeyOf(sessionId);
+          return key !== null && contained?.(personalityId, key) === true;
+        },
+      })(payload),
     missionAsk: decider.answer,
     onSmartDeny: decider.reviewerDenied,
     missionOfKey: resolveKey,

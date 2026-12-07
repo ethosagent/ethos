@@ -12,6 +12,7 @@ const gate = (resolve: () => string | null) =>
     sessionMission: () => resolve(),
     guard: { check: never },
     meta: {},
+    contained: () => true,
     audit: { append: () => ({ id: 'e' }) as never },
   });
 

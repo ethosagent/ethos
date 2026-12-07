@@ -170,11 +170,11 @@ register_anchors:
   # and G-FS and a kernel path is cited by exactly one row, so the register
   # names them in prose without a line anchor.
   G-MEM:
-    - { path: packages/core/src/agent-loop/audience.ts, line: 134, contains: "export function resolveTurnAudience" }
-    - { path: packages/core/src/agent-loop/audience.ts, line: 237, contains: "export function sharedTurnDenyFor" }
-    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 178, contains: "resolveTurnAudience(requestedAudience" }
-    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 299, contains: "sharedTurnDenyFor(" }
-    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 547, contains: "withSharedAudienceExclusions(" }
+    - { path: packages/core/src/agent-loop/audience.ts, line: 175, contains: "export function resolveTurnAudience" }
+    - { path: packages/core/src/agent-loop/audience.ts, line: 280, contains: "export function sharedTurnDenyFor" }
+    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 181, contains: "resolveTurnAudience(requestedAudience" }
+    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 302, contains: "sharedTurnDenyFor(" }
+    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 550, contains: "withSharedAudienceExclusions(" }
     - { path: packages/core/src/agent-loop/turn-end.ts, line: 354, contains: "memoryFlushForbidden(ctx.roomAudience" }
     - { path: packages/types/src/memory-paths.ts, line: 150, contains: "export function isPrivateMemoryPath" }
     - { path: packages/types/src/memory-paths.ts, line: 240, contains: "export function sharedTurnPathDeny" }
@@ -204,7 +204,7 @@ register_anchors:
   G-MSN-GRANT:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 255, contains: "export async function decideMissionCall" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 133, contains: "export function grantCovers" }
-    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 318, contains: "export function createMissionGrantGate" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 339, contains: "export function createMissionGrantGate" }
     - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 157, contains: "export const STATIC_TOOL_META" }
     - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 192, contains: "'private_read'" }
 
@@ -316,6 +316,10 @@ register_anchors:
 
   G-MSN-CI:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
+
+  G-MSN-EXEC:
+    - { path: packages/wiring/src/mission-act-binding.ts, line: 212, contains: "containedExec: true" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
@@ -453,6 +457,7 @@ tiers:
       - packages/wiring/src/initiatives.ts
       - packages/wiring/src/mission-host-git.ts
       - packages/wiring/src/mission-git-transfer.ts
+      - packages/wiring/src/mission-act-binding.ts
 
   # ---------------------------------------------------------------------------
   # Tier 1 — guarded surfaces. Not the kernel; they sit ON a trust boundary.

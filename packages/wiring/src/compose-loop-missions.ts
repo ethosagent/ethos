@@ -18,14 +18,15 @@ import {
   createServiceCreateTool,
   type MissionCallRef,
 } from '@ethosagent/tools-missions';
-import type {
-  ExecutionPosture,
-  MissionActor,
-  PersonalityConfig,
-  SessionStore,
-  Tool,
-  ToolContext,
-  ToolRegistry,
+import {
+  type ExecutionPosture,
+  type MissionActor,
+  type PersonalityConfig,
+  SANDBOX_WORKLOAD_KINDS,
+  type SessionStore,
+  type Tool,
+  type ToolContext,
+  type ToolRegistry,
 } from '@ethosagent/types';
 import {
   type ComposeMissionsDeps,
@@ -50,6 +51,7 @@ import { missionStatusOf, readMissionsSettings } from './mission-surface';
 import { defaultVerificationOf } from './mission-verified-sha';
 import { createMissionWakeTurn } from './mission-wake-turn';
 import { toRoutingConfig } from './resolve-execution-posture';
+import { containedInSandbox } from './sandbox-workload-router';
 
 /** What the loop host adds to `composeMissions` for the Act path (Task 2.5c). */
 export interface LoopMissionsAct {
@@ -158,7 +160,16 @@ export function composeLoopMissions(
     }),
   });
   for (const tool of missionTools(runtime, { ...base, ports }, host.act)) host.tools.register(tool);
-  binding.bind(runtime.act, host.act.jobs);
+  // ADR 0015 (G-MSN-EXEC): the one answer to "does this turn's exec run in the box", asked by the
+  // binding's readmit and by the grant gate per call. `goals` unlisted in the workloads means a goal
+  // key routes to the normal backend, so nothing is contained (same rule as `containedInSandbox`).
+  const contained = containedInSandbox(
+    (id) => (id === undefined ? undefined : host.act.executionPostureFor(id)),
+    { workloads: host.act.executionSandbox?.workloads ?? SANDBOX_WORKLOAD_KINDS },
+  );
+  binding.bind(runtime.act, host.act.jobs, (personalityId, sessionKey) =>
+    contained({ personalityId, sessionKey, toolName: '' }),
+  );
   return runtime;
 }
 

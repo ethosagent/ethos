@@ -101,6 +101,7 @@ function gateOf(
         return {} as never;
       },
     },
+    contained: () => true,
     ...over,
   };
   const gate = createMissionGrantGate(deps);
@@ -400,6 +401,60 @@ describe('terminal tripwire', () => {
       args: { command: 'git push' },
     });
     expect(bad).toMatchObject({ verdict: 'refuse', code: 'use_mission_tool' });
+  });
+});
+
+// ADR 0015 (G-MSN-EXEC): the four exec tools are readmitted to a mission goal turn only when the
+// caller proved they run in the box. This is the per-call backstop: host fallback in the tools runs
+// `bash -c` on the host when no backend routes. Enforcer: createMissionGrantGate `contained`.
+describe('exec tools are refused exec_not_contained unless the call runs in the box', () => {
+  const EXEC = ['terminal', 'run_code', 'run_tests', 'lint'];
+  const args = { command: 'echo hi', code: 'print(1)' };
+  it.each(EXEC)('%s with contained false is refused and audited', async (name) => {
+    const { call, appended } = gateOf(1, GRANT, { contained: () => false });
+    expect(await call(name, args)).toEqual({ error: 'out of mission grant: exec_not_contained' });
+    expect(appended[0]).toMatchObject({
+      kind: 'tool_blocked',
+      payload: { code: 'exec_not_contained', tool: name },
+    });
+  });
+  it.each(EXEC)('%s with contained true is allowed', async (name) => {
+    const { call, appended } = gateOf(1, GRANT, { contained: () => true });
+    expect(await call(name, args)).toEqual({});
+    expect(appended).toEqual([]);
+  });
+  it('asks contained with the session and the turn personality, awaiting an async answer', async () => {
+    const seen: unknown[] = [];
+    const { deps } = gateOf(1, GRANT, {
+      contained: async (c) => {
+        seen.push(c);
+        return false;
+      },
+    });
+    const gate = createMissionGrantGate(deps);
+    const out = await gate({
+      sessionId: 'goal:g1:1',
+      toolCallId: 'c',
+      toolName: 'terminal',
+      args: { command: 'ls' },
+      personalityId: 'engineer',
+    } as BeforeToolCallPayload);
+    expect(out).toEqual({ error: 'out of mission grant: exec_not_contained' });
+    expect(seen).toEqual([{ sessionId: 'goal:g1:1', personalityId: 'engineer' }]);
+  });
+  it('a throwing contained refuses gate_error; other tools never ask it', async () => {
+    let asked = 0;
+    const boom = gateOf(1, GRANT, {
+      contained: () => {
+        asked++;
+        throw new Error('x');
+      },
+    });
+    expect(await boom.call('terminal', { command: 'ls' })).toEqual({
+      error: 'out of mission grant: gate_error',
+    });
+    expect(await boom.call('pr_open', { repo: 'acme/site' })).toEqual({});
+    expect(asked).toBe(1);
   });
 });
 

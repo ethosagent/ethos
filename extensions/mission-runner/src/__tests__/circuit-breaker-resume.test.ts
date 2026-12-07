@@ -193,6 +193,7 @@ describe('who may un-pause', () => {
       sessionMission: () => 'm1',
       guard: { check: async () => ({ ok: true, charter, mission: w.mission() }) },
       meta,
+      contained: () => true,
       paused: () => {
         throw new Error('events unreadable');
       },
