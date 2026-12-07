@@ -86,7 +86,9 @@ export async function moveMissionLevel(
   }
   // The same baseline `MissionCharterService.save` uses: the LOWER of the file and the row. A row
   // braked to `standard` under a `yolo` charter would be un-braked by this re-save; a promote moves
-  // the level and nothing else.
+  // the level and nothing else. The grant is compared with itself on purpose: `save` widens against
+  // the file baseline and refuses a file that changed since this read (`expectedCharterSha256`,
+  // charter-service.ts `charter_conflict`), so the grant saved is the grant read here.
   const more = describeWidening(
     {
       level: Math.min(file.charter.level, from) as MissionLevel,

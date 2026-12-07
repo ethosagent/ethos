@@ -39,6 +39,9 @@ import type { MissionBudget } from './budget';
  *   or the undo recipe; results are redacted before storing (`action-ledger.test.ts`).
  * - "Undo is a new action, from `done` + reversible only, guard re-checked right before the recipe runs,
  *   newest first, refusing a range that holds a failed or open undo": `undo` / `undoSince`.
+ * - "A refused undo that ran nothing leaves the original `done`": a port answer `attempted: false`
+ *   settles the `undo` row `failed` and skips `markUndone`; `undoSince` skips a deploy that a done
+ *   `rollback` or `undo` already reversed. Pinned by `action-ledger-undo-attempted.test.ts`.
  * - "A hold linked to an action follows it": `settle` settles the linked reservation as spent (unknown
  *   cost = reserved) on `done` and releases it on `failed` (`mission-reservations.test.ts`).
  * Limitation: an effect that throws is left as `intent` (outcome unknown) for reconcile.
@@ -50,7 +53,14 @@ export type ProbeVerdict = 'done' | 'failed' | 'unknown';
 export type ActionProbe = (action: MissionAction) => Promise<ProbeVerdict>;
 export type ActionProbes = Partial<Record<MissionActionClass, ActionProbe>>;
 
-export type UndoResult = { ok: true; result?: unknown } | { ok: false; error: string };
+/**
+ * `attempted: false` on a failure says the port changed nothing (a stale or invalid request, a
+ * refusal before any effect, a transient pre-effect error): the undo row settles `failed` but the
+ * original stays `done`, so it can still be undone. Absent means attempted, which is the default.
+ */
+export type UndoResult =
+  | { ok: true; result?: unknown }
+  | { ok: false; error: string; attempted?: false };
 /** Runs a class's undo recipe (parsed JSON from `undo_recipe_json`). Throwing counts as `{ ok: false }`. */
 export type UndoPort = (recipe: unknown, action: MissionAction) => Promise<UndoResult>;
 export type UndoPorts = Partial<Record<MissionActionClass, UndoPort>>;
@@ -530,15 +540,17 @@ export class MissionActionLedger {
     } catch (e) {
       result = { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
+    const notAttempted = !result.ok && result.attempted === false;
     const undo = this.#d.store.atomic(() => {
       const settled = this.#settle(rec.action.id, {
         state: result.ok ? 'done' : 'failed',
         actor,
         result: result.ok
           ? { undoOf: original.id, result: result.result }
-          : { undoOf: original.id, error: result.error },
+          : { undoOf: original.id, error: result.error, ...(notAttempted ? { ran: false } : {}) },
       });
-      this.#markUndone(original.id, result.ok ? 'undone' : 'undo_failed', actor);
+      // A refusal that ran nothing must not make the original `undo_failed`: that state is final.
+      if (!notAttempted) this.#markUndone(original.id, result.ok ? 'undone' : 'undo_failed', actor);
       return settled ?? rec.action;
     });
     const after = this.#d.store.getAction(original.id) ?? original;
@@ -558,9 +570,17 @@ export class MissionActionLedger {
     const out: UndoSinceOutcome = { undone: [], skipped: [] };
     const since = Date.parse(sinceIso);
     if (!Number.isFinite(since)) return { ...out, refused: { code: 'invalid_since', ids: [] } };
-    const inRange = this.#d.store
-      .listActions(missionId)
-      .filter((a) => Date.parse(a.createdAt) >= since);
+    const all = this.#d.store.listActions(missionId);
+    const inRange = all.filter((a) => Date.parse(a.createdAt) >= since);
+    // A deploy that a done `rollback` (the tool, or the canary) or `undo` already reversed has
+    // nothing left to undo; the rollback row itself is its own record.
+    const reversed = new Set(
+      all
+        .filter(
+          (a) => a.state === 'done' && (a.actionClass === 'rollback' || a.actionClass === 'undo'),
+        )
+        .map((a) => a.parentActionId),
+    );
     const failedUndo = inRange.filter((a) => a.state === 'undo_failed').map((a) => a.id);
     if (failedUndo.length > 0)
       return { ...out, refused: { code: 'range_has_undo_failed', ids: failedUndo } };
@@ -570,7 +590,7 @@ export class MissionActionLedger {
     if (open.length > 0) return { ...out, refused: { code: 'range_has_open_actions', ids: open } };
     const rows = inRange.filter((a) => a.state === 'done' && a.actionClass !== 'undo').reverse();
     for (const row of rows) {
-      if (!row.reversible) {
+      if (!row.reversible || (row.actionClass === 'deploy' && reversed.has(row.id))) {
         out.skipped.push(row.id);
         continue;
       }

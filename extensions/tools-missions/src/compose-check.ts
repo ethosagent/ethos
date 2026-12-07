@@ -28,10 +28,14 @@ import { parse } from 'yaml';
  *   `network_mode`, `privileged`, `cap_add`, `security_opt`, `devices`, `pid`, `ipc`, `uts`,
  *   `cgroup`, `cgroup_parent`, `userns_mode`, `sysctls`, `volumes_from`, `gpus`, `runtime`,
  *   `secrets`, `configs`, `env_file`, `label_file`, `provider`, `container_name`, `tmpfs`, `expose`.
+ *   `env_file` is only seen as a key when the CLI printed it unresolved (`config
+ *   --no-env-resolution`, tried first by `vetCompose`, deploy-local.ts); an older CLI inlines the
+ *   file into `environment` before this check runs (see the Limitations).
  * - service `networks`: `{ default: null }` only (`network_not_default`).
  * - service `volumes`: `type: volume` with a `source` declared at the top level, or `type: bind`
  *   whose `source` is absolute, normalised, at or under the workspace root and not named
- *   `docker.sock` (`host_path_outside_workspace`, `docker_socket`). No `tmpfs`, no anonymous volume,
+ *   `docker.sock` (`host_path_outside_workspace`, `docker_socket`), and `read_only: true`
+ *   (`bind_not_read_only`; writable state uses a named volume). No `tmpfs`, no anonymous volume,
  *   no bind propagation or volume subpath (`volume_not_allowed`).
  * - service `ports`: long form only (what `config` prints), `mode: ingress`, `published` exactly the
  *   declared port (`port_not_declared`), `host_ip` exactly `127.0.0.1` or `::1`: a port with no host
@@ -43,7 +47,12 @@ import { parse } from 'yaml';
  * - every string, key or value, anywhere: no `$` other than `$$` (`compose_interpolation`). `config`
  *   prints a literal dollar as `$$`; a lone `$` would be interpolated when the checked config is
  *   read again by `up`.
- * Limitations: a bind is judged here as text; the symlink check is the caller's (`vetCompose`,
+ * Limitations: `config` inlines `env_file` contents and `${VAR}` values from its own process into
+ *   `environment` when the CLI has no `--no-env-resolution`, and those values reach the container.
+ *   That is acceptable only because `config` runs INSIDE the box (`composeConfigExec`,
+ *   deploy-local.ts), where it reads nothing the agent cannot already read; a host-side `config`
+ *   would leak host files and variables into the container's environment.
+ *   A bind is judged here as text; the symlink check is the caller's (`vetCompose`,
  * deploy-local.ts). `healthcheck` and `depends_on` are checked for `$` only; they run inside the
  * container or order the start. An image's own `VOLUME` line still creates an anonymous volume.
  */
@@ -160,6 +169,9 @@ function checkVolume(
     return no('host_path_outside_workspace');
   }
   if (!insideRoot(source, env.root)) return no('host_path_outside_workspace');
+  // A writable bind lets a container write a setuid file into the workspace that the agent then
+  // runs; writable state uses a named volume.
+  if (entry.read_only !== true) return no('bind_not_read_only');
   binds.push(source);
   return null;
 }

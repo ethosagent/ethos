@@ -141,6 +141,15 @@ describe('checkResolvedCompose: the allowlist (B2)', () => {
     );
   });
 
+  it('refuses a bind that is writable (setuid file): read_only must be true', () => {
+    expect(svc({ volumes: [bind(`${ROOT}/data`)] })).toBe('bind_not_read_only');
+    expect(svc({ volumes: [bind(`${ROOT}/data`, { read_only: false })] })).toBe(
+      'bind_not_read_only',
+    );
+    expect(svc({ volumes: [bind(`${ROOT}/data`, { read_only: true })] })).toBeNull();
+    expect(svc({ volumes: [namedVol] }, DB)).toBeNull(); // writable state: a named volume
+  });
+
   it.each([
     ['/', 'host_path_outside_workspace'],
     ['/etc', 'host_path_outside_workspace'],
@@ -258,6 +267,11 @@ const PROBES: Record<string, { compose: string; env?: string; refused: boolean }
       'services:\n  web:\n    image: alpine\n    privileged: yes\n    ports: ["127.0.0.1:8080:80"]\n' +
       '    networks: [h]\n    volumes: ["root:/host"]\nnetworks:\n  h:\n    name: host\n' +
       '    external: true\nvolumes:\n  root:\n    driver_opts: {type: none, o: bind, device: /}\n',
+    refused: true,
+  },
+  'writable bind (setuid file)': {
+    compose:
+      'services:\n  web:\n    image: alpine\n    ports: ["127.0.0.1:8080:80"]\n    volumes: ["./data:/data"]\n',
     refused: true,
   },
   '.env project redirect (B3)': {

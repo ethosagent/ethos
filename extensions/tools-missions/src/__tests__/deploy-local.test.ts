@@ -14,9 +14,11 @@ import {
 import { projectNameOf } from '../deploy-local';
 import {
   COMPOSE,
+  CONFIG,
   ctx,
   dc,
   deploySetup,
+  FILE,
   IMG_A,
   IMG_B,
   IMG_C,
@@ -33,8 +35,6 @@ import {
   UP,
 } from './deploy-fixtures';
 
-const FILE = `${ROOT}/${COMPOSE}`;
-const CONFIG = dc('config --format json', FILE);
 const errorOf = (r: { ok: boolean; error?: string }): string => (r.ok ? '' : (r.error ?? ''));
 const deployIt = (s: ReturnType<typeof deploySetup>) =>
   s.deploy.execute(LOCAL_ARGS as never, ctx());
@@ -204,7 +204,7 @@ describe('deploy local: what runs', () => {
     expect(bad.rows).toEqual([]);
 
     const junk = deploySetup({ world: { resolved: undefined } });
-    junk.deps.exec = async () => ({ code: 0, stdout: 'not json', stderr: '' });
+    junk.deps.composeConfigExec = async () => ({ code: 0, stdout: 'not json', stderr: '' });
     expect(errorOf(await deployIt(junk))).toBe('compose_config_failed');
   });
 
@@ -306,8 +306,8 @@ describe('rollback local: restores the recorded image digests', () => {
   it('a failed `docker tag` fails the rollback and puts back the tags already moved', async () => {
     const s = deploySetup({ world: { containers: two, resolved: withDb(), tags } });
     const before = await after(s);
-    const w = s.deps.exec;
-    s.deps.exec = async (a, o) =>
+    const w = s.deps.dockerHostExec;
+    s.deps.dockerHostExec = async (a, o) =>
       a[0] === 'tag' && a[2] === 'app:1' ? { code: 1, stdout: '', stderr: 'gone' } : w(a, o);
     const r = await createRollbackTool(s.deps).execute(
       { ...LOCAL_ARGS, deploy_action_id: 'act1' } as never,
@@ -388,7 +388,8 @@ describe('deploy undo port (what `MissionActionLedger.undo` runs for a deploy ro
   });
   const portOf = (s: ReturnType<typeof deploySetup>, rows: DeployActionRow[] = [row({})]) =>
     createDeployUndoPort({
-      exec: s.deps.exec,
+      composeConfigExec: s.deps.composeConfigExec,
+      dockerHostExec: s.deps.dockerHostExec,
       workspaceOf: s.deps.workspaceOf,
       readFile: s.deps.readFile,
       realpath: s.deps.realpath,
@@ -406,16 +407,22 @@ describe('deploy undo port (what `MissionActionLedger.undo` runs for a deploy ro
     const s = deploySetup({ world: { resolved: resolvedWith({ privileged: true }) } });
     const port = portOf(s);
     for (const bad of [{ ...recipe, compose: '/etc/x' }, { ...recipe, port: 3001 }, null]) {
-      expect(await port(bad, action)).toEqual({ ok: false, error: 'invalid_recipe' });
+      expect(await port(bad, action)).toEqual({
+        ok: false,
+        error: 'invalid_recipe',
+        attempted: false,
+      });
     }
     expect(await port(recipe, { ...action, id: undefined })).toEqual({
       ok: false,
       error: 'invalid_recipe',
+      attempted: false,
     });
     expect(s.calls).toEqual([]);
     expect(await port(recipe, action)).toEqual({
       ok: false,
       error: 'compose_refused: compose_key_not_allowed:privileged',
+      attempted: false,
     });
     expect(s.cmds()).toEqual([CONFIG]);
   });
@@ -426,11 +433,13 @@ describe('deploy undo port (what `MissionActionLedger.undo` runs for a deploy ro
     expect(await portOf(s, [row({}), newer])(recipe, action)).toEqual({
       ok: false,
       error: 'not_latest_deploy',
+      attempted: false,
     });
     const rolledBack = row({ id: 'act3', actionClass: 'rollback', parentActionId: 'act1' });
     expect(await portOf(s, [row({}), rolledBack])(recipe, action)).toEqual({
       ok: false,
       error: 'already_rolled_back',
+      attempted: false,
     });
     expect(s.calls).toEqual([]);
     // the ledger's own in-flight `undo` row (an intent) and a newer deploy of ANOTHER target do not count
@@ -442,13 +451,18 @@ describe('deploy undo port (what `MissionActionLedger.undo` runs for a deploy ro
   it('a mission with no workspace answers a failure, not a host run', async () => {
     const s = deploySetup();
     const port = createDeployUndoPort({
-      exec: s.deps.exec,
+      composeConfigExec: s.deps.composeConfigExec,
+      dockerHostExec: s.deps.dockerHostExec,
       workspaceOf: () => null,
       readFile: s.deps.readFile,
       realpath: s.deps.realpath,
       actions: () => [row({})],
     });
-    expect(await port(recipe, action)).toEqual({ ok: false, error: 'workspace_unknown' });
+    expect(await port(recipe, action)).toEqual({
+      ok: false,
+      error: 'workspace_unknown',
+      attempted: false,
+    });
     expect(s.calls).toEqual([]);
   });
 });

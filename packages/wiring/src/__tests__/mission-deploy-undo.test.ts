@@ -9,10 +9,11 @@ import {
 } from '@ethosagent/mission-runner';
 import { SQLiteMissionStore } from '@ethosagent/mission-store';
 import {
+  type ComposeConfigExec,
   createDeployTool,
   createDeployUndoPort,
   type DeployDeps,
-  type DockerExec,
+  type DockerHostExec,
 } from '@ethosagent/tools-missions';
 import type { ToolContext } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
@@ -69,13 +70,18 @@ function rig() {
     traceId: 'trace-m1',
   });
   const cmds: string[] = [];
-  const world: { service: Record<string, unknown> } = { service: {} };
+  const world: { service: Record<string, unknown>; configDown: boolean } = {
+    service: {},
+    configDown: false,
+  };
   let project = '';
-  const exec: DockerExec = async (args) => {
+  const exec: DockerHostExec & ComposeConfigExec = async (args) => {
     if (args[0] === 'compose') project = args[2] ?? '';
     // the fixed project and the empty env file are the same in every compose call
     cmds.push(args.join(' ').replace(`compose -p ${project} --env-file /dev/null `, 'compose '));
     if (args[9] === 'config') {
+      // a transient failure before anything ran: the box cannot reach docker
+      if (world.configDown) return { code: 126, stdout: '', stderr: 'docker_unavailable' };
       return { code: 0, stdout: resolved(project, world.service), stderr: '' };
     }
     if (args[9] === 'ps') return { code: 0, stdout: 'a1b2c3d4e5f6\n', stderr: '' };
@@ -87,7 +93,8 @@ function rig() {
   };
   const lstore = createMissionLedgerView(store);
   const ports = {
-    exec,
+    composeConfigExec: exec,
+    dockerHostExec: exec,
     workspaceOf: () => ({ root: ROOT, key: 'goal:g1' }),
     readFile: async () => COMPOSE,
     realpath: async (path: string) => path,
@@ -110,7 +117,7 @@ function rig() {
 }
 
 const UP = `compose --project-directory ${ROOT} -f - up -d --no-build --pull never`;
-const CONFIG = `compose --project-directory ${ROOT} -f ${ROOT}/docker-compose.yml config --format json`;
+const CONFIG = `compose --project-directory ${ROOT} -f ${ROOT}/docker-compose.yml config --no-env-resolution --format json`;
 
 describe('undo of a deploy action', () => {
   it('runs the rollback as a new `undo` action whose parent is the deploy, restoring the recorded image', async () => {
@@ -134,7 +141,7 @@ describe('undo of a deploy action', () => {
     expect(rows[0]?.state).toBe('undone');
   });
 
-  it('an undo whose restore is refused settles failed and marks the deploy undo_failed', async () => {
+  it('an undo whose restore is refused settles failed and leaves the deploy done, so it can be undone once the file is fixed', async () => {
     const r = rig();
     await r.deploy.execute(ARGS, ctx);
     const [deploy] = r.store.listActions('m1');
@@ -145,6 +152,29 @@ describe('undo of a deploy action', () => {
     expect(undone).toMatchObject({ ok: false, code: 'undo_failed' });
     expect(r.cmds.slice(before)).toEqual([CONFIG]);
     expect(r.store.listActions('m1')[1]).toMatchObject({ actionClass: 'undo', state: 'failed' });
+    expect(r.store.listActions('m1')[0]).toMatchObject({ state: 'done' });
+
+    r.world.service = {};
+    expect(await r.ledger.undo(deploy?.id ?? '', 'cli')).toMatchObject({ ok: true });
+    expect(r.store.listActions('m1')[0]).toMatchObject({ state: 'undone' });
+  });
+
+  it('a transient pre-effect failure leaves the deploy done and still rollback-able', async () => {
+    const r = rig();
+    await r.deploy.execute(ARGS, ctx);
+    const [deploy] = r.store.listActions('m1');
+    r.world.configDown = true; // docker unreachable before any command that changes anything
+    const before = r.cmds.length;
+    expect(await r.ledger.undo(deploy?.id ?? '', 'cli')).toMatchObject({
+      ok: false,
+      code: 'undo_failed',
+    });
+    expect(r.cmds.slice(before)).toEqual([CONFIG]);
+    expect(r.store.listActions('m1')[0]).toMatchObject({ state: 'done' });
+
+    r.world.configDown = false;
+    expect(await r.ledger.undo(deploy?.id ?? '', 'cli')).toMatchObject({ ok: true });
+    expect(r.store.listActions('m1')[0]).toMatchObject({ state: 'undone' });
   });
 
   it('an undo of the older of two deploys restores nothing: only the newest may be undone (S2)', async () => {
@@ -161,6 +191,8 @@ describe('undo of a deploy action', () => {
     });
     expect(r.cmds.slice(before)).toEqual([]);
     expect(r.store.listActions('m1')[2]).toMatchObject({ actionClass: 'undo', state: 'failed' });
+    // a refused stale undo does not mark the deploy undo_failed
+    expect(r.store.listActions('m1')[0]).toMatchObject({ state: 'done' });
 
     expect(await r.ledger.undo(second?.id ?? '', 'cli')).toMatchObject({ ok: true });
     expect(r.cmds.at(-1)).toBe(UP);

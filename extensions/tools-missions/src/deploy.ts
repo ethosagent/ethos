@@ -6,26 +6,32 @@ import type {
   ToolResult,
 } from '@ethosagent/types';
 import { normalizeComposePath } from './compose-path';
+import { type DeployActionRow, liveDeployConfig, staleDeploy } from './deploy-ledger';
 import {
   artifactIdOf,
+  type ComposeConfigExec,
   type DeployWorkspace,
-  type DockerExec,
+  type DockerHostExec,
   type ImageRef,
   type LocalEnv,
+  MAX_RECIPE_CONFIG_BYTES,
   parseLocalRecipe,
   previousImages,
   restoreLocal,
+  type StepResult,
   upLocal,
   vetCompose,
 } from './deploy-local';
 import type { MissionCallRef } from './git';
 import { asRecord, inputInvalid, missionActor } from './shared';
 
+export type { DeployActionRow } from './deploy-ledger';
 export type {
+  ComposeConfigExec,
   DeployWorkspace,
-  DockerExec,
   DockerExecOptions,
   DockerExecResult,
+  DockerHostExec,
   ImageRef,
 } from './deploy-local';
 
@@ -67,7 +73,9 @@ export type {
  * - "The local target publishes one port and escapes nothing": `vetCompose` (deploy-local.ts) and
  *   `checkResolvedCompose` (compose-check.ts); pinned by compose-check.test.ts.
  * Limitation: not bound in production yet: the canary (`deps.canary`), the deploy undo port
- *   (`createDeployUndoPort`), `deps.exec`, `deps.readFile`, `deps.realpath` and `deps.workspaceOf`.
+ *   (`createDeployUndoPort`), `deps.composeConfigExec` (in the box), `deps.dockerHostExec` (outside
+ *   it; the binding contract is the header of deploy-local.ts), `deps.readFile`, `deps.realpath`
+ *   and `deps.workspaceOf`.
  *   No remote provider is bound either (`deps.remote`), and `MAX_AVAILABLE_LEVEL` is 1 (charter.ts),
  *   so neither tool is composed into a mission goal; `MISSION_TOOL_META` classifies them.
  * Limitation: the `deploy` call blocks until the canary port answers, which for `watchCanary` is the
@@ -76,7 +84,8 @@ export type {
  * Limitation: a rollback made with the `rollback` tool or by the canary leaves the deploy row
  *   `done`: the ledger has no public call that marks a row rolled back, so the done `rollback` child
  *   is the mark. An undo of an older or already rolled back deploy is refused by the undo port, which
- *   the ledger records as a failed undo (`undo_failed` on the deploy row).
+ *   the ledger records as a failed undo row; a refusal that ran nothing carries `attempted: false`, so
+ *   the deploy row stays `done` and can still be rolled back (mission-deploy-undo.test.ts).
  * Limitation: the budget hold records $0. A cap cannot refuse a zero-cost hold, and the global
  *   ceiling check is skipped at $0 (`reserve`, mission-store reservations.ts), so the hold bounds
  *   nothing today; it puts a reservation id on the ledger row.
@@ -142,6 +151,11 @@ export interface DeployRecipe {
   port?: number;
   project?: string;
   previousImages?: ImageRef[];
+  /** local: this deploy's checked service -> image reference and checked config JSON. */
+  images?: Record<string, string>;
+  config?: string;
+  /** local: the previous live deploy's checked config, which a rollback runs `up -f -` with. */
+  previousConfig?: string | null;
 }
 
 export interface DeployRecordInput {
@@ -158,17 +172,6 @@ export interface DeployRecordInput {
   reservationId?: string;
 }
 
-/** The slice of a ledger row these tools read (a `MissionAction` satisfies it). */
-export interface DeployActionRow {
-  id: string;
-  missionId: string;
-  actionClass: string;
-  target: string;
-  state: string;
-  parentActionId: string | null;
-  undoRecipeJson: string | null;
-}
-
 /** The slice of `MissionActionLedger` these tools use; the real ledger and store satisfy it structurally. */
 export interface DeployLedgerPort {
   run(
@@ -177,38 +180,6 @@ export interface DeployLedgerPort {
   ): Promise<{ status: string; action: { id: string } }>;
   /** The mission's ledger rows, oldest first (`store.listActions` answers them that way). */
   actions(missionId: string): DeployActionRow[] | Promise<DeployActionRow[]>;
-}
-
-/**
- * Why the deploy row `deployId` may not be rolled back or undone now, or `null` when it may:
- * `already_rolled_back` (it has a done `rollback` or `undo` child) or `not_latest_deploy` (a newer
- * done deploy of the same target has not been reversed, so restoring this one's previous images
- * would replace that newer deploy).
- */
-function staleDeploy(
-  rows: readonly DeployActionRow[],
-  deployId: string,
-  target: string,
-): 'already_rolled_back' | 'not_latest_deploy' | null {
-  const reversed = new Set(
-    rows
-      .filter(
-        (a) =>
-          a.parentActionId !== null &&
-          a.state === 'done' &&
-          (a.actionClass === 'rollback' || a.actionClass === 'undo'),
-      )
-      .map((a) => a.parentActionId),
-  );
-  if (reversed.has(deployId)) return 'already_rolled_back';
-  const live = rows.filter(
-    (a) =>
-      a.actionClass === 'deploy' &&
-      a.target === target &&
-      a.state === 'done' &&
-      !reversed.has(a.id),
-  );
-  return live.at(-1)?.id === deployId ? null : 'not_latest_deploy';
 }
 
 /** What a remote provider offers; production binds none (`no_deploy_credential`). */
@@ -252,8 +223,10 @@ export interface DeployDeps {
   ledger: DeployLedgerPort;
   resolveMission(ctx: ToolContext): MissionCallRef | null | Promise<MissionCallRef | null>;
   levelOf(missionId: string): number | Promise<number>;
-  /** `docker` in the mission's box, argv only. */
-  exec: DockerExec;
+  /** `docker compose ... config` INSIDE the box, no daemon access, argv only. */
+  composeConfigExec: ComposeConfigExec;
+  /** `up`, `ps`, `down`, `inspect`, `tag` OUTSIDE the box (binding contract: deploy-local.ts). */
+  dockerHostExec: DockerHostExec;
   /** The mission's workspace in the box; `null` when there is none. */
   workspaceOf(w: {
     missionId: string;
@@ -315,7 +288,7 @@ const countOf = async (
 
 interface Prepared {
   recipe: DeployRecipe;
-  run(): Promise<{ ok: true; result?: unknown } | { ok: false; error: string }>;
+  run(): Promise<StepResult>;
 }
 
 /** Everything read-only that must succeed before the intent is written. */
@@ -353,8 +326,20 @@ async function prepare(
   const env = localEnv(deps, ws, mission.missionId);
   const vet = await vetCompose(env, t.compose, t.port);
   if (!vet.ok) return refusal(vet.error);
+  // The recipe carries this config (and the previous one) as JSON; a bigger one is not recordable.
+  if (Buffer.byteLength(vet.checked.config) > MAX_RECIPE_CONFIG_BYTES) {
+    return refusal('compose_refused: compose_too_large_for_recipe');
+  }
   const images = await previousImages(env, vet.checked);
   if (images === null) return execFailed('previous_images_unreadable');
+  let previousConfig: string | null = null;
+  if (images.length > 0) {
+    try {
+      previousConfig = liveDeployConfig(await deps.ledger.actions(mission.missionId), t.target);
+    } catch {
+      return execFailed('ledger_unreadable');
+    }
+  }
   return {
     recipe: {
       kind: 'local',
@@ -362,16 +347,26 @@ async function prepare(
       port: t.port,
       previousArtifactId: artifactIdOf(images),
       previousImages: images,
+      images: vet.checked.images,
+      config: vet.checked.config,
+      previousConfig,
     },
     run: () => upLocal(env, vet.checked),
   };
 }
 
 const localEnv = (
-  d: Pick<DeployDeps, 'exec' | 'readFile' | 'realpath'>,
+  d: Pick<DeployDeps, 'composeConfigExec' | 'dockerHostExec' | 'readFile' | 'realpath'>,
   ws: DeployWorkspace,
   missionId: string,
-): LocalEnv => ({ exec: d.exec, readFile: d.readFile, realpath: d.realpath, ws, missionId });
+): LocalEnv => ({
+  composeConfigExec: d.composeConfigExec,
+  dockerHostExec: d.dockerHostExec,
+  readFile: d.readFile,
+  realpath: d.realpath,
+  ws,
+  missionId,
+});
 
 type Outcome = { ok: true } | { ok: false; error: string };
 
@@ -393,7 +388,7 @@ async function performRollback(
   }
   const stale = staleDeploy(rows, deploy.id, t.target);
   if (stale !== null) return { ok: false, error: stale };
-  let step: () => Promise<{ ok: true; result?: unknown } | { ok: false; error: string }>;
+  let step: () => Promise<StepResult>;
   if (t.kind === 'local') {
     const local = parseLocalRecipe(r);
     if (local === null || local.compose !== t.compose || local.port !== t.port) {
@@ -649,10 +644,14 @@ export function createRollbackTool(deps: DeployDeps): Tool<DeployArgs> {
   };
 }
 
-export type DeployUndoResult = { ok: true; result?: unknown } | { ok: false; error: string };
+/** `attempted: false`: nothing that changes the target ran, so the ledger keeps the deploy `done`. */
+export type DeployUndoResult = StepResult;
+
+const notRun = (error: string): DeployUndoResult => ({ ok: false, error, attempted: false });
 
 export interface DeployUndoDeps {
-  exec: DockerExec;
+  composeConfigExec: ComposeConfigExec;
+  dockerHostExec: DockerHostExec;
   workspaceOf: DeployDeps['workspaceOf'];
   readFile: DeployDeps['readFile'];
   realpath: DeployDeps['realpath'];
@@ -680,35 +679,35 @@ export function createDeployUndoPort(
     const goalId = typeof a.goalId === 'string' ? a.goalId : undefined;
     const r = asRecord(recipe);
     if (missionId === '' || typeof a.id !== 'string' || typeof a.target !== 'string') {
-      return { ok: false, error: 'invalid_recipe' };
+      return notRun('invalid_recipe');
     }
     let rows: DeployActionRow[];
     try {
       rows = await d.actions(missionId);
     } catch {
-      return { ok: false, error: 'ledger_unreadable' };
+      return notRun('ledger_unreadable');
     }
     const stale = staleDeploy(rows, a.id, a.target);
-    if (stale !== null) return { ok: false, error: stale };
+    if (stale !== null) return notRun(stale);
     if (r.kind === 'local') {
       const local = parseLocalRecipe(r);
       if (local === null || `deploy:local:${local.port}:${local.compose}` !== a.target) {
-        return { ok: false, error: 'invalid_recipe' };
+        return notRun('invalid_recipe');
       }
       const ws = await d.workspaceOf({ missionId, ...(goalId !== undefined ? { goalId } : {}) });
-      if (ws === null) return { ok: false, error: 'workspace_unknown' };
+      if (ws === null) return notRun('workspace_unknown');
       return restoreLocal(localEnv(d, ws, missionId), local);
     }
     if (r.kind === 'vercel' && typeof r.project === 'string' && VERCEL_PROJECT.test(r.project)) {
       const remote = d.remote?.('vercel', missionId) ?? null;
-      if (remote === null) return { ok: false, error: 'no_deploy_credential' };
+      if (remote === null) return notRun('no_deploy_credential');
       if (typeof r.previousArtifactId !== 'string' || r.previousArtifactId === '') {
-        return { ok: false, error: 'no_previous_artifact' };
+        return notRun('no_previous_artifact');
       }
       return (await remote.redeploy(r.project, r.previousArtifactId))
         ? { ok: true, result: { redeployed: r.previousArtifactId } }
         : { ok: false, error: 'redeploy_rejected' };
     }
-    return { ok: false, error: 'invalid_recipe' };
+    return notRun('invalid_recipe');
   };
 }

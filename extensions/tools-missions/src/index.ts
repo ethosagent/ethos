@@ -6,6 +6,7 @@ export {
 export {
   type CanaryOutcome,
   type CanaryPort,
+  type ComposeConfigExec,
   createDeployTool,
   createDeployUndoPort,
   createRollbackTool,
@@ -19,9 +20,9 @@ export {
   type DeployUndoDeps,
   type DeployUndoResult,
   type DeployWorkspace,
-  type DockerExec,
   type DockerExecOptions,
   type DockerExecResult,
+  type DockerHostExec,
   type ImageRef,
   type RemoteDeployPort,
   ROLLBACK_META,

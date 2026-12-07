@@ -12,10 +12,16 @@ import {
   type DeployDeps,
   type DeployLedgerPort,
   type DeployRecordInput,
-  type DockerExec,
   type RemoteDeployPort,
 } from '../deploy';
-import { INSPECT_FORMAT, projectNameOf } from '../deploy-local';
+import {
+  type ComposeConfigExec,
+  type DockerExecOptions,
+  type DockerExecResult,
+  type DockerHostExec,
+  INSPECT_FORMAT,
+  projectNameOf,
+} from '../deploy-local';
 
 export const ROOT = '/work/app';
 export const COMPOSE = 'docker-compose.yml';
@@ -28,7 +34,7 @@ export const composeWith = (service: string): string =>
   `services:\n  web:\n    image: app:1\n${service}`;
 /** The raw file in the workspace. The fake `config` does not read it: it answers `world.resolved`. */
 export const OK_COMPOSE = composeWith(
-  `    ports:\n      - "127.0.0.1:3000:3000"\n    volumes:\n      - ./data:/data\n`,
+  `    ports:\n      - "127.0.0.1:3000:3000"\n    volumes:\n      - ./data:/data:ro\n`,
 );
 
 export const LOOP_PORT = {
@@ -60,7 +66,13 @@ export const resolvedWith = (
 export const OK_RESOLVED = resolvedWith({
   ports: [LOOP_PORT],
   volumes: [
-    { type: 'bind', source: `${ROOT}/data`, target: '/data', bind: { create_host_path: true } },
+    {
+      type: 'bind',
+      source: `${ROOT}/data`,
+      target: '/data',
+      read_only: true,
+      bind: { create_host_path: true },
+    },
   ],
 });
 /** The bytes `up`, `ps` and `down` must receive on stdin for `OK_RESOLVED`. */
@@ -70,6 +82,11 @@ export const OK_CONFIG = JSON.stringify(OK_RESOLVED);
 export const dc = (sub: string, file = '-'): string =>
   `compose -p ${PROJECT} --env-file /dev/null --project-directory ${ROOT} -f ${file} ${sub}`;
 export const UP = dc('up -d --no-build --pull never');
+export const FILE = `${ROOT}/${COMPOSE}`;
+/** The `config` call as `vetCompose` first spells it: on the file, `--no-env-resolution` first. */
+export const CONFIG = dc('config --no-env-resolution --format json', FILE);
+/** The same call for a CLI that has no such flag. */
+export const CONFIG_PLAIN = dc('config --format json', FILE);
 
 export const ctx = (): ToolContext => ({
   sessionId: 'sess1',
@@ -139,6 +156,8 @@ export interface DockerWorld {
   /** Runs when `config` is called, after its answer is taken (a swap between check and `up`). */
   onConfig?: () => void;
   failConfig?: boolean;
+  /** A CLI with no `config --no-env-resolution` (compose 2.29): it answers `unknown flag`. */
+  oldCompose?: boolean;
   failUp?: boolean;
   failTag?: boolean;
   failPs?: boolean;
@@ -153,6 +172,8 @@ export const IMG_C = `sha256:${'c'.repeat(64)}`;
 export const PREV: Container = { id: 'a1b2c3d4e5f6', service: 'web', ref: 'app:1', image: IMG_A };
 
 export interface DockerCall {
+  /** Which port the call went through: `box` is `composeConfigExec`, `host` is `dockerHostExec`. */
+  port: 'box' | 'host';
   args: string[];
   cwd: string;
   key: string;
@@ -161,22 +182,21 @@ export interface DockerCall {
   stdin?: string;
 }
 
-/** A fake `docker` in the box: answers config/ps/inspect from `world`, records every argv and stdin. */
+/**
+ * A fake `docker`: answers config/ps/inspect from `world`, records every argv and stdin and the port
+ * it came through. The box port answers only `config` and the host port everything but `config`, so
+ * a call on the wrong port fails the test that makes it.
+ */
 export function fakeDocker(world: DockerWorld = {}) {
   const calls: DockerCall[] = [];
-  const exec: DockerExec = async (args, opts) => {
-    calls.push({
-      args: [...args],
-      cwd: opts.cwd,
-      key: opts.workspaceKey,
-      missionId: opts.missionId,
-      env: { ...opts.env },
-      ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
-    });
+  const answer = (args: readonly string[]): DockerExecResult => {
     const ok = { code: 0, stdout: '', stderr: '' };
     if (args[0] === 'compose') {
       const sub = args[9];
       if (sub === 'config') {
+        if (world.oldCompose && args.includes('--no-env-resolution')) {
+          return { code: 1, stdout: '', stderr: 'unknown flag: --no-env-resolution' };
+        }
         if (world.failConfig) return { code: 15, stdout: '', stderr: 'validating: bad' };
         const stdout = JSON.stringify(world.resolved ?? OK_RESOLVED, null, 2);
         world.onConfig?.();
@@ -208,8 +228,28 @@ export function fakeDocker(world: DockerWorld = {}) {
       return world.failTag ? { code: 1, stdout: '', stderr: 'no such image' } : ok;
     return { code: 127, stdout: '', stderr: 'unexpected' };
   };
+  const via =
+    (port: DockerCall['port']) =>
+    async (args: readonly string[], opts: DockerExecOptions): Promise<DockerExecResult> => {
+      calls.push({
+        port,
+        args: [...args],
+        cwd: opts.cwd,
+        key: opts.workspaceKey,
+        missionId: opts.missionId,
+        env: { ...opts.env },
+        ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+      });
+      const isConfig = args[0] === 'compose' && args[9] === 'config';
+      if (isConfig !== (port === 'box')) {
+        return { code: 126, stdout: '', stderr: `wrong_port: ${args[0]} ${args[9] ?? ''}` };
+      }
+      return answer(args);
+    };
+  const composeConfigExec: ComposeConfigExec = via('box');
+  const dockerHostExec: DockerHostExec = via('host');
   const cmds = () => calls.map((c) => c.args.join(' '));
-  return { exec, calls, cmds };
+  return { composeConfigExec, dockerHostExec, calls, cmds };
 }
 
 export interface SetupOpts {
@@ -231,7 +271,8 @@ export function deploySetup(o: SetupOpts = {}) {
     ledger: l.ledger,
     resolveMission: () => ({ missionId: 'm1', goalId: 'g1' }),
     levelOf: async () => o.level ?? 3,
-    exec: docker.exec,
+    composeConfigExec: docker.composeConfigExec,
+    dockerHostExec: docker.dockerHostExec,
     workspaceOf: () => ({ root: ROOT, key: 'goal:g1' }),
     readFile: async (path) => files[path] ?? null,
     realpath: async (path) =>
