@@ -81,7 +81,7 @@ export function createMissionAcpGate(
 ) => (req: Req) => Promise<MissionAcpAnswer> {
   return (inner, missionId) => async (req) => {
     // The call is refused either way; a lost audit row must not turn into an allow.
-    const audit = (code: string, extra: { class?: string; target?: string } = {}): void => {
+    const refuse = (code: string, extra: { class?: string; target?: string } = {}) => {
       appendToolBlocked(
         deps.audit,
         missionId,
@@ -90,57 +90,38 @@ export function createMissionAcpGate(
         code,
         extra,
       );
+      return rejection(req.options);
     };
     try {
       if (req.kind === 'think') {
         const guarded = await deps.guard.check(missionId);
-        if (!guarded.ok) {
-          audit(`mission_not_actionable:${guarded.code}`);
-          return rejection(req.options);
-        }
-        if (guarded.mission.level < 1) {
-          audit('above_level');
-          return rejection(req.options);
-        }
+        if (!guarded.ok) return refuse(`mission_not_actionable:${guarded.code}`);
+        if (guarded.mission.level < 1) return refuse('above_level');
       } else {
         const mapped = deps.ethosToolsFor(req);
-        if (mapped.length === 0) {
-          audit('tool_unclassified');
-          return rejection(req.options);
-        }
+        if (mapped.length === 0) return refuse('tool_unclassified');
         for (const toolName of mapped) {
           const decision = await decideMissionCall(
             { guard: deps.guard, meta: deps.meta, sessionMission: () => missionId },
             { sessionId: req.jobId, toolName, args: req.rawInput },
           );
-          if (decision.verdict === 'refuse') {
-            audit(decision.code, decision);
-            return rejection(req.options);
-          }
+          if (decision.verdict === 'refuse') return refuse(decision.code, decision);
         }
       }
     } catch {
-      audit('gate_error');
-      return rejection(req.options);
+      return refuse('gate_error');
     }
     const offered = req.options.filter((o) => o.kind !== 'allow_always');
     const answer = await inner({ ...req, options: offered });
     if (answer.outcome !== 'selected') return answer;
     const chosen = offered.find((o) => o.optionId === answer.optionId);
-    if (chosen === undefined) {
-      audit('option_not_offered');
-      return rejection(req.options);
-    }
+    if (chosen === undefined) return refuse('option_not_offered');
     if (chosen.kind.startsWith('allow')) {
       try {
         const again = await deps.guard.check(missionId);
-        if (!again.ok) {
-          audit(`mission_not_actionable:${again.code}`);
-          return rejection(req.options);
-        }
+        if (!again.ok) return refuse(`mission_not_actionable:${again.code}`);
       } catch {
-        audit('gate_error');
-        return rejection(req.options);
+        return refuse('gate_error');
       }
     }
     return answer;
