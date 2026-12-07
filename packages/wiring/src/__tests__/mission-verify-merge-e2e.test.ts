@@ -406,6 +406,26 @@ describe('a mission goal is verified on the commit it stamps, and that commit me
     expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(w.mainSha);
   });
 
+  it('verify, merge, undo: the undone commit is no longer verified, so merging it again is refused (L3)', async () => {
+    const w = await world();
+    await w.lockAndBaseline();
+    const sha = w.commitFeature();
+    expect(await w.verify()).toMatchObject({ verifiedSha: sha });
+    expect(await w.push()).toMatchObject({ ok: true });
+    expect(await w.merge()).toMatchObject({ ok: true });
+    const row = w.r
+      .rawStore()
+      .listActions('m1')
+      .find((a) => a.actionClass === 'git_merge');
+    expect(await w.r.rt.undoAction(row?.id ?? '', 'cli')).toMatchObject({ ok: true });
+    expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(w.mainSha);
+    expect(await w.merge()).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('not_verified'),
+    });
+    expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(w.mainSha);
+  });
+
   it('a goal whose exec is not contained is verified_host, stamps nothing and cannot merge', async () => {
     const w = await world({ posture: REFUSED_BOX });
     await w.lockAndBaseline();

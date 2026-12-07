@@ -1,24 +1,45 @@
 import type { GoalVerifierPort } from '@ethosagent/goal-runner';
 import type { PrMergeDeps } from '@ethosagent/tools-missions';
-import type { Goal } from '@ethosagent/types';
+import type { Goal, MissionAction } from '@ethosagent/types';
 import type { MaterializeResult } from './mission-verify-workspace';
+
+type LedgerRow = Pick<MissionAction, 'actionClass' | 'state' | 'undoRecipeJson'>;
+
+/** The merged sha (`recipe.to`) of an undone `git_merge` row, else `null` (also for an unreadable recipe). */
+function undoneMergeOf(a: LedgerRow): string | null {
+  if (a.actionClass !== 'git_merge' || a.state !== 'undone') return null;
+  try {
+    const to = (JSON.parse(a.undoRecipeJson ?? 'null') as { to?: unknown } | null)?.to;
+    return typeof to === 'string' ? to : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The default `verificationOf` of `pr_merge` / `git_merge`, keyed by COMMIT (G-MSN-VERIFY): the
  * answer is `verified` at `sha` only when some completed goal of the SAME mission (`origin`
  * `mission:<id>`) has `verificationLevel` exactly `verified` and `verifiedSha === sha`. The caller
  * goal must itself belong to the mission (the tools already refuse a call with no goal). No `sha`,
- * another mission, `verified_host` or another commit: `null`. Pinned by `mission-git-merge-loop.test.ts`.
+ * another mission, `verified_host` or another commit: `null`. A commit whose `git_merge` was UNDONE
+ * (a `git_merge` ledger row of the mission in state `undone`, whose recipe `to` is that sha) is
+ * `null` too: the undo says the owner took that merge back, so the old verification does not
+ * authorize landing it again (L3). Limitation: that check lists the mission's ledger rows and scans
+ * them on every merge call, O(rows of the mission). Pinned by `mission-git-merge-loop.test.ts`.
  */
-export function defaultVerificationOf(goals: {
-  get(id: string): Pick<Goal, 'origin'> | null;
-  list(opts?: {
-    status?: Goal['status'];
-  }): Array<Pick<Goal, 'origin' | 'verificationLevel' | 'verifiedSha'>>;
-}): PrMergeDeps['verificationOf'] {
+export function defaultVerificationOf(
+  goals: {
+    get(id: string): Pick<Goal, 'origin'> | null;
+    list(opts?: {
+      status?: Goal['status'];
+    }): Array<Pick<Goal, 'origin' | 'verificationLevel' | 'verifiedSha'>>;
+  },
+  actionsOf: (missionId: string) => readonly LedgerRow[] | Promise<readonly LedgerRow[]> = () => [],
+): PrMergeDeps['verificationOf'] {
   return async ({ missionId, goalId, sha }) => {
     const origin = `mission:${missionId}`;
     if (sha === undefined || goals.get(goalId)?.origin !== origin) return null;
+    if ((await actionsOf(missionId)).some((a) => undoneMergeOf(a) === sha)) return null;
     const hit = goals
       .list({ status: 'completed' })
       .some(
@@ -86,7 +107,7 @@ export async function prepareForLock(
   return () => ws.release(goal.id);
 }
 
-const notCommitted =(code: string): boolean => code === 'dirty_tree' || code === 'detached_head';
+const notCommitted = (code: string): boolean => code === 'dirty_tree' || code === 'detached_head';
 
 /**
  * Wraps the verifier so a mission goal's checks run on the exact commit they stamp (G-MSN-VERIFY).

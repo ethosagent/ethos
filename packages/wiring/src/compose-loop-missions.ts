@@ -244,7 +244,10 @@ function missionTools(
   };
   // The goal's level and the commit it was verified at; both merge tools refuse any other head.
   const verificationOf: NonNullable<MissionHostPorts['verificationOf']> =
-    ports?.verificationOf ?? defaultVerificationOf(base.goalStore);
+    ports?.verificationOf ??
+    defaultVerificationOf(base.goalStore, async (id) =>
+      (await runtime.open()).view.listActions(id),
+    );
   const deployLedger = {
     run: (...a: Parameters<typeof runtime.act.ledger.run>) => runtime.act.ledger.run(...a),
     actions: async (missionId: string) => (await runtime.open()).view.listActions(missionId),

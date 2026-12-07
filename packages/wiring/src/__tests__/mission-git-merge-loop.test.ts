@@ -5,7 +5,7 @@
 import type { GoalVerifierPort } from '@ethosagent/goal-runner';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import { INITIATIVE_NEVER_TOOLS } from '@ethosagent/initiative-runner';
-import type { BeforeToolCallPayload, Goal, Tool } from '@ethosagent/types';
+import type { BeforeToolCallPayload, Goal, MissionAction, Tool } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MISSION_GOAL_TOOLS } from '../mission-act-wiring';
 import {
@@ -41,6 +41,27 @@ describe('defaultVerificationOf (the merge gate is keyed by commit, G-MSN-VERIFY
       level: 'verified',
       sha: SHA,
     });
+  });
+
+  it('is null for a sha whose git_merge was undone (L3), and still verified for another sha', async () => {
+    type Row = Pick<MissionAction, 'actionClass' | 'state' | 'undoRecipeJson'>;
+    const actions: Row[] = [];
+    const worker = make('mission:mu');
+    const other = make('mission:mu');
+    const merger = make('mission:mu');
+    done(worker.id, 'verified', SHA);
+    done(other.id, 'verified', 'd'.repeat(40));
+    const undoneGate = defaultVerificationOf(store, (id) => (id === 'mu' ? actions : []));
+    const recipe = (to: string) => JSON.stringify({ remote: '/r', branch: 'main', from: 'e', to });
+    const ask = (sha: string) => undoneGate({ missionId: 'mu', goalId: merger.id, sha });
+    expect(await ask(SHA)).toEqual({ level: 'verified', sha: SHA });
+    actions.push({ actionClass: 'git_merge', state: 'done', undoRecipeJson: recipe(SHA) });
+    expect(await ask(SHA)).toEqual({ level: 'verified', sha: SHA }); // merged, not undone
+    actions[0] = { actionClass: 'git_merge', state: 'undone', undoRecipeJson: recipe(SHA) };
+    expect(await ask(SHA)).toBeNull();
+    expect(await ask('d'.repeat(40))).toEqual({ level: 'verified', sha: 'd'.repeat(40) });
+    actions[0] = { actionClass: 'git_merge', state: 'undone', undoRecipeJson: 'not json' };
+    expect(await ask(SHA)).toEqual({ level: 'verified', sha: SHA }); // an unreadable row names no sha
   });
 
   it('is null for another mission, verified_host, another sha, no sha, and a foreign caller', async () => {
