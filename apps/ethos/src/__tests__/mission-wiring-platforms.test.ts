@@ -34,7 +34,10 @@ function setup() {
       label: 'Allow once',
     })),
     recordRefusedTap: vi.fn<MissionTapDeps['missions']['recordRefusedTap']>(async () => undefined),
-    undoAction: vi.fn<MissionTapDeps['missions']['undoAction']>(async () => ({ ok: true })),
+    undoAction: vi.fn<MissionTapDeps['missions']['undoAction']>(async () => ({
+      ok: true,
+      action: { id: 'act2', class: 'undo', parentActionId: 'act1', state: 'done' },
+    })),
     transition: vi.fn<MissionTapDeps['missions']['transition']>(async () => ({}) as never),
     open: vi.fn<MissionTapDeps['missions']['open']>(
       async () => ({ view: { getMission: () => ({ state: 'active' }) } }) as never,

@@ -10,6 +10,7 @@ import {
   type MissionsRuntime,
   type QuestionDelivery,
   type SendQuestionCard,
+  undoRefusal,
 } from '@ethosagent/wiring';
 import { missionsForTaps } from './mission-tick';
 
@@ -133,7 +134,8 @@ async function apply(deps: MissionTapDeps, actor: MissionActor, tap: MissionTap)
       }
       const r = await deps.missions.undoAction(action.target, actor);
       if (r === null) return tap.say(busy);
-      return tap.say(r.ok ? 'Undone.' : `Could not undo that (${r.code}).`);
+      // The ledger's refusal in a plain sentence (`undoRefusal`, the same words the CLI and web use).
+      return tap.say(r.ok ? 'Undone.' : undoRefusal(r.code).message);
     }
   }
 }

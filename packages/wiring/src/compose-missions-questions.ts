@@ -13,7 +13,14 @@ import {
   parseMissionOwnerChannel,
   type QuestionDelivery,
 } from '@ethosagent/mission-runner';
-import type { Constitution, Mission, MissionActor, MissionStoreNoUpdate } from '@ethosagent/types';
+import type {
+  Constitution,
+  Mission,
+  MissionActionClass,
+  MissionActionState,
+  MissionActor,
+  MissionStoreNoUpdate,
+} from '@ethosagent/types';
 
 // The questions half of Task 2.6a, composed (plan missions): the `MissionDecisionService` the web,
 // the CLI and a card tap all call, and the `MissionVersions` the runner ticks. Kept out of
@@ -25,6 +32,14 @@ export type SendQuestionCard = (
   delivery: QuestionDelivery,
   fallbackText: string,
 ) => Promise<boolean | 'held' | 'owed'>;
+
+/** The `undo` ledger row a successful `undoAction` created (the wire shape of `missions.undo`). */
+export interface UndoneAction {
+  id: string;
+  class: MissionActionClass;
+  parentActionId: string | null;
+  state: MissionActionState;
+}
 
 export interface QuestionPartsDeps {
   view: MissionStoreNoUpdate;
@@ -201,14 +216,24 @@ export function questionMethods(d: QuestionMethodsDeps) {
     undoAction: (
       actionId: string,
       actor: MissionActor,
-    ): Promise<{ ok: true } | { ok: false; code: string } | null> =>
+    ): Promise<{ ok: true; action: UndoneAction } | { ok: false; code: string } | null> =>
       d.guarded(async () => {
         await live();
         // Enforcer of "only an owner undoes": here and in `MissionActionLedger.undo`.
         if (!isOwnerActor({ id: actor })) return { ok: false, code: 'owner_required' } as const;
         const done = await d.locked(async () => {
           const r = await d.build().act.ledger.undo(actionId, actor);
-          return r.ok ? ({ ok: true } as const) : ({ ok: false, code: r.code } as const);
+          return r.ok
+            ? ({
+                ok: true,
+                action: {
+                  id: r.undo.id,
+                  class: r.undo.actionClass,
+                  parentActionId: r.undo.parentActionId,
+                  state: r.undo.state,
+                },
+              } as const)
+            : ({ ok: false, code: r.code } as const);
         });
         return done.held ? done.value : null;
       }),

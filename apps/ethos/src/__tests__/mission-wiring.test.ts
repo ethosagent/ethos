@@ -2,6 +2,7 @@
 // (`channel_filter.<platform>.ownerUserId`) and WHAT a tap does (answer, skip, pause, undo).
 
 import type { MissionActor, MissionCardAction } from '@ethosagent/types';
+import { buildMissionCard } from '@ethosagent/wiring';
 import { describe, expect, it, vi } from 'vitest';
 import {
   cardOf,
@@ -19,7 +20,10 @@ function setup(owner: string | undefined = 'U-owner') {
       label: 'Allow once',
     })),
     recordRefusedTap: vi.fn<MissionTapDeps['missions']['recordRefusedTap']>(async () => undefined),
-    undoAction: vi.fn<MissionTapDeps['missions']['undoAction']>(async () => ({ ok: true })),
+    undoAction: vi.fn<MissionTapDeps['missions']['undoAction']>(async () => ({
+      ok: true,
+      action: { id: 'act2', class: 'undo', parentActionId: 'act1', state: 'done' },
+    })),
     transition: vi.fn<MissionTapDeps['missions']['transition']>(async () => ({}) as never),
     open: vi.fn<MissionTapDeps['missions']['open']>(async () => viewOf('active')),
   };
@@ -149,6 +153,54 @@ describe('owner taps', () => {
     await s.tap({ verb: 'undo', target: 'act1' }, 'U-owner');
     expect(s.missions.undoAction).toHaveBeenCalledWith('act1', 'owner:slack:U-owner');
     expect(s.said).toEqual(['Undone.']);
+  });
+
+  it('a refused ledger undo says why in a plain sentence, for each ledger code', async () => {
+    const s = setup();
+    const cases: Array<[string, RegExp]> = [
+      ['not_reversible', /cannot be undone/],
+      ['no_undo_port', /cannot be undone/],
+      ['already_undone', /already undone/],
+      ['not_found', /does not exist/],
+    ];
+    for (const [code] of cases) {
+      s.missions.answerQuestion.mockResolvedValueOnce({ ok: false, code: 'question_not_found' });
+      s.missions.undoAction.mockResolvedValueOnce({ ok: false, code });
+      await s.tap({ verb: 'undo', target: 'act1' }, 'U-owner');
+    }
+    cases.forEach(([, re], i) => {
+      expect(s.said[i]).toMatch(re);
+    });
+  });
+
+  it('a non-owner Undo tap on an action card changes nothing', async () => {
+    const s = setup();
+    await s.tap({ verb: 'undo', target: 'act1' }, 'U-bystander');
+    expect(s.missions.undoAction).not.toHaveBeenCalled();
+    expect(s.missions.answerQuestion).not.toHaveBeenCalled();
+    expect(s.said).toEqual(['Only the owner can decide this.']);
+  });
+
+  it('an action card (no FYI id) puts the ledger id on its Undo button', () => {
+    const card = cardOf({
+      kind: 'fyi',
+      missionId: 'm1',
+      title: 'T',
+      text: 'x',
+      decided: 'Opened a pull request',
+      undoActionId: 'act9',
+      fyiId: 'fyi9',
+    });
+    expect(card.buttons.map((b) => b.actionId)).toContain('msn:undo:fyi9');
+    const bare = buildMissionCard({
+      kind: 'fyi',
+      missionId: 'm1',
+      title: 'T',
+      text: 'x',
+      decided: 'Opened a pull request',
+      undoActionId: 'act9',
+    });
+    expect(bare.buttons.map((b) => b.actionId)).toContain('msn:undo:act9');
   });
 
   it('undo on an FYI card answers the FYI, so the override row is written', async () => {

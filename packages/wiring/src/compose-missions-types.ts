@@ -31,7 +31,7 @@ import type {
   Storage,
 } from '@ethosagent/types';
 import type { MissionActRuntime } from './compose-missions-act';
-import type { SendQuestionCard } from './compose-missions-questions';
+import type { SendQuestionCard, UndoneAction } from './compose-missions-questions';
 import type { DisposerStack } from './disposer-stack';
 import type { LazyInitiativeStore } from './initiatives';
 
@@ -220,11 +220,15 @@ export interface MissionsRuntime {
     platform: string;
     userId: string | undefined;
   }): Promise<void>;
-  /** Reverts one ledger action as the owner (`MissionActionLedger.undo`) under the write lock; `null` when busy. */
+  /**
+   * Reverts one ledger action as the owner (`MissionActionLedger.undo`) under the write lock; `null`
+   * when busy. `action` is the new `undo` row (`UndoneAction`); a refusal carries the ledger's code
+   * (`not_reversible`, `already_undone`, `owner_required`, ...).
+   */
   undoAction(
     actionId: string,
     actor: MissionActor,
-  ): Promise<{ ok: true } | { ok: false; code: string } | null>;
+  ): Promise<{ ok: true; action: UndoneAction } | { ok: false; code: string } | null>;
   /**
    * The owner adopts or rejects one proposed backlog item (`MissionStateMachine.decideIdea`: one
    * `decision` event and the item's new state in one transaction), under the write lock. `null`

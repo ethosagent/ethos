@@ -42,6 +42,8 @@ const JSON_EXEMPT: Record<string, string> = {
   zero: 'has its own `--format json`',
   'missions-questions':
     'internal helper of `ethos missions`, split out of missions.ts; --json is handled in missions.ts',
+  'missions-undo':
+    'internal helper of `ethos missions` (undo, promote, demote), split out of missions.ts; --json is handled in missions.ts',
   'serve-a2a-options': 'internal types of serve, no CLI output',
   'serve-a2a-runner': 'internal helper of serve (long-running)',
   'serve-acp': 'internal helper of serve, no CLI output',

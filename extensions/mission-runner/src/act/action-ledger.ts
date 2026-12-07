@@ -482,6 +482,8 @@ export class MissionActionLedger {
     if (!isOwnerActor({ id: actor })) return { ok: false, code: 'owner_required' };
     const original = this.#d.store.getAction(actionId);
     if (original === null) return { ok: false, code: 'not_found' };
+    // Pinned by `action-ledger-undo-codes.test.ts`; the web maps it to 409 `already_undone`.
+    if (original.state === 'undone') return { ok: false, code: 'already_undone' };
     if (original.state !== 'done') return { ok: false, code: 'not_done' };
     if (!original.reversible || original.undoRecipeJson === null || original.actionClass === 'undo')
       return { ok: false, code: 'not_reversible' };

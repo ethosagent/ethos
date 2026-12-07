@@ -36,7 +36,16 @@ export {
   type MissionsTickReport,
   readMissionsConstitution,
 } from './compose-missions';
-export type { QuestionDelivery, SendQuestionCard } from './compose-missions-questions';
+export type {
+  QuestionDelivery,
+  SendQuestionCard,
+  UndoneAction,
+} from './compose-missions-questions';
+export {
+  type LevelMoveDeps,
+  type LevelMoveResult,
+  moveMissionLevel,
+} from './mission-level';
 export {
   createMissionEnvironment,
   createStandaloneMissions,
@@ -52,6 +61,7 @@ export {
   type StandaloneMissions,
   saveMissionsSettings,
 } from './mission-surface';
+export { type UndoRefusal, undoRefusal } from './mission-undo';
 export {
   type MissionWriteLock,
   missionWriteLockPath,

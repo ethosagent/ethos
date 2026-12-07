@@ -23,6 +23,8 @@ function withRows(rows: { reports?: unknown[]; decideThrows?: Error }) {
     openQuestions: standalone.missions.openQuestions,
     recentFyis: standalone.missions.recentFyis,
     answerQuestion: standalone.missions.answerQuestion,
+    save: standalone.missions.save,
+    undoAction: standalone.missions.undoAction,
     decideIdea: async (...a) => {
       decided.push(a);
       if (rows.decideThrows) throw rows.decideThrows;
