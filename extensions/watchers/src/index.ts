@@ -10,7 +10,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { noopLogger } from '@ethosagent/logger';
-import type { Logger, Storage, TurnAudience } from '@ethosagent/types';
+import type { Logger, MissionWakePort, Storage, TurnAudience } from '@ethosagent/types';
 import {
   createDefaultProcessProbe,
   type DiffOutcome,
@@ -21,6 +21,10 @@ import {
   type ProcessProbe,
   type WatcherState,
 } from './differs';
+import { isForeignDeliverForGatedOwner } from './foreign-deliver';
+import { enqueueMissionWake, validateOnChange, type WatcherMissionTarget } from './mission-target';
+
+export type { WatcherMissionTarget };
 
 // ---------------------------------------------------------------------------
 // Types
@@ -43,6 +47,8 @@ export interface WatcherWakeTarget {
 export interface WatcherOnChange {
   deliver?: WatcherDeliverTarget;
   wake?: WatcherWakeTarget;
+  /** Enqueues a mission wake instead; excludes deliver and wake. */
+  mission?: WatcherMissionTarget;
 }
 
 /** The agent turn that created a watcher. Recorded by `watcher_create`
@@ -89,26 +95,7 @@ export interface WatcherDeliveryGate {
   refresh?(): Promise<void>;
 }
 
-/**
- * True when `target` would publish a gated personality's watcher output to a
- * third party. The one predicate behind both the creation refusal
- * (`watcher_create`) and the delivery-time hold (`WatcherManager.dispatchChange`).
- *
- * The two exempt destinations are the ones the `send_message` gate exempts: the
- * creating turn's own chat is the conversation, and the operator's own chat is
- * the person who would be approving.
- */
-export function isForeignDeliverForGatedOwner(
-  gate: WatcherDeliveryGate,
-  owner: WatcherOwner,
-  target: WatcherDeliverTarget,
-): boolean {
-  if (!gate.gates(owner.personalityId, target.platform)) return false;
-  if (owner.origin !== undefined && `${target.platform}:${target.chatId}` === owner.origin) {
-    return false;
-  }
-  return target.chatId !== gate.ownerTarget(target.platform);
-}
+export { isForeignDeliverForGatedOwner };
 
 /**
  * "Until Z" on a standing intent (plan personality-presence-and-initiative §5).
@@ -237,6 +224,8 @@ export interface WatcherManagerConfig {
   targetAudience?: (platform: string, chatId: string) => TurnAudience;
   /** Injected fetch for http/rss differs. Defaults to global fetch. */
   fetchFn?: typeof fetch;
+  /** Where an `onChange.mission` change goes (`WakeQueue`); absent drops it. */
+  missionWake?: MissionWakePort;
   /** Injected alive-probe for process watchers. Defaults to pid / pid-file /
    *  pgrep observation. */
   processProbe?: ProcessProbe;
@@ -301,16 +290,7 @@ export function validateWatcherInput(input: WatcherCreateInput): void {
       `intervalSeconds must be an integer >= ${MIN_INTERVAL_SECONDS} (the scheduler ticks every 60s; use OS cron + webhooks for sub-minute polls)`,
     );
   }
-  const { deliver, wake } = input.onChange ?? {};
-  if (!deliver && !wake) {
-    throw new Error('onChange requires at least one of deliver or wake');
-  }
-  if (deliver && (!deliver.platform?.trim() || !deliver.chatId?.trim())) {
-    throw new Error('deliver requires explicit platform and chatId');
-  }
-  if (wake && !wake.personalityId?.trim()) {
-    throw new Error('wake requires personalityId');
-  }
+  validateOnChange(input.onChange);
   const limits = input.limits;
   if (limits === undefined) return;
   if (
@@ -371,6 +351,7 @@ export class WatcherManager {
   private readonly wake?: (event: WatcherWakeEvent) => Promise<boolean | undefined>;
   private readonly targetAudience?: (platform: string, chatId: string) => TurnAudience;
   private readonly fetchFn: typeof fetch;
+  private readonly missionWake: MissionWakePort | undefined;
   private readonly processProbe: ProcessProbe;
   private scheduler: WatcherSchedulerPort | null = null;
   private readonly deliveryGate: WatcherDeliveryGate | undefined;
@@ -386,6 +367,7 @@ export class WatcherManager {
     this.targetAudience = config.targetAudience;
     this.deliveryGate = config.deliveryGate;
     this.fetchFn = config.fetchFn ?? fetch;
+    this.missionWake = config.missionWake;
     this.processProbe = config.processProbe ?? createDefaultProcessProbe(config.storage);
   }
 
@@ -622,6 +604,14 @@ export class WatcherManager {
     const now = Date.now();
     const claim = await this.claimFire(watcher.id, now);
     if (!claim.ok) return;
+    const mission = watcher.onChange.mission;
+    if (mission) {
+      const ref = `watcher:${watcher.id}:${claim.stamp}`;
+      if (!(await enqueueMissionWake(this.missionWake, watcher, mission, ref, this.logger))) {
+        await this.refundFire(watcher.id, claim.stamp, claim.previousLastFiredAt);
+      }
+      return;
+    }
     let fired = false;
     const { deliver, wake } = watcher.onChange;
     if (deliver) await this.refreshDeliveryGate(watcher.id);
