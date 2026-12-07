@@ -17,6 +17,18 @@ export {
   type MissionCallRef,
 } from './git';
 export {
+  createGitMergeTool,
+  createGitMergeUndoPort,
+  createPrMergeTool,
+  type GitMergeDeps,
+  type GitMergeRecipe,
+  type GitMergeUndoResult,
+  type MergeLedgerPort,
+  type MergeRecordInput,
+  type PrMergeDeps,
+  type PrMergeRecipe,
+} from './merge';
+export {
   createPrOpenTool,
   createPrOpenUndoPort,
   type GitHubTokenPort,

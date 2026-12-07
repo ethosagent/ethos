@@ -64,6 +64,42 @@ export const GIT_PUSH_META: MissionToolEffect = {
   },
 };
 
+/**
+ * `git_merge` (extensions/tools-missions, level 2) names its remote in `args.remote`, exactly like
+ * `git_push`: target `git:<normalized path>`, class `git_merge`. Enforcers: `LEVEL_ACTION_CLASSES`
+ * (`above_level` at level 1) and `gitCovers` (`out_of_grant` for any other remote), both through
+ * `grantCovers`; pinned by `merge-gate.test.ts`.
+ */
+export const GIT_MERGE_META: MissionToolEffect = {
+  effect: 'class',
+  classOf(args) {
+    const raw = args.remote;
+    if (typeof raw !== 'string') return { refuse: 'remote_unreadable' };
+    return { class: 'git_merge', target: `git:${normalizeGitRemotePath(raw) ?? raw}` };
+  },
+};
+
+const REPO_SEGMENT = /^[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * `pr_merge` (extensions/tools-missions, level 2) names its repo in `args.repo` (`org/name`): class
+ * `pr_merge`, target `github:<org>/<name>`. A repo that is not two plain segments is refused
+ * `repo_unreadable`. Enforcers: `LEVEL_ACTION_CLASSES` and `githubCovers` through `grantCovers`;
+ * pinned by `merge-gate.test.ts`.
+ */
+export const PR_MERGE_META: MissionToolEffect = {
+  effect: 'class',
+  classOf(args) {
+    const raw = args.repo;
+    const parts = typeof raw === 'string' ? raw.split('/') : [];
+    const plain = (s: string | undefined): s is string =>
+      s !== undefined && REPO_SEGMENT.test(s) && s !== '.' && s !== '..';
+    return parts.length === 2 && plain(parts[0]) && plain(parts[1])
+      ? { class: 'pr_merge', target: `github:${raw}` }
+      : { refuse: 'repo_unreadable' };
+  },
+};
+
 function table(entries: Record<string, MissionToolEffect>): MissionToolMetaTable {
   return entries;
 }

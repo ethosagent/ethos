@@ -80,7 +80,7 @@ const SEG = /^[A-Za-z0-9._-]+$/;
 const policy = { allow: ['api.github.com'] };
 
 /** `org/name` when both segments are plain (no `.` or `..`), else `null`. */
-function parseRepo(raw: unknown): string | null {
+export function parseRepo(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const parts = raw.split('/');
   if (parts.length !== 2) return null;
@@ -101,10 +101,11 @@ export const PR_OPEN_META: MissionToolEffect = {
   },
 };
 
-async function github(
+/** The one GitHub request path (`safeFetch`, allow list `api.github.com`); `pr_merge` (merge.ts) reuses it. */
+export async function github(
   net: PrNetSeams | undefined,
   token: string,
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT',
   path: string,
   body?: unknown,
 ): Promise<{ status: number; json: unknown } | null> {
@@ -134,16 +135,16 @@ async function github(
   return { status: res.response.status, json };
 }
 
-const num = (v: unknown, key: string): number | null => {
+export const num = (v: unknown, key: string): number | null => {
   const n = asRecord(v)[key];
   return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null;
 };
-const str = (v: unknown, key: string): string | null => {
+export const str = (v: unknown, key: string): string | null => {
   const s = asRecord(v)[key];
   return typeof s === 'string' ? s : null;
 };
 
-async function tokenOrNull(tokens: GitHubTokenPort, missionId: string, repo: string) {
+export async function tokenOrNull(tokens: GitHubTokenPort, missionId: string, repo: string) {
   try {
     const t = await tokens.tokenFor(missionId, repo);
     return typeof t === 'string' && t.length > 0 ? t : null;

@@ -96,7 +96,13 @@ export {
   type MissionPosturePorts,
   resolveMissionCodingAgent,
 } from './act/posture';
-export { GIT_PUSH_META, STATIC_TOOL_META, terminalEffect } from './act/tool-meta';
+export {
+  GIT_MERGE_META,
+  GIT_PUSH_META,
+  PR_MERGE_META,
+  STATIC_TOOL_META,
+  terminalEffect,
+} from './act/tool-meta';
 export {
   type AdvanceResult,
   MissionVersions,

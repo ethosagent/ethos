@@ -1,8 +1,10 @@
 import type { SandboxExecPort } from '@ethosagent/execution-coding-agents';
 import type { SandboxLifecycleManager } from '@ethosagent/execution-sandbox';
 import {
+  GIT_MERGE_META,
   GIT_PUSH_META,
   type MissionPosturePorts,
+  PR_MERGE_META,
   STATIC_TOOL_META,
   UnresolvedSessionError,
 } from '@ethosagent/mission-runner';
@@ -31,7 +33,9 @@ import { type SandboxRoutingConfig, sandboxRoutedProvider } from './resolve-exec
 export const MISSION_TOOL_META: MissionToolMetaTable = {
   ...STATIC_TOOL_META,
   git_push: GIT_PUSH_META,
+  git_merge: GIT_MERGE_META,
   pr_open: PR_OPEN_META,
+  pr_merge: PR_MERGE_META,
   mission_status: { effect: 'none' },
   mission_define: { effect: 'refuse', code: 'chat_only' },
   mission_report: { effect: 'refuse', code: 'chat_only' },
