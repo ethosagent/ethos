@@ -190,6 +190,8 @@ function missionTools(
     createServiceCreateTool({
       ledger: runtime.act.ledger,
       services: UNBOUND_SERVICES,
+      // A paid service takes a hold on the mission's budget before the intent row (no `budget`: refused).
+      budget: runtime.act.budget,
       resolveMission,
     }),
     createMissionDefineTool({

@@ -25,6 +25,9 @@ import {
   createGitMergeUndoPort,
   createGitPushUndoPort,
   createPrOpenUndoPort,
+  createRepoCreateProbe,
+  createRepoCreateUndoPort,
+  createServiceCreateUndoPort,
   type GitExec,
   type GitHubTokenPort,
 } from '@ethosagent/tools-missions';
@@ -50,6 +53,7 @@ import {
   isMissionOrigin,
   MISSION_TOOL_META,
   missionTagOf,
+  UNBOUND_SERVICES,
 } from './mission-act-wiring';
 import { createMissionAcpWrap } from './register-acp-job-runners';
 
@@ -129,6 +133,10 @@ export function buildActParts(d: ActPartsDeps): ActParts {
   });
   const undoPorts: UndoPorts = {
     pr_open: createPrOpenUndoPort({ tokens: d.tokens }),
+    repo_create: createRepoCreateUndoPort({ tokens: d.tokens }),
+    // The SAME provider binding the `service_create` tool uses (`compose-loop-missions.ts`): unbound
+    // today, so an undo answers `no_service_provider` (pinned by `mission-l4-wiring.test.ts`).
+    service_create: createServiceCreateUndoPort({ services: UNBOUND_SERVICES }),
     ...(d.gitExec
       ? {
           git_push: createGitPushUndoPort(d.gitExec),
@@ -144,13 +152,14 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     caps: (missionId) => capsOf(d.charters, d.constitution, missionId),
     // The budget market (D18): each active mission's day cap is its progress-per-dollar share of
     // `missions.maxUsdPerDay` (`compose-missions-many.test.ts`, "the budget market is wired ...").
-    market: { progress: createMarketProgress(d.view) },
+    market: { progress: createMarketProgress(d.view, () => (d.now?.() ?? new Date()).getTime()) },
   });
   const ledger = new MissionActionLedger({
     store: d.store,
     audit: d.audit,
     budget,
     undoPorts,
+    probes: { repo_create: createRepoCreateProbe({ tokens: d.tokens }) },
     guard: async (missionId) => {
       const r = await guard.check(missionId);
       return r.ok ? { ok: true } : { ok: false, code: r.code };
@@ -253,6 +262,8 @@ export interface MissionActRuntime {
   runnerFor(goalId: string): Promise<MissionGoalRunner | null>;
   /** The action ledger (`pr_open`, `git_push`), opened on first use. */
   ledger: Pick<MissionActionLedger, 'run'>;
+  /** The one `MissionBudget` (`ActParts.budget`), opened on first use: a paid `service_create` holds through it. */
+  budget: Pick<MissionBudget, 'reserve'>;
   /** The Act-side `onGoalEnded` for `GoalRunnerConfig`; ignores goals that are not a mission's. */
   onGoalEnded: ReturnType<typeof createOnGoalEnded>;
   /** `missionFetch` per mission (`createMissionNetwork`): the watcher `fetchFn` and the `http` check fetch. */
@@ -391,6 +402,7 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
       return agent?.ok === true ? { kind: 'acp', agent: agent.name } : null;
     },
     ledger: { run: (input, effect) => d.built().act.ledger.run(input, effect) },
+    budget: { reserve: (input) => d.built().act.budget.reserve(input) },
     onGoalEnded: (goal, status, level) => {
       // Only a mission's goal opens the ledger; every other goal ends without a read.
       if (!isMissionOrigin(goal.origin)) return;
