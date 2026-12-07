@@ -1,7 +1,6 @@
 import { loadConstitution } from '@ethosagent/constitution';
 import { parseInitiativeFile } from '@ethosagent/initiative-runner';
 import {
-  type CodingAgentRegistry,
   createMissionAuditView,
   createMissionPosture,
   createMissionStateMachine,
@@ -9,14 +8,12 @@ import {
   isOwnerActor,
   MissionAudit,
   type MissionBriefPort,
-  type MissionChange,
   MissionCharterService,
   type MissionGoalPort,
   type MissionIdeaPort,
   type MissionNotify,
   type MissionPosturePorts,
   MissionReporter,
-  type MissionReportTurnPort,
   MissionRunner,
   type MissionStateMachine,
   type PreflightProbes,
@@ -24,186 +21,35 @@ import {
   type ReportLock,
   type RevalidateResult,
   resolveMissionCodingAgent,
-  type SaveCharterInput,
-  type SaveCharterResult,
   type TickResult,
 } from '@ethosagent/mission-runner';
 import { missionsDbPath, SQLiteMissionStore } from '@ethosagent/mission-store';
+import type { Constitution, MissionActor, MissionStoreNoUpdate, Storage } from '@ethosagent/types';
 import type {
-  BacklogItem,
-  Constitution,
-  CreateGoalInput,
-  Logger,
-  Mission,
-  MissionActor,
-  MissionStore,
-  MissionStoreNoUpdate,
-  Storage,
-} from '@ethosagent/types';
-import type { DisposerStack } from './disposer-stack';
-import type { LazyInitiativeStore } from './initiatives';
+  ComposeMissionsDeps,
+  LinkSummary,
+  MissionsParts,
+  MissionsRuntime,
+  MissionsSaveInput,
+  MissionsSaveResult,
+  MissionsTickReport,
+} from './compose-missions-types';
+import { EMPTY_VIEW, readView } from './mission-read-view';
 import { tryAcquireMissionWriteLock } from './mission-write-lock';
 
 /** Default cost estimate for one backlog item until the cost model lands (Task 4.x). */
 const DEFAULT_ESTIMATE_USD = 1;
 
-export interface ComposeMissionsDeps {
-  storage: Storage;
-  dataDir: string;
-  log: Logger;
-  personalities: { get(id: string): { id: string } | undefined };
-  /** Think's ledger. Only `store` (link write, briefs) and `missionLinks` (link read) are used. */
-  initiatives: Pick<LazyInitiativeStore, 'store' | 'missionLinks' | 'ready'>;
-  /** Act's goal ledger (`GoalStore.create` satisfies it). */
-  goalStore: { create(input: CreateGoalInput): { id: string } };
-  disposers: DisposerStack;
-  /**
-   * Environment probes. A save and a tick call only `personalityExists` (`environment: false`);
-   * the rest belong to the "Check setup" surfaces (Task 1.9) and reject until they are supplied.
-   */
-  probes?: Partial<PreflightProbes>;
-  defaultSandboxProvider?: () => Promise<string | undefined>;
-  /**
-   * What the sandbox posture needs from the machine (`assertMissionPosture`). Absent: no level 1+
-   * mission activates, resumes or ticks (`posture_unchecked`, fail closed;
-   * `compose-missions-posture.test.ts`). Its `defaultSandboxProvider` is used when
-   * `defaultSandboxProvider` above is unset.
-   */
-  posture?: MissionPosturePorts;
-  /**
-   * The registered ACP runner names (`resolveMissionCodingAgent`): a save, an activation and every
-   * tick refuse or pause a level 1+ mission whose `workspace.coding_agent` is not in it. Absent:
-   * not checked here.
-   */
-  codingAgents?: CodingAgentRegistry;
-  estimateUsd?: (item: BacklogItem) => number;
-  /**
-   * Tell: the report turn (`createMissionReportTurn`). Absent means no reports are composed. The
-   * send is bound later, with `MissionsRuntime.setNotify`: until then a mission whose
-   * `delivery.owner_channel` names a chat reports nothing and tries again at the next tick, while
-   * `local` reports are stored at once.
-   */
-  reportTurn?: MissionReportTurnPort;
-  /**
-   * True when `chatId` is `platform`'s configured owner DM (`channel_filter.<platform>.ownerUserId`;
-   * build-agent-loop.ts binds `outbox.ownerTarget`). Absent: only `local` reports run `private`; an
-   * external chat runs `shared`, so a group never gets private memory.
-   */
-  isOwnerDm?: (platform: string, chatId: string) => boolean;
-  /** Per-turn timeout of a report turn, default `REPORT_TURN_TIMEOUT_MS` (120 s). */
-  reportTurnTimeoutMs?: number;
-  /** The clock reports read; default the system clock. */
-  now?: () => Date;
-  /** The zone `cadence.report` is read in when the charter names none; default the host's zone. */
-  timeZone?: () => string;
-  /** How long a write path (save, revalidate, transition) waits for the mission write lock. Default 15 s. */
-  writeLockWaitMs?: number;
-  /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
-  maxAvailableLevel?: number;
-}
-
-export interface LinkSummary {
-  linked: string[];
-  unlinked: string[];
-  /** Initiatives left alone: linked to another mission, or not in the ledger. */
-  refused: Array<{
-    initiativeId: string;
-    code: 'initiative_linked_elsewhere' | 'initiative_unknown' | 'initiative_wrong_personality';
-  }>;
-}
-
-export type MissionsSaveInput = SaveCharterInput & {
-  /** The owner confirms taking an initiative that another mission holds. Ignored for a non-owner actor. */
-  confirmLinkElsewhere?: boolean;
-};
-export type MissionsSaveResult =
-  | (Extract<SaveCharterResult, { ok: true }> & { links: LinkSummary })
-  | Extract<SaveCharterResult, { ok: false }>;
-
-export type MissionsTickReport =
-  | { skipped: 'disabled' | 'disposed'; result?: undefined }
-  | { skipped: 'locked'; holderPid: number | null; message: string; result?: undefined }
-  | { skipped?: undefined; result: TickResult };
-
-/**
- * The reads a surface may make. An explicit projection (`readView`), not the store: no writer of any
- * kind, `appendEvent` included, is on it at run time (`compose-missions.test.ts`, "open() returns a
- * read-only projection").
- */
-export type MissionsReadView = Pick<
-  MissionStore,
-  | 'getMission'
-  | 'listMissions'
-  | 'getVersion'
-  | 'listVersions'
-  | 'listMilestones'
-  | 'listBacklog'
-  | 'listActions'
-  | 'listEvents'
-  | 'getEvent'
-  | 'hasEvent'
-  | 'lineage'
-  | 'listWakeups'
-  | 'listReservations'
-  | 'listReports'
->;
-
-/** What surfaces (Tasks 1.9+) get from `open()`: reads only. Writes go through `save` and `transition`, which hold the mission write lock. */
-export interface MissionsParts {
-  view: MissionsReadView;
-}
-
-export interface MissionsRuntime {
-  /** One tick under the cross-process lock; nothing opens while `missions.enabled` is absent and no ledger exists. */
-  tick(): Promise<MissionsTickReport>;
-  /**
-   * The only charter write path; reconciles initiative links after the charter commits. Refuses
-   * `missions_disabled` (building nothing) while missions are off and no ledger exists, and
-   * `missions_disposed` after `dispose`.
-   */
-  save(input: MissionsSaveInput): Promise<MissionsSaveResult>;
-  /** The load-time charter check; reconciles links when it passes. Refuses `missions_disabled` while missions are off. */
-  revalidate(missionId: string, snapshot?: Constitution): Promise<RevalidateResult>;
-  /**
-   * A read-only view of the ledger. Opens it on first use, except while missions are off and no
-   * ledger exists: then an empty view, and no db is created. Throws `missions_disposed` after `dispose`.
-   */
-  open(): Promise<MissionsParts>;
-  /**
-   * The only state-change path for surfaces (pause, resume, stop, activate): `MissionStateMachine.transition`
-   * under the mission write lock. `null` when the lock stayed busy (another process is ticking or saving).
-   * Throws like the machine on an illegal move, and `missions_disabled` / `missions_disposed` when
-   * the runtime cannot take it. A move to `stopped` or `ended` releases the mission's initiative links.
-   */
-  transition(
-    missionId: string,
-    change: MissionChange,
-    actor: MissionActor,
-    extra?: Record<string, unknown>,
-  ): Promise<Mission | null>;
-  /**
-   * Binds (or, with `undefined`, unbinds) the sender for reports to an external chat. The gateway
-   * host calls it once it has a gateway, the way `InitiativeRuntime.setNotify` does.
-   */
-  setNotify(notify: MissionNotify | undefined): void;
-  /**
-   * The owner adopts or rejects one proposed backlog item (`MissionStateMachine.decideIdea`: one
-   * `decision` event and the item's new state in one transaction), under the write lock. `null`
-   * when the lock stayed busy. Throws like the machine (`owner_required`, `illegal_transition`,
-   * `backlog_item_not_found`) and `missions_disabled` / `missions_disposed`.
-   */
-  decideIdea(
-    missionId: string,
-    itemId: string,
-    decision: 'adopt' | 'reject',
-    actor: MissionActor,
-    reason?: string,
-  ): Promise<BacklogItem | null>;
-  /** The ports bound to the initiative and goal stores. */
-  ports: { briefs: MissionBriefPort; goals: MissionGoalPort; ideas: MissionIdeaPort };
-  /** Refuses every entry point from now on, waits for the ones in flight, then closes the store. Idempotent. */
-  dispose(): Promise<void>;
-}
+export type {
+  ComposeMissionsDeps,
+  LinkSummary,
+  MissionsParts,
+  MissionsReadView,
+  MissionsRuntime,
+  MissionsSaveInput,
+  MissionsSaveResult,
+  MissionsTickReport,
+} from './compose-missions-types';
 
 const failed = (code: string, message: string) => ({ ok: false, code, message }) as const;
 const DISABLED = failed('missions_disabled', 'missions are disabled and no ledger exists');
@@ -221,44 +67,6 @@ export async function readMissionsConstitution(
 const unwired = (name: string) => async (): Promise<never> => {
   throw new Error(`environment_probe_unwired: ${name} is wired with the setup check (Task 1.9)`);
 };
-
-/** A read view with nothing in it: what `open()` returns while missions are off and no ledger exists. */
-const EMPTY_VIEW: MissionsReadView = {
-  getMission: () => null,
-  listMissions: () => [],
-  getVersion: () => null,
-  listVersions: () => [],
-  listMilestones: () => [],
-  listBacklog: () => [],
-  listActions: () => [],
-  listEvents: () => [],
-  getEvent: () => null,
-  hasEvent: () => false,
-  lineage: () => [],
-  listWakeups: () => [],
-  listReservations: () => [],
-  listReports: () => [],
-};
-
-/** The explicit read projection: every method delegated by name, so no writer can ride along. */
-function readView(view: MissionsReadView): MissionsReadView {
-  return {
-    getMission: (id) => view.getMission(id),
-    listMissions: (f) => view.listMissions(f),
-    getVersion: (m, v) => view.getVersion(m, v),
-    listVersions: (m) => view.listVersions(m),
-    listMilestones: (m, v) => view.listMilestones(m, v),
-    listBacklog: (m, s) => view.listBacklog(m, s),
-    listActions: (m) => view.listActions(m),
-    listEvents: (m, o) => view.listEvents(m, o),
-    getEvent: (id) => view.getEvent(id),
-    hasEvent: (m, k, r) => view.hasEvent(m, k, r),
-    lineage: (id) => view.lineage(id),
-    listWakeups: (m, s) => view.listWakeups(m, s),
-    listReservations: (m, d) => view.listReservations(m, d),
-    listReports: (m, k) => view.listReports(m, k),
-  };
-}
 
 /**
  * Missions composition root (plan missions Task 1.7). Lazy: nothing opens until a tick finds

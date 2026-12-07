@@ -880,22 +880,6 @@ export interface CreateAgentLoopOptions extends JobAffinityOptions {
 // LLM provider construction
 // ---------------------------------------------------------------------------
 
-// The chat-audience helpers apps need beside it (Law 5: apps reach core through wiring).
-export {
-  INCOGNITO_MAX_AGE_MS,
-  INCOGNITO_REFUSAL,
-  incognitoSessionMetadata,
-  isIncognitoSession,
-  isMissionSessionKey,
-  isSharedSession,
-  laneKeyChatId,
-  MISSION_SESSION_KEY_PREFIX,
-  MISSION_SESSION_REFUSAL,
-  type PrivateChatSet,
-  privateChatSetFrom,
-  targetAudience,
-  turnWasShared,
-} from '@ethosagent/core';
 // L-T8 — inbox types, re-exported so web-api reaches the review inbox via wiring.
 export {
   AWAITING_DECISION,
@@ -957,6 +941,7 @@ export {
   PERSONALITY_DELETED_REASON,
   retireDeletedPersonality,
 } from './amendments';
+export * from './chat-audience-exports';
 // plan personality-memory-boundary G1-6 — the room audience a cron firing runs under.
 export { type CronRunAudienceOptions, cronRunAudience } from './cron-audience';
 export { DISPOSE_STEP_TIMEOUT_MS, DisposerStack } from './disposer-stack';

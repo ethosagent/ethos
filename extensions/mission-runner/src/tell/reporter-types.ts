@@ -65,7 +65,7 @@ export interface MissionReportTurnInput {
   text: string;
   /**
    * `private` only when the owner channel is `local` or the owner's own DM (`MissionReporterDeps.ownerDm`,
-   * bound in build-agent-loop.ts to `channel_filter.<platform>.ownerUserId`); `shared` otherwise, so a
+   * bound in packages/wiring/src/compose-loop-missions.ts to `channel_filter.<platform>.ownerUserId`); `shared` otherwise, so a
    * group or an unproven chat never gets private memory. Pinned by `reporter-audience.test.ts`.
    */
   roomAudience: 'private' | 'shared';

@@ -302,7 +302,7 @@ export type SaveMissionsSettingsResult =
  * web `constitutionSave` for `initiatives`: queued in process, held under a cross-process lock,
  * compare-and-set on the file's SHA-256, every other byte as written). With `expectedSha256` the save is refused as a `conflict` unless the
  * block on disk still hashes to it, checked on the same text the splice is built from. Pinned by
- * `__tests__/mission-surface.test.ts` and the settings tests in `missions-rpc.test.ts`.
+ * `__tests__/mission-surface.test.ts` and the settings tests in `missions-rpc-settings.test.ts`.
  * Limitation: without `expectedSha256` a save is last-write-wins on the block (another process's
  * write is excluded for the splice itself by `writeConstitutionBlockLocked`, not merged).
  */

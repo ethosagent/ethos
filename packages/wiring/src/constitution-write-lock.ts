@@ -26,7 +26,7 @@ export function constitutionLockPath(constitutionPath: string): string {
  * A wait that runs out is NOT thrown: it is `{ ok: false, busy: true, error }`, which both web
  * surfaces map to the retryable 503 `DB_BUSY` (`MissionsService.settingsSave`,
  * `InitiativesService.constitutionSave`; pinned by `constitution-write-lock.test.ts` "a held lock"
- * and the `busy` cases in `missions-rpc.test.ts` / `initiatives-rpc.test.ts`). Any other failure
+ * and the `busy` cases in `missions-rpc-settings.test.ts` / `initiatives-rpc.test.ts`). Any other failure
  * (an unreadable lock directory, a disk error) still throws.
  */
 export async function writeConstitutionBlockLocked(

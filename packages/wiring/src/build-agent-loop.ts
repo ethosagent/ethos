@@ -71,7 +71,7 @@ import { createAcceptanceCheckExecutor } from './acceptance-check-executor';
 import { amendmentPersonalityLoader, createAmendmentService } from './amendments';
 import { createBirthRitualInjector } from './birth-ritual';
 import type { InfrastructureResult } from './build-infrastructure';
-import { composeMissions } from './compose-missions';
+import { composeLoopMissions } from './compose-loop-missions';
 import type { ComposeToolsResult, GatewaySendRef } from './compose-tools';
 import { buildCredentialCheck } from './credential-check';
 import { cwdReachWarning } from './cwd-reach-warning';
@@ -97,7 +97,6 @@ import {
   privateMemoryExtraRoots,
 } from './memory-backend';
 import { closeMemoryProvider, readOnlyMemory } from './memory-provider-helpers';
-import { createMissionReportTurn } from './mission-report-turn';
 import {
   lookupContextWindow,
   lookupLegacyCatalogModelId,
@@ -1981,24 +1980,10 @@ export async function buildAgentLoop(
   });
   if (voiceStack) disposers.push('voice stack', () => voiceStack.close());
   const initiatives = buildInitiativeRuntime(wiringCtx, config, deps, { safety, memory, session });
-  const missions = composeMissions({
-    storage: wiringCtx.storage,
-    dataDir,
-    log,
-    personalities,
-    initiatives: toolsResult.initiativeLedger,
-    goalStore,
-    disposers,
-    // Only the configured owner's own chat runs a report `private` (MissionReportTurnInput.roomAudience).
-    isOwnerDm: (platform, chatId) => {
-      const owner = opts.outbox?.ownerTarget(platform);
-      return owner !== undefined && owner === chatId;
-    },
-    reportTurn: createMissionReportTurn({
-      loop,
-      registeredTools: () => infra.tools.getAvailable().map((t) => t.name),
-    }),
-  });
+  const missions = composeLoopMissions(
+    { storage: wiringCtx.storage, dataDir, log, personalities, goalStore, disposers },
+    { loop, tools: infra.tools, outbox: opts.outbox, initiatives: toolsResult.initiativeLedger },
+  );
 
   return {
     loop,
