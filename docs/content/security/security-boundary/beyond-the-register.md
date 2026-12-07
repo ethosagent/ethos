@@ -3,7 +3,7 @@ title: "What lies outside the security register, and what does a narrow boundary
 description: "Non-boundaries, disclosed gaps, triage responses and the cost of a narrow boundary."
 kind: explanation
 audience: shared
-updated: 2026-11-03
+updated: 2026-12-07
 ---
 
 ## Context
@@ -62,6 +62,18 @@ A published gap is a roadmap item. An unpublished one is a finding. The differen
 |---|---|---|---|
 | Plugins execute in-process with full Node privileges | The loader `import()`s a plugin entry directly into the process. A loaded plugin shares the process, the environment, the filesystem, and your API keys. The static scanner is pre-install and advisory. | Accepted, documented Tier 1 property, plus a recorded per-plugin capability grant at install time. Out-of-process isolation is a later phase. | Phase 5 |
 | Two GitHub orgs are privileged in compiled code | A red scanner finding in anything under `ethosagent` or `anthropic` is operator-overridable by default, and yellow findings auto-acknowledge. | Make the trusted-org set operator-configurable; drop auto-acknowledge for everything except `builtin`. | Phase 5 |
+
+**Missions: limitations of the safety envelope.** The `G-MSN-*` rows hold what they claim and nothing more. These are the places where a reader would reasonably assume more, from the 2026-12-07 mission audit. Each is a limitation, not a row, because no code enforces it or no test pins it.
+
+- **Taint before an irreversible effect.** A run that has read untrusted content is refused an irreversible tool only where the tool checks for it: `mission_schedule` and a paid `service_create` call `refuseIfTainted`. `decideMissionCall` repeats the check, but the `before_tool_call` hook runs outside the batch's taint scope, so there the tool's own check is the enforcer. No other irreversible tool exists yet.
+- **Box egress.** The mission posture checks that tools run in a box, not that the box has no network. A box with open egress can send out what a mission read from the repo. Mission runs refuse the owner's private memory and session reads for that reason. The egress of non-docker sandbox providers has not been reviewed.
+- **Owner identity on a bearer key.** A key with `missions:write` can resume and undo, as the phone remote needs. The audit row carries the key id; it is a record, not a block.
+- **The CLI agent-shell guard** (`agentShellGuard` in `apps/ethos/src/commands/missions.ts`) is a tripwire that `env -u ETHOS_AGENT_SHELL` defeats, and an external coding agent in the owner's terminal acts as the owner. The box is the boundary.
+- **Terminal network tripwire.** `terminalEffect` in `extensions/mission-runner/src/act/tool-meta.ts` is a regular expression. `python -c`, GET-based exfiltration and a script written a line earlier get past it.
+- **YOLO at L2 to L4** is gated correctly and tested per level, but unreachable while `MAX_AVAILABLE_LEVEL` is 1.
+- **Spend accounting.** The market's inputs (done items, milestones, versions) are totals the model declares. Late overspend after an abandoned turn is a timeline row. A wake hold is freed only at its time to live. A `pr.ts` timeout settles as failed.
+- **Unbound ports.** Milestones, demo, discovery, drift, services, voice, meeting and call-capture hosts, TUI and desktop surfaces are not bound in this release.
+- **Dedupe of older wakes.** Wake events written before the `findEventByRef` lookup carry no event ref column, so a replay of one of those is not deduped. The feature is unreleased, so no such events exist outside development databases.
 
 ### Triage responses {#triage-responses}
 

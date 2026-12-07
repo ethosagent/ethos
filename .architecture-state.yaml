@@ -201,6 +201,104 @@ register_anchors:
     - { path: extensions/initiative-runner/src/sources.ts, line: 52, contains: "export function checkSources" }
     - { path: packages/types/src/personality-definition.ts, line: 75, contains: "'initiatives/'" }
 
+  G-MSN-GRANT:
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 258, contains: "export async function decideMissionCall" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 134, contains: "export function grantCovers" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 329, contains: "export function createMissionGrantGate" }
+    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 129, contains: "export const STATIC_TOOL_META" }
+    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 157, contains: "'private_read'" }
+
+  G-MSN-SESSION:
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 31, contains: "export class UnresolvedSessionError" }
+
+  G-MSN-LEVEL:
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 56, contains: "export const LEVEL_ACTION_CLASSES" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 339, contains: "export const MAX_AVAILABLE_LEVEL" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 348, contains: "export function checkCharterAgainstConstitution" }
+    - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
+
+  G-MSN-ACTIVE:
+    - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
+    - { path: extensions/mission-runner/src/runner.ts, line: 132, contains: "export const MISSIONS_DISABLED" }
+
+  G-MSN-IRREV:
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 67, contains: "export function irreversibleClassOf" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 134, contains: "export function grantCovers" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 202, contains: "class: 'payment'" }
+
+  G-MSN-HARDLINE:
+    - { path: extensions/mission-runner/src/yolo.ts, line: 99, contains: "export class MissionAutoDecider" }
+
+  G-MSN-YOLO:
+    - { path: extensions/mission-runner/src/yolo-active.ts, line: 4, contains: "export const yoloActive" }
+    - { path: extensions/mission-runner/src/yolo.ts, line: 99, contains: "export class MissionAutoDecider" }
+    - { path: extensions/mission-runner/src/yolo.ts, line: 184, contains: "#allow(d: AutoDecision)" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 358, contains: "'yolo_not_allowed'" }
+
+  G-MSN-APPROVE:
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 645, contains: "takeApproval(missionId: string" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 294, contains: "const tooLong" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 210, contains: "const seesFullText" }
+    - { path: extensions/mission-runner/src/act/approval-text.ts, line: 15, contains: "export const argsShaOf" }
+    - { path: extensions/mission-runner/src/act/approval-text.ts, line: 26, contains: "const argText" }
+
+  G-MSN-OWNER:
+    - { path: extensions/mission-runner/src/actor.ts, line: 43, contains: "export function isOwnerActor" }
+    - { path: extensions/mission-runner/src/state-machine.ts, line: 159, contains: "function mayLeave" }
+    - { path: extensions/mission-runner/src/charter-service.ts, line: 166, contains: "save(input: SaveCharterInput)" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 490, contains: "async undo(actionId: string" }
+
+  G-MSN-SURFACE:
+    - { path: apps/web-api/src/middleware/dual-auth.ts, line: 132, contains: "missions: {" }
+    - { path: apps/web-api/src/rpc/missions.ts, line: 16, contains: "function requireAdminSession" }
+    - { path: apps/web-api/src/rpc/missions-via.ts, line: 5, contains: "export function viaOf" }
+    - { path: apps/mcp-server/src/tools/missions.ts, line: 124, contains: "export async function callMissionTool" }
+    - { path: apps/mcp-server/src/missions-port.ts, line: 164, contains: "resume: async" }
+    - { path: apps/acp-server/src/missions.ts, line: 61, contains: "export async function handleMissionsRpc" }
+
+  G-MSN-TAP:
+    - { path: apps/ethos/src/lib/mission-wiring.ts, line: 65, contains: "export function createMissionTapHandler" }
+    - { path: apps/ethos/src/lib/mission-wiring.ts, line: 69, contains: "deps.ownerTarget(platform)" }
+
+  G-MSN-LEDGER:
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 193, contains: "async record(input: RecordInput)" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 294, contains: "#settle(" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 479, contains: "async reconcile(" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 490, contains: "async undo(actionId: string" }
+
+  G-MSN-BUDGET:
+    - { path: extensions/mission-runner/src/act/budget.ts, line: 191, contains: "async reserve(input: ReserveInput)" }
+    - { path: extensions/mission-store/src/reservations.ts, line: 69, contains: "export function reserveBudgetRow" }
+
+  G-MSN-WAKE:
+    - { path: extensions/mission-runner/src/act/wake-queue.ts, line: 222, contains: "async enqueue(" }
+    - { path: extensions/mission-runner/src/act/wake-queue.ts, line: 237, contains: "findEventByRef(" }
+    - { path: extensions/mission-runner/src/act/wake-queue.ts, line: 361, contains: "async claim(" }
+    - { path: extensions/mission-runner/src/act/wake-queue.ts, line: 37, contains: "export const MAX_PENDING_EVENT_WAKES" }
+
+  G-MSN-HOOK:
+    - { path: packages/config/src/builders/webhooks.ts, line: 227, contains: "mission requires hmac.secret" }
+    - { path: apps/ethos/src/webhook-hmac.ts, line: 24, contains: "export function hmacValid" }
+    - { path: apps/ethos/src/webhook-body.ts, line: 19, contains: "export function readBody" }
+    - { path: apps/ethos/src/webhook-server.ts, line: 510, contains: "MISSION_BODY_MAX_BYTES" }
+    - { path: apps/ethos/src/webhook-mission.ts, line: 74, contains: "export async function routeMissionWebhook" }
+    - { path: apps/ethos/src/webhook-mission.ts, line: 96, contains: "createHash('sha256')" }
+
+  G-MSN-POSTURE:
+    - { path: extensions/mission-runner/src/act/posture.ts, line: 46, contains: "export async function assertMissionPosture" }
+    - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
+
+  G-MSN-NET:
+    - { path: extensions/mission-runner/src/act/network.ts, line: 232, contains: "export async function missionFetch" }
+    - { path: extensions/mission-runner/src/act/network.ts, line: 368, contains: "export function bindMissionFetch" }
+
+  G-MSN-BREAKER:
+    - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 210, contains: "export function isClassPaused" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 301, contains: "class_paused_by_breaker" }
+
+  G-MSN-ACP:
+    - { path: extensions/mission-runner/src/act/acp-gate.ts, line: 76, contains: "export function createMissionAcpGate" }
+
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
 # apps/ carries a tier. 176 packages: 11 at Tier 0, 40 at Tier 1, 125 at Tier 2.
