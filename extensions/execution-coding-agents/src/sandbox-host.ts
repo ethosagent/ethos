@@ -12,6 +12,7 @@ import {
   type AcpSessionNotificationParams,
 } from './acp-protocol';
 import {
+  assertRelayDir,
   buildCleanupCommand,
   buildInboxWriteArgv,
   buildInboxWriteStdin,
@@ -49,6 +50,8 @@ const DIGEST_MAX_CHARS = 300;
 const RELAY_EXEC_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 const CLEANUP_TIMEOUT_MS = 20_000;
 const CANCEL_FLUSH_MS = 2_000;
+/** Host-side ceiling on one short write exec (the provider's own timeout is not trusted). */
+const WRITE_TIMEOUT_MS = 30_000;
 
 export interface SandboxAcpHostSpec {
   /** The goal's box key (`goal:<goalId>`, D-P2-7). */
@@ -75,6 +78,8 @@ export interface SandboxAcpHostDeps {
   forceArgvWrites?: boolean;
   /** Test seam: base64 characters per argv chunk. */
   argvChunkChars?: number;
+  /** Host timer per write exec; default 30 s. */
+  writeTimeoutMs?: number;
 }
 
 function digestOf(rawInput: unknown): string {
@@ -89,7 +94,8 @@ function digestOf(rawInput: unknown): string {
 
 async function drain(it: AsyncIterable<ExecChunk>): Promise<{ stdout: string; code: number }> {
   let stdout = '';
-  let code = 0;
+  // No exit chunk means the exec did not finish normally: never read that as success.
+  let code = -1;
   for await (const c of it) {
     if (c.stream === 'stdout') stdout += c.data;
     else if (c.stream === 'exit') code = c.code;
@@ -137,7 +143,33 @@ export class SandboxAcpHost {
       spec.relayDir ??
       `/tmp/ethos-acp-${spec.jobId.replace(/[^A-Za-z0-9]/g, '').slice(0, 8)}-${Math.random().toString(36).slice(2, 8)}`;
     const handshakeTimeoutMs = this.deps.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS;
-    const useStdin = !this.deps.forceArgvWrites && (await port.stdinSupported(spec.key));
+    const writeTimeoutMs = this.deps.writeTimeoutMs ?? WRITE_TIMEOUT_MS;
+    // Never a throw: a bad dir or a failing capability probe is a final error event, and nothing
+    // has started in the box yet so there is nothing to clean up. Pinned by sandbox-host.test.ts.
+    try {
+      assertRelayDir(dir);
+    } catch (err) {
+      yield {
+        type: 'error',
+        error: err instanceof Error ? err.message : String(err),
+        code: 'acp_relay_dir_invalid',
+      };
+      return;
+    }
+    // Aborted before start: start nothing, so nothing can be orphaned (sandbox-host.test.ts).
+    if (spec.signal.aborted) return;
+    let useStdin: boolean;
+    try {
+      useStdin = !this.deps.forceArgvWrites && (await port.stdinSupported(spec.key));
+    } catch (err) {
+      yield {
+        type: 'error',
+        error: `acp relay capability probe failed: ${err instanceof Error ? err.message : String(err)}`,
+        code: 'acp_relay_unsupported',
+      };
+      return;
+    }
+    if (spec.signal.aborted) return;
 
     const translator = new AcpEventTranslator();
     const queue: AgentEvent[] = [];
@@ -164,6 +196,45 @@ export class SandboxAcpHost {
     let seq = 0;
     let writeChain: Promise<void> = Promise.resolve();
     let writesBroken = false;
+    const writeAbort = new AbortController();
+    // One bounded write exec: raced against a host timer and `writeAbort`, so a provider that
+    // never returns (or ignores its signal) cannot wedge the run. Pinned by sandbox-host.test.ts.
+    // 2.4b REQUIREMENT: SandboxLifecycleManager can hibernate on budget / drain a lane while the
+    // long relay exec holds it (extensions/execution-sandbox/src/manager.ts:265-267, :723), which
+    // would starve these short execs; the 2.4b wiring must exempt relay execs from that.
+    const boundedExec = async (cmd: string, stdin?: string): Promise<void> => {
+      const ac = new AbortController();
+      const onAbort = (): void => ac.abort();
+      writeAbort.signal.addEventListener('abort', onAbort, { once: true });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stop = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          ac.abort();
+          reject(new Error(`inbox write timed out after ${writeTimeoutMs} ms`));
+        }, writeTimeoutMs);
+        timer.unref?.();
+        const rejectAborted = (): void => reject(new Error('inbox write aborted'));
+        if (writeAbort.signal.aborted) rejectAborted();
+        else writeAbort.signal.addEventListener('abort', rejectAborted, { once: true });
+      });
+      stop.catch(() => {});
+      try {
+        const work = drain(
+          port.exec(spec.key, cmd, {
+            env: {},
+            ...(stdin !== undefined ? { stdin } : {}),
+            signal: ac.signal,
+            timeoutMs: writeTimeoutMs,
+          }),
+        );
+        work.catch(() => {});
+        const r = await Promise.race([work, stop]);
+        if (r.code !== 0) throw new Error(`inbox write exited ${r.code}`);
+      } finally {
+        clearTimeout(timer);
+        writeAbort.signal.removeEventListener('abort', onAbort);
+      }
+    };
     const enqueueWrite = (line: string): void => {
       if (closed) return;
       const n = ++seq;
@@ -171,18 +242,10 @@ export class SandboxAcpHost {
         if (writesBroken) return;
         try {
           if (useStdin) {
-            const r = await drain(
-              port.exec(spec.key, buildInboxWriteStdin(dir, n), {
-                env: {},
-                stdin: line,
-                timeoutMs: 30_000,
-              }),
-            );
-            if (r.code !== 0) throw new Error(`inbox write exited ${r.code}`);
+            await boundedExec(buildInboxWriteStdin(dir, n), line);
           } else {
             for (const cmd of buildInboxWriteArgv(dir, n, line, this.deps.argvChunkChars)) {
-              const r = await drain(port.exec(spec.key, cmd, { env: {}, timeoutMs: 30_000 }));
-              if (r.code !== 0) throw new Error(`inbox write exited ${r.code}`);
+              await boundedExec(cmd);
             }
           }
         } catch (err) {
@@ -255,7 +318,7 @@ export class SandboxAcpHost {
             const lines = stderrLineBuffer.split('\n');
             stderrLineBuffer = lines.pop() ?? '';
             for (const line of lines) spec.appendLog('stderr', line);
-          } else {
+          } else if (c.stream === 'exit') {
             stderrTail = `${stderrTail}\n[relay exited ${c.code}]`.slice(-STDERR_TAIL_CHARS);
           }
         }
@@ -350,7 +413,11 @@ export class SandboxAcpHost {
         new Promise<void>((r) => setTimeout(r, CANCEL_FLUSH_MS).unref?.()),
       ]);
       writesBroken = true;
+      writeAbort.abort();
       longAbort.abort();
+      // Writes are now aborted host-side; settle them before cleanup so a late write does not
+      // recreate the dir after it is removed (a write still running in the box can; see relay.ts).
+      await writeChain;
       try {
         await drain(
           port.exec(spec.key, buildCleanupCommand(dir), {

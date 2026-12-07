@@ -33,8 +33,13 @@ class FakeBox implements SandboxExecPort {
   failWrites = false;
   stdin = true;
   silentAgent = false;
+  hangWrites = false;
+  noExitOnWrites = false;
+  stdinError: Error | null = null;
+  longSignal: AbortSignal | undefined;
 
   async stdinSupported(): Promise<boolean> {
+    if (this.stdinError) throw this.stdinError;
     return this.stdin;
   }
 
@@ -46,6 +51,7 @@ class FakeBox implements SandboxExecPort {
     this.execs.push({ cmd, env: o.env, ...(o.stdin !== undefined ? { stdin: o.stdin } : {}) });
     const self = this;
     if (cmd.includes('ethos-acp-relay')) {
+      self.longSignal = o.signal;
       return (async function* () {
         const q: ExecChunk[] = [];
         let wake: (() => void) | null = null;
@@ -78,6 +84,8 @@ class FakeBox implements SandboxExecPort {
       } else if (cmd.includes('command -v')) {
         yield { stream: 'stdout', data: 'base64\n' };
       } else if (cmd.includes('inbox')) {
+        if (self.hangWrites) await new Promise<void>(() => {}); // ignores the signal on purpose
+        if (self.noExitOnWrites) return; // a stream that ends without an exit chunk
         if (self.failWrites) {
           yield { stream: 'exit', code: 1 };
           return;
@@ -263,6 +271,75 @@ describe('SandboxAcpHost', () => {
     await p;
     expect(box.cleaned).toBe(true);
     expect(box.delivered.some((d) => d.msg.method === 'session/cancel')).toBe(true);
+  });
+
+  it('abort aborts the long exec signal', async () => {
+    const box = new FakeBox();
+    const ac = new AbortController();
+    await collect(
+      new SandboxAcpHost(box).run(
+        spec({
+          signal: ac.signal,
+          gate: async () => {
+            ac.abort();
+            return { outcome: 'cancelled' };
+          },
+        }),
+      ),
+    );
+    expect(box.longSignal?.aborted).toBe(true);
+  });
+
+  it('an already-aborted signal starts nothing: no relay exec, no writes', async () => {
+    const box = new FakeBox();
+    const ac = new AbortController();
+    ac.abort();
+    const events = await collect(new SandboxAcpHost(box).run(spec({ signal: ac.signal })));
+    expect(events).toEqual([]);
+    expect(box.execs).toEqual([]);
+  });
+
+  it('a write exec that never returns fails the run (acp_relay_write_failed) within the host timer', async () => {
+    const box = new FakeBox();
+    box.hangWrites = true;
+    const t0 = Date.now();
+    const events = await collect(new SandboxAcpHost(box, { writeTimeoutMs: 50 }).run(spec()));
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'acp_relay_write_failed' });
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(box.cleaned).toBe(true);
+  });
+
+  it('a write exec ending without an exit chunk is a failure, not a success', async () => {
+    const box = new FakeBox();
+    box.noExitOnWrites = true;
+    const events = await collect(new SandboxAcpHost(box).run(spec()));
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'acp_relay_write_failed' });
+  });
+
+  it('abort while a write exec hangs still finishes and cleans up', async () => {
+    const box = new FakeBox();
+    box.hangWrites = true;
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    await collect(
+      new SandboxAcpHost(box, { writeTimeoutMs: 60_000 }).run(spec({ signal: ac.signal })),
+    );
+    expect(box.cleaned).toBe(true);
+  }, 15_000);
+
+  it('never throws when stdinSupported rejects: a final error event', async () => {
+    const box = new FakeBox();
+    box.stdinError = new Error('provider gone');
+    const events = await collect(new SandboxAcpHost(box).run(spec()));
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'acp_relay_unsupported' });
+    expect(box.execs.some((e) => e.cmd.includes('ethos-acp-relay'))).toBe(false);
+  });
+
+  it('an invalid relay dir is an error event, not a throw, and runs nothing', async () => {
+    const box = new FakeBox();
+    const events = await collect(new SandboxAcpHost(box).run(spec({ relayDir: '-evil' })));
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'acp_relay_dir_invalid' });
+    expect(box.execs).toEqual([]);
   });
 
   it('probeAcpRelay returns the missing binaries', async () => {
