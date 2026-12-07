@@ -1,4 +1,10 @@
-import type { MissionActor, Tool, ToolContext, ToolResult } from '@ethosagent/types';
+import {
+  deriveWorkspaceKey,
+  type MissionActor,
+  type Tool,
+  type ToolContext,
+  type ToolResult,
+} from '@ethosagent/types';
 import { normalizeGitRemotePath } from './git-remote';
 
 /**
@@ -35,8 +41,21 @@ export interface GitExecResult {
  * Runs `git <args>` with `cwd`, with no shell. Wiring binds it to the mission sandbox (the remote is
  * mounted read-write at the same path); tests bind it to a local `execFile`. Never throws for a
  * non-zero exit: it returns the code.
+ *
+ * `where` says what `cwd` means. `worktree`: the call's own workspace, the box its other file and
+ * shell tools run in (`workspaceKey`, from `deriveWorkspaceKey(ctx)`); the host `cwd` is never sent
+ * (D8: it names a directory on this machine). `remote`: the granted bare repo, whose path is the
+ * same in every box, run in the mission's box (`missionId`; wiring maps it to `mission:<id>`). An
+ * empty `missionId` (an undo whose action carries none) must be refused by the binding.
  */
-export type GitExec = (args: readonly string[], opts: { cwd: string }) => Promise<GitExecResult>;
+export interface GitExecOptions {
+  cwd: string;
+  missionId: string;
+  where: 'worktree' | 'remote';
+  /** The sandbox workspace key of the calling session; set for `worktree`. */
+  workspaceKey?: string;
+}
+export type GitExec = (args: readonly string[], opts: GitExecOptions) => Promise<GitExecResult>;
 
 export interface GitPushRecordInput {
   missionId: string;
@@ -142,16 +161,18 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
         return { ok: false, code: 'not_available', error: 'not a mission session' };
       }
 
-      const head = await deps.exec(['rev-parse', '--verify', `${ref(branch)}^{commit}`], {
+      const where = {
         cwd: ctx.workingDir,
-      });
+        missionId: mission.missionId,
+        where: 'worktree',
+        workspaceKey: deriveWorkspaceKey(ctx),
+      } as const;
+      const head = await deps.exec(['rev-parse', '--verify', `${ref(branch)}^{commit}`], where);
       const sha = head.stdout.trim();
       if (head.code !== 0 || !SHA.test(sha)) {
         return refused('local_branch_missing: no such local branch', 'branch');
       }
-      const listed = await deps.exec(['ls-remote', '--heads', remote, ref(branch)], {
-        cwd: ctx.workingDir,
-      });
+      const listed = await deps.exec(['ls-remote', '--heads', remote, ref(branch)], where);
       if (listed.code !== 0) {
         return { ok: false, code: 'execution_failed', error: 'remote_unreadable' };
       }
@@ -184,9 +205,10 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
               detail = 'branch_exists: the branch is already on the remote';
               return { state: 'failed', result: { code: 'branch_exists' } };
             }
-            const r = await deps.exec(['push', '--no-verify', remote, `${branch}:${ref(branch)}`], {
-              cwd: ctx.workingDir,
-            });
+            const r = await deps.exec(
+              ['push', '--no-verify', remote, `${branch}:${ref(branch)}`],
+              where,
+            );
             pushed = r.code === 0;
             detail = pushed ? '' : r.stderr.trim().slice(0, 500);
             return pushed
@@ -222,7 +244,12 @@ export type GitUndoResult = { ok: true; result?: unknown } | { ok: false; error:
 export function createGitPushUndoPort(
   exec: GitExec,
 ): (recipe: unknown, action: unknown) => Promise<GitUndoResult> {
-  return async (recipe) => {
+  return async (recipe, action) => {
+    const actionMission = (action !== null && typeof action === 'object' ? action : {}) as Record<
+      string,
+      unknown
+    >;
+    const missionId = typeof actionMission.missionId === 'string' ? actionMission.missionId : '';
     const r = (recipe !== null && typeof recipe === 'object' ? recipe : {}) as Record<
       string,
       unknown
@@ -242,6 +269,8 @@ export function createGitPushUndoPort(
     }
     const out = await exec(['--git-dir', remote, 'update-ref', '-d', ref(branch), sha], {
       cwd: remote,
+      missionId,
+      where: 'remote',
     });
     return out.code === 0
       ? { ok: true, result: { deleted: branch } }

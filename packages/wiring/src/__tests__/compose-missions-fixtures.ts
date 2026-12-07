@@ -92,7 +92,7 @@ export function build(
     log,
     personalities: { get: (id) => (id === 'engineer' ? { id } : undefined) },
     initiatives: lazy,
-    goalStore: { create: (i) => ({ id: `goal-${i.title}` }) },
+    goalStore: { create: (i) => ({ id: `goal-${i.title}` }), list: () => [], get: () => null },
     disposers: stack,
     ...over,
   });

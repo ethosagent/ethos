@@ -77,6 +77,7 @@ import { buildCredentialCheck } from './credential-check';
 import { cwdReachWarning } from './cwd-reach-warning';
 import type { DisposerStack } from './disposer-stack';
 import { composeFirstContact } from './first-contact';
+import { createGoalAttempt } from './goal-attempt';
 import { goalRoomAudience, goalToolsetExclude } from './goal-audience';
 import { composeLoopGoalVerification } from './goal-verification-loop';
 import type {
@@ -1522,7 +1523,7 @@ export async function buildAgentLoop(
       // move it to the remote host.
       if (acpAgentNames.length > 0) {
         const acpBackend = await toolsResult.resolveDockerBackend();
-        await registerAcpJobRunners({
+        const registered = await registerAcpJobRunners({
           jobRunners,
           acpAgents: acpAgentsConfig,
           backend: acpBackend,
@@ -1531,7 +1532,9 @@ export async function buildAgentLoop(
           cwd: wiringCtx.workingDir,
           gate: createAcpRouterGate(router, log),
           logger: log,
+          mission: infra.missionAct.acp,
         });
+        infra.missionAct.setCodingAgents(registered);
       }
     }
     backgroundExecutor = new BackgroundExecutor({
@@ -1664,10 +1667,6 @@ export async function buildAgentLoop(
   // the single goalStore from tool composition via goalRunnerRef late-binding.
   // Always built so web-created goals execute for any personality, regardless of
   // whether the personality exposes goal_* tools.
-  // Interactive tools that break goal autonomy: a fire-and-forget goal run has no
-  // user to answer them, so a call would hang the run forever. Stripped from the
-  // goal session's effective toolset. Extend this set as new interactive tools land.
-  const GOAL_EXCLUDED_TOOLS = new Set(['clarify']);
   // Verifier-first goals, composed ONCE (./goal-verification-loop.ts); `null` verification leaves the runner as before.
   const goalVerification = await composeLoopGoalVerification({
     ...{ wiringCtx, config, deps, goalStore, activePerson },
@@ -1701,30 +1700,15 @@ export async function buildAgentLoop(
         }),
       workingDir,
     }),
-    runAttempt: (sessionKey, firstMessage, o) => {
-      const ptoolset = o.personalityId ? personalities.get(o.personalityId)?.toolset : undefined;
-      const toolsetOverride = ptoolset?.filter((t) => !GOAL_EXCLUDED_TOOLS.has(t));
-      const toolsetExclude = goalToolsetExclude(o.origin);
-      return loop.run(firstMessage, {
-        sessionKey,
-        // Derived from the goal's origin on every attempt (`goalRoomAudience`):
-        // a goal set in a group chat runs shared. Absent origin (a direct
-        // `GoalRunner` caller) is judged as an unknown origin — shared.
-        roomAudience: goalRoomAudience(o.origin ?? '', roomPrivateChats),
-        initiator: 'system',
-        abortSignal: o.abortSignal,
-        ...(o.steerSink ? { steerSink: o.steerSink } : {}),
-        ...(o.personalityId ? { personalityId: o.personalityId } : {}),
-        ...(o.userId ? { userId: o.userId } : {}),
-        ...(o.maxToolCallsPerTurn != null ? { maxToolCallsPerTurn: o.maxToolCallsPerTurn } : {}),
-        ...(o.maxIdenticalToolCalls != null
-          ? { maxIdenticalToolCalls: o.maxIdenticalToolCalls }
-          : {}),
-        ...(o.allowDangerousToolCalls ? { allowDangerousToolCalls: true } : {}),
-        ...(toolsetOverride ? { toolsetOverride } : {}),
-        ...(toolsetExclude ? { toolsetExclude } : {}),
-      });
-    },
+    onGoalEnded: infra.missionAct.onGoalEnded,
+    runAttempt: infra.missionAct.wrapAttempt(
+      createGoalAttempt({
+        loop,
+        personalities,
+        privateChats: roomPrivateChats,
+        toolset: infra.missionAct.toolset,
+      }),
+    ),
     runPlan: (sessionKey, firstMessage, o) => {
       const ptoolset = o.personalityId ? personalities.get(o.personalityId)?.toolset : undefined;
       const readOnlyToolset = goalVerification.planToolset(ptoolset);
@@ -1982,7 +1966,20 @@ export async function buildAgentLoop(
   const initiatives = buildInitiativeRuntime(wiringCtx, config, deps, { safety, memory, session });
   const missions = composeLoopMissions(
     { storage: wiringCtx.storage, dataDir, log, personalities, goalStore, disposers },
-    { loop, tools: infra.tools, outbox: opts.outbox, initiatives: toolsResult.initiativeLedger },
+    {
+      loop,
+      tools: infra.tools,
+      outbox: opts.outbox,
+      initiatives: toolsResult.initiativeLedger,
+      act: {
+        binding: infra.missionAct,
+        sessions: session,
+        personalities,
+        executionPostureFor: toolsResult.executionPostureFor,
+        executionSandbox: config.executionSandbox,
+        jobs: backgroundDeps,
+      },
+    },
   );
 
   return {

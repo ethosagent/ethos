@@ -7,7 +7,7 @@ import {
   createMissionStoreView,
   isOwnerActor,
   MissionAudit,
-  type MissionBriefPort,
+  type MissionBriefAdoptPort,
   MissionCharterService,
   type MissionGoalPort,
   type MissionIdeaPort,
@@ -25,6 +25,13 @@ import {
 } from '@ethosagent/mission-runner';
 import { missionsDbPath, SQLiteMissionStore } from '@ethosagent/mission-store';
 import type { Constitution, MissionActor, MissionStoreNoUpdate, Storage } from '@ethosagent/types';
+import {
+  type ActParts,
+  buildActParts,
+  createMissionActRuntime,
+  createMissionGoalPort,
+  UNBOUND_GITHUB_TOKENS,
+} from './compose-missions-act';
 import type {
   ComposeMissionsDeps,
   LinkSummary,
@@ -34,6 +41,7 @@ import type {
   MissionsSaveResult,
   MissionsTickReport,
 } from './compose-missions-types';
+import { decideInitiative } from './initiative-decide';
 import { EMPTY_VIEW, readView } from './mission-read-view';
 import { tryAcquireMissionWriteLock } from './mission-write-lock';
 
@@ -108,6 +116,20 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   let disposal: Promise<void> | undefined;
   /** Aborted by `dispose`: cancels report turns that run outside the write lock. */
   const disposeController = new AbortController();
+  /** Missions with a revalidation already scheduled by the act guard (`onStale`). */
+  const staleQueued = new Set<string>();
+  /**
+   * The act guard's `onStale` owner: it never writes, so a refusal that a locked revalidate should
+   * look at (charter changed, posture failed, mission expired) schedules ONE per mission at a time.
+   */
+  function scheduleRevalidate(missionId: string): void {
+    if (disposed || staleQueued.has(missionId)) return;
+    staleQueued.add(missionId);
+    void runtime
+      .revalidate(missionId)
+      .catch(() => undefined)
+      .finally(() => staleQueued.delete(missionId));
+  }
   /** Settled-promises of every entry point still running, so `dispose` can wait for them. */
   const inflight = new Set<Promise<unknown>>();
   /** `mission:initiative` pairs already logged as `initiative_linked_elsewhere`. */
@@ -128,6 +150,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     machine: MissionStateMachine;
     runner: MissionRunner;
     charters: MissionCharterService;
+    act: ActParts;
     close(): void;
   }
   let built: Built | undefined;
@@ -148,20 +171,11 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     }
   }
 
-  const goals: MissionGoalPort = {
-    create: async (input) => {
-      const mission = build().view.getMission(input.missionId);
-      if (mission === null) throw new Error(`mission_not_found: ${input.missionId}`);
-      const goal = deps.goalStore.create({
-        userId: `mission:${mission.id}`,
-        personalityId: mission.personalityId,
-        origin: input.origin,
-        title: input.title,
-        goalText: input.bodyMd,
-      });
-      return { id: goal.id };
-    },
-  };
+  const goals: MissionGoalPort = createMissionGoalPort(deps.goalStore, (missionId) => {
+    const mission = build().view.getMission(missionId);
+    if (mission === null) throw new Error(`mission_not_found: ${missionId}`);
+    return mission.personalityId;
+  });
 
   /**
    * Think's ideas for a mission: each finding of the initiatives linked to it, keyed by finding id.
@@ -179,14 +193,32 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
       .linkedTo(missionId)
       .filter((id) => initiatives.store.getInitiative(id)?.personalityId === personalityId);
   };
-  const briefs: MissionBriefPort = {
+  /** Set by the act run after `initiatives.ready()`: until then the act side reads no briefs and opens no ledger. */
+  let briefsReady = false;
+  const briefs: MissionBriefAdoptPort = {
     listBriefsForMission: (missionId) => {
+      if (!briefsReady) return [];
       const own = new Set(ownLinkedInitiatives(missionId));
-      return initiatives.store.listBriefsForMission(missionId).filter((b) => {
+      return initiatives.store.listBriefsForMission(missionId).flatMap((b) => {
         const exploration = initiatives.store.getExploration(b.explorationId);
-        return exploration !== null && own.has(exploration.initiativeId);
+        return exploration !== null && own.has(exploration.initiativeId)
+          ? [{ ...b, decidable: exploration.state === 'briefed' }]
+          : [];
       });
     },
+    // The bridge records only `adopt` and `park`; `dig_deeper` needs the initiative file and is the owner's.
+    decide: (d, ctx) =>
+      decideInitiative(
+        {
+          store: initiatives.store,
+          file: async () => null,
+          digDeeper: () => {
+            throw new Error('dig_deeper_owner_only');
+          },
+        },
+        d,
+        ctx,
+      ),
   };
   const ideas: MissionIdeaPort = {
     ideasForMission: (missionId) =>
@@ -264,7 +296,43 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
                   `mission ${missionId}: report: ${err instanceof Error ? err.message : String(err)}`,
                 ),
             });
+      const act = buildActParts({
+        store,
+        view,
+        audit,
+        machine,
+        charters: service,
+        constitution: readConstitution,
+        defaultSandboxProvider:
+          posturePorts?.defaultSandboxProvider ??
+          deps.defaultSandboxProvider ??
+          (async () => undefined),
+        ...(posturePort ? { posture: posturePort } : {}),
+        ...(deps.codingAgents ? { codingAgents: deps.codingAgents } : {}),
+        briefs,
+        goals,
+        estimateUsd: deps.estimateUsd ?? (() => DEFAULT_ESTIMATE_USD),
+        onStale: scheduleRevalidate,
+        tokens: deps.githubTokens ?? UNBOUND_GITHUB_TOKENS,
+        gitExec: deps.gitExec,
+        ...(deps.now ? { now: deps.now } : {}),
+        ...(deps.timeZone ? { timeZone: deps.timeZone } : {}),
+        ...(deps.maxAvailableLevel !== undefined
+          ? { maxAvailableLevel: deps.maxAvailableLevel }
+          : {}),
+      });
+      const bridge = act.bridge;
       const runner = new MissionRunner({
+        ...(bridge
+          ? {
+              act: {
+                run: async (mission, charter) => {
+                  briefsReady = await initiatives.ready();
+                  return bridge.run(mission, charter);
+                },
+              },
+            }
+          : {}),
         ...(reporter ? { reporter } : {}),
         store: view,
         machine,
@@ -278,7 +346,10 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         ...(posturePort ? { posture: posturePort } : {}),
         ...(deps.codingAgents ? { codingAgents: deps.codingAgents } : {}),
         think: {
-          available: () => initiatives.ready(),
+          available: async () => {
+            briefsReady = await initiatives.ready();
+            return briefsReady;
+          },
           briefs,
           ideas,
         },
@@ -288,7 +359,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         onError: (missionId, err) =>
           log.warn(`mission ${missionId}: ${err instanceof Error ? err.message : String(err)}`),
       });
-      built = { view, machine, audit, runner, charters: service, close: () => store.close() };
+      built = { view, machine, audit, runner, charters: service, act, close: () => store.close() };
       return built;
     } catch (err) {
       store.close();
@@ -616,6 +687,16 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
       goals,
       ideas,
     },
+    act: createMissionActRuntime({
+      built: () => build(),
+      inert,
+      constitution: readConstitution,
+      sessionKeyOf: deps.sessionKeyOf ?? (async () => null),
+      goalStore: deps.goalStore,
+      codingAgents: deps.codingAgents,
+      posture: posturePorts,
+      defaultSandboxProvider: deps.defaultSandboxProvider,
+    }),
     dispose() {
       disposed = true;
       disposeController.abort();

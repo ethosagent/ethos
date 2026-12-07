@@ -7,6 +7,7 @@ export {
   createGitPushTool,
   createGitPushUndoPort,
   type GitExec,
+  type GitExecOptions,
   type GitExecResult,
   type GitLedgerPort,
   type GitPushDeps,

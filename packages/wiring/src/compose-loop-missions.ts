@@ -1,29 +1,104 @@
+import type { SandboxConfig } from '@ethosagent/config';
 import type { AgentLoop } from '@ethosagent/core';
+import { UnresolvedSessionError } from '@ethosagent/mission-runner';
+import {
+  createGitPushTool,
+  createMissionDefineTool,
+  createMissionReportTool,
+  createMissionStatusTool,
+  createPrOpenTool,
+  type MissionCallRef,
+} from '@ethosagent/tools-missions';
+import type {
+  ExecutionPosture,
+  MissionActor,
+  PersonalityConfig,
+  SessionStore,
+  Tool,
+  ToolContext,
+  ToolRegistry,
+} from '@ethosagent/types';
 import {
   type ComposeMissionsDeps,
   composeMissions,
   type MissionsRuntime,
 } from './compose-missions';
+import { UNBOUND_GITHUB_TOKENS } from './compose-missions-act';
+import type { AcpAttemptJobs } from './mission-acp-attempt';
+import type { MissionActBinding } from './mission-act-binding';
+import { createMissionPosturePorts, goalOfSessionKey } from './mission-act-wiring';
 import { createMissionReportTurn } from './mission-report-turn';
+import { missionStatusOf, readMissionsSettings } from './mission-surface';
+import { toRoutingConfig } from './resolve-execution-posture';
+
+/** What the loop host adds to `composeMissions` for the Act path (Task 2.5c). */
+export interface LoopMissionsAct {
+  /** `infra.missionAct`: the late-bound path whose grant gate is already the loop's first `before_tool_call` handler. */
+  binding: MissionActBinding;
+  sessions: Pick<SessionStore, 'getSession'>;
+  personalities: { get(id: string): PersonalityConfig | undefined };
+  /** `CreateAgentLoopResult.executionPostureFor` of this build: the personality's tool backend. */
+  executionPostureFor: (personalityId: string) => ExecutionPosture | undefined;
+  /** `config.executionSandbox` (default provider and routing). */
+  executionSandbox: SandboxConfig | undefined;
+  /** The background job deps (`backgroundDeps`): absent when background jobs are off, so a code goal cannot run on the coding agent. */
+  jobs: AcpAttemptJobs | undefined;
+}
+
+/**
+ * The non-owner chat actor `mission_define` saves as. A model-driven call must never be an owner:
+ * `isOwnerActor` accepts only `owner:*`, `web:admin` and `cli`, so a draft cannot widen a charter,
+ * confirm itself or activate (`MissionCharterService.save`). Pinned by `mission-act-e2e.test.ts`.
+ */
+export const chatActorFor = (ctx: Pick<ToolContext, 'platform'>): MissionActor =>
+  `mission:chat-${ctx.platform.replace(/[^a-z0-9]/g, '') || 'chat'}` as MissionActor;
 
 /**
  * `composeMissions` bound to the agent loop that `buildAgentLoop` just built: report turns run on
  * `loop` with every registered tool excluded (`createMissionReportTurn`), and only the configured
  * owner's own chat runs a report `private` (`MissionReportTurnInput.roomAudience`; `outbox`
  * supplies the owner target, absent means no external chat counts as the owner's).
+ *
+ * Act (Task 2.5c): the runtime gets the sandbox posture, the coding agents `registerAcpJobRunners`
+ * registered with mission deps, the session lookup the gate reads, and the mission tools are
+ * registered on `tools`. The binding is then bound to the runtime's `act` side, which starts the
+ * gate, the ACP deps, the attempt engine choice and `onGoalEnded`.
  */
 export function composeLoopMissions(
-  base: Omit<ComposeMissionsDeps, 'initiatives' | 'isOwnerDm' | 'reportTurn'>,
+  base: Omit<
+    ComposeMissionsDeps,
+    | 'initiatives'
+    | 'isOwnerDm'
+    | 'reportTurn'
+    | 'posture'
+    | 'codingAgents'
+    | 'sessionKeyOf'
+    | 'gitExec'
+    | 'defaultSandboxProvider'
+  >,
   host: {
     loop: AgentLoop;
-    tools: { getAvailable(): Array<{ name: string }> };
+    tools: Pick<ToolRegistry, 'getAvailable' | 'register'>;
     outbox?: { ownerTarget(platform: string): string | undefined } | undefined;
     initiatives: ComposeMissionsDeps['initiatives'];
+    act: LoopMissionsAct;
   },
 ): MissionsRuntime {
-  return composeMissions({
+  const { binding } = host.act;
+  const defaultSandboxProvider = async () => host.act.executionSandbox?.provider;
+  const runtime = composeMissions({
     ...base,
     initiatives: host.initiatives,
+    defaultSandboxProvider,
+    posture: createMissionPosturePorts({
+      personalities: host.act.personalities,
+      routing: async () => toRoutingConfig(host.act.executionSandbox) ?? {},
+      defaultSandboxProvider,
+      executionPostureFor: host.act.executionPostureFor,
+    }),
+    codingAgents: binding.codingAgents,
+    sessionKeyOf: async (sessionId) => (await host.act.sessions.getSession(sessionId))?.key ?? null,
+    gitExec: binding.gitExec,
     isOwnerDm: (platform, chatId) => {
       const owner = host.outbox?.ownerTarget(platform);
       return owner !== undefined && owner === chatId;
@@ -33,4 +108,57 @@ export function composeLoopMissions(
       registeredTools: () => host.tools.getAvailable().map((t) => t.name),
     }),
   });
+  for (const tool of missionTools(runtime, base, host.act)) host.tools.register(tool);
+  binding.bind(runtime.act, host.act.jobs);
+  return runtime;
+}
+
+/** `git_push`, `pr_open`, `mission_define`, `mission_status` and `mission_report` over the runtime's ports. */
+function missionTools(
+  runtime: MissionsRuntime,
+  base: Pick<ComposeMissionsDeps, 'storage' | 'dataDir'>,
+  act: LoopMissionsAct,
+): Tool[] {
+  const resolveMission = async (ctx: ToolContext): Promise<MissionCallRef | null> => {
+    let missionId: string | null;
+    try {
+      missionId = await runtime.act.missionOfKey(ctx.sessionKey);
+    } catch (err) {
+      if (err instanceof UnresolvedSessionError) return null;
+      throw err;
+    }
+    if (missionId === null) return null;
+    const goalId = goalOfSessionKey(ctx.sessionKey);
+    return { missionId, ...(goalId !== null ? { goalId } : {}) };
+  };
+  const statusOf = async (ctx: ToolContext, missionId?: string) => {
+    const { view } = await runtime.open();
+    const mission =
+      missionId !== undefined
+        ? view.getMission(missionId)
+        : (view
+            .listMissions(ctx.personalityId ? { personalityId: ctx.personalityId } : {})
+            .find((m) => m.state !== 'stopped' && m.state !== 'ended') ?? null);
+    if (mission === null) return null;
+    const settings = await readMissionsSettings(base.storage, base.dataDir);
+    return missionStatusOf(mission, view, {
+      personalityName: act.personalities.get(mission.personalityId)?.name ?? null,
+      enabled: settings.enabled === true,
+    });
+  };
+  // The tool factories are typed by their own argument shapes; the registry holds `Tool<unknown>`.
+  const tools: unknown[] = [
+    createGitPushTool({ ledger: runtime.act.ledger, exec: act.binding.gitExec, resolveMission }),
+    createPrOpenTool({ ledger: runtime.act.ledger, tokens: UNBOUND_GITHUB_TOKENS, resolveMission }),
+    createMissionDefineTool({
+      charters: { save: (input) => runtime.save(input) },
+      resolveActor: chatActorFor,
+    }),
+    createMissionStatusTool({ status: { statusOf } }),
+    // No on-demand report path exists yet: the reporter plans reports from the cadence only.
+    createMissionReportTool({
+      reports: { queue: async () => ({ queued: false, code: 'not_available' }) },
+    }),
+  ];
+  return tools as Tool[];
 }

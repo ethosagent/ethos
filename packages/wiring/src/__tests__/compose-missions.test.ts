@@ -97,7 +97,7 @@ describe('composeMissions', () => {
     setConstitution(ENABLED);
     seedInitiative('scan');
     const create = vi.fn((i: { title: string }) => ({ id: `goal-${i.title}` }));
-    const rt = build({ goalStore: { create } });
+    const rt = build({ goalStore: { create, list: () => [], get: () => null } });
     await savedActive(rt, 'habit', ['scan']);
     lazy.store.setMissionLink('scan', 'habit');
     expect(rt.ports.briefs.listBriefsForMission('habit')).toEqual([]);

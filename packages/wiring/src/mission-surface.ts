@@ -28,6 +28,8 @@ import { pickCrossFamilyJudge } from '@ethosagent/goal-verifier';
 import { constitutionBlockSha256, readConstitutionBlock } from '@ethosagent/initiative-runner';
 import { NoopLogger } from '@ethosagent/logger';
 import {
+  type CodingAgentRegistry,
+  type MissionPosturePorts,
   type MissionRuntimePorts,
   type MissionStatus,
   type PreflightProbes,
@@ -61,7 +63,9 @@ import {
   workerFamilies,
 } from './goal-verification-models';
 import { createLazyInitiativeStore } from './initiatives';
+import { createMissionPosturePorts } from './mission-act-wiring';
 import { providerCredentialStatus, providerEntries } from './model-test';
+import { toRoutingConfig } from './resolve-execution-posture';
 
 type MissionConfig = Pick<
   EthosConfig,
@@ -331,10 +335,40 @@ export async function saveMissionsSettings(
 
 /** A goal port for a process that only surfaces missions: it never creates a goal. */
 const NO_GOALS = {
-  create: (): { id: string } => {
+  create: (): never => {
     throw new Error('mission_surface_only: a surface process does not create goals');
   },
+  list: (): never[] => [],
+  get: (): null => null,
 };
+
+/**
+ * The posture port for a process with no loop (the CLI, the web fallback): whether the personality's
+ * tools are routed to the charter's sandbox provider, read from the loaded config
+ * (`createMissionPosturePorts`, `routing` branch). The loop host passes its own resolved posture
+ * instead (`executionPostureFor`). An unreadable config answers `null`: `posture_unknown`.
+ */
+export function createSurfaceMissionPosture(deps: {
+  personalities: Pick<PersonalityRegistry, 'get'>;
+  config: () => Promise<Pick<EthosConfig, 'executionSandbox'> | null>;
+}): MissionPosturePorts {
+  return createMissionPosturePorts({
+    personalities: deps.personalities,
+    routing: async () => {
+      const config = await deps.config();
+      return config === null ? null : (toRoutingConfig(config.executionSandbox) ?? {});
+    },
+    defaultSandboxProvider: async () => (await deps.config())?.executionSandbox?.provider,
+  });
+}
+
+/** The ACP runner names a loop host would register with mission deps: every `background.acp.agents` entry. */
+export function surfaceCodingAgents(
+  config: Pick<EthosConfig, 'background'> | null,
+): CodingAgentRegistry {
+  const names = new Set(Object.keys(config?.background?.acp?.agents ?? {}));
+  return { has: (name) => names.has(name) };
+}
 
 export interface StandaloneMissions {
   missions: MissionsRuntime;
@@ -355,6 +389,10 @@ export function createStandaloneMissions(deps: {
   log?: Logger;
   probes?: Partial<PreflightProbes>;
   defaultSandboxProvider?: () => Promise<string | undefined>;
+  /** `createSurfaceMissionPosture`: without it a level 1+ mission cannot activate here (`posture_unchecked`, fail closed). */
+  posture?: MissionPosturePorts;
+  /** `surfaceCodingAgents`: without it the coding agent is not checked at activation here. */
+  codingAgents?: CodingAgentRegistry;
   /** How long a write waits for `missions.write.lock` before it answers `missions_busy`; default 15 s. */
   writeLockWaitMs?: number;
 }): StandaloneMissions {
@@ -371,6 +409,8 @@ export function createStandaloneMissions(deps: {
     disposers,
     ...(deps.probes ? { probes: deps.probes } : {}),
     ...(deps.defaultSandboxProvider ? { defaultSandboxProvider: deps.defaultSandboxProvider } : {}),
+    ...(deps.posture ? { posture: deps.posture } : {}),
+    ...(deps.codingAgents ? { codingAgents: deps.codingAgents } : {}),
     ...(deps.writeLockWaitMs !== undefined ? { writeLockWaitMs: deps.writeLockWaitMs } : {}),
   });
   return { missions, dispose: () => disposers.dispose() };

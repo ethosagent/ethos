@@ -1,0 +1,149 @@
+import type { AcpMissionDeps } from '@ethosagent/execution-coding-agents';
+import type { GoalRunnerConfig, OnGoalEnded } from '@ethosagent/goal-runner';
+import type { CodingAgentRegistry } from '@ethosagent/mission-runner';
+import type { GitExec } from '@ethosagent/tools-missions';
+import type { AgentEvent, GoalOrigin, HookRegistry } from '@ethosagent/types';
+import type { MissionActRuntime } from './compose-missions-act';
+import type { SandboxRuntime } from './compose-sandbox';
+import { type AcpAttemptJobs, runAcpMissionAttempt } from './mission-acp-attempt';
+import {
+  createSandboxExecPort,
+  createSandboxGitExec,
+  goalOfSessionKey,
+  MISSION_GOAL_TOOLS,
+  type MissionBoxes,
+} from './mission-act-wiring';
+
+type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
+
+/**
+ * What the loop host needs from the mission Act path BEFORE the missions runtime exists: the ACP
+ * runners and the goal runner are built first, the runtime last (`createAgentLoop`). The binding is
+ * the one object they share; `composeLoopMissions` calls `bind` once the runtime exists. Until then
+ * nothing resolves to a mission, and a mission goal's attempt is refused (`mission_act_unbound`),
+ * never run ungated. Pinned by `mission-act-binding.test.ts` and `mission-act-e2e.test.ts`.
+ */
+export interface MissionActBinding {
+  /** `registerAcpJobRunners({ mission })`. */
+  readonly acp: AcpMissionDeps;
+  /** The registry `composeMissions` reads: ONLY the names `registerAcpJobRunners` registered with `acp`. */
+  readonly codingAgents: CodingAgentRegistry;
+  /** Records what `registerAcpJobRunners` returned; passes it through. */
+  setCodingAgents(names: readonly string[]): readonly string[];
+  /** `GoalRunnerConfig.onGoalEnded`: settles the backlog item of a mission goal; ignores every other goal. */
+  readonly onGoalEnded: OnGoalEnded;
+  /** The goal toolset for an origin: a mission goal also gets `git_push` and `pr_open` (grant-gated). */
+  toolset(origin: GoalOrigin | undefined, base: string[] | undefined): string[] | undefined;
+  /** `GoalRunnerConfig.runAttempt`: a mission goal runs on its item's engine; every other goal runs `native`. */
+  wrapAttempt(native: RunAttempt): RunAttempt;
+  /** The mission box seams `composeLoopMissions` binds into the tools and the undo ports. */
+  readonly boxes: MissionBoxes;
+  readonly gitExec: GitExec;
+  bind(act: MissionActRuntime, jobs: AcpAttemptJobs | undefined): void;
+}
+
+const errorEvent = (error: string, code: string): AgentEvent => ({ type: 'error', error, code });
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const RESOLVE_TRIES = 5;
+const RESOLVE_GAP_MS = 200;
+
+export function createMissionActBinding(deps: {
+  sandbox: Pick<SandboxRuntime, 'managerFor'>;
+  /**
+   * The loop's hook registry. The grant gate goes on it HERE, at construction, which is why the
+   * binding is built right after the registry (`buildInfrastructure`): it is the first
+   * `before_tool_call` handler. Before `bind` it answers `{}`: no mission session can run yet
+   * (`wrapAttempt` refuses a mission goal until then).
+   */
+  hooks: Pick<HookRegistry, 'registerModifying'>;
+  /** Test seam for the wait on a goal whose backlog link is not written yet. */
+  resolveGapMs?: number;
+}): MissionActBinding {
+  let act: MissionActRuntime | undefined;
+  deps.hooks.registerModifying('before_tool_call', async (payload) =>
+    act === undefined ? {} : act.gate(payload),
+  );
+  let jobs: AcpAttemptJobs | undefined;
+  let names = new Set<string>();
+  const bound = (): MissionActRuntime => {
+    if (act === undefined) throw new Error('mission_act_unbound');
+    return act;
+  };
+  const boxes: MissionBoxes = {
+    managerFor: async (missionId) => {
+      const provider = await bound().providerOf(missionId);
+      return provider === undefined ? null : deps.sandbox.managerFor(provider);
+    },
+  };
+  const acp: AcpMissionDeps = {
+    resolve: (job) => (act === undefined ? null : act.missionOfGoalKey(job.parentSessionKey)),
+    canStart: (missionId, runnerName) => bound().canStart(missionId, runnerName),
+    wrapGate: (inner, missionId) => bound().wrapGate(inner, missionId),
+    port: createSandboxExecPort(boxes),
+  };
+
+  async function* attempt(
+    native: RunAttempt,
+    args: Parameters<RunAttempt>,
+  ): AsyncGenerator<AgentEvent> {
+    const [sessionKey, firstMessage, o] = args;
+    if (act === undefined) {
+      yield errorEvent('the mission runtime is not up yet', 'mission_act_unbound');
+      return;
+    }
+    const goalId = goalOfSessionKey(sessionKey);
+    let runner = goalId === null ? null : await act.runnerFor(goalId);
+    // The bridge writes the goal's backlog link right after the goal; give a fast start a moment.
+    for (let i = 1; runner === null && goalId !== null && i < RESOLVE_TRIES; i++) {
+      await sleep(deps.resolveGapMs ?? RESOLVE_GAP_MS);
+      runner = await act.runnerFor(goalId);
+    }
+    if (runner === null) {
+      yield errorEvent('this goal is a mission goal but no mission resolves', 'unresolved_session');
+      return;
+    }
+    if (runner.kind === 'native') {
+      yield* native(...args);
+      return;
+    }
+    if (jobs === undefined) {
+      yield errorEvent('background jobs are not available for the coding agent', 'acp_no_jobs');
+      return;
+    }
+    yield* runAcpMissionAttempt({
+      jobs,
+      agent: runner.agent,
+      sessionKey,
+      prompt: firstMessage,
+      personalityId: o.personalityId,
+      abortSignal: o.abortSignal,
+    });
+  }
+
+  return {
+    acp,
+    codingAgents: { has: (name) => names.has(name) },
+    setCodingAgents: (registered) => {
+      names = new Set(registered);
+      return registered;
+    },
+    onGoalEnded: (goal, status, level) => {
+      // The ledger opens only for a mission's goal; before bind there is nothing to settle.
+      act?.onGoalEnded(goal, status, level);
+    },
+    toolset: (origin, base) =>
+      origin?.startsWith('mission:') && base
+        ? [...new Set([...base, ...MISSION_GOAL_TOOLS])]
+        : base,
+    wrapAttempt:
+      (native) =>
+      (...args) =>
+        args[2].origin?.startsWith('mission:') ? attempt(native, args) : native(...args),
+    boxes,
+    gitExec: createSandboxGitExec(boxes),
+    bind: (runtime, backgroundJobs) => {
+      act = runtime;
+      jobs = backgroundJobs;
+    },
+  };
+}

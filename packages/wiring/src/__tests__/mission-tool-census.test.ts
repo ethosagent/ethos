@@ -14,7 +14,6 @@ import { join } from 'node:path';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import { KanbanStore } from '@ethosagent/kanban-store';
 import { MarkdownFileMemoryProvider } from '@ethosagent/memory-markdown';
-import { STATIC_TOOL_META } from '@ethosagent/mission-runner';
 import { SQLiteSessionStore } from '@ethosagent/session-sqlite';
 import { createSkillReadTool } from '@ethosagent/skill-evolver';
 import { FsStorage } from '@ethosagent/storage-fs';
@@ -39,6 +38,7 @@ import type { InitiativeLedgerPort, Tool, WiringContext } from '@ethosagent/type
 import type { WorldToolPort } from '@ethosagent/world-service';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAgentLoop, type WiringConfig, type WiringProfile } from '../index';
+import { MISSION_TOOL_META } from '../mission-act-wiring';
 
 /**
  * Classified names this census cannot construct, and why. Everything a host wires
@@ -48,8 +48,8 @@ const NOT_COMPOSED: Record<string, string> = {};
 
 const PROFILES: WiringProfile[] = ['cli', 'tui', 'web', 'acp', 'mcp'];
 
-/** The merged table; Task 2.5 spreads the mission tools' own entries in here. */
-const META = STATIC_TOOL_META;
+/** The merged table the grant gate reads: `STATIC_TOOL_META` plus the mission tools' own entries. */
+const META = MISSION_TOOL_META;
 
 /**
  * Build, with in-memory or temp-dir dependencies, every factory a host wires

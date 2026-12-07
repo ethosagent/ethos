@@ -1,6 +1,6 @@
 import type {
   CodingAgentRegistry,
-  MissionBriefPort,
+  MissionBriefAdoptPort,
   MissionChange,
   MissionGoalPort,
   MissionIdeaPort,
@@ -13,16 +13,20 @@ import type {
   SaveCharterResult,
   TickResult,
 } from '@ethosagent/mission-runner';
+import type { GitExec, GitHubTokenPort } from '@ethosagent/tools-missions';
 import type {
   BacklogItem,
   Constitution,
   CreateGoalInput,
+  Goal,
+  GoalStore,
   Logger,
   Mission,
   MissionActor,
   MissionStore,
   Storage,
 } from '@ethosagent/types';
+import type { MissionActRuntime } from './compose-missions-act';
 import type { DisposerStack } from './disposer-stack';
 import type { LazyInitiativeStore } from './initiatives';
 
@@ -36,8 +40,22 @@ export interface ComposeMissionsDeps {
   personalities: { get(id: string): { id: string } | undefined };
   /** Think's ledger. Only `store` (link write, briefs) and `missionLinks` (link read) are used. */
   initiatives: Pick<LazyInitiativeStore, 'store' | 'missionLinks' | 'ready'>;
-  /** Act's goal ledger (`GoalStore.create` satisfies it). */
-  goalStore: { create(input: CreateGoalInput): { id: string } };
+  /** Act's goal ledger: `create` makes a mission goal, `list` dedupes it, `get` reads a goal's origin for the session resolver. */
+  goalStore: {
+    create(input: CreateGoalInput): { id: string };
+    list: GoalStore['list'];
+    get(id: string): Pick<Goal, 'origin'> | null;
+  };
+  /**
+   * The session row id to its key (`SessionStore.getSession`). The grant gate and the decider read
+   * the hook payload's `sessionId`; without this a mission session cannot be told from any other, so
+   * a loop host MUST pass it (`composeLoopMissions` does).
+   */
+  sessionKeyOf?: (sessionId: string) => Promise<string | null>;
+  /** The GitHub installation token source for `pr_open`. Absent: UNBOUND, `pr_open` answers `no_github_credential` (plan H1). */
+  githubTokens?: GitHubTokenPort;
+  /** `git` in the mission's box, for the `git_push` undo port. Absent: no `git_push` undo. */
+  gitExec?: GitExec;
   disposers: DisposerStack;
   /**
    * Environment probes. A save and a tick call only `personalityExists` (`environment: false`);
@@ -182,7 +200,12 @@ export interface MissionsRuntime {
     reason?: string,
   ): Promise<BacklogItem | null>;
   /** The ports bound to the initiative and goal stores. */
-  ports: { briefs: MissionBriefPort; goals: MissionGoalPort; ideas: MissionIdeaPort };
+  ports: { briefs: MissionBriefAdoptPort; goals: MissionGoalPort; ideas: MissionIdeaPort };
+  /**
+   * The Act half for a loop host (gate, decider seams, ACP deps, ledger): opens the ledger lazily and
+   * only for a mission's session. `composeLoopMissions` registers `act.gate` first on the loop's hooks.
+   */
+  act: MissionActRuntime;
   /** Refuses every entry point from now on, waits for the ones in flight, then closes the store. Idempotent. */
   dispose(): Promise<void>;
 }

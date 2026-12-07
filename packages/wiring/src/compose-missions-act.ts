@@ -1,0 +1,305 @@
+import type { AcpGatePolicy } from '@ethosagent/execution-coding-agents';
+import {
+  ActBridge,
+  type CodingAgentRegistry,
+  createMissionCanStart,
+  createMissionGrantGate,
+  createOnGoalEnded,
+  MissionActGuard,
+  MissionActionLedger,
+  type MissionAudit,
+  MissionAutoDecider,
+  type MissionBriefAdoptPort,
+  type MissionCharterService,
+  type MissionGoalPort,
+  type MissionGoalRunner,
+  type MissionPosturePorts,
+  type MissionStateMachine,
+  resolveMissionCodingAgent,
+  type UndoPorts,
+} from '@ethosagent/mission-runner';
+import {
+  createGitPushUndoPort,
+  createPrOpenUndoPort,
+  type GitExec,
+  type GitHubTokenPort,
+} from '@ethosagent/tools-missions';
+import type {
+  BacklogItem,
+  BeforeToolCallPayload,
+  BeforeToolCallResult,
+  Constitution,
+  CreateGoalInput,
+  Goal,
+  GoalStore,
+  Mission,
+  MissionBudgetCaps,
+  MissionCharter,
+  MissionLedgerStore,
+  MissionStoreNoUpdate,
+} from '@ethosagent/types';
+import type { MissionAsk } from './danger-predicate';
+import {
+  createMissionSessionResolver,
+  MISSION_TOOL_META,
+  missionTagOf,
+} from './mission-act-wiring';
+import { createMissionAcpWrap } from './register-acp-job-runners';
+
+// The Act half of `composeMissions` (Task 2.5c): the pieces that need the opened ledger (`buildActParts`,
+// called from `build()`) and the facade the loop host registers before any ledger is opened
+// (`createMissionActRuntime`).
+
+/** The goal user id of the owner (what the web and the CLI create goals under). */
+export const OWNER_GOAL_USER_ID = 'default-user';
+
+/** A `GitHubTokenPort` with no credential: `pr_open` answers `no_github_credential` (plan H1 is open). */
+export const UNBOUND_GITHUB_TOKENS: GitHubTokenPort = { tokenFor: async () => null };
+
+export interface ActPartsDeps {
+  /** The raw ledger store handle: the action ledger needs the transaction `audit` shares. */
+  store: MissionLedgerStore;
+  view: MissionStoreNoUpdate;
+  audit: MissionAudit;
+  machine: MissionStateMachine;
+  charters: MissionCharterService;
+  constitution: () => Promise<Constitution>;
+  defaultSandboxProvider: () => Promise<string | undefined>;
+  posture?: (
+    mission: Mission,
+    charter: MissionCharter,
+  ) => Promise<{ ok: true } | { ok: false; code: string }>;
+  codingAgents?: CodingAgentRegistry;
+  briefs: MissionBriefAdoptPort;
+  goals: MissionGoalPort;
+  estimateUsd: (item: BacklogItem) => number;
+  onStale: (missionId: string, code: string) => void;
+  tokens: GitHubTokenPort;
+  gitExec: GitExec | undefined;
+  now?: () => Date;
+  timeZone?: () => string;
+  maxAvailableLevel?: number;
+}
+
+export interface ActParts {
+  guard: MissionActGuard;
+  ledger: MissionActionLedger;
+  /** Absent when no coding agents registry is wired: nothing can be adopted into a goal. */
+  bridge: ActBridge | undefined;
+  onGoalEnded: ReturnType<typeof createOnGoalEnded>;
+}
+
+/** The caps `MissionBudget` and the bridge read: the charter's spend grant and the constitution's ceiling. */
+export async function capsOf(
+  charters: Pick<MissionCharterService, 'load'>,
+  constitution: () => Promise<Constitution>,
+  missionId: string,
+): Promise<MissionBudgetCaps> {
+  const spend = (await charters.load(missionId))?.grant.spend;
+  const ceiling = (await constitution()).missions?.maxUsdPerDay;
+  return {
+    dayUsd: spend?.usd_per_day ?? 0,
+    ...(spend?.usd_total !== undefined ? { totalUsd: spend.usd_total } : {}),
+    ...(spend?.one_off_max_usd !== undefined ? { oneOffMaxUsd: spend.one_off_max_usd } : {}),
+    ...(ceiling !== undefined ? { globalDayUsd: ceiling } : {}),
+  };
+}
+
+/** Builds the guard, the ledger (with the `pr_open` and `git_push` undo ports) and the bridge over an opened store. */
+export function buildActParts(d: ActPartsDeps): ActParts {
+  const guard = new MissionActGuard({
+    store: d.view,
+    charters: d.charters,
+    constitution: d.constitution,
+    defaultSandboxProvider: d.defaultSandboxProvider,
+    ...(d.posture ? { posture: d.posture } : {}),
+    onStale: d.onStale,
+    ...(d.now ? { now: d.now } : {}),
+    ...(d.timeZone ? { timeZone: d.timeZone } : {}),
+    ...(d.maxAvailableLevel !== undefined ? { maxAvailableLevel: d.maxAvailableLevel } : {}),
+  });
+  const undoPorts: UndoPorts = {
+    pr_open: createPrOpenUndoPort({ tokens: d.tokens }),
+    ...(d.gitExec ? { git_push: createGitPushUndoPort(d.gitExec) } : {}),
+  };
+  const ledger = new MissionActionLedger({
+    store: d.store,
+    audit: d.audit,
+    undoPorts,
+    guard: async (missionId) => {
+      const r = await guard.check(missionId);
+      return r.ok ? { ok: true } : { ok: false, code: r.code };
+    },
+  });
+  const bridge = d.codingAgents
+    ? new ActBridge({
+        store: d.view,
+        audit: d.audit,
+        machine: d.machine,
+        briefs: d.briefs,
+        goals: d.goals,
+        constitution: d.constitution,
+        caps: (missionId) => capsOf(d.charters, d.constitution, missionId),
+        estimateUsd: d.estimateUsd,
+        codingAgents: d.codingAgents,
+        ownerUserId: () => OWNER_GOAL_USER_ID,
+      })
+    : undefined;
+  return {
+    guard,
+    ledger,
+    bridge,
+    onGoalEnded: createOnGoalEnded({ store: d.view, machine: d.machine }),
+  };
+}
+
+/**
+ * The mission goal port over the goal store (`MissionGoalPort`'s contract): the goal belongs to the
+ * owner's user id, carries `origin` `mission:<id>`, and is keyed to its backlog item through
+ * `sourceSession` (`backlog:<itemId>`), which is what makes `create` idempotent across hosts: an open
+ * or finished goal already keyed to the item is returned instead of a second one. The runner and the
+ * workspace key are NOT stored on the goal: `MissionActRuntime.runnerFor` derives the engine from the
+ * item at attempt time, and the mission box is keyed `mission:<id>`.
+ */
+export function createMissionGoalPort(
+  goalStore: { create(input: CreateGoalInput): { id: string }; list: GoalStore['list'] },
+  personalityOf: (missionId: string) => string,
+): MissionGoalPort {
+  return {
+    create: async (input) => {
+      const sourceSession = `backlog:${input.backlogItemId}`;
+      const existing = goalStore
+        .list({ userId: input.userId, limit: 10_000 })
+        .find((g) => g.origin === input.origin && g.sourceSession === sourceSession);
+      if (existing) return { id: existing.id };
+      const goal = goalStore.create({
+        userId: input.userId,
+        personalityId: personalityOf(input.missionId),
+        origin: input.origin,
+        sourceSession,
+        title: input.title,
+        goalText: input.bodyMd,
+        maxCostUsd: input.maxCostUsd,
+      });
+      return { id: goal.id };
+    },
+  };
+}
+
+export interface MissionActRuntime {
+  /** The grant gate, for `before_tool_call`. Register it FIRST on a loop that can run mission turns. */
+  gate(payload: BeforeToolCallPayload): Promise<BeforeToolCallResult>;
+  /** `MissionAutoDecider.answer`: the `missionAsk` seam of `wireUnattendedApprovalGate` on mission loops only. */
+  missionAsk: MissionAsk;
+  /** `MissionAutoDecider.reviewerDenied`: the `onSmartDeny` seam. */
+  onSmartDeny(payload: BeforeToolCallPayload, reason: string): Promise<void>;
+  /** The mission a session key belongs to (`null`: none; throws `UnresolvedSessionError`). */
+  missionOfKey(sessionKey: string): Promise<string | null>;
+  /** The mission and goal of an ACP job's parent session key (`goal:<id>:<n>`), or `null`. Sync read. */
+  missionOfGoalKey(sessionKey: string): { missionId: string; goalId: string } | null;
+  canStart(
+    missionId: string,
+    runnerName: string,
+  ): Promise<{ ok: true } | { ok: false; code: string }>;
+  wrapGate(inner: AcpGatePolicy, missionId: string): AcpGatePolicy;
+  /** The sandbox provider the mission's box runs on; `undefined` for none or the host. */
+  providerOf(missionId: string): Promise<string | undefined>;
+  /** Which engine runs a mission goal: derived from its backlog item and the charter. `null`: no item resolves. */
+  runnerFor(goalId: string): Promise<MissionGoalRunner | null>;
+  /** The action ledger (`pr_open`, `git_push`), opened on first use. */
+  ledger: Pick<MissionActionLedger, 'run'>;
+  /** The Act-side `onGoalEnded` for `GoalRunnerConfig`; ignores goals that are not a mission's. */
+  onGoalEnded: ReturnType<typeof createOnGoalEnded>;
+}
+
+export interface ActRuntimeDeps {
+  /** The opened ledger and its pieces; throws `missions_disposed`. */
+  built(): {
+    view: MissionStoreNoUpdate;
+    audit: MissionAudit;
+    charters: MissionCharterService;
+    act: ActParts;
+  };
+  inert(): Promise<boolean>;
+  constitution: () => Promise<Constitution>;
+  sessionKeyOf(sessionId: string): Promise<string | null>;
+  goalStore: { get(id: string): Pick<Goal, 'origin'> | null };
+  codingAgents: CodingAgentRegistry | undefined;
+  posture: MissionPosturePorts | undefined;
+  defaultSandboxProvider: (() => Promise<string | undefined>) | undefined;
+}
+
+/**
+ * What the loop host gets before any ledger is opened. Every function opens the ledger lazily and
+ * only for a session that is a mission's (`missionTagOf`); the grant gate and the decider are built
+ * over it once, with the SAME resolver, guard, tool table and audit, so they cannot disagree.
+ * Enforcer of "the gate and the decider share one resolver": this function; pinned by
+ * `mission-act-e2e.test.ts` (g).
+ */
+export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
+  const keys = new Map<string, string | null>();
+  const sessionKeyOf = async (sessionId: string): Promise<string | null> => {
+    const known = keys.get(sessionId);
+    if (known !== undefined) return known;
+    const key = await d.sessionKeyOf(sessionId);
+    if (key !== null) keys.set(sessionId, key);
+    return key;
+  };
+  const resolverDeps = {
+    goal: (id: string) => d.goalStore.get(id),
+    inert: () => d.inert(),
+    view: () => d.built().view,
+  };
+  const resolveKey = createMissionSessionResolver({
+    ...resolverDeps,
+    sessionKeyOf: async (k) => k,
+  });
+  const sessionMission = createMissionSessionResolver({ ...resolverDeps, sessionKeyOf });
+  const guard = { check: (missionId: string) => d.built().act.guard.check(missionId) };
+  const audit = { append: (e: Parameters<MissionAudit['append']>[0]) => d.built().audit.append(e) };
+  const decide = { sessionMission, guard, meta: MISSION_TOOL_META };
+  const decider = new MissionAutoDecider({ ...decide, audit, constitution: d.constitution });
+  const providerOf = async (missionId: string): Promise<string | undefined> => {
+    const charter = await d.built().charters.load(missionId);
+    if (charter === null) return undefined;
+    const provider =
+      charter.workspace?.provider ??
+      (await d.defaultSandboxProvider?.()) ??
+      (await d.posture?.defaultSandboxProvider());
+    return provider === undefined || provider === 'local' ? undefined : provider;
+  };
+  const noAgents: CodingAgentRegistry = { has: () => false };
+  const codingAgents = d.codingAgents ?? noAgents;
+  return {
+    gate: createMissionGrantGate({ ...decide, audit }),
+    missionAsk: decider.answer,
+    onSmartDeny: decider.reviewerDenied,
+    missionOfKey: resolveKey,
+    missionOfGoalKey: (sessionKey) => {
+      const tag = missionTagOf(sessionKey);
+      if (tag?.kind !== 'goal') return null;
+      const item = d.built().view.findBacklogByGoalId(tag.goalId);
+      return item === null ? null : { missionId: item.missionId, goalId: tag.goalId };
+    },
+    canStart: (missionId, runnerName) =>
+      createMissionCanStart({ guard, codingAgents })(missionId, runnerName),
+    wrapGate: (inner, missionId) =>
+      createMissionAcpWrap({ guard, meta: MISSION_TOOL_META, audit })(inner, missionId),
+    providerOf,
+    runnerFor: async (goalId) => {
+      const { view, charters } = d.built();
+      const item = view.findBacklogByGoalId(goalId);
+      if (item === null) return null;
+      if (item.kind !== 'code') return { kind: 'native' };
+      const charter = await charters.load(item.missionId);
+      const agent = charter === null ? null : resolveMissionCodingAgent(charter, codingAgents);
+      return agent?.ok === true ? { kind: 'acp', agent: agent.name } : null;
+    },
+    ledger: { run: (input, effect) => d.built().act.ledger.run(input, effect) },
+    onGoalEnded: (goal, status, level) => {
+      // Only a mission's goal opens the ledger; every other goal ends without a read.
+      if (!goal.origin.startsWith('mission:')) return;
+      return d.built().act.onGoalEnded(goal, status, level);
+    },
+  };
+}

@@ -117,6 +117,13 @@ export const INITIATIVE_NEVER_TOOLS: ReadonlySet<string> = new FrozenSet<string>
   'dashboard_export', // writes an export artifact; settled NEVER
   'dashboard_list_panels', // reads chat-owned dashboards, not a run source; settled NEVER
   'image_generate',
+  // mission tools (extensions/tools-missions): they push, open PRs and write charters; an
+  // initiative run does none of that
+  'git_push',
+  'pr_open',
+  'mission_define',
+  'mission_status',
+  'mission_report',
   // outbound messaging and scheduling
   'send_message',
   'cron',

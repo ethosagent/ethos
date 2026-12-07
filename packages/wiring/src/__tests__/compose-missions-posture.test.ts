@@ -68,7 +68,7 @@ function build(over: Partial<ComposeMissionsDeps> = {}) {
     log,
     personalities: { get: (id) => (id === 'engineer' ? { id } : undefined) },
     initiatives: lazy,
-    goalStore: { create: (i) => ({ id: `goal-${i.title}` }) },
+    goalStore: { create: (i) => ({ id: `goal-${i.title}` }), list: () => [], get: () => null },
     disposers: stack,
     maxAvailableLevel: 4,
     ...over,

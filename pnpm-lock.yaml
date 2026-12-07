@@ -3729,6 +3729,9 @@ importers:
       '@ethosagent/tools-messaging':
         specifier: workspace:*
         version: link:../../extensions/tools-messaging
+      '@ethosagent/tools-missions':
+        specifier: workspace:*
+        version: link:../../extensions/tools-missions
       '@ethosagent/tools-personality-design':
         specifier: workspace:*
         version: link:../../extensions/tools-personality-design

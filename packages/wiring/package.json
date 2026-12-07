@@ -165,6 +165,7 @@
     "@ethosagent/tools-mcp": "workspace:*",
     "@ethosagent/tools-meeting": "workspace:*",
     "@ethosagent/tools-memory": "workspace:*",
+    "@ethosagent/tools-missions": "workspace:*",
     "@ethosagent/tools-messaging": "workspace:*",
     "@ethosagent/tools-personality-design": "workspace:*",
     "@ethosagent/tools-process": "workspace:*",

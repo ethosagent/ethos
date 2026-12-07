@@ -964,6 +964,10 @@ export async function runGatewayStart(opts: GatewayStartOptions = {}): Promise<v
     isRemoteSenderTurn: (sessionId) => gatewayRef?.resolveApprovalRoute(sessionId) !== undefined,
     executionPostureFor,
     usageMeter,
+    // Mission turns only (Task 2.5c): this loop runs the mission goals, and the decider answers
+    // a mission session's would-be-asked call. Pinned by `missions-approval-seams.test.ts`.
+    missionAsk: systemMissions.act.missionAsk,
+    onSmartDeny: systemMissions.act.onSmartDeny,
     ...(approverDecision ? { decision: approverDecision } : {}),
   });
   // Say so at boot, once, for every personality whose cron jobs can reach a
