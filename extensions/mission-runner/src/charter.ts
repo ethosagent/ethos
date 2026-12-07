@@ -129,7 +129,9 @@ export const MissionCharterSchema = z
     id: z
       .string()
       .max(64, { message: 'invalid_id' })
-      .regex(/^[a-z0-9][a-z0-9_-]*$/, { message: 'invalid_id' }),
+      .regex(/^[a-z0-9][a-z0-9_-]*$/, { message: 'invalid_id' })
+      // `chat-*` is `chatActorFor`'s namespace (`mission:chat-<platform>`); pinned by `charter-reserved-id.test.ts`.
+      .refine((id) => !id.startsWith('chat-'), { message: 'reserved_id' }),
     title: z.string().min(1),
     personality: z
       .string({ error: 'personality_required' })

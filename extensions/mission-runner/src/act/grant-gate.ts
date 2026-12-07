@@ -280,8 +280,10 @@ export interface MissionGrantGateDeps extends DecideMissionCallDeps {
  * throw in the resolver itself refuses with no event, because no mission is known to attach it to.
  * Limitation: other `before_tool_call` handlers still run after this one refuses
  * (`fireModifying`, packages/core/src/hook-registry.ts) and the merge keeps the first non-null
- * `error`, so registration order decides whose text the model sees; nothing enforces that this
- * gate is first. The refusal itself cannot be undone by a later handler.
+ * `error`, so registration order decides whose text the model sees. On a loop built by wiring this
+ * gate is first: `createMissionActBinding` registers it at construction, straight after the hook
+ * registry (`buildInfrastructure`), pinned by `packages/wiring/src/__tests__/mission-gate-first.test.ts`.
+ * The refusal itself cannot be undone by a later handler.
  * Enforcer: this function plus `grantCovers`; pinned by `mission-grant-gate.test.ts`.
  */
 export function createMissionGrantGate(

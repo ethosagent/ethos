@@ -38,9 +38,18 @@ export interface GitExecResult {
   stderr: string;
 }
 /**
- * Runs `git <args>` with `cwd`, with no shell. Wiring binds it to the mission sandbox (the remote is
- * mounted read-write at the same path); tests bind it to a local `execFile`. Never throws for a
- * non-zero exit: it returns the code.
+ * Runs `git <args>` with `cwd`, with no shell. Wiring binds it to the mission sandbox
+ * (`createSandboxGitExec`); tests bind it to a local `execFile`. Never throws for a non-zero exit:
+ * it returns the code.
+ *
+ * LIMITATION (2.5 review F8, no enforcer): nothing makes `grant.git.remote` reachable from the box.
+ * It is a path on the HOST, and a cloud box (e2b, daytona, modal, fly, vercel) cannot see it, so a
+ * `git_push` to a host bare repo fails there (the call answers the failed exec; nothing is pushed
+ * and nothing escapes the grant). `SandboxSpec` (`packages/types/src/sandbox-provider.ts`) has no
+ * mount field and no registered provider binds one, so mounting the remote read-write at the same
+ * path (the docker case) needs a frozen-contract change and is not done. Until a grant type names a
+ * remote the box can reach (a URL with a credential proxy, a future change), `git_push` is proven
+ * against a real bare repo behind a fake box only (`mission-act-e2e.test.ts`).
  *
  * `where` says what `cwd` means. `worktree`: the call's own workspace, the box its other file and
  * shell tools run in (`workspaceKey`, from `deriveWorkspaceKey(ctx)`); the host `cwd` is never sent
