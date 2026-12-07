@@ -64,8 +64,9 @@ import type { z } from 'zod';
 // other owner-only methods are COOKIE_ONLY there). A key's `answerQuestion` carries `via.keyId`,
 // recorded in the decision payload and refused on a `web_only` approval
 // (`MissionDecisionService.decide`, pinned by `questions-binding.test.ts` "a bearer key (via)").
-// Limitation: pause, resume and undo by a key are attributed to `web:admin` without the key id
-// (`MissionsRuntime.transition` / `undoAction` take only an actor).
+// Pause, resume and undo by a key carry `via.keyId` too: it lands in the state-change event's
+// `context.via` (`MissionsRuntime.transition` extra) and the undo row's result (`MissionsRuntime.undoAction`
+// -> `MissionActionLedger.undo`). Pinned by `__tests__/routes/missions-bearer-via.test.ts`.
 // Pinned by `__tests__/routes/missions-rpc.test.ts` ("a body actor is refused").
 //
 // Reads go through `MissionsRuntime.open()` (a read-only projection) and writes through
@@ -414,13 +415,17 @@ export class MissionsService {
   private async change(
     id: string,
     change: MissionChange,
+    via?: { keyId: string },
   ): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
     const runtime = await this.opts.runtime();
     const { view } = await runtime.open();
     if (view.getMission(id) === null) throw notFound(id);
     let moved: Mission | null;
     try {
-      moved = await runtime.transition(id, change, WEB_ADMIN_ACTOR);
+      moved =
+        via === undefined
+          ? await runtime.transition(id, change, WEB_ADMIN_ACTOR)
+          : await runtime.transition(id, change, WEB_ADMIN_ACTOR, { via });
     } catch (err) {
       const coded = missionErrorOf(err);
       if (coded === null) throw err;
@@ -442,11 +447,17 @@ export class MissionsService {
    * -> `MissionActionLedger.undo`). A refusal is the ledger's code worded by `undoRefusal`:
    * 409 `CONFLICT` with `data.reason` (`irreversible`, `already_undone`, ...), 404 or 403.
    */
-  async undo(actionId: string): Promise<Out<typeof MissionsUndoOutputSchema>> {
+  async undo(
+    actionId: string,
+    via?: { keyId: string },
+  ): Promise<Out<typeof MissionsUndoOutputSchema>> {
     const runtime = await this.opts.runtime();
     let r: Awaited<ReturnType<MissionsRuntime['undoAction']>>;
     try {
-      r = await runtime.undoAction(actionId, WEB_ADMIN_ACTOR);
+      r =
+        via === undefined
+          ? await runtime.undoAction(actionId, WEB_ADMIN_ACTOR)
+          : await runtime.undoAction(actionId, WEB_ADMIN_ACTOR, via);
     } catch (err) {
       const coded = missionErrorOf(err);
       if (coded === null) throw err;
@@ -521,15 +532,26 @@ export class MissionsService {
     return this.change(id, { state: 'active', expectedCharterSha256 });
   }
 
-  pause(id: string, reason?: string): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
-    return this.change(id, {
-      state: 'paused',
-      pausedReason: { code: 'owner_paused', message: reason ?? 'paused from the web' },
-    });
+  pause(
+    id: string,
+    reason?: string,
+    via?: { keyId: string },
+  ): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
+    return this.change(
+      id,
+      {
+        state: 'paused',
+        pausedReason: { code: 'owner_paused', message: reason ?? 'paused from the web' },
+      },
+      via,
+    );
   }
 
-  resume(id: string): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
-    return this.change(id, { state: 'active' });
+  resume(
+    id: string,
+    via?: { keyId: string },
+  ): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
+    return this.change(id, { state: 'active' }, via);
   }
 
   stop(id: string, reason?: string): Promise<Out<typeof MissionsStateChangeOutputSchema>> {

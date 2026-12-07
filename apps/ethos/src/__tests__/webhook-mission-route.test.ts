@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { createCapturingAdapter } from '@ethosagent/gateway';
 import type { MissionWakeEnqueueResult, MissionWakeRequest } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
+import { MISSION_BODY_MAX_BYTES } from '../webhook-body';
 import { createWebhookServer, type WebhookConfig, type WebhookServer } from '../webhook-server';
 
 const SIGNING = 'sign-secret';
@@ -189,6 +190,17 @@ describe('webhook mission route', () => {
     const r = await call();
     expect(r).toMatchObject({ status: 503, json: { error: 'missions_busy' } });
     expect((await call()).status).toBe(503);
+  });
+
+  // MSN-006: a mission hook body is capped at 1 MiB. Enforcer: `readBody` (webhook-body.ts), used by
+  // `createWebhookServer` for a mission hook before the signature is checked.
+  it('a body over 1 MiB is 413 and never enqueues; one at the cap passes', async () => {
+    const { call, enqueued } = await rig();
+    const big = 'x'.repeat(MISSION_BODY_MAX_BYTES + 1);
+    expect(await call({}, big)).toMatchObject({ status: 413, json: { error: 'body too large' } });
+    expect(enqueued).toEqual([]);
+    const atCap = 'x'.repeat(MISSION_BODY_MAX_BYTES);
+    expect((await call({}, atCap)).status).toBe(202);
   });
 
   it('answers 503 when no mission port is wired, and still runs no turn', async () => {

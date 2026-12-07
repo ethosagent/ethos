@@ -5,6 +5,7 @@
 import type { Tool } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { type RunTaintLink, withRunTaint } from '../../../../packages/core/src/scoped/run-taint';
+import { createServiceCreateTool } from '../create';
 import { createPrOpenTool } from '../pr';
 import { refuseIfTainted } from '../taint';
 import { ctx, fakeGithub, fakePrLedger, json } from './fixtures';
@@ -53,6 +54,56 @@ describe('taint', () => {
     const f = fakeIrreversibleTool();
     const closed = { ...link(true), open: false };
     expect((await withRunTaint(closed, () => f.tool.execute({}, ctx()))).ok).toBe(true);
+  });
+
+  // MSN-003: a paid service_create is judged as an irreversible payment, so a tainted run is
+  // refused before it holds any budget; a free one is reversible and stays allowed.
+  function serviceTool() {
+    const seen = { holds: 0, created: 0 };
+    const tool = createServiceCreateTool({
+      ledger: {
+        async run(input, effect) {
+          await effect();
+          return { status: 'ran', action: { id: input.idempotencyKey } };
+        },
+      },
+      services: {
+        available: async () => true,
+        async create() {
+          seen.created++;
+          return { ok: true, ref: 'r' };
+        },
+        archive: async () => ({ ok: true }),
+      },
+      resolveMission: () => ({ missionId: 'm1' }),
+      budget: {
+        async reserve() {
+          seen.holds++;
+          return { ok: true, reservation: { id: 'h1' } };
+        },
+      },
+    }) as Tool;
+    return { tool, seen };
+  }
+
+  it('a paid service_create in a tainted run is refused and takes no hold', async () => {
+    const s = serviceTool();
+    const r = await withRunTaint(link(true), () =>
+      s.tool.execute({ name: 'postgres-neon', usd: 5 }, ctx()),
+    );
+    expect(r).toEqual({ ok: false, code: 'not_available', error: 'tainted_context' });
+    expect(s.seen).toEqual({ holds: 0, created: 0 });
+  });
+
+  it('a free service_create in a tainted run, and a paid one in a clean run, are allowed', async () => {
+    const free = serviceTool();
+    expect(
+      (await withRunTaint(link(true), () => free.tool.execute({ name: 'a', usd: 0 }, ctx()))).ok,
+    ).toBe(true);
+    const paid = serviceTool();
+    expect(
+      (await withRunTaint(link(false), () => paid.tool.execute({ name: 'a', usd: 5 }, ctx()))).ok,
+    ).toBe(true);
   });
 
   it('pr_open in a tainted run is allowed: it is reversible', async () => {

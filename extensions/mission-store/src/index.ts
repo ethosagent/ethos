@@ -664,6 +664,15 @@ export class SQLiteMissionStore implements MissionStore {
     return row ? toEvent(row) : null;
   }
 
+  findEventByRef(missionId: string, kind: MissionEventKind, refId: string): MissionEvent | null {
+    const row = this.db
+      .prepare(
+        `SELECT ${EVENT_COLS} FROM mission_events WHERE mission_id = ? AND kind = ? AND ref_id = ? ORDER BY rowid LIMIT 1`,
+      )
+      .get(missionId, kind, refId) as EventDbRow | undefined;
+    return row ? toEvent(row) : null;
+  }
+
   hasEvent(missionId: string, kind: MissionEventKind, refId: string): boolean {
     return (
       this.db

@@ -15,9 +15,18 @@ const REASON_MAX = 500;
 export const argsShaOf = (toolName: string, args: unknown): string =>
   sha256(canonicalJson([toolName, args ?? {}]));
 
-/** One argument as a line value: plain text as is, anything with a control character quoted. */
+/** `\u{202e}`-style escape for each format character (bidi override, zero-width): JSON keeps them raw. */
+const escapeFormat = (s: string): string =>
+  s.replace(/\p{Cf}/gu, (c) => `\\u{${c.codePointAt(0)?.toString(16) ?? ''}}`);
+
+/**
+ * One argument as a line value: plain text as is, anything with a control or format character
+ * quoted with the format characters escaped (MSN-004, pinned by `format-chars.test.ts`).
+ */
 const argText = (v: unknown): string =>
-  typeof v === 'string' && !/\p{Cc}/u.test(v) ? v : (JSON.stringify(v) ?? 'null');
+  typeof v === 'string' && !/[\p{Cc}\p{Cf}]/u.test(v)
+    ? v
+    : escapeFormat(JSON.stringify(v) ?? 'null');
 
 export function approvalText(input: {
   toolName: string;
@@ -31,7 +40,7 @@ export function approvalText(input: {
       ? (input.args as Record<string, unknown>)
       : { args: input.args };
   const what = input.target === undefined ? input.toolName : `${input.toolName} on ${input.target}`;
-  const head = `May I run ${clipText(what, TOOL_MAX)}? ${clipText(input.reason, REASON_MAX).replace(/\p{Cc}+/gu, ' ')}`;
+  const head = `May I run ${clipText(what, TOOL_MAX)}? ${clipText(input.reason, REASON_MAX).replace(/[\p{Cc}\p{Cf}]+/gu, ' ')}`;
   const lines = Object.entries(args).map(([k, v]) => `${k}: ${argText(v)}`);
   return [head, ...lines, `Args sha: ${input.argsSha.slice(0, 12)}`].join('\n');
 }

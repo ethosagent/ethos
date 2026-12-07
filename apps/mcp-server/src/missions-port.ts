@@ -57,12 +57,16 @@ export interface MissionsClientPortDeps {
   /** wiring's `missionStatusOf`: the one place `renderMissionStatus` is called for a surface. */
   statusOf: typeof missionStatusOf;
   /**
-   * The identity for pause, resume and undo. It is an owner id, so it could approve; `answer`
-   * therefore accepts only `skip` whatever this is (`__tests__/missions-port.test.ts`). Do not
+   * The identity for pause and skip. It is an owner id, so it could approve; `answer` therefore
+   * accepts only `skip` and `resume`/`undo` are refused whatever this is
+   * (`__tests__/missions-port.test.ts`). Do not
    * treat it as proof that the caller is the owner: a connected agent is not.
    */
   actor: MissionActor;
 }
+
+const OWNER_VERB_MESSAGE =
+  'a connected client cannot resume a mission or undo an action; use the web, the terminal or an owner card';
 
 const busy = (): { ok: false; code: string; message: string } => ({
   ok: false,
@@ -155,18 +159,14 @@ export function createMissionsClientPort(deps: MissionsClientPortDeps): Missions
         state: 'paused',
         pausedReason: { code: 'owner_paused', message: reason ?? 'paused from a connected client' },
       }),
-    resume: (id) => change(id, { state: 'active' }),
-    async undo(actionId) {
-      try {
-        const r = await deps.runtime.undoAction(actionId, deps.actor);
-        if (r === null) return busy();
-        return r.ok
-          ? { ok: true }
-          : { ok: false, code: r.code, message: r.code.replaceAll('_', ' ') };
-      } catch (err) {
-        return { ok: false, ...codeOf(err) };
-      }
-    },
+    // MSN-001, defence in depth behind tools/missions.ts and apps/acp-server/src/missions.ts.
+    // Pinned by `__tests__/missions-port.test.ts`.
+    resume: async () => ({
+      ok: false,
+      code: 'owner_surface_required',
+      message: OWNER_VERB_MESSAGE,
+    }),
+    undo: async () => ({ ok: false, code: 'owner_surface_required', message: OWNER_VERB_MESSAGE }),
     async createDraft(yaml) {
       try {
         const r = await deps.runtime.save({ yaml, actor: { id: 'system' } });

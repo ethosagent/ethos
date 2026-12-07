@@ -487,7 +487,8 @@ export class MissionActionLedger {
     return out;
   }
 
-  async undo(actionId: string, actor: MissionActor): Promise<UndoOutcome> {
+  async undo(actionId: string, actor: MissionActor, via?: { keyId: string }): Promise<UndoOutcome> {
+    const viaField = via === undefined ? {} : { via };
     // Only an owner reverts an effect (pinned by `questions-binding.test.ts`, "undo is for owners").
     if (!isOwnerActor({ id: actor })) return { ok: false, code: 'owner_required' };
     const original = this.#d.store.getAction(actionId);
@@ -530,7 +531,7 @@ export class MissionActionLedger {
       this.#settle(rec.action.id, {
         state: 'failed',
         actor,
-        result: { undoOf: original.id, ran: false, error: `guard:${second.code}` },
+        result: { undoOf: original.id, ran: false, error: `guard:${second.code}`, ...viaField },
       });
       return { ok: false, code: `guard:${second.code}` };
     }
@@ -546,8 +547,13 @@ export class MissionActionLedger {
         state: result.ok ? 'done' : 'failed',
         actor,
         result: result.ok
-          ? { undoOf: original.id, result: result.result }
-          : { undoOf: original.id, error: result.error, ...(notAttempted ? { ran: false } : {}) },
+          ? { undoOf: original.id, result: result.result, ...viaField }
+          : {
+              undoOf: original.id,
+              error: result.error,
+              ...(notAttempted ? { ran: false } : {}),
+              ...viaField,
+            },
       });
       // A refusal that ran nothing must not make the original `undo_failed`: that state is final.
       if (!notAttempted) this.#markUndone(original.id, result.ok ? 'undone' : 'undo_failed', actor);

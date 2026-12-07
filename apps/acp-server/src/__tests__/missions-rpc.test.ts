@@ -34,16 +34,26 @@ describe('ACP missions methods', () => {
     expect(out).toEqual({ result: { id: 'm9', state: 'draft', draft: true } });
   });
 
-  it('answer, pause, resume and undo call the port', async () => {
+  it('skip and pause call the port', async () => {
     const p = port();
     await handleMissionsRpc(p, 'missions/answer', { questionId: 'q1', option: 'skip' });
     await handleMissionsRpc(p, 'missions/pause', { missionId: 'm1' });
-    await handleMissionsRpc(p, 'missions/resume', { missionId: 'm1' });
-    await handleMissionsRpc(p, 'missions/undo', { actionId: 'a1' });
     expect(p.answer.mock.calls).toEqual([['q1', 'skip']]);
     expect(p.pause).toHaveBeenCalledWith('m1', undefined);
-    expect(p.resume).toHaveBeenCalledWith('m1');
-    expect(p.undo).toHaveBeenCalledWith('a1');
+  });
+
+  // MSN-001: resume and undo are owner-surface verbs.
+  it.each([
+    ['missions/resume', { missionId: 'm1' }],
+    ['missions/undo', { actionId: 'a1' }],
+  ])('%s is refused owner_surface_required and the port is not called', async (method, params) => {
+    const p = port();
+    const out = await handleMissionsRpc(p, method, params);
+    expect(out).toMatchObject({
+      error: { message: expect.stringContaining(OWNER_SURFACE_REQUIRED) },
+    });
+    expect(p.resume).not.toHaveBeenCalled();
+    expect(p.undo).not.toHaveBeenCalled();
   });
 
   it.each([0, 1, 7])(

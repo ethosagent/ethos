@@ -1,7 +1,42 @@
+import type { Constitution, MissionCharter } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
+import { checkCharterAgainstConstitution } from '../charter';
 import { acceptanceWith, makeService, OWNER } from './fixtures';
 
 const yolo = acceptanceWith(() => {});
+
+// Audit appendix A: the allowYolo gate is level-independent. `maxAvailableLevel` is the test seam
+// that lets L2-L4 charters through the level cap; MAX_AVAILABLE_LEVEL itself is unchanged.
+describe.each([0, 1, 2, 3, 4] as const)('charter yolo gate at level %i', (level) => {
+  const charter = {
+    id: 'm1',
+    title: 'T',
+    personality: 'engineer',
+    outcome: 'an outcome',
+    level,
+    mode: 'yolo',
+    versions: [{ id: 'v0', done_when: 'works' }],
+    grant: {},
+    stop: { ends_on: '2027-03-01' },
+  } satisfies MissionCharter;
+  const on: Constitution = { missions: { enabled: true, allowYolo: true, maxLevel: 4 } };
+  const off: Constitution = { missions: { enabled: true, allowYolo: false, maxLevel: 4 } };
+  const env = { maxAvailableLevel: 4 };
+
+  // Other constitution checks (a sandbox for L1+) are not under test here: only these two codes.
+  const codes = (c: MissionCharter, k: Constitution) =>
+    checkCharterAgainstConstitution(c, k, env).map((i) => i.code);
+
+  it('allowYolo on: a yolo charter is not refused for yolo or level', () => {
+    expect(codes(charter, on)).not.toContain('yolo_not_allowed');
+    expect(codes(charter, on)).not.toContain('level_not_available');
+  });
+
+  it('allowYolo off: a yolo charter is refused yolo_not_allowed; a standard one is not', () => {
+    expect(codes(charter, off)).toContain('yolo_not_allowed');
+    expect(codes({ ...charter, mode: 'standard' }, off)).not.toContain('yolo_not_allowed');
+  });
+});
 
 describe('charter yolo gate', () => {
   it('save is refused without allowYolo', async () => {

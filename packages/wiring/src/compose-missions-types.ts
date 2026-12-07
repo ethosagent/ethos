@@ -248,6 +248,7 @@ export interface MissionsRuntime {
   undoAction(
     actionId: string,
     actor: MissionActor,
+    via?: { keyId: string },
   ): Promise<{ ok: true; action: UndoneAction } | { ok: false; code: string } | null>;
   /**
    * The owner lifts the circuit breaker's pause on one action class under the write lock; `null`

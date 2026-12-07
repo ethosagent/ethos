@@ -1,5 +1,6 @@
 import { ORPCError } from '@orpc/server';
 import { os } from './context';
+import { viaOf } from './missions-via';
 
 // Missions namespace (plan missions Task 1.9, 5.5). Owner cookie + CSRF, except nine methods a key
 // with `missions:read` / `missions:write` may call (SCOPE_MAP.missions in middleware/dual-auth.ts,
@@ -63,11 +64,11 @@ export const missionsRouter = {
   }),
   pause: os.missions.pause.handler(({ input, context }) => {
     requireOwnerOrScopedKey(context);
-    return context.missions.pause(input.id, input.reason);
+    return context.missions.pause(input.id, input.reason, viaOf(context));
   }),
   resume: os.missions.resume.handler(({ input, context }) => {
     requireOwnerOrScopedKey(context);
-    return context.missions.resume(input.id);
+    return context.missions.resume(input.id, viaOf(context));
   }),
   stop: os.missions.stop.handler(({ input, context }) => {
     requireAdminSession(context);
@@ -95,14 +96,11 @@ export const missionsRouter = {
   }),
   answerQuestion: os.missions.answerQuestion.handler(({ input, context }) => {
     requireOwnerOrScopedKey(context);
-    const c = context as { _authMethod?: unknown; _apiKeyId?: unknown };
-    const via =
-      c._authMethod === 'bearer' ? { keyId: String(c._apiKeyId ?? 'unknown') } : undefined;
-    return context.missions.answerQuestion(input, via);
+    return context.missions.answerQuestion(input, viaOf(context));
   }),
   undo: os.missions.undo.handler(({ input, context }) => {
     requireOwnerOrScopedKey(context);
-    return context.missions.undo(input.actionId);
+    return context.missions.undo(input.actionId, viaOf(context));
   }),
   promote: os.missions.promote.handler(({ input, context }) => {
     requireAdminSession(context);

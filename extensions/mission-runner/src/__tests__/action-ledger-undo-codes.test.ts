@@ -32,6 +32,18 @@ describe('MissionActionLedger.undo codes', () => {
     expect(calls).toBe(1);
   });
 
+  it('a bearer key id passed as via is recorded in the undo row (MSN-001)', async () => {
+    const { ledger } = ledgerSetup({
+      guard: guardOk,
+      undoPorts: { pr_open: async () => ({ ok: true }) },
+    });
+    const r = await ledger.run(input({ idempotencyKey: 'v', target: 'o/r#2' }), async () => ({}));
+    if (r.status !== 'ran') throw new Error('expected ran');
+    const out = await ledger.undo(r.action.id, 'web:admin', { keyId: 'key-7' });
+    if (!out.ok) throw new Error('expected ok');
+    expect(JSON.parse(out.undo.resultJson ?? '{}')).toMatchObject({ via: { keyId: 'key-7' } });
+  });
+
   it('an irreversible action is not_reversible', async () => {
     const { ledger } = ledgerSetup({ guard: guardOk });
     const r = await ledger.run(

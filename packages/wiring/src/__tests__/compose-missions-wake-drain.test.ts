@@ -138,6 +138,40 @@ describe('wake drain: settling the turn', () => {
     expect(hold?.spentUsd).toBeCloseTo(0.4, 9);
   });
 
+  // MSN-005: a provider that reports no usage must not make a woken turn free.
+  it('settles a turn that reported no usage at the reserved amount and writes usage_unreported', async () => {
+    const r = rig({
+      script: () =>
+        (async function* () {
+          yield { type: 'done' };
+        })(),
+    });
+    await r.queue.enqueue(eventWake());
+    await r.tick();
+    expect(r.store.getReservation('wake:w1')).toMatchObject({ state: 'spent', spentUsd: 1 });
+    const codes = r.store
+      .listEvents('m1')
+      .map((e) => (JSON.parse(e.payloadJson) as { code?: string }).code);
+    expect(codes).toContain('usage_unreported');
+  });
+
+  it('a turn that reported usage writes no usage_unreported note', async () => {
+    const r = rig({
+      script: () =>
+        (async function* () {
+          yield { type: 'usage', estimatedCostUsd: 0.1 };
+          yield { type: 'done' };
+        })(),
+    });
+    await r.queue.enqueue(eventWake());
+    await r.tick();
+    expect(r.store.getReservation('wake:w1')).toMatchObject({ state: 'spent', spentUsd: 0.1 });
+    const codes = r.store
+      .listEvents('m1')
+      .map((e) => (JSON.parse(e.payloadJson) as { code?: string }).code);
+    expect(codes).not.toContain('usage_unreported');
+  });
+
   it('settles a throwing turn at the reserved amount, never releases it', async () => {
     const r = rig({
       script: () => {

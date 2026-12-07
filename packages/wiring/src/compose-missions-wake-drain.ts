@@ -50,8 +50,8 @@ import type { Mission, MissionStoreNoUpdate } from '@ethosagent/types';
  * Limitations: the breaker check is mission-wide (any paused class holds every wake, because a woken
  * turn has no single action class); a turn that fails after `fired` is warned about, never retried;
  * a settle that finds the write lock busy for the whole wait leaves the hold to expire (warned,
- * `createWakeSettler`); the cost is the sum of the turn's `usage` events, so a turn that reports no
- * usage settles at 0 unless it failed.
+ * `createWakeSettler`); the cost is the sum of the turn's `usage` events, and a turn that reports no
+ * usage settles at the reserved amount with a `usage_unreported` note (MSN-005).
  */
 export const MAX_WAKES_PER_MISSION_PER_TICK = 1;
 
@@ -241,6 +241,7 @@ export function createWakeDrain(d: WakeDrainDeps): {
     const abortSignal = AbortSignal.any([timeout, d.signal]);
     let spentUsd = 0;
     let failed = false;
+    let sawUsage = false;
     /** Never rejects: a turn that fails after the timeout already settled is only warned about. */
     const drainTurn = async (): Promise<void> => {
       try {
@@ -254,6 +255,7 @@ export function createWakeDrain(d: WakeDrainDeps): {
         // Drain to exhaustion (.claude/rules/agent-loop.md): `done` is not the end of the turn.
         for await (const e of events) {
           if (e.type === 'usage' && Number.isFinite(e.estimatedCostUsd)) {
+            sawUsage = true;
             spentUsd += Math.max(0, e.estimatedCostUsd ?? 0);
           }
           if (e.type === 'error') {
@@ -295,7 +297,22 @@ export function createWakeDrain(d: WakeDrainDeps): {
     }
     // A failed, aborted or throwing turn may have spent anything up to the hold: never release it.
     const settledUsd = spentUsd;
-    await settle({ ...base, spentUsd: settledUsd, atLeastReserved: failed || abortSignal.aborted });
+    // MSN-005: a turn that reported no `usage` is not free: settle at the reserve and say so
+    // (pinned by `compose-missions-wake-drain.test.ts`, "reported no usage").
+    const unreported = !sawUsage && !failed && !abortSignal.aborted;
+    await settle({
+      ...base,
+      spentUsd: settledUsd,
+      atLeastReserved: failed || abortSignal.aborted || !sawUsage,
+      ...(unreported
+        ? {
+            note: {
+              code: 'usage_unreported',
+              title: `wake ${c.wakeupId}: the turn reported no usage, settled at the reserved amount`,
+            },
+          }
+        : {}),
+    });
     if (!abandoned) return;
     d.warn(
       `mission ${c.mission.id}: wake ${c.wakeupId} turn did not end after the abort; abandoned`,

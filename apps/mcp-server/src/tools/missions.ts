@@ -11,12 +11,18 @@ import type { MissionsClientPort } from '../missions-port';
 //   is refused with `owner_surface_required` before the port (a prompt-injected agent could
 //   otherwise pick "Allow once"). Pinned by `__tests__/missions-tools.test.ts` ("a numeric option
 //   ... is refused"); the port refuses it too (`__tests__/missions-port.test.ts`).
+// - "A connected agent can never resume a mission or undo an action": `mission_resume` and
+//   `mission_undo` are refused with `owner_surface_required` before the port (MSN-001). Pinned by
+//   `__tests__/missions-tools.test.ts`; the port refuses them too (`__tests__/missions-port.test.ts`).
 // - "Status text is `renderMissionStatus`'s": rows come from `MissionsClientPort`, whose host binds
 //   `missionStatusOf` (see ../missions-port.ts).
 
 export const OWNER_SURFACE_REQUIRED = 'owner_surface_required';
 const MCP_ANSWER_REFUSAL =
   'a connected client can only skip a question; pick an option on the web, in the terminal or on an owner card';
+
+const MCP_OWNER_VERB_REFUSAL =
+  'resuming a mission and undoing an action are made on the web, in the terminal or on an owner card, not from a connected client';
 
 const MISSION_ID = { type: 'string', description: 'The mission id' };
 
@@ -57,7 +63,8 @@ export const missionToolDefs = [
   },
   {
     name: 'mission_resume',
-    description: 'Resume a paused mission.',
+    description:
+      'Refused with owner_surface_required: a mission is resumed by the owner on the web, in the terminal or on a card.',
     inputSchema: {
       type: 'object' as const,
       properties: { mission_id: MISSION_ID },
@@ -66,7 +73,8 @@ export const missionToolDefs = [
   },
   {
     name: 'mission_undo',
-    description: 'Undo one action the mission took.',
+    description:
+      'Refused with owner_surface_required: an action is undone by the owner on the web, in the terminal or on a card.',
     inputSchema: {
       type: 'object' as const,
       properties: { action_id: { type: 'string' } },
@@ -156,21 +164,16 @@ export async function callMissionTool(
       const r = await port.answer(questionId, option);
       return r.ok ? ok({ kind: r.kind }) : fail(r.code, r.message);
     }
-    case 'mission_pause':
-    case 'mission_resume': {
+    case 'mission_pause': {
       if (missionId === undefined) return fail('input_invalid', 'mission_id is required');
-      const r =
-        name === 'mission_pause'
-          ? await port.pause(missionId, str(args.reason))
-          : await port.resume(missionId);
+      const r = await port.pause(missionId, str(args.reason));
       return r.ok ? ok({ id: missionId, state: r.state }) : fail(r.code, r.message);
     }
-    case 'mission_undo': {
-      const actionId = str(args.action_id);
-      if (actionId === undefined) return fail('input_invalid', 'action_id is required');
-      const r = await port.undo(actionId);
-      return r.ok ? ok({ undone: actionId }) : fail(r.code, r.message);
-    }
+    // MSN-001: resume releases the owner's brake and undo reverts an effect; a connected agent is
+    // not the owner. Pinned by `__tests__/missions-tools.test.ts` ("is refused owner_surface_required").
+    case 'mission_resume':
+    case 'mission_undo':
+      return fail(OWNER_SURFACE_REQUIRED, MCP_OWNER_VERB_REFUSAL);
     case 'mission_create': {
       const yaml = str(args.charter_yaml);
       if (yaml === undefined || yaml.length > 20_000) {

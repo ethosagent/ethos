@@ -1,3 +1,4 @@
+import { runIsTainted } from '@ethosagent/core';
 import type {
   BeforeToolCallPayload,
   BeforeToolCallResult,
@@ -240,6 +241,8 @@ export interface DecideMissionCallDeps {
    * Pinned by `circuit-breaker.test.ts`.
    */
   paused?: (missionId: string, cls: MissionGateClass) => boolean;
+  /** Has this run read untrusted content? Default: `runIsTainted` (the live taint of the tool call). */
+  tainted?: () => boolean;
 }
 
 /**
@@ -283,6 +286,17 @@ export async function decideMissionCall(
   const covered = grantCovers(charter.grant, mission.level, effect);
   const meta = { class: effect.class, target: effect.target };
   if (!covered.ok) return refuse(covered.code, meta);
+  // MSN-003 (plan D12): a run that read untrusted content takes no irreversible action, in any
+  // mode. A paid `service_create` is judged as a `payment` (see `grantCovers`). Same refusal as
+  // `refuseIfTainted` (extensions/tools-missions/src/taint.ts), which the tools call themselves:
+  // the before_tool_call hook runs outside the batch's taint scope, so the tool is the enforcer there.
+  const judged =
+    effect.class === 'service_create' && effect.usd !== undefined && effect.usd !== 0
+      ? 'payment'
+      : effect.class;
+  if (irreversibleClassOf(judged) !== null && (deps.tainted ?? runIsTainted)()) {
+    return refuse('tainted_context', meta);
+  }
   if (deps.paused?.(missionId, effect.class) === true) {
     return refuse('class_paused_by_breaker', meta);
   }

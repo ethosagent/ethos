@@ -47,6 +47,23 @@ const req = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+describe('WakeQueue.enqueue dedupe (MSN-006)', () => {
+  it('a replayed event ref answers the first wake without reading the mission events', async () => {
+    const s = setup({});
+    const first = await s.queue.enqueue(req());
+    let scans = 0;
+    const real = s.store.listEvents.bind(s.store);
+    s.store.listEvents = (...a: Parameters<typeof real>) => {
+      scans++;
+      return real(...a);
+    };
+    const again = await s.queue.enqueue(req());
+    expect(again).toEqual({ ok: true, wakeupId: 'w1', duplicate: true });
+    expect(first).toEqual({ ok: true, wakeupId: 'w1', duplicate: false });
+    expect(scans).toBe(0);
+  });
+});
+
 describe('WakeQueue.enqueue', () => {
   it('records a pending wake with its reason and event_ref', async () => {
     const { queue, wakeEvents } = setup({});

@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { InboundMessage, MissionWakePort, PlatformAdapter } from '@ethosagent/types';
 import { z } from 'zod';
+import { BodyTooLargeError, MISSION_BODY_MAX_BYTES, readBody } from './webhook-body';
 import { DEFAULT_HMAC_HEADER, hmacValid } from './webhook-hmac';
 import {
   DEFAULT_EVENT_FIELD,
@@ -298,17 +299,6 @@ function safeHookId(id: string): string {
   return id.replace(/[^\w.:-]/g, '?').slice(0, 64);
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let data = '';
-    req.on('data', (chunk) => {
-      data += chunk;
-    });
-    req.on('end', () => resolve(data));
-    req.on('error', reject);
-  });
-}
-
 /** Constant-time bearer check. Guards length first — `timingSafeEqual` throws
  *  on mismatched buffer lengths. */
 function authorized(header: string | undefined, secret: string): boolean {
@@ -517,9 +507,10 @@ export function createWebhookServer(
 
     let rawBody: string;
     try {
-      rawBody = await readBody(req);
-    } catch {
-      sendJson(res, 400, { error: 'invalid JSON body' });
+      rawBody = await readBody(req, hook.mission ? MISSION_BODY_MAX_BYTES : undefined);
+    } catch (err) {
+      if (err instanceof BodyTooLargeError) sendJson(res, 413, { error: 'body too large' });
+      else sendJson(res, 400, { error: 'invalid JSON body' });
       return;
     }
 

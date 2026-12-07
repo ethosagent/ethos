@@ -37,16 +37,25 @@ describe('MCP mission tools', () => {
     expect(port.resume).not.toHaveBeenCalled();
   });
 
-  it('answer, pause, resume and undo call the port', async () => {
+  it('skip and pause call the port', async () => {
     const port = fakePort();
     await callMissionTool(port, 'mission_answer', { question_id: 'q2', option: 'skip' });
     await callMissionTool(port, 'mission_pause', { mission_id: 'm1' });
-    await callMissionTool(port, 'mission_resume', { mission_id: 'm1' });
-    await callMissionTool(port, 'mission_undo', { action_id: 'a1' });
     expect(port.answer.mock.calls).toEqual([['q2', 'skip']]);
     expect(port.pause).toHaveBeenCalledWith('m1', undefined);
-    expect(port.resume).toHaveBeenCalledWith('m1');
-    expect(port.undo).toHaveBeenCalledWith('a1');
+  });
+
+  // MSN-001: resume of an owner_paused mission and undo are owner-surface verbs.
+  it.each([
+    ['mission_resume', { mission_id: 'm1' }],
+    ['mission_undo', { action_id: 'a1' }],
+  ])('%s is refused owner_surface_required and the port is not called', async (name, args) => {
+    const port = fakePort();
+    const out = await callMissionTool(port, name, args);
+    expect(out.isError).toBe(true);
+    expect(out.content[0]?.text.startsWith(`${OWNER_SURFACE_REQUIRED}:`)).toBe(true);
+    expect(port.resume).not.toHaveBeenCalled();
+    expect(port.undo).not.toHaveBeenCalled();
   });
 
   it.each([0, 1, '0', '1', '12'])(
@@ -80,10 +89,10 @@ describe('MCP mission tools', () => {
 
   it('a port refusal is an error result with its code', async () => {
     const port = fakePort();
-    port.undo.mockResolvedValue({ ok: false, code: 'already_undone', message: 'already undone' });
-    const out = await callMissionTool(port, 'mission_undo', { action_id: 'a1' });
+    port.pause.mockResolvedValue({ ok: false, code: 'bad_state', message: 'bad state' });
+    const out = await callMissionTool(port, 'mission_pause', { mission_id: 'm1' });
     expect(out.isError).toBe(true);
-    expect(out.content[0]?.text).toBe('already_undone: already undone');
+    expect(out.content[0]?.text).toBe('bad_state: bad state');
   });
 
   it('no tool can widen: no def other than mission_widen mentions it, and it takes no confirm', () => {

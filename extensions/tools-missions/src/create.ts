@@ -8,6 +8,7 @@ import type {
 import type { MissionCallRef } from './git';
 import { type GitHubTokenPort, github, type PrNetSeams, parseRepo, str, tokenOrNull } from './pr';
 import { asRecord, inputInvalid, missionActor } from './shared';
+import { refuseIfTainted } from './taint';
 
 /**
  * `repo_create` and `service_create`: the level-4 creates (plan Task 5.2, D7).
@@ -346,6 +347,12 @@ export function createServiceCreateTool(
         return inputInvalid('usd must be a number, zero or more', 'usd');
       }
       const usd = args.usd;
+      // MSN-003 (plan D12): a paid service is an irreversible `payment` (`grantCovers`), so a run that
+      // read untrusted content cannot buy one. Pinned by `__tests__/mission-taint.test.ts`.
+      if (usd > 0) {
+        const tainted = refuseIfTainted();
+        if (tainted !== null) return tainted;
+      }
       const mission = await deps.resolveMission(ctx);
       if (mission === null) return noMission();
       if (!(await deps.services.available().catch(() => false))) {

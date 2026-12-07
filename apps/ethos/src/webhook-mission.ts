@@ -24,8 +24,10 @@ import type { WebhookConfig } from './webhook-server';
  * | write lock busy, or the queue threw          | 503    | missions_busy          | no       |
  * | accepted (a replayed signed body too)        | 202    | `queued: true`         | once     |
  *
- * Limits: the body size is not capped here (`readBody` has no cap for any hook; a proxy must);
- * the per-hook `rateLimit` is the server's existing one and runs before this branch.
+ * Limits: a mission hook body over 1 MiB is answered 413 before the signature check (`readBody`,
+ * webhook-body.ts, pinned by `webhook-mission-route.test.ts`, "a body over 1 MiB is 413"); other
+ * hooks are not capped here, so a proxy must. The per-hook `rateLimit` is the server's existing one
+ * and runs before this branch.
  */
 export interface MissionRoute {
   status: number;

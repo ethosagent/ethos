@@ -6,8 +6,9 @@ import { z } from 'zod';
 // line such as "Spec sha:" or "Check: none needed". Enforced by `Text` (model answers) and `oneLine`
 // (text from other sources); pinned by `version-review-fixes.test.ts`, `drift.test.ts` and
 // `feature-discovery-review.test.ts`.
-const NO_CONTROL = /^[^\p{Cc}\p{Zl}\p{Zp}]*$/u;
-const CONTROL_RUN = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
+// `\p{Cf}` (bidi overrides, zero-width) is covered too (MSN-004, `format-chars.test.ts`).
+const NO_CONTROL = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u;
+const CONTROL_RUN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
 
 /** A non-empty single-line string of at most `max` characters. */
 export const Text = (max: number) => z.string().min(1).max(max).regex(NO_CONTROL);

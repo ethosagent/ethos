@@ -22,8 +22,8 @@ export const KEY_MAX = 64;
 /** An approval is usable for this long after the owner gave it. Enforcer: `takeApproval`. */
 export const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
 
-/** Text as a card draws it: control characters (newlines) become one space. */
-export const flat = (s: string): string => s.replace(/\p{Cc}+/gu, ' ').trim();
+/** Text as a card draws it: control and format characters (newlines, bidi overrides) become one space. */
+export const flat = (s: string): string => s.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').trim();
 
 export interface Parsed {
   text: string;

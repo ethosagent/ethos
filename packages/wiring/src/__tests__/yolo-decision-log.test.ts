@@ -92,6 +92,31 @@ describe('MissionAutoDecider (YOLO)', () => {
   });
 });
 
+// Audit appendix A: YOLO is level-independent (`yoloActive` takes no level). At L0 the grant gate
+// refuses everything (`above_level`), still logged as mission:auto; at L1+ an in-grant call is
+// allowed with no question. With allowYolo off the same mission behaves as standard.
+describe.each([0, 1, 2, 3, 4] as const)('MissionAutoDecider at level %i', (level) => {
+  it('allowYolo on: decides without asking and logs mission:auto', async () => {
+    const { decider, appended } = setup({ level, allowYolo: true });
+    const r = await decider.answer(call('sandbox_tool'), 'r');
+    expect(r).toEqual(
+      level === 0 ? { verdict: 'refuse', why: 'above_level' } : { verdict: 'allow' },
+    );
+    expect(appended.map((a) => a.actor)).toEqual(['mission:auto']);
+    const out = await decider.answer(call('pr_open', OUT_OF_GRANT), 'r');
+    expect(out.verdict).toBe('refuse');
+  });
+
+  it('allowYolo off: behaves as standard, no mission:auto row', async () => {
+    const { decider, appended } = setup({ level, allowYolo: false });
+    const r = await decider.answer(call('sandbox_tool'), 'r');
+    expect(r).toEqual(
+      level === 0 ? { verdict: 'refuse', why: 'above_level' } : { verdict: 'pass' },
+    );
+    expect(appended.some((a) => a.actor === 'mission:auto')).toBe(false);
+  });
+});
+
 describe('MissionAutoDecider (standard mode, or yolo not allowed)', () => {
   it('standard mode never auto-allows: an unclassed call passes and nothing is logged as mission:auto', async () => {
     const { decider, appended } = setup({ mode: 'standard' });

@@ -52,6 +52,27 @@ describe('mission event point lookups', () => {
     expect(plan.map((p) => p.detail).join(' ')).toMatch(/USING (COVERING )?INDEX/);
   });
 
+  // MSN-006: the wake queue dedupes on an event ref without scanning the mission's events.
+  it('findEventByRef returns the first event of that mission, kind and ref, or null', () => {
+    const store = open();
+    store.appendEvent(ev('e1', 'm1', 'would_build', 'i1'));
+    store.appendEvent(ev('e2', 'm1', 'would_build', 'i1'));
+    expect(store.findEventByRef('m1', 'would_build', 'i1')?.id).toBe('e1');
+    expect(store.findEventByRef('m1', 'would_ship', 'i1')).toBeNull();
+    expect(store.findEventByRef('m1', 'would_build', 'i2')).toBeNull();
+    expect(store.findEventByRef('m2', 'would_build', 'i1')).toBeNull();
+  });
+
+  it('findEventByRef is served by the (mission_id, kind, ref_id) index', () => {
+    const store = open();
+    const plan = rawDb(store)
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT id FROM mission_events WHERE mission_id = ? AND kind = ? AND ref_id = ? ORDER BY rowid LIMIT 1',
+      )
+      .all('m1', 'would_build', 'i1') as Array<{ detail: string }>;
+    expect(plan.map((p) => p.detail).join(' ')).toMatch(/idx_mission_events_ref/);
+  });
+
   it('stores the new event kinds', () => {
     const store = open();
     store.appendEvent(ev('e1', 'm1', 'would_ship', 'i1'));

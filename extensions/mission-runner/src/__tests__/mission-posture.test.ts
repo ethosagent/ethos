@@ -10,6 +10,7 @@ import {
   createMissionPosture,
   type MissionPosturePorts,
 } from '../act/posture';
+import { STATIC_TOOL_META } from '../act/tool-meta';
 import { MissionRunner } from '../runner';
 import { charterDoc, OPEN_CONSTITUTION, yamlOf } from './fixtures';
 import { runnerSetup } from './runner-fixtures';
@@ -189,5 +190,20 @@ describe('MissionRunner.tick with a level 1 mission', () => {
   it('level 0 needs no posture port', async () => {
     const { s } = await ticked(undefined, yamlOf(charterDoc({ id: 'm1', level: 0 })));
     expect(s.store.getMission('m1')?.state).toBe('active');
+  });
+});
+
+// MSN-002: the posture cannot read a box's egress (no port reports it before a box is open), so a
+// mission never reads the owner's private memory or sessions: injected text could not then be
+// leaked through a box with open egress. Enforcer: STATIC_TOOL_META (act/tool-meta.ts).
+describe('private reads are refused for missions (MSN-002)', () => {
+  it.each([
+    'memory_read',
+    'team_memory_read',
+    'team_memory_search',
+    'session_search',
+    'session_list_by_date',
+  ])('%s is refused private_read', (name) => {
+    expect(STATIC_TOOL_META[name]).toEqual({ effect: 'refuse', code: 'private_read' });
   });
 });

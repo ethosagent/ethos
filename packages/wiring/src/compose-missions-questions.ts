@@ -219,13 +219,14 @@ export function questionMethods(d: QuestionMethodsDeps) {
     undoAction: (
       actionId: string,
       actor: MissionActor,
+      via?: { keyId: string },
     ): Promise<{ ok: true; action: UndoneAction } | { ok: false; code: string } | null> =>
       d.guarded(async () => {
         await live();
         // Enforcer of "only an owner undoes": here and in `MissionActionLedger.undo`.
         if (!isOwnerActor({ id: actor })) return { ok: false, code: 'owner_required' } as const;
         const done = await d.locked(async () => {
-          const r = await d.build().act.ledger.undo(actionId, actor);
+          const r = await d.build().act.ledger.undo(actionId, actor, via);
           return r.ok
             ? ({
                 ok: true,

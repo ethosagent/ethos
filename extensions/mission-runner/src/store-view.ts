@@ -42,6 +42,7 @@ export function createMissionStoreView(store: MissionStore): MissionStoreNoUpdat
     listEvents: (m, o) => store.listEvents(m, o),
     getEvent: (id) => store.getEvent(id),
     hasEvent: (m, k, r) => store.hasEvent(m, k, r),
+    findEventByRef: (m, k, r) => store.findEventByRef(m, k, r),
     lineage: (id) => store.lineage(id),
     insertWakeup: (i) => store.insertWakeup(i),
     listWakeups: (m, s) => store.listWakeups(m, s),

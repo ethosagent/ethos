@@ -173,6 +173,7 @@ describe('git ci_failed from the bare repo post-receive hook', () => {
         store: {
           getMission: () => ({ id: 'm1', state: 'active' }) as never,
           listEvents: () => [],
+          findEventByRef: () => null,
           getReservation: () => null,
         },
         audit: { append: () => ({}) as never },

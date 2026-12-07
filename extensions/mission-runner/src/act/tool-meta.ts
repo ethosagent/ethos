@@ -108,6 +108,9 @@ const refused = (code: string, names: string): Record<string, MissionToolEffect>
  * `none` means sandbox-local or read-only. `refuse` means an effect on the outside world or on
  * Ethos's own state that a mission must reach through a mission tool (or never): outbound messages,
  * browser interaction, spend, scheduling, delegation, self-modification, shared state.
+ * Limitation: box egress is not checked (`assertMissionPosture` has no port that reports it before
+ * a box is open), so a box with open egress can still send out what the mission read from the repo.
+ * `private_read` keeps the owner's memory and sessions out of that reach.
  * Limitation: MCP tools (`mcp__*`) are named by the operator's servers, appear in no table, and are
  * therefore refused.
  * Limitation: `write_file`, `patch_file`, `process_stop`, `render_pdf` and `world_export` are `none`
@@ -127,8 +130,7 @@ export const STATIC_TOOL_META: MissionToolMetaTable = table({
   ...none(`
     read_file write_file patch_file search_files run_code
     todo_add todo_clear todo_list todo_set todo_update
-    memory_read team_memory_read team_memory_search
-    session_list_by_date session_search skill_view skill_read get_skill skills_list
+    skill_view skill_read get_skill skills_list
     list_available_models list_available_skills list_available_tools list_personalities
     list_team list_team_patterns get_error_log get_observability get_session_events
     diagnose sandbox_inspect emit_card
@@ -149,6 +151,12 @@ export const STATIC_TOOL_META: MissionToolMetaTable = table({
   run_tests: shellTool('command', true),
   lint: shellTool('command', true),
   ...refused('owner_ask', 'clarify decide'),
+  // MSN-002: the posture cannot show the box has no egress, so a mission never reads the owner's
+  // private memory or session history (injected text could not then be leaked through the box).
+  ...refused(
+    'private_read',
+    'memory_read team_memory_read team_memory_search session_list_by_date session_search',
+  ),
   ...refused(
     'network_tool',
     `

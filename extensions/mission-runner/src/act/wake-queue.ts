@@ -63,7 +63,10 @@ export interface SelfScheduleLimits {
 }
 
 export interface WakeQueueDeps {
-  store: Pick<MissionStoreNoUpdate, 'getMission' | 'listEvents' | 'getReservation'>;
+  store: Pick<
+    MissionStoreNoUpdate,
+    'getMission' | 'listEvents' | 'getReservation' | 'findEventByRef'
+  >;
   audit: Pick<MissionAudit, 'append'>;
   budget: Pick<MissionBudget, 'reserve' | 'release'>;
   /** The charter's trigger list now; null when the mission has no readable charter. */
@@ -128,6 +131,13 @@ const WakeEventSchema = z.object({
   refusal: z.string().optional(),
 });
 type WakeEvent = z.infer<typeof WakeEventSchema>;
+
+/** The `mission_events.ref_id` a pending wake is looked up by: its source and event ref. */
+const dedupeRef = (source: string, eventRef: string): string => `${source}:${eventRef}`;
+
+/** The event ref columns of a wake's first (`pending`) event; none without an event ref. */
+const refOf = (w: WakeEvent): { refStore?: 'missions'; refId?: string } =>
+  w.eventRef === null ? {} : { refStore: 'missions', refId: dedupeRef(w.source, w.eventRef) };
 
 /**
  * What `mission_reservations` raises when the hold id exists: the `mission_reservations_no_replace`
@@ -222,10 +232,15 @@ export class WakeQueue implements MissionWakePort {
     }
     const eventRef = 'eventRef' in req ? (req.eventRef ?? null) : null;
     if (eventRef !== null) {
-      const seen = this.#wakes(req.missionId).find(
-        (x) => x.w.eventRef === eventRef && x.w.source === req.source,
+      // MSN-006: one indexed lookup by the wake's ref (`dedupeRef`), not a scan of every event.
+      // Pinned by `mission-wakeups.test.ts`, "a replayed event ref answers the first wake ...".
+      const seen = this.#d.store.findEventByRef(
+        req.missionId,
+        'wakeup',
+        dedupeRef(req.source, eventRef),
       );
-      if (seen) return { ok: true, wakeupId: seen.w.wakeupId, duplicate: true };
+      const w = seen === null ? null : WakeEventSchema.safeParse(JSON.parse(seen.payloadJson));
+      if (w?.success) return { ok: true, wakeupId: w.data.wakeupId, duplicate: true };
     }
     if (req.source === 'event') {
       const waiting = (await this.pending(req.missionId, { includeNotDue: true })).filter(
@@ -243,7 +258,13 @@ export class WakeQueue implements MissionWakePort {
       ...('at' in req && req.at !== undefined ? { notBefore: req.at } : {}),
     };
     if (req.source === 'self') return this.#enqueueSelf(req, w, actor);
-    this.#d.audit.append({ missionId: req.missionId, kind: 'wakeup', actor, payload: w });
+    this.#d.audit.append({
+      missionId: req.missionId,
+      kind: 'wakeup',
+      actor,
+      payload: w,
+      ...refOf(w),
+    });
     return { ok: true, wakeupId, duplicate: false };
   }
 
@@ -283,7 +304,13 @@ export class WakeQueue implements MissionWakePort {
     });
     if (!reserved.ok) return { ok: false, code: 'budget_refused' };
     try {
-      this.#d.audit.append({ missionId: req.missionId, kind: 'wakeup', actor, payload: w });
+      this.#d.audit.append({
+        missionId: req.missionId,
+        kind: 'wakeup',
+        actor,
+        payload: w,
+        ...refOf(w),
+      });
     } catch (err) {
       this.#d.budget.release(holdId, actor);
       throw err;

@@ -9,6 +9,9 @@
 // - "A connected agent can never approve": `missions/answer` accepts only `skip` (also in team mode,
 //   `serve-acp`, which shares this handler); an option number is refused with `owner_surface_required`
 //   before the port. Pinned by `__tests__/missions-rpc.test.ts` ("a numeric option ... is refused").
+// - "A connected agent can never resume a mission or undo an action": `missions/resume` and
+//   `missions/undo` are refused with `owner_surface_required` before the port (MSN-001). Pinned by
+//   `__tests__/missions-rpc.test.ts`.
 // - "Status text is `renderMissionStatus`'s": rows come from the port, which the host builds with
 //   `createMissionsClientPort` (apps/mcp-server/src/missions-port.ts, which takes wiring's
 //   `missionStatusOf`). This package never composes a status sentence.
@@ -98,19 +101,19 @@ export async function handleMissionsRpc(
       const r = await port.answer(questionId, 'skip');
       return r.ok ? { result: { kind: r.kind } } : refused(r);
     }
-    case 'missions/pause':
-    case 'missions/resume': {
+    case 'missions/pause': {
       if (id === undefined) return invalid('missionId is required');
-      const r =
-        method === 'missions/pause' ? await port.pause(id, str(p.reason)) : await port.resume(id);
+      const r = await port.pause(id, str(p.reason));
       return r.ok ? { result: { id, state: r.state } } : refused(r);
     }
-    case 'missions/undo': {
-      const actionId = str(p.actionId);
-      if (actionId === undefined) return invalid('actionId is required');
-      const r = await port.undo(actionId);
-      return r.ok ? { result: { undone: actionId } } : refused(r);
-    }
+    // MSN-001: resume and undo are owner-surface verbs. Pinned by `__tests__/missions-rpc.test.ts`.
+    case 'missions/resume':
+    case 'missions/undo':
+      return refused({
+        code: OWNER_SURFACE_REQUIRED,
+        message:
+          'resuming a mission and undoing an action are made on the web, in the terminal or on an owner card',
+      });
     case 'missions/create': {
       const yaml = str(p.charterYaml);
       if (yaml === undefined || yaml.length > 20_000) {

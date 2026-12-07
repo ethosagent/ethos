@@ -669,6 +669,8 @@ export interface MissionStore {
   getEvent(id: string): MissionEvent | null;
   /** True when the mission has an event of this kind that refs `refId` (indexed; never reads payloads). */
   hasEvent(missionId: string, kind: MissionEventKind, refId: string): boolean;
+  /** The first (oldest) event of this kind that refs `refId`, or null (indexed; never reads payloads). */
+  findEventByRef(missionId: string, kind: MissionEventKind, refId: string): MissionEvent | null;
   /** The event, then its descendants through `parent_id`, oldest first. Terminates on a parent cycle. */
   lineage(eventId: string): MissionEvent[];
 
