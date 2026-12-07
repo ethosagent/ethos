@@ -542,9 +542,10 @@ const CLOCK_SKEW_MS = 5_000;
  * The url of an OPEN pull request that is PROVABLY the revert PR a POST of ours created and lost the
  * answer to (review 2 M1), or `null` (also when GitHub cannot be read or the first 100 open PRs hold
  * none). A candidate looks like a revert of PR `number` (`revert-<number>-...` head branch, or the
- * title GitHub gives a revert) AND its head repo is `repo` (not a fork), its author is the token's own
+ * title GitHub gives a revert, BOTH required) AND its head repo is `repo` (not a fork), its author is the token's own
  * login (`GET /user`), its base is `base` (the merged PR's) and it was created at or after
- * `startedAtMs`. A token that cannot read `/user` (an installation token) reuses nothing. Used ONLY
+ * `startedAtMs`. More than one such candidate is ambiguous and reuses nothing. A token that cannot
+ * read `/user` (an installation token) reuses nothing. Used ONLY
  * after a POST that got no answer, never before one: an open PR somebody else made is not ours.
  */
 async function lostRevertOf(
@@ -557,6 +558,7 @@ async function lostRevertOf(
   if (login === null) return null;
   const res = await github(net, token, 'GET', `/repos/${o.repo}/pulls?state=open&per_page=100`);
   if (res === null || res.status !== 200 || !Array.isArray(res.json)) return null;
+  const ours: string[] = [];
   for (const p of res.json) {
     const pr = asRecord(p);
     const head = asRecord(pr.head);
@@ -564,8 +566,9 @@ async function lostRevertOf(
     const url = str(pr, 'html_url');
     const created = Date.parse(str(pr, 'created_at') ?? '');
     const named =
-      ref.startsWith(`revert-${o.number}-`) ||
-      (o.title !== null && str(pr, 'title') === `Revert "${o.title}"`);
+      o.title !== null &&
+      ref.startsWith(`revert-${o.number}-`) &&
+      str(pr, 'title') === `Revert "${o.title}"`;
     if (
       url !== null &&
       named &&
@@ -575,10 +578,11 @@ async function lostRevertOf(
       Number.isFinite(created) &&
       created >= o.startedAtMs - CLOCK_SKEW_MS
     ) {
-      return url;
+      ours.push(url);
     }
   }
-  return null;
+  // Ambiguous (two look ours): reuse nothing, the undo answers `github_unreachable`.
+  return ours.length === 1 ? (ours[0] ?? null) : null;
 }
 
 /**

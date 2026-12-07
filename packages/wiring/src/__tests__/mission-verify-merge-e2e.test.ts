@@ -426,6 +426,33 @@ describe('a mission goal is verified on the commit it stamps, and that commit me
     expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(w.mainSha);
   });
 
+  it('a merge whose undo FAILED (undo_failed) is not verified either: merging it again is refused', async () => {
+    const w = await world();
+    await w.lockAndBaseline();
+    const sha = w.commitFeature();
+    expect(await w.verify()).toMatchObject({ verifiedSha: sha });
+    expect(await w.push()).toMatchObject({ ok: true });
+    expect(await w.merge()).toMatchObject({ ok: true });
+    // Someone rewinds main by hand, so the undo's compare-and-swap fails and the row is `undo_failed`.
+    git(w.g.bare, 'update-ref', 'refs/heads/main', w.mainSha);
+    const row = w.r
+      .rawStore()
+      .listActions('m1')
+      .find((a) => a.actionClass === 'git_merge');
+    expect(await w.r.rt.undoAction(row?.id ?? '', 'cli')).toMatchObject({ ok: false });
+    expect(
+      w.r
+        .rawStore()
+        .listActions('m1')
+        .find((a) => a.actionClass === 'git_merge')?.state,
+    ).toBe('undo_failed');
+    expect(await w.merge()).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('not_verified'),
+    });
+    expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(w.mainSha);
+  });
+
   it('a goal whose exec is not contained is verified_host, stamps nothing and cannot merge', async () => {
     const w = await world({ posture: REFUSED_BOX });
     await w.lockAndBaseline();

@@ -288,9 +288,14 @@ const CHILD_SEGMENT = /:(sub|moa|mesh|job):/;
 /**
  * What a tool's `ctx` would carry for a delegated child session key (`<root>:sub:...`, `:moa:`,
  * `:mesh:`, `:job:` from tools-delegation), so the gate derives the SAME workspace key the tool does
- * (`deriveWorkspaceKey`): a `:sub:`/`:moa:`/`:mesh:` child runs in its root's box; a `:job:` child is
+ * (`deriveWorkspaceKey`) for a child that carries `rootSessionKey` (see the limitation below for `:sub:` /
+ * `:moa:`): such a child runs in its root's box; a `:job:` child is
  * a job (`jobId`; only its `job:` prefix decides the workload, so a placeholder id is enough).
  * `undefined` for a key that is not a child. The payload of `before_tool_call` carries neither field.
+ * Limitation: `runSubAgent` (tools-delegation) never passes `rootSessionKey`, so a REAL `:sub:` /
+ * `:moa:` child resolves `session:<childKey>` (its own workspace, not its root's box) and the tool
+ * runs there; this derivation answers the root's key instead. Not changed here (runSubAgent's
+ * workspace behaviour is out of scope); the gate's reading of a `:sub:` child is the root's.
  */
 export function childContainedCtx(sessionKey: string): MissionContainedCtx | undefined {
   const m = CHILD_SEGMENT.exec(sessionKey);

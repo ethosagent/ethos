@@ -60,6 +60,7 @@ describe('the verify root is outside every state dir (H1)', () => {
     ['linux', { HOME: '/home/u', XDG_CACHE_HOME: '/xdg' }, '/xdg'],
     ['linux', { HOME: '/home/u', XDG_CACHE_HOME: 'relative' }, '/home/u/.cache'],
     ['win32', { HOME: 'C:/u', LOCALAPPDATA: 'C:/u/AppData/Local' }, 'C:/u/AppData/Local'],
+    ['win32', { HOME: 'C:/u', LOCALAPPDATA: 'relative\\Local' }, 'C:/u/.cache'],
   ] as const)('the cache base on %s with %j is %s', (platform, env, want) => {
     expect(verifyCacheBase({ platform, home: env.HOME, env })).toBe(want);
   });

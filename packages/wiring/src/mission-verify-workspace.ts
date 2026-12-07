@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { type GitBundleOf, isPlainBranchName } from '@ethosagent/tools-missions';
 import type { MissionBoxes } from './mission-act-wiring';
 import { inBox, MISSION_REPO_DIR, REPO_BOX_TIMEOUT_MS } from './mission-docker-host';
@@ -19,6 +19,10 @@ import { type HostGit, isSha } from './mission-host-git';
  *   `git status --porcelain` (`dirty_tree`) and a detached HEAD (`detached_head`); nothing is created.
  * - "The materialized tip is the sha that was read": `createBundleTransfer` refuses `bundle_mismatch`
  *   unless the fsck'd staging tip equals the box's `rev-parse HEAD`.
+ * - "The cache dirs are ours alone": every dir from `ethos` down to the goal dir must be a real
+ *   directory (lstat, never a symlink) owned by this uid with no group/other write bit, else
+ *   `materialize_failed` and nothing is removed or created through it (`isPrivateDir`, `chainTo`;
+ *   pinned by mission-verify-workspace.test.ts "refuses a symlinked <mission> dir" / "group-writable").
  * - "The host runs three fixed git commands": init, fetch of `refs/incoming/<branch>` from staging,
  *   detached forced checkout of that sha; `verifyAllowed` in mission-host-git.ts refuses any other.
  * Limitations: verify dirs are never garbage-collected (the OS may purge a cache dir, which only costs a
@@ -52,7 +56,7 @@ export function verifyCacheBase(o: {
 }): string {
   if (o.platform === 'darwin') return join(o.home, 'Library', 'Caches');
   const local = o.env.LOCALAPPDATA;
-  if (o.platform === 'win32' && local !== undefined && local !== '') return local;
+  if (o.platform === 'win32' && local !== undefined && win32.isAbsolute(local)) return local;
   const xdg = o.env.XDG_CACHE_HOME;
   return xdg !== undefined && isAbsolute(xdg) ? xdg : join(o.home, '.cache');
 }
@@ -77,6 +81,32 @@ export const verifyRootOf = (
 export const verifyDirOf = (verifyRoot: string, missionId: string, goalId: string): string =>
   join(verifyRoot, missionId, goalId);
 
+/**
+ * True when `dir` is a real directory (not a symlink), owned by this process's uid (the check is
+ * skipped where `process.getuid` does not exist, win32), and writable by neither group nor other.
+ */
+function isPrivateDir(dir: string): boolean {
+  try {
+    const st = lstatSync(dir);
+    if (!st.isDirectory()) return false; // lstat: a symlink is not a directory here
+    const uid = process.getuid?.();
+    if (uid !== undefined && st.uid !== uid) return false;
+    return process.platform === 'win32' || (st.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** `<verifyRoot>/../..` (the `ethos` cache dir) down to `leaf`, each inclusive. */
+function chainTo(verifyRoot: string, leaf: string): string[] {
+  const out: string[] = [];
+  for (let d = leaf; ; d = dirname(d)) {
+    out.unshift(d);
+    if (d === dirname(dirname(verifyRoot))) return out;
+    if (dirname(d) === d) return out;
+  }
+}
+
 export interface MaterializerDeps {
   host: HostGit;
   boxes: Pick<MissionBoxes, 'managerFor'>;
@@ -99,6 +129,7 @@ export function createMaterializer(
     const fail = (code: string): MaterializeResult => ({ ok: false, code });
     const dir = verifyDirOf(d.verifyRoot, missionId, goalId);
     const key = `goal:${goalId}`;
+    let vetted = false;
     try {
       let manager: Awaited<ReturnType<MissionBoxes['managerFor']>>;
       try {
@@ -122,8 +153,19 @@ export function createMaterializer(
       const bundled = await d.bundleOf({ missionId, workspaceKey: key, branch, sha });
       if (!bundled.ok) return fail(bundled.code);
 
+      // The cache dir may be shared with other local users: vet every dir from `ethos` down to the
+      // mission dir BEFORE removing or creating anything through it (a symlinked `<mission>` would
+      // otherwise redirect the rm and the checkout), then vet the fresh goal dir.
+      mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+      if (!chainTo(d.verifyRoot, dirname(dir)).every(isPrivateDir))
+        return fail('materialize_failed');
+      vetted = true;
       rmSync(dir, { recursive: true, force: true });
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      mkdirSync(dir, { mode: 0o700 });
+      if (!isPrivateDir(dir)) {
+        rmSync(dir, { recursive: true, force: true });
+        return fail('materialize_failed');
+      }
       const gitDir = join(dir, '.git');
       const steps: string[][] = [
         ['--git-dir', gitDir, 'init'],
@@ -139,7 +181,7 @@ export function createMaterializer(
       }
       return { ok: true, sha, dir };
     } catch {
-      rmSync(dir, { recursive: true, force: true });
+      if (vetted) rmSync(dir, { recursive: true, force: true });
       return fail('materialize_failed');
     }
   };

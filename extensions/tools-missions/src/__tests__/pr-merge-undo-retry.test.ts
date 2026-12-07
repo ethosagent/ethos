@@ -33,7 +33,9 @@ const revertPr = (n: number, over: Partial<Candidate> = {}): Candidate => ({
 });
 
 /** GitHub as far as the undo sees it: PR 7 is merged; `revertPullRequest` creates our revert PR. */
-function world(opts: { timeouts?: number; open?: Candidate[]; login?: number } = {}) {
+function world(
+  opts: { timeouts?: number; open?: Candidate[]; login?: number; made?: Partial<Candidate> } = {},
+) {
   const open: Candidate[] = [...(opts.open ?? [])];
   let timeoutsLeft = opts.timeouts ?? 0;
   const gh = fakeGithub((c) => {
@@ -52,7 +54,7 @@ function world(opts: { timeouts?: number; open?: Candidate[]; login?: number } =
     }
     if (c.method === 'GET' && path.startsWith('/repos/acme/app/pulls?')) return json(200, open);
     if (c.method === 'POST' && path === '/graphql') {
-      const made = revertPr(200 + open.length);
+      const made = revertPr(200 + open.length, opts.made);
       open.push(made);
       if (timeoutsLeft > 0) {
         timeoutsLeft--;
@@ -119,6 +121,27 @@ describe('pr_merge undo: the lost-answer probe reuses only our own revert PR', (
       result: { revertPr: 'https://github.com/acme/app/pull/201' },
     });
     expect(posts(w)).toHaveLength(1);
+  });
+
+  it('two candidates that both look ours: ambiguous, so nothing is reused (fails closed)', async () => {
+    const w = world({ timeouts: 1, open: [revertPr(99)] });
+    const undo = createPrMergeUndoPort({ tokens, net: w.gh.net });
+    expect(await undo(RECIPE, { missionId: 'm1' })).toEqual({
+      ok: false,
+      error: 'github_unreachable',
+    });
+  });
+
+  it.each([
+    ['the head ref only', { title: 'Something else' }],
+    ['the title only', { head: { ref: 'other/branch', repo: { full_name: 'acme/app' } } }],
+  ] as const)('a PR matching %s is NOT reused (both must match)', async (_n, made) => {
+    const w = world({ timeouts: 1, made: made as Partial<Candidate> });
+    const undo = createPrMergeUndoPort({ tokens, net: w.gh.net });
+    expect(await undo(RECIPE, { missionId: 'm1' })).toEqual({
+      ok: false,
+      error: 'github_unreachable',
+    });
   });
 
   it('cannot read the token login (GET /user refused): no reuse, fails closed as unreachable', async () => {

@@ -1,6 +1,13 @@
 // G-MSN-VERIFY: `materializeGoalCommit` puts the exact committed HEAD of a goal's box workspace on the
 // host under <state>/missions/<m>/verify/<goal>, over REAL git (the rig of mission-git-host-e2e.test.ts).
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createBundleTransfer } from '../mission-git-transfer';
@@ -77,6 +84,34 @@ describe('materializeGoalCommit', () => {
     const lying = (o: Parameters<typeof real>[0]) => real({ ...o, sha: 'f'.repeat(40) });
     const r = await make({ bundleOf: lying })({ missionId: 'm1', goalId: 'g1' });
     expect(r).toEqual({ ok: false, code: 'bundle_mismatch' });
+    expect(existsSync(dir())).toBe(false);
+  });
+
+  // The verify dirs are under the OS cache dir, which other local users may share: every dir from the
+  // `ethos` cache dir down must be a real directory we own that nobody else can write. Enforcer:
+  // `vetDirChain` in mission-verify-workspace.ts.
+  it('refuses a symlinked <mission> dir (materialize_failed) and writes nothing through it', async () => {
+    const elsewhere = join(rig.root, 'elsewhere');
+    mkdirSync(elsewhere);
+    mkdirSync(rig.verifyRoot, { recursive: true, mode: 0o700 });
+    symlinkSync(elsewhere, join(rig.verifyRoot, 'm1'));
+    mkdirSync(join(elsewhere, 'g1'));
+    writeFileSync(join(elsewhere, 'g1', 'keep.txt'), 'victim');
+    expect(await make()({ missionId: 'm1', goalId: 'g1' })).toEqual({
+      ok: false,
+      code: 'materialize_failed',
+    });
+    expect(readFileSync(join(elsewhere, 'g1', 'keep.txt'), 'utf8')).toBe('victim');
+  });
+
+  it('refuses a group-writable dir on the chain (materialize_failed)', async () => {
+    const mission = join(rig.verifyRoot, 'm1');
+    mkdirSync(mission, { recursive: true, mode: 0o700 });
+    chmodSync(mission, 0o770);
+    expect(await make()({ missionId: 'm1', goalId: 'g1' })).toEqual({
+      ok: false,
+      code: 'materialize_failed',
+    });
     expect(existsSync(dir())).toBe(false);
   });
 

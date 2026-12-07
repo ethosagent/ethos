@@ -5,9 +5,15 @@ import type { MaterializeResult } from './mission-verify-workspace';
 
 type LedgerRow = Pick<MissionAction, 'actionClass' | 'state' | 'undoRecipeJson'>;
 
-/** The merged sha (`recipe.to`) of an undone `git_merge` row, else `null` (also for an unreadable recipe). */
+/**
+ * The merged sha (`recipe.to`) of an undone `git_merge` row, else `null` (also for an unreadable
+ * recipe). `undo_failed` counts too: the owner asked to take the merge back and the outcome is
+ * unknown, so it fails closed.
+ */
 function undoneMergeOf(a: LedgerRow): string | null {
-  if (a.actionClass !== 'git_merge' || a.state !== 'undone') return null;
+  if (a.actionClass !== 'git_merge' || (a.state !== 'undone' && a.state !== 'undo_failed')) {
+    return null;
+  }
   try {
     const to = (JSON.parse(a.undoRecipeJson ?? 'null') as { to?: unknown } | null)?.to;
     return typeof to === 'string' ? to : null;
@@ -22,7 +28,7 @@ function undoneMergeOf(a: LedgerRow): string | null {
  * `mission:<id>`) has `verificationLevel` exactly `verified` and `verifiedSha === sha`. The caller
  * goal must itself belong to the mission (the tools already refuse a call with no goal). No `sha`,
  * another mission, `verified_host` or another commit: `null`. A commit whose `git_merge` was UNDONE
- * (a `git_merge` ledger row of the mission in state `undone`, whose recipe `to` is that sha) is
+ * (a `git_merge` ledger row of the mission in state `undone` or `undo_failed`, whose recipe `to` is that sha) is
  * `null` too: the undo says the owner took that merge back, so the old verification does not
  * authorize landing it again (L3). Limitation: that check lists the mission's ledger rows and scans
  * them on every merge call, O(rows of the mission). Pinned by `mission-git-merge-loop.test.ts`.
@@ -57,9 +63,13 @@ export interface MissionWorkspacesPort {
 }
 
 export interface MissionWorkspaces {
-  /** Materializes `goal` and registers it live; the registration lasts until `release`. Throws on a hard failure. */
-  prepare(goal: Goal): Promise<MaterializeResult | null>;
-  release(goalId: string): void;
+  /**
+   * Materializes `goal` and registers it live; the registration lasts until `release`. `token`
+   * identifies THIS holder: `release` deletes the entry only while it still carries that token, so one
+   * holder's release never clears another concurrent holder's checkout.
+   */
+  prepare(goal: Goal): Promise<{ result: MaterializeResult | null; token: symbol }>;
+  release(goalId: string, token: symbol): void;
   /** The verify dir while `goal` is live, else `fallback` (the host workdir of every other goal). */
   workdirOf(goal: Pick<Goal, 'id'>, fallback: string): string;
   /** True only for a goal whose commit was materialized by the call in progress. */
@@ -70,17 +80,19 @@ export interface MissionWorkspaces {
 
 /** The per-goal "materialized by this call" map (G-MSN-VERIFY): set by `withMissionWorkspace`, read by the verifier. */
 export function createMissionWorkspaces(port: MissionWorkspacesPort): MissionWorkspaces {
-  const live = new Map<string, string>();
+  const live = new Map<string, { dir: string; token: symbol }>();
   const ws: MissionWorkspaces = {
     prepare: async (goal) => {
-      live.delete(goal.id);
+      const token = Symbol(goal.id);
       const r = await port.materialize(goal);
-      if (r === null || (!r.ok && r.code === 'no_box')) return null;
-      if (r.ok) live.set(goal.id, r.dir);
-      return r;
+      if (r === null || (!r.ok && r.code === 'no_box')) return { result: null, token };
+      if (r.ok) live.set(goal.id, { dir: r.dir, token });
+      return { result: r, token };
     },
-    release: (id) => void live.delete(id),
-    workdirOf: (goal, fallback) => live.get(goal.id) ?? fallback,
+    release: (id, token) => {
+      if (live.get(id)?.token === token) live.delete(id);
+    },
+    workdirOf: (goal, fallback) => live.get(goal.id)?.dir ?? fallback,
     materialized: (goal) => live.has(goal.id),
     sandboxed: (goal) => live.has(goal.id) && port.contained(goal),
   };
@@ -99,12 +111,12 @@ export async function prepareForLock(
   goal: Goal | Pick<Goal, 'id'>,
 ): Promise<(() => void) | undefined> {
   if (ws.materialized(goal)) return undefined;
-  const r = await ws.prepare(goal as Goal);
+  const { result: r, token } = await ws.prepare(goal as Goal);
   if (r !== null && !r.ok) {
-    ws.release(goal.id);
+    ws.release(goal.id, token);
     throw new Error(`mission_workspace_${r.code}`);
   }
-  return () => ws.release(goal.id);
+  return () => ws.release(goal.id, token);
 }
 
 const notCommitted = (code: string): boolean => code === 'dirty_tree' || code === 'detached_head';
@@ -127,10 +139,13 @@ export function withMissionWorkspace(
     goal: Goal,
     run: (r: MaterializeResult | null) => Promise<T>,
   ): Promise<T> => {
+    let token: symbol | undefined;
     try {
-      return await run(await ws.prepare(goal));
+      const p = await ws.prepare(goal);
+      token = p.token;
+      return await run(p.result);
     } finally {
-      ws.release(goal.id);
+      if (token !== undefined) ws.release(goal.id, token);
     }
   };
   const hard = (r: MaterializeResult | null): void => {

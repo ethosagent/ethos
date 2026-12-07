@@ -155,11 +155,28 @@ describe('withMissionWorkspace stamps the materialized commit', () => {
     for (const contained of [true, false]) {
       const ws = make(contained);
       expect(ws.sandboxed(goal)).toBe(false); // nothing materialized yet
-      await ws.prepare(goal);
+      const { token } = await ws.prepare(goal);
       expect(ws.sandboxed(goal)).toBe(contained);
-      ws.release(goal.id);
+      ws.release(goal.id, token);
       expect(ws.sandboxed(goal)).toBe(false);
     }
+  });
+
+  it('two concurrent holders of one goal: the first release does not clear the second', async () => {
+    let n = 0;
+    const ws = createMissionWorkspaces({
+      materialize: async () => ({ ok: true, sha: SHA, dir: `/v/g1-${++n}` }),
+      contained: () => true,
+    });
+    const first = await ws.prepare(goal);
+    const second = await ws.prepare(goal);
+    expect(first.token).not.toBe(second.token);
+    ws.release(goal.id, first.token); // a stale token: the second holder's entry stays
+    expect(ws.materialized(goal)).toBe(true);
+    expect(ws.workdirOf(goal, '/host')).toBe('/v/g1-2');
+    ws.release(goal.id, second.token);
+    expect(ws.materialized(goal)).toBe(false);
+    expect(ws.workdirOf(goal, '/host')).toBe('/host');
   });
 
   it('materializes before autoLock and captureBaseline, and the dir is live only during the call', async () => {

@@ -100,7 +100,7 @@ register_anchors:
     - { path: packages/wiring/src/decision-site.ts, line: 214, contains: "export function meetsThreshold" }
     - { path: packages/wiring/src/decision-site.ts, line: 231, contains: "export async function runDecisionSite" }
     - { path: packages/core/src/agent-loop/result-defense.ts, line: 91, contains: "const containsInstructions = tier1Hit ||" }
-    - { path: extensions/tools-delegation/src/index.ts, line: 993, contains: "function meshTaintParams(" }
+    - { path: extensions/tools-delegation/src/index.ts, line: 1004, contains: "function meshTaintParams(" }
     - { path: apps/acp-server/src/index.ts, line: 526, contains: "p.untrustedOrigin === true," }
     - { path: apps/acp-server/src/index.ts, line: 771, contains: "p.untrustedOrigin === true ?" }
     - { path: apps/ethos/src/commands/serve-a2a-runner.ts, line: 106, contains: "untrustedOrigin: true," }
@@ -323,9 +323,9 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
 
   G-MSN-VERIFY:
-    - { path: packages/wiring/src/mission-verify-workspace.ts, line: 95, contains: "export function createMaterializer" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 122, contains: "export function withMissionWorkspace" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 30, contains: "export function defaultVerificationOf" }
+    - { path: packages/wiring/src/mission-verify-workspace.ts, line: 125, contains: "export function createMaterializer" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 134, contains: "export function withMissionWorkspace" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 36, contains: "export function defaultVerificationOf" }
     - { path: packages/wiring/src/goal-verification.ts, line: 244, contains: "export const workerSandboxed" }
     - { path: extensions/tools-missions/src/merge.ts, line: 187, contains: "async function verifiedRefusal" }
 

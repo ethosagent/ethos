@@ -669,6 +669,11 @@ export function createDelegateTaskTool(loop: AgentLoop, background?: BackgroundT
         return { ok: false, error: delegationError, code: 'input_invalid' };
       }
 
+      // The label is a segment of the child session key: slug-restrict it (as the job spawn does).
+      if (label !== undefined && !LABEL_RE.test(label)) {
+        return { ok: false, code: 'input_invalid', error: 'label must match [a-z0-9-]{1,32}' };
+      }
+
       const depth = getDepth(ctx);
       if (depth >= MAX_SPAWN_DEPTH) {
         return {
@@ -788,6 +793,12 @@ export function createMixtureOfAgentsTool(loop: AgentLoop): Tool {
         const delegationError = assertCanDelegateTo(ctx.personalityId, agent.personality);
         if (delegationError) {
           return { ok: false, error: delegationError, code: 'input_invalid' };
+        }
+      }
+
+      for (const agent of agents) {
+        if (agent.label !== undefined && !LABEL_RE.test(agent.label)) {
+          return { ok: false, code: 'input_invalid', error: 'label must match [a-z0-9-]{1,32}' };
         }
       }
 
