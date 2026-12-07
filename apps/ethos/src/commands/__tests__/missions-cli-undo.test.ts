@@ -140,7 +140,8 @@ describe('ethos missions promote and demote', () => {
     ({ view } = await standalone.missions.open());
     expect(view.getMission('lvl')?.level).toBe(1);
     const again = await errorOf(go(['promote', 'lvl']));
-    expect(again.details).toEqual({ reason: 'level_unavailable' });
+    // Level 2 is available now, but the charter file asks for 1: a promote never passes the charter.
+    expect(again.details).toEqual({ reason: 'level_above_charter' });
   });
 
   it('both are refused from an agent shell, and an unknown mission is NOT_FOUND', async () => {

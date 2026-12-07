@@ -118,11 +118,11 @@ describe('ends_on, level cap and maxConcurrent through the runtime', () => {
     expect(lazy.missionLinks.linkOf('scan')).toBeNull();
   });
 
-  it('save refuses level 2 with level_not_available', async () => {
+  it('save refuses level 4 with level_not_available', async () => {
     setConstitution(ENABLED);
     const rt = build();
     const res = await rt.save({
-      yaml: charter('habit').replace('level: 0', 'level: 2\nworkspace: { provider: e2b }'),
+      yaml: charter('habit').replace('level: 0', 'level: 4\nworkspace: { provider: e2b }'),
       actor: { id: 'cli' },
     });
     expect(res).toMatchObject({ ok: false, code: 'level_not_available' });

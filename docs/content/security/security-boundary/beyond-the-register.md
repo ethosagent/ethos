@@ -72,7 +72,7 @@ A published gap is a roadmap item. An unpublished one is a finding. The differen
 - **Owner identity on a bearer key.** A key with `missions:write` can resume and undo, as the phone remote needs. The audit row carries the key id; it is a record, not a block.
 - **The CLI agent-shell guard** (`agentShellGuard` in `apps/ethos/src/commands/missions.ts`) is a tripwire that `env -u ETHOS_AGENT_SHELL` defeats, and an external coding agent in the owner's terminal acts as the owner. The box is the boundary.
 - **Terminal network tripwire.** `terminalEffect` in `extensions/mission-runner/src/act/tool-meta.ts` is a regular expression. `python -c`, GET-based exfiltration and a script written a line earlier get past it.
-- **YOLO at L2 to L4** is gated correctly and tested per level, but unreachable while `MAX_AVAILABLE_LEVEL` is 1.
+- **YOLO at L4** is gated correctly and tested per level, but unreachable while `MAX_AVAILABLE_LEVEL` is 3.
 - **Spend accounting.** The market's inputs (done items, milestones, versions) are totals the model declares. Late overspend after an abandoned turn is a timeline row. A wake hold is freed only at its time to live. A `pr.ts` timeout settles as failed.
 - **Unbound ports.** Milestones, demo, discovery, drift, services, voice, meeting and call-capture hosts, TUI and desktop surfaces are not bound in this release.
 

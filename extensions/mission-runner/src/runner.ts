@@ -158,7 +158,7 @@ const LOCAL_ONLY: MissionReportCharter = { delivery: { owner_channel: 'local' } 
  * - Think intake (`MissionThinkPorts`): `briefIntake` then `featureDiscovery` for each active mission
  *   that passed its check, inside the caller's lock; a failure is reported and the tick goes on.
  * - at level 0 runs the shadow bridge, which executes nothing. Levels 1 and up do nothing yet (P2);
- *   `checkCharterAgainstConstitution` refuses them at save and load until then (`MAX_AVAILABLE_LEVEL`).
+ *   `checkCharterAgainstConstitution` refuses level 4 and above at save and load (`MAX_AVAILABLE_LEVEL` is 3).
  * - a mission whose check is `stale` (a save landed under it) gets an `fyi` per stale tick and, after
  *   `MAX_STALE_TICKS` in a row, is paused as `system` with `charter_invalid` (`secrev3-fixes.test.ts`,
  *   SF-6; the count is in memory and resets on restart).

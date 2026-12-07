@@ -76,7 +76,7 @@ export type {
  *   (`createDeployUndoPort`), `deps.composeConfigExec` (in the box), `deps.dockerHostExec` (outside
  *   it; the binding contract is the header of deploy-local.ts), `deps.readFile`, `deps.realpath`
  *   and `deps.workspaceOf`.
- *   No remote provider is bound either (`deps.remote`), and `MAX_AVAILABLE_LEVEL` is 1 (charter.ts),
+ *   No remote provider is bound either (`deps.remote`), and the workspace, docker exec and credential ports have no production binding,
  *   so neither tool is composed into a mission goal; `MISSION_TOOL_META` classifies them.
  * Limitation: the `deploy` call blocks until the canary port answers, which for `watchCanary` is the
  *   whole canary window. Only a final 2xx answer is healthy there (a 3xx fails) and one probe may

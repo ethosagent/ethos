@@ -1,7 +1,7 @@
 // Tasks 3.2 / 3.2b: `deploy` and `rollback` through the grant gate. Enforcers: `LEVEL_ACTION_CLASSES`
 // (`above_level` below level 3) and the `deploy` branch of `grantCovers`, which matches a local
 // target `deploy:local:<port>:<compose>` on BOTH the port and the compose file. Level 3 is reached
-// through the gate's own charter, not `MAX_AVAILABLE_LEVEL`, which stays 1. mission-runner may not
+// through the gate's own charter, not `MAX_AVAILABLE_LEVEL` (3). mission-runner may not
 // import tools-missions, so the tools' declaration is a stand-in that passes the target through;
 // the real `DEPLOY_META` / `ROLLBACK_META` are pinned by tools-missions deploy.test.ts.
 import type {

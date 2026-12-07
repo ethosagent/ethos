@@ -1,7 +1,7 @@
 // Task 3.1: `pr_merge` and `git_merge` through the grant gate. Enforcers: `LEVEL_ACTION_CLASSES`
 // (`above_level` at level 1), `gitCovers` / `githubCovers` (`out_of_grant`) through `grantCovers`,
 // and `terminalEffect` (a shell `git push` / `gh pr merge` is refused `use_mission_tool`). Level 2
-// is reached through the gate's own charter, not `MAX_AVAILABLE_LEVEL`, which stays 1.
+// is reached through the gate's own charter, not `MAX_AVAILABLE_LEVEL` (3).
 import type {
   BeforeToolCallPayload,
   MissionCharter,

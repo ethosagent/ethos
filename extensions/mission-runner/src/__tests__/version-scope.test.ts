@@ -1,6 +1,6 @@
 // Task 4.1: version scope approval by level. Owner approval at level 3 and below, 24 hours of silence
 // is consent at level 4, the mission decides at once under YOLO. Level 4 is unreachable while
-// `MAX_AVAILABLE_LEVEL` is 1, so the silence rule is tested through the `maxAvailableLevel` seam of
+// `MAX_AVAILABLE_LEVEL` is 3, so the silence rule is tested through the `maxAvailableLevel` seam of
 // `MissionVersionsDeps` and an injected clock. Enforcer: `MissionVersions.scope`.
 
 import type { Mission } from '@ethosagent/types';

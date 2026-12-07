@@ -31,7 +31,7 @@ The level says what kind of effect a mission may have. A level is a ceiling, and
 | L3 | Deploy. | No |
 | L4 | Create repos and services, spend money, take irreversible actions. | No |
 
-Only L0 and L1 are available. `MAX_AVAILABLE_LEVEL` is 1 in [charter.ts](../../../../extensions/mission-runner/src/charter.ts), and a charter above it is refused at save, at load and on every call ([G-MSN-LEVEL](../../security/security-boundary/mission-guarantees.md#g-msn-level)). The L2 to L4 tools exist but are unreachable until a release raises that number.
+L0 to L3 are available; L4 is not. `MAX_AVAILABLE_LEVEL` is 3 in [charter.ts](../../../../extensions/mission-runner/src/charter.ts), and a charter above it is refused at save, at load and on every call ([G-MSN-LEVEL](../../security/security-boundary/mission-guarantees.md#g-msn-level)). The L4 tools (repo and service creation) exist but are unreachable until a release raises that number.
 
 ### Standard and YOLO
 
@@ -74,7 +74,7 @@ A mission can be woken by an event, such as a CI failure reported by a webhook. 
 - **Autonomy against attention.** Standard mode costs you a decision each time the grant does not name an action; YOLO costs you the chance to say no. Read a few weeks of standard-mode `decision` rows before you turn `allowYolo` on.
 - **A narrow remote.** A connected coding agent cannot resume or undo, so a prompt-injected agent cannot release your brake. The price is that those two verbs need the web, the terminal or a card.
 - **The box is the boundary.** The posture proves tools run in a box, not that the box has no network. A mission therefore refuses the tools that read your private memory and session history and skips the memory prefetch on its turns (`read_file` is not covered), and you should pick a sandbox provider without network access. The CLI's agent-shell check is a tripwire and does not replace this.
-- **Two levels today.** L2 to L4 are built and tested but switched off. Treat any mission YAML that asks for them as a plan for a later release.
+- **Four levels today.** L0 to L3 run. L4 is built and tested but switched off. Treat any mission YAML that asks for L4 as a plan for a later release.
 
 ## See also
 

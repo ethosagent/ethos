@@ -213,8 +213,8 @@ register_anchors:
 
   G-MSN-LEVEL:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 55, contains: "export const LEVEL_ACTION_CLASSES" }
-    - { path: extensions/mission-runner/src/charter.ts, line: 339, contains: "export const MAX_AVAILABLE_LEVEL" }
-    - { path: extensions/mission-runner/src/charter.ts, line: 348, contains: "export function checkCharterAgainstConstitution" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 341, contains: "export const MAX_AVAILABLE_LEVEL" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 350, contains: "export function checkCharterAgainstConstitution" }
     - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
 
   G-MSN-ACTIVE:
@@ -233,7 +233,7 @@ register_anchors:
     - { path: extensions/mission-runner/src/yolo-active.ts, line: 4, contains: "export const yoloActive" }
     - { path: extensions/mission-runner/src/yolo.ts, line: 99, contains: "export class MissionAutoDecider" }
     - { path: extensions/mission-runner/src/yolo.ts, line: 184, contains: "#allow(d: AutoDecision)" }
-    - { path: extensions/mission-runner/src/charter.ts, line: 358, contains: "'yolo_not_allowed'" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 360, contains: "'yolo_not_allowed'" }
 
   G-MSN-APPROVE:
     - { path: extensions/mission-runner/src/tell/questions.ts, line: 645, contains: "takeApproval(missionId: string" }

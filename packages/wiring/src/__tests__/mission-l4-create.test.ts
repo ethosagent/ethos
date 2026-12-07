@@ -1,6 +1,6 @@
 // Task 5.2: the L4 gate for `repo_create` / `service_create`, and the initiative opener.
 // L4 is exercised through `decideMissionCall` with a guard stub that reports level 4: the real
-// `MAX_AVAILABLE_LEVEL` (1, charter.ts) is an owner decision and is not raised here; the cap is
+// `MAX_AVAILABLE_LEVEL` (3, charter.ts) keeps level 4 refused, so the seam raises it here; the cap is
 // the guard's, and the seam it uses is `maxAvailableLevel` (mission-act-guard.test.ts).
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

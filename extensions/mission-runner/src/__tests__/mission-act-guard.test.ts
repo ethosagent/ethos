@@ -7,7 +7,7 @@ import { activation, charterDoc, makeService, OWNER, yamlOf } from './fixtures';
 
 const CONSTITUTION: Constitution = { missions: { enabled: true, maxLevel: 4 } };
 
-async function setup(level: 0 | 1 = 1, over: Partial<MissionActGuardDeps> = {}) {
+async function setup(level: 0 | 1 | 2 | 3 | 4 = 1, over: Partial<MissionActGuardDeps> = {}) {
   const made = makeService();
   const yaml = yamlOf(charterDoc({ id: 'm1', level, grant: {}, workspace: { provider: 'e2b' } }));
   const saved = await made.service.save({ yaml, actor: OWNER });
@@ -120,6 +120,19 @@ describe('MissionActGuard.check', () => {
       posture: async () => ({ ok: false, code: 'posture_local' }),
     });
     expect(await guard.check('m1')).toEqual({ ok: false, code: 'posture_local' });
+  });
+
+  // The production cap (`MAX_AVAILABLE_LEVEL` = 3): the seam is unset, so the real default applies.
+  it('without the test seam a level 3 mission acts and a level 4 charter is charter_invalid', async () => {
+    const l3 = await setup(3, { maxAvailableLevel: undefined });
+    expect((await l3.guard.check('m1')).ok).toBe(true);
+    const l4 = await setup(4, { maxAvailableLevel: undefined });
+    expect(await l4.guard.check('m1')).toMatchObject({
+      ok: false,
+      code: 'charter_invalid',
+      reasons: ['level_not_available'],
+    });
+    expect(l4.stale).toEqual([['m1', 'charter_invalid']]);
   });
 
   it('level 0 needs no posture', async () => {

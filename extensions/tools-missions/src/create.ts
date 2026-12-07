@@ -18,7 +18,7 @@ import { refuseIfTainted } from './taint';
  *   BEFORE the call by the grant gate, `grantCovers` -> `githubCovers(.., create = true)`
  *   (extensions/mission-runner/src/act/grant-gate.ts) over `REPO_CREATE_META`. Pinned by
  *   packages/wiring `mission-l4-create.test.ts` "is allowed only with grant.github.create: true".
- *   Level 4 itself is `LEVEL_ACTION_CLASSES` (same file); the real cap `MAX_AVAILABLE_LEVEL` is 1.
+ *   Level 4 itself is `LEVEL_ACTION_CLASSES` (same file); the real cap `MAX_AVAILABLE_LEVEL` is 3, so level 4 is refused.
  * - "A service is created only when its name is in `grant.services`, and a paid one only within the
  *   `hardline_allowed` payment cap": `grantCovers` (`service_create` case, which hands a cost above
  *   zero to the `payment` check). Pinned by `mission-l4-create.test.ts` "irreversible spend stays

@@ -70,7 +70,7 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  *   `ciOf` reads.
  * Limitation: `pr_merge` needs a GitHub credential; production binds none (plan H1), so it answers
  *   `no_github_credential`. Neither tool is registered for a mission goal yet: the verified-goal and
- *   level ports have no production binding and `MAX_AVAILABLE_LEVEL` is 1 (charter.ts).
+ *   level ports have no production binding.
  */
 
 const MIN_LEVEL = 2;

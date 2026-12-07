@@ -330,15 +330,17 @@ export function charterToday(
 const MAX_YEARS_AHEAD = 5;
 
 /**
- * The highest charter level this release can run. Level 0 plans and reports; level 1 adopts briefs
- * into goals and opens pull requests or pushes to a granted local bare repo (P2, Task 2.5c). The
- * runner does nothing at level 2 and up until those levels ship, so a charter that asks for them is
- * refused at save, on load and in preflight instead of saved as a promise nothing keeps.
- * Enforcer: `checkCharterAgainstConstitution`; pinned by `charter-level-cap.test.ts`.
+ * The highest charter level this release can run (owner decision: 3). Level 0 plans and reports;
+ * level 1 adopts briefs into goals and opens pull requests or pushes to a granted local bare repo
+ * (P2, Task 2.5c); levels 2 and 3 widen the grant classes the per-call gate allows. Level 4 is not
+ * available, so a charter that asks for it is refused at save, on load, in preflight and per call
+ * instead of saved as a promise nothing keeps.
+ * Enforcer: `checkCharterAgainstConstitution`; pinned by `charter-level-cap.test.ts` and, per call,
+ * `mission-act-guard.test.ts`.
  */
-export const MAX_AVAILABLE_LEVEL = 1;
+export const MAX_AVAILABLE_LEVEL = 3;
 const LEVEL_NOT_AVAILABLE_MESSAGE =
-  'only planning and pull requests (levels 0 and 1) are available in this release';
+  'only levels 0 to 3 are available in this release; level 4 is not available';
 
 /**
  * Checks a valid charter against the operator's ceilings. Runs in `MissionCharterService.save`

@@ -6,7 +6,7 @@ import { acceptanceWith, makeService, OWNER } from './fixtures';
 const yolo = acceptanceWith(() => {});
 
 // Audit appendix A: the allowYolo gate is level-independent. `maxAvailableLevel` is the test seam
-// that lets L2-L4 charters through the level cap; MAX_AVAILABLE_LEVEL itself is unchanged.
+// that lets L4 charters through the level cap (MAX_AVAILABLE_LEVEL is 3).
 describe.each([0, 1, 2, 3, 4] as const)('charter yolo gate at level %i', (level) => {
   const charter = {
     id: 'm1',

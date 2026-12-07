@@ -105,8 +105,14 @@ describe('moveMissionLevel', () => {
     expect(free.save).toHaveBeenCalledTimes(1);
   });
 
-  it('promote never exceeds MAX_AVAILABLE_LEVEL (1): level 2 is level_unavailable and nothing is saved', async () => {
-    const s = setup(1, 2);
+  it('promote reaches MAX_AVAILABLE_LEVEL (3) and never passes it: level 4 is level_unavailable and nothing is saved', async () => {
+    const up = setup(2, 3);
+    expect(await moveMissionLevel(up.deps, 'm1', 'promote', 'cli')).toMatchObject({
+      ok: true,
+      from: 2,
+      to: 3,
+    });
+    const s = setup(3, 4);
     expect(await moveMissionLevel(s.deps, 'm1', 'promote', 'cli')).toMatchObject({
       ok: false,
       code: 'level_unavailable',
