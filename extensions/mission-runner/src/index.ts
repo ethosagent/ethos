@@ -51,6 +51,17 @@ export {
 } from './act/budget';
 export { createMissionCanStart } from './act/can-start';
 export {
+  BREAKER_WINDOW_MS,
+  type BreakerOutcome,
+  breakerStatusOf,
+  type CircuitBreakerDeps,
+  DEFAULT_FAILED_DEPLOYS,
+  DEFAULT_REVERTS,
+  isClassPaused,
+  MissionCircuitBreaker,
+  pausedClasses,
+} from './act/circuit-breaker';
+export {
   createOnGoalEnded,
   type GoalEndedDeps,
   type MissionGoalEndStatus,

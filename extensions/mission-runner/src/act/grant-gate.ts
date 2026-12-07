@@ -228,6 +228,12 @@ export interface DecideMissionCallDeps {
   guard: Pick<MissionActGuard, 'check'>;
   /** The merged table: `STATIC_TOOL_META` plus the mission tools' own (wiring merges). */
   meta: MissionToolMetaTable;
+  /**
+   * Is this class paused by the circuit breaker (`isClassPaused`, circuit-breaker.ts)? A paused class
+   * that the grant would allow is refused `class_paused_by_breaker`. Absent: nothing is paused.
+   * Pinned by `circuit-breaker.test.ts`.
+   */
+  paused?: (missionId: string, cls: MissionGateClass) => boolean;
 }
 
 /**
@@ -270,7 +276,11 @@ export async function decideMissionCall(
   if ('refuse' in effect) return refuse(effect.refuse);
   const covered = grantCovers(charter.grant, mission.level, effect);
   const meta = { class: effect.class, target: effect.target };
-  return covered.ok ? { verdict: 'allow', missionId, ...meta } : refuse(covered.code, meta);
+  if (!covered.ok) return refuse(covered.code, meta);
+  if (deps.paused?.(missionId, effect.class) === true) {
+    return refuse('class_paused_by_breaker', meta);
+  }
+  return { verdict: 'allow', missionId, ...meta };
 }
 
 export interface MissionGrantGateDeps extends DecideMissionCallDeps {

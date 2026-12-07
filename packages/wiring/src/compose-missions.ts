@@ -33,6 +33,7 @@ import {
   createMissionGoalPort,
   UNBOUND_GITHUB_TOKENS,
 } from './compose-missions-act';
+import { createBreakerPass } from './compose-missions-breaker';
 import {
   buildQuestionParts,
   questionMethods,
@@ -603,6 +604,13 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           runner = build().runner;
           // Phase 1, under the lock: decide, collect facts, write the report rows.
           result = await runner.tick({ deferReports: true });
+          // Task 3.3: trip the circuit breaker for failures that settled since the last tick.
+          await createBreakerPass({
+            built: build,
+            constitution: readConstitution,
+            notify: () => notify,
+            warn: (m) => log.warn(m),
+          })();
           // A mission the tick ended (`stop.ends_on`) holds no initiative, like any ended mission.
           for (const m of result.missions) {
             if (m.outcome === 'ended') await reconcileQuietly(m.id, []);

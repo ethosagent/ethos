@@ -5,6 +5,7 @@ import {
   createMissionCanStart,
   createMissionGrantGate,
   createOnGoalEnded,
+  isClassPaused,
   MissionActGuard,
   MissionActionLedger,
   type MissionAudit,
@@ -309,7 +310,13 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
   const sessionMission = createMissionSessionResolver({ ...resolverDeps, sessionKeyOf });
   const guard = { check: (missionId: string) => d.built().act.guard.check(missionId) };
   const audit = { append: (e: Parameters<MissionAudit['append']>[0]) => d.built().audit.append(e) };
-  const decide = { sessionMission, guard, meta: MISSION_TOOL_META };
+  // `paused`: a class the circuit breaker paused is refused `class_paused_by_breaker` (Task 3.3).
+  const decide = {
+    sessionMission,
+    guard,
+    meta: MISSION_TOOL_META,
+    paused: (missionId: string, cls: string) => isClassPaused(d.built().view, missionId, cls),
+  };
   // Standard mode: a call the owner would be asked about becomes a non-blocking question that parks
   // the one item the goal works on (`MissionAutoDecider`, `MissionDecisionService.ask`).
   const decider = new MissionAutoDecider({

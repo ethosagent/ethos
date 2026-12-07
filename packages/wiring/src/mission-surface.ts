@@ -28,6 +28,7 @@ import { pickCrossFamilyJudge } from '@ethosagent/goal-verifier';
 import { constitutionBlockSha256, readConstitutionBlock } from '@ethosagent/initiative-runner';
 import { NoopLogger } from '@ethosagent/logger';
 import {
+  breakerStatusOf,
   type CodingAgentRegistry,
   type MissionPosturePorts,
   type MissionRuntimePorts,
@@ -132,8 +133,10 @@ export function missionStatusOf(
       }
     }
   }
+  const breaker = m.state === 'active' ? breakerStatusOf(view.listEvents(m.id)) : undefined;
   return renderMissionStatus({
     mission: m,
+    ...(breaker !== undefined ? { breaker } : {}),
     personality: ctx.personalityName === null ? null : { name: ctx.personalityName },
     missionsEnabled: ctx.enabled,
     ...(last !== undefined ? { last } : {}),
