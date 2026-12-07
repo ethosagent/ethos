@@ -616,20 +616,17 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // ready is a silent no-op for the SSE push.
   let chatService: ChatService | null = null;
   let cronPersonalities: Awaited<ReturnType<typeof createPersonalityRegistry>> | null = null;
-  // Watcher manager — constructed BEFORE the scheduler so its systemTask
-  // handler rides the scheduler's `systemTasks` config (watcher ticks
-  // piggyback on the cron scheduler; no second ticker). `ethos serve` has
-  // no channel adapters, so `deliver` targets are unreachable here — log
-  // loudly instead of dropping silently. `wake` drives the loop directly,
-  // mirroring how cron prompt jobs run in this process.
+  // Watcher manager — constructed BEFORE the scheduler so its systemTask handler rides the
+  // scheduler's `systemTasks` config (watcher ticks piggyback on the cron scheduler; no second
+  // ticker). `ethos serve` has no channel adapters, so `deliver` targets are unreachable here — log
+  // loudly instead of dropping silently. `wake` drives the loop directly, mirroring how cron prompt
+  // jobs run in this process.
   //
-  // Pulled out to a named closure (rather than inline in the WatcherManager
-  // config below) so the SAME wake path can also drive the call-capture
-  // daemon's audit-trail leg further down — the daemon's own
-  // `CallCaptureWakeEvent` is structurally identical to `WatcherWakeEvent`
-  // (plan/phases/call-capture-extension.md decision 4) minus the room
-  // audience, which `callCaptureWake` supplies — so one closure serves both
-  // without a second copy of this logic.
+  // Pulled out to a named closure (rather than inline in the WatcherManager config below) so the
+  // SAME wake path can also drive the call-capture daemon's audit-trail leg further down — the
+  // daemon's own `CallCaptureWakeEvent` is structurally identical to `WatcherWakeEvent`
+  // (plan/phases/call-capture-extension.md decision 4) minus the room audience, which
+  // `callCaptureWake` supplies — so one closure serves both without a second copy of this logic.
   // `logs.level` — the lowest severity every ConsoleLogger built here prints.
   const logLevel = config.logs?.level;
   const watcherLogger = new ConsoleLogger({}, logLevel);
@@ -1175,16 +1172,14 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     console.error('[watcher] failed to start watcher manager:', err);
   });
 
-  // Reconcile the system cron jobs against config (plan D7). Not just a
-  // seeder: a schedule edited in config.yaml is patched onto the existing job,
-  // and a feature switched off has its job removed instead of firing forever.
-  // Only the jobs in that table are touched — watcher ticks are seeded per
-  // watcher by the watcher manager and are left alone.
+  // Reconcile the system cron jobs against config (plan D7). Not just a seeder: a schedule edited in
+  // config.yaml is patched onto the existing job, and a feature switched off has its job removed
+  // instead of firing forever. Only the jobs in that table are touched — watcher ticks are seeded
+  // per watcher by the watcher manager and are left alone.
   //
-  // `'serve'` is load-bearing, not decoration. This process runs no channel
-  // adapters, so `channel-digest` is absent from its roster — NOT listed
-  // disabled, which would delete the job `ethos gateway` seeded, on every
-  // restart of either. See `SystemJobSurface` in `@ethosagent/wiring`.
+  // `'serve'` is load-bearing, not decoration. This process runs no channel adapters, so
+  // `channel-digest` is absent from its roster — NOT listed disabled, which would delete the job
+  // `ethos gateway` seeded, on every restart of either. See `SystemJobSurface` in `@ethosagent/wiring`.
   if (cronScheduler) {
     void seedAllSystemJobs(cronScheduler, config, 'serve')
       .then((outcomes) => {
@@ -1392,24 +1387,22 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     getObservabilityStore().recordHttpRequest(method, status);
   };
 
-  // Team-scoped loops for web chat (plan/phases/teams-as-a-scope.md D4, §9).
-  // web-api never composes a loop (Law 5); it asks this factory for one per
-  // team, on the first turn of a personality that belongs to that team.
+  // Team-scoped loops for web chat (plan/phases/teams-as-a-scope.md D4, §9). web-api never composes
+  // a loop (Law 5); it asks this factory for one per team, on the first turn of a personality that
+  // belongs to that team.
   //
-  // ONE loop per team, built as the coordinator. The role gate
-  // (`createKanbanRoleGateHook`, extensions/tools-kanban/src/role-gate.ts)
-  // resolves the caller PER TURN: the loop stamps the turn's personality on
-  // every `before_tool_call` payload, and `createTeamAgentLoop` hands the gate
-  // the manifest's coordinator id, so a turn is authorised as `coordinator` iff
-  // its personality is the coordinator, else `member` (plan §9). A member
-  // completing its own ticket from the web is therefore allowed, and a member's
-  // turn cannot reach coordinator-only tools. The coordinator prompt
-  // (`before_prompt_build`) keys on the turn's personality the same way, so
-  // member turns do not get it.
+  // ONE loop per team, built as the coordinator. The role gate (`createKanbanRoleGateHook`,
+  // extensions/tools-kanban/src/role-gate.ts) resolves the caller PER TURN: the loop stamps the
+  // turn's personality on every `before_tool_call` payload, and `createTeamAgentLoop` hands the gate
+  // the manifest's coordinator id, so a turn is authorised as `coordinator` iff its personality is
+  // the coordinator, else `member` (plan §9). A member completing its own ticket from the web is
+  // therefore allowed, and a member's turn cannot reach coordinator-only tools. The coordinator
+  // prompt (`before_prompt_build`) keys on the turn's personality the same way, so member turns do
+  // not get it.
   //
-  // Not threaded (same as the `--team` coordinator path above): serve's cron
-  // scheduler and watcher manager, so the agent-callable `cron`/`watcher_*`
-  // tools on a team loop are not bound to this process's engines.
+  // Not threaded (same as the `--team` coordinator path above): serve's cron scheduler and watcher
+  // manager, so the agent-callable `cron`/`watcher_*` tools on a team loop are not bound to this
+  // process's engines.
   const createTeamLoop = async (teamName: string): Promise<TeamLoopHandle> => {
     const team = await createTeamAgentLoop(config, teamName, {
       profile: loopProfile,
@@ -1559,18 +1552,16 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
 
   // Resume-boundary clock corrections (plan/phases/clock-tolerance-pass.md §3/§4).
   //
-  // `runServe` never calls `runBootReconciliation`, so this registration is the
-  // only thing that corrects a gate in this process — and it owns the pass's
-  // highest-stakes one. §3.1: an uncorrected `findStaleRunningTasks` cancels the
-  // open run and flips the task back to `ready`, and the re-claim increments
-  // `retry_count`. A task near `max_retries` when the host slept can be pushed
-  // into a hard failure state having done nothing wrong. The poll loop's
-  // threshold is 30 min; any real pause clears it on the very next tick.
+  // `runServe` never calls `runBootReconciliation`, so this registration is the only thing that
+  // corrects a gate in this process — and it owns the pass's highest-stakes one. §3.1: an
+  // uncorrected `findStaleRunningTasks` cancels the open run and flips the task back to `ready`, and
+  // the re-claim increments `retry_count`. A task near `max_retries` when the host slept can be
+  // pushed into a hard failure state having done nothing wrong. The poll loop's threshold is 30
+  // min; any real pause clears it on the very next tick.
   //
-  // The store is opened per correction and closed again, mirroring the poll
-  // loop's own per-tick `new KanbanStore(boardPath)` — holding one open across
-  // the pause would be a second long-lived writer on a file the loop already
-  // reopens every second.
+  // The store is opened per correction and closed again, mirroring the poll loop's own per-tick
+  // `new KanbanStore(boardPath)` — holding one open across the pause would be a second long-lived
+  // writer on a file the loop already reopens every second.
   pauseLifecycle.onResume?.((pauseDurationMs) => {
     const boardPath = correctableBoardPath;
     void applyPauseCorrections(
