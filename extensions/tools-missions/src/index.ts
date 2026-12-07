@@ -60,6 +60,7 @@ export {
   type GitUndoResult,
   type MissionCallRef,
 } from './git';
+export { createGitMergeProbe, createGitNotesCi } from './git-merge-probe';
 export {
   createGitMergeTool,
   createGitMergeUndoPort,

@@ -70,6 +70,7 @@ import { createMissionPosturePorts } from './mission-act-wiring';
 import { createLazyGoalAudit } from './mission-goal-audit';
 import { providerCredentialStatus, providerEntries } from './model-test';
 import { toRoutingConfig } from './resolve-execution-posture';
+import { BUILTIN_SANDBOX_PROVIDERS, isOffered } from './sandbox-builtins';
 
 type MissionConfig = Pick<
   EthosConfig,
@@ -103,7 +104,17 @@ export interface MissionEnvironmentDeps {
   dockerInfo?: () => Promise<{ ok: boolean }>;
   claudeAvailable?: () => Promise<boolean>;
   portFree?: (port: number) => Promise<boolean>;
+  /**
+   * Whether `name` is a registered sandbox provider. Default: an offered built-in
+   * (`BUILTIN_SANDBOX_PROVIDERS`); a host that also loads plugin providers passes its registry's `has`.
+   */
+  sandboxRegistered?: (name: string) => boolean;
 }
+
+const builtinRegistered = (name: string): boolean => {
+  const b = BUILTIN_SANDBOX_PROVIDERS[name];
+  return b !== undefined && isOffered(b);
+};
 
 /**
  * The one status sentence and verb for a mission, with the context the read view can give it: the
@@ -208,8 +219,13 @@ export function createMissionEnvironment(deps: MissionEnvironmentDeps): MissionE
     hasCrossFamilyJudge: async (personalityId) => (await judgeFor(personalityId)) !== null,
     dockerRunning: async () => (await dockerInfo()).ok,
     portFree: deps.portFree ?? localPortFree,
-    sandboxReachable: async (provider) =>
-      DOCKER_PROVIDERS.has(provider) ? (await dockerInfo()).ok : null,
+    // A docker provider is reachable only when it is a registered sandbox provider AND Docker answers:
+    // an unregistered name passes a Docker ping yet every box exec is refused.
+    sandboxReachable: async (provider) => {
+      if (!DOCKER_PROVIDERS.has(provider)) return null;
+      if (!(deps.sandboxRegistered ?? builtinRegistered)(provider)) return false;
+      return (await dockerInfo()).ok;
+    },
     codingAgentInstalled: async (name) =>
       name === CLAUDE_CODE_ACP_RUNNER_NAME ? claudeAvailable() : false,
     ownerChannelConfigured: async (platform) => {

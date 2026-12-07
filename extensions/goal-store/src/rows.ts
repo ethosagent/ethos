@@ -51,6 +51,7 @@ export interface GoalRow {
   max_identical_tool_calls: number | null;
   plan_md: string | null;
   verification_level: string | null;
+  verified_sha: string | null;
   verify: number | null;
 }
 
@@ -112,6 +113,7 @@ export function rowToGoal(r: GoalRow): Goal {
     allowDangerousToolCalls: r.allow_dangerous_tool_calls === 1,
     maxRecoveryAttempts: r.max_recovery_attempts ?? undefined,
     verificationLevel: (r.verification_level as VerificationLevel | null) ?? null,
+    verifiedSha: r.verified_sha ?? null,
     verify: r.verify === null || r.verify === undefined ? null : r.verify === 1,
   };
 }

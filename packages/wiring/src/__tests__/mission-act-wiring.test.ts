@@ -226,6 +226,7 @@ describe('createMissionActBinding', () => {
       'git_push',
       'pr_open',
       'pr_merge',
+      'git_merge',
       'deploy',
       'rollback',
     ]);

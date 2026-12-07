@@ -58,7 +58,7 @@ import {
   type StopCause,
   TRANSIENT_RETRY_DELAYS_MS,
 } from './run-support';
-import type { GoalVerifierPort, GoalVerifyResult } from './verifier-port';
+import { type GoalVerifierPort, type GoalVerifyResult, verifiedStamp } from './verifier-port';
 import { GoalWorkspaceHooks } from './workspace-port';
 
 export * from './ask';
@@ -1508,7 +1508,7 @@ export class GoalRunner {
 
     if (!this.setStatus(run, goalId, 'judging')) return false;
 
-    const { decision, reviewReason, level, ...verdict } = result;
+    const { decision, reviewReason, level, verifiedSha, ...verdict } = result;
     this.store.updateAttempt(goalId, attemptN, {
       verdict,
       outputMd: output,
@@ -1528,7 +1528,7 @@ export class GoalRunner {
         this.setStatus(run, goalId, 'completed', {
           outputMd: output,
           completedAt: Date.now(),
-          verificationLevel: level ?? 'unverified',
+          ...verifiedStamp(level, verifiedSha),
         })
       ) {
         this.store.appendEvent(goalId, 'done', { score: verdict.score, attemptN });

@@ -1,8 +1,11 @@
+import { join } from 'node:path';
 import type { SandboxConfig } from '@ethosagent/config';
 import type { AgentLoop } from '@ethosagent/core';
 import { UnresolvedSessionError } from '@ethosagent/mission-runner';
 import {
   createDeployTool,
+  createGitMergeTool,
+  createGitNotesCi,
   createGitPushTool,
   createMissionDefineTool,
   createMissionReportTool,
@@ -41,8 +44,10 @@ import {
   UNBOUND_DEPLOY,
   UNBOUND_SERVICES,
 } from './mission-act-wiring';
+import { bindLocalDeployPorts } from './mission-docker-host';
 import { createMissionReportTurn } from './mission-report-turn';
 import { missionStatusOf, readMissionsSettings } from './mission-surface';
+import { defaultVerificationOf } from './mission-verified-sha';
 import { createMissionWakeTurn } from './mission-wake-turn';
 import { toRoutingConfig } from './resolve-execution-posture';
 
@@ -112,8 +117,23 @@ export function composeLoopMissions(
 ): MissionsRuntime {
   const { binding } = host.act;
   const defaultSandboxProvider = async () => host.act.executionSandbox?.provider;
+  // The host docker binding for a `local` deploy, only for a docker sandbox provider with `docker` on
+  // the fixed PATH (`bindLocalDeployPorts`); a host that passes `ports.deploy` keeps its own.
+  const localDeploy =
+    base.ports?.deploy === undefined
+      ? bindLocalDeployPorts({
+          provider: host.act.executionSandbox?.provider,
+          boxes: binding.boxes,
+          configDir: join(base.dataDir, 'mission-docker-config'),
+        })
+      : null;
+  const ports: MissionHostPorts = {
+    ...base.ports,
+    ...(localDeploy !== null ? { deploy: localDeploy } : {}),
+  };
   const runtime = composeMissions({
     ...base,
+    ports,
     initiatives: host.initiatives,
     defaultSandboxProvider,
     posture: createMissionPosturePorts({
@@ -136,7 +156,7 @@ export function composeLoopMissions(
       registeredTools: () => host.tools.getAvailable().map((t) => t.name),
     }),
   });
-  for (const tool of missionTools(runtime, base, host.act)) host.tools.register(tool);
+  for (const tool of missionTools(runtime, { ...base, ports }, host.act)) host.tools.register(tool);
   binding.bind(runtime.act, host.act.jobs);
   return runtime;
 }
@@ -192,12 +212,9 @@ function missionTools(
     if (mission === null) throw new Error('mission_unknown');
     return mission.level;
   };
+  // The goal's level and the commit it was verified at; both merge tools refuse any other head.
   const verificationOf: NonNullable<MissionHostPorts['verificationOf']> =
-    ports?.verificationOf ??
-    (async ({ goalId }) => {
-      const level = base.goalStore.get(goalId)?.verificationLevel;
-      return level ? { level } : null;
-    });
+    ports?.verificationOf ?? defaultVerificationOf(base.goalStore);
   const deployLedger = {
     run: (...a: Parameters<typeof runtime.act.ledger.run>) => runtime.act.ledger.run(...a),
     actions: async (missionId: string) => (await runtime.open()).view.listActions(missionId),
@@ -217,6 +234,15 @@ function missionTools(
         return ownPrOf((id) => view.listActions(id))(pr);
       },
       ...(ports?.githubNet ? { net: ports.githubNet } : {}),
+    }),
+    // `git_merge` fast-forwards the granted local bare repo; CI is the repo's `refs/notes/ci` note.
+    createGitMergeTool({
+      ledger: runtime.act.ledger,
+      exec: act.binding.gitExec,
+      resolveMission,
+      levelOf,
+      verificationOf,
+      ciOf: ports?.ciOf ?? createGitNotesCi(act.binding.gitExec),
     }),
     ...[createDeployTool, createRollbackTool].map((make) =>
       make({

@@ -22,6 +22,7 @@ export function statusAssignments(
     ['costUsd', 'cost_usd'],
     ['planMd', 'plan_md'],
     ['verificationLevel', 'verification_level'],
+    ['verifiedSha', 'verified_sha'],
   ] as const;
   for (const [key, column] of columns) {
     const value = extra?.[key];

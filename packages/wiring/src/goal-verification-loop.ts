@@ -27,6 +27,7 @@ import {
   workerFamilies,
 } from './goal-verification-models';
 import type { WiringConfig } from './index';
+import { withVerifiedSha } from './mission-verified-sha';
 import { resolveTurnWorkdir } from './project-context-floor';
 import type { WiringContext } from './types';
 
@@ -151,7 +152,11 @@ export async function composeLoopGoalVerification(
       return toolset;
     },
     forRunner: verification
-      ? { verifier: verification.verifier, verifierMode: verification.mode }
+      ? {
+          // A mission goal's `verified` result carries the commit it was verified at (P6).
+          verifier: withVerifiedSha(verification.verifier, (g) => deps.infra.missionAct.headOf(g)),
+          verifierMode: verification.mode,
+        }
       : {},
     goalsResult: (executor) => ({
       store: i.goalStore,

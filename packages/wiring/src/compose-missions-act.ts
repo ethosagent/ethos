@@ -23,6 +23,7 @@ import {
 } from '@ethosagent/mission-runner';
 import {
   createDeployUndoPort,
+  createGitMergeProbe,
   createGitMergeUndoPort,
   createGitPushUndoPort,
   createPrMergeProbe,
@@ -177,7 +178,11 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     audit: d.audit,
     budget,
     undoPorts,
-    probes: { repo_create: createRepoCreateProbe(gh), pr_merge: createPrMergeProbe(gh) },
+    probes: {
+      repo_create: createRepoCreateProbe(gh),
+      pr_merge: createPrMergeProbe(gh),
+      ...(d.gitExec ? { git_merge: createGitMergeProbe(d.gitExec) } : {}),
+    },
     guard: async (missionId) => {
       const r = await guard.check(missionId);
       return r.ok ? { ok: true } : { ok: false, code: r.code };

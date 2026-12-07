@@ -16,6 +16,7 @@ import {
   MISSION_GOAL_TOOLS,
   type MissionBoxes,
 } from './mission-act-wiring';
+import { createGoalHeadOf } from './mission-verified-sha';
 
 type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
 
@@ -44,6 +45,8 @@ export interface MissionActBinding {
   /** The mission box seams `composeLoopMissions` binds into the tools and the undo ports. */
   readonly boxes: MissionBoxes;
   readonly gitExec: GitExec;
+  /** The goal's workspace HEAD (`goal:<id>`), or `null` for a non-mission goal or an unreadable box. Never throws. */
+  headOf(goal: Pick<Goal, 'id'>): Promise<string | null>;
   /**
    * `GoalVerifierDeps.fetchFor`: a mission goal's `http` checks run through its mission's
    * `missionFetch`; `null` for every other goal. Before `bind` a mission goal's fetch refuses
@@ -99,6 +102,12 @@ export function createMissionActBinding(deps: {
     wrapGate: (inner, missionId) => bound().wrapGate(inner, missionId),
     port: createSandboxExecPort(boxes),
   };
+
+  const gitExec = createSandboxGitExec(boxes);
+  const headOf = createGoalHeadOf(
+    gitExec,
+    (goalId) => act?.missionOfGoalKey(`goal:${goalId}`)?.missionId ?? null,
+  );
 
   async function* attempt(
     native: RunAttempt,
@@ -156,7 +165,8 @@ export function createMissionActBinding(deps: {
       (...args) =>
         isMissionOrigin(args[2].origin) ? attempt(native, args) : native(...args),
     boxes,
-    gitExec: createSandboxGitExec(boxes),
+    gitExec,
+    headOf,
     httpFetchFor: (goal) => {
       if (!isMissionOrigin(goal.origin)) return null;
       // Resolved per request, so a goal locked before `bind` is served by the runtime once it exists.

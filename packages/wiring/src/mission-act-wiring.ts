@@ -11,6 +11,7 @@ import {
   DEPLOY_META,
   type DeployDeps,
   type GitExec,
+  type GitMergeDeps,
   PR_MERGE_META,
   PR_OPEN_META,
   type PrMergeDeps,
@@ -128,6 +129,11 @@ export interface MissionHostPorts {
    * `pr_merge` refuses `verified_sha_mismatch` (nothing records the commit a goal was verified at).
    */
   verificationOf?: PrMergeDeps['verificationOf'];
+  /**
+   * `GitMergeDeps.ciOf`: CI for a commit of the granted bare repo. Absent: the repo's `refs/notes/ci`
+   * note (`createGitNotesCi`), which the repo's post-receive hook writes.
+   */
+  ciOf?: GitMergeDeps['ciOf'];
 }
 
 export interface MissionInitiativeOpenerDeps {
@@ -202,6 +208,7 @@ export const MISSION_GOAL_TOOLS = [
   'git_push',
   'pr_open',
   'pr_merge',
+  'git_merge',
   'deploy',
   'rollback',
 ] as const;
@@ -374,7 +381,7 @@ export function createSandboxExecPort(boxes: MissionBoxes): SandboxExecPort {
 }
 
 /** Single-quotes one argv word for `sh -c`. */
-const shellQuote = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`;
+export const shellQuote = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`;
 
 const GIT_TIMEOUT_MS = 120_000;
 

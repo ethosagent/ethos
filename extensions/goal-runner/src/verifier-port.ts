@@ -36,7 +36,26 @@ export type GoalVerifyResult = Verdict & {
   decision: 'converged' | 'retry' | 'review';
   reviewReason?: string;
   level?: VerificationLevel;
+  /** The workspace commit this result was verified at; wiring adds it for a mission goal (`verified` only). */
+  verifiedSha?: string;
 };
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * The terminal-status fields for a converged result: the level (`unverified` when the verifier gave
+ * none) and, only for a `verified` level with a well-formed sha, the commit it was verified at.
+ * Enforcer of "a verified sha is recorded only with the verified level" (verified-sha.test.ts).
+ */
+export function verifiedStamp(
+  level: VerificationLevel | undefined,
+  sha: string | undefined,
+): { verificationLevel: VerificationLevel; verifiedSha?: string } {
+  return {
+    verificationLevel: level ?? 'unverified',
+    ...(level === 'verified' && sha !== undefined && SHA.test(sha) ? { verifiedSha: sha } : {}),
+  };
+}
 
 export interface GoalVerifierPort {
   /**

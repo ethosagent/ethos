@@ -45,9 +45,7 @@ import { MISSION_TOOL_META } from '../mission-act-wiring';
  * from an in-process factory is built directly in `beforeAll` (see `buildHostWired`).
  */
 const NOT_COMPOSED: Record<string, string> = {
-  git_merge:
-    'classified (class git_merge, level 2); not composed until the level, verification and CI ports are bound (plan H1)',
-  // `pr_merge`, `deploy` and `rollback` ARE composed on the mission loop (compose-loop-missions.ts;
+  // `pr_merge`, `git_merge`, `deploy` and `rollback` ARE composed on the mission loop (compose-loop-missions.ts;
   // pinned by mission-merge-deploy-loop.test.ts). Their production ports are unbound (UNBOUND_*),
   // so they refuse with a code and record nothing until a host binds `ComposeMissionsDeps.ports`.
 };

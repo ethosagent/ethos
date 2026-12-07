@@ -144,6 +144,10 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
     if (!cols.some((c) => c.name === 'verification_level')) {
       this.db.exec('ALTER TABLE goals ADD COLUMN verification_level TEXT');
     }
+    // The commit a `verified` goal was verified at (missions P6); NULL on older rows.
+    if (!cols.some((c) => c.name === 'verified_sha')) {
+      this.db.exec('ALTER TABLE goals ADD COLUMN verified_sha TEXT');
+    }
     // The creator's verify flag (1 / 0); NULL = decide by the size threshold.
     if (!cols.some((c) => c.name === 'verify')) {
       this.db.exec('ALTER TABLE goals ADD COLUMN verify INTEGER');

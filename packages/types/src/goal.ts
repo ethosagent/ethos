@@ -163,6 +163,11 @@ export interface Goal {
   maxRecoveryAttempts?: number;
   /** How the terminal result was verified; null until a `completed`/`exhausted` transition stamps it. */
   verificationLevel?: VerificationLevel | null;
+  /**
+   * The workspace commit the goal was verified at (`verified` level only); null when none was
+   * recorded. `pr_merge` / `git_merge` refuse a head that differs from it.
+   */
+  verifiedSha?: string | null;
   /** The creator's verify flag; null/absent means decide by the size threshold. */
   verify?: boolean | null;
 }
@@ -249,6 +254,7 @@ export interface GoalStore {
         | 'costUsd'
         | 'planMd'
         | 'verificationLevel'
+        | 'verifiedSha'
       >
     >,
   ): void;

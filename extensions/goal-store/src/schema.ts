@@ -34,6 +34,7 @@ export const SCHEMA = `
     lease_owner         TEXT,
     heartbeat_at        INTEGER,
     verification_level  TEXT,
+    verified_sha        TEXT,
     verify              INTEGER
   ) STRICT;
 
