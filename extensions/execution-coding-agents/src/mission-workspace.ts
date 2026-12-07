@@ -10,7 +10,7 @@ const SAFE_DIR = /^\/[A-Za-z0-9_./-]*$/;
 /**
  * The goal's own worktree directory inside the mission box: `<worktreesDir>/<goalId>`. Throws on a
  * goal id or dir that is not plain path-safe text, so nothing is interpolated into a shell line
- * unchecked. Pinned by `sandbox-host.test.ts`, "mission worktree".
+ * unchecked. Pinned by `runner-mission.test.ts`, "mission worktree builders".
  */
 export function missionWorktreeDir(worktreesDir: string, goalId: string): string {
   if (!SAFE_ID.test(goalId)) throw new Error(`mission worktree: unsafe goal id "${goalId}"`);
@@ -23,6 +23,10 @@ export function missionWorktreeDir(worktreesDir: string, goalId: string): string
 /**
  * One idempotent shell line that gives the goal its own detached `git worktree` of the mission
  * repo: a second run for the same goal reuses the directory. Run inside the box, never on the host.
+ * Limitation: the worktree shares the box, the repo and the uid with every earlier goal of the
+ * mission, so a prior goal's agent can pre-plant the directory (or its hooks) before this runs;
+ * "reuses the directory" trusts what is there. Same trust domain: the mission box is the boundary,
+ * not this command.
  */
 export function buildMissionWorktreeCommand(repoDir: string, dir: string): string {
   if (!SAFE_DIR.test(repoDir) || repoDir.includes('..')) {

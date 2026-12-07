@@ -78,21 +78,31 @@ export interface AcpMissionDeps {
   /** The mission and goal a job works for (from its parent session key), or `null`. */
   resolve(job: BackgroundJob): { missionId: string; goalId: string } | null;
   /**
-   * May this mission act right now (`MissionActGuard.check`, which includes the posture)? Asked
-   * before the box is touched; `code` becomes the error event's `mission_not_actionable:<code>`.
+   * May this mission act right now, with THIS runner (`createMissionCanStart` in mission-runner:
+   * the act guard with its posture, a level of 1 or above, and the charter's coding agent being
+   * `runnerName`)? Asked before the box is touched; `code` becomes the error event's
+   * `mission_not_actionable:<code>`.
    */
-  canStart(missionId: string): Promise<{ ok: true } | { ok: false; code: string }>;
+  canStart(
+    missionId: string,
+    runnerName: string,
+  ): Promise<{ ok: true } | { ok: false; code: string }>;
   /**
-   * Wraps the router/auto-approve gate with the mission grant decision (`createMissionAcpGate`).
-   * `createPersonalityGate` wraps the result, so deny rules and the toolset refuse first.
+   * Wraps the router/auto-approve gate with the mission grant decision (`createMissionAcpGate`) for
+   * `missionId`, the mission `resolve` mapped the job to. `createPersonalityGate` wraps the result,
+   * so deny rules and the toolset refuse first.
    */
-  wrapGate(inner: AcpGatePolicy): AcpGatePolicy;
+  wrapGate(inner: AcpGatePolicy, missionId: string): AcpGatePolicy;
   port: SandboxExecPort;
   /** The mission repo inside the box; default `/workspace/repo`. */
   repoDir?: string;
   /** Parent of the per-goal worktrees inside the box; default `/workspace/goals`. */
   worktreesDir?: string;
-  /** Agent environment for the long exec. Holds no credential (plan D-P2-6). */
+  /**
+   * Agent environment for the long exec. Limitation: nothing here strips a credential a caller
+   * puts in it; plan D-P2-6 is that wiring passes none, and the box's own contents are what a
+   * hostile agent can reach.
+   */
   env?: Record<string, string>;
   host?: SandboxAcpHostDeps;
 }
@@ -162,8 +172,9 @@ export class AcpJobRunner implements JobRunner {
   /**
    * A mission goal's run: the box is `mission:<id>` (one box per mission), the goal gets its own
    * `git worktree` inside it, and the agent runs over the in-box relay. The gate order is the
-   * personality's deny rules and toolset, then the mission grant, then the router
-   * (`mission-acp-gate-order.test.ts`). Failures are final `error` events, never throws, and the
+   * personality's deny rules and toolset, then the mission grant, then the router; that order is
+   * pinned by 'a deny rule refuses before the mission gate is consulted' in `runner-mission.test.ts`
+   * (real runner) and `mission-acp-gate-order.test.ts`. Failures are final `error` events, never throws, and the
    * job is tainted before the agent starts, as on the docker path. Pinned by `runner-mission.test.ts`.
    */
   private async *streamMission(
@@ -173,7 +184,7 @@ export class AcpJobRunner implements JobRunner {
     target: { missionId: string; goalId: string },
     mission: AcpMissionDeps,
   ): AsyncIterable<AgentEvent> {
-    const allowed = await mission.canStart(target.missionId);
+    const allowed = await mission.canStart(target.missionId, this.name);
     if (!allowed.ok) {
       yield {
         type: 'error',
@@ -233,7 +244,7 @@ export class AcpJobRunner implements JobRunner {
       signal: ctx.signal,
       appendLog: ctx.appendLog,
       gate: createPersonalityGate(
-        mission.wrapGate(this.gate),
+        mission.wrapGate(this.gate, target.missionId),
         { ...personality, toolset: narrowedToolset(personality.toolset, job.toolsetNarrowing) },
         this.deps.logger,
       ),

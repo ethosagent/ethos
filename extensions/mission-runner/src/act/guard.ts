@@ -24,8 +24,9 @@ export interface MissionActGuardDeps {
   /**
    * Is the mission's box what its level needs (`createMissionPosture` over `assertMissionPosture`,
    * `act/posture.ts`)? Absent means no posture check is wired, so every mission at level 1 or above
-   * fails `posture_unchecked`; a port that throws fails `posture_unknown` (fail closed;
-   * `mission-act-guard.test.ts`).
+   * fails `posture_unchecked` (`mission-act-guard.test.ts`); a port that throws fails
+   * `posture_unknown` (fail closed; 'a posture port that throws refuses posture_unknown' in
+   * `mission-posture.test.ts`).
    */
   posture?: (mission: Mission, charter: MissionCharter) => Promise<PostureResult>;
   /**

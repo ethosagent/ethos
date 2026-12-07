@@ -448,6 +448,13 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
    * runner has its coding agent. A mission with no readable charter is left to the revalidation that
    * follows activation. Enforcer of "L1 with a local posture is refused at transition"; pinned by
    * `compose-missions-posture.test.ts`.
+   * Limitation: this runs only on a move TO `active` (activate, resume). A level raise on an already
+   * active mission, a charter save, and a kill-switch resume do not pass through it; they are covered
+   * by the tick (`MissionRunner.#actingRefusal`: 'the tick pauses an active mission whose posture
+   * turned local', `mission-posture.test.ts`; 'save refuses an unregistered runner; activation and
+   * the tick re-check it', `compose-missions-posture.test.ts`) and by the per-call guard
+   * (`MissionActGuard.check`, `mission-act-guard.test.ts`), so the gap is a tick of delay, not an
+   * unchecked act.
    */
   async function assertMayAct(missionId: string): Promise<void> {
     const b = build();

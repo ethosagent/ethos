@@ -64,10 +64,91 @@ class Port implements SandboxExecPort {
   }
 }
 
-function make(over: { port?: Port; actionable?: boolean; mission?: boolean } = {}) {
+/**
+ * A port whose relay answers like a real ACP agent: initialize, session/new, then a
+ * `session/request_permission` for a shell call, and it records what the host answered.
+ */
+class RelayPort extends Port {
+  answer: unknown;
+  private q: ExecChunk[] = [];
+  private wake: (() => void) | null = null;
+  private send(obj: unknown): void {
+    this.q.push({ stream: 'stdout', data: `${JSON.stringify(obj)}\n` });
+    this.wake?.();
+  }
+  private deliver(line: string): void {
+    const msg = JSON.parse(line) as { id?: number; method?: string; result?: unknown };
+    if (msg.method === 'initialize') {
+      this.send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+    } else if (msg.method === 'session/new') {
+      this.send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1' } });
+    } else if (msg.method === 'session/prompt') {
+      this.promptId = msg.id;
+      this.send({
+        jsonrpc: '2.0',
+        id: 900,
+        method: 'session/request_permission',
+        params: {
+          sessionId: 's1',
+          toolCall: {
+            toolCallId: 'tc1',
+            kind: 'execute',
+            title: 'Bash',
+            rawInput: { command: 'rm -rf build' },
+          },
+          options: [
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+          ],
+        },
+      });
+    } else if (msg.id === 900) {
+      this.answer = msg.result;
+      this.send({ jsonrpc: '2.0', id: this.promptId, result: { stopReason: 'end_turn' } });
+    }
+  }
+  private promptId: number | undefined;
+  exec(
+    key: string,
+    cmd: string,
+    o: { cwd?: string; stdin?: string; signal?: AbortSignal },
+  ): AsyncIterable<ExecChunk> {
+    if (cmd.includes('worktree add')) return super.exec(key, cmd, o);
+    this.execs.push({ key, cmd, ...(o.cwd !== undefined ? { cwd: o.cwd } : {}) });
+    const self = this;
+    if (cmd.includes('ethos-acp-relay')) {
+      return (async function* () {
+        for (;;) {
+          while (self.q.length) yield self.q.shift() as ExecChunk;
+          if (o.signal?.aborted) return;
+          await new Promise<void>((r) => {
+            self.wake = r;
+            o.signal?.addEventListener('abort', () => r(), { once: true });
+          });
+        }
+      })();
+    }
+    if (o.stdin !== undefined) this.deliver(o.stdin);
+    return (async function* () {
+      yield { stream: 'exit', code: 0 } as ExecChunk;
+    })();
+  }
+}
+
+function make(
+  over: {
+    port?: Port;
+    actionable?: boolean;
+    mission?: boolean;
+    gate?: AcpGatePolicy;
+    personality?: PersonalityConfig;
+  } = {},
+) {
   const port = over.port ?? new Port();
   const host = { backendTouched: 0 };
-  const wrapped: AcpGatePolicy[] = [];
+  const wrapped: Array<{ inner: AcpGatePolicy; missionId: string }> = [];
+  const wrappedCalls: string[] = [];
+  const canStartCalls: Array<{ missionId: string; runnerName: string }> = [];
   const runner = new AcpJobRunner({
     backend: {
       mountsFor: () => {
@@ -88,19 +169,26 @@ function make(over: { port?: Port; actionable?: boolean; mission?: boolean } = {
           mission: {
             resolve: (j: BackgroundJob) =>
               j.parentSessionKey.startsWith('goal:') ? { missionId: 'm1', goalId: 'g1' } : null,
-            canStart: async () =>
-              over.actionable === false
+            canStart: async (missionId: string, runnerName: string) => {
+              canStartCalls.push({ missionId, runnerName });
+              return over.actionable === false
                 ? { ok: false as const, code: 'mission_paused' }
-                : { ok: true as const },
-            wrapGate: (inner: AcpGatePolicy) => {
-              wrapped.push(inner);
-              return inner;
+                : { ok: true as const };
+            },
+            wrapGate: (inner: AcpGatePolicy, missionId: string) => {
+              wrapped.push({ inner, missionId });
+              return async (req) => {
+                wrappedCalls.push(req.digest);
+                return inner(req);
+              };
             },
             port,
           },
         }),
+    ...(over.gate ? { gate: over.gate } : {}),
+    ...(over.personality ? { resolvePersonality: () => over.personality } : {}),
   });
-  return { runner, port, host, wrapped };
+  return { runner, port, host, wrapped, wrappedCalls, canStartCalls };
 }
 
 async function events(it: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
@@ -111,8 +199,11 @@ async function events(it: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
 
 describe('AcpJobRunner mission path', () => {
   it('gives the goal its own worktree in the mission box and runs the relay there', async () => {
-    const { runner, port, host, wrapped } = make();
+    const { runner, port, host, wrapped, canStartCalls } = make();
     await events(runner.run(job(), ctx()));
+    // The mission id comes from the job's resolution, and the gate is told it: no lookup to fail open.
+    expect(wrapped.map((w) => w.missionId)).toEqual(['m1']);
+    expect(canStartCalls).toEqual([{ missionId: 'm1', runnerName: 'claude' }]);
     expect(port.execs[0]).toMatchObject({ key: 'mission:m1' });
     expect(port.execs[0]?.cmd).toContain("git -C '/workspace/repo' worktree add --detach");
     expect(port.execs[0]?.cmd).toContain("'/workspace/goals/g1'");
@@ -138,6 +229,50 @@ describe('AcpJobRunner mission path', () => {
       expect.objectContaining({ type: 'error', code: 'mission_not_actionable:mission_paused' }),
     ]);
     expect(port.execs).toEqual([]);
+  });
+
+  it('a deny rule refuses before the mission gate is consulted (gate order, real runner)', async () => {
+    const port = new RelayPort();
+    const consulted: string[] = [];
+    const { runner, wrappedCalls } = make({
+      port,
+      personality: {
+        id: 'scribe',
+        name: 'Scribe',
+        safety: { denyRules: ['rm -rf'] },
+      } as unknown as PersonalityConfig,
+      gate: async (req) => {
+        consulted.push(`router:${req.digest}`);
+        return { outcome: 'selected', optionId: 'allow' };
+      },
+    });
+    const out = await events(runner.run(job(), ctx()));
+    expect(out.some((e) => e.type === 'error')).toBe(false);
+    expect(port.answer).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
+    expect(wrappedCalls).toEqual([]);
+    expect(consulted).toEqual([]);
+  });
+
+  it('a call past the deny rules reaches the mission gate wrapper, then the router gate', async () => {
+    const port = new RelayPort();
+    const seen: string[] = [];
+    const { runner, wrapped, wrappedCalls } = make({
+      port,
+      personality: {
+        id: 'scribe',
+        name: 'Scribe',
+        safety: { denyRules: ['never-matches'] },
+      } as unknown as PersonalityConfig,
+      gate: async () => {
+        seen.push('router');
+        return { outcome: 'selected', optionId: 'allow' };
+      },
+    });
+    await events(runner.run(job(), ctx()));
+    expect(wrapped).toHaveLength(1);
+    expect(wrappedCalls).toHaveLength(1);
+    expect(seen).toEqual(['router']);
+    expect(port.answer).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
   });
 
   it('a job that is not a mission goal takes the docker path', async () => {

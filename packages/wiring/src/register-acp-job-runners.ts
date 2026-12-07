@@ -48,8 +48,9 @@ export interface RegisterAcpJobRunnersDeps {
 /**
  * The `AcpMissionDeps.wrapGate` for a mission: the mission grant gate over the router gate, with the
  * ACP-kind-to-Ethos-tool table `createPersonalityGate` reads (`ethosToolsForAcpKind`), so the two
- * gates classify a call by the same table. `AcpJobRunner` puts `createPersonalityGate` OUTSIDE it, so
- * deny rules and the toolset refuse first (`mission-acp-gate-order.test.ts`).
+ * gates classify a call by the same table. `AcpJobRunner.streamMission` puts `createPersonalityGate`
+ * OUTSIDE it and passes the mission id, so deny rules and the toolset refuse first
+ * (`mission-acp-gate-order.test.ts`, `runner-mission.test.ts`).
  */
 export function createMissionAcpWrap(
   deps: Omit<MissionAcpGateDeps, 'ethosToolsFor'>,
@@ -58,7 +59,7 @@ export function createMissionAcpWrap(
     ...deps,
     ethosToolsFor: (req) => ethosToolsForAcpKind(req.kind),
   });
-  return (inner) => wrap(inner);
+  return (inner, missionId) => wrap(inner, missionId);
 }
 
 /**
@@ -71,8 +72,13 @@ export function createMissionAcpWrap(
  * extraction) so the roster-to-registration mapping is unit-testable without
  * needing a live docker daemon, a real `InteractionRouter`, or the rest of
  * `createAgentLoop`'s machinery — see `__tests__/register-acp-job-runners.test.ts`.
+ *
+ * Returns the runner names registered WITH the mission deps (empty when `deps.mission` is absent):
+ * the set a mission's `codingAgents` registry binds to, not `JobRunnerRegistry.list()`, which also
+ * holds runners that cannot run a mission's agent (`mission-acp-gate-order.test.ts`).
  */
-export async function registerAcpJobRunners(deps: RegisterAcpJobRunnersDeps): Promise<void> {
+export async function registerAcpJobRunners(deps: RegisterAcpJobRunnersDeps): Promise<string[]> {
+  const missionRunners: string[] = [];
   for (const [name, agentConfig] of Object.entries(deps.acpAgents)) {
     deps.jobRunners.register(
       name,
@@ -93,5 +99,7 @@ export async function registerAcpJobRunners(deps: RegisterAcpJobRunnersDeps): Pr
     );
     const ctx: JobRunnerFactoryContext = { logger: deps.logger };
     await deps.jobRunners.resolve(name, ctx);
+    if (deps.mission) missionRunners.push(name);
   }
+  return missionRunners;
 }

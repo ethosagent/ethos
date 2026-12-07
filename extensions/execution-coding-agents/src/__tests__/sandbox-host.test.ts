@@ -23,7 +23,12 @@ type Json = any;
 
 class FakeBox implements SandboxExecPort {
   readonly delivered: Array<{ name: string; msg: Json }> = [];
-  readonly execs: Array<{ cmd: string; stdin?: string; env: Record<string, string> }> = [];
+  readonly execs: Array<{
+    cmd: string;
+    stdin?: string;
+    env: Record<string, string>;
+    teardown?: boolean;
+  }> = [];
   cleaned = false;
   relayEnd: ((code: number) => void) | null = null;
   private emit: ((c: ExecChunk) => void) | null = null;
@@ -46,9 +51,14 @@ class FakeBox implements SandboxExecPort {
   exec(
     _key: string,
     cmd: string,
-    o: { env: Record<string, string>; stdin?: string; signal?: AbortSignal },
+    o: { env: Record<string, string>; stdin?: string; signal?: AbortSignal; teardown?: boolean },
   ): AsyncIterable<ExecChunk> {
-    this.execs.push({ cmd, env: o.env, ...(o.stdin !== undefined ? { stdin: o.stdin } : {}) });
+    this.execs.push({
+      cmd,
+      env: o.env,
+      ...(o.stdin !== undefined ? { stdin: o.stdin } : {}),
+      ...(o.teardown ? { teardown: true } : {}),
+    });
     const self = this;
     if (cmd.includes('ethos-acp-relay')) {
       self.longSignal = o.signal;
@@ -208,6 +218,10 @@ describe('SandboxAcpHost', () => {
       box.execs.filter((e) => !e.cmd.includes('ethos-acp-relay')).every((e) => !e.env.SECRET),
     ).toBe(true);
     expect(box.cleaned).toBe(true);
+    // Only the relay cleanup is a teardown exec (it bypasses the sandbox cost cap).
+    expect(
+      box.execs.filter((e) => e.teardown).map((e) => e.cmd.includes('touch "$1/stop"')),
+    ).toEqual([true]);
   });
 
   it('uses base64 argv chunks when stdin is unsupported, and reassembles large messages', async () => {

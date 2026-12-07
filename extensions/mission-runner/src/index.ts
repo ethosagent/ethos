@@ -29,6 +29,7 @@ export {
   type ReserveInput,
   type ReserveOutcome,
 } from './act/budget';
+export { createMissionCanStart } from './act/can-start';
 export {
   createMissionGrantGate,
   type DecideMissionCallDeps,

@@ -37,6 +37,12 @@ export interface SandboxExecPort {
       stdin?: string;
       signal?: AbortSignal;
       timeoutMs?: number;
+      /**
+       * A bounded cleanup that kills the agent: the adapter maps it to
+       * `SandboxExecContext.teardown`, so it runs even past the sandbox cost cap. Only
+       * `buildCleanupCommand`'s call site sets it.
+       */
+      teardown?: boolean;
     },
   ): AsyncIterable<ExecChunk>;
   /** Whether the provider accepts `stdin` on exec (`capabilities.stdin`). */
@@ -199,9 +205,10 @@ export class SandboxAcpHost {
     const writeAbort = new AbortController();
     // One bounded write exec: raced against a host timer and `writeAbort`, so a provider that
     // never returns (or ignores its signal) cannot wedge the run. Pinned by sandbox-host.test.ts.
-    // 2.4b REQUIREMENT: SandboxLifecycleManager can hibernate on budget / drain a lane while the
-    // long relay exec holds it (extensions/execution-sandbox/src/manager.ts:265-267, :723), which
-    // would starve these short execs; the 2.4b wiring must exempt relay execs from that.
+    // The SandboxLifecycleManager used to hibernate on budget while the long relay exec held the
+    // lane, starving these short execs; that deadlock is fixed in the manager (a cap hit with an
+    // exec in flight refuses and hibernates after the lane drains), pinned by
+    // extensions/execution-sandbox/src/__tests__/manager-budget-inflight.test.ts.
     const boundedExec = async (cmd: string, stdin?: string): Promise<void> => {
       const ac = new AbortController();
       const onAbort = (): void => ac.abort();
@@ -424,6 +431,7 @@ export class SandboxAcpHost {
             env: {},
             signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS),
             timeoutMs: CLEANUP_TIMEOUT_MS,
+            teardown: true,
           }),
         );
       } catch (err) {

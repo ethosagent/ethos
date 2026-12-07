@@ -19,9 +19,10 @@
 // caller supplies a structural exec port (see sandbox-host.ts).
 //
 // Box requirements: `sh`, `mkfifo`, `cat`, `ln`, `mv`, `sleep`, `base64` (the last
-// only on a provider whose exec has no stdin). `RELAY_PROBE_CMD` reports any
-// that are missing; `assertMissionPosture` (2.4b) turns that into
-// `acp_relay_unsupported`.
+// only on a provider whose exec has no stdin). `RELAY_PROBE_CMD` (`probeAcpRelay`) reports any
+// that are missing. Limitation: nothing on the mission path runs that probe yet
+// (`AcpJobRunner.streamMission` does not call it), so a box without them fails as
+// `acp_host_died` after the agent never starts, not as `acp_relay_unsupported`.
 //
 // Limitations (Rule 12: each is written down because nothing enforces the opposite):
 //   - The relay is transport, not a boundary. In-box code running as the same uid as the relay can
@@ -39,9 +40,11 @@
 //     the box when cleanup deletes the dir can recreate `<dir>/inbox` (a stray file, no agent).
 //   - Not handled here (2.4b/ops): E2B idle backstop keepalive, the 6 h long-exec ceiling versus
 //     plan lifetime, the argv prompt on the no-stdin path, per-chunk UTF-8 decoding of exec
-//     chunks, unbounded line buffers (same as runAcpHost), and the SandboxLifecycleManager
-//     budget-hibernate / lane-drain deadlock (extensions/execution-sandbox/src/manager.ts) which
-//     the 2.4b wiring must avoid.
+//     chunks, and unbounded line buffers (same as runAcpHost).
+//   - The SandboxLifecycleManager budget-hibernate / lane-drain deadlock (a short write exec
+//     waiting on a hibernate that waits on the long relay exec) is fixed in
+//     extensions/execution-sandbox/src/manager.ts, pinned by
+//     extensions/execution-sandbox/src/__tests__/manager-budget-inflight.test.ts.
 
 /** Single-quote `s` for a POSIX shell. */
 export function shQuote(s: string): string {

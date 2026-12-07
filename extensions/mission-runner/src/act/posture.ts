@@ -84,7 +84,11 @@ export function createMissionPosture(
     );
 }
 
-/** The registered ACP runner names (`JobRunnerRegistry.list()`), as the resolver reads them. */
+/**
+ * The ACP runner names a mission may use, as the resolver reads them. Wiring binds ONLY the names
+ * `registerAcpJobRunners` registered with the mission deps (it returns them), not
+ * `JobRunnerRegistry.list()`, which also holds runners that cannot run a mission's agent.
+ */
 export interface CodingAgentRegistry {
   has(name: string): boolean;
 }

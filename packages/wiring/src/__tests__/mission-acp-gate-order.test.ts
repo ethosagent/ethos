@@ -30,7 +30,6 @@ function gates(denyRules: string[]) {
   const reached: string[] = [];
   const guardCalls: string[] = [];
   const wrap = createMissionAcpWrap({
-    missionForJob: () => 'm1',
     guard: {
       check: async (id: string) => {
         guardCalls.push(id);
@@ -61,7 +60,7 @@ function gates(denyRules: string[]) {
     reached.push(req.digest);
     return { outcome: 'selected' as const, optionId: 'allow' };
   };
-  const gate = createPersonalityGate(wrap(inner), {
+  const gate = createPersonalityGate(wrap(inner, 'm1'), {
     id: 'scribe',
     safety: { denyRules },
   });
@@ -98,7 +97,7 @@ describe('mission ACP gate order', () => {
 describe('registerAcpJobRunners passes the mission deps through', () => {
   it('registers a runner that carries them', async () => {
     const jobRunners = new DefaultJobRunnerRegistry();
-    await registerAcpJobRunners({
+    const withMission = await registerAcpJobRunners({
       jobRunners,
       acpAgents: { claude: { command: 'agent', image: 'img' } },
       backend: { mountsFor: () => [], isAvailable: async () => true },
@@ -123,5 +122,26 @@ describe('registerAcpJobRunners passes the mission deps through', () => {
       },
     });
     expect(jobRunners.get('claude')).toBeInstanceOf(AcpJobRunner);
+    // The names a mission may bind as coding agents: only runners that carry the mission deps.
+    expect(withMission).toEqual(['claude']);
+    const without = await registerAcpJobRunners({
+      jobRunners: new DefaultJobRunnerRegistry(),
+      acpAgents: { gemini: { command: 'agent', image: 'img' } },
+      backend: { mountsFor: () => [], isAvailable: async () => true },
+      resolvePersonality: () => undefined,
+      ethosHome: '/h',
+      cwd: '/c',
+      gate: async () => ({ outcome: 'cancelled' }),
+      logger: {
+        debug: () => {},
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+        child() {
+          return this;
+        },
+      },
+    });
+    expect(without).toEqual([]);
   });
 });
