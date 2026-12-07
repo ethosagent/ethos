@@ -34,6 +34,7 @@ import type {
   Storage,
 } from '@ethosagent/types';
 import type { MissionActRuntime } from './compose-missions-act';
+import type { MissionExportExtras, MissionGoalAudit } from './compose-missions-export';
 import type { SendQuestionCard, UndoneAction } from './compose-missions-questions';
 import type { WakeTurnPort } from './compose-missions-wake-drain';
 import type { DisposerStack } from './disposer-stack';
@@ -120,6 +121,8 @@ export interface ComposeMissionsDeps {
   timeZone?: () => string;
   /** How long a write path (save, revalidate, transition) waits for the mission write lock. Default 15 s. */
   writeLockWaitMs?: number;
+  /** Reads of the goal store for `exportExtras`. Absent: a mission with goal-linked items exports `goals: null`. */
+  goalAudit?: () => Promise<MissionGoalAudit | undefined>;
   /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
   maxAvailableLevel?: number;
 }
@@ -225,6 +228,11 @@ export interface MissionsRuntime {
     req: MissionWakeRequest,
     actor: MissionActor,
   ): Promise<MissionWakeEnqueueResult | null>;
+  /**
+   * What `ethos missions export` adds to the ledger rows: the mission's caps and its goal attempts
+   * with check results, judge votes and evidence rows. Reads only; `null` while missions are off.
+   */
+  exportExtras(missionId: string): Promise<MissionExportExtras | null>;
   /** The mission's wake-ups, newest first (reads only; empty while missions are off). */
   recentWakes(missionId: string): Promise<WakeSummary[]>;
   /**

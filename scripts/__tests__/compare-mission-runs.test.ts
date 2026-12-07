@@ -57,7 +57,8 @@ describe('compare-mission-runs', () => {
     expect(out).toMatch(/1 think: suggestions with a decision child\s+1\s+1/);
     expect(out).toMatch(/1 think: adopt\/reject decisions with a reason\s+2\s+1/);
     expect(out).toMatch(/2 act: version_locked before first git_push\s+yes\s+yes/);
-    expect(out).toMatch(/2 act: screenshot evidence and judge votes\s+not in export/);
+    expect(out).toMatch(/2 act: screenshot evidence rows\s+not in export/);
+    expect(out).toMatch(/2 act: judge votes\s+not in export/);
     expect(out).toMatch(/3 retry: milestones failed then passed\s+1\s+0/);
     expect(out).toMatch(/3 retry: check fail then pass per goal attempt\s+not in export/);
     expect(out).toMatch(/4 pre-mortem: v0 risks with a check id\s+2 of 2\s+1 of 2/);
@@ -71,6 +72,141 @@ describe('compare-mission-runs', () => {
     expect(out).toMatch(/7 tell: llm usage rows per tick\s+not in export/);
     expect(out).toMatch(/8 undo: undo actions whose parent is a deploy\s+1\s+0/);
     expect(out).toMatch(/8 undo: running image digests and \/api\/health\s+not in export/);
+  });
+
+  describe('export version 2', () => {
+    const attempt = (n: number, status: string, votes: number) => ({
+      id: `a${n}`,
+      n,
+      startedAt: '2026-01-02T10:00:00.000Z',
+      completedAt: '2026-01-02T10:01:00.000Z',
+      costUsd: 0.1,
+      score: status === 'pass' ? 1 : 0.5,
+      checks: [
+        {
+          id: 'cookie-flags',
+          status,
+          method: 'sandbox',
+          judges: Array.from({ length: votes }, (_, i) => ({
+            alias: `j${i}`,
+            family: 'openai',
+            met: status === 'pass',
+            score: 1,
+          })),
+        },
+        { id: 'argon2id', status: 'pass', method: 'command', judges: [] },
+      ],
+    });
+    const evidenceRow = (id: string, kind: string) => ({
+      id,
+      attemptN: 2,
+      criterionId: null,
+      kind,
+      producer: 'runner',
+      contentSha256: `sha-${id}`,
+      mime: 'image/png',
+      bytes: 9,
+      createdAt: '2026-01-02T10:01:00.000Z',
+      purged: false,
+    });
+    const reservation = (id: string, state: string, spentUsd: number | null) => ({
+      id,
+      state,
+      reservedUsd: 2,
+      spentUsd,
+      createdAt: '2026-01-02T10:00:00.000Z',
+      expiresAt: '2026-01-02T10:30:00.000Z',
+      day: '2026-01-02',
+    });
+    const wake = (id: string, source: string, state: string) => ({
+      id,
+      source,
+      reason: 'r',
+      fireAt: '2026-01-02T10:00:00.000Z',
+      eventRef: null,
+      reservationId: null,
+      state,
+      createdAt: '2026-01-02T09:59:00.000Z',
+      firedAt: null,
+    });
+    const v2 = (name: string, path: string, extra: Record<string, unknown>) => {
+      const doc = JSON.parse(readFileSync(path, 'utf8'));
+      return tmp(name, JSON.stringify({ ...doc, exportVersion: 2, ...extra }));
+    };
+    const full1 = () =>
+      v2('v2-run1.jsonl', RUN1, {
+        reservations: [
+          reservation('r1', 'spent', 1.5),
+          reservation('r2', 'released', null),
+          reservation('r3', 'held', null),
+        ],
+        caps: { dayUsd: 5, totalUsd: 40, globalDayUsd: 50 },
+        wakeups: [wake('w1', 'owner', 'fired'), wake('w2', 'owner', 'pending')],
+        goals: [
+          {
+            goalId: 'g1',
+            itemId: 'b1',
+            status: 'completed',
+            attempts: [attempt(1, 'fail', 2), attempt(2, 'pass', 2)],
+            evidence: [evidenceRow('e1', 'screenshot'), evidenceRow('e2', 'check_stdout')],
+          },
+        ],
+      });
+    const empty2 = () =>
+      v2('v2-run2.jsonl', RUN2, {
+        reservations: [],
+        caps: { dayUsd: 0 },
+        wakeups: [],
+        goals: [],
+      });
+
+    it('prints the reservations, caps and wakeups the export carries', () => {
+      const { code, out } = run(full1(), empty2());
+      expect(code).toBe(0);
+      expect(out).toMatch(/spend: reservations\s+3 \(held 1, spent 1, released 1\)\s+0 /);
+      expect(out).toMatch(/spend: reservations spentUsd \(sum\)\s+1.5\s+0/);
+      expect(out).toMatch(/spend: caps usd\/day, total, global\s+5, 40, 50\s+0, -, -/);
+      expect(out).toMatch(/wakeups: total\s+2\s+0/);
+      expect(out).toMatch(/wakeups: owner\s+2\s+0/);
+      expect(out).toMatch(/wakeups: state fired\s+1\s+0/);
+    });
+
+    it('prints screenshot evidence, judge votes and check fail-then-pass per goal', () => {
+      const { out } = run(full1(), empty2());
+      expect(out).toMatch(/2 act: screenshot evidence rows\s+1\s+0/);
+      expect(out).toMatch(/2 act: judge votes\s+4\s+0/);
+      expect(out).toMatch(
+        /3 retry: check fail then pass per goal attempt\s+1 \(g1:cookie-flags\)\s+0/,
+      );
+      expect(out).toMatch(/3 retry: goal attempts\s+2\s+0/);
+    });
+
+    it('says not in export for what v2 still cannot carry', () => {
+      const { out } = run(full1(), empty2());
+      expect(out).toMatch(/7 tell: llm usage rows per tick\s+not in export/);
+      expect(out).toMatch(/8 undo: running image digests and \/api\/health\s+not in export/);
+    });
+
+    it('prints not in export for a field that is null, and for a version 1 document', () => {
+      const nulls = v2('v2-null.jsonl', RUN1, { caps: null, goals: null });
+      const { out } = run(nulls, RUN2);
+      expect(out).toMatch(/spend: reservations\s+not in export/);
+      expect(out).toMatch(/spend: caps usd\/day, total, global\s+not in export/);
+      expect(out).toMatch(/2 act: screenshot evidence rows\s+not in export/);
+      expect(out).toMatch(/3 retry: check fail then pass per goal attempt\s+not in export/);
+    });
+
+    it('counts a malformed v2 row without failing', () => {
+      const doc = JSON.parse(readFileSync(full1(), 'utf8'));
+      doc.reservations.push({ id: 7 });
+      doc.goals.push('nope');
+      const bad = tmp('v2-bad.jsonl', JSON.stringify(doc));
+      const { code, out, err } = run(bad, empty2());
+      expect(code).toBe(0);
+      expect(out).toMatch(/malformed rows: reservations\s+1\s+0/);
+      expect(out).toMatch(/malformed rows: goals\s+1\s+0/);
+      expect(err).toMatch(/run1: reservations\[3\] is malformed/);
+    });
   });
 
   it('is stable: the same inputs print the same text', () => {

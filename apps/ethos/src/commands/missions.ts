@@ -89,7 +89,8 @@ export interface MissionsCommandDeps {
     | 'undoAction'
     | 'resumeClass'
     | 'enqueueWake'
-  >;
+  > &
+    Partial<Pick<MissionsRuntime, 'exportExtras'>>;
   storage: Storage;
   dataDir: string;
   env: MissionEnvironment;
@@ -608,7 +609,11 @@ export async function runMissionsCommand(
       const m = view.getMission(missionId);
       if (m === null) throw notFound(missionId);
       const file = await readMissionCharterFile(deps.storage, deps.dataDir, m.id);
+      // Version 2 adds the ledgers the P6 exit checks read. Not exported: LLM usage rows per tick
+      // (the usage ledger has no read by session key); `compare-mission-runs.mjs` prints "not in export".
+      const extras = (await deps.missions.exportExtras?.(m.id)) ?? null;
       const doc = {
+        exportVersion: 2,
         mission: missionWire(m),
         charterYaml: file?.yaml ?? null,
         versions: view.listVersions(m.id),
@@ -617,6 +622,28 @@ export async function runMissionsCommand(
         reports: view.listReports(m.id),
         actions: view.listActions(m.id),
         events: view.listEvents(m.id),
+        reservations: view.listReservations(m.id).map((r) => ({
+          id: r.id,
+          state: r.state,
+          reservedUsd: r.reservedUsd,
+          spentUsd: r.spentUsd,
+          createdAt: r.createdAt,
+          expiresAt: r.expiresAt,
+          day: r.day,
+        })),
+        caps: extras?.caps ?? null,
+        wakeups: view.listWakeups(m.id).map((w) => ({
+          id: w.id,
+          source: w.source,
+          reason: w.reason,
+          fireAt: w.fireAt,
+          eventRef: w.eventRef,
+          reservationId: w.reservationId,
+          state: w.state,
+          createdAt: w.createdAt,
+          firedAt: w.firedAt,
+        })),
+        goals: extras?.goals ?? null,
       };
       return { lines: [], data: doc, raw: `${JSON.stringify(doc, null, 2)}\n` };
     }

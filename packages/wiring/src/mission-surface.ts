@@ -67,6 +67,7 @@ import {
 } from './goal-verification-models';
 import { createLazyInitiativeStore } from './initiatives';
 import { createMissionPosturePorts } from './mission-act-wiring';
+import { createLazyGoalAudit } from './mission-goal-audit';
 import { providerCredentialStatus, providerEntries } from './model-test';
 import { toRoutingConfig } from './resolve-execution-posture';
 
@@ -417,6 +418,8 @@ export function createStandaloneMissions(deps: {
   const disposers = new DisposerStack();
   const initiatives = createLazyInitiativeStore({ storage: deps.storage, dataDir: deps.dataDir });
   disposers.push('initiatives', () => initiatives.close());
+  const goalAudit = createLazyGoalAudit(deps.storage, deps.dataDir);
+  disposers.push('goal-audit', goalAudit.close);
   const snapshot = deps.config;
   const posture =
     deps.posture ??
@@ -435,6 +438,7 @@ export function createStandaloneMissions(deps: {
     personalities: deps.personalities,
     initiatives,
     goalStore: NO_GOALS,
+    goalAudit: goalAudit.open,
     disposers,
     ...(deps.probes ? { probes: deps.probes } : {}),
     ...(deps.defaultSandboxProvider ? { defaultSandboxProvider: deps.defaultSandboxProvider } : {}),

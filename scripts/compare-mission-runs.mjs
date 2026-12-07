@@ -4,9 +4,12 @@
 // Exit 0 after printing, 2 on a usage error or a file that cannot be read as JSON.
 //
 // The export is ONE JSON document (apps/ethos/src/commands/missions.ts, `case 'export'`) with the keys
-// mission, charterYaml, versions, milestones, backlog, reports, actions, events. Each row of a list is
-// checked on its own with zod; a row that fails is reported on stderr and counted, never fatal.
-// Only fields the export carries are read. What it cannot carry prints "not in export".
+// mission, charterYaml, versions, milestones, backlog, reports, actions, events and, from
+// `exportVersion: 2`, reservations, caps, wakeups and goals (attempts, check results, judge votes,
+// evidence rows). Each row of a list is checked on its own with zod; a row that fails is reported on
+// stderr and counted, never fatal. Only fields the export carries are read. What it cannot carry
+// prints "not in export": everything v2 adds for a version 1 document, a null `caps` or `goals`, and
+// always the LLM usage rows per tick and the running image digests and health.
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 
@@ -40,7 +43,39 @@ const SCHEMAS = {
   }),
   milestones: Row({ id: Str, versionId: Str, state: Str, attempts: z.number() }),
   reports: Row({ id: Str, kind: Str, state: Str, sentAt: Str.nullable() }),
+  reservations: Row({
+    id: Str,
+    state: Str,
+    reservedUsd: z.number(),
+    spentUsd: z.number().nullable(),
+    day: Str,
+  }),
+  wakeups: Row({ id: Str, source: Str, state: Str }),
+  goals: Row({
+    goalId: Str,
+    itemId: Str,
+    status: Str,
+    attempts: z.array(
+      Row({
+        id: Str,
+        n: z.number(),
+        checks: z.array(
+          Row({
+            id: Str,
+            status: Str.nullable(),
+            judges: z.array(Row({ alias: Str })),
+          }),
+        ),
+      }),
+    ),
+    evidence: z.array(Row({ id: Str, kind: Str })),
+  }),
 };
+const Caps = Row({
+  dayUsd: z.number(),
+  totalUsd: z.number().optional(),
+  globalDayUsd: z.number().optional(),
+});
 const MissionRow = Row({ id: Str, mode: Str, level: z.number(), state: Str });
 const Payload = z.record(z.string(), z.unknown());
 const Risks = z.object({ risks: z.array(z.object({ id: Str, checkIds: z.array(Str) })) });
@@ -58,8 +93,14 @@ function load(label, path) {
   const mission = MissionRow.safeParse(doc.mission);
   run.mission = mission.success ? mission.data : null;
   if (!mission.success) run.bad.mission = 1;
+  // A null `caps` or `goals` (the export could not read it) and a missing key (version 1) both mean "not in export".
+  const caps = Caps.safeParse(doc.caps);
+  run.caps = caps.success ? caps.data : null;
+  if (!caps.success && doc.caps !== undefined && doc.caps !== null) run.bad.caps = 1;
+  run.has = {};
   for (const [name, schema] of Object.entries(SCHEMAS)) {
     const rows = Array.isArray(doc[name]) ? doc[name] : [];
+    run.has[name] = Array.isArray(doc[name]);
     run[name] = [];
     rows.forEach((row, i) => {
       const r = schema.safeParse(row);
@@ -139,10 +180,49 @@ function summarize(run) {
   );
   add('spend: action costUsd (sum)', sum(run.actions.map((a) => a.costUsd)));
   add('spend: budget_spent events (sum)', sum(spent.map((e) => num(pl(run, e).spentUsd))));
-  add('spend: reservations', NA);
-
+  ledgerRows(run, add);
   gateRows(run, add, questions, decisions, blocked);
   return rows;
+}
+
+/** Spend caps, reservations and wake-ups: version 2 exports only. */
+function ledgerRows(run, add) {
+  const states = new Map(tally(run.reservations.map((r) => r.state)));
+  add(
+    'spend: reservations',
+    run.has.reservations
+      ? `${run.reservations.length} (held ${states.get('held') ?? 0}, spent ${states.get('spent') ?? 0}, released ${states.get('released') ?? 0})`
+      : NA,
+  );
+  add(
+    'spend: reservations spentUsd (sum)',
+    run.has.reservations ? sum(run.reservations.map((r) => num(r.spentUsd))) : NA,
+  );
+  const c = run.caps;
+  add(
+    'spend: caps usd/day, total, global',
+    c === null ? NA : `${c.dayUsd}, ${c.totalUsd ?? '-'}, ${c.globalDayUsd ?? '-'}`,
+  );
+  add('wakeups: total', run.has.wakeups ? run.wakeups.length : NA);
+  for (const [s, n] of tally(run.wakeups.map((w) => w.source))) add(`wakeups: ${s}`, n);
+  for (const [s, n] of tally(run.wakeups.map((w) => w.state))) add(`wakeups: state ${s}`, n);
+}
+
+/** Checks that failed on one attempt of a goal and passed on a later one: "<goal>:<check>". */
+function failedThenPassedChecks(goals) {
+  return goals.flatMap((g) => {
+    const attempts = [...g.attempts].sort((a, b) => a.n - b.n);
+    const ids = new Set(attempts.flatMap((a) => a.checks.map((c) => c.id)));
+    return [...ids]
+      .filter((id) => {
+        const seen = attempts.flatMap((a) =>
+          a.checks.filter((c) => c.id === id).map((c) => c.status),
+        );
+        const firstFail = seen.indexOf('fail');
+        return firstFail !== -1 && seen.slice(firstFail + 1).includes('pass');
+      })
+      .map((id) => `${g.goalId}:${id}`);
+  });
 }
 
 function gateRows(run, add, questions, decisions, blocked) {
@@ -172,7 +252,20 @@ function gateRows(run, add, questions, decisions, blocked) {
     '2 act: validator_passed events / milestones',
     `${evs(run, 'validator_passed').length} / ${run.milestones.length}`,
   );
-  add('2 act: screenshot evidence and judge votes', NA);
+  const goalsOk = run.has.goals;
+  const evidence = run.goals.flatMap((g) => g.evidence);
+  add(
+    '2 act: screenshot evidence rows',
+    goalsOk ? evidence.filter((e) => e.kind === 'screenshot').length : NA,
+  );
+  add(
+    '2 act: judge votes',
+    goalsOk
+      ? run.goals
+          .flatMap((g) => g.attempts.flatMap((a) => a.checks))
+          .reduce((n, c) => n + c.judges.length, 0)
+      : NA,
+  );
   // 3 Retry loop
   const failedThenPassed = new Set(
     evs(run, 'validator_failed').flatMap((f) => {
@@ -185,7 +278,15 @@ function gateRows(run, add, questions, decisions, blocked) {
     }),
   );
   add('3 retry: milestones failed then passed', failedThenPassed.size);
-  add('3 retry: check fail then pass per goal attempt', NA);
+  const fixed = failedThenPassedChecks(run.goals);
+  add(
+    '3 retry: check fail then pass per goal attempt',
+    goalsOk ? `${fixed.length}${fixed.length > 0 ? ` (${fixed.join(', ')})` : ''}` : NA,
+  );
+  add(
+    '3 retry: goal attempts',
+    goalsOk ? run.goals.reduce((n, g) => n + g.attempts.length, 0) : NA,
+  );
   // 4 Pre-mortem
   for (const v of run.versions) {
     const risks = evs(run, 'premortem')
@@ -274,15 +375,18 @@ function render(a, b) {
   const labels = groups.flatMap((g) => all.filter((l) => groupOf(l) === g));
   const va = new Map(ra);
   const vb = new Map(rb);
-  const zero = (l) =>
-    /^(decisions by actor|refusals: |malformed rows: |milestones: |decision )/.test(l)
+  // A label one run lacks is a count of 0, except a wake-up row of a run whose total is not in its export.
+  const zero = (l, vals) => {
+    if (/^wakeups: /.test(l)) return vals.get('wakeups: total') === NA ? NA : '0';
+    return /^(decisions by actor|refusals: |malformed rows: |milestones: |decision )/.test(l)
       ? '0'
       : 'n/a';
+  };
+  const cell = (l, vals) => vals.get(l) ?? zero(l, vals);
   const w1 = Math.max(...labels.map((l) => l.length));
-  const w2 = Math.max(...labels.map((l) => (va.get(l) ?? zero(l)).length));
+  const w2 = Math.max(...labels.map((l) => cell(l, va).length));
   const lines = [`${'metric'.padEnd(w1)}  ${'run1'.padEnd(w2)}  run2`];
-  for (const l of labels)
-    lines.push(`${l.padEnd(w1)}  ${(va.get(l) ?? zero(l)).padEnd(w2)}  ${vb.get(l) ?? zero(l)}`);
+  for (const l of labels) lines.push(`${l.padEnd(w1)}  ${cell(l, va).padEnd(w2)}  ${cell(l, vb)}`);
   return lines.join('\n');
 }
 
