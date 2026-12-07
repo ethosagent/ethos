@@ -15,18 +15,61 @@ import {
   type DockerExec,
   type RemoteDeployPort,
 } from '../deploy';
-import { INSPECT_FORMAT } from '../deploy-local';
+import { INSPECT_FORMAT, projectNameOf } from '../deploy-local';
 
 export const ROOT = '/work/app';
 export const COMPOSE = 'docker-compose.yml';
 export const PORT = 3000;
 export const LOCAL_TARGET = `deploy:local:${PORT}:${COMPOSE}`;
+/** The fixed compose project of mission `m1` and this target. */
+export const PROJECT = projectNameOf('m1', PORT, COMPOSE);
 
 export const composeWith = (service: string): string =>
   `services:\n  web:\n    image: app:1\n${service}`;
+/** The raw file in the workspace. The fake `config` does not read it: it answers `world.resolved`. */
 export const OK_COMPOSE = composeWith(
   `    ports:\n      - "127.0.0.1:3000:3000"\n    volumes:\n      - ./data:/data\n`,
 );
+
+export const LOOP_PORT = {
+  mode: 'ingress',
+  host_ip: '127.0.0.1',
+  target: 3000,
+  published: String(PORT),
+  protocol: 'tcp',
+};
+const DEFAULT_NET = { default: { name: `${PROJECT}_default`, ipam: {} } };
+/** What `docker compose config --format json` prints (shape taken from compose v2.29). */
+export const resolvedWith = (
+  service: Record<string, unknown> = {},
+  top: Record<string, unknown> = {},
+): Record<string, unknown> => ({
+  name: PROJECT,
+  networks: DEFAULT_NET,
+  services: {
+    web: {
+      command: null,
+      entrypoint: null,
+      image: 'app:1',
+      networks: { default: null },
+      ...service,
+    },
+  },
+  ...top,
+});
+export const OK_RESOLVED = resolvedWith({
+  ports: [LOOP_PORT],
+  volumes: [
+    { type: 'bind', source: `${ROOT}/data`, target: '/data', bind: { create_host_path: true } },
+  ],
+});
+/** The bytes `up`, `ps` and `down` must receive on stdin for `OK_RESOLVED`. */
+export const OK_CONFIG = JSON.stringify(OK_RESOLVED);
+
+/** `docker compose <sub>` as the tools must spell it: fixed project, no env file, config on stdin. */
+export const dc = (sub: string, file = '-'): string =>
+  `compose -p ${PROJECT} --env-file /dev/null --project-directory ${ROOT} -f ${file} ${sub}`;
+export const UP = dc('up -d --no-build --pull never');
 
 export const ctx = (): ToolContext => ({
   sessionId: 'sess1',
@@ -43,7 +86,7 @@ export const ctx = (): ToolContext => ({
 export interface Row {
   id: string;
   input: DeployRecordInput;
-  state: 'intent' | 'done' | 'failed';
+  state: 'intent' | 'done' | 'failed' | 'undone';
   result?: unknown;
 }
 
@@ -86,30 +129,59 @@ export interface Container {
   service: string;
   ref: string;
   image: string;
+  /** The `com.docker.compose.project` label; the mission's own project when unset. */
+  project?: string;
 }
 export interface DockerWorld {
   containers?: Container[];
+  /** What `config --format json` answers; `OK_RESOLVED` when unset. Tests may reassign it. */
+  resolved?: unknown;
+  /** Runs when `config` is called, after its answer is taken (a swap between check and `up`). */
+  onConfig?: () => void;
+  failConfig?: boolean;
   failUp?: boolean;
   failTag?: boolean;
   failPs?: boolean;
+  /** `docker image inspect <ref>`: the image id a tag points at now. */
+  tags?: Record<string, string>;
+  /** `realpath`: where a path really is; itself when unset, `null` for "does not exist". */
+  links?: Record<string, string | null>;
 }
 export const IMG_A = `sha256:${'a'.repeat(64)}`;
 export const IMG_B = `sha256:${'b'.repeat(64)}`;
+export const IMG_C = `sha256:${'c'.repeat(64)}`;
 export const PREV: Container = { id: 'a1b2c3d4e5f6', service: 'web', ref: 'app:1', image: IMG_A };
 
-/** A fake `docker` in the box: answers ps/inspect from `world`, records every argv. */
+export interface DockerCall {
+  args: string[];
+  cwd: string;
+  key: string;
+  missionId: string;
+  env: Record<string, string>;
+  stdin?: string;
+}
+
+/** A fake `docker` in the box: answers config/ps/inspect from `world`, records every argv and stdin. */
 export function fakeDocker(world: DockerWorld = {}) {
-  const calls: Array<{ args: string[]; cwd: string; key: string; missionId: string }> = [];
+  const calls: DockerCall[] = [];
   const exec: DockerExec = async (args, opts) => {
     calls.push({
       args: [...args],
       cwd: opts.cwd,
       key: opts.workspaceKey,
       missionId: opts.missionId,
+      env: { ...opts.env },
+      ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
     });
     const ok = { code: 0, stdout: '', stderr: '' };
     if (args[0] === 'compose') {
-      const sub = args[3];
+      const sub = args[9];
+      if (sub === 'config') {
+        if (world.failConfig) return { code: 15, stdout: '', stderr: 'validating: bad' };
+        const stdout = JSON.stringify(world.resolved ?? OK_RESOLVED, null, 2);
+        world.onConfig?.();
+        return { ...ok, stdout };
+      }
       if (sub === 'ps') {
         if (world.failPs) return { code: 1, stdout: '', stderr: 'no docker' };
         return { ...ok, stdout: (world.containers ?? []).map((c) => c.id).join('\n') };
@@ -123,8 +195,14 @@ export function fakeDocker(world: DockerWorld = {}) {
       const ids = args.slice(3);
       const lines = (world.containers ?? [])
         .filter((c) => ids.includes(c.id))
-        .map((c) => `${c.service}\t${c.ref}\t${c.image}`);
+        .map((c) => `${c.project ?? PROJECT}\t${c.service}\t${c.ref}\t${c.image}`);
       return { ...ok, stdout: lines.join('\n') };
+    }
+    if (args[0] === 'image' && args[1] === 'inspect') {
+      const id = world.tags?.[args[4] ?? ''];
+      return id === undefined
+        ? { code: 1, stdout: '', stderr: 'no such image' }
+        : { ...ok, stdout: `${id}\n` };
     }
     if (args[0] === 'tag')
       return world.failTag ? { code: 1, stdout: '', stderr: 'no such image' } : ok;
@@ -145,7 +223,8 @@ export interface SetupOpts {
 
 export function deploySetup(o: SetupOpts = {}) {
   const l = fakeDeployLedger();
-  const docker = fakeDocker(o.world);
+  const world: DockerWorld = o.world ?? {};
+  const docker = fakeDocker(world);
   const files: Record<string, string> = { [`${ROOT}/${COMPOSE}`]: OK_COMPOSE, ...o.files };
   const remote = o.remote ?? null;
   const deps: DeployDeps = {
@@ -155,6 +234,8 @@ export function deploySetup(o: SetupOpts = {}) {
     exec: docker.exec,
     workspaceOf: () => ({ root: ROOT, key: 'goal:g1' }),
     readFile: async (path) => files[path] ?? null,
+    realpath: async (path) =>
+      (world.links && path in world.links ? world.links[path] : path) ?? null,
     ...(remote !== null ? { remote: () => remote } : {}),
     ...(o.canary ? { canary: o.canary } : {}),
     ...(o.budget ? { budget: o.budget } : {}),
@@ -162,6 +243,7 @@ export function deploySetup(o: SetupOpts = {}) {
   return {
     ...l,
     ...docker,
+    world,
     files,
     deps,
     deploy: createDeployTool(deps),

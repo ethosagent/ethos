@@ -1,7 +1,7 @@
 // What a refused undo says, in one place for every surface (plan missions Task 3.4): the CLI, the
 // web (`missions.undo`, 409 `CONFLICT` with `reason`) and the chat tap read it, so the three never
 // word or classify a refusal differently. The codes are `MissionActionLedger.undo`'s; the one
-// undo path is `MissionsRuntime.undoAction`. Pinned by `__tests__/mission-undo.test.ts`.
+// undo path is `MissionsRuntime.undoAction`. Pinned by `__tests__/mission-level.test.ts`, "undoRefusal".
 
 export interface UndoRefusal {
   /** Stable reason on the wire (`irreversible`, `already_undone`, ...). */

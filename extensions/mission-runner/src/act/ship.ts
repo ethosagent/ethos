@@ -13,7 +13,11 @@ import type { MissionAudit } from '../tell/audit';
  *   deploy rolls back within the canary window".
  * - "A probe fails closed": a non-2xx answer, a refusal by `missionFetch`, a transport error and a
  *   probe that does not answer within `probeTimeoutMs` each fail it (`probeHealth`; ship.test.ts
- *   "runCanary").
+ *   "runCanary"). Only a final status from 200 to 299 is healthy: a 3xx answer fails the probe.
+ *   `probeTimeoutMs` is 5 seconds for a charter canary (`canaryConfigFromCharter`); the charter
+ *   cannot change it.
+ * - `watchCanary` returns when the window ends or a probe fails, so its caller (the `deploy` tool
+ *   call) blocks for up to the whole window.
  * - "The probe goes through `missionFetch`": the caller passes the mission's bound fetch (wiring:
  *   `MissionNetwork.fetchFor(missionId).safeFetch`), never a raw fetch, so a URL outside
  *   `grant.network.allow` is refused and a loopback one is audited (ship.test.ts, "the health probe

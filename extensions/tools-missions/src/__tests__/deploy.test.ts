@@ -1,7 +1,7 @@
 // Task 3.2: `deploy` and `rollback` (level 3). Enforcers: `createDeployTool`, `createRollbackTool`,
 // `DEPLOY_META` / `ROLLBACK_META` (deploy.ts). The canary itself (window, probe, timers) is
 // mission-runner's `watchCanary` (ship.test.ts); here the canary is a port that calls back into the
-// tool's own rollback, the way wiring binds it.
+// tool's own rollback (no production wiring binds a canary yet).
 import type { Tool } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import {
@@ -20,6 +20,7 @@ import {
   LOCAL_TARGET,
   PORT,
   PREV,
+  UP,
 } from './deploy-fixtures';
 
 const run = (t: Tool<never>, args: unknown) => t.execute(args as never, ctx());
@@ -187,7 +188,7 @@ describe('deploy: record, previous artifact id', () => {
   });
 });
 
-/** The canary wiring binds: a failed probe calls the tool's own rollback. */
+/** A canary whose probe failed: it calls the tool's own rollback. */
 const failingCanary: CanaryPort = async (i) => {
   const rb = await i.rollback('status_500');
   return rb.ok
@@ -216,10 +217,7 @@ describe('deploy: automatic rollback', () => {
     expect(rollback?.state).toBe('done');
     expect(deploy?.state).toBe('done');
     // the rollback restored the recorded image, then brought the stack back up from it
-    expect(s.cmds().slice(-2)).toEqual([
-      `tag ${IMG_A} app:1`,
-      `compose -f /work/app/${COMPOSE} up -d --no-build --pull never`,
-    ]);
+    expect(s.cmds().slice(-2)).toEqual([`tag ${IMG_A} app:1`, UP]);
   });
 
   it('the canary receives the deploy action id and the target', async () => {
@@ -324,7 +322,77 @@ describe('rollback tool', () => {
     const r = await run(s.rollback as never, { ...LOCAL_ARGS, deploy_action_id: 'act1' });
     expect(value(r)).toContain('above_level');
   });
+});
 
+describe('rollback: newest deploy only, once (S2)', () => {
+  const back = (s: ReturnType<typeof deploySetup>, id: string) =>
+    run(s.rollback as never, { ...LOCAL_ARGS, deploy_action_id: id });
+  const twoDeploys = async () => {
+    const s = deploySetup({ world: { containers: [PREV] } });
+    await run(s.deploy as never, LOCAL_ARGS);
+    await run(s.deploy as never, LOCAL_ARGS);
+    expect(s.rows.map((x) => [x.id, x.input.class, x.state])).toEqual([
+      ['act1', 'deploy', 'done'],
+      ['act2', 'deploy', 'done'],
+    ]);
+    return s;
+  };
+
+  it('refuses the older of two deploys as not_latest_deploy: nothing runs, nothing is recorded', async () => {
+    const s = await twoDeploys();
+    const before = s.calls.length;
+    const r = await back(s, 'act1');
+    expect(r).toMatchObject({ ok: false, code: 'not_available' });
+    expect(value(r)).toContain('not_latest_deploy');
+    expect(s.calls.length).toBe(before);
+    expect(s.rows).toHaveLength(2);
+  });
+
+  it('a second rollback of the same deploy is already_rolled_back, not a second restore', async () => {
+    const s = deploySetup({ world: { containers: [PREV] } });
+    await run(s.deploy as never, LOCAL_ARGS);
+    expect(await back(s, 'act1')).toMatchObject({ ok: true });
+    const before = s.calls.length;
+    const again = await back(s, 'act1');
+    expect(again).toMatchObject({ ok: false, code: 'not_available' });
+    expect(value(again)).toContain('already_rolled_back');
+    expect(s.calls.length).toBe(before);
+    expect(s.rows.map((x) => x.input.class)).toEqual(['deploy', 'rollback']);
+  });
+
+  it('a deploy the canary rolled back cannot be rolled back again by the tool', async () => {
+    const s = deploySetup({ world: { containers: [PREV] }, canary: failingCanary });
+    await run(s.deploy as never, LOCAL_ARGS);
+    expect(value(await back(s, 'act1'))).toContain('already_rolled_back');
+    expect(s.rows).toHaveLength(2);
+  });
+
+  it('once the newest deploy is rolled back, the one before it is the newest live one', async () => {
+    const s = await twoDeploys();
+    expect(await back(s, 'act2')).toMatchObject({ ok: true });
+    expect(await back(s, 'act1')).toMatchObject({ ok: true });
+    expect(s.rows.map((x) => [x.input.class, x.input.parentActionId ?? null])).toEqual([
+      ['deploy', null],
+      ['deploy', null],
+      ['rollback', 'act2'],
+      ['rollback', 'act1'],
+    ]);
+  });
+
+  it('a rollback that failed may be tried again, under a new key', async () => {
+    const s = deploySetup({ world: { containers: [PREV], failTag: true } });
+    await run(s.deploy as never, LOCAL_ARGS);
+    expect(value(await back(s, 'act1'))).toContain('rollback failed');
+    s.world.failTag = false;
+    expect(await back(s, 'act1')).toMatchObject({ ok: true });
+    const keys = s.rows.slice(1).map((x) => x.input.idempotencyKey);
+    expect(keys[0]).toMatch(/#0$/);
+    expect(keys[1]).toMatch(/#1$/);
+    expect(s.rows.map((x) => x.state)).toEqual(['done', 'failed', 'done']);
+  });
+});
+
+describe('rollback tool: remote', () => {
   it('a remote rollback redeploys the recorded previous artifact; none recorded is refused', async () => {
     const remote = fakeRemote({ previous: 'dpl_prev' });
     const s = deploySetup({ remote: remote.port });

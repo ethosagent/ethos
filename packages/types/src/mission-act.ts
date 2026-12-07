@@ -16,8 +16,8 @@ export type MissionGateClass = MissionActionClass | 'git_push' | 'git_merge';
 export interface MissionCallEffect {
   class: MissionGateClass;
   /**
-   * `github:<org>/<repo>`, `git:<abs-path>`, `deploy:vercel:<project>`, `deploy:local:<port>`,
-   * `service:<name>` or `workspace:<goalId>`.
+   * `github:<org>/<repo>`, `git:<abs-path>`, `deploy:vercel:<project>`,
+   * `deploy:local:<port>:<compose>`, `service:<name>` or `workspace:<goalId>`.
    */
   target: string;
   usd?: number;

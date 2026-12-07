@@ -2,150 +2,284 @@ import { posix } from 'node:path';
 import { parse } from 'yaml';
 
 /**
- * Reads a compose file BEFORE `docker compose up` and refuses what a mission grant for one local
- * port does not cover (plan Task 3.2b, decision 5). Pure: text in, verdict out.
+ * Judges a compose stack for the `local` deploy target (plan Task 3.2b, review fix R1). Pure: data
+ * in, verdict out. Two checks:
  *
- * Refused (`rule`): `port_not_declared` (any published host port other than the declared one,
- * including a container-only port, which docker publishes on a random host port, and a range),
- * `port_not_loopback` (a host ip other than loopback), `host_network` (`network_mode: host`, or
- * `container:*`), `privileged`, `host_namespace` (`pid`/`ipc`/`userns_mode: host`), `docker_socket`
- * (a bind or secret/config file whose path ends in `docker.sock`), `host_path_outside_workspace`
- * (a bind, `secrets.*.file` or `configs.*.file` that resolves outside the workspace root),
- * `compose_interpolation` (`$` other than `$$`: an `.env` file could turn a safe-looking value into
- * `host`), `compose_include` / `compose_extends` (they pull in a file this check never reads),
- * `compose_invalid`, `compose_too_large`. YAML merge keys are resolved (`merge: true`) so a port
- * smuggled through `<<: *base` is seen.
- * Enforcer: `createDeployTool`, `createRollbackTool` and `createDeployUndoPort` (deploy.ts) call
- * this before every `up`; pinned by deploy-local.test.ts.
- * Limitations: bind paths are compared as text, so a symlink inside the workspace that points out is
- * not seen; a port with no host ip publishes on every interface (docker's default), which this does
- * not refuse; `build.context`, `env_file`, `devices` and `cap_add` are not checked.
+ * - `checkRawCompose` reads the file as the agent wrote it and refuses a top-level `name:`
+ *   (`compose_name_not_allowed`), text that is not one YAML mapping (`compose_invalid`) and a file
+ *   over 256 KiB (`compose_too_large`). It is a courtesy check: the YAML parser here is not
+ *   compose's, so nothing below relies on it.
+ * - `checkResolvedCompose` reads what `docker compose config --format json` printed, which is the
+ *   stack AFTER compose resolved interpolation, `include`, `extends`, `env_file`, merge keys and YAML
+ *   escapes. It is an ALLOWLIST: a key that is not listed is refused, so a compose feature this code
+ *   has never heard of is refused too.
+ *
+ * The allowlist (`checkResolvedCompose`; pinned by compose-check.test.ts):
+ * - top level: `name` (must equal the fixed project, else `compose_project_mismatch`), `services`
+ *   (at least one, else `compose_no_services`), `volumes`, `networks`. Anything else:
+ *   `compose_top_level_not_allowed:<key>`.
+ * - `networks`: only `default`, named `<project>_default`, with an empty `ipam` and no other key
+ *   (compose prints that entry for every stack). Anything else: `network_not_default`.
+ * - `volumes`: named volumes whose only key is `name: <project>_<key>` (compose prints it). A
+ *   `driver`, `driver_opts`, `external` or another name: `volume_not_plain`.
+ * - per service: `image` (required), `command`, `entrypoint`, `environment`, `ports`, `volumes`,
+ *   `working_dir`, `user`, `healthcheck`, `restart`, `depends_on`, `labels`, `networks`. Anything
+ *   else: `compose_key_not_allowed:<key>`. That covers `build` (the local target deploys images),
+ *   `network_mode`, `privileged`, `cap_add`, `security_opt`, `devices`, `pid`, `ipc`, `uts`,
+ *   `cgroup`, `cgroup_parent`, `userns_mode`, `sysctls`, `volumes_from`, `gpus`, `runtime`,
+ *   `secrets`, `configs`, `env_file`, `label_file`, `provider`, `container_name`, `tmpfs`, `expose`.
+ * - service `networks`: `{ default: null }` only (`network_not_default`).
+ * - service `volumes`: `type: volume` with a `source` declared at the top level, or `type: bind`
+ *   whose `source` is absolute, normalised, at or under the workspace root and not named
+ *   `docker.sock` (`host_path_outside_workspace`, `docker_socket`). No `tmpfs`, no anonymous volume,
+ *   no bind propagation or volume subpath (`volume_not_allowed`).
+ * - service `ports`: long form only (what `config` prints), `mode: ingress`, `published` exactly the
+ *   declared port (`port_not_declared`), `host_ip` exactly `127.0.0.1` or `::1`: a port with no host
+ *   ip is refused (`port_not_loopback`), `protocol: tcp` (`port_not_tcp`).
+ * - `environment`: a map of literal strings; `null` (pass the caller's variable through) and the
+ *   list form are refused (`env_not_literal`).
+ * - `labels`: a map of strings, no `com.docker.*` key (`label_not_allowed`): compose finds a
+ *   project's containers by those labels.
+ * - every string, key or value, anywhere: no `$` other than `$$` (`compose_interpolation`). `config`
+ *   prints a literal dollar as `$$`; a lone `$` would be interpolated when the checked config is
+ *   read again by `up`.
+ * Limitations: a bind is judged here as text; the symlink check is the caller's (`vetCompose`,
+ * deploy-local.ts). `healthcheck` and `depends_on` are checked for `$` only; they run inside the
+ * container or order the start. An image's own `VOLUME` line still creates an anonymous volume.
  */
 
 const MAX_BYTES = 256 * 1024;
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
-const SOCKETS = new Set(['/var/run/docker.sock', '/run/docker.sock']);
+const LOOPBACK = new Set(['127.0.0.1', '::1']);
+const TOP_KEYS = new Set(['name', 'services', 'volumes', 'networks']);
+const SERVICE_KEYS = new Set([
+  'image',
+  'command',
+  'entrypoint',
+  'environment',
+  'ports',
+  'volumes',
+  'working_dir',
+  'user',
+  'healthcheck',
+  'restart',
+  'depends_on',
+  'labels',
+  'networks',
+]);
+const PORT_KEYS = new Set(['mode', 'host_ip', 'target', 'published', 'protocol']);
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export type ComposeVerdict = { ok: true } | { ok: false; rule: string };
-export interface ComposeCheckEnv {
+export type ResolvedVerdict =
+  | {
+      ok: true;
+      /** Every bind source, absolute and normalised; the caller resolves symlinks. */
+      binds: string[];
+      /** service -> the image reference it runs. */
+      images: Record<string, string>;
+    }
+  | { ok: false; rule: string };
+
+export interface ResolvedCheckEnv {
+  /** The fixed compose project name of this mission and target. */
+  project: string;
   /** The one host port the grant names. */
   port: number;
-  /** The directory of the compose file, absolute (relative binds resolve against it). */
-  composeDir: string;
   /** The workspace root; a bind must be at or under it. */
   root: string;
 }
 
-const no = (rule: string): ComposeVerdict => ({ ok: false, rule });
-const OK: ComposeVerdict = { ok: true };
+type Refusal = { ok: false; rule: string };
+const no = (rule: string): Refusal => ({ ok: false, rule });
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v);
+const plainKey = (k: string): string => k.replace(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 40);
+const onlyKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(v).every((k) => keys.includes(k));
+const isEmpty = (v: unknown): boolean =>
+  v === undefined || v === null || (isRecord(v) && Object.keys(v).length === 0);
 
-function checkPort(entry: unknown, port: number): ComposeVerdict {
-  let host: string | null = null;
-  let ip: string | null = null;
-  if (typeof entry === 'number') {
-    host = null;
-  } else if (typeof entry === 'string') {
-    let rest = entry.split('/')[0] ?? '';
-    if (rest.startsWith('[')) {
-      const close = rest.indexOf(']');
-      if (close < 0) return no('port_not_declared');
-      ip = rest.slice(1, close);
-      rest = rest.slice(close + 2);
-    }
-    const parts = rest.split(':');
-    if (ip === null && parts.length === 3) ip = parts.shift() ?? null;
-    if (parts.length === 2) host = parts[0] ?? null;
-    else if (parts.length !== 1) return no('port_not_declared');
-  } else if (isRecord(entry)) {
-    const p = entry.published;
-    host = typeof p === 'number' || typeof p === 'string' ? String(p) : null;
-    ip = typeof entry.host_ip === 'string' ? entry.host_ip : null;
-  } else {
+/** True when `path` is at or under `root` (both absolute POSIX paths, compared as text). */
+export function insideRoot(path: string, root: string): boolean {
+  const r = posix.normalize(root).replace(/\/+$/, '');
+  return path === r || path.startsWith(`${r}/`);
+}
+
+/** A lone `$` in any key or string value, at any depth. */
+function hasInterpolation(v: unknown): boolean {
+  if (typeof v === 'string') return v.replaceAll('$$', '').includes('$');
+  if (Array.isArray(v)) return v.some(hasInterpolation);
+  if (isRecord(v))
+    return Object.entries(v).some(([k, x]) => hasInterpolation(k) || hasInterpolation(x));
+  return false;
+}
+
+function checkPort(entry: unknown, port: number): Refusal | null {
+  if (!isRecord(entry) || !Object.keys(entry).every((k) => PORT_KEYS.has(k))) {
     return no('port_not_declared');
   }
-  if (host === null || !/^\d+$/.test(host) || Number(host) !== port) return no('port_not_declared');
-  return ip === null || LOOPBACK.has(ip) ? OK : no('port_not_loopback');
+  if (entry.published !== String(port) || entry.mode !== 'ingress') return no('port_not_declared');
+  if (typeof entry.target !== 'number' || !Number.isInteger(entry.target)) {
+    return no('port_not_declared');
+  }
+  if (typeof entry.host_ip !== 'string' || !LOOPBACK.has(entry.host_ip)) {
+    return no('port_not_loopback');
+  }
+  return entry.protocol === 'tcp' ? null : no('port_not_tcp');
 }
 
-/** A host path the compose file reads or mounts: the socket first, then the workspace boundary. */
-function checkHostPath(source: string, env: ComposeCheckEnv): ComposeVerdict {
-  if (source.startsWith('~')) return no('host_path_outside_workspace');
-  const resolved = source.startsWith('/')
-    ? posix.normalize(source)
-    : posix.resolve(env.composeDir, source);
-  if (SOCKETS.has(resolved) || posix.basename(resolved) === 'docker.sock')
-    return no('docker_socket');
-  const root = posix.normalize(env.root).replace(/\/+$/, '');
-  return resolved === root || resolved.startsWith(`${root}/`)
-    ? OK
-    : no('host_path_outside_workspace');
+function checkVolume(
+  entry: unknown,
+  env: ResolvedCheckEnv,
+  declared: ReadonlySet<string>,
+  binds: string[],
+): Refusal | null {
+  if (!isRecord(entry) || typeof entry.target !== 'string') return no('volume_not_allowed');
+  if (entry.read_only !== undefined && typeof entry.read_only !== 'boolean') {
+    return no('volume_not_allowed');
+  }
+  if (entry.type === 'volume') {
+    const plain =
+      onlyKeys(entry, ['type', 'source', 'target', 'read_only', 'volume']) &&
+      isEmpty(entry.volume) &&
+      typeof entry.source === 'string' &&
+      declared.has(entry.source);
+    return plain ? null : no('volume_not_allowed');
+  }
+  if (entry.type !== 'bind' || typeof entry.source !== 'string') return no('volume_not_allowed');
+  if (!onlyKeys(entry, ['type', 'source', 'target', 'read_only', 'bind'])) {
+    return no('volume_not_allowed');
+  }
+  const b = entry.bind;
+  if (b !== undefined && !(isRecord(b) && onlyKeys(b, ['create_host_path']))) {
+    return no('volume_not_allowed');
+  }
+  const source = entry.source;
+  if (posix.basename(source) === 'docker.sock') return no('docker_socket');
+  if (!source.startsWith('/') || posix.normalize(source) !== source) {
+    return no('host_path_outside_workspace');
+  }
+  if (!insideRoot(source, env.root)) return no('host_path_outside_workspace');
+  binds.push(source);
+  return null;
 }
 
-const looksLikePath = (s: string): boolean => /^[/.~]/.test(s);
+const isArgv = (v: unknown): boolean =>
+  v === null ||
+  typeof v === 'string' ||
+  (Array.isArray(v) && v.every((x) => typeof x === 'string'));
 
-function checkVolume(entry: unknown, env: ComposeCheckEnv): ComposeVerdict {
-  let source: string | null = null;
-  if (typeof entry === 'string') {
-    const first = entry.split(':')[0] ?? '';
-    source = entry.includes(':') && looksLikePath(first) ? first : null;
-  } else if (isRecord(entry)) {
-    const s = entry.source;
-    if (typeof s === 'string' && (entry.type === 'bind' || looksLikePath(s))) source = s;
+function checkService(
+  svc: Record<string, unknown>,
+  env: ResolvedCheckEnv,
+  declared: ReadonlySet<string>,
+  binds: string[],
+): Refusal | null {
+  for (const k of Object.keys(svc)) {
+    if (!SERVICE_KEYS.has(k)) return no(`compose_key_not_allowed:${plainKey(k)}`);
   }
-  return source === null ? OK : checkHostPath(source, env);
+  if (typeof svc.image !== 'string' || svc.image === '') return no('compose_value_invalid');
+  for (const k of ['working_dir', 'user', 'restart'] as const) {
+    if (svc[k] !== undefined && typeof svc[k] !== 'string') return no('compose_value_invalid');
+  }
+  if (!isArgv(svc.command ?? null) || !isArgv(svc.entrypoint ?? null)) {
+    return no('compose_value_invalid');
+  }
+  for (const k of ['healthcheck', 'depends_on'] as const) {
+    if (svc[k] !== undefined && !isRecord(svc[k])) return no('compose_value_invalid');
+  }
+  if (svc.environment !== undefined) {
+    const e = svc.environment;
+    if (!isRecord(e) || !Object.values(e).every((v) => typeof v === 'string')) {
+      return no('env_not_literal');
+    }
+  }
+  if (svc.labels !== undefined) {
+    const l = svc.labels;
+    if (!isRecord(l) || !Object.values(l).every((v) => typeof v === 'string')) {
+      return no('compose_value_invalid');
+    }
+    if (Object.keys(l).some((k) => k.toLowerCase().startsWith('com.docker.'))) {
+      return no('label_not_allowed');
+    }
+  }
+  if (svc.networks !== undefined) {
+    const n = svc.networks;
+    if (!isRecord(n) || !onlyKeys(n, ['default']) || !isEmpty(n.default)) {
+      return no('network_not_default');
+    }
+  }
+  if (svc.ports !== undefined && !Array.isArray(svc.ports)) return no('port_not_declared');
+  for (const p of (svc.ports as unknown[] | undefined) ?? []) {
+    const r = checkPort(p, env.port);
+    if (r !== null) return r;
+  }
+  if (svc.volumes !== undefined && !Array.isArray(svc.volumes)) return no('volume_not_allowed');
+  for (const v of (svc.volumes as unknown[] | undefined) ?? []) {
+    const r = checkVolume(v, env, declared, binds);
+    if (r !== null) return r;
+  }
+  return null;
 }
 
-const isTrue = (v: unknown): boolean =>
-  v === true || (typeof v === 'string' && v.toLowerCase() === 'true');
-const isHost = (v: unknown): boolean => typeof v === 'string' && v.trim().toLowerCase() === 'host';
-
-function checkService(svc: Record<string, unknown>, env: ComposeCheckEnv): ComposeVerdict {
-  if (svc.extends !== undefined) return no('compose_extends');
-  const net = svc.network_mode;
-  if (
-    typeof net === 'string' &&
-    (isHost(net) || net.trim().toLowerCase().startsWith('container:'))
-  ) {
-    return no('host_network');
-  }
-  if (isTrue(svc.privileged)) return no('privileged');
-  if (isHost(svc.pid) || isHost(svc.ipc) || isHost(svc.userns_mode)) return no('host_namespace');
-  for (const p of Array.isArray(svc.ports) ? svc.ports : []) {
-    const v = checkPort(p, env.port);
-    if (!v.ok) return v;
-  }
-  for (const vol of Array.isArray(svc.volumes) ? svc.volumes : []) {
-    const v = checkVolume(vol, env);
-    if (!v.ok) return v;
-  }
-  return OK;
-}
-
-export function checkCompose(text: string, env: ComposeCheckEnv): ComposeVerdict {
+/** The compose file as written: see the header. */
+export function checkRawCompose(text: string): ComposeVerdict {
   if (text.length > MAX_BYTES) return no('compose_too_large');
-  if (text.replaceAll('$$', '').includes('$')) return no('compose_interpolation');
   let doc: unknown;
   try {
     doc = parse(text, { merge: true });
   } catch {
     return no('compose_invalid');
   }
-  if (!isRecord(doc) || !isRecord(doc.services)) return no('compose_invalid');
-  if (doc.include !== undefined) return no('compose_include');
-  for (const svc of Object.values(doc.services)) {
-    if (!isRecord(svc)) return no('compose_invalid');
-    const v = checkService(svc, env);
-    if (!v.ok) return v;
+  if (!isRecord(doc)) return no('compose_invalid');
+  return doc.name === undefined ? { ok: true } : no('compose_name_not_allowed');
+}
+
+/** The stack `docker compose config --format json` resolved: see the header for the allowlist. */
+export function checkResolvedCompose(doc: unknown, env: ResolvedCheckEnv): ResolvedVerdict {
+  if (!isRecord(doc)) return no('compose_invalid');
+  if (doc.name !== env.project) return no('compose_project_mismatch');
+  for (const k of Object.keys(doc)) {
+    if (!TOP_KEYS.has(k)) return no(`compose_top_level_not_allowed:${plainKey(k)}`);
   }
-  for (const group of [doc.secrets, doc.configs]) {
-    for (const item of isRecord(group) ? Object.values(group) : []) {
-      if (isRecord(item) && typeof item.file === 'string') {
-        const v = checkHostPath(item.file, env);
-        if (!v.ok) return v;
-      }
+  if (!isRecord(doc.services)) return no('compose_invalid');
+  if (Object.keys(doc.services).length === 0) return no('compose_no_services');
+
+  if (doc.networks !== undefined) {
+    const n = doc.networks;
+    if (!isRecord(n) || !onlyKeys(n, ['default'])) return no('network_not_default');
+    const d = n.default;
+    if (d !== undefined) {
+      const plain =
+        isRecord(d) &&
+        onlyKeys(d, ['name', 'ipam']) &&
+        d.name === `${env.project}_default` &&
+        isEmpty(d.ipam);
+      if (!plain) return no('network_not_default');
     }
   }
-  return OK;
+  const declared = new Set<string>();
+  if (doc.volumes !== undefined) {
+    if (!isRecord(doc.volumes)) return no('volume_not_plain');
+    for (const [key, v] of Object.entries(doc.volumes)) {
+      const plain =
+        NAME.test(key) &&
+        isRecord(v) &&
+        onlyKeys(v, ['name']) &&
+        v.name === `${env.project}_${key}`;
+      if (!plain) return no('volume_not_plain');
+      declared.add(key);
+    }
+  }
+  const binds: string[] = [];
+  const images: Record<string, string> = {};
+  for (const [name, svc] of Object.entries(doc.services)) {
+    if (!NAME.test(name) || !isRecord(svc)) return no('compose_invalid');
+    const r = checkService(svc, env, declared, binds);
+    if (r !== null) return r;
+    images[name] = svc.image as string;
+  }
+  // Last, so a refused key is named before a `$` inside it is.
+  if (hasInterpolation(doc)) return no('compose_interpolation');
+  return { ok: true, binds, images };
 }

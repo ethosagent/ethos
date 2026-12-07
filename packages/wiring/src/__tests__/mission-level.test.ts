@@ -81,6 +81,30 @@ describe('moveMissionLevel', () => {
     expect(s.transition).not.toHaveBeenCalled();
   });
 
+  it('promote refuses to lift a mode brake with the level (S6): a standard row under a yolo charter', async () => {
+    const yolo = yamlOf(1).replace('mode: standard', 'mode: yolo');
+    const braked = setup(0, 1, { storage: { read: async () => yolo } as unknown as Storage });
+    Object.assign(braked.deps.runtime, {
+      open: async () => ({
+        view: { getMission: () => ({ id: 'm1', level: 0, mode: 'standard', charterSha256: SHA }) },
+      }),
+    });
+    const r = await moveMissionLevel(braked.deps, 'm1', 'promote', 'cli');
+    expect(r).toMatchObject({ ok: false, code: 'promote_widens_more_than_level' });
+    expect(r.ok === false && r.message).toContain('mode -> yolo');
+    expect(braked.save).not.toHaveBeenCalled();
+
+    // the same charter over a row that is already yolo widens the level only: it is saved
+    const free = setup(0, 1, { storage: { read: async () => yolo } as unknown as Storage });
+    Object.assign(free.deps.runtime, {
+      open: async () => ({
+        view: { getMission: () => ({ id: 'm1', level: 0, mode: 'yolo', charterSha256: SHA }) },
+      }),
+    });
+    expect(await moveMissionLevel(free.deps, 'm1', 'promote', 'cli')).toMatchObject({ ok: true });
+    expect(free.save).toHaveBeenCalledTimes(1);
+  });
+
   it('promote never exceeds MAX_AVAILABLE_LEVEL (1): level 2 is level_unavailable and nothing is saved', async () => {
     const s = setup(1, 2);
     expect(await moveMissionLevel(s.deps, 'm1', 'promote', 'cli')).toMatchObject({

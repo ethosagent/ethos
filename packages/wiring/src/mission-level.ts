@@ -1,4 +1,4 @@
-import { MAX_AVAILABLE_LEVEL } from '@ethosagent/mission-runner';
+import { describeWidening, MAX_AVAILABLE_LEVEL } from '@ethosagent/mission-runner';
 import type { Mission, MissionActor, MissionLevel, Storage } from '@ethosagent/types';
 import type { MissionsRuntime } from './compose-missions-types';
 import { missionErrorOf, readMissionCharterFile } from './mission-surface';
@@ -15,7 +15,9 @@ import { missionErrorOf, readMissionCharterFile } from './mission-surface';
 //   machine refuses a raise anywhere else). It refuses `level_unavailable` above
 //   `MAX_AVAILABLE_LEVEL`, and `level_above_charter` when the charter file itself asks for no more
 //   than the row has: raise it by editing the charter. The constitution's `missions.maxLevel` is
-//   enforced by that save (`level_above_ceiling`).
+//   enforced by that save (`level_above_ceiling`). It refuses `promote_widens_more_than_level`
+//   when `describeWidening` (mission-runner charter.ts) reports anything but the level, so a
+//   promote cannot also lift a mode brake (a row at `standard` under a `yolo` charter).
 // - Who: only an owner actor; `transition` and `save` refuse anything else (`owner_required`,
 //   `isOwnerActor`). The CLI adds `agentShellGuard`.
 // Pinned by `__tests__/mission-level.test.ts`.
@@ -80,6 +82,23 @@ export async function moveMissionLevel(
     return refuse(
       'level_unavailable',
       `the charter asks for level ${file.charter.level}, not ${to}`,
+    );
+  }
+  // The same baseline `MissionCharterService.save` uses: the LOWER of the file and the row. A row
+  // braked to `standard` under a `yolo` charter would be un-braked by this re-save; a promote moves
+  // the level and nothing else.
+  const more = describeWidening(
+    {
+      level: Math.min(file.charter.level, from) as MissionLevel,
+      mode: file.charter.mode === 'standard' || mission.mode === 'standard' ? 'standard' : 'yolo',
+      grant: file.charter.grant,
+    },
+    file.charter,
+  ).filter((w) => !w.startsWith('level '));
+  if (more.length > 0) {
+    return refuse(
+      'promote_widens_more_than_level',
+      `promote would also widen: ${more.join(', ')}; save the charter yourself to confirm that`,
     );
   }
   const saved = await deps.runtime.save({

@@ -6,9 +6,10 @@ import { posix } from 'node:path';
  * a `deploy:local:<port>:<compose>` target and in an argv word without a `:` or a leading `-`).
  * Anything else (absolute, `~`, backslash, space, `.` alone, a leading dash) is `null` and never
  * matches a grant.
- * A byte-identical copy of `extensions/tools-missions/src/compose-path.ts` (the tool's side): an
- * extension may not import a sibling extension. `grant-deploy-local.test.ts` and
- * `deploy-local.test.ts` run the same table against both copies.
+ * The same function as `extensions/tools-missions/src/compose-path.ts` (the tool's side): an
+ * extension may not import a sibling extension. Each copy has its own path table: this one in
+ * `__tests__/deploy-gate.test.ts`, the tool's in tools-missions `deploy-local.test.ts`.
+ * Limitation: no test compares the two copies with each other.
  */
 export function normalizeComposePath(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 200) return null;

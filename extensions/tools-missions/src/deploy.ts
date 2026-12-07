@@ -40,8 +40,8 @@ export type {
  *   deploy.test.ts, "is refused at level 2", and mission-runner `deploy-gate.test.ts`.
  * - "Only a granted target": the gate matches `DEPLOY_META` / `ROLLBACK_META` targets
  *   (`deploy:vercel:<project>`, `deploy:local:<port>:<compose>`) against `grant.deploy`
- *   (`grantCovers`, act/grant-gate.ts; `grant-deploy-local.test.ts`). A malformed target is refused
- *   by the meta (`deploy_target_unreadable`) and by the tool (`input_invalid`).
+ *   (`grantCovers`, act/grant-gate.ts; mission-runner `deploy-gate.test.ts`). A malformed target is
+ *   refused by the meta (`deploy_target_unreadable`) and by the tool (`input_invalid`).
  * - "Recorded before it happens, with the previous artifact id": `ledger.run` writes the intent row
  *   (class `deploy`, reversible) whose undo recipe holds `previousArtifactId` (and, for `local`, the
  *   image ids it replaces) BEFORE the effect runs; the previous artifact is read first, read-only.
@@ -50,29 +50,43 @@ export type {
  * - "A rollback is its own ledger action": `performRollback` records a `rollback` row with
  *   `parentActionId` = the deploy row, then restores; the deploy row stays as it was. Pinned by "a
  *   forced bad deploy is rolled back by a NEW ledger action whose parent is the deploy".
- * - "A bad deploy rolls back by itself": after a done deploy, `deps.canary` (wiring binds
- *   mission-runner's `watchCanary`, act/ship.ts) probes the health URL and calls back into
- *   `performRollback` on the first failed probe. Pinned by deploy.test.ts "automatic rollback" and
- *   mission-runner ship.test.ts.
+ * - "A bad deploy rolls back by itself, when a canary port is given": after a done deploy,
+ *   `deps.canary` is called and its `rollback` callback is `performRollback`. Pinned by
+ *   deploy.test.ts "automatic rollback"; the canary itself (mission-runner `watchCanary`,
+ *   act/ship.ts) is pinned by mission-runner ship.test.ts.
+ * - "Only the newest deploy of a target is rolled back or undone, and only once": `staleDeploy`
+ *   answers `already_rolled_back` when the deploy row has a done `rollback` or `undo` child and
+ *   `not_latest_deploy` when a newer done deploy of the same target has not been reversed;
+ *   `performRollback` (the tool and the canary) and `createDeployUndoPort` call it before anything
+ *   runs. Pinned by deploy.test.ts "newest deploy only".
  * - "Each deploy and rollback has its own budget hold": `deps.budget.reserve` is called once per
  *   recorded action and its id goes on the row (`reservationId`), so `MissionActionLedger.settle`
  *   spends or releases it; a refused hold records nothing ("one budget hold each").
  * - "A remote target needs a credential": with no `deps.remote` port the call answers
  *   `no_deploy_credential` and records nothing ("answers no_deploy_credential").
- * - "The local target publishes one port and escapes nothing": `compose-check.ts` (deploy-local.ts).
- * Limitation: no remote provider is bound in production (`deps.remote` has no binding), so only
- *   `local` runs end to end. Limitation: `deps.workspaceOf`, `deps.exec` and `deps.readFile` have no
- *   production binding yet either, and `MAX_AVAILABLE_LEVEL` is 1 (charter.ts), so neither tool is
- *   composed into a mission goal; `MISSION_TOOL_META` classifies them.
- * Limitation: a rollback made with the `rollback` tool or by the canary does not mark the deploy row
- *   undone (only `MissionActionLedger.undo` does); running both restores the same images twice.
+ * - "The local target publishes one port and escapes nothing": `vetCompose` (deploy-local.ts) and
+ *   `checkResolvedCompose` (compose-check.ts); pinned by compose-check.test.ts.
+ * Limitation: not bound in production yet: the canary (`deps.canary`), the deploy undo port
+ *   (`createDeployUndoPort`), `deps.exec`, `deps.readFile`, `deps.realpath` and `deps.workspaceOf`.
+ *   No remote provider is bound either (`deps.remote`), and `MAX_AVAILABLE_LEVEL` is 1 (charter.ts),
+ *   so neither tool is composed into a mission goal; `MISSION_TOOL_META` classifies them.
+ * Limitation: the `deploy` call blocks until the canary port answers, which for `watchCanary` is the
+ *   whole canary window. Only a final 2xx answer is healthy there (a 3xx fails) and one probe may
+ *   take 5 seconds at most (`probeHealth`, act/ship.ts).
+ * Limitation: a rollback made with the `rollback` tool or by the canary leaves the deploy row
+ *   `done`: the ledger has no public call that marks a row rolled back, so the done `rollback` child
+ *   is the mark. An undo of an older or already rolled back deploy is refused by the undo port, which
+ *   the ledger records as a failed undo (`undo_failed` on the deploy row).
+ * Limitation: the budget hold records $0. A cap cannot refuse a zero-cost hold, and the global
+ *   ceiling check is skipped at $0 (`reserve`, mission-store reservations.ts), so the hold bounds
+ *   nothing today; it puts a reservation id on the ledger row.
  * Limitation: a hold taken for a call the ledger then answers `skip` or `in_flight` for is left to
  *   expire (its ttl), not released.
  */
 
 const MIN_LEVEL = 3;
 const HOLD_TTL_MS = 15 * 60 * 1000;
-/** A deploy has no metered cost of its own today; the hold exists so a cap or ceiling can refuse it. */
+/** A deploy has no metered cost today. See the header: a $0 hold cannot be refused by a cap. */
 const HOLD_USD = 0;
 const VERCEL_PROJECT = /^[A-Za-z0-9._-]{1,100}$/;
 
@@ -161,8 +175,40 @@ export interface DeployLedgerPort {
     input: DeployRecordInput,
     effect: () => Promise<{ state?: 'done' | 'failed'; result?: unknown }>,
   ): Promise<{ status: string; action: { id: string } }>;
-  /** The mission's ledger rows (wiring: `store.listActions`). */
+  /** The mission's ledger rows, oldest first (`store.listActions` answers them that way). */
   actions(missionId: string): DeployActionRow[] | Promise<DeployActionRow[]>;
+}
+
+/**
+ * Why the deploy row `deployId` may not be rolled back or undone now, or `null` when it may:
+ * `already_rolled_back` (it has a done `rollback` or `undo` child) or `not_latest_deploy` (a newer
+ * done deploy of the same target has not been reversed, so restoring this one's previous images
+ * would replace that newer deploy).
+ */
+function staleDeploy(
+  rows: readonly DeployActionRow[],
+  deployId: string,
+  target: string,
+): 'already_rolled_back' | 'not_latest_deploy' | null {
+  const reversed = new Set(
+    rows
+      .filter(
+        (a) =>
+          a.parentActionId !== null &&
+          a.state === 'done' &&
+          (a.actionClass === 'rollback' || a.actionClass === 'undo'),
+      )
+      .map((a) => a.parentActionId),
+  );
+  if (reversed.has(deployId)) return 'already_rolled_back';
+  const live = rows.filter(
+    (a) =>
+      a.actionClass === 'deploy' &&
+      a.target === target &&
+      a.state === 'done' &&
+      !reversed.has(a.id),
+  );
+  return live.at(-1)?.id === deployId ? null : 'not_latest_deploy';
 }
 
 /** What a remote provider offers; production binds none (`no_deploy_credential`). */
@@ -192,8 +238,8 @@ export type CanaryOutcome =
   | { outcome: 'rollback_failed'; reason: string; error: string };
 /**
  * Watches a done deploy and rolls it back on a failed probe, through `input.rollback`, which records
- * the rollback as its own ledger action. `null`: this mission has no canary configured. Wiring binds
- * mission-runner's `watchCanary` (act/ship.ts) to it.
+ * the rollback as its own ledger action. `null`: this mission has no canary configured. Made to fit
+ * mission-runner's `watchCanary` (act/ship.ts). Limitation: no production wiring binds it yet.
  */
 export type CanaryPort = (input: {
   missionId: string;
@@ -216,6 +262,8 @@ export interface DeployDeps {
   }): DeployWorkspace | null | Promise<DeployWorkspace | null>;
   /** The text of a file in the box, or `null` when it cannot be read. */
   readFile(path: string, ws: DeployWorkspace): Promise<string | null>;
+  /** The path in the box with every symlink resolved, or `null` when it does not exist. */
+  realpath(path: string, ws: DeployWorkspace): Promise<string | null>;
   /** A remote provider for `kind`, or `null`/absent: `no_deploy_credential`. */
   remote?(kind: 'vercel', missionId: string): RemoteDeployPort | null;
   budget?: DeployBudgetPort;
@@ -302,10 +350,10 @@ async function prepare(
     ctx,
   });
   if (ws === null) return execFailed('workspace_unknown');
-  const vet = await vetCompose(deps.readFile, ws, t.compose, t.port);
+  const env = localEnv(deps, ws, mission.missionId);
+  const vet = await vetCompose(env, t.compose, t.port);
   if (!vet.ok) return refusal(vet.error);
-  const env: LocalEnv = { exec: deps.exec, ws, missionId: mission.missionId };
-  const images = await previousImages(env, vet.abs);
+  const images = await previousImages(env, vet.checked);
   if (images === null) return execFailed('previous_images_unreadable');
   return {
     recipe: {
@@ -315,9 +363,15 @@ async function prepare(
       previousArtifactId: artifactIdOf(images),
       previousImages: images,
     },
-    run: () => upLocal(env, vet.abs),
+    run: () => upLocal(env, vet.checked),
   };
 }
+
+const localEnv = (
+  d: Pick<DeployDeps, 'exec' | 'readFile' | 'realpath'>,
+  ws: DeployWorkspace,
+  missionId: string,
+): LocalEnv => ({ exec: d.exec, readFile: d.readFile, realpath: d.realpath, ws, missionId });
 
 type Outcome = { ok: true } | { ok: false; error: string };
 
@@ -331,6 +385,14 @@ async function performRollback(
   reason: string,
 ): Promise<RollbackAnswer> {
   const r = asRecord(deploy.recipe);
+  let rows: DeployActionRow[];
+  try {
+    rows = await deps.ledger.actions(mission.missionId);
+  } catch {
+    return { ok: false, error: 'ledger_unreadable' };
+  }
+  const stale = staleDeploy(rows, deploy.id, t.target);
+  if (stale !== null) return { ok: false, error: stale };
   let step: () => Promise<{ ok: true; result?: unknown } | { ok: false; error: string }>;
   if (t.kind === 'local') {
     const local = parseLocalRecipe(r);
@@ -343,8 +405,8 @@ async function performRollback(
       ...(ctx !== undefined ? { ctx } : {}),
     });
     if (ws === null) return { ok: false, error: 'workspace_unknown' };
-    const env: LocalEnv = { exec: deps.exec, ws, missionId: mission.missionId };
-    step = () => restoreLocal(env, deps.readFile, local);
+    const env = localEnv(deps, ws, mission.missionId);
+    step = () => restoreLocal(env, local);
   } else {
     const remote = deps.remote?.('vercel', mission.missionId) ?? null;
     if (remote === null) return { ok: false, error: 'no_deploy_credential' };
@@ -361,11 +423,11 @@ async function performRollback(
   }
   const held = await hold(deps, mission.missionId);
   if ('ok' in held) return { ok: false, error: held.ok ? 'budget_refused' : held.error };
-  const n = await countOf(
-    deps,
-    mission.missionId,
-    (a) => a.actionClass === 'rollback' && a.parentActionId === deploy.id,
-  );
+  // One key per attempt that FAILED: a retry after a failed rollback gets the next key, two callers
+  // at once share one, and a done rollback is refused above (`already_rolled_back`).
+  const n = rows.filter(
+    (a) => a.actionClass === 'rollback' && a.parentActionId === deploy.id && a.state === 'failed',
+  ).length;
   let outcome: Outcome | null = null;
   try {
     const out = await deps.ledger.run(
@@ -575,9 +637,14 @@ export function createRollbackTool(deps: DeployDeps): Tool<DeployArgs> {
         { id: row.id, recipe },
         'requested',
       );
-      return answer.ok
-        ? { ok: true, value: `rolled back ${t.target} (deploy ${row.id})` }
-        : execFailed(`rollback failed: ${answer.error ?? 'unknown'}`);
+      if (answer.ok) return { ok: true, value: `rolled back ${t.target} (deploy ${row.id})` };
+      if (answer.error === 'already_rolled_back') {
+        return refusal('already_rolled_back: that deploy was already rolled back or undone');
+      }
+      if (answer.error === 'not_latest_deploy') {
+        return refusal('not_latest_deploy: a newer deploy of that target is live; roll that back');
+      }
+      return execFailed(`rollback failed: ${answer.error ?? 'unknown'}`);
     },
   };
 }
@@ -588,16 +655,21 @@ export interface DeployUndoDeps {
   exec: DockerExec;
   workspaceOf: DeployDeps['workspaceOf'];
   readFile: DeployDeps['readFile'];
+  realpath: DeployDeps['realpath'];
+  /** The mission's ledger rows, oldest first (`store.listActions`). */
+  actions: DeployLedgerPort['actions'];
   remote?: DeployDeps['remote'];
 }
 
 /**
- * The `undoPorts.deploy` recipe runner (wiring passes it to `MissionActionLedger`): `ledger.undo`
- * records the `undo` row (parent = the deploy) and calls this, which restores what the deploy
- * recorded. The recipe is parsed JSON from the store, so it is re-validated (`parseLocalRecipe`),
- * and a local restore vets the compose file again before it runs anything. Pinned by
+ * The `undoPorts.deploy` recipe runner for `MissionActionLedger`: `ledger.undo` records the `undo`
+ * row (parent = the deploy) and calls this, which restores what the deploy recorded. It refuses a
+ * deploy that is not the newest live one of its target or was already rolled back (`staleDeploy`).
+ * The recipe is parsed JSON from the store, so it is re-validated (`parseLocalRecipe`), and a local
+ * restore resolves and checks the compose file again before it runs anything. Pinned by
  * deploy-local.test.ts "deploy undo port" and packages/wiring `mission-deploy-undo.test.ts`, which
- * drives the real `MissionActionLedger.undo`.
+ * drives the real `MissionActionLedger.undo`. Limitation: no production wiring passes it to the
+ * ledger yet.
  */
 export function createDeployUndoPort(
   d: DeployUndoDeps,
@@ -607,13 +679,25 @@ export function createDeployUndoPort(
     const missionId = typeof a.missionId === 'string' ? a.missionId : '';
     const goalId = typeof a.goalId === 'string' ? a.goalId : undefined;
     const r = asRecord(recipe);
-    if (missionId === '') return { ok: false, error: 'invalid_recipe' };
+    if (missionId === '' || typeof a.id !== 'string' || typeof a.target !== 'string') {
+      return { ok: false, error: 'invalid_recipe' };
+    }
+    let rows: DeployActionRow[];
+    try {
+      rows = await d.actions(missionId);
+    } catch {
+      return { ok: false, error: 'ledger_unreadable' };
+    }
+    const stale = staleDeploy(rows, a.id, a.target);
+    if (stale !== null) return { ok: false, error: stale };
     if (r.kind === 'local') {
       const local = parseLocalRecipe(r);
-      if (local === null) return { ok: false, error: 'invalid_recipe' };
+      if (local === null || `deploy:local:${local.port}:${local.compose}` !== a.target) {
+        return { ok: false, error: 'invalid_recipe' };
+      }
       const ws = await d.workspaceOf({ missionId, ...(goalId !== undefined ? { goalId } : {}) });
       if (ws === null) return { ok: false, error: 'workspace_unknown' };
-      return restoreLocal({ exec: d.exec, ws, missionId }, d.readFile, local);
+      return restoreLocal(localEnv(d, ws, missionId), local);
     }
     if (r.kind === 'vercel' && typeof r.project === 'string' && VERCEL_PROJECT.test(r.project)) {
       const remote = d.remote?.('vercel', missionId) ?? null;
