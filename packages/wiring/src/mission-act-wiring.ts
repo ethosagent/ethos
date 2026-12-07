@@ -93,6 +93,8 @@ export interface MissionInitiativeOpenerDeps {
   config: InitiativeConfigPort;
   /** Records the mission link of a new initiative (`InitiativeStore.setMissionLink`). */
   link(initiativeId: string, missionId: string): void;
+  /** The mission's level and its charter's `initiatives` ids now; `null` when it is unknown. */
+  mission(missionId: string): Promise<{ level: number; initiatives?: string[] } | null>;
 }
 
 /**
@@ -101,6 +103,10 @@ export interface MissionInitiativeOpenerDeps {
  * validates, clamps the budget and persists; it refuses a runner save that is not agent-origin and
  * a duplicate id). This function takes no Storage and writes no file; the link is made only after
  * the service accepted the draft. Pinned by `mission-l4-create.test.ts`, "openMissionInitiative".
+ * It refuses, before any save, unless `deps.mission` reports level 4 and the charter's `initiatives`
+ * lists the draft's id (pinned by "refuses unless the mission is level 4").
+ * Limitation: if `link` throws after the save, the initiative exists unlinked (no rollback: the config
+ * service has no delete here); the result is `ok: false` with `orphanId` so the caller can report it.
  * Limitation: no tool exposes this to the model yet; it is the seam a level-4 caller binds.
  */
 export async function openMissionInitiative(
@@ -111,7 +117,16 @@ export async function openMissionInitiative(
     sessionId: string;
     draft: Record<string, unknown>;
   },
-): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; id: string } | { ok: false; error: string; orphanId?: string }> {
+  const mission = await deps.mission(input.missionId);
+  if (mission === null) return { ok: false, error: `mission ${input.missionId} not found` };
+  if (mission.level !== 4) {
+    return { ok: false, error: 'opening an initiative needs mission level 4' };
+  }
+  const wanted = input.draft.id;
+  if (typeof wanted !== 'string' || !(mission.initiatives ?? []).includes(wanted)) {
+    return { ok: false, error: "the charter's initiatives does not list this initiative" };
+  }
   const saved = await deps.config.save({
     personalityId: input.personalityId,
     op: 'create',
@@ -120,7 +135,15 @@ export async function openMissionInitiative(
     confirmedBy: 'runner',
   });
   if (!saved.ok) return { ok: false, error: saved.error };
-  deps.link(saved.id, input.missionId);
+  try {
+    deps.link(saved.id, input.missionId);
+  } catch {
+    return {
+      ok: false,
+      error: `initiative ${saved.id} was saved but not linked to the mission (link failed)`,
+      orphanId: saved.id,
+    };
+  }
   return { ok: true, id: saved.id };
 }
 

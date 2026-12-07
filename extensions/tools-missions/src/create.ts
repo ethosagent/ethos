@@ -30,11 +30,25 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  *   `ServicePort` has an `archive` and no delete. Pinned by create.test.ts "undo ARCHIVES".
  * - "The credential is never in a row or in text the model sees": the token goes only into the
  *   `Authorization` header (`github`, pr.ts); a GitHub error body is never echoed (create.test.ts).
+ * - "A service call states its cost": `SERVICE_CREATE_META.classOf` and the tool both refuse a missing
+ *   `usd` as `usd_required`, so the payment cap in `grantCovers` cannot be dodged by omitting it
+ *   (create.test.ts "usd is required").
+ * - "A paid service holds budget first": with `usd > 0` the tool takes a hold through `budget.reserve`
+ *   and links it as `reservationId` before `ledger.run`; a refused or absent budget port is refused and
+ *   nothing is recorded or created (create.test.ts "a refused hold means no row and no create call").
+ * - "A quote above the stated cost stops the create": when `ServicePort.quote` answers, the effect
+ *   refuses `cost_understated` before `create` (create.test.ts "a quote above the stated usd").
+ * - "A repo create with no answer is not settled failed": an unreachable GitHub or a 422 (name exists)
+ *   leaves the intent row open; `createRepoCreateProbe` (GET /repos/{org}/{repo}) settles it at
+ *   reconcile (create.test.ts "a timeout", "a 422", "the repo_create probe").
  * Limitation: the repo is always private and empty; nothing here pushes to it.
+ * Limitation: `repo_create` posts to `/orgs/{org}/repos`, so a personal-account owner is not supported:
+ * GitHub answers 404 and the tool says so (create.test.ts "a 404 from POST /orgs").
  * Limitation: production binds neither port yet: the token port answers `no_github_credential`
  * (plan H1) and the service port answers `no_service_provider` (`UNBOUND_SERVICES`, wiring).
- * Limitation: the service cost is the caller's estimate (`usd`); this tool cannot see what the
- * provider bills.
+ * Limitation: the service cost is the caller's estimate (`usd`), an unverified one unless the provider
+ * implements `ServicePort.quote`; without a quote this tool cannot see what the provider bills.
+ * Limitation: `pr_open` (pr.ts) has the same timeout-settles-failed gap; not changed here.
  */
 
 export interface CreateRecordInput {
@@ -46,6 +60,8 @@ export interface CreateRecordInput {
   target: string;
   reversible: true;
   undoRecipe: RepoCreateRecipe | ServiceCreateRecipe;
+  /** The budget hold of a paid service; the ledger settles it with the action. */
+  reservationId?: string;
   idempotencyKey: string;
 }
 
@@ -77,7 +93,25 @@ export interface ServicePort {
   available(): Promise<boolean>;
   create(missionId: string, name: string): Promise<ServiceAnswer>;
   archive(missionId: string, name: string): Promise<ServiceAnswer>;
+  /**
+   * Optional: what the provider will bill for `name`. `null`: no quote (the stated `usd` stays an
+   * unverified estimate). A quote above the stated `usd` refuses `cost_understated` before `create`.
+   */
+  quote?(name: string): Promise<{ usd: number } | null>;
 }
+
+/** `MissionBudget.reserve` satisfies it (same shape as deploy.ts `DeployBudgetPort`). */
+export interface ServiceBudgetPort {
+  reserve(input: {
+    missionId: string;
+    actor: MissionActor;
+    usd: number;
+    ttlMs: number;
+  }): Promise<{ ok: true; reservation: { id: string } } | { ok: false; code: string }>;
+}
+
+/** How long a paid service's hold counts when its action never settles. */
+const SERVICE_HOLD_TTL_MS = 60 * 60_000;
 
 export interface CreateDeps {
   ledger: CreateLedgerPort;
@@ -89,6 +123,8 @@ export interface CreateDeps {
 export interface ServiceCreateDeps {
   ledger: CreateLedgerPort;
   services: ServicePort;
+  /** Absent: a paid service is refused `budget_unavailable` (fail closed); a free one needs none. */
+  budget?: ServiceBudgetPort;
   resolveMission(ctx: ToolContext): MissionCallRef | null | Promise<MissionCallRef | null>;
 }
 
@@ -119,7 +155,7 @@ export const SERVICE_CREATE_META: MissionToolEffect = {
   classOf(args) {
     if (!validName(args.name)) return { refuse: 'service_unreadable' };
     const target = `service:${args.name}`;
-    if (args.usd === undefined) return { class: 'service_create', target };
+    if (args.usd === undefined) return { refuse: 'usd_required' };
     if (typeof args.usd !== 'number' || !Number.isFinite(args.usd) || args.usd < 0) {
       return { refuse: 'usd_unreadable' };
     }
@@ -161,6 +197,7 @@ export function createRepoCreateTool(deps: CreateDeps): Tool<{ repo?: unknown }>
 
       let url: string | null = null;
       let status: number | null = null;
+      let unconfirmed = false;
       try {
         const out = await deps.ledger.run(
           {
@@ -189,7 +226,14 @@ export function createRepoCreateTool(deps: CreateDeps): Tool<{ repo?: unknown }>
               url = str(res.json, 'html_url') ?? '';
               return { result: { repo, url } };
             }
-            return { state: 'failed', result: { code: res === null ? 'unreachable' : res.status } };
+            // No answer (timeout) or 422 (name exists, or a half-applied create): the repo may exist,
+            // so the intent row stays open for `createRepoCreateProbe` at reconcile instead of
+            // settling failed (pinned by create.test.ts "a timeout", "a 422").
+            if (res === null || res.status === 422) {
+              unconfirmed = true;
+              throw new Error('repo_create_unconfirmed');
+            }
+            return { state: 'failed', result: { code: res.status } };
           },
         );
         if (out.status === 'skip') return { ok: true, value: `already created: ${repo}` };
@@ -198,13 +242,22 @@ export function createRepoCreateTool(deps: CreateDeps): Tool<{ repo?: unknown }>
         }
       } catch {
         // A fixed text: the thrown message (a ledger refusal, a store error) is not for the model.
-        return { ok: false, code: 'execution_failed', error: 'repo_create_not_recorded' };
+        return {
+          ok: false,
+          code: 'execution_failed',
+          error: unconfirmed
+            ? 'repo_create_unconfirmed: the repo may exist; the action stays open and is checked at reconcile'
+            : 'repo_create_not_recorded',
+        };
       }
       if (url !== null) return { ok: true, value: `created private repo ${repo}: ${url}` };
       return {
         ok: false,
         code: 'execution_failed',
-        error: status === null ? 'github_unreachable' : `github returned ${status}`,
+        error:
+          status === 404
+            ? 'github returned 404: a personal account is not supported, the owner must be an organization (POST /orgs/{org}/repos)'
+            : `github returned ${status}`,
       };
     },
   };
@@ -229,6 +282,33 @@ export function createRepoCreateUndoPort(deps: {
         : { ok: false, error: `github returned ${res.status}` };
     } catch {
       return { ok: false, error: 'github_unreachable' };
+    }
+  };
+}
+
+/**
+ * The `probes.repo_create` runner for reconcile: `GET /repos/{org}/{repo}`; 200 is `done`, 404 is
+ * `failed`, anything else (no credential, no answer, 5xx, an unreadable target) is `unknown`.
+ * Limitation: a 200 can be a repo that existed before the call (a 422 "name exists" is probed, not
+ * failed), so the action may settle `done` for a repo this mission did not create; undo then archives it.
+ * Structurally an `ActionProbe` (mission-runner action-ledger.ts); the wiring passes it in `probes`.
+ */
+export function createRepoCreateProbe(deps: {
+  tokens: GitHubTokenPort;
+  net?: PrNetSeams;
+}): (action: { missionId: string; target: string }) => Promise<'done' | 'failed' | 'unknown'> {
+  return async (action) => {
+    const repo = parseRepo(action.target.startsWith('github:') ? action.target.slice(7) : null);
+    if (repo === null) return 'unknown';
+    try {
+      const token = await tokenOrNull(deps.tokens, action.missionId, repo);
+      if (token === null) return 'unknown';
+      const res = await github(deps.net, token, 'GET', `/repos/${repo}`);
+      if (res === null) return 'unknown';
+      if (res.status >= 200 && res.status < 300) return 'done';
+      return res.status === 404 ? 'failed' : 'unknown';
+    } catch {
+      return 'unknown';
     }
   };
 }
@@ -259,17 +339,39 @@ export function createServiceCreateTool(
     async execute(args, ctx) {
       if (!validName(args.name)) return inputInvalid('name must be a plain service name', 'name');
       const name = args.name;
-      let usd: number | undefined;
-      if (args.usd !== undefined) {
-        if (typeof args.usd !== 'number' || !Number.isFinite(args.usd) || args.usd < 0) {
-          return inputInvalid('usd must be a number, zero or more', 'usd');
-        }
-        usd = args.usd;
+      if (args.usd === undefined) {
+        return inputInvalid('usd_required: state the cost in USD (0 for a free service)', 'usd');
       }
+      if (typeof args.usd !== 'number' || !Number.isFinite(args.usd) || args.usd < 0) {
+        return inputInvalid('usd must be a number, zero or more', 'usd');
+      }
+      const usd = args.usd;
       const mission = await deps.resolveMission(ctx);
       if (mission === null) return noMission();
       if (!(await deps.services.available().catch(() => false))) {
         return { ok: false, code: 'not_available', error: 'no_service_provider' };
+      }
+      // A paid service holds budget BEFORE the intent row, the way deploy.ts does; the ledger settles
+      // the linked hold with the action (`MissionActionLedger.settle`).
+      let holdId: string | undefined;
+      if (usd > 0) {
+        if (deps.budget === undefined) {
+          return { ok: false, code: 'not_available', error: 'budget_unavailable' };
+        }
+        try {
+          const held = await deps.budget.reserve({
+            missionId: mission.missionId,
+            actor: missionActor(mission.missionId),
+            usd,
+            ttlMs: SERVICE_HOLD_TTL_MS,
+          });
+          if (!held.ok) {
+            return { ok: false, code: 'not_available', error: `budget_refused: ${held.code}` };
+          }
+          holdId = held.reservation.id;
+        } catch {
+          return { ok: false, code: 'not_available', error: 'budget_unavailable' };
+        }
       }
       let answer: ServiceAnswer | null = null;
       try {
@@ -283,16 +385,33 @@ export function createServiceCreateTool(
             target: `service:${name}`,
             reversible: true,
             undoRecipe: { kind: 'service', name },
+            ...(holdId !== undefined ? { reservationId: holdId } : {}),
             idempotencyKey: `${mission.missionId}:${mission.goalId ?? '-'}:service_create:service:${name}`,
           },
           async () => {
+            if (deps.services.quote !== undefined) {
+              let quoted: { usd: number } | null;
+              try {
+                quoted = await deps.services.quote(name);
+              } catch {
+                answer = { ok: false, code: 'quote_unavailable' };
+                return { state: 'failed', result: { code: 'quote_unavailable' } };
+              }
+              if (quoted !== null && !(quoted.usd <= usd + 1e-9)) {
+                answer = { ok: false, code: 'cost_understated' };
+                return {
+                  state: 'failed',
+                  result: { code: 'cost_understated', quotedUsd: quoted.usd },
+                };
+              }
+            }
             try {
               answer = await deps.services.create(mission.missionId, name);
             } catch {
               answer = { ok: false, code: 'unreachable' };
             }
             return answer.ok
-              ? { result: { name }, ...(usd !== undefined ? { costUsd: usd } : {}) }
+              ? { result: { name }, costUsd: usd }
               : { state: 'failed', result: { code: answer.code } };
           },
         );
