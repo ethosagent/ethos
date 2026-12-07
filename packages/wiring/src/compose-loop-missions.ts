@@ -8,6 +8,8 @@ import {
   createMissionScheduleTool,
   createMissionStatusTool,
   createPrOpenTool,
+  createRepoCreateTool,
+  createServiceCreateTool,
   type MissionCallRef,
 } from '@ethosagent/tools-missions';
 import type {
@@ -28,7 +30,11 @@ import { UNBOUND_GITHUB_TOKENS } from './compose-missions-act';
 import { scheduleOverWake } from './compose-missions-wake';
 import type { AcpAttemptJobs } from './mission-acp-attempt';
 import type { MissionActBinding } from './mission-act-binding';
-import { createMissionPosturePorts, goalOfSessionKey } from './mission-act-wiring';
+import {
+  createMissionPosturePorts,
+  goalOfSessionKey,
+  UNBOUND_SERVICES,
+} from './mission-act-wiring';
 import { createMissionReportTurn } from './mission-report-turn';
 import { missionStatusOf, readMissionsSettings } from './mission-surface';
 import { createMissionWakeTurn } from './mission-wake-turn';
@@ -174,6 +180,18 @@ function missionTools(
   const tools: unknown[] = [
     createGitPushTool({ ledger: runtime.act.ledger, exec: act.binding.gitExec, resolveMission }),
     createPrOpenTool({ ledger: runtime.act.ledger, tokens: UNBOUND_GITHUB_TOKENS, resolveMission }),
+    // Level 4 (the guard's MAX_AVAILABLE_LEVEL keeps them out of reach today); no credential or
+    // provider is bound, so both answer not_available and record nothing.
+    createRepoCreateTool({
+      ledger: runtime.act.ledger,
+      tokens: UNBOUND_GITHUB_TOKENS,
+      resolveMission,
+    }),
+    createServiceCreateTool({
+      ledger: runtime.act.ledger,
+      services: UNBOUND_SERVICES,
+      resolveMission,
+    }),
     createMissionDefineTool({
       charters: { save: (input) => runtime.save(input) },
       resolveActor: chatActorFor,

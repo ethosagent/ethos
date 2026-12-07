@@ -13,13 +13,17 @@ import {
   PR_MERGE_META,
   PR_OPEN_META,
   type PrMergeDeps,
+  REPO_CREATE_META,
   ROLLBACK_META,
+  SERVICE_CREATE_META,
+  type ServicePort,
 } from '@ethosagent/tools-missions';
 import type {
   BacklogItem,
   ExecChunk,
   ExecutionPosture,
   Goal,
+  InitiativeConfigPort,
   MissionAction,
   MissionToolMetaTable,
   PersonalityConfig,
@@ -45,6 +49,8 @@ export const MISSION_TOOL_META: MissionToolMetaTable = {
   pr_merge: PR_MERGE_META,
   deploy: DEPLOY_META,
   rollback: ROLLBACK_META,
+  repo_create: REPO_CREATE_META,
+  service_create: SERVICE_CREATE_META,
   mission_status: { effect: 'none' },
   // Books a wake for the mission itself: no outside effect. Its caps are the charter's
   // `self_schedule.max_pending`, `stop.ends_on` and the budget hold (`WakeQueue.enqueue`).
@@ -74,6 +80,49 @@ export const ownPrOf =
         return false;
       }
     });
+
+/** A `ServicePort` with no provider: `service_create` answers `no_service_provider` and records nothing. */
+export const UNBOUND_SERVICES: ServicePort = {
+  available: async () => false,
+  create: async () => ({ ok: false, code: 'no_service_provider' }),
+  archive: async () => ({ ok: false, code: 'no_service_provider' }),
+};
+
+export interface MissionInitiativeOpenerDeps {
+  /** `InitiativeConfigService` (the L10 single writer of `initiatives/*.yaml`), as its port. */
+  config: InitiativeConfigPort;
+  /** Records the mission link of a new initiative (`InitiativeStore.setMissionLink`). */
+  link(initiativeId: string, missionId: string): void;
+}
+
+/**
+ * Level 4 "opens initiatives under itself": the mission starts an initiative as the runner, so the
+ * draft is agent-origin. The ONLY write path is `config.save` (`InitiativeConfigService`, which
+ * validates, clamps the budget and persists; it refuses a runner save that is not agent-origin and
+ * a duplicate id). This function takes no Storage and writes no file; the link is made only after
+ * the service accepted the draft. Pinned by `mission-l4-create.test.ts`, "openMissionInitiative".
+ * Limitation: no tool exposes this to the model yet; it is the seam a level-4 caller binds.
+ */
+export async function openMissionInitiative(
+  deps: MissionInitiativeOpenerDeps,
+  input: {
+    missionId: string;
+    personalityId: string;
+    sessionId: string;
+    draft: Record<string, unknown>;
+  },
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  const saved = await deps.config.save({
+    personalityId: input.personalityId,
+    op: 'create',
+    draft: { ...input.draft, origin: 'agent' },
+    sessionId: input.sessionId,
+    confirmedBy: 'runner',
+  });
+  if (!saved.ok) return { ok: false, error: saved.error };
+  deps.link(saved.id, input.missionId);
+  return { ok: true, id: saved.id };
+}
 
 /** True for a goal whose `origin` is a mission's (`mission:<id>`). */
 export const isMissionOrigin = (origin: string | undefined): boolean =>

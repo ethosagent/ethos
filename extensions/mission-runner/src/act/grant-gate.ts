@@ -188,11 +188,17 @@ export function grantCovers(
     }
     case 'service_create': {
       const m = SERVICE_TARGET.exec(action.target);
-      return m &&
+      const named =
+        m !== null &&
         !isDots(m[1] ?? '') &&
-        (grant.services ?? []).some((p) => globMatches(p, m[1] ?? ''))
-        ? OK
-        : no('out_of_grant');
+        (grant.services ?? []).some((p) => globMatches(p, m[1] ?? ''));
+      if (!named) return no('out_of_grant');
+      // A stated cost is irreversible spend (a sign-up is not refunded by archiving): it is judged
+      // as a `payment`, so it needs a `hardline_allowed` payment entry and stays under its cap. A
+      // cost we cannot compare (NaN, a string, negative) is never free. Pinned by
+      // `packages/wiring/src/__tests__/mission-l4-create.test.ts`.
+      if (action.usd === undefined || action.usd === 0) return OK;
+      return grantCovers(grant, level, { ...action, class: 'payment' });
     }
     case 'repo_create':
       if (action.target.startsWith('git:')) {
