@@ -30,10 +30,12 @@ import type { MissionAudit } from '../tell/audit';
  *   `fyi` event with `code: budget_overspent`. Every reserve, refusal, settle and release is a
  *   `mission_events` row written in the same transaction (`mission-reservations.test.ts`).
  * - Budget market (D18): `MissionBudget.shares` splits `missions.maxUsdPerDay` across the active missions
- *   toward progress per dollar with a 10% floor each (`progressShares`); with `deps.market`, `reserve`
- *   caps a mission's day at its share (never above its grant). A dead holder's hold is released by
- *   `releaseDead` (also run by `reserve`). Pinned by `__tests__/budget-market.test.ts`. Not wired yet:
- *   nothing in `packages/wiring` passes `market` (Task 5.3 scheduling).
+ *   toward progress per dollar with a floor each (`progressShares`); with `deps.market`, `reserve`
+ *   caps a mission's day at its share (never above its grant; a mission the provider does not list gets
+ *   the `MARKET_FLOOR` share). Shares are computed outside the transaction (fair-share drift only; the
+ *   global cap stays atomic, see the first bullet). `reserve` never releases a hold; only `releaseDead`
+ *   frees one, and only a PROVEN unused one (see its doc). Pinned by `__tests__/budget-market.test.ts`.
+ *   Limitation: progress counts are model-declared lifetime totals (no rolling window yet).
  * Limitations: one `missions.db` per host, so nothing is enforced across hosts; the budget day is the UTC
  * date of the store's clock, not the mission's timezone. Only this file names `reserveBudget`, `settleReservation` and `releaseReservation`
  * (`__tests__/single-owner.test.ts`).
@@ -48,11 +50,11 @@ export interface BudgetDeps {
   now?: () => number;
   newId?: () => string;
   /**
-   * The budget market. Absent: no market cap (`reserve` still releases the reserving mission's dead
-   * holders). Present: `progress()` lists the ACTIVE missions, `reserve` also releases dead holders of those
-   * missions, then lowers `caps.dayUsd` to `share x caps.globalDayUsd`
-   * (`globalDayUsd` is `missions.maxUsdPerDay`) when the reserving mission is in the list. The share only
-   * lowers the grant's day cap, never raises it; the store enforces it as `day_cap` in the same transaction.
+   * The budget market. Absent: no market cap. Present: `progress()` lists the ACTIVE missions and
+   * `reserve` lowers `caps.dayUsd` to `share x caps.globalDayUsd` (`globalDayUsd` is
+   * `missions.maxUsdPerDay`); a reserving mission missing from the list gets `MARKET_FLOOR` as its share.
+   * The share only lowers the grant's day cap, never raises it; the store enforces it as `day_cap` in the
+   * same transaction.
    */
   market?: { progress: () => Promise<MissionProgress[]> };
 }
@@ -82,6 +84,8 @@ const POINTS = { achievedVersion: 5, passedMilestone: 2, doneBacklog: 1 } as con
 /**
  * What one active mission has produced and cost, read by the caller from existing state:
  * - `spentUsd`: all committed spend, i.e. the sum of `spentUsd` over its `spent` reservations.
+ * - `heldUsd` (optional): its live held dollars (`MissionDaySpend.heldUsd`); counted as cost in the
+ *   rate, so a mission cannot look cheap by holding money it has not settled yet.
  * - `achievedVersions`: `MissionVersion`s in state `achieved`.
  * - `passedMilestones`: `Milestone`s in state `passed`.
  * - `doneBacklog`: `BacklogItem`s in state `done`.
@@ -90,6 +94,7 @@ const POINTS = { achievedVersion: 5, passedMilestone: 2, doneBacklog: 1 } as con
 export interface MissionProgress {
   missionId: string;
   spentUsd: number;
+  heldUsd?: number;
   achievedVersions: number;
   passedMilestones: number;
   doneBacklog: number;
@@ -106,26 +111,35 @@ export function missionProgressPoints(p: MissionProgress): number {
   );
 }
 
+/** The mission's cost for the rate: committed spend plus live held dollars (so unspent holds cannot game it). */
+const costUsd = (p: MissionProgress): number => nonNeg(p.spentUsd) + nonNeg(p.heldUsd ?? 0);
+
 /**
- * Splits 1.0 across the active missions toward progress per dollar. A mission's rate is
- * `(points + 1) / (spentUsd + 1)` (the +1s keep a new or free mission finite and comparable); its share is
- * `MARKET_FLOOR + (1 - n * MARKET_FLOOR) * rate / sum(rates)`, so every share is at least 10% and they sum to 1.
- * With 10 or more missions the floor cannot hold for all, so the split is equal (1/n).
- * Pinned by `__tests__/budget-market.test.ts`.
+ * Splits at most 1.0 across the active missions toward progress per dollar. A mission's rate is
+ * `(points + 1) / (spentUsd + heldUsd + 1)` (the +1s keep a new or free mission finite and comparable); its
+ * share is `floor + (1 - n * floor) * rate / sum(rates)` with `floor = min(MARKET_FLOOR, 1 / (2n))`, so
+ * every share is at least the floor, the spare is at least half even at n >= 10 (progress keeps moving
+ * shares), and the shares sum to at most 1. A non-finite rate or share becomes the floor share. A
+ * duplicate `missionId` is dropped (first wins). Pinned by `__tests__/budget-market.test.ts`.
+ * Limitations: done-items, milestones and versions are model-declared and lifetime totals (no rolling
+ * window yet), so a mission can inflate its share by declaring work done.
  */
-export function progressShares(missions: readonly MissionProgress[]): Map<string, number> {
+export function progressShares(input: readonly MissionProgress[]): Map<string, number> {
+  const seen = new Set<string>();
+  const missions = input.filter((m) => !seen.has(m.missionId) && seen.add(m.missionId));
   const n = missions.length;
   const out = new Map<string, number>();
   if (n === 0) return out;
-  const spare = 1 - n * MARKET_FLOOR;
-  if (spare <= EPSILON) {
-    for (const m of missions) out.set(m.missionId, 1 / n);
-    return out;
-  }
-  const rates = missions.map((m) => (missionProgressPoints(m) + 1) / (nonNeg(m.spentUsd) + 1));
+  const floor = Math.min(MARKET_FLOOR, 1 / (2 * n));
+  const spare = 1 - n * floor;
+  const rates = missions.map((m) => {
+    const rate = (missionProgressPoints(m) + 1) / (costUsd(m) + 1);
+    return Number.isFinite(rate) ? rate : 0;
+  });
   const total = rates.reduce((a, b) => a + b, 0);
   missions.forEach((m, i) => {
-    out.set(m.missionId, MARKET_FLOOR + (spare * (rates[i] ?? 0)) / total);
+    const share = floor + (spare * (rates[i] ?? 0)) / total;
+    out.set(m.missionId, Number.isFinite(share) ? share : floor);
   });
   return out;
 }
@@ -143,17 +157,30 @@ export class MissionBudget {
   }
 
   /**
-   * Releases the `held` reservations of `missionId` whose holder process is gone (`isHolderAlive`: this
-   * handle's token, else `kill(pid, 0)`), however long their ttl. A hold with a linked `intent`,
-   * `unresolved` or `done` action is NOT freed: `release` refuses it (`releaseReservationRow`, pinned by
-   * `mission-store/src/__tests__/reservations.test.ts`). Rows with no recorded holder are skipped.
-   * Limitation: a pid from another container or PID namespace reads as dead (store `isPidAlive`).
+   * Releases the `held` reservations of `missionId` that are PROVEN unused: the holder process is gone
+   * (`isHolderAlive`: this handle's token, else `kill(pid, 0)`), no action row links the hold, and the
+   * id is not a goal hold (`goalhold:*`, `goal-hold.ts`) or a wake hold (`wake:*`, `wake-queue.ts`):
+   * those back spend (a running goal, a fired wake turn) that no `mission_actions` row records, so
+   * "holder dead" does not prove the money unspent. Fail closed: anything not proven stays held until
+   * its ttl or its own settle. Enforcer: this method; pinned by `__tests__/budget-market.test.ts`
+   * ("a dead-holder goal hold", "wake hold", "plain unlinked hold"). The store also refuses to release
+   * a hold with an in-doubt linked action (`releaseReservationRow`, `reservations.test.ts`).
+   * Rows with no recorded holder are skipped. Nothing in `reserve` calls this: reserving never frees money.
+   * Limitation: a pid from another container or PID namespace reads as dead (store `isPidAlive`), so a
+   * plain unlinked hold of a live foreign holder could be released; every unlinked-plain-hold taker
+   * (`tools-missions/deploy.ts`) links its action at once.
    */
   releaseDead(missionId: string, actor: MissionActor): MissionReservation[] {
     const { store } = this.#deps;
     const freed: MissionReservation[] = [];
+    const linked = new Set(
+      store
+        .listActions(missionId)
+        .flatMap((a) => (a.reservationId === null ? [] : [a.reservationId])),
+    );
     for (const r of store.listReservations(missionId)) {
       if (r.state !== 'held' || (r.holderPid === null && r.holderToken === null)) continue;
+      if (linked.has(r.id) || r.id.startsWith('goalhold:') || r.id.startsWith('wake:')) continue;
       if (store.isHolderAlive(r.holderPid, r.holderToken)) continue;
       const released = this.release(r.id, actor);
       if (released !== null) freed.push(released);
@@ -164,14 +191,17 @@ export class MissionBudget {
   async reserve(input: ReserveInput): Promise<ReserveOutcome> {
     let caps = await this.#deps.caps(input.missionId);
     const { store, audit } = this.#deps;
-    this.releaseDead(input.missionId, 'system');
-    if (this.#deps.market) {
-      const active = await this.#deps.market.progress();
-      for (const m of active)
-        if (m.missionId !== input.missionId) this.releaseDead(m.missionId, 'system');
-      const share = progressShares(active).get(input.missionId);
-      if (share !== undefined && caps.globalDayUsd !== undefined)
-        caps = { ...caps, dayUsd: Math.min(caps.dayUsd, share * caps.globalDayUsd) };
+    if (
+      this.#deps.market &&
+      caps.globalDayUsd !== undefined &&
+      Number.isFinite(caps.globalDayUsd)
+    ) {
+      // Fails closed: a mission the provider does not list gets the floor share, not its full grant.
+      // Shares are read outside the store transaction: a stale list drifts fair share only; the
+      // global cap stays atomic in `reserveBudgetRow` (BEGIN IMMEDIATE, `reservations.test.ts`).
+      const share =
+        progressShares(await this.#deps.market.progress()).get(input.missionId) ?? MARKET_FLOOR;
+      caps = { ...caps, dayUsd: Math.min(caps.dayUsd, share * caps.globalDayUsd) };
     }
     const now = this.#deps.now ?? Date.now;
     return store.atomic(() => {

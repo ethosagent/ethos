@@ -73,12 +73,57 @@ describe('progressShares (pure)', () => {
     expect(s.get('m1') ?? 0).toBeGreaterThan(0.5);
   });
 
-  it('more than 1/floor missions: equal split (the floor cannot hold), still sums to 1', () => {
-    const many = Array.from({ length: 12 }, (_, i) => prog(`m${i}`, { achievedVersions: i }));
+  it('10 or more missions: progress still moves shares, floor shrinks to 1/(2n), sum <= 1', () => {
+    const many = Array.from({ length: 10 }, (_, i) =>
+      prog(`m${i}`, { spentUsd: 1, achievedVersions: i === 9 ? 20 : 0 }),
+    );
     const s = progressShares(many);
-    expect(s.size).toBe(12);
-    for (const v of s.values()) expect(v).toBeCloseTo(1 / 12, 10);
+    expect(s.size).toBe(10);
+    expect(s.get('m9') ?? 0).toBeGreaterThan(s.get('m0') ?? 1);
+    for (const v of s.values()) expect(v).toBeGreaterThanOrEqual(1 / 20 - 1e-12);
+    expect(sum(s)).toBeLessThanOrEqual(1 + 1e-9);
+    const twelve = progressShares(
+      Array.from({ length: 12 }, (_, i) => prog(`n${i}`, { achievedVersions: i })),
+    );
+    expect(twelve.get('n11') ?? 0).toBeGreaterThan(twelve.get('n0') ?? 1);
+    expect(sum(twelve)).toBeLessThanOrEqual(1 + 1e-9);
+  });
+
+  it('non-finite or huge inputs fall to the floor share and never poison the rest', () => {
+    const s = progressShares([
+      prog('a', { achievedVersions: 1e308, doneBacklog: 1e308 }),
+      prog('b', { spentUsd: Number.POSITIVE_INFINITY, achievedVersions: Number.POSITIVE_INFINITY }),
+      prog('c', { spentUsd: 1e308, passedMilestones: 1e308 }),
+      prog('d', { achievedVersions: 3 }),
+    ]);
+    for (const v of s.values()) {
+      expect(Number.isFinite(v)).toBe(true);
+      expect(v).toBeGreaterThanOrEqual(MARKET_FLOOR - 1e-12);
+    }
+    expect(s.get('a')).toBeCloseTo(MARKET_FLOOR, 10);
+    expect(sum(s)).toBeLessThanOrEqual(1 + 1e-9);
+  });
+
+  it('duplicate missionIds count once (first wins), so shares sum to at most 1', () => {
+    const s = progressShares([
+      prog('m1', { achievedVersions: 2 }),
+      prog('m1', { achievedVersions: 90 }),
+      prog('m2'),
+    ]);
+    expect(s.size).toBe(2);
     expect(sum(s)).toBeCloseTo(1, 10);
+    expect(s.get('m1')).toBeCloseTo(
+      progressShares([prog('m1', { achievedVersions: 2 }), prog('m2')]).get('m1') ?? -1,
+      10,
+    );
+  });
+
+  it('held dollars count as cost: the same progress with more held gets the smaller share', () => {
+    const s = progressShares([
+      prog('m1', { spentUsd: 5, heldUsd: 0, doneBacklog: 3 }),
+      prog('m2', { spentUsd: 5, heldUsd: 50, doneBacklog: 3 }),
+    ]);
+    expect(s.get('m1') ?? 0).toBeGreaterThan(s.get('m2') ?? 1);
   });
 
   it('one mission gets everything; none gets an empty map; NaN or negative inputs count as 0', () => {
@@ -145,12 +190,29 @@ describe('MissionBudget.shares and the market cap', () => {
     });
   });
 
-  it('a mission outside the active set is not market-capped', async () => {
+  it('a mission absent from progress() is capped at the floor share, not its full grant', async () => {
     const mkBudget = marketSetup();
     const b = mkBudget(async () => ({ dayUsd: 100, globalDayUsd: 100 }), {
       progress: async () => [prog('m2')],
     });
-    expect(await b.reserve(reserve(60, 'm1'))).toMatchObject({ ok: true });
+    expect(await b.reserve(reserve(60, 'm1'))).toMatchObject({
+      ok: false,
+      code: 'day_cap',
+      capUsd: MARKET_FLOOR * 100,
+    });
+    expect(await b.reserve(reserve(5, 'm1'))).toMatchObject({ ok: true });
+  });
+
+  it('huge counts in progress() make reserve refuse or cap, never throw invalid_caps', async () => {
+    const mkBudget = marketSetup();
+    const b = mkBudget(async () => ({ dayUsd: 100, globalDayUsd: 100 }), {
+      progress: async () => [
+        prog('m1', { achievedVersions: 1e308, spentUsd: Number.NaN }),
+        prog('m2'),
+      ],
+    });
+    expect(await b.reserve(reserve(1000, 'm1'))).toMatchObject({ ok: false, code: 'day_cap' });
+    expect(await b.reserve(reserve(1, 'm1'))).toMatchObject({ ok: true });
   });
 });
 
@@ -250,9 +312,36 @@ describe('a dead holder frees its hold', () => {
     expect(b.store.spentToday(DAY).heldUsd).toBe(10);
   });
 
-  it('reserve sweeps its own mission first, so a dead holder never blocks the next reserve', async () => {
+  it('reserve releases nothing: a dead holder hold keeps counting until releaseDead proves it unused', async () => {
     const { a, b } = twoHandles({ v: false });
     await a.budget.reserve(reserve(10, 'm1'));
-    expect(await b.budget.reserve(reserve(10, 'm1'))).toMatchObject({ ok: true });
+    expect(await b.budget.reserve(reserve(10, 'm1'))).toMatchObject({
+      ok: false,
+      code: 'global_day_cap',
+    });
+    expect(b.store.spentToday(DAY).heldUsd).toBe(10);
+  });
+
+  it('a dead-holder goal hold (goalhold:*) stays counted in the day sum', async () => {
+    const { a, b } = twoHandles({ v: false });
+    const r = await a.budget.reserve({ ...reserve(10, 'm1'), id: 'goalhold:item1:abcd1234' });
+    expect(r.ok).toBe(true);
+    expect(b.budget.releaseDead('m1', 'system')).toEqual([]);
+    expect(b.store.spentToday(DAY).heldUsd).toBe(10);
+  });
+
+  it('a dead-holder wake hold (wake:*, fired or not) stays counted', async () => {
+    const { a, b } = twoHandles({ v: false });
+    await a.budget.reserve({ ...reserve(4, 'm1'), id: 'wake:w1' });
+    await a.budget.reserve({ ...reserve(4, 'm1'), id: 'wake:w2:1' });
+    expect(b.budget.releaseDead('m1', 'system')).toEqual([]);
+    expect(b.store.spentToday(DAY).heldUsd).toBe(8);
+  });
+
+  it('a dead-holder plain unlinked hold is released by releaseDead', async () => {
+    const { a, b } = twoHandles({ v: false });
+    await a.budget.reserve({ ...reserve(10, 'm1'), id: 'plain-1' });
+    expect(b.budget.releaseDead('m1', 'system').map((r) => r.id)).toEqual(['plain-1']);
+    expect(b.store.spentToday(DAY).heldUsd).toBe(0);
   });
 });
