@@ -176,6 +176,8 @@ const SLACK_HANDLER_DRIVERS: Record<string, HandlerDriver> = {
   'action:ethos_clarify_answer': buttonDriver('ethos_clarify_answer'),
   // Digest / brief buttons (`init:<verb>:<target>`): one RegExp registration.
   'action:/^init:/': buttonDriver('init:adopt:EXP-0001'),
+  // Mission card buttons (`msn:<verb>:<target>`): one RegExp registration, same shape.
+  'action:/^msn:/': buttonDriver('msn:pause:m1'),
   'action:home:refresh': async (handler) => {
     await handler({ ack, body: { user: { id: SLACK_INVOKER } }, client: boltClient() });
   },
@@ -247,6 +249,7 @@ const SLACK_HANDLERS_NEEDING_REACH: ReadonlySet<string> = new Set([
   'action:ethos_clarify_cancel',
   'action:ethos_clarify_answer',
   'action:/^init:/',
+  'action:/^msn:/',
   'view:ethos_clarify_modal',
 ]);
 

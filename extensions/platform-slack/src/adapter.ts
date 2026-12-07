@@ -46,6 +46,7 @@ import {
   CLARIFY_MODAL_CALLBACK_ID,
 } from './blocks/clarify';
 import { digestBlocks } from './blocks/initiative';
+import { type MissionCardView, missionCardBlocks } from './blocks/mission';
 import { plaintextFallback } from './blocks/shared';
 import { chunkText, reflowChunks } from './chunking';
 import {
@@ -57,6 +58,7 @@ import {
 } from './commands';
 import type { Binding, ChannelMode } from './config';
 import { ChannelModeSchema, DEFAULT_CHANNEL_MODE, type RoomModeDefault } from './config';
+import { isRefusedSlackShape, slackFailure } from './delivery-errors';
 import {
   type KanbanUnfurlReader,
   type PersonalityUnfurlReader,
@@ -77,6 +79,7 @@ import {
   handleClarifyModalSubmission,
 } from './interactions/clarify';
 import type { InitiativeActionEvent } from './interactions/initiative';
+import type { MissionActionEvent } from './interactions/mission';
 import { createKeyedChain, createSlackRoomMetadata } from './room-metadata';
 import { deliverStamped, roomModeFields, stampRoomMetadata } from './room-mode';
 import { isSlackDm, type RawSlackFile, resolveChannelMode } from './routing/triage';
@@ -326,44 +329,6 @@ function leadMessage(rendered: string, maxLength: number): string {
 }
 
 /**
- * Slack Web API `error` codes no retry fixes: the channel is gone or archived,
- * the bot is not in it, or the workspace account is deactivated.
- */
-const PERMANENT_SLACK_ERRORS = new Set([
-  'channel_not_found',
-  'not_in_channel',
-  'is_archived',
-  'account_inactive',
-]);
-
-/**
- * Does `err` (@slack/web-api's `slack_webapi_platform_error`, read by shape:
- * `data.error`) say this bot can never post here as things stand? Only the
- * codes in {@link PERMANENT_SLACK_ERRORS}; `ratelimited`, `internal_error` and
- * every transport failure are left to the gateway's backoff.
- */
-function isPermanentSlackError(err: unknown): boolean {
-  const code = slackErrorCode(err);
-  return code !== undefined && PERMANENT_SLACK_ERRORS.has(code);
-}
-
-/** The Web API error code (`data.error`) a failed call carries, if any. */
-function slackErrorCode(err: unknown): string | undefined {
-  if (typeof err !== 'object' || err === null || !('data' in err)) return undefined;
-  const data = err.data;
-  if (typeof data !== 'object' || data === null || !('error' in data)) return undefined;
-  return typeof data.error === 'string' ? data.error : undefined;
-}
-
-/** Web API codes meaning Slack rejected the request body itself, so a retry of it cannot succeed. */
-const REFUSED_SLACK_SHAPES = new Set(['invalid_blocks', 'msg_too_long', 'invalid_arguments']);
-
-function isRefusedSlackShape(err: unknown): boolean {
-  const code = slackErrorCode(err);
-  return code !== undefined && REFUSED_SLACK_SHAPES.has(code);
-}
-
-/**
  * Web API error codes that mean Slack refused the TOKEN — a mistyped, revoked
  * or expired bot or app token, or a deactivated workspace account. No retry
  * fixes these; an operator has to.
@@ -393,12 +358,6 @@ function classifySlackStartError(err: unknown): unknown {
   return Object.assign(new Error(`Slack refused the token: ${code}`, { cause: err }), {
     permanent: true,
   });
-}
-
-/** `{ ok: false }` for a failed Web API call, marked `permanent` when it is. */
-function slackFailure(err: unknown): DeliveryResult {
-  const error = err instanceof Error ? err.message : String(err);
-  return isPermanentSlackError(err) ? { ok: false, error, permanent: true } : { ok: false, error };
 }
 
 /**
@@ -548,6 +507,8 @@ export class SlackAdapter implements PlatformAdapter, ApprovalCapableAdapter, Vo
   private clarifyActionHandler?: (event: ClarifyActionEvent) => void;
   /** Initiative digest / brief button handler, wired by the app's initiative wiring. */
   private initiativeActionHandler?: (event: InitiativeActionEvent) => void | Promise<void>;
+  /** Mission card (`msn:`) button handler, wired by the app's mission wiring. */
+  private missionActionHandler?: (event: MissionActionEvent) => void | Promise<void>;
   /** Clarify-modal submission handler, wired by the Slack clarify surface. */
   private clarifyModalSubmitHandler?: (event: ClarifyModalSubmissionEvent) => void;
   /** Source of pending clarifies for the App Home "Waiting on you" section.
@@ -904,6 +865,7 @@ export class SlackAdapter implements PlatformAdapter, ApprovalCapableAdapter, Vo
       approval: () => this.approvalDecisionHandler,
       clarify: () => this.clarifyActionHandler,
       initiative: () => this.initiativeActionHandler,
+      mission: () => this.missionActionHandler,
     });
 
     // "Deny with note…" opens a modal; it never decides. Opening is not
@@ -1189,18 +1151,41 @@ export class SlackAdapter implements PlatformAdapter, ApprovalCapableAdapter, Vo
    * {@link send} when the blocks cannot be built, exceed Slack's 50-block cap, or Slack refuses
    * their shape (`invalid_blocks`, `msg_too_long`, `invalid_arguments`).
    */
-  async sendInitiativeDigest(
+  sendInitiativeDigest(
     chatId: string,
     digest: InitiativeDigest,
     fallback: { text: string; threadId?: string },
   ): Promise<DeliveryResult> {
+    return this.postBlocks('initiative', chatId, () => digestBlocks(digest), fallback);
+  }
+
+  /**
+   * A mission question or FYI as Block Kit with `msn:` buttons (`Gateway.notifyTracked` →
+   * extensions/gateway/src/mission-card.ts). Same fallback rules as {@link sendInitiativeDigest}.
+   * A tap reaches {@link onMissionAction}; whether the tapper may act is the host's decision.
+   */
+  sendMissionCard(
+    chatId: string,
+    card: MissionCardView,
+    fallback: { text: string; threadId?: string },
+  ): Promise<DeliveryResult> {
+    return this.postBlocks('mission', chatId, () => missionCardBlocks(card), fallback);
+  }
+
+  /** The block post both cards share: text when the blocks fail to build or Slack refuses their shape. */
+  private async postBlocks(
+    label: string,
+    chatId: string,
+    build: () => ReturnType<typeof digestBlocks>,
+    fallback: { text: string; threadId?: string },
+  ): Promise<DeliveryResult> {
     let blocks: ReturnType<typeof digestBlocks> | null = null;
     try {
-      const built = digestBlocks(digest);
+      const built = build();
       blocks = built.length <= SLACK_MAX_BLOCKS ? built : null;
     } catch (err) {
       this.logger.warn(
-        `[slack] initiative blocks build failed, sending text: ${err instanceof Error ? err.message : String(err)}`,
+        `[slack] ${label} blocks build failed, sending text: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
     if (!blocks) return this.send(chatId, fallback);
@@ -1614,6 +1599,11 @@ export class SlackAdapter implements PlatformAdapter, ApprovalCapableAdapter, Vo
   /** Register the initiative digest / brief button handler (`init:<verb>:<target>` taps). */
   onInitiativeAction(handler: (event: InitiativeActionEvent) => void | Promise<void>): void {
     this.initiativeActionHandler = handler;
+  }
+
+  /** Register the mission card button handler (`msn:<verb>:<target>` taps). */
+  onMissionAction(handler: (event: MissionActionEvent) => void | Promise<void>): void {
+    this.missionActionHandler = handler;
   }
 
   /** Register the approval-card button-click handler. The coordinator wires
