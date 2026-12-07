@@ -81,7 +81,7 @@ export function parseMissionList(stdout: string): MissionRow[] {
   return rows;
 }
 
-export function parseQuestions(stdout: string): MissionQuestionRow[] {
+function parseQuestions(stdout: string): MissionQuestionRow[] {
   const questions = parseJson(stdout).questions;
   if (!Array.isArray(questions)) return [];
   const rows: MissionQuestionRow[] = [];
