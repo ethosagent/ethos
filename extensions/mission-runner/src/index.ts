@@ -130,10 +130,25 @@ export {
   terminalEffect,
 } from './act/tool-meta';
 export {
+  type AchieveResult,
   type AdvanceResult,
+  type LockResult,
   MissionVersions,
   type MissionVersionsDeps,
+  type ScopeBy,
+  type ScopeCode,
+  type ScopeResult,
+  SILENCE_CONSENT_MS,
+  type VersionVerifierPort,
 } from './act/versions';
+export {
+  type PendingWake,
+  type WakeClaimResult,
+  WakeQueue,
+  type WakeQueueDeps,
+  type WakeRequest,
+  type WakeSummary,
+} from './act/wake-queue';
 export { type CharterActor, isOwnerActor, WIDENING_REQUIRES_OWNER } from './actor';
 export {
   type CharterDiff,
@@ -275,6 +290,19 @@ export {
   featureDiscovery,
   type MissionIdeaPort,
 } from './think/feature-discovery';
+export {
+  ensurePremortem,
+  MAX_PREMORTEM_ATTEMPTS,
+  type Premortem,
+  type PremortemCheck,
+  type PremortemInput,
+  type PremortemPort,
+  type PremortemRecord,
+  type PremortemRisk,
+  parsePremortem,
+  premortemsOf,
+  unmappedRisks,
+} from './think/premortem';
 export {
   type AutoDecision,
   MissionAutoDecider,
