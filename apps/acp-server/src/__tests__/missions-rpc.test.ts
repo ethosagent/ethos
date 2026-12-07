@@ -36,19 +36,27 @@ describe('ACP missions methods', () => {
 
   it('answer, pause, resume and undo call the port', async () => {
     const p = port();
-    await handleMissionsRpc(p, 'missions/answer', { questionId: 'q1', option: 0 });
     await handleMissionsRpc(p, 'missions/answer', { questionId: 'q1', option: 'skip' });
     await handleMissionsRpc(p, 'missions/pause', { missionId: 'm1' });
     await handleMissionsRpc(p, 'missions/resume', { missionId: 'm1' });
     await handleMissionsRpc(p, 'missions/undo', { actionId: 'a1' });
-    expect(p.answer.mock.calls).toEqual([
-      ['q1', 0],
-      ['q1', 'skip'],
-    ]);
+    expect(p.answer.mock.calls).toEqual([['q1', 'skip']]);
     expect(p.pause).toHaveBeenCalledWith('m1', undefined);
     expect(p.resume).toHaveBeenCalledWith('m1');
     expect(p.undo).toHaveBeenCalledWith('a1');
   });
+
+  it.each([0, 1, 7])(
+    'a numeric option %j is refused with owner_surface_required and the port is not called',
+    async (option) => {
+      const p = port();
+      const out = await handleMissionsRpc(p, 'missions/answer', { questionId: 'q1', option });
+      expect(out).toMatchObject({
+        error: { message: expect.stringContaining(OWNER_SURFACE_REQUIRED) },
+      });
+      expect(p.answer).not.toHaveBeenCalled();
+    },
+  );
 
   it('a bad answer option is invalid params', async () => {
     const out = await handleMissionsRpc(port(), 'missions/answer', {

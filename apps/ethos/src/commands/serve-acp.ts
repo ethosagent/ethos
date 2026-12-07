@@ -4,9 +4,13 @@
 // unchanged (apps/ethos/src/__tests__/serve-export-surface.test.ts).
 
 import { AcpServer } from '@ethosagent/acp-server';
+import { ethosDir } from '@ethosagent/config';
 import type { SQLiteNotifyQueue } from '@ethosagent/notify-queue';
 import type { McpManager } from '@ethosagent/tools-mcp';
+import type { MissionsRuntime } from '@ethosagent/wiring';
 import { createAcpMcpWiring } from '../lib/acp-mcp-wiring';
+import { bindMissionsClientPort } from '../lib/missions-client-port';
+import { getStorage } from '../wiring';
 import type { ServePersonalityRegistry } from './serve-loop';
 
 type AcpServerOptions = ConstructorParameters<typeof AcpServer>[0];
@@ -28,6 +32,8 @@ export interface BuildServeAcpServerOptions {
   teamAuthToken: string | undefined;
   /** Where the ACP server reports failures with no response left to carry them. */
   logger?: AcpServerOptions['logger'];
+  /** The loop's missions runtime, bound to a skip-only port here (`bindMissionsClientPort`, team mode too); absent, `missions/*` answers "not enabled". */
+  missionsRuntime?: MissionsRuntime;
 }
 
 /**
@@ -71,5 +77,15 @@ export function buildServeAcpServer(opts: BuildServeAcpServerOptions): AcpServer
     ...(backgroundExecutor ? { backgroundExecutor } : {}),
     ...(teamAuthToken ? { authToken: teamAuthToken } : {}),
     ...(logger ? { logger } : {}),
+    ...(opts.missionsRuntime
+      ? {
+          missions: bindMissionsClientPort({
+            missions: opts.missionsRuntime,
+            personalities,
+            storage: getStorage(),
+            dataDir: ethosDir(),
+          }),
+        }
+      : {}),
   });
 }

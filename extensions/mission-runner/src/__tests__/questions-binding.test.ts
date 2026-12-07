@@ -327,6 +327,41 @@ describe('S2: a version sign-off is bound to its spec', () => {
       await w.questions.decide({ questionId: q?.id ?? '', option: 0, actor: CHAT_OWNER }),
     ).toEqual({ ok: false, code: 'web_only' });
   });
+
+  it('a bearer key (via) as web:admin cannot approve a web_only question; the cookie can', async () => {
+    const w = versionWorld('standard', `ships ${'everything '.repeat(40)}`);
+    await w.versions().advance(w.h.mission(), w.c);
+    const q = w.questions.open('m1')[0];
+    expect(q?.webOnly).toBe(true);
+    expect(
+      await w.questions.decide({
+        questionId: q?.id ?? '',
+        option: 0,
+        actor: OWNER,
+        via: { keyId: 'key-1' },
+      }),
+    ).toEqual({ ok: false, code: 'web_only' });
+    expect(
+      await w.questions.decide({ questionId: q?.id ?? '', option: 0, actor: OWNER }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it('records the bearer key id in the decision payload', async () => {
+    const w = versionWorld('standard');
+    await w.versions().advance(w.h.mission(), w.c);
+    const q = w.questions.open('m1')[0];
+    const r = await w.questions.decide({
+      questionId: q?.id ?? '',
+      option: 0,
+      actor: OWNER,
+      via: { keyId: 'key-1' },
+    });
+    expect(r).toMatchObject({ ok: true });
+    const row = w.h.store
+      .listEvents('m1')
+      .find((e) => e.kind === 'decision' && e.parentId === q?.id);
+    expect(JSON.parse(row?.payloadJson ?? '{}')).toMatchObject({ via: { keyId: 'key-1' } });
+  });
 });
 
 describe('S6: the lock and the approval are one transaction', () => {

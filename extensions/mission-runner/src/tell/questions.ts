@@ -123,6 +123,12 @@ export type DecideInput = {
   /** An option index, `skip`, or `undo` (an FYI: the first option the mission did not choose). */
   option: number | 'skip' | 'undo';
   actor: MissionActor;
+  /**
+   * Set when the caller is an API key acting as `web:admin`: the key id lands in the decision
+   * payload, and such a caller cannot approve a `web_only` question (`viaKey`, pinned by
+   * `__tests__/questions-binding.test.ts` "a bearer key (via)").
+   */
+  via?: { keyId: string };
 };
 
 export type DecideResult =
@@ -199,6 +205,13 @@ const DROPPED_CODE = 'item_dropped';
 const OPEN_ITEM_STATES: readonly string[] = ['adopted', 'in_goal'];
 /** Actors that may approve a question whose full text only the web page and the CLI show. */
 const FULL_TEXT_ACTORS: readonly string[] = ['web:admin', 'cli'];
+
+/** A full-text actor, and not an API key: a key acts as `web:admin` but has not shown the owner the page. */
+const seesFullText = (input: { actor: MissionActor; via?: { keyId: string } }): boolean =>
+  FULL_TEXT_ACTORS.includes(input.actor) && input.via === undefined;
+
+const viaPayload = (input: { via?: { keyId: string } }): { via?: { keyId: string } } =>
+  input.via === undefined ? {} : { via: { keyId: input.via.keyId } };
 
 export class MissionDecisionService {
   readonly #deps: MissionDecisionDeps;
@@ -455,7 +468,7 @@ export class MissionDecisionService {
             kind: 'decision',
             actor: input.actor,
             parentId: event.id,
-            payload: { code: 'skipped' },
+            payload: { code: 'skipped', ...viaPayload(input) },
           });
         });
         await this.#closeItem(mission, event, q, rows, input.actor, false);
@@ -464,11 +477,7 @@ export class MissionDecisionService {
       const picked = input.option;
       const chosen = q.options[picked];
       if (chosen === undefined) return { ok: false, code: 'bad_option' };
-      if (
-        chosen.approve === true &&
-        q.webOnly === true &&
-        !FULL_TEXT_ACTORS.includes(input.actor)
-      ) {
+      if (chosen.approve === true && q.webOnly === true && !seesFullText(input)) {
         return { ok: false, code: 'web_only' };
       }
       this.#atomic(() => {
@@ -477,7 +486,7 @@ export class MissionDecisionService {
           kind: 'decision',
           actor: input.actor,
           parentId: event.id,
-          payload: { code: 'answered', ...choicePayload(picked, chosen) },
+          payload: { code: 'answered', ...choicePayload(picked, chosen), ...viaPayload(input) },
         });
       });
       await this.#closeItem(mission, event, q, rows, input.actor, chosen.approve === true);
@@ -494,7 +503,7 @@ export class MissionDecisionService {
     const chosen = q.options[index];
     if (chosen === undefined) return { ok: false, code: 'bad_option' };
     if (q.decided?.index === index) return { ok: false, code: 'same_as_default' };
-    if (chosen.approve === true && q.webOnly === true && !FULL_TEXT_ACTORS.includes(input.actor)) {
+    if (chosen.approve === true && q.webOnly === true && !seesFullText(input)) {
       return { ok: false, code: 'web_only' };
     }
     if (q.undoActionId !== undefined) {
@@ -513,6 +522,7 @@ export class MissionDecisionService {
         payload: {
           code: 'override',
           ...choicePayload(index, chosen),
+          ...viaPayload(input),
           ...(q.undoActionId !== undefined ? { undone_action_id: q.undoActionId } : {}),
           ...(unlocked !== undefined ? { version_unlocked: unlocked } : {}),
         },

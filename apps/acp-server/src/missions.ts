@@ -6,6 +6,9 @@
 // - "A widen call is refused with `owner_surface_required` and reaches nothing": `handleMissionsRpc`
 //   answers it before touching the port, and `AcpMissionsPort` has no widen method. Pinned by
 //   `__tests__/missions-rpc.test.ts` and apps/web-api/src/__tests__/missions-surface-matrix.test.ts.
+// - "A connected agent can never approve": `missions/answer` accepts only `skip` (also in team mode,
+//   `serve-acp`, which shares this handler); an option number is refused with `owner_surface_required`
+//   before the port. Pinned by `__tests__/missions-rpc.test.ts` ("a numeric option ... is refused").
 // - "Status text is `renderMissionStatus`'s": rows come from the port, which the host builds with
 //   `createMissionsClientPort` (apps/mcp-server/src/missions-port.ts, which takes wiring's
 //   `missionStatusOf`). This package never composes a status sentence.
@@ -84,7 +87,15 @@ export async function handleMissionsRpc(
       if (questionId === undefined || (option !== 'skip' && !Number.isInteger(option))) {
         return invalid('questionId and option (an integer or "skip") are required');
       }
-      const r = await port.answer(questionId, option === 'skip' ? 'skip' : Number(option));
+      // A connected client may only skip; an option number could be an approval.
+      if (option !== 'skip') {
+        return refused({
+          code: OWNER_SURFACE_REQUIRED,
+          message:
+            'a connected client can only skip a question; pick an option on the web, in the terminal or on an owner card',
+        });
+      }
+      const r = await port.answer(questionId, 'skip');
       return r.ok ? { result: { kind: r.kind } } : refused(r);
     }
     case 'missions/pause':

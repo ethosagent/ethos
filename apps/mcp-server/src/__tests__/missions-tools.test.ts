@@ -39,18 +39,43 @@ describe('MCP mission tools', () => {
 
   it('answer, pause, resume and undo call the port', async () => {
     const port = fakePort();
-    await callMissionTool(port, 'mission_answer', { question_id: 'q1', option: '1' });
     await callMissionTool(port, 'mission_answer', { question_id: 'q2', option: 'skip' });
     await callMissionTool(port, 'mission_pause', { mission_id: 'm1' });
     await callMissionTool(port, 'mission_resume', { mission_id: 'm1' });
     await callMissionTool(port, 'mission_undo', { action_id: 'a1' });
-    expect(port.answer.mock.calls).toEqual([
-      ['q1', 1],
-      ['q2', 'skip'],
-    ]);
+    expect(port.answer.mock.calls).toEqual([['q2', 'skip']]);
     expect(port.pause).toHaveBeenCalledWith('m1', undefined);
     expect(port.resume).toHaveBeenCalledWith('m1');
     expect(port.undo).toHaveBeenCalledWith('a1');
+  });
+
+  it.each([0, 1, '0', '1', '12'])(
+    'a numeric option %j is refused with owner_surface_required and the port is not called',
+    async (option) => {
+      const port = fakePort();
+      const out = await callMissionTool(port, 'mission_answer', { question_id: 'q1', option });
+      expect(out.isError).toBe(true);
+      expect(out.content[0]?.text.startsWith(`${OWNER_SURFACE_REQUIRED}:`)).toBe(true);
+      expect(port.answer).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['empty string', ''],
+    ['null', null],
+    ['true', true],
+    ['an array', []],
+    ['a float', 1.5],
+    ['a padded string', ' 1'],
+    ['a signed string', '-1'],
+    ['an object', {}],
+    ['undefined', undefined],
+  ])('an option that is %s is input_invalid', async (_label, option) => {
+    const port = fakePort();
+    const out = await callMissionTool(port, 'mission_answer', { question_id: 'q1', option });
+    expect(out.isError).toBe(true);
+    expect(out.content[0]?.text.startsWith('input_invalid:')).toBe(true);
+    expect(port.answer).not.toHaveBeenCalled();
   });
 
   it('a port refusal is an error result with its code', async () => {

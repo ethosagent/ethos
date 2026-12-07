@@ -7,10 +7,16 @@ import type { MissionsClientPort } from '../missions-port';
 // - "A widen call is refused with `owner_surface_required` and reaches nothing": `callMissionTool`
 //   answers it before touching the port, and `MissionsClientPort` has no widen method. Pinned by
 //   `__tests__/missions-tools.test.ts` ("widen is refused").
+// - "A connected agent can never approve": `mission_answer` accepts only `skip`; any option number
+//   is refused with `owner_surface_required` before the port (a prompt-injected agent could
+//   otherwise pick "Allow once"). Pinned by `__tests__/missions-tools.test.ts` ("a numeric option
+//   ... is refused"); the port refuses it too (`__tests__/missions-port.test.ts`).
 // - "Status text is `renderMissionStatus`'s": rows come from `MissionsClientPort`, whose host binds
 //   `missionStatusOf` (see ../missions-port.ts).
 
 export const OWNER_SURFACE_REQUIRED = 'owner_surface_required';
+const MCP_ANSWER_REFUSAL =
+  'a connected client can only skip a question; pick an option on the web, in the terminal or on an owner card';
 
 const MISSION_ID = { type: 'string', description: 'The mission id' };
 
@@ -29,12 +35,13 @@ export const missionToolDefs = [
   },
   {
     name: 'mission_answer',
-    description: 'Answer or skip one open mission question as the owner.',
+    description:
+      'Skip one open mission question. Choosing an option is made by the owner on the web, in the terminal or on a card.',
     inputSchema: {
       type: 'object' as const,
       properties: {
         question_id: { type: 'string' },
-        option: { type: 'string', description: 'An option number (0-based) or "skip"' },
+        option: { type: 'string', description: '"skip" (any option number is refused)' },
       },
       required: ['question_id', 'option'],
     },
@@ -131,10 +138,21 @@ export async function callMissionTool(
     case 'mission_answer': {
       const questionId = str(args.question_id);
       const raw = args.option;
-      const option = raw === 'skip' ? 'skip' : Number(raw);
-      if (questionId === undefined || (option !== 'skip' && !Number.isInteger(option))) {
+      // Strict: an integer, a digit string, or "skip". `Number('')`, `Number(null)`, `Number(true)`
+      // and `Number([])` are all valid numbers, so a loose parse would turn them into option 0.
+      const option =
+        raw === 'skip'
+          ? 'skip'
+          : typeof raw === 'number' && Number.isInteger(raw)
+            ? raw
+            : typeof raw === 'string' && /^\d+$/.test(raw)
+              ? Number(raw)
+              : undefined;
+      if (questionId === undefined || option === undefined) {
         return fail('input_invalid', 'question_id and option (a number or "skip") are required');
       }
+      // Pinned by `__tests__/missions-tools.test.ts` ("a numeric option ... is refused").
+      if (option !== 'skip') return fail(OWNER_SURFACE_REQUIRED, MCP_ANSWER_REFUSAL);
       const r = await port.answer(questionId, option);
       return r.ok ? ok({ kind: r.kind }) : fail(r.code, r.message);
     }

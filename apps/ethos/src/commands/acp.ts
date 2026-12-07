@@ -5,6 +5,7 @@ import { ConsoleLogger } from '@ethosagent/logger';
 import { createPersonalityRegistry } from '@ethosagent/personalities';
 import { createSessionStore } from '@ethosagent/wiring';
 import { createAcpMcpWiring } from '../lib/acp-mcp-wiring';
+import { bindMissionsClientPort } from '../lib/missions-client-port';
 import { gateNonInteractiveLoop } from '../lib/non-interactive-approval';
 import { releaseCommandRuntime } from '../lib/release-command-runtime';
 import { createAgentLoop, getStorage } from '../wiring';
@@ -39,6 +40,13 @@ export async function runAcp(config: EthosConfig): Promise<void> {
       mcpManager,
       personalities,
       defaultPersonalityId: activePersonality.id,
+    }),
+    // Read, skip, pause, resume, undo and draft-create; never an approval (`bindMissionsClientPort`).
+    missions: bindMissionsClientPort({
+      missions: runtime.missions,
+      personalities,
+      storage: getStorage(),
+      dataDir: dir,
     }),
   });
   server.start();

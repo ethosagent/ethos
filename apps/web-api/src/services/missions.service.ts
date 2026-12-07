@@ -58,7 +58,14 @@ import type { z } from 'zod';
 // The web side of missions (plan missions Task 1.9). Every state change and charter save made here
 // is attributed to WEB_ADMIN_ACTOR, a constant: no method takes an actor, and no input schema has
 // an `actor` key (web-contracts `.strict()`), so a request body cannot name one. The RPC layer
-// (`rpc/missions.ts`) refuses any session that is not the owner's cookie before calling in.
+// (`rpc/missions.ts`) calls in only for the owner's cookie (`requireAdminSession`) or, for the nine
+// scoped methods, a bearer key that passed `SCOPE_MAP.missions` (`requireOwnerOrScopedKey`;
+// middleware/dual-auth.ts answers 403 for a key without the scope; `charterSave`, widening and the
+// other owner-only methods are COOKIE_ONLY there). A key's `answerQuestion` carries `via.keyId`,
+// recorded in the decision payload and refused on a `web_only` approval
+// (`MissionDecisionService.decide`, pinned by `questions-binding.test.ts` "a bearer key (via)").
+// Limitation: pause, resume and undo by a key are attributed to `web:admin` without the key id
+// (`MissionsRuntime.transition` / `undoAction` take only an actor).
 // Pinned by `__tests__/routes/missions-rpc.test.ts` ("a body actor is refused").
 //
 // Reads go through `MissionsRuntime.open()` (a read-only projection) and writes through
@@ -356,6 +363,7 @@ export class MissionsService {
   /** The owner answers or skips one question as `web:admin`; the body never names an actor. */
   async answerQuestion(
     input: z.infer<typeof MissionsAnswerQuestionInputSchema>,
+    via?: { keyId: string },
   ): Promise<Out<typeof MissionsAnswerQuestionOutputSchema>> {
     const runtime = await this.opts.runtime();
     let result: Awaited<ReturnType<MissionsRuntime['answerQuestion']>>;
@@ -364,6 +372,7 @@ export class MissionsService {
         questionId: input.questionId,
         option: input.option,
         actor: WEB_ADMIN_ACTOR,
+        ...(via === undefined ? {} : { via }),
       });
     } catch (err) {
       const coded = missionErrorOf(err);

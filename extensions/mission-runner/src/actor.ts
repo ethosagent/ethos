@@ -16,7 +16,10 @@ export interface CharterActor {
  * literal `cli` and has no flag that names an actor (`apps/ethos/src/commands/missions.ts`,
  * `missions-cli.test.ts` "moves the mission as actor \"cli\""); the web passes `web:admin` from the
  * constant `WEB_ADMIN_ACTOR` (`apps/web-api/src/services/missions.service.ts`), only for the owner
- * cookie session (`requireAdminSession` in `apps/web-api/src/rpc/missions.ts`; a bearer key is 403),
+ * cookie session (`requireAdminSession` in `apps/web-api/src/rpc/missions.ts`; a bearer key is 403)
+ * or, for the nine scoped methods, an API key that passed `SCOPE_MAP.missions`
+ * (`apps/web-api/src/middleware/dual-auth.ts`) and `requireOwnerOrScopedKey` in the same rpc file
+ * (such a key's answer carries `via.keyId` and cannot approve a `web_only` question),
  * and no input schema has an `actor` key (`packages/web-contracts/src/schema/missions.ts`, strict),
  * pinned by `missions-rpc.test.ts` "an actor in the body is refused".
  * An agent-started CLI is kept from minting `cli` for owner-only writes by `agentShellGuard`

@@ -56,7 +56,11 @@ export interface MissionsClientPortDeps {
   enabled(): Promise<boolean>;
   /** wiring's `missionStatusOf`: the one place `renderMissionStatus` is called for a surface. */
   statusOf: typeof missionStatusOf;
-  /** The owner identity of this process for taps (`cli` for a local stdio server). */
+  /**
+   * The identity for pause, resume and undo. It is an owner id, so it could approve; `answer`
+   * therefore accepts only `skip` whatever this is (`__tests__/missions-port.test.ts`). Do not
+   * treat it as proof that the caller is the owner: a connected agent is not.
+   */
   actor: MissionActor;
 }
 
@@ -128,6 +132,14 @@ export function createMissionsClientPort(deps: MissionsClientPortDeps): Missions
       return { ...(await row(m, view)), questions };
     },
     async answer(questionId, option) {
+      // This port runs as `deps.actor`, an owner id that may approve; a connected agent must not.
+      if (option !== 'skip') {
+        return {
+          ok: false,
+          code: 'owner_surface_required',
+          message: 'a connected client can only skip a question',
+        };
+      }
       try {
         const r = await deps.runtime.answerQuestion({ questionId, option, actor: deps.actor });
         if (r === null) return busy();

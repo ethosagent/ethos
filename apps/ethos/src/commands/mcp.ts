@@ -67,6 +67,7 @@ import {
   resolveMcpExportScope,
 } from '@ethosagent/wiring';
 import { writeJson } from '../json-output';
+import { missionsPortOf } from '../lib/missions-client-port';
 import { gateNonInteractiveLoop } from '../lib/non-interactive-approval';
 import { releaseCommandRuntime } from '../lib/release-command-runtime';
 import {
@@ -218,11 +219,8 @@ async function runServe(argv: string[]): Promise<void> {
   const runtime = await createAgentLoop(config);
   gateNonInteractiveLoop(runtime, config, 'an MCP client cannot show an approval prompt');
   const sessionStore = new SQLiteSessionStore(join(ethosDir(), 'sessions.db'));
-  // The memory tools read and write through the SAME backend the agent does
-  // (`createMemoryProviderFromConfig`, packages/wiring/src/memory-backend.ts);
-  // scope comes from the caller's `personality_id` (`personalityMemoryContext`,
-  // apps/mcp-server/src/memory-scope.ts). This console is full trust and
-  // installed explicitly, so writes are on.
+  // Memory tools use the SAME backend as the agent (`createMemoryProviderFromConfig`); scope comes
+  // from the caller's `personality_id` (apps/mcp-server/src/memory-scope.ts). Full trust: writes on.
   const memory = createMemoryProviderFromConfig({
     config,
     dataDir: ethosDir(),
@@ -236,6 +234,7 @@ async function runServe(argv: string[]): Promise<void> {
     sessionStore,
     memoryProvider: memory.provider,
     enableMemoryWrite: true,
+    missions: missionsPortOf(runtime, storage), // skip only, never an approval
   });
 
   // `ethos mcp serve` runs until its client goes away, so the only shutdown it

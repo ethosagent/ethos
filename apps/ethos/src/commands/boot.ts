@@ -661,6 +661,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     jobStore: shared.jobStore,
     backgroundExecutor: shared.backgroundExecutor,
     teamAuthToken: undefined,
+    missionsRuntime: shared.missions,
   });
 
   const a2a = await buildServeA2aCore({

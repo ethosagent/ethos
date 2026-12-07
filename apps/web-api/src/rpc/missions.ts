@@ -95,7 +95,10 @@ export const missionsRouter = {
   }),
   answerQuestion: os.missions.answerQuestion.handler(({ input, context }) => {
     requireOwnerOrScopedKey(context);
-    return context.missions.answerQuestion(input);
+    const c = context as { _authMethod?: unknown; _apiKeyId?: unknown };
+    const via =
+      c._authMethod === 'bearer' ? { keyId: String(c._apiKeyId ?? 'unknown') } : undefined;
+    return context.missions.answerQuestion(input, via);
   }),
   undo: os.missions.undo.handler(({ input, context }) => {
     requireOwnerOrScopedKey(context);

@@ -1000,9 +1000,8 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
   // ACP server (existing behavior — kept first so any breakage is obvious).
   // The MCP session-grant wiring is omitted on the team-coordinator path,
   // which has no McpManager — `session/registerMcpServers` then fails closed.
-  // Team boards only: the ACP server's passive `notify` delivery queue. Opened
-  // here rather than inside the builder so this process closes it on the way
-  // out, like its other SQLite handles (F06).
+  // Team boards only: the ACP server's passive `notify` queue. Opened here, not in the
+  // builder, so this process closes it on the way out like its other SQLite handles (F06).
   const notifyQueue = teamFlag ? new SQLiteNotifyQueue(join(dir, 'notify-queue.db')) : undefined;
   const acpServer = buildServeAcpServer({
     loop,
@@ -1017,6 +1016,7 @@ export async function runServe(args: string[], config: EthosConfig | null): Prom
     backgroundExecutor,
     teamAuthToken,
     logger: new ConsoleLogger({}, logLevel),
+    missionsRuntime, // bound to a skip-only port in serve-acp.ts, also with --team
   });
   acpServer.startHttp(acpPort);
 

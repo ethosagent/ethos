@@ -111,6 +111,29 @@ describe('missions RPC questions', () => {
     expect(calls).toEqual([{ questionId: 'q1', option: 0, actor: 'web:admin' }]);
   });
 
+  it('a bearer key answers as web:admin and the runtime is told which key', async () => {
+    const calls: unknown[] = [];
+    await boot({
+      missions: runtimeWith(async (input) => {
+        calls.push(input);
+        return { ok: true, kind: 'answered', label: 'Allow once' };
+      }),
+    });
+    const { secret, record } = await h.apiKeys.create({
+      name: 'phone',
+      scopes: ['missions:write'],
+    });
+    const res = await call(
+      'missions/answerQuestion',
+      { questionId: 'q1', option: 0 },
+      { authorization: `Bearer ${secret}`, ...SAME },
+    );
+    expect(res.status).toBe(200);
+    expect(calls).toEqual([
+      { questionId: 'q1', option: 0, actor: 'web:admin', via: { keyId: record.id } },
+    ]);
+  });
+
   it('skip is an answer of "skip"', async () => {
     const calls: unknown[] = [];
     await boot({
