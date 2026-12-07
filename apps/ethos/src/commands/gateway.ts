@@ -964,8 +964,9 @@ export async function runGatewayStart(opts: GatewayStartOptions = {}): Promise<v
     isRemoteSenderTurn: (sessionId) => gatewayRef?.resolveApprovalRoute(sessionId) !== undefined,
     executionPostureFor,
     usageMeter,
-    // Mission turns only (Task 2.5c): this loop runs the mission goals, and the decider answers
-    // a mission session's would-be-asked call. Pinned by `missions-approval-seams.test.ts`.
+    // Mission turns only (Task 2.5c): mission goals run on this loop (started by the goal port,
+    // `createMissionGoalPort`), and the decider answers a mission session's would-be-asked call.
+    // Pinned by the census in `mission-act-e2e.test.ts` ((g): only this gate sets `missionAsk`).
     missionAsk: systemMissions.act.missionAsk,
     onSmartDeny: systemMissions.act.onSmartDeny,
     ...(approverDecision ? { decision: approverDecision } : {}),

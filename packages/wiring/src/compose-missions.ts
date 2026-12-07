@@ -171,11 +171,15 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     }
   }
 
-  const goals: MissionGoalPort = createMissionGoalPort(deps.goalStore, (missionId) => {
-    const mission = build().view.getMission(missionId);
-    if (mission === null) throw new Error(`mission_not_found: ${missionId}`);
-    return mission.personalityId;
-  });
+  const goals: MissionGoalPort = createMissionGoalPort(
+    deps.goalStore,
+    (missionId) => {
+      const mission = build().view.getMission(missionId);
+      if (mission === null) throw new Error(`mission_not_found: ${missionId}`);
+      return mission.personalityId;
+    },
+    deps.startGoal ?? (async () => {}),
+  );
 
   /**
    * Think's ideas for a mission: each finding of the initiatives linked to it, keyed by finding id.

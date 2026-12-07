@@ -10,6 +10,7 @@ import {
   type MissionAudit,
   MissionAutoDecider,
   type MissionBriefAdoptPort,
+  MissionBudget,
   type MissionCharterService,
   type MissionGoalPort,
   type MissionGoalRunner,
@@ -123,9 +124,17 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     pr_open: createPrOpenUndoPort({ tokens: d.tokens }),
     ...(d.gitExec ? { git_push: createGitPushUndoPort(d.gitExec) } : {}),
   };
+  // One budget over the SAME raw handle the audit writes through: the charter's spend grant and the
+  // constitution's `missions.maxUsdPerDay` (absent: `no_global_ceiling`, fail closed) are its caps.
+  const budget = new MissionBudget({
+    store: d.store,
+    audit: d.audit,
+    caps: (missionId) => capsOf(d.charters, d.constitution, missionId),
+  });
   const ledger = new MissionActionLedger({
     store: d.store,
     audit: d.audit,
+    budget,
     undoPorts,
     guard: async (missionId) => {
       const r = await guard.check(missionId);
@@ -139,6 +148,7 @@ export function buildActParts(d: ActPartsDeps): ActParts {
         machine: d.machine,
         briefs: d.briefs,
         goals: d.goals,
+        budget,
         constitution: d.constitution,
         caps: (missionId) => capsOf(d.charters, d.constitution, missionId),
         estimateUsd: d.estimateUsd,
@@ -150,7 +160,7 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     guard,
     ledger,
     bridge,
-    onGoalEnded: createOnGoalEnded({ store: d.view, machine: d.machine }),
+    onGoalEnded: createOnGoalEnded({ store: d.view, machine: d.machine, budget }),
   };
 }
 
@@ -160,19 +170,34 @@ export function buildActParts(d: ActPartsDeps): ActParts {
  * `sourceSession` (`backlog:<itemId>`), which is what makes `create` idempotent across hosts: an open
  * or finished goal already keyed to the item is returned instead of a second one. The runner and the
  * workspace key are NOT stored on the goal: `MissionActRuntime.runnerFor` derives the engine from the
- * item at attempt time, and the mission box is keyed `mission:<id>`.
+ * item at attempt time, and the mission box is keyed `mission:<id>`. After the goal exists it is
+ * STARTED through `startGoal` (`GoalRunner.startGoal`, late-bound by the loop host): a created goal
+ * nobody starts sits `running` until `recoverOrphans` marks it interrupted. Starting a goal that is
+ * already running, or no longer `running`, is a no-op, so the dedupe path starts it too and a retry
+ * after a crash between create and start recovers. Pinned by `mission-act-review-fixes.test.ts`.
  */
 export function createMissionGoalPort(
-  goalStore: { create(input: CreateGoalInput): { id: string }; list: GoalStore['list'] },
+  goalStore: {
+    create(input: CreateGoalInput): { id: string };
+    list: GoalStore['list'];
+    findBySourceSession?: GoalStore['findBySourceSession'];
+  },
   personalityOf: (missionId: string) => string,
+  startGoal: (goalId: string) => Promise<void>,
 ): MissionGoalPort {
   return {
     create: async (input) => {
       const sourceSession = `backlog:${input.backlogItemId}`;
-      const existing = goalStore
-        .list({ userId: input.userId, limit: 10_000 })
-        .find((g) => g.origin === input.origin && g.sourceSession === sourceSession);
-      if (existing) return { id: existing.id };
+      // One query where the store has it; a store without it (a test double) is scanned.
+      const existing = goalStore.findBySourceSession
+        ? goalStore.findBySourceSession(input.origin, sourceSession)
+        : goalStore
+            .list({ userId: input.userId })
+            .find((g) => g.origin === input.origin && g.sourceSession === sourceSession);
+      if (existing) {
+        await startGoal(existing.id);
+        return { id: existing.id };
+      }
       const goal = goalStore.create({
         userId: input.userId,
         personalityId: personalityOf(input.missionId),
@@ -182,10 +207,13 @@ export function createMissionGoalPort(
         goalText: input.bodyMd,
         maxCostUsd: input.maxCostUsd,
       });
+      await startGoal(goal.id);
       return { id: goal.id };
     },
   };
 }
+
+const KEY_CACHE_MAX = 500;
 
 export interface MissionActRuntime {
   /** The grant gate, for `before_tool_call`. Register it FIRST on a loop that can run mission turns. */
@@ -238,12 +266,24 @@ export interface ActRuntimeDeps {
  * `mission-act-e2e.test.ts` (g).
  */
 export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
-  const keys = new Map<string, string | null>();
+  // A session's key never changes, so a hit is safe; the map is an LRU of `KEY_CACHE_MAX` entries
+  // (a long-lived gateway sees unbounded session ids). Pinned by `mission-act-review-fixes.test.ts`.
+  const keys = new Map<string, string>();
   const sessionKeyOf = async (sessionId: string): Promise<string | null> => {
     const known = keys.get(sessionId);
-    if (known !== undefined) return known;
+    if (known !== undefined) {
+      keys.delete(sessionId);
+      keys.set(sessionId, known);
+      return known;
+    }
     const key = await d.sessionKeyOf(sessionId);
-    if (key !== null) keys.set(sessionId, key);
+    if (key !== null) {
+      keys.set(sessionId, key);
+      if (keys.size > KEY_CACHE_MAX) {
+        const oldest = keys.keys().next().value;
+        if (oldest !== undefined) keys.delete(oldest);
+      }
+    }
     return key;
   };
   const resolverDeps = {
@@ -279,8 +319,13 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
     missionOfGoalKey: (sessionKey) => {
       const tag = missionTagOf(sessionKey);
       if (tag?.kind !== 'goal') return null;
+      // The goal's own origin first: a plain goal (missions off) must never open the ledger (F4).
+      const origin = d.goalStore.get(tag.goalId)?.origin;
+      if (!isMissionOrigin(origin)) return null;
       const item = d.built().view.findBacklogByGoalId(tag.goalId);
-      return item === null ? null : { missionId: item.missionId, goalId: tag.goalId };
+      return item === null || origin !== `mission:${item.missionId}`
+        ? null
+        : { missionId: item.missionId, goalId: tag.goalId };
     },
     canStart: (missionId, runnerName) =>
       createMissionCanStart({ guard, codingAgents })(missionId, runnerName),

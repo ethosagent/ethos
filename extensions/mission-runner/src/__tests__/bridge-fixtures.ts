@@ -10,6 +10,7 @@ import {
   type MissionBriefDecision,
   type MissionGoalPort,
 } from '../act/bridge';
+import { MissionBudget } from '../act/budget';
 import { createMissionStateMachine } from '../state-machine';
 import { createMissionAuditView, createMissionStoreView } from '../store-view';
 import { MissionAudit } from '../tell/audit';
@@ -102,6 +103,8 @@ export interface BridgeSetup {
   audit: MissionAudit;
   bridge: ActBridge;
   mission: () => Mission;
+  budget: MissionBudget;
+  view: ReturnType<typeof createMissionStoreView>;
 }
 
 /** One host: a store handle on `file` (or memory), its machine, audit and bridge. */
@@ -135,6 +138,8 @@ export function hostSetup(opts: {
     machine.transition('m1', { state: 'active', expectedCharterSha256: sha }, 'web:admin');
   }
   const view = createMissionStoreView(store);
+  const caps = opts.over?.caps ?? (async () => CAPS);
+  const budget = new MissionBudget({ store, audit, caps });
   const bridge = new ActBridge({
     store: view,
     audit,
@@ -142,7 +147,8 @@ export function hostSetup(opts: {
     briefs: opts.briefs,
     goals: opts.goals,
     constitution: async () => opts.constitution ?? OPEN_CONSTITUTION,
-    caps: async () => CAPS,
+    caps,
+    budget,
     estimateUsd: () => 1,
     codingAgents: { has: (name) => name === 'claude' },
     ownerUserId: () => 'owner-user',
@@ -153,5 +159,5 @@ export function hostSetup(opts: {
     if (m === null) throw new Error('missing');
     return m;
   };
-  return { store, machine, audit, bridge, mission };
+  return { store, machine, audit, bridge, mission, budget, view };
 }

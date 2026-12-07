@@ -92,7 +92,7 @@ describe('createOnGoalEnded settles the backlog item', () => {
     const h = adoptedItem();
     h.machine.claimBacklogForGoal('m1', 'o1', { reclaimBefore: '0' });
     h.machine.linkBacklogGoal('m1', 'o1', 'g1', 'mission:m1');
-    const ended = createOnGoalEnded({ store: h.store, machine: h.machine });
+    const ended = createOnGoalEnded({ store: h.store, machine: h.machine, budget: h.budget });
     return { h, ended };
   }
   const state = (h: ReturnType<typeof adoptedItem>) => h.store.listBacklog('m1')[0]?.state;
@@ -104,18 +104,18 @@ describe('createOnGoalEnded settles the backlog item', () => {
     ['cancelled', 'parked'],
   ] as const)('%s -> %s, once', (status, to) => {
     const { h, ended } = linked();
-    ended({ id: 'g1', origin: 'mission:m1' }, status, 'verified');
+    ended({ id: 'g1', origin: 'mission:m1', costUsd: null }, status, 'verified');
     expect(state(h)).toBe(to);
     const events = h.store.listEvents('m1').length;
-    ended({ id: 'g1', origin: 'mission:m1' }, status, 'verified');
+    ended({ id: 'g1', origin: 'mission:m1', costUsd: null }, status, 'verified');
     expect(h.store.listEvents('m1')).toHaveLength(events);
   });
 
   it('ignores a goal that is not the mission item origin or has no item', () => {
     const { h, ended } = linked();
-    ended({ id: 'g1', origin: 'web' }, 'completed', null);
-    ended({ id: 'g1', origin: 'mission:other' }, 'completed', null);
-    ended({ id: 'nope', origin: 'mission:m1' }, 'completed', null);
+    ended({ id: 'g1', origin: 'web', costUsd: null }, 'completed', null);
+    ended({ id: 'g1', origin: 'mission:other', costUsd: null }, 'completed', null);
+    ended({ id: 'nope', origin: 'mission:m1', costUsd: null }, 'completed', null);
     expect(state(h)).toBe('in_goal');
   });
 });

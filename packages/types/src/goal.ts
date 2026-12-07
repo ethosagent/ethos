@@ -231,6 +231,8 @@ export interface GoalStore {
   create(input: CreateGoalInput): Goal;
   get(id: string): Goal | null;
   list(opts?: { userId?: string; status?: GoalStatus; limit?: number }): Goal[];
+  /** Lookup of the goal keyed by (`origin`, `sourceSession`); optional (additive): a store without it is scanned with `list`. */
+  findBySourceSession?(origin: string, sourceSession: string): Goal | null;
   updateStatus(
     id: string,
     status: GoalStatus,

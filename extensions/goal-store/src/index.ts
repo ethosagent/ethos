@@ -37,45 +37,13 @@ import {
   rowToLock,
 } from './rows';
 import { SCHEMA } from './schema';
+import { statusAssignments } from './status';
 
-export { GoalAlreadyLockedError, GoalStatusChangedError };
-
-const TERMINAL_STATUSES = "('completed', 'exhausted', 'failed', 'cancelled')";
-
-// ---------------------------------------------------------------------------
-// Status writes
-// ---------------------------------------------------------------------------
+export { GoalAlreadyLockedError, GoalStatusChangedError, statusAssignments };
 
 type StatusExtra = Parameters<GoalStore['updateStatus']>[2];
 
-/** The SET list (and its values, in order) for a status write plus `extra`. */
-export function statusAssignments(
-  status: GoalStatus,
-  extra: StatusExtra,
-): { sets: string[]; values: unknown[] } {
-  const sets: string[] = ['status = ?'];
-  const values: unknown[] = [status];
-  const columns = [
-    ['outputMd', 'output_md'],
-    ['outputPartial', 'output_partial'],
-    ['errorText', 'error_text'],
-    ['completedAt', 'completed_at'],
-    ['turnCount', 'turn_count'],
-    ['toolCount', 'tool_count'],
-    ['tokenCount', 'token_count'],
-    ['costUsd', 'cost_usd'],
-    ['planMd', 'plan_md'],
-    ['verificationLevel', 'verification_level'],
-  ] as const;
-  for (const [key, column] of columns) {
-    const value = extra?.[key];
-    if (value !== undefined) {
-      sets.push(`${column} = ?`);
-      values.push(value);
-    }
-  }
-  return { sets, values };
-}
+const TERMINAL_STATUSES = "('completed', 'exhausted', 'failed', 'cancelled')";
 
 // ---------------------------------------------------------------------------
 // SQLiteGoalStore
@@ -252,6 +220,20 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
 
   get(id: string): Goal | null {
     const row = this.db.prepare('SELECT * FROM goals WHERE id = ?').get(id) as GoalRow | undefined;
+    return row ? rowToGoal(row) : null;
+  }
+
+  /**
+   * The goal keyed by (`origin`, `sourceSession`), newest first on a tie: one SQL query instead of
+   * materializing `list()`. Limitation: no index backs it (an index changes the DDL fixture,
+   * `parity/p3-ddl.test.ts`, which needs the owner's approval): it scans the `goals` rows in SQLite.
+   */
+  findBySourceSession(origin: string, sourceSession: string): Goal | null {
+    const row = this.db
+      .prepare(
+        'SELECT * FROM goals WHERE origin = ? AND source_session = ? ORDER BY started_at DESC LIMIT 1',
+      )
+      .get(origin, sourceSession) as GoalRow | undefined;
     return row ? rowToGoal(row) : null;
   }
 

@@ -43,15 +43,25 @@ export interface LoopMissionsAct {
   executionSandbox: SandboxConfig | undefined;
   /** The background job deps (`backgroundDeps`): absent when background jobs are off, so a code goal cannot run on the coding agent. */
   jobs: AcpAttemptJobs | undefined;
+  /** `GoalRunner.startGoal`: the goal runner is built before the missions runtime, so it is bound here, not at its construction. */
+  startGoal: (goalId: string) => Promise<void>;
 }
 
 /**
- * The non-owner chat actor `mission_define` saves as. A model-driven call must never be an owner:
- * `isOwnerActor` accepts only `owner:*`, `web:admin` and `cli`, so a draft cannot widen a charter,
- * confirm itself or activate (`MissionCharterService.save`). Pinned by `mission-act-e2e.test.ts`.
+ * The non-owner chat actor `mission_define` saves as, or `null` in a shared room (a group's
+ * member must not draft missions; `roomAudience` is `shared` for every non-owner chat). A
+ * model-driven call must never be an owner: `isOwnerActor` accepts only `owner:*`, `web:admin` and
+ * `cli`, so a draft cannot widen a charter, confirm itself or activate (`MissionCharterService.save`).
+ * The `chat-` id namespace is closed to missions (`MissionCharterSchema`, `reserved_id`), so this
+ * actor never equals a real mission's. Pinned by `mission-act-e2e.test.ts`, `charter-reserved-id.test.ts`
+ * and `mission-act-review-fixes.test.ts` (F7) and `mission-chat-actor.test.ts`.
  */
-export const chatActorFor = (ctx: Pick<ToolContext, 'platform'>): MissionActor =>
-  `mission:chat-${ctx.platform.replace(/[^a-z0-9]/g, '') || 'chat'}` as MissionActor;
+export const chatActorFor = (
+  ctx: Pick<ToolContext, 'platform' | 'roomAudience'>,
+): MissionActor | null =>
+  ctx.roomAudience === 'shared'
+    ? null
+    : (`mission:chat-${ctx.platform.replace(/[^a-z0-9]/g, '') || 'chat'}` as MissionActor);
 
 /**
  * `composeMissions` bound to the agent loop that `buildAgentLoop` just built: report turns run on
@@ -75,6 +85,7 @@ export function composeLoopMissions(
     | 'sessionKeyOf'
     | 'gitExec'
     | 'defaultSandboxProvider'
+    | 'startGoal'
   >,
   host: {
     loop: AgentLoop;
@@ -97,6 +108,7 @@ export function composeLoopMissions(
       executionPostureFor: host.act.executionPostureFor,
     }),
     codingAgents: binding.codingAgents,
+    startGoal: host.act.startGoal,
     sessionKeyOf: async (sessionId) => (await host.act.sessions.getSession(sessionId))?.key ?? null,
     gitExec: binding.gitExec,
     isOwnerDm: (platform, chatId) => {
@@ -112,6 +124,11 @@ export function composeLoopMissions(
   binding.bind(runtime.act, host.act.jobs);
   return runtime;
 }
+
+const ownMission = <M extends { personalityId: string }>(
+  mission: M | null,
+  ctx: Pick<ToolContext, 'personalityId'>,
+): M | null => (mission !== null && mission.personalityId === ctx.personalityId ? mission : null);
 
 /** `git_push`, `pr_open`, `mission_define`, `mission_status` and `mission_report` over the runtime's ports. */
 function missionTools(
@@ -131,11 +148,14 @@ function missionTools(
     const goalId = goalOfSessionKey(ctx.sessionKey);
     return { missionId, ...(goalId !== null ? { goalId } : {}) };
   };
+  // A shared room, or another personality's mission, reads as "no mission" (F7): status names
+  // what a mission is doing, which only its own personality's private chat is told.
   const statusOf = async (ctx: ToolContext, missionId?: string) => {
+    if (ctx.roomAudience === 'shared') return null;
     const { view } = await runtime.open();
     const mission =
       missionId !== undefined
-        ? view.getMission(missionId)
+        ? ownMission(view.getMission(missionId), ctx)
         : (view
             .listMissions(ctx.personalityId ? { personalityId: ctx.personalityId } : {})
             .find((m) => m.state !== 'stopped' && m.state !== 'ended') ?? null);

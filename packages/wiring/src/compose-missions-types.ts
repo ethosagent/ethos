@@ -44,6 +44,7 @@ export interface ComposeMissionsDeps {
   goalStore: {
     create(input: CreateGoalInput): { id: string };
     list: GoalStore['list'];
+    findBySourceSession?: GoalStore['findBySourceSession'];
     get(id: string): Pick<Goal, 'origin'> | null;
   };
   /**
@@ -77,6 +78,12 @@ export interface ComposeMissionsDeps {
    */
   codingAgents?: CodingAgentRegistry;
   estimateUsd?: (item: BacklogItem) => number;
+  /**
+   * `GoalRunner.startGoal`, late-bound by the loop host (`composeLoopMissions`): a mission goal is
+   * started right after it is created. Absent (a surface with no goal runner: the CLI, the web
+   * API): the goal is only created, and whichever host owns a runner starts it.
+   */
+  startGoal?: (goalId: string) => Promise<void>;
   /**
    * Tell: the report turn (`createMissionReportTurn`). Absent means no reports are composed. The
    * send is bound later, with `MissionsRuntime.setNotify`: until then a mission whose

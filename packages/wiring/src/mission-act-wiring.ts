@@ -76,20 +76,28 @@ export interface MissionSessionResolverDeps {
  * `sessionId` to the mission that owns it. `mission:<id>:*` is the mission. `goal:<goalId>:*` is
  * the mission whose backlog item has that goal (`findBacklogByGoalId`, never the goal's origin
  * alone: plan D-P2-3) and whose id is the goal's `mission:<id>` origin. A goal whose origin names a
- * mission but that no backlog link resolves, or any mission session while no ledger exists, throws
- * `UnresolvedSessionError` (the gate refuses `unresolved_session`; 2.1 review S7). Every other
- * session is `null` and costs no store read. Pinned by `mission-act-e2e.test.ts` and
- * `mission-act-wiring.test.ts`.
+ * mission but that no backlog link resolves, a goal session whose goal row is missing, a session id
+ * with no row that is itself mission- or goal-shaped, or any mission session while no ledger exists,
+ * throws `UnresolvedSessionError` (the gate refuses `unresolved_session`; 2.1 review S7, 2.5
+ * review F6). Every other session is `null` and costs no store read. Pinned by
+ * `mission-act-e2e.test.ts` and `mission-act-wiring.test.ts`.
  */
 export function createMissionSessionResolver(deps: MissionSessionResolverDeps) {
   return async (sessionId: string): Promise<string | null> => {
     const key = await deps.sessionKeyOf(sessionId);
-    if (key === null) return null;
+    if (key === null) {
+      // No row: only an id that itself names a mission or goal session is refused (fail closed).
+      if (missionTagOf(sessionId) !== null) {
+        throw new UnresolvedSessionError(`session ${sessionId} has no row`);
+      }
+      return null;
+    }
     const tag = missionTagOf(key);
     if (tag === null) return null;
     if (tag.kind === 'goal') {
       const origin = deps.goal(tag.goalId)?.origin;
-      if (origin === undefined || !isMissionOrigin(origin)) return null;
+      if (origin === undefined) throw new UnresolvedSessionError(`goal ${tag.goalId} has no row`);
+      if (!isMissionOrigin(origin)) return null;
       if (await deps.inert()) {
         throw new UnresolvedSessionError(`goal ${tag.goalId} has origin ${origin}, no ledger`);
       }

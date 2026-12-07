@@ -64,8 +64,7 @@ export const SCHEMA = `
 
   CREATE INDEX IF NOT EXISTS goal_events_goal ON goal_events(goal_id, seq);
   CREATE INDEX IF NOT EXISTS goal_attempts_goal ON goal_attempts(goal_id, n);
-  CREATE INDEX IF NOT EXISTS goals_user_status ON goals(user_id, status);
-  CREATE INDEX IF NOT EXISTS goal_events_type ON goal_events(event_type, goal_id, seq);
+  CREATE INDEX IF NOT EXISTS goals_user_status ON goals(user_id, status);  CREATE INDEX IF NOT EXISTS goal_events_type ON goal_events(event_type, goal_id, seq);
   CREATE TABLE IF NOT EXISTS goal_check_drafts (
     goal_id TEXT NOT NULL REFERENCES goals(id), rev INTEGER NOT NULL,
     spec_json TEXT NOT NULL, draft_sha256 TEXT NOT NULL,

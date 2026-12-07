@@ -172,6 +172,7 @@ function rig(opts: { inBox?: boolean } = {}): Rig {
         executionPostureFor: () => posture,
         executionSandbox: { provider: 'e2b' } as SandboxConfig,
         jobs: undefined,
+        startGoal: async () => {},
       },
     },
   );

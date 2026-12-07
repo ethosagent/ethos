@@ -1,12 +1,21 @@
-import type { BacklogItem, Goal, MissionStoreNoUpdate, VerificationLevel } from '@ethosagent/types';
+import type {
+  BacklogItem,
+  Goal,
+  MissionActor,
+  MissionStoreNoUpdate,
+  VerificationLevel,
+} from '@ethosagent/types';
 import type { MissionStateMachine } from '../state-machine';
+import type { MissionBudget } from './budget';
+import { findGoalHold } from './goal-hold';
 
 /** The terminal statuses `GoalRunnerConfig.onGoalEnded` reports (goal-runner `GoalTerminalStatus`). */
 export type MissionGoalEndStatus = 'completed' | 'exhausted' | 'failed' | 'cancelled';
 
 export interface GoalEndedDeps {
-  store: Pick<MissionStoreNoUpdate, 'findBacklogByGoalId'>;
+  store: Pick<MissionStoreNoUpdate, 'findBacklogByGoalId' | 'listReservations'>;
   machine: Pick<MissionStateMachine, 'settleBacklogForGoal'>;
+  budget: Pick<MissionBudget, 'settle'>;
 }
 
 const OUTCOME: Record<
@@ -26,13 +35,16 @@ const OUTCOME: Record<
  * or `parked` (cancelled). It ignores any goal that is not a mission's: the item is found through
  * the UNIQUE `goal_id` and the goal's `origin` must be `mission:<the item's mission>`. The write is
  * `MissionStateMachine.settleBacklogForGoal`, the single writer; it moves only an `in_goal` item,
- * so a second call for the same goal writes nothing. A throw reaches the goal runner, which logs
- * and swallows it (goal-runner `createGoalEndedNotifier`). Pinned by `act-backlog.test.ts`.
+ * so a second call for the same goal writes nothing. It also settles the item's budget hold
+ * (`goal-hold.ts`) with the goal's `costUsd`, or the whole hold when the cost is unknown; a hold
+ * already settled is not touched again (`MissionBudget.settle` writes only a `held` one). A throw
+ * reaches the goal runner, which logs and swallows it (goal-runner `createGoalEndedNotifier`).
+ * Pinned by `act-backlog.test.ts` and `bridge-budget.test.ts`.
  */
 export function createOnGoalEnded(
   deps: GoalEndedDeps,
 ): (
-  goal: Pick<Goal, 'id' | 'origin'>,
+  goal: Pick<Goal, 'id' | 'origin' | 'costUsd'>,
   status: MissionGoalEndStatus,
   verificationLevel: VerificationLevel | null,
 ) => void {
@@ -44,5 +56,13 @@ export function createOnGoalEnded(
       status,
       verificationLevel,
     });
+    const hold = findGoalHold(deps.store, item.missionId, item.id);
+    if (hold !== null) {
+      deps.budget.settle(
+        hold.id,
+        goal.costUsd ?? hold.reservedUsd,
+        `mission:${item.missionId}` as MissionActor,
+      );
+    }
   };
 }

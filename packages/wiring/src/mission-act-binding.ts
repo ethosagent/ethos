@@ -21,8 +21,10 @@ type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
  * What the loop host needs from the mission Act path BEFORE the missions runtime exists: the ACP
  * runners and the goal runner are built first, the runtime last (`createAgentLoop`). The binding is
  * the one object they share; `composeLoopMissions` calls `bind` once the runtime exists. Until then
- * nothing resolves to a mission, and a mission goal's attempt is refused (`mission_act_unbound`),
- * never run ungated. Pinned by `mission-act-binding.test.ts` and `mission-act-e2e.test.ts`.
+ * nothing resolves to a mission, a mission goal's attempt is refused (`wrapAttempt`) and a queued
+ * mission ACP job throws (`acp.resolve`), both `mission_act_unbound`: never run ungated or on the
+ * plain path. The background executor starts only after the bind (`build-agent-loop.ts`). Pinned by
+ * `mission-act-wiring.test.ts` (including the boot order) and `mission-act-e2e.test.ts`.
  */
 export interface MissionActBinding {
   /** `registerAcpJobRunners({ mission })`. */
@@ -77,7 +79,14 @@ export function createMissionActBinding(deps: {
     },
   };
   const acp: AcpMissionDeps = {
-    resolve: (job) => (act === undefined ? null : act.missionOfGoalKey(job.parentSessionKey)),
+    resolve: (job) => {
+      if (act !== undefined) return act.missionOfGoalKey(job.parentSessionKey);
+      // Unbound: a mission job must never fall to the runner's plain path (`null` means "not a mission").
+      if (job.label === 'mission' || job.childSessionKey.includes(':job:mission:')) {
+        throw new Error('mission_act_unbound');
+      }
+      return null;
+    },
     canStart: (missionId, runnerName) => bound().canStart(missionId, runnerName),
     wrapGate: (inner, missionId) => bound().wrapGate(inner, missionId),
     port: createSandboxExecPort(boxes),

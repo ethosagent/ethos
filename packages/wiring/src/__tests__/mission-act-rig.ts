@@ -1,0 +1,219 @@
+// A small composed mission Act rig for the 2.5 review-fix tests: the real binding, the real
+// composeLoopMissions and goal store, a real hook registry, fakes only at the edges (the box, the
+// session lookup). The wider end-to-end rig lives in mission-act-e2e.test.ts.
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { SandboxConfig } from '@ethosagent/config';
+import { type AgentLoop, DefaultHookRegistry } from '@ethosagent/core';
+import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { SQLiteMissionStore } from '@ethosagent/mission-store';
+import { FsStorage } from '@ethosagent/storage-fs';
+import type {
+  ExecutionPosture,
+  Logger,
+  PersonalityConfig,
+  Tool,
+  ToolContext,
+} from '@ethosagent/types';
+import { composeLoopMissions } from '../compose-loop-missions';
+import type { MissionsRuntime } from '../compose-missions';
+import { DisposerStack } from '../disposer-stack';
+import { createLazyInitiativeStore, type LazyInitiativeStore } from '../initiatives';
+import { createMissionActBinding } from '../mission-act-binding';
+
+const silent = { debug() {}, info() {}, warn() {}, error() {} } as unknown as Logger;
+
+export interface ActRig {
+  home: string;
+  dataDir: string;
+  rt: MissionsRuntime;
+  hooks: DefaultHookRegistry;
+  tools: Map<string, Tool>;
+  sessions: Map<string, string>;
+  goals: SQLiteGoalStore;
+  lazy: LazyInitiativeStore;
+  binding: ReturnType<typeof createMissionActBinding>;
+  started: string[];
+  /** Every session id the gate looked up in the session store, in order. */
+  lookups: string[];
+  /** A second handle on the rig's `missions.db` (WAL), for assertions the read view does not carry. */
+  rawStore(): SQLiteMissionStore;
+  dispose(): Promise<void>;
+}
+
+export interface ActRigOptions {
+  /** `constitution.yaml` body; default: missions on, maxUsdPerDay 20. */
+  constitution?: string;
+  bare?: string;
+  startGoal?: (id: string) => Promise<void>;
+}
+
+export function actRig(opts: ActRigOptions = {}): ActRig {
+  const home = mkdtempSync(join(tmpdir(), 'ethos-mission-rig-'));
+  const dataDir = join(home, '.ethos');
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(
+    join(dataDir, 'constitution.yaml'),
+    opts.constitution ??
+      'missions:\n  enabled: true\n  maxLevel: 4\n  allowYolo: true\n  maxUsdPerDay: 20\n',
+  );
+  const stack = new DisposerStack();
+  const hooks = new DefaultHookRegistry();
+  const sessions = new Map<string, string>();
+  const tools = new Map<string, Tool>();
+  const started: string[] = [];
+  const lookups: string[] = [];
+  const raws: SQLiteMissionStore[] = [];
+  const goals = new SQLiteGoalStore(join(dataDir, 'goals.db'));
+  const lazy = createLazyInitiativeStore({ storage: new FsStorage(), dataDir });
+  const binding = createMissionActBinding({
+    sandbox: { managerFor: () => null as never },
+    hooks,
+    resolveGapMs: 1,
+  });
+  binding.setCodingAgents(['claude']);
+  const posture = { backend: 'sandbox', sandboxProvider: 'e2b' } as ExecutionPosture;
+  const rt = composeLoopMissions(
+    {
+      storage: new FsStorage(),
+      dataDir,
+      log: silent,
+      personalities: { get: (id) => (id === 'engineer' ? { id } : undefined) },
+      goalStore: goals,
+      disposers: stack,
+    },
+    {
+      loop: {} as AgentLoop,
+      tools: {
+        register: (t) => void tools.set(t.name, t),
+        getAvailable: () => [...tools.values()],
+      },
+      outbox: undefined,
+      initiatives: lazy,
+      act: {
+        binding,
+        sessions: {
+          getSession: async (id: string) => {
+            lookups.push(id);
+            const key = sessions.get(id);
+            return key === undefined ? null : ({ key } as never);
+          },
+        },
+        personalities: {
+          get: (id) =>
+            id === 'engineer' || id === 'other'
+              ? ({ id, name: id === 'other' ? 'Other' : 'Engineer' } as PersonalityConfig)
+              : undefined,
+        },
+        executionPostureFor: () => posture,
+        executionSandbox: { provider: 'e2b' } as SandboxConfig,
+        jobs: undefined,
+        startGoal:
+          opts.startGoal ??
+          (async (id) => {
+            started.push(id);
+          }),
+      },
+    },
+  );
+  return {
+    home,
+    dataDir,
+    rt,
+    hooks,
+    tools,
+    sessions,
+    goals,
+    lazy,
+    binding,
+    started,
+    lookups,
+    rawStore: () => {
+      const s = new SQLiteMissionStore(join(dataDir, 'missions.db'));
+      raws.push(s);
+      return s;
+    },
+    dispose: async () => {
+      for (const s of raws) s.close();
+      await stack.dispose();
+      lazy.close();
+      goals.close();
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+
+export const endsOn = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+
+export const charterYaml = (
+  id: string,
+  o: { level?: number; grant?: string; personality?: string; think?: boolean } = {},
+): string =>
+  [
+    `id: ${id}`,
+    `title: Mission ${id}`,
+    `personality: ${o.personality ?? 'engineer'}`,
+    'outcome: Ship the thing people use',
+    `level: ${o.level ?? 1}`,
+    'mode: standard',
+    'versions:',
+    '  - id: v0',
+    '    done_when: it works',
+    ...(o.think === true ? ['initiatives: [scan]'] : []),
+    `grant: ${o.grant ?? '{ spend: { usd_per_day: 10 } }'}`,
+    'workspace: { provider: e2b }',
+    `stop: { ends_on: ${endsOn} }`,
+    '',
+  ].join('\n');
+
+/** One brief Gate 2 can adopt: the recommended option names nothing outside the sandbox. */
+export function seedBrief(lazy: LazyInitiativeStore): void {
+  lazy.store.upsertInitiative({
+    id: 'scan',
+    personalityId: 'engineer',
+    origin: 'human',
+    parentId: null,
+    state: 'active',
+    configPath: '/x/scan.yaml',
+    configHash: 'h',
+    version: 1,
+  });
+  const e = lazy.store.propose({
+    initiativeId: 'scan',
+    ideaId: null,
+    question: 'what do users want',
+    estimateUsd: 1,
+    days: 1,
+  });
+  lazy.store.submitBrief({
+    explorationId: e.id,
+    bodyMd: '# Brief\n\n## Options\n\n- Add a streak counter\n- Send a weekly recap\n',
+    recommendedOption: 'Add a streak counter',
+    partial: false,
+  });
+  lazy.store.transitionExploration(e.id, 'exploring', 'test');
+  lazy.store.transitionExploration(e.id, 'briefed', 'test');
+}
+
+export async function activate(r: ActRig, id: string, yaml: string): Promise<void> {
+  const res = await r.rt.save({ yaml, actor: { id: 'cli' } });
+  if (!res.ok) throw new Error(`save failed: ${res.code} ${res.message}`);
+  await r.rt.transition(id, { state: 'active', expectedCharterSha256: res.charterSha256 }, 'cli');
+}
+
+export const toolCtx = (over: Partial<ToolContext> = {}): ToolContext =>
+  ({
+    sessionId: 's1',
+    sessionKey: 'telegram:-100123',
+    platform: 'telegram',
+    workingDir: '/tmp',
+    personalityId: 'engineer',
+    currentTurn: 1,
+    messageCount: 1,
+    abortSignal: new AbortController().signal,
+    emit: () => {},
+    resultBudgetChars: 10_000,
+    ...over,
+  }) as unknown as ToolContext;

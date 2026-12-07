@@ -20,6 +20,8 @@ import {
   optionEffects,
   scopeOpen,
 } from './adopt-conditions';
+import type { MissionBudget } from './budget';
+import { findGoalHold, GOAL_HOLD_TTL_MS, newGoalHoldId } from './goal-hold';
 import { type CodingAgentRegistry, resolveMissionCodingAgent } from './posture';
 import { clipText } from './text-limits';
 
@@ -164,6 +166,8 @@ export interface ActBridgeDeps {
   >;
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;
+  /** Holds a goal's estimate before the goal exists (`goal-hold.ts`); the goal's end settles it (`createOnGoalEnded`). */
+  budget: Pick<MissionBudget, 'reserve' | 'release'>;
   /** Read per run, so turning `missions.allowYolo` off takes effect on the next one. */
   constitution: () => Promise<Constitution>;
   /** The mission's caps now (the same function `MissionBudget` takes). */
@@ -223,9 +227,12 @@ export const briefItemId = (explorationId: string, option: string): string =>
  *    others: the native loop), then `linkBacklogGoal` stores the goal id (UNIQUE) and appends a
  *    `goal` event. A refused create gives the claim back. A claim whose process died before linking
  *    is retried after `reclaimAfterMs`; the port dedupes on `backlogItemId`.
+ *    Before the create the estimate is HELD (`MissionBudget.reserve`, the race-free check; a refusal
+ *    leaves the item `adopted` with an `fyi` `budget_refused_<code>` and no goal), and given back if
+ *    the create fails; the goal's end settles it (`createOnGoalEnded`). `bridge-budget.test.ts`.
  * Idempotence across hosts is the stores' atomicity, never an in-memory set (`bridge.test.ts`,
- * "dedupes on backlogItemId", "two bridges on one db file"). Limitations: the budget check is
- * advisory (`MissionBudget.reserve` is the race-free one); a crash between `decide` and
+ * "dedupes on backlogItemId", "two bridges on one db file"). Limitations: the adopt-time budget
+ * check is advisory (the hold above is the enforcing one); a crash between `decide` and
  * `adoptByMission` leaves a `proposed` item the owner can adopt from the Ideas tab.
  */
 export class ActBridge {
@@ -415,7 +422,7 @@ export class ActBridge {
     charter: MissionCharter,
     out: ActBridgeResult,
   ): Promise<void> {
-    const { store, machine, goals, audit, codingAgents } = this.#deps;
+    const { store, machine, goals, audit, codingAgents, budget } = this.#deps;
     const actor = missionKey(mission);
     const reclaimBefore = new Date(
       (this.#deps.now ?? Date.now)() - (this.#deps.reclaimAfterMs ?? DEFAULT_RECLAIM_MS),
@@ -446,6 +453,28 @@ export class ActBridge {
         }
         runner = { kind: 'acp', agent: agent.name };
       }
+      // The estimate is held BEFORE the goal exists (a claim retried after a crash reuses its hold);
+      // a refused hold means no goal: the item goes back to `adopted` for a later tick.
+      const maxCostUsd = this.#deps.estimateUsd(item);
+      let holdId = findGoalHold(store, mission.id, item.id)?.id;
+      if (holdId === undefined) {
+        const held = await budget.reserve({
+          missionId: mission.id,
+          actor,
+          usd: maxCostUsd,
+          ttlMs: GOAL_HOLD_TTL_MS,
+          id: newGoalHoldId(item.id),
+        });
+        if (!held.ok) {
+          machine.releaseBacklogClaim(mission.id, item.id);
+          fyi(
+            `budget_refused_${held.code}`,
+            `$${maxCostUsd} over $${held.capUsd} (used $${held.usedUsd})`,
+          );
+          continue;
+        }
+        holdId = held.reservation.id;
+      }
       let goal: { id: string };
       try {
         goal = await goals.create({
@@ -457,9 +486,10 @@ export class ActBridge {
           userId: this.#deps.ownerUserId(mission, charter),
           workspaceKey: actor,
           runner,
-          maxCostUsd: this.#deps.estimateUsd(item),
+          maxCostUsd,
         });
       } catch (err) {
+        budget.release(holdId, actor);
         machine.releaseBacklogClaim(mission.id, item.id);
         fyi('goal_create_failed', String(err));
         continue;

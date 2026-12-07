@@ -51,6 +51,8 @@ export interface ReserveInput {
   usd: number;
   /** How long the hold counts when no action links it. */
   ttlMs: number;
+  /** The hold's id (default: a random one). A caller that must find it again keys it (`goal-hold.ts`). */
+  id?: string;
 }
 
 export type ReserveOutcome =
@@ -72,7 +74,7 @@ export class MissionBudget {
     const now = this.#deps.now ?? Date.now;
     return store.atomic(() => {
       const r = store.reserveBudget({
-        id: (this.#deps.newId ?? randomUUID)(),
+        id: input.id ?? (this.#deps.newId ?? randomUUID)(),
         missionId: input.missionId,
         reservedUsd: input.usd,
         expiresAt: new Date(now() + input.ttlMs).toISOString(),

@@ -1564,10 +1564,8 @@ export async function buildAgentLoop(
         await infra.clarifyBridge.cancelJob(jobId);
       },
     });
-    backgroundExecutor.start();
-    // `control` keeps the non-undefined type inside the `steer`/`stop` closures;
-    // `jobControl` (outer `let`) is what the result exposes. Biome's
-    // `noAssignInExpressions` forbids collapsing them into one statement.
+    // `control` keeps the non-undefined type in the `steer`/`stop` closures; `jobControl`
+    // (outer `let`) is what the result exposes (Biome's `noAssignInExpressions`).
     const control = createJobControl({
       store: jobStore,
       runners: jobRunners,
@@ -1978,9 +1976,11 @@ export async function buildAgentLoop(
         executionPostureFor: toolsResult.executionPostureFor,
         executionSandbox: config.executionSandbox,
         jobs: backgroundDeps,
+        startGoal: (id) => goalRunner.startGoal(id),
       },
     },
   );
+  backgroundExecutor?.start(); // only now: no job may be claimed before the mission Act path binds
 
   return {
     loop,

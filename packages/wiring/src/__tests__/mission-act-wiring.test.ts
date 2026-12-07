@@ -1,15 +1,22 @@
 // Task 2.5c: the pure pieces of the mission Act wiring (mission-act-wiring.ts) and the late-bound
 // binding (mission-act-binding.ts). The composed path is pinned by mission-act-e2e.test.ts.
 
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DefaultHookRegistry } from '@ethosagent/core';
 import type { GoalRunnerConfig } from '@ethosagent/goal-runner';
+import { UnresolvedSessionError } from '@ethosagent/mission-runner';
 import type { AgentEvent, ExecutionPosture, PersonalityConfig } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { createMissionActBinding } from '../mission-act-binding';
 import {
   createMissionPosturePorts,
+  createMissionSessionResolver,
+  createSandboxExecPort,
   goalOfSessionKey,
   MISSION_TOOL_META,
+  type MissionBoxes,
   missionTagOf,
 } from '../mission-act-wiring';
 
@@ -31,6 +38,93 @@ describe('MISSION_TOOL_META', () => {
     expect(MISSION_TOOL_META.mission_status).toEqual({ effect: 'none' });
     expect(MISSION_TOOL_META.mission_define).toMatchObject({ effect: 'refuse' });
     expect(MISSION_TOOL_META.mission_report).toMatchObject({ effect: 'refuse' });
+  });
+});
+
+describe('createMissionSessionResolver: fail closed on a missing row', () => {
+  const resolver = (key: string | null, goal: { origin: string } | null = null) =>
+    createMissionSessionResolver({
+      sessionKeyOf: async () => key,
+      goal: () => goal as never,
+      inert: async () => true,
+      view: () => ({ getMission: () => null, findBacklogByGoalId: () => null }),
+    });
+
+  it('a goal: session whose goal row is missing is refused, not an ordinary session', async () => {
+    // Fable probe G: this used to answer null, so the gate let every call through.
+    await expect(resolver('goal:nope:attempt-1')('sid')).rejects.toBeInstanceOf(
+      UnresolvedSessionError,
+    );
+  });
+
+  it('a plain goal and a non-mission key stay null', async () => {
+    expect(await resolver('goal:g1:attempt-1', { origin: 'web' })('sid')).toBeNull();
+    expect(await resolver('web:chat')('sid')).toBeNull();
+  });
+
+  it('a missing session row throws only when the id itself is mission-shaped', async () => {
+    // Fable probe H: an unknown session id (no row) used to pass the gate whatever it was.
+    await expect(resolver(null)('mission:m1:report')).rejects.toBeInstanceOf(
+      UnresolvedSessionError,
+    );
+    await expect(resolver(null)('goal:g1:attempt-1')).rejects.toBeInstanceOf(
+      UnresolvedSessionError,
+    );
+    expect(await resolver(null)('9f2c-uuid')).toBeNull();
+  });
+});
+
+describe('createSandboxExecPort', () => {
+  const calls: Array<{ key: string; cmd: string; opts: unknown; ctx: unknown }> = [];
+  const boxes = (manager: unknown): MissionBoxes => ({ managerFor: async () => manager as never });
+  const manager = {
+    capabilities: { stdin: true },
+    async exec(key: string, cmd: string, opts: unknown, ctx: unknown) {
+      calls.push({ key, cmd, opts, ctx });
+      async function* chunks() {
+        yield { stream: 'stdout' as const, data: 'hi' };
+        yield { stream: 'exit' as const, code: 0 };
+      }
+      return { chunks: chunks() };
+    },
+  };
+  const drain = async (it: AsyncIterable<unknown>) => {
+    const out: unknown[] = [];
+    for await (const c of it) out.push(c);
+    return out;
+  };
+
+  it('maps teardown to the exec context and forwards only the options that are set', async () => {
+    calls.length = 0;
+    const port = createSandboxExecPort(boxes(manager));
+    const out = await drain(
+      port.exec('mission:m1', 'git status', { env: { A: '1' }, teardown: true, cwd: '/w' }),
+    );
+    expect(out).toEqual([
+      { stream: 'stdout', data: 'hi' },
+      { stream: 'exit', code: 0 },
+    ]);
+    expect(calls[0]).toMatchObject({
+      key: 'mission:m1',
+      cmd: 'git status',
+      opts: { env: { A: '1' }, cwd: '/w' },
+      ctx: { teardown: true },
+    });
+    expect(calls[0]?.opts).not.toHaveProperty('stdin');
+    await drain(port.exec('mission:m1', 'x', { env: {} }));
+    expect(calls[1]?.ctx).toEqual({ teardown: false });
+    expect(await port.stdinSupported('mission:m1')).toBe(true);
+  });
+
+  it('a key that is not mission:<id>, or a mission with no box, throws and never falls back', async () => {
+    const port = createSandboxExecPort(boxes(manager));
+    await expect(drain(port.exec('goal:g1', 'x', { env: {} }))).rejects.toThrow(
+      /mission_box_unavailable/,
+    );
+    const none = createSandboxExecPort(boxes(null));
+    await expect(drain(none.exec('mission:m1', 'x', { env: {} }))).rejects.toThrow(
+      /mission_box_unavailable/,
+    );
   });
 });
 
@@ -118,6 +212,31 @@ describe('createMissionActBinding', () => {
     const events = await drain(wrapped(...args('mission:m1')));
     expect(events).toMatchObject([{ type: 'error', code: 'mission_act_unbound' }]);
     expect(ran).toBe(false);
+  });
+
+  it('before bind, a queued mission ACP job is refused (mission_act_unbound), never run plainly', () => {
+    const b = createMissionActBinding({ sandbox, hooks: new DefaultHookRegistry() });
+    const job = (over: Record<string, unknown>) =>
+      ({ id: 'j1', parentSessionKey: 'goal:g1:attempt-1', label: 'x', ...over }) as never;
+    // Fable probe 1: this used to return null, so the runner took its non-mission path.
+    expect(() => b.acp.resolve(job({ label: 'mission' }))).toThrow(/mission_act_unbound/);
+    expect(() =>
+      b.acp.resolve(job({ childSessionKey: 'goal:g1:attempt-1:job:mission:ab12' })),
+    ).toThrow(/mission_act_unbound/);
+    // An ordinary job resolves to no mission, before or after bind.
+    expect(b.acp.resolve(job({ childSessionKey: 'goal:g1:attempt-1:job:abcd' }))).toBeNull();
+  });
+
+  it('boots the background executor only after composeLoopMissions has bound the Act path', () => {
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '..', 'build-agent-loop.ts'),
+      'utf8',
+    );
+    const compose = src.indexOf('composeLoopMissions(\n');
+    const start = src.indexOf('backgroundExecutor?.start()');
+    expect(compose).toBeGreaterThan(0);
+    expect(start).toBeGreaterThan(compose);
+    expect(src).not.toMatch(/backgroundExecutor\.start\(\)/);
   });
 
   it('any other goal runs the native attempt untouched', async () => {
