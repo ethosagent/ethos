@@ -25,6 +25,6 @@
     "@ethosagent/plugin-loader": "workspace:*",
     "@ethosagent/storage-fs": "workspace:*",
     "@ethosagent/wiring": "workspace:*",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
