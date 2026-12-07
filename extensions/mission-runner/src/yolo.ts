@@ -74,8 +74,9 @@ const REASONING_MAX = 500;
  * What never reaches it: a hardline command, a command substitution, a smart-reviewer deny and a
  * personality deny rule. Enforcers: `createDangerPredicate` (packages/wiring/src/danger-predicate.ts,
  * consult points) and `enforceBeforeToolCall` (packages/core/src/agent-loop/stages/per-call-enforcement.ts).
- * Pinned from this side by `__tests__/mission-hardline-absolute.test.ts` and
- * `__tests__/mission-yolo-deny-rule.test.ts`; the decision log by `__tests__/yolo-decision-log.test.ts`.
+ * Pinned from this side by `packages/wiring/src/__tests__/mission-hardline-absolute.test.ts` and
+ * `mission-yolo-deny-rule.test.ts`; the decision log by `yolo-decision-log.test.ts` (same dir; they
+ * live in wiring because they import the real predicate and an extension may not import wiring).
  * A throw from the guard propagates; the predicate turns it into a refusal (fail closed).
  */
 export class MissionAutoDecider {

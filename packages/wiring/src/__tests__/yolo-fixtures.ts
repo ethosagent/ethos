@@ -1,6 +1,8 @@
 // Shared setup for the Task 2.3b tests: a MissionAutoDecider over a fake guard and audit, plus the
 // REAL danger predicate (packages/wiring/src/danger-predicate.ts) with `missionAsk` bound to it.
+// Lives in wiring, not mission-runner: an extension may not import the composition root.
 
+import { MissionAutoDecider, STATIC_TOOL_META } from '@ethosagent/mission-runner';
 import type {
   BeforeToolCallPayload,
   Constitution,
@@ -11,10 +13,7 @@ import type {
   MissionToolMetaTable,
   PersonalityConfig,
 } from '@ethosagent/types';
-import { createDangerPredicate } from '@ethosagent/wiring';
-import { STATIC_TOOL_META } from '../act/tool-meta';
-import { MissionAutoDecider } from '../yolo';
-import { charterDoc } from './fixtures';
+import { createDangerPredicate } from '../danger-predicate';
 
 export const GRANT: MissionGrant = { github: { org: 'acme', repos: ['site'] } };
 
@@ -50,7 +49,17 @@ export function setup(o: SetupOptions = {}) {
   const mode = o.mode ?? 'yolo';
   const level = o.level ?? 1;
   const appended: Appended[] = [];
-  const charter = charterDoc({ level, mode, grant: o.grant ?? GRANT }) as unknown as MissionCharter;
+  const charter = {
+    id: 'habit-coach',
+    title: 'Habit Coach',
+    personality: 'engineer',
+    outcome: 'A habit-coaching web app people pay for',
+    level,
+    mode,
+    versions: [{ id: 'v0', done_when: 'sign-up works' }],
+    grant: o.grant ?? GRANT,
+    stop: { ends_on: '2027-03-01' },
+  } satisfies MissionCharter;
   const decider = new MissionAutoDecider({
     sessionMission: (id) => (id.startsWith('goal:g1') ? 'habit-coach' : null),
     guard: {

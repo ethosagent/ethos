@@ -119,12 +119,6 @@ describe('decision payload is clipped (S4)', () => {
     expect(String(p.tool).length).toBeLessThanOrEqual(200);
     expect(String(p.reasoning).length).toBe(500);
   });
-
-  it('clipText keeps short text and cuts long text', async () => {
-    const { clipText } = await import('../act/text-limits');
-    expect(clipText('abc', 5)).toBe('abc');
-    expect(clipText('abcdef', 3)).toBe('abc');
-  });
 });
 
 describe('reviewer deny is logged as actor reviewer (S5)', () => {

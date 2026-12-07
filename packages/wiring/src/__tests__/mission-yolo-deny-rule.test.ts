@@ -3,8 +3,8 @@
 // deny rules checked before any hook) and `createDangerPredicate` (a reviewer deny returns before
 // missionAsk). Neither path calls the decider, so no mission:auto row is written for them.
 import { DefaultHookRegistry, enforceBeforeToolCall } from '@ethosagent/core';
-import { createDangerPredicate } from '@ethosagent/wiring';
 import { describe, expect, it, vi } from 'vitest';
+import { createDangerPredicate } from '../danger-predicate';
 import { call, person, predicateOf, setup } from './yolo-fixtures';
 
 function loopOf(denyRules: string[]) {

@@ -1,7 +1,7 @@
 // Task 2.3b: MissionAutoDecider.answer/.decide. Enforcer: yolo.ts `MissionAutoDecider`; the predicate
 // consult points are pinned in packages/wiring/src/__tests__/danger-predicate-mission-ask.test.ts.
+import { MissionAutoDecider } from '@ethosagent/mission-runner';
 import { describe, expect, it } from 'vitest';
-import { MissionAutoDecider } from '../yolo';
 import { call, predicateOf, setup } from './yolo-fixtures';
 
 const IN_GRANT = { repo: 'acme/site' };
