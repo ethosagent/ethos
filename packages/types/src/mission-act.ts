@@ -41,9 +41,17 @@ export type MissionToolEffect =
  * Produced by `MissionAutoDecider.answer` (extensions/mission-runner/src/yolo.ts), consumed by
  * `createDangerPredicate` (packages/wiring/src/danger-predicate.ts).
  */
+export const MISSION_ASKED_PREFIX = 'the owner has been asked: ';
+
 export type MissionAskVerdict =
   | { verdict: 'allow' }
   | { verdict: 'refuse'; why: string }
+  /**
+   * A standard-mode mission asked its owner (`MissionDecisionService.ask`, non-blocking) and the call
+   * is refused for now. The predicate returns `the owner has been asked: <why>`; it is never an
+   * "out of mission grant" refusal. YOLO never produces it (`mission-yolo-never-waits.test.ts`).
+   */
+  | { verdict: 'asked'; why: string }
   | { verdict: 'pass' };
 
 export type MissionToolMetaTable = Readonly<Record<string, MissionToolEffect>>;

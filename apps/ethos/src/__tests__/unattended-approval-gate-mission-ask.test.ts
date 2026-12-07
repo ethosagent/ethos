@@ -2,6 +2,7 @@
 // only. A remote-sender turn is judged by `createNoApprovalSurfaceGate`, which has no such option, so the
 // seam is never consulted for it.
 import { DefaultHookRegistry, DefaultPersonalityRegistry } from '@ethosagent/core';
+import { MISSION_ASKED_PREFIX } from '@ethosagent/types';
 import type { MissionAsk } from '@ethosagent/wiring';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -55,6 +56,14 @@ describe('wireUnattendedApprovalGate missionAsk', () => {
     expect(unattendedApprovalRejection('call', 'call requires explicit approval')).toBe(
       'no human is present to approve call (call requires explicit approval)',
     );
+  });
+
+  it('a trusted turn: asked is surfaced bare, saying the owner has been asked', async () => {
+    const why = `${MISSION_ASKED_PREFIX}this call is waiting for their answer`;
+    const missionAsk = vi.fn<MissionAsk>(async () => ({ verdict: 'asked', why }));
+    const result = await setup(false, missionAsk)('call');
+    expect(result?.error).toBe(why);
+    expect(unattendedApprovalRejection('call', why)).toBe(why);
   });
 
   it('a remote-sender turn never consults missionAsk and is refused', async () => {

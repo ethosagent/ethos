@@ -45,13 +45,14 @@
 // letting it through runs exactly the calls the operator wanted to be asked
 // about.
 
-import type {
-  BeforeToolCallPayload,
-  ExecutionPosture,
-  HookRegistry,
-  LLMProvider,
-  PersonalityConfig,
-  PersonalityRegistry,
+import {
+  type BeforeToolCallPayload,
+  type ExecutionPosture,
+  type HookRegistry,
+  type LLMProvider,
+  MISSION_ASKED_PREFIX,
+  type PersonalityConfig,
+  type PersonalityRegistry,
 } from '@ethosagent/types';
 import {
   APPROVAL_SURFACE_ALWAYS_ASK,
@@ -95,6 +96,9 @@ export function unattendedApprovalRejection(toolName: string, reason: string): s
   // A mission-grant refusal already says what to do; wrapping it in "no human is present" misleads.
   // Pinned by `__tests__/unattended-approval-gate-mission-ask.test.ts`.
   if (reason.startsWith('out of mission grant:')) return reason;
+  // A standard-mode mission has asked its owner and the call is refused for now; the reason already
+  // says so. Pinned by `__tests__/unattended-approval-gate-mission-ask.test.ts`.
+  if (reason.startsWith(MISSION_ASKED_PREFIX)) return reason;
   return `no human is present to approve ${toolName} (${reason})`;
 }
 

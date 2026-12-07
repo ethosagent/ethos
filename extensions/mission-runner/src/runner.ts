@@ -11,6 +11,7 @@ import {
   type PostureResult,
   resolveMissionCodingAgent,
 } from './act/posture';
+import type { MissionVersions } from './act/versions';
 import { charterToday, hostTimeZone } from './charter';
 import type { MissionCharterService } from './charter-service';
 import type { MissionStateMachine } from './state-machine';
@@ -84,6 +85,12 @@ export interface MissionRunnerDeps {
    * (`runner-act-bridge.test.ts`).
    */
   act?: Pick<ActBridge, 'run'>;
+  /**
+   * Version progression (`MissionVersions`), run for each level 1+ mission before the bridge: under
+   * YOLO the next version is locked at once, in standard mode the owner is asked once. Absent: no
+   * version moves. Pinned by `mission-yolo-never-waits.test.ts`.
+   */
+  versions?: Pick<MissionVersions, 'advance' | 'markStarted'>;
   /** The clock `stop.ends_on` is read against; default the system clock. */
   now?: () => Date;
   /** The zone `stop.ends_on` is read in when the charter names none; default the host's zone. */
@@ -379,7 +386,14 @@ export class MissionRunner {
       outcome = 'shadow';
     } else if (this.#deps.act !== undefined) {
       try {
-        await this.#deps.act.run(current, checked.charter);
+        // The next version is decided before the bridge runs (a failure here never skips the bridge).
+        try {
+          await this.#deps.versions?.advance(current, checked.charter);
+        } catch (err) {
+          this.#report(mission.id, err);
+        }
+        const ran = await this.#deps.act.run(current, checked.charter);
+        this.#deps.versions?.markStarted(current, ran);
         outcome = 'acted';
       } catch (err) {
         // The mission stays active: the next tick retries, and the bridge's claims are idempotent.

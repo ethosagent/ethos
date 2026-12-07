@@ -1,10 +1,11 @@
-import type {
-  BeforeToolCallPayload,
-  Constitution,
-  MissionActor,
-  MissionAskVerdict,
-  MissionEvent,
-  MissionGateClass,
+import {
+  type BeforeToolCallPayload,
+  type Constitution,
+  MISSION_ASKED_PREFIX,
+  type MissionActor,
+  type MissionAskVerdict,
+  type MissionEvent,
+  type MissionGateClass,
 } from '@ethosagent/types';
 import {
   type DecideMissionCallDeps,
@@ -13,7 +14,9 @@ import {
 } from './act/grant-gate';
 import type { GuardResult } from './act/guard';
 import { clipText } from './act/text-limits';
+import { sha256 } from './sha256';
 import type { MissionAudit } from './tell/audit';
+import type { MissionDecisionService } from './tell/questions';
 
 // `composeMissions` binds `MissionAutoDecider.answer` to the predicate's `missionAsk` seam in Task
 // 2.5; the predicate prefixes a refusal with `out of mission grant: `.
@@ -22,6 +25,14 @@ export interface MissionAutoDeciderDeps extends DecideMissionCallDeps {
   audit: Pick<MissionAudit, 'append'>;
   /** Read per call, so turning `missions.allowYolo` off takes effect on the next call. */
   constitution: () => Promise<Constitution>;
+  /**
+   * Standard mode only: a `pass` (a call the owner would be asked about) becomes a non-blocking
+   * question to the owner and the call is refused for now. Absent, a `pass` reaches the existing
+   * ask path unchanged. YOLO never uses it (`mission-yolo-never-waits.test.ts`).
+   */
+  questions?: Pick<MissionDecisionService, 'ask' | 'takeApproval'>;
+  /** The backlog item the call's session works on, so the question parks that one item. */
+  itemOf?: (sessionId: string) => Promise<string | null>;
 }
 
 export interface AutoDecision {
@@ -67,8 +78,11 @@ const REASONING_MAX = 500;
  *   actor `mission:<id>` and payload `mode: 'standard'` (never `mission:auto`); an allow whose write
  *   fails is refused (`decision_not_recorded`), a pass stays a pass. A refusal out of grant is not
  *   logged here (the grant gate's `tool_blocked` is its record).
- *   Limitation: until Task 2.6a a standard `pass` reaches the existing ask path, which on an
- *   unattended turn is a refusal ("no human is present to approve ..."); nothing yet asks the owner.
+ *   With `questions` wired (Task 2.6a) a `pass` queues one non-blocking question for the owner
+ *   (`MissionDecisionService.ask`, parking the item `itemOf` names) and returns `asked`: the
+ *   predicate refuses the call for now with "asked the owner: ...". An answer that approves arms a
+ *   one-shot approval (`takeApproval`) that allows the retried call once. Without `questions` a
+ *   `pass` is the old unattended refusal ("no human is present to approve ...").
  * - a session that is not a mission's: `pass`.
  *
  * What never reaches it: a hardline command, a command substitution, a smart-reviewer deny and a
@@ -144,12 +158,27 @@ export class MissionAutoDecider {
       decision.class !== 'workspace' &&
       irreversibleClassOf(decision.class) === null;
     if (!named) {
+      const asker = this.#deps.questions;
+      const key = sha256(JSON.stringify([payload.toolName, payload.args])).slice(0, 24);
+      if (asker?.takeApproval(decision.missionId, key) === true) {
+        try {
+          this.decide({
+            ...standard,
+            verdict: 'allow',
+            reasoning: `${reason} (approved by the owner)`,
+          });
+        } catch {
+          return { verdict: 'refuse', why: 'decision_not_recorded' };
+        }
+        return { verdict: 'allow' };
+      }
       try {
         this.decide({ ...standard, verdict: 'pass' });
       } catch {
         // A pass stays a pass; the eventual refusal by the unattended gate is its own record.
       }
-      return { verdict: 'pass' };
+      if (asker === undefined) return { verdict: 'pass' };
+      return this.#askOwner(asker, decision, payload, reason, key);
     }
     try {
       this.decide({ ...standard, verdict: 'allow' });
@@ -158,6 +187,41 @@ export class MissionAutoDecider {
     }
     return { verdict: 'allow' };
   };
+
+  /**
+   * Queues the non-blocking question for a call the owner would be asked about, parking the one
+   * item the session works on. The call is refused for now with `asked`; a failure to ask leaves
+   * the old `pass` (the unattended gate then refuses it as before).
+   */
+  async #askOwner(
+    asker: Pick<MissionDecisionService, 'ask'>,
+    decision: { missionId: string; target?: string },
+    payload: BeforeToolCallPayload,
+    reason: string,
+    key: string,
+  ): Promise<MissionAskVerdict> {
+    try {
+      const itemId = (await this.#deps.itemOf?.(payload.sessionId)) ?? undefined;
+      const what =
+        decision.target === undefined
+          ? payload.toolName
+          : `${payload.toolName} on ${decision.target}`;
+      const res = await asker.ask({
+        missionId: decision.missionId,
+        text: `May I run ${clipText(what, TOOL_MAX)}? ${clipText(reason, REASONING_MAX)}`,
+        options: [{ label: 'Allow once', approve: true }, { label: 'Do not allow' }],
+        key,
+        ...(itemId !== undefined ? { itemId } : {}),
+      });
+      if (res.kind !== 'asked') return { verdict: 'pass' };
+      return {
+        verdict: 'asked',
+        why: `${MISSION_ASKED_PREFIX}this call is waiting for their answer and has not run; carry on with other work`,
+      };
+    } catch {
+      return { verdict: 'pass' };
+    }
+  }
 
   /**
    * Logs a smart-reviewer deny as a `decision` (verdict `deny`, actor `reviewer`) on the call's

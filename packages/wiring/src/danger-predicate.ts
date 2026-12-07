@@ -577,5 +577,7 @@ async function askMission(
   }
   if (verdict.verdict === 'allow') return null;
   if (verdict.verdict === 'refuse') return `out of mission grant: ${verdict.why}`;
+  // `asked`: the decider's `why` already starts with `MISSION_ASKED_PREFIX` (extensions/mission-runner/src/yolo.ts).
+  if (verdict.verdict === 'asked') return verdict.why;
   return dangerReason;
 }

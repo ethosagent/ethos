@@ -86,6 +86,11 @@ export {
   resolveMissionCodingAgent,
 } from './act/posture';
 export { GIT_PUSH_META, STATIC_TOOL_META, terminalEffect } from './act/tool-meta';
+export {
+  type AdvanceResult,
+  MissionVersions,
+  type MissionVersionsDeps,
+} from './act/versions';
 export { type CharterActor, isOwnerActor, WIDENING_REQUIRES_OWNER } from './actor';
 export {
   type CharterDiff,
@@ -173,6 +178,17 @@ export {
   listLocalReports,
 } from './tell/local-inbox';
 export {
+  type AskInput,
+  type AskResult,
+  type DecideInput,
+  type DecideResult,
+  type MissionDecisionDeps,
+  MissionDecisionService,
+  type OpenQuestion,
+  type QuestionDelivery,
+  type QuestionOption,
+} from './tell/questions';
+export {
   type MissionNotify,
   type MissionOwnerChannel,
   type MissionReportCharter,
@@ -197,6 +213,7 @@ export {
   type MissionStatusInput,
   type MissionVerb,
   nameMission,
+  renderClockSentence,
   renderMissionStatus,
   renderNoMission,
 } from './tell/status';

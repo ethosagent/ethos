@@ -147,6 +147,23 @@ export function renderMissionStatus(input: MissionStatusInput): MissionStatus {
 }
 
 /**
+ * The level-4 clock sentence (D9, D17): at the top level in the Asks-you mode the next version does
+ * not start on a hidden timer; the personality says when it will start and that the owner can stop
+ * it, and the message IS the clock. `at` is shown in `timeZone`. Only the sentence exists: level 4 is
+ * unavailable (`MAX_AVAILABLE_LEVEL`), so nothing sends it and nothing starts a version on silence.
+ * Pinned by `__tests__/mission-question-sentences.test.ts` (which also bans the internal words).
+ */
+export function renderClockSentence(at: Date, timeZone: string): string {
+  const when = new Intl.DateTimeFormat('en-US', {
+    weekday: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone,
+  }).format(at);
+  return `I will start the next version ${when} unless you stop me.`;
+}
+
+/**
  * A message for the owner that says which mission it is about (U13: two missions on one personality
  * must not blur in chat). A body that already names the title is left alone; otherwise the title
  * leads it. Applied by `MissionReporter` to every report body before it is stored, so the local
