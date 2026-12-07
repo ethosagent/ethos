@@ -403,6 +403,29 @@ describe('terminal tripwire', () => {
   });
 });
 
+// The process tools read or act on the dataDir-wide HOST process registry (tools-process
+// listProcesses/readProcessLogs), not the mission's box. Enforcer: STATIC_TOOL_META `host_process`.
+describe('host process tools are refused host_process', () => {
+  const PROCESS_TOOLS = [
+    'process_list',
+    'process_logs',
+    'process_stop',
+    'process_wait',
+    'process_watch',
+    'process_start',
+  ];
+  it.each(PROCESS_TOOLS)('%s is a host_process refusal in the table', (name) => {
+    expect(STATIC_TOOL_META[name]).toEqual({ effect: 'refuse', code: 'host_process' });
+  });
+  it.each(PROCESS_TOOLS)('the gate refuses %s with host_process and audits it', async (name) => {
+    const { call, appended } = gateOf(1, GRANT);
+    expect(await call(name, { command: 'ls', id: 'p1' })).toEqual({
+      error: 'out of mission grant: host_process',
+    });
+    expect(appended[0]).toMatchObject({ kind: 'tool_blocked', payload: { code: 'host_process' } });
+  });
+});
+
 // G1: the four file tools run on the HOST through `ctx.scopedFs` (ScopedFsImpl), never in the box,
 // so a mission goal may not call them. Enforcer: STATIC_TOOL_META `host_fs` (act/tool-meta.ts).
 describe('host file tools are refused host_fs', () => {

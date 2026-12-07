@@ -134,11 +134,12 @@ export const HOST_FS_TOOLS = [
  * routes into the box. The goal's toolset also drops the four file tools
  * (`MissionActBinding.toolset`, `packages/wiring/src/mission-act-binding.ts`); pinned by
  * `mission-grant-gate.test.ts` ("host file tools are refused host_fs"), `mission-tool-census.test.ts`
- * (every tool with `capabilities.fs_reach` is a refusal, bar the box-routed `process_*` tools) and
+ * (every tool with `capabilities.fs_reach` is a refusal) and
  * `mission-act-wiring.test.ts`. The ACP gate reads `ACP_TOOL_META` instead: a coding agent's own
  * edits happen inside its box, and `edit` maps to `write_file` there.
- * Limitation: `process_stop` is `none` because it is safe only when the 2.4b posture routes the
- * process into the box. That is enforced by
+ * `host_process` (`process_*`) keeps the process tools away from a mission goal: they read the
+ * dataDir-wide HOST registry, so they are not box-scoped whatever the posture says.
+ * The shell tools are routed into the box by the 2.4b posture. That is enforced by
  * `assertMissionPosture` (`act/posture.ts`), called from `MissionActGuard.check` (`act/guard.ts`):
  * a mission at level 1 or above whose provider is the host (`posture_local`), absent
  * (`posture_no_sandbox`) or whose tools cannot be shown to run in the box (`posture_unknown`) is
@@ -166,14 +167,20 @@ export const STATIC_TOOL_META: MissionToolMetaTable = table({
     quora_search linkedin_search
     youtube_search youtube_comments gsc_queries gsc_sites
     render_html
-    process_list process_logs process_wait process_watch process_stop
     watcher_list task_status task_logs task_result goal_status kanban_list kanban_show
     dashboard_list_panels dashboard_export initiative_get initiative_list initiative_search
     initiative_brief world_query world_neighbours world_history
   `),
   ...refused('host_fs', HOST_FS_TOOLS.join(' ')),
   terminal: shellTool('command'),
-  process_start: shellTool('command'),
+  // The process tools read or act on the dataDir-wide HOST process registry
+  // (extensions/tools-process/src/index.ts listProcesses/readProcessLogs), not the box; their
+  // sessions are not scoped to the mission. Refused `host_process`; pinned by
+  // `mission-grant-gate.test.ts` ("host process tools").
+  ...refused(
+    'host_process',
+    'process_start process_list process_logs process_stop process_wait process_watch',
+  ),
   // run_tests and lint hand `command` to `bash -c` (extensions/tools-code/src/index.ts); absent
   // means the tool's own default.
   run_tests: shellTool('command', true),

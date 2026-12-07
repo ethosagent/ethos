@@ -75,7 +75,7 @@ const REASONING_MAX = 500;
  *   first.)
  * - `standard`: `allow` only for a call whose target was matched against a NAMED grant entry (a
  *   class the level grants and the grant covers; the grant is the owner's signed approval of that
- *   class). `workspace` (terminal, process_start, run_tests, lint) is covered unconditionally by
+ *   class). `workspace` (terminal, run_tests, lint) is covered unconditionally by
  *   `grantCovers`, and the irreversible classes need the owner once per action (D12), so both, and
  *   every call with no class, `pass`. Each allow and each pass is logged as a `decision` event with
  *   actor `mission:<id>` and payload `mode: 'standard'` (never `mission:auto`); an allow whose write
