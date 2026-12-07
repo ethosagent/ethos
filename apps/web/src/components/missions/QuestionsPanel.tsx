@@ -54,7 +54,7 @@ export function QuestionsPanel(props: {
   const fyis = props.fyis ?? [];
   if (props.questions.length === 0 && fyis.length === 0) return null;
   return (
-    <div className="mission-rows" data-mission-questions>
+    <div className="mission-rows" data-mission-questions data-mission-verb="questions">
       {props.questions.map((q) => (
         <div key={q.id} className="mission-row" data-question-id={q.id}>
           <Lines text={q.text} />
@@ -75,6 +75,7 @@ export function QuestionsPanel(props: {
                 // biome-ignore lint/suspicious/noArrayIndexKey: the option index is the answer
                 key={i}
                 type="button"
+                data-mission-verb="answer"
                 data-question-option={i}
                 disabled={props.pending}
                 onClick={() => props.onAnswer(q.id, i)}

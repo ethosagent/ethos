@@ -161,6 +161,22 @@ function draftDetailPage(): string {
   });
   return detailPage(qc);
 }
+/** The same mission with one open question: the Questions panel and its answer buttons show. */
+function questionDetailPage(): string {
+  const qc = seeded();
+  qc.setQueryData(missionsKeys.questions('m1'), {
+    questions: [
+      {
+        id: 'q1',
+        text: 'May I run terminal?',
+        options: ['Allow once', 'Do not allow'],
+        at: '2026-12-07T00:00:00.000Z',
+      },
+    ],
+    fyis: [],
+  });
+  return detailPage(qc);
+}
 /** Paused by the engine because the charter file was edited by hand. */
 function changedOutsidePage(): string {
   const qc = seeded();
@@ -228,6 +244,7 @@ describe('missions parity: CLI verbs', () => {
       detailPage(),
       draftDetailPage(),
       pausedDetailPage(),
+      questionDetailPage(),
       editor(),
       settingsPane(),
     ].join('\n');

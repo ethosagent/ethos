@@ -96,4 +96,6 @@ export const VERB_CONTROLS: Readonly<Record<string, { id: string; where: string 
   idea: { id: 'idea', where: 'Mission page, Ideas tab (Adopt, Reject)' },
   settings: { id: 'settings', where: 'Settings, Automation, Missions' },
   preflight: { id: 'preflight', where: 'Charter editor, Check setup' },
+  questions: { id: 'questions', where: 'Mission page, Questions panel (while one is open)' },
+  answer: { id: 'answer', where: 'Mission page, Questions panel, option buttons and Skip' },
 };
