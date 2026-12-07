@@ -44,6 +44,8 @@ export function createGoalAttempt(deps: {
         ? { maxIdenticalToolCalls: o.maxIdenticalToolCalls }
         : {}),
       ...(o.allowDangerousToolCalls ? { allowDangerousToolCalls: true } : {}),
+      // MSN-002: a mission's goal turn never reads personality memory (`goal-audience.test.ts`).
+      ...(o.origin?.startsWith('mission:') ? { skipMemoryPrefetch: true } : {}),
       ...(toolsetOverride ? { toolsetOverride } : {}),
       ...(toolsetExclude ? { toolsetExclude } : {}),
     });

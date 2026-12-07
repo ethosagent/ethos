@@ -40,7 +40,9 @@ export function approvalText(input: {
       ? (input.args as Record<string, unknown>)
       : { args: input.args };
   const what = input.target === undefined ? input.toolName : `${input.toolName} on ${input.target}`;
-  const head = `May I run ${clipText(what, TOOL_MAX)}? ${clipText(input.reason, REASON_MAX).replace(/[\p{Cc}\p{Cf}]+/gu, ' ')}`;
+  const oneLine = (s: string, max: number): string =>
+    clipText(s, max).replace(/[\p{Cc}\p{Cf}]+/gu, ' ');
+  const head = `May I run ${oneLine(what, TOOL_MAX)}? ${oneLine(input.reason, REASON_MAX)}`;
   const lines = Object.entries(args).map(([k, v]) => `${k}: ${argText(v)}`);
   return [head, ...lines, `Args sha: ${input.argsSha.slice(0, 12)}`].join('\n');
 }

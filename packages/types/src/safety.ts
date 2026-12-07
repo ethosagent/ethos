@@ -165,7 +165,8 @@ export interface AgentSafety {
 
 /**
  * The row identities of the published guarantee register
- * (`docs/content/security/security-boundary.md`), in register order.
+ * (`docs/content/security/security-boundary.md` and its mission rows subpage
+ * `security-boundary/mission-guarantees.md`), in register order.
  *
  * WHY HERE. The register's *prose* lives in the doc and its *citations* live in
  * `.architecture-state.yaml` (`register_anchors`), which the architecture

@@ -2,17 +2,12 @@
 //
 // `scripts/check-architecture.mjs` is the validator §IX declares. This file is
 // its thin harness: it runs the real checker against the real repository so a
-// boundary violation fails `pnpm test` (and therefore `pnpm check`), and it
-// drives the rules that must not depend on the live repository happening to
-// exercise them — the §VIII exception shapes and both directions of the
-// register↔code tie — against fixtures, so each is proven to have teeth on its
-// own terms. The layer rules (vendored shim, app entry modules, core's kernel
-// imports) moved to archcheck; their fixtures are archcheck-fixtures/, proven
-// by archcheck-fixtures.test.ts.
-//
-// It lives beside the other constitution drift gates (personality-field-count,
-// memory-method-count, agent-event-drift) because it is the same kind of thing:
-// a mechanical check on a rule the constitution states in prose.
+// boundary violation fails `pnpm test`, and it drives the rules that must not
+// depend on the live repository exercising them (the §VIII exception shapes and
+// both directions of the register↔code tie) against fixtures. The layer rules
+// moved to archcheck (archcheck-fixtures.test.ts). Register files beyond the
+// first: `architecture-rules-register-files.test.ts`. It lives beside the other
+// constitution drift gates (personality-field-count, memory-method-count).
 
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,6 +28,13 @@ function scratch(): string {
   const dir = mkdtempSync(join(tmpdir(), 'ethos-arch-'));
   tmpDirs.push(dir);
   return dir;
+}
+
+/** The register's second file (REGISTER_DOCS) must exist; these fixtures keep it empty. */
+function writeEmptySubpage(root: string): void {
+  const dir = join(root, 'docs', 'content', 'security', 'security-boundary');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'mission-guarantees.md'), '\n');
 }
 
 /** Run the validator. Returns its exit code and combined output. */
@@ -160,12 +162,9 @@ describe('architecture validator — §VIII exception shapes', () => {
 describe('architecture validator — register <-> enforcement point (G11)', () => {
   /**
    * A fixture repository: a register citing one live line, one deleted line, and
-   * a kernel_path nobody publishes. This is the shape G11 had — a claim whose
-   * enforcement point stopped existing — and the shape its converse has.
-   *
-   * `liveBody` is a parameter so the same register can be pointed at a file
-   * whose enforcement point has MOVED rather than been deleted: same line
-   * number, still real, still non-blank, now the wrong code.
+   * a kernel_path nobody publishes (G11's shape and its converse). `liveBody`
+   * points the same register at a file whose enforcement point has MOVED: same
+   * line number, still real, now the wrong code.
    */
   function fixtureRepo(opts?: { liveBody?: string[]; anchors?: string[] }): {
     root: string;
@@ -181,6 +180,7 @@ describe('architecture validator — register <-> enforcement point (G11)', () =
     );
     writeFileSync(join(root, 'packages', 'kernel', 'src', 'moved.ts'), 'export const y = 2;\n');
     writeFileSync(join(root, 'packages', 'kernel', 'src', 'orphan.ts'), 'export const x = 1;\n');
+    writeEmptySubpage(root);
 
     const blob = 'https://github.com/ethosagent/ethos/blob/main';
     writeFileSync(
@@ -320,6 +320,7 @@ describe('architecture validator — claims made ABOUT the register', () => {
         .map((id) => `### ${id} — a guarantee {#${id.toLowerCase()}}\n\n- **Claim.** Something.\n`)
         .join('\n'),
     );
+    writeEmptySubpage(root);
 
     writeFileSync(
       join(root, 'SECURITY.md'),

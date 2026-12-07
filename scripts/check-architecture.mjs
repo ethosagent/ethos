@@ -267,6 +267,30 @@ function reportUnenforcedRules(ctx) {
 // Check 3 — register <-> enforcement point, both directions (§4.2, G11)
 // ---------------------------------------------------------------------------
 
+/**
+ * `[doc, absolutePath]` for each file of `REGISTER_DOCS` that exists. A listed file that is missing
+ * fails `check`: skipping it would drop its rows silently, and every row on it would then read as
+ * withdrawn.
+ */
+function registerFiles(root, check) {
+  const found = [];
+  for (const doc of REGISTER_DOCS) {
+    const file = join(root, doc);
+    if (existsSync(file)) {
+      found.push([doc, file]);
+      continue;
+    }
+    fail(
+      check,
+      doc,
+      'a listed register file does not exist',
+      'restore the file, or drop it from REGISTER_DOCS in scripts/check-architecture.mjs together with ' +
+        'its rows (a withdrawn guarantee goes through §VI).',
+    );
+  }
+  return found;
+}
+
 function readCitations(root) {
   const docPath = join(root, REGISTER_DOC);
   if (!existsSync(docPath)) {
@@ -279,9 +303,7 @@ function readCitations(root) {
     return [];
   }
   const out = [];
-  for (const doc of REGISTER_DOCS) {
-    const file = join(root, doc);
-    if (!existsSync(file)) continue;
+  for (const [doc, file] of registerFiles(root, 'register')) {
     let row = '(preamble)';
     readFileSync(file, 'utf-8')
       .split('\n')
@@ -441,7 +463,7 @@ function checkRegister(ctx) {
         'register',
         path,
         'Tier 0 enforcement point is cited by no register row',
-        `either publish it — add a guarantee row in ${REGISTER_DOC} whose "Enforced at" field cites ` +
+        `either publish it — add a guarantee row in ${REGISTER_DOCS.join(' or ')} whose "Enforced at" field cites ` +
           'this file with a line anchor — or drop it from kernel_paths in .architecture-state.yaml. ' +
           'An enforcement point with no row is an unpublished guarantee (§4.2).',
       );
@@ -563,9 +585,7 @@ function registerRowIds(root) {
   const docPath = join(root, REGISTER_DOC);
   if (!existsSync(docPath)) return null;
   const ids = [];
-  for (const doc of REGISTER_DOCS) {
-    const file = join(root, doc);
-    if (!existsSync(file)) continue;
+  for (const [, file] of registerFiles(root, 'register-claims')) {
     for (const line of readFileSync(file, 'utf-8').split('\n')) {
       const m = line.match(/^###\s+(G-[A-Z]+(?:-[A-Z]+)*)\b/);
       if (m) ids.push(m[1]);

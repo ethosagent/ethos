@@ -44,7 +44,7 @@ I do careful work and say what I did.
 Publishing: not gated — send_message goes out as soon as the agent calls it
 
 ## Boundary
-Register status for this personality (the seventeen published guarantees).
+Register status for this personality (the seventeen guarantees a personality can change).
 enforced = kernel-enforced, unchanged here · narrowed = this personality tightens it ·
 relaxed = widens or disables something above the non-overridable floor · n/a = nothing here reaches it.
 

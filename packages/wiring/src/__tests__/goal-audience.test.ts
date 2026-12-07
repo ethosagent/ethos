@@ -3,6 +3,7 @@
 
 import { privateChatSetFrom } from '@ethosagent/core';
 import { describe, expect, it } from 'vitest';
+import { createGoalAttempt } from '../goal-attempt';
 import { goalRoomAudience, goalToolsetExclude } from '../goal-audience';
 
 describe('goalRoomAudience', () => {
@@ -38,6 +39,35 @@ describe('goalRoomAudience', () => {
   it('anything unrecognised is shared', () => {
     expect(goalRoomAudience('')).toBe('shared');
     expect(goalRoomAudience('mystery')).toBe('shared');
+  });
+});
+
+// MSN-002: a mission goal attempt (origin `mission:<id>`) reads no personality memory, whatever
+// its audience derives to. Enforcer: `createGoalAttempt` (../goal-attempt.ts) sets skipMemoryPrefetch.
+describe('createGoalAttempt skipMemoryPrefetch', () => {
+  const run = (origin: string): Record<string, unknown> => {
+    let seen: Record<string, unknown> = {};
+    const attempt = createGoalAttempt({
+      loop: {
+        run: (_t, opts) => {
+          seen = { ...opts };
+          return (async function* () {})();
+        },
+      },
+      personalities: { get: () => undefined },
+      privateChats: privateChatSetFrom({}),
+      toolset: (_o, base) => base,
+    });
+    attempt('goal:g1', 'go', { origin, abortSignal: new AbortController().signal });
+    return seen;
+  };
+
+  it('is set for a mission origin', () => {
+    expect(run('mission:m1').skipMemoryPrefetch).toBe(true);
+  });
+
+  it('is not set for a web origin', () => {
+    expect(run('web').skipMemoryPrefetch).toBeUndefined();
   });
 });
 

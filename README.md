@@ -84,9 +84,6 @@ ethos personality create my-team  # scaffold ~/.ethos/personalities/my-team/
 ethos gateway                     # run all configured bot adapters (Telegram + Slack + ...)
 ethos run-all                     # supervisor: gateway + web dashboard, one command
 
-ethos sessions list               # browse past conversations
-ethos sessions show <id>          # full transcript + tool calls
-
 ethos memory show                 # MEMORY.md + USER.md for the active personality
 ethos memory add "We use ESM, never CJS"   # durable note — survives sessions
 
@@ -95,7 +92,6 @@ ethos secrets set providers/anthropic/apiKey   # set or rotate — chmod 0600 en
 
 ethos cron add daily-digest "0 8 * * *" "summarize what you learned yesterday"
 ethos skills install steipete/slack   # any clawhub skill, no fork required
-ethos claw migrate --dry-run      # one-step from an existing OpenClaw install
 
 ethos doctor                      # boot-time sanity check — config, keys, perms, providers
 ```
@@ -144,7 +140,10 @@ Bots are bound to a personality at config time. The default binding locks `/pers
 
 <!-- register-claim
      ids:   G-TOOLS, G-CAP, G-FS, G-NET, G-INJ, G-SEC, G-RED, G-APP, G-EXEC, G-WATCH, G-CHAN, G-AUDIT, G-MEM,
-            G-WORLD-WRITE, G-WORLD-AUD, G-INIT-RO, G-INIT-CFG, G-MSN-GRANT, G-MSN-SESSION, G-MSN-LEVEL, G-MSN-ACTIVE, G-MSN-IRREV, G-MSN-HARDLINE, G-MSN-YOLO, G-MSN-APPROVE, G-MSN-OWNER, G-MSN-SURFACE, G-MSN-TAP, G-MSN-LEDGER, G-MSN-BUDGET, G-MSN-WAKE, G-MSN-HOOK, G-MSN-POSTURE, G-MSN-NET, G-MSN-BREAKER, G-MSN-ACP
+            G-WORLD-WRITE, G-WORLD-AUD, G-INIT-RO, G-INIT-CFG,
+            G-MSN-GRANT, G-MSN-SESSION, G-MSN-LEVEL, G-MSN-ACTIVE, G-MSN-IRREV, G-MSN-HARDLINE, G-MSN-YOLO,
+            G-MSN-APPROVE, G-MSN-OWNER, G-MSN-SURFACE, G-MSN-TAP, G-MSN-LEDGER, G-MSN-BUDGET, G-MSN-WAKE,
+            G-MSN-HOOK, G-MSN-POSTURE, G-MSN-NET, G-MSN-BREAKER, G-MSN-ACP
      names: tool allowlist, capability scoping, filesystem reach, network egress, injection defense,
             secrets, redaction, approval gating, execution posture, watcher, channel admission, audit,
             private memory in shared conversations, world writes, world audience, initiative read-only runs, initiative config writer,

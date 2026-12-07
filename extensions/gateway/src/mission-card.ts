@@ -74,7 +74,8 @@ const LABEL_MAX = 40;
 const MAX_LINES = 8;
 
 const clip = (s: string, max: number): string => {
-  const flat = s.replace(/\p{Cc}+/gu, ' ').trim();
+  // Control and format characters (bidi override, zero-width) become a space: MSN-004, `mission-card.test.ts`.
+  const flat = s.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 };
 

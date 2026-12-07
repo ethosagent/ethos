@@ -203,6 +203,9 @@ describe('private reads are refused for missions (MSN-002)', () => {
     'team_memory_search',
     'session_search',
     'session_list_by_date',
+    'get_session_events',
+    'get_observability',
+    'get_error_log',
   ])('%s is refused private_read', (name) => {
     expect(STATIC_TOOL_META[name]).toEqual({ effect: 'refuse', code: 'private_read' });
   });

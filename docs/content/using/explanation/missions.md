@@ -45,7 +45,7 @@ YOLO is not a bigger grant. It removes the question, not the limit. The grant, t
 
 Five parts keep a mission inside its limits.
 
-**The grant gate.** Every tool call a mission makes is classified (read, write in the box, pull request, push, spend, and so on) and checked against the charter's grant at the mission's level. A tool with no classification is refused. The refusal is written to the timeline before the call is skipped ([G-MSN-GRANT](../../security/security-boundary/mission-guarantees.md#g-msn-grant)). A mission also never reads your private memory or session history, and an irreversible class (payment, outbound message, domain purchase) needs L4 and an explicit capped entry ([G-MSN-IRREV](../../security/security-boundary/mission-guarantees.md#g-msn-irrev)). A coding agent working for a mission passes the same gate ([G-MSN-ACP](../../security/security-boundary/mission-guarantees.md#g-msn-acp)).
+**The grant gate.** Every tool call a mission makes is classified (read, write in the box, pull request, push, spend, and so on) and checked against the charter's grant at the mission's level. A tool with no classification is refused. The refusal is written to the timeline before the call is skipped ([G-MSN-GRANT](../../security/security-boundary/mission-guarantees.md#g-msn-grant)). The tools that read your private memory and session history are refused for a mission, and its turns do not load your personality's memory into the prompt (stated at G-MSN-GRANT, with the file that enforces it). An irreversible class (payment, outbound message, domain purchase) needs L4 and an explicit capped entry ([G-MSN-IRREV](../../security/security-boundary/mission-guarantees.md#g-msn-irrev)); whether the run has read untrusted content is checked by the irreversible tools themselves, not by the gate. A coding agent working for a mission passes the same gate ([G-MSN-ACP](../../security/security-boundary/mission-guarantees.md#g-msn-acp)).
 
 **The ledger and undo.** Before an external effect runs, the mission records an `intent` row, and settles it afterwards. A row left in doubt is reconciled by probing the target. A reversible action carries its undo recipe, and `ethos missions undo <action-id>` reverses it. Undo is for an owner only ([G-MSN-LEDGER](../../security/security-boundary/mission-guarantees.md#g-msn-ledger)).
 
@@ -60,8 +60,8 @@ Five parts keep a mission inside its limits.
 | Web, owner session | Everything, including save, activate, stop, widen and settings. |
 | Web or phone, API key | Read, answer, pause, resume and undo, nine methods in all. Resume and undo carry the key's id in the audit row. Save, activate, stop and widen are refused. |
 | CLI (`ethos missions`) | Everything an owner may do. It refuses resume and undo from an agent's shell as a tripwire, not a boundary. |
-| Chat card | Decide or pause, only when the tapper is the platform's configured owner ([G-MSN-TAP](../../security/security-boundary/mission-guarantees.md#g-msn-tap)). |
-| MCP and ACP clients | Read, pause and skip a question. Choosing an option, resume, undo and widen are refused `owner_surface_required` ([G-MSN-SURFACE](../../security/security-boundary/mission-guarantees.md#g-msn-surface)). |
+| Chat card | Decide, pause or undo, only when the tapper is the platform's configured owner ([G-MSN-TAP](../../security/security-boundary/mission-guarantees.md#g-msn-tap)). |
+| MCP and ACP clients | Read, pause, skip a question, and save a draft charter that an owner must activate. Choosing an option, resume, undo and widen are refused `owner_surface_required` ([G-MSN-SURFACE](../../security/security-boundary/mission-guarantees.md#g-msn-surface)). |
 
 An owner approval allows one retried call with the same tool and arguments, within 24 hours, and the argument text you read has bidi and zero-width characters escaped so it shows what runs ([G-MSN-APPROVE](../../security/security-boundary/mission-guarantees.md#g-msn-approve)).
 
@@ -73,7 +73,7 @@ A mission can be woken by an event, such as a CI failure reported by a webhook. 
 
 - **Autonomy against attention.** Standard mode costs you a decision each time the grant does not name an action; YOLO costs you the chance to say no. Read a few weeks of standard-mode `decision` rows before you turn `allowYolo` on.
 - **A narrow remote.** A connected coding agent cannot resume or undo, so a prompt-injected agent cannot release your brake. The price is that those two verbs need the web, the terminal or a card.
-- **The box is the boundary.** The posture proves tools run in a box, not that the box has no network. A mission therefore refuses your private memory and session reads, and you should pick a sandbox provider without network access. The CLI's agent-shell check is a tripwire and does not replace this.
+- **The box is the boundary.** The posture proves tools run in a box, not that the box has no network. A mission therefore refuses the tools that read your private memory and session history and skips the memory prefetch on its turns (`read_file` is not covered), and you should pick a sandbox provider without network access. The CLI's agent-shell check is a tripwire and does not replace this.
 - **Two levels today.** L2 to L4 are built and tested but switched off. Treat any mission YAML that asks for them as a plan for a later release.
 
 ## See also

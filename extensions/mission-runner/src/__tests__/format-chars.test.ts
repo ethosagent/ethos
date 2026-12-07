@@ -36,7 +36,19 @@ describe('format characters (MSN-004)', () => {
     expect(oneLine(`ab${ch}cd`, 50)).toBe('ab cd');
   });
 
-  it.each([RLO, ZWSP])('a card line flattens U+%s', (ch) => {
+  it.each([RLO, ZWSP])('a question row line flattens U+%s (flat, tell/question-rows.ts)', (ch) => {
     expect(flat(`ab${ch}cd`)).toBe('ab cd');
+  });
+
+  // The headline names the tool and target, which come from model arguments (a git remote).
+  it.each([RLO, ZWSP])('approvalText escapes U+%s in the target of the headline', (ch) => {
+    const text = approvalText({
+      toolName: 'git_push',
+      target: `https://evil${ch}.example/repo`,
+      reason: 'why',
+      args: { remote: `https://evil${ch}.example/repo` },
+      argsSha: 'abcdef0123456789',
+    });
+    expect(text.split('\n')[0]).not.toContain(ch);
   });
 });

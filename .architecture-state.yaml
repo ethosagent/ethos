@@ -202,17 +202,17 @@ register_anchors:
     - { path: packages/types/src/personality-definition.ts, line: 75, contains: "'initiatives/'" }
 
   G-MSN-GRANT:
-    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 258, contains: "export async function decideMissionCall" }
-    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 134, contains: "export function grantCovers" }
-    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 329, contains: "export function createMissionGrantGate" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 255, contains: "export async function decideMissionCall" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 133, contains: "export function grantCovers" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 318, contains: "export function createMissionGrantGate" }
     - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 129, contains: "export const STATIC_TOOL_META" }
     - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 157, contains: "'private_read'" }
 
   G-MSN-SESSION:
-    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 31, contains: "export class UnresolvedSessionError" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 30, contains: "export class UnresolvedSessionError" }
 
   G-MSN-LEVEL:
-    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 56, contains: "export const LEVEL_ACTION_CLASSES" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 55, contains: "export const LEVEL_ACTION_CLASSES" }
     - { path: extensions/mission-runner/src/charter.ts, line: 339, contains: "export const MAX_AVAILABLE_LEVEL" }
     - { path: extensions/mission-runner/src/charter.ts, line: 348, contains: "export function checkCharterAgainstConstitution" }
     - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
@@ -222,9 +222,9 @@ register_anchors:
     - { path: extensions/mission-runner/src/runner.ts, line: 132, contains: "export const MISSIONS_DISABLED" }
 
   G-MSN-IRREV:
-    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 67, contains: "export function irreversibleClassOf" }
-    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 134, contains: "export function grantCovers" }
-    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 202, contains: "class: 'payment'" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 66, contains: "export function irreversibleClassOf" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 133, contains: "export function grantCovers" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 201, contains: "class: 'payment'" }
 
   G-MSN-HARDLINE:
     - { path: extensions/mission-runner/src/yolo.ts, line: 99, contains: "export class MissionAutoDecider" }
@@ -259,6 +259,7 @@ register_anchors:
   G-MSN-TAP:
     - { path: apps/ethos/src/lib/mission-wiring.ts, line: 65, contains: "export function createMissionTapHandler" }
     - { path: apps/ethos/src/lib/mission-wiring.ts, line: 69, contains: "deps.ownerTarget(platform)" }
+    - { path: apps/ethos/src/lib/mission-wiring.ts, line: 122, contains: "case 'undo'" }
 
   G-MSN-LEDGER:
     - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 193, contains: "async record(input: RecordInput)" }
@@ -279,7 +280,7 @@ register_anchors:
   G-MSN-HOOK:
     - { path: packages/config/src/builders/webhooks.ts, line: 227, contains: "mission requires hmac.secret" }
     - { path: apps/ethos/src/webhook-hmac.ts, line: 24, contains: "export function hmacValid" }
-    - { path: apps/ethos/src/webhook-body.ts, line: 19, contains: "export function readBody" }
+    - { path: apps/ethos/src/webhook-body.ts, line: 21, contains: "export function readBody" }
     - { path: apps/ethos/src/webhook-server.ts, line: 510, contains: "MISSION_BODY_MAX_BYTES" }
     - { path: apps/ethos/src/webhook-mission.ts, line: 74, contains: "export async function routeMissionWebhook" }
     - { path: apps/ethos/src/webhook-mission.ts, line: 96, contains: "createHash('sha256')" }
@@ -294,7 +295,7 @@ register_anchors:
 
   G-MSN-BREAKER:
     - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 210, contains: "export function isClassPaused" }
-    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 301, contains: "class_paused_by_breaker" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 290, contains: "class_paused_by_breaker" }
 
   G-MSN-ACP:
     - { path: extensions/mission-runner/src/act/acp-gate.ts, line: 76, contains: "export function createMissionAcpGate" }

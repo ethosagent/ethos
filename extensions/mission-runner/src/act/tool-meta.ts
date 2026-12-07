@@ -132,7 +132,7 @@ export const STATIC_TOOL_META: MissionToolMetaTable = table({
     todo_add todo_clear todo_list todo_set todo_update
     skill_view skill_read get_skill skills_list
     list_available_models list_available_skills list_available_tools list_personalities
-    list_team list_team_patterns get_error_log get_observability get_session_events
+    list_team list_team_patterns
     diagnose sandbox_inspect emit_card
     browser_back browser_scroll
     browser_screenshot browser_computed_style browser_console browser_get_images
@@ -155,7 +155,7 @@ export const STATIC_TOOL_META: MissionToolMetaTable = table({
   // private memory or session history (injected text could not then be leaked through the box).
   ...refused(
     'private_read',
-    'memory_read team_memory_read team_memory_search session_list_by_date session_search',
+    'memory_read team_memory_read team_memory_search session_list_by_date session_search get_session_events get_observability get_error_log',
   ),
   ...refused(
     'network_tool',

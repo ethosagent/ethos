@@ -26,6 +26,9 @@ export function createMissionWakeTurn(deps: MissionWakeTurnDeps): WakeTurnPort {
         initiator: 'system',
         personalityId: input.personalityId,
         abortSignal: input.abortSignal,
+        // `private` audience would prefetch personality memory into the prompt (context-assembly.ts);
+        // a mission never reads it (MSN-002). Pinned by `mission-wake-turn.test.ts`.
+        skipMemoryPrefetch: true,
       }),
   };
 }

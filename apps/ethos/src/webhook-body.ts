@@ -13,8 +13,10 @@ export class BodyTooLargeError extends Error {
 /**
  * Reads a request body as text. With `maxBytes`, a longer body is not buffered past the cap: the
  * remainder is drained and discarded, then the promise rejects with `BodyTooLargeError`, so the
- * caller can answer 413 on a connection that is still open. Pinned by
- * `__tests__/webhook-mission-route.test.ts`, "a body over 1 MiB is 413".
+ * caller can answer 413 on a connection that is still open. Once more than twice the cap has
+ * arrived the request is destroyed instead (no 413 for that sender). Pinned by
+ * `__tests__/webhook-mission-route.test.ts`, "a body over 1 MiB is 413", and
+ * `__tests__/webhook-body.test.ts`.
  */
 export function readBody(
   req: IncomingMessage,
@@ -27,6 +29,12 @@ export function readBody(
       const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
       size += buf.length;
       if (size <= maxBytes) chunks.push(buf);
+      else if (size > 2 * maxBytes) {
+        // A sender that keeps going past twice the cap gets no 413: the connection is cut.
+        chunks.length = 0;
+        req.destroy();
+        reject(new BodyTooLargeError());
+      }
     });
     req.on('end', () =>
       size > maxBytes ? reject(new BodyTooLargeError()) : resolve(Buffer.concat(chunks).toString()),

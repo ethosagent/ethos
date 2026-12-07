@@ -37,7 +37,7 @@ I do careful work and say what I did.
 Publishing: approval required on every platform · reviewer: none — a human approves directly · not covered: MCP tools, a2a_send
 
 ## Boundary
-Register status for this personality (the seventeen published guarantees).
+Register status for this personality (the seventeen guarantees a personality can change).
 enforced = kernel-enforced, unchanged here · narrowed = this personality tightens it ·
 relaxed = widens or disables something above the non-overridable floor · n/a = nothing here reaches it.
 

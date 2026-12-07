@@ -667,9 +667,9 @@ export interface MissionStore {
   listEvents(missionId: string, opts?: { limit?: number; sinceAt?: string }): MissionEvent[];
   /** One event by id (point lookup), or null. */
   getEvent(id: string): MissionEvent | null;
-  /** True when the mission has an event of this kind that refs `refId` (indexed; never reads payloads). */
+  /** True when the mission has an event of this kind that refs `refId`: an indexed `SELECT 1`, no row is read. */
   hasEvent(missionId: string, kind: MissionEventKind, refId: string): boolean;
-  /** The first (oldest) event of this kind that refs `refId`, or null (indexed; never reads payloads). */
+  /** The first (oldest) event of this kind that refs `refId`, or null. Returns the full row, payload included (indexed lookup). */
   findEventByRef(missionId: string, kind: MissionEventKind, refId: string): MissionEvent | null;
   /** The event, then its descendants through `parent_id`, oldest first. Terminates on a parent cycle. */
   lineage(eventId: string): MissionEvent[];

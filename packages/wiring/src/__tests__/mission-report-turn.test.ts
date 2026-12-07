@@ -250,3 +250,30 @@ describe('report turn: tools and learners', () => {
     expect(turnWasShared({ key })).toBe(true);
   });
 });
+
+// MSN-002: a report turn runs `private` for the owner's chat, so the loop would prefetch personality
+// memory into the prompt; `createMissionReportTurn` sets skipMemoryPrefetch so it does not.
+describe('report turn: memory', () => {
+  it('passes skipMemoryPrefetch', async () => {
+    let opts: Record<string, unknown> = {};
+    const port = createMissionReportTurn({
+      loop: {
+        run: (_t, o) => {
+          opts = { ...o };
+          return (async function* () {})();
+        },
+      },
+      registeredTools: () => [],
+    });
+    for await (const _ of port.runTurn({
+      personalityId: 'engineer',
+      sessionKey: 'mission:m1:report:r1:a1',
+      abortSignal: new AbortController().signal,
+      text: 'facts',
+      roomAudience: 'private',
+    })) {
+      // drain
+    }
+    expect(opts.skipMemoryPrefetch).toBe(true);
+  });
+});

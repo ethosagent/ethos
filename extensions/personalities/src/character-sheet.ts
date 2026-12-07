@@ -878,7 +878,7 @@ function boundarySection(rows: Record<SheetGuaranteeId, GuaranteeRow>): string[]
   const width = Math.max(...SHEET_GUARANTEE_IDS.map((id) => id.length));
   return [
     '## Boundary',
-    'Register status for this personality (the seventeen published guarantees).',
+    'Register status for this personality (the seventeen guarantees a personality can change).',
     'enforced = kernel-enforced, unchanged here · narrowed = this personality tightens it ·',
     'relaxed = widens or disables something above the non-overridable floor · n/a = nothing here reaches it.',
     '',

@@ -25,6 +25,24 @@ const BANNED = [
   'charter',
 ];
 
+// MSN-004: a bidi override or zero-width character in model text cannot reach a card line.
+// Enforcer: `clip` (../mission-card.ts), which `buildMissionCard` runs every line through.
+describe('buildMissionCard format characters (MSN-004)', () => {
+  it.each(['‮', '​'])('a question line, title and button label drop U+%s', (ch) => {
+    const card = buildMissionCard({
+      kind: 'question',
+      missionId: 'm1',
+      title: `Launch${ch}app`,
+      questionId: 'Q-0001',
+      text: `Push to${ch}origin?`,
+      options: [{ label: `Yes${ch}now` }],
+      parkedItem: `item${ch}x`,
+    });
+    expect(JSON.stringify(card)).not.toContain(ch);
+    expect(card.body[0]).toBe('Push to origin?');
+  });
+});
+
 const FIXTURES: Record<string, MissionCardInput> = {
   question: {
     kind: 'question',

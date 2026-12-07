@@ -37,6 +37,7 @@ import type {
   ReserveBudgetResult,
 } from '@ethosagent/types';
 import { selectMilestone, selectMilestones, updateMilestoneResult } from './milestones';
+import { pidAlive } from './pid-alive';
 import { claimReportRow, insertReportRow, selectReport, settleReportRow } from './reports';
 import {
   DAY,
@@ -85,15 +86,6 @@ export interface SQLiteMissionStoreOptions {
 /** `<dataDir>/missions.db`. */
 export function missionsDbPath(dataDir: string): string {
   return join(dataDir, 'missions.db');
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 function userVersion(db: Database.Database): number {
@@ -674,7 +666,12 @@ export class SQLiteMissionStore implements MissionStore {
   }
 
   hasEvent(missionId: string, kind: MissionEventKind, refId: string): boolean {
-    return this.findEventByRef(missionId, kind, refId) !== null;
+    const row = this.db
+      .prepare(
+        'SELECT 1 FROM mission_events WHERE mission_id = ? AND kind = ? AND ref_id = ? LIMIT 1',
+      )
+      .get(missionId, kind, refId);
+    return row !== undefined;
   }
 
   lineage(eventId: string): MissionEvent[] {

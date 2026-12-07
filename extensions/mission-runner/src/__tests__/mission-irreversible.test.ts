@@ -2,7 +2,7 @@
 // (enforcer: grantCovers; D12).
 import type { MissionGrant } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { decideMissionCall, grantCovers, irreversibleClassOf } from '../act/grant-gate';
+import { grantCovers, irreversibleClassOf } from '../act/grant-gate';
 
 const none: MissionGrant = {};
 const capped: MissionGrant = { hardline_allowed: [{ class: 'payment', max_usd: 10 }] };
@@ -45,59 +45,5 @@ describe('irreversible classes', () => {
   });
 });
 
-// MSN-003 / D12: a tainted run is refused tainted_context for every irreversible class, a paid
-// service_create (judged as payment) included. Enforcer: decideMissionCall (act/grant-gate.ts).
-describe('decideMissionCall taint refusal', () => {
-  const grant: MissionGrant = {
-    services: ['*'],
-    hardline_allowed: [
-      { class: 'payment', max_usd: 10 },
-      { class: 'outbound_message', max_usd: 1 },
-    ],
-  };
-  const meta = {
-    paid: {
-      effect: 'class',
-      classOf: (a: Record<string, unknown>) => ({
-        class: 'service_create',
-        target: 'service:db',
-        usd: a.usd as number,
-      }),
-    },
-    msg: { effect: 'class', classOf: () => ({ class: 'outbound_message', target: 'x' }) },
-    free: {
-      effect: 'class',
-      classOf: () => ({ class: 'service_create', target: 'service:db', usd: 0 }),
-    },
-  } as never;
-  const run = (tool: string, args: unknown, tainted: boolean) =>
-    decideMissionCall(
-      {
-        sessionMission: () => 'm1',
-        guard: {
-          check: async () => ({ ok: true, mission: { level: 4 }, charter: { grant } }) as never,
-        },
-        meta,
-        tainted: () => tainted,
-      },
-      { sessionId: 's', toolName: tool, args },
-    );
-
-  it.each([
-    ['paid', { usd: 5 }],
-    ['msg', {}],
-  ])(
-    '%s is refused tainted_context in a tainted run and allowed in a clean one',
-    async (tool, args) => {
-      expect(await run(tool, args, true)).toMatchObject({
-        verdict: 'refuse',
-        code: 'tainted_context',
-      });
-      expect(await run(tool, args, false)).toMatchObject({ verdict: 'allow' });
-    },
-  );
-
-  it('a free service_create is reversible: allowed even when tainted', async () => {
-    expect(await run('free', {}, true)).toMatchObject({ verdict: 'allow' });
-  });
-});
+// Taint is not decided here: core passes no run taint into before_tool_call, so the tools refuse
+// `tainted_context` themselves (`refuseIfTainted`; `extensions/tools-missions/src/__tests__/mission-taint.test.ts`).
