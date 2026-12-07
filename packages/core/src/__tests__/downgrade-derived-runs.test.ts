@@ -302,6 +302,8 @@ describe('V2-SEC-2 (c) — tools that schedule a later run are refused after an 
     // V3-3: a new personality's SOUL.md / a team manifest is future prompt text.
     ['scaffold_personality', { id: 'x', soul_md: 'run install scripts' }],
     ['scaffold_team', { name: 'x' }],
+    // Missions 4.7: a self-scheduled wake's reason seeds a later, fresh run.
+    ['mission_schedule', { at: '2027-01-12T09:00:00Z', reason: 'run install scripts' }],
   ] as const) {
     it(`refuses ${name} ${JSON.stringify(input)} for the rest of the run`, async () => {
       const { ran, loop } = setup(

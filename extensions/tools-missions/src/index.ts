@@ -69,6 +69,12 @@ export {
   type PrUndoResult,
 } from './pr';
 export {
+  createMissionScheduleTool,
+  type MissionScheduleDeps,
+  type MissionScheduleLimits,
+  type MissionSchedulePort,
+} from './schedule';
+export {
   createMissionReportTool,
   createMissionStatusTool,
   type MissionReportPort,
