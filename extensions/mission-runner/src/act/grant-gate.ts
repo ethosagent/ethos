@@ -10,6 +10,7 @@ import type {
 import { IRREVERSIBLE_CLASSES } from '../charter';
 import type { MissionAudit } from '../tell/audit';
 import { appendToolBlocked } from './blocked-audit';
+import { normalizeComposePath } from './compose-path';
 import { normalizeGitRemotePath } from './git-remote';
 import type { MissionActGuard } from './guard';
 
@@ -92,6 +93,7 @@ const isDots = (s: string): boolean => s === '.' || s === '..';
 const GITHUB_TARGET = new RegExp(`^github:(${SEG})/(${SEG})$`);
 const VERCEL_TARGET = new RegExp(`^deploy:vercel:(${SEG})$`);
 const SERVICE_TARGET = new RegExp(`^service:(${SEG})$`);
+const LOCAL_DEPLOY_TARGET = /^deploy:local:(\d{1,5}):([A-Za-z0-9._/-]+)$/;
 
 /** A usd amount we can compare: finite and not negative. NaN, a string or -1 is never under a cap. */
 const validUsd = (usd: unknown): usd is number =>
@@ -167,11 +169,19 @@ export function grantCovers(
         );
         return ok ? OK : no('out_of_grant');
       }
-      const local = /^deploy:local:(\d{1,5})$/.exec(action.target);
+      // `deploy:local:<port>:<compose>`: BOTH must be the granted ones. A target without the
+      // compose part (the pre-3.2b `deploy:local:<port>`) matches nothing: fail closed.
+      const local = LOCAL_DEPLOY_TARGET.exec(action.target);
       if (local) {
-        const ok = (grant.deploy ?? []).some(
-          (d) => 'local' in d && String(d.local.port) === local[1],
-        );
+        const compose = normalizeComposePath(local[2]);
+        const ok =
+          compose === local[2] &&
+          (grant.deploy ?? []).some(
+            (d) =>
+              'local' in d &&
+              String(d.local.port) === local[1] &&
+              normalizeComposePath(d.local.compose) === compose,
+          );
         return ok ? OK : no('out_of_grant');
       }
       return no('out_of_grant');

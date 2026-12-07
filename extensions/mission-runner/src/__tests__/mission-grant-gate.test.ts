@@ -62,8 +62,12 @@ describe('grantCovers: GitHub targets', () => {
     };
     expect(grantCovers(g, 3, { class: 'deploy', target: 'deploy:vercel:habit-web' }).ok).toBe(true);
     expect(grantCovers(g, 3, { class: 'deploy', target: 'deploy:vercel:other' }).ok).toBe(false);
-    expect(grantCovers(g, 3, { class: 'deploy', target: 'deploy:local:3000' }).ok).toBe(true);
-    expect(grantCovers(g, 3, { class: 'deploy', target: 'deploy:local:3001' }).ok).toBe(false);
+    // Task 3.2b: a local target is `deploy:local:<port>:<compose>`; the port alone covers nothing.
+    expect(grantCovers(g, 3, { class: 'deploy', target: 'deploy:local:3000:c.yml' }).ok).toBe(true);
+    expect(grantCovers(g, 3, { class: 'deploy', target: 'deploy:local:3001:c.yml' }).ok).toBe(
+      false,
+    );
+    expect(grantCovers(g, 3, { class: 'deploy', target: 'deploy:local:3000' }).ok).toBe(false);
   });
 });
 
