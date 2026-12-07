@@ -84,55 +84,82 @@ export interface DockerHostExecDeps {
   timeoutMs?: number;
 }
 
-export function createDockerHostExec(d: DockerHostExecDeps): DockerHostExec {
-  return (argv, opts: DockerExecOptions) =>
-    new Promise<DockerExecResult>((resolve) => {
-      const done = (r: DockerExecResult) => resolve(r);
-      const first = argv[0];
-      if (first === undefined || !HOST_SUBCOMMANDS.has(first)) {
-        return done({ code: 126, stdout: '', stderr: 'argv_refused' });
-      }
-      let child: ChildLike;
-      try {
-        // `opts.env` is ignored on purpose: the host env is exactly the two keys below.
-        child = d.spawn(d.bin, [...argv], {
-          env: { PATH: d.path, DOCKER_CONFIG: d.configDir },
-          cwd: d.configDir,
-          shell: false,
-          stdio: ['pipe', 'pipe', 'pipe'],
-        });
-      } catch (err) {
-        return done({
-          code: 127,
-          stdout: '',
-          stderr: err instanceof Error ? err.message : 'spawn_failed',
-        });
-      }
-      let stdout = '';
-      let stderr = '';
-      let settled = false;
-      const finish = (r: DockerExecResult) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        done(r);
-      };
-      const timer = setTimeout(() => {
-        finish({ code: 124, stdout, stderr: 'docker_timeout' });
-        child.kill('SIGKILL');
-      }, d.timeoutMs ?? HOST_TIMEOUT_MS);
-      child.stdout?.on('data', (b) => {
-        stdout += b.toString();
+/**
+ * The one host spawn of this layer (docker and git): no shell, piped stdio, exactly the given env,
+ * a SIGKILL after `timeoutMs` answering `124` with `timeoutStderr`. Never throws; a spawn failure
+ * answers `127`.
+ */
+export function runHostProcess(d: {
+  spawn: DockerSpawn;
+  bin: string;
+  argv: readonly string[];
+  env: Record<string, string>;
+  cwd: string;
+  stdin?: string;
+  timeoutMs?: number;
+  timeoutStderr: string;
+}): Promise<DockerExecResult> {
+  return new Promise((resolve) => {
+    let child: ChildLike;
+    try {
+      child = d.spawn(d.bin, [...d.argv], {
+        env: d.env,
+        cwd: d.cwd,
+        shell: false,
+        stdio: ['pipe', 'pipe', 'pipe'],
       });
-      child.stderr?.on('data', (b) => {
-        stderr += b.toString();
+    } catch (err) {
+      return resolve({
+        code: 127,
+        stdout: '',
+        stderr: err instanceof Error ? err.message : 'spawn_failed',
       });
-      child.on('error', (err) => finish({ code: 127, stdout, stderr: err.message }));
-      child.on('close', (code) => finish({ code: code ?? 1, stdout, stderr }));
-      child.stdin?.on('error', () => undefined);
-      if (opts.stdin !== undefined) child.stdin?.write(opts.stdin);
-      child.stdin?.end();
+    }
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (r: DockerExecResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    const timer = setTimeout(() => {
+      finish({ code: 124, stdout, stderr: d.timeoutStderr });
+      child.kill('SIGKILL');
+    }, d.timeoutMs ?? HOST_TIMEOUT_MS);
+    child.stdout?.on('data', (b) => {
+      stdout += b.toString();
     });
+    child.stderr?.on('data', (b) => {
+      stderr += b.toString();
+    });
+    child.on('error', (err) => finish({ code: 127, stdout, stderr: err.message }));
+    child.on('close', (code) => finish({ code: code ?? 1, stdout, stderr }));
+    child.stdin?.on('error', () => undefined);
+    if (d.stdin !== undefined) child.stdin?.write(d.stdin);
+    child.stdin?.end();
+  });
+}
+
+export function createDockerHostExec(d: DockerHostExecDeps): DockerHostExec {
+  return async (argv, opts: DockerExecOptions) => {
+    const first = argv[0];
+    if (first === undefined || !HOST_SUBCOMMANDS.has(first)) {
+      return { code: 126, stdout: '', stderr: 'argv_refused' };
+    }
+    return runHostProcess({
+      spawn: d.spawn,
+      bin: d.bin,
+      argv,
+      // `opts.env` is ignored on purpose: the host env is exactly the two keys below.
+      env: { PATH: d.path, DOCKER_CONFIG: d.configDir },
+      cwd: d.configDir,
+      stdin: opts.stdin,
+      timeoutMs: d.timeoutMs,
+      timeoutStderr: 'docker_timeout',
+    });
+  };
 }
 
 type BoxManager = NonNullable<Awaited<ReturnType<MissionBoxes['managerFor']>>>;

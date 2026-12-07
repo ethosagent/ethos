@@ -7,7 +7,7 @@ import {
   normalizeGitRemotePath,
 } from '@ethosagent/tools-missions';
 import type { MissionBoxes } from './mission-act-wiring';
-import { type DockerSpawn, inBox, MISSION_REPO_DIR } from './mission-docker-host';
+import { type DockerSpawn, inBox, MISSION_REPO_DIR, runHostProcess } from './mission-docker-host';
 
 /**
  * Host-side git for the mission repo (docs: mission-guarantees.md, G-MSN-GITHOST and G-MSN-GITREPO).
@@ -29,7 +29,6 @@ import { type DockerSpawn, inBox, MISSION_REPO_DIR } from './mission-docker-host
  * the hook must containerize it. The undo's `update-ref` rewind does not fire the hook.
  */
 
-const HOST_TIMEOUT_MS = 120_000;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MISSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const PROTECTED = new Set(['main', 'master', 'HEAD']);
@@ -166,51 +165,20 @@ function stagingAllowed(a: readonly string[], missionDir: string, remote: string
 export function createHostGitExec(d: HostGitDeps): HostGit {
   const spawn: HostSpawn = d.spawn ?? ((cmd, args, o) => nodeSpawn(cmd, args, o) as never);
   const run = (argv: readonly string[], gitDir: string): Promise<GitExecResult> =>
-    new Promise((resolve) => {
-      let child: ReturnType<HostSpawn>;
-      try {
-        child = spawn(d.bin, [...argv], {
-          env: {
-            PATH: d.path,
-            HOME: d.home,
-            GIT_CONFIG_NOSYSTEM: '1',
-            GIT_CONFIG_GLOBAL: '/dev/null',
-            GIT_TERMINAL_PROMPT: '0',
-          },
-          cwd: dirname(gitDir),
-          shell: false,
-          stdio: ['pipe', 'pipe', 'pipe'],
-        });
-      } catch (err) {
-        return resolve({
-          code: 127,
-          stdout: '',
-          stderr: err instanceof Error ? err.message : 'spawn_failed',
-        });
-      }
-      let stdout = '';
-      let stderr = '';
-      let settled = false;
-      const finish = (r: GitExecResult) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(r);
-      };
-      const timer = setTimeout(() => {
-        finish({ code: 124, stdout, stderr: 'git_timeout' });
-        child.kill('SIGKILL');
-      }, d.timeoutMs ?? HOST_TIMEOUT_MS);
-      child.stdout?.on('data', (b) => {
-        stdout += b.toString();
-      });
-      child.stderr?.on('data', (b) => {
-        stderr += b.toString();
-      });
-      child.on('error', (err) => finish({ code: 127, stdout, stderr: err.message }));
-      child.on('close', (code) => finish({ code: code ?? 1, stdout, stderr }));
-      child.stdin?.on('error', () => undefined);
-      child.stdin?.end();
+    runHostProcess({
+      spawn,
+      bin: d.bin,
+      argv,
+      env: {
+        PATH: d.path,
+        HOME: d.home,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_TERMINAL_PROMPT: '0',
+      },
+      cwd: dirname(gitDir),
+      timeoutMs: d.timeoutMs,
+      timeoutStderr: 'git_timeout',
     });
 
   return async (missionId, argv) => {

@@ -13,8 +13,8 @@ import {
   FileSecretsResolver,
   type ProviderCredentialStatus,
 } from '@ethosagent/wiring';
-import { topLevelCredential } from '../lib/credential-status';
 import { errorLogExists, errorLogPath, readRecentErrors } from '../error-log';
+import { topLevelCredential } from '../lib/credential-status';
 import { buildVersionInfo } from '../version-info';
 import { getSecretsResolver, getStorage } from '../wiring';
 
