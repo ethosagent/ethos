@@ -550,7 +550,11 @@ export async function buildInfrastructure(
   const hooks = new DefaultHookRegistry();
   // Missions Act (Task 2.5c): its grant gate must be the FIRST `before_tool_call` handler, so it is
   // registered here, before anything else can register one (`mission-act-binding.ts`).
-  const missionAct = createMissionActBinding({ sandbox: sandboxRuntime, hooks });
+  const missionAct = createMissionActBinding({
+    sandbox: sandboxRuntime,
+    hooks,
+    hostGit: { stateDir: dataDir },
+  });
 
   // -------------------------------------------------------------------------
   // Session compose — session store + kvStore share the same DB path

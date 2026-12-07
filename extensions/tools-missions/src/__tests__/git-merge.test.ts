@@ -147,7 +147,8 @@ describe('git_merge', () => {
       expect(r).toMatchObject({ ok: false, error: expect.stringContaining('ci_not_green') });
       expect(s.rows.size).toBe(0);
     }
-    expect(asked[0]).toEqual({ remote: bare, sha: feat });
+    // The port is asked for the real mission id, so the host reads the note for that mission.
+    expect(asked[0]).toEqual({ missionId: 'm1', remote: bare, sha: feat });
     // No `ciOf` bound (production today): refused too.
     const unbound = setup(2, 'verified', { ciOf: undefined });
     expect(await go(unbound.tool, { remote: bare, branch: 'feat/login' })).toMatchObject({
@@ -214,7 +215,26 @@ describe('git_merge', () => {
     await go(s.tool, { remote: bare, branch: 'feat/login' });
     const recipe = [...s.rows.values()][0]?.input.undoRecipe;
     const undo = createGitMergeUndoPort(realExec);
-    expect(await undo(recipe, { missionId: 'm1' })).toMatchObject({ ok: true });
+    const seen: string[][] = [];
+    const spy: GitExec = (args, opts) => {
+      seen.push([...args]);
+      return realExec(args, opts);
+    };
+    expect(
+      await createGitMergeUndoPort(spy)(recipe, { missionId: 'm1', id: 'act9' }),
+    ).toMatchObject({ ok: true });
+    // The rewind leaves a reflog line naming the action (the bare repo keeps no reflog by default).
+    expect(seen[0]).toEqual([
+      '--git-dir',
+      bare,
+      'update-ref',
+      '--create-reflog',
+      '-m',
+      'ethos undo act9',
+      'refs/heads/main',
+      base,
+      feat,
+    ]);
     expect(await head('main')).toBe(base);
     // Already moved off `to`: a second undo is refused rather than clobbering.
     expect(await undo(recipe, { missionId: 'm1' })).toMatchObject({ ok: false });

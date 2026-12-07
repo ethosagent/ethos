@@ -137,11 +137,21 @@ export function createDockerHostExec(d: DockerHostExecDeps): DockerHostExec {
 
 type BoxManager = NonNullable<Awaited<ReturnType<MissionBoxes['managerFor']>>>;
 
+/** The mission repo inside the box: the seed clone's default dir (`seedGoalWorkspace`, `createMissionGitExec`, deploy). */
+export const MISSION_REPO_DIR = `${SANDBOX_WORKSPACE_ROOT}/repo`;
+
 /** `docker <argv>` (or any argv) in the box of `missionId` under `key`; failures answer a code, never throw. */
-async function inBox(
+export async function inBox(
   boxes: Pick<MissionBoxes, 'managerFor'>,
   argv: readonly string[],
-  o: { missionId: string; key: string; cwd?: string; env?: Readonly<Record<string, string>> },
+  o: {
+    missionId: string;
+    key: string;
+    cwd?: string;
+    env?: Readonly<Record<string, string>>;
+    stdin?: string;
+    timeoutMs?: number;
+  },
 ): Promise<DockerExecResult> {
   let manager: BoxManager | null;
   try {
@@ -160,7 +170,8 @@ async function inBox(
       {
         env: { ...(o.env ?? {}) },
         ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
-        timeoutMs: BOX_TIMEOUT_MS,
+        ...(o.stdin !== undefined ? { stdin: o.stdin } : {}),
+        timeoutMs: o.timeoutMs ?? BOX_TIMEOUT_MS,
       },
       {},
     );
@@ -273,7 +284,7 @@ export function bindLocalDeployPorts(d: LocalDeployBindDeps): DeployHostPorts | 
       if (w.goalId === undefined) return null;
       const key = `goal:${w.goalId}`;
       missionOfKey.set(key, w.missionId);
-      return { root: `${SANDBOX_WORKSPACE_ROOT}/repo`, key };
+      return { root: MISSION_REPO_DIR, key };
     },
     readFile: async (path, w) => {
       const r = await boxRun(w, ['cat', '--', path]);

@@ -1,0 +1,257 @@
+import { spawn as nodeSpawn } from 'node:child_process';
+import { dirname } from 'node:path';
+import {
+  type GitExec,
+  type GitExecResult,
+  isPlainBranchName,
+  normalizeGitRemotePath,
+} from '@ethosagent/tools-missions';
+import type { MissionBoxes } from './mission-act-wiring';
+import { type DockerSpawn, inBox, MISSION_REPO_DIR } from './mission-docker-host';
+
+/**
+ * Host-side git for the mission repo (docs: mission-guarantees.md, G-MSN-GITHOST and G-MSN-GITREPO).
+ * The sandbox box has no path to the mission's repo: every `where: 'remote'` git call of the mission
+ * tools runs HERE, on the host, through `createHostGitExec`, and only against the mission's granted
+ * remote (`grant.git.remote`) or its own staging repo (`<state>/missions/<id>/push-staging.git`).
+ * Guarantees and their enforcers (mission-host-git.test.ts, mission-git-host-e2e.test.ts):
+ * - "The host git env is exactly PATH, HOME, GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL and
+ *   GIT_TERMINAL_PROMPT": `HOST_ENV`, "spawns the resolved git ...". No shell, argv unchanged.
+ * - "Only the allow-listed subcommands run, on the granted remote or the staging repo": `allowed`,
+ *   `remoteAllowed`, `stagingAllowed`; "refuses everything else without spawning". No `config`,
+ *   `gc`, `hook`, `-c core.*`, `notes add`; the only `-c` is `transfer.fsckObjects=true` on a fetch.
+ * - "`where: 'remote'` never reaches the box": `createMissionGitExec`, "sends where:remote to the host".
+ * - "The push is create-only": `--force-with-lease=refs/heads/<b>:` (the empty expected value means
+ *   "the ref must not exist"); `stagingAllowed` accepts no other push form.
+ * Limitations: the remote's own `post-receive` hook runs on the host with this env when a push lands
+ * (it is the CI runner of `refs/notes/ci`, G-MSN-CI): it executes whatever the repo's owner put there
+ * and, because the agent's commits are what it builds, agent-influenced code; the rig that installs
+ * the hook must containerize it. The undo's `update-ref` rewind does not fire the hook.
+ */
+
+const HOST_TIMEOUT_MS = 120_000;
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const MISSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const PROTECTED = new Set(['main', 'master', 'HEAD']);
+
+export type HostSpawn = DockerSpawn;
+/** `git <argv>` on the host for one mission; never throws. `argv` starts with `--git-dir <dir>`. */
+export type HostGit = (missionId: string, argv: readonly string[]) => Promise<GitExecResult>;
+
+export interface HostGitDeps {
+  spawn?: HostSpawn;
+  /** Absolute path of the git binary, resolved at compose time from `path`. */
+  bin: string;
+  /** The fixed `PATH` of the git process. */
+  path: string;
+  /** `HOME` of the git process: an ethos-owned directory with no git config in it. */
+  home: string;
+  /** The mission's granted remote (`charter.grant.git.remote`), or `undefined`. */
+  remoteOf(missionId: string): Promise<string | undefined>;
+  /** The mission's staging repo path. */
+  stagingDirOf(missionId: string): string;
+  timeoutMs?: number;
+}
+
+const refuse = (stderr: string): GitExecResult => ({ code: 126, stdout: '', stderr });
+
+const branchOf = (ref: string, prefix: string): string | null => {
+  if (!ref.startsWith(prefix)) return null;
+  const name = ref.slice(prefix.length);
+  return isPlainBranchName(name) ? name : null;
+};
+const isSha = (s: string | undefined): s is string => s !== undefined && SHA.test(s);
+const underMissionDir = (file: string | undefined, missionDir: string): boolean =>
+  file?.startsWith(`${missionDir}/`) === true &&
+  file.endsWith('.bundle') &&
+  !file.split('/').includes('..') &&
+  !/[\s\0]/.test(file);
+
+/** The subcommands that run on the granted remote itself (read, ref moves by compare-and-swap, notes read, seed bundle). */
+function remoteAllowed(a: readonly string[], missionDir: string): boolean {
+  const [cmd, ...r] = a;
+  switch (cmd) {
+    case 'rev-parse': {
+      const rev = r[1]?.replace(/\^\{commit\}$/, '');
+      return (
+        r.length === 2 &&
+        r[0] === '--verify' &&
+        rev !== undefined &&
+        (rev === 'HEAD' || branchOf(rev, 'refs/heads/') !== null)
+      );
+    }
+    case 'symbolic-ref':
+      return r.length === 2 && r[0] === '--short' && r[1] === 'HEAD';
+    case 'merge-base':
+      return r.length === 3 && r[0] === '--is-ancestor' && isSha(r[1]) && isSha(r[2]);
+    case 'for-each-ref': {
+      const fmt = r.length === 2 ? r[0] : undefined;
+      const pat = r[r.length - 1];
+      return (
+        (r.length === 1 || (fmt !== undefined && /^--format=[%()A-Za-z0-9:_ /-]*$/.test(fmt))) &&
+        r.length <= 2 &&
+        pat !== undefined &&
+        (pat === 'refs/heads/' || branchOf(pat, 'refs/heads/') !== null)
+      );
+    }
+    case 'notes':
+      return r.length === 3 && r[0] === '--ref=ci' && r[1] === 'show' && isSha(r[2]);
+    case 'bundle':
+      return (
+        r.length === 3 &&
+        r[0] === 'create' &&
+        underMissionDir(r[1], missionDir) &&
+        branchOf(r[2] ?? '', 'refs/heads/') !== null
+      );
+    case 'update-ref': {
+      const w = [...r];
+      if (w[0] === '--create-reflog') w.shift();
+      if (w[0] === '-m') {
+        if (!/^[A-Za-z0-9 _.:-]{1,200}$/.test(w[1] ?? '')) return false;
+        w.splice(0, 2);
+      }
+      if (w[0] === '-d') {
+        return w.length === 3 && branchOf(w[1] ?? '', 'refs/heads/') !== null && isSha(w[2]);
+      }
+      return (
+        w.length === 3 && branchOf(w[0] ?? '', 'refs/heads/') !== null && isSha(w[1]) && isSha(w[2])
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+/** The subcommands that run on the staging repo: init, a bundle fetch with fsck, a tip read, the create-only push. */
+function stagingAllowed(a: readonly string[], missionDir: string, remote: string | null): boolean {
+  if (a[0] === 'init') return a.length === 2 && a[1] === '--bare';
+  if (a[0] === '-c') {
+    if (a.length !== 5 || a[1] !== 'transfer.fsckObjects=true' || a[2] !== 'fetch') return false;
+    const spec = /^\+refs\/heads\/(.+):refs\/incoming\/(.+)$/.exec(a[4] ?? '');
+    return (
+      underMissionDir(a[3], missionDir) &&
+      spec !== null &&
+      isPlainBranchName(spec[1]) &&
+      spec[1] === spec[2]
+    );
+  }
+  if (a[0] === 'rev-parse') {
+    const rev = a[2]?.replace(/\^\{commit\}$/, '');
+    return (
+      a.length === 3 &&
+      a[1] === '--verify' &&
+      rev !== undefined &&
+      branchOf(rev, 'refs/incoming/') !== null
+    );
+  }
+  if (a[0] === 'push') {
+    const lease = /^--force-with-lease=refs\/heads\/(.+):$/.exec(a[1] ?? '');
+    const spec = /^([0-9a-f]+):refs\/heads\/(.+)$/.exec(a[3] ?? '');
+    const branch = lease?.[1];
+    return (
+      a.length === 4 &&
+      remote !== null &&
+      a[2] === remote &&
+      branch !== undefined &&
+      isPlainBranchName(branch) &&
+      !PROTECTED.has(branch) &&
+      spec !== null &&
+      isSha(spec[1]) &&
+      spec[2] === branch
+    );
+  }
+  return false;
+}
+
+export function createHostGitExec(d: HostGitDeps): HostGit {
+  const spawn: HostSpawn = d.spawn ?? ((cmd, args, o) => nodeSpawn(cmd, args, o) as never);
+  const run = (argv: readonly string[], gitDir: string): Promise<GitExecResult> =>
+    new Promise((resolve) => {
+      let child: ReturnType<HostSpawn>;
+      try {
+        child = spawn(d.bin, [...argv], {
+          env: {
+            PATH: d.path,
+            HOME: d.home,
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_CONFIG_GLOBAL: '/dev/null',
+            GIT_TERMINAL_PROMPT: '0',
+          },
+          cwd: dirname(gitDir),
+          shell: false,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+      } catch (err) {
+        return resolve({
+          code: 127,
+          stdout: '',
+          stderr: err instanceof Error ? err.message : 'spawn_failed',
+        });
+      }
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const finish = (r: GitExecResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(r);
+      };
+      const timer = setTimeout(() => {
+        finish({ code: 124, stdout, stderr: 'git_timeout' });
+        child.kill('SIGKILL');
+      }, d.timeoutMs ?? HOST_TIMEOUT_MS);
+      child.stdout?.on('data', (b) => {
+        stdout += b.toString();
+      });
+      child.stderr?.on('data', (b) => {
+        stderr += b.toString();
+      });
+      child.on('error', (err) => finish({ code: 127, stdout, stderr: err.message }));
+      child.on('close', (code) => finish({ code: code ?? 1, stdout, stderr }));
+      child.stdin?.on('error', () => undefined);
+      child.stdin?.end();
+    });
+
+  return async (missionId, argv) => {
+    if (missionId === '' || !MISSION_ID.test(missionId)) return refuse('mission_unknown');
+    const [flag, gitDir, ...rest] = argv;
+    if (flag !== '--git-dir' || gitDir === undefined) return refuse('argv_refused');
+    const staging = d.stagingDirOf(missionId);
+    const missionDir = dirname(staging);
+    const granted = await d.remoteOf(missionId);
+    const remote = granted === undefined ? null : normalizeGitRemotePath(granted);
+    if (gitDir === staging) {
+      return stagingAllowed(rest, missionDir, remote) ? run(argv, gitDir) : refuse('argv_refused');
+    }
+    if (remote === null) return refuse('no_granted_remote');
+    if (gitDir !== remote) return refuse('git_dir_refused');
+    return remoteAllowed(rest, missionDir) ? run(argv, gitDir) : refuse('argv_refused');
+  };
+}
+
+const GIT_TIMEOUT_MS = 120_000;
+
+/**
+ * The mission tools' `GitExec`: `remote` goes to the host (`HostGit`, the allow-list above), never
+ * the box; `worktree` runs in the box of the calling session (its own `workspaceKey`; the host cwd
+ * is never sent) in `MISSION_REPO_DIR`, with no credential in the environment. An empty mission id
+ * or a mission with no box answers a failure, not a host run. Never throws.
+ */
+export function createMissionGitExec(d: {
+  host: HostGit;
+  boxes: Pick<MissionBoxes, 'managerFor'>;
+}): GitExec {
+  return async (args, opts) => {
+    if (opts.missionId === '') return refuse('mission_unknown');
+    if (opts.where === 'remote') return d.host(opts.missionId, args);
+    if (opts.workspaceKey === undefined) return refuse('workspace_unknown');
+    return inBox(d.boxes, ['git', ...args], {
+      missionId: opts.missionId,
+      key: opts.workspaceKey,
+      cwd: MISSION_REPO_DIR,
+      env: { GIT_TERMINAL_PROMPT: '0' },
+      timeoutMs: GIT_TIMEOUT_MS,
+    });
+  };
+}

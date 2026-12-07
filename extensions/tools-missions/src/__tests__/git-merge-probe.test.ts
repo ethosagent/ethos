@@ -94,18 +94,31 @@ describe('local CI answer from refs/notes/ci', () => {
     git(bare, '--git-dir', bare, 'notes', '--ref=ci', 'add', '-f', '-m', text, feat);
 
   it('reads green, red and pending; anything else, or no note, is none', async () => {
-    expect(await ciOf({ remote: bare, sha: feat })).toBe('none');
+    expect(await ciOf({ missionId: 'm1', remote: bare, sha: feat })).toBe('none');
     for (const state of ['green', 'red', 'pending'] as const) {
       await note(`${state}\n`);
-      expect(await ciOf({ remote: bare, sha: feat })).toBe(state);
+      expect(await ciOf({ missionId: 'm1', remote: bare, sha: feat })).toBe(state);
     }
     await note('GREEN please');
-    expect(await ciOf({ remote: bare, sha: feat })).toBe('none');
+    expect(await ciOf({ missionId: 'm1', remote: bare, sha: feat })).toBe('none');
   });
 
   it('a note on another commit does not count, and a non-path remote is none', async () => {
     await note('green');
-    expect(await ciOf({ remote: bare, sha: base })).toBe('none');
-    expect(await ciOf({ remote: 'https://x/y.git', sha: feat })).toBe('none');
+    expect(await ciOf({ missionId: 'm1', remote: bare, sha: base })).toBe('none');
+    expect(await ciOf({ missionId: 'm1', remote: 'https://x/y.git', sha: feat })).toBe('none');
+  });
+
+  it('reads the note on the host for the REAL mission id (never the empty id that always refused)', async () => {
+    const seen: Array<{ missionId: string; where: string }> = [];
+    const spy: GitExec = async (args, opts) => {
+      seen.push({ missionId: opts.missionId, where: opts.where });
+      return exec(args, opts);
+    };
+    await note('green');
+    expect(await createGitNotesCi(spy)({ missionId: 'm7', remote: bare, sha: feat })).toBe('green');
+    expect(seen).toEqual([{ missionId: 'm7', where: 'remote' }]);
+    expect(await createGitNotesCi(spy)({ missionId: '', remote: bare, sha: feat })).toBe('none');
+    expect(seen).toHaveLength(1);
   });
 });

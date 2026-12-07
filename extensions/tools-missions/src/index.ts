@@ -50,6 +50,7 @@ export {
 export {
   createGitPushTool,
   createGitPushUndoPort,
+  type GitBundleOf,
   type GitExec,
   type GitExecOptions,
   type GitExecResult,
@@ -58,9 +59,11 @@ export {
   type GitPushRecipe,
   type GitPushRecordInput,
   type GitUndoResult,
+  isPlainBranchName,
   type MissionCallRef,
 } from './git';
 export { createGitMergeProbe, createGitNotesCi } from './git-merge-probe';
+export { normalizeGitRemotePath } from './git-remote';
 export {
   createGitMergeTool,
   createGitMergeUndoPort,

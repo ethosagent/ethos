@@ -72,9 +72,9 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  *   unmerged PR at reconcile settles `failed`.
  * Limitation: `git_merge` moves the ref with `update-ref`, which does not run the bare repo's
  *   post-receive hook, so the CI script does not run for a merge made this way.
- * Limitation: `git_merge` has no CI result to read yet. The `ciOf` port has no production binding,
- *   so the git path refuses `ci_not_green` until the post-receive hook writes a per-sha result that
- *   `ciOf` reads.
+ * CI: wiring binds `ciOf` to `createGitNotesCi` (the `refs/notes/ci` note the repo's post-receive
+ *   hook writes), read on the host for the mission's own id; no note is `none` and refuses
+ *   `ci_not_green`. Every git call here is `where: 'remote'`, which runs on the host only.
  * Limitation: `pr_merge` needs a GitHub credential; production binds none (plan H1), so it answers
  *   `no_github_credential`. Neither tool is registered for a mission goal yet: the verified-goal and
  *   level ports have no production binding.
@@ -144,7 +144,9 @@ export interface PrMergeDeps extends MergeGateDeps {
 export interface GitMergeDeps extends MergeGateDeps {
   exec: GitExec;
   /** CI for one commit of the granted bare repo. Absent (no production binding yet): `git_merge` refuses `ci_not_green`. */
-  ciOf?: ((commit: { remote: string; sha: string }) => Promise<CiState>) | undefined;
+  ciOf?:
+    | ((commit: { missionId: string; remote: string; sha: string }) => Promise<CiState>)
+    | undefined;
 }
 
 const refusal = (error: string): ToolResult => ({ ok: false, code: 'not_available', error });
@@ -386,7 +388,7 @@ export function createGitMergeTool(deps: GitMergeDeps): Tool<GitMergeArgs> {
       if (unverified !== null) return unverified;
       let ci: CiState = 'none';
       try {
-        ci = (await deps.ciOf?.({ remote, sha: to })) ?? 'none';
+        ci = (await deps.ciOf?.({ missionId: mission.missionId, remote, sha: to })) ?? 'none';
       } catch {
         ci = 'none';
       }
@@ -473,11 +475,24 @@ export function createGitMergeUndoPort(
     ) {
       return { ok: false, error: 'invalid_recipe' };
     }
-    const out = await exec(['--git-dir', remote, 'update-ref', ref(r.branch), r.from, r.to], {
-      cwd: remote,
-      missionId,
-      where: 'remote',
-    });
+    // A compare-and-swap rewind on the host; `--create-reflog -m` leaves a line naming the action in
+    // the bare repo's reflog. It does not fire the repo's post-receive hook (no CI for the rewind).
+    const actionId = asRecord(action).id;
+    const note = `ethos undo ${typeof actionId === 'string' && /^[A-Za-z0-9_.:-]{1,100}$/.test(actionId) ? actionId : 'action'}`;
+    const out = await exec(
+      [
+        '--git-dir',
+        remote,
+        'update-ref',
+        '--create-reflog',
+        '-m',
+        note,
+        ref(r.branch),
+        r.from,
+        r.to,
+      ],
+      { cwd: remote, missionId, where: 'remote' },
+    );
     return out.code === 0
       ? { ok: true, result: { restored: r.branch, to: r.from } }
       : { ok: false, error: `branch_moved: ${out.stderr.trim().slice(0, 300)}` };

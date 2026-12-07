@@ -283,6 +283,8 @@ export interface MissionActRuntime {
   wrapGate(inner: AcpGatePolicy, missionId: string): AcpGatePolicy;
   /** The sandbox provider the mission's box runs on; `undefined` for none or the host. */
   providerOf(missionId: string): Promise<string | undefined>;
+  /** The mission's granted git remote (`charter.grant.git.remote`, `~` expanded); `undefined` for none. */
+  gitRemoteOf(missionId: string): Promise<string | undefined>;
   /** Which engine runs a mission goal: derived from its backlog item and the charter. `null`: no item resolves. */
   runnerFor(goalId: string): Promise<MissionGoalRunner | null>;
   /** The action ledger (`pr_open`, `git_push`), opened on first use. */
@@ -391,6 +393,8 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
       (await d.posture?.defaultSandboxProvider());
     return provider === undefined || provider === 'local' ? undefined : provider;
   };
+  const gitRemoteOf = async (missionId: string): Promise<string | undefined> =>
+    (await d.built().charters.load(missionId))?.grant.git?.remote;
   const noAgents: CodingAgentRegistry = { has: () => false };
   const codingAgents = d.codingAgents ?? noAgents;
   return {
@@ -417,6 +421,7 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
         missionId,
       ),
     providerOf,
+    gitRemoteOf,
     runnerFor: async (goalId) => {
       const { view, charters } = d.built();
       const item = view.findBacklogByGoalId(goalId);

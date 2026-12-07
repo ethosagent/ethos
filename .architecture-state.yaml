@@ -305,6 +305,18 @@ register_anchors:
   G-MSN-ACP:
     - { path: extensions/mission-runner/src/act/acp-gate.ts, line: 76, contains: "export function createMissionAcpGate" }
 
+  G-MSN-GITREPO:
+    - { path: extensions/tools-missions/src/git.ts, line: 228, contains: "await deps.bundleOf(" }
+    - { path: packages/wiring/src/mission-git-transfer.ts, line: 48, contains: "export function createBundleTransfer" }
+
+  G-MSN-GITHOST:
+    - { path: packages/wiring/src/mission-host-git.ts, line: 166, contains: "export function createHostGitExec" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 71, contains: "function remoteAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 126, contains: "function stagingAllowed" }
+
+  G-MSN-CI:
+    - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
+
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
 # apps/ carries a tier. 176 packages: 11 at Tier 0, 40 at Tier 1, 125 at Tier 2.
@@ -439,6 +451,8 @@ tiers:
       - packages/wiring/src/resolve-execution-posture.ts
       - packages/wiring/src/skill-passthrough.ts
       - packages/wiring/src/initiatives.ts
+      - packages/wiring/src/mission-host-git.ts
+      - packages/wiring/src/mission-git-transfer.ts
 
   # ---------------------------------------------------------------------------
   # Tier 1 — guarded surfaces. Not the kernel; they sit ON a trust boundary.

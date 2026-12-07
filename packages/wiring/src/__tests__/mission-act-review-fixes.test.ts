@@ -167,3 +167,61 @@ describe('the gate keeps a bounded session-key cache', () => {
     expect(r.lookups).toEqual(['hot']);
   });
 });
+
+describe('a native mission goal runs in a seeded /workspace/repo, or not at all', () => {
+  /** A box whose `git init` answers `initCode`; every other command (the `test -d` probe) answers 1. */
+  function box(initCode: number) {
+    const cmds: Array<{ key: string; cmd: string }> = [];
+    const manager = {
+      capabilities: { stdin: true },
+      exec: async (key: string, cmd: string) => {
+        cmds.push({ key, cmd });
+        const code = cmd.includes("'git' 'init'") ? initCode : 1;
+        return {
+          chunks: (async function* () {
+            yield { stream: 'exit', code };
+          })(),
+        };
+      },
+    };
+    return { cmds, sandbox: { managerFor: () => manager as never } };
+  }
+
+  async function runGoal(initCode: number) {
+    const b = box(initCode);
+    let nativeRan = 0;
+    let runner: GoalRunner | undefined;
+    const r = rig({
+      sandbox: b.sandbox,
+      startGoal: async (id) => {
+        await runner?.startGoal(id);
+      },
+    });
+    runner = new GoalRunner({
+      store: r.goals,
+      onGoalEnded: r.binding.onGoalEnded,
+      runAttempt: r.binding.wrapAttempt(async function* (): AsyncGenerator<AgentEvent> {
+        nativeRan++;
+        yield { type: 'done', text: 'finished', turnCount: 1 };
+      }),
+    });
+    const goal = await tickedGoal(r);
+    await runner.whenIdle();
+    return { b, goal, nativeRan, item: r.rawStore().findBacklogByGoalId(goal.id) };
+  }
+
+  it('git-inits the goal box first, then runs the turn', async () => {
+    const { b, goal, nativeRan } = await runGoal(0);
+    // The runner may retry an unverified attempt: each one probes the box first.
+    expect(nativeRan).toBeGreaterThan(0);
+    expect(b.cmds.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(b.cmds.map((c) => c.key))).toEqual(new Set([`goal:${goal.id}`]));
+    expect(b.cmds[1]?.cmd).toContain("'git' 'init' '-q' '-b' 'main' '/workspace/repo'");
+  });
+
+  it('a seed failure is mission_seed_failed: the turn never runs (fail closed)', async () => {
+    const { nativeRan, item } = await runGoal(1);
+    expect(nativeRan).toBe(0);
+    expect(item?.state).toBe('failed');
+  });
+});

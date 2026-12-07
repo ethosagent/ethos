@@ -222,7 +222,12 @@ function missionTools(
   };
   // The tool factories are typed by their own argument shapes; the registry holds `Tool<unknown>`.
   const tools: unknown[] = [
-    createGitPushTool({ ledger: runtime.act.ledger, exec: act.binding.gitExec, resolveMission }),
+    createGitPushTool({
+      ledger: runtime.act.ledger,
+      exec: act.binding.gitExec,
+      bundleOf: act.binding.bundleOf,
+      resolveMission,
+    }),
     createPrOpenTool({ ledger: runtime.act.ledger, tokens: UNBOUND_GITHUB_TOKENS, resolveMission }),
     createPrMergeTool({
       ledger: runtime.act.ledger,

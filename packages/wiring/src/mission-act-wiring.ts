@@ -11,7 +11,6 @@ import {
 import {
   DEPLOY_META,
   type DeployDeps,
-  type GitExec,
   type GitMergeDeps,
   PR_MERGE_META,
   PR_OPEN_META,
@@ -145,7 +144,8 @@ export interface MissionHostPorts {
   verificationOf?: PrMergeDeps['verificationOf'];
   /**
    * `GitMergeDeps.ciOf`: CI for a commit of the granted bare repo. Absent: the repo's `refs/notes/ci`
-   * note (`createGitNotesCi`), which the repo's post-receive hook writes.
+   * note (`createGitNotesCi`), read on the host for the mission's id, which the repo's post-receive
+   * hook writes.
    */
   ciOf?: GitMergeDeps['ciOf'];
 }
@@ -406,49 +406,3 @@ export function createSandboxExecPort(boxes: MissionBoxes): SandboxExecPort {
 
 /** Single-quotes one argv word for `sh -c`. */
 export const shellQuote = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`;
-
-const GIT_TIMEOUT_MS = 120_000;
-
-/**
- * The `GitExec` of `git_push` and its undo, bound to the sandbox exec, never the host: `git` runs
- * with argv quoted for `sh -c` and no credential in the environment. `worktree` runs in the box of
- * the calling session (its own `workspaceKey`; the host cwd is never sent, plan D8); `remote` runs
- * in the mission's box at the remote's own path. An empty mission id (an undo whose action carries
- * none) or a mission with no box answers a failure, not a host run. Pinned by
- * `mission-act-e2e.test.ts` (a real bare repo behind a fake box).
- */
-export function createSandboxGitExec(boxes: MissionBoxes): GitExec {
-  return async (args, opts) => {
-    const fail = (stderr: string) => ({ code: 126, stdout: '', stderr });
-    if (opts.missionId === '') return fail('mission_unknown');
-    const manager = await boxes.managerFor(opts.missionId);
-    if (manager === null) return fail('mission_box_unavailable');
-    const remote = opts.where === 'remote';
-    const key = remote ? `mission:${opts.missionId}` : opts.workspaceKey;
-    if (key === undefined) return fail('workspace_unknown');
-    const cmd = ['git', ...args].map(shellQuote).join(' ');
-    let stdout = '';
-    let stderr = '';
-    let code = -1;
-    try {
-      const { chunks } = await manager.exec(
-        key,
-        cmd,
-        {
-          env: { GIT_TERMINAL_PROMPT: '0' },
-          ...(remote ? { cwd: opts.cwd } : {}),
-          timeoutMs: GIT_TIMEOUT_MS,
-        },
-        {},
-      );
-      for await (const c of chunks) {
-        if (c.stream === 'stdout') stdout += c.data;
-        else if (c.stream === 'stderr') stderr += c.data;
-        else if (c.stream === 'exit') code = c.code;
-      }
-    } catch (err) {
-      return fail(err instanceof Error ? err.message : String(err));
-    }
-    return { code, stdout, stderr };
-  };
-}

@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createGitPushTool,
   createGitPushUndoPort,
+  type GitBundleOf,
   type GitExec,
   type GitLedgerPort,
   type GitPushRecordInput,
@@ -107,11 +108,23 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const branches = async () =>
   (await git(bare, 'for-each-ref', '--format=%(refname:short)')).split('\n').filter(Boolean);
 
-function toolOf(over: { exec?: GitExec; resolve?: () => unknown } = {}) {
+/** The `bundleOf` port wiring binds to the box + host staging repo; here the staging repo is fed straight from `work`. */
+function localBundle(calls: Array<Record<string, unknown>> = []): GitBundleOf {
+  return async (a) => {
+    calls.push({ ...a });
+    const staging = join(dir, 'staging.git');
+    await run('git', ['init', '--bare', '-q', staging]);
+    await git(work, 'push', '-q', '-f', staging, `refs/heads/${a.branch}:refs/heads/${a.branch}`);
+    return { ok: true, stagingDir: staging };
+  };
+}
+
+function toolOf(over: { exec?: GitExec; resolve?: () => unknown; bundleOf?: GitBundleOf } = {}) {
   const l = fakeLedger();
   const tool = createGitPushTool({
     ledger: l.ledger,
     exec: over.exec ?? realExec,
+    bundleOf: over.bundleOf ?? localBundle(),
     resolveMission: (over.resolve ?? (() => ({ missionId: 'm1', goalId: 'g1' }))) as never,
   }) as Tool;
   return { tool, ...l };
@@ -275,16 +288,91 @@ describe('git_push', () => {
     const calls: string[][] = [];
     const failing: GitExec = async (args, opts) => {
       calls.push([...args]);
-      if (args[0] === 'push') return { code: 1, stdout: '', stderr: 'rejected' };
+      if (args.includes('push')) return { code: 1, stdout: '', stderr: 'rejected' };
       return realExec(args, opts);
     };
     const { tool, rows } = toolOf({ exec: failing });
     const r = await exec(tool, { remote: bare, branch: 'feat/login' });
     expect(r).toMatchObject({ ok: false, code: 'execution_failed' });
     expect([...rows.values()][0]?.state).toBe('failed');
-    const push = calls.find((c) => c[0] === 'push');
-    expect(push).toEqual(['push', '--no-verify', bare, 'feat/login:refs/heads/feat/login']);
+    const push = calls.find((c) => c.includes('push'));
+    expect(push).toEqual([
+      '--git-dir',
+      join(dir, 'staging.git'),
+      'push',
+      '--force-with-lease=refs/heads/feat/login:',
+      bare,
+      `${sha}:refs/heads/feat/login`,
+    ]);
     expect(push).not.toContain('--force');
+    expect(push).not.toContain('--no-verify');
+  });
+
+  it('pushes create-only: the lease expects the ref to be absent, so a ref that appeared meanwhile is not overwritten', async () => {
+    const racing: GitBundleOf = async (a) => {
+      const out = await localBundle()(a);
+      // Someone else creates the branch on the remote between the check and the push.
+      await git(work, 'commit', '-q', '--allow-empty', '-m', 'other');
+      await git(work, 'push', '-q', bare, 'feat/login');
+      await git(work, 'reset', '-q', '--hard', sha);
+      return out;
+    };
+    const { tool, rows } = toolOf({ bundleOf: racing });
+    const r = await exec(tool, { remote: bare, branch: 'feat/login' });
+    expect(r).toMatchObject({ ok: false, code: 'execution_failed' });
+    expect(await git(bare, 'rev-parse', 'refs/heads/feat/login')).not.toBe(sha);
+    expect([...rows.values()][0]?.state).toBe('failed');
+  });
+
+  it('no in-box (worktree) argv names the remote path, and the bundle port is never told it', async () => {
+    const calls: Array<{ args: string[]; where: string }> = [];
+    const bundles: Array<Record<string, unknown>> = [];
+    const spy: GitExec = async (args, opts) => {
+      calls.push({ args: [...args], where: opts.where });
+      return realExec(args, opts);
+    };
+    const { tool } = toolOf({ exec: spy, bundleOf: localBundle(bundles) });
+    expect((await exec(tool, { remote: bare, branch: 'feat/login' })).ok).toBe(true);
+    const inBox = calls.filter((c) => c.where === 'worktree');
+    expect(inBox.length).toBeGreaterThan(0);
+    for (const c of inBox) expect(c.args.join(' ')).not.toContain(bare);
+    expect(JSON.stringify(bundles)).not.toContain(bare);
+    expect(bundles).toEqual([
+      { missionId: 'm1', workspaceKey: expect.any(String), branch: 'feat/login', sha },
+    ]);
+  });
+
+  it('checks the remote with a host rev-parse/for-each-ref, never ls-remote', async () => {
+    const calls: Array<{ args: string[]; where: string }> = [];
+    const spy: GitExec = async (args, opts) => {
+      calls.push({ args: [...args], where: opts.where });
+      return realExec(args, opts);
+    };
+    await exec(toolOf({ exec: spy }).tool, { remote: bare, branch: 'feat/login' });
+    expect(calls.some((c) => c.args.includes('ls-remote'))).toBe(false);
+    const check = calls.find((c) => c.args.includes('for-each-ref'));
+    expect(check?.where).toBe('remote');
+    expect(check?.args.slice(0, 2)).toEqual(['--git-dir', bare]);
+  });
+
+  it('settles failed with bundle_mismatch / bundle_too_large from the port, and never pushes', async () => {
+    for (const code of ['bundle_mismatch', 'bundle_too_large']) {
+      const calls: string[][] = [];
+      const spy: GitExec = async (args, opts) => {
+        calls.push([...args]);
+        return realExec(args, opts);
+      };
+      const { tool, rows } = toolOf({
+        exec: spy,
+        bundleOf: async () => ({ ok: false, code }),
+      });
+      const r = await exec(tool, { remote: bare, branch: 'feat/login' });
+      expect(r, code).toMatchObject({ ok: false, code: 'execution_failed' });
+      expect((r as { error: string }).error).toContain(code);
+      expect([...rows.values()][0]?.state).toBe('failed');
+      expect(calls.some((c) => c.includes('push'))).toBe(false);
+      expect(await branches()).toEqual([]);
+    }
   });
 
   it('never runs git against anything but the normalised argv (a hostile branch never reaches exec)', async () => {

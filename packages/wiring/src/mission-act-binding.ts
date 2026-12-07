@@ -1,8 +1,9 @@
+import { join } from 'node:path';
 import type { AcpMissionDeps } from '@ethosagent/execution-coding-agents';
 import type { GoalRunnerConfig, OnGoalEnded } from '@ethosagent/goal-runner';
 import { type CodingAgentRegistry, HOST_FS_TOOLS } from '@ethosagent/mission-runner';
 import type { safeFetch } from '@ethosagent/safety-network';
-import type { GitExec } from '@ethosagent/tools-missions';
+import type { GitBundleOf, GitExec } from '@ethosagent/tools-missions';
 import type { AgentEvent, Goal, GoalOrigin, HookRegistry } from '@ethosagent/types';
 import type { MissionActRuntime } from './compose-missions-act';
 import { refuseMissionFetch } from './compose-missions-network';
@@ -10,12 +11,19 @@ import type { SandboxRuntime } from './compose-sandbox';
 import { type AcpAttemptJobs, runAcpMissionAttempt } from './mission-acp-attempt';
 import {
   createSandboxExecPort,
-  createSandboxGitExec,
   goalOfSessionKey,
   isMissionOrigin,
   MISSION_GOAL_TOOLS,
   type MissionBoxes,
 } from './mission-act-wiring';
+import { FIXED_DOCKER_PATH, whichOnPath } from './mission-docker-host';
+import { createBundleTransfer, seedGoalWorkspace } from './mission-git-transfer';
+import {
+  createHostGitExec,
+  createMissionGitExec,
+  type HostGit,
+  type HostSpawn,
+} from './mission-host-git';
 import { createGoalHeadOf } from './mission-verified-sha';
 
 type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
@@ -48,6 +56,8 @@ export interface MissionActBinding {
   /** The mission box seams `composeLoopMissions` binds into the tools and the undo ports. */
   readonly boxes: MissionBoxes;
   readonly gitExec: GitExec;
+  /** `GitPushDeps.bundleOf`: a branch from the session's box to the host staging repo. */
+  readonly bundleOf: GitBundleOf;
   /** The goal's workspace HEAD (`goal:<id>`), or `null` for a non-mission goal or an unreadable box. Never throws. */
   headOf(goal: Pick<Goal, 'id'>): Promise<string | null>;
   /**
@@ -78,6 +88,12 @@ export function createMissionActBinding(deps: {
   hooks: Pick<HookRegistry, 'registerModifying'>;
   /** Test seam for the wait on a goal whose backlog link is not written yet. */
   resolveGapMs?: number;
+  /**
+   * Host-side git for the mission repo (`createHostGitExec`): `stateDir` is where each mission's
+   * staging repo lives (`<stateDir>/missions/<id>/push-staging.git`). Absent, or with no `git` on the
+   * fixed PATH, every `where: 'remote'` git call answers `host_git_unavailable` (fail closed).
+   */
+  hostGit?: { stateDir: string; bin?: string | null; spawn?: HostSpawn };
 }): MissionActBinding {
   let act: MissionActRuntime | undefined;
   deps.hooks.registerModifying('before_tool_call', async (payload) =>
@@ -109,7 +125,33 @@ export function createMissionActBinding(deps: {
     port: createSandboxExecPort(boxes),
   };
 
-  const gitExec = createSandboxGitExec(boxes);
+  const stateDir = deps.hostGit?.stateDir;
+  const stagingDirOf = (missionId: string): string =>
+    join(stateDir ?? '', 'missions', missionId, 'push-staging.git');
+  const gitRemoteOf = async (missionId: string): Promise<string | undefined> =>
+    act === undefined ? undefined : act.gitRemoteOf(missionId);
+  const gitBin =
+    deps.hostGit === undefined
+      ? null
+      : deps.hostGit.bin !== undefined
+        ? deps.hostGit.bin
+        : whichOnPath('git', FIXED_DOCKER_PATH);
+  const host: HostGit =
+    stateDir === undefined || gitBin === null
+      ? async () => ({ code: 126, stdout: '', stderr: 'host_git_unavailable' })
+      : createHostGitExec({
+          ...(deps.hostGit?.spawn ? { spawn: deps.hostGit.spawn } : {}),
+          bin: gitBin,
+          path: FIXED_DOCKER_PATH,
+          home: join(stateDir, 'mission-git-home'),
+          remoteOf: gitRemoteOf,
+          stagingDirOf,
+        });
+  const gitExec = createMissionGitExec({ host, boxes });
+  const bundleOf: GitBundleOf =
+    stateDir === undefined || gitBin === null
+      ? async () => ({ ok: false, code: 'host_git_unavailable' })
+      : createBundleTransfer({ host, boxes, stagingDirOf });
   const headOf = createGoalHeadOf(
     gitExec,
     (goalId) => act?.missionOfGoalKey(`goal:${goalId}`)?.missionId ?? null,
@@ -136,6 +178,19 @@ export function createMissionActBinding(deps: {
       return;
     }
     if (runner.kind === 'native') {
+      // A native mission goal works in /workspace/repo of its box: seed it from the host before the
+      // turn runs (a no-op for a mission with no box or a repo already there); fail closed.
+      const mission = goalId === null ? null : act.missionOfGoalKey(`goal:${goalId}`);
+      if (mission !== null) {
+        const seeded = await seedGoalWorkspace(
+          { host, boxes, remoteOf: gitRemoteOf, stagingDirOf },
+          { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
+        );
+        if (!seeded.ok) {
+          yield errorEvent(seeded.error, 'mission_seed_failed');
+          return;
+        }
+      }
       yield* native(...args);
       return;
     }
@@ -174,6 +229,7 @@ export function createMissionActBinding(deps: {
         isMissionOrigin(args[2].origin) ? attempt(native, args) : native(...args),
     boxes,
     gitExec,
+    bundleOf,
     headOf,
     httpFetchFor: (goal) => {
       if (!isMissionOrigin(goal.origin)) return null;

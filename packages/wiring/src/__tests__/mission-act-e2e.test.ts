@@ -101,7 +101,9 @@ const fakeBox = {
   capabilities: { stdin: false },
   async exec(_key: string, cmd: string, opts: { cwd?: string }) {
     const result = await new Promise<{ code: number; out: string; err: string }>((resolve) => {
-      execCb(cmd, { cwd: opts.cwd ?? repo, env: GIT_ENV, shell: '/bin/sh' }, (e, out, err) =>
+      // `/workspace/repo` is the box's repo (MISSION_REPO_DIR): here the temp work dir.
+      const cwd = opts.cwd === undefined || opts.cwd === '/workspace/repo' ? repo : opts.cwd;
+      execCb(cmd, { cwd, env: GIT_ENV, shell: '/bin/sh' }, (e, out, err) =>
         resolve({ code: e ? ((e as { code?: number }).code ?? 1) : 0, out, err }),
       );
     });
@@ -133,6 +135,7 @@ function rig(opts: { inBox?: boolean } = {}): Rig {
     sandbox: { managerFor: () => fakeBox as never },
     hooks,
     resolveGapMs: 1,
+    hostGit: { stateDir: dataDir },
   });
   // What `registerAcpJobRunners` returns for the mission deps in `buildAgentLoop`.
   binding.setCodingAgents(['claude']);

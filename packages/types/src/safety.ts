@@ -222,6 +222,9 @@ export const GUARANTEE_IDS = [
   'G-MSN-NET',
   'G-MSN-BREAKER',
   'G-MSN-ACP',
+  'G-MSN-GITREPO',
+  'G-MSN-GITHOST',
+  'G-MSN-CI',
 ] as const;
 
 /** One published guarantee's id. See {@link GUARANTEE_IDS}. */

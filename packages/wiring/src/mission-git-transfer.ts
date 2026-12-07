@@ -1,0 +1,172 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { GitBundleOf } from '@ethosagent/tools-missions';
+import type { MissionBoxes } from './mission-act-wiring';
+import { inBox, MISSION_REPO_DIR } from './mission-docker-host';
+import type { HostGit } from './mission-host-git';
+
+/**
+ * Moving git history between a mission's box and the host, as a base64 git bundle over the sandbox
+ * exec's stdin/stdout (docs: mission-guarantees.md, G-MSN-GITREPO). The box has no path to the
+ * mission repo, so this is the only way a branch gets out (`createBundleTransfer`, for `git_push`)
+ * and the only way the repo's history gets in (`seedGoalWorkspace`).
+ * Guarantees and their enforcers (mission-git-host-e2e.test.ts, mission-seed.test.ts):
+ * - "A pushed branch is exactly the recorded sha": the staged bundle tip must equal the sha the ledger
+ *   recorded, else `bundle_mismatch` ("a box that swaps the branch ... bundle_mismatch").
+ * - "A bundle is capped at 64 MB": `MAX_BUNDLE_BYTES` in the box (`bundle_too_large`) and again on the
+ *   host after decoding.
+ * - "Objects from the box are fsck'd before they reach a ref": `-c transfer.fsckObjects=true fetch`.
+ * - "A seed failure is fail-closed": `mission_seed_failed`, the workspace is not run in.
+ * Limitation: the staging repo is never garbage-collected (one per mission, under the state dir).
+ */
+
+const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
+const BOX_TIMEOUT_MS = 300_000;
+const TOO_LARGE_EXIT = 3;
+
+const BUNDLE_SCRIPT =
+  'set -e; f=$(mktemp /tmp/ethos-push.XXXXXX); trap \'rm -f "$f"\' EXIT; ' +
+  'git bundle create "$f" "refs/heads/$1" >&2; ' +
+  `[ "$(wc -c < "$f")" -le ${MAX_BUNDLE_BYTES} ] || exit ${TOO_LARGE_EXIT}; base64 < "$f"`;
+
+const CLONE_SCRIPT =
+  'set -e; f=$(mktemp /tmp/ethos-seed.XXXXXX); trap \'rm -f "$f"\' EXIT; base64 -d > "$f"; ' +
+  'git clone -q -b main "$f" "$1"; git -C "$1" remote remove origin';
+
+interface TransferDeps {
+  host: HostGit;
+  boxes: Pick<MissionBoxes, 'managerFor'>;
+  stagingDirOf(missionId: string): string;
+}
+
+/**
+ * The `GitBundleOf` of `git_push`: bundles `refs/heads/<branch>` in the calling session's box, decodes
+ * it into a file under the mission's state dir, fetches it into the host staging repo with fsck, and
+ * answers the staging repo only when the fetched tip is `sha`. The remote is never named here.
+ */
+export function createBundleTransfer(d: TransferDeps): GitBundleOf {
+  return async ({ missionId, workspaceKey, branch, sha }) => {
+    const staging = d.stagingDirOf(missionId);
+    const file = join(dirname(staging), 'incoming', `${randomUUID()}.bundle`);
+    const fail = (code: string) => ({ ok: false, code }) as const;
+    try {
+      const boxed = await inBox(d.boxes, ['sh', '-c', BUNDLE_SCRIPT, 'sh', branch], {
+        missionId,
+        key: workspaceKey,
+        cwd: MISSION_REPO_DIR,
+        timeoutMs: BOX_TIMEOUT_MS,
+      });
+      if (boxed.code === TOO_LARGE_EXIT) return fail('bundle_too_large');
+      if (boxed.code !== 0) return fail('bundle_failed');
+      const bytes = Buffer.from(boxed.stdout, 'base64');
+      if (bytes.length === 0) return fail('bundle_failed');
+      if (bytes.length > MAX_BUNDLE_BYTES) return fail('bundle_too_large');
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(file, bytes, { mode: 0o600 });
+      const init = await d.host(missionId, ['--git-dir', staging, 'init', '--bare']);
+      if (init.code !== 0) return fail('bundle_failed');
+      const fetched = await d.host(missionId, [
+        '--git-dir',
+        staging,
+        '-c',
+        'transfer.fsckObjects=true',
+        'fetch',
+        file,
+        `+refs/heads/${branch}:refs/incoming/${branch}`,
+      ]);
+      if (fetched.code !== 0) return fail('bundle_fetch_failed');
+      const tip = await d.host(missionId, [
+        '--git-dir',
+        staging,
+        'rev-parse',
+        '--verify',
+        `refs/incoming/${branch}^{commit}`,
+      ]);
+      return tip.code === 0 && tip.stdout.trim() === sha
+        ? { ok: true, stagingDir: staging }
+        : fail('bundle_mismatch');
+    } catch {
+      return fail('bundle_failed');
+    } finally {
+      rmSync(file, { force: true });
+    }
+  };
+}
+
+export type SeedResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * Makes `/workspace/repo` in the box `workspaceKey` a git repo for a native mission goal: a clone of
+ * the remote's `main` (from a host bundle fed to the box on stdin) or `git init -b main` when the
+ * remote has no main or the mission has no granted remote. A repo that is already there is left
+ * alone; a mission with no box (the host provider) is skipped. Every failure is `mission_seed_failed`.
+ */
+export async function seedGoalWorkspace(
+  d: TransferDeps & { remoteOf(missionId: string): Promise<string | undefined> },
+  o: { missionId: string; workspaceKey: string },
+): Promise<SeedResult> {
+  const failed = (why: string): SeedResult => ({ ok: false, error: `mission_seed_failed: ${why}` });
+  const { missionId } = o;
+  let manager: Awaited<ReturnType<MissionBoxes['managerFor']>>;
+  try {
+    manager = await d.boxes.managerFor(missionId);
+  } catch {
+    return failed('box_unavailable');
+  }
+  if (manager === null) return { ok: true };
+  const box = (argv: string[], stdin?: string) =>
+    inBox(d.boxes, argv, {
+      missionId,
+      key: o.workspaceKey,
+      timeoutMs: BOX_TIMEOUT_MS,
+      ...(stdin !== undefined ? { stdin } : {}),
+    });
+  const present = await box(['test', '-d', `${MISSION_REPO_DIR}/.git`]);
+  if (present.code === 0) return { ok: true };
+
+  const remote = await d.remoteOf(missionId);
+  let mainSha = '';
+  if (remote !== undefined) {
+    const listed = await d.host(missionId, [
+      '--git-dir',
+      remote,
+      'for-each-ref',
+      '--format=%(objectname)',
+      'refs/heads/main',
+    ]);
+    if (listed.code !== 0) return failed('remote_unreadable');
+    mainSha = listed.stdout.trim();
+  }
+  if (mainSha === '') {
+    const init = await box(['git', 'init', '-q', '-b', 'main', MISSION_REPO_DIR]);
+    return init.code === 0 ? { ok: true } : failed('init_failed');
+  }
+  if (remote === undefined || manager.capabilities.stdin !== true) return failed('box_stdin');
+  const file = join(dirname(d.stagingDirOf(missionId)), `seed-${randomUUID()}.bundle`);
+  try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    const made = await d.host(missionId, [
+      '--git-dir',
+      remote,
+      'bundle',
+      'create',
+      file,
+      'refs/heads/main',
+    ]);
+    if (made.code !== 0) return failed('bundle_failed');
+    const bytes = readFileSync(file);
+    if (bytes.length > MAX_BUNDLE_BYTES) return failed('bundle_too_large');
+    const cloned = await inBox(d.boxes, ['sh', '-c', CLONE_SCRIPT, 'sh', MISSION_REPO_DIR], {
+      missionId,
+      key: o.workspaceKey,
+      stdin: bytes.toString('base64'),
+      timeoutMs: BOX_TIMEOUT_MS,
+    });
+    return cloned.code === 0 ? { ok: true } : failed('clone_failed');
+  } catch {
+    return failed('bundle_failed');
+  } finally {
+    rmSync(file, { force: true });
+  }
+}

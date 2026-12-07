@@ -1,0 +1,86 @@
+// Seeding the box workspace of a native mission goal (`goal:<id>`): /workspace/repo is cloned from a
+// HOST bundle of the remote's main, or `git init`ed when the remote is empty; never a network clone.
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { seedGoalWorkspace } from '../mission-git-transfer';
+import { type GitRig, git, gitRig } from './mission-git-rig';
+
+let rig: GitRig;
+afterEach(() => rig.dispose());
+
+const seed = (r: GitRig, over: Partial<Parameters<typeof seedGoalWorkspace>[0]> = {}) =>
+  seedGoalWorkspace(
+    {
+      host: r.host,
+      boxes: r.boxes,
+      remoteOf: async () => r.bare,
+      stagingDirOf: r.stagingDirOf,
+      ...over,
+    },
+    { missionId: 'm1', workspaceKey: 'goal:g1' },
+  );
+
+describe('seedGoalWorkspace', () => {
+  it('git-inits /workspace/repo when the remote has no main', async () => {
+    rig = gitRig();
+    expect(await seed(rig)).toEqual({ ok: true });
+    expect(existsSync(join(rig.boxRepo, '.git'))).toBe(true);
+    expect(git(rig.boxRepo, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
+    expect(git(rig.boxRepo, 'rev-list', '--all', '--count')).toBe('0');
+  });
+
+  it('clones the remote main from a host bundle, with no origin left behind', async () => {
+    rig = gitRig({ bareMain: true });
+    expect(await seed(rig)).toEqual({ ok: true });
+    expect(readFileSync(join(rig.boxRepo, 'README.md'), 'utf8')).toBe('seed');
+    expect(git(rig.boxRepo, 'rev-parse', 'HEAD')).toBe(
+      git(rig.bare, 'rev-parse', 'refs/heads/main'),
+    );
+    expect(git(rig.boxRepo, 'remote')).toBe('');
+    // The box was told no path of the remote and was given the bundle only on stdin.
+    expect(JSON.stringify(rig.boxCalls)).not.toContain(rig.bare);
+  });
+
+  it('is idempotent: an existing /workspace/repo/.git is left alone', async () => {
+    rig = gitRig({ bareMain: true });
+    await seed(rig);
+    writeFileSync(join(rig.boxRepo, 'work.txt'), 'in progress');
+    const before = rig.boxCalls.length;
+    expect(await seed(rig)).toEqual({ ok: true });
+    expect(rig.boxCalls.length).toBe(before + 1);
+    expect(readFileSync(join(rig.boxRepo, 'work.txt'), 'utf8')).toBe('in progress');
+  });
+
+  it('inits when the mission has no granted remote', async () => {
+    rig = gitRig();
+    expect(await seed(rig, { remoteOf: async () => undefined })).toEqual({ ok: true });
+    expect(existsSync(join(rig.boxRepo, '.git'))).toBe(true);
+  });
+
+  it('fails closed as mission_seed_failed when the remote cannot be read, leaving no repo', async () => {
+    rig = gitRig({ bareMain: true });
+    rmSync(rig.bare, { recursive: true, force: true });
+    const out = await seed(rig);
+    expect(out).toMatchObject({ ok: false });
+    expect((out as { error: string }).error).toContain('mission_seed_failed');
+    expect(existsSync(join(rig.boxRepo, '.git'))).toBe(false);
+  });
+
+  it('fails closed when the box cannot take stdin, and does nothing when the mission has no box', async () => {
+    rig = gitRig({ bareMain: true });
+    const noStdin = {
+      managerFor: async () =>
+        ({
+          capabilities: { stdin: false },
+          exec: async () => {
+            throw new Error('must not run');
+          },
+        }) as never,
+    };
+    const out = await seed(rig, { boxes: noStdin });
+    expect((out as { error: string }).error).toContain('mission_seed_failed');
+    expect(await seed(rig, { boxes: rig.noBox })).toEqual({ ok: true });
+    expect(existsSync(join(rig.boxRepo, '.git'))).toBe(false);
+  });
+});

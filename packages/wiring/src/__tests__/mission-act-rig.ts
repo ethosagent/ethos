@@ -54,6 +54,8 @@ export interface ActRigOptions {
   ports?: MissionHostPorts;
   /** `ComposeMissionsDeps.githubTokens`. */
   githubTokens?: GitHubTokenPort;
+  /** The sandbox lifecycle seam the binding's boxes resolve through (default: no box). */
+  sandbox?: Parameters<typeof createMissionActBinding>[0]['sandbox'];
 }
 
 export function actRig(opts: ActRigOptions = {}): ActRig {
@@ -75,9 +77,10 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
   const goals = new SQLiteGoalStore(join(dataDir, 'goals.db'));
   const lazy = createLazyInitiativeStore({ storage: new FsStorage(), dataDir });
   const binding = createMissionActBinding({
-    sandbox: { managerFor: () => null as never },
+    sandbox: opts.sandbox ?? { managerFor: () => null as never },
     hooks,
     resolveGapMs: 1,
+    hostGit: { stateDir: dataDir },
   });
   binding.setCodingAgents(['claude']);
   const posture = { backend: 'sandbox', sandboxProvider: 'e2b' } as ExecutionPosture;

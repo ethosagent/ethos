@@ -19,10 +19,14 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  * - "Recorded before it happens, settled after": `ledger.run` records the intent row, runs the push,
  *   then settles (`MissionActionLedger.run`, action-ledger.test.ts). Pinned here by "records intent
  *   first".
- * - "No shell, no force, no hooks, no secret": `exec` receives an argv array (never a string);
- *   `--force` is never passed; `--no-verify` skips the workspace's client hooks; the recipe holds a
- *   path, a branch and a sha (the ledger's `secret_in_action` guards the rest). Pinned by "settles
- *   failed ... argv with no shell" and "a hostile branch never reaches exec".
+ * - "No shell, no force, no secret": `exec` receives an argv array (never a string); the push is
+ *   `--force-with-lease=refs/heads/<b>:` (create-only: the ref must not exist), never `--force`; the
+ *   recipe holds a path, a branch and a sha (the ledger's `secret_in_action` guards the rest). Pinned
+ *   by "settles failed ... argv with no shell", "pushes create-only" and "a hostile branch never
+ *   reaches exec".
+ * - "The box never names the remote": the remote check and the push are `where: 'remote'` (host), the
+ *   branch travels as a bundle (`bundleOf`). Pinned by "no in-box (worktree) argv names the remote
+ *   path" and the real-repo e2e (wiring's mission-git-host-e2e.test.ts).
  * - "Undo only deletes what this push made": a branch that already exists on the remote is refused
  *   (`branch_exists`), and the undo deletes the ref only while it still points at the pushed sha
  *   (`git update-ref -d <ref> <sha>` is a compare-and-delete). Pinned by "undo deletes the pushed
@@ -38,24 +42,16 @@ export interface GitExecResult {
   stderr: string;
 }
 /**
- * Runs `git <args>` with `cwd`, with no shell. Wiring binds it to the mission sandbox
- * (`createSandboxGitExec`); tests bind it to a local `execFile`. Never throws for a non-zero exit:
- * it returns the code.
+ * Runs `git <args>` with no shell. Wiring binds it (`createMissionGitExec`, packages/wiring/src/
+ * mission-host-git.ts); tests bind it to a local `execFile`. Never throws for a non-zero exit: it
+ * returns the code.
  *
- * LIMITATION (2.5 review F8, no enforcer): nothing makes `grant.git.remote` reachable from the box.
- * It is a path on the HOST, and a cloud box (e2b, daytona, modal, fly, vercel) cannot see it, so a
- * `git_push` to a host bare repo fails there (the call answers the failed exec; nothing is pushed
- * and nothing escapes the grant). `SandboxSpec` (`packages/types/src/sandbox-provider.ts`) has no
- * mount field and no registered provider binds one, so mounting the remote read-write at the same
- * path (the docker case) needs a frozen-contract change and is not done. Until a grant type names a
- * remote the box can reach (a URL with a credential proxy, a future change), `git_push` is proven
- * against a real bare repo behind a fake box only (`mission-act-e2e.test.ts`).
- *
- * `where` says what `cwd` means. `worktree`: the call's own workspace, the box its other file and
- * shell tools run in (`workspaceKey`, from `deriveWorkspaceKey(ctx)`); the host `cwd` is never sent
- * (D8: it names a directory on this machine). `remote`: the granted bare repo, whose path is the
- * same in every box, run in the mission's box (`missionId`; wiring maps it to `mission:<id>`). An
- * empty `missionId` (an undo whose action carries none) must be refused by the binding.
+ * `where` says where it runs. `worktree`: the call's own workspace, the box its other file and
+ * shell tools run in (`workspaceKey`, from `deriveWorkspaceKey(ctx)`), in the box's `/workspace/repo`;
+ * the host `cwd` is never sent (D8: it names a directory on this machine). `remote`: the mission's
+ * granted bare repo, run on the HOST through an allow-listed git (`createHostGitExec`), never in the
+ * box: the box has no path to the repo (G-MSN-GITREPO), and a branch reaches it only as a bundle
+ * (`GitBundleOf`). An empty `missionId` (an undo whose action carries none) is refused by the binding.
  */
 export interface GitExecOptions {
   cwd: string;
@@ -97,9 +93,23 @@ export interface MissionCallRef {
   goalId?: string;
 }
 
+/**
+ * Moves one local branch from the calling session's box to the host as a git bundle and leaves it in
+ * the mission's host staging repo (`stagingDir`), after checking the bundle's tip is `sha`
+ * (`bundle_mismatch`) and its size is capped (`bundle_too_large`). Wiring binds it
+ * (`createBundleTransfer`, mission-git-transfer.ts); it never names the remote.
+ */
+export type GitBundleOf = (a: {
+  missionId: string;
+  workspaceKey: string;
+  branch: string;
+  sha: string;
+}) => Promise<{ ok: true; stagingDir: string } | { ok: false; code: string }>;
+
 export interface GitPushDeps {
   ledger: GitLedgerPort;
   exec: GitExec;
+  bundleOf: GitBundleOf;
   resolveMission(ctx: ToolContext): MissionCallRef | null | Promise<MissionCallRef | null>;
 }
 
@@ -174,7 +184,12 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
       if (head.code !== 0 || !SHA.test(sha)) {
         return inputInvalid('local_branch_missing: no such local branch', 'branch');
       }
-      const listed = await deps.exec(['ls-remote', '--heads', remote, ref(branch)], where);
+      // The remote is read on the HOST (`where: 'remote'`); no argv sent to the box names its path.
+      const onRemote = { cwd: remote, missionId: mission.missionId, where: 'remote' } as const;
+      const listed = await deps.exec(
+        ['--git-dir', remote, 'for-each-ref', '--format=%(objectname)', ref(branch)],
+        onRemote,
+      );
       if (listed.code !== 0) {
         return { ok: false, code: 'execution_failed', error: 'remote_unreadable' };
       }
@@ -207,9 +222,29 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
               detail = 'branch_exists: the branch is already on the remote';
               return { state: 'failed', result: { code: 'branch_exists' } };
             }
+            // The branch moves box -> host as a bundle the host checks against the recorded sha, then
+            // the host pushes it from its staging repo, create-only (an empty lease value: the ref
+            // must not exist). The box never names the remote.
+            const bundle = await deps.bundleOf({
+              missionId: mission.missionId,
+              workspaceKey: where.workspaceKey,
+              branch,
+              sha,
+            });
+            if (!bundle.ok) {
+              detail = bundle.code;
+              return { state: 'failed', result: { code: bundle.code } };
+            }
             const r = await deps.exec(
-              ['push', '--no-verify', remote, `${branch}:${ref(branch)}`],
-              where,
+              [
+                '--git-dir',
+                bundle.stagingDir,
+                'push',
+                `--force-with-lease=${ref(branch)}:`,
+                remote,
+                `${sha}:${ref(branch)}`,
+              ],
+              onRemote,
             );
             pushed = r.code === 0;
             detail = pushed ? '' : r.stderr.trim().slice(0, 500);

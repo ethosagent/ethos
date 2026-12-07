@@ -58,20 +58,21 @@ export function createGitMergeProbe(
  * writes after running the CI script. Exactly `green`, `red` or `pending` (after trimming); no note,
  * any other text, a git failure or a remote that is not a normal-form path is `none`, which
  * `git_merge` refuses (`ci_not_green`). Pinned by git-merge-probe.test.ts.
- * Limitation: the box mounts the bare repo read-write, so an agent that can run `git` there can
- * write a note itself; the note is the CI result only as far as the repo is trusted to be written by
- * the hook alone.
+ * The note is read on the HOST for the mission's own id (`where: 'remote'`, the host git allow-list in
+ * wiring's mission-host-git.ts); an empty mission id is `none`. The box has no path to the repo, so
+ * the agent cannot write a note itself; the note is the CI result as far as the repo's hook is.
+ * Limitation: the hook runs agent-influenced code on the host (G-MSN-CI): the rig must containerize it.
  */
 export function createGitNotesCi(
   exec: GitExec,
-): (commit: { remote: string; sha: string }) => Promise<CiState> {
-  return async ({ remote: raw, sha }) => {
+): (commit: { missionId: string; remote: string; sha: string }) => Promise<CiState> {
+  return async ({ missionId, remote: raw, sha }) => {
     const remote = normalizeGitRemotePath(raw);
-    if (remote === null || remote !== raw || !SHA.test(sha)) return 'none';
+    if (missionId === '' || remote === null || remote !== raw || !SHA.test(sha)) return 'none';
     try {
       const r = await exec(['--git-dir', remote, 'notes', '--ref=ci', 'show', sha], {
         cwd: remote,
-        missionId: '',
+        missionId,
         where: 'remote',
       });
       const text = r.stdout.trim();
