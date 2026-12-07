@@ -6,8 +6,9 @@ import type {
 } from '@ethosagent/types';
 import { charterToday, checkCharterAgainstConstitution } from '../charter';
 import type { MissionCharterService } from '../charter-service';
+import type { PostureResult } from './posture';
 
-export type PostureResult = { ok: true } | { ok: false; code: string };
+export type { PostureResult } from './posture';
 
 export type GuardResult =
   | { ok: true; mission: Mission; charter: MissionCharter }
@@ -21,9 +22,10 @@ export interface MissionActGuardDeps {
   constitution: () => Promise<Constitution>;
   defaultSandboxProvider?: () => Promise<string | undefined>;
   /**
-   * Is the mission's box what its level needs (Task 2.4's `assertMissionPosture`)? Absent means no
-   * posture check exists yet, so every mission at level 1 or above fails `posture_unchecked`
-   * (fail closed; `mission-act-guard.test.ts`).
+   * Is the mission's box what its level needs (`createMissionPosture` over `assertMissionPosture`,
+   * `act/posture.ts`)? Absent means no posture check is wired, so every mission at level 1 or above
+   * fails `posture_unchecked`; a port that throws fails `posture_unknown` (fail closed;
+   * `mission-act-guard.test.ts`).
    */
   posture?: (mission: Mission, charter: MissionCharter) => Promise<PostureResult>;
   /**
@@ -95,7 +97,12 @@ export class MissionActGuard {
     }
     if (mission.level >= 1) {
       if (d.posture === undefined) return stale('posture_unchecked');
-      const posture = await d.posture(mission, charter);
+      let posture: PostureResult;
+      try {
+        posture = await d.posture(mission, charter);
+      } catch {
+        posture = { ok: false, code: 'posture_unknown' };
+      }
       if (!posture.ok) return stale(posture.code);
     }
     return { ok: true, mission, charter };

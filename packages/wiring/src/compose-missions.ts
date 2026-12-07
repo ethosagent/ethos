@@ -1,7 +1,9 @@
 import { loadConstitution } from '@ethosagent/constitution';
 import { parseInitiativeFile } from '@ethosagent/initiative-runner';
 import {
+  type CodingAgentRegistry,
   createMissionAuditView,
+  createMissionPosture,
   createMissionStateMachine,
   createMissionStoreView,
   isOwnerActor,
@@ -12,6 +14,7 @@ import {
   type MissionGoalPort,
   type MissionIdeaPort,
   type MissionNotify,
+  type MissionPosturePorts,
   MissionReporter,
   type MissionReportTurnPort,
   MissionRunner,
@@ -20,6 +23,7 @@ import {
   parseCharter,
   type ReportLock,
   type RevalidateResult,
+  resolveMissionCodingAgent,
   type SaveCharterInput,
   type SaveCharterResult,
   type TickResult,
@@ -59,6 +63,19 @@ export interface ComposeMissionsDeps {
    */
   probes?: Partial<PreflightProbes>;
   defaultSandboxProvider?: () => Promise<string | undefined>;
+  /**
+   * What the sandbox posture needs from the machine (`assertMissionPosture`). Absent: no level 1+
+   * mission activates, resumes or ticks (`posture_unchecked`, fail closed;
+   * `compose-missions-posture.test.ts`). Its `defaultSandboxProvider` is used when
+   * `defaultSandboxProvider` above is unset.
+   */
+  posture?: MissionPosturePorts;
+  /**
+   * The registered ACP runner names (`resolveMissionCodingAgent`): a save, an activation and every
+   * tick refuse or pause a level 1+ mission whose `workspace.coding_agent` is not in it. Absent:
+   * not checked here.
+   */
+  codingAgents?: CodingAgentRegistry;
   estimateUsd?: (item: BacklogItem) => number;
   /**
    * Tell: the report turn (`createMissionReportTurn`). Absent means no reports are composed. The
@@ -288,6 +305,15 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   /** `mission:initiative` pairs already logged as `initiative_linked_elsewhere`. */
   const warnedElsewhere = new Set<string>();
 
+  /** The posture the tick and a transition both run; its default provider falls back to the charter's machine default. */
+  const posturePorts: MissionPosturePorts | undefined = deps.posture && {
+    defaultSandboxProvider: async () =>
+      (await deps.defaultSandboxProvider?.()) ?? (await deps.posture?.defaultSandboxProvider()),
+    toolsInSandbox: (personalityId, provider) =>
+      deps.posture?.toolsInSandbox(personalityId, provider) ?? Promise.resolve(null),
+  };
+  const posturePort = posturePorts && createMissionPosture(posturePorts);
+
   interface Built {
     view: MissionStoreNoUpdate;
     audit: MissionAudit;
@@ -383,6 +409,17 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         hasCrossFamilyJudge: unwired('hasCrossFamilyJudge'),
         dockerRunning: unwired('dockerRunning'),
         portFree: unwired('portFree'),
+        // The in-process answers a save asks: the registry and the posture. A probe the caller
+        // supplies wins; unset ports leave the check unchecked (a save never guesses).
+        ...(deps.codingAgents
+          ? { codingAgentRegistered: async (name: string) => deps.codingAgents?.has(name) ?? null }
+          : {}),
+        ...(deps.posture
+          ? {
+              personalityToolsInSandbox: (personalityId: string, provider: string) =>
+                deps.posture?.toolsInSandbox(personalityId, provider) ?? Promise.resolve(null),
+            }
+          : {}),
         ...deps.probes,
       };
       const service = new MissionCharterService({
@@ -430,6 +467,8 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         },
         constitution: readConstitution,
         goals,
+        ...(posturePort ? { posture: posturePort } : {}),
+        ...(deps.codingAgents ? { codingAgents: deps.codingAgents } : {}),
         think: {
           available: () => initiatives.ready(),
           briefs,
@@ -595,6 +634,37 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
 
   const busy = (message: string) => failed('missions_busy', message);
 
+  /**
+   * Throws `posture_*` or `coding_agent_unknown` when a level 1+ mission may not be (re)activated:
+   * its posture is not a sandbox (or no posture port is wired: `posture_unchecked`) or no registered
+   * runner has its coding agent. A mission with no readable charter is left to the revalidation that
+   * follows activation. Enforcer of "L1 with a local posture is refused at transition"; pinned by
+   * `compose-missions-posture.test.ts`.
+   */
+  async function assertMayAct(missionId: string): Promise<void> {
+    const b = build();
+    const row = b.view.getMission(missionId);
+    if (row === null || row.level < 1) return;
+    const charter = await b.charters.load(missionId);
+    if (charter === null) return;
+    const posture = posturePort
+      ? await posturePort(row, charter)
+      : { ok: false as const, code: 'posture_unchecked' };
+    if (!posture.ok) {
+      throw new Error(
+        `${posture.code}: mission ${missionId} at level ${row.level} acts only inside a sandbox`,
+      );
+    }
+    if (deps.codingAgents) {
+      const agent = resolveMissionCodingAgent(charter, deps.codingAgents);
+      if (!agent.ok) {
+        throw new Error(
+          `${agent.code}: the "${agent.name}" runner is not registered for mission ${missionId}`,
+        );
+      }
+    }
+  }
+
   const runtime: MissionsRuntime = {
     tick: () =>
       guarded(async (): Promise<MissionsTickReport> => {
@@ -652,6 +722,9 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         const done = await withWriteLock(async () => {
           // The ceiling is read inside the lock, so it is the one the machine's count is compared to.
           const maxActive = (await readConstitution()).missions?.maxConcurrent;
+          // Activate and resume: a level 1+ mission needs its sandbox posture and a registered
+          // coding agent BEFORE the row moves, so a refusal leaves the mission as it was.
+          if (change.state === 'active') await assertMayAct(missionId);
           const moved = build().machine.transition(
             missionId,
             change.state === 'active' && maxActive !== undefined && change.maxActive === undefined

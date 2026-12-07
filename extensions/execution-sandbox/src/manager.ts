@@ -264,7 +264,14 @@ export class SandboxLifecycleManager {
     if (cap !== undefined) {
       const spent = this.workspaceCostUsd(key);
       if (spent > cap) {
-        await this.hibernate(key, 'budget', ctx.holder);
+        if (this.lanes.count(key) === 0) {
+          await this.hibernate(key, 'budget', ctx.holder);
+        } else {
+          // An exec is in flight (a long ACP relay exec): `hibernate` drains it, and it may be
+          // waiting on THIS exec's write, so awaiting here would deadlock. Refuse now; the
+          // hibernate runs, unawaited, once the lane drains. Pinned by manager-budget-inflight.test.ts.
+          this.requestBudgetHibernate(key, ctx.holder);
+        }
         throw new SandboxBudgetError(key, cap, spent);
       }
     }
@@ -322,6 +329,19 @@ export class SandboxLifecycleManager {
    */
   hibernate(key: string, reason: string, holder?: string): Promise<boolean> {
     return this.step(key, () => this.doHibernate(key, reason, holder));
+  }
+
+  /** Keys with an unawaited budget hibernate queued, so repeated refused execs queue one. */
+  private readonly budgetHibernating = new Set<string>();
+
+  private requestBudgetHibernate(key: string, holder?: string): void {
+    if (this.budgetHibernating.has(key)) return;
+    this.budgetHibernating.add(key);
+    this.hibernate(key, 'budget', holder)
+      .catch((err: unknown) => {
+        this.opts.logger?.warn('sandbox: budget hibernate failed', { key, error: errText(err) });
+      })
+      .finally(() => this.budgetHibernating.delete(key));
   }
 
   /** Hibernate every running key this process holds, 4 at a time, within `budgetMs`. */

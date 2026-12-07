@@ -47,6 +47,8 @@ export function realSetup(
     goals: { create: async () => ({ id: 'g' }) },
     estimateUsd: () => 1,
     onError: () => {},
+    // These suites are about the store and the tick, not the sandbox posture (`mission-posture.test.ts`).
+    posture: async () => ({ ok: true }),
   });
   const row = (id = 'm1'): Mission => {
     const m = store.getMission(id);

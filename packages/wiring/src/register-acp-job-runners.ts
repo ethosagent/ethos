@@ -1,4 +1,10 @@
-import { type AcpGatePolicy, AcpJobRunner } from '@ethosagent/execution-coding-agents';
+import {
+  type AcpGatePolicy,
+  AcpJobRunner,
+  type AcpMissionDeps,
+  ethosToolsForAcpKind,
+} from '@ethosagent/execution-coding-agents';
+import { createMissionAcpGate, type MissionAcpGateDeps } from '@ethosagent/mission-runner';
 import type {
   ExecutionBackend,
   JobRunnerFactoryContext,
@@ -31,6 +37,28 @@ export interface RegisterAcpJobRunnersDeps {
   /** The shared `InteractionRouter`-backed gate — same instance every registered agent uses. */
   gate: AcpGatePolicy;
   logger: Logger;
+  /**
+   * Mission jobs (Task 2.4b): a job `resolve` maps to a mission goal runs in the mission's sandbox
+   * box and its tool calls pass the mission grant (`createMissionAcpWrap`). Absent: every job takes
+   * the docker path, as before.
+   */
+  mission?: AcpMissionDeps;
+}
+
+/**
+ * The `AcpMissionDeps.wrapGate` for a mission: the mission grant gate over the router gate, with the
+ * ACP-kind-to-Ethos-tool table `createPersonalityGate` reads (`ethosToolsForAcpKind`), so the two
+ * gates classify a call by the same table. `AcpJobRunner` puts `createPersonalityGate` OUTSIDE it, so
+ * deny rules and the toolset refuse first (`mission-acp-gate-order.test.ts`).
+ */
+export function createMissionAcpWrap(
+  deps: Omit<MissionAcpGateDeps, 'ethosToolsFor'>,
+): AcpMissionDeps['wrapGate'] {
+  const wrap = createMissionAcpGate({
+    ...deps,
+    ethosToolsFor: (req) => ethosToolsForAcpKind(req.kind),
+  });
+  return (inner) => wrap(inner);
 }
 
 /**
@@ -60,6 +88,7 @@ export async function registerAcpJobRunners(deps: RegisterAcpJobRunnersDeps): Pr
           name,
           gate: deps.gate,
           logger: deps.logger,
+          ...(deps.mission ? { mission: deps.mission } : {}),
         }),
     );
     const ctx: JobRunnerFactoryContext = { logger: deps.logger };

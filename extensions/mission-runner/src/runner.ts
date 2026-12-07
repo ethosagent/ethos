@@ -6,6 +6,11 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import { type MissionGoalPort, ShadowBridge } from './act/bridge';
+import {
+  type CodingAgentRegistry,
+  type PostureResult,
+  resolveMissionCodingAgent,
+} from './act/posture';
 import { charterToday, hostTimeZone } from './charter';
 import type { MissionCharterService } from './charter-service';
 import type { MissionStateMachine } from './state-machine';
@@ -62,6 +67,17 @@ export interface MissionRunnerDeps {
    * dedupe, so a tick repeats nothing. Absent: no intake. Pinned by `packages/wiring/src/__tests__/compose-missions.test.ts`, "Think intake".
    */
   think?: MissionThinkPorts;
+  /**
+   * The posture check (`createMissionPosture`), run for each active mission at level 1 and up. Absent
+   * means none is wired, so such a mission pauses `posture_unchecked` (fail closed).
+   */
+  posture?: (mission: Mission, charter: MissionCharter) => Promise<PostureResult>;
+  /**
+   * The registered ACP runners, read for each active mission at level 1 and up
+   * (`resolveMissionCodingAgent`). Absent: the coding agent is not checked here (a save and the
+   * preflight still check it).
+   */
+  codingAgents?: CodingAgentRegistry;
   /** The clock `stop.ends_on` is read against; default the system clock. */
   now?: () => Date;
   /** The zone `stop.ends_on` is read in when the charter names none; default the host's zone. */
@@ -337,6 +353,18 @@ export class MissionRunner {
     // The charter was validated against one file; act on it only while the row still carries that file.
     if (current.charterSha256 !== checked.charterSha256) return { outcome: 'stale' };
     if (this.#endIfPast(current, checked.charter)) return { outcome: 'ended' };
+    const refusal = await this.#actingRefusal(current, checked.charter);
+    if (refusal !== null) {
+      // Same pattern as `allowYolo` turned off: pause as the system, with the reason on the row and
+      // in the `state_changed` event; the paused mission owes the owner a report (`#planFinal`).
+      this.#deps.machine.transition(
+        mission.id,
+        { state: 'paused', pausedReason: { code: 'charter_invalid', message: refusal.message } },
+        'system',
+        { reasons: [refusal.code] },
+      );
+      return { outcome: 'paused_charter', code: refusal.code };
+    }
     await this.#think(current);
     let outcome: TickOutcome = 'idle';
     if (current.level === 0) {
@@ -345,6 +373,45 @@ export class MissionRunner {
     }
     await this.#tell(current, checked.charter);
     return { outcome };
+  }
+
+  /**
+   * What stops a level 1+ mission from acting this tick: its posture (`posture_*`) or a coding agent
+   * no registered runner has (`coding_agent_unknown`). A throwing port is `posture_unknown`.
+   * Level 0 executes nothing and is never refused here. Pinned by `mission-posture.test.ts` and
+   * `mission-coding-agent.test.ts`.
+   */
+  async #actingRefusal(
+    mission: Mission,
+    charter: MissionCharter,
+  ): Promise<{ code: string; message: string } | null> {
+    if (mission.level < 1) return null;
+    const { posture, codingAgents } = this.#deps;
+    let result: PostureResult;
+    if (posture === undefined) result = { ok: false, code: 'posture_unchecked' };
+    else {
+      try {
+        result = await posture(mission, charter);
+      } catch {
+        result = { ok: false, code: 'posture_unknown' };
+      }
+    }
+    if (!result.ok) {
+      return {
+        code: result.code,
+        message: `${result.code}: a level ${mission.level} mission acts only inside a sandbox`,
+      };
+    }
+    if (codingAgents !== undefined) {
+      const agent = resolveMissionCodingAgent(charter, codingAgents);
+      if (!agent.ok) {
+        return {
+          code: agent.code,
+          message: `${agent.code}: the "${agent.name}" runner is no longer registered`,
+        };
+      }
+    }
+    return null;
   }
 
   /** Think intake for one mission. A failure is reported and never fails the tick. */

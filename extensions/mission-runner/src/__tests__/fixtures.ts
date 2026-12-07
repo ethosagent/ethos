@@ -69,6 +69,8 @@ export function fakeProbes(over: Partial<PreflightProbes> = {}): PreflightProbes
     portFree: count('portFree', async () => true),
     sandboxReachable: count('sandboxReachable', async () => true),
     codingAgentInstalled: count('codingAgentInstalled', async () => true),
+    codingAgentRegistered: count('codingAgentRegistered', async () => true),
+    personalityToolsInSandbox: count('personalityToolsInSandbox', async () => true),
     ownerChannelConfigured: count('ownerChannelConfigured', async () => true),
     ...over,
   };

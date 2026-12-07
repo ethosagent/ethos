@@ -1,4 +1,5 @@
 import type { Constitution, MissionCharter } from '@ethosagent/types';
+import { assertMissionPosture, charterPostureRefusal, DEFAULT_CODING_AGENT } from './act/posture';
 import { checkCharterAgainstConstitution, parseCharter } from './charter';
 import { parseMissionOwnerChannel } from './tell/reporter';
 
@@ -23,6 +24,13 @@ export interface PreflightProbes {
   codingAgentInstalled?(name: string): Promise<boolean | null>;
   /** The owner-channel platform has an adapter configured. `null`: cannot tell. */
   ownerChannelConfigured?(platform: string): Promise<boolean | null>;
+  /**
+   * A runner with this name is registered (`resolveMissionCodingAgent`'s registry). In process, so
+   * a save asks it too; `false` is `coding_agent_unknown`. `null` or absent: not checked.
+   */
+  codingAgentRegistered?(name: string): Promise<boolean | null>;
+  /** The personality's file and shell tools run in the box on `provider`, not on the host. `null`: cannot tell. */
+  personalityToolsInSandbox?(personalityId: string, provider: string): Promise<boolean | null>;
 }
 
 export type PreflightCheckId =
@@ -113,7 +121,7 @@ async function threeValued(
   return result.value ? { id, status: 'pass' } : messages.fail;
 }
 
-async function sandboxCheck(
+async function sandboxReachableCheck(
   charter: MissionCharter,
   input: PreflightInput,
 ): Promise<PreflightCheck> {
@@ -138,14 +146,124 @@ async function sandboxCheck(
   });
 }
 
-async function codingAgentCheck(
+const POSTURE_FIX =
+  'set workspace.provider to a sandbox provider (a cloud one, or sandbox-docker), never "local"';
+
+// The posture is reported under the `sandbox_provider` check: it is the same question (where does
+// code run?) and the check ids are the frozen web contract's (`MissionPreflightCheckSchema`).
+const postureFailure = (code: string, message: string): PreflightCheck => ({
+  id: 'sandbox_provider',
+  status: 'fail',
+  code,
+  message,
+  fix: POSTURE_FIX,
+});
+
+/** What the charter alone decides about the posture; `undefined` when nothing is wrong yet. */
+function charterPostureFailure(
+  charter: MissionCharter,
+  input: PreflightInput,
+): PreflightCheck | undefined {
+  const refusal = charterPostureRefusal(
+    charter.level,
+    charter.workspace,
+    input.defaultSandboxProvider,
+  );
+  if (refusal === null) return undefined;
+  return postureFailure(
+    refusal,
+    refusal === 'posture_local'
+      ? 'level 1 and up never runs on the host shell: the workspace provider is "local"'
+      : 'level 1 and up needs a sandbox provider, and none is set',
+  );
+}
+
+/**
+ * The environment `sandbox_provider` check: the posture first (a local provider, or personality
+ * tools on the host, fails), then whether the provider answers. A posture this host cannot tell
+ * (`posture_unknown`) never turns a passing reachability into a clean pass: it is a `warn`.
+ */
+async function sandboxCheck(
   charter: MissionCharter,
   input: PreflightInput,
 ): Promise<PreflightCheck> {
   if (charter.level === 0) {
+    return skipped('sandbox_provider', 'level 0 plans only: no sandbox runs');
+  }
+  // No provider anywhere: the schema check already failed on it; this one says why it did not probe.
+  if ((charter.workspace?.provider ?? input.defaultSandboxProvider) === undefined) {
+    return sandboxReachableCheck(charter, input);
+  }
+  const posture = await postureOf(charter, input);
+  if (posture.kind === 'fail') return posture.check;
+  const reachable = await sandboxReachableCheck(charter, input);
+  if (posture.kind === 'unknown' && reachable.status === 'pass') {
+    return {
+      id: 'sandbox_provider',
+      status: 'warn',
+      message: `this host cannot tell whether "${charter.personality}" runs its tools in the sandbox; a level ${charter.level} mission refuses to act until that is known`,
+      fix: 'wire the personality-tools probe, or run "ethos doctor"',
+    };
+  }
+  return reachable;
+}
+
+async function postureOf(
+  charter: MissionCharter,
+  input: PreflightInput,
+): Promise<{ kind: 'ok' | 'unknown' } | { kind: 'fail'; check: PreflightCheck }> {
+  const toolsInSandbox = input.probes.personalityToolsInSandbox;
+  const result = await assertMissionPosture(
+    { level: charter.level, personalityId: charter.personality, workspace: charter.workspace },
+    {
+      defaultSandboxProvider: async () => input.defaultSandboxProvider,
+      toolsInSandbox: async (personalityId, provider) =>
+        toolsInSandbox === undefined ? null : toolsInSandbox(personalityId, provider),
+    },
+  );
+  if (result.ok) return { kind: 'ok' };
+  if (result.code === 'posture_unknown') return { kind: 'unknown' };
+  return {
+    kind: 'fail',
+    check: postureFailure(
+      result.code,
+      result.code === 'posture_local'
+        ? `"${charter.personality}" would run its tools on the host, not in the sandbox`
+        : 'level 1 and up needs a sandbox provider, and none is set',
+    ),
+  };
+}
+
+/** A level 1+ charter whose coding agent no registered runner has; `undefined` when fine or not checkable. */
+async function registryFailure(
+  charter: MissionCharter,
+  input: PreflightInput,
+): Promise<PreflightCheck | undefined> {
+  const registered = input.probes.codingAgentRegistered;
+  if (charter.level === 0 || registered === undefined) return undefined;
+  const name = charter.workspace?.coding_agent ?? DEFAULT_CODING_AGENT;
+  const result = await probe('coding_agent', () => registered(name));
+  if ('check' in result) return result.check;
+  if (result.value !== false) return undefined;
+  return {
+    id: 'coding_agent',
+    status: 'fail',
+    code: 'coding_agent_unknown',
+    message: `coding agent "${name}": no registered runner has that name`,
+    fix: `register a "${name}" runner under background.acp.agents, or set workspace.coding_agent to a registered one`,
+  };
+}
+
+async function codingAgentCheck(
+  charter: MissionCharter,
+  input: PreflightInput,
+  registryFailed?: PreflightCheck,
+): Promise<PreflightCheck> {
+  if (charter.level === 0) {
     return skipped('coding_agent', 'level 0 plans only: no coding agent runs');
   }
-  const name = charter.workspace?.coding_agent ?? 'claude';
+  if (registryFailed !== undefined) return registryFailed;
+  const name = charter.workspace?.coding_agent ?? DEFAULT_CODING_AGENT;
   const installed = input.probes.codingAgentInstalled;
   return threeValued('coding_agent', installed && (() => installed(name)), {
     unwired: `no probe is wired for coding agents, so "${name}" was not checked`,
@@ -182,9 +300,11 @@ const ownerChannelOf = (charter: MissionCharter) =>
  * The one set of checks behind `ethos missions preflight`, the web "Check setup" button and
  * `MissionCharterService.save`, so they cannot drift. A failed schema check stops the rest (there
  * is no charter to check); an unknown personality skips the checks that need one. A check this
- * host cannot honestly run is `skipped` with its reason (never a pass). `assertMissionPosture` and
- * the registry-backed `resolveMissionCodingAgent` arrive with Task 2.4; until then `sandbox_provider`
- * and `coding_agent` are the environment probes' answer.
+ * host cannot honestly run is `skipped` with its reason (never a pass). `sandbox_provider` also
+ * carries the posture (`assertMissionPosture`: level 1 and up, never the host shell) and `coding_agent` first asks the
+ * registry (`codingAgentRegistered`, the same answer `resolveMissionCodingAgent` gives), then the
+ * binary probe. A save (`environment: false`) runs the posture's charter part and the registry
+ * check and reports only their failures.
  * Pinned by `__tests__/mission-preflight.test.ts`.
  */
 export async function preflightMission(input: PreflightInput): Promise<PreflightResult> {
@@ -266,8 +386,20 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
     );
   }
 
+  // A bad ceiling already failed the schema check (it covers a missing provider), so the posture and
+  // registry checks add nothing then.
+  const sound = ceilings.length === 0;
+  const registryFailed = sound ? await registryFailure(charter, input) : undefined;
   if (input.environment && known) {
-    checks.push(await sandboxCheck(charter, input), await codingAgentCheck(charter, input));
+    checks.push(
+      await sandboxCheck(charter, input),
+      await codingAgentCheck(charter, input, registryFailed),
+    );
+  } else if (sound) {
+    // A save runs only what the charter and the in-process registry decide: failures, never passes.
+    const postureFailed = charterPostureFailure(charter, input);
+    if (postureFailed !== undefined) checks.push(postureFailed);
+    if (registryFailed !== undefined) checks.push(registryFailed);
   }
 
   const ports = (charter.grant.deploy ?? []).flatMap((d) => ('local' in d ? [d.local.port] : []));

@@ -5,6 +5,7 @@ import type {
   AgentEvent,
   BackgroundJob,
   DetailRow,
+  ExecChunk,
   ExecutionBackend,
   JobRunner,
   JobRunnerContext,
@@ -16,6 +17,13 @@ import { type AcpGatePolicy, createAutoApproveGate, createPersonalityGate } from
 import { ACP_PROTOCOL_VERSION } from './acp-protocol';
 import { CLAUDE_CODE_ACP_CAPABILITIES, CLAUDE_CODE_ACP_RUNNER_NAME } from './capabilities';
 import { runAcpHost } from './host';
+import {
+  buildMissionWorktreeCommand,
+  DEFAULT_MISSION_REPO_DIR,
+  DEFAULT_MISSION_WORKTREES_DIR,
+  missionWorktreeDir,
+} from './mission-workspace';
+import { SandboxAcpHost, type SandboxAcpHostDeps, type SandboxExecPort } from './sandbox-host';
 import { acpWorkspacePaths, assertWorkspaceInReach, prepareWorkspace } from './worktree';
 
 /** A Node process running a coding agent; the 256MB exec default is not enough. */
@@ -58,6 +66,42 @@ export interface AcpJobRunnerDeps {
   name?: string;
   capabilities?: RunnerCapabilities;
   logger?: Logger;
+  /**
+   * Mission jobs (Task 2.4b). A job `resolve` maps to a mission goal runs in the mission's sandbox
+   * box through `SandboxAcpHost`, never in the docker backend above; every other job is unchanged.
+   * Absent: no job is a mission's.
+   */
+  mission?: AcpMissionDeps;
+}
+
+export interface AcpMissionDeps {
+  /** The mission and goal a job works for (from its parent session key), or `null`. */
+  resolve(job: BackgroundJob): { missionId: string; goalId: string } | null;
+  /**
+   * May this mission act right now (`MissionActGuard.check`, which includes the posture)? Asked
+   * before the box is touched; `code` becomes the error event's `mission_not_actionable:<code>`.
+   */
+  canStart(missionId: string): Promise<{ ok: true } | { ok: false; code: string }>;
+  /**
+   * Wraps the router/auto-approve gate with the mission grant decision (`createMissionAcpGate`).
+   * `createPersonalityGate` wraps the result, so deny rules and the toolset refuse first.
+   */
+  wrapGate(inner: AcpGatePolicy): AcpGatePolicy;
+  port: SandboxExecPort;
+  /** The mission repo inside the box; default `/workspace/repo`. */
+  repoDir?: string;
+  /** Parent of the per-goal worktrees inside the box; default `/workspace/goals`. */
+  worktreesDir?: string;
+  /** Agent environment for the long exec. Holds no credential (plan D-P2-6). */
+  env?: Record<string, string>;
+  host?: SandboxAcpHostDeps;
+}
+
+async function exitCodeOf(it: AsyncIterable<ExecChunk>): Promise<number> {
+  // No exit chunk means the exec did not finish normally: never read that as success.
+  let code = -1;
+  for await (const c of it) if (c.stream === 'exit') code = c.code;
+  return code;
 }
 
 /**
@@ -115,6 +159,88 @@ export class AcpJobRunner implements JobRunner {
     return this.stream(job, ctx);
   }
 
+  /**
+   * A mission goal's run: the box is `mission:<id>` (one box per mission), the goal gets its own
+   * `git worktree` inside it, and the agent runs over the in-box relay. The gate order is the
+   * personality's deny rules and toolset, then the mission grant, then the router
+   * (`mission-acp-gate-order.test.ts`). Failures are final `error` events, never throws, and the
+   * job is tainted before the agent starts, as on the docker path. Pinned by `runner-mission.test.ts`.
+   */
+  private async *streamMission(
+    job: BackgroundJob,
+    ctx: JobRunnerContext,
+    personality: PersonalityConfig,
+    target: { missionId: string; goalId: string },
+    mission: AcpMissionDeps,
+  ): AsyncIterable<AgentEvent> {
+    const allowed = await mission.canStart(target.missionId);
+    if (!allowed.ok) {
+      yield {
+        type: 'error',
+        error: `mission ${target.missionId} may not act: ${allowed.code}`,
+        code: `mission_not_actionable:${allowed.code}`,
+      };
+      return;
+    }
+    const key = `mission:${target.missionId}`;
+    let dir: string;
+    let prepare: string;
+    try {
+      dir = missionWorktreeDir(
+        mission.worktreesDir ?? DEFAULT_MISSION_WORKTREES_DIR,
+        target.goalId,
+      );
+      prepare = buildMissionWorktreeCommand(mission.repoDir ?? DEFAULT_MISSION_REPO_DIR, dir);
+    } catch (err) {
+      yield {
+        type: 'error',
+        error: err instanceof Error ? err.message : String(err),
+        code: 'acp_worktree_failed',
+      };
+      return;
+    }
+    let code = -1;
+    try {
+      code = await exitCodeOf(
+        mission.port.exec(key, prepare, { env: {}, signal: ctx.signal, timeoutMs: 60_000 }),
+      );
+    } catch {
+      code = -1;
+    }
+    if (code !== 0) {
+      yield {
+        type: 'error',
+        error: `could not create the worktree for goal ${target.goalId} in ${key} (exit ${code})`,
+        code: 'acp_worktree_failed',
+      };
+      return;
+    }
+    ctx.markTainted?.();
+    this.deps.logger?.info('acp mission run starting', {
+      runner: this.name,
+      jobId: job.id,
+      missionId: target.missionId,
+      goalId: target.goalId,
+    });
+    yield* new SandboxAcpHost(mission.port, mission.host).run({
+      key,
+      jobId: job.id,
+      prompt: job.prompt + SUMMARY_INSTRUCTION,
+      workspace: dir,
+      command: this.deps.command,
+      args: this.deps.args ?? [],
+      env: mission.env ?? {},
+      signal: ctx.signal,
+      appendLog: ctx.appendLog,
+      gate: createPersonalityGate(
+        mission.wrapGate(this.gate),
+        { ...personality, toolset: narrowedToolset(personality.toolset, job.toolsetNarrowing) },
+        this.deps.logger,
+      ),
+      ...(this.deps.logger ? { logger: this.deps.logger } : {}),
+    });
+  }
+
   private async *stream(job: BackgroundJob, ctx: JobRunnerContext): AsyncIterable<AgentEvent> {
     const personality = job.personalityId
       ? this.deps.resolvePersonality(job.personalityId)
@@ -125,6 +251,12 @@ export class AcpJobRunner implements JobRunner {
       throw new Error(
         `job ${job.id} cannot run on '${this.name}': personality '${job.personalityId ?? '(none)'}' did not resolve`,
       );
+    }
+
+    const missionJob = this.deps.mission?.resolve(job) ?? null;
+    if (missionJob !== null && this.deps.mission) {
+      yield* this.streamMission(job, ctx, personality, missionJob, this.deps.mission);
+      return;
     }
 
     const vars = { ethosHome: this.deps.ethosHome, self: personality.id, cwd: this.deps.cwd };

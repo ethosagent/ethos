@@ -290,3 +290,71 @@ describe('N3: a probe that throws is a failed check, not a crash', () => {
     });
   });
 });
+
+describe('posture and coding agent registry (Task 2.4b)', () => {
+  const l1 = (workspace: Record<string, unknown>) => yamlOf(charterDoc({ level: 1, workspace }));
+
+  it('posture: a local provider fails with posture_local, at save time and in the full check', async () => {
+    const yaml = l1({ provider: 'local' });
+    const full = await run(yaml);
+    expect(full.checks.find((c) => c.id === 'sandbox_provider')).toMatchObject({
+      status: 'fail',
+      code: 'posture_local',
+      fix: expect.stringContaining('sandbox'),
+    });
+    expect(full.ok).toBe(false);
+    const save = await run(yaml, fakeProbes(), false);
+    expect(save.checks.find((c) => c.id === 'sandbox_provider')).toMatchObject({
+      status: 'fail',
+      code: 'posture_local',
+    });
+  });
+
+  it('posture: personality tools on the host fail, a probe that cannot tell is skipped', async () => {
+    const host = await run(
+      l1({ provider: 'e2b' }),
+      fakeProbes({ personalityToolsInSandbox: async () => false }),
+    );
+    expect(host.checks.find((c) => c.id === 'sandbox_provider')).toMatchObject({
+      status: 'fail',
+      code: 'posture_local',
+    });
+    const unsure = await run(
+      l1({ provider: 'e2b' }),
+      fakeProbes({ personalityToolsInSandbox: async () => null }),
+    );
+    expect(status(unsure, 'sandbox_provider')).toBe('warn');
+    expect(unsure.checks.find((c) => c.id === 'sandbox_provider')?.message).toContain(
+      'cannot tell',
+    );
+    expect(unsure.ok).toBe(true);
+  });
+
+  it('posture: a throwing probe is a refusal-shaped skip, never a pass', async () => {
+    const r = await run(
+      l1({ provider: 'e2b' }),
+      fakeProbes({
+        personalityToolsInSandbox: async () => {
+          throw new Error('boom');
+        },
+      }),
+    );
+    expect(status(r, 'sandbox_provider')).toBe('warn');
+  });
+
+  it('coding agent: a name no registered runner has fails coding_agent_unknown, once', async () => {
+    const probes = fakeProbes({ codingAgentRegistered: async (n) => n === 'claude' });
+    const full = await run(l1({ provider: 'e2b', coding_agent: 'codex' }), probes);
+    const checks = full.checks.filter((c) => c.id === 'coding_agent');
+    expect(checks).toHaveLength(1);
+    expect(checks[0]).toMatchObject({ status: 'fail', code: 'coding_agent_unknown' });
+    expect(probes.calls.codingAgentInstalled ?? 0).toBe(0);
+    const save = await run(l1({ provider: 'e2b', coding_agent: 'codex' }), probes, false);
+    expect(save.checks.find((c) => c.id === 'coding_agent')).toMatchObject({
+      status: 'fail',
+      code: 'coding_agent_unknown',
+    });
+    const ok = await run(l1({ provider: 'e2b' }), probes);
+    expect(status(ok, 'coding_agent')).toBe('pass');
+  });
+});

@@ -1,4 +1,10 @@
 export {
+  createMissionAcpGate,
+  type MissionAcpAnswer,
+  type MissionAcpGateDeps,
+  type MissionAcpRequest,
+} from './act/acp-gate';
+export {
   type ActGuardResult,
   type ActionLedgerDeps,
   type ActionProbe,
@@ -16,12 +22,6 @@ export {
   type UndoResult,
   type UndoSinceOutcome,
 } from './act/action-ledger';
-export {
-  createMissionAcpGate,
-  type MissionAcpAnswer,
-  type MissionAcpGateDeps,
-  type MissionAcpRequest,
-} from './act/acp-gate';
 export { type MissionGoalPort, ShadowBridge, type ShadowBridgeDeps } from './act/bridge';
 export {
   type BudgetDeps,

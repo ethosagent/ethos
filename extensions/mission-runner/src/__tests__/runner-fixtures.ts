@@ -30,6 +30,8 @@ export function runnerSetup() {
     },
     goals,
     estimateUsd: () => 1.5,
+    // These suites are about ticks, not the sandbox posture (`mission-posture.test.ts`).
+    posture: async () => ({ ok: true }),
   });
   return {
     ...made,
