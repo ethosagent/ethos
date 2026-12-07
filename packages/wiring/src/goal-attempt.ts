@@ -1,5 +1,6 @@
 import type { AgentLoop, PrivateChatSet } from '@ethosagent/core';
 import type { GoalRunnerConfig } from '@ethosagent/goal-runner';
+import { HOST_FS_TOOLS } from '@ethosagent/mission-runner';
 import type { GoalOrigin, PersonalityConfig } from '@ethosagent/types';
 import { goalRoomAudience, goalToolsetExclude } from './goal-audience';
 import { isMissionOrigin } from './mission-act-wiring';
@@ -28,7 +29,12 @@ export function createGoalAttempt(deps: {
       o.origin,
       ptoolset?.filter((t) => !GOAL_EXCLUDED_TOOLS.has(t)),
     );
-    const toolsetExclude = goalToolsetExclude(o.origin);
+    // A mission goal never lists the host file tools (L3): `MissionActBinding.toolset` strips them
+    // from a declared toolset, and this exclusion covers a personality that declares none (all tools).
+    const channelExclude = goalToolsetExclude(o.origin);
+    const toolsetExclude = isMissionOrigin(o.origin)
+      ? [...new Set([...(channelExclude ?? []), ...HOST_FS_TOOLS])]
+      : channelExclude;
     return deps.loop.run(firstMessage, {
       sessionKey,
       // Derived from the goal's origin on every attempt (`goalRoomAudience`):

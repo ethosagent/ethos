@@ -118,8 +118,10 @@ export type DeployHostPorts = Pick<
 >;
 
 /**
- * The deploy ports production binds today: none. A `local` target is refused `no_docker_host` (there
- * is no trusted host docker exec to bind, deploy-local.ts header), a `vercel` target
+ * The deploy ports a host that binds none gets. `composeLoopMissions` replaces them with
+ * `bindLocalDeployPorts` (mission-docker-host.ts) for a `docker` sandbox provider with a docker
+ * binary on the fixed path; otherwise a `local` target is refused `no_docker_host` (there is no
+ * trusted host docker exec to bind, deploy-local.ts header), a `vercel` target
  * `no_deploy_credential` (no `remote`), and nothing is recorded in either case. The undo port gets
  * the same binding, so an undo of a deploy answers the same codes, not `no_undo_port`.
  */

@@ -25,9 +25,11 @@ import type {
   ExecOpts,
   ExecutionBackend,
   ExecutionPosture,
+  SandboxWorkloadKind,
   Tool,
 } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
+import { childContainedCtx } from '../compose-missions-act';
 import { createGoalAttempt } from '../goal-attempt';
 import { createTestSafety } from './helpers/wiring-test-safety';
 import { type ActRig, activate, actRig, charterYaml, seedBrief } from './mission-act-rig';
@@ -51,7 +53,10 @@ const REFUSED_BOX = {
 } as unknown as ExecutionPosture;
 
 /** Runs one scripted mission goal turn (host write, shell, memory_read) and returns what it saw. */
-async function drive(posture: ExecutionPosture) {
+async function drive(
+  posture: ExecutionPosture,
+  executionSandbox: { workloads?: SandboxWorkloadKind[] } = {},
+) {
   const hostDir = mkdtempSync(join(tmpdir(), 'ethos-host-fs-'));
   tmps.push(hostDir);
   const hostPath = join(hostDir, 'leak.txt');
@@ -87,6 +92,7 @@ async function drive(posture: ExecutionPosture) {
   let runner: GoalRunner | undefined;
   const r = actRig({
     posture,
+    executionSandbox,
     startGoal: async (id) => {
       await runner?.startGoal(id);
     },
@@ -187,7 +193,7 @@ describe('coding_agent: ethos on a real goal turn', () => {
     // 1. The host write never happened, and the refusal names host_fs (or the toolset strip).
     expect(existsSync(t.hostPath)).toBe(false);
     expect(t.resultOf('c1')?.isError).toBe(true);
-    expect(t.resultOf('c1')?.content).toMatch(/host_fs|not permitted/);
+    expect(t.resultOf('c1')?.content).toMatch(/host_fs|not permitted|not available/);
     // 2. The gate itself refuses the host file tools with host_fs (the toolset strip is the first line).
     expect(await t.gate('write_file', { path: t.hostPath, content: 'leak' })).toEqual({
       error: 'out of mission grant: host_fs',
@@ -213,6 +219,32 @@ describe('coding_agent: ethos on a real goal turn', () => {
     const holds = t.store.listReservations('m1');
     expect(holds).toHaveLength(1);
     expect(holds[0]?.state).toBe('spent');
+  });
+
+  // Security review L4: the tool derives its box key from `rootSessionKey` (`deriveWorkspaceKey`), so
+  // the gate must judge a delegated child (`:sub:` key) by the same root, not as a `session:` workload.
+  it('judges a :sub: child session of the goal by its root key, like the tool does', async () => {
+    const NOT_CONTAINED = { error: 'out of mission grant: exec_not_contained' };
+    const childCall = async (t: Awaited<ReturnType<typeof drive>>) => {
+      t.r.sessions.set('child-sid', `goal:${t.goal.id}:attempt-1:sub:task::2`);
+      return t.r.hooks.fireModifying('before_tool_call', {
+        sessionId: 'child-sid',
+        toolCallId: 'c-t',
+        toolName: 'terminal',
+        args: { command: 'echo x' },
+        personalityId: 'engineer',
+      });
+    };
+    // Goals run in the box: so does their child. Judged as a `session:` key it was "chat", not listed.
+    expect(await childCall(await drive(IN_BOX, { workloads: ['goals'] }))).not.toEqual(
+      NOT_CONTAINED,
+    );
+    // (A mission whose goals are not in the box never activates: `posture_local`.)
+    expect(childContainedCtx('goal:g1:attempt-1:sub:task::2')).toEqual({
+      rootSessionKey: 'goal:g1:attempt-1',
+    });
+    expect(childContainedCtx('goal:g1:attempt-1:job:x:ab12')).toMatchObject({ jobId: 'child' });
+    expect(childContainedCtx('goal:g1:attempt-1')).toBeUndefined();
   });
 
   it('with contained false the shell is not defined, the gate refuses exec_not_contained, the box gets no exec', async () => {

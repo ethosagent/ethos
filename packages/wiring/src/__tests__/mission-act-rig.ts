@@ -58,6 +58,8 @@ export interface ActRigOptions {
   sandbox?: Parameters<typeof createMissionActBinding>[0]['sandbox'];
   /** The personality's execution posture (`executionPostureFor`); default: a sandbox on e2b. */
   posture?: ExecutionPosture;
+  /** Extra `execution.sandbox` settings (`workloads`, ...) beside `provider: e2b`. */
+  executionSandbox?: Partial<SandboxConfig>;
 }
 
 export function actRig(opts: ActRigOptions = {}): ActRig {
@@ -122,7 +124,7 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
               : undefined,
         },
         executionPostureFor: () => posture,
-        executionSandbox: { provider: 'e2b' } as SandboxConfig,
+        executionSandbox: { provider: 'e2b', ...opts.executionSandbox } as SandboxConfig,
         jobs: undefined,
         startGoal:
           opts.startGoal ??

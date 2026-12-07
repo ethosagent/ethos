@@ -108,7 +108,7 @@ export function createMissionActBinding(deps: {
   // Fail closed until `bind` says otherwise: nothing is contained by default.
   let contained: MissionContained = () => false;
   deps.hooks.registerModifying('before_tool_call', async (payload) =>
-    act === undefined ? {} : act.gate(payload, (p, k) => contained(p, k)),
+    act === undefined ? {} : act.gate(payload, (p, k, c) => contained(p, k, c)),
   );
   let jobs: AcpAttemptJobs | undefined;
   let names = new Set<string>();

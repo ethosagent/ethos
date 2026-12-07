@@ -26,7 +26,8 @@ import { type DockerSpawn, inBox, MISSION_REPO_DIR, runHostProcess } from './mis
  * Limitations: the remote's own `post-receive` hook runs on the host with this env when a push lands
  * (it is the CI runner of `refs/notes/ci`, G-MSN-CI): it executes whatever the repo's owner put there
  * and, because the agent's commits are what it builds, agent-influenced code; the rig that installs
- * the hook must containerize it. The undo's `update-ref` rewind does not fire the hook.
+ * the hook must containerize it. The undo's `update-ref` rewind fires no post-receive hook (it does
+ * fire `reference-transaction`, git 2.28+).
  */
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;

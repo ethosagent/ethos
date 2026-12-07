@@ -177,8 +177,16 @@ export function composeLoopMissions(
     (id) => (id === undefined ? undefined : host.act.executionPostureFor(id)),
     { workloads: host.act.executionSandbox?.workloads ?? SANDBOX_WORKLOAD_KINDS },
   );
-  binding.bind(runtime.act, host.act.jobs, (personalityId, sessionKey) =>
-    contained({ personalityId, sessionKey, toolName: '' }),
+  // `rootSessionKey` / `jobId` are what the tool's ctx carries for a delegated child, so the gate and
+  // the tool derive the same workspace key (`deriveWorkspaceKey`, security review L4).
+  binding.bind(runtime.act, host.act.jobs, (personalityId, sessionKey, ctx) =>
+    contained({
+      personalityId,
+      sessionKey,
+      ...(ctx?.rootSessionKey !== undefined ? { rootSessionKey: ctx.rootSessionKey } : {}),
+      ...(ctx?.jobId !== undefined ? { jobId: ctx.jobId } : {}),
+      toolName: '',
+    }),
   );
   return runtime;
 }

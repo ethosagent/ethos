@@ -71,6 +71,45 @@ describe('createGoalAttempt skipMemoryPrefetch', () => {
   });
 });
 
+// Security review L3: "a mission goal's toolset never lists the host file tools" must hold for a
+// personality that declares no toolset too. Enforcer: `createGoalAttempt` passes them as `toolsetExclude`.
+describe('createGoalAttempt host file tools for a mission goal', () => {
+  const HOST_FS = ['read_file', 'write_file', 'patch_file', 'search_files', 'world_export'];
+  const run = (origin: string, toolset: string[] | undefined): Record<string, unknown> => {
+    let seen: Record<string, unknown> = {};
+    const attempt = createGoalAttempt({
+      loop: {
+        run: (_t, opts) => {
+          seen = { ...opts };
+          return (async function* () {})();
+        },
+      },
+      personalities: { get: () => ({ id: 'p1', toolset }) as never },
+      privateChats: privateChatSetFrom({}),
+      toolset: (o, base) => (o?.startsWith('mission:') ? [...(base ?? []), 'git_push'] : base),
+    });
+    attempt('goal:g1', 'go', {
+      origin,
+      personalityId: 'p1',
+      abortSignal: new AbortController().signal,
+    });
+    return seen;
+  };
+
+  it('excludes them when the personality declares no toolset', () => {
+    expect(run('mission:m1', undefined).toolsetExclude).toEqual(expect.arrayContaining(HOST_FS));
+  });
+
+  it('excludes them when it declares one, and keeps the channel exclusions', () => {
+    const seen = run('mission:m1', ['read_file', 'terminal']);
+    expect(seen.toolsetExclude).toEqual(expect.arrayContaining([...HOST_FS, 'emit_card']));
+  });
+
+  it('leaves a non-mission goal alone', () => {
+    expect(run('web', undefined).toolsetExclude).toBeUndefined();
+  });
+});
+
 // A goal turn has no viewer for a card: `emit_card` answers on a channel surface only when the
 // turn's `origin` names one (`surfaceOf`, extensions/tools-ui/src/ui-platform.ts), so a goal run
 // that carries a channel origin must not be offered the UI tools. `ToolContext` is a frozen

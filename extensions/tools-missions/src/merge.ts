@@ -71,13 +71,16 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  * Limitation: the probe cannot tell "the PUT is still in flight" from "never sent": an open,
  *   unmerged PR at reconcile settles `failed`.
  * Limitation: `git_merge` moves the ref with `update-ref`, which does not run the bare repo's
- *   post-receive hook, so the CI script does not run for a merge made this way.
+ *   post-receive hook (it does fire `reference-transaction`, git 2.28+), so the CI script does not
+ *   run for a merge made this way.
  * CI: wiring binds `ciOf` to `createGitNotesCi` (the `refs/notes/ci` note the repo's post-receive
  *   hook writes), read on the host for the mission's own id; no note is `none` and refuses
  *   `ci_not_green`. Every git call here is `where: 'remote'`, which runs on the host only.
  * Limitation: `pr_merge` needs a GitHub credential; production binds none (plan H1), so it answers
- *   `no_github_credential`. Neither tool is registered for a mission goal yet: the verified-goal and
- *   level ports have no production binding.
+ *   `no_github_credential`. Both tools are on a mission goal's toolset (`MISSION_GOAL_TOOLS`,
+ *   packages/wiring/src/mission-act-wiring.ts; the grant gate refuses them `above_level` below
+ *   level 2), with the level and verified-goal ports bound in `composeLoopMissions`
+ *   (packages/wiring/src/compose-loop-missions.ts).
  */
 
 const MIN_LEVEL = 2;
@@ -517,10 +520,41 @@ const REVERT_MUTATION =
   'mutation($id: ID!) { revertPullRequest(input: { pullRequestId: $id }) { revertPullRequest { url } } }';
 
 /**
+ * The url of an OPEN pull request that reverts PR `number` (`revert-<number>-...` head branch, or the
+ * title GitHub gives a revert), or `null` (also when GitHub cannot be read or the first 100 open PRs
+ * hold none). Used before the revert POST and after one that got no answer, so a retry reuses the
+ * revert PR a timed-out POST created instead of opening a second.
+ */
+async function openRevertOf(
+  net: PrNetSeams | undefined,
+  token: string,
+  repo: string,
+  number: number,
+  title: string | null,
+): Promise<string | null> {
+  const res = await github(net, token, 'GET', `/repos/${repo}/pulls?state=open&per_page=100`);
+  if (res === null || res.status !== 200 || !Array.isArray(res.json)) return null;
+  for (const p of res.json) {
+    const ref = str(asRecord(p).head, 'ref') ?? '';
+    const t = str(p, 'title');
+    const url = str(p, 'html_url');
+    if (url === null) continue;
+    if (ref.startsWith(`revert-${number}-`) || (title !== null && t === `Revert "${title}"`)) {
+      return url;
+    }
+  }
+  return null;
+}
+
+/**
  * The `undoPorts.pr_merge` runner: opens a revert pull request for the merged PR (GraphQL
  * `revertPullRequest`, see the limitation in the file header). It runs only for a PR that GitHub
  * reports merged at the recorded head; anything else answers `attempted: false` (nothing changed,
- * the merge stays `done`). Pinned by mission-merge-deploy-ports.test.ts "pr_merge undo".
+ * the merge stays `done`). An open revert PR of that PR is reused, never duplicated: it is looked
+ * for before the POST and again when the POST got no answer (`openRevertOf`; pinned by
+ * pr-merge-undo-retry.test.ts). Limitation: only the first 100 open PRs are searched, and the match
+ * is GitHub's revert branch name (`revert-<n>-...`) or title. Pinned by
+ * mission-merge-deploy-ports.test.ts "pr_merge undo".
  */
 export function createPrMergeUndoPort(deps: {
   tokens: GitHubTokenPort;
@@ -540,11 +574,20 @@ export function createPrMergeUndoPort(deps: {
       if (asRecord(pr.json).merged !== true || str(asRecord(pr.json).head, 'sha') !== r.headSha) {
         return { ok: false, error: 'not_merged_at_recorded_head', attempted: false };
       }
+      const title = str(pr.json, 'title');
+      const existing = await openRevertOf(deps.net, token, r.repo, r.number, title);
+      if (existing !== null) return { ok: true, result: { revertPr: existing, reused: true } };
       const res = await github(deps.net, token, 'POST', '/graphql', {
         query: REVERT_MUTATION,
         variables: { id: nodeId },
       });
-      if (res === null) return { ok: false, error: 'github_unreachable' };
+      if (res === null) {
+        // No answer: the PR may exist. Say so if it does; either way a retry looks again first.
+        const made = await openRevertOf(deps.net, token, r.repo, r.number, title);
+        return made !== null
+          ? { ok: true, result: { revertPr: made, reused: true } }
+          : { ok: false, error: 'github_unreachable' };
+      }
       // GraphQL answers 200 with `errors` and no `data` when the mutation is refused.
       const data = asRecord(asRecord(res.json).data);
       const reverted = str(asRecord(data.revertPullRequest).revertPullRequest, 'url');

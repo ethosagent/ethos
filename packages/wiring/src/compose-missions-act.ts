@@ -147,8 +147,9 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     // Opens a revert PR (never merges it); the SAME token port the `pr_merge` tool uses.
     pr_merge: createPrMergeUndoPort(gh),
     // The deploy undo IS the rollback: `deploy` and `rollback` are bound to the SAME host ports
-    // (`compose-loop-missions.ts`); unbound today, so it answers `no_docker_host` or
-    // `no_deploy_credential` (pinned by mission-merge-deploy-ports.test.ts).
+    // (`compose-loop-missions.ts`): bound by `bindLocalDeployPorts` for a `docker` sandbox provider,
+    // otherwise it answers `no_docker_host` or `no_deploy_credential` (pinned by
+    // mission-merge-deploy-ports.test.ts).
     deploy: createDeployUndoPort({
       ...UNBOUND_DEPLOY,
       ...d.ports?.deploy,
@@ -270,7 +271,34 @@ const KEY_CACHE_MAX = 500;
  * `containedInSandbox` over the personality's execution posture (`composeLoopMissions`). Anything
  * else, including no answer, is "not contained".
  */
-export type MissionContained = (personalityId: string | undefined, sessionKey: string) => boolean;
+export type MissionContained = (
+  personalityId: string | undefined,
+  sessionKey: string,
+  ctx?: MissionContainedCtx,
+) => boolean;
+
+/** The `ToolContext` fields `deriveWorkspaceKey` reads beside `sessionKey` (a delegated child's root, a job). */
+export interface MissionContainedCtx {
+  rootSessionKey?: string;
+  jobId?: string;
+}
+
+const CHILD_SEGMENT = /:(sub|moa|mesh|job):/;
+
+/**
+ * What a tool's `ctx` would carry for a delegated child session key (`<root>:sub:...`, `:moa:`,
+ * `:mesh:`, `:job:` from tools-delegation), so the gate derives the SAME workspace key the tool does
+ * (`deriveWorkspaceKey`): a `:sub:`/`:moa:`/`:mesh:` child runs in its root's box; a `:job:` child is
+ * a job (`jobId`; only its `job:` prefix decides the workload, so a placeholder id is enough).
+ * `undefined` for a key that is not a child. The payload of `before_tool_call` carries neither field.
+ */
+export function childContainedCtx(sessionKey: string): MissionContainedCtx | undefined {
+  const m = CHILD_SEGMENT.exec(sessionKey);
+  if (m === null) return undefined;
+  return m[1] === 'job'
+    ? { rootSessionKey: sessionKey.slice(0, m.index), jobId: 'child' }
+    : { rootSessionKey: sessionKey.slice(0, m.index) };
+}
 
 export interface MissionActRuntime {
   /**
@@ -415,7 +443,7 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
         audit,
         contained: async ({ sessionId, personalityId }) => {
           const key = await sessionKeyOf(sessionId);
-          return key !== null && contained?.(personalityId, key) === true;
+          return key !== null && contained?.(personalityId, key, childContainedCtx(key)) === true;
         },
       })(payload),
     missionAsk: decider.answer,
