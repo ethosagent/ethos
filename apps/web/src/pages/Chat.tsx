@@ -74,6 +74,7 @@ import { INCOGNITO_PARAM, INCOGNITO_PLACEHOLDER } from '../lib/incognito';
 import { clearLastSessionId, setLastSessionId } from '../lib/lastSession';
 import { buildNewSessionPath } from '../lib/newSessionPicker';
 import { rewindPromptAt } from '../lib/rewind';
+import { capitalize } from '../lib/scopeNav';
 import { accentVars, personalityTheme } from '../lib/theme';
 import { buildTeamPath } from '../lib/workspaceRoutes';
 import { mostRecentSessionIdForPersonality, shouldRestoreLastSession } from '../lib/workspaceScope';
@@ -1275,8 +1276,4 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
       </div>
     </div>
   );
-}
-
-function capitalize(s: string): string {
-  return s ? s[0]?.toUpperCase() + s.slice(1) : '';
 }

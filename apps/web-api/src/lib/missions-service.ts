@@ -15,16 +15,15 @@ import { MissionsService } from '../services/missions.service';
  * with the app. Either way a write takes `missions.write.lock`, so a state change from here and a
  * tick in another process serialise; nothing is composed while a surface only reads an empty ledger.
  */
-export function buildMissionsService(deps: {
-  opts: Pick<CreateWebApiOptions, 'dataDir' | 'personalities' | 'missions'>;
-  storage: Storage;
-  secrets: SecretsResolver;
-  disposers: DisposerStack;
-  readConfig: MissionEnvironmentDeps['config'];
-}): MissionsService {
-  const { opts, storage } = deps;
+export function buildMissionsService(
+  opts: Pick<CreateWebApiOptions, 'dataDir' | 'personalities' | 'missions'>,
+  storage: Storage,
+  secrets: SecretsResolver,
+  disposers: DisposerStack,
+  readConfig: MissionEnvironmentDeps['config'],
+): MissionsService {
   let standalone: StandaloneMissions | undefined;
-  deps.disposers.push('missions (standalone)', async () => standalone?.dispose());
+  disposers.push('missions (standalone)', async () => standalone?.dispose());
   const runtime = (): MissionsRuntime => {
     if (opts.missions) return opts.missions;
     standalone ??= createStandaloneMissions({
@@ -39,7 +38,7 @@ export function buildMissionsService(deps: {
     dataDir: opts.dataDir,
     personalities: opts.personalities,
     runtime,
-    config: deps.readConfig,
-    secrets: deps.secrets,
+    config: readConfig,
+    secrets,
   });
 }

@@ -1,6 +1,5 @@
-// The per-control index — ONE table behind the rail's counts, the search filter,
-// the `N advanced` figure, the per-control key line and the callouts
-// (plan/phases/settings-navigation.md D8).
+// The per-control index — ONE table behind the rail's counts, the search filter, the `N advanced`
+// figure, the per-control key line and the callouts (plan/phases/settings-navigation.md D8).
 //
 // Pure data, so the rail is testable without a DOM. Its one failure mode is DRIFT (a control moving
 // or vanishing without the table following); `__tests__/settings-index-coverage.test.ts` checks it.
@@ -29,9 +28,9 @@ import { MISSIONS_SETTINGS_ENTRIES } from './settings-index-missions';
 export type SettingSaves = 'page' | 'self';
 
 /**
- * `'unread'` = the key is written and stored but nothing reads it (§7).
- * `'broken'` = the control does not work at all. Neither is a bug this table
- * fixes — it is the honesty marker `StatusCallout` renders (plan §6.2, Phase 7).
+ * `'unread'` = the key is written and stored but nothing reads it (§7). `'broken'` = the control
+ * does not work at all. Neither is a bug this table fixes — it is the honesty marker
+ * `StatusCallout` renders (plan §6.2, Phase 7).
  */
 export type SettingStatus = 'unread' | 'broken' | null;
 
@@ -56,10 +55,9 @@ export interface SettingEntry {
   /** Rendered by a `name={<expression>}` site that declares this group id. */
   dynamicGroup?: string;
   /**
-   * The control writes no key OF ITS OWN — it derives from another field
-   * (§7: `Voice enabled`, `Restrict voice egress`). `SettingRow` renders the
-   * literal word `derived` where the key line normally goes instead of a
-   * plausible-looking key that does not exist.
+   * The control writes no key OF ITS OWN — it derives from another field (§7: `Voice enabled`,
+   * `Restrict voice egress`). `SettingRow` renders the literal word `derived` where the key line
+   * normally goes, not a plausible-looking key that does not exist.
    */
   derived?: true;
 }

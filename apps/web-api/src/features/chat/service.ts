@@ -10,32 +10,25 @@ import type { CardStore } from '@ethosagent/session-cards';
 import { EthosError } from '@ethosagent/types';
 import type { ActivityEvent, CardEnvelope, SseEvent } from '@ethosagent/web-contracts';
 import { ACTIVITY_EVENT_TYPES } from '@ethosagent/web-contracts';
-import {
-  familyRootKey,
-  incognitoSessionMetadata,
-  isIncognitoSession,
-  isMissionSessionKey,
-  MISSION_SESSION_REFUSAL,
-} from '@ethosagent/wiring';
+import { familyRootKey, incognitoSessionMetadata, isIncognitoSession } from '@ethosagent/wiring';
 import type { SystemEventBus } from '../../services/system-event-bus';
 import { gateStructuredCard } from './card-gate';
 import type { ChatRepository } from './repository';
+import { assertConversationSession } from './runner-session-guard';
 import type { TeamLoopRegistry } from './team-loops';
 
 // Chat orchestrator. The one place that touches `AgentBridge` per the spec
 // (architecture rule #6). Three jobs:
 //
-//   1. Resolve / pre-create a session row before kicking off the bridge —
-//      so `chat.send` returns the `sessionId` the SSE consumer subscribes to.
-//   2. Maintain ONE bridge per session (re-used across multiple `send`s on
-//      the same session — the bridge has its own FIFO queue for concurrent
-//      sends per finding 1.3).
-//   3. Translate bridge events into wire-format `SseEvent`s, append to the
-//      `SessionStreamBuffer` (for replay), and emit live to the SSE
-//      handler via an internal event emitter.
+//   1. Resolve / pre-create a session row before kicking off the bridge — so `chat.send` returns
+//      the `sessionId` the SSE consumer subscribes to.
+//   2. Maintain ONE bridge per session (re-used across multiple `send`s on the same session — the
+//      bridge has its own FIFO queue for concurrent sends per finding 1.3).
+//   3. Translate bridge events into wire-format `SseEvent`s, append to the `SessionStreamBuffer`
+//      (for replay), and emit live to the SSE handler via an internal event emitter.
 //
-// Bridges are reaped automatically once `SessionStreamBuffer.disconnect`
-// fires its 5-minute timer — see TODO below.
+// Bridges are reaped automatically once `SessionStreamBuffer.disconnect` fires its 5-minute timer
+// — see TODO below.
 
 export interface ChatDefaults {
   /** Used when creating a new session row for an unkeyed `chat.send`. */
@@ -231,25 +224,7 @@ export class ChatService {
           ...(input.incognito ? { metadata: incognitoSessionMetadata() } : {}),
         });
 
-    // Runner-written turns are not conversations (isMissionSessionKey,
-    // packages/core/src/chat-audience.ts; `goal:` keys are the goal runner's); a send would
-    // interleave a person's text into a report or attempt. Pinned by
-    // apps/web-api/src/__tests__/sessions-hide-mission.test.ts.
-    if (isMissionSessionKey(session.key)) {
-      throw new EthosError({
-        code: 'INVALID_INPUT',
-        cause: MISSION_SESSION_REFUSAL,
-        action: 'Start a new chat instead of sending into a mission report.',
-      });
-    }
-    if (session.key.startsWith('goal:')) {
-      throw new EthosError({
-        code: 'INVALID_INPUT',
-        cause: 'That session is a goal attempt written by the goal runner, not a conversation.',
-        action: 'Start a new chat instead of sending into a goal attempt.',
-      });
-    }
-
+    assertConversationSession(session.key);
     this.sessionPersonalityIds.set(session.id, session.personalityId ?? null);
 
     if (!this.firstUserMessages.has(session.id)) {

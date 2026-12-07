@@ -2,8 +2,8 @@ import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { SessionStreamBuffer } from '@ethosagent/agent-bridge';
 import { AgentMesh, defaultRegistryPath } from '@ethosagent/agent-mesh';
-import { parseConfigYaml, resolveSecretRef, type VoiceBargeInTuning } from '@ethosagent/config';
-import { type AgentLoop, privateChatSetFrom, satelliteLaneKey } from '@ethosagent/core';
+import { resolveSecretRef, type VoiceBargeInTuning } from '@ethosagent/config';
+import { type AgentLoop, satelliteLaneKey } from '@ethosagent/core';
 import type { CronScheduler } from '@ethosagent/cron';
 import {
   DashboardRefreshScheduler,
@@ -62,6 +62,7 @@ import { SessionsRepository } from './features/sessions/repository';
 import { SessionsService } from './features/sessions/service';
 import { buildShareFeature } from './features/share/wire';
 import { builtinRouteModules } from './lib/builtin-route-modules';
+import { buildConfigReaders } from './lib/config-readers';
 import { buildEvolutionService } from './lib/evolution-service';
 import { buildExperienceService } from './lib/experience-service';
 import { buildInitiativesService } from './lib/initiatives-service';
@@ -339,11 +340,7 @@ export interface CreateWebApiOptions {
   evolutionHarness?: import('./services/evolution.service').EvolutionHarnessFactory;
   /** The loop's initiative enablement cache; see lib/initiatives-service.ts. */
   initiativeEnablement?: Pick<import('@ethosagent/wiring').InitiativeEnablement, 'reload'>;
-  /**
-   * The loop's missions runtime (`CreateAgentLoopResult.missions`). Absent, the web builds a
-   * standalone one over the same `missions.write.lock` (lib/missions-service.ts), so a state
-   * change from here still serialises with a host that ticks.
-   */
+  /** The loop's missions runtime; absent, lib/missions-service.ts builds a standalone one. */
   missions?: import('@ethosagent/wiring').MissionsRuntime;
   /**
    * Auto-deny window for a pending approval, in ms. Omitted → the
@@ -1077,24 +1074,9 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
   // Self-amendments, read-only (D30): resolved per call, so `bindAgentLoop`'s reader is picked up.
   const amendmentsService = new AmendmentsService(() => bound.amendments ?? opts.amendments);
   const initiativesService = buildInitiativesService(opts, storage);
-  const missionsService = buildMissionsService({
-    opts,
-    storage,
-    secrets,
-    disposers,
-    readConfig: async () => readConfigYaml(),
-  });
+  const { readConfigYaml, readPrivateChats } = buildConfigReaders(opts.dataDir, storage);
+  const missionsService = buildMissionsService(opts, storage, secrets, disposers, readConfigYaml);
   const evolutionService = buildEvolutionService(opts, storage, learningService);
-  const readConfigYaml = async () => {
-    const src = await storage.read(join(opts.dataDir, 'config.yaml'));
-    return src === null ? null : parseConfigYaml(src);
-  };
-  // `gateway.private_chats` as it stands on disk, read per call: a cron job's
-  // audience stamp at create, and which sessions an Expression draft may quote.
-  const readPrivateChats = async () => {
-    const config = await readConfigYaml();
-    return config === null ? undefined : privateChatSetFrom(config.gateway?.privateChats);
-  };
   const personalitiesService = new PersonalitiesService({
     learning: learningService,
     personalities: opts.personalities,
