@@ -310,23 +310,23 @@ register_anchors:
     - { path: packages/wiring/src/mission-git-transfer.ts, line: 50, contains: "export function createBundleTransfer" }
 
   G-MSN-GITHOST:
-    - { path: packages/wiring/src/mission-host-git.ts, line: 203, contains: "export function createHostGitExec" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 74, contains: "function remoteAllowed" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 129, contains: "function stagingAllowed" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 176, contains: "function verifyAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 206, contains: "export function createHostGitExec" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 76, contains: "function remoteAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 131, contains: "function stagingAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 178, contains: "function verifyAllowed" }
 
   G-MSN-CI:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
 
   G-MSN-EXEC:
-    - { path: packages/wiring/src/mission-act-binding.ts, line: 221, contains: "containedExec: true" }
+    - { path: packages/wiring/src/mission-act-binding.ts, line: 239, contains: "containedExec: true" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
 
   G-MSN-VERIFY:
-    - { path: packages/wiring/src/mission-verify-workspace.ts, line: 56, contains: "export function createMaterializer" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 81, contains: "export function withMissionWorkspace" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 13, contains: "export function defaultVerificationOf" }
-    - { path: packages/wiring/src/goal-verification.ts, line: 241, contains: "export const workerSandboxed" }
+    - { path: packages/wiring/src/mission-verify-workspace.ts, line: 95, contains: "export function createMaterializer" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 122, contains: "export function withMissionWorkspace" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 30, contains: "export function defaultVerificationOf" }
+    - { path: packages/wiring/src/goal-verification.ts, line: 244, contains: "export const workerSandboxed" }
     - { path: extensions/tools-missions/src/merge.ts, line: 187, contains: "async function verifiedRefusal" }
 
 # ---- Security tiers -------------------------------------------------------
