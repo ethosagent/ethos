@@ -33,9 +33,7 @@ export const PROJECT = projectNameOf('m1', PORT, COMPOSE);
 export const composeWith = (service: string): string =>
   `services:\n  web:\n    image: app:1\n${service}`;
 /** The raw file in the workspace. The fake `config` does not read it: it answers `world.resolved`. */
-export const OK_COMPOSE = composeWith(
-  `    ports:\n      - "127.0.0.1:3000:3000"\n    volumes:\n      - ./data:/data:ro\n`,
-);
+export const OK_COMPOSE = composeWith(`    ports:\n      - "127.0.0.1:3000:3000"\n`);
 
 export const LOOP_PORT = {
   mode: 'ingress',
@@ -63,18 +61,15 @@ export const resolvedWith = (
   },
   ...top,
 });
-export const OK_RESOLVED = resolvedWith({
-  ports: [LOOP_PORT],
-  volumes: [
-    {
-      type: 'bind',
-      source: `${ROOT}/data`,
-      target: '/data',
-      read_only: true,
-      bind: { create_host_path: true },
-    },
-  ],
-});
+/** What `checkResolvedCompose` injects into every service; a stack that has it already is unchanged by it. */
+export const HARDENED = {
+  cap_drop: ['ALL'],
+  security_opt: ['no-new-privileges:true'],
+  pids_limit: 256,
+  mem_limit: 1024 * 1024 * 1024,
+};
+/** A stack as `up` must receive it: hardened, no bind mount (a bind never reaches the host daemon). */
+export const OK_RESOLVED = resolvedWith({ ...HARDENED, ports: [LOOP_PORT] });
 /** The bytes `up`, `ps` and `down` must receive on stdin for `OK_RESOLVED`. */
 export const OK_CONFIG = JSON.stringify(OK_RESOLVED);
 
@@ -259,6 +254,8 @@ export interface SetupOpts {
   remote?: RemoteDeployPort | null;
   canary?: CanaryPort;
   budget?: DeployBudgetPort;
+  /** Overrides of what `workspaceOf` answers (`egressBlocked` is `false` unless set). */
+  ws?: { egressBlocked?: boolean };
 }
 
 export function deploySetup(o: SetupOpts = {}) {
@@ -273,7 +270,7 @@ export function deploySetup(o: SetupOpts = {}) {
     levelOf: async () => o.level ?? 3,
     composeConfigExec: docker.composeConfigExec,
     dockerHostExec: docker.dockerHostExec,
-    workspaceOf: () => ({ root: ROOT, key: 'goal:g1' }),
+    workspaceOf: () => ({ root: ROOT, key: 'goal:g1', egressBlocked: false, ...o.ws }),
     readFile: async (path) => files[path] ?? null,
     realpath: async (path) =>
       (world.links && path in world.links ? world.links[path] : path) ?? null,

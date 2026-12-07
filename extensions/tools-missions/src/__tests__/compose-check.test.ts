@@ -30,11 +30,13 @@ const DB = { volumes: { db: { name: `${PROJECT}_db` } } };
 
 describe('checkResolvedCompose: what passes', () => {
   it('accepts the plain stack and reports its binds and images', () => {
-    expect(checkResolvedCompose(OK_RESOLVED, env)).toEqual({
+    const withBind = resolvedWith({ volumes: [bind(`${ROOT}/data`, { read_only: true })] });
+    expect(checkResolvedCompose(withBind, env)).toMatchObject({
       ok: true,
       binds: [`${ROOT}/data`],
       images: { web: 'app:1' },
     });
+    expect(checkResolvedCompose(OK_RESOLVED, env)).toMatchObject({ ok: true, binds: [] });
   });
 
   it('accepts every allowed service key', () => {
@@ -61,7 +63,6 @@ describe('checkResolvedCompose: the allowlist (B2)', () => {
     ['network_mode', 'host'],
     ['privileged', true],
     ['cap_add', ['SYS_ADMIN']],
-    ['security_opt', ['seccomp:unconfined']],
     ['devices', [{ source: '/dev/sda', target: '/dev/sda', permissions: 'rwm' }]],
     ['cgroup_parent', '/'],
     ['cgroup', 'host'],

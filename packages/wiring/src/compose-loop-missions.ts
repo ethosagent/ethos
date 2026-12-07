@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { SandboxConfig } from '@ethosagent/config';
+import { resolveSandbox, type SandboxConfig } from '@ethosagent/config';
 import type { AgentLoop } from '@ethosagent/core';
 import { UnresolvedSessionError } from '@ethosagent/mission-runner';
 import {
@@ -45,7 +45,7 @@ import {
   UNBOUND_DEPLOY,
   UNBOUND_SERVICES,
 } from './mission-act-wiring';
-import { bindLocalDeployPorts } from './mission-docker-host';
+import { bindLocalDeployPorts, boxEgressBlockedOf } from './mission-docker-host';
 import { createMissionReportTurn } from './mission-report-turn';
 import { missionStatusOf, readMissionsSettings } from './mission-surface';
 import { defaultVerificationOf } from './mission-verified-sha';
@@ -121,12 +121,22 @@ export function composeLoopMissions(
   const defaultSandboxProvider = async () => host.act.executionSandbox?.provider;
   // The host docker binding for a `local` deploy, only for a docker sandbox provider with `docker` on
   // the fixed PATH (`bindLocalDeployPorts`); a host that passes `ports.deploy` keeps its own.
+  const egressCeiling = resolveSandbox(host.act.executionSandbox).egressAllow;
   const localDeploy =
     base.ports?.deploy === undefined
       ? bindLocalDeployPorts({
           provider: host.act.executionSandbox?.provider,
           boxes: binding.boxes,
           configDir: join(base.dataDir, 'mission-docker-config'),
+          // A deploy never has more egress than the mission's box (M2): derived from the same plan
+          // the sandbox backend applies to the mission's personality. `runtime` is read per call.
+          egressBlockedOf: boxEgressBlockedOf({
+            boxes: binding.boxes,
+            personalityIdOf: async (missionId) =>
+              (await runtime.open()).view.getMission(missionId)?.personalityId,
+            personalities: host.act.personalities,
+            ...(egressCeiling !== undefined ? { ceiling: egressCeiling } : {}),
+          }),
         })
       : null;
   const ports: MissionHostPorts = {

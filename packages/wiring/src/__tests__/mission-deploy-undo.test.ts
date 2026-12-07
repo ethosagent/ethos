@@ -95,7 +95,7 @@ function rig() {
   const ports = {
     composeConfigExec: exec,
     dockerHostExec: exec,
-    workspaceOf: () => ({ root: ROOT, key: 'goal:g1' }),
+    workspaceOf: () => ({ root: ROOT, key: 'goal:g1', egressBlocked: false }),
     readFile: async () => COMPOSE,
     realpath: async (path: string) => path,
     actions: (m: string) => lstore.listActions(m),

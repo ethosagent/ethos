@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { SANDBOX_WORKSPACE_ROOT } from '@ethosagent/execution-sandbox';
+import { egressPlan, SANDBOX_WORKSPACE_ROOT } from '@ethosagent/execution-sandbox';
 import type {
   ComposeConfigExec,
   DeployWorkspace,
@@ -17,6 +17,7 @@ import type {
   DockerExecResult,
   DockerHostExec,
 } from '@ethosagent/tools-missions';
+import type { PersonalityConfig } from '@ethosagent/types';
 import { type DeployHostPorts, type MissionBoxes, shellQuote } from './mission-act-wiring';
 
 /**
@@ -167,7 +168,20 @@ type BoxManager = NonNullable<Awaited<ReturnType<MissionBoxes['managerFor']>>>;
 /** The mission repo inside the box: the seed clone's default dir (`seedGoalWorkspace`, `createMissionGitExec`, deploy). */
 export const MISSION_REPO_DIR = `${SANDBOX_WORKSPACE_ROOT}/repo`;
 
-/** `docker <argv>` (or any argv) in the box of `missionId` under `key`; failures answer a code, never throw. */
+/** What one `inBox` call buffers of stdout unless it asks for more: the box is the agent's. */
+export const DEFAULT_BOX_STDOUT_BYTES = 1024 * 1024;
+const BOX_STDERR_CHARS = 64 * 1024;
+
+/** `overCap`: the stdout passed `maxStdoutBytes`, the exec was aborted and nothing was kept. */
+export type BoxResult = DockerExecResult & { overCap?: true };
+
+/**
+ * `docker <argv>` (or any argv) in the box of `missionId` under `key`; failures answer a code, never
+ * throw. Stdout is buffered up to `maxStdoutBytes` (default 1 MiB); past it the exec is aborted
+ * through its `AbortSignal` and the result is `{ code: 126, overCap: true }` with no output, so a
+ * box that streams without end cannot grow host memory. Stderr keeps its first 64 KiB.
+ * Pinned by mission-box-cap.test.ts.
+ */
 export async function inBox(
   boxes: Pick<MissionBoxes, 'managerFor'>,
   argv: readonly string[],
@@ -178,8 +192,9 @@ export async function inBox(
     env?: Readonly<Record<string, string>>;
     stdin?: string;
     timeoutMs?: number;
+    maxStdoutBytes?: number;
   },
-): Promise<DockerExecResult> {
+): Promise<BoxResult> {
   let manager: BoxManager | null;
   try {
     manager = o.missionId === '' ? null : await boxes.managerFor(o.missionId);
@@ -187,8 +202,11 @@ export async function inBox(
     manager = null;
   }
   if (manager === null) return { code: 126, stdout: '', stderr: 'mission_box_unavailable' };
+  const cap = o.maxStdoutBytes ?? DEFAULT_BOX_STDOUT_BYTES;
+  const abort = new AbortController();
   let stdout = '';
   let stderr = '';
+  let bytes = 0;
   let code = -1;
   try {
     const { chunks } = await manager.exec(
@@ -199,13 +217,21 @@ export async function inBox(
         ...(o.cwd !== undefined ? { cwd: o.cwd } : {}),
         ...(o.stdin !== undefined ? { stdin: o.stdin } : {}),
         timeoutMs: o.timeoutMs ?? BOX_TIMEOUT_MS,
+        signal: abort.signal,
       },
       {},
     );
     for await (const c of chunks) {
-      if (c.stream === 'stdout') stdout += c.data;
-      else if (c.stream === 'stderr') stderr += c.data;
-      else if (c.stream === 'exit') code = c.code;
+      if (c.stream === 'stdout') {
+        bytes += Buffer.byteLength(c.data);
+        if (bytes > cap) {
+          abort.abort();
+          return { code: 126, stdout: '', stderr: 'box_output_over_cap', overCap: true };
+        }
+        stdout += c.data;
+      } else if (c.stream === 'stderr') {
+        if (stderr.length < BOX_STDERR_CHARS) stderr = (stderr + c.data).slice(0, BOX_STDERR_CHARS);
+      } else if (c.stream === 'exit') code = c.code;
     }
   } catch (err) {
     return { code: 126, stdout, stderr: err instanceof Error ? err.message : String(err) };
@@ -266,6 +292,37 @@ export function whichOnPath(name: string, path: string): string | null {
   return null;
 }
 
+/**
+ * Whether the mission's box has no egress to speak of, as `workspaceOf` reports it to the deploy
+ * (`DeployWorkspace.egressBlocked`): the plan the sandbox backend applies to a turn of the mission's
+ * personality (`egressPlan` over its `safety.network`, the provider's capabilities and the operator
+ * ceiling). Only an `open` plan is `false`: an allowlisted box is narrower than a compose default
+ * network, so its deploy stays internal too. Anything that cannot be resolved (no box, no
+ * personality, a lookup that throws) is `true`. Pinned by mission-docker-host-egress.test.ts.
+ */
+export function boxEgressBlockedOf(d: {
+  boxes: Pick<MissionBoxes, 'managerFor'>;
+  personalityIdOf(missionId: string): Promise<string | undefined>;
+  personalities: { get(id: string): PersonalityConfig | undefined };
+  ceiling?: readonly string[];
+}): (missionId: string) => Promise<boolean> {
+  return async (missionId) => {
+    try {
+      const [manager, id] = await Promise.all([
+        d.boxes.managerFor(missionId),
+        d.personalityIdOf(missionId),
+      ]);
+      const personality = id === undefined ? undefined : d.personalities.get(id);
+      if (manager === null || personality === undefined) return true;
+      return (
+        egressPlan(personality.safety?.network, manager.capabilities, d.ceiling).mode !== 'open'
+      );
+    } catch {
+      return true;
+    }
+  };
+}
+
 export interface LocalDeployBindDeps {
   /** The configured sandbox provider name (`execution.sandbox.provider`). */
   provider: string | undefined;
@@ -276,6 +333,8 @@ export interface LocalDeployBindDeps {
   which?: (name: string, path: string) => string | null;
   spawn?: DockerSpawn;
   timeoutMs?: number;
+  /** `boxEgressBlockedOf`; absent reads as blocked (the deploy must use an internal network). */
+  egressBlockedOf?: (missionId: string) => Promise<boolean>;
 }
 
 /**
@@ -311,7 +370,13 @@ export function bindLocalDeployPorts(d: LocalDeployBindDeps): DeployHostPorts | 
       if (w.goalId === undefined) return null;
       const key = `goal:${w.goalId}`;
       missionOfKey.set(key, w.missionId);
-      return { root: MISSION_REPO_DIR, key };
+      let egressBlocked = true;
+      try {
+        egressBlocked = (await d.egressBlockedOf?.(w.missionId)) ?? true;
+      } catch {
+        // unknown egress is no egress
+      }
+      return { root: MISSION_REPO_DIR, key, egressBlocked };
     },
     readFile: async (path, w) => {
       const r = await boxRun(w, ['cat', '--', path]);

@@ -14,14 +14,17 @@ import type { HostGit } from './mission-host-git';
  * Guarantees and their enforcers (mission-git-host-e2e.test.ts, mission-seed.test.ts):
  * - "A pushed branch is exactly the recorded sha": the staged bundle tip must equal the sha the ledger
  *   recorded, else `bundle_mismatch` ("a box that swaps the branch ... bundle_mismatch").
- * - "A bundle is capped at 64 MB": `MAX_BUNDLE_BYTES` in the box (`bundle_too_large`) and again on the
- *   host after decoding.
+ * - "A bundle is capped at 64 MB": `MAX_BUNDLE_BYTES` in the box (`bundle_too_large`), on the host
+ *   while reading (`maxStdoutBytes` of `inBox` aborts the exec; mission-box-cap.test.ts) and again
+ *   after decoding.
  * - "Objects from the box are fsck'd before they reach a ref": `-c transfer.fsckObjects=true fetch`.
  * - "A seed failure is fail-closed": `mission_seed_failed`, the workspace is not run in.
  * Limitation: the staging repo is never garbage-collected (one per mission, under the state dir).
  */
 
 const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
+/** The base64 of a full bundle plus slack: the host stops reading (and aborts the exec) past it. */
+const MAX_BUNDLE_STDOUT_BYTES = Math.ceil((MAX_BUNDLE_BYTES * 4) / 3) + 4096;
 const BOX_TIMEOUT_MS = 300_000;
 const TOO_LARGE_EXIT = 3;
 
@@ -56,8 +59,9 @@ export function createBundleTransfer(d: TransferDeps): GitBundleOf {
         key: workspaceKey,
         cwd: MISSION_REPO_DIR,
         timeoutMs: BOX_TIMEOUT_MS,
+        maxStdoutBytes: MAX_BUNDLE_STDOUT_BYTES,
       });
-      if (boxed.code === TOO_LARGE_EXIT) return fail('bundle_too_large');
+      if (boxed.overCap === true || boxed.code === TOO_LARGE_EXIT) return fail('bundle_too_large');
       if (boxed.code !== 0) return fail('bundle_failed');
       const bytes = Buffer.from(boxed.stdout, 'base64');
       if (bytes.length === 0) return fail('bundle_failed');

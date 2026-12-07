@@ -19,6 +19,7 @@ import {
   dc,
   deploySetup,
   FILE,
+  HARDENED,
   IMG_A,
   IMG_B,
   IMG_C,
@@ -163,7 +164,7 @@ describe('deploy local: what runs', () => {
       resolvedWith({
         volumes: [{ type: 'bind', source: '/var/run/docker.sock', target: '/d.sock' }],
       }),
-      'docker_socket',
+      'bind_mount_not_allowed',
     ],
   ])(
     'refuses %s after `config` and before anything else, with nothing recorded',
@@ -177,21 +178,7 @@ describe('deploy local: what runs', () => {
     },
   );
 
-  it.each([
-    ['/etc', 'host_path_outside_workspace'],
-    ['/work/app2/data', 'host_path_outside_workspace'],
-    ['/var/run/docker.sock', 'docker_socket'],
-    [null, 'bind_source_unresolvable'],
-  ])('a bind whose real path is %s is refused (symlink)', async (real, want) => {
-    const s = deploySetup({ world: { links: { [`${ROOT}/data`]: real } } });
-    expect(errorOf(await deployIt(s))).toBe(`compose_refused: ${want}`);
-    expect(s.cmds()).toEqual([CONFIG]);
-  });
-
-  it('a workspace that is itself a symlink is compared by its real path', async () => {
-    const links = { [ROOT]: '/real/app', [`${ROOT}/data`]: '/real/app/data' };
-    expect(await deployIt(deploySetup({ world: { links } }))).toMatchObject({ ok: true });
-  });
+  // Bind mounts (host paths, symlinks, the docker socket) are refused whole: deploy-local-hardening.test.ts.
 
   it('a compose file the box cannot read, or that compose rejects, is refused', async () => {
     const gone = deploySetup();
@@ -236,7 +223,7 @@ describe('rollback local: restores the recorded image digests', () => {
   const two = [PREV, { id: 'b1b2c3d4e5f6', service: 'db', ref: 'postgres:16', image: IMG_B }];
   const withDb = () => {
     const doc = structuredClone(OK_RESOLVED) as { services: Record<string, unknown> };
-    doc.services.db = { image: 'postgres:16', networks: { default: null } };
+    doc.services.db = { image: 'postgres:16', networks: { default: null }, ...HARDENED };
     return doc;
   };
   const tags = { 'app:1': IMG_C, 'postgres:16': IMG_C };

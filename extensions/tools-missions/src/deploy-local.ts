@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
-import { checkRawCompose, checkResolvedCompose, insideRoot } from './compose-check';
+import { checkRawCompose, checkResolvedCompose } from './compose-check';
 import { normalizeComposePath } from './compose-path';
 
 /**
@@ -13,12 +13,19 @@ import { normalizeComposePath } from './compose-path';
  *    INSIDE the box. `<project>` is `projectNameOf(mission, port, compose)`, fixed, never read from
  *    the file, `.env` or the environment. `--no-env-resolution` is tried first, so an `env_file` stays
  *    a key the allowlist refuses; a CLI that answers `unknown flag` is asked again without it.
- * 2. `checkResolvedCompose` (compose-check.ts) judges the resolved JSON against an allowlist, and
- *    every bind source is resolved through `realpath` and must still be under the workspace.
+ * 2. `checkResolvedCompose` (compose-check.ts) judges the resolved JSON against an allowlist: NO bind
+ *    mount (`up` runs on the host daemon, which reads a bind source as a HOST path; only named
+ *    volumes), `cap_drop: [ALL]`, `no-new-privileges`, a `pids_limit` and a `mem_limit` injected into
+ *    every service, and, unless the mission box is known to have egress (`DeployWorkspace.egressBlocked`),
+ *    an `internal: true` default network (`deploy_egress_exceeds_box`). Pinned by
+ *    compose-check-hardening.test.ts and deploy-local-hardening.test.ts. Known cost: an app that needs
+ *    a capability, a bind mount, more than the limits or an outbound connection fails the deploy; an
+ *    `internal` network also means the container's published port is not reachable from the host.
  * 3. The checked JSON is kept in memory (`Checked.config`) and handed to `up`, `ps` and `down` on
  *    STDIN (`-f -`), through `dockerHostExec`. No later command names the agent's file.
  *
- * The two ports (the binding contract; no production binding exists yet, see deploy.ts):
+ * The two ports (the binding contract; production binds them for a `docker` sandbox provider,
+ * `bindLocalDeployPorts` in packages/wiring/src/mission-docker-host.ts):
  * - `composeConfigExec` runs `docker compose ... config` INSIDE the sandbox with NO daemon access:
  *   `config` needs none. It reads what the agent can already read and nothing more.
  * - `dockerHostExec` runs `up`, `ps`, `down`, `inspect`, `image inspect` and `tag` OUTSIDE the box
@@ -69,9 +76,6 @@ import { normalizeComposePath } from './compose-path';
  *   host files and variables into the container. `${VAR}` is still interpolated from the box's env.
  * - `up` runs with `--no-build --pull never`: the local target deploys images that are already in
  *   the daemon. `build` is refused by the allowlist.
- * - A bind source is checked through `realpath` before `up`; a directory swapped for a symlink
- *   between that check and the container start is not seen. Bind paths are compared as the box sees
- *   them, so a daemon that sees the workspace at another path is not supported.
  * - `docker tag` moves a tag in the daemon's one image store; another stack on the same daemon that
  *   runs the same reference picks the old image up on its next recreate. A tag that pointed at
  *   nothing before a failed rollback is left on the old image (removing it could delete the image).
@@ -113,6 +117,12 @@ export type DockerHostExec = DockerRun;
 export interface DeployWorkspace {
   root: string;
   key: string;
+  /**
+   * `false` only when the mission's box is known to have egress. Absent or `true`: the stack's default
+   * network must be `internal: true` (`deploy_egress_exceeds_box`, compose-check.ts), so a deploy
+   * never has more egress than the box it was written in.
+   */
+  egressBlocked?: boolean;
 }
 
 export interface ImageRef {
@@ -241,28 +251,20 @@ async function configJson(e: LocalEnv, base: string[]): Promise<DockerExecResult
   return inBox(e, [...base, '--format', 'json']);
 }
 
-/** Judges one resolved document: the allowlist, then every bind source through `realpath`. */
+/** Judges one resolved document: the allowlist (no bind, hardening injected, egress no wider than the box). */
 async function checkDoc(e: LocalEnv, doc: unknown, project: string, port: number): Promise<Vetted> {
-  const verdict = checkResolvedCompose(doc, { project, port, root: e.ws.root });
+  // `up` runs on the HOST daemon, which reads a bind source as a host path: no bind at all.
+  const verdict = checkResolvedCompose(doc, {
+    project,
+    port,
+    root: e.ws.root,
+    allowBind: false,
+    egressBlocked: e.ws.egressBlocked !== false,
+  });
   if (!verdict.ok) return refused(verdict.rule);
-  if (verdict.binds.length > 0) {
-    const real = async (path: string): Promise<string | null> => {
-      try {
-        return await e.realpath(path, e.ws);
-      } catch {
-        return null;
-      }
-    };
-    const root = await real(e.ws.root);
-    if (root === null) return refused('bind_source_unresolvable');
-    for (const source of verdict.binds) {
-      const at = await real(source);
-      if (at === null) return refused('bind_source_unresolvable');
-      if (posix.basename(at) === 'docker.sock') return refused('docker_socket');
-      if (!insideRoot(at, root)) return refused('host_path_outside_workspace');
-    }
-  }
-  const config = JSON.stringify(doc);
+  // Unreachable while `allowBind: false` holds; kept so a change to that option cannot let a bind through.
+  if (verdict.binds.length > 0) return refused('bind_mount_not_allowed');
+  const config = JSON.stringify(verdict.doc); // the hardened copy: what `up` reads
   return { ok: true, checked: { project, config, sha256: sha256(config), images: verdict.images } };
 }
 
