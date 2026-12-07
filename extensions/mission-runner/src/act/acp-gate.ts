@@ -1,5 +1,5 @@
-import type { MissionActor } from '@ethosagent/types';
 import type { MissionAudit } from '../tell/audit';
+import { appendToolBlocked } from './blocked-audit';
 import { type DecideMissionCallDeps, decideMissionCall } from './grant-gate';
 
 /**
@@ -28,9 +28,6 @@ export interface MissionAcpGateDeps extends Omit<DecideMissionCallDeps, 'session
   ethosToolsFor: (req: MissionAcpRequest) => readonly string[];
   audit: Pick<MissionAudit, 'append'>;
 }
-
-const FIELD_MAX = 200;
-const clip = (s: string): string => (s.length > FIELD_MAX ? s.slice(0, FIELD_MAX) : s);
 
 /** The agent's own reject option; never an id it did not offer. No reject offered: `cancelled`. */
 function rejection(options: MissionAcpRequest['options']): MissionAcpAnswer {
@@ -74,23 +71,16 @@ export function createMissionAcpGate(
     }
     if (missionId === null) return inner(req);
     const known = missionId;
+    // The call is refused either way; a lost audit row must not turn into an allow.
     const audit = (code: string, extra: { class?: string; target?: string } = {}): void => {
-      try {
-        deps.audit.append({
-          missionId: known,
-          kind: 'tool_blocked',
-          actor: `mission:${known}` as MissionActor,
-          payload: {
-            tool: clip(req.toolName ?? req.kind ?? 'acp_tool'),
-            class: extra.class ?? null,
-            target: extra.target === undefined ? null : clip(extra.target),
-            code,
-            gate: 'acp',
-          },
-        });
-      } catch {
-        // The call is refused either way; a lost audit row must not turn into an allow.
-      }
+      appendToolBlocked(
+        deps.audit,
+        known,
+        'acp',
+        req.toolName ?? req.kind ?? 'acp_tool',
+        code,
+        extra,
+      );
     };
     try {
       const mapped = deps.ethosToolsFor(req);

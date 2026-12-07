@@ -1,0 +1,39 @@
+import type { MissionActor } from '@ethosagent/types';
+import type { MissionAudit } from '../tell/audit';
+import { clipText } from './text-limits';
+
+/** Longest tool name or target the `tool_blocked` payload keeps (model-supplied text). */
+const AUDIT_FIELD_MAX = 200;
+const clip = (s: string): string => clipText(s, AUDIT_FIELD_MAX);
+
+/**
+ * The one `tool_blocked` audit row both mission gates write (`grant-gate.ts`, `acp-gate.ts`).
+ * Returns false when the append threw, so a gate can say the record is missing; either way the call
+ * stays refused, a lost row never turns into an allow.
+ */
+export function appendToolBlocked(
+  audit: Pick<MissionAudit, 'append'>,
+  missionId: string,
+  gate: 'grant' | 'acp',
+  tool: string,
+  code: string,
+  extra: { class?: string; target?: string } = {},
+): boolean {
+  try {
+    audit.append({
+      missionId,
+      kind: 'tool_blocked',
+      actor: `mission:${missionId}` as MissionActor,
+      payload: {
+        tool: clip(tool),
+        class: extra.class ?? null,
+        target: extra.target === undefined ? null : clip(extra.target),
+        code,
+        gate,
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}

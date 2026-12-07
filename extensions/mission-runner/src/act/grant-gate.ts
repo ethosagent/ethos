@@ -1,7 +1,6 @@
 import type {
   BeforeToolCallPayload,
   BeforeToolCallResult,
-  MissionActor,
   MissionCallEffect,
   MissionGateClass,
   MissionGrant,
@@ -10,9 +9,9 @@ import type {
 } from '@ethosagent/types';
 import { IRREVERSIBLE_CLASSES } from '../charter';
 import type { MissionAudit } from '../tell/audit';
+import { appendToolBlocked } from './blocked-audit';
 import { normalizeGitRemotePath } from './git-remote';
 import type { MissionActGuard } from './guard';
-import { clipText } from './text-limits';
 
 /**
  * Maps the hook payload's `sessionId` (the session row id, not its key) to the mission that owns it,
@@ -189,9 +188,6 @@ export function grantCovers(
   }
 }
 
-/** `mission:<id>`; the type needs a non-empty id, which `Mission.id` always is (charter schema). */
-const missionActor = (id: string): MissionActor => `mission:${id}` as MissionActor;
-
 export type MissionCallDecision =
   | { verdict: 'pass' }
   | { verdict: 'allow'; missionId: string; class?: MissionGateClass; target?: string }
@@ -285,25 +281,8 @@ export function createMissionGrantGate(
     }
     if (missionId === null) return {};
     const known = missionId;
-    const audit = (code: string, extra: { class?: string; target?: string } = {}): boolean => {
-      try {
-        deps.audit.append({
-          missionId: known,
-          kind: 'tool_blocked',
-          actor: missionActor(known),
-          payload: {
-            tool: clip(payload.toolName),
-            class: extra.class ?? null,
-            target: extra.target === undefined ? null : clip(extra.target),
-            code,
-            gate: 'grant',
-          },
-        });
-        return true;
-      } catch {
-        return false;
-      }
-    };
+    const audit = (code: string, extra: { class?: string; target?: string } = {}): boolean =>
+      appendToolBlocked(deps.audit, known, 'grant', payload.toolName, code, extra);
     let decision: MissionCallDecision;
     try {
       decision = await decideMissionCall(
@@ -325,7 +304,3 @@ export function createMissionGrantGate(
     return { error: `out of mission grant: ${decision.code}` };
   };
 }
-
-/** Longest tool name or target the audit payload keeps. */
-const AUDIT_FIELD_MAX = 200;
-const clip = (s: string): string => clipText(s, AUDIT_FIELD_MAX);
