@@ -289,11 +289,7 @@ export class MissionActionLedger {
       result?: unknown;
     },
   ): MissionAction | null {
-    if (
-      outcome.costUsd !== undefined &&
-      !(Number.isFinite(outcome.costUsd) && outcome.costUsd >= 0)
-    )
-      throw new Error('invalid_cost');
+    // `store.settleAction` refuses a non-finite or negative cost (`invalid_cost`), rolling this back.
     return this.#d.store.atomic(() => {
       const resultJson =
         outcome.result === undefined

@@ -1,17 +1,7 @@
 // Row mappers: SELECTs alias snake_case columns to the contract's camelCase, so the
 // only conversions left are the INTEGER booleans and the JSON id list.
 
-import type {
-  BacklogItem,
-  Milestone,
-  Mission,
-  MissionAction,
-  MissionEvent,
-  MissionReport,
-  MissionReservation,
-  MissionVersion,
-  MissionWakeup,
-} from '@ethosagent/types';
+import type { Milestone, MissionAction, MissionEvent } from '@ethosagent/types';
 
 const alias = (cols: Record<string, string>): string =>
   Object.entries(cols)

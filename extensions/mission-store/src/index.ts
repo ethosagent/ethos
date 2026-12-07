@@ -500,9 +500,23 @@ export class SQLiteMissionStore implements MissionStore {
     return a;
   }
 
-  getAction(id: string): MissionAction | null {
-    const row = this.selectOne<ActionDbRow>(ACTION_COLS, 'mission_actions', 'id = ?', [id]);
+  private actionWhere(where: string, params: unknown[]): MissionAction | null {
+    const row = this.selectOne<ActionDbRow>(ACTION_COLS, 'mission_actions', where, params);
     return row ? toAction(row) : null;
+  }
+
+  private actionsWhere(where: string, params: unknown[]): MissionAction[] {
+    return this.select<ActionDbRow>(
+      ACTION_COLS,
+      'mission_actions',
+      where,
+      params,
+      'created_at',
+    ).map(toAction);
+  }
+
+  getAction(id: string): MissionAction | null {
+    return this.actionWhere('id = ?', [id]);
   }
 
   settleAction(
@@ -541,30 +555,17 @@ export class SQLiteMissionStore implements MissionStore {
   }
 
   findActionByKey(idempotencyKey: string): MissionAction | null {
-    const row = this.selectOne<ActionDbRow>(ACTION_COLS, 'mission_actions', 'idempotency_key = ?', [
-      idempotencyKey,
-    ]);
-    return row ? toAction(row) : null;
+    return this.actionWhere('idempotency_key = ?', [idempotencyKey]);
   }
 
   listIntents(olderThanIso: string): MissionAction[] {
-    return this.select<ActionDbRow>(
-      ACTION_COLS,
-      'mission_actions',
-      "state = 'intent' AND COALESCE(heartbeat_at, created_at) < ?",
-      [olderThanIso],
-      'created_at',
-    ).map(toAction);
+    return this.actionsWhere("state = 'intent' AND COALESCE(heartbeat_at, created_at) < ?", [
+      olderThanIso,
+    ]);
   }
 
   listOpenIntents(): MissionAction[] {
-    return this.select<ActionDbRow>(
-      ACTION_COLS,
-      'mission_actions',
-      "state = 'intent'",
-      [],
-      'created_at',
-    ).map(toAction);
+    return this.actionsWhere("state = 'intent'", []);
   }
 
   heartbeatAction(id: string): MissionAction | null {
@@ -598,13 +599,7 @@ export class SQLiteMissionStore implements MissionStore {
   }
 
   listActions(missionId: string): MissionAction[] {
-    return this.select<ActionDbRow>(
-      ACTION_COLS,
-      'mission_actions',
-      'mission_id = ?',
-      [missionId],
-      'created_at',
-    ).map(toAction);
+    return this.actionsWhere('mission_id = ?', [missionId]);
   }
 
   // ---- events ------------------------------------------------------------
