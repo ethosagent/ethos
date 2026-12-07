@@ -92,7 +92,7 @@ export interface MissionReporterDeps {
 /**
  * Tell: composes a mission's report and delivers it. The single owner of `reports` rows
  * (`reporter.test.ts`, "single owner: reports"). Work happens in three phases so no LLM turn or send
- * holds the missions write lock (`MissionRunner.flushReports`; `packages/wiring/src/__tests__/compose-missions.test.ts`, "report turns run outside the write lock"):
+ * holds the missions write lock (`MissionRunner.flushReports`; `packages/wiring/src/__tests__/compose-missions-lifecycle.test.ts`, "report turns run outside the write lock"):
  * 1. `plan`, under the lock (the tick's): decides what is due, collects facts, inserts or reuses the
  *    row, renders the turn text. No LLM call, no send.
  * 2. `run`, lock released: the turn (aborted by `ctx.signal` or the per-turn timeout), then the send

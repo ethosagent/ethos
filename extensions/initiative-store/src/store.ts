@@ -195,7 +195,7 @@ export class SQLiteInitiativeStore implements InitiativeStore {
 
   /**
    * The mission an initiative is linked to, or null when it is unlinked or unknown. Read-only; the
-   * link reconciler in `composeMissions` uses it to refuse stealing a link (`compose-missions.test.ts`).
+   * link reconciler in `composeMissions` uses it to refuse stealing a link (`compose-missions-links.test.ts`).
    */
   missionLinkOf(initiativeId: string): string | null {
     return selectMissionLink(this.db, initiativeId);

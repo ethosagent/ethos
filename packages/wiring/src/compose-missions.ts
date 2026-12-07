@@ -290,7 +290,7 @@ function readView(view: MissionsReadView): MissionsReadView {
  *   is not in the ledger is skipped (`initiative_unknown`) and linked on a later reconcile once it
  *   exists. An initiative of another personality than the mission's is refused
  *   (`initiative_wrong_personality`, `reconcile`) and an existing such link feeds Think nothing
- *   (`ownLinkedInitiatives`). `setMissionLink` is called from this file only (`compose-missions.test.ts`, "N6").
+ *   (`ownLinkedInitiatives`). `setMissionLink` is called from this file only (`compose-missions-links.test.ts`, "N6").
  */
 export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   const { storage, dataDir, log, initiatives } = deps;
@@ -362,7 +362,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   /**
    * The linked initiatives that belong to the mission's personality. A link to another
    * personality's initiative (written before `reconcile` refused it, or by hand) carries nothing
-   * into Think. Pinned by `compose-missions.test.ts`, "an existing cross-personality link carries
+   * into Think. Pinned by `compose-missions-links.test.ts`, "an existing cross-personality link carries
    * no ideas and no briefs into Think".
    */
   const ownLinkedInitiatives = (missionId: string): string[] => {
@@ -549,7 +549,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         summary.refused.push({ initiativeId, code: 'initiative_unknown' });
         continue;
       }
-      // Enforced here and by `ownLinkedInitiatives`; pinned by `compose-missions.test.ts`,
+      // Enforced here and by `ownLinkedInitiatives`; pinned by `compose-missions-links.test.ts`,
       // "refuses to link an initiative of another personality".
       if (
         initiatives.store.getInitiative(initiativeId)?.personalityId !==
@@ -739,7 +739,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           }
           // Activating or resuming revalidates in the same lock, so a mission whose charter no
           // longer validates (or whose file changed while it was paused) is back to `paused`
-          // before this call returns, not at the next tick. Pinned by compose-missions.test.ts,
+          // before this call returns, not at the next tick. Pinned by compose-missions-lifecycle.test.ts,
           // "activation and resume revalidate synchronously".
           if (moved.state === 'active') {
             // The row is already `active` here. A revalidation that throws, or that reports a

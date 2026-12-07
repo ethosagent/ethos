@@ -64,7 +64,7 @@ export interface MissionRunnerDeps {
   /**
    * Think intake, run for each active mission that passed its load-time check: `briefIntake` (one
    * `suggestion` event per brief option) then `featureDiscovery` (proposed backlog items). Both
-   * dedupe, so a tick repeats nothing. Absent: no intake. Pinned by `packages/wiring/src/__tests__/compose-missions.test.ts`, "Think intake".
+   * dedupe, so a tick repeats nothing. Absent: no intake. Pinned by `packages/wiring/src/__tests__/compose-missions-links.test.ts`, "Think intake".
    */
   think?: MissionThinkPorts;
   /**
@@ -182,7 +182,7 @@ export class MissionRunner {
 
   /**
    * `deferReports`: plan the reports but leave their turns and sends to `flushReports`, so the
-   * caller can release its write lock first (`composeMissions`; `compose-missions.test.ts`, "report turns run outside the write lock"). Without it
+   * caller can release its write lock first (`composeMissions`; `compose-missions-lifecycle.test.ts`, "report turns run outside the write lock"). Without it
    * the tick flushes before it returns.
    */
   tick(opts: { deferReports?: boolean } = {}): Promise<TickResult> {
