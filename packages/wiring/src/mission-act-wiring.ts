@@ -112,7 +112,6 @@ export type DeployHostPorts = Pick<
   | 'dockerHostBound'
   | 'workspaceOf'
   | 'readFile'
-  | 'realpath'
   | 'remote'
   | 'canary'
 >;
@@ -131,7 +130,6 @@ export const UNBOUND_DEPLOY: DeployHostPorts = {
   dockerHostBound: false,
   workspaceOf: async () => null,
   readFile: async () => null,
-  realpath: async () => null,
 };
 
 /** Ports a host may bind for the L2/L3 tools; each absent one is the unbound default above. */

@@ -2,8 +2,8 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { type GitBundleOf, isPlainBranchName } from '@ethosagent/tools-missions';
 import type { MissionBoxes } from './mission-act-wiring';
-import { inBox, MISSION_REPO_DIR } from './mission-docker-host';
-import type { HostGit } from './mission-host-git';
+import { inBox, MISSION_REPO_DIR, REPO_BOX_TIMEOUT_MS } from './mission-docker-host';
+import { type HostGit, isSha } from './mission-host-git';
 
 /**
  * The exact commit a mission goal's checks run on (docs: mission-guarantees-repo.md, G-MSN-VERIFY).
@@ -22,10 +22,8 @@ import type { HostGit } from './mission-host-git';
  * check sandbox exposes the same way it does for any workspace.
  */
 
-const BOX_TIMEOUT_MS = 300_000;
 const DIRTY_EXIT = 10;
 const DETACHED_EXIT = 11;
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 const STATE_SCRIPT =
   `set -e; if [ -n "$(git status --porcelain)" ]; then exit ${DIRTY_EXIT}; fi; ` +
@@ -74,13 +72,13 @@ export function createMaterializer(
         missionId,
         key,
         cwd: MISSION_REPO_DIR,
-        timeoutMs: BOX_TIMEOUT_MS,
+        timeoutMs: REPO_BOX_TIMEOUT_MS,
       });
       if (state.code === DIRTY_EXIT) return fail('dirty_tree');
       if (state.code === DETACHED_EXIT) return fail('detached_head');
       const [branch, sha] = state.stdout.trim().split('\n');
       if (state.code !== 0 || branch === undefined || sha === undefined) return fail('box_state');
-      if (!isPlainBranchName(branch) || !SHA.test(sha)) return fail('box_state');
+      if (!isPlainBranchName(branch) || !isSha(sha)) return fail('box_state');
 
       const bundled = await d.bundleOf({ missionId, workspaceKey: key, branch, sha });
       if (!bundled.ok) return fail(bundled.code);

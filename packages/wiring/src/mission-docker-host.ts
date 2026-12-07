@@ -168,6 +168,9 @@ type BoxManager = NonNullable<Awaited<ReturnType<MissionBoxes['managerFor']>>>;
 /** The mission repo inside the box: the seed clone's default dir (`seedGoalWorkspace`, `createMissionGitExec`, deploy). */
 export const MISSION_REPO_DIR = `${SANDBOX_WORKSPACE_ROOT}/repo`;
 
+/** The wall-clock cap of a box script that moves a repo (bundle, seed clone, state read). */
+export const REPO_BOX_TIMEOUT_MS = 300_000;
+
 /** What one `inBox` call buffers of stdout unless it asks for more: the box is the agent's. */
 export const DEFAULT_BOX_STDOUT_BYTES = 1024 * 1024;
 const BOX_STDERR_CHARS = 64 * 1024;
@@ -351,7 +354,7 @@ export function bindLocalDeployPorts(d: LocalDeployBindDeps): DeployHostPorts | 
   } catch {
     return null;
   }
-  // `readFile` / `realpath` get only the workspace, so the mission that owns each key is remembered
+  // `readFile` gets only the workspace, so the mission that owns each key is remembered
   // when `workspaceOf` hands the workspace out (one entry per goal workspace).
   const missionOfKey = new Map<string, string>();
   const boxRun = (w: DeployWorkspace, argv: string[]) =>
@@ -381,11 +384,6 @@ export function bindLocalDeployPorts(d: LocalDeployBindDeps): DeployHostPorts | 
     readFile: async (path, w) => {
       const r = await boxRun(w, ['cat', '--', path]);
       return r.code === 0 ? r.stdout : null;
-    },
-    realpath: async (path, w) => {
-      const r = await boxRun(w, ['realpath', '--', path]);
-      const out = r.stdout.trim();
-      return r.code === 0 && out !== '' ? out : null;
     },
   };
 }

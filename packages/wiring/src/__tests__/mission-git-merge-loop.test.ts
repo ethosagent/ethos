@@ -9,7 +9,6 @@ import type { BeforeToolCallPayload, Goal, Tool } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MISSION_GOAL_TOOLS } from '../mission-act-wiring';
 import {
-  createGoalHeadOf,
   createMissionWorkspaces,
   defaultVerificationOf,
   withMissionWorkspace,
@@ -168,33 +167,6 @@ describe('withMissionWorkspace stamps the materialized commit', () => {
     expect(calls).toEqual(['g1', 'g1']);
     expect(ws.materialized(goal)).toBe(false);
     expect(ws.workdirOf(goal, '/host')).toBe('/host');
-  });
-
-  it('createGoalHeadOf reads HEAD in the goal workspace through the mission git exec', async () => {
-    const seen: Array<{ args: readonly string[]; key?: string; missionId: string }> = [];
-    const exec = async (
-      args: readonly string[],
-      o: { workspaceKey?: string; missionId: string },
-    ) => {
-      seen.push({ args, key: o.workspaceKey, missionId: o.missionId });
-      return { code: 0, stdout: `${SHA}\n`, stderr: '' };
-    };
-    const headOf = createGoalHeadOf(exec as never, (id) => (id === 'g1' ? 'm1' : null));
-    expect(await headOf({ id: 'g1' })).toBe(SHA);
-    expect(seen[0]).toMatchObject({ key: 'goal:g1', missionId: 'm1' });
-    expect(await headOf({ id: 'plain' })).toBeNull();
-    const bad = createGoalHeadOf(
-      (async () => ({ code: 0, stdout: 'HEAD', stderr: '' })) as never,
-      () => 'm1',
-    );
-    expect(await bad({ id: 'g1' })).toBeNull();
-    const boom = createGoalHeadOf(
-      (async () => {
-        throw new Error('x');
-      }) as never,
-      () => 'm1',
-    );
-    expect(await boom({ id: 'g1' })).toBeNull();
   });
 });
 

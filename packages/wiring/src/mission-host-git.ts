@@ -63,7 +63,7 @@ const branchOf = (ref: string, prefix: string): string | null => {
   const name = ref.slice(prefix.length);
   return isPlainBranchName(name) ? name : null;
 };
-const isSha = (s: string | undefined): s is string => s !== undefined && SHA.test(s);
+export const isSha = (s: string | undefined): s is string => s !== undefined && SHA.test(s);
 const underMissionDir = (file: string | undefined, missionDir: string): boolean =>
   file?.startsWith(`${missionDir}/`) === true &&
   file.endsWith('.bundle') &&

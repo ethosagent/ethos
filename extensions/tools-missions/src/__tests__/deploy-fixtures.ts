@@ -158,8 +158,6 @@ export interface DockerWorld {
   failPs?: boolean;
   /** `docker image inspect <ref>`: the image id a tag points at now. */
   tags?: Record<string, string>;
-  /** `realpath`: where a path really is; itself when unset, `null` for "does not exist". */
-  links?: Record<string, string | null>;
 }
 export const IMG_A = `sha256:${'a'.repeat(64)}`;
 export const IMG_B = `sha256:${'b'.repeat(64)}`;
@@ -272,8 +270,6 @@ export function deploySetup(o: SetupOpts = {}) {
     dockerHostExec: docker.dockerHostExec,
     workspaceOf: () => ({ root: ROOT, key: 'goal:g1', egressBlocked: false, ...o.ws }),
     readFile: async (path) => files[path] ?? null,
-    realpath: async (path) =>
-      (world.links && path in world.links ? world.links[path] : path) ?? null,
     ...(remote !== null ? { remote: () => remote } : {}),
     ...(o.canary ? { canary: o.canary } : {}),
     ...(o.budget ? { budget: o.budget } : {}),

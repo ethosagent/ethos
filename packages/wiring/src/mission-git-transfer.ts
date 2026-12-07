@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { GitBundleOf } from '@ethosagent/tools-missions';
 import type { MissionBoxes } from './mission-act-wiring';
-import { inBox, MISSION_REPO_DIR } from './mission-docker-host';
+import { inBox, MISSION_REPO_DIR, REPO_BOX_TIMEOUT_MS } from './mission-docker-host';
 import type { HostGit } from './mission-host-git';
 
 /**
@@ -25,7 +25,6 @@ import type { HostGit } from './mission-host-git';
 const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
 /** The base64 of a full bundle plus slack: the host stops reading (and aborts the exec) past it. */
 const MAX_BUNDLE_STDOUT_BYTES = Math.ceil((MAX_BUNDLE_BYTES * 4) / 3) + 4096;
-const BOX_TIMEOUT_MS = 300_000;
 const TOO_LARGE_EXIT = 3;
 
 const BUNDLE_SCRIPT =
@@ -58,7 +57,7 @@ export function createBundleTransfer(d: TransferDeps): GitBundleOf {
         missionId,
         key: workspaceKey,
         cwd: MISSION_REPO_DIR,
-        timeoutMs: BOX_TIMEOUT_MS,
+        timeoutMs: REPO_BOX_TIMEOUT_MS,
         maxStdoutBytes: MAX_BUNDLE_STDOUT_BYTES,
       });
       if (boxed.overCap === true || boxed.code === TOO_LARGE_EXIT) return fail('bundle_too_large');
@@ -123,7 +122,7 @@ export async function seedGoalWorkspace(
     inBox(d.boxes, argv, {
       missionId,
       key: o.workspaceKey,
-      timeoutMs: BOX_TIMEOUT_MS,
+      timeoutMs: REPO_BOX_TIMEOUT_MS,
       ...(stdin !== undefined ? { stdin } : {}),
     });
   // A fresh repo has no identity, so `git commit` in the box would fail. Repo-local, as argv (the
@@ -175,7 +174,7 @@ export async function seedGoalWorkspace(
       missionId,
       key: o.workspaceKey,
       stdin: bytes.toString('base64'),
-      timeoutMs: BOX_TIMEOUT_MS,
+      timeoutMs: REPO_BOX_TIMEOUT_MS,
     });
     if (cloned.code !== 0) return failed('clone_failed');
     return (await setIdentity()) ? { ok: true } : failed('identity_failed');

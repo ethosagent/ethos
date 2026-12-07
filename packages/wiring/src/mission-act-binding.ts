@@ -24,7 +24,6 @@ import {
   type HostGit,
   type HostSpawn,
 } from './mission-host-git';
-import { createGoalHeadOf } from './mission-verified-sha';
 import { createMaterializer, type MaterializeResult } from './mission-verify-workspace';
 
 type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
@@ -59,8 +58,6 @@ export interface MissionActBinding {
   readonly gitExec: GitExec;
   /** `GitPushDeps.bundleOf`: a branch from the session's box to the host staging repo. */
   readonly bundleOf: GitBundleOf;
-  /** The goal's workspace HEAD (`goal:<id>`), or `null` for a non-mission goal or an unreadable box. Never throws. */
-  headOf(goal: Pick<Goal, 'id'>): Promise<string | null>;
   /**
    * G-MSN-VERIFY: the committed HEAD of the goal's box workspace checked out on the host
    * (`createMaterializer`); `null` for a goal that is not a mission goal. Never throws.
@@ -171,10 +168,6 @@ export function createMissionActBinding(deps: {
     stateDir === undefined || gitBin === null
       ? async () => ({ ok: false, code: 'host_git_unavailable' })
       : createBundleTransfer({ host, boxes, stagingDirOf });
-  const headOf = createGoalHeadOf(
-    gitExec,
-    (goalId) => act?.missionOfGoalKey(`goal:${goalId}`)?.missionId ?? null,
-  );
 
   const materializer = createMaterializer({ host, boxes, stagingDirOf, bundleOf });
   const materialize = async (goal: Pick<Goal, 'id'>): Promise<MaterializeResult | null> => {
@@ -265,7 +258,6 @@ export function createMissionActBinding(deps: {
     boxes,
     gitExec,
     bundleOf,
-    headOf,
     materialize,
     containedGoal: (goal) => contained(goal.personalityId, `goal:${goal.id}`),
     httpFetchFor: (goal) => {

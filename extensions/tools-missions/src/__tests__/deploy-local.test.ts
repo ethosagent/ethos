@@ -379,7 +379,6 @@ describe('deploy undo port (what `MissionActionLedger.undo` runs for a deploy ro
       dockerHostExec: s.deps.dockerHostExec,
       workspaceOf: s.deps.workspaceOf,
       readFile: s.deps.readFile,
-      realpath: s.deps.realpath,
       actions: () => rows,
     });
 
@@ -442,7 +441,6 @@ describe('deploy undo port (what `MissionActionLedger.undo` runs for a deploy ro
       dockerHostExec: s.deps.dockerHostExec,
       workspaceOf: () => null,
       readFile: s.deps.readFile,
-      realpath: s.deps.realpath,
       actions: () => [row({})],
     });
     expect(await port(recipe, action)).toEqual({

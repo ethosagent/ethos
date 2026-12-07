@@ -235,5 +235,4 @@ const UNUSED = {
   dockerHostExec: async () => ({ code: 1, stdout: '', stderr: '' }),
   workspaceOf: async () => null,
   readFile: async () => null,
-  realpath: async () => null,
 };

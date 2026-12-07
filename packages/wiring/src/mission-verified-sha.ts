@@ -1,9 +1,7 @@
 import type { GoalVerifierPort } from '@ethosagent/goal-runner';
-import type { GitExec, PrMergeDeps } from '@ethosagent/tools-missions';
+import type { PrMergeDeps } from '@ethosagent/tools-missions';
 import type { Goal } from '@ethosagent/types';
 import type { MaterializeResult } from './mission-verify-workspace';
-
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /**
  * The default `verificationOf` of `pr_merge` / `git_merge`, keyed by COMMIT (G-MSN-VERIFY): the
@@ -27,34 +25,6 @@ export function defaultVerificationOf(goals: {
         (g) => g.origin === origin && g.verificationLevel === 'verified' && g.verifiedSha === sha,
       );
     return hit ? { level: 'verified', sha } : null;
-  };
-}
-
-/**
- * The workspace HEAD of a goal: `git rev-parse HEAD` in the goal's own box workspace (`goal:<id>`,
- * the one its attempts ran in) through the mission `GitExec`. `null` for a goal that is not a mission
- * goal, a box that is gone, or an answer that is not a commit id. Never throws. (Not what a goal is
- * stamped with: the stamp is the materialized sha, `withMissionWorkspace`.)
- */
-export function createGoalHeadOf(
-  gitExec: GitExec,
-  missionOfGoal: (goalId: string) => string | null,
-): (goal: Pick<Goal, 'id'>) => Promise<string | null> {
-  return async (goal) => {
-    try {
-      const missionId = missionOfGoal(goal.id);
-      if (missionId === null) return null;
-      const r = await gitExec(['rev-parse', '--verify', 'HEAD^{commit}'], {
-        cwd: '',
-        missionId,
-        where: 'worktree',
-        workspaceKey: `goal:${goal.id}`,
-      });
-      const sha = r.stdout.trim();
-      return r.code === 0 && SHA.test(sha) ? sha : null;
-    } catch {
-      return null;
-    }
   };
 }
 

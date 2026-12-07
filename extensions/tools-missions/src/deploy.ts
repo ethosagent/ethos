@@ -74,7 +74,7 @@ export type {
  *   `checkResolvedCompose` (compose-check.ts); pinned by compose-check.test.ts.
  * Limitation: not bound in production yet: the canary (`deps.canary`), the deploy undo port
  *   (`createDeployUndoPort`), `deps.composeConfigExec` (in the box), `deps.dockerHostExec` (outside
- *   it; the binding contract is the header of deploy-local.ts), `deps.readFile`, `deps.realpath`
+ *   it; the binding contract is the header of deploy-local.ts), `deps.readFile`
  *   and `deps.workspaceOf`.
  *   No remote provider is bound (`deps.remote`), so a `vercel` target answers `no_deploy_credential`.
  *   The `local` workspace and docker ports are bound for a `docker` sandbox provider
@@ -242,8 +242,6 @@ export interface DeployDeps {
   }): DeployWorkspace | null | Promise<DeployWorkspace | null>;
   /** The text of a file in the box, or `null` when it cannot be read. */
   readFile(path: string, ws: DeployWorkspace): Promise<string | null>;
-  /** The path in the box with every symlink resolved, or `null` when it does not exist. */
-  realpath(path: string, ws: DeployWorkspace): Promise<string | null>;
   /** A remote provider for `kind`, or `null`/absent: `no_deploy_credential`. */
   remote?(kind: 'vercel', missionId: string): RemoteDeployPort | null;
   budget?: DeployBudgetPort;
@@ -364,14 +362,13 @@ async function prepare(
 }
 
 const localEnv = (
-  d: Pick<DeployDeps, 'composeConfigExec' | 'dockerHostExec' | 'readFile' | 'realpath'>,
+  d: Pick<DeployDeps, 'composeConfigExec' | 'dockerHostExec' | 'readFile'>,
   ws: DeployWorkspace,
   missionId: string,
 ): LocalEnv => ({
   composeConfigExec: d.composeConfigExec,
   dockerHostExec: d.dockerHostExec,
   readFile: d.readFile,
-  realpath: d.realpath,
   ws,
   missionId,
 });
@@ -664,7 +661,6 @@ export interface DeployUndoDeps {
   dockerHostBound?: DeployDeps['dockerHostBound'];
   workspaceOf: DeployDeps['workspaceOf'];
   readFile: DeployDeps['readFile'];
-  realpath: DeployDeps['realpath'];
   /** The mission's ledger rows, oldest first (`store.listActions`). */
   actions: DeployLedgerPort['actions'];
   remote?: DeployDeps['remote'];

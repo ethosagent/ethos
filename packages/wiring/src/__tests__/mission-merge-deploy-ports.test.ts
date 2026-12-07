@@ -239,7 +239,6 @@ describe('deploy undo is the rollback', () => {
         dockerHostExec: unusedExec,
         workspaceOf: async () => null,
         readFile: async () => null,
-        realpath: async () => null,
         remote: () => remote,
       },
     });

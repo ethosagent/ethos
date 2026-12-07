@@ -181,8 +181,6 @@ export interface LocalEnv {
   dockerHostExec: DockerHostExec;
   /** The text of a file in the box, or `null` when it cannot be read. */
   readFile(path: string, ws: DeployWorkspace): Promise<string | null>;
-  /** The path with every symlink resolved, in the box; `null` when it does not exist. */
-  realpath(path: string, ws: DeployWorkspace): Promise<string | null>;
   ws: DeployWorkspace;
   missionId: string;
 }
