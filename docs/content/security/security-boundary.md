@@ -11,7 +11,7 @@ You are about to deploy an agent that reads your filesystem, makes network calls
 
 Most security documentation answers *which controls exist*. That is not the question. The question is **which controls are promises** — the ones where a bypass is a vulnerability we own, rather than a bug we will fix on the normal queue. Until that list is written down, every reader assembles their own version of it from a threat model, a controls catalogue, and the source. Nobody outside the repo can do that assembly.
 
-This page is the list. It has three parts: the **tiers** (which code is held to a promise), the **guarantee register** (the 41 promises, each with the file and line that enforces it; the 24 `G-MSN-*` mission rows are on [their own page](security-boundary/mission-guarantees.md)), and the **non-boundaries** (the things you would most reasonably mistake for a promise and should not).
+This page is the list. It has three parts: the **tiers** (which code is held to a promise), the **guarantee register** (the 41 promises, each with the file and line that enforces it; the 24 `G-MSN-*` mission rows are on [their own pages](security-boundary/mission-guarantees.md), the last five on [a second one](security-boundary/mission-guarantees-repo.md)), and the **non-boundaries** (the things you would most reasonably mistake for a promise and should not).
 
 ## Discussion
 ### The three tiers {#tiers}

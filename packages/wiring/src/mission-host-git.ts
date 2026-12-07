@@ -10,7 +10,7 @@ import type { MissionBoxes } from './mission-act-wiring';
 import { type DockerSpawn, inBox, MISSION_REPO_DIR, runHostProcess } from './mission-docker-host';
 
 /**
- * Host-side git for the mission repo (docs: mission-guarantees.md, G-MSN-GITHOST and G-MSN-GITREPO).
+ * Host-side git for the mission repo (docs: mission-guarantees-repo.md, G-MSN-GITHOST and G-MSN-GITREPO).
  * The sandbox box has no path to the mission's repo: every `where: 'remote'` git call of the mission
  * tools runs HERE, on the host, through `createHostGitExec`, and only against the mission's granted
  * remote (`grant.git.remote`) or its own staging repo (`<state>/missions/<id>/push-staging.git`).

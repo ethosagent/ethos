@@ -30,11 +30,12 @@ function scratch(): string {
   return dir;
 }
 
-/** The register's second file (REGISTER_DOCS) must exist; these fixtures keep it empty. */
+/** The register's subpages (REGISTER_DOCS) must exist; these fixtures keep them empty. */
 function writeEmptySubpage(root: string): void {
   const dir = join(root, 'docs', 'content', 'security', 'security-boundary');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'mission-guarantees.md'), '\n');
+  writeFileSync(join(dir, 'mission-guarantees-repo.md'), '\n');
 }
 
 /** Run the validator. Returns its exit code and combined output. */

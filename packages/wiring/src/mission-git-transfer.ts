@@ -8,7 +8,7 @@ import type { HostGit } from './mission-host-git';
 
 /**
  * Moving git history between a mission's box and the host, as a base64 git bundle over the sandbox
- * exec's stdin/stdout (docs: mission-guarantees.md, G-MSN-GITREPO). The box has no path to the
+ * exec's stdin/stdout (docs: mission-guarantees-repo.md, G-MSN-GITREPO). The box has no path to the
  * mission repo, so this is the only way a branch gets out (`createBundleTransfer`, for `git_push`)
  * and the only way the repo's history gets in (`seedGoalWorkspace`).
  * Guarantees and their enforcers (mission-git-host-e2e.test.ts, mission-seed.test.ts):

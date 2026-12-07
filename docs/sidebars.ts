@@ -565,6 +565,7 @@ const sidebars: SidebarsConfig = {
             splitDoc('security/security-boundary', 'Security boundary', [
               '/beyond-the-register',
               '/mission-guarantees',
+              '/mission-guarantees-repo',
             ]),
             splitDoc('security/white-paper', 'Security white paper', [
               '/request-protection',

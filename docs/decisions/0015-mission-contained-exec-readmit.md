@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-07, after an Opus review of the design. It adds no law and edits no existing one. The register row [G-MSN-EXEC](../content/security/security-boundary/mission-guarantees.md#g-msn-exec) publishes the guarantee. It lands as one change: a partial landing is unsafe, so the core flag, the single setter, the per-call gate backstop and the `process_*` refusal ship together.
+Accepted, 2026-12-07, after an Opus review of the design. It adds no law and edits no existing one. The register row [G-MSN-EXEC](../content/security/security-boundary/mission-guarantees-repo.md#g-msn-exec) publishes the guarantee. It lands as one change: a partial landing is unsafe, so the core flag, the single setter, the per-call gate backstop and the `process_*` refusal ship together.
 
 ## Context
 

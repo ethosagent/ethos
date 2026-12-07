@@ -47,10 +47,11 @@ const CHECKS = ['tiers', 'register', 'register-claims', 'exceptions', 'stale-pat
 /** The register is the published projection of the guarantee table (plan §4.2). */
 const REGISTER_DOC = 'docs/content/security/security-boundary.md';
 
-/** The mission rows live on a subpage (the register page is at the docs size limit); rows follow REGISTER_DOC's in this order. */
+/** The mission rows live on two subpages (the docs size limit is 200 lines a page); rows follow REGISTER_DOC's in this order. */
 const REGISTER_DOCS = [
   REGISTER_DOC,
   'docs/content/security/security-boundary/mission-guarantees.md',
+  'docs/content/security/security-boundary/mission-guarantees-repo.md',
 ];
 
 /** A register row heading, `### G-NAME — …`; capture 1 is the row id. */

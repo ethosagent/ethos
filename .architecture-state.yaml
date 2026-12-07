@@ -307,12 +307,12 @@ register_anchors:
 
   G-MSN-GITREPO:
     - { path: extensions/tools-missions/src/git.ts, line: 228, contains: "await deps.bundleOf(" }
-    - { path: packages/wiring/src/mission-git-transfer.ts, line: 48, contains: "export function createBundleTransfer" }
+    - { path: packages/wiring/src/mission-git-transfer.ts, line: 51, contains: "export function createBundleTransfer" }
 
   G-MSN-GITHOST:
-    - { path: packages/wiring/src/mission-host-git.ts, line: 165, contains: "export function createHostGitExec" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 70, contains: "function remoteAllowed" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 125, contains: "function stagingAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 166, contains: "export function createHostGitExec" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 71, contains: "function remoteAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 126, contains: "function stagingAllowed" }
 
   G-MSN-CI:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }

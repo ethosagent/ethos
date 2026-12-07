@@ -61,6 +61,8 @@ function fixture(opts?: { subSource?: string; subCites?: boolean; omitSub?: bool
     join(security, 'security-boundary.md'),
     `### G-LIVE — live\n- **Enforced at.** [\`live.ts:1\`](${BLOB}/packages/kernel/src/live.ts#L1)\n`,
   );
+  // The third register file (REGISTER_DOCS) exists but holds no row.
+  writeFileSync(join(security, 'security-boundary', 'mission-guarantees-repo.md'), '\n');
   if (!opts?.omitSub) {
     writeFileSync(
       join(security, 'security-boundary', 'mission-guarantees.md'),
