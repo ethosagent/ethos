@@ -36,6 +36,9 @@ const CLONE_SCRIPT =
   'set -e; f=$(mktemp /tmp/ethos-seed.XXXXXX); trap \'rm -f "$f"\' EXIT; base64 -d > "$f"; ' +
   'git clone -q -b main "$f" "$1"; git -C "$1" remote remove origin';
 
+/** `$1` is the repo dir, `$2` the mission id: both reach `printf` as arguments, not as format text. */
+const README_SCRIPT = 'printf \'# %s\\n\\nCreated by an Ethos mission.\\n\' "$2" > "$1/README.md"';
+
 interface TransferDeps {
   host: HostGit;
   boxes: Pick<MissionBoxes, 'managerFor'>;
@@ -154,14 +157,19 @@ export async function seedGoalWorkspace(
     const init = await box(['git', 'init', '-q', '-b', 'main', MISSION_REPO_DIR]);
     if (init.code !== 0) return failed('init_failed');
     if (!(await setIdentity())) return failed('identity_failed');
-    // An empty remote leaves an UNBORN HEAD; `autoLock`/`captureBaseline`/materialize need a commit (H2).
+    // An empty remote leaves an UNBORN HEAD; `autoLock`/`captureBaseline`/materialize need a commit
+    // (H2), and `captureBaseline` refuses an empty tree, so the first commit holds a README.md. The
+    // id is a positional argument of the script and of `git commit`, never part of a shell string.
+    const wrote = await box(['sh', '-c', README_SCRIPT, 'sh', MISSION_REPO_DIR, missionId]);
+    if (wrote.code !== 0) return failed('initial_commit_failed');
+    const added = await box(['git', '-C', MISSION_REPO_DIR, 'add', 'README.md']);
+    if (added.code !== 0) return failed('initial_commit_failed');
     const born = await box([
       'git',
       '-C',
       MISSION_REPO_DIR,
       'commit',
       '-q',
-      '--allow-empty',
       '-m',
       `mission ${missionId}: start`,
     ]);

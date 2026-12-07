@@ -27,9 +27,16 @@ describe('seedGoalWorkspace', () => {
     expect(await seed(rig)).toEqual({ ok: true });
     expect(existsSync(join(rig.boxRepo, '.git'))).toBe(true);
     expect(git(rig.boxRepo, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
-    // H2: HEAD is born (an empty initial commit), so a goal can lock, baseline and be materialized.
+    // H2: HEAD is born, so a goal can lock, baseline and be materialized. The first commit holds one
+    // placeholder file so the baseline (which refuses an empty tree) can be captured.
     expect(git(rig.boxRepo, 'rev-list', '--all', '--count')).toBe('1');
     expect(git(rig.boxRepo, 'log', '-1', '--format=%s')).toBe('mission m1: start');
+    expect(git(rig.boxRepo, 'ls-tree', '-r', '--name-only', 'HEAD')).toBe('README.md');
+    expect(readFileSync(join(rig.boxRepo, 'README.md'), 'utf8')).toBe(
+      '# m1\n\nCreated by an Ethos mission.\n',
+    );
+    // The repo-local mission identity (the rig's GIT_AUTHOR_* env would override it in the commit itself).
+    expect(git(rig.boxRepo, 'config', '--local', 'user.name')).toBe('Ethos mission m1');
     expect(git(rig.boxRepo, 'status', '--porcelain')).toBe('');
     expect(git(rig.boxRepo, 'rev-parse', '--verify', 'HEAD^{commit}')).toMatch(/^[0-9a-f]{40}$/);
   });

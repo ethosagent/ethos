@@ -178,7 +178,10 @@ describe('a native mission goal runs in a seeded /workspace/repo, or not at all'
         cmds.push({ key, cmd });
         const code = cmd.includes("'git' 'init'")
           ? initCode
-          : cmd.includes("'config'") || cmd.includes("'commit'")
+          : cmd.includes("'config'") ||
+              cmd.includes("'commit'") ||
+              cmd.includes("'add'") ||
+              cmd.includes('README.md')
             ? 0
             : 1;
         return {
@@ -221,7 +224,8 @@ describe('a native mission goal runs in a seeded /workspace/repo, or not at all'
     expect(b.cmds.length).toBeGreaterThanOrEqual(2);
     expect(new Set(b.cmds.map((c) => c.key))).toEqual(new Set([`goal:${goal.id}`]));
     expect(b.cmds[1]?.cmd).toContain("'git' 'init' '-q' '-b' 'main' '/workspace/repo'");
-    expect(b.cmds.some((c) => c.cmd.includes("'commit' '-q' '--allow-empty'"))).toBe(true);
+    expect(b.cmds.some((c) => c.cmd.includes('README.md'))).toBe(true);
+    expect(b.cmds.some((c) => c.cmd.includes("'commit' '-q' '-m'"))).toBe(true);
   });
 
   it('a seed failure is mission_seed_failed: the turn never runs (fail closed)', async () => {

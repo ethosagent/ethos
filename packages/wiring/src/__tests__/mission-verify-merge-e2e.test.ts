@@ -322,13 +322,13 @@ describe('a mission goal is verified on the commit it stamps, and that commit me
     expect(relative(w.r.dataDir, w.verifyDir).startsWith('..')).toBe(true);
   });
 
-  it('an empty remote: the seeded box has a born HEAD (autoLock passes); the empty tree is the baseline limit', async () => {
+  it('an empty remote: the seed commits a README.md, so autoLock and the baseline both pass', async () => {
     const w = await world({ emptyRemote: true });
-    // LIMITATION: `captureBaseline` (extensions/goal-verifier/src/baseline.ts) refuses an empty tree,
-    // and an empty remote seeds only an empty commit. The goal fails closed AT the baseline, not at
-    // materialize (the old unborn HEAD gave `mission_workspace_box_state`).
-    await expect(w.lockAndBaseline()).rejects.toThrow('workspace is empty');
+    // `captureBaseline` (extensions/goal-verifier/src/baseline.ts) refuses an empty tree; the seed's
+    // first commit therefore holds a placeholder README.md (seedGoalWorkspace).
+    await w.lockAndBaseline();
     expect(git(w.g.boxRepo, 'log', '-1', '--format=%s')).toBe('mission m1: start');
+    expect(git(w.g.boxRepo, 'ls-tree', '-r', '--name-only', 'HEAD')).toBe('README.md');
   });
 
   it('verifies at the committed sha on a host checkout, then a sibling goal merges it', async () => {
