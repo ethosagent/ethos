@@ -599,8 +599,17 @@ export interface MissionStore {
 
   insertBacklogItem(input: NewBacklogItem): BacklogItem;
   listBacklog(missionId: string, state?: BacklogState): BacklogItem[];
-  /** `decisionEventId`, when given, is stored on the item (the `decision` event that moved it). */
-  setBacklogState(id: string, state: BacklogState, decisionEventId?: string): BacklogItem | null;
+  /**
+   * `decisionEventId`, when given, is stored on the item (the `decision` event that moved it).
+   * `goalId`, when given, is stored as `goal_id` (UNIQUE: a second item with the same goal throws);
+   * a later write that names none keeps it. Callers go through `MissionStateMachine`.
+   */
+  setBacklogState(
+    id: string,
+    state: BacklogState,
+    decisionEventId?: string,
+    goalId?: string,
+  ): BacklogItem | null;
 
   /**
    * Records the intent row (state `intent`). A reused `idempotencyKey` (or id) throws: the table's

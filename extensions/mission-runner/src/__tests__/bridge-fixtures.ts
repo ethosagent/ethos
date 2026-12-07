@@ -1,0 +1,157 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SQLiteMissionStore } from '@ethosagent/mission-store';
+import type { Constitution, Mission, MissionBudgetCaps, MissionCharter } from '@ethosagent/types';
+import {
+  ActBridge,
+  type ActBridgeDeps,
+  type MissionBriefAdoptPort,
+  type MissionBriefDecision,
+  type MissionGoalPort,
+} from '../act/bridge';
+import { createMissionStateMachine } from '../state-machine';
+import { createMissionAuditView, createMissionStoreView } from '../store-view';
+import { MissionAudit } from '../tell/audit';
+import type { IntakeBrief } from '../think/brief-intake';
+import { OPEN_CONSTITUTION } from './fixtures';
+
+export const tmpFile = (): string =>
+  join(mkdtempSync(join(tmpdir(), 'mission-bridge-')), 'missions.db');
+
+export const CHARTER: MissionCharter = {
+  id: 'm1',
+  title: 'Habit Coach',
+  personality: 'engineer',
+  outcome: 'ship',
+  level: 1,
+  mode: 'standard',
+  workspace: { provider: 'e2b', coding_agent: 'claude' },
+  versions: [{ id: 'v0', done_when: 'works' }],
+  grant: {
+    github: { org: 'acme', repos: ['app'] },
+    spend: { usd_per_day: 10, usd_total: 20, one_off_max_usd: 5 },
+  },
+  stop: { ends_on: '2027-03-01' },
+};
+
+export const CAPS: MissionBudgetCaps = {
+  dayUsd: 10,
+  totalUsd: 20,
+  oneOffMaxUsd: 5,
+  globalDayUsd: 100,
+};
+
+export const brief = (over: Partial<IntakeBrief> & { option?: string } = {}): IntakeBrief => {
+  const option = over.option ?? 'Add a streak counter to the dashboard';
+  return {
+    id: 'brief-1',
+    explorationId: 'EXP-1',
+    version: 1,
+    bodyMd: `# Brief\n\n## Options\n- ${option}\n- Do nothing\n`,
+    recommendedOption: option,
+    partial: false,
+    decidable: true,
+    ...over,
+  };
+};
+
+/** A brief port over a shared map of exploration states, so two hosts see one decision. */
+export function briefPort(initial: IntakeBrief[]) {
+  const state = new Map(initial.map((b) => [b.explorationId, 'briefed']));
+  const decisions: Array<{ d: MissionBriefDecision; decidedBy: string }> = [];
+  const port: MissionBriefAdoptPort = {
+    listBriefsForMission: () =>
+      initial.map((b) => ({
+        ...b,
+        decidable: b.decidable === true && state.get(b.explorationId) === 'briefed',
+      })),
+    decide: async (d, ctx) => {
+      if (state.get(d.target) !== 'briefed') {
+        return { ok: false, kind: 'conflict', message: `${d.target} is not briefed` };
+      }
+      state.set(d.target, d.verdict === 'adopt' ? 'adopted' : 'parked');
+      decisions.push({ d, decidedBy: ctx.decidedBy });
+      return { ok: true };
+    },
+  };
+  return { port, decisions, state };
+}
+
+export function goalPort(delayMs = 0) {
+  const calls: Array<Parameters<MissionGoalPort['create']>[0]> = [];
+  const byItem = new Map<string, string>();
+  const port: MissionGoalPort = {
+    create: async (input) => {
+      calls.push(input);
+      if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+      // The contract: dedupe on backlogItemId.
+      const known = byItem.get(input.backlogItemId);
+      if (known !== undefined) return { id: known };
+      const id = `goal-${byItem.size + 1}`;
+      byItem.set(input.backlogItemId, id);
+      return { id };
+    },
+  };
+  return { port, calls };
+}
+
+export interface BridgeSetup {
+  store: SQLiteMissionStore;
+  machine: ReturnType<typeof createMissionStateMachine>['machine'];
+  audit: MissionAudit;
+  bridge: ActBridge;
+  mission: () => Mission;
+}
+
+/** One host: a store handle on `file` (or memory), its machine, audit and bridge. */
+export function hostSetup(opts: {
+  file?: string;
+  mode?: 'standard' | 'yolo';
+  level?: 0 | 1;
+  constitution?: Constitution;
+  briefs: MissionBriefAdoptPort;
+  goals: MissionGoalPort;
+  over?: Partial<ActBridgeDeps>;
+  idPrefix?: string;
+}): BridgeSetup {
+  const store = new SQLiteMissionStore(opts.file ?? ':memory:');
+  let n = 0;
+  const prefix = opts.idPrefix ?? 'e';
+  const audit = new MissionAudit(createMissionAuditView(store), { newId: () => `${prefix}${++n}` });
+  const { machine } = createMissionStateMachine({ store, audit });
+  if (store.getMission('m1') === null) {
+    const sha = 'a'.repeat(64);
+    store.insertMission({
+      id: 'm1',
+      personalityId: 'engineer',
+      title: 'Habit Coach',
+      charterPath: 'missions/m1/charter.yaml',
+      charterSha256: sha,
+      level: opts.level ?? 1,
+      mode: opts.mode ?? 'standard',
+      traceId: 'trace-m1',
+    });
+    machine.transition('m1', { state: 'active', expectedCharterSha256: sha }, 'web:admin');
+  }
+  const view = createMissionStoreView(store);
+  const bridge = new ActBridge({
+    store: view,
+    audit,
+    machine,
+    briefs: opts.briefs,
+    goals: opts.goals,
+    constitution: async () => opts.constitution ?? OPEN_CONSTITUTION,
+    caps: async () => CAPS,
+    estimateUsd: () => 1,
+    codingAgents: { has: (name) => name === 'claude' },
+    ownerUserId: () => 'owner-user',
+    ...opts.over,
+  });
+  const mission = () => {
+    const m = store.getMission('m1');
+    if (m === null) throw new Error('missing');
+    return m;
+  };
+  return { store, machine, audit, bridge, mission };
+}

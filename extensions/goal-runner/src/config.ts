@@ -12,6 +12,7 @@ import type {
   Logger,
   SteerSink,
 } from '@ethosagent/types';
+import type { OnGoalEnded } from './ended';
 import type { CheckJudge, CommandResult } from './judge';
 import type { GoalVerifierPort } from './verifier-port';
 import type { GoalWorkspacePort } from './workspace-port';
@@ -153,6 +154,11 @@ export interface GoalRunnerConfig {
   execAcceptanceCheck?: AcceptanceCheckExecutor;
   /** The goal's cloud workspace (plan 08 Task 0.12, ./workspace-port); absent → no calls. */
   workspace?: GoalWorkspacePort;
+  /**
+   * Called once at each terminal transition (completed, exhausted, failed, cancelled), after the
+   * status write applied, with the goal as stored. A throw is logged and swallowed (`./ended`).
+   */
+  onGoalEnded?: OnGoalEnded;
   logger?: Logger;
 }
 

@@ -22,7 +22,27 @@ export {
   type UndoResult,
   type UndoSinceOutcome,
 } from './act/action-ledger';
-export { type MissionGoalPort, ShadowBridge, type ShadowBridgeDeps } from './act/bridge';
+export {
+  type AdoptRefusal,
+  type AdoptVerdict,
+  fitsBudget,
+  inGrant,
+  optionEffects,
+  scopeOpen,
+} from './act/adopt-conditions';
+export {
+  ActBridge,
+  type ActBridgeDeps,
+  type ActBridgeResult,
+  briefItemId,
+  type MissionBriefAdoptPort,
+  type MissionBriefDecideResult,
+  type MissionBriefDecision,
+  type MissionGoalPort,
+  type MissionGoalRunner,
+  ShadowBridge,
+  type ShadowBridgeDeps,
+} from './act/bridge';
 export {
   type BudgetDeps,
   MissionBudget,
@@ -30,6 +50,11 @@ export {
   type ReserveOutcome,
 } from './act/budget';
 export { createMissionCanStart } from './act/can-start';
+export {
+  createOnGoalEnded,
+  type GoalEndedDeps,
+  type MissionGoalEndStatus,
+} from './act/goal-ended';
 export {
   createMissionGrantGate,
   type DecideMissionCallDeps,

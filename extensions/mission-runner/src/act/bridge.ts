@@ -1,11 +1,41 @@
-import type { BacklogItem, Mission, MissionCharter, MissionStore } from '@ethosagent/types';
+import type {
+  BacklogItem,
+  Constitution,
+  Mission,
+  MissionActor,
+  MissionBudgetCaps,
+  MissionCharter,
+  MissionEvent,
+  MissionStore,
+  MissionStoreNoUpdate,
+} from '@ethosagent/types';
+import { sha256 } from '../sha256';
+import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
+import { briefOptions, type IntakeBrief, type MissionBriefPort } from '../think/brief-intake';
+import {
+  type AdoptVerdict,
+  fitsBudget,
+  inGrant,
+  optionEffects,
+  scopeOpen,
+} from './adopt-conditions';
+import { type CodingAgentRegistry, resolveMissionCodingAgent } from './posture';
+import { clipText } from './text-limits';
+
+/** Which engine runs a mission goal: the ACP coding agent for `code` items, the native loop for the rest. */
+export type MissionGoalRunner = { kind: 'acp'; agent: string } | { kind: 'native' };
 
 /**
  * Write side of the Act link: turns an adopted item into a goal. Satisfied by the goal runner's
- * create, bound in `composeMissions`; mission-runner never imports goal-runner. Declared now so the
- * L1 path (Task 2.x) lands on a fixed seam. Nothing in this file calls it: the shadow path executes
- * nothing (`shadow.test.ts`, "L0 never calls MissionGoalPort.create").
+ * create, bound in `composeMissions` (Task 2.5c); mission-runner never imports goal-runner.
+ * CONTRACT the binding must keep (`bridge.test.ts` pins the bridge's side of it):
+ * - `create` dedupes on `backlogItemId`: a second call for the same item returns the first goal,
+ *   whichever process calls it. The bridge also claims the item in the mission store first
+ *   (`MissionStateMachine.claimBacklogForGoal`), so this is the second line, for a crashed claim.
+ * - the goal belongs to `userId` (the OWNER's id, never the mission's), carries `origin`
+ *   (`mission:<id>`) and runs in the sandbox keyed `workspaceKey` (`mission:<id>`), with `runner`.
+ * L0 never calls it (`shadow.test.ts`, "L0 never calls MissionGoalPort.create").
  */
 export interface MissionGoalPort {
   create(input: {
@@ -14,7 +44,34 @@ export interface MissionGoalPort {
     title: string;
     bodyMd: string;
     origin: string;
+    userId: string;
+    workspaceKey: string;
+    runner: MissionGoalRunner;
+    /** Advisory per-goal cost ceiling: the item's estimate. */
+    maxCostUsd: number;
   }): Promise<{ id: string }>;
+}
+
+/** What the bridge records at Gate 2: `adopt` an option, or `park` the brief (YOLO's refusal). */
+export interface MissionBriefDecision {
+  target: string;
+  gate: 'gate2_adopt';
+  verdict: 'adopt' | 'park';
+  option?: string | null;
+  reason?: string | null;
+}
+export type MissionBriefDecideResult =
+  | { ok: true }
+  | { ok: false; kind: 'not_found' | 'conflict' | 'invalid'; message: string };
+
+/**
+ * The brief port plus the decision seam. `decide` is `decideInitiative(port, d, ctx)` from
+ * `packages/wiring/src/initiative-decide.ts` (the one writer of the initiative decision row,
+ * `recordDecision`); bound in `composeMissions`. Briefs it lists must set `decidable: true` only
+ * while their exploration is still `briefed`.
+ */
+export interface MissionBriefAdoptPort extends MissionBriefPort {
+  decide(d: MissionBriefDecision, ctx: { decidedBy: string }): Promise<MissionBriefDecideResult>;
 }
 
 export interface ShadowBridgeDeps {
@@ -86,5 +143,341 @@ export class ShadowBridge {
       out.push(item.id);
     }
     return out;
+  }
+}
+
+export interface ActBridgeDeps {
+  store: Pick<
+    MissionStoreNoUpdate,
+    | 'listBacklog'
+    | 'insertBacklogItem'
+    | 'listVersions'
+    | 'spentToday'
+    | 'listReservations'
+    | 'listEvents'
+    | 'hasEvent'
+  >;
+  audit: Pick<MissionAudit, 'append'>;
+  machine: Pick<
+    MissionStateMachine,
+    'adoptByMission' | 'claimBacklogForGoal' | 'linkBacklogGoal' | 'releaseBacklogClaim'
+  >;
+  briefs: MissionBriefAdoptPort;
+  goals: MissionGoalPort;
+  /** Read per run, so turning `missions.allowYolo` off takes effect on the next one. */
+  constitution: () => Promise<Constitution>;
+  /** The mission's caps now (the same function `MissionBudget` takes). */
+  caps: (missionId: string) => Promise<MissionBudgetCaps>;
+  estimateUsd: (item: BacklogItem) => number;
+  codingAgents: CodingAgentRegistry;
+  /** The OWNER's goal user id for this mission (never the mission's own id). */
+  ownerUserId: (mission: Mission, charter: MissionCharter) => string;
+  /** Marks a backlog item as a bug fix (exempt from a scope lock); default never. */
+  isBug?: (item: Pick<BacklogItem, 'sourceKind'>) => boolean;
+  now?: () => number;
+  /** How long a claim with no goal waits before another run may retry it. Default 5 minutes. */
+  reclaimAfterMs?: number;
+}
+
+export interface ActBridgeResult {
+  /** Backlog items this run adopted without a person. */
+  adopted: string[];
+  /** Explorations a YOLO mission parked, with the refusal code (a `decision` event carries the reason). */
+  rejected: Array<{ explorationId: string; code: string }>;
+  /** Explorations left for the owner (non-YOLO, a condition failed). Nothing was written for them. */
+  waiting: string[];
+  goals: Array<{ itemId: string; goalId: string }>;
+}
+
+const DEFAULT_RECLAIM_MS = 5 * 60_000;
+const TITLE_MAX = 120;
+const BODY_MAX = 4_000;
+const DETAIL_MAX = 300;
+
+const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** The id of the backlog item a brief option becomes: deterministic, so a second host derives the same row. */
+export const briefItemId = (explorationId: string, option: string): string =>
+  `brief-${explorationId}-${sha256(normalize(option)).slice(0, 12)}`;
+
+/**
+ * Act, level 1 and up (plan D4, D6): a brief the mission may adopt on its own becomes a backlog
+ * item and a goal; everything else waits for the owner. `run` does, per mission:
+ * 1. Auto-adopt. For each decidable brief (`IntakeBrief.decidable`, newest version per exploration)
+ *    whose recommended option is one of its options, all three of D4's conditions must hold
+ *    (`adopt-conditions.ts`: in grant, fits budget, scope not locked or a pre-mortem/bug item).
+ *    Holding: the item is inserted as `proposed` (deterministic id, so a second host reuses it),
+ *    then `MissionBriefAdoptPort.decide` records the Gate 2 `adopt` (the initiative store's one
+ *    writer; a brief already decided elsewhere answers `conflict` and the bridge stops there),
+ *    `decidedBy` `mission:<id>` (or `mission:auto` under YOLO), then `adoptByMission` moves the item
+ *    to `adopted` with a `decision` event as `decision_event_id`. Not holding: non-YOLO writes
+ *    nothing and the brief waits; YOLO (mission mode `yolo` AND constitution `missions.allowYolo`)
+ *    parks the brief as `mission:auto` and logs a `decision` event with the code and reason.
+ * 2. Goals. Every `adopted` item (this run's and the owner's) is claimed in the mission store
+ *    (`claimBacklogForGoal`: `adopted` to `in_goal`, one winner across hosts), then
+ *    `MissionGoalPort.create` is called with the owner's user id, origin `mission:<id>`, the mission
+ *    workspace key `mission:<id>` and the runner (`code` items: the charter's resolved coding agent;
+ *    others: the native loop), then `linkBacklogGoal` stores the goal id (UNIQUE) and appends a
+ *    `goal` event. A refused create gives the claim back. A claim whose process died before linking
+ *    is retried after `reclaimAfterMs`; the port dedupes on `backlogItemId`.
+ * Idempotence across hosts is the stores' atomicity, never an in-memory set (`bridge.test.ts`,
+ * "dedupes on backlogItemId", "two bridges on one db file"). Limitations: the budget check is
+ * advisory (`MissionBudget.reserve` is the race-free one); a crash between `decide` and
+ * `adoptByMission` leaves a `proposed` item the owner can adopt from the Ideas tab.
+ */
+export class ActBridge {
+  readonly #deps: ActBridgeDeps;
+
+  constructor(deps: ActBridgeDeps) {
+    this.#deps = deps;
+  }
+
+  async run(mission: Mission, charter: MissionCharter): Promise<ActBridgeResult> {
+    const out: ActBridgeResult = { adopted: [], rejected: [], waiting: [], goals: [] };
+    if (mission.level < 1 || mission.state !== 'active') return out;
+    const yolo =
+      mission.mode === 'yolo' && (await this.#deps.constitution()).missions?.allowYolo === true;
+    await this.#adopt(mission, charter, yolo, out);
+    await this.#startGoals(mission, charter, out);
+    return out;
+  }
+
+  async #adopt(
+    mission: Mission,
+    charter: MissionCharter,
+    yolo: boolean,
+    out: ActBridgeResult,
+  ): Promise<void> {
+    const { store, briefs, machine, audit } = this.#deps;
+    const newest = new Map<string, IntakeBrief>();
+    for (const b of briefs.listBriefsForMission(mission.id)) {
+      const seen = newest.get(b.explorationId);
+      if (seen === undefined || b.version > seen.version) newest.set(b.explorationId, b);
+    }
+    const decidedBy: MissionActor = yolo
+      ? 'mission:auto'
+      : (`mission:${mission.id}` as MissionActor);
+    let suggestions: MissionEvent[] | undefined;
+    for (const brief of newest.values()) {
+      if (brief.decidable !== true || brief.partial) continue;
+      const options = briefOptions(brief.bodyMd);
+      if (options.length === 0) continue;
+      const want = brief.recommendedOption === null ? '' : normalize(brief.recommendedOption);
+      const index = options.findIndex((o) => normalize(o) === want);
+      const option = options[index];
+      suggestions ??= store.listEvents(mission.id).filter((e) => e.kind === 'suggestion');
+      const suggestion = suggestions.find(
+        (e) => e.refId === brief.id && indexOf(e.payloadJson) === index,
+      );
+      const draft = this.#draft(mission, brief, option ?? '', store.listBacklog(mission.id));
+      const verdict: AdoptVerdict =
+        option === undefined
+          ? {
+              ok: false,
+              code: 'no_recommended_option',
+              detail: 'the recommended option is not one of the options',
+            }
+          : await this.#conditions(mission, charter, draft, option);
+      if (!verdict.ok) {
+        if (!yolo) {
+          out.waiting.push(brief.explorationId);
+          continue;
+        }
+        const reason = `${verdict.code}: ${verdict.detail}`;
+        const parked = await briefs.decide(
+          { target: brief.explorationId, gate: 'gate2_adopt', verdict: 'park', reason },
+          { decidedBy },
+        );
+        if (!parked.ok) continue;
+        audit.append({
+          missionId: mission.id,
+          kind: 'decision',
+          actor: decidedBy,
+          refStore: 'initiatives',
+          refId: brief.id,
+          ...(suggestion !== undefined ? { parentId: suggestion.id } : {}),
+          payload: {
+            decision: 'reject',
+            code: verdict.code,
+            reason: clipText(reason, DETAIL_MAX),
+            exploration_id: brief.explorationId,
+            option: clipText(option ?? '', TITLE_MAX),
+          },
+        });
+        out.rejected.push({ explorationId: brief.explorationId, code: verdict.code });
+        continue;
+      }
+      if (option === undefined) continue;
+      const item = this.#ensureItem(mission, brief, draft, suggestion);
+      const decided = await briefs.decide(
+        { target: brief.explorationId, gate: 'gate2_adopt', verdict: 'adopt', option },
+        { decidedBy },
+      );
+      // `conflict`: decided elsewhere (the owner, or another host won). The item stays `proposed`.
+      if (!decided.ok || item.state !== 'proposed') continue;
+      machine.adoptByMission(mission.id, item.id, decidedBy, 'auto-adopted: in grant, in budget');
+      out.adopted.push(item.id);
+    }
+  }
+
+  #draft(
+    mission: Mission,
+    brief: IntakeBrief,
+    option: string,
+    existing: BacklogItem[],
+  ): BacklogItem {
+    const effects = optionEffectsOf(option);
+    return {
+      id: briefItemId(brief.explorationId, option),
+      missionId: mission.id,
+      versionId: null,
+      milestoneId: null,
+      sourceKind: 'brief',
+      sourceRef: brief.id,
+      title: clipText(option.split('\n')[0] ?? option, TITLE_MAX),
+      bodyMd: clipText(option, BODY_MAX),
+      kind: effects ? 'code' : 'other',
+      rank: existing.reduce((max, i) => Math.max(max, i.rank), 0) + 1,
+      state: 'proposed',
+      decisionEventId: null,
+      goalId: null,
+      createdAt: '',
+      updatedAt: '',
+    };
+  }
+
+  async #conditions(
+    mission: Mission,
+    charter: MissionCharter,
+    draft: BacklogItem,
+    option: string,
+  ): Promise<AdoptVerdict> {
+    const { store } = this.#deps;
+    const grant = inGrant(mission, charter, option);
+    if (!grant.ok) return grant;
+    const budget = await fitsBudget(mission, this.#deps.estimateUsd(draft), {
+      store,
+      caps: this.#deps.caps,
+      nowMs: (this.#deps.now ?? Date.now)(),
+    });
+    if (!budget.ok) return budget;
+    return scopeOpen(mission, draft, store.listVersions(mission.id), this.#deps.isBug);
+  }
+
+  /** Inserts the `proposed` item (or returns the row another host already wrote) and announces it once. */
+  #ensureItem(
+    mission: Mission,
+    brief: IntakeBrief,
+    draft: BacklogItem,
+    suggestion: MissionEvent | undefined,
+  ): BacklogItem {
+    const { store, audit } = this.#deps;
+    const find = () => store.listBacklog(mission.id).find((i) => i.id === draft.id);
+    let item = find();
+    if (item === undefined) {
+      try {
+        item = store.insertBacklogItem({
+          id: draft.id,
+          missionId: mission.id,
+          sourceKind: 'brief',
+          sourceRef: brief.id,
+          title: draft.title,
+          bodyMd: draft.bodyMd,
+          kind: draft.kind,
+          rank: draft.rank,
+        });
+      } catch (err) {
+        // Two hosts inserting the same deterministic id: the primary key refuses the second.
+        item = find();
+        if (item === undefined) throw err;
+      }
+    }
+    if (!store.hasEvent(mission.id, 'backlog_item', item.id)) {
+      audit.append({
+        missionId: mission.id,
+        kind: 'backlog_item',
+        actor: 'system',
+        refStore: 'missions',
+        refId: item.id,
+        ...(suggestion !== undefined ? { parentId: suggestion.id } : {}),
+        payload: { backlogItemId: item.id, sourceKind: 'brief', sourceRef: brief.id },
+      });
+    }
+    return item;
+  }
+
+  async #startGoals(
+    mission: Mission,
+    charter: MissionCharter,
+    out: ActBridgeResult,
+  ): Promise<void> {
+    const { store, machine, goals, audit, codingAgents } = this.#deps;
+    const actor = `mission:${mission.id}` as MissionActor;
+    const reclaimBefore = new Date(
+      (this.#deps.now ?? Date.now)() - (this.#deps.reclaimAfterMs ?? DEFAULT_RECLAIM_MS),
+    ).toISOString();
+    const todo = store
+      .listBacklog(mission.id)
+      .filter((i) => i.state === 'adopted' || (i.state === 'in_goal' && i.goalId === null))
+      .sort((a, b) => a.rank - b.rank);
+    for (const listed of todo) {
+      const item = machine.claimBacklogForGoal(mission.id, listed.id, { reclaimBefore });
+      if (item === null) continue;
+      const fyi = (code: string, detail: string) =>
+        audit.append({
+          missionId: mission.id,
+          kind: 'fyi',
+          actor: 'system',
+          refStore: 'missions',
+          refId: item.id,
+          payload: { code, title: clipText(`${code}: ${detail}`, DETAIL_MAX), item_id: item.id },
+        });
+      let runner: MissionGoalRunner = { kind: 'native' };
+      if (item.kind === 'code') {
+        const agent = resolveMissionCodingAgent(charter, codingAgents);
+        if (!agent.ok) {
+          machine.releaseBacklogClaim(mission.id, item.id);
+          fyi(agent.code, `no registered runner named "${agent.name}"`);
+          continue;
+        }
+        runner = { kind: 'acp', agent: agent.name };
+      }
+      let goal: { id: string };
+      try {
+        goal = await goals.create({
+          missionId: mission.id,
+          backlogItemId: item.id,
+          title: item.title,
+          bodyMd: item.bodyMd,
+          origin: `mission:${mission.id}`,
+          userId: this.#deps.ownerUserId(mission, charter),
+          workspaceKey: `mission:${mission.id}`,
+          runner,
+          maxCostUsd: this.#deps.estimateUsd(item),
+        });
+      } catch (err) {
+        machine.releaseBacklogClaim(mission.id, item.id);
+        fyi('goal_create_failed', String(err));
+        continue;
+      }
+      if (machine.linkBacklogGoal(mission.id, item.id, goal.id, actor) !== null) {
+        out.goals.push({ itemId: item.id, goalId: goal.id });
+      }
+    }
+  }
+}
+
+/** True when the option names a repo or path (a `code` item): its effects are not just sandbox-local. */
+function optionEffectsOf(option: string): boolean {
+  return optionEffects(option).some((e) => e.class !== 'workspace');
+}
+
+function indexOf(payloadJson: string): number {
+  try {
+    const parsed: unknown = JSON.parse(payloadJson);
+    const index = (parsed as { index?: unknown } | null)?.index;
+    return typeof index === 'number' ? index : -1;
+  } catch {
+    return -1;
   }
 }

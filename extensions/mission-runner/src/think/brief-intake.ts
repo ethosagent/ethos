@@ -10,6 +10,11 @@ export interface IntakeBrief {
   bodyMd: string;
   recommendedOption: string | null;
   partial: boolean;
+  /**
+   * True while the brief's exploration is still `briefed` (waiting at Gate 2). Only the act bridge
+   * reads it: it never decides a brief that is not `decidable === true`. Wiring sets it.
+   */
+  decidable?: boolean;
 }
 
 /**

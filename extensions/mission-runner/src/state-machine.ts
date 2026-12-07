@@ -23,6 +23,7 @@ type MachineStore = Pick<
   | 'atomic'
   | 'listBacklog'
   | 'setBacklogState'
+  | 'findBacklogByGoalId'
   | 'listEvents'
 >;
 
@@ -380,6 +381,34 @@ export class MissionStateMachine {
     if (!isOwnerActor({ id: actor })) {
       throw ownerRequired('only an owner actor can adopt or reject an idea');
     }
+    return this.#decideBacklog(missionId, itemId, decision, actor, reason);
+  }
+
+  /**
+   * The mission adopts a `proposed` item itself (plan D4's auto-adopt, `ActBridge`): the same one
+   * transaction as `decideIdea`, `adopt` only, and only as `mission:auto` or `mission:<missionId>`
+   * (`actor_not_mission`: another mission's id or an owner id is refused). Whether the adoption is
+   * allowed (grant, budget, scope) is the bridge's check; pinned by `act-backlog.test.ts`.
+   */
+  adoptByMission(
+    missionId: string,
+    itemId: string,
+    actor: MissionActor,
+    reason?: string,
+  ): BacklogItem {
+    if (actor !== 'mission:auto' && actor !== `mission:${missionId}`) {
+      throw new Error(`actor_not_mission: ${String(actor)} cannot adopt for ${missionId}`);
+    }
+    return this.#decideBacklog(missionId, itemId, 'adopt', actor, reason);
+  }
+
+  #decideBacklog(
+    missionId: string,
+    itemId: string,
+    decision: 'adopt' | 'reject',
+    actor: MissionActor,
+    reason: string | undefined,
+  ): BacklogItem {
     const note =
       reason === undefined ? undefined : clip(redactString(reason, this.#deps.redactPatterns));
     const { store, audit } = this.#deps;
@@ -414,6 +443,104 @@ export class MissionStateMachine {
       );
       if (moved === null) throw new Error(`backlog_item_not_found: ${itemId}`);
       return moved;
+    });
+  }
+
+  /**
+   * Claims an `adopted` item of an `active` mission for a goal: `adopted` to `in_goal` in one
+   * transaction, so of two processes that reach the same item exactly one gets it back and the
+   * other gets `null` and creates nothing (the store's `BEGIN IMMEDIATE`, `act-backlog.test.ts`
+   * "two handles"). A claim never linked to a goal (a crash between claim and link) is claimable
+   * again once its `updated_at` is before `reclaimBefore`; the goal port's `create` dedupes on
+   * `backlogItemId`, so that retry cannot make a second goal.
+   */
+  claimBacklogForGoal(
+    missionId: string,
+    itemId: string,
+    opts: { reclaimBefore: string },
+  ): BacklogItem | null {
+    const { store } = this.#deps;
+    return store.atomic(() => {
+      if (store.getMission(missionId)?.state !== 'active') return null;
+      const item = store.listBacklog(missionId).find((i) => i.id === itemId);
+      if (item === undefined) return null;
+      const stale =
+        item.state === 'in_goal' && item.goalId === null && item.updatedAt < opts.reclaimBefore;
+      return item.state === 'adopted' || stale ? store.setBacklogState(itemId, 'in_goal') : null;
+    });
+  }
+
+  /**
+   * Stores the goal on a claimed item and appends the `goal` event (child of the item's decision),
+   * together. Null when the item is not an unlinked `in_goal` one (idempotent for the same goal).
+   * `goal_id` is UNIQUE, so one goal never serves two items.
+   */
+  linkBacklogGoal(
+    missionId: string,
+    itemId: string,
+    goalId: string,
+    actor: MissionActor,
+  ): BacklogItem | null {
+    const { store, audit } = this.#deps;
+    return store.atomic(() => {
+      const item = store.listBacklog(missionId).find((i) => i.id === itemId);
+      if (item === undefined || item.state !== 'in_goal') return null;
+      if (item.goalId !== null) return item.goalId === goalId ? item : null;
+      audit.append({
+        missionId,
+        kind: 'goal',
+        actor,
+        refStore: 'goals',
+        refId: goalId,
+        ...(item.decisionEventId !== null ? { parentId: item.decisionEventId } : {}),
+        payload: { code: 'goal_created', item_id: itemId, title: item.title, goal_id: goalId },
+      });
+      return store.setBacklogState(itemId, 'in_goal', undefined, goalId);
+    });
+  }
+
+  /** Gives a claim back (`in_goal` with no goal to `adopted`), after the goal port refused. Null otherwise. */
+  releaseBacklogClaim(missionId: string, itemId: string): BacklogItem | null {
+    const { store } = this.#deps;
+    return store.atomic(() => {
+      const item = store.listBacklog(missionId).find((i) => i.id === itemId);
+      return item?.state === 'in_goal' && item.goalId === null
+        ? store.setBacklogState(itemId, 'adopted')
+        : null;
+    });
+  }
+
+  /**
+   * The ONE writer of a backlog item's end state from its goal's end (`createOnGoalEnded`): `in_goal`
+   * to `done`, `failed` or `parked`, with a `goal` event. Null when no item has this goal or it is
+   * no longer `in_goal`, so a repeated call writes nothing. Pinned by `act-backlog.test.ts`.
+   */
+  settleBacklogForGoal(
+    goalId: string,
+    to: Extract<BacklogItem['state'], 'done' | 'failed' | 'parked'>,
+    detail: { status: string; verificationLevel: string | null },
+  ): BacklogItem | null {
+    const { store, audit } = this.#deps;
+    return store.atomic(() => {
+      const item = store.findBacklogByGoalId(goalId);
+      if (item === null || item.state !== 'in_goal') return null;
+      audit.append({
+        missionId: item.missionId,
+        kind: 'goal',
+        actor: 'system',
+        refStore: 'goals',
+        refId: goalId,
+        ...(item.decisionEventId !== null ? { parentId: item.decisionEventId } : {}),
+        payload: {
+          code: 'goal_ended',
+          item_id: item.id,
+          goal_id: goalId,
+          status: detail.status,
+          verification_level: detail.verificationLevel,
+          item_state: to,
+        },
+      });
+      return store.setBacklogState(item.id, to);
     });
   }
 

@@ -105,6 +105,7 @@ export function twoHandles() {
     listBacklog: (...args: Parameters<SQLiteMissionStore['listBacklog']>) => a.listBacklog(...args),
     setBacklogState: (...args: Parameters<SQLiteMissionStore['setBacklogState']>) =>
       a.setBacklogState(...args),
+    findBacklogByGoalId: (g: string) => a.findBacklogByGoalId(g),
     listEvents: (...args: Parameters<SQLiteMissionStore['listEvents']>) => a.listEvents(...args),
     atomic: <T>(fn: () => T): T => a.atomic(fn),
   };

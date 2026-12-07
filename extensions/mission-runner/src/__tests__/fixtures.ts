@@ -88,6 +88,7 @@ export class FakeStore
       | 'atomic'
       | 'listBacklog'
       | 'setBacklogState'
+      | 'findBacklogByGoalId'
       | 'insertBacklogItem'
       | 'appendEvent'
       | 'listEvents'
@@ -135,13 +136,26 @@ export class FakeStore
     this.backlog.push(item);
     return item;
   }
-  setBacklogState(id: string, state: BacklogItem['state'], decisionEventId?: string) {
+  setBacklogState(
+    id: string,
+    state: BacklogItem['state'],
+    decisionEventId?: string,
+    goalId?: string,
+  ) {
     const i = this.backlog.findIndex((b) => b.id === id);
     const item = this.backlog[i];
     if (item === undefined) return null;
-    const next = { ...item, state, decisionEventId: decisionEventId ?? item.decisionEventId };
+    const next = {
+      ...item,
+      state,
+      decisionEventId: decisionEventId ?? item.decisionEventId,
+      goalId: goalId ?? item.goalId,
+    };
     this.backlog[i] = next;
     return next;
+  }
+  findBacklogByGoalId(goalId: string): BacklogItem | null {
+    return this.backlog.find((b) => b.goalId === goalId) ?? null;
   }
   listBacklog(missionId: string, state?: BacklogItem['state']): BacklogItem[] {
     return this.backlog.filter(

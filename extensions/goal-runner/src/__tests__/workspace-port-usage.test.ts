@@ -148,7 +148,7 @@ describe('GoalWorkspaceHooks: lastUsage pruning', () => {
   for (const terminal of TERMINAL) {
     it(`a ${terminal} goal's stamp is dropped, so a later identical write records again`, () => {
       const writes: string[] = [];
-      const hooks = new GoalWorkspaceHooks(port({ cost: 0.1, secs: 5 }), undefined, {
+      const hooks = new GoalWorkspaceHooks({ workspace: port({ cost: 0.1, secs: 5 }) }, {
         appendEvent: (id: string) => void writes.push(id),
       } as never);
       hooks.statusWritten('g', 'judging', null, false);

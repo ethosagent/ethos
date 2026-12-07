@@ -10,6 +10,9 @@
 // by `__tests__/workspace-port.test.ts`.
 
 import type { Goal, GoalStatus, GoalStore, Logger } from '@ethosagent/types';
+import { createGoalEndedNotifier, type OnGoalEnded } from './ended';
+
+export type { GoalTerminalStatus, OnGoalEnded } from './ended';
 
 export type GoalParkReason = 'clarification' | 'budget' | 'watcher' | 'cancelled' | 'shutdown';
 export type GoalEndedStatus = 'completed' | 'exhausted' | 'failed';
@@ -90,18 +93,34 @@ export class GoalWorkspaceHooks {
   private readonly pending = new Set<Promise<void>>();
   /** Last sandbox usage written per goal, so an unchanged total is not written twice. */
   private readonly lastUsage = new Map<string, string>();
+  /** `GoalRunnerConfig.onGoalEnded`, contained (./ended). Absent when the host set none. */
+  private readonly ended: ReturnType<typeof createGoalEndedNotifier>;
 
+  private readonly port: GoalWorkspacePort | undefined;
+  private readonly logger: Logger | undefined;
+
+  /** `config` is the runner's config: its `workspace`, `logger` and `onGoalEnded`. */
   constructor(
-    private readonly port: GoalWorkspacePort | undefined,
-    private readonly logger?: Logger,
-    private readonly events?: Pick<GoalStore, 'appendEvent'>,
-  ) {}
+    config: { workspace?: GoalWorkspacePort; logger?: Logger; onGoalEnded?: OnGoalEnded },
+    private readonly events?: Pick<GoalStore, 'appendEvent' | 'get'>,
+  ) {
+    this.port = config.workspace;
+    this.logger = config.logger;
+    this.ended =
+      events &&
+      createGoalEndedNotifier({
+        store: events,
+        onGoalEnded: config.onGoalEnded,
+        logger: config.logger,
+      });
+  }
 
   prefetch(goalId: string, lease: string): void {
     this.call('prefetch', goalId, (p) => p.prefetch(goalId, lease));
   }
 
   parked(goalId: string, reason: GoalParkReason): void {
+    if (reason === 'cancelled') this.ended?.(goalId, 'cancelled');
     this.call('parked', goalId, (p) => p.parked(goalId, reason));
   }
 
@@ -121,8 +140,10 @@ export class GoalWorkspaceHooks {
     if (TERMINAL_STATUSES.has(status)) this.lastUsage.delete(goalId);
     const ev = workspaceEventFor(status, { errorText, shuttingDown });
     if (!ev) return;
-    if ('ended' in ev) this.call('ended', goalId, (p) => p.ended(goalId, ev.ended));
-    else this.parked(goalId, ev.parked);
+    if ('ended' in ev) {
+      this.ended?.(goalId, ev.ended);
+      this.call('ended', goalId, (p) => p.ended(goalId, ev.ended));
+    } else this.parked(goalId, ev.parked);
   }
 
   /**

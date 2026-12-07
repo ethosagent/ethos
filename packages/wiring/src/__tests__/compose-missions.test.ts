@@ -107,6 +107,10 @@ describe('composeMissions', () => {
       title: 'T',
       bodyMd: 'body',
       origin: 'mission:habit',
+      userId: 'owner',
+      workspaceKey: 'mission:habit',
+      runner: { kind: 'native' },
+      maxCostUsd: 1,
     });
     expect(goal).toEqual({ id: 'goal-T' });
     expect(create).toHaveBeenCalledWith(

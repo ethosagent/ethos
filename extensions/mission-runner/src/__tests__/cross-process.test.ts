@@ -125,6 +125,7 @@ describe('SF-1: a refused or failed write rolls back its events', () => {
     const lost = {
       getMission: (id: string) => p.a.getMission(id),
       updateMission: () => null,
+      findBacklogByGoalId: (g: string) => p.a.findBacklogByGoalId(g),
       listMissions: (f?: Parameters<typeof p.a.listMissions>[0]) => p.a.listMissions(f),
       listBacklog: (m: string, s?: Parameters<typeof p.a.listBacklog>[1]) => p.a.listBacklog(m, s),
       setBacklogState: (...a: Parameters<typeof p.a.setBacklogState>) => p.a.setBacklogState(...a),
@@ -145,6 +146,7 @@ describe('SF-1: a refused or failed write rolls back its events', () => {
       updateMission: () => {
         throw new Error('disk full');
       },
+      findBacklogByGoalId: (g: string) => p.a.findBacklogByGoalId(g),
       listMissions: (f?: Parameters<typeof p.a.listMissions>[0]) => p.a.listMissions(f),
       listBacklog: (m: string, s?: Parameters<typeof p.a.listBacklog>[1]) => p.a.listBacklog(m, s),
       setBacklogState: (...a: Parameters<typeof p.a.setBacklogState>) => p.a.setBacklogState(...a),
