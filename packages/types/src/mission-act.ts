@@ -6,8 +6,9 @@
 import type { MissionActionClass } from './mission';
 
 /**
- * The classes the grant gate reasons about. `git_push` and `git_merge` join `MissionActionClass`
- * with the store's v3 migration (Task 2.2); until then the gate carries them here.
+ * The classes the grant gate reasons about: `MissionActionClass` (which already holds `git_push` and
+ * `git_merge` since the store's v3 migration) plus any gate-only class. The union is kept so the
+ * gate can name a class before the ledger stores it.
  */
 export type MissionGateClass = MissionActionClass | 'git_push' | 'git_merge';
 

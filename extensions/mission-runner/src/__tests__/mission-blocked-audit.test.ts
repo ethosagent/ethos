@@ -107,6 +107,10 @@ async function setup() {
   return { made, executed, session, run };
 }
 
+// Limitation: this file does not assert that a refused call writes no action-ledger row. The
+// fixture store (`FakeStore` in fixtures.ts) has no ledger, and `MissionGrantGateDeps`
+// (act/grant-gate.ts) has no ledger port, so the gate cannot write one; a real-ledger pin belongs
+// with the Task 2.2/2.5 handlers that do write intents.
 const blocked = (made: Awaited<ReturnType<typeof setup>>['made']) =>
   made.store.events.filter((e) => e.kind === 'tool_blocked');
 

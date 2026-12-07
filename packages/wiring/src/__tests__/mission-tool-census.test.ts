@@ -95,14 +95,14 @@ function buildHostWired(dataDir: string): { tools: Tool[]; close: () => void } {
   };
 }
 
-describe('initiative read-only census (L7)', () => {
+describe('mission tool census (Task 2.1)', () => {
   let home: string;
   const tools = new Map<string, Tool>();
   const prevEnv: Record<string, string | undefined> = {};
   let closeStores: () => void = () => undefined;
 
   beforeAll(async () => {
-    home = mkdtempSync(join(tmpdir(), 'ethos-initiative-census-'));
+    home = mkdtempSync(join(tmpdir(), 'ethos-mission-census-'));
     const dataDir = join(home, '.ethos');
     mkdirSync(join(dataDir, 'personalities', 'open'), { recursive: true });
     writeFileSync(join(dataDir, 'personalities', 'open', 'config.yaml'), 'name: open\n');
@@ -185,6 +185,13 @@ describe('initiative read-only census (L7)', () => {
     expect(
       Object.keys(NOT_COMPOSED).filter((n) => tools.has(n) || !Object.hasOwn(META, n)),
     ).toEqual([]);
+  });
+
+  it('tools that run a shell command or leave the box are never plain `none`', () => {
+    for (const name of ['run_tests', 'lint']) expect(META[name]?.effect, name).toBe('class');
+    for (const name of ['memory_write', 'clarify', 'decide', 'think_deeper', 'web_extract']) {
+      expect(META[name]?.effect, name).toBe('refuse');
+    }
   });
 
   it('apply_remedy and outbound tools are refused, never classed', () => {

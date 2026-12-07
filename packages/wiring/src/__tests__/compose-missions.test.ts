@@ -1005,6 +1005,28 @@ describe('activation and resume revalidate synchronously (Task 2.1, F11)', () =>
     expect(view.getMission('habit')?.state).toBe('paused');
   });
 
+  it('resume whose charter read throws pauses the mission before the error returns', async () => {
+    setConstitution(ENABLED);
+    const rt = build();
+    const res = await savedActive(rt, 'habit');
+    await rt.transition(
+      'habit',
+      { state: 'paused', pausedReason: { code: 'owner_paused', message: 'brb' } },
+      'cli',
+    );
+    const { view } = await rt.open();
+    const path = view.getMission('habit')?.charterPath ?? '';
+    // A directory where the file was: the read fails with a non-ENOENT error.
+    rmSync(path, { force: true });
+    mkdirSync(path);
+    await expect(
+      rt.transition('habit', { state: 'active', expectedCharterSha256: res.charterSha256 }, 'cli'),
+    ).rejects.toThrow();
+    const after = (await rt.open()).view.getMission('habit');
+    expect(after?.state).toBe('paused');
+    expect(after?.pausedReasonCode).toBe('charter_invalid');
+  });
+
   it('activation revalidates under the same lock: a draft edited outside never stays active', async () => {
     setConstitution(ENABLED);
     const rt = build();

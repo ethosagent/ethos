@@ -4,9 +4,8 @@ import type {
   MissionCharter,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
-import { checkCharterAgainstConstitution } from '../charter';
+import { charterToday, checkCharterAgainstConstitution } from '../charter';
 import type { MissionCharterService } from '../charter-service';
-import { localDay } from '../tell/reporter';
 
 export type PostureResult = { ok: true } | { ok: false; code: string };
 
@@ -66,7 +65,13 @@ export class MissionActGuard {
       return { ok: false, code, ...(reasons ? { reasons } : {}) };
     };
     const constitution = await d.constitution();
-    if (constitution.missions?.enabled !== true) return stale('missions_disabled');
+    if (constitution.missions?.enabled !== true) {
+      // Tell the owner only about a mission that exists; an unknown id has nothing to revalidate.
+      // Limitation: this fires on EVERY refused call while missions are off; the `onStale` owner
+      // must dedupe (it schedules one locked revalidate per mission).
+      if (d.store.getMission(missionId) !== null) d.onStale?.(missionId, 'missions_disabled');
+      return { ok: false, code: 'missions_disabled' };
+    }
     const mission = d.store.getMission(missionId);
     if (mission === null) return { ok: false, code: 'mission_not_found' };
     if (mission.state !== 'active') return { ok: false, code: `mission_${mission.state}` };
@@ -84,11 +89,8 @@ export class MissionActGuard {
     if (mission.level > charter.level || (mission.mode === 'yolo' && charter.mode === 'standard')) {
       return stale('charter_row_mismatch');
     }
-    const zone =
-      charter.cadence?.timezone ??
-      d.timeZone?.() ??
-      Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (localDay((d.now ?? (() => new Date()))(), zone) > charter.stop.ends_on) {
+    const hostZone = d.timeZone?.() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (charterToday(charter, (d.now ?? (() => new Date()))(), hostZone) > charter.stop.ends_on) {
       return stale('mission_expired');
     }
     if (mission.level >= 1) {

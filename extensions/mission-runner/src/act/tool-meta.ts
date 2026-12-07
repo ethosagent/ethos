@@ -31,10 +31,15 @@ export function terminalEffect(command: string): { refuse: string } | { local: t
   return { local: true };
 }
 
-const shellTool = (field: string): MissionToolEffect => ({
+/**
+ * `optional`: the tool has its own default command (`run_tests`, `lint`), so an absent field runs
+ * that default, which is local. A present non-string is still unreadable.
+ */
+const shellTool = (field: string, optional = false): MissionToolEffect => ({
   effect: 'class',
   classOf(args) {
     const raw = args[field];
+    if (optional && raw === undefined) return { class: 'workspace', target: SHELL_TARGET };
     // A command we cannot read is not known to be local.
     if (typeof raw !== 'string') return { refuse: 'command_unreadable' };
     const verdict = terminalEffect(raw);
@@ -73,20 +78,29 @@ const refused = (code: string, names: string): Record<string, MissionToolEffect>
  * browser interaction, spend, scheduling, delegation, self-modification, shared state.
  * Limitation: MCP tools (`mcp__*`) are named by the operator's servers, appear in no table, and are
  * therefore refused.
+ * Limitation: `write_file`, `patch_file`, `process_stop`, `render_pdf` and `world_export` are `none`
+ * because they are safe only when the 2.4b posture routes them into the box. Today that is
+ * enforced by `MissionActGuard.check` (`act/guard.ts`): a mission at level 1 or above with no
+ * posture port, or a failing one, is refused `posture_unchecked`; pinned by
+ * `mission-act-guard.test.ts`, "posture_unchecked". Nothing here checks where those tools write.
+ * Limitation: the tools refused `network_tool` fetch arbitrary URLs or call a search service, so
+ * they are refused outright; classes decided by `grant.network.allow` arrive in Task 2.5.
+ * `quora_search`, `linkedin_search`, `youtube_*` and `gsc_*` call fixed services and stay `none`;
+ * nothing here limits what they send.
  */
 export const STATIC_TOOL_META: MissionToolMetaTable = table({
   ...none(`
-    read_file write_file patch_file search_files lint run_tests run_code
+    read_file write_file patch_file search_files run_code
     todo_add todo_clear todo_list todo_set todo_update
-    memory_read memory_write team_memory_read team_memory_search
+    memory_read team_memory_read team_memory_search
     session_list_by_date session_search skill_view skill_read get_skill skills_list
     list_available_models list_available_skills list_available_tools list_personalities
     list_team list_team_patterns get_error_log get_observability get_session_events
-    diagnose sandbox_inspect think_deeper clarify decide engine_ask emit_card
-    web_search web_extract browse_url browser_navigate browser_back browser_scroll
+    diagnose sandbox_inspect emit_card
+    browser_back browser_scroll
     browser_screenshot browser_computed_style browser_console browser_get_images
-    reddit_search reddit_thread reddit_web_search quora_search linkedin_search x_search
-    youtube_search youtube_comments gsc_queries gsc_sites video_analyze vision_analyze
+    quora_search linkedin_search
+    youtube_search youtube_comments gsc_queries gsc_sites
     render_file render_html render_image render_pdf render_ui
     process_list process_logs process_wait process_watch process_stop
     watcher_list task_status task_logs task_result goal_status kanban_list kanban_show
@@ -95,13 +109,24 @@ export const STATIC_TOOL_META: MissionToolMetaTable = table({
   `),
   terminal: shellTool('command'),
   process_start: shellTool('command'),
+  // run_tests and lint hand `command` to `bash -c` (extensions/tools-code/src/index.ts); absent
+  // means the tool's own default.
+  run_tests: shellTool('command', true),
+  lint: shellTool('command', true),
+  ...refused('owner_ask', 'clarify decide'),
+  ...refused(
+    'network_tool',
+    `
+    web_extract browse_url browser_navigate web_search engine_ask x_search
+    reddit_search reddit_thread reddit_web_search`,
+  ),
   ...refused(
     'external_interaction',
     `browser_click browser_type browser_press browser_dialog browser_fill_credential
      browser_request_takeover browser_vision_click browser_vision_type meet_join voice_session call`,
   ),
   ...refused('outbound_message', 'a2a_send send_message broadcast_to_agents'),
-  ...refused('spend_tool', 'image_generate'),
+  ...refused('spend_tool', 'image_generate think_deeper vision_analyze video_analyze'),
   ...refused('human_only', 'apply_remedy'),
   ...refused(
     'scheduling_not_allowed',
@@ -113,7 +138,7 @@ export const STATIC_TOOL_META: MissionToolMetaTable = table({
   ),
   ...refused(
     'self_modification',
-    `skill_propose skills_pending_approve skills_pending_list skills_pending_reject
+    `memory_write skill_propose skills_pending_approve skills_pending_list skills_pending_reject
      skills_pending_view propose_self_amendment scaffold_personality scaffold_team`,
   ),
   ...refused(

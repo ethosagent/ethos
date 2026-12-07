@@ -669,7 +669,35 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           // before this call returns, not at the next tick. Pinned by compose-missions.test.ts,
           // "activation and resume revalidate synchronously".
           if (moved.state === 'active') {
-            await revalidateHeld(missionId);
+            // The row is already `active` here. A revalidation that throws, or that reports a
+            // failure without pausing (`stale`), must not leave it active: pause it first.
+            let failure: { thrown: unknown } | { code: string; message: string } | null = null;
+            try {
+              const checked = await revalidateHeld(missionId);
+              if (!checked.ok) failure = { code: checked.code, message: checked.message };
+            } catch (err) {
+              failure = { thrown: err };
+            }
+            if (failure !== null) {
+              const row = build().view.getMission(missionId);
+              if (row?.state === 'active') {
+                build().machine.transition(
+                  missionId,
+                  {
+                    state: 'paused',
+                    pausedReason: {
+                      code: 'charter_invalid',
+                      message:
+                        'thrown' in failure
+                          ? 'revalidation on resume failed'
+                          : `${failure.code}: ${failure.message}`,
+                    },
+                  },
+                  'system',
+                );
+              }
+              if ('thrown' in failure) throw failure.thrown;
+            }
             return build().view.getMission(missionId) ?? moved;
           }
           return moved;

@@ -69,13 +69,25 @@ function globMatches(pattern: string, value: string): boolean {
   return new RegExp(`^${source}$`, 'i').test(value);
 }
 
-const GITHUB_TARGET = /^github:([^/\s]+)\/([^/\s]+)$/;
+/** One name segment: letters, digits, `.`, `_`, `-`. No `%`, `?`, `#`, `/` or whitespace. */
+const SEG = '[A-Za-z0-9._-]+';
+/** `.` and `..` are path steps, never names. */
+const isDots = (s: string): boolean => s === '.' || s === '..';
+
+const GITHUB_TARGET = new RegExp(`^github:(${SEG})/(${SEG})$`);
+const VERCEL_TARGET = new RegExp(`^deploy:vercel:(${SEG})$`);
+const SERVICE_TARGET = new RegExp(`^service:(${SEG})$`);
+
+/** A usd amount we can compare: finite and not negative. NaN, a string or -1 is never under a cap. */
+const validUsd = (usd: unknown): usd is number =>
+  typeof usd === 'number' && Number.isFinite(usd) && usd >= 0;
 
 function githubCovers(grant: MissionGrant, target: string, create: boolean): GrantVerdict {
   const m = GITHUB_TARGET.exec(target);
   const gh = grant.github;
   if (m === null || gh === undefined) return no('out_of_grant');
   const [, org = '', repo = ''] = m;
+  if (isDots(org) || isDots(repo)) return no('out_of_grant');
   if (org.toLowerCase() !== gh.org.toLowerCase()) return no('out_of_grant');
   if (create && gh.create !== true) return no('out_of_grant');
   return gh.repos.some((p) => globMatches(p, repo)) ? OK : no('out_of_grant');
@@ -101,7 +113,11 @@ export function grantCovers(
     if (entry === undefined) return no('irreversible_not_granted');
     // An amount we were not given cannot be shown to be under the cap.
     const needsAmount = cls === 'payment' || cls === 'domain_purchase';
-    if (action.usd === undefined ? needsAmount : action.usd > entry.max_usd) return no('over_cap');
+    if (
+      action.usd === undefined ? needsAmount : !validUsd(action.usd) || action.usd > entry.max_usd
+    ) {
+      return no('over_cap');
+    }
     return OK;
   }
   switch (cls) {
@@ -110,13 +126,15 @@ export function grantCovers(
     case 'spend': {
       if (grant.spend === undefined) return no('out_of_grant');
       const cap = grant.spend.one_off_max_usd ?? grant.spend.usd_per_day;
-      return (action.usd ?? Number.POSITIVE_INFINITY) > cap ? no('over_cap') : OK;
+      // An amount we were not given, or cannot compare, is not under the cap.
+      return validUsd(action.usd) && action.usd <= cap ? OK : no('over_cap');
     }
     case 'deploy':
     case 'rollback': {
-      const vercel = /^deploy:vercel:([^/\s]+)$/.exec(action.target);
+      const vercel = VERCEL_TARGET.exec(action.target);
       if (vercel) {
         const project = vercel[1] ?? '';
+        if (isDots(project)) return no('out_of_grant');
         const ok = (grant.deploy ?? []).some(
           (d) => 'vercel' in d && d.vercel.projects.some((p) => globMatches(p, project)),
         );
@@ -132,8 +150,10 @@ export function grantCovers(
       return no('out_of_grant');
     }
     case 'service_create': {
-      const m = /^service:([^/\s]+)$/.exec(action.target);
-      return m && (grant.services ?? []).some((p) => globMatches(p, m[1] ?? ''))
+      const m = SERVICE_TARGET.exec(action.target);
+      return m &&
+        !isDots(m[1] ?? '') &&
+        (grant.services ?? []).some((p) => globMatches(p, m[1] ?? ''))
         ? OK
         : no('out_of_grant');
     }
@@ -146,6 +166,8 @@ export function grantCovers(
       return githubCovers(grant, action.target, true);
     default:
       // pr_open, pr_merge, git_push, git_merge, undo, workspace-adjacent classes: the target names the repo.
+      // An `undo` of a deploy or service target (`deploy:*`, `service:*`) matches neither branch
+      // below and is refused `out_of_grant`: fail closed until the undo path is built (Task 2.2/2.5).
       if (action.target.startsWith('git:')) {
         return grant.git !== undefined && action.target === `git:${grant.git.remote}`
           ? OK
@@ -189,6 +211,8 @@ export async function decideMissionCall(
   call: { sessionId: string; toolName: string; args: unknown },
 ): Promise<MissionCallDecision> {
   const missionId = await deps.sessionMission(call.sessionId);
+  // Limitation: a `null` answer passes, so a goal session the resolver cannot map to a mission
+  // (`goal:*` with no backlog row) is ungated. Closing that needs the Task 2.5 resolver binding.
   if (missionId === null) return { verdict: 'pass' };
   const refuse = (
     code: string,
@@ -226,44 +250,68 @@ export interface MissionGrantGateDeps extends DecideMissionCallDeps {
  * AgentLoop). A call from a session that is not a mission's gets `{}` and no audit call.
  * It never writes a ledger row: handlers do not short-circuit (`fireModifying` runs every one), so
  * a later refusal could orphan an `intent`; only the code that performs an effect records it
- * (plan D-P2-1). A throw inside the decision (guard, audit) refuses: fail closed.
- * Register it FIRST on the loop that runs goal sessions so its error text wins the merge.
+ * (plan D-P2-1). A throw refuses: fail closed, with a FIXED message (the thrown text never reaches
+ * the model). A throw after the mission is known appends a `tool_blocked` with code `gate_error`; a
+ * throw in the resolver itself refuses with no event, because no mission is known to attach it to.
+ * Limitation: other `before_tool_call` handlers still run after this one refuses
+ * (`fireModifying`, packages/core/src/hook-registry.ts) and the merge keeps the first non-null
+ * `error`, so registration order decides whose text the model sees; nothing enforces that this
+ * gate is first. The refusal itself cannot be undone by a later handler.
  * Enforcer: this function plus `grantCovers`; pinned by `mission-grant-gate.test.ts`.
  */
 export function createMissionGrantGate(
   deps: MissionGrantGateDeps,
 ): (payload: BeforeToolCallPayload) => Promise<BeforeToolCallResult> {
   return async (payload) => {
+    let missionId: string | null;
+    try {
+      missionId = await deps.sessionMission(payload.sessionId);
+    } catch {
+      return { error: 'out of mission grant: gate_error (mission gate unavailable)' };
+    }
+    if (missionId === null) return {};
+    const known = missionId;
+    const audit = (code: string, extra: { class?: string; target?: string } = {}): boolean => {
+      try {
+        deps.audit.append({
+          missionId: known,
+          kind: 'tool_blocked',
+          actor: missionActor(known),
+          payload: {
+            tool: clip(payload.toolName),
+            class: extra.class ?? null,
+            target: extra.target === undefined ? null : clip(extra.target),
+            code,
+            gate: 'grant',
+          },
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    };
     let decision: MissionCallDecision;
     try {
-      decision = await decideMissionCall(deps, {
-        sessionId: payload.sessionId,
-        toolName: payload.toolName,
-        args: payload.args,
-      });
-    } catch (err) {
+      decision = await decideMissionCall(
+        { ...deps, sessionMission: () => known },
+        { sessionId: payload.sessionId, toolName: payload.toolName, args: payload.args },
+      );
+    } catch {
       return {
-        error: `out of mission grant: gate_error (${err instanceof Error ? err.message : 'unknown'})`,
+        error: audit('gate_error')
+          ? 'out of mission grant: gate_error'
+          : 'out of mission grant: gate_error (audit_failed)',
       };
     }
     if (decision.verdict !== 'refuse') return {};
-    try {
-      deps.audit.append({
-        missionId: decision.missionId,
-        kind: 'tool_blocked',
-        actor: missionActor(decision.missionId),
-        payload: {
-          tool: payload.toolName,
-          class: decision.class ?? null,
-          target: decision.target ?? null,
-          code: decision.code,
-          gate: 'grant',
-        },
-      });
-    } catch {
+    if (!audit(decision.code, decision)) {
       // The call is refused either way; say the record is missing rather than lose the refusal.
       return { error: `out of mission grant: ${decision.code} (audit_failed)` };
     }
     return { error: `out of mission grant: ${decision.code}` };
   };
 }
+
+/** Longest tool name or target the audit payload keeps. */
+const AUDIT_FIELD_MAX = 200;
+const clip = (s: string): string => (s.length > AUDIT_FIELD_MAX ? s.slice(0, AUDIT_FIELD_MAX) : s);

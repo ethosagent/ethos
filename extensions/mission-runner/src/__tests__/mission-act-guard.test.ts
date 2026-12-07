@@ -51,6 +51,9 @@ describe('MissionActGuard.check', () => {
     setConstitution({ missions: { enabled: false } });
     expect(await guard.check('m1')).toMatchObject({ ok: false, code: 'missions_disabled' });
     expect(stale).toEqual([['m1', 'missions_disabled']]);
+    // An unknown mission id is refused the same way but fires nothing: no mission to revalidate.
+    expect(await guard.check('nope')).toMatchObject({ ok: false, code: 'missions_disabled' });
+    expect(stale).toEqual([['m1', 'missions_disabled']]);
     setConstitution(CONSTITUTION);
     expect((await guard.check('m1')).ok).toBe(true);
   });

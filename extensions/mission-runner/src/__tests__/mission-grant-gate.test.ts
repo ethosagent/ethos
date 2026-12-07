@@ -168,8 +168,39 @@ describe('createMissionGrantGate', () => {
       },
     });
     const r = await call('read_file', {});
-    expect(r.error).toMatch(/^out of mission grant: gate_error/);
+    // A fixed message: the thrown text never reaches the model. The refusal is audited.
+    expect(r).toEqual({ error: 'out of mission grant: gate_error' });
+    expect(appended).toHaveLength(1);
+    expect(appended[0]).toMatchObject({
+      missionId: 'habit-coach',
+      kind: 'tool_blocked',
+      payload: { tool: 'read_file', code: 'gate_error', gate: 'grant' },
+    });
+  });
+
+  it('fails closed with a fixed message when the session resolver throws', async () => {
+    const { call, appended } = gateOf(1, GRANT, {
+      sessionMission: () => {
+        throw new Error('db path /secret');
+      },
+    });
+    expect(await call('read_file', {})).toEqual({
+      error: 'out of mission grant: gate_error (mission gate unavailable)',
+    });
+    // No mission is known, so there is nothing to attach an event to.
     expect(appended).toEqual([]);
+  });
+
+  it('caps the tool and target strings in the audit payload', async () => {
+    const { call, appended } = gateOf(1, GRANT);
+    await call('x'.repeat(500), {});
+    await call('pr_open', { repo: `evil/${'y'.repeat(500)}` });
+    for (const e of appended) {
+      const p = e.payload as { tool: string; target: string | null };
+      expect(p.tool.length).toBeLessThanOrEqual(200);
+      expect((p.target ?? '').length).toBeLessThanOrEqual(200);
+    }
+    expect(appended).toHaveLength(2);
   });
 
   it('still refuses (and says the record is missing) when the audit throws', async () => {
@@ -196,7 +227,121 @@ describe('createMissionGrantGate', () => {
   });
 });
 
+describe('grantCovers: caps and targets (S3, S6)', () => {
+  const G: MissionGrant = {
+    github: { org: 'acme', repos: ['*'] },
+    spend: { usd_per_day: 10 },
+    deploy: [{ vercel: { projects: ['*'] } }],
+    services: ['*'],
+    hardline_allowed: [{ class: 'payment', max_usd: 50 }],
+  } as MissionGrant;
+  it.each([Number.NaN, -1, Number.POSITIVE_INFINITY, '5' as unknown as number])(
+    'spend usd %s is over_cap',
+    (usd) => {
+      expect(grantCovers(G, 4, { class: 'spend', target: 'workspace:g', usd })).toEqual({
+        ok: false,
+        code: 'over_cap',
+      });
+    },
+  );
+  it('a finite usd within the cap passes; one over it does not', () => {
+    expect(grantCovers(G, 4, { class: 'spend', target: 'workspace:g', usd: 5 }).ok).toBe(true);
+    expect(grantCovers(G, 4, { class: 'spend', target: 'workspace:g', usd: 11 }).ok).toBe(false);
+  });
+  it.each([Number.NaN, -1, Number.POSITIVE_INFINITY])('payment usd %s is over_cap', (usd) => {
+    expect(grantCovers(G, 4, { class: 'payment', target: 'x', usd })).toEqual({
+      ok: false,
+      code: 'over_cap',
+    });
+  });
+  it.each([
+    'github:acme/..',
+    'github:acme/.',
+    'github:..',
+    'github:acme/habit-a%2F..%2Fother',
+    'github:acme/a?b',
+    'github:acme/a#b',
+    'github:ac me/a',
+    'github:a%2Fb/site',
+  ])('refuses github target %s', (target) => {
+    expect(grantCovers(G, 1, { class: 'pr_open', target })).toEqual({
+      ok: false,
+      code: 'out_of_grant',
+    });
+  });
+  it('still allows a plain repo with dots, dashes and underscores', () => {
+    expect(grantCovers(G, 1, { class: 'pr_open', target: 'github:acme/my_repo-1.x' }).ok).toBe(
+      true,
+    );
+  });
+  it.each(['deploy:vercel:..', 'deploy:vercel:a?b', 'deploy:vercel:a#b', 'deploy:vercel:a%2Fb'])(
+    'refuses %s',
+    (target) => {
+      expect(grantCovers(G, 3, { class: 'deploy', target })).toEqual({
+        ok: false,
+        code: 'out_of_grant',
+      });
+    },
+  );
+  it.each(['service:..', 'service:a?b', 'service:a#b', 'service:a%2Fb'])('refuses %s', (target) => {
+    expect(grantCovers(G, 4, { class: 'service_create', target })).toEqual({
+      ok: false,
+      code: 'out_of_grant',
+    });
+  });
+});
+
+describe('STATIC_TOOL_META: tools that are not sandbox-local (S2)', () => {
+  const expected: Record<string, string> = {
+    memory_write: 'self_modification',
+    clarify: 'owner_ask',
+    decide: 'owner_ask',
+    think_deeper: 'spend_tool',
+    vision_analyze: 'spend_tool',
+    video_analyze: 'spend_tool',
+    web_extract: 'network_tool',
+    browse_url: 'network_tool',
+    browser_navigate: 'network_tool',
+    web_search: 'network_tool',
+    engine_ask: 'network_tool',
+    x_search: 'network_tool',
+    reddit_search: 'network_tool',
+    reddit_thread: 'network_tool',
+    reddit_web_search: 'network_tool',
+  };
+  it.each(Object.entries(expected))('%s is refused %s', (name, code) => {
+    expect(STATIC_TOOL_META[name]).toEqual({ effect: 'refuse', code });
+  });
+});
+
 describe('terminal tripwire', () => {
+  const shellTools = ['run_tests', 'lint'];
+  it.each(shellTools)('%s with a push command is refused use_mission_tool', async (toolName) => {
+    const base = {
+      sessionMission: () => 'm',
+      guard: {
+        check: async () => ({
+          ok: true as const,
+          charter: charterDoc({ level: 1 }) as unknown as MissionCharter,
+          mission: { id: 'm', level: 1 } as never,
+        }),
+      },
+      meta: STATIC_TOOL_META,
+    };
+    const call = (args: unknown) => decideMissionCall(base, { sessionId: 's', toolName, args });
+    expect(await call({ command: 'git push origin main' })).toMatchObject({
+      verdict: 'refuse',
+      code: 'use_mission_tool',
+    });
+    expect(await call({ command: 5 })).toMatchObject({
+      verdict: 'refuse',
+      code: 'command_unreadable',
+    });
+    // No command means the tool's own default (`pnpm test`): local.
+    expect((await call({})).verdict).toBe('allow');
+    expect((await call({ command: 'pnpm test' })).verdict).toBe('allow');
+  });
+
   const refused = [
     'git push origin main',
     'git -C repo push',
