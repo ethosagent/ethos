@@ -3,6 +3,7 @@
 
 import type {
   BeforeToolCallPayload,
+  Constitution,
   MissionCharter,
   MissionGrant,
   MissionToolMetaTable,
@@ -58,6 +59,8 @@ export interface WorldOptions {
   deliver?: MissionDecisionDeps['deliver'];
   /** The backlog item the call's session works on. */
   itemOf?: (sessionId: string) => Promise<string | null>;
+  /** `false`: a yolo mission is treated as standard until `constitution.now` is replaced. */
+  allowYolo?: boolean;
 }
 
 export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
@@ -65,11 +68,23 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
   const briefs = briefPort([]);
   const h: BridgeSetup = hostSetup({ mode, level: 1, briefs: briefs.port, goals: goals.port });
   const c = charterOf(mode, o.versions);
+  /** The constitution every part reads; a test flips `allowYolo` to switch a yolo mission on. */
+  const constitution: { now: Constitution } = {
+    now:
+      o.allowYolo === false
+        ? { missions: { ...OPEN_CONSTITUTION.missions, allowYolo: false } }
+        : OPEN_CONSTITUTION,
+  };
+  /** The service's clock; the store stamps events with the real one, so tests move this one forward. */
+  const clock = { now: new Date() };
+  const atomic = <T>(fn: () => T): T => h.store.atomic(fn);
   const questions = new MissionDecisionService({
     store: h.view,
     audit: h.audit,
     machine: h.machine,
-    constitution: async () => OPEN_CONSTITUTION,
+    constitution: async () => constitution.now,
+    atomic,
+    now: () => clock.now,
     ...(o.undo ? { undo: o.undo } : {}),
     ...(o.deliver ? { deliver: o.deliver } : {}),
   });
@@ -78,7 +93,7 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
     guard: { check: async () => ({ ok: true, charter: c, mission: h.mission() }) },
     meta: META,
     audit: h.audit,
-    constitution: async () => OPEN_CONSTITUTION,
+    constitution: async () => constitution.now,
     questions,
     ...(o.itemOf ? { itemOf: o.itemOf } : {}),
   });
@@ -91,7 +106,7 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
     charters: {
       revalidate: async () => ({ ok: true, charter: c, charterSha256: 'a'.repeat(64) }),
     },
-    constitution: async () => OPEN_CONSTITUTION,
+    constitution: async () => constitution.now,
     goals: { create: async () => ({ id: 'unused' }) },
     estimateUsd: () => 1,
     posture: async () => ({ ok: true }),
@@ -100,7 +115,8 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
       store: h.view,
       audit: h.audit,
       questions,
-      constitution: async () => OPEN_CONSTITUTION,
+      constitution: async () => constitution.now,
+      atomic,
     }),
     onError: (_id, err) => {
       throw err;
@@ -119,7 +135,7 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
     });
     h.machine.adoptByMission('m1', id, 'mission:auto');
   };
-  return { h, goals, questions, decider, call, runner, addAdopted, c };
+  return { h, goals, questions, decider, call, runner, addAdopted, c, clock, constitution };
 }
 
 export type World = ReturnType<typeof world>;

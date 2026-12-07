@@ -50,7 +50,7 @@ describe('question delivery', () => {
     expect(sendCard).toHaveBeenCalledWith(
       { platform: 'slack', chatId: 'D1' },
       question,
-      questionText(question),
+      questionText(question, 'slack'),
     );
   });
 
@@ -66,9 +66,31 @@ describe('question delivery', () => {
   it('the text names the parked item, the options and where to answer, with no internal words', () => {
     const text = questionText(question);
     expect(text).toContain('Add a streak counter');
-    expect(text).toContain('Allow once / Do not allow');
-    expect(text).toContain('ethos missions show m1');
+    expect(text).toContain('0: Allow once / 1: Do not allow');
+    expect(text).toContain('ethos missions answer m1 q1');
+    expect(text).toContain('ethos missions questions m1');
     expect(text).not.toMatch(/YOLO|ledger|charter|grant/i);
+  });
+});
+
+describe('markup in the text is neutralised', () => {
+  const hostile = { ...question, text: 'run <@U1> & <https://evil|click> ```x``` [a](http://b)' };
+  it('slack: escaped and fenced, a fence inside is defused', () => {
+    const text = questionText(hostile, 'slack');
+    expect(text).toContain('&lt;@U1&gt; &amp; &lt;https://evil|click&gt;');
+    expect(text).not.toContain('<@U1>');
+    expect(text.split('```')).toHaveLength(3);
+  });
+  it('telegram: fenced so no link or spoiler renders', () => {
+    const text = questionText(hostile, 'telegram');
+    expect(text.startsWith('```\n')).toBe(true);
+    expect(text.split('```')).toHaveLength(3);
+  });
+  it('an approval too long for a card names the web and offers no allow option', () => {
+    const text = questionText({ ...question, hideOptions: [0] }, 'slack');
+    expect(text).toContain('1: Do not allow');
+    expect(text).not.toContain('0: Allow once');
+    expect(text).toContain('approve on the web page');
   });
 });
 

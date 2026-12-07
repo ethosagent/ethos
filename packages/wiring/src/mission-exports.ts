@@ -2,6 +2,7 @@
 
 export { buildMissionCard, type MissionCardInput } from '@ethosagent/gateway';
 export {
+  type FyiSummary,
   JUDGE_NONE_TEXT,
   LEVEL_LABELS,
   type ListLocalReportsInput,
@@ -13,6 +14,7 @@ export {
   type MissionStatus,
   type MissionStatusInput,
   MODE_LABELS,
+  type OpenQuestion,
   type PreflightCheck,
   type PreflightCheckId,
   type PreflightResult,

@@ -182,6 +182,7 @@ export {
   type AskResult,
   type DecideInput,
   type DecideResult,
+  type FyiSummary,
   type MissionDecisionDeps,
   MissionDecisionService,
   type OpenQuestion,

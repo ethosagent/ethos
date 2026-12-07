@@ -17,6 +17,17 @@ const QUESTION = {
   options: [{ label: 'Allow once' }, { label: 'Do not allow' }],
   recommended: 0,
   parkedItem: 'Add a streak counter',
+  webOnly: true,
+  argsSha: 'abcdef012345',
+  at: '2026-12-07T00:00:00.000Z',
+};
+const FYI = {
+  id: 'f1',
+  text: 'Start v1?',
+  decided: 'Start it',
+  options: ['Start it', 'Not yet'],
+  decidedIndex: 0,
+  overridden: false,
   at: '2026-12-07T00:00:00.000Z',
 };
 
@@ -36,6 +47,7 @@ describe('missions RPC questions', () => {
         seen.push(id);
         return id === 'm1' ? [QUESTION] : [];
       },
+      recentFyis: async () => [FYI],
       answerQuestion: answer,
     }) as never;
 
@@ -52,9 +64,12 @@ describe('missions RPC questions', () => {
         options: ['Allow once', 'Do not allow'],
         recommended: 0,
         parkedItem: 'Add a streak counter',
+        webOnly: true,
+        argsSha: 'abcdef012345',
         at: QUESTION.at,
       },
     ]);
+    expect(out.fyis).toEqual([FYI]);
     expect(seen).toEqual(['m1']);
     expect((await call('missions/questions', { id: 'ghost' }, as())).status).toBe(404);
   });

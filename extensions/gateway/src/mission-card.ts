@@ -42,6 +42,8 @@ export type MissionCardInput =
       recommended?: number;
       /** The item that is parked while the question is open. */
       parkedItem?: string;
+      /** Option indexes with no button (an approval too long for a card); the rest keep their index. */
+      hideOptions?: number[];
     }
   | {
       kind: 'fyi';
@@ -54,6 +56,8 @@ export type MissionCardInput =
       reasoning?: string;
       /** The ledger row an Undo reverses; no Undo button without it. */
       undoActionId?: string;
+      /** The FYI event: the Undo button targets it, so the tap writes the owner's override row. */
+      fyiId?: string;
     }
   | {
       kind: 'report';
@@ -91,6 +95,7 @@ export function buildMissionCard(input: MissionCardInput): MissionCard {
   switch (input.kind) {
     case 'question': {
       const options = input.options.slice(0, MAX_OPTIONS);
+      const hidden = new Set(input.hideOptions ?? []);
       return {
         ...base,
         kind: 'question',
@@ -100,14 +105,19 @@ export function buildMissionCard(input: MissionCardInput): MissionCard {
           ...(input.parkedItem
             ? [`Waiting on this: ${clip(input.parkedItem, LINE_MAX)}. The rest keeps going.`]
             : []),
+          ...(hidden.size > 0
+            ? ['Too long to approve here. Read it all and approve on the web page (Missions).']
+            : []),
         ],
         buttons: compact([
           ...options.map((o, i) =>
-            button(
-              o.label,
-              { verb: 'answer', target: input.questionId, option: i },
-              i === input.recommended ? 'primary' : undefined,
-            ),
+            hidden.has(i)
+              ? null
+              : button(
+                  o.label,
+                  { verb: 'answer', target: input.questionId, option: i },
+                  i === input.recommended ? 'primary' : undefined,
+                ),
           ),
           button('Skip', { verb: 'skip', target: input.questionId }),
           pause,
@@ -126,7 +136,9 @@ export function buildMissionCard(input: MissionCardInput): MissionCard {
         ],
         footer: 'You can undo this.',
         buttons: compact([
-          input.undoActionId ? button('Undo', { verb: 'undo', target: input.undoActionId }) : null,
+          input.undoActionId
+            ? button('Undo', { verb: 'undo', target: input.fyiId ?? input.undoActionId })
+            : null,
           pause,
         ]),
       };

@@ -29,6 +29,7 @@ import {
 } from '@ethosagent/wiring';
 import { splitJson, writeJson } from '../json-output';
 import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiring';
+import { fyiLines, parseAnswerOption, questionLines } from './missions-questions';
 
 // ethos missions list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>]
 //               | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id>
@@ -41,7 +42,9 @@ import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiri
 // `missions.write.lock`. A write is made as actor `cli`, set HERE and nowhere else on this surface:
 // there is no flag or argument that names an actor. A held lock is `DB_BUSY` (retryable).
 // `preflight` saves nothing and ticks nothing, and exits 1 when any check fails.
-// Agent shell guard: `activate`, `resume`, `idea ... adopt` and `idea ... reject` (both decisions are
+// `questions <id>` lists the open questions (full text) and recent FYIs; `answer <id> <questionId>
+// <option|skip|undo>` answers one as actor `cli` and is refused from an agent shell (`agentShellGuard`).
+// Agent shell guard: `answer`, `activate`, `resume`, `idea ... adopt` and `idea ... reject` (both decisions are
 // the owner's) and a `settings` change that widens refuse with
 // FORBIDDEN `owner_terminal_required` when `ETHOS_AGENT_SHELL=1` is in the environment
 // (`agentShellGuard`; `missions-cli.test.ts` "agent shell"), or when `ETHOS_TOOL_PROCESS=1` is.
@@ -56,7 +59,7 @@ import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiri
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
+  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -69,7 +72,10 @@ const notFound = (id: string): EthosError =>
   });
 
 export interface MissionsCommandDeps {
-  missions: Pick<MissionsRuntime, 'open' | 'transition' | 'decideIdea'>;
+  missions: Pick<
+    MissionsRuntime,
+    'open' | 'transition' | 'decideIdea' | 'openQuestions' | 'recentFyis' | 'answerQuestion'
+  >;
   storage: Storage;
   dataDir: string;
   env: MissionEnvironment;
@@ -397,6 +403,12 @@ export async function runMissionsCommand(
       if (m.state === 'paused') lines.push(`Paused: ${m.pausedReason ?? m.pausedReasonCode ?? ''}`);
       if (m.stopReason) lines.push(`Stopped: ${m.stopReason}`);
       lines.push(`Ideas: ${ideas.length} (${proposed} waiting for review)`);
+      const asked = await deps.missions.openQuestions(m.id);
+      if (asked.length > 0) {
+        lines.push(
+          `Questions waiting for you: ${asked.length} (read and answer: ethos missions questions ${m.id})`,
+        );
+      }
       lines.push(`Sha: ${m.charterSha256}`);
       lines.push(`Runs on: ${runsOn.line}`);
       return {
@@ -405,6 +417,11 @@ export async function runMissionsCommand(
           mission: { ...missionWire(m), status },
           runsOn,
           ideas: ideas.length,
+          questions: asked.map((q) => ({
+            id: q.id,
+            text: q.text,
+            options: q.options.map((o) => o.label),
+          })),
           latestReport: latest,
         },
       };
@@ -475,6 +492,63 @@ export async function runMissionsCommand(
         { state: 'stopped', stopReason: { code: 'owner_stopped', message: reason } },
         'stopped',
       );
+    }
+
+    case 'questions': {
+      const missionId = needId();
+      const { view } = await deps.missions.open();
+      if (view.getMission(missionId) === null) throw notFound(missionId);
+      const asked = await deps.missions.openQuestions(missionId);
+      const fyis = await deps.missions.recentFyis(missionId);
+      return {
+        lines: [
+          ...(asked.length === 0 ? ['No open questions.'] : asked.flatMap(questionLines)),
+          ...(fyis.length === 0 ? [] : ['', 'Decided for you:', ...fyis.flatMap(fyiLines)]),
+        ],
+        data: { questions: asked, fyis },
+      };
+    }
+
+    case 'answer': {
+      const [missionId, questionId, raw] = positionals(rest);
+      if (missionId === undefined || questionId === undefined || raw === undefined) {
+        throw invalid(
+          'answer needs a mission id, a question id and an option (a number, a label, skip or undo)',
+        );
+      }
+      // The owner's decision: an agent that could answer could approve its own request.
+      // Pinned by `missions-cli-questions.test.ts`, "from an agent shell".
+      agentShellGuard(deps, 'answering a question');
+      const { view } = await deps.missions.open();
+      if (view.getMission(missionId) === null) throw notFound(missionId);
+      const asked = await deps.missions.openQuestions(missionId);
+      const fyis = await deps.missions.recentFyis(missionId);
+      const labels =
+        asked.find((q) => q.id === questionId)?.options.map((o) => o.label) ??
+        fyis.find((f) => f.id === questionId)?.options ??
+        [];
+      const option = parseAnswerOption(raw, labels);
+      if (option === null) throw invalid(`"${raw}" is not an option of ${questionId}`);
+      let result: Awaited<ReturnType<MissionsRuntime['answerQuestion']>>;
+      try {
+        result = await deps.missions.answerQuestion({ questionId, option, actor: 'cli' });
+      } catch (err) {
+        return refusal(err);
+      }
+      if (result === null) throw busy();
+      if (!result.ok) {
+        throw new EthosError({
+          code: result.code === 'question_not_found' ? 'NOT_FOUND' : 'INVALID_INPUT',
+          cause: `${questionId}: ${result.code.replaceAll('_', ' ')}`,
+          action: `Nothing was changed. See the open questions with "ethos missions questions ${missionId}".`,
+        });
+      }
+      return {
+        lines: [
+          `${questionId}: ${result.kind}${result.label ? ` (${result.label})` : ''}${result.note ? ` - ${result.note.replace('_', ' ')}` : ''}`,
+        ],
+        data: { result },
+      };
     }
 
     case 'trace': {

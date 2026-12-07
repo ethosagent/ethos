@@ -257,6 +257,22 @@ export const MissionsQuestionsOutputSchema = z.object({
       recommended: z.number().int().nonnegative().optional(),
       /** The item that waits, so the page can say the rest continues. */
       parkedItem: z.string().optional(),
+      /** Too long for a chat card: it can be approved only here (or in the CLI), where the text is whole. */
+      webOnly: z.boolean().optional(),
+      /** The first 12 characters of the hash of the call's arguments, for a tool approval. */
+      argsSha: z.string().optional(),
+      at: z.string(),
+    }),
+  ),
+  /** What the mission decided for the owner (YOLO), newest first; `answerQuestion` with another option overrides it. */
+  fyis: z.array(
+    z.object({
+      id: z.string(),
+      text: z.string(),
+      decided: z.string(),
+      options: z.array(z.string()),
+      decidedIndex: z.number().int().nonnegative().nullable(),
+      overridden: z.boolean(),
       at: z.string(),
     }),
   ),
@@ -459,4 +475,6 @@ export const MISSION_CLI_VERBS: readonly string[] = [
   'settings',
   'preflight',
   'idea',
+  'questions',
+  'answer',
 ];

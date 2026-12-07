@@ -27,8 +27,8 @@ import { missionsForTaps } from './mission-tick';
 //
 // Limitation, stated plainly: the Slack and Telegram adapters do not yet expose `onMissionAction`
 // or `sendMissionCard` (their files are over the size gate's baseline and cannot grow), so
-// `wireMissionAdapters` registers on none of them and a question reaches those chats as text with
-// the web page named. The tap handler and the card sender below are what those hooks will call.
+// `wireMissionAdapters` registers on none of them and a question reaches those chats as text that
+// names `ethos missions answer` and the web page (`questionText`). The tap handler and the card sender below are what those hooks will call.
 
 /** What an adapter hands over, normalised: `say` is the short answer only the tapper sees. */
 export interface MissionTap {
@@ -53,6 +53,7 @@ const ANSWER_FAILED: Readonly<Record<string, string>> = {
   same_as_default: 'That is what was already chosen.',
   mission_stopped: 'That mission has stopped.',
   mission_ended: 'That mission has ended.',
+  web_only: 'That is too long to approve here. Open Missions on the web to read it and approve.',
 };
 
 /** Builds the tap handler; the platform is the adapter's own, never read from the payload. */
@@ -62,7 +63,8 @@ export function createMissionTapHandler(
   return async (platform, tap) => {
     const owner = deps.ownerTarget(platform);
     const { action } = tap;
-    if (owner === undefined || tap.userId === undefined || tap.userId !== owner) {
+    // An empty owner id or user id is no identity: refuse it like any other non-owner.
+    if (!owner || !tap.userId || tap.userId !== owner) {
       // answer and skip name a question, pause names a mission; an undo names a ledger row only.
       if (action.verb !== 'undo') {
         const on =
@@ -107,6 +109,18 @@ async function apply(deps: MissionTapDeps, actor: MissionActor, tap: MissionTap)
       return tap.say(moved === null ? busy : 'Paused.');
     }
     case 'undo': {
+      // A card built with the FYI id targets the FYI: the override row is written (and the ledger
+      // action undone) by `decide`. A bare ledger id is not an event, so it falls through.
+      const fyi = await deps.missions.answerQuestion({
+        questionId: action.target,
+        option: 'undo',
+        actor,
+      });
+      if (fyi === null) return tap.say(busy);
+      if (fyi.ok) return tap.say('Undone.');
+      if (fyi.code !== 'question_not_found') {
+        return tap.say(ANSWER_FAILED[fyi.code] ?? `Could not undo that (${fyi.code}).`);
+      }
       const r = await deps.missions.undoAction(action.target, actor);
       if (r === null) return tap.say(busy);
       return tap.say(r.ok ? 'Undone.' : `Could not undo that (${r.code}).`);
@@ -166,6 +180,7 @@ export function cardOf(delivery: QuestionDelivery): MissionCard {
           decided: delivery.decided,
           ...(delivery.reasoning !== undefined ? { reasoning: delivery.reasoning } : {}),
           ...(delivery.undoActionId !== undefined ? { undoActionId: delivery.undoActionId } : {}),
+          fyiId: delivery.fyiId,
         };
   return buildMissionCard(input);
 }

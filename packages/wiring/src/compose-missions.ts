@@ -340,6 +340,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         machine,
         constitution: readConstitution,
         ledger: act.ledger,
+        atomic: (fn) => store.atomic(fn),
         ownerChannelOf: async (id) => (await service.load(id))?.delivery?.owner_channel ?? null,
         notify: () => notify,
         sendCard: () => sendQuestionCard,

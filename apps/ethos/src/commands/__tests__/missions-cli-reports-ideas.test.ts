@@ -20,6 +20,9 @@ function withRows(rows: { reports?: unknown[]; decideThrows?: Error }) {
       };
     },
     transition: standalone.missions.transition,
+    openQuestions: standalone.missions.openQuestions,
+    recentFyis: standalone.missions.recentFyis,
+    answerQuestion: standalone.missions.answerQuestion,
     decideIdea: async (...a) => {
       decided.push(a);
       if (rows.decideThrows) throw rows.decideThrows;

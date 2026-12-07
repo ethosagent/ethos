@@ -10,6 +10,8 @@
 // real predicate where an extension may not.
 
 import { describe, expect, it } from 'vitest';
+import { argsShaOf } from '../act/approval-text';
+import { OPEN_CONSTITUTION } from './fixtures';
 import { type World, world } from './question-fixtures';
 
 /** Nothing the owner could be waiting on: no open question, no item parked for one. */
@@ -115,5 +117,36 @@ describe('under standard mode the same version waits for the owner', () => {
     expect(w.h.store.getVersion('m1', 'v1')?.state).toBe('draft');
     expect(w.questions.open('m1')).toHaveLength(1);
     expect(w.goals.calls.map((c) => c.backlogItemId)).toEqual(['other-work']);
+  });
+});
+
+describe('a standard to yolo switch closes the open question', () => {
+  it('the tick closes it with the default as mission:auto and releases the parked item', async () => {
+    const w = world('yolo', { itemOf: async () => 'item-a', allowYolo: false });
+    w.addAdopted('item-a');
+    await w.runner.tick();
+    const asked = await w.decider.answer(w.call('terminal', { command: 'rm -rf build' }), 'danger');
+    expect(asked.verdict).toBe('asked');
+    expect(w.questions.open('m1')).toHaveLength(1);
+    expect(w.h.store.listBacklog('m1', 'parked').map((i) => i.id)).toEqual(['item-a']);
+
+    w.constitution.now = OPEN_CONSTITUTION;
+    await w.runner.tick();
+
+    expect(w.questions.open('m1')).toEqual([]);
+    expect(w.h.mission().state).toBe('active');
+    const closing = w.h.store.listEvents('m1').find((e) => e.payloadJson.includes('auto_closed'));
+    expect(closing?.actor).toBe('mission:auto');
+    // The default is the approving option, so the item goes back to work.
+    expect(w.h.store.listBacklog('m1', 'parked')).toEqual([]);
+    // A closing by default never arms an approval for the refused call.
+    const asked1 = w.h.store.listEvents('m1').find((e) => e.kind === 'question');
+    const key = JSON.parse(asked1?.payloadJson ?? '{}').key as string;
+    const call = {
+      tool: 'terminal',
+      argsSha: argsShaOf('terminal', { command: 'rm -rf build' }),
+      itemId: 'item-a',
+    };
+    expect(w.questions.takeApproval('m1', key, call)).toBe(false);
   });
 });

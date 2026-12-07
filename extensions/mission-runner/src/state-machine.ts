@@ -13,6 +13,7 @@ import type {
 } from '@ethosagent/types';
 import { z } from 'zod';
 import { isOwnerActor } from './actor';
+import { parkItem, settleParkedItem } from './backlog-moves';
 import type { MissionAudit } from './tell/audit';
 
 type MachineStore = Pick<
@@ -504,24 +505,23 @@ export class MissionStateMachine {
     if (actor !== 'mission:auto' && actor !== `mission:${id}`) {
       throw new Error(`actor_not_mission: ${String(actor)} cannot park for ${id}`);
     }
-    const { store } = this.#deps;
-    return store.atomic(() => {
-      const st = store.listBacklog(id).find((i) => i.id === itemId)?.state;
-      const live = !isTerminal(store.getMission(id)?.state ?? 'ended');
-      return live && (st === 'adopted' || st === 'in_goal')
-        ? store.setBacklogState(itemId, 'parked')
-        : null;
-    });
+    return parkItem(this.#deps.store, id, itemId);
   }
 
   /** `parked` back to `adopted` after the owner's answer; owner actors only. Pinned by `questions.test.ts`, "approving resumes the item". */
   resumeParkedBacklog(missionId: string, itemId: string, actor: MissionActor): BacklogItem | null {
     if (!isOwnerActor({ id: actor })) throw ownerRequired('only an owner actor can resume an item');
-    const { store } = this.#deps;
-    return store.atomic(() => {
-      const item = store.listBacklog(missionId).find((i) => i.id === itemId);
-      return item?.state === 'parked' ? store.setBacklogState(itemId, 'adopted') : null;
-    });
+    return this.settleParkedBacklog(missionId, itemId, 'adopted', actor);
+  }
+
+  /** Ends a question's park: `parked` to `adopted` or `failed`; owner or `mission:auto` only. Pinned by `questions.test.ts`, `mission-yolo-never-waits.test.ts`. */
+  settleParkedBacklog(
+    missionId: string,
+    itemId: string,
+    to: Extract<BacklogItem['state'], 'adopted' | 'failed'>,
+    actor: MissionActor,
+  ): BacklogItem | null {
+    return settleParkedItem(this.#deps.store, missionId, itemId, to, actor);
   }
 
   /** Gives a claim back (`in_goal` with no goal to `adopted`), after the goal port refused. Null otherwise. */

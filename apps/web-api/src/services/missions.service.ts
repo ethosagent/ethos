@@ -299,13 +299,17 @@ export class MissionsService {
     const { view } = await runtime.open();
     if (view.getMission(id) === null) throw notFound(id);
     const open = await runtime.openQuestions(id);
+    const fyis = await runtime.recentFyis(id);
     return MissionsQuestionsOutputSchema.parse({
+      fyis,
       questions: open.map((q) => ({
         id: q.id,
         text: q.text,
         options: q.options.map((o) => o.label),
         ...(q.recommended === undefined ? {} : { recommended: q.recommended }),
         ...(q.parkedItem === undefined ? {} : { parkedItem: q.parkedItem }),
+        ...(q.webOnly ? { webOnly: true } : {}),
+        ...(q.argsSha === undefined ? {} : { argsSha: q.argsSha }),
         at: q.at,
       })),
     });

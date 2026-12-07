@@ -1,6 +1,8 @@
 import {
   type DecideInput,
   type DecideResult,
+  type FyiSummary,
+  isOwnerActor,
   type MissionActionLedger,
   type MissionAudit,
   MissionDecisionService,
@@ -30,35 +32,67 @@ export interface QuestionPartsDeps {
   machine: MissionStateMachine;
   constitution: () => Promise<Constitution>;
   ledger: Pick<MissionActionLedger, 'undo'>;
+  /** One write transaction on the store handle the audit appends to (`MissionStore.atomic`). */
+  atomic: <T>(fn: () => T) => T;
   /** The owner channel of a mission's saved charter; `null` when it cannot be read. */
   ownerChannelOf: (missionId: string) => Promise<string | null>;
   notify: () => MissionNotify | undefined;
   sendCard: () => SendQuestionCard | undefined;
 }
 
-/** What a text-only channel is sent. No tap works on it, so it names where to answer. */
-export function questionText(d: QuestionDelivery): string {
+const FENCED = new Set(['slack', 'telegram', 'discord']);
+
+/**
+ * Text a model or the charter wrote (a command, a title, an option label) must not become markup
+ * in the chat it is sent to: a Slack mention or link, a Telegram link or spoiler. It goes in a
+ * code block, with `&`, `<` and `>` escaped for Slack (the approach of
+ * `extensions/platform-slack/src/blocks/mission.ts`, `escapeMrkdwn`) and a fence inside it
+ * defused. Telegram's own send escapes HTML and keeps code spans out of the markdown pass
+ * (`extensions/platform-telegram/src/format.ts`, `markdownToTelegramHtml`). Pinned by
+ * `compose-missions-questions.test.ts`, "markup in the text is neutralised".
+ */
+function fenced(platform: string | undefined, text: string): string {
+  if (platform === undefined || !FENCED.has(platform)) return text;
+  const body =
+    platform === 'slack'
+      ? text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      : text;
+  const fence = '`'.repeat(3);
+  return `${fence}\n${body.replaceAll(fence, "'''")}\n${fence}`;
+}
+
+/** What a text-only channel is sent. No tap works on it, so it names where to answer (the CLI and the web page). */
+export function questionText(d: QuestionDelivery, platform?: string): string {
   if (d.kind === 'question') {
-    const opts = d.options.map((o) => o.label).join(' / ');
-    return [
+    const hidden = new Set(d.hideOptions ?? []);
+    const opts = d.options
+      .flatMap((o, i) => (hidden.has(i) ? [] : [`${i}: ${o.label}`]))
+      .join(' / ');
+    const body = [
       `A question about ${d.title}`,
       d.text,
       ...(d.parkedItem ? [`Waiting on this: ${d.parkedItem}. The rest keeps going.`] : []),
       `Options: ${opts}`,
-      `Answer it in Ethos: ethos missions show ${d.missionId}`,
+    ].join('\n');
+    return [
+      fenced(platform, body),
+      ...(hidden.size > 0
+        ? [
+            'This is too long to approve in chat: read all of it and approve on the web page (Missions).',
+          ]
+        : []),
+      `Answer: ethos missions answer ${d.missionId} ${d.questionId} <option number | skip>, or on the web page (Missions). To read it all: ethos missions questions ${d.missionId}`,
     ].join('\n');
   }
   return [
-    `Decided for you on ${d.title}`,
-    d.text,
-    `Chose: ${d.decided}`,
-    'You can undo this in Ethos.',
+    fenced(platform, `Decided for you on ${d.title}\n${d.text}\nChose: ${d.decided}`),
+    `To change it: ethos missions answer ${d.missionId} ${d.fyiId} <option number | undo>, or on the web page (Missions).`,
   ].join('\n');
 }
 
 /**
- * Delivery to the owner channel: `local` needs nothing (the web mission page, the local inbox and
- * `ethos missions show` list open questions), an external chat gets the card through `sendCard`, or
+ * Delivery to the owner channel: `local` needs nothing (the web mission page, `ethos missions questions`
+ * and `ethos missions show` list open questions), an external chat gets the card through `sendCard`, or
  * the text through the report notifier. A send that fails or has no sender is not retried here: the
  * question is stored, and `MissionDecisionService.deliver` is best effort by contract.
  */
@@ -68,7 +102,7 @@ export function createQuestionDelivery(d: QuestionPartsDeps) {
     const channel = parseMissionOwnerChannel(raw ?? 'local');
     if (channel === null || channel.kind === 'local') return;
     const target = { platform: channel.platform, chatId: channel.chatId };
-    const text = questionText(delivery);
+    const text = questionText(delivery, channel.platform);
     const sendCard = d.sendCard();
     if (sendCard !== undefined) {
       await sendCard(target, delivery, text);
@@ -84,6 +118,7 @@ export function buildQuestionParts(d: QuestionPartsDeps) {
     audit: d.audit,
     machine: d.machine,
     constitution: d.constitution,
+    atomic: d.atomic,
     undo: async (actionId: string, actor: MissionActor) => {
       const r = await d.ledger.undo(actionId, actor);
       return r.ok ? { ok: true } : { ok: false, code: r.code };
@@ -95,6 +130,7 @@ export function buildQuestionParts(d: QuestionPartsDeps) {
     audit: d.audit,
     questions,
     constitution: d.constitution,
+    atomic: d.atomic,
   });
   return { questions, versions };
 }
@@ -140,6 +176,12 @@ export function questionMethods(d: QuestionMethodsDeps) {
         if (await d.inert()) return [];
         return d.build().questions.open(missionId);
       }),
+    recentFyis: (missionId: string): Promise<FyiSummary[]> =>
+      d.guarded(async () => {
+        notDisposed();
+        if (await d.inert()) return [];
+        return d.build().questions.recentFyis(missionId);
+      }),
     answerQuestion: (input: DecideInput): Promise<DecideResult | null> =>
       d.guarded(async () => {
         await live();
@@ -162,6 +204,8 @@ export function questionMethods(d: QuestionMethodsDeps) {
     ): Promise<{ ok: true } | { ok: false; code: string } | null> =>
       d.guarded(async () => {
         await live();
+        // Enforcer of "only an owner undoes": here and in `MissionActionLedger.undo`.
+        if (!isOwnerActor({ id: actor })) return { ok: false, code: 'owner_required' } as const;
         const done = await d.locked(async () => {
           const r = await d.build().act.ledger.undo(actionId, actor);
           return r.ok ? ({ ok: true } as const) : ({ ok: false, code: r.code } as const);

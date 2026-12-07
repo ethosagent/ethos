@@ -20,6 +20,40 @@ const render = (questions: Array<typeof Q>, pending = false) =>
     createElement(QuestionsPanel, { questions, pending, error: null, onAnswer: vi.fn() }),
   );
 
+describe('QuestionsPanel full text and FYIs', () => {
+  const html = renderToStaticMarkup(
+    createElement(QuestionsPanel, {
+      questions: [
+        { ...Q, text: 'May I run terminal?\ncommand: rm -rf build\nArgs sha: abc', webOnly: true },
+      ],
+      fyis: [
+        {
+          id: 'f1',
+          text: 'Start v1?',
+          decided: 'Start it',
+          options: ['Start it', 'Not yet'],
+          decidedIndex: 0,
+          overridden: false,
+          at: Q.at,
+        },
+      ],
+      pending: false,
+      error: null,
+      onAnswer: vi.fn(),
+    }),
+  );
+  it('shows every line of the request, including the command, and says it is approved here', () => {
+    expect(html).toContain('command: rm -rf build');
+    expect(html).toContain('Args sha: abc');
+    expect(html).toContain('approved only here');
+  });
+  it('lists an FYI with a button for each option the mission did not choose', () => {
+    expect(html).toContain('Decided for you: Start it');
+    expect(html).toContain('data-fyi-option="1"');
+    expect(html).not.toContain('data-fyi-option="0"');
+  });
+});
+
 describe('QuestionsPanel', () => {
   it('renders nothing when no question is open', () => {
     expect(render([])).toBe('');

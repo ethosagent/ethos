@@ -143,6 +143,7 @@ export function MissionDetail() {
       )}
       <QuestionsPanel
         questions={questions.data?.questions ?? []}
+        fyis={questions.data?.fyis ?? []}
         pending={answer.isPending}
         error={answer.error ? missionErrorText(answer.error, ACTIVATE_RELOAD_TEXT) : null}
         onAnswer={(questionId, option) => answer.mutate({ questionId, option })}

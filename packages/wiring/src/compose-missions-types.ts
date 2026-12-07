@@ -2,6 +2,7 @@ import type {
   CodingAgentRegistry,
   DecideInput,
   DecideResult,
+  FyiSummary,
   MissionBriefAdoptPort,
   MissionChange,
   MissionGoalPort,
@@ -204,6 +205,8 @@ export interface MissionsRuntime {
   setQuestionCardSender(send: SendQuestionCard | undefined): void;
   /** The open questions of a mission (reads only; empty while missions are off and no ledger exists). */
   openQuestions(missionId: string): Promise<OpenQuestion[]>;
+  /** The FYIs the mission wrote for the owner, newest first (reads only; empty while missions are off). */
+  recentFyis(missionId: string): Promise<FyiSummary[]>;
   /**
    * The owner answers a question, skips it, or overrides an FYI (`MissionDecisionService.decide`:
    * owner actors only, `owner_required`), under the write lock. `null` when the lock stayed busy.

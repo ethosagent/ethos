@@ -250,6 +250,17 @@ describe('MissionActionLedger.undo', () => {
     expect((await ledger.undo(id, 'cli')).ok).toBe(false);
   });
 
+  it('undo is for owners: a mission, the reviewer or the system cannot revert an effect', async () => {
+    const { ledger } = ledgerSetup({
+      guard: guardOk,
+      undoPorts: { pr_open: async () => ({ ok: true }) },
+    });
+    const id = await done(ledger, 'k-owner', 'o/r#2');
+    for (const actor of ['mission:m1', 'mission:auto', 'reviewer', 'system'] as const) {
+      expect(await ledger.undo(id, actor)).toEqual({ ok: false, code: 'owner_required' });
+    }
+  });
+
   it('a failing recipe settles the undo failed and the original undo_failed', async () => {
     const { ledger, store } = ledgerSetup({
       guard: guardOk,

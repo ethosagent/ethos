@@ -6,6 +6,7 @@ import type {
   MissionActor,
   MissionLedgerStore,
 } from '@ethosagent/types';
+import { isOwnerActor } from '../actor';
 import type { MissionAudit } from '../tell/audit';
 import type { MissionBudget } from './budget';
 
@@ -477,6 +478,8 @@ export class MissionActionLedger {
   }
 
   async undo(actionId: string, actor: MissionActor): Promise<UndoOutcome> {
+    // Only an owner reverts an effect (pinned by `questions-binding.test.ts`, "undo is for owners").
+    if (!isOwnerActor({ id: actor })) return { ok: false, code: 'owner_required' };
     const original = this.#d.store.getAction(actionId);
     if (original === null) return { ok: false, code: 'not_found' };
     if (original.state !== 'done') return { ok: false, code: 'not_done' };

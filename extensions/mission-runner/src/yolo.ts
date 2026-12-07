@@ -7,6 +7,7 @@ import {
   type MissionEvent,
   type MissionGateClass,
 } from '@ethosagent/types';
+import { approvalText, argsShaOf } from './act/approval-text';
 import {
   type DecideMissionCallDeps,
   decideMissionCall,
@@ -152,8 +153,16 @@ export class MissionAutoDecider {
       irreversibleClassOf(decision.class) === null;
     if (!named) {
       const asker = this.#deps.questions;
-      const key = sha256(JSON.stringify([payload.toolName, payload.args])).slice(0, 24);
-      if (asker?.takeApproval(decision.missionId, key) === true) {
+      const itemId = (await this.#deps.itemOf?.(payload.sessionId).catch(() => null)) ?? undefined;
+      const argsSha = argsShaOf(payload.toolName, payload.args);
+      const claim = {
+        tool: payload.toolName,
+        argsSha,
+        ...(itemId !== undefined ? { itemId } : {}),
+      };
+      // One question per call and item: the same call by another item is its own question.
+      const key = sha256(JSON.stringify([argsSha, itemId ?? null])).slice(0, 24);
+      if (asker?.takeApproval(decision.missionId, key, claim) === true) {
         return this.#allow({
           ...standard,
           verdict: 'allow',
@@ -166,7 +175,7 @@ export class MissionAutoDecider {
         // A pass stays a pass; the eventual refusal by the unattended gate is its own record.
       }
       if (asker === undefined) return { verdict: 'pass' };
-      return this.#askOwner(asker, decision, payload, reason, key);
+      return this.#askOwner(asker, decision, payload, reason, { key, argsSha, itemId });
     }
     return this.#allow({ ...standard, verdict: 'allow' });
   };
@@ -191,19 +200,23 @@ export class MissionAutoDecider {
     decision: { missionId: string; target?: string },
     payload: BeforeToolCallPayload,
     reason: string,
-    key: string,
+    bound: { key: string; argsSha: string; itemId: string | undefined },
   ): Promise<MissionAskVerdict> {
     try {
-      const itemId = (await this.#deps.itemOf?.(payload.sessionId)) ?? undefined;
-      const what =
-        decision.target === undefined
-          ? payload.toolName
-          : `${payload.toolName} on ${decision.target}`;
+      const { key, argsSha, itemId } = bound;
       const res = await asker.ask({
         missionId: decision.missionId,
-        text: `May I run ${clipText(what, TOOL_MAX)}? ${clipText(reason, REASONING_MAX)}`,
+        // The call's real arguments, so the owner approves what will run (`approvalText`).
+        text: approvalText({
+          toolName: payload.toolName,
+          ...(decision.target !== undefined ? { target: decision.target } : {}),
+          reason,
+          args: payload.args,
+          argsSha,
+        }),
         options: [{ label: 'Allow once', approve: true }, { label: 'Do not allow' }],
         key,
+        call: { tool: payload.toolName, argsSha },
         ...(itemId !== undefined ? { itemId } : {}),
       });
       if (res.kind !== 'asked') return { verdict: 'pass' };

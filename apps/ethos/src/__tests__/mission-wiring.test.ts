@@ -110,17 +110,50 @@ describe('owner taps', () => {
     expect(s.said).toEqual(['Paused.']);
   });
 
-  it('undo reverts the ledger row as the owner', async () => {
+  it('undo on a bare ledger row reverts it as the owner', async () => {
     const s = setup();
+    s.missions.answerQuestion.mockResolvedValueOnce({ ok: false, code: 'question_not_found' });
     await s.tap({ verb: 'undo', target: 'act1' }, 'U-owner');
     expect(s.missions.undoAction).toHaveBeenCalledWith('act1', 'owner:slack:U-owner');
     expect(s.said).toEqual(['Undone.']);
+  });
+
+  it('undo on an FYI card answers the FYI, so the override row is written', async () => {
+    const s = setup();
+    await s.tap({ verb: 'undo', target: 'fyi1' }, 'U-owner');
+    expect(s.missions.answerQuestion).toHaveBeenCalledWith({
+      questionId: 'fyi1',
+      option: 'undo',
+      actor: 'owner:slack:U-owner',
+    });
+    expect(s.missions.undoAction).not.toHaveBeenCalled();
+  });
+
+  it('an empty owner id is no owner, even for an empty tapper id', async () => {
+    const s = setup('');
+    await s.tap({ verb: 'answer', target: 'q1', option: 0 }, '');
+    expect(s.missions.answerQuestion).not.toHaveBeenCalled();
+    expect(s.said).toEqual(['Only the owner can decide this.']);
+  });
+
+  it('the FYI card keeps the FYI id on its Undo button', () => {
+    const card = cardOf({
+      kind: 'fyi',
+      missionId: 'm1',
+      title: 'T',
+      text: 'x',
+      decided: 'Close it',
+      undoActionId: 'act1',
+      fyiId: 'fyi1',
+    });
+    expect(card.buttons.map((b) => b.actionId)).toContain('msn:undo:fyi1');
   });
 
   it('a busy lock asks the owner to tap again, and a throw never escapes', async () => {
     const s = setup();
     s.missions.answerQuestion.mockResolvedValueOnce(null);
     await s.tap({ verb: 'answer', target: 'q1', option: 0 }, 'U-owner');
+    s.missions.answerQuestion.mockResolvedValueOnce({ ok: false, code: 'question_not_found' });
     s.missions.undoAction.mockRejectedValueOnce(new Error('boom'));
     await s.tap({ verb: 'undo', target: 'act1' }, 'U-owner');
     expect(s.said[0]).toMatch(/busy/);

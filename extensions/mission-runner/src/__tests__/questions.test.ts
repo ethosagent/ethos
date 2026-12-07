@@ -93,14 +93,28 @@ describe('the owner answers', () => {
     );
   });
 
-  it('skipping closes the question, allows nothing and leaves the item parked', async () => {
+  it('skipping closes the question, allows nothing and fails the item with an FYI', async () => {
     const w = await started('item-a');
     await w.decider.answer(w.call('terminal', TERMINAL), 'force push');
     const [q] = w.questions.open('m1');
     const r = await w.questions.decide({ questionId: q?.id ?? '', option: 'skip', actor: OWNER });
     expect(r).toMatchObject({ ok: true, kind: 'skipped' });
     expect(w.questions.open('m1')).toEqual([]);
-    expect(w.h.store.listBacklog('m1', 'parked').map((i) => i.id)).toEqual(['item-a']);
+    expect(w.h.store.listBacklog('m1', 'parked')).toEqual([]);
+    expect(w.h.store.listBacklog('m1', 'failed').map((i) => i.id)).toEqual(['item-a']);
+    expect(w.questions.recentFyis('m1')[0]?.text).toContain('item-a');
+  });
+
+  it('declining fails the item with an FYI and allows nothing', async () => {
+    const w = await started('item-a');
+    await w.decider.answer(w.call('terminal', TERMINAL), 'force push');
+    const [q] = w.questions.open('m1');
+    await w.questions.decide({ questionId: q?.id ?? '', option: 1, actor: OWNER });
+    expect(w.h.store.listBacklog('m1', 'failed').map((i) => i.id)).toEqual(['item-a']);
+    expect((await w.decider.answer(w.call('terminal', TERMINAL), 'force push')).verdict).toBe(
+      'asked',
+    );
+    expect(w.questions.recentFyis('m1')[0]).toMatchObject({ decided: 'Dropped', options: [] });
   });
 
   it('a question is answered once', async () => {
