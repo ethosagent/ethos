@@ -86,12 +86,18 @@ describe('createMissionEnvironment probes', () => {
   });
 
   it('a docker provider that is not a registered sandbox provider is unreachable even when Docker answers', async () => {
-    // `sandbox-docker` is no built-in (BUILTIN_SANDBOX_PROVIDERS): every box exec would be refused.
+    // `docker` is a built-in (BUILTIN_SANDBOX_PROVIDERS), so it follows the Docker ping;
+    // `sandbox-docker` is none, so every box exec would be refused.
     expect(await env().probes.sandboxReachable?.('sandbox-docker')).toBe(false);
-    expect(await env().probes.sandboxReachable?.('docker')).toBe(false);
+    expect(await env().probes.sandboxReachable?.('docker')).toBe(true);
     expect(
-      await env({ sandboxRegistered: (n) => n === 'docker' }).probes.sandboxReachable?.('docker'),
-    ).toBe(true);
+      await env({ dockerInfo: async () => ({ ok: false }) }).probes.sandboxReachable?.('docker'),
+    ).toBe(false);
+    expect(
+      await env({ sandboxRegistered: (n) => n === 'docker' }).probes.sandboxReachable?.(
+        'sandbox-docker',
+      ),
+    ).toBe(false);
   });
 
   it('coding agent: claude is the registered runner and is probed; another name is not installed', async () => {
