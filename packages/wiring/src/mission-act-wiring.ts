@@ -8,10 +8,12 @@ import {
   UnresolvedSessionError,
 } from '@ethosagent/mission-runner';
 import {
+  DEPLOY_META,
   type GitExec,
   PR_MERGE_META,
   PR_OPEN_META,
   type PrMergeDeps,
+  ROLLBACK_META,
 } from '@ethosagent/tools-missions';
 import type {
   BacklogItem,
@@ -41,6 +43,8 @@ export const MISSION_TOOL_META: MissionToolMetaTable = {
   git_merge: GIT_MERGE_META,
   pr_open: PR_OPEN_META,
   pr_merge: PR_MERGE_META,
+  deploy: DEPLOY_META,
+  rollback: ROLLBACK_META,
   mission_status: { effect: 'none' },
   mission_define: { effect: 'refuse', code: 'chat_only' },
   mission_report: { effect: 'refuse', code: 'chat_only' },

@@ -49,6 +49,10 @@ const NOT_COMPOSED: Record<string, string> = {
     'classified (class git_merge, level 2); not composed until the level, verification and CI ports are bound (plan H1)',
   pr_merge:
     'classified (class pr_merge, level 2); not composed until the level, verification and CI ports are bound (plan H1)',
+  deploy:
+    'classified (class deploy, level 3); not composed until the level, workspace, docker exec and credential ports are bound and MAX_AVAILABLE_LEVEL passes 1 (plan H1)',
+  rollback:
+    'classified (class rollback, level 3); not composed until the level, workspace, docker exec and credential ports are bound and MAX_AVAILABLE_LEVEL passes 1 (plan H1)',
 };
 
 const PROFILES: WiringProfile[] = ['cli', 'tui', 'web', 'acp', 'mcp'];

@@ -125,6 +125,23 @@ const Trigger = z.union([
     .strict(),
 ]);
 
+/**
+ * `canary` (plan Task 3.2): after a `deploy`, probe `health_url` for `window_seconds` (every
+ * `interval_seconds`, default 10) and roll back on the first failed probe. Additive to the charter
+ * schema here, not to `MissionCharter` in `@ethosagent/types` (frozen); `canaryConfigFromCharter`
+ * (act/ship.ts) reads it. The probe goes through `missionFetch`, so a loopback URL also needs its
+ * `host:port` in `grant.network.allow`. Pinned by ship.test.ts, "canary in the charter".
+ */
+export const CharterCanarySchema = z
+  .object({
+    health_url: z.string().refine((s) => /^https?:\/\/[^\s/]+/.test(s) && URL.canParse(s), {
+      message: 'canary_url_invalid',
+    }),
+    window_seconds: z.number().int().min(1).max(3600),
+    interval_seconds: z.number().int().min(1).max(300).optional(),
+  })
+  .strict();
+
 export const MissionCharterSchema = z
   .object({
     id: z
@@ -171,6 +188,7 @@ export const MissionCharterSchema = z
       .strict()
       .optional(),
     triggers: z.array(Trigger).optional(),
+    canary: CharterCanarySchema.optional(),
     self_schedule: z
       .object({ max_pending: z.number().int().min(1).max(20) })
       .strict()

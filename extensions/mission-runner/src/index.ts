@@ -97,6 +97,18 @@ export {
   resolveMissionCodingAgent,
 } from './act/posture';
 export {
+  type CanaryConfig,
+  type CanaryVerdict,
+  canaryConfigFromCharter,
+  type RollbackAnswer,
+  runCanary,
+  type ShipDeps,
+  type ShipOutcome,
+  type ShipTimer,
+  systemTimer,
+  watchCanary,
+} from './act/ship';
+export {
   GIT_MERGE_META,
   GIT_PUSH_META,
   STATIC_TOOL_META,
