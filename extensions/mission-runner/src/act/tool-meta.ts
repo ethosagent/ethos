@@ -96,10 +96,13 @@ const refused = (code: string, names: string): Record<string, MissionToolEffect>
  * Limitation: MCP tools (`mcp__*`) are named by the operator's servers, appear in no table, and are
  * therefore refused.
  * Limitation: `write_file`, `patch_file`, `process_stop`, `render_pdf` and `world_export` are `none`
- * because they are safe only when the 2.4b posture routes them into the box. Today that is
- * enforced by `MissionActGuard.check` (`act/guard.ts`): a mission at level 1 or above with no
- * posture port, or a failing one, is refused `posture_unchecked`; pinned by
- * `mission-act-guard.test.ts`, "posture_unchecked". Nothing here checks where those tools write.
+ * because they are safe only when the 2.4b posture routes them into the box. That is enforced by
+ * `assertMissionPosture` (`act/posture.ts`), called from `MissionActGuard.check` (`act/guard.ts`):
+ * a mission at level 1 or above whose provider is the host (`posture_local`), absent
+ * (`posture_no_sandbox`) or whose tools cannot be shown to run in the box (`posture_unknown`) is
+ * refused, and one with no posture port at all is refused `posture_unchecked`; pinned by
+ * `mission-posture.test.ts` and `mission-act-guard.test.ts`, "posture_unchecked". Nothing here
+ * checks where an individual tool call writes; the posture is a fact about the whole box.
  * Limitation: the tools refused `network_tool` fetch arbitrary URLs or call a search service, so
  * they are refused outright; classes decided by `grant.network.allow` arrive in Task 2.5.
  * `quora_search`, `linkedin_search`, `youtube_*` and `gsc_*` call fixed services and stay `none`;
