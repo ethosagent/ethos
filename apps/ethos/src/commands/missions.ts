@@ -31,6 +31,7 @@ import { splitJson, writeJson } from '../json-output';
 import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiring';
 import { runEventVerb } from './missions-event';
 import { fyiLines, parseAnswerOption, questionLines } from './missions-questions';
+import { runSaveVerb } from './missions-save';
 import { runResumeClass, runUndoVerb } from './missions-undo';
 
 // ethos missions list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>]
@@ -56,15 +57,17 @@ import { runResumeClass, runUndoVerb } from './missions-undo';
 // `tools-terminal` sets both on every command it runs (`extensions/tools-terminal/src/index.ts`,
 // `tools-terminal.test.ts`); `tools-process` (`spawn.ts`, `spawn.test.ts`) and `tools-code`
 // (`index.ts`, `run-code.test.ts`) set both too. There is no
-// CLI charter save verb; one added here must call `agentShellGuard` first.
+// CLI charter save in this file; one added here must call `agentShellGuard` first.
 // LIMITATION: a tripwire, not a boundary. A shell that runs `env -u ETHOS_AGENT_SHELL ethos missions
 // activate ...` bypasses it, and so does a process the sandbox does not start through
 // `tools-terminal`; the sandbox is the real boundary. `ethos initiatives` has the same gap.
+// `save <charter.yaml> [--confirm-widen]` lives in missions-save.ts: actor `cli`, refused from an agent shell
+// (`missions-cli-save.test.ts`).
 // `pause`, `stop` and a narrowing `settings` change stay allowed from an agent shell.
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
+  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml> | save <charter.yaml> [--confirm-widen]) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -577,6 +580,11 @@ export async function runMissionsCommand(
 
     case 'resume-class':
       return runResumeClass(positionals(rest), deps, (what) => agentShellGuard(deps, what));
+
+    case 'save':
+      return runSaveVerb(positionals(rest), rest.includes('--confirm-widen'), deps, (what) =>
+        agentShellGuard(deps, what),
+      );
 
     case 'event':
       return runEventVerb(positionals(rest), deps, (what) => agentShellGuard(deps, what));

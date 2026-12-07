@@ -59,7 +59,7 @@ Five parts keep a mission inside its limits.
 |---|---|
 | Web, owner session | Everything, including save, activate, stop, widen and settings. |
 | Web or phone, API key | Read, answer, pause, resume and undo, nine methods in all. Resume and undo carry the key's id in the audit row. Save, activate, stop and widen are refused. |
-| CLI (`ethos missions`) | Everything an owner may do. It refuses resume and undo from an agent's shell as a tripwire, not a boundary. |
+| CLI (`ethos missions`) | Everything an owner may do, including `ethos missions save <charter.yaml>`, which saves a draft and needs `--confirm-widen` to widen an existing mission. It refuses save, resume and undo from an agent's shell as a tripwire, not a boundary. |
 | Chat card | Decide, pause or undo, only when the tapper is the platform's configured owner ([G-MSN-TAP](../../security/security-boundary/mission-guarantees.md#g-msn-tap)). |
 | MCP and ACP clients | Read, pause, skip a question, and save a draft charter that an owner must activate. Choosing an option, resume, undo and widen are refused `owner_surface_required` ([G-MSN-SURFACE](../../security/security-boundary/mission-guarantees.md#g-msn-surface)). |
 
