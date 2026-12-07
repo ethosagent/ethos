@@ -1,0 +1,98 @@
+// Shared setup for the Task 2.3b tests: a MissionAutoDecider over a fake guard and audit, plus the
+// REAL danger predicate (packages/wiring/src/danger-predicate.ts) with `missionAsk` bound to it.
+
+import type {
+  BeforeToolCallPayload,
+  Constitution,
+  MissionCharter,
+  MissionGrant,
+  MissionLevel,
+  MissionMode,
+  MissionToolMetaTable,
+  PersonalityConfig,
+} from '@ethosagent/types';
+import { createDangerPredicate } from '@ethosagent/wiring';
+import { STATIC_TOOL_META } from '../act/tool-meta';
+import { MissionAutoDecider } from '../yolo';
+import { charterDoc } from './fixtures';
+
+export const GRANT: MissionGrant = { github: { org: 'acme', repos: ['site'] } };
+
+export const META: MissionToolMetaTable = {
+  ...STATIC_TOOL_META,
+  pr_open: {
+    effect: 'class',
+    classOf: (a) => ({ class: 'pr_open', target: `github:${String(a.repo)}` }),
+  },
+  sandbox_tool: { effect: 'none' },
+};
+
+export interface Appended {
+  missionId: string;
+  kind: string;
+  actor: string;
+  payload: Record<string, unknown>;
+}
+
+export interface SetupOptions {
+  mode?: MissionMode;
+  level?: MissionLevel;
+  allowYolo?: boolean;
+  auditThrows?: boolean;
+}
+
+export function setup(o: SetupOptions = {}) {
+  const mode = o.mode ?? 'yolo';
+  const level = o.level ?? 1;
+  const appended: Appended[] = [];
+  const charter = charterDoc({ level, mode, grant: GRANT }) as unknown as MissionCharter;
+  const decider = new MissionAutoDecider({
+    sessionMission: (id) => (id.startsWith('goal:g1') ? 'habit-coach' : null),
+    guard: {
+      check: async () => ({
+        ok: true,
+        charter,
+        mission: { id: 'habit-coach', level, mode } as never,
+      }),
+    },
+    meta: META,
+    audit: {
+      append: (i) => {
+        if (o.auditThrows) throw new Error('audit down');
+        appended.push(i as unknown as Appended);
+        return {} as never;
+      },
+    },
+    constitution: async () =>
+      ({
+        missions: { enabled: true, allowYolo: o.allowYolo ?? true },
+      }) as Constitution,
+  });
+  return { decider, appended };
+}
+
+export const person = (approvalMode: 'manual' | 'smart' | 'off'): PersonalityConfig => ({
+  id: 'p',
+  name: 'P',
+  safety: { approvalMode },
+});
+
+export const call = (
+  toolName: string,
+  args: unknown = {},
+  sessionId = 'goal:g1:1',
+): BeforeToolCallPayload => ({ sessionId, toolCallId: 'tc', toolName, args });
+
+/** The real predicate, `manual` mode, flagging the named tools, `missionAsk` = the decider. */
+export function predicateOf(
+  decider: MissionAutoDecider,
+  alwaysAsk: string[],
+  extra: Partial<Parameters<typeof createDangerPredicate>[0]> = {},
+) {
+  return createDangerPredicate({
+    alwaysAsk,
+    getPersonality: () => person('manual'),
+    missionAsk: decider.answer,
+    ...extra,
+  });
+}

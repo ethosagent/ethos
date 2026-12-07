@@ -170,3 +170,9 @@ export {
   featureDiscovery,
   type MissionIdeaPort,
 } from './think/feature-discovery';
+export {
+  type AutoDecision,
+  type MissionAskAnswer,
+  MissionAutoDecider,
+  type MissionAutoDeciderDeps,
+} from './yolo';
