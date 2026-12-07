@@ -42,6 +42,7 @@ import type {
   MissionLedgerStore,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
+import { createMarketProgress } from './compose-missions-market';
 import { createMissionNetwork, type MissionNetwork } from './compose-missions-network';
 import type { MissionAsk } from './danger-predicate';
 import {
@@ -141,6 +142,9 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     store: d.store,
     audit: d.audit,
     caps: (missionId) => capsOf(d.charters, d.constitution, missionId),
+    // The budget market (D18): each active mission's day cap is its progress-per-dollar share of
+    // `missions.maxUsdPerDay` (`compose-missions-many.test.ts`, "the budget market is wired ...").
+    market: { progress: createMarketProgress(d.view) },
   });
   const ledger = new MissionActionLedger({
     store: d.store,

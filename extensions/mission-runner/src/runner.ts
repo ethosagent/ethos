@@ -97,7 +97,15 @@ export interface MissionRunnerDeps {
   timeZone?: () => string;
   /** Where a mission's failure in a tick is reported; the other missions still run. Should not throw; if it does, the tick counts it in `onErrorFailures` and goes on. */
   onError: (missionId: string, err: unknown) => void;
+  /**
+   * How long one mission's tick work may run before the tick moves on to the next mission
+   * (default `MISSION_TICK_TIMEOUT_MS`). Pinned by `many-missions.test.ts`.
+   */
+  tickTimeoutMs?: number;
 }
+
+/** One mission's tick work is given up on after this long; the other missions' ticks go on. */
+export const MISSION_TICK_TIMEOUT_MS = 5 * 60 * 1000;
 
 export type TickOutcome =
   | 'paused_disabled'
@@ -174,6 +182,8 @@ export class MissionRunner {
   readonly #jobs: ReportJob[] = [];
   /** Consecutive stale ticks per mission. In memory only: a restart starts every count at 0. */
   readonly #staleTicks = new Map<string, number>();
+  /** Missions whose tick work timed out and has not settled yet (`#bounded`). */
+  readonly #hung = new Set<string>();
   /** Missions whose kill-switch resume hit `max_concurrent_reached`; reported once, not per tick. */
   readonly #warnedConcurrent = new Set<string>();
 
@@ -217,7 +227,9 @@ export class MissionRunner {
     if (enabled) this.#resumeDisabled(constitution.missions?.maxConcurrent);
     for (const mission of store.listMissions({ state: 'active' })) {
       try {
-        const settled = await this.#tickMission(mission, enabled, constitution);
+        const settled = await this.#bounded(mission.id, () =>
+          this.#tickMission(mission, enabled, constitution),
+        );
         if (settled !== null) {
           const outcome = this.#trackStale(mission.id, settled.outcome);
           result.missions.push({ id: mission.id, ...settled, outcome });
@@ -254,6 +266,40 @@ export class MissionRunner {
         this.#report(job.mission.id, err);
       }
     }
+  }
+
+  /**
+   * One mission's tick work, given up on after `tickTimeoutMs` so a hang (a port that never answers)
+   * cannot hold up the other nine missions: the timeout throws `tick_timeout`, which the tick loop
+   * reports and counts as outcome `error`. The abandoned work cannot be cancelled; the mission is
+   * skipped (`tick_running`) until it settles, so two runs never overlap on one mission.
+   * Limitation: the hung work may still write when it wakes; the store writes it makes are the
+   * idempotent ones the bridge and the ledger already tolerate on a retried tick.
+   */
+  async #bounded(id: string, work: () => Promise<Settled | null>): Promise<Settled | null> {
+    if (this.#hung.has(id)) return { outcome: 'error', code: 'tick_running' };
+    const run = work();
+    const ms = this.#deps.tickTimeoutMs ?? MISSION_TICK_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), ms);
+      timer.unref?.();
+    });
+    try {
+      const done = await Promise.race([run, timeout]);
+      if (done !== 'timeout') return done;
+    } finally {
+      clearTimeout(timer);
+    }
+    this.#hung.add(id);
+    run.then(
+      () => this.#hung.delete(id),
+      (err) => {
+        this.#hung.delete(id);
+        this.#report(id, err);
+      },
+    );
+    throw new Error(`tick_timeout: mission ${id} tick work ran past ${ms} ms`);
   }
 
   /** Resumes missions the kill switch paused; anything else paused stays paused. */

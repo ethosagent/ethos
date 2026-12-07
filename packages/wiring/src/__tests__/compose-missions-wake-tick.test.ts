@@ -132,7 +132,8 @@ describe('the mission tick drains the wake queue', () => {
     expect(g.tails).toHaveLength(1);
   });
 
-  it('runs at most MAX_CONCURRENT_WAKE_TURNS woken turns at once, across ticks', async () => {
+  it('runs one woken turn per mission at a time, across ticks (cap: MAX_CONCURRENT_WAKE_TURNS)', async () => {
+    expect(MAX_CONCURRENT_WAKE_TURNS).toBe(2);
     const g = gatedPort();
     const rt = await active(1, g.port);
     for (const ref of ['a', 'b', 'c']) {
@@ -141,11 +142,12 @@ describe('the mission tick drains the wake queue', () => {
     for (let i = 0; i < 4; i++) {
       await Promise.race([rt.tick(), new Promise((resolve) => setTimeout(resolve, 400))]);
     }
-    expect(g.turns).toHaveLength(MAX_CONCURRENT_WAKE_TURNS);
+    // One mission holds one slot: its other two wakes wait (compose-missions-many.test.ts).
+    expect(g.turns).toHaveLength(1);
     g.open();
-    await vi.waitFor(() => expect(g.tails).toHaveLength(2));
+    await vi.waitFor(() => expect(g.tails).toHaveLength(1));
     await rt.tick();
-    await vi.waitFor(() => expect(g.turns).toHaveLength(3));
+    await vi.waitFor(() => expect(g.turns).toHaveLength(2));
     g.open();
   });
 

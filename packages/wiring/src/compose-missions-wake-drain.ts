@@ -16,6 +16,14 @@ import type { Mission, MissionStoreNoUpdate } from '@ethosagent/types';
  * - At most `MAX_CONCURRENT_WAKE_TURNS` woken turns run at once; `claimDue` claims no more than the
  *   free slots: "claims no more wakes while ... are running". `start` returns at once and registers
  *   each turn with `track` (the runtime's `dispose` waits for it): "start returns at once ...".
+ * - Ten missions share those slots fairly (`__tests__/compose-missions-many.test.ts`): a mission has
+ *   at most one woken turn running, so a mission with several wakes cannot take both slots: "a mission
+ *   with several wakes holds one slot, not both"; the claim order rotates from the mission served
+ *   last, so one with a steady stream of wakes does not win every tick: "rotates the claim order ...";
+ *   a turn still running after `WAKE_STALL_MS` stops counting against the cap (up to
+ *   `STALLED_CEILING_FACTOR` times it), so hung turns cannot hold every slot for the 10 minute
+ *   timeout: "fires the others within two ticks ..."; and the timeout frees the slot even when the
+ *   turn ignores the abort signal: "frees the slot when the 10 minute timeout fires ...".
  * - Before the turn starts the mission is checked again (a demotion between claim and run): the turn
  *   is skipped, the hold settles at 0 and a `wake_not_run` row says why: "starts no turn for a
  *   mission demoted between claim and run ...".
@@ -47,6 +55,15 @@ export const MAX_CONCURRENT_WAKE_TURNS = 2;
 
 /** A woken turn is cut off after this long, like the other mission turns that run outside the lock. */
 export const WAKE_TURN_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * A woken turn still running after this long stops counting against `MAX_CONCURRENT_WAKE_TURNS`
+ * (about one tick): a hung turn must not hold a slot for the whole `WAKE_TURN_TIMEOUT_MS` while
+ * nine other missions wait. Stalled turns still count against the ceiling `STALLED_CEILING_FACTOR`
+ * times the cap, so a pile of hung turns cannot grow without bound.
+ */
+export const WAKE_STALL_MS = 5 * 60 * 1000;
+export const STALLED_CEILING_FACTOR = 2;
 
 export interface WakeTurnInput {
   personalityId: string;
@@ -96,6 +113,8 @@ export interface WakeDrainDeps {
   timeoutMs?: number;
   /** Process-wide cap on woken turns running at once (default `MAX_CONCURRENT_WAKE_TURNS`). */
   maxConcurrent?: number;
+  /** Clock for the stall check (default `Date.now`). */
+  now?: () => number;
 }
 
 type WakeSource = 'cron' | 'event' | 'self';
@@ -145,9 +164,25 @@ export function createWakeDrain(d: WakeDrainDeps): {
   idle(): Promise<void>;
 } {
   const maxConcurrent = d.maxConcurrent ?? MAX_CONCURRENT_WAKE_TURNS;
-  /** Claimed and not yet finished: the slots the cap counts. */
-  let running = 0;
+  const now = d.now ?? Date.now;
+  /** Claimed and not yet finished, by mission, with the claim time: one per mission. */
+  const running = new Map<string, number>();
+  /** The mission served last: the next claim pass starts after it. */
+  let lastServed: string | null = null;
   const active = new Set<Promise<void>>();
+  /** Turns that count against the cap: those not yet stalled. */
+  const slotsUsed = (): number => {
+    let n = 0;
+    for (const at of running.values()) if (now() - at < WAKE_STALL_MS) n += 1;
+    return n;
+  };
+  const full = (): boolean =>
+    slotsUsed() >= maxConcurrent || running.size >= maxConcurrent * STALLED_CEILING_FACTOR;
+  /** The active missions, starting after the one served last. */
+  const inOrder = (all: Mission[]): Mission[] => {
+    const at = lastServed === null ? -1 : all.findIndex((m) => m.id === lastServed);
+    return at < 0 ? all : [...all.slice(at + 1), ...all.slice(0, at + 1)];
+  };
 
   /** Why a due wake may not run for `m` right now, or null. Reads the row again: the list may be stale. */
   const recheck = (id: string): string | null => {
@@ -186,30 +221,43 @@ export function createWakeDrain(d: WakeDrainDeps): {
     const abortSignal = AbortSignal.any([timeout, d.signal]);
     let spentUsd = 0;
     let failed = false;
-    try {
-      const events = d.turn.runTurn({
-        personalityId: c.mission.personalityId,
-        sessionKey: `mission:${c.mission.id}:wake:${c.wakeupId}`,
-        text: describeWake(c.source, c.reason),
-        roomAudience: 'private',
-        abortSignal,
-      });
-      // Drain to exhaustion (.claude/rules/agent-loop.md): `done` is not the end of the turn.
-      for await (const e of events) {
-        if (e.type === 'usage' && Number.isFinite(e.estimatedCostUsd)) {
-          spentUsd += Math.max(0, e.estimatedCostUsd ?? 0);
+    /** Never rejects: a turn that fails after the timeout already settled is only warned about. */
+    const drainTurn = async (): Promise<void> => {
+      try {
+        const events = d.turn.runTurn({
+          personalityId: c.mission.personalityId,
+          sessionKey: `mission:${c.mission.id}:wake:${c.wakeupId}`,
+          text: describeWake(c.source, c.reason),
+          roomAudience: 'private',
+          abortSignal,
+        });
+        // Drain to exhaustion (.claude/rules/agent-loop.md): `done` is not the end of the turn.
+        for await (const e of events) {
+          if (e.type === 'usage' && Number.isFinite(e.estimatedCostUsd)) {
+            spentUsd += Math.max(0, e.estimatedCostUsd ?? 0);
+          }
+          if (e.type === 'error') {
+            failed = true;
+            d.warn(
+              `mission ${c.mission.id}: wake ${c.wakeupId} turn error: ${e.error ?? 'unknown'}`,
+            );
+          }
         }
-        if (e.type === 'error') {
-          failed = true;
-          d.warn(`mission ${c.mission.id}: wake ${c.wakeupId} turn error: ${e.error ?? 'unknown'}`);
-        }
+      } catch (err) {
+        failed = true;
+        d.warn(
+          `mission ${c.mission.id}: wake ${c.wakeupId} turn failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
-    } catch (err) {
-      failed = true;
-      d.warn(
-        `mission ${c.mission.id}: wake ${c.wakeupId} turn failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    };
+    // The timeout ends the wait even when the turn ignores `abortSignal`: a hung turn must not hold
+    // its slot (and its hold) past `timeoutMs` (`compose-missions-many.test.ts`). The hung iterator
+    // is abandoned, not closed: closing it would wait on the same hang.
+    const timedOut = new Promise<void>((resolve) => {
+      if (abortSignal.aborted) resolve();
+      else abortSignal.addEventListener('abort', () => resolve(), { once: true });
+    });
+    await Promise.race([drainTurn(), timedOut]);
     // A failed, aborted or throwing turn may have spent anything up to the hold: never release it.
     await settle({ ...base, spentUsd, atLeastReserved: failed || abortSignal.aborted });
   }
@@ -226,12 +274,14 @@ export function createWakeDrain(d: WakeDrainDeps): {
     async claimDue() {
       const claimed: ClaimedWake[] = [];
       const queue = d.queue();
-      for (const m of d.view().listMissions({ state: 'active' })) {
-        if (running >= maxConcurrent) break;
+      for (const m of inOrder(d.view().listMissions({ state: 'active' }))) {
+        if (full()) break;
+        // One woken turn per mission at a time: a stuck mission holds one slot, not both.
+        if (running.has(m.id)) continue;
         try {
           let taken = 0;
           for (const w of await queue.pending(m.id)) {
-            if (taken >= MAX_WAKES_PER_MISSION_PER_TICK || running >= maxConcurrent) break;
+            if (taken >= MAX_WAKES_PER_MISSION_PER_TICK || full()) break;
             const why = recheck(m.id);
             // A paused class is temporary: the wake waits, pending, for the owner's resume.
             if (why === 'breaker_paused') break;
@@ -242,7 +292,8 @@ export function createWakeDrain(d: WakeDrainDeps): {
             const got = await queue.claim(m.id, w.wakeupId, 'system');
             if (!got.ok) continue;
             taken += 1;
-            running += 1;
+            running.set(m.id, now());
+            lastServed = m.id;
             const mission = d.view().getMission(m.id) ?? m;
             claimed.push({
               mission,
@@ -261,7 +312,7 @@ export function createWakeDrain(d: WakeDrainDeps): {
       return () => {
         for (const c of claimed) {
           const turn = runOne(c).finally(() => {
-            running -= 1;
+            running.delete(c.mission.id);
             active.delete(turn);
           });
           active.add(turn);

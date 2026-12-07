@@ -46,7 +46,10 @@ function rig(
 ) {
   const s = ledgerSetup({ caps: opts.caps ?? ROOMY });
   const { machine } = createMissionStateMachine({ store: s.store, audit: s.audit });
-  machine.transition('m1', { state: 'active', expectedCharterSha256: 'a'.repeat(64) }, 'web:admin');
+  // `m2` is active too, for the tests of the process-wide cap (a mission holds one slot at a time).
+  for (const id of ['m1', 'm2']) {
+    machine.transition(id, { state: 'active', expectedCharterSha256: 'a'.repeat(64) }, 'web:admin');
+  }
   let n = 0;
   const queue = new WakeQueue({
     store: createMissionStoreView(s.store),
@@ -344,23 +347,21 @@ describe('wake drain: detached turns under a cap', () => {
 
   it('claims no more wakes while MAX_CONCURRENT_WAKE_TURNS are running', async () => {
     const g = gated();
-    const r = rig({ script: g.script });
+    // One slot (the default cap is `MAX_CONCURRENT_WAKE_TURNS`, 2): two missions, one wake each.
+    const r = rig({ script: g.script, maxConcurrent: 1 });
     expect(MAX_CONCURRENT_WAKE_TURNS).toBe(2);
-    for (const k of ['a', 'b', 'c']) await r.queue.enqueue(eventWake(k));
+    await r.queue.enqueue(eventWake('a'));
+    await r.queue.enqueue({ ...eventWake('b'), missionId: 'm2', eventRef: 'git:ci_failed:b2' });
     await r.start();
-    await r.start();
-    expect(r.turns).toHaveLength(2);
+    expect(r.turns).toHaveLength(1);
     await r.start(); // at the cap: claims nothing
-    expect(r.turns).toHaveLength(2);
-    expect((await r.states()).sort()).toEqual([
-      ['w1', 'fired'],
-      ['w2', 'fired'],
-      ['w3', 'pending'],
-    ]);
+    expect(r.turns).toHaveLength(1);
+    expect((await r.states()).sort()).toEqual([['w1', 'fired']]);
+    expect((await r.queue.pending('m2')).map((w) => w.wakeupId)).toEqual(['w2']);
     g.gates[0]?.();
     await new Promise((resolve) => setTimeout(resolve, 5));
-    await r.start(); // one slot is free again
-    expect(r.turns).toHaveLength(3);
+    await r.start(); // the slot is free again
+    expect(r.turns).toHaveLength(2);
     for (const open of g.gates) open();
     await r.drain.idle();
   });
