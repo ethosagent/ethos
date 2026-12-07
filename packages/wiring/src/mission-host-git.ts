@@ -20,6 +20,9 @@ import { type DockerSpawn, inBox, MISSION_REPO_DIR, runHostProcess } from './mis
  * - "Only the allow-listed subcommands run, on the granted remote or the staging repo": `allowed`,
  *   `remoteAllowed`, `stagingAllowed`; "refuses everything else without spawning". No `config`,
  *   `gc`, `hook`, `-c core.*`, `notes add`; the only `-c` is `transfer.fsckObjects=true` on a fetch.
+ * - "The verify checkout is exactly three commands": under `<mission>/verify/<goal>` (G-MSN-VERIFY),
+ *   `--git-dir <dir>/.git` with `init`, `fetch <staging> refs/incoming/<branch>` or
+ *   `--work-tree <dir> checkout -q -f --detach <sha>` (`verifyAllowed`); no `-c`, no other source.
  * - "`where: 'remote'` never reaches the box": `createMissionGitExec`, "sends where:remote to the host".
  * - "The push is create-only": `--force-with-lease=refs/heads/<b>:` (the empty expected value means
  *   "the ref must not exist"); `stagingAllowed` accepts no other push form.
@@ -163,6 +166,40 @@ function stagingAllowed(a: readonly string[], missionDir: string, remote: string
   return false;
 }
 
+const GOAL_DIR = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/**
+ * The three commands that materialize one goal's verified commit under `<missionDir>/verify/<goal>`
+ * (`materializeGoalCommit`): init, a fetch of one staging ref, a detached forced checkout of a sha.
+ * `gitDir` must be exactly `<missionDir>/verify/<goal>/.git`; the work tree is that goal dir.
+ */
+function verifyAllowed(
+  gitDir: string,
+  a: readonly string[],
+  missionDir: string,
+  staging: string,
+): boolean {
+  const prefix = `${missionDir}/verify/`;
+  if (!gitDir.startsWith(prefix) || !gitDir.endsWith('/.git')) return false;
+  const goal = gitDir.slice(prefix.length, -'/.git'.length);
+  if (!GOAL_DIR.test(goal) || goal === '..' || goal === '.') return false;
+  if (a[0] === 'init') return a.length === 1;
+  if (a[0] === 'fetch') {
+    return a.length === 3 && a[1] === staging && branchOf(a[2] ?? '', 'refs/incoming/') !== null;
+  }
+  const tree = gitDir.slice(0, -'/.git'.length);
+  return (
+    a.length === 7 &&
+    a[0] === '--work-tree' &&
+    a[1] === tree &&
+    a[2] === 'checkout' &&
+    a[3] === '-q' &&
+    a[4] === '-f' &&
+    a[5] === '--detach' &&
+    isSha(a[6])
+  );
+}
+
 export function createHostGitExec(d: HostGitDeps): HostGit {
   const spawn: HostSpawn = d.spawn ?? ((cmd, args, o) => nodeSpawn(cmd, args, o) as never);
   const run = (argv: readonly string[], gitDir: string): Promise<GitExecResult> =>
@@ -192,6 +229,11 @@ export function createHostGitExec(d: HostGitDeps): HostGit {
     const remote = granted === undefined ? null : normalizeGitRemotePath(granted);
     if (gitDir === staging) {
       return stagingAllowed(rest, missionDir, remote) ? run(argv, gitDir) : refuse('argv_refused');
+    }
+    if (gitDir.startsWith(`${missionDir}/verify/`)) {
+      return verifyAllowed(gitDir, rest, missionDir, staging)
+        ? run(argv, gitDir)
+        : refuse('argv_refused');
     }
     if (remote === null) return refuse('no_granted_remote');
     if (gitDir !== remote) return refuse('git_dir_refused');

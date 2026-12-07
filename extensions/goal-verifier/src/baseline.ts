@@ -51,7 +51,7 @@ export interface BaselineDeps {
   store: GoalStore & GoalVerificationStore;
   sandbox: CheckSandbox;
   evidence: EvidenceStore;
-  workspaceFor(personalityId: string): string;
+  workspaceFor(goal: Pick<Goal, 'id' | 'personalityId'>): string;
 }
 
 export function createBaselineStore(deps: BaselineDeps) {
@@ -63,7 +63,7 @@ export function createBaselineStore(deps: BaselineDeps) {
     if (!store.getLock(goal.id)) return;
     if (baselineRow(goal.id, WORKSPACE_BASELINE)) return; // once: a second capture could only move the baseline
     const signal = new AbortController().signal;
-    const ws = deps.workspaceFor(goal.personalityId);
+    const ws = deps.workspaceFor(goal);
     const m = await sandbox.manifest(ws, signal);
     // manifest() accepts an empty tree (the worker's live tree can be emptied); a BASELINE cannot be empty,
     // it is what every later listing is compared with (manifest-listing.ts parseListing).

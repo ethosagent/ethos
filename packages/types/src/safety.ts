@@ -226,6 +226,7 @@ export const GUARANTEE_IDS = [
   'G-MSN-GITHOST',
   'G-MSN-CI',
   'G-MSN-EXEC',
+  'G-MSN-VERIFY',
 ] as const;
 
 /** One published guarantee's id. See {@link GUARANTEE_IDS}. */

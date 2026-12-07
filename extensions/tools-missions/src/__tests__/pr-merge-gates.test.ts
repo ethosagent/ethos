@@ -2,12 +2,42 @@
 // mergeable_state), the mission's own PR and a base that moved before the PUT. Every refusal is
 // answered before the PUT; the base re-read is inside the effect, so that one settles `failed`.
 import { describe, expect, it } from 'vitest';
-import { BASE_SHA, type CheckItem, runTool as run, prMergeSetup as setup } from './merge-fixtures';
+import {
+  BASE_SHA,
+  type CheckItem,
+  HEAD,
+  runTool as run,
+  prMergeSetup as setup,
+} from './merge-fixtures';
 
 const ok: CheckItem = { status: 'completed', conclusion: 'success' };
 const skipped: CheckItem = { status: 'completed', conclusion: 'skipped' };
 
 describe('pr_merge verified sha', () => {
+  it('asks verificationOf about the PR head it is about to merge (G-MSN-VERIFY)', async () => {
+    const asked: unknown[] = [];
+    const s = setup(
+      {},
+      {
+        verificationOf: async (m) => {
+          asked.push(m);
+          return { level: 'verified', sha: HEAD };
+        },
+      },
+    );
+    expect(await run(s.tool)).toMatchObject({ ok: true });
+    expect(asked).toEqual([{ missionId: 'm1', goalId: 'g1', sha: HEAD }]);
+  });
+
+  it('does not reach GitHub for a call with no goal', async () => {
+    const s = setup({}, { resolveMission: () => ({ missionId: 'm1' }) });
+    expect(await run(s.tool)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('not_verified'),
+    });
+    expect(s.calls).toEqual([]);
+  });
+
   it('refuses when the verified sha is not the PR head, nothing recorded, no merge', async () => {
     const s = setup({}, {}, 2, 'verified', 'd'.repeat(40));
     expect(await run(s.tool)).toMatchObject({

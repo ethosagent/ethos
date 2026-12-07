@@ -175,10 +175,10 @@ export interface GoalVerifierDeps {
   review: { autoLock(goalId: string): Promise<boolean> };
   /** `goals.verifier.autoApprove`, read by `evaluateApproval` for `needsApproval`. */
   autoApprove: 'never' | 't0';
-  /** The worker's workdir (fs-reach `workdir`). */
-  workspaceFor(personalityId: string): string;
-  /** posture !== host-local. */
-  workerSandboxed(personalityId: string): boolean;
+  /** The workdir the checks run in: the worker's (fs-reach `workdir`), or a mission goal's verify dir. */
+  workspaceFor(goal: Pick<Goal, 'id' | 'personalityId'>): string;
+  /** The worker's checks ran contained: a sandboxed posture, or a mission goal's materialized commit. */
+  workerSandboxed(goal: Pick<Goal, 'id' | 'personalityId'>): boolean;
   mode: 'off' | 'optional' | 'required';
   smallGoalUsd: number;
   skipOrigins: ReadonlySet<string>;
@@ -354,7 +354,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       throw new LockViolationError('workspace baseline listing differs from the lock');
     }
 
-    const ws = deps.workspaceFor(goal.personalityId);
+    const ws = deps.workspaceFor(goal);
     const results = new Map<string, CheckResult>();
     const flags: string[] = [];
     let infra: string[] = [];
@@ -506,7 +506,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       flags,
       lockSha256: lock.payloadSha256,
       evidence: ctx.rows,
-      workerSandboxed: deps.workerSandboxed(goal.personalityId),
+      workerSandboxed: deps.workerSandboxed(goal),
     });
 
     const gaps = new Map<string, string>();

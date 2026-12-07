@@ -215,6 +215,17 @@ describe('posture and surfaces', () => {
     expect(workerSandboxed(undefined)).toBe(false);
   });
 
+  it('a mission goal adds sandboxed only through missionSandboxed; no posture counts on its own (G-MSN-VERIFY)', () => {
+    const at = (backend: string) => ({ backend }) as unknown as ExecutionPosture;
+    for (const b of ['local', 'sandbox', 'none']) {
+      expect(workerSandboxed(at(b), false)).toBe(false);
+      expect(workerSandboxed(at(b), true)).toBe(true);
+    }
+    expect(workerSandboxed(at('docker'), false)).toBe(true);
+    expect(workerSandboxed(undefined, true)).toBe(true);
+    expect(workerSandboxed(undefined, false)).toBe(false);
+  });
+
   it('the execution posture is looked up per verified goal, never at compose', async () => {
     const lookups: string[] = [];
     await createGoalVerification(

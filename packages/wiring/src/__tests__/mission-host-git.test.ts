@@ -201,6 +201,52 @@ describe('createHostGitExec', () => {
   });
 });
 
+describe('createHostGitExec verify commands (G-MSN-VERIFY, G-MSN-GITHOST)', () => {
+  const D = '/state/missions/m1/verify/g1';
+  const GD = `${D}/.git`;
+  const init = ['--git-dir', GD, 'init'];
+  const fetch = ['--git-dir', GD, 'fetch', STAGING, 'refs/incoming/feat/x'];
+  const checkout = ['--git-dir', GD, '--work-tree', D, 'checkout', '-q', '-f', '--detach', SHA];
+
+  it('accepts exactly the three commands under that goal verify dir', async () => {
+    const { host, spawned } = rig();
+    for (const argv of [init, fetch, checkout]) {
+      expect(await host('m1', argv), argv.join(' ')).toMatchObject({ code: 0 });
+    }
+    expect(spawned.map((s) => s.args)).toEqual([init, fetch, checkout]);
+  });
+
+  it('refuses another goal dir shape, escapes, -c, other sources and other forms', async () => {
+    const { host, spawned } = rig();
+    const swap = (argv: string[], from: string, to: string) =>
+      argv.map((a) => (a === from ? to : a));
+    const refused: string[][] = [
+      swap(init, GD, '/state/missions/m2/verify/g1/.git'),
+      swap(init, GD, '/state/missions/m1/verify/../push-staging.git/.git'),
+      swap(init, GD, '/state/missions/m1/verify/g1/sub/.git'),
+      swap(init, GD, '/state/missions/m1/verify/g1/.git/x'),
+      swap(init, GD, '/state/missions/m1/verify//.git'),
+      [...init, '--bare'],
+      swap(fetch, STAGING, REMOTE),
+      swap(fetch, STAGING, 'https://x/y.git'),
+      swap(fetch, 'refs/incoming/feat/x', '+refs/heads/x:refs/heads/x'),
+      swap(fetch, 'refs/incoming/feat/x', 'refs/incoming/../x'),
+      ['--git-dir', GD, '-c', 'core.hooksPath=/tmp/evil', 'fetch', STAGING, 'refs/incoming/x'],
+      swap(checkout, D, '/state/missions/m1/verify/g2'),
+      swap(checkout, '--detach', '-b'),
+      swap(checkout, SHA, 'main'),
+      [...checkout, '--', 'x'],
+      ['--git-dir', GD, '--work-tree', D, 'reset', '--hard', SHA],
+      ['--git-dir', GD, 'rev-parse', 'HEAD'],
+      ['--git-dir', GD, 'config', 'core.hooksPath', '/tmp/evil'],
+    ];
+    for (const argv of refused) {
+      expect(await host('m1', argv), argv.join(' ')).toMatchObject({ code: 126 });
+    }
+    expect(spawned).toEqual([]);
+  });
+});
+
 describe('createMissionGitExec', () => {
   function rigGit() {
     const hostCalls: Array<{ id: string; argv: readonly string[] }> = [];

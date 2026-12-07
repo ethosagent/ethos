@@ -310,16 +310,24 @@ register_anchors:
     - { path: packages/wiring/src/mission-git-transfer.ts, line: 51, contains: "export function createBundleTransfer" }
 
   G-MSN-GITHOST:
-    - { path: packages/wiring/src/mission-host-git.ts, line: 166, contains: "export function createHostGitExec" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 71, contains: "function remoteAllowed" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 126, contains: "function stagingAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 203, contains: "export function createHostGitExec" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 74, contains: "function remoteAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 129, contains: "function stagingAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 176, contains: "function verifyAllowed" }
 
   G-MSN-CI:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
 
   G-MSN-EXEC:
-    - { path: packages/wiring/src/mission-act-binding.ts, line: 212, contains: "containedExec: true" }
+    - { path: packages/wiring/src/mission-act-binding.ts, line: 228, contains: "containedExec: true" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
+
+  G-MSN-VERIFY:
+    - { path: packages/wiring/src/mission-verify-workspace.ts, line: 58, contains: "export function createMaterializer" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 111, contains: "export function withMissionWorkspace" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 15, contains: "export function defaultVerificationOf" }
+    - { path: packages/wiring/src/goal-verification.ts, line: 241, contains: "export const workerSandboxed" }
+    - { path: extensions/tools-missions/src/merge.ts, line: 187, contains: "async function verifiedRefusal" }
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
@@ -458,6 +466,9 @@ tiers:
       - packages/wiring/src/mission-host-git.ts
       - packages/wiring/src/mission-git-transfer.ts
       - packages/wiring/src/mission-act-binding.ts
+      - packages/wiring/src/mission-verify-workspace.ts
+      - packages/wiring/src/mission-verified-sha.ts
+      - packages/wiring/src/goal-verification.ts
 
   # ---------------------------------------------------------------------------
   # Tier 1 — guarded surfaces. Not the kernel; they sit ON a trust boundary.

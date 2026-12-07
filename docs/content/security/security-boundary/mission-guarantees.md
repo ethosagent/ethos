@@ -1,6 +1,6 @@
 ---
 title: "What does the mission safety envelope guarantee, and where does each guarantee stop?"
-description: "The first 19 of the 24 G-MSN guarantee rows for missions: the enforcing file and symbol, what each does not cover, and the tests that pin it."
+description: "The first 19 of the 25 G-MSN guarantee rows for missions: the enforcing file and symbol, what each does not cover, and the tests that pin it."
 kind: explanation
 audience: shared
 updated: 2026-12-07
@@ -8,7 +8,7 @@ updated: 2026-12-07
 
 ## Context
 
-A [mission](../../using/explanation/missions.md) is a long-running, owner-chartered job that acts on its own, so a bypass of its limits is a vulnerability Ethos owns. These 19 rows, and the 5 on [the next page](mission-guarantees-repo.md), are part of the register on [What does Ethos guarantee?](../security-boundary.md#register) and follow it in document order. They use the same fields: claim, enforcing code, what is not covered, the tests that pin it, and what to add yourself. Mission limits that are not rows are listed in the mission section of [Gaps, disclosed](beyond-the-register.md#gaps).
+A [mission](../../using/explanation/missions.md) is a long-running, owner-chartered job that acts on its own, so a bypass of its limits is a vulnerability Ethos owns. These 19 rows, and the 6 on [the next page](mission-guarantees-repo.md), are part of the register on [What does Ethos guarantee?](../security-boundary.md#register) and follow it in document order. They use the same fields: claim, enforcing code, what is not covered, the tests that pin it, and what to add yourself. Mission limits that are not rows are listed in the mission section of [Gaps, disclosed](beyond-the-register.md#gaps).
 
 ## Discussion
 
@@ -166,7 +166,7 @@ A [mission](../../using/explanation/missions.md) is a long-running, owner-charte
 
 ## Trade-offs
 
-Two pages keep the mission rows inside the docs size limit, at the cost of one more click to reach the last five (the coding agent, repo, host git, CI and shell rows are on [the next page](mission-guarantees-repo.md)). The rows count toward the same closed list, and `scripts/check-architecture.mjs` reads every file in `REGISTER_DOCS`, so a row here needs an anchor in `.architecture-state.yaml` exactly as a row on the register page does.
+Two pages keep the mission rows inside the docs size limit, at the cost of one more click to reach the last six (the coding agent, repo, host git, CI, shell and verified-commit rows are on [the next page](mission-guarantees-repo.md)). The rows count toward the same closed list, and `scripts/check-architecture.mjs` reads every file in `REGISTER_DOCS`, so a row here needs an anchor in `.architecture-state.yaml` exactly as a row on the register page does.
 
 ## See also
 

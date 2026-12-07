@@ -111,6 +111,18 @@ describe('git_merge', () => {
     });
   });
 
+  it('asks verificationOf about the branch head it is about to merge (G-MSN-VERIFY)', async () => {
+    const asked: unknown[] = [];
+    const s = setup(2, 'verified', {
+      verificationOf: async (m) => {
+        asked.push(m);
+        return { level: 'verified', sha: m.sha ?? '' };
+      },
+    });
+    expect(await go(s.tool, { remote: bare, branch: 'feat/login' })).toMatchObject({ ok: true });
+    expect(asked).toEqual([{ missionId: 'm1', goalId: 'g1', sha: feat }]);
+  });
+
   it('records intent before the ref moves', async () => {
     const s = setup();
     const exec: GitExec = async (args, o) => {

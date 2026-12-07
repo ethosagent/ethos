@@ -29,12 +29,15 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  *   mission-runner `merge-gate.test.ts`). Each tool re-checks `deps.levelOf` first, so a call that
  *   skipped the gate still records and runs nothing (`pr-merge.test.ts` and `git-merge.test.ts`,
  *   "is refused at level 1").
- * - "Only a verified goal, verified AT the commit that merges": the goal's `verificationLevel` must be
- *   exactly `verified` (`deps.verificationOf`; `not_verified` otherwise, also when the call has no
- *   goal) and the port's `sha` must equal the commit being merged (`pr_merge`: the PR head; `git_merge`:
- *   the branch head), else `verified_sha_mismatch`; a missing sha is refused too (`gateRefusal`,
- *   `shaRefusal`). Pinned by "refuses a goal whose verification is ...", "verified sha" in
- *   pr-merge-gates.test.ts and "git_merge refuses a branch whose head was never verified".
+ * - "Only a commit a goal of this mission verified": the gate is keyed by the commit that merges
+ *   (`pr_merge`: the PR head; `git_merge`: the branch head). `deps.verificationOf({ missionId, goalId,
+ *   sha })` must answer level exactly `verified` (`not_verified` otherwise, also when the call has no
+ *   goal; `gateRefusal`, `verifiedRefusal`) with a `sha` equal to that commit, else
+ *   `verified_sha_mismatch`, a missing sha too (`shaRefusal`). The default port
+ *   (`defaultVerificationOf`, G-MSN-VERIFY) looks for a completed goal of the SAME mission verified at
+ *   that sha, so the merging goal need not be the verified one. Pinned by "refuses a goal whose
+ *   verification is ...", "asks verificationOf about ...", "verified sha" in pr-merge-gates.test.ts and
+ *   "git_merge refuses a branch whose head was never verified".
  * - "Only green CI for that commit": `pr_merge` needs the PR head's combined status, latest check
  *   runs and check suites all completed and passing with at least one `success`, and the PR's
  *   `mergeable_state` `clean` (`ciGreen` in merge-ci.ts; `ci_not_green`, `not_mergeable`).
@@ -130,12 +133,14 @@ interface MergeGateDeps {
   /** The mission's current level. */
   levelOf(missionId: string): number | Promise<number>;
   /**
-   * The goal's plan 03 verification level and the commit it was verified at, or `null` when it has
-   * none or is unknown. A result with no `sha` is refused by the tools (`verified_sha_mismatch`).
+   * Whether a goal of this mission was verified at `sha` (the commit being merged): its plan 03
+   * level and the commit it was verified at, or `null` when none was. A result whose `sha` is not the
+   * commit is refused by the tools (`verified_sha_mismatch`). `goalId` is the CALLING goal.
    */
   verificationOf(mission: {
     missionId: string;
     goalId: string;
+    sha?: string;
   }): Promise<{ level: VerificationLevel; sha?: string } | null>;
 }
 export interface PrMergeDeps extends MergeGateDeps {
@@ -154,15 +159,17 @@ export interface GitMergeDeps extends MergeGateDeps {
 
 const refusal = (error: string): ToolResult => ({ ok: false, code: 'not_available', error });
 
+const NOT_VERIFIED = 'not_verified: no goal of this mission is verified by the sandboxed verifier';
+
 /**
- * The refusal for a mission session that may not merge, or `{ verifiedSha }` (possibly undefined)
- * when level and verification allow it; the caller then checks the sha against its commit.
+ * The refusal for a mission session that may not merge at all (level too low, or not a goal
+ * session), else `null`. The commit is not known yet; `verifiedRefusal` asks about it.
  */
 async function gateRefusal(
   deps: MergeGateDeps,
   mission: MissionCallRef,
   tool: string,
-): Promise<ToolResult | { verifiedSha: string | undefined }> {
+): Promise<ToolResult | null> {
   let level: number;
   try {
     level = await deps.levelOf(mission.missionId);
@@ -170,20 +177,29 @@ async function gateRefusal(
     return refusal('above_level: the mission level is unknown');
   }
   if (level < MIN_LEVEL) return refusal(`above_level: ${tool} needs mission level ${MIN_LEVEL}`);
+  return mission.goalId === undefined ? refusal(NOT_VERIFIED) : null;
+}
+
+/**
+ * The refusal unless a goal of this mission was verified at exactly `commit` (the PR head or the
+ * branch head about to merge): `verificationOf` is keyed by commit, not by the calling goal.
+ */
+async function verifiedRefusal(
+  deps: MergeGateDeps,
+  mission: MissionCallRef,
+  commit: string,
+): Promise<ToolResult | null> {
   let verified: Awaited<ReturnType<MergeGateDeps['verificationOf']>> = null;
-  if (mission.goalId !== undefined) {
-    try {
-      verified = await deps.verificationOf({
-        missionId: mission.missionId,
-        goalId: mission.goalId,
-      });
-    } catch {
-      verified = null;
-    }
+  try {
+    verified = await deps.verificationOf({
+      missionId: mission.missionId,
+      goalId: mission.goalId ?? '',
+      sha: commit,
+    });
+  } catch {
+    verified = null;
   }
-  return verified?.level === 'verified'
-    ? { verifiedSha: verified.sha }
-    : refusal('not_verified: the goal is not verified by the sandboxed verifier');
+  return verified?.level === 'verified' ? shaRefusal(verified.sha, commit) : refusal(NOT_VERIFIED);
 }
 
 /** `null` when the goal was verified at exactly `commit`; a missing sha is a mismatch. */
@@ -219,7 +235,7 @@ export function createPrMergeTool(deps: PrMergeDeps): Tool<PrMergeArgs> {
       const mission = await deps.resolveMission(ctx);
       if (mission === null) return refusal('not a mission session');
       const gated = await gateRefusal(deps, mission, 'pr_merge');
-      if ('ok' in gated) return gated;
+      if (gated !== null) return gated;
       if (!(await deps.ownPr({ missionId: mission.missionId, repo, number }))) {
         return refusal('not_mission_pr: this mission did not open that pull request');
       }
@@ -243,7 +259,7 @@ export function createPrMergeTool(deps: PrMergeDeps): Tool<PrMergeArgs> {
         if (!SHA.test(headSha) || !SHA.test(baseSha) || !isPlainBranchName(base)) {
           return { ok: false, code: 'execution_failed', error: 'pr_unreadable' };
         }
-        const unverified = shaRefusal(gated.verifiedSha, headSha);
+        const unverified = await verifiedRefusal(deps, mission, headSha);
         if (unverified !== null) return unverified;
         if (rec.mergeable_state !== 'clean') {
           return refusal(`not_mergeable: mergeable_state is ${String(rec.mergeable_state)}`);
@@ -368,7 +384,7 @@ export function createGitMergeTool(deps: GitMergeDeps): Tool<GitMergeArgs> {
       const mission = await deps.resolveMission(ctx);
       if (mission === null) return refusal('not a mission session');
       const gated = await gateRefusal(deps, mission, 'git_merge');
-      if ('ok' in gated) return gated;
+      if (gated !== null) return gated;
 
       const where = { cwd: remote, missionId: mission.missionId, where: 'remote' } as const;
       const git = (...a: string[]) => deps.exec(['--git-dir', remote, ...a], where);
@@ -387,7 +403,7 @@ export function createGitMergeTool(deps: GitMergeDeps): Tool<GitMergeArgs> {
       const to = await sha(branch);
       if (to === null)
         return inputInvalid('branch_missing: no such branch on the remote', 'branch');
-      const unverified = shaRefusal(gated.verifiedSha, to);
+      const unverified = await verifiedRefusal(deps, mission, to);
       if (unverified !== null) return unverified;
       let ci: CiState = 'none';
       try {

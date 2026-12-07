@@ -8,7 +8,13 @@ import { INITIATIVE_NEVER_TOOLS } from '@ethosagent/initiative-runner';
 import type { BeforeToolCallPayload, Goal, Tool } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MISSION_GOAL_TOOLS } from '../mission-act-wiring';
-import { createGoalHeadOf, defaultVerificationOf, withVerifiedSha } from '../mission-verified-sha';
+import {
+  createGoalHeadOf,
+  createMissionWorkspaces,
+  defaultVerificationOf,
+  withMissionWorkspace,
+} from '../mission-verified-sha';
+import type { MaterializeResult } from '../mission-verify-workspace';
 import { type ActRig, activate, actRig, charterYaml, seedBrief, toolCtx } from './mission-act-rig';
 
 const SHA = 'c'.repeat(40);
@@ -17,43 +23,152 @@ afterEach(async () => {
   for (const r of rigs.splice(0)) await r.dispose();
 });
 
-describe('defaultVerificationOf', () => {
+describe('defaultVerificationOf (the merge gate is keyed by commit, G-MSN-VERIFY)', () => {
   const store = new SQLiteGoalStore(':memory:');
-  const make = () =>
-    store.create({ userId: 'u', personalityId: 'p', origin: 'cli', title: 't', goalText: 'g' });
+  const make = (origin: string) =>
+    store.create({ userId: 'u', personalityId: 'p', origin, title: 't', goalText: 'g' });
+  const done = (id: string, level: 'verified' | 'verified_host', sha?: string) =>
+    store.updateStatus(id, 'completed', {
+      verificationLevel: level,
+      ...(sha === undefined ? {} : { verifiedSha: sha }),
+    });
+  const gate = defaultVerificationOf(store);
 
-  it('returns the level and the sha the goal was verified at', async () => {
-    const g = make();
-    store.updateStatus(g.id, 'completed', { verificationLevel: 'verified', verifiedSha: SHA });
-    expect(await defaultVerificationOf(store)({ missionId: 'm', goalId: g.id })).toEqual({
+  it('is verified at a sha when ANOTHER completed goal of the same mission was verified there', async () => {
+    const worker = make('mission:m');
+    const merger = make('mission:m');
+    done(worker.id, 'verified', SHA);
+    expect(await gate({ missionId: 'm', goalId: merger.id, sha: SHA })).toEqual({
       level: 'verified',
       sha: SHA,
     });
   });
 
-  it('omits the sha when none was recorded, and is null for an unknown or unlevelled goal', async () => {
-    const g = make();
-    expect(await defaultVerificationOf(store)({ missionId: 'm', goalId: g.id })).toBeNull();
-    store.updateStatus(g.id, 'completed', { verificationLevel: 'verified' });
-    expect(await defaultVerificationOf(store)({ missionId: 'm', goalId: g.id })).toEqual({
+  it('is null for another mission, verified_host, another sha, no sha, and a foreign caller', async () => {
+    const mine = make('mission:m2');
+    const other = make('mission:other');
+    const host = make('mission:m2');
+    const plain = make('cli');
+    done(other.id, 'verified', SHA);
+    done(host.id, 'verified_host', SHA);
+    expect(await gate({ missionId: 'm2', goalId: mine.id, sha: SHA })).toBeNull();
+    const ok = make('mission:m2');
+    done(ok.id, 'verified', SHA);
+    expect(await gate({ missionId: 'm2', goalId: mine.id, sha: 'd'.repeat(40) })).toBeNull();
+    expect(await gate({ missionId: 'm2', goalId: mine.id })).toBeNull();
+    expect(await gate({ missionId: 'm2', goalId: 'nope', sha: SHA })).toBeNull();
+    expect(await gate({ missionId: 'm2', goalId: plain.id, sha: SHA })).toBeNull();
+    expect(await gate({ missionId: 'm2', goalId: mine.id, sha: SHA })).toMatchObject({
       level: 'verified',
     });
-    expect(await defaultVerificationOf(store)({ missionId: 'm', goalId: 'nope' })).toBeNull();
   });
 });
 
-describe('the verified sha reaches the goal', () => {
-  const goal = { id: 'g1' } as Goal;
+describe('withMissionWorkspace stamps the materialized commit', () => {
+  const goal = { id: 'g1', personalityId: 'p' } as Goal;
   const converged = { decision: 'converged', level: 'verified' } as const;
-  const verifier = (result: Record<string, unknown>) =>
+  const verifier = (result: Record<string, unknown>, seen: string[] = []) =>
     ({
       needsApproval: () => ({ outcome: 'skip' }),
       latestDraftRev: () => 0,
-      autoLock: async () => false,
-      captureBaseline: async () => {},
+      autoLock: async () => {
+        seen.push('autoLock');
+        return true;
+      },
+      captureBaseline: async () => {
+        seen.push('captureBaseline');
+      },
       approvedCheckDescriptions: () => [],
-      verify: async () => result,
+      verify: async () => {
+        seen.push('verify');
+        return result;
+      },
     }) as never as GoalVerifierPort;
+  const port = (result: MaterializeResult | null, calls: string[] = []) =>
+    createMissionWorkspaces({
+      materialize: async (g) => {
+        calls.push(g.id);
+        return result;
+      },
+      contained: () => true,
+    });
+  const ok: MaterializeResult = { ok: true, sha: SHA, dir: '/v/g1' };
+
+  it('stamps exactly the materialized sha on a converged verified result, nothing else', async () => {
+    const run = (r: Record<string, unknown>, m: MaterializeResult | null = ok) =>
+      withMissionWorkspace(verifier(r), port(m)).verify({ goal } as never);
+    expect(await run(converged)).toMatchObject({ verifiedSha: SHA });
+    expect(await run({ ...converged, level: 'verified_host' })).not.toHaveProperty('verifiedSha');
+    expect(await run({ decision: 'retry', level: 'verified' })).not.toHaveProperty('verifiedSha');
+    // Not a mission goal, or a mission with no box: the inner result as is, no stamp.
+    expect(await run(converged, null)).toEqual(converged);
+    expect(await run(converged, { ok: false, code: 'no_box' })).toEqual(converged);
+  });
+
+  it('a dirty tree or detached HEAD is a retry with no sha and the check run is skipped', async () => {
+    const seen: string[] = [];
+    for (const code of ['dirty_tree', 'detached_head']) {
+      const w = withMissionWorkspace(verifier(converged, seen), port({ ok: false, code }));
+      const r = await w.verify({ goal } as never);
+      expect(r).toMatchObject({ decision: 'retry', flags: ['workspace_not_committed'] });
+      expect(r).not.toHaveProperty('verifiedSha');
+      expect(r).not.toHaveProperty('level');
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it('any other materialize failure throws (fail closed) for verify, autoLock and captureBaseline', async () => {
+    const seen: string[] = [];
+    const w = withMissionWorkspace(
+      verifier(converged, seen),
+      port({ ok: false, code: 'bundle_mismatch' }),
+    );
+    await expect(w.verify({ goal } as never)).rejects.toThrow('bundle_mismatch');
+    await expect(w.autoLock(goal)).rejects.toThrow('bundle_mismatch');
+    await expect(w.captureBaseline(goal)).rejects.toThrow('bundle_mismatch');
+    expect(seen).toEqual([]);
+  });
+
+  it('sandboxed() is true only for a materialized AND contained goal', async () => {
+    const make = (contained: boolean) =>
+      createMissionWorkspaces({ materialize: async () => ok, contained: () => contained });
+    for (const contained of [true, false]) {
+      const ws = make(contained);
+      expect(ws.sandboxed(goal)).toBe(false); // nothing materialized yet
+      await ws.prepare(goal);
+      expect(ws.sandboxed(goal)).toBe(contained);
+      ws.release(goal.id);
+      expect(ws.sandboxed(goal)).toBe(false);
+    }
+  });
+
+  it('materializes before autoLock and captureBaseline, and the dir is live only during the call', async () => {
+    const calls: string[] = [];
+    const ws = port(ok, calls);
+    const seenDuring: Array<[string, boolean]> = [];
+    const inner = verifier(converged);
+    const spy: GoalVerifierPort = {
+      ...inner,
+      autoLock: async () => {
+        seenDuring.push(['autoLock', ws.materialized(goal)]);
+        return true;
+      },
+      verify: async (i) => {
+        seenDuring.push(['verify', ws.materialized(goal)]);
+        return inner.verify(i);
+      },
+    };
+    const w = withMissionWorkspace(spy, ws);
+    await w.autoLock(goal);
+    await w.verify({ goal } as never);
+    expect(seenDuring).toEqual([
+      ['autoLock', true],
+      ['verify', true],
+    ]);
+    expect(calls).toEqual(['g1', 'g1']);
+    expect(ws.materialized(goal)).toBe(false);
+    expect(ws.workdirOf(goal, '/host')).toBe('/host');
+  });
 
   it('createGoalHeadOf reads HEAD in the goal workspace through the mission git exec', async () => {
     const seen: Array<{ args: readonly string[]; key?: string; missionId: string }> = [];
@@ -80,21 +195,6 @@ describe('the verified sha reaches the goal', () => {
       () => 'm1',
     );
     expect(await boom({ id: 'g1' })).toBeNull();
-  });
-
-  it('withVerifiedSha adds the head to a converged verified result only', async () => {
-    const headOf = async () => SHA;
-    const run = (r: Record<string, unknown>) =>
-      withVerifiedSha(verifier(r), headOf).verify({ goal } as never);
-    expect(await run(converged)).toMatchObject({ verifiedSha: SHA });
-    expect(await run({ ...converged, level: 'verified_host' })).not.toHaveProperty('verifiedSha');
-    expect(await run({ decision: 'retry', level: 'verified' })).not.toHaveProperty('verifiedSha');
-    const none = withVerifiedSha(verifier(converged), async () => null);
-    expect(await none.verify({ goal } as never)).not.toHaveProperty('verifiedSha');
-    const throws = withVerifiedSha(verifier(converged), async () => {
-      throw new Error('box gone');
-    });
-    expect(await throws.verify({ goal } as never)).toEqual(converged);
   });
 });
 

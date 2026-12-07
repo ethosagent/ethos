@@ -25,6 +25,7 @@ import {
   type HostSpawn,
 } from './mission-host-git';
 import { createGoalHeadOf } from './mission-verified-sha';
+import { createMaterializer, type MaterializeResult } from './mission-verify-workspace';
 
 type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
 
@@ -60,6 +61,13 @@ export interface MissionActBinding {
   readonly bundleOf: GitBundleOf;
   /** The goal's workspace HEAD (`goal:<id>`), or `null` for a non-mission goal or an unreadable box. Never throws. */
   headOf(goal: Pick<Goal, 'id'>): Promise<string | null>;
+  /**
+   * G-MSN-VERIFY: the committed HEAD of the goal's box workspace checked out on the host
+   * (`createMaterializer`); `null` for a goal that is not a mission goal. Never throws.
+   */
+  materialize(goal: Pick<Goal, 'id'>): Promise<MaterializeResult | null>;
+  /** `contained(personalityId, 'goal:<id>')`: false before `bind`. */
+  containedGoal(goal: Pick<Goal, 'id' | 'personalityId'>): boolean;
   /**
    * `GoalVerifierDeps.fetchFor`: a mission goal's `http` checks run through its mission's
    * `missionFetch`; `null` for every other goal. Before `bind` a mission goal's fetch refuses
@@ -168,6 +176,14 @@ export function createMissionActBinding(deps: {
     (goalId) => act?.missionOfGoalKey(`goal:${goalId}`)?.missionId ?? null,
   );
 
+  const materializer = createMaterializer({ host, boxes, stagingDirOf, bundleOf });
+  const materialize = async (goal: Pick<Goal, 'id'>): Promise<MaterializeResult | null> => {
+    const mission = act?.missionOfGoalKey(`goal:${goal.id}`) ?? null;
+    return mission === null
+      ? null
+      : materializer({ missionId: mission.missionId, goalId: mission.goalId });
+  };
+
   async function* attempt(
     native: RunAttempt,
     args: Parameters<RunAttempt>,
@@ -250,6 +266,8 @@ export function createMissionActBinding(deps: {
     gitExec,
     bundleOf,
     headOf,
+    materialize,
+    containedGoal: (goal) => contained(goal.personalityId, `goal:${goal.id}`),
     httpFetchFor: (goal) => {
       if (!isMissionOrigin(goal.origin)) return null;
       // Resolved per request, so a goal locked before `bind` is served by the runtime once it exists.

@@ -32,7 +32,15 @@
 //   - an image without a digest is a config error .................................. parse time (packages/config
 //       `buildGoalVerifierConfig`); a MISSING image is the degrade above, not an error.
 //   - no check ever runs on a worker's own posture claim ........................... `workerSandboxed` is
-//       `posture.backend` docker or ssh; local, sandbox and none are unsandboxed.
+//       `posture.backend` docker or ssh; local, sandbox and none are unsandboxed. The ONE addition is a
+//       mission goal (G-MSN-VERIFY): `missionSandboxed` is true only when the goal's exec is contained in
+//       the mission box AND this verify call materialized its committed HEAD (`createMissionWorkspaces`,
+//       mission-verified-sha.ts); the `sandbox` posture is never sandboxed by itself. Pinned by
+//       "a mission goal adds sandboxed only through missionSandboxed" and mission-verify-merge-e2e.test.ts.
+//   - a mission goal's checks run on the commit they stamp ........................ `workdirFor` is the goal's
+//       verify dir (`materializeGoalCommit`), `buildLock` prepares it first (`prepareWorkspace`) and
+//       `withMissionWorkspace` stamps the materialized sha only; a dirty tree is a retry. Pinned by
+//       mission-verify-workspace.test.ts, mission-git-merge-loop.test.ts and mission-verify-merge-e2e.test.ts.
 //
 // Limitations (no enforcer):
 //   - A goal parked in `needs_review` (or `awaiting_approval`) does not park its cloud workspace: `workspaceEventFor`
@@ -127,7 +135,12 @@ export interface GoalVerificationInput {
   /** What the "same family" judge slot is labelled. */
   primaryWorkerFamily?(personalityId: string): ModelFamily;
   executionPostureFor(personalityId: string): ExecutionPosture | undefined;
-  workdirFor(personalityId: string): string;
+  /** The workdir the checks of `goal` run in: the personality's, or a mission goal's verify dir while materialized. */
+  workdirFor(goal: Pick<Goal, 'id' | 'personalityId'>): string;
+  /** A mission goal whose exec is contained and whose commit this call materialized (`workerSandboxed`). */
+  missionSandboxed?(goal: Pick<Goal, 'id' | 'personalityId'>): boolean;
+  /** Called first by `buildLock` (the human-approval path), so the lock reads the same workdir the baseline will. */
+  prepareWorkspace?(goal: Goal): Promise<void>;
   secrets: SecretsResolver;
   logger: Logger;
   /** The goal runner, late-bound. */
@@ -225,8 +238,10 @@ function unavailableSandbox(why: string): CheckSandbox {
   };
 }
 
-export const workerSandboxed = (p: ExecutionPosture | undefined): boolean =>
-  p?.backend === 'docker' || p?.backend === 'ssh';
+export const workerSandboxed = (
+  p: ExecutionPosture | undefined,
+  missionSandboxed = false,
+): boolean => p?.backend === 'docker' || p?.backend === 'ssh' || missionSandboxed;
 
 /** Wraps `DockerCheckSandbox`, built on first use so compose stays cheap and the quota probe waits for a reachable daemon. */
 class LazyDockerSandbox implements CheckSandbox {
@@ -443,7 +458,8 @@ export async function createGoalVerification(
 
   const buildLock = async (goal: Goal, draft: GoalCheckDraft): Promise<BuiltLock> => {
     const signal = AbortSignal.timeout(LOCK_BUILD_MS);
-    const ws = i.workdirFor(goal.personalityId);
+    await i.prepareWorkspace?.(goal);
+    const ws = i.workdirFor(goal);
     const paths = [
       ...new Set(
         draft.spec.checks.flatMap((c) =>
@@ -506,7 +522,11 @@ export async function createGoalVerification(
     review: { autoLock: (goalId) => review.autoLock(goalId) },
     autoApprove: settings.autoApprove,
     workspaceFor: i.workdirFor,
-    workerSandboxed: (personalityId) => workerSandboxed(i.executionPostureFor(personalityId)),
+    workerSandboxed: (goal) =>
+      workerSandboxed(
+        i.executionPostureFor(goal.personalityId),
+        i.missionSandboxed?.(goal) === true,
+      ),
     mode: settings.mode,
     smallGoalUsd: settings.smallGoalUsd,
     skipOrigins: settings.skipOrigins,
