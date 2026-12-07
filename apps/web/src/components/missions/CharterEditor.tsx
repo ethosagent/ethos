@@ -151,6 +151,7 @@ export function CharterEditor(props: {
         </button>
         <button
           type="button"
+          data-mission-verb="save"
           data-mission-action="save-charter"
           disabled={save.isPending}
           onClick={onSave}

@@ -569,6 +569,7 @@ export const MISSION_CLI_VERBS: readonly string[] = [
   'export',
   'settings',
   'preflight',
+  'save',
   'idea',
   'questions',
   'answer',
