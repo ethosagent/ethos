@@ -61,6 +61,24 @@ export const CHARTER_CONTROLS: readonly CharterControl[] = [
   c('cadence.timezone', 'Timezone', 'text', 'An IANA zone, like Europe/Berlin.'),
   c('triggers', 'Triggers', 'json', 'Events that wake it, as a list.'),
   c(
+    'canary.health_url',
+    'Health check URL',
+    'text',
+    'After a deploy it checks this address and rolls back if it fails. It must be a host you allowed.',
+  ),
+  c(
+    'canary.window_seconds',
+    'Watch a deploy for (seconds)',
+    'number',
+    'How long it watches a new deploy, 1 to 3600.',
+  ),
+  c(
+    'canary.interval_seconds',
+    'Check every (seconds)',
+    'number',
+    'Gap between health checks, 1 to 300. Default: 10.',
+  ),
+  c(
     'self_schedule.max_pending',
     'Self-scheduled wake-ups',
     'number',
