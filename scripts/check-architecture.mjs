@@ -53,6 +53,9 @@ const REGISTER_DOCS = [
   'docs/content/security/security-boundary/mission-guarantees.md',
 ];
 
+/** A register row heading, `### G-NAME — …`; capture 1 is the row id. */
+const ROW_HEADING_RE = /^###\s+(G-[A-Z]+(?:-[A-Z]+)*)\b/;
+
 /** Citation form used by the register: a GitHub blob permalink with a line anchor. */
 const CITATION_RE = /https:\/\/github\.com\/ethosagent\/ethos\/blob\/main\/([^)#\s]+)#L(\d+)/g;
 
@@ -308,7 +311,7 @@ function readCitations(root) {
     readFileSync(file, 'utf-8')
       .split('\n')
       .forEach((line, i) => {
-        const heading = line.match(/^###\s+(G-[A-Z]+(?:-[A-Z]+)*)\b/);
+        const heading = line.match(ROW_HEADING_RE);
         if (heading) row = heading[1];
         CITATION_RE.lastIndex = 0;
         let m = CITATION_RE.exec(line);
@@ -587,7 +590,7 @@ function registerRowIds(root) {
   const ids = [];
   for (const [, file] of registerFiles(root, 'register-claims')) {
     for (const line of readFileSync(file, 'utf-8').split('\n')) {
-      const m = line.match(/^###\s+(G-[A-Z]+(?:-[A-Z]+)*)\b/);
+      const m = line.match(ROW_HEADING_RE);
       if (m) ids.push(m[1]);
     }
   }
