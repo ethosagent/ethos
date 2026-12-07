@@ -45,7 +45,11 @@ export {
 } from './act/bridge';
 export {
   type BudgetDeps,
+  MARKET_FLOOR,
   MissionBudget,
+  type MissionProgress,
+  missionProgressPoints,
+  progressShares,
   type ReserveInput,
   type ReserveOutcome,
 } from './act/budget';
