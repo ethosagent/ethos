@@ -1,7 +1,8 @@
 /**
  * Mission card contracts: the button payload codec and the platform-neutral card model. One
- * definition for the gateway (which builds cards), `platform-slack` and `platform-telegram` (which
- * render them and parse taps). Zero dependencies (contracts layer). Plan missions, Task 2.6a.
+ * definition for the gateway (which builds cards) and the adapters that render them and parse taps:
+ * `platform-slack`, `platform-telegram` and `platform-discord` as buttons, WhatsApp and email as the
+ * text fallback (no tap). Zero dependencies (contracts layer). Plan missions, Task 2.6a.
  *
  * A button carries `msn:<verb>:<target>[:<option>]` and nothing else. `<target>` is a question,
  * mission or ledger-row id (`TARGET`), never text a model wrote; an answer carries the INDEX of an
@@ -9,7 +10,7 @@
  * payload. An id that cannot be encoded gets no button (never a truncated id).
  *
  * Nothing here checks who tapped: an adapter parses a tap and the host decides (the owner check is
- * `createMissionCardTapPort`, apps/ethos/src/lib/mission-wiring.ts, pinned by
+ * `createMissionTapHandler`, apps/ethos/src/lib/mission-wiring.ts, pinned by
  * apps/ethos/src/__tests__/mission-wiring.test.ts). The three packages' `mission-card.test.ts` pin
  * the same wire strings.
  */

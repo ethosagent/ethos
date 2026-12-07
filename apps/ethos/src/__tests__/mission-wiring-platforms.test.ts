@@ -36,6 +36,9 @@ function setup() {
     recordRefusedTap: vi.fn<MissionTapDeps['missions']['recordRefusedTap']>(async () => undefined),
     undoAction: vi.fn<MissionTapDeps['missions']['undoAction']>(async () => ({ ok: true })),
     transition: vi.fn<MissionTapDeps['missions']['transition']>(async () => ({}) as never),
+    open: vi.fn<MissionTapDeps['missions']['open']>(
+      async () => ({ view: { getMission: () => ({ state: 'active' }) } }) as never,
+    ),
   };
   const handle = createMissionTapHandler({
     missions,

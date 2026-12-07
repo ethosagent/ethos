@@ -375,3 +375,36 @@ describe('S4: the owner overrides a YOLO version sign-off', () => {
     expect(w.h.store.getVersion('m1', 'v1')?.state).toBe('in_progress');
   });
 });
+
+describe('an FYI override onto an approve option follows the same card-fit rule', () => {
+  const ask = async (text: string) => {
+    const w = world('yolo');
+    await w.questions.ask({
+      missionId: 'm1',
+      text,
+      options: [{ label: 'Keep it' }, { label: 'Allow it', approve: true }],
+      recommended: 0,
+    });
+    return { w, fyi: w.questions.recentFyis('m1')[0]?.id ?? '' };
+  };
+
+  it('an FYI undo onto an approve option of over-long text is refused from a chat tap and allowed from web', async () => {
+    const { w, fyi } = await ask(`Pick a store. ${'details '.repeat(80)}`);
+    expect(await w.questions.decide({ questionId: fyi, option: 1, actor: CHAT_OWNER })).toEqual({
+      ok: false,
+      code: 'web_only',
+    });
+    expect(w.questions.recentFyis('m1')[0]?.overridden).toBe(false);
+    expect(await w.questions.decide({ questionId: fyi, option: 1, actor: OWNER })).toMatchObject({
+      ok: true,
+      kind: 'overridden',
+    });
+  });
+
+  it('a short FYI is still overridden from a chat tap', async () => {
+    const { w, fyi } = await ask('Pick a store');
+    expect(
+      await w.questions.decide({ questionId: fyi, option: 1, actor: CHAT_OWNER }),
+    ).toMatchObject({ ok: true });
+  });
+});

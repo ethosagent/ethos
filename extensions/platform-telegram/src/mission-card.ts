@@ -6,9 +6,13 @@
 // could point at another row (pinned by ./__tests__/mission-card.test.ts). The host's mission
 // wiring (Task 2.6a, apps/ethos/src/lib/mission-wiring.ts `createMissionTapHandler`) owns the owner
 // check; nothing here enforces who may tap. `TelegramAdapter.sendMissionCard` posts the card
-// (`sendMissionCardMessage`, below) and `TelegramAdapter.onMissionAction` receives the tap (routed
+// through `sendMissionCardMessage` (below) and `TelegramAdapter.onMissionAction` receives the tap (routed
 // by `msn:` prefix before the clarify fallback, pinned by ./__tests__/mission-adapter.test.ts).
 // The card goes out as plain text (no parse mode), so nothing a model wrote can become markup.
+//
+// Limitations: a card's buttons are not edited after an answer (a replayed tap is safe: the host
+// answers `already_answered`); a toast (`answerCallbackQuery`) that fails after Telegram's callback
+// expiry is swallowed (./tap-dispatch.ts), so a slow answer can show no toast.
 //
 // The model and the codec are one definition in `@ethosagent/types` (mission-card.ts).
 

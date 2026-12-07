@@ -4,7 +4,7 @@
 // is neutralised per platform.
 
 import { DiscordAdapter, loadDiscordSdk } from '@ethosagent/platform-discord';
-import { missionCardBlocks } from '@ethosagent/platform-slack';
+import { loadSlackSdk, missionCardBlocks, SlackAdapter } from '@ethosagent/platform-slack';
 import { missionCardMessage } from '@ethosagent/platform-telegram';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { questionText } from '../compose-missions-questions';
@@ -12,6 +12,7 @@ import { buildMissionCard, type MissionCardInput } from '../mission-exports';
 
 beforeAll(async () => {
   await loadDiscordSdk();
+  await loadSlackSdk();
 });
 
 const PLATFORMS = ['slack', 'telegram', 'discord', 'whatsapp', 'email'] as const;
@@ -119,9 +120,32 @@ describe('the text fallback is escaped per platform', () => {
     expect(text.split('```')).toHaveLength(3);
   });
 
-  it('slack additionally escapes angle brackets and ampersands', () => {
-    const text = questionText(hostile, 'slack');
-    expect(text).toContain('&lt;@U1&gt; &amp;');
-    expect(text).not.toContain('<@U1>');
+  // The composed text is raw: `toNativeMarkdown` (extensions/platform-slack/src/format.ts), run by
+  // `SlackAdapter.postBlocks` and `send`, escapes `& < >` once, code blocks included.
+  it('slack: the composed text carries no entities of its own', () => {
+    const text = questionText({ ...hostile, text: '<!channel> a && b > out' }, 'slack');
+    expect(text).toContain('<!channel> a && b > out');
+    expect(text).not.toContain('&amp;');
+    expect(text).not.toContain('&lt;');
+  });
+
+  it('slack: <!channel> reaches Slack as &lt;!channel&gt; exactly once, and a && b > out is not double-escaped', async () => {
+    const adapter = new SlackAdapter({
+      botToken: 'xoxb-fake',
+      appToken: 'xapp-fake',
+      signingSecret: 'sig-fake',
+      botKey: 'bot-1',
+    });
+    // A fake client that records `chat.postMessage`: what Slack would be sent.
+    const postMessage = vi.fn(async (_p: unknown) => ({ ok: true, ts: '9.9' }));
+    (adapter as unknown as { client: unknown }).client = { chat: { postMessage } };
+    const fallbackText = questionText({ ...hostile, text: '<!channel> a && b > out' }, 'slack');
+    await adapter.sendMissionCard('C1', buildMissionCard(hostile), { text: fallbackText });
+    const sent = postMessage.mock.calls[0]?.[0] as { text: string };
+    expect(sent.text).toContain('&lt;!channel&gt; a &amp;&amp; b &gt; out');
+    expect(sent.text).not.toContain('&amp;lt;');
+    expect(sent.text).not.toContain('&amp;amp;');
+    expect(sent.text).not.toContain('&amp;gt;');
+    expect(sent.text).not.toContain('<!channel>');
   });
 });

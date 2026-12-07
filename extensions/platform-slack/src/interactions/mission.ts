@@ -4,6 +4,10 @@
 // adapter registers it as `onMissionAction` (./buttons.ts, pinned by ../__tests__/mission-adapter.test.ts)
 // and enforces nothing: a tap with no handler is a no-op.
 //
+// Limitations: a card's buttons are not edited after an answer (a replayed tap is safe: the host
+// answers `already_answered`); with several Slack workspaces the host compares the tapper to ONE
+// `channel_filter.slack.ownerUserId` per platform, the same rule the initiative buttons use.
+//
 // The payload codec is one definition in `@ethosagent/types` (mission-card.ts), re-exported here.
 
 import {

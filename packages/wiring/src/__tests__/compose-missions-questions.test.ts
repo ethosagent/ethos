@@ -75,10 +75,9 @@ describe('question delivery', () => {
 
 describe('markup in the text is neutralised', () => {
   const hostile = { ...question, text: 'run <@U1> & <https://evil|click> ```x``` [a](http://b)' };
-  it('slack: escaped and fenced, a fence inside is defused', () => {
+  it('slack: fenced, a fence inside is defused; the adapter escapes & < > once (pinned in mission-card-platforms.test.ts)', () => {
     const text = questionText(hostile, 'slack');
-    expect(text).toContain('&lt;@U1&gt; &amp; &lt;https://evil|click&gt;');
-    expect(text).not.toContain('<@U1>');
+    expect(text).toContain("run <@U1> & <https://evil|click> '''x'''");
     expect(text.split('```')).toHaveLength(3);
   });
   it('telegram: fenced so no link or spoiler renders', () => {

@@ -5,7 +5,7 @@
 // re-exported here so the gateway's own surface is unchanged.
 //
 // Nothing here checks who tapped: an adapter parses a tap and the host decides
-// (`MissionCardTapPort`, below). The owner check is `createMissionCardTapPort`
+// (`MissionCardTapPort`, below). The owner check is `createMissionTapHandler`
 // (apps/ethos/src/lib/mission-wiring.ts), pinned by apps/ethos/src/__tests__/mission-wiring.test.ts.
 
 import type {
@@ -200,7 +200,11 @@ export interface MissionCardTap {
 
 export type MissionCardTapResult = { ok: true; note?: string } | { ok: false; reason: string };
 
-/** What the host implements (2.6a). Defined here only; no implementation exists yet. */
+/**
+ * A port shape no host implements: taps reach the host as `MissionActionEvent`s through each
+ * adapter's `onMissionAction`, handled by `createMissionTapHandler`
+ * (apps/ethos/src/lib/mission-wiring.ts). Kept for the gateway's exported surface.
+ */
 export interface MissionCardTapPort {
   onTap(tap: MissionCardTap): Promise<MissionCardTapResult>;
 }

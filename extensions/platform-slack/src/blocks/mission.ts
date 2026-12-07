@@ -5,7 +5,7 @@
 // which owns the owner check; nothing here enforces who may tap.
 //
 // Limits this builder holds, each pinned by ../__tests__/mission-card.test.ts: header text 150
-// chars, section text 3000 chars (cut AFTER escaping, never inside an entity), button text 75
+// chars, section text `SECTION_MAX` 2900 chars, under Slack's 3000 (cut AFTER escaping, never inside an entity), button text 75
 // chars, at most 25 buttons in an actions block, 50 blocks per message. Model-written text goes
 // through `escapeMrkdwn` so it cannot inject a mention or link.
 

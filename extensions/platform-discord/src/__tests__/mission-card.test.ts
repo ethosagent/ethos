@@ -56,13 +56,38 @@ describe('missionCardMessage', () => {
     expect(ids).toEqual(['msn:answer:Q-0001:1', 'msn:skip:Q-0001']);
   });
 
-  it('escapes model-written markdown, stays inside 2000 chars and 5 rows of 5', () => {
+  it('a masked link in question text renders as plain text', () => {
+    const { content } = missionCardMessage(
+      card({ body: ['Click [here](https://evil.example) now'] }),
+    );
+    expect(content.startsWith('```\n')).toBe(true);
+    expect(content.endsWith('\n```')).toBe(true);
+    expect(content).toContain('[here](https://evil.example)');
+    // Everything model-written sits between the one pair of fences.
+    expect(content.split('```')).toHaveLength(3);
+  });
+
+  it('a heading, a quote and a list in the text stay inside the code block', () => {
+    const { content } = missionCardMessage(
+      card({ body: ['# Big heading', '> quoted', '- item', '[x](http://y)'] }),
+    );
+    expect(content.split('```')).toHaveLength(3);
+    const inside = content.split('```')[1] ?? '';
+    for (const line of ['# Big heading', '> quoted', '- item']) expect(inside).toContain(line);
+  });
+
+  it('a triple backtick in the text cannot close the block', () => {
+    const { content } = missionCardMessage(card({ body: ['x ```\n[a](http://b) @everyone ```'] }));
+    expect(content.split('```')).toHaveLength(3);
+  });
+
+  it('stays inside 2000 chars with the block closed, and 5 rows of 5', () => {
     const { content, components } = missionCardMessage(
       card({ body: ['**bold** and `code` ', 'x'.repeat(5000)] }),
     );
-    expect(content).toContain('\\*\\*bold\\*\\*');
-    expect(content).not.toContain('**bold**');
     expect(content.length).toBeLessThanOrEqual(2000);
+    expect(content.endsWith('\n```')).toBe(true);
+    expect(content.split('```')).toHaveLength(3);
     expect(components.length).toBeLessThanOrEqual(5);
     for (const r of components) expect(r.components.length).toBeLessThanOrEqual(5);
   });

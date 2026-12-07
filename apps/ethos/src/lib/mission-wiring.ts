@@ -14,8 +14,8 @@ import {
 import { missionsForTaps } from './mission-tick';
 
 // The app layer's half of the mission cards (plan missions, Task 2.6a). The adapters
-// (`platform-slack`, `platform-telegram`) parse a tap with `parseMissionAction` (the one codec in
-// `@ethosagent/types`) and hand it here; this module owns WHO may tap and WHAT it does:
+// (`platform-slack`, `platform-telegram`, `platform-discord`) parse a tap with
+// `parseMissionAction` (the one codec in `@ethosagent/types`) and hand it here; this module owns WHO may tap and WHAT it does:
 //
 //  - Who: only `channel_filter.<platform>.ownerUserId`, the same rule the initiative buttons and the
 //    outbox use. Anyone else gets a short refusal, and answer and skip taps leave an audit row
@@ -25,8 +25,11 @@ import { missionsForTaps } from './mission-tick';
 //    CLI also call), pause is `MissionsRuntime.transition`, undo is `MissionsRuntime.undoAction`,
 //    all as the actor `owner:<platform>:<userId>`.
 //
-// Slack, Telegram and Discord expose `onMissionAction` and `sendMissionCard` (Task 2.6b), so
-// `wireMissionAdapters` registers on them and a question reaches those chats as a button card.
+// Slack, Telegram and Discord (buttons) expose `onMissionAction` and `sendMissionCard` (Task 2.6b),
+// so `wireMissionAdapters` registers on them and a question reaches those chats as a button card.
+// Limitations: stale card buttons are not edited after an answer (a replay is safe: the question
+// answers `already_answered`); with several Slack workspaces one `ownerUserId` per platform
+// applies, as for the initiative buttons.
 // WhatsApp and email have no button surface: `Gateway` sends them `questionText`, which names
 // `ethos missions answer` and the web page. Pinned by mission-wiring-platforms.test.ts (every
 // adapter's tap goes through this one handler) and the adapters' own mission tests.
@@ -41,7 +44,7 @@ export interface MissionTap {
 export interface MissionTapDeps {
   missions: Pick<
     MissionsRuntime,
-    'answerQuestion' | 'recordRefusedTap' | 'undoAction' | 'transition'
+    'answerQuestion' | 'recordRefusedTap' | 'undoAction' | 'transition' | 'open'
   >;
   /** `channel_filter.<platform>.ownerUserId`. */
   ownerTarget(platform: string): string | undefined;
@@ -102,6 +105,12 @@ async function apply(deps: MissionTapDeps, actor: MissionActor, tap: MissionTap)
       return tap.say(r.kind === 'skipped' ? 'Skipped.' : `Got it: ${r.label ?? 'answered'}.`);
     }
     case 'pause': {
+      // A second tap, or a tap after the mission ended, is not a failure: say what state it is in.
+      // The transition below still throws on a move the machine refuses (caught by the caller).
+      const state = (await deps.missions.open()).view.getMission(action.target)?.state;
+      if (state === 'paused') return tap.say('Already paused.');
+      if (state === 'ended') return tap.say('That mission has ended.');
+      if (state === 'stopped') return tap.say('That mission has stopped.');
       const moved = await deps.missions.transition(
         action.target,
         { state: 'paused', pausedReason: { code: 'owner_paused', message: 'paused from a card' } },
@@ -215,6 +224,7 @@ export function lazyMissionsForTaps(
       await (await get())?.recordRefusedTap(i);
     },
     undoAction: async (id, actor) => (await need()).undoAction(id, actor),
+    open: async () => (await need()).open(),
     transition: async (id, change, actor, extra) =>
       (await need()).transition(id, change, actor, extra),
   };

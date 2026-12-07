@@ -272,8 +272,9 @@ export class MissionDecisionService {
     const picked = wanted !== undefined && Number.isInteger(wanted) ? wanted : Math.max(first, 0);
     const recommended = picked >= 0 && picked < options.length ? picked : 0;
     const text = clipText(input.text, STORED_TEXT_MAX);
-    const webOnly =
-      !yolo && options.some((o) => o.approve === true) && flat(text).length > CARD_TEXT_FIT;
+    // Stored under YOLO too: an FYI's override onto an approve option is the owner approving, so
+    // the same card-fit rule applies (`decide`, the FYI branch).
+    const webOnly = options.some((o) => o.approve === true) && flat(text).length > CARD_TEXT_FIT;
     const itemTitle =
       input.itemId === undefined
         ? undefined
@@ -301,6 +302,7 @@ export class MissionDecisionService {
         payload: {
           ...base,
           code: 'decided_for_you',
+          ...(webOnly ? { web_only: true } : {}),
           decided: { index: recommended, label: chosen.label },
           ...(input.undoActionId !== undefined ? { undo_action_id: input.undoActionId } : {}),
         },
@@ -475,6 +477,9 @@ export class MissionDecisionService {
     const chosen = q.options[index];
     if (chosen === undefined) return { ok: false, code: 'bad_option' };
     if (q.decided?.index === index) return { ok: false, code: 'same_as_default' };
+    if (chosen.approve === true && q.webOnly === true && !FULL_TEXT_ACTORS.includes(input.actor)) {
+      return { ok: false, code: 'web_only' };
+    }
     if (q.undoActionId !== undefined) {
       if (this.#deps.undo === undefined) return { ok: false, code: 'undo_unavailable' };
       const undone = await this.#deps.undo(q.undoActionId, input.actor);

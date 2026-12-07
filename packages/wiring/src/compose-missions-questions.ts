@@ -45,9 +45,10 @@ const FENCED = new Set(['slack', 'telegram', 'discord', 'whatsapp', 'email']);
 /**
  * Text a model or the charter wrote (a command, a title, an option label) must not become markup
  * in the chat it is sent to: a Slack mention or link, a Telegram link or spoiler. It goes in a
- * code block, with `&`, `<` and `>` escaped for Slack (the approach of
- * `extensions/platform-slack/src/blocks/mission.ts`, `escapeMrkdwn`) and a fence inside it
- * defused. Telegram's own send escapes HTML and keeps code spans out of the markdown pass
+ * code block with a fence inside it defused. Slack's `&`, `<` and `>` are NOT escaped here:
+ * every Slack send path (`SlackAdapter.send`, and `postBlocks` for the alt text) runs the text
+ * through `toNativeMarkdown` (extensions/platform-slack/src/format.ts), which escapes them once,
+ * code blocks included; a second escape here would show as `&amp;lt;`. Telegram's own send escapes HTML and keeps code spans out of the markdown pass
  * (`extensions/platform-telegram/src/format.ts`, `markdownToTelegramHtml`). Discord, WhatsApp
  * (monospace, no `*bold*` or `_italic_` inside it) and email (`toNativeMarkdown` renders a fence as
  * a `<pre>` with its body HTML-escaped, extensions/platform-email/src/format.ts) get the same fence.
@@ -56,12 +57,8 @@ const FENCED = new Set(['slack', 'telegram', 'discord', 'whatsapp', 'email']);
  */
 function fenced(platform: string | undefined, text: string): string {
   if (platform === undefined || !FENCED.has(platform)) return text;
-  const body =
-    platform === 'slack'
-      ? text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      : text;
   const fence = '`'.repeat(3);
-  return `${fence}\n${body.replaceAll(fence, "'''")}\n${fence}`;
+  return `${fence}\n${text.replaceAll(fence, "'''")}\n${fence}`;
 }
 
 /** What a text-only channel is sent. No tap works on it, so it names where to answer (the CLI and the web page). */

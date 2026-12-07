@@ -3,8 +3,14 @@
 // router. The adapter enforces nothing about WHO taps: the host's mission wiring owns the owner
 // check (apps/ethos/src/lib/mission-wiring.ts `createMissionTapHandler`, pinned by
 // apps/ethos/src/__tests__/mission-wiring.test.ts). Model-written text is escaped with
-// `escapeMarkdown` and the message carries `allowedMentions: { parse: [] }`, so it cannot format or
-// ping. Pinned by ./__tests__/mission-card.test.ts. Kept out of `index.ts` (size gate).
+// `missionCardMessage` puts all model-written text (headline, question, options text, footer) in
+// one code block, with a triple backtick inside it defused, so Discord renders no masked link,
+// heading, quote or list from it; the message carries `allowedMentions: { parse: [] }`, so it
+// cannot ping either. Option labels sit on the buttons, which Discord shows as plain text. Pinned by
+// ./__tests__/mission-card.test.ts. Kept out of `index.ts` (size gate).
+//
+// Limitations: a card's buttons are not edited after an answer (a replayed tap is safe, the host
+// answers `already_answered`); Discord's content cap cuts a very long body, the web page shows it all.
 
 import {
   type DeliveryResult,
@@ -14,13 +20,7 @@ import {
   parseMissionAction,
 } from '@ethosagent/types';
 import type { Interaction } from 'discord.js';
-import {
-  actionRow,
-  button,
-  type DiscordActionRow,
-  escapeMarkdown,
-  truncate,
-} from './blocks/shared';
+import { actionRow, button, type DiscordActionRow, truncate } from './blocks/shared';
 import { isPermanentDiscordError } from './errors';
 import { toActionRowBuilder } from './events/interactions';
 
@@ -54,9 +54,11 @@ export interface MissionCardMessage {
   components: DiscordActionRow[];
 }
 
+const FENCE = '`'.repeat(3);
+
 export function missionCardMessage(card: MissionCardView): MissionCardMessage {
-  const lines = [`**${escapeMarkdown(card.headline)}**`, ...card.body.map(escapeMarkdown)];
-  if (card.footer) lines.push(escapeMarkdown(card.footer));
+  const lines = [card.headline, ...card.body];
+  if (card.footer) lines.push(card.footer);
   const buttons = card.buttons.map((b) =>
     button(truncate(b.label, LABEL_MAX), b.actionId, b.style === 'primary' ? 1 : 2),
   );
@@ -64,7 +66,13 @@ export function missionCardMessage(card: MissionCardView): MissionCardMessage {
   for (let i = 0; i < buttons.length && components.length < ROWS_MAX; i += ROW_MAX) {
     components.push(actionRow(...buttons.slice(i, i + ROW_MAX)));
   }
-  return { content: truncate(lines.join('\n'), CONTENT_MAX), components };
+  // One code block: Discord renders no link, heading, quote, list or mention inside it. The text is
+  // cut before the fences go on, so the block is always closed.
+  const body = truncate(
+    lines.join('\n').replaceAll(FENCE, "'''"),
+    CONTENT_MAX - 2 * FENCE.length - 2,
+  );
+  return { content: `${FENCE}\n${body}\n${FENCE}`, components };
 }
 
 interface Sendable {

@@ -21,12 +21,22 @@ function setup(owner: string | undefined = 'U-owner') {
     recordRefusedTap: vi.fn<MissionTapDeps['missions']['recordRefusedTap']>(async () => undefined),
     undoAction: vi.fn<MissionTapDeps['missions']['undoAction']>(async () => ({ ok: true })),
     transition: vi.fn<MissionTapDeps['missions']['transition']>(async () => ({}) as never),
+    open: vi.fn<MissionTapDeps['missions']['open']>(async () => viewOf('active')),
   };
   const handle = createMissionTapHandler({ missions, ownerTarget: () => owner });
   const said: string[] = [];
   const tap = (action: MissionCardAction, userId: string | undefined) =>
     handle('slack', { action, userId, say: async (t) => void said.push(t) });
   return { missions, tap, said };
+}
+
+/** A read view that knows one mission in `state` (undefined: no such mission). */
+function viewOf(
+  state: string | undefined,
+): Awaited<ReturnType<MissionTapDeps['missions']['open']>> {
+  return {
+    view: { getMission: () => (state === undefined ? null : { state }) },
+  } as never;
 }
 
 describe('non-owner tap refused', () => {
@@ -108,6 +118,29 @@ describe('owner taps', () => {
       'owner:slack:U-owner',
     );
     expect(s.said).toEqual(['Paused.']);
+  });
+
+  it('a second pause tap on a paused mission says so, without a transition', async () => {
+    const s = setup();
+    s.missions.open.mockResolvedValue(viewOf('paused'));
+    await s.tap({ verb: 'pause', target: 'm1' }, 'U-owner');
+    expect(s.missions.transition).not.toHaveBeenCalled();
+    expect(s.said).toEqual(['Already paused.']);
+  });
+
+  it('a pause tap on an ended mission says it has ended', async () => {
+    const s = setup();
+    s.missions.open.mockResolvedValue(viewOf('ended'));
+    await s.tap({ verb: 'pause', target: 'm1' }, 'U-owner');
+    expect(s.missions.transition).not.toHaveBeenCalled();
+    expect(s.said).toEqual(['That mission has ended.']);
+  });
+
+  it('a transition that still throws keeps the generic failure', async () => {
+    const s = setup();
+    s.missions.transition.mockRejectedValueOnce(new Error('illegal_transition'));
+    await s.tap({ verb: 'pause', target: 'm1' }, 'U-owner');
+    expect(s.said).toEqual(['That did not work. Open the mission in Ethos to finish it.']);
   });
 
   it('undo on a bare ledger row reverts it as the owner', async () => {
