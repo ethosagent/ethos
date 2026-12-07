@@ -5,7 +5,7 @@
 import { MissionBudget, WakeQueue } from '@ethosagent/mission-runner';
 import { SQLiteMissionStore } from '@ethosagent/mission-store';
 import type { Constitution, MissionCharter } from '@ethosagent/types';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ledgerSetup,
   T0,
@@ -21,6 +21,8 @@ import { createWakeSettler } from '../compose-missions-wake';
 import {
   createWakeDrain,
   MAX_CONCURRENT_WAKE_TURNS,
+  STALLED_CEILING_FACTOR,
+  WAKE_STALL_MS,
   type WakeTurnEvent,
   type WakeTurnInput,
 } from '../compose-missions-wake-drain';
@@ -48,6 +50,7 @@ function rig(
     caps?: { dayUsd: number; globalDayUsd: number };
     maxConcurrent?: number;
     timeoutMs?: number;
+    abortGraceMs?: number;
     maxPending?: number;
     market?: boolean;
     script?: (m: string, input: WakeTurnInput) => AsyncIterable<WakeTurnEvent>;
@@ -130,6 +133,7 @@ function rig(
     now: () => s.clock.t,
     ...(opts.maxConcurrent !== undefined ? { maxConcurrent: opts.maxConcurrent } : {}),
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    ...(opts.abortGraceMs !== undefined ? { abortGraceMs: opts.abortGraceMs } : {}),
     signal: new AbortController().signal,
     warn: (m) => warnings.push(m),
   });
@@ -172,8 +176,22 @@ function rig(
   };
 }
 
-describe('ten missions: a week inside every cap', () => {
-  it('never exceeds maxConcurrent turns, the per-mission day cap, maxUsdPerDay or max_pending', async () => {
+describe('ten missions: inside every cap', () => {
+  // One day (288 ticks) runs in the default suite; the 7 day run needs `ETHOS_SLOW=1`.
+  const SLOW = process.env.ETHOS_SLOW === '1';
+  const cases: Array<[string, number, boolean]> = [
+    ['one day', 1, true],
+    ['a week (ETHOS_SLOW=1)', 7, SLOW],
+  ];
+  for (const [label, days, enabled] of cases) {
+    it.skipIf(!enabled)(
+      `${label}: never exceeds maxConcurrent turns, the per-mission day cap, maxUsdPerDay or max_pending`,
+      () => weekRun(days),
+      120_000,
+    );
+  }
+
+  async function weekRun(days: number) {
     const DAY_CAP = 6;
     const GLOBAL_CAP = 20;
     const MAX_PENDING = 3;
@@ -181,7 +199,7 @@ describe('ten missions: a week inside every cap', () => {
       caps: { dayUsd: DAY_CAP, globalDayUsd: GLOBAL_CAP },
       maxPending: MAX_PENDING,
     });
-    const ticks = (7 * DAY_MS) / TICK;
+    const ticks = (days * DAY_MS) / TICK;
     let seen = 0;
     let refused = 0;
     for (let i = 0; i < ticks; i++) {
@@ -222,7 +240,7 @@ describe('ten missions: a week inside every cap', () => {
         seen += 1;
       }
     }
-    expect(seen).toBe(7);
+    expect(seen).toBe(days);
     expect(r.turns.length).toBeGreaterThan(0);
     // The caps bit: some schedules were refused for budget, and every mission was still served.
     const refusedWakes = r.missions
@@ -231,7 +249,7 @@ describe('ten missions: a week inside every cap', () => {
     expect(refused + refusedWakes).toBeGreaterThan(0);
     expect(r.wakersOf().size).toBe(10);
     expect(r.store.listMissions({ state: 'active' })).toHaveLength(10);
-  }, 120_000);
+  }
 });
 
 describe('a stuck mission does not delay the others', () => {
@@ -277,16 +295,49 @@ describe('a stuck mission does not delay the others', () => {
     expect(r.wakersOf().has('m2')).toBe(true);
   });
 
-  it('frees the slot when the 10 minute timeout fires even if the turn ignores the abort', async () => {
-    const r = rig({ script: hanging(['m1', 'm2']), timeoutMs: 30, maxConcurrent: 1 });
+  it('settles the hold when the 10 minute timeout fires even if the turn ignores the abort', async () => {
+    const r = rig({
+      script: hanging(['m1', 'm2']),
+      timeoutMs: 1,
+      abortGraceMs: 1,
+      maxConcurrent: 1,
+    });
     await r.event('m1', 'a');
     await r.event('m3', 'b');
     await r.tickNoWait(0);
-    await new Promise((res) => setTimeout(res, 120)); // the real 30 ms timeout has fired
-    await r.tickNoWait(1000);
-    expect(r.wakersOf().has('m3')).toBe(true);
     // Settled at no less than the hold: the money may be gone (`compose-missions-wake-drain.ts` runOne).
-    expect(r.store.listReservations('m1').filter((x) => x.state === 'spent')).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(r.store.listReservations('m1').filter((x) => x.state === 'spent')).toHaveLength(1),
+    );
+    // The abandoned turn still ignores the abort and counts against the cap until it ends or stalls:
+    // m3 runs once it has stalled (`WAKE_STALL_MS`), not before.
+    await r.tickNoWait(1000);
+    expect(r.wakersOf().has('m3')).toBe(false);
+    await r.tickNoWait(WAKE_STALL_MS);
+    expect(r.wakersOf().has('m3')).toBe(true);
+  });
+
+  it('does not claim a mission again while its timed-out turn is still alive', async () => {
+    const r = rig({ script: hanging(['m1']), timeoutMs: 1, abortGraceMs: 1 });
+    await r.event('m1', 'a');
+    await r.tickNoWait(0);
+    // Timed out, grace over, hold settled: the turn itself still lives.
+    await vi.waitFor(() =>
+      expect(r.store.listReservations('m1').filter((x) => x.state === 'spent')).toHaveLength(1),
+    );
+    await r.event('m1', 'b');
+    await r.tickNoWait(WAKE_STALL_MS + 1000); // stalled: not counted against the cap, still alive
+    await r.tickNoWait(TICK);
+    expect(r.turns.filter((t) => t.sessionKey.startsWith('mission:m1:'))).toHaveLength(1);
+    expect(r.peak()).toBeLessThanOrEqual(MAX_CONCURRENT_WAKE_TURNS * STALLED_CEILING_FACTOR);
+  });
+
+  it('never has more than 4 turns in flight with six hanging missions, and reaches 4', async () => {
+    const r = rig({ n: 6, script: hanging(['m1', 'm2', 'm3', 'm4', 'm5', 'm6']) });
+    for (const id of r.missions) await r.event(id, 'go');
+    for (let i = 0; i < 8; i++) await r.tickNoWait(i === 0 ? 0 : TICK);
+    expect(r.peak()).toBe(MAX_CONCURRENT_WAKE_TURNS * STALLED_CEILING_FACTOR);
+    expect(r.turns).toHaveLength(MAX_CONCURRENT_WAKE_TURNS * STALLED_CEILING_FACTOR);
   });
 });
 

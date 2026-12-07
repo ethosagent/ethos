@@ -32,7 +32,7 @@ import type { MissionAudit } from '../tell/audit';
  * - Budget market (D18): `MissionBudget.shares` splits `missions.maxUsdPerDay` across the active missions
  *   toward progress per dollar with a floor each (`progressShares`); with `deps.market`, `reserve`
  *   caps a mission's day at its share (never above its grant; a mission the provider does not list gets
- *   the `MARKET_FLOOR` share). Shares are computed outside the transaction (fair-share drift only; the
+ *   the floor share for n+1 missions, `min(MARKET_FLOOR, 1 / (2 (n + 1)))`). Shares are computed outside the transaction (fair-share drift only; the
  *   global cap stays atomic, see the first bullet). `reserve` never releases a hold; only `releaseDead`
  *   frees one, and only a PROVEN unused one (see its doc). Pinned by `__tests__/budget-market.test.ts`.
  *   Limitation: progress counts are model-declared lifetime totals (no rolling window yet).
@@ -52,7 +52,7 @@ export interface BudgetDeps {
   /**
    * The budget market. Absent: no market cap. Present: `progress()` lists the ACTIVE missions and
    * `reserve` lowers `caps.dayUsd` to `share x caps.globalDayUsd` (`globalDayUsd` is
-   * `missions.maxUsdPerDay`); a reserving mission missing from the list gets `MARKET_FLOOR` as its share.
+   * `missions.maxUsdPerDay`); a reserving mission missing from the list gets the floor share for n+1 missions.
    * The share only lowers the grant's day cap, never raises it; the store enforces it as `day_cap` in the
    * same transaction.
    */
@@ -199,8 +199,11 @@ export class MissionBudget {
       // Fails closed: a mission the provider does not list gets the floor share, not its full grant.
       // Shares are read outside the store transaction: a stale list drifts fair share only; the
       // global cap stays atomic in `reserveBudgetRow` (BEGIN IMMEDIATE, `reservations.test.ts`).
+      // An absent mission gets the floor it would have as the n+1th (`budget-market.test.ts`, "a
+      // mission absent from a crowded list ..."), so the listed shares plus its own stay within 1.
+      const listed = progressShares(await this.#deps.market.progress());
       const share =
-        progressShares(await this.#deps.market.progress()).get(input.missionId) ?? MARKET_FLOOR;
+        listed.get(input.missionId) ?? Math.min(MARKET_FLOOR, 1 / (2 * (listed.size + 1)));
       caps = { ...caps, dayUsd: Math.min(caps.dayUsd, share * caps.globalDayUsd) };
     }
     const now = this.#deps.now ?? Date.now;

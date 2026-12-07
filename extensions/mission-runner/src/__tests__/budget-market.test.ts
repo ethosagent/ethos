@@ -203,6 +203,19 @@ describe('MissionBudget.shares and the market cap', () => {
     expect(await b.reserve(reserve(5, 'm1'))).toMatchObject({ ok: true });
   });
 
+  it('a mission absent from a crowded list gets the floor it would have as the n+1th, so shares still sum to at most 1', async () => {
+    const mkBudget = marketSetup();
+    const listed = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((id) => prog(id));
+    const b = mkBudget(async () => ({ dayUsd: 100, globalDayUsd: 100 }), {
+      progress: async () => listed,
+    });
+    // n+1 = 7: floor = min(0.1, 1 / 14).
+    const out = await b.reserve(reserve(60, 'm1'));
+    expect(out).toMatchObject({ ok: false, code: 'day_cap' });
+    if (out.ok) return;
+    expect(out.capUsd).toBeCloseTo(100 / 14, 6);
+  });
+
   it('huge counts in progress() make reserve refuse or cap, never throw invalid_caps', async () => {
     const mkBudget = marketSetup();
     const b = mkBudget(async () => ({ dayUsd: 100, globalDayUsd: 100 }), {

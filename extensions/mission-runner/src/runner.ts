@@ -105,7 +105,7 @@ export interface MissionRunnerDeps {
 }
 
 /** One mission's tick work is given up on after this long; the other missions' ticks go on. */
-export const MISSION_TICK_TIMEOUT_MS = 5 * 60 * 1000;
+export const MISSION_TICK_TIMEOUT_MS = 60 * 1000;
 
 export type TickOutcome =
   | 'paused_disabled'
@@ -227,8 +227,8 @@ export class MissionRunner {
     if (enabled) this.#resumeDisabled(constitution.missions?.maxConcurrent);
     for (const mission of store.listMissions({ state: 'active' })) {
       try {
-        const settled = await this.#bounded(mission.id, () =>
-          this.#tickMission(mission, enabled, constitution),
+        const settled = await this.#bounded(mission.id, (signal) =>
+          this.#tickMission(mission, enabled, constitution, signal),
         );
         if (settled !== null) {
           const outcome = this.#trackStale(mission.id, settled.outcome);
@@ -271,14 +271,21 @@ export class MissionRunner {
   /**
    * One mission's tick work, given up on after `tickTimeoutMs` so a hang (a port that never answers)
    * cannot hold up the other nine missions: the timeout throws `tick_timeout`, which the tick loop
-   * reports and counts as outcome `error`. The abandoned work cannot be cancelled; the mission is
-   * skipped (`tick_running`) until it settles, so two runs never overlap on one mission.
-   * Limitation: the hung work may still write when it wakes; the store writes it makes are the
-   * idempotent ones the bridge and the ledger already tolerate on a retried tick.
+   * reports and counts as outcome `error`. The abandoned work cannot be cancelled, but its `signal`
+   * aborts and `#tickMission` checks it before each write phase, so a hung tick that wakes up later
+   * writes nothing more (`many-missions.test.ts`, "writes nothing once the tick timed out ..."). The
+   * mission is skipped (`tick_running`) until the work settles, so two runs never overlap on one
+   * mission in this process.
+   * Limitation: `#hung` is per process, so an abandoned tick can overlap a tick in another process;
+   * a write already in flight when the signal aborts still lands.
    */
-  async #bounded(id: string, work: () => Promise<Settled | null>): Promise<Settled | null> {
+  async #bounded(
+    id: string,
+    work: (signal: AbortSignal) => Promise<Settled | null>,
+  ): Promise<Settled | null> {
     if (this.#hung.has(id)) return { outcome: 'error', code: 'tick_running' };
-    const run = work();
+    const abort = new AbortController();
+    const run = work(abort.signal);
     const ms = this.#deps.tickTimeoutMs ?? MISSION_TICK_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {
@@ -291,6 +298,7 @@ export class MissionRunner {
     } finally {
       clearTimeout(timer);
     }
+    abort.abort();
     this.#hung.add(id);
     run.then(
       () => this.#hung.delete(id),
@@ -388,11 +396,12 @@ export class MissionRunner {
     mission: Mission,
     enabled: boolean,
     constitution: Constitution,
+    signal: AbortSignal,
   ): Promise<Settled | null> {
     const { store } = this.#deps;
     if (!enabled) {
       // The tick's list is a snapshot; the row may have moved (an owner pause) since.
-      if (store.getMission(mission.id)?.state !== 'active') return null;
+      if (signal.aborted || store.getMission(mission.id)?.state !== 'active') return null;
       this.#deps.machine.transition(
         mission.id,
         {
@@ -404,6 +413,8 @@ export class MissionRunner {
       return { outcome: 'paused_disabled' };
     }
     const checked = await this.#deps.charters.revalidate(mission.id, constitution);
+    // Past `tickTimeoutMs` the tick was given up on: no write phase below runs (`#bounded`).
+    if (signal.aborted) return null;
     if (!checked.ok) {
       if (checked.code === 'mission_not_found') return { outcome: 'error', code: checked.code };
       return { outcome: checked.code === 'stale' ? 'stale' : 'paused_charter' };
@@ -414,6 +425,7 @@ export class MissionRunner {
     if (current.charterSha256 !== checked.charterSha256) return { outcome: 'stale' };
     if (this.#endIfPast(current, checked.charter)) return { outcome: 'ended' };
     const refusal = await this.#actingRefusal(current, checked.charter);
+    if (signal.aborted) return null;
     if (refusal !== null) {
       // Same pattern as `allowYolo` turned off: pause as the system, with the reason on the row and
       // in the `state_changed` event; the paused mission owes the owner a report (`#planFinal`).
@@ -426,6 +438,7 @@ export class MissionRunner {
       return { outcome: 'paused_charter', code: refusal.code };
     }
     await this.#think(current);
+    if (signal.aborted) return null;
     let outcome: TickOutcome = 'idle';
     if (current.level === 0) {
       this.#shadow.run(current, checked.charter);
@@ -438,7 +451,10 @@ export class MissionRunner {
         } catch (err) {
           this.#report(mission.id, err);
         }
+        // `act.run` takes no signal: check before calling it, and again before the writes after it.
+        if (signal.aborted) return null;
         const ran = await this.#deps.act.run(current, checked.charter);
+        if (signal.aborted) return null;
         this.#deps.versions?.markStarted(current, ran);
         outcome = 'acted';
       } catch (err) {
@@ -447,6 +463,7 @@ export class MissionRunner {
         outcome = 'error';
       }
     }
+    if (signal.aborted) return null;
     await this.#tell(current, checked.charter);
     return { outcome };
   }

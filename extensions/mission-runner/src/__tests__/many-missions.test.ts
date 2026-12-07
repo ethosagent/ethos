@@ -53,13 +53,25 @@ function ten() {
 }
 
 describe('missions.maxConcurrent across ten missions', () => {
-  it('never lets more than the ceiling be active through a week of activations, pauses and resumes', () => {
+  // One day (288 steps) in the default suite; the 7 day run needs `ETHOS_SLOW=1`.
+  const cases: Array<[string, number, boolean]> = [
+    ['a day', 1, true],
+    ['a week (ETHOS_SLOW=1)', 7, process.env.ETHOS_SLOW === '1'],
+  ];
+  for (const [label, days, enabled] of cases) {
+    it.skipIf(!enabled)(
+      `never lets more than the ceiling be active through ${label} of activations, pauses and resumes`,
+      () => ceilingRun(days),
+    );
+  }
+
+  function ceilingRun(days: number) {
     const CEILING = 4;
     const t = ten();
     let refused = 0;
     let peak = 0;
-    // 7 days, a change every 5 minutes: each step tries to flip one mission (pause if active, else activate).
-    for (let i = 0; i < 7 * 288; i++) {
+    // A change every 5 minutes: each step tries to flip one mission (pause if active, else activate).
+    for (let i = 0; i < days * 288; i++) {
       const id = ids[(i * 7) % ids.length] ?? 'm1';
       const state = t.store.getMission(id)?.state;
       try {
@@ -74,7 +86,7 @@ describe('missions.maxConcurrent across ten missions', () => {
     }
     expect(refused).toBeGreaterThan(0); // the ceiling bit
     expect(peak).toBe(CEILING); // and it was reached, not just never approached
-  });
+  }
 });
 
 describe('a mission whose tick work hangs', () => {
@@ -114,6 +126,51 @@ describe('a mission whose tick work hangs', () => {
     expect(out.missions.find((m) => m.id === 'm1')?.outcome).toBe('error');
     expect(errors.find(([id]) => id === 'm1')?.[1]).toMatch(/^tick_timeout/);
     expect(out.missions.filter((m) => m.code === 'mission_not_found')).toHaveLength(9);
+  });
+
+  it('writes nothing once the tick timed out, even when the hung work wakes up', async () => {
+    const t = ten();
+    for (const id of ids) t.activate(id);
+    let wake: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+    const transitions: string[] = [];
+    const machine = {
+      ...t.machine,
+      transition: (...args: Parameters<typeof t.machine.transition>) => {
+        transitions.push(`${args[0]}:${args[1].state}`);
+        return t.machine.transition(...args);
+      },
+    };
+    const runner = new MissionRunner({
+      store: createMissionStoreView(t.store),
+      machine,
+      audit: t.audit,
+      charters: {
+        revalidate: async (id: string) => {
+          if (id !== 'm1') return { ok: false, code: 'mission_not_found', message: id };
+          await gate;
+          // The charter ended long ago: awake, the work would end the mission (a write).
+          return {
+            ok: true,
+            charter: { stop: { ends_on: '2000-01-01' } },
+            charterSha256: SHA,
+          } as never;
+        },
+      },
+      constitution: async () => OPEN_CONSTITUTION,
+      goals: { create: async () => ({ id: 'g' }) },
+      estimateUsd: () => 1,
+      onError: () => {},
+      tickTimeoutMs: 1,
+    });
+    await runner.tick(); // m1 hangs on the gate until `tick_timeout` fires; never waits on a sleep
+    wake(); // the abandoned work resumes after `tick_timeout`
+    // It is microtasks and synchronous store calls only, so one macrotask lets it run to its end.
+    await new Promise((r) => setImmediate(r));
+    expect(transitions.filter((x) => x.startsWith('m1:'))).toEqual([]);
+    expect(t.store.getMission('m1')?.state).toBe('active');
   });
 
   it('does not start a second run for a mission whose first is still hung', async () => {

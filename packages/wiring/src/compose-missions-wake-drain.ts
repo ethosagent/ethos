@@ -13,8 +13,12 @@ import type { Mission, MissionStoreNoUpdate } from '@ethosagent/types';
  *   least the reserved amount when the turn failed, was aborted or threw, never a release: "settles a
  *   woken turn's spend ...", "settles a throwing turn ...", "... ends in an error event ...", "counts
  *   a woken turn against the day cap ...".
- * - At most `MAX_CONCURRENT_WAKE_TURNS` woken turns run at once; `claimDue` claims no more than the
- *   free slots: "claims no more wakes while ... are running". `start` returns at once and registers
+ * - At most `MAX_CONCURRENT_WAKE_TURNS` woken turns that are not yet stalled, and at most
+ *   `STALLED_CEILING_FACTOR` times that in total (stalled and abandoned ones included); `claimDue`
+ *   claims no more than the free slots: "claims no more wakes while ... are running" (at the cap of 1
+ *   and at the default of 2 with three missions), "never has more than 4 turns in flight ...".
+ *   Dispose and the turn timeout abort a turn and wait `WAKE_ABORT_GRACE_MS` for its tail: "dispose
+ *   waits for a woken turn whose tail ...". `start` returns at once and registers
  *   each turn with `track` (the runtime's `dispose` waits for it): "start returns at once ...".
  * - Ten missions share those slots fairly (`__tests__/compose-missions-many.test.ts`): a mission has
  *   at most one woken turn running, so a mission with several wakes cannot take both slots: "a mission
@@ -22,8 +26,9 @@ import type { Mission, MissionStoreNoUpdate } from '@ethosagent/types';
  *   last, so one with a steady stream of wakes does not win every tick: "rotates the claim order ...";
  *   a turn still running after `WAKE_STALL_MS` stops counting against the cap (up to
  *   `STALLED_CEILING_FACTOR` times it), so hung turns cannot hold every slot for the 10 minute
- *   timeout: "fires the others within two ticks ..."; and the timeout frees the slot even when the
- *   turn ignores the abort signal: "frees the slot when the 10 minute timeout fires ...".
+ *   timeout: "fires the others within two ticks ..."; and the timeout settles the hold even when the
+ *   turn ignores the abort signal: "settles the hold when the 10 minute timeout fires ...". A
+ *   timed-out turn that ignores the abort keeps its mission's slot until it ends.
  * - Before the turn starts the mission is checked again (a demotion between claim and run): the turn
  *   is skipped, the hold settles at 0 and a `wake_not_run` row says why: "starts no turn for a
  *   mission demoted between claim and run ...".
@@ -57,10 +62,19 @@ export const MAX_CONCURRENT_WAKE_TURNS = 2;
 export const WAKE_TURN_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
+ * After the abort (turn timeout or dispose) the turn's tail gets this long to end, then the turn is
+ * abandoned: its hold is settled at no less than the reserve and any later spend is recorded as
+ * `budget_overspent` (`compose-missions-wake-drain.test.ts`, "records spend above the reserve ...").
+ */
+export const WAKE_ABORT_GRACE_MS = 30 * 1000;
+
+/**
  * A woken turn still running after this long stops counting against `MAX_CONCURRENT_WAKE_TURNS`
  * (about one tick): a hung turn must not hold a slot for the whole `WAKE_TURN_TIMEOUT_MS` while
  * nine other missions wait. Stalled turns still count against the ceiling `STALLED_CEILING_FACTOR`
- * times the cap, so a pile of hung turns cannot grow without bound.
+ * times the cap, so a pile of hung turns cannot grow without bound; a turn leaves `running` only
+ * when it ends, abandoned ones included (`compose-missions-many.test.ts`, "does not claim a mission
+ * again while its timed-out turn is still alive" and "never has more than 4 turns in flight ...").
  */
 export const WAKE_STALL_MS = 5 * 60 * 1000;
 export const STALLED_CEILING_FACTOR = 2;
@@ -100,7 +114,10 @@ export interface WakeTurnPort {
 }
 
 export interface WakeDrainDeps {
-  view(): Pick<MissionStoreNoUpdate, 'listMissions' | 'getMission' | 'listEvents'>;
+  view(): Pick<
+    MissionStoreNoUpdate,
+    'listMissions' | 'getMission' | 'listEvents' | 'getReservation'
+  >;
   queue(): WakeQueue;
   turn: WakeTurnPort;
   /** Books a woken turn's spend against its hold under the mission write lock (`createWakeSettler`). */
@@ -111,6 +128,8 @@ export interface WakeDrainDeps {
   signal: AbortSignal;
   warn(message: string): void;
   timeoutMs?: number;
+  /** How long an aborted turn's tail may run before it is abandoned (default `WAKE_ABORT_GRACE_MS`). */
+  abortGraceMs?: number;
   /** Process-wide cap on woken turns running at once (default `MAX_CONCURRENT_WAKE_TURNS`). */
   maxConcurrent?: number;
   /** Clock for the stall check (default `Date.now`). */
@@ -208,7 +227,8 @@ export function createWakeDrain(d: WakeDrainDeps): {
     const base = { missionId: c.mission.id, reservationId: c.reservationId };
     const why = recheck(c.mission.id);
     if (why !== null) {
-      // Nothing ran, nothing was spent: close the hold at 0 and say why on the timeline.
+      // Nothing ran, nothing was spent: free the slot, close the hold at 0 and say why on the timeline.
+      running.delete(c.mission.id);
       await settle({
         ...base,
         spentUsd: 0,
@@ -250,16 +270,53 @@ export function createWakeDrain(d: WakeDrainDeps): {
         );
       }
     };
-    // The timeout ends the wait even when the turn ignores `abortSignal`: a hung turn must not hold
-    // its slot (and its hold) past `timeoutMs` (`compose-missions-many.test.ts`). The hung iterator
-    // is abandoned, not closed: closing it would wait on the same hang.
-    const timedOut = new Promise<void>((resolve) => {
+    // The mission's slot is held until the turn itself ends, not until the hold settles: the same
+    // mission is never claimed again while its old turn lives (`compose-missions-many.test.ts`, "does
+    // not claim a mission again while its timed-out turn is still alive").
+    const drained = drainTurn().finally(() => running.delete(c.mission.id));
+    const aborted = new Promise<void>((resolve) => {
       if (abortSignal.aborted) resolve();
       else abortSignal.addEventListener('abort', () => resolve(), { once: true });
     });
-    await Promise.race([drainTurn(), timedOut]);
+    // The turn timeout or the dispose aborts the turn; either way its tail (flush, compaction) gets
+    // `abortGraceMs` to end before it is abandoned, so a shutdown waits for it
+    // (`compose-missions-wake-drain.test.ts`, "dispose waits for a woken turn whose tail ...").
+    // An abandoned iterator is not closed: closing it would wait on the same hang.
+    await Promise.race([drained, aborted]);
+    let abandoned = false;
+    if (abortSignal.aborted) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const grace = new Promise<'grace'>((resolve) => {
+        timer = setTimeout(() => resolve('grace'), d.abortGraceMs ?? WAKE_ABORT_GRACE_MS);
+        timer.unref?.();
+      });
+      abandoned = (await Promise.race([drained.then(() => 'ended' as const), grace])) === 'grace';
+      clearTimeout(timer);
+    }
     // A failed, aborted or throwing turn may have spent anything up to the hold: never release it.
-    await settle({ ...base, spentUsd, atLeastReserved: failed || abortSignal.aborted });
+    const settledUsd = spentUsd;
+    await settle({ ...base, spentUsd: settledUsd, atLeastReserved: failed || abortSignal.aborted });
+    if (!abandoned) return;
+    d.warn(
+      `mission ${c.mission.id}: wake ${c.wakeupId} turn did not end after the abort; abandoned`,
+    );
+    // Late spend: the hold is already `spent`, so the excess goes on the timeline as `budget_overspent`
+    // (`createWakeSettler` appends the note; the settled row itself is not rewritten). Not tracked:
+    // a hang must never hold up `dispose`.
+    const reserved = d.view().getReservation(c.reservationId)?.reservedUsd ?? 0;
+    void drained.then(async () => {
+      const floor = Math.max(settledUsd, reserved);
+      if (spentUsd <= floor + 1e-9) return;
+      await settle({
+        ...base,
+        spentUsd,
+        atLeastReserved: false,
+        note: {
+          code: 'budget_overspent',
+          title: `wake ${c.wakeupId}: spent $${spentUsd} after the turn timed out, above the $${floor} settled`,
+        },
+      });
+    });
   }
 
   return {
@@ -311,8 +368,8 @@ export function createWakeDrain(d: WakeDrainDeps): {
       }
       return () => {
         for (const c of claimed) {
+          // `running` is cleared by `runOne`, when the turn itself ends.
           const turn = runOne(c).finally(() => {
-            running.delete(c.mission.id);
             active.delete(turn);
           });
           active.add(turn);
