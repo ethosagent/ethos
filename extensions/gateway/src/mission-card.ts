@@ -1,84 +1,33 @@
-// Mission cards (plan missions, Task 2.6c): the platform-neutral card model, the typed button
-// payloads, and the ports a channel adapter and the host wire against. Pure data and functions:
-// no runner import, no store, no gateway state.
+// Mission cards (plan missions, Task 2.6c): the card builder, the text fallback and the ports a
+// channel adapter and the host wire against. Pure data and functions: no runner import, no store,
+// no gateway state. The button payload codec and the card model are one definition in
+// `@ethosagent/types` (mission-card.ts), shared with the Slack and Telegram renderers; they are
+// re-exported here so the gateway's own surface is unchanged.
 //
-// A button carries `msn:<verb>:<target>[:<option>]` and nothing else. `<target>` is a question,
-// mission or ledger-row id (`TARGET`), never text a model wrote; an answer carries the INDEX of an
-// option on the stored question, so what a tap decides is read back from the question, not from
-// the payload. An id that cannot be encoded gets no button (never a truncated id).
-//
-// LIMITS, stated plainly. Nothing here checks who tapped: an adapter parses a tap and the host
-// decides (`MissionCardTapPort`, below). That owner check is Task 2.6a's wiring
-// (apps/ethos/src/lib/mission-wiring.ts, pinned there by mission-wiring.test.ts); until it lands a
-// card tap is wired to nothing. The Slack and Telegram renderers cannot import this file (adapters
-// do not depend on the gateway), so each keeps a structural copy of the model and the payload
-// parser; `mission-card.test.ts` in each package pins the same wire strings, which is what keeps
-// the three in step.
+// Nothing here checks who tapped: an adapter parses a tap and the host decides
+// (`MissionCardTapPort`, below). The owner check is `createMissionCardTapPort`
+// (apps/ethos/src/lib/mission-wiring.ts), pinned by apps/ethos/src/__tests__/mission-wiring.test.ts.
 
-import type { DeliveryResult, PlatformAdapter } from '@ethosagent/types';
+import type {
+  DeliveryResult,
+  MissionCard,
+  MissionCardAction,
+  MissionCardButton,
+  PlatformAdapter,
+} from '@ethosagent/types';
+import { MAX_OPTIONS, missionActionId } from '@ethosagent/types';
 
-export const MISSION_ACTION_PREFIX = 'msn';
-
-/** A question, mission or ledger-row id. No colon, so a fixed split is exact. */
-const TARGET = /^[A-Za-z0-9._-]{1,64}$/;
-/** An option index on the stored question. One digit: a card shows at most `MAX_OPTIONS`. */
-export const MAX_OPTIONS = 4;
-const OPTION = /^[0-9]$/;
-
-export type MissionCardAction =
-  | { verb: 'answer'; target: string; option: number }
-  | { verb: 'skip'; target: string }
-  | { verb: 'pause'; target: string }
-  | { verb: 'undo'; target: string };
-
-export type MissionActionVerb = MissionCardAction['verb'];
-
-/** Null when the id cannot be encoded as a button payload. */
-export function missionActionId(a: MissionCardAction): string | null {
-  if (!TARGET.test(a.target)) return null;
-  if (a.verb === 'answer') {
-    return Number.isInteger(a.option) && a.option >= 0 && a.option < MAX_OPTIONS
-      ? `${MISSION_ACTION_PREFIX}:answer:${a.target}:${a.option}`
-      : null;
-  }
-  return `${MISSION_ACTION_PREFIX}:${a.verb}:${a.target}`;
-}
-
-/** Null for anything that is not a well-formed payload; a malformed tap is dropped, never thrown. */
-export function parseMissionAction(data: string): MissionCardAction | null {
-  const p = data.split(':');
-  if (p[0] !== MISSION_ACTION_PREFIX) return null;
-  const [, verb, target, option] = p;
-  if (target === undefined || !TARGET.test(target)) return null;
-  if (verb === 'answer') {
-    if (p.length !== 4 || option === undefined || !OPTION.test(option)) return null;
-    const n = Number(option);
-    return n < MAX_OPTIONS ? { verb, target, option: n } : null;
-  }
-  if (p.length !== 3) return null;
-  if (verb === 'skip' || verb === 'pause' || verb === 'undo') return { verb, target };
-  return null;
-}
-
-export type MissionCardKind = 'question' | 'fyi' | 'report' | 'milestone';
-
-export interface MissionCardButton {
-  label: string;
-  /** The encoded payload (`missionActionId`). */
-  actionId: string;
-  style?: 'primary';
-}
-
-/** What a renderer draws. Every string is already clipped; escaping is the renderer's job. */
-export interface MissionCard {
-  kind: MissionCardKind;
-  missionId: string;
-  title: string;
-  headline: string;
-  body: string[];
-  footer?: string;
-  buttons: MissionCardButton[];
-}
+export {
+  MAX_OPTIONS,
+  MISSION_ACTION_PREFIX,
+  type MissionActionVerb,
+  type MissionCard,
+  type MissionCardAction,
+  type MissionCardButton,
+  type MissionCardKind,
+  missionActionId,
+  parseMissionAction,
+} from '@ethosagent/types';
 
 /** What the host knows when it wants a card. Built from stored rows by the caller (2.6a). */
 export type MissionCardInput =

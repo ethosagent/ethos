@@ -3,35 +3,16 @@
 // check and the decision (Task 2.6a: apps/ethos/src/lib/mission-wiring.ts; not written yet, so a
 // tap is wired to nothing today). The adapter enforces nothing: a tap with no handler is a no-op.
 //
-// The payload codec is a structural copy of `parseMissionAction` in
-// extensions/gateway/src/mission-card.ts (adapters do not depend on the gateway). Both packages'
-// `mission-card.test.ts` pin the same wire strings; that is what keeps the copies in step.
+// The payload codec is one definition in `@ethosagent/types` (mission-card.ts), re-exported here.
 
-export const MISSION_ACTION_PREFIX = 'msn';
-const TARGET = /^[A-Za-z0-9._-]{1,64}$/;
-export const MAX_OPTIONS = 4;
+import {
+  MAX_OPTIONS,
+  MISSION_ACTION_PREFIX,
+  type MissionCardAction,
+  parseMissionAction,
+} from '@ethosagent/types';
 
-export type MissionCardAction =
-  | { verb: 'answer'; target: string; option: number }
-  | { verb: 'skip'; target: string }
-  | { verb: 'pause'; target: string }
-  | { verb: 'undo'; target: string };
-
-/** Null for anything that is not a well-formed payload; a malformed tap is dropped, never thrown. */
-export function parseMissionAction(data: string): MissionCardAction | null {
-  const p = data.split(':');
-  if (p[0] !== MISSION_ACTION_PREFIX) return null;
-  const [, verb, target, option] = p;
-  if (target === undefined || !TARGET.test(target)) return null;
-  if (verb === 'answer') {
-    if (p.length !== 4 || option === undefined || !/^[0-9]$/.test(option)) return null;
-    const n = Number(option);
-    return n < MAX_OPTIONS ? { verb, target, option: n } : null;
-  }
-  if (p.length !== 3) return null;
-  if (verb === 'skip' || verb === 'pause' || verb === 'undo') return { verb, target };
-  return null;
-}
+export { MAX_OPTIONS, MISSION_ACTION_PREFIX, type MissionCardAction, parseMissionAction };
 
 export interface MissionActionEvent {
   action: MissionCardAction;

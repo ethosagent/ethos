@@ -9,18 +9,11 @@
 // chars, at most 25 buttons in an actions block, 50 blocks per message. Model-written text goes
 // through `escapeMrkdwn` so it cannot inject a mention or link.
 
+import type { MissionCard } from '@ethosagent/types';
 import { context, escapeMrkdwn, header, type SlackBlock, section, truncate } from './shared';
 
-/** Structural copy of the gateway's `MissionCard`; adapters do not depend on the gateway. */
-export interface MissionCardView {
-  kind: 'question' | 'fyi' | 'report' | 'milestone';
-  missionId: string;
-  title: string;
-  headline: string;
-  body: string[];
-  footer?: string;
-  buttons: Array<{ label: string; actionId: string; style?: 'primary' }>;
-}
+/** The shared card model (`@ethosagent/types`, mission-card.ts). */
+export type MissionCardView = MissionCard;
 
 const HEADER_MAX = 150;
 const SECTION_MAX = 2900;

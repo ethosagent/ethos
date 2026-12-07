@@ -6,37 +6,19 @@
 // could point at another row (pinned by ./__tests__/mission-card.test.ts). The host's mission
 // wiring (Task 2.6a, not written yet) owns the owner check; nothing here enforces who may tap.
 //
-// The model and the codec are structural copies of the gateway's (adapters do not depend on the
-// gateway); both packages' `mission-card.test.ts` pin the same wire strings.
+// The model and the codec are one definition in `@ethosagent/types` (mission-card.ts).
 
-import { CALLBACK_DATA_MAX_BYTES } from '@ethosagent/types';
+import {
+  CALLBACK_DATA_MAX_BYTES,
+  MAX_OPTIONS,
+  MISSION_ACTION_PREFIX,
+  type MissionCard,
+  type MissionCardAction,
+  parseMissionAction,
+} from '@ethosagent/types';
 import type { InlineButton } from './index';
 
-export const MISSION_ACTION_PREFIX = 'msn';
-const TARGET = /^[A-Za-z0-9._-]{1,64}$/;
-export const MAX_OPTIONS = 4;
-
-export type MissionCardAction =
-  | { verb: 'answer'; target: string; option: number }
-  | { verb: 'skip'; target: string }
-  | { verb: 'pause'; target: string }
-  | { verb: 'undo'; target: string };
-
-/** Null for anything that is not a well-formed payload; a malformed tap is dropped, never thrown. */
-export function parseMissionAction(data: string): MissionCardAction | null {
-  const p = data.split(':');
-  if (p[0] !== MISSION_ACTION_PREFIX) return null;
-  const [, verb, target, option] = p;
-  if (target === undefined || !TARGET.test(target)) return null;
-  if (verb === 'answer') {
-    if (p.length !== 4 || option === undefined || !/^[0-9]$/.test(option)) return null;
-    const n = Number(option);
-    return n < MAX_OPTIONS ? { verb, target, option: n } : null;
-  }
-  if (p.length !== 3) return null;
-  if (verb === 'skip' || verb === 'pause' || verb === 'undo') return { verb, target };
-  return null;
-}
+export { MAX_OPTIONS, MISSION_ACTION_PREFIX, type MissionCardAction, parseMissionAction };
 
 /** An owner tap on a mission card button, surfaced to the host's mission wiring. */
 export interface MissionActionEvent {
@@ -51,16 +33,8 @@ export interface MissionActionEvent {
   reply: (text: string) => Promise<boolean>;
 }
 
-/** Structural copy of the gateway's `MissionCard`. */
-export interface MissionCardView {
-  kind: 'question' | 'fyi' | 'report' | 'milestone';
-  missionId: string;
-  title: string;
-  headline: string;
-  body: string[];
-  footer?: string;
-  buttons: Array<{ label: string; actionId: string; style?: 'primary' }>;
-}
+/** The shared card model. */
+export type MissionCardView = MissionCard;
 
 export interface MissionCardMessage {
   text: string;
