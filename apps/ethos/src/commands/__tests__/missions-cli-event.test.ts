@@ -100,5 +100,13 @@ describe('ethos missions event', () => {
       ),
     );
     expect(busy.code).toBe('DB_BUSY');
+    const full = await errorOf(
+      go(
+        ['event', 'habit-coach', 'ci_failed', SHA],
+        vi.fn(async () => ({ ok: false as const, code: 'too_many_pending' })),
+      ),
+    );
+    expect(full.details).toEqual({ reason: 'too_many_pending' });
+    expect(full.cause).toContain('too many events waiting');
   });
 });

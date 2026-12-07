@@ -2,7 +2,12 @@
 // each is pinned here without the tool: a live hold is the only one `claim` accepts, `at` is a
 // strict ISO instant no more than a week ahead, and a reason carries no control or format characters.
 import { describe, expect, it } from 'vitest';
-import { WakeQueue } from '../act/wake-queue';
+import {
+  cleanReason,
+  MAX_PENDING_EVENT_WAKES,
+  MAX_WAKE_REASON_CHARS,
+  WakeQueue,
+} from '../act/wake-queue';
 import { createMissionStateMachine } from '../state-machine';
 import { createMissionStoreView } from '../store-view';
 import { ledgerSetup, T0 } from './ledger-fixtures';
@@ -19,7 +24,7 @@ function setup() {
     store: createMissionStoreView(s.store),
     audit: s.audit,
     budget: s.budget,
-    triggers: async () => [],
+    triggers: async () => [{ kind: 'git', event: 'ci_failed' }],
     selfSchedule: async () => ({ maxPending: 5, endsOn: '2026-12-31' }),
     estimateUsd: () => 1,
     newId: () => `w${++n}`,
@@ -93,6 +98,57 @@ describe('self wake: the horizon and the shape of `at`', () => {
     }
     expect(await s.queue.enqueue(self('2026-12-05T10:00:00+05:30'))).toMatchObject({ ok: true });
     expect(s.store.listReservations('m1')).toHaveLength(1);
+  });
+});
+
+const CI = { kind: 'git', event: 'ci_failed' } as const;
+const event = (ref: string, reason = 'git ci_failed') => ({
+  missionId: 'm1',
+  source: 'event' as const,
+  reason,
+  trigger: CI,
+  eventRef: ref,
+});
+
+describe('wake reason length and the pending cap, at the queue', () => {
+  it('caps a 5000 character reason at MAX_WAKE_REASON_CHARS, for a self and an event wake', async () => {
+    const s = setup();
+    const long = 'x'.repeat(5000);
+    await s.queue.enqueue(self(iso(DAY_MS), long));
+    await s.queue.enqueue(event('e1', long));
+    const reasons = (await s.queue.recent('m1')).map((w) => w.reason);
+    expect(MAX_WAKE_REASON_CHARS).toBe(500);
+    expect(reasons).toEqual(['x'.repeat(500), 'x'.repeat(500)]);
+  });
+
+  it('does not cut a character in half at the cap', () => {
+    const astral = String.fromCodePoint(0x1f600);
+    const out = cleanReason(`${'a'.repeat(499)}${astral}${astral}`);
+    expect(out).toBe(`${'a'.repeat(499)}${astral}`);
+    expect(out.charCodeAt(out.length - 1)).toBeGreaterThan(0xdbff);
+  });
+
+  it('refuses an event wake past MAX_PENDING_EVENT_WAKES pending, with too_many_pending', async () => {
+    const s = setup();
+    for (let i = 0; i < MAX_PENDING_EVENT_WAKES; i++) {
+      expect(await s.queue.enqueue(event(`e${i}`))).toMatchObject({ ok: true });
+    }
+    expect(await s.queue.enqueue(event('one-more'))).toEqual({
+      ok: false,
+      code: 'too_many_pending',
+    });
+    // A repeat of a queued event is still the same wake, not a refusal.
+    expect(await s.queue.enqueue(event('e0'))).toMatchObject({ ok: true, duplicate: true });
+    // A claimed wake no longer counts.
+    await s.queue.claim('m1', 'w1', 'system');
+    expect(await s.queue.enqueue(event('one-more'))).toMatchObject({ ok: true });
+  });
+
+  it('does not count self wakes against the event cap', async () => {
+    const s = setup();
+    await s.queue.enqueue(self(iso(DAY_MS)));
+    for (let i = 0; i < MAX_PENDING_EVENT_WAKES; i++) await s.queue.enqueue(event(`e${i}`));
+    expect(await s.queue.enqueue(event('over'))).toEqual({ ok: false, code: 'too_many_pending' });
   });
 });
 

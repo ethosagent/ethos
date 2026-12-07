@@ -1,0 +1,80 @@
+import type { MissionRunner, ReportLock, TickResult } from '@ethosagent/mission-runner';
+import type { Constitution, Storage } from '@ethosagent/types';
+import type { BreakerSends } from './compose-missions-breaker';
+import type { MissionsTickReport } from './compose-missions-types';
+import type { WakeRuntime } from './compose-missions-wake';
+import { tryAcquireMissionWriteLock } from './mission-write-lock';
+
+export interface MissionTickDeps {
+  guarded<T>(fn: () => Promise<T>): Promise<T>;
+  disposed(): boolean;
+  /** True once the store is open. */
+  hasBuilt(): boolean;
+  readConstitution(): Promise<Constitution>;
+  storage: Pick<Storage, 'exists'>;
+  dbPath: string;
+  dataDir: string;
+  build(): { runner: MissionRunner };
+  breakerPass(): Promise<BreakerSends>;
+  wake: Pick<WakeRuntime, 'claimDue'>;
+  reconcileQuietly(missionId: string, listed: readonly string[]): Promise<void>;
+  reportLock: ReportLock;
+  /** Aborted by `dispose`. */
+  signal: AbortSignal;
+  warn(message: string): void;
+}
+
+/**
+ * The mission tick (`MissionsRuntime.tick`, documented on `composeMissions`). Under the write lock:
+ * the runner's decisions, the breaker pass, and the claim of due wakes. After the lock is released:
+ * the breaker cards and the report flush.
+ */
+export function createMissionTick(d: MissionTickDeps): () => Promise<MissionsTickReport> {
+  return () =>
+    d.guarded(async (): Promise<MissionsTickReport> => {
+      if (d.disposed()) return { skipped: 'disposed' };
+      const enabled = (await d.readConstitution()).missions?.enabled === true;
+      // Disabled with no ledger: nothing to pause, so open nothing and take no lock.
+      if (!enabled && !d.hasBuilt() && !(await d.storage.exists(d.dbPath))) {
+        return { skipped: 'disabled' };
+      }
+      const lock = await tryAcquireMissionWriteLock(d.dataDir);
+      if (!lock.ok) {
+        d.warn(`mission tick skipped: ${lock.message}`);
+        return { skipped: 'locked', holderPid: lock.holderPid, message: lock.message };
+      }
+      let result: TickResult;
+      let runner: MissionRunner;
+      let sendBreakerCards: BreakerSends;
+      let startWakes: () => void = () => {};
+      try {
+        if (d.disposed()) return { skipped: 'disposed' };
+        runner = d.build().runner;
+        // Phase 1, under the lock: decide, collect facts, write the report rows.
+        result = await runner.tick({ deferReports: true });
+        // Task 3.3: trip the breaker for failures settled since the last tick; cards go out below.
+        sendBreakerCards = await d.breakerPass();
+        startWakes = await d.wake.claimDue(); // claims under the lock; the turns start below
+        // A mission the tick ended (`stop.ends_on`) holds no initiative, like any ended mission.
+        for (const m of result.missions) {
+          if (m.outcome === 'ended') await d.reconcileQuietly(m.id, []);
+        }
+      } catch (err) {
+        // A claim made before the failure holds a slot and a hold: start its turns anyway.
+        startWakes();
+        throw err;
+      } finally {
+        lock.release();
+      }
+      // Phases 2 and 3, lock released: the sends and the report turns; each store write re-takes the lock.
+      try {
+        await sendBreakerCards();
+        await runner.flushReports({ signal: d.signal, lock: d.reportLock });
+      } finally {
+        // The woken turns start last and detached: the tick never waits for a 10 minute turn, and a
+        // failed send or flush still starts what was claimed (`compose-missions-wake-tick.test.ts`).
+        startWakes();
+      }
+      return { result };
+    });
+}

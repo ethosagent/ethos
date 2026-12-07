@@ -20,6 +20,7 @@ import type { WebhookConfig } from './webhook-server';
  * | mission unknown                              | 404    | mission_not_found      | no       |
  * | mission not active                           | 409    | mission_not_active     | no       |
  * | event not in the charter's triggers          | 403    | event_not_in_charter   | no       |
+ * | mission has too many events waiting          | 429    | too_many_pending       | no       |
  * | write lock busy, or the queue threw          | 503    | missions_busy          | no       |
  * | accepted (a replayed signed body too)        | 202    | `queued: true`         | once     |
  *
@@ -39,6 +40,7 @@ const REFUSAL_STATUS: Readonly<Record<string, number>> = {
   mission_not_found: 404,
   mission_not_active: 409,
   event_not_in_charter: 403,
+  too_many_pending: 429,
 };
 
 export const DEFAULT_EVENT_HEADER = 'x-event-type';

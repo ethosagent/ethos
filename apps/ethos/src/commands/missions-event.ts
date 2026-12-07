@@ -29,6 +29,7 @@ const REFUSALS: Readonly<Record<string, readonly ['NOT_FOUND' | 'INVALID_INPUT',
   mission_not_found: ['NOT_FOUND', 'the mission does not exist'],
   mission_not_active: ['INVALID_INPUT', 'the mission is not active'],
   event_not_in_charter: ['INVALID_INPUT', "the charter's triggers do not list this event"],
+  too_many_pending: ['INVALID_INPUT', 'the mission already has too many events waiting'],
 };
 const REFUSAL_FALLBACK = ['INVALID_INPUT', 'the queue refused the wake'] as const;
 

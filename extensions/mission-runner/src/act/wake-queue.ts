@@ -30,9 +30,23 @@ const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d
 /** Control, format (bidi marks, zero-width), line and paragraph separators: runs become one space. */
 const UNSAFE_REASON_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
 
-/** A wake reason as the queue stores it: one line, no control or format characters. */
+/** A stored reason is cut to this many characters (code points), whatever the source sent. */
+export const MAX_WAKE_REASON_CHARS = 500;
+
+/** Event wakes a mission may have pending at once; one more is refused `too_many_pending`. */
+export const MAX_PENDING_EVENT_WAKES = 20;
+
+/**
+ * A wake reason as the queue stores it: one line, no control or format characters, at most
+ * `MAX_WAKE_REASON_CHARS` characters (never half a surrogate pair). Pinned by
+ * `mission-self-wake-bounds.test.ts`, "caps a 5000 character reason ..." and "does not cut a
+ * character in half ...".
+ */
 export function cleanReason(reason: string): string {
-  return reason.replace(UNSAFE_REASON_CHARS, ' ').trim();
+  const one = reason.replace(UNSAFE_REASON_CHARS, ' ').trim();
+  return one.length <= MAX_WAKE_REASON_CHARS
+    ? one
+    : Array.from(one).slice(0, MAX_WAKE_REASON_CHARS).join('').trim();
 }
 
 /** How many `wake:<id>:<n>` holds a claim tries before it gives up (each expired one burns an id). */
@@ -169,6 +183,9 @@ function listedIn(listed: MissionWakeTrigger[], t: MissionWakeTrigger): boolean 
  *   without control or format characters (same file). `pending` and `claim` leave a
  *   wake before its `at` alone (`mission-self-wake.test.ts`). The count check, the hold and the
  *   event need the caller's write lock to be race free (`compose-missions-self-wake.test.ts`).
+ * - An event wake past `MAX_PENDING_EVENT_WAKES` pending is refused `too_many_pending`, and a stored
+ *   reason is cut at `MAX_WAKE_REASON_CHARS` (`mission-self-wake-bounds.test.ts`, "refuses an event
+ *   wake past ...", "caps a 5000 character reason ...").
  * Limitations: the reservation and the `fired` event are two transactions; two live handles
  * claiming one wake concurrently can both record `fired` (the caller serializes under the write
  * lock, `compose-missions-wake.ts`); `enqueue` dedupes by scanning the mission's
@@ -209,6 +226,12 @@ export class WakeQueue implements MissionWakePort {
         (x) => x.w.eventRef === eventRef && x.w.source === req.source,
       );
       if (seen) return { ok: true, wakeupId: seen.w.wakeupId, duplicate: true };
+    }
+    if (req.source === 'event') {
+      const waiting = (await this.pending(req.missionId, { includeNotDue: true })).filter(
+        (x) => x.source === 'event',
+      ).length;
+      if (waiting >= MAX_PENDING_EVENT_WAKES) return { ok: false, code: 'too_many_pending' };
     }
     const wakeupId = (this.#d.newId ?? randomUUID)();
     const w: WakeEvent = {

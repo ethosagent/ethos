@@ -2,8 +2,8 @@
 // queued (`enqueueWake`) becomes one woken turn at the next tick, after the write lock is released;
 // with no turn port wired the wake stays pending; the second tick finds nothing left.
 import type { MissionPosturePorts } from '@ethosagent/mission-runner';
-import { describe, expect, it } from 'vitest';
-import type { WakeTurnInput } from '../compose-missions-wake-drain';
+import { describe, expect, it, vi } from 'vitest';
+import { MAX_CONCURRENT_WAKE_TURNS, type WakeTurnInput } from '../compose-missions-wake-drain';
 import { build, ENABLED, setConstitution } from './compose-missions-fixtures';
 
 const endsOn = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
@@ -59,6 +59,30 @@ function turnPort() {
   return { port, turns, tails };
 }
 
+/** A turn port whose turns wait on `open()` (or end when aborted, with `endsOnAbort`). */
+function gatedPort(opts: { endsOnAbort?: boolean } = {}) {
+  const turns: WakeTurnInput[] = [];
+  const tails: string[] = [];
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const port = {
+    runTurn: (input: WakeTurnInput) => {
+      turns.push(input);
+      return (async function* () {
+        await new Promise<void>((resolve) => {
+          void gate.then(resolve);
+          if (opts.endsOnAbort) input.abortSignal.addEventListener('abort', () => resolve());
+        });
+        yield { type: 'done' };
+        tails.push(input.sessionKey);
+      })();
+    },
+  };
+  return { port, turns, tails, open: () => release() };
+}
+
 const wake = {
   missionId: 'm1',
   source: 'event' as const,
@@ -73,13 +97,56 @@ describe('the mission tick drains the wake queue', () => {
     const rt = await active(1, t.port);
     expect(await rt.enqueueWake(wake, 'system')).toMatchObject({ ok: true });
     await rt.tick();
+    await vi.waitFor(() => expect(t.tails).toHaveLength(1));
     expect(t.turns).toHaveLength(1);
     expect(t.turns[0]).toMatchObject({ roomAudience: 'private', personalityId: 'engineer' });
     expect(t.turns[0]?.sessionKey).toMatch(/^mission:m1:wake:/);
-    expect(t.tails).toHaveLength(1);
     expect((await rt.recentWakes('m1')).map((w) => w.state)).toEqual(['fired']);
     await rt.tick();
     expect(t.turns).toHaveLength(1);
+  });
+
+  it('tick resolves without waiting for a slow woken turn', async () => {
+    const g = gatedPort();
+    const rt = await active(1, g.port);
+    await rt.enqueueWake(wake, 'system');
+    const first = await Promise.race([
+      rt.tick().then(() => 'ticked'),
+      new Promise<string>((resolve) => setTimeout(() => resolve('blocked'), 400)),
+    ]);
+    expect(first).toBe('ticked');
+    expect(g.turns).toHaveLength(1);
+    expect(g.tails).toHaveLength(0);
+    g.open();
+    await vi.waitFor(() => expect(g.tails).toHaveLength(1));
+  });
+
+  it('dispose aborts an in-flight woken turn and waits for it to end', async () => {
+    const g = gatedPort({ endsOnAbort: true });
+    const rt = await active(1, g.port);
+    await rt.enqueueWake(wake, 'system');
+    await Promise.race([rt.tick(), new Promise((resolve) => setTimeout(resolve, 400))]);
+    expect(g.turns).toHaveLength(1);
+    expect(g.tails).toHaveLength(0);
+    await rt.dispose();
+    expect(g.tails).toHaveLength(1);
+  });
+
+  it('runs at most MAX_CONCURRENT_WAKE_TURNS woken turns at once, across ticks', async () => {
+    const g = gatedPort();
+    const rt = await active(1, g.port);
+    for (const ref of ['a', 'b', 'c']) {
+      await rt.enqueueWake({ ...wake, eventRef: `git:ci_failed:${ref}` }, 'system');
+    }
+    for (let i = 0; i < 4; i++) {
+      await Promise.race([rt.tick(), new Promise((resolve) => setTimeout(resolve, 400))]);
+    }
+    expect(g.turns).toHaveLength(MAX_CONCURRENT_WAKE_TURNS);
+    g.open();
+    await vi.waitFor(() => expect(g.tails).toHaveLength(2));
+    await rt.tick();
+    await vi.waitFor(() => expect(g.turns).toHaveLength(3));
+    g.open();
   });
 
   it('refuses the wake of a level 0 mission instead of running it', async () => {

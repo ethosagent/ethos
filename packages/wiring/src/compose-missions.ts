@@ -21,7 +21,6 @@ import {
   type ReportLock,
   type RevalidateResult,
   resolveMissionCodingAgent,
-  type TickResult,
 } from '@ethosagent/mission-runner';
 import { missionsDbPath, SQLiteMissionStore } from '@ethosagent/mission-store';
 import type { Constitution, MissionActor, MissionStoreNoUpdate, Storage } from '@ethosagent/types';
@@ -32,7 +31,7 @@ import {
   createMissionGoalPort,
   UNBOUND_GITHUB_TOKENS,
 } from './compose-missions-act';
-import { type BreakerSends, createBreakerPass } from './compose-missions-breaker';
+import { createBreakerPass } from './compose-missions-breaker';
 import { initiativeDigestTime } from './compose-missions-digest-time';
 import { findingToIdea } from './compose-missions-ideas';
 import {
@@ -40,6 +39,7 @@ import {
   questionMethods,
   type SendQuestionCard,
 } from './compose-missions-questions';
+import { createMissionTick } from './compose-missions-tick';
 import type {
   ComposeMissionsDeps,
   LinkSummary,
@@ -47,7 +47,6 @@ import type {
   MissionsRuntime,
   MissionsSaveInput,
   MissionsSaveResult,
-  MissionsTickReport,
 } from './compose-missions-types';
 import { createWakeRuntime } from './compose-missions-wake';
 import { decideInitiative } from './initiative-decide';
@@ -98,10 +97,13 @@ const unwired = (name: string) => async (): Promise<never> => {
  * - Lifecycle: ONE disposer is registered at compose time, before anything can be built. It marks the
  *   runtime disposed, waits for every in-flight tick and write, then closes the store; every entry
  *   point refuses afterwards ("dispose refuses new work ...").
- * - The constitution is read on every tick, never cached ("reads the constitution fresh"). A tick and every other write hold `missions.write.lock` (`mission-write-lock.ts`); a contended
- *   tick returns `locked` with the holder pid and is logged ("two runners on one db ...", "a busy lock
- *   names the holder"). Limitation: advisory, one machine. The tick drains due wakes under that lock
- *   (`wake.claimDue`) and runs their turns after it. `onError` goes to `log.warn` ("binds onError to the logger").
+ * - The constitution is read from disk on every tick, never cached ("reads the constitution fresh").
+ * - A tick and every other write hold `missions.write.lock` (`mission-write-lock.ts`); a contended
+ *   tick returns `locked` with the holder pid and is logged ("two runners on one db ...", "a busy
+ *   lock names the holder"). Limitation: advisory, one machine. The tick (`compose-missions-tick.ts`)
+ *   claims due wakes under that lock (`wake.claimDue`) and starts their turns after it, detached
+ *   from the tick; `dispose` waits for them (`compose-missions-wake-tick.test.ts`).
+ * - `onError` goes to `log.warn` ("binds onError to the logger").
  * - Initiative links follow the charter: `save` reconciles after the charter commits and a passing
  *   `revalidate` (which the tick runs for each ACTIVE mission) reconciles again. A paused mission
  *   keeps the links it had and is reconciled by the first `revalidate` after it resumes. Linking is
@@ -181,6 +183,16 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
       inflight.delete(settled);
     }
   }
+
+  /** A detached woken turn: `dispose` waits for it like for an entry point, then closes the store. */
+  const trackDetached = (turn: Promise<void>): void => {
+    const settled = turn.then(
+      () => undefined,
+      () => undefined,
+    );
+    inflight.add(settled);
+    void settled.then(() => inflight.delete(settled));
+  };
 
   const goals: MissionGoalPort = createMissionGoalPort(
     deps.goalStore,
@@ -581,46 +593,27 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     withLock: withWriteLock,
     estimateUsd: () => DEFAULT_ESTIMATE_USD,
     turn: deps.wakeTurn,
+    track: trackDetached,
     signal: disposeController.signal,
     warn: (m) => log.warn(m),
   });
   const runtime: MissionsRuntime = {
-    tick: () =>
-      guarded(async (): Promise<MissionsTickReport> => {
-        if (disposed) return { skipped: 'disposed' };
-        const enabled = (await readConstitution()).missions?.enabled === true;
-        // Disabled with no ledger: nothing to pause, so open nothing and take no lock.
-        if (!enabled && !built && !(await storage.exists(dbPath))) return { skipped: 'disabled' };
-        const lock = await tryAcquireMissionWriteLock(dataDir);
-        if (!lock.ok) {
-          log.warn(`mission tick skipped: ${lock.message}`);
-          return { skipped: 'locked', holderPid: lock.holderPid, message: lock.message };
-        }
-        let result: TickResult;
-        let runner: MissionRunner;
-        let sendBreakerCards: BreakerSends;
-        let runWakes: () => Promise<void>;
-        try {
-          if (disposed) return { skipped: 'disposed' };
-          runner = build().runner;
-          // Phase 1, under the lock: decide, collect facts, write the report rows.
-          result = await runner.tick({ deferReports: true });
-          // Task 3.3: trip the breaker for failures settled since the last tick; cards go out below.
-          sendBreakerCards = await breakerPass();
-          runWakes = await wake.claimDue(); // claims under the lock; the turns run below
-          // A mission the tick ended (`stop.ends_on`) holds no initiative, like any ended mission.
-          for (const m of result.missions) {
-            if (m.outcome === 'ended') await reconcileQuietly(m.id, []);
-          }
-        } finally {
-          lock.release();
-        }
-        // Phases 2 and 3, lock released: the LLM turns and sends; each store write re-takes the lock.
-        await sendBreakerCards();
-        await runWakes();
-        await runner.flushReports({ signal: disposeController.signal, lock: reportLock });
-        return { result };
-      }),
+    tick: createMissionTick({
+      guarded,
+      disposed: () => disposed,
+      hasBuilt: () => built !== undefined,
+      readConstitution,
+      storage,
+      dbPath,
+      dataDir,
+      build,
+      breakerPass,
+      wake,
+      reconcileQuietly,
+      reportLock,
+      signal: disposeController.signal,
+      warn: (m) => log.warn(m),
+    }),
 
     save: (input) =>
       guarded(async (): Promise<MissionsSaveResult> => {

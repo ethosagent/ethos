@@ -96,6 +96,7 @@ export type MissionWakeEnqueueResult =
         | 'event_not_in_charter'
         | 'scheduling_not_enabled'
         | 'max_pending'
+        | 'too_many_pending'
         | 'past_ends_on'
         | 'bad_at'
         | 'at_in_past'

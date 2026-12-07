@@ -13,7 +13,11 @@ import type {
   MissionWakeTrigger,
 } from '@ethosagent/types';
 import type { ActParts } from './compose-missions-act';
-import { createWakeDrain, type WakeTurnPort } from './compose-missions-wake-drain';
+import {
+  createWakeDrain,
+  type WakeSettlement,
+  type WakeTurnPort,
+} from './compose-missions-wake-drain';
 
 /**
  * The charter's `triggers` as the flat list `WakeQueue.enqueue` checks an event against: a `github`
@@ -51,18 +55,52 @@ export function scheduleOverWake(enqueue: WakeRuntime['enqueue']): MissionSchedu
   };
 }
 
+/**
+ * The drain's `settle`: books a woken turn's spend against its hold under the mission write lock,
+ * so the daily cap counts what the turn spent and not the hold that expires an hour after the
+ * claim. A failed or aborted turn (`atLeastReserved`) settles at no less than the reserved amount;
+ * the hold is never released, because the money may be gone. Pinned by
+ * `__tests__/compose-missions-wake-drain.test.ts`, "settles a woken turn's spend ...". Limitation:
+ * a write lock that stays busy for the whole wait leaves the hold to expire, with a warning.
+ */
+export function createWakeSettler(d: {
+  built(): { view: MissionStoreNoUpdate; audit: MissionAudit; act: Pick<ActParts, 'budget'> };
+  withLock<T>(fn: () => Promise<T>): Promise<{ held: true; value: T } | { held: false }>;
+  warn(message: string): void;
+}): (s: WakeSettlement) => Promise<void> {
+  return async (s) => {
+    const done = await d.withLock(async () => {
+      const b = d.built();
+      const hold = b.view.getReservation(s.reservationId);
+      const usd = s.atLeastReserved && hold ? Math.max(s.spentUsd, hold.reservedUsd) : s.spentUsd;
+      b.act.budget.settle(s.reservationId, usd, 'system');
+      if (s.note) {
+        b.audit.append({
+          missionId: s.missionId,
+          kind: 'fyi',
+          actor: 'system',
+          payload: { code: s.note.code, title: s.note.title, reservationId: s.reservationId },
+        });
+      }
+    });
+    if (!done.held) {
+      d.warn(`mission ${s.missionId}: wake hold ${s.reservationId} not settled: write lock busy`);
+    }
+  };
+}
+
 export interface WakeRuntime {
   /** Under the mission write lock; `null` when the lock stayed busy. `mission_not_found` while missions are off. */
   enqueue(req: MissionWakeRequest, actor: MissionActor): Promise<MissionWakeEnqueueResult | null>;
   /** The wake-ups a mission has seen, newest first (reads only; empty while missions are off). */
   recent(missionId: string): Promise<WakeSummary[]>;
   /**
-   * The drain's claim half (`createWakeDrain`): claims the due wakes of every active mission and
-   * returns the function that runs their turns. The CALLER holds the write lock (the mission tick,
-   * compose-missions.ts) for the claim and calls the returned function after releasing it. Claims
-   * nothing, and returns a no-op, when no turn port is wired.
+   * The drain's claim half (`createWakeDrain`): claims the due wakes of every active mission, up to
+   * the free woken-turn slots, and returns `start`, which launches their turns detached. The CALLER
+   * holds the write lock (the mission tick, compose-missions-tick.ts) for the claim and calls `start`
+   * after releasing it. Claims nothing, and returns a no-op, when no turn port is wired.
    */
-  claimDue(): Promise<() => Promise<void>>;
+  claimDue(): Promise<() => void>;
 }
 
 export interface WakeRuntimeDeps {
@@ -78,6 +116,8 @@ export interface WakeRuntimeDeps {
   estimateUsd: (missionId: string) => number;
   /** Runs a woken turn (`createMissionWakeTurn`); absent, `claimDue` claims nothing. */
   turn?: WakeTurnPort | undefined;
+  /** Registers a detached woken turn so `dispose` waits for it before it closes the store. */
+  track?(turn: Promise<void>): void;
   /** Aborts on runtime disposal. */
   signal: AbortSignal;
   warn(message: string): void;
@@ -106,6 +146,19 @@ export function createWakeRuntime(d: WakeRuntimeDeps): WakeRuntime {
       estimateUsd: d.estimateUsd,
     });
   };
+  // One drain per runtime: its running count is the process-wide cap on woken turns.
+  const drain =
+    d.turn === undefined
+      ? undefined
+      : createWakeDrain({
+          view: () => d.built().view,
+          queue,
+          turn: d.turn,
+          settle: createWakeSettler(d),
+          ...(d.track ? { track: d.track } : {}),
+          signal: d.signal,
+          warn: d.warn,
+        });
   return {
     enqueue: (req, actor) =>
       d.guarded(async () => {
@@ -119,14 +172,8 @@ export function createWakeRuntime(d: WakeRuntimeDeps): WakeRuntime {
         return (await queue().recent(missionId)).slice(0, 20);
       }),
     claimDue: async () => {
-      if (d.turn === undefined) return async () => {};
-      return createWakeDrain({
-        view: () => d.built().view,
-        queue,
-        turn: d.turn,
-        signal: d.signal,
-        warn: d.warn,
-      }).claimDue();
+      if (drain === undefined) return () => {};
+      return drain.claimDue();
     },
   };
 }
