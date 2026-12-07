@@ -66,6 +66,19 @@ export {
   unpauseClass,
 } from './act/circuit-breaker';
 export {
+  DEMO_TOOLSET,
+  type DemoEvidenceInput,
+  type DemoEvidencePort,
+  type DemoRecorded,
+  DemoRecorder,
+  type DemoRecorderDeps,
+  type DemoRecordInput,
+  type DemoTurnEvent,
+  type DemoTurnInput,
+  type DemoTurnPort,
+  reviewDemo,
+} from './act/demo';
+export {
   createOnGoalEnded,
   type GoalEndedDeps,
   type MissionGoalEndStatus,
@@ -92,8 +105,16 @@ export {
 export { buildMilestoneMessage, renderFindings } from './act/milestone-context';
 export {
   inScope,
+  judgeRecordingChecks,
   type MilestoneVerdict,
   parseScope,
+  type RecordingCheck,
+  type RecordingEvidenceItem,
+  type RecordingFailureCode,
+  type RecordingJudgePort,
+  type RecordingReview,
+  type RecordingVerdict,
+  recordingChecksOf,
   validateMilestone,
 } from './act/milestone-validator';
 export {
@@ -239,6 +260,12 @@ export {
   type MissionAuditOptions,
   type TimelineEntry,
 } from './tell/audit';
+export {
+  type DemoEmbedPort,
+  type DemoShowing,
+  renderDemoSection,
+  withDemoEmbed,
+} from './tell/demo-embed';
 export {
   collectMissionFacts,
   type MissionReportFacts,

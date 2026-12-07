@@ -15,6 +15,7 @@ import type { MissionDecisionService } from '../tell/questions';
 import {
   describePremortem,
   ensurePremortem,
+  isDemoOnly,
   type Premortem,
   type PremortemPort,
   type PremortemRecord,
@@ -77,6 +78,7 @@ export type ScopeCode =
   | 'not_lockable'
   | 'premortem_missing'
   | 'premortem_unmapped'
+  | 'demo_only_spec'
   | 'awaiting_owner'
   | 'declined';
 export type ScopeResult =
@@ -246,7 +248,8 @@ export class MissionVersions {
 
   /** One `fyi` per version when a lock is refused for want of a mapped premortem; not repeated on later ticks. */
   #noteStall(mission: Mission, versionId: string, code: string): void {
-    if (code !== 'premortem_missing' && code !== 'premortem_unmapped') return;
+    if (code !== 'premortem_missing' && code !== 'premortem_unmapped' && code !== 'demo_only_spec')
+      return;
     const { store, audit } = this.#deps;
     const seen = store.listEvents(mission.id).some((e) => {
       if (e.kind !== 'fyi' || e.refId !== versionId) return false;
@@ -267,7 +270,7 @@ export class MissionVersions {
         code: STALL_CODE,
         version_id: versionId,
         reason: code,
-        text: `${versionId} cannot lock: ${code === 'premortem_missing' ? 'no premortem was written' : 'a premortem risk has no check'} (${code}).`,
+        text: `${versionId} cannot lock: ${code === 'premortem_missing' ? 'no premortem was written' : code === 'demo_only_spec' ? 'every check needs the demo recording, and a recording alone cannot lock a version' : 'a premortem risk has no check'} (${code}).`,
         options: [],
       },
     });
@@ -382,6 +385,8 @@ export class MissionVersions {
     if (record === undefined) return { ok: false, code: 'premortem_missing' };
     if (unmappedRisks(record.premortem).length > 0)
       return { ok: false, code: 'premortem_unmapped' };
+    // The enforcer of `demo_only_spec` (pinned by `demo-not-sufficient.test.ts`): `scope` and `lock` both read this.
+    if (isDemoOnly(record.premortem)) return { ok: false, code: 'demo_only_spec' };
     return { ok: true, record };
   }
 

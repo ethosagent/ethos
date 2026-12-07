@@ -1,20 +1,20 @@
 import type { MissionActor, MissionEvent, MissionStore } from '@ethosagent/types';
 import { z } from 'zod';
 import type { MissionAudit } from '../tell/audit';
+import { Text } from './model-text';
 
 /** Most premortem events one version gets; a model that never maps every risk stops being asked. */
 export const MAX_PREMORTEM_ATTEMPTS = 3;
 
-// No control character (newline, tab, ESC...) and no line or paragraph separator in model text: the
-// text is shown to the owner inside an approval, and a newline would let it forge a line such as
-// "Spec sha:". Enforced here by the regex and pinned by `version-review-fixes.test.ts`.
-const NO_CONTROL = /^[^\p{Cc}\p{Zl}\p{Zp}]*$/u;
-const Id = z.string().min(1).max(64).regex(NO_CONTROL);
-const Text = z.string().min(1).max(500).regex(NO_CONTROL);
+// Model text carries no control character or line separator: `Text` in `./model-text`.
+const Id = Text(64);
+const Line = Text(500);
 
 const PremortemSchema = z.object({
-  risks: z.array(z.object({ id: Id, text: Text, checkIds: z.array(Id).max(10) })).max(20),
-  checks: z.array(z.object({ id: Id, text: Text })).max(40),
+  risks: z.array(z.object({ id: Id, text: Line, checkIds: z.array(Id).max(10) })).max(20),
+  checks: z
+    .array(z.object({ id: Id, text: Line, backing: z.literal('recording').optional() }))
+    .max(40),
 });
 
 /** A risk and the ids of the checks that would catch it. */
@@ -27,6 +27,8 @@ export interface PremortemRisk {
 export interface PremortemCheck {
   id: string;
   text: string;
+  /** `recording`: only the demo recording, judged by the panel, can show it. Absent: an executable check. */
+  backing?: 'recording';
 }
 
 /** What the Think layer writes before a version after v0 locks: the ways it could fail, and a check for each. */
@@ -67,8 +69,21 @@ export function parsePremortem(raw: unknown): Premortem | null {
   if (dupe(risks.map((r) => r.id)) || dupe(checks.map((c) => c.id))) return null;
   return {
     risks: risks.map((r) => ({ id: r.id, text: r.text, checkIds: [...r.checkIds] })),
-    checks: checks.map((c) => ({ id: c.id, text: c.text })),
+    checks: checks.map((c) => ({
+      id: c.id,
+      text: c.text,
+      ...(c.backing === undefined ? {} : { backing: c.backing }),
+    })),
   };
+}
+
+/**
+ * True when the premortem has checks and every one is recording-backed: a demo is a judge's opinion
+ * of screenshots, not a check that can fail on its own, so such a spec must not lock. Enforced by
+ * `MissionVersions` (`#premortemOf`, code `demo_only_spec`), pinned by `demo-not-sufficient.test.ts`.
+ */
+export function isDemoOnly(p: Premortem): boolean {
+  return p.checks.length > 0 && p.checks.every((c) => c.backing === 'recording');
 }
 
 /** The ids of the risks no existing check covers. A premortem with no risk at all is `['*']`: it maps nothing. */
