@@ -8,10 +8,12 @@ import type { MissionAudit } from '../tell/audit';
 import type { MissionDecisionService } from '../tell/questions';
 import { buildMilestoneMessage, renderFindings } from './milestone-context';
 import {
+  globProblem,
   type MilestoneEvidence,
   type MilestoneFinding,
   type MilestoneScope,
   parseScope,
+  recordingChecksOf,
   validateMilestone,
 } from './milestone-validator';
 import { clipText } from './text-limits';
@@ -138,8 +140,20 @@ export class MissionMilestones {
     this.#deps = deps;
   }
 
-  /** Writes a version's milestones, once: a version that has any is left alone. */
-  plan(missionId: string, versionId: string, scopes: readonly MilestoneScope[]): void {
+  /**
+   * Writes a version's milestones, once: a version that has any is left alone. A scope with a glob
+   * `globProblem` refuses (absolute, `..`, allow-all) is refused first, and nothing is written
+   * (`__tests__/milestone-scope-globs.test.ts`); `index` is the first bad scope.
+   */
+  plan(
+    missionId: string,
+    versionId: string,
+    scopes: readonly MilestoneScope[],
+  ): { ok: true } | { ok: false; code: 'bad_scope'; index: number } {
+    const index = scopes.findIndex(
+      (s) => s.paths.length === 0 || s.paths.some((g) => globProblem(g) !== null),
+    );
+    if (index >= 0) return { ok: false, code: 'bad_scope', index };
     this.#run(() => {
       if (this.#deps.store.listMilestones(missionId, versionId).length > 0) return;
       scopes.forEach((scope, ordinal) => {
@@ -152,6 +166,7 @@ export class MissionMilestones {
         });
       });
     });
+    return { ok: true };
   }
 
   async start(mission: Mission, versionId: string): Promise<StartMilestoneResult> {
@@ -266,7 +281,8 @@ export class MissionMilestones {
       this.#backToRunning(mission.id, milestoneId, found.ordinal, 'evidence_unreadable');
       return { outcome: 'not_validatable' };
     }
-    const verdict = validateMilestone(scope, evidence);
+    // The locked spec, not the evidence port, says which checks a recording must back.
+    const verdict = validateMilestone(scope, evidence, recordingChecksOf(specJson));
     const verdictJson = JSON.stringify(verdict);
     if (verdict.passed) {
       this.#run(() => {

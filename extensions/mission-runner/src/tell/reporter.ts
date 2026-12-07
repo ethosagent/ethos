@@ -489,7 +489,6 @@ export class MissionReporter {
   ): Promise<TurnOutcome> {
     const timeout = AbortSignal.timeout(this.#deps.turnTimeoutMs ?? REPORT_TURN_TIMEOUT_MS);
     const signal = disposeSignal ? AbortSignal.any([timeout, disposeSignal]) : timeout;
-    const audience = this.#audienceOf(job.channel);
     let streamed = '';
     let done: string | undefined;
     let failure: string | undefined;
@@ -497,9 +496,10 @@ export class MissionReporter {
     try {
       const events = this.#deps.turn.runTurn({
         personalityId: job.mission.personalityId,
+        missionId: job.mission.id,
         sessionKey: `mission:${job.mission.id}:report:${job.row.id}:a${attempt}`,
         text: job.kind === 'turn' ? job.text : '',
-        roomAudience: audience,
+        roomAudience: this.#audienceOf(job.channel),
         abortSignal: signal,
       });
       const it = events[Symbol.asyncIterator]();

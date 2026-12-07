@@ -29,6 +29,29 @@ describe('demo_unreachable', () => {
     }
   });
 
+  it('a 503 from the preview is unreachable', async () => {
+    const { turn, recorder } = demoRig({ fetch: notFoundFetch });
+    expect(await recorder.record(DEMO_INPUT)).toMatchObject({
+      ok: false,
+      code: 'demo_unreachable',
+    });
+    expect(turn.inputs).toHaveLength(0);
+  });
+
+  it('a redirect off the allowlist (the mission fetch refuses it) is unreachable', async () => {
+    const refused = {
+      fetch: (async () => {
+        throw new Error('mission_fetch_not_allowed: redirect to evil.test');
+      }) as typeof fetch,
+    };
+    const { turn, recorder } = demoRig({ fetch: refused });
+    expect(await recorder.record(DEMO_INPUT)).toMatchObject({
+      ok: false,
+      code: 'demo_unreachable',
+    });
+    expect(turn.inputs).toHaveLength(0);
+  });
+
   it('the recording failure fails validation with a demo_unreachable finding', async () => {
     const { recorder } = demoRig({ fetch: downFetch });
     const panel = fakePanel(() => ({ met: true, rationale: 'x', evidenceIds: [] }));
@@ -36,13 +59,11 @@ describe('demo_unreachable', () => {
       { recorder, panel: panel.port },
       { ...DEMO_INPUT, checks: CHECKS },
     );
-    const verdict = validateMilestone(scopeOf(0), {
-      touched: ['src/a.ts'],
-      passed: true,
-      findings: [],
-      summaryMd: 'did it',
-      recording,
-    });
+    const verdict = validateMilestone(
+      scopeOf(0),
+      { touched: ['src/a.ts'], passed: true, findings: [], summaryMd: 'did it', recording },
+      CHECKS,
+    );
     expect(verdict.passed).toBe(false);
     expect(verdict.findings).toEqual([
       { kind: 'demo', code: 'demo_unreachable', text: expect.stringContaining('demo_unreachable') },

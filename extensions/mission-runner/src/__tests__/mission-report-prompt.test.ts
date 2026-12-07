@@ -30,6 +30,7 @@ describe('Tell: the report turn (D19)', () => {
     const input = s.turns[0];
     expect(Object.keys(input ?? {}).sort()).toEqual([
       'abortSignal',
+      'missionId',
       'personalityId',
       'roomAudience',
       'sessionKey',

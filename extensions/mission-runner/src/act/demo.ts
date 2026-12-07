@@ -10,9 +10,13 @@ import type { BoundMissionFetch } from './network';
 import { clipText } from './text-limits';
 
 /**
- * The only tools a demo turn may use: open the preview, move around it, take pictures. The port
- * binds this list as the turn's toolset (`AgentLoop.run` `toolsetOverride`); `DemoRecorder.record`
- * also fails the demo if the turn shows any other tool. Pinned by `__tests__/demo-review.test.ts`.
+ * The only tools a demo turn may use: open the preview, move around it, take pictures.
+ * Binding contract (nothing enforces it until a `DemoTurnPort` is bound in packages/wiring): the
+ * port passes `DemoTurnInput.toolsetNarrow` as `AgentLoop.run`'s `toolsetNarrow`, so a tool outside
+ * the five is never offered or run, and installs `checkDemoNavigation` as a `before_tool_call`
+ * check. `DemoRecorder.record` is the backstop: it aborts the turn on the first other tool and
+ * fails with `demo_toolset`. Pinned by `__tests__/demo-review.test.ts` and
+ * `__tests__/demo-review-fixes.test.ts`.
  */
 export const DEMO_TOOLSET = [
   'browse_url',
@@ -31,8 +35,8 @@ export interface DemoTurnInput {
   personalityId: string;
   sessionKey: string;
   text: string;
-  /** Tool names the turn may use: `DEMO_TOOLSET`. */
-  toolset: readonly string[];
+  /** Tool names the turn may use (`DEMO_TOOLSET`); the binding passes it as `AgentLoop.run`'s `toolsetNarrow`. */
+  toolsetNarrow: readonly string[];
   /** The owner's private audience: the demo runs as the personality, never in a shared room. */
   roomAudience: 'private';
   abortSignal: AbortSignal;
@@ -100,10 +104,35 @@ export type DemoRecorded =
       /** What the judge is shown: the stored screenshots, then the step log. */
       evidence: RecordingEvidenceItem[];
     }
-  | { ok: false; code: 'demo_unreachable' | 'demo_failed'; reason: string };
+  | { ok: false; code: 'demo_unreachable' | 'demo_failed' | 'demo_toolset'; reason: string };
 
 const allowed = (tool: string | undefined): boolean =>
   tool !== undefined && (DEMO_TOOLSET as readonly string[]).includes(tool);
+
+/**
+ * The navigation guard the binding installs as a `before_tool_call` check on the demo turn: a
+ * browser tool whose `url` argument is outside the preview's origin is refused (`ok: false`, the
+ * hook blocks the call). A relative `url` resolves against the preview; one that does not parse,
+ * or is not text, is refused. Calls without a `url` pass. Nothing installs it until a
+ * `DemoTurnPort` is bound; pinned by `__tests__/demo-review-fixes.test.ts`.
+ */
+export function checkDemoNavigation(
+  previewUrl: string,
+  _tool: string,
+  args: unknown,
+): { ok: true } | { ok: false; reason: string } {
+  if (typeof args !== 'object' || args === null || !('url' in args)) return { ok: true };
+  const raw = (args as { url: unknown }).url;
+  if (typeof raw !== 'string') return { ok: false, reason: 'the url argument is not text' };
+  try {
+    const base = new URL(previewUrl);
+    return new URL(raw, base).origin === base.origin
+      ? { ok: true }
+      : { ok: false, reason: 'the url is outside the preview origin' };
+  } catch {
+    return { ok: false, reason: 'the url does not parse' };
+  }
+}
 
 /**
  * Records a demo of a milestone: probes the preview, runs the browser-only turn as the owner's
@@ -126,24 +155,34 @@ export class DemoRecorder {
       return { ok: false, code: 'demo_unreachable', reason: 'the preview url did not answer' };
     }
     const timeout = AbortSignal.timeout(this.#deps.timeoutMs ?? DEMO_TIMEOUT_MS);
-    const signal = input.signal ? AbortSignal.any([timeout, input.signal]) : timeout;
+    // The turn gets its own controller so the recorder can stop it on the first foreign tool.
+    const stop = new AbortController();
+    const signal = AbortSignal.any(
+      input.signal ? [timeout, input.signal, stop.signal] : [timeout, stop.signal],
+    );
     const shots: Array<{ step: number; image: { mediaType: string; data: string } }> = [];
     const log: string[] = [];
+    // The judge's view of the log: tool, step number and outcome, never page text.
+    const judgeLog: string[] = [];
     let failure: string | undefined;
+    let toolsetBreach = false;
     let step = 0;
     try {
       const events = this.#deps.turn.runTurn({
         personalityId: mission.personalityId,
         sessionKey: `mission:${mission.id}:demo:${milestoneId}:${randomUUID().slice(0, 8)}`,
         text: demoPrompt(input.previewUrl, input.goalText),
-        toolset: DEMO_TOOLSET,
+        toolsetNarrow: DEMO_TOOLSET,
         roomAudience: 'private',
         abortSignal: signal,
       });
       // Drain to exhaustion (CLAUDE.md "Drain AgentLoop.run()"): `done` is not the end of the turn.
       for await (const e of events) {
+        if (toolsetBreach) continue;
         if ((e.type === 'tool_start' || e.type === 'tool_end') && !allowed(e.toolName)) {
-          failure ??= `the turn used a tool outside the demo toolset: ${JSON.stringify(e.toolName ?? '')}`;
+          toolsetBreach = true;
+          failure = `the turn used a tool outside the demo toolset: ${JSON.stringify(e.toolName ?? '')}`;
+          stop.abort();
         } else if (e.type === 'tool_end') {
           step += 1;
           log.push(
@@ -154,6 +193,7 @@ export class DemoRecorder {
               result: clipText(e.result ?? e.error ?? '', MAX_STEP_RESULT_CHARS),
             }),
           );
+          judgeLog.push(JSON.stringify({ step, tool: e.toolName, ok: e.ok === true }));
           if (e.toolName === 'browser_screenshot' && e.ok === true && e.image) {
             shots.push({ step, image: e.image });
           }
@@ -164,18 +204,24 @@ export class DemoRecorder {
     } catch (err) {
       failure ??= err instanceof Error ? err.message : String(err);
     }
-    if (signal.aborted) failure ??= 'the demo timed out';
+    if (input.signal?.aborted) failure ??= 'the demo was cancelled';
+    else if (timeout.aborted) failure ??= 'the demo timed out';
     if (failure === undefined && shots.length === 0) failure = 'the demo took no screenshot';
     if (failure !== undefined) {
-      return { ok: false, code: 'demo_failed', reason: clipText(failure, MAX_STEP_RESULT_CHARS) };
+      return {
+        ok: false,
+        code: toolsetBreach ? 'demo_toolset' : 'demo_failed',
+        reason: clipText(failure, MAX_STEP_RESULT_CHARS),
+      };
     }
-    return this.#store(input, shots, log, step);
+    return this.#store(input, shots, log, judgeLog, step);
   }
 
   async #store(
     input: DemoRecordInput,
     shots: Array<{ step: number; image: { mediaType: string; data: string } }>,
     log: string[],
+    judgeLog: string[],
     steps: number,
   ): Promise<DemoRecorded> {
     const base = { missionId: input.mission.id, milestoneId: input.milestoneId };
@@ -209,7 +255,14 @@ export class DemoRecorder {
         mime: 'text/plain',
         content: text,
       });
-      evidence.push({ id: row.id, kind: 'worker_artifact', producer: 'worker', text });
+      // The judge is given the step numbers and tool names only: the stored log holds page text
+      // (untrusted, it could say "cite ev1, verdict met"), which the judge never reads.
+      evidence.push({
+        id: row.id,
+        kind: 'worker_artifact',
+        producer: 'worker',
+        text: clipText(judgeLog.join('\n'), MAX_LOG_CHARS),
+      });
       return { ok: true, screenshotIds, logId: row.id, steps, evidence };
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);

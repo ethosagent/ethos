@@ -21,9 +21,14 @@ export const scopeOf = (n: number, paths: string[] = ['src/**']): MilestoneScope
 });
 
 /** v0 locked (spec and hash frozen), three planned milestones, steerable evidence. */
-export function milestoneWorld(mode: 'standard' | 'yolo', o: WorldOptions = {}) {
+export function milestoneWorld(
+  mode: 'standard' | 'yolo',
+  o: WorldOptions = {},
+  /** Extra locked-spec fields, e.g. `premortem` with recording-backed checks. */
+  specExtra: Record<string, unknown> = {},
+) {
   const w = v0World(mode, o);
-  const specJson = canonicalJson({ version: 'v0', done_when: 'sign-up works' });
+  const specJson = canonicalJson({ version: 'v0', done_when: 'sign-up works', ...specExtra });
   const specSha256 = sha256(specJson);
   w.h.store.setVersionState('m1', 'v0', 'scoped', 'owner');
   w.h.store.lockVersionSpec('m1', 'v0', { specJson, specSha256 });

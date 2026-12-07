@@ -19,7 +19,7 @@ describe('demo turn', () => {
     expect(out.ok).toBe(true);
     expect(turn.inputs).toHaveLength(1);
     const input = turn.inputs[0];
-    expect([...(input?.toolset ?? [])].sort()).toEqual(
+    expect([...(input?.toolsetNarrow ?? [])].sort()).toEqual(
       [
         'browse_url',
         'browser_click',
@@ -28,7 +28,7 @@ describe('demo turn', () => {
         'browser_type',
       ].sort(),
     );
-    expect([...DEMO_TOOLSET]).toEqual([...(input?.toolset ?? [])]);
+    expect([...DEMO_TOOLSET]).toEqual([...(input?.toolsetNarrow ?? [])]);
     expect(input?.roomAudience).toBe('private');
     expect(input?.personalityId).toBe('builder');
     expect(input?.sessionKey).toMatch(/^mission:m1:demo:/);
@@ -42,7 +42,7 @@ describe('demo turn', () => {
         { type: 'done', text: 'x' },
       ],
     });
-    expect(await recorder.record(DEMO_INPUT)).toMatchObject({ ok: false, code: 'demo_failed' });
+    expect(await recorder.record(DEMO_INPUT)).toMatchObject({ ok: false, code: 'demo_toolset' });
   });
 });
 
@@ -145,24 +145,23 @@ describe('report embed', () => {
           yield { type: 'done', text: 'Milestone 1 shipped.' };
         })(),
     };
-    const embedded = withDemoEmbed(base, {
-      showings: (missionId) =>
-        missionId === 'm1'
-          ? [
-              {
-                milestoneId: 'ms1',
-                shots: [
-                  { evidenceId: 'ev1', url: 'https://ethos.test/e/ev1.jpg' },
-                  { evidenceId: 'ev2', url: 'https://ethos.test/e/ev2.jpg' },
-                ],
-                evidenceUrl: 'https://ethos.test/missions/m1/evidence/ms1',
-              },
-            ]
-          : [],
-    });
+    const showing = {
+      milestoneId: 'ms1',
+      shots: [
+        { evidenceId: 'ev1', url: 'https://ethos.test/e/ev1.jpg' },
+        { evidenceId: 'ev2', url: 'https://ethos.test/e/ev2.jpg' },
+      ],
+      evidenceUrl: 'https://ethos.test/missions/m1/evidence/ms1',
+    };
+    const embedded = withDemoEmbed(
+      base,
+      { showings: (missionId) => (missionId === 'm1' ? [showing] : []) },
+      'https://ethos.test',
+    );
     const out: MissionReportTurnEvent[] = [];
     for await (const e of embedded.runTurn({
       personalityId: 'builder',
+      missionId: 'm1',
       sessionKey: 'mission:m1:report:r1:a1',
       text: 'facts',
       roomAudience: 'private',
@@ -197,6 +196,7 @@ describe('report embed', () => {
     let text = '';
     for await (const e of embedded.runTurn({
       personalityId: 'p',
+      missionId: 'm1',
       sessionKey: 'mission:m1:report:r1:a1',
       text: '',
       roomAudience: 'private',

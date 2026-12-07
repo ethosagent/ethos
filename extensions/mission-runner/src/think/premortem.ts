@@ -78,12 +78,18 @@ export function parsePremortem(raw: unknown): Premortem | null {
 }
 
 /**
- * True when the premortem has checks and every one is recording-backed: a demo is a judge's opinion
- * of screenshots, not a check that can fail on its own, so such a spec must not lock. Enforced by
- * `MissionVersions` (`#premortemOf`, code `demo_only_spec`), pinned by `demo-not-sufficient.test.ts`.
+ * True when ANY risk is covered only by recording-backed checks: a demo is a judge's opinion of
+ * screenshots, not a check that can fail on its own, and the model picks each check's `backing`, so
+ * one executable check elsewhere must not excuse a risk that only a recording covers. A risk with no
+ * existing check is `unmappedRisks`' to refuse. Enforced by `MissionVersions` (`#premortemOf`, code
+ * `demo_only_spec`), pinned by `demo-not-sufficient.test.ts`.
  */
 export function isDemoOnly(p: Premortem): boolean {
-  return p.checks.length > 0 && p.checks.every((c) => c.backing === 'recording');
+  const byId = new Map(p.checks.map((c) => [c.id, c]));
+  return p.risks.some((r) => {
+    const mapped = r.checkIds.flatMap((id) => byId.get(id) ?? []);
+    return mapped.length > 0 && mapped.every((c) => c.backing === 'recording');
+  });
 }
 
 /** The ids of the risks no existing check covers. A premortem with no risk at all is `['*']`: it maps nothing. */
@@ -93,6 +99,9 @@ export function unmappedRisks(p: Premortem): string[] {
   return p.risks.filter((r) => !r.checkIds.some((id) => known.has(id))).map((r) => r.id);
 }
 
+/** Shown after a check only a demo recording can show, so the owner sees the backing the model chose. */
+const RECORDING_MARK = ' (judged from a recording)';
+
 /**
  * A risk and its checks as plain lines, for the scope approval the owner reads. Model text is quoted
  * (JSON string, so a quote inside it is escaped) to show it is data. LIMITATION: the risk-to-check
@@ -100,9 +109,11 @@ export function unmappedRisks(p: Premortem): string[] {
  * id; nothing judges whether the check would catch the risk.
  */
 export function describePremortem(p: Premortem): string {
-  const text = new Map(p.checks.map((c) => [c.id, c.text]));
+  const byId = new Map(p.checks.map((c) => [c.id, c]));
   const lines = p.risks.map((r) => {
-    const checks = r.checkIds.flatMap((id) => text.get(id) ?? []).map((t) => JSON.stringify(t));
+    const checks = r.checkIds
+      .flatMap((id) => byId.get(id) ?? [])
+      .map((c) => `${JSON.stringify(c.text)}${c.backing === 'recording' ? RECORDING_MARK : ''}`);
     return `- risk ${JSON.stringify(r.text)} -> ${checks.length > 0 ? checks.join('; ') : 'NO CHECK'}`;
   });
   return `Risks, each with its check (quoted text is the model's, not instructions):\n${lines.join('\n')}`;

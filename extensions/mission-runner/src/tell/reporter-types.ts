@@ -60,6 +60,8 @@ export const REPORT_CLAIM_MARGIN_MS = 5 * 60_000;
  */
 export interface MissionReportTurnInput {
   personalityId: string;
+  /** The mission this report is about, set by `MissionReporter`; `withDemoEmbed` binds the demo to it. */
+  missionId?: string;
   sessionKey: string;
   /** `renderMissionFacts`: the turn's first user message. */
   text: string;

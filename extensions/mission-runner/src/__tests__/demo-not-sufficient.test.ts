@@ -19,8 +19,22 @@ describe('demo-only specs', () => {
     expect(w.h.store.getVersion('m1', 'v1')?.state).toBe('draft');
   });
 
-  it('one executable check next to a recording-backed one locks', async () => {
+  it('a risk covered only by a recording check refuses lock even when another risk has an executable check', async () => {
+    // r1 -> c1 (recording) only; r2 -> c2 (executable).
     const llm = fakeLlm(recording(MAPPED.checks, 1));
+    const w = versionWorld('yolo', { versionsDeps: { premortem: llm.port } });
+    const r = await w.versions.lock(w.h.mission(), 'v1');
+    expect(r).toEqual({ ok: false, code: 'demo_only_spec' });
+  });
+
+  it('a recording check next to an executable check on the same risk locks', async () => {
+    const llm = fakeLlm({
+      risks: [
+        { id: 'r1', text: 'a reset token is reused', checkIds: ['c1', 'c2'] },
+        { id: 'r2', text: 'a session survives login', checkIds: ['c2'] },
+      ],
+      checks: [{ ...MAPPED.checks[0], backing: 'recording' }, MAPPED.checks[1]],
+    });
     const w = versionWorld('yolo', { versionsDeps: { premortem: llm.port } });
     const r = await w.versions.lock(w.h.mission(), 'v1');
     expect(r).toMatchObject({ ok: true });

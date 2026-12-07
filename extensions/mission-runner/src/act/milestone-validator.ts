@@ -23,7 +23,11 @@ export interface MilestoneEvidence {
   recording?: RecordingReview;
 }
 
-export type RecordingFailureCode = 'demo_unreachable' | 'demo_failed' | 'demo_unjudged';
+export type RecordingFailureCode =
+  | 'demo_unreachable'
+  | 'demo_failed'
+  | 'demo_unjudged'
+  | 'demo_toolset';
 
 export interface RecordingCheck {
   id: string;
@@ -133,11 +137,34 @@ export async function judgeRecordingChecks(
   return { ok: true, verdicts };
 }
 
-/** What a demo review adds to a verdict: a finding per failure or unmet check, the cited evidence ids. */
-function recordingFindings(review: RecordingReview): {
+/**
+ * What a demo review adds to a verdict: a finding per failure or unmet check, the cited evidence ids.
+ * `required` is the spec's own recording-backed checks (`recordingChecksOf`), never the review's:
+ * with any required check, no review is `demo_unjudged`, and a required id without a met verdict is
+ * `demo_check_unmet`. Pinned by `__tests__/demo-review-fixes.test.ts`, "recording checks fail closed".
+ */
+function recordingFindings(
+  review: RecordingReview | undefined,
+  required: readonly RecordingCheck[],
+): {
   findings: MilestoneFinding[];
   evidenceIds: string[];
 } {
+  if (review === undefined) {
+    return {
+      findings:
+        required.length === 0
+          ? []
+          : [
+              {
+                kind: 'demo',
+                code: 'demo_unjudged',
+                text: 'demo_unjudged: the spec has recording-backed checks and no demo was reviewed',
+              },
+            ],
+      evidenceIds: [],
+    };
+  }
   if (!review.ok) {
     return {
       findings: [
@@ -150,15 +177,25 @@ function recordingFindings(review: RecordingReview): {
       evidenceIds: [],
     };
   }
-  const unmet = review.verdicts.filter((v) => !v.met);
-  return {
-    findings: unmet.map((v) => ({
-      kind: 'demo' as const,
-      code: 'demo_check_unmet' as const,
-      text: clipText(`demo_check_unmet: ${v.checkId}: ${v.rationale}`, MAX_FINDING_CHARS),
-    })),
-    evidenceIds: [...new Set(review.verdicts.filter((v) => v.met).flatMap((v) => v.evidenceIds))],
-  };
+  const byId = new Map(review.verdicts.map((v) => [v.checkId, v]));
+  const findings: MilestoneFinding[] = [];
+  const evidenceIds = new Set<string>();
+  for (const check of required) {
+    const v = byId.get(check.id);
+    if (v?.met === true) {
+      for (const id of v.evidenceIds) evidenceIds.add(id);
+    } else {
+      findings.push({
+        kind: 'demo',
+        code: 'demo_check_unmet',
+        text: clipText(
+          `demo_check_unmet: ${check.id}: ${v?.rationale ?? 'no verdict'}`,
+          MAX_FINDING_CHARS,
+        ),
+      });
+    }
+  }
+  return { findings, evidenceIds: [...evidenceIds] };
 }
 
 const MAX_FINDINGS = 20;
@@ -171,7 +208,22 @@ const scopeSchema = z.object({
   paths: z.array(z.string().min(1)).min(1),
 });
 
-/** The scope a milestone row holds, or null when its JSON is not one. */
+/**
+ * Why a glob cannot be a scope entry, or null when it can. A glob is refused when it is absolute
+ * (or has a backslash or NUL), has a `..` segment, or is made only of `*` and `**` segments with a
+ * `**` among them (that is "anything", which makes the scope check vacuous). `plan/phases/missions.md`
+ * Task 4.3 says nothing on globs, so allow-all is refused. Enforced by `parseScope` and
+ * `MissionMilestones.plan`; pinned by `__tests__/milestone-scope-globs.test.ts`.
+ */
+export function globProblem(glob: string): string | null {
+  if (glob.startsWith('/') || glob.includes('\\') || glob.includes('\0')) return 'absolute_glob';
+  const segments = glob.split('/');
+  if (segments.includes('..')) return 'parent_segment';
+  if (segments.includes('**') && segments.every((s) => s === '*' || s === '**')) return 'allow_all';
+  return null;
+}
+
+/** The scope a milestone row holds, or null when its JSON is not one or a glob is refused (`globProblem`). */
 export function parseScope(scopeJson: string): MilestoneScope | null {
   let raw: unknown;
   try {
@@ -180,7 +232,8 @@ export function parseScope(scopeJson: string): MilestoneScope | null {
     return null;
   }
   const parsed = scopeSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success || parsed.data.paths.some((g) => globProblem(g) !== null)) return null;
+  return parsed.data;
 }
 
 /** A workspace-relative POSIX path, or null for anything that is absolute, climbs out, or is not text. */
@@ -218,12 +271,17 @@ export function inScope(path: unknown, globs: readonly string[]): boolean {
 
 /**
  * Decides a milestone: it passes only when its checks passed AND every touched file is inside the
- * scope. The scope test is run here, from the file list, not taken from the worker's say-so.
- * Pinned by `__tests__/milestone-scope.test.ts`.
+ * scope AND every recording-backed check of the locked spec (`recordingChecks`) has a met verdict.
+ * The glob test is run here, over `evidence.touched`. LIMITATION: `touched` is only as honest as the
+ * `MilestoneEvidencePort` that produced it, which must compute it from a VCS diff against the base
+ * recorded at milestone start (documented on `MilestoneEvidencePort`); until a port is bound,
+ * nothing enforces that. Pinned by `__tests__/milestone-scope.test.ts` and
+ * `__tests__/demo-review-fixes.test.ts`.
  */
 export function validateMilestone(
   scope: MilestoneScope,
   evidence: MilestoneEvidence,
+  recordingChecks: readonly RecordingCheck[],
 ): MilestoneVerdict {
   const findings: MilestoneFinding[] = [];
   for (const file of evidence.touched) {
@@ -239,11 +297,11 @@ export function validateMilestone(
       findings.push({ kind: 'check', text: clipText(String(f), MAX_FINDING_CHARS) });
     }
   }
-  const demo = evidence.recording === undefined ? null : recordingFindings(evidence.recording);
-  if (demo !== null) findings.push(...demo.findings);
+  const demo = recordingFindings(evidence.recording, recordingChecks);
+  findings.push(...demo.findings);
   return {
     passed: evidence.passed && findings.length === 0,
     findings: findings.slice(0, MAX_FINDINGS),
-    ...(demo === null || demo.evidenceIds.length === 0 ? {} : { evidenceIds: demo.evidenceIds }),
+    ...(demo.evidenceIds.length === 0 ? {} : { evidenceIds: demo.evidenceIds }),
   };
 }
