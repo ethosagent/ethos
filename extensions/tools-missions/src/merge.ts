@@ -558,19 +558,20 @@ async function lostRevertOf(
   const res = await github(net, token, 'GET', `/repos/${o.repo}/pulls?state=open&per_page=100`);
   if (res === null || res.status !== 200 || !Array.isArray(res.json)) return null;
   for (const p of res.json) {
-    const head = asRecord(asRecord(p).head);
+    const pr = asRecord(p);
+    const head = asRecord(pr.head);
     const ref = str(head, 'ref') ?? '';
-    const url = str(p, 'html_url');
-    const created = Date.parse(str(p, 'created_at') ?? '');
+    const url = str(pr, 'html_url');
+    const created = Date.parse(str(pr, 'created_at') ?? '');
     const named =
       ref.startsWith(`revert-${o.number}-`) ||
-      (o.title !== null && str(p, 'title') === `Revert "${o.title}"`);
+      (o.title !== null && str(pr, 'title') === `Revert "${o.title}"`);
     if (
       url !== null &&
       named &&
       str(head.repo, 'full_name')?.toLowerCase() === o.repo.toLowerCase() &&
-      str(asRecord(p).user, 'login')?.toLowerCase() === login.toLowerCase() &&
-      str(asRecord(p).base, 'ref') === o.base &&
+      str(pr.user, 'login')?.toLowerCase() === login.toLowerCase() &&
+      str(pr.base, 'ref') === o.base &&
       Number.isFinite(created) &&
       created >= o.startedAtMs - CLOCK_SKEW_MS
     ) {

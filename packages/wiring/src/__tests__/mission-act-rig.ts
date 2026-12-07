@@ -73,6 +73,7 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
     opts.constitution ??
       'missions:\n  enabled: true\n  maxLevel: 4\n  allowYolo: true\n  maxUsdPerDay: 20\n',
   );
+  const verifyRoot = join(home, 'cache', 'mission-verify');
   const stack = new DisposerStack();
   const hooks = new DefaultHookRegistry();
   const sessions = new Map<string, string>();
@@ -86,7 +87,7 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
     sandbox: opts.sandbox ?? { managerFor: () => null as never },
     hooks,
     resolveGapMs: 1,
-    hostGit: { stateDir: dataDir, verifyRoot: join(home, 'cache', 'mission-verify') },
+    hostGit: { stateDir: dataDir, verifyRoot },
   });
   binding.setCodingAgents(['claude']);
   const posture =
@@ -139,7 +140,7 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
   return {
     home,
     dataDir,
-    verifyRoot: join(home, 'cache', 'mission-verify'),
+    verifyRoot,
     rt,
     hooks,
     tools,

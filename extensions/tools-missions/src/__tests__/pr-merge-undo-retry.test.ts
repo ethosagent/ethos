@@ -3,7 +3,7 @@
 // head in the same repo, opened by the token's own login (GET /user), on the merged PR's base, created
 // at or after the undo started. A fork PR, another author's PR, an older PR or another base is never
 // reused, and an open PR is never reused BEFORE the POST. Enforcer: `createPrMergeUndoPort` /
-// `openRevertOf` (merge.ts).
+// `lostRevertOf` (merge.ts).
 import { describe, expect, it } from 'vitest';
 import { createPrMergeUndoPort } from '../merge';
 import { fakeGithub, json } from './fixtures';
