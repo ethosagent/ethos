@@ -89,6 +89,25 @@ export {
   type MissionActGuardDeps,
   type PostureResult,
 } from './act/guard';
+export { buildMilestoneMessage, renderFindings } from './act/milestone-context';
+export {
+  inScope,
+  type MilestoneVerdict,
+  parseScope,
+  validateMilestone,
+} from './act/milestone-validator';
+export {
+  MAX_MILESTONE_ATTEMPTS,
+  type MilestoneEvidence,
+  type MilestoneEvidencePort,
+  type MilestoneFinding,
+  type MilestoneGoalPort,
+  type MilestoneScope,
+  MissionMilestones,
+  type MissionMilestonesDeps,
+  type StartMilestoneResult,
+  type ValidateMilestoneResult,
+} from './act/milestones';
 export {
   type BoundMissionFetch,
   bindMissionFetch,
@@ -285,10 +304,29 @@ export {
   type MissionBriefPort,
 } from './think/brief-intake';
 export {
+  DRIFT_EVERY_MS,
+  type DriftCharterPort,
+  type DriftDeps,
+  type DriftInput,
+  type DriftPort,
+  type DriftResult,
+  driftCheck,
+  MAX_DRIFT_ATTEMPTS,
+} from './think/drift';
+export {
   type DiscoveredIdea,
+  type DiscoverFeaturesDeps,
+  type DiscoverySignal,
+  discoverFeatures,
   type FeatureDiscoveryDeps,
   featureDiscovery,
+  type IdeaDraftPort,
+  MAX_DISCOVERY_ATTEMPTS,
+  MAX_SIGNALS_PER_PASS,
   type MissionIdeaPort,
+  type MissionSignalPort,
+  parseIdeas,
+  type SignalKind,
 } from './think/feature-discovery';
 export {
   ensurePremortem,

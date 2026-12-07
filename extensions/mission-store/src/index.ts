@@ -6,6 +6,7 @@ import type {
   BacklogItem,
   BacklogState,
   Milestone,
+  MilestoneResult,
   MilestoneState,
   Mission,
   MissionAction,
@@ -35,6 +36,7 @@ import type {
   NewMissionWakeup,
   ReserveBudgetResult,
 } from '@ethosagent/types';
+import { selectMilestone, selectMilestones, updateMilestoneResult } from './milestones';
 import { claimReportRow, insertReportRow, selectReport, settleReportRow } from './reports';
 import {
   DAY,
@@ -51,14 +53,11 @@ import {
   BACKLOG_COLS,
   EVENT_COLS,
   type EventDbRow,
-  MILESTONE_COLS,
   MISSION_COLS,
-  type MilestoneDbRow,
   REPORT_COLS,
   RESERVATION_COLS,
   toAction,
   toEvent,
-  toMilestone,
   VERSION_COLS,
   WAKEUP_COLS,
 } from './rows';
@@ -382,16 +381,11 @@ export class SQLiteMissionStore implements MissionStore {
   }
 
   private getMilestone(id: string): Milestone | null {
-    const row = this.selectOne<MilestoneDbRow>(MILESTONE_COLS, 'milestones', 'id = ?', [id]);
-    return row ? toMilestone(row) : null;
+    return selectMilestone(this.db, id);
   }
 
   listMilestones(missionId: string, versionId?: string): Milestone[] {
-    const where = versionId ? 'mission_id = ? AND version_id = ?' : 'mission_id = ?';
-    const params = versionId ? [missionId, versionId] : [missionId];
-    return this.select<MilestoneDbRow>(MILESTONE_COLS, 'milestones', where, params, 'ordinal').map(
-      toMilestone,
-    );
+    return selectMilestones(this.db, missionId, versionId);
   }
 
   setMilestoneState(id: string, state: MilestoneState): Milestone | null {
@@ -401,6 +395,11 @@ export class SQLiteMissionStore implements MissionStore {
         .prepare('UPDATE milestones SET state = ?, closed_at = ? WHERE id = ?')
         .run(state, closed ? this.iso() : null, id),
     );
+    return this.getMilestone(id);
+  }
+
+  setMilestoneResult(id: string, r: MilestoneResult): Milestone | null {
+    this.write(() => updateMilestoneResult(this.db, id, r));
     return this.getMilestone(id);
   }
 

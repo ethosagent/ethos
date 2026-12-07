@@ -405,6 +405,13 @@ export type NewMissionVersion = Pick<
   'missionId' | 'versionId' | 'ordinal' | 'title' | 'doneWhenMd'
 >;
 
+/** What `setMilestoneResult` writes: the run count, and the summary and verdict when given. */
+export interface MilestoneResult {
+  attempts: number;
+  summaryMd?: string;
+  validatorVerdictJson?: string;
+}
+
 export type NewMilestone = Pick<
   Milestone,
   'id' | 'missionId' | 'versionId' | 'ordinal' | 'scopeJson'
@@ -601,6 +608,8 @@ export interface MissionStore {
   insertMilestone(input: NewMilestone): Milestone;
   listMilestones(missionId: string, versionId?: string): Milestone[];
   setMilestoneState(id: string, state: MilestoneState): Milestone | null;
+  /** Writes the run count, and the summary and validator verdict when given (a field left out is kept). */
+  setMilestoneResult(id: string, result: MilestoneResult): Milestone | null;
 
   insertBacklogItem(input: NewBacklogItem): BacklogItem;
   listBacklog(missionId: string, state?: BacklogState): BacklogItem[];
