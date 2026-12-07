@@ -20,6 +20,17 @@ export function useMissionTimeline(id: string) {
   });
 }
 
+/** The open questions of one mission (`missions.questions`); refetched so a card answer shows up. */
+export function useMissionQuestions(id: string) {
+  return useQuery({
+    queryKey: missionsKeys.questions(id),
+    queryFn: () => rpc.missions.questions({ id }),
+    refetchInterval: MISSION_REPORTS_REFETCH_MS,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+}
+
 export function useMissionsSettings() {
   return useQuery({
     queryKey: missionsKeys.settings(),

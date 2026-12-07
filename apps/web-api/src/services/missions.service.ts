@@ -8,6 +8,8 @@ import {
 } from '@ethosagent/types';
 import {
   MissionPreflightCheckSchema,
+  type MissionsAnswerQuestionInputSchema,
+  MissionsAnswerQuestionOutputSchema,
   type MissionsCharterSaveInputSchema,
   MissionsCharterSaveOutputSchema,
   MissionsGetOutputSchema,
@@ -16,6 +18,7 @@ import {
   type MissionsListInputSchema,
   MissionsListOutputSchema,
   MissionsPreflightOutputSchema,
+  MissionsQuestionsOutputSchema,
   type MissionsReportsInputSchema,
   MissionsReportsOutputSchema,
   MissionsSettingsOutputSchema,
@@ -121,6 +124,7 @@ function refusal(code: string, message: string, extra?: Record<string, unknown>)
     case 'widening_needs_confirmation':
     case 'reassign_pending':
     case 'illegal_transition':
+    case 'already_answered':
     case 'max_concurrent_reached':
     case 'missions_disabled':
     case 'missions_disposed':
@@ -287,6 +291,49 @@ export class MissionsService {
     }
     if (item === null) throw busy();
     return MissionsIdeaDecideOutputSchema.parse({ item: { id: item.id, state: item.state } });
+  }
+
+  /** The open questions of one mission, as plain labels (`MissionsRuntime.openQuestions`). */
+  async questions(id: string): Promise<Out<typeof MissionsQuestionsOutputSchema>> {
+    const runtime = await this.opts.runtime();
+    const { view } = await runtime.open();
+    if (view.getMission(id) === null) throw notFound(id);
+    const open = await runtime.openQuestions(id);
+    return MissionsQuestionsOutputSchema.parse({
+      questions: open.map((q) => ({
+        id: q.id,
+        text: q.text,
+        options: q.options.map((o) => o.label),
+        ...(q.recommended === undefined ? {} : { recommended: q.recommended }),
+        ...(q.parkedItem === undefined ? {} : { parkedItem: q.parkedItem }),
+        at: q.at,
+      })),
+    });
+  }
+
+  /** The owner answers or skips one question as `web:admin`; the body never names an actor. */
+  async answerQuestion(
+    input: z.infer<typeof MissionsAnswerQuestionInputSchema>,
+  ): Promise<Out<typeof MissionsAnswerQuestionOutputSchema>> {
+    const runtime = await this.opts.runtime();
+    let result: Awaited<ReturnType<MissionsRuntime['answerQuestion']>>;
+    try {
+      result = await runtime.answerQuestion({
+        questionId: input.questionId,
+        option: input.option,
+        actor: WEB_ADMIN_ACTOR,
+      });
+    } catch (err) {
+      const coded = missionErrorOf(err);
+      if (coded === null) throw err;
+      return refusal(coded.code, coded.message);
+    }
+    if (result === null) throw busy();
+    if (!result.ok) return refusal(result.code, result.code.replaceAll('_', ' '));
+    return MissionsAnswerQuestionOutputSchema.parse({
+      kind: result.kind,
+      ...(result.label === undefined ? {} : { label: result.label }),
+    });
   }
 
   async timeline(

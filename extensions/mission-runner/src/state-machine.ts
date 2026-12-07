@@ -499,35 +499,22 @@ export class MissionStateMachine {
     });
   }
 
-  /**
-   * Parks ONE item for an open owner question (`MissionDecisionService.ask`): `adopted` or
-   * `in_goal` to `parked`, nothing else moves. Mission actors only (`actor_not_mission`); an item
-   * in any other state, or of a stopped or ended mission, is left alone (null). Pinned by
-   * `questions.test.ts`, "a question parks one goal and others continue".
-   */
-  parkBacklogForQuestion(
-    missionId: string,
-    itemId: string,
-    actor: MissionActor,
-  ): BacklogItem | null {
-    if (actor !== 'mission:auto' && actor !== `mission:${missionId}`) {
-      throw new Error(`actor_not_mission: ${String(actor)} cannot park for ${missionId}`);
+  /** Parks ONE item for an owner question (`adopted`/`in_goal` to `parked`); mission actors only. Pinned by `questions.test.ts`, "a question parks one goal and others continue". */
+  parkBacklogForQuestion(id: string, itemId: string, actor: MissionActor): BacklogItem | null {
+    if (actor !== 'mission:auto' && actor !== `mission:${id}`) {
+      throw new Error(`actor_not_mission: ${String(actor)} cannot park for ${id}`);
     }
     const { store } = this.#deps;
     return store.atomic(() => {
-      const mission = store.getMission(missionId);
-      if (mission === null || isTerminal(mission.state)) return null;
-      const item = store.listBacklog(missionId).find((i) => i.id === itemId);
-      if (item?.state !== 'adopted' && item?.state !== 'in_goal') return null;
-      return store.setBacklogState(itemId, 'parked');
+      const st = store.listBacklog(id).find((i) => i.id === itemId)?.state;
+      const live = !isTerminal(store.getMission(id)?.state ?? 'ended');
+      return live && (st === 'adopted' || st === 'in_goal')
+        ? store.setBacklogState(itemId, 'parked')
+        : null;
     });
   }
 
-  /**
-   * The owner's answer on a parked item: `parked` back to `adopted` (the next tick claims it again;
-   * the goal port dedupes on `backlogItemId`). Owner actors only (`owner_required`). Null when the
-   * item is not `parked`. Pinned by `questions.test.ts`, "approving resumes the item".
-   */
+  /** `parked` back to `adopted` after the owner's answer; owner actors only. Pinned by `questions.test.ts`, "approving resumes the item". */
   resumeParkedBacklog(missionId: string, itemId: string, actor: MissionActor): BacklogItem | null {
     if (!isOwnerActor({ id: actor })) throw ownerRequired('only an owner actor can resume an item');
     const { store } = this.#deps;

@@ -243,6 +243,38 @@ export const MissionsIdeaDecideInputSchema = z
 export const MissionsIdeaDecideOutputSchema = z.object({
   item: z.object({ id: z.string(), state: MissionIdeaSchema.shape.state }),
 });
+/**
+ * The open questions of a mission (`MissionsRuntime.openQuestions`): what the owner is asked and the
+ * options, as plain labels. Reads only.
+ */
+export const MissionsQuestionsInputSchema = z.object({ id: z.string().min(1) }).strict();
+export const MissionsQuestionsOutputSchema = z.object({
+  questions: z.array(
+    z.object({
+      id: z.string(),
+      text: z.string(),
+      options: z.array(z.string()),
+      recommended: z.number().int().nonnegative().optional(),
+      /** The item that waits, so the page can say the rest continues. */
+      parkedItem: z.string().optional(),
+      at: z.string(),
+    }),
+  ),
+});
+/**
+ * The owner answers one question by option index, or skips it. 409 `already_answered`, 422
+ * `bad_option`. The actor is `web:admin`, never read from the body (no `actor` key; `.strict()`).
+ */
+export const MissionsAnswerQuestionInputSchema = z
+  .object({
+    questionId: z.string().min(1),
+    option: z.union([z.number().int().nonnegative(), z.literal('skip')]),
+  })
+  .strict();
+export const MissionsAnswerQuestionOutputSchema = z.object({
+  kind: z.enum(['answered', 'skipped', 'overridden']),
+  label: z.string().optional(),
+});
 export const MissionsStopInputSchema = z
   .object({ id: z.string().min(1), reason: z.string().min(1).max(500).optional() })
   .strict();

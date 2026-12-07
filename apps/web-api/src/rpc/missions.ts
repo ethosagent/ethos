@@ -73,4 +73,12 @@ export const missionsRouter = {
     requireAdminSession(context);
     return context.missions.preflight(input.charterYaml);
   }),
+  questions: os.missions.questions.handler(({ input, context }) => {
+    requireAdminSession(context);
+    return context.missions.questions(input.id);
+  }),
+  answerQuestion: os.missions.answerQuestion.handler(({ input, context }) => {
+    requireAdminSession(context);
+    return context.missions.answerQuestion(input);
+  }),
 };

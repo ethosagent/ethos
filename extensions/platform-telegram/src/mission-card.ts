@@ -4,7 +4,9 @@
 // (extensions/gateway/src/mission-card.ts). A button whose payload would pass Telegram's 64-byte
 // `callback_data` limit is dropped and the card names the CLI instead, never a truncated id that
 // could point at another row (pinned by ./__tests__/mission-card.test.ts). The host's mission
-// wiring (Task 2.6a, not written yet) owns the owner check; nothing here enforces who may tap.
+// wiring (Task 2.6a, apps/ethos/src/lib/mission-wiring.ts `createMissionTapHandler`) owns the owner
+// check; nothing here enforces who may tap. This adapter does not yet send a card or forward a tap
+// to it (Task 2.6b), so questions reach Telegram as text.
 //
 // The model and the codec are one definition in `@ethosagent/types` (mission-card.ts).
 

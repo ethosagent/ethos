@@ -169,4 +169,4 @@ export function questionMethods(d: QuestionMethodsDeps) {
   };
 }
 
-export type { DecideResult };
+export type { DecideResult, QuestionDelivery };

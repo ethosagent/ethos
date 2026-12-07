@@ -1,6 +1,8 @@
 import { oc } from '@orpc/contract';
 import {
   MissionsActivateInputSchema,
+  MissionsAnswerQuestionInputSchema,
+  MissionsAnswerQuestionOutputSchema,
   MissionsCharterSaveInputSchema,
   MissionsCharterSaveOutputSchema,
   MissionsGetInputSchema,
@@ -12,6 +14,8 @@ import {
   MissionsPauseInputSchema,
   MissionsPreflightInputSchema,
   MissionsPreflightOutputSchema,
+  MissionsQuestionsInputSchema,
+  MissionsQuestionsOutputSchema,
   MissionsReportsInputSchema,
   MissionsReportsOutputSchema,
   MissionsResumeInputSchema,
@@ -46,4 +50,8 @@ export const missions = {
   settings: oc.output(MissionsSettingsOutputSchema),
   settingsSave: oc.input(MissionsSettingsSaveInputSchema).output(MissionsSettingsSaveOutputSchema),
   preflight: oc.input(MissionsPreflightInputSchema).output(MissionsPreflightOutputSchema),
+  questions: oc.input(MissionsQuestionsInputSchema).output(MissionsQuestionsOutputSchema),
+  answerQuestion: oc
+    .input(MissionsAnswerQuestionInputSchema)
+    .output(MissionsAnswerQuestionOutputSchema),
 };

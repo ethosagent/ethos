@@ -1,12 +1,18 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CharterEditor } from '../components/missions/CharterEditor';
+import { QuestionsPanel } from '../components/missions/QuestionsPanel';
 import { StopConfirm } from '../components/missions/StopConfirm';
 import { LoadingState } from '../components/ui/LoadingState';
 import { PersonalityMark } from '../components/ui/PersonalityMark';
-import { useIdeaDecide, useMissionControl } from '../features/missions/api/mutations';
+import {
+  useAnswerQuestion,
+  useIdeaDecide,
+  useMissionControl,
+} from '../features/missions/api/mutations';
 import {
   useMissionDetail,
+  useMissionQuestions,
   useMissionsSettings,
   useMissionTimeline,
 } from '../features/missions/api/queries';
@@ -44,6 +50,8 @@ export function MissionDetail() {
   const settings = useMissionsSettings();
   const control = useMissionControl();
   const decide = useIdeaDecide();
+  const questions = useMissionQuestions(id);
+  const answer = useAnswerQuestion();
   const [tab, setTab] = useState<Tab>('ideas');
   const [confirmingStop, setConfirmingStop] = useState(false);
 
@@ -133,6 +141,12 @@ export function MissionDetail() {
           )}
         </div>
       )}
+      <QuestionsPanel
+        questions={questions.data?.questions ?? []}
+        pending={answer.isPending}
+        error={answer.error ? missionErrorText(answer.error, ACTIVATE_RELOAD_TEXT) : null}
+        onAnswer={(questionId, option) => answer.mutate({ questionId, option })}
+      />
       {failure ? (
         <div role="alert" className="mission-error">
           {missionErrorText(failure, ACTIVATE_RELOAD_TEXT)}

@@ -4,5 +4,6 @@ export const missionsKeys = {
   detail: (id: string) => [...missionsKeys.all(), 'detail', id] as const,
   timeline: (id: string) => [...missionsKeys.all(), 'timeline', id] as const,
   reports: (personalityId: string) => [...missionsKeys.all(), 'reports', personalityId] as const,
+  questions: (id: string) => [...missionsKeys.all(), 'questions', id] as const,
   settings: () => [...missionsKeys.all(), 'settings'] as const,
 };

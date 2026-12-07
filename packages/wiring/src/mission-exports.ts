@@ -1,4 +1,6 @@
 // What the surfaces (CLI, web-api) need from the mission runner without depending on the extension.
+
+export { buildMissionCard, type MissionCardInput } from '@ethosagent/gateway';
 export {
   JUDGE_NONE_TEXT,
   LEVEL_LABELS,
@@ -32,7 +34,7 @@ export {
   type MissionsTickReport,
   readMissionsConstitution,
 } from './compose-missions';
-export type { SendQuestionCard } from './compose-missions-questions';
+export type { QuestionDelivery, SendQuestionCard } from './compose-missions-questions';
 export {
   createMissionEnvironment,
   createStandaloneMissions,

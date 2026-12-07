@@ -1,12 +1,16 @@
-import { buildMissionCard, type MissionCardInput } from '@ethosagent/gateway';
-import type { QuestionDelivery } from '@ethosagent/mission-runner';
 import type {
   InitiativeDigest,
   MissionActor,
   MissionCard,
   MissionCardAction,
 } from '@ethosagent/types';
-import type { MissionsRuntime, SendQuestionCard } from '@ethosagent/wiring';
+import {
+  buildMissionCard,
+  type MissionCardInput,
+  type MissionsRuntime,
+  type QuestionDelivery,
+  type SendQuestionCard,
+} from '@ethosagent/wiring';
 import { missionsForTaps } from './mission-tick';
 
 // The app layer's half of the mission cards (plan missions, Task 2.6a). The adapters

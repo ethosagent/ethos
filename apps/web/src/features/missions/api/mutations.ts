@@ -52,6 +52,16 @@ export function useMissionsSettingsSave() {
   });
 }
 
+/** Answer or skip one open question (`missions.answerQuestion`); every missions read is stale after. */
+export function useAnswerQuestion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { questionId: string; option: number | 'skip' }) =>
+      rpc.missions.answerQuestion(input),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: missionsKeys.all() }),
+  });
+}
+
 /** Adopt or reject one proposed idea (`ethos missions idea`); every missions read is stale after. */
 export function useIdeaDecide() {
   const qc = useQueryClient();
