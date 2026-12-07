@@ -78,10 +78,11 @@ export const SCHEMA = `
       'service_create','workspace','spend','payment','outbound_message','delete_unowned','domain_purchase','dns_change',
       'git_push','git_merge','undo')),
     target TEXT NOT NULL, reversible INTEGER NOT NULL CHECK (reversible IN (0,1)), undo_recipe_json TEXT,
-    state TEXT NOT NULL CHECK (state IN ('intent','done','failed','undone','undo_failed')),
-    cost_usd REAL NOT NULL DEFAULT 0, parent_action_id TEXT, event_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('intent','done','failed','undone','undo_failed','unresolved')),
+    cost_usd REAL NOT NULL DEFAULT 0 CHECK (cost_usd >= 0), parent_action_id TEXT, event_id TEXT NOT NULL,
     created_at TEXT NOT NULL, finished_at TEXT,
     idempotency_key TEXT UNIQUE, result_json TEXT, reconcile_attempts INTEGER NOT NULL DEFAULT 0,
+    last_reconcile_at TEXT, reservation_id TEXT, holder_pid INTEGER, holder_token TEXT, heartbeat_at TEXT,
     CHECK (reversible = 0 OR undo_recipe_json IS NOT NULL)
   ) STRICT;
 
@@ -117,7 +118,7 @@ export const SCHEMA = `
     id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, day TEXT NOT NULL, reserved_usd REAL NOT NULL,
     holder TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'held' CHECK (state IN ('held','spent','released')),
-    spent_usd REAL
+    spent_usd REAL CHECK (spent_usd IS NULL OR spent_usd >= 0), holder_pid INTEGER, holder_token TEXT
   ) STRICT;
 
   CREATE TABLE IF NOT EXISTS reports (
@@ -158,25 +159,46 @@ export const REPORTS_V2_MIGRATION = `
   DROP TABLE reports_v1;
 `;
 
-const ACTION_TRIGGERS = [
+const V3_TRIGGERS = [
   'mission_actions_no_delete',
   'mission_actions_no_replace',
+  'mission_actions_insert_shape',
   'mission_actions_immutable_cols',
+  'mission_actions_settled_frozen',
   'mission_actions_final',
   'mission_actions_transition',
+  'mission_reservations_no_delete',
+  'mission_reservations_no_replace',
+  'mission_reservations_immutable_cols',
+  'mission_reservations_final',
 ];
-const ACTION_INDEXES = ['idx_mission_actions_mission', 'idx_mission_actions_state'];
+const V3_INDEXES = [
+  'idx_mission_actions_mission',
+  'idx_mission_actions_state',
+  'idx_mission_reservations_scope',
+];
 
 /**
- * Indexes and triggers on `mission_actions` (v3). The database, not the ledger code, refuses: a
- * DELETE, a reused id or idempotency key (INSERT OR REPLACE included), a change to the identity
- * columns, any change to a `failed | undone | undo_failed` row, and an illegal state move (`intent`
- * to done|failed, `done` to undone|undo_failed only). Pinned by `__tests__/action-immutable.test.ts`.
- * Run by the baseline (fresh db) and again by `migrateActionsV3` after the table rebuild.
+ * Indexes and triggers of v3. The database, not the ledger code, refuses: a DELETE; a reused id or
+ * idempotency key (INSERT OR REPLACE and ON CONFLICT included); an insert that is not an `intent`, or
+ * whose audit event does not exist in the same mission, or whose reservation is another mission's; a
+ * change to the identity columns (rowid too); any change to cost, result or finish time once the row
+ * left `intent`; any change to a `failed | undone | undo_failed | unresolved` row; an illegal state
+ * move. The same for reservations: no delete or replace, `spent | released` are final, amount, day,
+ * mission, holder and creation time never change. Pinned by `__tests__/action-immutable.test.ts` and
+ * `__tests__/reservations.test.ts`.
+ *
+ * Installed by `BASELINE_SCHEMA` on a FRESH db only, and by `migrateActionsV3` (inside the migration
+ * transaction) on an existing one. Never by the baseline on a v1/v2 db: the baseline runs outside the
+ * migration transaction, so triggers naming v3 columns would stay on a still-v2 table when the
+ * migration fails or the db is rolled back to a v2 build, and break its writes. Pinned by
+ * `__tests__/actions-v3-migration.test.ts`, "a failed migration leaves a v2 db untouched".
  */
-export const ACTIONS_V3_OBJECTS = `
+export const V3_OBJECTS = `
   CREATE INDEX IF NOT EXISTS idx_mission_actions_mission ON mission_actions(mission_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_mission_actions_state ON mission_actions(state, created_at);
+  CREATE INDEX IF NOT EXISTS idx_mission_actions_reservation ON mission_actions(reservation_id);
+  CREATE INDEX IF NOT EXISTS idx_mission_reservations_scope ON mission_reservations(mission_id, day, state);
   CREATE TRIGGER IF NOT EXISTS mission_actions_no_delete BEFORE DELETE ON mission_actions
     BEGIN SELECT RAISE(ABORT, 'mission action is immutable'); END;
   CREATE TRIGGER IF NOT EXISTS mission_actions_no_replace BEFORE INSERT ON mission_actions
@@ -184,25 +206,56 @@ export const ACTIONS_V3_OBJECTS = `
       OR (NEW.idempotency_key IS NOT NULL
         AND EXISTS (SELECT 1 FROM mission_actions WHERE idempotency_key = NEW.idempotency_key))
     BEGIN SELECT RAISE(ABORT, 'mission action already exists'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_actions_insert_shape BEFORE INSERT ON mission_actions
+    WHEN NEW.state <> 'intent'
+      OR NOT EXISTS (SELECT 1 FROM mission_events WHERE id = NEW.event_id AND mission_id = NEW.mission_id)
+      OR (NEW.reservation_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM mission_reservations WHERE id = NEW.reservation_id AND mission_id = NEW.mission_id))
+    BEGIN SELECT RAISE(ABORT, 'mission action must be an intent with its event'); END;
   CREATE TRIGGER IF NOT EXISTS mission_actions_immutable_cols BEFORE UPDATE ON mission_actions
-    WHEN NEW.id IS NOT OLD.id OR NEW.mission_id IS NOT OLD.mission_id
+    WHEN NEW.id IS NOT OLD.id OR NEW.rowid IS NOT OLD.rowid OR NEW.mission_id IS NOT OLD.mission_id
+      OR NEW.goal_id IS NOT OLD.goal_id OR NEW.attempt_n IS NOT OLD.attempt_n
+      OR NEW.tool_call_id IS NOT OLD.tool_call_id
       OR NEW.action_class IS NOT OLD.action_class OR NEW.target IS NOT OLD.target
       OR NEW.reversible IS NOT OLD.reversible OR NEW.undo_recipe_json IS NOT OLD.undo_recipe_json
       OR NEW.event_id IS NOT OLD.event_id OR NEW.idempotency_key IS NOT OLD.idempotency_key
       OR NEW.parent_action_id IS NOT OLD.parent_action_id OR NEW.tool_name IS NOT OLD.tool_name
-      OR NEW.created_at IS NOT OLD.created_at
+      OR NEW.created_at IS NOT OLD.created_at OR NEW.reservation_id IS NOT OLD.reservation_id
+      OR NEW.holder_pid IS NOT OLD.holder_pid OR NEW.holder_token IS NOT OLD.holder_token
     BEGIN SELECT RAISE(ABORT, 'mission action columns are immutable'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_actions_settled_frozen BEFORE UPDATE ON mission_actions
+    WHEN OLD.state <> 'intent'
+      AND (NEW.cost_usd IS NOT OLD.cost_usd OR NEW.result_json IS NOT OLD.result_json
+        OR NEW.finished_at IS NOT OLD.finished_at OR NEW.reconcile_attempts IS NOT OLD.reconcile_attempts
+        OR NEW.last_reconcile_at IS NOT OLD.last_reconcile_at OR NEW.heartbeat_at IS NOT OLD.heartbeat_at)
+    BEGIN SELECT RAISE(ABORT, 'settled mission action is frozen'); END;
   CREATE TRIGGER IF NOT EXISTS mission_actions_final BEFORE UPDATE ON mission_actions
-    WHEN OLD.state IN ('failed','undone','undo_failed')
+    WHEN OLD.state IN ('failed','undone','undo_failed','unresolved')
     BEGIN SELECT RAISE(ABORT, 'mission action is final'); END;
   CREATE TRIGGER IF NOT EXISTS mission_actions_transition BEFORE UPDATE ON mission_actions
-    WHEN (OLD.state = 'intent' AND NEW.state NOT IN ('intent','done','failed'))
+    WHEN (OLD.state = 'intent' AND NEW.state NOT IN ('intent','done','failed','unresolved'))
       OR (OLD.state = 'done' AND NEW.state NOT IN ('done','undone','undo_failed'))
     BEGIN SELECT RAISE(ABORT, 'illegal mission action transition'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_reservations_no_delete BEFORE DELETE ON mission_reservations
+    BEGIN SELECT RAISE(ABORT, 'mission reservation is immutable'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_reservations_no_replace BEFORE INSERT ON mission_reservations
+    WHEN EXISTS (SELECT 1 FROM mission_reservations WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'mission reservation already exists'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_reservations_immutable_cols BEFORE UPDATE ON mission_reservations
+    WHEN NEW.id IS NOT OLD.id OR NEW.rowid IS NOT OLD.rowid OR NEW.mission_id IS NOT OLD.mission_id
+      OR NEW.day IS NOT OLD.day OR NEW.reserved_usd IS NOT OLD.reserved_usd
+      OR NEW.holder IS NOT OLD.holder OR NEW.created_at IS NOT OLD.created_at
+      OR NEW.holder_pid IS NOT OLD.holder_pid OR NEW.holder_token IS NOT OLD.holder_token
+    BEGIN SELECT RAISE(ABORT, 'mission reservation columns are immutable'); END;
+  CREATE TRIGGER IF NOT EXISTS mission_reservations_final BEFORE UPDATE ON mission_reservations
+    WHEN OLD.state IN ('spent','released')
+    BEGIN SELECT RAISE(ABORT, 'mission reservation is final'); END;
 `;
 
-/** The baseline every open runs: the tables, then the action objects (a v2 db only gets them via the v3 step). */
-export const BASELINE_SCHEMA = SCHEMA + ACTIONS_V3_OBJECTS;
+/** Tables only: what an existing (v1 or v2) db runs before its migrations. */
+export const BASELINE_TABLES = SCHEMA;
+/** What a fresh db runs: the tables, then the v3 objects. */
+export const BASELINE_SCHEMA = SCHEMA + V3_OBJECTS;
 
 const ACTIONS_V3_TABLE = SCHEMA.slice(
   SCHEMA.indexOf('CREATE TABLE IF NOT EXISTS mission_actions ('),
@@ -215,27 +268,32 @@ const V2_ACTION_COLS = `id, mission_id, goal_id, attempt_n, tool_call_id, tool_n
 type Exec = { exec(sql: string): unknown; prepare(sql: string): { all(): unknown[] } };
 
 /**
- * v3 (additive, runs inside `migrate`'s per-step transaction, safe to run twice): `mission_actions` is
- * rebuilt (its CHECK gains `git_push`/`git_merge` and it gains `idempotency_key UNIQUE`, `result_json`,
- * `reconcile_attempts`; SQLite cannot alter a CHECK or add a UNIQUE column), copying every row in
- * rowid order; `mission_reservations` gains `state` and `spent_usd`. Pinned by
- * `__tests__/actions-v3-migration.test.ts`.
+ * v3 (runs inside `migrate`'s per-step transaction, safe to run twice): `mission_actions` is rebuilt
+ * (its CHECKs gain `git_push`, `git_merge` and `unresolved`; it gains `idempotency_key UNIQUE`,
+ * `result_json`, the reconcile, reservation, holder and heartbeat columns; SQLite cannot alter a CHECK
+ * or add a UNIQUE column), copying every row in rowid order with `heartbeat_at = created_at`;
+ * `mission_reservations` gains `state`, `spent_usd`, `holder_pid`, `holder_token`; then `V3_OBJECTS`
+ * go on. Unreleased on this branch, so v3 was extended in place: a dev db stamped v3 by an earlier
+ * build of this branch must be recreated. Pinned by `__tests__/actions-v3-migration.test.ts`.
  */
 export function migrateActionsV3(db: Exec): void {
   const cols = (table: string): string[] =>
     (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
   if (!cols('mission_actions').includes('idempotency_key')) {
-    for (const t of ACTION_TRIGGERS) db.exec(`DROP TRIGGER IF EXISTS ${t}`);
-    for (const i of ACTION_INDEXES) db.exec(`DROP INDEX IF EXISTS ${i}`);
+    for (const t of V3_TRIGGERS) db.exec(`DROP TRIGGER IF EXISTS ${t}`);
+    for (const i of V3_INDEXES) db.exec(`DROP INDEX IF EXISTS ${i}`);
     db.exec(`ALTER TABLE mission_actions RENAME TO mission_actions_v2;
       ${ACTIONS_V3_TABLE}
-      INSERT INTO mission_actions (${V2_ACTION_COLS}) SELECT ${V2_ACTION_COLS} FROM mission_actions_v2 ORDER BY rowid;
+      INSERT INTO mission_actions (${V2_ACTION_COLS}, heartbeat_at)
+        SELECT ${V2_ACTION_COLS}, created_at FROM mission_actions_v2 ORDER BY rowid;
       DROP TABLE mission_actions_v2;`);
   }
-  db.exec(ACTIONS_V3_OBJECTS);
   if (!cols('mission_reservations').includes('state')) {
     db.exec(`ALTER TABLE mission_reservations ADD COLUMN state TEXT NOT NULL DEFAULT 'held'
       CHECK (state IN ('held','spent','released'));
-      ALTER TABLE mission_reservations ADD COLUMN spent_usd REAL;`);
+      ALTER TABLE mission_reservations ADD COLUMN spent_usd REAL CHECK (spent_usd IS NULL OR spent_usd >= 0);
+      ALTER TABLE mission_reservations ADD COLUMN holder_pid INTEGER;
+      ALTER TABLE mission_reservations ADD COLUMN holder_token TEXT;`);
   }
+  db.exec(V3_OBJECTS);
 }

@@ -1,5 +1,5 @@
 import { SQLiteMissionStore } from '@ethosagent/mission-store';
-import type { MissionAction } from '@ethosagent/types';
+import type { MissionBudgetCaps } from '@ethosagent/types';
 import {
   type ActionLedgerDeps,
   type ActionProbes,
@@ -11,6 +11,10 @@ import { createMissionAuditView, createMissionLedgerView } from '../store-view';
 import { MissionAudit } from '../tell/audit';
 
 export const T0 = Date.parse('2026-12-01T10:00:00Z');
+export const DAY = '2026-12-01';
+export const LEASE = 10 * 60 * 1000;
+
+export const ROOMY: MissionBudgetCaps = { dayUsd: 100, globalDayUsd: 1000 };
 
 export function ledgerSetup(
   opts: {
@@ -18,37 +22,54 @@ export function ledgerSetup(
     probes?: ActionProbes;
     undoPorts?: UndoPorts;
     guard?: ActionLedgerDeps['guard'];
+    caps?: MissionBudgetCaps;
+    ledger?: Partial<ActionLedgerDeps>;
+    idPrefix?: string;
+    storeOpts?: { isPidAlive?: (pid: number) => boolean };
   } = {},
 ) {
   const clock = { t: T0 };
-  const store = opts.store ?? new SQLiteMissionStore(':memory:', { now: () => clock.t });
-  if (store.getMission('m1') === null)
-    store.insertMission({
-      id: 'm1',
-      personalityId: 'engineer',
-      title: 'M1',
-      charterPath: 'missions/m1/charter.yaml',
-      charterSha256: 'a'.repeat(64),
-      level: 1,
-      mode: 'standard',
-      traceId: 'trace-m1',
-    });
+  const store =
+    opts.store ?? new SQLiteMissionStore(':memory:', { now: () => clock.t, ...opts.storeOpts });
+  for (const id of ['m1', 'm2'])
+    if (store.getMission(id) === null)
+      store.insertMission({
+        id,
+        personalityId: 'engineer',
+        title: id,
+        charterPath: `missions/${id}/charter.yaml`,
+        charterSha256: 'a'.repeat(64),
+        level: 1,
+        mode: 'standard',
+        traceId: `trace-${id}`,
+      });
   let n = 0;
-  const audit = new MissionAudit(createMissionAuditView(store), { newId: () => `ev${++n}` });
+  const audit = new MissionAudit(createMissionAuditView(store), {
+    newId: () => `${opts.idPrefix ?? ''}ev${++n}`,
+  });
   const lstore = createMissionLedgerView(store);
   let k = 0;
+  const mkBudget = (caps: () => Promise<MissionBudgetCaps>) =>
+    new MissionBudget({
+      store: lstore,
+      audit,
+      caps,
+      now: () => clock.t,
+      newId: () => `${opts.idPrefix ?? ''}res${++k}`,
+    });
+  const budget = mkBudget(async () => opts.caps ?? ROOMY);
   const ledger = new MissionActionLedger({
     store: lstore,
     audit,
+    budget,
     now: () => clock.t,
-    newId: () => `act${++k}`,
+    newId: () => `${opts.idPrefix ?? ''}act${++k}`,
     ...(opts.probes ? { probes: opts.probes } : {}),
     ...(opts.undoPorts ? { undoPorts: opts.undoPorts } : {}),
     ...(opts.guard ? { guard: opts.guard } : {}),
+    ...opts.ledger,
   });
-  const budget = (caps: ConstructorParameters<typeof MissionBudget>[0]['caps']) =>
-    new MissionBudget({ store: lstore, caps, now: () => clock.t, newId: () => `res${++k}` });
-  return { store, clock, audit, ledger, lstore, budget };
+  return { store, clock, audit, ledger, lstore, budget, mkBudget };
 }
 
 export const input = (over: Record<string, unknown> = {}) => ({
@@ -65,4 +86,9 @@ export const input = (over: Record<string, unknown> = {}) => ({
 
 export const actionEvents = (store: SQLiteMissionStore) =>
   store.listEvents('m1').filter((e) => e.kind === 'action');
-export type { MissionAction };
+export const fyis = (store: SQLiteMissionStore, code?: string) =>
+  store
+    .listEvents('m1')
+    .filter(
+      (e) => e.kind === 'fyi' && (code === undefined || JSON.parse(e.payloadJson).code === code),
+    );

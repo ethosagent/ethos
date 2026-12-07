@@ -1,57 +1,84 @@
 import { SQLiteMissionStore } from '@ethosagent/mission-store';
 import { describe, expect, it } from 'vitest';
 import { createMissionLedgerView, createMissionStoreView } from '../store-view';
-import { ledgerSetup, T0 } from './ledger-fixtures';
+import { DAY, fyis, ledgerSetup, T0 } from './ledger-fixtures';
 
-const DAY = '2026-12-01';
+const reserve = (usd: number, missionId = 'm1') => ({
+  missionId,
+  actor: 'mission:m1' as const,
+  usd,
+  ttlMs: 60_000,
+});
 
 describe('MissionBudget', () => {
-  it('reserve, settle and release against the caps it is given', async () => {
-    const { budget, store } = ledgerSetup();
-    const b = budget(async () => ({ dayUsd: 5, totalUsd: 8, oneOffMaxUsd: 4 }));
-    const r1 = await b.reserve({
-      missionId: 'm1',
-      day: DAY,
-      usd: 4,
-      holder: `pid:${process.pid}`,
-      ttlMs: 60_000,
+  it('reserve, settle and release against the caps it is given, each with an event', async () => {
+    const { budget: _b, store, mkBudget } = ledgerSetup();
+    const b = mkBudget(async () => ({
+      dayUsd: 5,
+      totalUsd: 8,
+      oneOffMaxUsd: 4,
+      globalDayUsd: 100,
+    }));
+    const r1 = await b.reserve(reserve(4));
+    expect(r1).toMatchObject({
+      ok: true,
+      reservation: { state: 'held', reservedUsd: 4, day: DAY },
     });
-    expect(r1).toMatchObject({ ok: true, reservation: { state: 'held', reservedUsd: 4 } });
-    expect(
-      await b.reserve({ missionId: 'm1', day: DAY, usd: 5, holder: 'pid:1', ttlMs: 1 }),
-    ).toMatchObject({ ok: false, code: 'one_off_cap' });
-    expect(
-      await b.reserve({ missionId: 'm1', day: DAY, usd: 2, holder: 'pid:1', ttlMs: 1 }),
-    ).toMatchObject({ ok: false, code: 'day_cap' });
+    expect(await b.reserve(reserve(5))).toMatchObject({ ok: false, code: 'one_off_cap' });
+    expect(await b.reserve(reserve(2))).toMatchObject({ ok: false, code: 'day_cap' });
     if (!r1.ok) throw new Error('x');
-    expect(b.settle(r1.reservation.id, 3)).toMatchObject({ state: 'spent', spentUsd: 3 });
-    expect(
-      await b.reserve({
-        missionId: 'm1',
-        day: DAY,
-        usd: 2,
-        holder: `pid:${process.pid}`,
-        ttlMs: 60_000,
-      }),
-    ).toMatchObject({ ok: true });
-    expect(
-      await b.reserve({
-        missionId: 'm1',
-        day: '2026-12-02',
-        usd: 4,
-        holder: `pid:${process.pid}`,
-        ttlMs: 60_000,
-      }),
-    ).toMatchObject({ ok: false, code: 'total_cap' });
+    expect(b.settle(r1.reservation.id, 3, 'mission:m1')).toMatchObject({
+      state: 'spent',
+      spentUsd: 3,
+    });
+    expect(await b.reserve(reserve(2))).toMatchObject({ ok: true });
     expect(store.spentToday(DAY, 'm1')).toEqual({ spentUsd: 3, heldUsd: 2 });
+    expect(fyis(store, 'budget_reserved')).toHaveLength(2);
+    expect(fyis(store, 'budget_refused')).toHaveLength(2);
+    expect(fyis(store, 'budget_spent')).toHaveLength(1);
+    const r3 = await b.reserve(reserve(0));
+    if (!r3.ok) throw new Error('x');
+    expect(b.release(r3.reservation.id, 'mission:m1')?.state).toBe('released');
+    expect(fyis(store, 'budget_released')).toHaveLength(1);
+    expect(b.release(r3.reservation.id, 'mission:m1')).toBeNull();
   });
 
-  it('absent grant spend (dayUsd 0) refuses any spend', async () => {
-    const { budget } = ledgerSetup();
-    const b = budget(async () => ({ dayUsd: 0 }));
+  it('S7: settling above the hold is allowed and evented as budget_overspent', async () => {
+    const { budget, store } = ledgerSetup({ caps: { dayUsd: 10, globalDayUsd: 100 } });
+    const r = await budget.reserve(reserve(2));
+    if (!r.ok) throw new Error('x');
+    expect(budget.settle(r.reservation.id, 3.5, 'mission:m1')).toMatchObject({ spentUsd: 3.5 });
+    const over = fyis(store, 'budget_overspent');
+    expect(over).toHaveLength(1);
+    expect(JSON.parse(over[0]?.payloadJson ?? '{}')).toMatchObject({
+      reservedUsd: 2,
+      spentUsd: 3.5,
+    });
+    expect(budget.settle(r.reservation.id, 1, 'mission:m1')).toBeNull();
+    expect(fyis(store, 'budget_overspent')).toHaveLength(1);
+  });
+
+  it('absent grant spend (dayUsd 0) refuses any spend; an absent global ceiling fails closed', async () => {
+    const { mkBudget } = ledgerSetup();
     expect(
-      await b.reserve({ missionId: 'm1', day: DAY, usd: 0.01, holder: 'pid:1', ttlMs: 1 }),
+      await mkBudget(async () => ({ dayUsd: 0, globalDayUsd: 10 })).reserve(reserve(0.01)),
     ).toMatchObject({ ok: false, code: 'day_cap' });
+    expect(await mkBudget(async () => ({ dayUsd: 10 })).reserve(reserve(1))).toMatchObject({
+      ok: false,
+      code: 'no_global_ceiling',
+    });
+  });
+
+  it('B3: non-finite caps throw and write nothing, not even an event', async () => {
+    const { mkBudget, store } = ledgerSetup();
+    await expect(
+      mkBudget(async () => ({ dayUsd: Number.NaN, globalDayUsd: 10 })).reserve(reserve(1e6)),
+    ).rejects.toThrow('invalid_caps');
+    await expect(mkBudget(async () => ({}) as never).reserve(reserve(1e6))).rejects.toThrow(
+      'invalid_caps',
+    );
+    expect(store.listReservations('m1')).toEqual([]);
+    expect(store.listEvents('m1')).toEqual([]);
   });
 
   it('two budgets over two store handles on one file share the cross-mission ceiling', async () => {
@@ -62,28 +89,12 @@ describe('MissionBudget', () => {
     const now = () => T0;
     const a = new SQLiteMissionStore(file, { now });
     const bStore = new SQLiteMissionStore(file, { now });
-    const first = ledgerSetup({ store: a });
-    const second = ledgerSetup({ store: bStore });
+    const first = ledgerSetup({ store: a, idPrefix: 'a-' });
+    const second = ledgerSetup({ store: bStore, idPrefix: 'b-' });
     const caps = async () => ({ dayUsd: 10, globalDayUsd: 10 });
     const results = await Promise.all([
-      first
-        .budget(caps)
-        .reserve({
-          missionId: 'm1',
-          day: DAY,
-          usd: 6,
-          holder: `pid:${process.pid}`,
-          ttlMs: 60_000,
-        }),
-      second
-        .budget(caps)
-        .reserve({
-          missionId: 'm1',
-          day: DAY,
-          usd: 6,
-          holder: `pid:${process.pid}`,
-          ttlMs: 60_000,
-        }),
+      first.mkBudget(caps).reserve(reserve(6)),
+      second.mkBudget(caps).reserve(reserve(6)),
     ]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     expect(results.find((r) => !r.ok)).toMatchObject({ code: 'day_cap' });
@@ -97,7 +108,7 @@ describe('MissionBudget', () => {
       'settleAction',
       'markUndone',
       'bumpReconcile',
-      'insertReservation',
+      'heartbeatAction',
       'reserveBudget',
       'settleReservation',
       'releaseReservation',

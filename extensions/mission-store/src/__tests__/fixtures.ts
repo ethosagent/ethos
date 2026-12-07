@@ -27,3 +27,17 @@ export function newMission(id = 'm1', over: Partial<NewMission> = {}): NewMissio
     ...over,
   };
 }
+
+/** Appends the audit event an action intent must point at (`mission_actions_insert_shape` refuses one without). */
+export function addEvent(store: SQLiteMissionStore, id: string, missionId = 'm1'): string {
+  store.appendEvent({
+    id,
+    missionId,
+    traceId: `trace-${missionId}`,
+    kind: 'action',
+    actor: 'system',
+    payloadJson: '{}',
+    redacted: false,
+  });
+  return id;
+}

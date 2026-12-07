@@ -27,7 +27,17 @@ export type BacklogState =
   | 'in_goal'
   | 'done'
   | 'failed';
-export type MissionActionState = 'intent' | 'done' | 'failed' | 'undone' | 'undo_failed';
+/**
+ * `unresolved` is final: a crashed intent whose outcome no probe could confirm. The effect may or may not
+ * have happened, so it is never retried automatically; the owner decides (`MissionActionLedger.reconcile`).
+ */
+export type MissionActionState =
+  | 'intent'
+  | 'done'
+  | 'failed'
+  | 'undone'
+  | 'undo_failed'
+  | 'unresolved';
 export type MissionActionClass =
   | 'pr_open'
   | 'pr_merge'
@@ -280,6 +290,15 @@ export interface MissionAction {
   resultJson: string | null;
   /** How many reconcile passes found the outcome unknown. */
   reconcileAttempts: number;
+  /** When the last reconcile pass looked (the backoff is measured from it), or null. */
+  lastReconcileAt: string | null;
+  /** The budget hold this action spends from, or null. A hold linked to an `intent` or `unresolved` action keeps counting. */
+  reservationId: string | null;
+  /** The process that recorded the intent (`process.pid` and a per-store-open token); null for rows migrated from v2. */
+  holderPid: number | null;
+  holderToken: string | null;
+  /** Refreshed while the effect runs; an intent whose holder is gone or whose heartbeat is stale is reconcilable. */
+  heartbeatAt: string | null;
   createdAt: string;
   finishedAt: string | null;
 }
@@ -319,8 +338,11 @@ export interface MissionReservation {
   missionId: string;
   day: string;
   reservedUsd: number;
+  /** `pid:<pid>:<token>` of the store handle that took the hold (derived by the store, never caller-supplied). */
   holder: string;
-  /** `held` counts while unexpired and its holder is alive; `spent` counts `spentUsd`; `released` counts nothing. */
+  holderPid: number | null;
+  holderToken: string | null;
+  /** `held` counts while unexpired or while a linked `intent`/`unresolved` action exists; `spent` counts `spentUsd`; `released` counts nothing. */
   state: MissionReservationState;
   spentUsd: number | null;
   createdAt: string;
@@ -405,6 +427,7 @@ export type NewMissionAction = Pick<
       | 'parentActionId'
       | 'costUsd'
       | 'idempotencyKey'
+      | 'reservationId'
     >
   >;
 
@@ -420,14 +443,19 @@ export type NewMissionWakeup = Pick<
 > &
   Partial<Pick<MissionWakeup, 'eventRef' | 'reservationId'>>;
 
+/** Legacy reservation row input; nothing writes it any more (`reserveBudget` is the only writer). Kept so the published type surface does not shrink. */
 export type NewMissionReservation = Pick<
   MissionReservation,
   'id' | 'missionId' | 'day' | 'reservedUsd' | 'holder' | 'expiresAt'
 >;
 
-/** The ceilings `reserveBudget` checks. An absent ceiling is not enforced; `dayUsd` is required (absent grant = 0). */
+/**
+ * The ceilings `reserveBudget` checks. Every value must be finite and >= 0 (the store throws
+ * `invalid_caps` otherwise). `globalDayUsd` is the constitution's `missions.maxUsdPerDay`: absent means
+ * "no ceiling configured", and a reservation above 0 is then refused `no_global_ceiling` (fail closed).
+ */
 export interface MissionBudgetCaps {
-  /** The mission's `grant.spend.usd_per_day`. */
+  /** The mission's `grant.spend.usd_per_day` (absent grant = 0). */
   dayUsd: number;
   /** The mission's `grant.spend.usd_total`, across all days. */
   totalUsd?: number;
@@ -437,15 +465,31 @@ export interface MissionBudgetCaps {
   oneOffMaxUsd?: number;
 }
 
-export type MissionBudgetRefusalCode = 'one_off_cap' | 'day_cap' | 'total_cap' | 'global_day_cap';
+export type MissionBudgetRefusalCode =
+  | 'one_off_cap'
+  | 'day_cap'
+  | 'total_cap'
+  | 'global_day_cap'
+  | 'no_global_ceiling';
 
-export type NewBudgetReservation = NewMissionReservation & { caps: MissionBudgetCaps };
+/**
+ * `day` is derived by the store from its clock as the UTC date (`YYYY-MM-DD`); a supplied `day` that
+ * differs throws `reservation_day_mismatch`. The holder is derived by the store too.
+ */
+export interface NewBudgetReservation {
+  id: string;
+  missionId: string;
+  reservedUsd: number;
+  expiresAt: string;
+  day?: string;
+  caps: MissionBudgetCaps;
+}
 
 export type ReserveBudgetResult =
   | { ok: true; reservation: MissionReservation }
   | { ok: false; code: MissionBudgetRefusalCode; capUsd: number; usedUsd: number };
 
-/** What `spentToday` returns: committed spend and live holds (unexpired, holder alive). */
+/** What `spentToday` returns for a UTC day: committed spend and counted holds. */
 export interface MissionDaySpend {
   spentUsd: number;
   heldUsd: number;
@@ -564,11 +608,11 @@ export interface MissionStore {
    * (`mission-store/src/__tests__/action-immutable.test.ts`). Only `MissionActionLedger` calls it.
    */
   recordActionIntent(input: NewMissionAction): MissionAction;
-  /** Moves an `intent` row to `done` or `failed`. Returns null (changing nothing) for an unknown or already settled id. */
+  /** Moves an `intent` row to `done`, `failed` or `unresolved`. Returns null (changing nothing) for an unknown or already settled id. */
   settleAction(
     id: string,
     outcome: {
-      state: Extract<MissionActionState, 'done' | 'failed'>;
+      state: Extract<MissionActionState, 'done' | 'failed' | 'unresolved'>;
       costUsd?: number;
       resultJson?: string;
     },
@@ -580,9 +624,15 @@ export interface MissionStore {
   ): MissionAction | null;
   getAction(id: string): MissionAction | null;
   findActionByKey(idempotencyKey: string): MissionAction | null;
-  /** Rows still in `intent` created strictly before `olderThanIso`, across missions, oldest first. */
+  /** Rows still in `intent` whose heartbeat is strictly before `olderThanIso`, across missions, oldest first. */
   listIntents(olderThanIso: string): MissionAction[];
-  /** Adds 1 to `reconcile_attempts` of an `intent` row and returns the new count; null for any other row. */
+  /** Every `intent` row, across missions, oldest first. */
+  listOpenIntents(): MissionAction[];
+  /** Refreshes `heartbeat_at` of an `intent` row (the effect is still running); null for any other row. */
+  heartbeatAction(id: string): MissionAction | null;
+  /** True when this store handle's token is `token`, or `pid` exists on this host (`kill(pid, 0)`). Containers and PID namespaces make a foreign pid unreliable: see `reconcile`. */
+  isHolderAlive(pid: number | null, token: string | null): boolean;
+  /** Adds 1 to `reconcile_attempts` and stamps `last_reconcile_at` of an `intent` row; returns the new count, null for any other row. */
   bumpReconcile(id: string): number | null;
   listActions(missionId: string): MissionAction[];
   /** The backlog item whose goal is `goalId` (`goal_id` is UNIQUE), or null. */
@@ -602,19 +652,19 @@ export interface MissionStore {
   insertWakeup(input: NewMissionWakeup): MissionWakeup;
   listWakeups(missionId: string, state?: MissionWakeupState): MissionWakeup[];
 
-  insertReservation(input: NewMissionReservation): MissionReservation;
   listReservations(missionId: string, day?: string): MissionReservation[];
+  getReservation(id: string): MissionReservation | null;
   /**
    * Checks the per-mission day, per-mission total, one-off and cross-mission day ceilings against
    * committed spend and live holds, and inserts a `held` reservation, in ONE `BEGIN IMMEDIATE`
    * transaction (two handles on one file cannot both pass). Only `MissionBudget` calls it.
    */
   reserveBudget(input: NewBudgetReservation): ReserveBudgetResult;
-  /** `held` to `spent` with the actual spend; null for any other state. A hold that expired may still settle (the spend happened). */
+  /** `held` to `spent` with the actual spend (may exceed the hold: the spend happened); null for any other state. */
   settleReservation(id: string, spentUsd: number): MissionReservation | null;
-  /** `held` to `released`; null for any other state. */
+  /** `held` to `released`; null for any other state or while a linked action is `intent`, `unresolved` or `done`. */
   releaseReservation(id: string): MissionReservation | null;
-  /** Spend and live holds on `day`, for one mission or (no `missionId`) every mission on this host. */
+  /** Spend and counted holds on UTC `day` (`YYYY-MM-DD`), for one mission or (no `missionId`) every mission on this host. */
   spentToday(day: string, missionId?: string): MissionDaySpend;
 
   insertReport(input: NewMissionReport): MissionReport;
@@ -662,7 +712,7 @@ export type MissionStoreNoUpdate = Omit<
   | 'settleAction'
   | 'markUndone'
   | 'bumpReconcile'
-  | 'insertReservation'
+  | 'heartbeatAction'
   | 'reserveBudget'
   | 'settleReservation'
   | 'releaseReservation'
@@ -683,7 +733,11 @@ export type MissionLedgerStore = Pick<
   | 'getAction'
   | 'findActionByKey'
   | 'listIntents'
+  | 'listOpenIntents'
+  | 'heartbeatAction'
+  | 'isHolderAlive'
   | 'bumpReconcile'
+  | 'getReservation'
   | 'listActions'
   | 'reserveBudget'
   | 'settleReservation'

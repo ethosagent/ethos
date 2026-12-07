@@ -87,7 +87,7 @@ describe('single owner of mission state', () => {
       f === `${RUNNER}/store-view.ts`;
     expect(
       mentions(
-        '(?:recordActionIntent|settleAction|markUndone|bumpReconcile)',
+        '(?:recordActionIntent|settleAction|markUndone|bumpReconcile|heartbeatAction)',
         (f) => storeSide(f) || f === `${RUNNER}/act/action-ledger.ts`,
       ),
     ).toEqual([]);

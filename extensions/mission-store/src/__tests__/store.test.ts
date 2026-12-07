@@ -63,6 +63,15 @@ describe('SQLiteMissionStore', () => {
       target: 'vercel:habit-web',
       eventId: 'e1',
     } as const;
+    store.appendEvent({
+      id: 'e1',
+      missionId: 'm1',
+      traceId: 'trace-m1',
+      kind: 'action',
+      actor: 'system',
+      payloadJson: '{}',
+      redacted: false,
+    });
     expect(() => store.recordActionIntent({ ...base, id: 'a1', reversible: true })).toThrow(
       /CHECK/,
     );
@@ -143,15 +152,6 @@ describe('SQLiteMissionStore', () => {
     });
     expect(store.listWakeups('m1', 'pending')).toHaveLength(1);
     expect(store.listWakeups('m1', 'fired')).toHaveLength(0);
-    store.insertReservation({
-      id: 'r1',
-      missionId: 'm1',
-      day: '2027-01-01',
-      reservedUsd: 2,
-      holder: 'pid:1',
-      expiresAt: '2027-01-01T01:00:00.000Z',
-    });
-    expect(store.listReservations('m1', '2027-01-01')).toHaveLength(1);
     store.insertReport({
       id: 'rp1',
       missionId: 'm1',
