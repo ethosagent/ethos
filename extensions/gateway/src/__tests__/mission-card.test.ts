@@ -94,7 +94,9 @@ describe('mission card model', () => {
       { verb: 'pause', target: 'm-launch' },
       { verb: 'undo', target: 'ACT-0007' },
     ] as const) {
-      expect(parseMissionAction(missionActionId(a))).toEqual(a);
+      const id = missionActionId(a);
+      if (id === null) throw new Error(`missionActionId returned null for ${a.verb}`);
+      expect(parseMissionAction(id)).toEqual(a);
     }
     expect(MISSION_ACTION_PREFIX).toBe('msn');
   });
